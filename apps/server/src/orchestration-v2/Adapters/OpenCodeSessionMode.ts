@@ -20,32 +20,47 @@ import type { ProviderAdapterV2Event, ProviderAdapterV2RuntimePolicy } from "../
  */
 export type OpenCodeSessionTier = "approval-required" | "auto-accept-edits" | "full-access";
 
-const MODE_RANK: Record<RuntimeMode, number> = {
-  "approval-required": 0,
-  "auto-accept-edits": 1,
-  auto: 2,
-  "full-access": 3,
-};
+/** OpenCode's own default with no session rules: its build agent allows. */
+const DEFAULT_RULES: PermissionRuleset = [{ permission: "*", pattern: "*", action: "allow" }];
+
+const effectiveRules = (rules: PermissionRuleset | undefined): PermissionRuleset =>
+  rules === undefined || rules.length === 0 ? DEFAULT_RULES : rules;
+
+const allowsAll = (rules: PermissionRuleset, permission: string) =>
+  rules.some(
+    (rule) => rule.permission === permission && rule.pattern === "*" && rule.action === "allow",
+  );
 
 /**
- * The tier a session's rules grant, read from the shapes
- * `openCodePermissionRules` writes: Full access is a `* * allow` rule and
- * Auto-accept edits an `edit * allow` rule; every other mode writes neither.
- * Presence decides, not order, so this holds however OpenCode resolves
- * overlapping rules. A session without rules has no known tier.
+ * The tier a session's rules grant, for the note's label: Full access is a
+ * `* * allow` or `bash * allow` rule and Auto-accept edits an `edit * allow`
+ * rule. Presence decides, not order. A session without rules runs under
+ * OpenCode's default agent, which allows, so it reads as Full access.
  */
-export function openCodeSessionTier(
-  rules: PermissionRuleset | undefined,
-): OpenCodeSessionTier | undefined {
-  if (rules === undefined || rules.length === 0) return undefined;
-  const allows = (permission: string) =>
-    rules.some(
-      (rule) => rule.permission === permission && rule.pattern === "*" && rule.action === "allow",
-    );
-  if (allows("*")) return "full-access";
-  if (allows("edit")) return "auto-accept-edits";
+export function openCodeSessionTier(rules: PermissionRuleset | undefined): OpenCodeSessionTier {
+  const held = effectiveRules(rules);
+  if (allowsAll(held, "*") || allowsAll(held, "bash")) return "full-access";
+  if (allowsAll(held, "edit")) return "auto-accept-edits";
   return "approval-required";
 }
+
+/**
+ * Whether the session holds an allow rule the turn's rules do not: the
+ * same rule, or the turn's `* * allow`. Presence decides, so a session
+ * allow a later deny overrides still counts; that errs toward a new session.
+ */
+const widerThan = (sessionRules: PermissionRuleset, turnRules: PermissionRuleset) =>
+  !allowsAll(turnRules, "*") &&
+  sessionRules.some(
+    (rule) =>
+      rule.action === "allow" &&
+      !turnRules.some(
+        (turn) =>
+          turn.action === "allow" &&
+          turn.permission === rule.permission &&
+          turn.pattern === rule.pattern,
+      ),
+  );
 
 export interface OpenCodeSessionLowering {
   readonly from: OpenCodeSessionTier;
@@ -64,12 +79,13 @@ export function openCodeSessionLowering(input: {
   readonly turnRules: PermissionRuleset;
   readonly runtimeMode: RuntimeMode;
 }): OpenCodeSessionLowering | null {
-  const held = openCodeSessionTier(input.sessionRules);
-  if (held === undefined) return null;
-  const next = openCodeSessionTier(input.turnRules) ?? "approval-required";
-  if (MODE_RANK[next] >= MODE_RANK[held]) return null;
+  if (!widerThan(effectiveRules(input.sessionRules), input.turnRules)) return null;
+  const next = openCodeSessionTier(input.turnRules);
   // A Full access turn whose rules ask is named by the rules it gets.
-  return { from: held, to: input.runtimeMode === "full-access" ? next : input.runtimeMode };
+  return {
+    from: openCodeSessionTier(input.sessionRules),
+    to: input.runtimeMode === "full-access" ? next : input.runtimeMode,
+  };
 }
 
 export class OpenCodeSessionLoweredError extends Schema.TaggedError<OpenCodeSessionLoweredError>()(
@@ -88,15 +104,32 @@ export const isOpenCodeSessionLowered = (error: unknown): boolean =>
   "cause" in error &&
   Schema.is(OpenCodeSessionLoweredError)(error.cause);
 
+/** What the new session knows of the thread. */
+export type OpenCodeReplacementHistory = "summary" | "none" | "rewind";
+
+const HISTORY_TEXT: Record<OpenCodeReplacementHistory, string> = {
+  summary: "It got a summary of this thread, not its full history",
+  none: "It starts without this thread's history",
+  rewind: "It keeps this thread's history up to the rewind point",
+};
+
 export const openCodeLoweredNotice = (
   lowering: OpenCodeSessionLowering,
   tasksStopped: boolean,
-): string =>
-  `Permissions were lowered from ${teamRulesModeLabel(lowering.from)} to ${teamRulesModeLabel(lowering.to)}, so OpenCode started a new session. It got a summary of this thread, not its full history${
+  history: OpenCodeReplacementHistory = "summary",
+): string => {
+  const from = teamRulesModeLabel(lowering.from);
+  const to = teamRulesModeLabel(lowering.to);
+  const change =
+    from === to
+      ? `Permissions were narrowed within ${to}`
+      : `Permissions were lowered from ${from} to ${to}`;
+  return `${change}, so OpenCode started a new session. ${HISTORY_TEXT[history]}${
     tasksStopped
-      ? ", and any background tasks of the old session were stopped."
-      : ". The old session's background tasks could not be stopped and may still be running."
+      ? ", and the old session and its background tasks were stopped."
+      : ". The old session and its background tasks could not be stopped and may still be running."
   }`;
+};
 
 /** A turn that starts on a session: the fields its note needs. */
 interface OpenCodeNoticeTurn {
@@ -117,46 +150,62 @@ interface OpenCodeNoticeTurn {
 export function makeOpenCodeSessionLowering<Turn extends OpenCodeNoticeTurn, AbortError>(options: {
   readonly driver: ProviderDriverKind;
   readonly rulesFor: (policy: ProviderAdapterV2RuntimePolicy) => PermissionRuleset;
-  readonly abortDescendants: (rootId: string) => Effect.Effect<void, AbortError>;
+  /** Aborts the session and every session below it. */
+  readonly abortSessionTree: (rootId: string) => Effect.Effect<void, AbortError>;
   readonly turnItemId: (input: {
     readonly driver: ProviderDriverKind;
     readonly nativeItemId: string;
   }) => TurnItemId;
   readonly itemOrdinal: (turn: Turn, nativeItemId: string) => number;
 }) {
-  const pending = new Map<string, { readonly oldSessionId: string; readonly notice: string }>();
+  interface Pending {
+    readonly oldSessionId: string;
+    readonly lowering: OpenCodeSessionLowering;
+    readonly tasksStopped: boolean;
+    readonly history: OpenCodeReplacementHistory;
+  }
+  const pending = new Map<string, Pending>();
+  // Rules this adapter wrote, for a server that omits them on session.get:
+  // without them its own replacement would read as wider and loop.
+  const written = new Map<string, PermissionRuleset>();
   type Session = { readonly id: string; readonly permission?: PermissionRuleset };
   /**
-   * Stops a lowered session's Task children, which hold the same rules, and
-   * remembers the note. Returns the lowering, or null when there is none.
+   * Stops a lowered session and its Task children, which hold the same
+   * rules, and remembers the note. Returns the lowering, or null when there
+   * is none.
    */
   const windDown = (
     providerThreadId: string,
     session: Session,
     policy: ProviderAdapterV2RuntimePolicy,
+    history: OpenCodeReplacementHistory = "summary",
   ) =>
     Effect.gen(function* () {
       const lowering = openCodeSessionLowering({
-        sessionRules: session.permission,
+        sessionRules:
+          session.permission === undefined || session.permission.length === 0
+            ? written.get(session.id)
+            : session.permission,
         turnRules: options.rulesFor(policy),
         runtimeMode: policy.runtimeMode,
       });
       if (lowering === null) return null;
-      const tasksStopped = yield* options.abortDescendants(session.id).pipe(
+      const tasksStopped = yield* options.abortSessionTree(session.id).pipe(
         Effect.as(true),
         Effect.catchCause((cause) =>
-          Effect.logWarning("OpenCode could not stop a lowered session's tasks", { cause }).pipe(
+          Effect.logWarning("OpenCode could not stop a lowered session", { cause }).pipe(
             Effect.as(false),
           ),
         ),
       );
-      pending.set(providerThreadId, {
-        oldSessionId: session.id,
-        notice: openCodeLoweredNotice(lowering, tasksStopped),
-      });
+      pending.set(providerThreadId, { oldSessionId: session.id, lowering, tasksStopped, history });
       return lowering;
     });
   return {
+    /** Records the rules the adapter wrote on a session it made. */
+    remember: (sessionId: string, rules: PermissionRuleset) => {
+      written.set(sessionId, rules);
+    },
     /**
      * Fails a resume whose turn rules are narrower than the session's, after
      * winding the session down. Only a turn passes a policy; snapshot, rewind
@@ -200,6 +249,41 @@ export function makeOpenCodeSessionLowering<Turn extends OpenCodeNoticeTurn, Abo
               Effect.logWarning("OpenCode could not read the session it replaces", { cause }),
             ),
           ),
+    /**
+     * Winds down the session a rewind forks away from: the fork gets the
+     * turn's rules, so a wider old session must stop. Never fails.
+     */
+    windDownRewound: <E>(input: {
+      readonly providerThreadId: string;
+      readonly sessionId: string;
+      readonly runtimePolicy: ProviderAdapterV2RuntimePolicy;
+      readonly getSession: (sessionId: string) => Effect.Effect<Session, E>;
+    }) =>
+      input.getSession(input.sessionId).pipe(
+        Effect.timeout("15 seconds"),
+        Effect.flatMap((session) =>
+          windDown(input.providerThreadId, session, input.runtimePolicy, "rewind"),
+        ),
+        Effect.asVoid,
+        Effect.catchCause((cause) =>
+          Effect.logWarning("OpenCode could not read the session a rewind leaves", { cause }),
+        ),
+      ),
+    /**
+     * Runs a resume for `ensureThread` and yields null when it refused a
+     * lowered session, so a new one is created. No summary reaches that
+     * session, so its note says so.
+     */
+    resumeOrNull: <A, E, R>(providerThreadId: string, resume: Effect.Effect<A, E, R>) =>
+      resume.pipe(
+        Effect.catchIf(isOpenCodeSessionLowered, () =>
+          Effect.sync(() => {
+            const entry = pending.get(providerThreadId);
+            if (entry !== undefined) pending.set(providerThreadId, { ...entry, history: "none" });
+            return null;
+          }),
+        ),
+      ),
     /** The note's event for the first turn on a replacement session, once. */
     takeNotice: (turn: Turn, sessionId: string): ProviderAdapterV2Event | undefined => {
       const entry = pending.get(turn.providerThreadId);
@@ -207,6 +291,7 @@ export function makeOpenCodeSessionLowering<Turn extends OpenCodeNoticeTurn, Abo
       // A turn on the refused session itself means no replacement followed.
       pending.delete(turn.providerThreadId);
       if (entry.oldSessionId === sessionId) return undefined;
+      const notice = openCodeLoweredNotice(entry.lowering, entry.tasksStopped, entry.history);
       const nativeItemId = `${turn.providerTurnId}:permissions-lowered`;
       return {
         type: "turn_item.updated",
@@ -223,8 +308,8 @@ export function makeOpenCodeSessionLowering<Turn extends OpenCodeNoticeTurn, Abo
           ordinal: options.itemOrdinal(turn, nativeItemId),
           type: "system_notice",
           status: "completed",
-          title: entry.notice,
-          message: entry.notice,
+          title: notice,
+          message: notice,
           startedAt: turn.startedAt,
           completedAt: turn.startedAt,
           updatedAt: turn.startedAt,
@@ -233,7 +318,3 @@ export function makeOpenCodeSessionLowering<Turn extends OpenCodeNoticeTurn, Abo
     },
   };
 }
-
-/** Lets `ensureThread` go on to create a session when the resume refused a lowered one. */
-export const nullWhenLowered = <A, E, R>(self: Effect.Effect<A, E, R>) =>
-  self.pipe(Effect.catchIf(isOpenCodeSessionLowered, () => Effect.succeed(null)));

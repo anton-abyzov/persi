@@ -10,6 +10,7 @@ import {
 } from "@specweave-studio/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 
 import { ProviderAdapterV2RuntimePolicy } from "../ProviderAdapter.ts";
 import { openCodePermissionRules } from "./OpenCodeAdapterV2.ts";
@@ -63,9 +64,17 @@ describe("OpenCode 1.x session tier", () => {
     assert.equal(openCodeSessionTier(edits.toReversed()), "auto-accept-edits");
   });
 
-  it("has no tier for a session without rules", () => {
-    assert.isUndefined(openCodeSessionTier(undefined));
-    assert.isUndefined(openCodeSessionTier([]));
+  it("reads a session without rules as Full access: OpenCode's default agent allows", () => {
+    assert.equal(openCodeSessionTier(undefined), "full-access");
+    assert.equal(openCodeSessionTier([]), "full-access");
+  });
+
+  it("reads an explicit bash allow as Full access", () => {
+    const bash = [
+      ...rules("approval-required"),
+      { permission: "bash", pattern: "*", action: "allow" as const },
+    ];
+    assert.equal(openCodeSessionTier(bash), "full-access");
   });
 });
 
@@ -101,11 +110,63 @@ describe("OpenCode 1.x session lowering", () => {
     );
   });
 
-  it("keeps the session on a raise, the same mode or an unknown tier", () => {
+  it("keeps the session on a raise or the same mode", () => {
     assert.isNull(lowering(rules("approval-required"), "full-access"));
     assert.isNull(lowering(rules("auto"), "approval-required"));
     assert.isNull(lowering(rules("full-access"), "full-access"));
-    assert.isNull(lowering(undefined, "approval-required"));
+    assert.isNull(lowering(undefined, "full-access"));
+    assert.isNull(lowering([], "full-access"));
+  });
+
+  it("lowers a session without rules for any turn that is not Full access", () => {
+    assert.deepEqual(lowering(undefined, "approval-required"), {
+      from: "full-access",
+      to: "approval-required",
+    });
+    assert.deepEqual(lowering([], "auto-accept-edits"), {
+      from: "full-access",
+      to: "auto-accept-edits",
+    });
+  });
+
+  it("lowers a session with any allow rule the turn's rules do not grant", () => {
+    const allow = (permission: string, pattern = "*") => ({
+      permission,
+      pattern,
+      action: "allow" as const,
+    });
+    for (const extra of [
+      allow("bash"),
+      allow("webfetch"),
+      allow("websearch"),
+      allow("codesearch"),
+      allow("external_directory"),
+      allow("external_directory", "/elsewhere/*"),
+      allow("doom_loop"),
+    ]) {
+      const held = [...rules("approval-required"), extra];
+      assert.isNotNull(lowering(held, "approval-required"), `${extra.permission} ${extra.pattern}`);
+    }
+    // Network access lost under the same writable workspace.
+    const workspace = (networkAccess: boolean) =>
+      rules("approval-required", {
+        approvalPolicy: "never",
+        sandboxPolicy: { type: "workspaceWrite", writableRoots: [], networkAccess },
+      });
+    assert.isNotNull(
+      openCodeSessionLowering({
+        sessionRules: workspace(true),
+        turnRules: workspace(false),
+        runtimeMode: "approval-required",
+      }),
+    );
+    assert.isNull(
+      openCodeSessionLowering({
+        sessionRules: workspace(false),
+        turnRules: workspace(true),
+        runtimeMode: "approval-required",
+      }),
+    );
   });
 
   it("keeps the session when the turn's own rules reach its tier", () => {
@@ -134,11 +195,11 @@ describe("OpenCode 1.x lowering notice", () => {
     providerTurnId: ProviderTurnId.make("provider-turn-notice"),
     startedAt: DateTime.makeUnsafe(0),
   };
-  const make = (abortDescendants: () => Effect.Effect<void, string>) =>
+  const make = (abortSessionTree: () => Effect.Effect<void, string>) =>
     makeOpenCodeSessionLowering({
       driver: ProviderDriverKind.make("opencode"),
       rulesFor: openCodePermissionRules,
-      abortDescendants,
+      abortSessionTree,
       turnItemId: ({ nativeItemId }) => TurnItemId.make(nativeItemId),
       itemOrdinal: () => 0,
     });
@@ -165,8 +226,36 @@ describe("OpenCode 1.x lowering notice", () => {
       yield* refuse(lowering);
       assert.equal(
         message(lowering.takeNotice(turn, "ses_new")),
-        "Permissions were lowered from Full access to Supervised, so OpenCode started a new session. It got a summary of this thread, not its full history. The old session's background tasks could not be stopped and may still be running.",
+        "Permissions were lowered from Full access to Supervised, so OpenCode started a new session. It got a summary of this thread, not its full history. The old session and its background tasks could not be stopped and may still be running.",
       );
+    }),
+  );
+
+  it.effect("trusts the rules it wrote when the server omits a session's rules", () =>
+    Effect.gen(function* () {
+      const lowering = make(() => Effect.void);
+      const runtimePolicy = ProviderAdapterV2RuntimePolicy.make({
+        runtimeMode: "approval-required",
+        interactionMode: "default",
+        cwd: "/workspace",
+      });
+      lowering.remember("ses_mine", rules("approval-required"));
+      const kept = yield* Effect.exit(
+        lowering.refuseWiderSession({
+          providerThreadId,
+          session: { id: "ses_mine" },
+          runtimePolicy,
+        }),
+      );
+      assert.isTrue(Exit.isSuccess(kept));
+      const refused = yield* Effect.exit(
+        lowering.refuseWiderSession({
+          providerThreadId,
+          session: { id: "ses_unknown" },
+          runtimePolicy,
+        }),
+      );
+      assert.isTrue(Exit.isFailure(refused));
     }),
   );
 

@@ -75,6 +75,8 @@ const openLowering = Effect.fn("openLowering")(function* (input: {
   readonly turnPolicy: ProviderAdapterV2RuntimePolicy;
   readonly children?: ReadonlyArray<string>;
   readonly abortFails?: boolean;
+  /** The old session has one user message, so a rewind to thread start forks it. */
+  readonly history?: boolean;
 }) {
   const idAllocator = yield* IdAllocator.IdAllocatorV2;
   const calls = {
@@ -127,9 +129,20 @@ const openLowering = Effect.fn("openLowering")(function* (input: {
       },
       update: async (body: { sessionID: string; permission?: PermissionRuleset }) => {
         calls.update.push(body);
+        if (body.permission !== undefined) sessions.set(body.sessionID, body.permission);
         return { data: nativeSession(body.sessionID) };
       },
-      messages: async () => ({ data: [] }),
+      messages: async ({ sessionID }: { sessionID: string }) => ({
+        data:
+          sessionID === OLD_SESSION && input.history === true
+            ? [
+                {
+                  info: { id: "msg_user_1", sessionID, role: "user", time: { created: 1 } },
+                  parts: [],
+                },
+              ]
+            : [],
+      }),
       fork: async () => {
         calls.fork += 1;
         return { data: { id: `ses_fork_${calls.fork}`, time: { created: 1, updated: 1 } } };
@@ -393,6 +406,10 @@ describe("OpenCode 1.x session after its thread's mode changes", () => {
       assert.equal(thread.id, harness.row.id);
       assert.equal(thread.nativeThreadRef?.nativeId, "ses_new_1");
       assert.deepEqual(harness.calls.create, [{ permission: rulesOf("approval-required") }]);
+      // No summary handoff reaches this session, so the note must not claim one.
+      const [notice] = yield* harness.noticesOfTurn(thread, 1);
+      assert.include(notice, "It starts without this thread's history");
+      assert.notInclude(notice ?? "", "summary");
     }).pipe(Effect.provide(IdAllocator.layer), Effect.scoped),
   );
 
@@ -407,7 +424,7 @@ describe("OpenCode 1.x session after its thread's mode changes", () => {
       const replacement = yield* harness.replace();
       const first = yield* harness.noticesOfTurn(replacement, 1);
       assert.deepEqual(first, [
-        "Permissions were lowered from Full access to Supervised, so OpenCode started a new session. It got a summary of this thread, not its full history, and any background tasks of the old session were stopped.",
+        "Permissions were lowered from Full access to Supervised, so OpenCode started a new session. It got a summary of this thread, not its full history, and the old session and its background tasks were stopped.",
       ]);
       assert.deepEqual(yield* harness.noticesOfTurn(replacement, 2), []);
     }).pipe(Effect.provide(IdAllocator.layer), Effect.scoped),
@@ -434,7 +451,8 @@ describe("OpenCode 1.x session after its thread's mode changes", () => {
         children: ["ses_task_child"],
       });
       assert.isTrue(Exit.isFailure(yield* Effect.exit(harness.resume())));
-      assert.deepEqual(harness.calls.abort, ["ses_task_child"]);
+      // The old root too: it may still run under its wider rules.
+      assert.deepEqual(harness.calls.abort, [OLD_SESSION, "ses_task_child"]);
     }).pipe(Effect.provide(IdAllocator.layer), Effect.scoped),
   );
 
@@ -469,7 +487,7 @@ describe("OpenCode 1.x session after its thread's mode changes", () => {
       });
       const replacement = yield* harness.replace();
       assert.equal(replacement.nativeThreadRef?.nativeId, "ses_new_1");
-      assert.deepEqual(harness.calls.abort, ["ses_task_child"]);
+      assert.deepEqual(harness.calls.abort, [OLD_SESSION, "ses_task_child"]);
       assert.equal((yield* harness.noticesOfTurn(replacement, 1)).length, 1);
     }).pipe(Effect.provide(IdAllocator.layer), Effect.scoped),
   );
@@ -484,7 +502,7 @@ describe("OpenCode 1.x session after its thread's mode changes", () => {
       });
       yield* Effect.exit(harness.resume());
       yield* harness.replace();
-      assert.deepEqual(harness.calls.abort, ["ses_task_child"]);
+      assert.deepEqual(harness.calls.abort, [OLD_SESSION, "ses_task_child"]);
     }).pipe(Effect.provide(IdAllocator.layer), Effect.scoped),
   );
 
@@ -516,6 +534,67 @@ describe("OpenCode 1.x session after its thread's mode changes", () => {
       const [notice] = yield* harness.noticesOfTurn(replacement, 1);
       assert.include(notice, "could not be stopped and may still be running");
       assert.notInclude(notice ?? "", "were stopped");
+    }).pipe(Effect.provide(IdAllocator.layer), Effect.scoped),
+  );
+
+  it.effect(
+    "stops a lowered session when a rewind forks it, and gives the fork the turn's rules",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* openLowering({
+          suffix: "rewind-lowered",
+          sessionRules: rulesOf("full-access"),
+          turnPolicy: policy("approval-required"),
+          children: ["ses_task_child"],
+          history: true,
+        });
+        const rewound = yield* harness.runtime.rollbackThread({
+          providerThread: harness.row,
+          target: {
+            type: "thread_start",
+            checkpointId: CheckpointId.make("cp-0"),
+            appRunOrdinal: 0,
+          },
+          providerThreadTurns: [],
+        });
+        const forkId = rewound.providerThread.nativeThreadRef?.nativeId;
+        assert.equal(forkId, "ses_fork_1");
+        assert.deepEqual(harness.calls.abort, [OLD_SESSION, "ses_task_child"]);
+        assert.deepEqual(harness.calls.update, [
+          { sessionID: forkId, permission: rulesOf("approval-required") },
+        ]);
+        // The fork holds the turn's rules: the next turn resumes it.
+        const resumed = yield* harness.runtime.resumeThread({
+          providerThread: rewound.providerThread,
+          threadId: harness.threadId,
+          modelSelection: { instanceId: harness.row.providerInstanceId, model: "a/b", options: [] },
+          runtimePolicy: policy("approval-required"),
+        });
+        assert.equal(resumed.nativeThreadRef?.nativeId, forkId);
+        const [notice] = yield* harness.noticesOfTurn(resumed, 1);
+        assert.include(notice, "Permissions were lowered from Full access to Supervised");
+        assert.include(notice, "up to the rewind point");
+        assert.deepEqual(harness.calls.create, []);
+      }).pipe(Effect.provide(IdAllocator.layer), Effect.scoped),
+  );
+
+  it.effect("leaves the old session alone when a rewind is not a lowering", () =>
+    Effect.gen(function* () {
+      const harness = yield* openLowering({
+        suffix: "rewind-same-mode",
+        sessionRules: rulesOf("full-access"),
+        turnPolicy: policy("full-access"),
+        children: ["ses_task_child"],
+        history: true,
+      });
+      const rewound = yield* harness.runtime.rollbackThread({
+        providerThread: harness.row,
+        target: { type: "thread_start", checkpointId: CheckpointId.make("cp-0"), appRunOrdinal: 0 },
+        providerThreadTurns: [],
+      });
+      assert.equal(rewound.providerThread.nativeThreadRef?.nativeId, "ses_fork_1");
+      assert.deepEqual(harness.calls.abort, []);
+      assert.deepEqual(yield* harness.noticesOfTurn(rewound.providerThread, 1), []);
     }).pipe(Effect.provide(IdAllocator.layer), Effect.scoped),
   );
 });

@@ -1124,7 +1124,7 @@ export function makeOpenCodeAdapterV2(
             ),
           );
 
-        const abortDescendants = (rootId: string) =>
+        const abortDescendants = (rootId: string, includeRoot = false) =>
           Effect.gen(function* () {
             const visited = new Set([rootId]);
             const semaphore = Semaphore.makeUnsafe(8);
@@ -1165,17 +1165,21 @@ export function makeOpenCodeAdapterV2(
                 });
                 return firstFailure ?? failures.find((failure) => failure !== undefined);
               });
-            const failure = yield* visit(rootId, false);
+            const failure = yield* visit(rootId, includeRoot);
             if (failure) return yield* Effect.fail(failure);
           }).pipe(Effect.timeout("15 seconds"));
 
         const lowering = SessionMode.makeOpenCodeSessionLowering({
           driver: OPENCODE_PROVIDER,
           rulesFor: openCodePermissionRules,
-          abortDescendants,
+          abortSessionTree: (rootId) => abortDescendants(rootId, true),
           turnItemId: idAllocator.derive.turnItemFromProviderItem,
           itemOrdinal: (turn: ActiveOpenCodeTurn, id: string) => itemOrdinal(turn, id),
         });
+        const getNativeSession = (id: string) =>
+          sdkCall("session.get", { sessionID: id }, () =>
+            client.session.get({ sessionID: id }),
+          ).pipe(Effect.map((response) => unwrapData("session.get", response)));
 
         const updateProviderSession = (
           status: OrchestrationV2ProviderSession["status"],
@@ -3150,7 +3154,8 @@ export function makeOpenCodeAdapterV2(
               // Only a row that already carries a native session can be
               // resumed; a placeholder without one still needs session.create.
               if (threadInput.existingProviderThread?.nativeThreadRef != null) {
-                const resumed = yield* SessionMode.nullWhenLowered(
+                const resumed = yield* lowering.resumeOrNull(
+                  threadInput.existingProviderThread.id,
                   runtimeSession.resumeThread({
                     providerThread: threadInput.existingProviderThread,
                     runtimePolicy: threadInput.runtimePolicy,
@@ -3164,10 +3169,7 @@ export function makeOpenCodeAdapterV2(
                   providerThreadId: threadInput.existingProviderThread.id,
                   replacedSessionId: replaced,
                   runtimePolicy: threadInput.runtimePolicy,
-                  getSession: (id) =>
-                    sdkCall("session.get", { sessionID: id }, () =>
-                      client.session.get({ sessionID: id }),
-                    ).pipe(Effect.map((response) => unwrapData("session.get", response))),
+                  getSession: getNativeSession,
                 });
               // No title: OpenCode generates one from the first prompt only when
               // session.create leaves it unset (SessionPrompt.ensureTitle).
@@ -3180,6 +3182,10 @@ export function makeOpenCodeAdapterV2(
                   }),
               );
               const nativeSession = unwrapData("session.create", response);
+              lowering.remember(
+                nativeSession.id,
+                openCodePermissionRules(threadInput.runtimePolicy),
+              );
               const createdAt = yield* DateTime.now;
               const created = makeProviderThread({
                 idAllocator,
@@ -3722,6 +3728,12 @@ export function makeOpenCodeAdapterV2(
                   return yield* protocolError(
                     "The OpenCode rewind boundary is no longer available.",
                   );
+                yield* lowering.windDownRewound({
+                  providerThreadId: rollbackInput.providerThread.id,
+                  sessionId,
+                  runtimePolicy: input.runtimePolicy,
+                  getSession: getNativeSession,
+                });
                 const fork = unwrapData(
                   "session.fork",
                   yield* sdkCall(
@@ -3741,12 +3753,11 @@ export function makeOpenCodeAdapterV2(
                   return yield* protocolError(
                     "OpenCode did not preserve the requested rewind boundary.",
                   );
+                const permission = openCodePermissionRules(input.runtimePolicy);
                 yield* sdkCall("session.update", { sessionID: fork.id }, () =>
-                  client.session.update({
-                    sessionID: fork.id,
-                    permission: openCodePermissionRules(input.runtimePolicy),
-                  }),
+                  client.session.update({ sessionID: fork.id, permission }),
                 );
+                lowering.remember(fork.id, permission);
                 retainedThread = {
                   ...rollbackInput.providerThread,
                   nativeThreadRef: providerRef(fork.id),
