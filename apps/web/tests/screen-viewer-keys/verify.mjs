@@ -67,6 +67,10 @@ const check = (ok, words) => void (ok ? null : problems.push(words));
 for (const theme of ["light", "dark"]) {
   // A machine that names window_keys, with the capture armed.
   const page = await open("features=windows&capture=armed", theme);
+  check(
+    (await page.locator("[data-screen-spaces]").count()) === 0,
+    "window_keys alone offered Spaces",
+  );
   const bar = await page
     .locator("[data-screen-actions] > button[data-screen-action]")
     .allInnerTexts();
@@ -196,6 +200,89 @@ for (const theme of ["light", "dark"]) {
   await older.waitForTimeout(300);
   await shot(older, `keys-menu-older-machine-${theme}`);
   await older.close();
+
+  // Space actions work with keyboard capture off, including in a full-screen viewer.
+  const spaces = await open("features=spaces&capture=off", theme);
+  if (theme === "dark") {
+    await spaces.setViewportSize({ width: 1440, height: 900 });
+    await spaces.evaluate(() => document.documentElement.requestFullscreen());
+    check(
+      await spaces.evaluate(() => !!document.fullscreenElement),
+      "viewer did not enter full screen",
+    );
+  } else {
+    await spaces.setViewportSize({ width: 740, height: 600 });
+  }
+  const group = spaces.locator("[data-screen-spaces]");
+  await group.getByRole("button", { name: "Move one Space left on studio-host" }).click();
+  check(await pictureFocused(spaces), "Space arrow did not focus the picture");
+  await group.getByRole("button", { name: "Move one Space right on studio-host" }).click();
+  const shortcuts = spaces.locator("[data-screen-actions]");
+  check(
+    await spaces
+      .locator("[data-screen-apps]")
+      .evaluate((apps) => apps.clientWidth >= apps.scrollWidth),
+    "the two open apps did not fit in the viewer",
+  );
+  await shortcuts.screenshot({ path: NodePath.join(output, `spaces-bar-${theme}.png`) });
+  // A single wheel burst that crosses the threshold on the second event sends one action.
+  // Include the tail in the same dispatch turn, so a slow CI machine cannot split the burst.
+  const gated = await spaces
+    .locator('[data-screen-action="show_dock"]')
+    .evaluate((button) =>
+      [25, 40, 120, 50, 3].map(
+        (deltaX) =>
+          !button.dispatchEvent(
+            new WheelEvent("wheel", { deltaX, bubbles: true, cancelable: true }),
+          ),
+      ),
+    );
+  check(gated.every(Boolean), "a horizontal swipe escaped the shortcut bar");
+  check(await pictureFocused(spaces), "a swipe took the keyboard off the picture");
+  for (const selector of ["[data-screen-apps]", "[data-screen-controlling]"]) {
+    const untouched = await spaces
+      .locator(selector)
+      .evaluate((target) =>
+        target.dispatchEvent(
+          new WheelEvent("wheel", { deltaX: -110, bubbles: true, cancelable: true }),
+        ),
+      );
+    check(untouched, `the Space gesture consumed scrolling on ${selector}`);
+  }
+  for (const name of ["space_left", "space_right"]) {
+    await spaces.locator("[data-screen-keys-menu]").click();
+    const item = spaces.locator(`[role="menuitem"][data-screen-action="${name}"]`);
+    await item.waitFor();
+    if (name === "space_left") {
+      await spaces
+        .locator("[role=menu]")
+        .screenshot({ path: NodePath.join(output, `spaces-menu-${theme}.png`) });
+    }
+    await item.click();
+    await spaces.locator("[role=menu]").waitFor({ state: "detached" });
+    await spaces.waitForFunction(() =>
+      document.activeElement?.hasAttribute("data-screen-controlling"),
+    );
+  }
+  const spaceActions = await spaces.evaluate(() => window.sent.map((action) => action.name));
+  check(
+    spaceActions.join("|") === "space_left|space_right|space_right|space_left|space_right",
+    `${theme}: Space buttons, gesture and menu sent ${spaceActions.join("|")}`,
+  );
+  await spaces.close();
+
+  // A fresh page for a real Chromium wheel input in the opposite direction.
+  const swipe = await open("features=spaces&capture=armed", theme);
+  await swipe.locator("[data-screen-spaces]").hover();
+  // CDP reports device pixels. Cross the CSS pixel threshold on Retina too.
+  await swipe.mouse.wheel(-80 * (await swipe.evaluate(() => window.devicePixelRatio)), 0);
+  await swipe.waitForFunction(() => window.sent.length !== 0);
+  check(
+    await swipe.evaluate(() => window.sent.length === 1 && window.sent[0].name === "space_left"),
+    "leftward wheel input did not send exactly one left action",
+  );
+  check(await pictureFocused(swipe), "swipe did not focus the picture");
+  await swipe.close();
 
   // The chip names what keeps Mac shortcuts on this Mac.
   for (const [capture, expected, words] of [

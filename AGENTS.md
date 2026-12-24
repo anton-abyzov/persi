@@ -33,28 +33,29 @@ WebSocket request -> command -> pure orchestrator -> events -> atomic sink (even
 
 ## Commands
 
-| Check                       | Command                                                                                                                  |
-| --------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| MCP in provider sessions    | `node node_modules/vite-plus/bin/vp test run AntigravityAdapterV2.test CursorAdapterV2.test AcpRegistryAdapterV2.test`   |
-| MCP servers and sign-in     | `node node_modules/vite-plus/bin/vp test run apps/web/src/components/connections/ apps/server/src/project/connections/`  |
-| Web typecheck               | `node node_modules/typescript/bin/tsc --noEmit --project apps/web/tsconfig.json`                                         |
-| Server typecheck            | `node node_modules/typescript/bin/tsc --noEmit --project apps/server/tsconfig.json`                                      |
-| Web build (from `apps/web`) | `node ../../node_modules/vite-plus/bin/vp build`                                                                         |
-| Server build                | `node apps/server/scripts/cli.ts build`                                                                                  |
-| Chart fences and fallback   | `node node_modules/vite-plus/bin/vp test run apps/web/src/components/ChatMarkdown.output.test.tsx`                       |
-| Coordinator on iOS (Xcode)  | `swift test --package-path apps/ios/SWCKit --filter Coordinator`                                                         |
-| Jarvis Guide in Chrome      | `node node_modules/vite-plus/bin/vp test run apps/server/src/browserExtension/jarvisGuide.browser.test.ts`               |
-| Persi Jarvis talk shortcut  | `node node_modules/vite-plus/bin/vp test run apps/desktop/src/liveAgent/liveAgent.test.ts`                               |
-| Personal chat boundary      | `node node_modules/vite-plus/bin/vp test run apps/server/src/mcp/personalChatBoundary.test.ts`                           |
-| One test file               | `node node_modules/vite-plus/bin/vp test run <file>`                                                                     |
-| Skill evals                 | `node node_modules/vite-plus/bin/vp test run apps/server/src/skillEvals apps/web/src/components/skills/SkillEval`        |
-| Project conversation        | `node node_modules/vite-plus/bin/vp test run apps/web/src/components/studio/ProjectAgent.test.tsx`                       |
-| Project call on macOS       | `node node_modules/vite-plus/bin/vp test run apps/desktop/src/window/ProjectCall.test.ts`                                |
-| Persi Jarvis model checks   | `node node_modules/vite-plus/bin/vp test run apps/server/src/liveAgent/LiveAgentRouteCheck.test.ts`                      |
-| Persi Jarvis local speech   | `bash native/live-control/tests/check.sh localspeech`                                                                    |
-| Live Control on macOS       | `bash native/live-control/tests/check.sh all`                                                                            |
-| Machine resources           | `node node_modules/vite-plus/bin/vp test run apps/server/src/resourceTelemetry apps/web/src/components/machineResources` |
-| Live Control stage timings  | `bash native/live-control/tests/check.sh bench`                                                                          |
+| Check                       | Command                                                                                                                                                                                 |
+| --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| MCP in provider sessions    | `node node_modules/vite-plus/bin/vp test run AntigravityAdapterV2.test CursorAdapterV2.test AcpRegistryAdapterV2.test`                                                                  |
+| MCP servers and sign-in     | `node node_modules/vite-plus/bin/vp test run apps/web/src/components/connections/ apps/server/src/project/connections/`                                                                 |
+| Web typecheck               | `node node_modules/typescript/bin/tsc --noEmit --project apps/web/tsconfig.json`                                                                                                        |
+| Server typecheck            | `node node_modules/typescript/bin/tsc --noEmit --project apps/server/tsconfig.json`                                                                                                     |
+| Web build (from `apps/web`) | `node ../../node_modules/vite-plus/bin/vp build`                                                                                                                                        |
+| Server build                | `node apps/server/scripts/cli.ts build`                                                                                                                                                 |
+| Chart fences and fallback   | `node node_modules/vite-plus/bin/vp test run apps/web/src/components/ChatMarkdown.output.test.tsx`                                                                                      |
+| Coordinator on iOS (Xcode)  | `swift test --package-path apps/ios/SWCKit --filter Coordinator`                                                                                                                        |
+| Jarvis Guide in Chrome      | `node node_modules/vite-plus/bin/vp test run apps/server/src/browserExtension/jarvisGuide.browser.test.ts`                                                                              |
+| Persi Jarvis talk shortcut  | `node node_modules/vite-plus/bin/vp test run apps/desktop/src/liveAgent/liveAgent.test.ts`                                                                                              |
+| Personal chat boundary      | `node node_modules/vite-plus/bin/vp test run apps/server/src/mcp/personalChatBoundary.test.ts`                                                                                          |
+| One test file               | `node node_modules/vite-plus/bin/vp test run <file>`                                                                                                                                    |
+| Skill evals                 | `node node_modules/vite-plus/bin/vp test run apps/server/src/skillEvals apps/web/src/components/skills/SkillEval`                                                                       |
+| Project conversation        | `node node_modules/vite-plus/bin/vp test run apps/web/src/components/studio/ProjectAgent.test.tsx`                                                                                      |
+| Project call on macOS       | `node node_modules/vite-plus/bin/vp test run apps/desktop/src/window/ProjectCall.test.ts`                                                                                               |
+| Persi Jarvis model checks   | `node node_modules/vite-plus/bin/vp test run apps/server/src/liveAgent/LiveAgentRouteCheck.test.ts`                                                                                     |
+| Persi Jarvis local speech   | `bash native/live-control/tests/check.sh localspeech`                                                                                                                                   |
+| Remote Mac viewer, headless | `node node_modules/vite-plus/bin/vp build --config apps/web/tests/screen-viewer-keys/vite.config.ts && node apps/web/tests/screen-viewer-keys/verify.mjs <absolute-evidence-directory>` |
+| Live Control on macOS       | `bash native/live-control/tests/check.sh all`                                                                                                                                           |
+| Machine resources           | `node node_modules/vite-plus/bin/vp test run apps/server/src/resourceTelemetry apps/web/src/components/machineResources`                                                                |
+| Live Control stage timings  | `bash native/live-control/tests/check.sh bench`                                                                                                                                         |
 
 For the Jarvis Guide browser test, set `STUDIO_TEST_HEADLESS_SHELL` to the headless Chromium executable and `JARVIS_EVIDENCE` to a private folder for the screenshot.
 
