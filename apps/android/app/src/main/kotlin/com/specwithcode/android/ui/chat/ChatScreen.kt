@@ -583,6 +583,9 @@ fun ChatScreen(
                     },
                     onStop = viewModel::stop,
                     onDismissError = viewModel::dismissError,
+                    onDismissActionError = viewModel::dismissActionError,
+                    onDismissDictationError = viewModel::dismissDictationError,
+                    changeModel = changeModel,
                     onFocusChanged = { composerFocused = it },
                     controls = { ComposerControls(ui, onSheet = { sheet = it }) },
                     agents = if (LocalSidebarVisible.current && ui.workingAgents > 0) ({
@@ -1021,6 +1024,12 @@ fun Composer(
     onSend: () -> Unit,
     onStop: () -> Unit,
     onDismissError: () -> Unit,
+    /** Puts away the failed action's banner only; defaults to [onDismissError]. */
+    onDismissActionError: () -> Unit = onDismissError,
+    /** Puts away why dictation stopped only; defaults to [onDismissError]. */
+    onDismissDictationError: () -> Unit = onDismissError,
+    /** "Change model" beside a usage limit in the failed action's banner. */
+    changeModel: (() -> Unit)? = null,
     /** The field gained or lost focus. */
     onFocusChanged: (Boolean) -> Unit = {},
     /** The increment pill and model chip, beside the plan chip. */
@@ -1131,19 +1140,23 @@ fun Composer(
             }
         }
         notices()
-        ui.notice?.let { notice ->
-            val denied = ui.error == null && ui.microphoneDenied
-            if (denied) {
+        // A failed action, with "Change model" beside a usage limit, then why dictation stopped,
+        // each its own banner as on the iPhone, so one never hides the other.
+        ui.error?.let { error ->
+            ChatErrorBanner(error, Modifier.testTag("composer.notice"), changeModel = changeModel, dismiss = onDismissActionError)
+        }
+        ui.dictationError?.let { error ->
+            if (ui.microphoneDenied) {
                 ChatBanner(
-                    notice,
+                    error,
                     ChatBannerKind.Fail,
-                    Modifier.testTag("composer.notice"),
+                    Modifier.testTag("composer.dictationError"),
                     actionLabel = "Open settings",
-                    onAction = { onDismissError(); openAppSettings(context) },
-                    onDismiss = onDismissError,
+                    onAction = { onDismissDictationError(); openAppSettings(context) },
+                    onDismiss = onDismissDictationError,
                 )
             } else {
-                ChatErrorBanner(notice, Modifier.testTag("composer.notice"), dismiss = onDismissError)
+                ChatBanner(error, ChatBannerKind.Fail, Modifier.testTag("composer.dictationError"), onDismiss = onDismissDictationError)
             }
         }
         access()

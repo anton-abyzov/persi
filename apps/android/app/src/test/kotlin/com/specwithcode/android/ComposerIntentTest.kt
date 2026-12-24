@@ -12,6 +12,7 @@ import com.specwithcode.sync.ThreadRef
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /** The composer reads first and types on intent, as the iPhone's `ComposerBar` since #1987. */
@@ -123,5 +124,11 @@ class ComposerIntentTest {
         assertEquals("Message…", ComposerRules.placeholder(thread, false, machine = "M4", sidebarVisible = false))
         assertEquals("Message…", ComposerRules.placeholder(thread, false, machine = "", sidebarVisible = true))
         assertEquals("Queue a message…", ComposerRules.placeholder(thread, true, machine = "M4", sidebarVisible = true))
+    }
+
+    /** One error banner per failure, as the iPhone's `ChatView`: a send the chat already shows as its last error adds no second one. */
+    @Test fun aFailedSendShowsOneErrorBanner() {
+        assertNull(ComposerRules.sendFailureNotice(sessionError = "Usage limit reached", failure = "Usage limit reached"))
+        assertEquals("Machine refused the message", ComposerRules.sendFailureNotice(sessionError = null, failure = "Machine refused the message"))
     }
 }

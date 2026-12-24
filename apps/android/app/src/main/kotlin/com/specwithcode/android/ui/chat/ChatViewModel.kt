@@ -272,6 +272,13 @@ internal object ComposerRules {
         else -> "Message…"
     }
 
+    /**
+     * The local banner for a failed send: none when the chat already shows the failure as its
+     * last error, as the iPhone shows one error banner. A send refused before it began has no
+     * last error, so its reason shows here.
+     */
+    fun sendFailureNotice(sessionError: String?, failure: String): String? = if (sessionError != null) null else failure
+
     /** A reader scrolled up keeps their place when sending with the keyboard up. */
     fun followsSend(nearBottom: Boolean, composerFocused: Boolean): Boolean = nearBottom || !composerFocused
 
@@ -627,6 +634,12 @@ class ChatViewModel(
         dictation.clearError()
     }
 
+    /** Puts away the failed action's banner, leaving why dictation stopped. */
+    fun dismissActionError() = local.update { it.copy(error = null) }
+
+    /** Puts away why dictation stopped, leaving a failed action's banner. */
+    fun dismissDictationError() = dictation.clearError()
+
     /** Puts away the failed send's line above the composer. */
     fun dismissLastError() = session.update { it.copy(lastError = null) }
 
@@ -759,7 +772,9 @@ class ChatViewModel(
                         modelDraft = outgoing?.let { sent -> ComposerModel.restoring(it.modelDraft, sent, sendCount == sendId) } ?: it.modelDraft,
                     )
                 }
-                local.update { it.copy(sending = false, error = error.readable()) }
+                // A send that failed after it began is already the chat's one error banner.
+                val shown = ComposerRules.sendFailureNotice(session.value.lastError, error.readable())
+                local.update { it.copy(sending = false, error = shown) }
             }
         }
     }
