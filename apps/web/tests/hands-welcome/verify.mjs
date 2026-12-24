@@ -1397,6 +1397,13 @@ for (const pass of ["light", "dark", "reduced"].filter((p) => !only[0] || only.i
       await shot(`60-voice-local-${model}`, expected, ["Cloud", "cloud", "Skip", ...refuse]);
       if ((await dialog.locator("[data-speech-model]").count()) !== 3)
         failures.push(`voice local ${model} ${pass} ${width}: not three models listed`);
+      const first = dialog.locator("[data-speech-model]").first();
+      if (
+        (await first.getAttribute("data-speech-model")) !== "parakeet-v3" ||
+        (await dialog.locator('[data-mark="recommended"]').count()) !== 1 ||
+        !(await first.locator('[data-mark="recommended"]').count())
+      )
+        failures.push(`voice local ${model} ${pass} ${width}: Parakeet is not the one recommended`);
       if (
         model === "failed" &&
         !(await row.locator(".text-error-foreground", { hasText: LOCAL_NOT_PUBLISHED }).count())
@@ -1409,6 +1416,15 @@ for (const pass of ["light", "dark", "reduced"].filter((p) => !only[0] || only.i
         await shot(`60-voice-local-in-use`, ["In use"], ["Download"]);
       }
     }
+    // A Mac with too little memory: Apple speech carries the mark, and the reason is said.
+    await open("configured", "&perm=3&localmodel=absent&localadvice=low_memory");
+    await toReview();
+    await dialog.locator('[data-return="change-voice"]').click();
+    await dialog
+      .locator('[data-speech-model="apple-on-device"] [data-mark="recommended"]')
+      .waitFor();
+    await dialog.locator('[data-speech-model="parakeet-v3"]').scrollIntoViewIfNeeded();
+    await shot("61-voice-local-low-memory", ["Recommended", "at least 16 GB of memory"]);
     // Voice permission rows on the welcome page (1955, M3-02): a row stays once listed and says
     // what macOS allows, apart from whether the microphone is open or has no input.
     const voiceStatus = (name) =>

@@ -114,6 +114,7 @@ struct AgentTests {
       gestures(folder)
       labelsAndChords(folder)
       lostTapReleases()
+      localSpeech()
     }
     print("Agent mode checks passed (\(checks) checks)")
   }
@@ -2410,6 +2411,125 @@ struct AgentTests {
       && AgentTyping.overdue(elapsed: loopMs / 1000 + 0.001, plan: plan),
            "the loop stops once the plan's worst case is spent, before the tail")
   }
+
+  /// A model that loads when asked and answers when the test says, in place of the real one.
+  final class FakeModel: LoadedSpeechBackend {
+    final class Segment: SpeechSegment {
+      let queue: DispatchQueue, events: SpeechSegmentEvents, after: Double
+      init(_ queue: DispatchQueue, _ events: SpeechSegmentEvents, after: Double) {
+        self.queue = queue
+        self.events = events
+        self.after = after
+      }
+      func append(_ buffer: AVAudioPCMBuffer) {}
+      func endAudio() {
+        if after < 0 { queue.async { [events] in events.failed(false) }; return }
+        queue.asyncAfter(deadline: .now() + after) { [events] in events.result("open notes", true) }
+      }
+      func cancel() {}
+    }
+    let id = "parakeet-v3"
+    var ready = true
+    let finalLimit = 6.0
+    /// The load fails while a segment is open, as when a model file is damaged.
+    var failsLoading = false
+    var onFailed: (() -> Void)?
+    var prepared = 0, opened = 0
+    func prepare() { prepared += 1 }
+    func segment(on queue: DispatchQueue, preroll: [AVAudioPCMBuffer], events: SpeechSegmentEvents) -> SpeechSegment? {
+      opened += 1
+      return Segment(queue, events, after: failsLoading ? -1 : 2.3)
+    }
+  }
+
+  /// The local model chosen at hello, over the helper's real request path. No microphone: the
+  /// listener takes a generated tone.
+  @MainActor static func localSpeech() {
+    func until(_ what: String, _ seconds: Double = 8, _ condition: () -> Bool) {
+      let end = Date().addingTimeInterval(seconds)
+      while !condition(), Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+      expect(condition(), "timed out waiting: " + what)
+    }
+    let status = LiveAgentSpeech.speechStatus
+    LiveAgentSpeech.speechStatus = { .denied }
+    var pair: [Int32] = [0, 0]
+    expect(socketpair(AF_UNIX, SOCK_STREAM, 0, &pair) == 0, "local speech socket pair")
+    _ = fcntl(pair[1], F_SETFL, O_NONBLOCK)
+    let model = FakeModel()
+    let controller = AgentController(channel: AgentChannel(descriptor: pair[0]))
+    controller.makeLocalSpeech = { _ in model }
+    controller.begin()
+    var text = ""
+    let count = { (word: String) -> Int in
+      var bytes = [UInt8](repeating: 0, count: 65536)
+      while case let read = recv(pair[1], &bytes, bytes.count, 0), read > 0 {
+        text += String(decoding: bytes[..<read], as: UTF8.self)
+      }
+      return text.components(separatedBy: word).count - 1
+    }
+    let hello = #"{"id":1,"op":"hello","version":\#(AgentWire.version),"mode":"guide","speechBackend":"parakeet-v3","speechModel":"/model"}"# + "\n"
+    _ = hello.withCString { Darwin.send(pair[1], $0, strlen($0), 0) }
+    until("hello") { count("\"capabilities\"") == 1 }
+    expect(model.prepared == 0 && LiveAgentSpeech.chosen === model && LiveAgentSpeech.fallback == nil,
+           "hello, all a settings probe sends, never loads the model")
+
+    // A final 2.3 s after the audio ended still counts with the local model, and only with it.
+    expect(AppleSpeechBackend().finalLimit == 2 && LiveAgentSpeech.finalLimit == 6, "only the local model may answer late")
+    let format = AVAudioFormat(standardFormatWithSampleRate: 16000, channels: 1)!
+    LiveAgentSpeech.fixtureAudio = (0..<16).map { index in
+      let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 1024)!
+      buffer.frameLength = 1024
+      for i in 0..<1024 { buffer.floatChannelData![0][i] = index < 7 ? 0 : Float(sin(Double(i) * 0.3)) * 0.3 }
+      return buffer
+    }
+    let listener = LiveAgentSpeech()
+    var finals: [String] = []
+    listener.onFinal = { _, _, words, _ in finals.append(words) }
+    listener.start()
+    expect(model.prepared == 1, "listening loads the model")
+    until("a late final") { !finals.isEmpty }
+    expect(finals == ["open notes"], "a final 2.3 s late is delivered: \(finals)")
+
+    // The load fails after hello: said once, and Apple's recognizer has the next utterance.
+    model.onFailed?()
+    model.onFailed?()
+    listener.chosenFailed()
+    until("Apple's recognizer takes over") { listener.queue.sync { listener.backend === listener.apple } }
+    RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+    expect(count("\"speechFallback\"") == 1 && count("\"model_failed\"") == 1 && LiveAgentSpeech.usesApple,
+           "one fallback event after hello: \(text)")
+    expect(LiveAgentSpeech.finalLimit == 2, "Apple's timing is back with it")
+    listener.stop()
+
+    // The load fails while a voice check hears its first words: the check goes on listening.
+    let broken = FakeModel()
+    broken.failsLoading = true
+    LiveAgentSpeech.choose(broken)
+    LiveAgentSpeech.speechStatus = { .authorized }
+    let check = AgentVoiceCheck(inline: "silent")
+    var signals: [String] = [], ended = false
+    check.onSignal = { if let signal = $0 as? String { signals.append(signal) } }
+    check.show { ended = true }
+    until("the check hears its first words") { broken.opened == 1 }
+    // Without a recognizer on this Mac the check ends with that reason instead.
+    let recognizer = LiveAgentSpeech.appleReady
+    LiveAgentSpeech.fallBack("model_failed")
+    check.chosenFailed()
+    RunLoop.main.run(until: Date().addingTimeInterval(1.5))
+    expect(ended == !recognizer && !signals.contains("missed"), "a failed model never ends a voice check as missed: \(signals)")
+    check.finish()
+    LiveAgentSpeech.fixtureAudio = nil
+    LiveAgentSpeech.onFallback = nil
+    LiveAgentSpeech.choose(nil)
+    LiveAgentSpeech.speechStatus = status
+    localSpeechController = controller
+
+    expect(AgentRules.overtaken(spokeUntil: 10, typedAt: 11) && !AgentRules.overtaken(spokeUntil: 12, typedAt: 11)
+      && !AgentRules.overtaken(spokeUntil: 10, typedAt: nil) && !AgentRules.overtaken(spokeUntil: nil, typedAt: 11),
+           "late words never replace a request typed after them")
+  }
+  /// Kept: a controller that goes away closes its channel, which ends this process.
+  @MainActor static var localSpeechController: AgentController?
 
   static func speech() {
     // The local model decodes the growing clip. These are decodes measured on generated clips.

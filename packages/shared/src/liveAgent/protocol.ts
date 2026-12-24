@@ -5377,6 +5377,11 @@ export interface LiveAgentPermissionReport {
    */
   readonly speechBackup?: boolean;
   /**
+   * The helper has `localSpeech`, so the local speech model may be offered. Absent when it was built
+   * without the engine and from an older desktop.
+   */
+  readonly localSpeech?: boolean;
+  /**
    * What this Mac's System Settings calls the list behind `accessibility`: macOS 27 and later say
    * Device Control and Data Access, older macOS Accessibility. Absent from an older desktop.
    */

@@ -331,6 +331,19 @@ Otherwise it asks for a model or for access first. Nothing opens Settings.
    **Also speak replies** is off by default. Your screen model, spoken replies
    and composer dictation are separate choices.
 
+   **NVIDIA Parakeet** is a second choice that runs on this Mac. It appears
+   only on a Mac with Apple silicon, in builds of the app that can run it. Setup and
+   Settings mark one of the two as **Recommended**: Parakeet on a Mac with at
+   least 16 GB of memory whose first system language it knows (25 European
+   languages, English included), otherwise **On this Mac**. The mark never
+   changes your choice. Select **Download** to get the model once, about
+   672 MB, then choose it. Persi downloads it from
+   [our copy](https://github.com/anton-abyzov/persi-models), or from the
+   original on Hugging Face when our copy cannot be reached, and uses a file
+   only after checking its SHA-256. Your audio does not leave this Mac.
+   Parakeet needs only Microphone. **Speech Recognition** is then optional: it
+   lets Apple speech take over if the model cannot run.
+
    **GPT-Live Transcribe** is optional. After you agree, OpenAI receives
    microphone audio for spoken requests, including commands and text you
    dictate. It [costs $0.017 per minute](https://developers.openai.com/api/docs/models/gpt-live-transcribe)
@@ -1082,7 +1095,8 @@ On first start, allow **Device Control and Data Access** (called
 You can type a request as soon as those permissions are ready. Starting from
 the menu or sidebar leaves the mic off. Starting with voice in setup or
 using the talk shortcut turns it on for this and later requests. Allow
-**Microphone** for voice and **Speech Recognition** for Apple speech.
+**Microphone** for voice and **Speech Recognition** for Apple speech. With
+NVIDIA Parakeet, Speech Recognition is only a backup and optional.
 Select **Keep typing** to continue without voice. Revoking a required voice
 permission turns off listening and keeps typed commands available. Losing screen,
 required control or the key watch ends the session.
@@ -1182,7 +1196,8 @@ as on a Mac, and any change asks you to agree again.
 - **Speech to text** runs on this PC by default, with an on-device speech
   model. Persi downloads the model once, about 672 MB, when you set up
   voice. Your audio does not leave this PC. Until the download finishes,
-  type your requests, or choose the cloud choice below.
+  type your requests, or choose the cloud choice below. The model comes from
+  the same place as on a Mac.
 - **OpenAI transcription (GPT-Live Transcribe)** is optional and works as
   described in [Set it up](#set-it-up), with the on-device model in place
   of Apple speech. After you agree, OpenAI receives microphone audio for

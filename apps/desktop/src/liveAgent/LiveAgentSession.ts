@@ -44,6 +44,7 @@ import {
   LIVE_AGENT_PLAN_VOICE,
   LIVE_AGENT_PLAN_VOICE_AUDIO_RECIPIENT,
   LIVE_AGENT_LOCAL_SPEECH,
+  LIVE_AGENT_LOCAL_SPEECH_BACKEND,
   LIVE_AGENT_PERMISSION_NAMES,
   LIVE_AGENT_PROTOCOL_VERSION,
   LIVE_AGENT_REVEAL_PERMISSIONS,
@@ -442,6 +443,8 @@ interface Live {
   afterFinal: HelperEvent[] | null;
   /** The local model folder sent in hello, where a model that failed to load is marked. */
   speechModel: string | null;
+  /** The local model's fallback told between hello and start; the loop shows its note. */
+  localFallback: HelperEvent | null;
   /** Ends the start's short wait for the first speech secret. */
   speechWait: (() => void) | null;
   /** The first speech secret while it is on its way: true once the helper took it. */
@@ -521,7 +524,8 @@ export class LiveAgentSessions {
   readonly #wallNow: () => number;
   readonly #after: (ms: number, run: () => void) => () => void;
   readonly #cloudSpeech: boolean;
-  readonly #localSpeech: boolean;
+  /** False too once a hello showed that this app's helper was built without the engine. */
+  #localSpeech: boolean;
   readonly #liveVoice: boolean;
   readonly #planVoice: boolean;
   /**
@@ -1088,6 +1092,7 @@ export class LiveAgentSessions {
       voiceUtterance: 0,
       afterFinal: null,
       speechModel: null,
+      localFallback: null,
       speechWait: null,
       firstKey: null,
       listenHold: null,
@@ -1134,6 +1139,8 @@ export class LiveAgentSessions {
       ...(this.#deps.rehearsal ? { hasRehearsal: true } : {}),
       // This helper keeps Speech Recognition only as OpenAI's backup, never a gate.
       ...(capabilities.includes("speechBackup") ? { speechBackup: true } : {}),
+      // The page offers the local model only where this desktop and its helper can both run it.
+      ...(this.#localSpeech && capabilities.includes("localSpeech") ? { localSpeech: true } : {}),
       // The name this Mac's System Settings gives the Act list, so the page can point at it.
       ...(this.#platform === "macos" && typeof process.getSystemVersion === "function"
         ? { controlList: screenShareControlListFor(process.getSystemVersion()) }
@@ -1320,6 +1327,12 @@ export class LiveAgentSessions {
       return false;
     live.permissions = reply.permissions;
     live.capabilities = reply.capabilities;
+    // Only hello names the capabilities, so the first one may have asked for the local model. The
+    // helper then says `not_built` itself; no later hello asks again.
+    if (this.#platform === "macos" && !reply.capabilities.includes("localSpeech")) {
+      this.#localSpeech = false;
+      if (live.speech === "parakeet-v3") live.speech = "apple";
+    }
     // GPT-Live needs the helper to stream and play audio: without it no audio leaves this Mac.
     if (live.speech === "openai-live" && !reply.capabilities.includes("liveVoice")) {
       live.speech = "apple";
@@ -1719,6 +1732,8 @@ export class LiveAgentSessions {
         if (live.loop && live.voice) this.#voiceEvent(live, live.loop, live.voice, event);
         else if (live.loop) live.loop.handle(event);
         else if (live.early && live.early.length < MAX_EARLY_EVENTS) live.early.push(event);
+        else if (event.event === "speechFallback" && event.from === LIVE_AGENT_LOCAL_SPEECH_BACKEND)
+          live.localFallback = event;
     }
   }
 
@@ -1948,7 +1963,7 @@ export class LiveAgentSessions {
       });
       if (live.halted) return;
     }
-    live.early = [];
+    live.early = live.localFallback ? [live.localFallback] : [];
     const started = await this.#startHelper(live, pipe, grant);
     if (live.halted) return;
     if (!started) return this.#stop(live);

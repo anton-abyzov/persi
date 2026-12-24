@@ -65,7 +65,7 @@ Each license text is in its repository's `LICENSE` or `COPYING` file; the Apache
 
 With the user's consent, the app downloads this model when the user chooses local speech. It is not distributed with Persi and keeps its own terms:
 
-- NVIDIA [Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) (`nvidia/parakeet-tdt-0.6b-v3`), by NVIDIA, under the [Creative Commons Attribution 4.0 International License](https://creativecommons.org/licenses/by/4.0/) (CC BY 4.0). The app uses a changed form: the ONNX int8 conversion published by the sherpa-onnx project, `huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8`, at revision `47ae16ffe8296c615b38407145d645adf5f9e8c0`.
+- NVIDIA [Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) (`nvidia/parakeet-tdt-0.6b-v3`), by NVIDIA, under the [Creative Commons Attribution 4.0 International License](https://creativecommons.org/licenses/by/4.0/) (CC BY 4.0). The app uses a changed form: the ONNX int8 conversion published by the sherpa-onnx project, `huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8`, at revision `47ae16ffe8296c615b38407145d645adf5f9e8c0`. The app downloads those files from our copy, the release `parakeet-tdt-0.6b-v3-int8` of [`anton-abyzov/persi-models`](https://github.com/anton-abyzov/persi-models), which is unchanged from that revision and carries the same license and attribution, and from the original when our copy cannot serve them.
 
 ## Persi Jarvis on Windows
 

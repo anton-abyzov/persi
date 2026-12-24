@@ -7287,6 +7287,8 @@ function helperWire(
     readonly stopOnCancel?: HelperEvent;
     /** What `hello` offers beyond capture and recordable. */
     readonly capabilities?: readonly LiveAgentCapability[];
+    /** An event in the same write as the `hello` reply, before the desktop asks to start. */
+    readonly afterHello?: HelperEvent;
   } = {},
 ) {
   const received: HelperRequest[] = [];
@@ -7306,6 +7308,7 @@ function helperWire(
               "listen",
               ...(helper.capabilities ?? []),
             ]),
+            helper.afterHello,
           );
         if (request.op === "listen") reply({ id: request.id, op: "listen", listening: request.on });
         if (request.op === "recordable")
@@ -9950,8 +9953,9 @@ describe("a session on this Mac", () => {
       localSpeech: boolean,
       afterStart?: HelperEvent,
       permissions: LiveAgentPermissions = granted,
+      helper: Parameters<typeof helperWire>[3] = { capabilities: ["localSpeech"] },
     ) => {
-      wire = helperWire(cancel.promise, afterStart, permissions);
+      wire = helperWire(cancel.promise, afterStart, permissions, helper);
       child.stdio[3] = wire.socket;
       vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
       const sessions = new LiveAgentSessions({
@@ -10067,7 +10071,8 @@ describe("a session on this Mac", () => {
       cancel.resolve();
       await flush();
       child.emit("close", 0);
-      await reading.catch(() => undefined);
+      // Settings offers the local model from this report.
+      expect(await reading).toMatchObject({ ok: true, value: { localSpeech: true } });
     });
 
     it("marks a model that failed to load, says so once, and keeps listening on this Mac", async () => {
@@ -10109,6 +10114,61 @@ describe("a session on this Mac", () => {
       expect(sessions.running).toBe(true);
       sessions.stop();
       cancel.resolve();
+    });
+
+    it("shows one note for a model that failed between hello and start", async () => {
+      const failed = {
+        event: "speechFallback",
+        from: "parakeet-v3",
+        reason: "model_failed",
+      } as const;
+      // The helper may say it again once the session runs: still one note.
+      const sessions = await begin(true, failed, granted, {
+        capabilities: ["localSpeech"],
+        afterHello: failed,
+      });
+      const labels = wire.received.flatMap((request) =>
+        request.op === "state" && request.label ? [request.label] : [],
+      );
+      expect(labels).toEqual([speechFallbackText("model_failed")]);
+      sessions.stop();
+      cancel.resolve();
+    });
+
+    it("shows the note when the model failed before start and the helper never repeats it", async () => {
+      const sessions = await begin(true, undefined, granted, {
+        capabilities: ["localSpeech"],
+        afterHello: { event: "speechFallback", from: "parakeet-v3", reason: "model_failed" },
+      });
+      const labels = wire.received.flatMap((request) =>
+        request.op === "state" && request.label ? [request.label] : [],
+      );
+      expect(labels).toEqual([speechFallbackText("model_failed")]);
+      sessions.stop();
+      cancel.resolve();
+    });
+
+    it("stops asking for the local model once a helper shows it was built without it", async () => {
+      const next = async () => {
+        cancel.resolve();
+        await flush();
+        child.emit("close", 0);
+        await flush();
+        cancel = Promise.withResolvers<void>();
+      };
+      const sessions = await begin(true, undefined, granted, {});
+      expect(hello()).toMatchObject({ speechBackend: "parakeet-v3" });
+      expect(sessions.running).toBe(true);
+      sessions.stop();
+      await next();
+      wire = helperWire(cancel.promise, undefined, granted, {});
+      child.stdio[3] = wire.socket;
+      const reading = sessions.permissions();
+      await flush();
+      expect(Object.hasOwn(hello(), "speechBackend")).toBe(false);
+      await next();
+      expect(await reading).toMatchObject({ ok: true });
+      expect((await reading) as object).not.toHaveProperty("value.localSpeech");
     });
 
     it("asks for Speech Recognition when the recognizer on this Mac may not take over", async () => {
