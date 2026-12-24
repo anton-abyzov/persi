@@ -1,4 +1,5 @@
 //! Asking a person at the machine: which polkit action, what it says, and what an answer means.
+use crate::session::Snapshot;
 use serde::Deserialize;
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
@@ -99,9 +100,59 @@ pub fn second(authorized: bool) -> Outcome {
     }
 }
 
+/// Whether a question asked at `asked` (`Snapshot::generation`) still counts. It is only asked on the
+/// user's unlocked desktop, so every change since then was a lock or a switch, also one that is over.
+pub fn stands(asked: u64, now: &Snapshot) -> bool {
+    now.generation == asked && now.reading.user_unlocked()
+}
+
+/// What an answer is worth. One that comes after its question was taken back approves nothing.
+pub fn settle(outcome: Outcome, stands: bool) -> Outcome {
+    match outcome {
+        Outcome::Approved if !stands => Outcome::Denied,
+        other => other,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::session::{read, tests::facts};
+
+    #[test]
+    fn a_question_does_not_outlive_a_lock_or_a_switch() {
+        let desktop = |locked| read(Some(&facts(1000, "user", locked)), Some("tty2"), 1000);
+        let mut seat = Snapshot::default();
+        assert!(!stands(seat.generation, &seat), "nobody is there");
+        seat.update(desktop(false));
+        let asked = seat.generation;
+        assert!(!seat.update(desktop(false)));
+        assert!(stands(asked, &seat));
+        let elsewhere = [
+            desktop(true),
+            read(Some(&facts(1001, "user", false)), Some("tty2"), 1000),
+            read(None, Some("tty3"), 1000),
+        ];
+        for other in elsewhere {
+            let mut seat = seat.clone();
+            seat.update(other);
+            assert!(!stands(asked, &seat));
+            assert!(!stands(seat.generation, &seat), "nor can one be asked");
+            seat.update(desktop(false));
+            assert!(!stands(asked, &seat), "coming back does not revive it");
+            assert!(stands(seat.generation, &seat));
+        }
+    }
+
+    #[test]
+    fn a_late_approval_is_a_denial() {
+        assert_eq!(settle(Outcome::Approved, true), Outcome::Approved);
+        for outcome in [Outcome::Approved, Outcome::Denied] {
+            assert_eq!(settle(outcome, false), Outcome::Denied);
+        }
+        assert_eq!(settle(Outcome::Unavailable, false), Outcome::Unavailable);
+        assert_eq!(settle(Outcome::Silent, false), Outcome::Silent);
+    }
 
     #[test]
     fn a_silent_approval_is_never_an_approval() {
