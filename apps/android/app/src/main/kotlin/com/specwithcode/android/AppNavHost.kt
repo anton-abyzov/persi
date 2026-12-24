@@ -296,6 +296,7 @@ fun AppNavHost(app: AppViewModel, versionName: String, versionCode: Int, onPushP
                     onMachines = { nav.popBackStack() },
                     onAccount = { nav.navigate(SettingsRoute) },
                     approvalFirst = route.approvalFirst,
+                    onRemove = app::removeMachine,
                     allowCard = { machine -> if (!session.isSample) AllowDeviceCard(machine, model.engine) },
                     extra = { machine ->
                         MachineDevicesCard(machine, state) { nav.navigate(DeviceViewerRoute(machine.id, it.id)) }

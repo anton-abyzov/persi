@@ -69,6 +69,9 @@ class AppGraph(context: Context) {
     }
     val registry = MachineRegistry(File(appContext.filesDir, "machines.json"))
 
+    /** Unsent chat text, kept out of backups as it can hold pasted secrets. */
+    val draftStore = ComposerDraftStore(File(appContext.noBackupFilesDir, "composer-drafts.json"))
+
     val connectConfig: ConnectConfig = ConnectConfig.resolve(
         BuildConfig.CONNECT_PUBLISHABLE_KEY,
         BuildConfig.CONNECT_RELAY_URL,
@@ -117,7 +120,12 @@ class AppGraph(context: Context) {
                 ),
                 subjects = PrefsSubjectStore(appContext),
                 flags = com.specwithcode.android.app.connect.PrefsConnectFlagStore(appContext),
-                onSignedOut = { AgentAlerts.clearAll(appContext) },
+                onSignedOut = {
+                    AgentAlerts.clearAll(appContext)
+                    // Also with no screen open (this phone removed while in the background); an open
+                    // app forgets the drafts in memory when the session ends.
+                    draftStore.save(emptyMap())
+                },
             ),
         )
     }
@@ -182,7 +190,7 @@ class MainActivity : ComponentActivity() {
     private val app: AppViewModel by viewModels {
         viewModelFactory {
             initializer {
-                AppViewModel(graph.sessions, graph.settings, graph.connect, draftStore = ComposerDraftStore(File(applicationContext.noBackupFilesDir, "composer-drafts.json")))
+                AppViewModel(graph.sessions, graph.settings, graph.connect, draftStore = graph.draftStore)
             }
         }
     }

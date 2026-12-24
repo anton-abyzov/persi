@@ -129,6 +129,8 @@ fun MachineDetailScreen(
     allowCard: @Composable (MachineSummary) -> Unit = {},
     /** Shown after Team rules, e.g. the machine's devices. */
     extra: @Composable (MachineSummary) -> Unit = {},
+    /** Unpairs the machine; the app also forgets its unsent drafts. */
+    onRemove: (String) -> Unit = engine::removeMachine,
 ) {
     val scope = rememberCoroutineScope()
     var error by remember { mutableStateOf<String?>(null) }
@@ -232,7 +234,7 @@ fun MachineDetailScreen(
             title = { Text("Remove ${machine.displayName}?") },
             text = { Text("This phone forgets the machine and its pairing. Persi keeps running on it, and you can pair again later.") },
             confirmButton = {
-                TextButton(onClick = { confirmRemove = false; engine.removeMachine(machine.id); onBack() }, modifier = Modifier.testTag("machine.remove.confirm")) {
+                TextButton(onClick = { confirmRemove = false; onRemove(machine.id); onBack() }, modifier = Modifier.testTag("machine.remove.confirm")) {
                     Text("Remove machine", color = Weave.colors.fail)
                 }
             },
