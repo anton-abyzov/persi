@@ -4107,7 +4107,7 @@ export const LIVE_AGENT_CLOUD_SPEECH: boolean = true;
  * recognizer on this Mac on the same generated speech; when false the choice is not shown and a
  * saved choice reads as `apple`.
  */
-export const LIVE_AGENT_LOCAL_SPEECH: boolean = false;
+export const LIVE_AGENT_LOCAL_SPEECH: boolean = true;
 /** The backend id of the local model, also the model id of the download. */
 export const LIVE_AGENT_LOCAL_SPEECH_BACKEND = "parakeet-v3";
 

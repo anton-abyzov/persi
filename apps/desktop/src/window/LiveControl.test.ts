@@ -181,10 +181,9 @@ describe("Live Control in the main process", () => {
     expect(notify).not.toHaveBeenCalled();
   });
 
-  it("builds the development helper without local speech while the feature is off", async () => {
+  it("builds the development helper without local speech until its library is staged", async () => {
     const previous = process.env.PERSI_LOCAL_SPEECH_BUILD;
     delete process.env.PERSI_LOCAL_SPEECH_BUILD;
-    readFile.mockClear();
     let args: string[] = [];
     execFile.mockImplementationOnce((_file, built: string[], _options, done) => {
       args = built;
@@ -198,8 +197,6 @@ describe("Live Control in the main process", () => {
     expect(args).toContain("swiftc");
     expect(args).not.toContain("LIVE_LOCAL_SPEECH");
     expect(args.some((arg) => arg.includes("local-speech") || arg.endsWith(".a"))).toBe(false);
-    // A library staged for a developer build is never even read.
-    expect(readFile).not.toHaveBeenCalled();
     expect(spawn).toHaveBeenCalledTimes(1);
     child.emit("close", 0);
   });

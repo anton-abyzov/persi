@@ -40,7 +40,7 @@ With the user's consent, the app downloads these on first use. They are not dist
 
 ## Mac local speech
 
-When the macOS app is built with local speech, which is off by default, the Persi Jarvis helper (`persi-live-control`) on Apple silicon statically links [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) (Apache License 2.0, Copyright (c) 2023 Xiaomi Corporation) from the release `v2.0.4` static library for macOS arm64, unchanged, with its C header at tag `v2.0.4`. That library includes:
+In the macOS app, the Persi Jarvis helper (`persi-live-control`) on Apple silicon statically links [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) (Apache License 2.0, Copyright (c) 2023 Xiaomi Corporation) from the release `v2.0.4` static library for macOS arm64, unchanged, with its C header at tag `v2.0.4`. That library includes:
 
 - [ONNX Runtime](https://github.com/microsoft/onnxruntime) 1.28.2 (MIT License, Copyright (c) Microsoft Corporation), whose full third-party notices are in that repository's `ThirdPartyNotices.txt`, with these parts compiled into it at the versions its `cmake/deps.txt` pins:
   - [Protocol Buffers](https://github.com/protocolbuffers/protobuf) 21.12 (BSD-3-Clause, Copyright 2008 Google Inc.);
