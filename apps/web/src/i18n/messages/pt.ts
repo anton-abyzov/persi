@@ -5,6 +5,74 @@ import type { Messages } from "./en";
  * provider, "fallback" for fallback. Both machine nouns (Mac, computador) are masculine.
  */
 export const pt: Messages = {
+  "Control of {machine} from this device has ended. At {machine}, unlocked, request control from here and choose Always allow with Can unlock ticked.":
+    "O controle de {machine} por este dispositivo expirou. Com {machine} desbloqueado, solicite o controle daqui e escolha lá Sempre permitir com Pode desbloquear marcado.",
+  "Someone at {machine} must unlock it and turn on Can unlock for this device in Screen sharing settings.":
+    "Alguém precisa desbloquear {machine} no local e ativar Pode desbloquear para este dispositivo nos ajustes de compartilhamento de tela.",
+  "Someone at {machine} must unlock it and verify this device’s link.":
+    "Alguém precisa desbloquear {machine} no local e verificar o vínculo deste dispositivo.",
+  "Use the Persi desktop app. Someone at {machine} must unlock it and approve this device.":
+    "Use o aplicativo de desktop do Persi. Alguém precisa desbloquear {machine} no local e aprovar este dispositivo.",
+  "Someone at {machine} must unlock it and check this device in Settings > Machines > Screen sharing.":
+    "Alguém precisa desbloquear {machine} no local e verificar este dispositivo em Ajustes > Máquinas > Compartilhamento de tela.",
+  "Someone at {machine} must unlock it and approve control.":
+    "Alguém precisa desbloquear {machine} no local e aprovar o controle.",
+  "Someone must unlock this screen at {machine}.":
+    "É preciso desbloquear esta tela diretamente em {machine}.",
+  "Wait for {machine} to lock again, then retry.":
+    "Aguarde até que {machine} seja bloqueado novamente e tente de novo.",
+  "Someone at {machine} must check the control helper.":
+    "Alguém precisa verificar o auxiliar de controle em {machine}.",
+  "Control of {machine} is busy. Try again shortly.":
+    "O controle de {machine} está ocupado. Tente novamente em instantes.",
+  "Someone at {machine} must restore write access to the screen sharing file.":
+    "Alguém precisa restaurar a permissão de gravação no arquivo de compartilhamento de tela em {machine}.",
+  "Reconnect in the Persi desktop app to request lock-screen access to {machine}.":
+    "Reconecte-se no aplicativo de desktop do Persi para solicitar acesso à tela bloqueada de {machine}.",
+  "Remote unlock of {machine} works until {date}":
+    "O desbloqueio remoto de {machine} funciona até {date}",
+  "Less than 7 days left.": "Restam menos de 7 dias.",
+  "Keep screen sharing on and Persi connected.":
+    "Mantenha o compartilhamento de tela ativo e o Persi conectado.",
+  "Check that sharing settings can be read and saved.":
+    "Confira se é possível ler e salvar os ajustes de compartilhamento.",
+  "Allow Screen Recording for Persi.": "Permita a gravação de tela para o Persi.",
+  "Allow Persi in {permission}.": "Permita o Persi em {permission}.",
+  "Check lock screen support in the installed app.":
+    "Confira o suporte à tela bloqueada no app instalado.",
+  "Verify the link to {device}.": "Confira o vínculo com {device}.",
+  "Always allow viewing from {device}.": "Sempre permita a visualização de {device}.",
+  "Always allow control from {device}.": "Sempre permita o controle de {device}.",
+  "Turn on Can unlock for {device}.": "Ative “Pode desbloquear” para {device}.",
+  "Lock this Mac and test unlocking from {device}.":
+    "Bloqueie este Mac e tente desbloqueá-lo de {device}.",
+  "Check for Persi app updates.": "Verifique se há atualizações do app Persi.",
+  "Check for Persi service updates.": "Verifique se há atualizações do serviço Persi.",
+  "Keep this Mac plugged in.": "Mantenha este Mac na tomada.",
+  "Prevent automatic sleep on AC power.": "Impeça o repouso automático quando ligado à tomada.",
+  "Plan for local sign-in after a FileVault restart.":
+    "Planeje iniciar sessão localmente após reiniciar com FileVault.",
+  "Check when macOS updates can restart this Mac.":
+    "Confira quando as atualizações do macOS podem reiniciar este Mac.",
+  "Require a password immediately after locking.": "Exija a senha imediatamente após o bloqueio.",
+  "Up to date": "Atualizado",
+  Held: "Suspenso",
+  Failed: "Falha",
+  "Waiting for quiet": "Aguardando inatividade",
+  Unknown: "Desconhecido",
+  Pass: "Aprovado",
+  Review: "Revisar",
+  "Ready while away": "Tudo pronto para viajar",
+  "Remote unlock from {device} works until {date}":
+    "O desbloqueio remoto de {device} funciona até {date}",
+  "On this Mac: {step}": "Neste Mac: {step}",
+  "Since {date}": "Desde {date}",
+  "Last unlocked {date}": "Último desbloqueio em {date}",
+  "Until {date}": "Até {date}",
+  "Allowing control with this box unchecked removes any previous permission to unlock this Mac.":
+    "Se permitir o controle sem marcar esta opção, qualquer permissão anterior para desbloquear este Mac será revogada.",
+  "Persi couldn’t save Can unlock. Check this device in Screen sharing settings.":
+    "O Persi não conseguiu salvar a permissão de desbloqueio. Verifique o dispositivo nos ajustes de compartilhamento de tela.",
   "common.sentenceSpace": " ",
   "settings.language.title": "Idioma",
   "settings.language.description":

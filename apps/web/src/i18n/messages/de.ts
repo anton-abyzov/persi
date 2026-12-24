@@ -5,6 +5,74 @@ import type { Messages } from "./en";
  * "Fallback" for fallback. Both machine nouns (Mac, Rechner) are masculine.
  */
 export const de: Messages = {
+  "Control of {machine} from this device has ended. At {machine}, unlocked, request control from here and choose Always allow with Can unlock ticked.":
+    "Die Steuerung von {machine} über dieses Gerät ist abgelaufen. Lass {machine} vor Ort entsperren, fordere von hier die Steuerung an und wähle dort „Immer erlauben“ mit aktiviertem „Darf entsperren“.",
+  "Someone at {machine} must unlock it and turn on Can unlock for this device in Screen sharing settings.":
+    "Jemand vor Ort muss {machine} entsperren und in den Bildschirmfreigabe-Einstellungen „Darf entsperren“ für dieses Gerät aktivieren.",
+  "Someone at {machine} must unlock it and verify this device’s link.":
+    "Jemand vor Ort muss {machine} entsperren und die Verbindung mit diesem Gerät bestätigen.",
+  "Use the Persi desktop app. Someone at {machine} must unlock it and approve this device.":
+    "Verwende die Persi-Desktop-App. Jemand vor Ort muss {machine} entsperren und dieses Gerät zulassen.",
+  "Someone at {machine} must unlock it and check this device in Settings > Machines > Screen sharing.":
+    "Jemand vor Ort muss {machine} entsperren und dieses Gerät unter Einstellungen > Maschinen > Bildschirmfreigabe prüfen.",
+  "Someone at {machine} must unlock it and approve control.":
+    "Jemand vor Ort muss {machine} entsperren und die Steuerung erlauben.",
+  "Someone must unlock this screen at {machine}.":
+    "Dieser Bildschirm muss direkt an {machine} entsperrt werden.",
+  "Wait for {machine} to lock again, then retry.":
+    "Warte, bis {machine} wieder gesperrt ist, und versuche es erneut.",
+  "Someone at {machine} must check the control helper.":
+    "Jemand muss an {machine} das Hilfsprogramm für die Steuerung prüfen.",
+  "Control of {machine} is busy. Try again shortly.":
+    "Die Steuerung von {machine} ist belegt. Versuche es gleich erneut.",
+  "Someone at {machine} must restore write access to the screen sharing file.":
+    "Jemand muss an {machine} den Schreibzugriff auf die Bildschirmfreigabedatei wiederherstellen.",
+  "Reconnect in the Persi desktop app to request lock-screen access to {machine}.":
+    "Verbinde dich in der Persi-Desktop-App erneut, um Zugriff auf den Sperrbildschirm von {machine} anzufordern.",
+  "Remote unlock of {machine} works until {date}":
+    "Fernentsperrung von {machine} möglich bis {date}",
+  "Less than 7 days left.": "Weniger als 7 Tage übrig.",
+  "Keep screen sharing on and Persi connected.":
+    "Bildschirmfreigabe aktiviert und Persi verbunden lassen.",
+  "Check that sharing settings can be read and saved.":
+    "Prüfen, ob die Freigabeeinstellungen gelesen und gespeichert werden können.",
+  "Allow Screen Recording for Persi.": "Bildschirmaufnahme für Persi erlauben.",
+  "Allow Persi in {permission}.": "Persi unter „{permission}“ erlauben.",
+  "Check lock screen support in the installed app.":
+    "Sperrbildschirm-Unterstützung der installierten App prüfen.",
+  "Verify the link to {device}.": "Verknüpfung mit {device} prüfen.",
+  "Always allow viewing from {device}.": "Anzeige über {device} immer erlauben.",
+  "Always allow control from {device}.": "Steuerung über {device} immer erlauben.",
+  "Turn on Can unlock for {device}.": "„Kann entsperren“ für {device} aktivieren.",
+  "Lock this Mac and test unlocking from {device}.":
+    "Diesen Mac sperren und das Entsperren über {device} testen.",
+  "Check for Persi app updates.": "Nach Updates für die Persi-App suchen.",
+  "Check for Persi service updates.": "Nach Updates für den Persi-Dienst suchen.",
+  "Keep this Mac plugged in.": "Diesen Mac am Stromnetz lassen.",
+  "Prevent automatic sleep on AC power.": "Automatischen Ruhezustand im Netzbetrieb verhindern.",
+  "Plan for local sign-in after a FileVault restart.":
+    "Nach einem Neustart mit FileVault die Anmeldung vor Ort einplanen.",
+  "Check when macOS updates can restart this Mac.":
+    "Prüfen, wann macOS-Updates diesen Mac neu starten können.",
+  "Require a password immediately after locking.": "Passwort sofort nach dem Sperren verlangen.",
+  "Up to date": "Aktuell",
+  Held: "Zurückgestellt",
+  Failed: "Fehlgeschlagen",
+  "Waiting for quiet": "Wartet auf Leerlauf",
+  Unknown: "Unbekannt",
+  Pass: "Bestanden",
+  Review: "Prüfen",
+  "Ready while away": "Bereit für unterwegs",
+  "Remote unlock from {device} works until {date}":
+    "Fernentsperrung über {device} funktioniert bis {date}",
+  "On this Mac: {step}": "Auf diesem Mac: {step}",
+  "Since {date}": "Seit {date}",
+  "Last unlocked {date}": "Zuletzt entsperrt am {date}",
+  "Until {date}": "Bis {date}",
+  "Allowing control with this box unchecked removes any previous permission to unlock this Mac.":
+    "Wenn du die Steuerung ohne dieses Häkchen erlaubst, entziehst du die bisherige Berechtigung zum Entsperren dieses Mac.",
+  "Persi couldn’t save Can unlock. Check this device in Screen sharing settings.":
+    "Persi konnte die Berechtigung zum Entsperren nicht speichern. Prüfe das Gerät in den Einstellungen für die Bildschirmfreigabe.",
   "common.sentenceSpace": " ",
   "settings.language.title": "Sprache",
   "settings.language.description":

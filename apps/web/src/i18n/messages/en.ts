@@ -10,6 +10,70 @@ export type PluralMessage = Readonly<Partial<Record<Intl.LDMLPluralRule, string>
 export type Message = string | PluralMessage;
 
 export const en = {
+  "Control of {machine} from this device has ended. At {machine}, unlocked, request control from here and choose Always allow with Can unlock ticked.":
+    "Control of {machine} from this device has ended. At {machine}, unlocked, request control from here and choose Always allow with Can unlock ticked.",
+  "Someone at {machine} must unlock it and turn on Can unlock for this device in Screen sharing settings.":
+    "Someone at {machine} must unlock it and turn on Can unlock for this device in Screen sharing settings.",
+  "Someone at {machine} must unlock it and verify this device’s link.":
+    "Someone at {machine} must unlock it and verify this device’s link.",
+  "Use the Persi desktop app. Someone at {machine} must unlock it and approve this device.":
+    "Use the Persi desktop app. Someone at {machine} must unlock it and approve this device.",
+  "Someone at {machine} must unlock it and check this device in Settings > Machines > Screen sharing.":
+    "Someone at {machine} must unlock it and check this device in Settings > Machines > Screen sharing.",
+  "Someone at {machine} must unlock it and approve control.":
+    "Someone at {machine} must unlock it and approve control.",
+  "Someone must unlock this screen at {machine}.": "Someone must unlock this screen at {machine}.",
+  "Wait for {machine} to lock again, then retry.": "Wait for {machine} to lock again, then retry.",
+  "Someone at {machine} must check the control helper.":
+    "Someone at {machine} must check the control helper.",
+  "Control of {machine} is busy. Try again shortly.":
+    "Control of {machine} is busy. Try again shortly.",
+  "Someone at {machine} must restore write access to the screen sharing file.":
+    "Someone at {machine} must restore write access to the screen sharing file.",
+  "Reconnect in the Persi desktop app to request lock-screen access to {machine}.":
+    "Reconnect in the Persi desktop app to request lock-screen access to {machine}.",
+  "Remote unlock of {machine} works until {date}": "Remote unlock of {machine} works until {date}",
+  "Less than 7 days left.": "Less than 7 days left.",
+  "Keep screen sharing on and Persi connected.": "Keep screen sharing on and Persi connected.",
+  "Check that sharing settings can be read and saved.":
+    "Check that sharing settings can be read and saved.",
+  "Allow Screen Recording for Persi.": "Allow Screen Recording for Persi.",
+  "Allow Persi in {permission}.": "Allow Persi in {permission}.",
+  "Check lock screen support in the installed app.":
+    "Check lock screen support in the installed app.",
+  "Verify the link to {device}.": "Verify the link to {device}.",
+  "Always allow viewing from {device}.": "Always allow viewing from {device}.",
+  "Always allow control from {device}.": "Always allow control from {device}.",
+  "Turn on Can unlock for {device}.": "Turn on Can unlock for {device}.",
+  "Lock this Mac and test unlocking from {device}.":
+    "Lock this Mac and test unlocking from {device}.",
+  "Check for Persi app updates.": "Check for Persi app updates.",
+  "Check for Persi service updates.": "Check for Persi service updates.",
+  "Keep this Mac plugged in.": "Keep this Mac plugged in.",
+  "Prevent automatic sleep on AC power.": "Prevent automatic sleep on AC power.",
+  "Plan for local sign-in after a FileVault restart.":
+    "Plan for local sign-in after a FileVault restart.",
+  "Check when macOS updates can restart this Mac.":
+    "Check when macOS updates can restart this Mac.",
+  "Require a password immediately after locking.": "Require a password immediately after locking.",
+  "Up to date": "Up to date",
+  Held: "Held",
+  Failed: "Failed",
+  "Waiting for quiet": "Waiting for quiet",
+  Unknown: "Unknown",
+  Pass: "Pass",
+  Review: "Review",
+  "Ready while away": "Ready while away",
+  "Remote unlock from {device} works until {date}":
+    "Remote unlock from {device} works until {date}",
+  "On this Mac: {step}": "On this Mac: {step}",
+  "Since {date}": "Since {date}",
+  "Last unlocked {date}": "Last unlocked {date}",
+  "Until {date}": "Until {date}",
+  "Allowing control with this box unchecked removes any previous permission to unlock this Mac.":
+    "Allowing control with this box unchecked removes any previous permission to unlock this Mac.",
+  "Persi couldn’t save Can unlock. Check this device in Screen sharing settings.":
+    "Persi couldn’t save Can unlock. Check this device in Screen sharing settings.",
   // ── Language setting ──────────────────────────────────────
   /** Between two sentences of one message; Chinese full stops need no space. */
   "common.sentenceSpace": " ",

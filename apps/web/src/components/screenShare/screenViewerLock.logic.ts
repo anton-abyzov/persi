@@ -232,7 +232,7 @@ export const screenViewerLockWords = (
  * Under the placard: where unlocking from here is turned on, when the machine could take it but
  * not from this device yet (`lock_screen_available`). A browser tab is told it needs the app.
  */
-export const screenViewerLockHint = (model: ScreenViewerModel): string | null => {
+export const screenViewerLockHint = (model: ScreenViewerModel) => {
   const { phase } = model;
   if (
     phase.kind !== "live" ||

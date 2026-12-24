@@ -2,6 +2,72 @@ import type { Messages } from "./en";
 
 /** Korean. "스레드" for thread, "제공업체" for provider, "대체 모델" for fallback. */
 export const ko: Messages = {
+  "Control of {machine} from this device has ended. At {machine}, unlocked, request control from here and choose Always allow with Can unlock ticked.":
+    "이 기기에서 {machine}을 제어할 수 있는 기간이 끝났습니다. 현장에서 {machine}의 잠금을 해제한 뒤 여기서 제어를 요청하고 현장에서 잠금 해제 가능을 선택한 후 항상 허용을 누르세요.",
+  "Someone at {machine} must unlock it and turn on Can unlock for this device in Screen sharing settings.":
+    "현장에서 {machine}의 잠금을 해제하고 화면 공유 설정에서 이 기기의 잠금 해제 가능을 켜야 합니다.",
+  "Someone at {machine} must unlock it and verify this device’s link.":
+    "현장에서 {machine}의 잠금을 해제하고 이 기기의 연결을 확인해야 합니다.",
+  "Use the Persi desktop app. Someone at {machine} must unlock it and approve this device.":
+    "Persi 데스크톱 앱을 사용하세요. 현장에서 {machine}의 잠금을 해제하고 이 기기를 승인해야 합니다.",
+  "Someone at {machine} must unlock it and check this device in Settings > Machines > Screen sharing.":
+    "현장에서 {machine}의 잠금을 해제하고 설정 > 머신 > 화면 공유에서 이 기기를 확인해야 합니다.",
+  "Someone at {machine} must unlock it and approve control.":
+    "현장에서 {machine}의 잠금을 해제하고 제어를 승인해야 합니다.",
+  "Someone must unlock this screen at {machine}.":
+    "{machine}에서 직접 이 화면의 잠금을 해제해야 합니다.",
+  "Wait for {machine} to lock again, then retry.":
+    "{machine}이 다시 잠길 때까지 기다린 후 다시 시도하세요.",
+  "Someone at {machine} must check the control helper.":
+    "현장에서 {machine}의 제어 도우미를 확인해야 합니다.",
+  "Control of {machine} is busy. Try again shortly.":
+    "{machine}의 제어 기능이 사용 중입니다. 잠시 후 다시 시도하세요.",
+  "Someone at {machine} must restore write access to the screen sharing file.":
+    "현장에서 {machine}의 화면 공유 파일에 대한 쓰기 권한을 복구해야 합니다.",
+  "Reconnect in the Persi desktop app to request lock-screen access to {machine}.":
+    "Persi 데스크톱 앱에서 다시 연결하여 {machine}의 잠금 화면 접근을 요청하세요.",
+  "Remote unlock of {machine} works until {date}":
+    "{machine}의 원격 잠금 해제는 {date}까지 가능합니다",
+  "Less than 7 days left.": "7일 미만 남았습니다.",
+  "Keep screen sharing on and Persi connected.": "화면 공유와 Persi 연결을 유지하세요.",
+  "Check that sharing settings can be read and saved.":
+    "공유 설정을 읽고 저장할 수 있는지 확인하세요.",
+  "Allow Screen Recording for Persi.": "Persi의 화면 기록을 허용하세요.",
+  "Allow Persi in {permission}.": "{permission}에서 Persi를 허용하세요.",
+  "Check lock screen support in the installed app.": "설치된 앱의 잠금 화면 지원을 확인하세요.",
+  "Verify the link to {device}.": "{device} 연결을 확인하세요.",
+  "Always allow viewing from {device}.": "{device}에서 보기를 항상 허용하세요.",
+  "Always allow control from {device}.": "{device}에서 제어를 항상 허용하세요.",
+  "Turn on Can unlock for {device}.": "{device}의 잠금 해제 권한을 켜세요.",
+  "Lock this Mac and test unlocking from {device}.":
+    "이 Mac을 잠근 후 {device}에서 잠금 해제를 테스트하세요.",
+  "Check for Persi app updates.": "Persi 앱 업데이트를 확인하세요.",
+  "Check for Persi service updates.": "Persi 서비스 업데이트를 확인하세요.",
+  "Keep this Mac plugged in.": "이 Mac을 전원에 연결해 두세요.",
+  "Prevent automatic sleep on AC power.": "전원 연결 시 자동 잠자기를 끄세요.",
+  "Plan for local sign-in after a FileVault restart.":
+    "FileVault 사용 중 재시동 후 현장에서 로그인할 준비를 하세요.",
+  "Check when macOS updates can restart this Mac.":
+    "macOS 업데이트로 이 Mac이 언제 재시동될 수 있는지 확인하세요.",
+  "Require a password immediately after locking.": "잠금 즉시 암호를 요구하도록 설정하세요.",
+  "Up to date": "최신 상태",
+  Held: "보류됨",
+  Failed: "실패",
+  "Waiting for quiet": "유휴 상태 대기 중",
+  Unknown: "알 수 없음",
+  Pass: "통과",
+  Review: "확인 필요",
+  "Ready while away": "외출 전 확인",
+  "Remote unlock from {device} works until {date}":
+    "{device}에서 원격 잠금 해제 가능 기한은 {date}입니다",
+  "On this Mac: {step}": "이 Mac에서: {step}",
+  "Since {date}": "{date}부터",
+  "Last unlocked {date}": "마지막 잠금 해제: {date}",
+  "Until {date}": "{date}까지",
+  "Allowing control with this box unchecked removes any previous permission to unlock this Mac.":
+    "이 상자를 선택하지 않고 제어를 허용하면 이 Mac의 기존 잠금 해제 권한이 취소됩니다.",
+  "Persi couldn’t save Can unlock. Check this device in Screen sharing settings.":
+    "Persi에서 잠금 해제 권한을 저장하지 못했습니다. 화면 공유 설정에서 이 기기를 확인하세요.",
   "common.sentenceSpace": " ",
   "settings.language.title": "언어",
   "settings.language.description":

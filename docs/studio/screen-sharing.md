@@ -18,6 +18,20 @@ Screen sharing is off on every machine until a person turns it on at that machin
 There is no way to turn it on from another machine, from a thread, or from a settings file.
 Turning it off needs no authentication and ends a session that is running.
 
+## Before you travel
+
+Set up each device while someone is at the Mac. In the installed Persi app, verify the machine link, then request a view. At the unlocked Mac, choose **Always allow** and complete the code check. Request control from that same device. At the Mac, choose **Always allow** with **Can unlock** checked and authenticate. If control is already allowed, you can enable **Can unlock** for that device in Settings > Machines > Screen sharing. If control expired, request it again while the Mac is unlocked.
+
+Open **Ready while away** under that device on the Mac. The checks are read-only and stay on the Mac. An unknown result means Persi could not verify the setting. Check it locally before leaving.
+
+- **Sharing and storage.** Keep Persi running and connected with sharing on. It must be able to read and save grants. If a file cannot be opened, Persi preserves a sealed copy when possible. Try reopening Persi before turning sharing on again. If the file still cannot be read, authenticated setup can start a fresh list.
+- **Permissions and helper.** Allow Screen Recording and Accessibility in System Settings. Reopen Persi if macOS asks. The installed helper must support lock-screen control.
+- **Link and dates.** Check the device link and the end dates for viewing, control and unlocking. The earliest date limits unattended access. Viewing alone does not extend control or unlock. A warning appears with less than 7 days left. Remove revokes the device’s grants.
+- **Last unlock.** Lock the Mac and use the other device’s Unlock panel. Enter the Mac login password there. Persi does not save it. Confirm you can control the desktop, end the session and check that the Mac locks again. Repeat after changing grants.
+- **Updates.** Check the app and service separately. Resolve failures or holds and let pending work finish if an update is waiting for quiet. Test again after installation.
+- **Power and sleep.** Connect AC power and prevent automatic system sleep on AC. The display can sleep. Require the password immediately after locking.
+- **Restarts.** Check when automatic macOS installs could restart the Mac. Arrange local help after a restart. Persi cannot unlock FileVault before startup, sign in at the login window or switch users. Leave FileVault enabled.
+
 ## Set up a Mac from another device
 
 Only a person at the Mac can turn sharing on and grant macOS permissions. Another device can see

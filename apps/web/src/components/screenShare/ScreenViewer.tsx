@@ -21,7 +21,7 @@ import {
 } from "lucide-react";
 import { type FormEvent, type RefObject, useState } from "react";
 
-import { useLocale, useTx } from "../../i18n";
+import { useLocale, useT, useTx } from "../../i18n";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
@@ -31,6 +31,7 @@ import { ScreenViewerActions } from "./ScreenViewerActions";
 import { ScreenViewerLockPanel } from "./ScreenViewerLockPanel";
 import {
   screenViewerLockHint,
+  screenViewerRefusalHint,
   screenViewerUnlockExpiry,
   screenViewerLockInputReady,
   screenViewerOffersLeaveUnlocked,
@@ -270,6 +271,8 @@ export function ScreenViewerView({
   const locked = live && (phase.locked || atLock);
   const words = screenViewerPhaseWords(phase);
   const locale = useLocale();
+  const t = useT();
+  const refusal = screenViewerRefusalHint(model.control.why);
   const expiry = screenViewerUnlockExpiry(model, now);
   const lockHint = screenViewerLockHint(model);
   const relockWarning = screenViewerRelockWords(model);
@@ -429,14 +432,14 @@ export function ScreenViewerView({
           className={`shrink-0 border-b border-border px-4 py-1 text-xs ${expiry.warn ? "text-warning-foreground" : "text-muted-foreground"}`}
           role="status"
         >
-          {tx("Remote unlock of {machine} works until {date}", {
+          {t("Remote unlock of {machine} works until {date}", {
             machine,
             date: new Date(expiry.until).toLocaleString(locale, {
               dateStyle: "medium",
               timeStyle: "short",
             }),
           })}
-          {expiry.warn ? <> {tx("Less than 7 days left.")}</> : null}
+          {expiry.warn ? <> {t("Less than 7 days left.")}</> : null}
         </p>
       ) : null}
       {relockWarning ? (
@@ -533,7 +536,9 @@ export function ScreenViewerView({
           aria-live="polite"
           data-screen-control-note=""
         >
-          {tx(controlWords, { machine, permission, holder: control.holder ?? "" })}
+          {refusal
+            ? t(refusal, { machine })
+            : tx(controlWords, { machine, permission, holder: control.holder ?? "" })}
         </p>
       ) : null}
       {statsLine != null ? (
@@ -627,9 +632,7 @@ export function ScreenViewerView({
                     })}
                   </p>
                   {lockHint ? (
-                    <p className="mt-2 text-xs text-muted-foreground">
-                      {tx(lockHint, { machine })}
-                    </p>
+                    <p className="mt-2 text-xs text-muted-foreground">{t(lockHint, { machine })}</p>
                   ) : null}
                   {phase.kind === "needs_code" ? (
                     <CodeForm

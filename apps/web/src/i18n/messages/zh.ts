@@ -2,6 +2,64 @@ import type { Messages } from "./en";
 
 /** Simplified Chinese. "会话" for thread, "提供方" for provider, "备用模型" for fallback. */
 export const zh: Messages = {
+  "Control of {machine} from this device has ended. At {machine}, unlocked, request control from here and choose Always allow with Can unlock ticked.":
+    "此设备对 {machine} 的控制权限已到期。请在 {machine} 上解锁后，从这里请求控制，然后在该机上勾选“可解锁”并选择“始终允许”。",
+  "Someone at {machine} must unlock it and turn on Can unlock for this device in Screen sharing settings.":
+    "需要有人在 {machine} 上解锁，并在屏幕共享设置中为此设备启用“可解锁”。",
+  "Someone at {machine} must unlock it and verify this device’s link.":
+    "需要有人在 {machine} 上解锁并验证此设备的关联。",
+  "Use the Persi desktop app. Someone at {machine} must unlock it and approve this device.":
+    "请使用 Persi 桌面应用。需要有人在 {machine} 上解锁并批准此设备。",
+  "Someone at {machine} must unlock it and check this device in Settings > Machines > Screen sharing.":
+    "需要有人在 {machine} 上解锁，并在“设置 > 机器 > 屏幕共享”中检查此设备。",
+  "Someone at {machine} must unlock it and approve control.":
+    "需要有人在 {machine} 上解锁并批准控制请求。",
+  "Someone must unlock this screen at {machine}.": "需要有人在 {machine} 上解锁此屏幕。",
+  "Wait for {machine} to lock again, then retry.": "请等待 {machine} 再次锁定后重试。",
+  "Someone at {machine} must check the control helper.":
+    "需要有人在 {machine} 上检查控制辅助程序。",
+  "Control of {machine} is busy. Try again shortly.": "{machine} 的控制功能正忙。请稍后重试。",
+  "Someone at {machine} must restore write access to the screen sharing file.":
+    "需要有人在 {machine} 上恢复屏幕共享文件的写入权限。",
+  "Reconnect in the Persi desktop app to request lock-screen access to {machine}.":
+    "请在 Persi 桌面应用中重新连接，以请求访问 {machine} 的锁定屏幕。",
+  "Remote unlock of {machine} works until {date}": "可远程解锁 {machine}，有效期至 {date}",
+  "Less than 7 days left.": "剩余时间不足 7 天。",
+  "Keep screen sharing on and Persi connected.": "保持屏幕共享开启并保持 Persi 连接。",
+  "Check that sharing settings can be read and saved.": "检查能否读取和保存共享设置。",
+  "Allow Screen Recording for Persi.": "允许 Persi 录制屏幕。",
+  "Allow Persi in {permission}.": "在“{permission}”中允许 Persi。",
+  "Check lock screen support in the installed app.": "检查已安装的应用是否支持锁定屏幕。",
+  "Verify the link to {device}.": "验证与 {device} 的关联。",
+  "Always allow viewing from {device}.": "始终允许从 {device} 查看。",
+  "Always allow control from {device}.": "始终允许从 {device} 控制。",
+  "Turn on Can unlock for {device}.": "为 {device} 开启“允许解锁”。",
+  "Lock this Mac and test unlocking from {device}.": "锁定此 Mac，然后尝试从 {device} 解锁。",
+  "Check for Persi app updates.": "检查 Persi 应用更新。",
+  "Check for Persi service updates.": "检查 Persi 服务更新。",
+  "Keep this Mac plugged in.": "让此 Mac 保持接通电源。",
+  "Prevent automatic sleep on AC power.": "接通电源时防止自动睡眠。",
+  "Plan for local sign-in after a FileVault restart.":
+    "启用 FileVault 后，请安排在重启后于本机登录。",
+  "Check when macOS updates can restart this Mac.": "检查 macOS 更新何时可能重启此 Mac。",
+  "Require a password immediately after locking.": "锁定后立即要求输入密码。",
+  "Up to date": "已是最新",
+  Held: "已暂缓",
+  Failed: "失败",
+  "Waiting for quiet": "等待空闲",
+  Unknown: "未知",
+  Pass: "通过",
+  Review: "需检查",
+  "Ready while away": "外出准备",
+  "Remote unlock from {device} works until {date}": "从 {device} 远程解锁的有效期至 {date}",
+  "On this Mac: {step}": "在此 Mac 上：{step}",
+  "Since {date}": "自 {date} 起",
+  "Last unlocked {date}": "上次解锁：{date}",
+  "Until {date}": "截至 {date}",
+  "Allowing control with this box unchecked removes any previous permission to unlock this Mac.":
+    "不勾选此框就允许控制，将撤销此前授予的解锁此 Mac 的权限。",
+  "Persi couldn’t save Can unlock. Check this device in Screen sharing settings.":
+    "Persi 无法保存解锁权限。请在屏幕共享设置中检查此设备。",
   "common.sentenceSpace": "",
   "settings.language.title": "语言",
   "settings.language.description": "此设备上 Persi 的界面语言。部分页面仍为英文。",
