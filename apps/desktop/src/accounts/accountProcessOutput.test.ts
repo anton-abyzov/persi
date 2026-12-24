@@ -393,6 +393,89 @@ describe("an account process's error output", () => {
     }
   });
 
+  it("keeps split fields private across blank lines, hidden lines and flushes", () => {
+    const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "account-output-"));
+    dirs.push(dir);
+    const filePath = NodePath.join(dir, "account.stderr.log");
+    const stream = makeAccountProcessOutput({ filePath, homeDir: null }).started(1);
+    stream.write('{"api_key"\n');
+    stream.flush();
+    stream.write('  : "split_value_99"}\n{"password"\n  :\n\n');
+    stream.flush();
+    stream.write(' "delayed_value_99"}\n');
+    stream.write('\u001b[31m"api_key":\u001b[0m\n "coloured_value_99"\n');
+    stream.write(" ".repeat(8_192) + '"api_key":\n "long_value_99"\n');
+    stream.write('probevalue1234567 "api_key":\n  \u001b[0m\n "next_value_99"\n');
+    stream.write("can't start the worker\n");
+    stream.close();
+    for (const written of [NodeFS.readFileSync(filePath, "utf8"), stream.tail()]) {
+      expect(written).not.toContain("_value_99");
+      expect(written).toContain("can't start the worker");
+    }
+  });
+
+  it("remembers a field at the end of a discarded line, even across a cut", () => {
+    const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "account-output-"));
+    dirs.push(dir);
+    const filePath = NodePath.join(dir, "account.stderr.log");
+    const stream = makeAccountProcessOutput({
+      filePath,
+      homeDir: null,
+      limits: { pendingBytes: 64 },
+    }).started(1);
+    stream.write("x".repeat(58) + ' "api_');
+    stream.write('key":   ');
+    stream.flush();
+    stream.write('\n  "cut_value_99"\n');
+    stream.write("x".repeat(100) + ' "api_key":\n');
+    stream.write('\n  "dropped_value_99"\n');
+    stream.write("x".repeat(55) + ' "token":');
+    stream.write('"first\nmultiline_value_99\nend"\n');
+    stream.write("x".repeat(41) + " Authorization: Bea");
+    stream.write("rer\nscheme_value_99\nnormal error\n");
+    stream.close();
+    for (const written of [NodeFS.readFileSync(filePath, "utf8"), stream.tail()]) {
+      expect(written).not.toContain("_value_99");
+      expect(written).toContain("normal error");
+    }
+  });
+
+  it("protects fields outside the shared redactor's space and length limits", () => {
+    const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "account-output-"));
+    dirs.push(dir);
+    const filePath = NodePath.join(dir, "account.stderr.log");
+    const stream = makeAccountProcessOutput({ filePath, homeDir: null }).started(1);
+    stream.write("password         = padded_value_99\n");
+    stream.write("Bearer\u00a0scheme_value_99\n");
+    stream.write("Cookie: a=" + "a ".repeat(2_001) + "sid=long_value_99\n");
+    stream.write("still running\n");
+    stream.close();
+    for (const written of [NodeFS.readFileSync(filePath, "utf8"), stream.tail()]) {
+      expect(written).not.toContain("_value_99");
+      expect(written).toContain("still running");
+    }
+  });
+
+  it.each([
+    '{"password":"firstword \\"secondsecret999',
+    '{"password":"firstword \\"secondsecret999\\" more"}',
+    "password='firstword secondsecret999",
+    "password='firstword \\'secondsecret999",
+    '{"password":"firstword\nsecondsecret999"}',
+  ])("hides ambiguous quoted output at exit (%#)", (line) => {
+    const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "account-output-"));
+    dirs.push(dir);
+    const filePath = NodePath.join(dir, "account.stderr.log");
+    const stream = makeAccountProcessOutput({ filePath, homeDir: null }).started(1);
+    stream.write("startup failed\n" + line);
+    stream.close();
+    for (const written of [NodeFS.readFileSync(filePath, "utf8"), stream.tail()]) {
+      expect(written).toContain("startup failed");
+      expect(written).not.toContain("firstword");
+      expect(written).not.toContain("secondsecret999");
+    }
+  });
+
   it("keeps the files within their size when markers outgrow what was read", () => {
     const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "account-output-"));
     dirs.push(dir);

@@ -1,5 +1,6 @@
 // @effect-diagnostics globalTimers:off globalDate:off -- Batches a child's error output outside any Effect fiber.
-import { StringDecoder } from "node:string_decoder";
+import * as NodeStringDecoder from "node:string_decoder";
+import * as NodeUtil from "node:util";
 
 import { redactDiagnosticText } from "@specweave-studio/shared/crashReport";
 import { RotatingFileSink } from "@specweave-studio/shared/logging";
@@ -32,28 +33,44 @@ const REDACT_CHUNK = 8_192;
 const CONTROLS = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F]/u;
 // The shared redactor reads up to eight blanks between an authorization scheme and its
 // value; a logger that pads the scheme to a column writes more.
-const PADDED_SCHEME = /\b(Bearer|Basic|token)[ \t]{2,}/giu;
+const PADDED_SCHEME = /\b(Bearer|Basic|token)\s+/giu;
 const CONTROLS_HIDDEN = "[line with terminal control codes hidden]";
 
 const QUOTE_HIDDEN = "[line with an unclosed quote hidden]";
 const VALUE_HIDDEN = "[line after a field name hidden]";
-const PROBE_VALUE = "probevalue1234567";
+// Include the names understood by redactDiagnosticText, even when the separator or
+// value is on another line.
+const SENSITIVE =
+  /token|secret|password|passwd|api[_-]?key|credential|authorization|cookie|session/iu;
+const SCHEME_END = /\b(?:bearer|basic|token)$/iu;
 
 /** What one stream's lines so far mean for the next one. */
 interface RedactState {
-  /** The last line ended in a field name the redactor hides the value of. */
   afterFieldName: boolean;
+  quote: '"' | "'" | null;
 }
 
-/**
- * Redacts whole lines only, each in a call of its own: the redactor reads a field name and
- * its value across a line end, so a line that ends in "token:" would take the next line's
- * name for its value and leave that line's value in. Instead, the line after such a name is
- * hidden whole (the redactor itself is asked whether it would hide a value there). Also
- * hidden whole: a line longer than one call reads, which cut in two could show a token or a
- * home path, and a line with an unclosed double quote, whose quoted value would be redacted
- * as one word and the rest of it shown.
- */
+// The shared redactor unescapes quotes before matching values. An escaped delimiter
+// could end a match too soon, even in a complete string. Hide the entire string instead.
+function ambiguousQuotes(line: string, state: RedactState): boolean {
+  let hide = state.quote !== null;
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i];
+    if (c === "\\") {
+      i++;
+      if (line[i] === '"' || line[i] === "'") hide = true;
+    } else if (state.quote !== null) {
+      if (c === state.quote) state.quote = null;
+    } else if (c === '"' || (c === "'" && (i === 0 || !/\w/u.test(line[i - 1] ?? "")))) {
+      state.quote = c;
+    }
+  }
+  return hide || state.quote !== null;
+}
+
+// Treat a leading separator as a continuation even when the name was on a discarded
+// line. A standalone separator still needs a value. Never batch lines for redaction:
+// a heading ending in "token:" can otherwise consume the next line's field name.
 const redact = (input: string, homeDir: string | null, state: RedactState): string => {
   // A Windows line end is not a redraw.
   const text = input.replace(/\r+\n/gu, "\n");
@@ -65,26 +82,44 @@ const redact = (input: string, homeDir: string | null, state: RedactState): stri
     const newline = lineEnd === -1 ? "" : "\n";
     const line = text.slice(start, end - newline.length);
     start = end;
-    if (line.trim() === "") {
+    const trimmed = line.trim();
+    if (trimmed === "") {
       out += newline;
       continue;
     }
-    const valueOfName = state.afterFieldName;
-    state.afterFieldName = false;
+    const controls = CONTROLS.test(line);
+    const split = /^[:=]/u.test(trimmed);
+    const valueOfName = state.afterFieldName || split;
+    // Only use the terminal's plain text to detect an empty line or a scheme.
+    // Never emit it. A hidden line can itself introduce another value.
+    if (controls) {
+      const plain = NodeUtil.stripVTControlCharacters(trimmed).trim();
+      state.afterFieldName =
+        /[:=]/u.test(line) ||
+        SCHEME_END.test(plain) ||
+        (valueOfName && (plain === "" || CONTROLS.test(plain)));
+    } else {
+      state.afterFieldName =
+        (/[:=]$/u.test(trimmed) &&
+          (split || line.length >= REDACT_CHUNK || SENSITIVE.test(line))) ||
+        SCHEME_END.test(trimmed);
+    }
+    const ambiguous = ambiguousQuotes(line, state);
     if (line.length >= REDACT_CHUNK) {
       out += `[line of ${line.length} characters hidden]\n`;
       continue;
     }
-    if (CONTROLS.test(line)) {
+    if (controls) {
       out += `${CONTROLS_HIDDEN}${newline}`;
       continue;
     }
     const prepared = line.replace(PADDED_SCHEME, "$1 ");
-    state.afterFieldName = !redactDiagnosticText(`${prepared}\n${PROBE_VALUE}`, homeDir).includes(
-      PROBE_VALUE,
-    );
-    if (valueOfName) out += `${VALUE_HIDDEN}${newline}`;
-    else if ((line.match(/"/gu)?.length ?? 0) % 2 === 1) out += `${QUOTE_HIDDEN}${newline}`;
+    // Field matching reads up to eight spaces and 4,000 characters of a value.
+    const exceedsFieldLimit =
+      (prepared.length > 4_000 || /\s{9}[:=]|[:=]\s{9}/u.test(prepared)) &&
+      (SENSITIVE.test(prepared) || /\b(?:bearer|basic)\s/iu.test(prepared));
+    if (valueOfName || exceedsFieldLimit) out += `${VALUE_HIDDEN}${newline}`;
+    else if (ambiguous) out += `${QUOTE_HIDDEN}${newline}`;
     else out += `${redactDiagnosticText(prepared, homeDir)}${newline}`;
   }
   return out;
@@ -142,17 +177,24 @@ export function makeAccountProcessOutput(input: {
   const makeStream = (): AccountProcessStream => {
     // Whole characters across chunks, and an unfinished line kept for the next batch, so a
     // token split between two writes is redacted whole.
-    let decoder = new StringDecoder("utf8");
+    let decoder = new NodeStringDecoder.StringDecoder("utf8");
     let pending: Array<string> = [];
     let pendingBytes = 0;
     let dropped = 0;
     let recent = "";
     let timer: ReturnType<typeof setTimeout> | null = null;
     let closed = false;
-    const redactState: RedactState = { afterFieldName: false };
+    const redactState: RedactState = { afterFieldName: false, quote: null };
     // The rest of a line whose start was written as a cut fragment or dropped: it is hidden
     // up to its newline, because redacting it apart from its start could miss a token.
-    let hideLine = false;
+    // A non-null suffix means we are discarding the rest of a line. Keep just enough
+    // to recognize a trailing separator or "Bearer" across arbitrary pipe boundaries.
+    let cutSuffix: string | null = null;
+    const observeCut = (part: string) => {
+      ambiguousQuotes(part, redactState);
+      redactState.afterFieldName ||= CONTROLS.test(part);
+      cutSuffix = ((cutSuffix ?? "") + part).trimEnd().slice(-8);
+    };
 
     // "lines" keeps an unfinished last line back with no timer, until its newline;
     // "cut" replaces it with a mark (it reached the memory limit); "all" also ends the
@@ -162,17 +204,21 @@ export function makeAccountProcessOutput(input: {
       timer = null;
       if (mode === "all") {
         const rest = decoder.end();
-        decoder = new StringDecoder("utf8");
+        decoder = new NodeStringDecoder.StringDecoder("utf8");
         if (rest !== "") pending.push(rest);
       }
       let raw = pending.join("");
       pending = [];
       pendingBytes = 0;
-      if (hideLine) {
+      if (cutSuffix !== null) {
         const lineEnd = raw.indexOf("\n");
+        observeCut(lineEnd === -1 ? raw : raw.slice(0, lineEnd));
+        // A flush on an open stream does not end the discarded line.
+        if (lineEnd !== -1) {
+          redactState.afterFieldName ||= /[:=]$/u.test(cutSuffix) || SCHEME_END.test(cutSuffix);
+          cutSuffix = null;
+        }
         raw = lineEnd === -1 ? "" : raw.slice(lineEnd + 1);
-        // Hidden up to its newline, also across a flush of a stream that is still open.
-        hideLine = lineEnd === -1;
       }
       let fragment = "";
       if (mode !== "all") {
@@ -191,7 +237,7 @@ export function makeAccountProcessOutput(input: {
         // Nothing of a cut line is written: a quoted value cut before its closing quote
         // would be redacted as one word and the rest of it shown.
         text += "[line cut]\n";
-        hideLine = true;
+        observeCut(fragment);
       }
       if (dropped > 0) text += `\n[${dropped} bytes dropped]\n`;
       dropped = 0;
@@ -211,8 +257,10 @@ export function makeAccountProcessOutput(input: {
         if (pendingBytes + text.length > limits.pendingBytes) flush("cut");
         if (text.length > limits.pendingBytes) {
           dropped += text.length;
-          // What follows continues a line whose middle is lost.
-          hideLine = true;
+          // A lost chunk may end in a field name, a separator, or a partial line.
+          // Do not let its first continuation consume the pending value as well.
+          redactState.afterFieldName = true;
+          cutSuffix = text.endsWith("\n") ? null : "";
         } else {
           pending.push(text);
           pendingBytes += text.length;
