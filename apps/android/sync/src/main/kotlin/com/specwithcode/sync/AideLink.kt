@@ -346,12 +346,19 @@ enum class PersiMarkTone { Lavender, Gold }
  * icon, is its own. Null when the row draws its own icon.
  */
 val ProjectSummary.persiMarkTone: PersiMarkTone?
-    get() {
-        if (kind != ProjectKind.Personal) return null
-        val symbol = icon as? ProjectIcon.Symbol ?: return null
-        return when (symbol.name.lowercase()) {
-            "concierge-bell" -> PersiMarkTone.Lavender
-            "sparkles" -> PersiMarkTone.Gold
-            else -> null
-        }
+    get() = icon.persiMarkTone(personal = kind == ProjectKind.Personal)
+
+/**
+ * The mark an icon draws as for a personal assistant ([personal]) or a project, as the iPhone's
+ * `ProjectIcon.avatarIcon(personal:)`: used where only the icon is at hand, such as the icon
+ * button in project settings and the icon picker.
+ */
+fun ProjectIcon.persiMarkTone(personal: Boolean): PersiMarkTone? {
+    if (!personal) return null
+    val symbol = this as? ProjectIcon.Symbol ?: return null
+    return when (symbol.name.lowercase()) {
+        "concierge-bell" -> PersiMarkTone.Lavender
+        "sparkles" -> PersiMarkTone.Gold
+        else -> null
     }
+}

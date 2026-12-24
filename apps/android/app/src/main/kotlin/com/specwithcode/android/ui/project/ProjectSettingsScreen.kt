@@ -61,7 +61,7 @@ import com.specwithcode.sync.machinesOf
 import com.specwithcode.sync.AppState
 import com.specwithcode.sync.ProjectKind
 import com.specwithcode.sync.ProjectIcon
-import com.specwithcode.android.ui.components.ProjectAvatar
+import com.specwithcode.android.ui.components.ProjectIconAvatar
 import com.specwithcode.android.ui.theme.WeaveSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -141,7 +141,7 @@ fun ProjectSettingsScreen(
                     label = { Text("Name") },
                     placeholder = { Text("Project name") },
                     singleLine = true,
-                    leadingIcon = { ProjectIconButton(shownIcon, draft.title, enabled = !ui.saving) { pickingIcon = true } },
+                    leadingIcon = { ProjectIconButton(shownIcon, draft.title, personal = isPersonal, enabled = !ui.saving) { pickingIcon = true } },
                     modifier = Modifier.fillMaxWidth().testTag("projectSettings.name"),
                 )
                 if (pickingIcon) {
@@ -263,7 +263,7 @@ fun ProjectSettingsScreen(
 
 /** The project's icon inside the Name field, with a pencil badge: opens the icon picker. */
 @Composable
-private fun ProjectIconButton(icon: ProjectIcon, title: String, enabled: Boolean, onClick: () -> Unit) {
+private fun ProjectIconButton(icon: ProjectIcon, title: String, personal: Boolean, enabled: Boolean, onClick: () -> Unit) {
     Box(
         Modifier
             .size(WeaveSize.minTap)
@@ -272,7 +272,8 @@ private fun ProjectIconButton(icon: ProjectIcon, title: String, enabled: Boolean
             .testTag("project.icon"),
         contentAlignment = Alignment.Center,
     ) {
-        ProjectAvatar(icon, title, size = 31.dp)
+        // Persi's bell and sparkles draw as the Persi mark, as everywhere else.
+        ProjectIconAvatar(icon, title, personal, size = 31.dp)
         Box(
             Modifier
                 .align(Alignment.BottomEnd)

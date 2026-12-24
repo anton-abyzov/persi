@@ -50,13 +50,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import com.specwithcode.android.ui.components.ProjectAvatar
+import com.specwithcode.android.ui.components.ProjectIconAvatar
 import com.specwithcode.android.ui.components.ProjectIdentity
 import com.specwithcode.android.ui.theme.Weave
 import com.specwithcode.android.ui.theme.WeaveRadius
 import com.specwithcode.android.ui.theme.WeaveSize
 import com.specwithcode.android.ui.theme.WeaveSpacing
 import com.specwithcode.sync.ProjectIcon
+import com.specwithcode.sync.persiMarkTone
 
 /** The icon picker's choices and rules. Port of the iPhone's `ProjectIconPicker`, with the desktop's Lucide names. */
 object ProjectIconChoices {
@@ -72,6 +73,9 @@ object ProjectIconChoices {
 
     /** Persi also offers its own bell. */
     fun glyphs(personal: Boolean): List<String> = if (personal) listOf("concierge-bell") + glyphs else glyphs
+
+    /** Whether the colours are off for [icon]: an emoji, or the Persi mark a personal assistant's bell or sparkles draws as. */
+    fun colorsOff(icon: ProjectIcon, personal: Boolean): Boolean = icon is ProjectIcon.Emoji || icon.persiMarkTone(personal) != null
 
     val emoji = listOf("🚀", "⚡️", "🧪", "🛠️", "🎯", "🏆", "📚", "🎨", "🎬", "🎵", "⚽️", "🌱", "🏠", "💡", "🔥", "✨")
 
@@ -136,7 +140,8 @@ fun ProjectIconPicker(
     var icon by rememberSaveable(stateSaver = ProjectIconChoices.saver) { mutableStateOf(current) }
     var color by rememberSaveable { mutableStateOf(ProjectIconChoices.initialColor(current, title)) }
     val preview = ProjectIconChoices.preview(icon, title)
-    val colorsOff = icon is ProjectIcon.Emoji
+    // An emoji has no colour, and the Persi mark keeps its brand colours whatever colour is stored.
+    val colorsOff = ProjectIconChoices.colorsOff(icon, personal)
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Scaffold(
             containerColor = Weave.colors.canvas,
@@ -167,7 +172,7 @@ fun ProjectIconPicker(
                 verticalArrangement = Arrangement.spacedBy(WeaveSpacing.s6),
             ) {
                 Box(Modifier.fillMaxWidth().padding(top = WeaveSpacing.s2), contentAlignment = Alignment.Center) {
-                    ProjectAvatar(preview, title, size = 72.dp)
+                    ProjectIconAvatar(preview, title, personal, size = 72.dp)
                 }
                 Section("Color") {
                     Row(Modifier.fillMaxWidth().alpha(if (colorsOff) 0.4f else 1f)) {
@@ -203,10 +208,11 @@ fun ProjectIconPicker(
                         selected = icon,
                         title = title,
                         color = color,
+                        personal = personal,
                     ) { icon = it }
                 }
                 Section("Emoji") {
-                    IconGrid(ProjectIconChoices.emoji.map { ProjectIcon.Emoji(it) to it }, selected = icon, title = title, color = color) { icon = it }
+                    IconGrid(ProjectIconChoices.emoji.map { ProjectIcon.Emoji(it) to it }, selected = icon, title = title, color = color, personal = personal) { icon = it }
                 }
             }
         }
@@ -228,6 +234,7 @@ private fun IconGrid(
     selected: ProjectIcon,
     title: String,
     color: String,
+    personal: Boolean,
     onSelect: (ProjectIcon) -> Unit,
 ) {
     BoxWithConstraints(Modifier.fillMaxWidth()) {
@@ -252,7 +259,7 @@ private fun IconGrid(
                                     this.selected = chosen
                                 },
                             contentAlignment = Alignment.Center,
-                        ) { ProjectAvatar(shown, title, size = 36.dp) }
+                        ) { ProjectIconAvatar(shown, title, personal, size = 36.dp) }
                     }
                     repeat(columns - row.size) { Box(Modifier.weight(1f)) }
                 }

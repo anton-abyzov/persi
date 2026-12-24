@@ -22,6 +22,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.specwithcode.android.ui.theme.Weave
 import com.specwithcode.sync.PersiMarkTone
+import com.specwithcode.sync.ProjectIcon
 import com.specwithcode.sync.ProjectSummary
 import com.specwithcode.sync.persiMarkTone
 
@@ -90,4 +91,14 @@ private fun rgb(hex: Int): Color = Color(0xFF000000.toInt() or hex)
 fun ProjectSummaryAvatar(project: ProjectSummary, modifier: Modifier = Modifier, size: Dp = 28.dp) {
     val tone = project.persiMarkTone
     if (tone != null) PersiMark(tone, modifier.size(size)) else ProjectAvatar(project.icon, project.title, modifier, size)
+}
+
+/**
+ * An icon as a personal assistant ([personal]) or a project draws it, where only the icon is at
+ * hand: the icon button in project settings and the icon picker.
+ */
+@Composable
+fun ProjectIconAvatar(icon: ProjectIcon, title: String, personal: Boolean, modifier: Modifier = Modifier, size: Dp = 28.dp) {
+    val tone = icon.persiMarkTone(personal)
+    if (tone != null) PersiMark(tone, modifier.size(size)) else ProjectAvatar(icon, title, modifier, size)
 }
