@@ -78,7 +78,10 @@ import {
   type OpenCodeRuntimeError,
 } from "../../provider/opencodeRuntime.ts";
 import * as McpProviderSession from "../../mcp/McpProviderSession.ts";
-import { buildRuntimeInstructions } from "../../provider/RuntimeInstructions.ts";
+import {
+  buildRuntimeInstructions,
+  takesRecommendedOptions,
+} from "../../provider/RuntimeInstructions.ts";
 import { isLocalModelSlug } from "../../provider/localModelServer.ts";
 import { studioOrchestrationSystemPrompt } from "../../provider/StudioOrchestrationInstructions.ts";
 import { SKILL_MENTION_PATTERN } from "@specweave-studio/shared/composerInlineTokens";
@@ -3295,6 +3298,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           harness: "OpenCode",
           model: turnInput.modelSelection.model,
           responseStyle: turnInput.runtimePolicy.responseStyle,
+          fullAccessDecisions: takesRecommendedOptions(turnInput.runtimePolicy),
           agentInstructions: turnInput.runtimePolicy.agentInstructions,
           // Only a session whose studio-code server was added can reach `advisor`.
           advisorGuidance:

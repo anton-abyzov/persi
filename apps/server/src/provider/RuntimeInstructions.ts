@@ -1,5 +1,9 @@
 // @effect-diagnostics nodeBuiltinImport:off -- A synchronous digest for an environment value built per spawn.
-import type { ResponseStyle } from "@specweave-studio/contracts";
+import type {
+  ProviderInteractionMode,
+  ResponseStyle,
+  RuntimeMode,
+} from "@specweave-studio/contracts";
 
 import * as NodeCrypto from "node:crypto";
 
@@ -264,6 +268,32 @@ const REPORT_RULES =
   "- Your work is finished when its owner accepts it or takes what remains: hand over your scope and evidence and never vouch for your own delivery. Required CI and readiness gates remain required.";
 
 /**
+ * Only a Full access thread outside plan mode gets this. Its owner answered
+ * most cards "do as recommended", so a question there mostly stopped work that
+ * had one sensible answer (2027). Every other mode keeps its permission
+ * behavior and is told nothing here. The list of what still needs the user
+ * matches the ask_user description. RuntimeInstructions.test.ts pins the rule
+ * and caps its length.
+ */
+export const STUDIO_FULL_ACCESS_DECISIONS_INSTRUCTIONS = `<decisions>
+This thread has Full access, so asking the user is the exception.
+- When one option is recommended or sensible, take it, say in one line what you chose, and keep going. Do not ask whether to start, continue, fix, test, merge, restart or close.
+- Before giving the user a step, do it with your own tools: files, shell, paired Chrome, computer use, another machine.
+- Ask only for a public post or a message to someone, new spend, a data migration, an auth or payment change, discarding work that exists nowhere else, deleting a cloud project, account, domain or OAuth app, another person's device, a step only a human can do (a password, a 2FA code, a robot check), a fact only they know, or a choice that is costly to undo and has no clear best option. Approval rules in the user's instructions still apply.
+- Input the work can finish without, such as rotating a password, a cleanup or an optional extra, is never a question or a blocker. List it in the final report under **Recommended follow-ups:**.
+- When one part needs the user, finish every other part first, then ask once for all of it.
+- The user's Stop and a declined request stay final.
+</decisions>`;
+
+/** Whether a turn under this policy takes recommended options instead of asking. */
+export function takesRecommendedOptions(policy: {
+  readonly runtimeMode: RuntimeMode;
+  readonly interactionMode: ProviderInteractionMode;
+}): boolean {
+  return policy.runtimeMode === "full-access" && policy.interactionMode !== "plan";
+}
+
+/**
  * How every Persi agent writes, whatever its provider: the user's reply,
  * a worker's report to its coordinator, and the briefs it writes. Concise
  * follows Claude Code's Concise output style. Include the shared writing and
@@ -310,6 +340,8 @@ export function buildRuntimeInstructions(runtime: {
   readonly reasoningEffort?: string | undefined;
   /** Concise unless the user chose detailed responses; see `responseStyleInstructions`. */
   readonly responseStyle?: ResponseStyle | undefined;
+  /** `takesRecommendedOptions` for the turn; absent adds nothing. */
+  readonly fullAccessDecisions?: boolean | undefined;
   /**
    * Settings > Instructions rules, already resolved for the project. Claude
    * receives them through its own system-prompt append, so it leaves this out.
@@ -337,7 +369,9 @@ export function buildRuntimeInstructions(runtime: {
     agentInstructions.length === 0
       ? ""
       : `<agent_instructions>\n${agentInstructions}\n</agent_instructions>\n\n`;
-  return `${agentBlock}<runtime_info>You are running in Persi through the ${harness} harness${modelInfo}${effortInfo}; mention it only if asked. ${STUDIO_MEDIA_INSTRUCTIONS}</runtime_info>\n\n${responseStyleInstructions(runtime.responseStyle)}\n\n${PULL_REQUEST_LINKING_INSTRUCTIONS}\n\n${STUDIO_HEADLESS_INSTRUCTIONS}\n\n${STUDIO_CLOUD_RESOURCES_INSTRUCTIONS}\n\n${STUDIO_HEAVY_CHECKS_INSTRUCTIONS}${advisorBlock}`;
+  const decisionsBlock =
+    runtime.fullAccessDecisions === true ? `\n\n${STUDIO_FULL_ACCESS_DECISIONS_INSTRUCTIONS}` : "";
+  return `${agentBlock}<runtime_info>You are running in Persi through the ${harness} harness${modelInfo}${effortInfo}; mention it only if asked. ${STUDIO_MEDIA_INSTRUCTIONS}</runtime_info>\n\n${responseStyleInstructions(runtime.responseStyle)}${decisionsBlock}\n\n${PULL_REQUEST_LINKING_INSTRUCTIONS}\n\n${STUDIO_HEADLESS_INSTRUCTIONS}\n\n${STUDIO_CLOUD_RESOURCES_INSTRUCTIONS}\n\n${STUDIO_HEAVY_CHECKS_INSTRUCTIONS}${advisorBlock}`;
 }
 
 function toSingleLine(value: string): string {

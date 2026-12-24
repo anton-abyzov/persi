@@ -63,6 +63,16 @@ describe("Pi response style", () => {
     assert.include(await systemPromptFor(), STUDIO_CLOUD_RESOURCES_INSTRUCTIONS);
   });
 
+  it("takes recommended options on Full access only (2027)", async () => {
+    for (const mode of ["approval-required", "auto-accept-edits", "auto"])
+      assert.notInclude(await systemPromptFor({ [STUDIO_PI_RUNTIME_MODE_ENV]: mode }), "<decisions>");
+    assert.notInclude(await systemPromptFor(), "<decisions>");
+    assert.include(
+      await systemPromptFor({ [STUDIO_PI_RUNTIME_MODE_ENV]: "full-access" }),
+      "<decisions>",
+    );
+  });
+
   it("adds the concise style by default and the detailed one when chosen, even without MCP", async () => {
     const concise = await systemPromptFor();
     assert.isTrue(concise.startsWith("PI_BASE\n\n"));

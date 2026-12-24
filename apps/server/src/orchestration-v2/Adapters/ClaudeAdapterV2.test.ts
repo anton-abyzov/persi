@@ -486,6 +486,11 @@ describe("ClaudeAdapterV2 runtime query policy", () => {
       ClaudeAdapterV2.claudeEffectiveQueryPolicyKey(policy, {}),
       ClaudeAdapterV2.claudeEffectiveQueryPolicyKey(policy, {}, { manualWorktreesBlocked: false }),
     );
+    // The asking rule is part of the prompt the process opened with (2027).
+    assert.notEqual(
+      ClaudeAdapterV2.claudeEffectiveQueryPolicyKey(policy, {}, { fullAccessDecisions: true }),
+      ClaudeAdapterV2.claudeEffectiveQueryPolicyKey(policy, {}, { fullAccessDecisions: false }),
+    );
     const first = ClaudeAdapterV2.claudeEffectiveQueryPolicyKey(
       policy,
       {},

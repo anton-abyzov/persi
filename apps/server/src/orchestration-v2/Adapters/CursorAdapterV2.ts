@@ -55,7 +55,10 @@ import {
 } from "../../provider/Drivers/CursorSkills.ts";
 import { mergeProviderInstanceEnvironment } from "../../provider/ProviderInstanceEnvironment.ts";
 import { studioOrchestrationPromptForFirstRun } from "../../provider/StudioOrchestrationInstructions.ts";
-import { buildRuntimeInstructions } from "../../provider/RuntimeInstructions.ts";
+import {
+  buildRuntimeInstructions,
+  takesRecommendedOptions,
+} from "../../provider/RuntimeInstructions.ts";
 import * as IdAllocator from "../IdAllocator.ts";
 import { makeProviderFailure } from "../ProviderFailure.ts";
 import { turnScopedSelectionTransition } from "../ProviderSelectionTransition.ts";
@@ -220,6 +223,7 @@ export function cursorRuntimeInstructions(input: {
     harness: "Cursor",
     model: input.model,
     responseStyle: input.runtimePolicy.responseStyle,
+    fullAccessDecisions: takesRecommendedOptions(input.runtimePolicy),
     agentInstructions: input.runtimePolicy.agentInstructions,
     advisorGuidance: input.hasStudioMcp ? input.runtimePolicy.advisorGuidance : undefined,
   });
