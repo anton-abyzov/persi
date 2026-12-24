@@ -6,7 +6,7 @@ import { useComputerUsePermissions } from "../computerUse/ComputerUsePermissions
 import type { AccessRowOpen } from "./AccessStep";
 import { AccessRow, AccessRowAction, AccessRowChip, PhoneRowGlyph } from "./AccessRow";
 
-/** Apple's iPhone Mirroring support page, the source of the limits below (read November 19, 2026). */
+/** Apple's iPhone Mirroring support page, the source of the limits below (read December 24, 2026). */
 export const IPHONE_MIRRORING_SUPPORT_URL = "https://support.apple.com/en-us/120421";
 
 export type IPhoneRowState = "needs-mac-apps" | "ready" | "could-not-check";
@@ -106,7 +106,11 @@ export function IPhoneRowView({
           ) : null}
         </div>
         <ol className="list-decimal space-y-0.5 ps-5">
-          <li>{tx("Open iPhone Mirroring and enter your iPhone's passcode once.")}</li>
+          <li>
+            {tx(
+              "Open iPhone Mirroring. Apple may ask for your iPhone's passcode the first time. Persi never asks for it.",
+            )}
+          </li>
           <li>{tx("Allow Mac apps above.")}</li>
           <li>
             {tx("Ask an agent, and approve the access card for iPhone Mirroring the first time.")}
@@ -127,7 +131,7 @@ export function IPhoneRowView({
           <h3 className="font-medium">{tx("Limits")}</h3>
           <ul className="list-disc space-y-0.5 ps-5 text-muted-foreground">
             <li>{tx("One Mac and one iPhone at a time.")}</li>
-            <li>{tx("Not available in the EU.")}</li>
+            <li>{tx("Apple does not offer iPhone Mirroring in the EU.")}</li>
             <li>
               {tx(
                 "The iPhone's camera and microphone do not work while mirrored, Face ID included.",

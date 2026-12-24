@@ -1345,7 +1345,8 @@ window is the phone's screen, and a click there is a tap on the phone.
 
 To set it up:
 
-1. Open iPhone Mirroring and enter your iPhone's passcode once.
+1. Open iPhone Mirroring. Apple may ask for your iPhone's passcode the first
+   time. Persi never asks for it.
 2. Allow **Screen Recording** and **Accessibility** for Persi, as
    above.
 3. Ask an agent, and approve the access card for iPhone Mirroring the first
@@ -1386,9 +1387,9 @@ How it differs from other apps:
 
 Apple's limits apply ([Apple's iPhone Mirroring
 page](https://support.apple.com/en-us/120421)): one Mac and one iPhone at a
-time, not available in the EU, and the iPhone's camera, microphone and Face ID
-do not work while mirrored. It pauses after a while with no activity, and
-ends when you unlock or start using the iPhone.
+time, Apple does not offer it in the EU, and the iPhone's camera, microphone
+and Face ID do not work while mirrored. It pauses after a while with no
+activity, and ends when you unlock or start using the iPhone.
 
 It last passed its check (20 taps, typing and scrolling on a real phone,
 `scripts/computer-use/iphone-mirroring-check.mjs`) on macOS 27.3 with iOS

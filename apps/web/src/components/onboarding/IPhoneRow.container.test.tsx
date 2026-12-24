@@ -63,6 +63,16 @@ describe("IPhoneRow", () => {
     expect(text()).not.toContain("These examples do.");
   });
 
+  it("says the passcode goes to Apple and the EU limit is Apple's", async () => {
+    await mount();
+    expect(text()).toContain(
+      "Open iPhone Mirroring. Apple may ask for your iPhone's passcode the first time. Persi never asks for it.",
+    );
+    expect(text()).toContain("Apple does not offer iPhone Mirroring in the EU.");
+    expect(text()).not.toContain("Not available in the EU.");
+    expect(text()).not.toContain("enter your iPhone's passcode once");
+  });
+
   it("says it could not check when the poll failed after granting", async () => {
     const retry = vi.fn();
     permissions.current = {
