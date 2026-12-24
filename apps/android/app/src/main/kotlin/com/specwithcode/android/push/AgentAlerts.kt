@@ -122,11 +122,11 @@ object AgentAlerts {
     fun reconcile(context: Context, plan: DeliveredNotifications.Plan, judgedAtMillis: Long): Boolean {
         val entries = entries(context)
         val outcome = DeliveredNotifications.reconcile(plan.notWaiting, plan.badge, judgedAtMillis, AlertShade.notices(entries))
-        remove(context, entries, outcome.remove)
+        val gone = remove(context, entries, outcome.remove)
         // Every notice has settled: the badge reads the Needs-you count, as the iPhone's does.
         outcome.badge?.let { badge ->
             prefs(context).edit { putInt(BADGE, badge) }
-            renumber(context)
+            renumber(context, gone = gone)
         }
         return outcome.again
     }
@@ -139,10 +139,12 @@ object AgentAlerts {
      * Gives the posted alerts and their summary the numbers launchers read for the badge
      * ([AlertShade.badge]). Only a notification whose number changes is posted again, silently.
      */
-    private fun renumber(context: Context, posted: AlertShade.Entry? = null) {
+    private fun renumber(context: Context, posted: AlertShade.Entry? = null, gone: Set<String> = emptySet()) {
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
-        val active = runCatching { manager.activeNotifications }.getOrNull() ?: return
-        val shown = entries(context)
+        // Cancels are asynchronous too: a notification just cancelled may still be listed, and
+        // posting it again to renumber it would bring it back.
+        val active = runCatching { manager.activeNotifications }.getOrNull()?.filter { AlertShade.key(it.tag, it.id) !in gone } ?: return
+        val shown = entries(context).filter { AlertShade.key(it.tag, it.id) !in gone }
         val entries = posted?.let { AlertShade.withPosted(shown, it) } ?: shown
         val badge = AlertShade.badge(savedBadge(context), entries)
         val compat = NotificationManagerCompat.from(context)
@@ -150,6 +152,8 @@ object AgentAlerts {
             val notification = posted.notification
             if (notification.channelId != CHANNEL_ID) continue
             val summary = (notification.flags and Notification.FLAG_GROUP_SUMMARY) != 0
+            // A summary with no alert left goes with them; it is never posted again.
+            if (summary && badge.alerts.isEmpty()) continue
             val number = if (summary) badge.summary else badge.alerts[AlertShade.key(posted.tag, posted.id)] ?: continue
             if (notification.number == number) continue
             notification.number = number
@@ -176,12 +180,18 @@ object AgentAlerts {
         }
     }
 
-    private fun remove(context: Context, entries: List<AlertShade.Entry>, keys: List<String>) {
-        if (keys.isEmpty()) return
+    /** Cancels the alerts with [keys] (and the summary with the last one); returns the keys cancelled. */
+    private fun remove(context: Context, entries: List<AlertShade.Entry>, keys: List<String>): Set<String> {
+        if (keys.isEmpty()) return emptySet()
         val removal = AlertShade.removal(entries, keys)
         val manager = NotificationManagerCompat.from(context)
         removal.cancel.forEach { manager.cancel(it.tag, it.id) }
-        if (removal.cancel.isNotEmpty() && !removal.keepsSummary) manager.cancel(SUMMARY_ID)
+        val gone = removal.cancel.map { AlertShade.key(it.tag, it.id) }.toMutableSet()
+        if (removal.cancel.isNotEmpty() && !removal.keepsSummary) {
+            manager.cancel(SUMMARY_ID)
+            gone += AlertShade.key(null, SUMMARY_ID)
+        }
+        return gone
     }
 
     /** The intent a tap sends: the app's own thread link, or the app's home. */
