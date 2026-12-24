@@ -1,7 +1,9 @@
 package com.specwithcode.android
 
 import androidx.compose.runtime.saveable.SaverScope
+import com.specwithcode.android.app.AppSession
 import com.specwithcode.android.app.CoordinatorBesideSetting
+import com.specwithcode.android.app.EngineMode
 import com.specwithcode.android.ui.chat.CoordinatorDestination
 import com.specwithcode.android.ui.home.LandingStep
 import com.specwithcode.android.ui.home.RootEmpty
@@ -27,6 +29,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 /**
@@ -234,6 +237,22 @@ class RootRouterTest {
         assertTrue(router.chatHolds(chat))
         router.holdSeat(chat, column, held = false)
         assertFalse(router.chatHolds(chat))
+    }
+
+    @Test fun sampleChoicesLiveWithTheSessionSoARotationKeepsThem() = runTest {
+        val (model, engine) = fixture(FixtureScenario.Default)
+        val session = AppSession(model, EngineMode.Sample(FixtureScenario.Default), this)
+        val project = model.value.projects.first { it.members.size > 1 && !it.isAutomated }
+        val other = project.members.first { it.ref != project.ref }.ref
+        val router = RootRouter(session.samplePreferences, live = false)
+        router.chooseCoordinator(other, beside = false, model.value, engine)
+        // The activity starts over: the router comes back from its saved state, with the
+        // session's preferences, which the app's view model kept.
+        val saver = RootRouter.saver(session.samplePreferences, live = false)
+        val saved = with(saver) { SaverScope { true }.save(router) }!!
+        val rotated = saver.restore(saved)!!
+        assertEquals(other, rotated.defaultCoordinator(project, model.value))
+        assertSame(session.samplePreferences, session.samplePreferences)
     }
 
     @Test fun onlyACoordinatorOrPersiOverHomeAfterTheLandingIsTheRootChat() = runTest {

@@ -154,7 +154,7 @@ fun AppNavHost(app: AppViewModel, versionName: String, versionCode: Int, onPushP
         val start: Any = remember { if (AppViewModel.startsAtHome(model.value, session.isSample, signIn.signedIn)) HomeRoute else WelcomeRoute }
         val deepLink by app.pendingDeepLink.collectAsStateWithLifecycle()
         // Landing, the last chat after a cold start, coordinator defaults and Persi's seat.
-        val root = com.specwithcode.android.ui.home.rememberRootRouter(session, session.isSample, app.phonePreferences)
+        val root = com.specwithcode.android.ui.home.rememberRootRouter(session, session.isSample, if (session.isSample) session.samplePreferences else app.phonePreferences)
         val navPlace = com.specwithcode.android.ui.home.rememberNavPlace(nav)
         com.specwithcode.android.ui.home.RootEffects(nav, root, model, state, navPlace, app.composerDrafts, deepLinkWaiting = deepLink != null)
         LaunchedEffect(deepLink) {

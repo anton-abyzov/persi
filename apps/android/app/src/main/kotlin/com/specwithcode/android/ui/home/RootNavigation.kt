@@ -56,14 +56,13 @@ fun rememberNavPlace(nav: NavHostController): NavPlace {
 }
 
 /**
- * The router for one session: the live engine's choices on this phone, sample data's in memory.
- * Kept through a rotation, so a cold start that already landed does not land again.
+ * The router for one session: the live engine's choices on this phone ([preferences] is the
+ * phone's file), sample data's in memory (the session's own, which outlives a rotation). Kept
+ * through a rotation, so a cold start that already landed does not land again.
  */
 @Composable
-fun rememberRootRouter(session: Any, isSample: Boolean, livePreferences: PhonePreferences): RootRouter {
-    val preferences = if (isSample) remember(session) { com.specwithcode.sync.MemoryPhonePreferences() } else livePreferences
-    return rememberSaveable(session, saver = RootRouter.saver(preferences, live = !isSample)) { RootRouter(preferences, live = !isSample) }
-}
+fun rememberRootRouter(session: Any, isSample: Boolean, preferences: PhonePreferences): RootRouter =
+    rememberSaveable(session, saver = RootRouter.saver(preferences, live = !isSample)) { RootRouter(preferences, live = !isSample) }
 
 /**
  * What the router does on its own as the model and navigation change, as the iPhone's
