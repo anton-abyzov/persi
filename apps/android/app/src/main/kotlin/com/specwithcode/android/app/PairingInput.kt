@@ -121,15 +121,17 @@ object PairingInput {
 
 /** A link the app was opened with. */
 sealed interface DeepLink {
-    data class Pair(val link: String) : DeepLink
+    /** Opens pairing, filled in with [link], or empty when the link named none. */
+    data class Pair(val link: String?) : DeepLink
     data class Thread(val environmentId: String, val threadId: String) : DeepLink
     data object Home : DeepLink
 
     companion object {
         /**
          * `specwithcode://thread/<env>/<id>` opens a thread and `specwithcode://home` the home
-         * screen; any `studio://`, `studio-dev://` or
-         * `specwithcode://pair` link with a pairing URL opens pairing.
+         * screen. `specwithcode://pair` opens pairing, filled in from its `link=` or
+         * `pairingUrl=` and empty without one; any `studio://` or `studio-dev://` link with a
+         * pairing URL opens it filled in. Scheme and host match in any case, as on iPhone.
          */
         fun parse(raw: String?): DeepLink? {
             val value = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return null
@@ -137,15 +139,20 @@ sealed interface DeepLink {
             if (scheme !in setOf("studio", "studio-dev", "specwithcode")) return null
             val rest = value.substringAfter("://", "").substringBefore('?').substringBefore('#')
             val parts = rest.split('/').filter { it.isNotEmpty() }
-            if (scheme == "specwithcode" && parts == listOf("home")) return Home
-            if (parts.size == 3 && parts[0] == "thread") {
+            val host = parts.firstOrNull()?.lowercase()
+            if (scheme == "specwithcode" && host == "home" && parts.size == 1) return Home
+            if (parts.size == 3 && host == "thread") {
                 // Notifications percent-encode the ids; links from the desktop app do not need to.
                 val env = decodePart(parts[1]) ?: return null
                 val id = decodePart(parts[2]) ?: return null
                 return Thread(env, id)
             }
-            val link = PairingInput.unwrap(value)
-            return if (link != value) Pair(link) else null
+            val link = PairingInput.unwrap(value).takeIf { it != value }
+            if (scheme == "specwithcode") {
+                // Only the pair host pairs; a missing or blank link opens the empty pairing screen.
+                return if (host == "pair") Pair(link?.takeIf { it.isNotBlank() }) else null
+            }
+            return link?.let { Pair(it) }
         }
 
         private fun decodePart(part: String): String? =

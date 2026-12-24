@@ -26,7 +26,6 @@ import androidx.navigation.toRoute
 import com.specwithcode.android.app.AndroidSpeechEngine
 import com.specwithcode.android.app.AppViewModel
 import com.specwithcode.android.app.DeepLink
-import com.specwithcode.android.push.AlertThread
 import com.specwithcode.android.push.ForegroundThread
 import com.specwithcode.android.push.NotificationPermissionRequest
 import com.specwithcode.android.ui.chat.ChatScreen
@@ -289,7 +288,7 @@ fun AppNavHost(app: AppViewModel, versionName: String, versionCode: Int, onPushP
                 val target = remember(route) { route.target() }
                 // Alerts for the thread on screen are not shown.
                 DisposableEffect(target) {
-                    ForegroundThread.thread = (target as? ChatTarget.Thread)?.let { AlertThread(it.thread.environmentId, it.thread.threadId) }
+                    ForegroundThread.show(model.engine.shownThread(target))
                     onDispose { ForegroundThread.thread = null }
                 }
                 val appContext = LocalContext.current.applicationContext

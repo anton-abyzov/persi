@@ -126,4 +126,20 @@ class PairingInputTest {
         assertNull(DeepLink.parse("studio://somewhere"))
         assertNull(DeepLink.parse(null))
     }
+
+    @Test fun pairLinksNeedThePairHostAndOpenEmptyWithoutALink() {
+        val real = "https://m4.example.ts.net/pair#token=$code"
+        val encoded = java.net.URLEncoder.encode(real, "UTF-8")
+        assertEquals(DeepLink.Pair(real), DeepLink.parse("specwithcode://pair?link=$encoded"))
+        assertEquals(DeepLink.Pair("https://x"), DeepLink.parse("specwithcode://pair?pairingUrl=https%3A%2F%2Fx"))
+        // No link, or a blank one: the pairing screen opens empty.
+        assertEquals(DeepLink.Pair(null), DeepLink.parse("specwithcode://pair"))
+        assertEquals(DeepLink.Pair(null), DeepLink.parse("specwithcode://pair?link=%20"))
+        // Another host never pairs, link or not.
+        assertNull(DeepLink.parse("specwithcode://open?link=$encoded"))
+        // Scheme and host match in any case; the ids keep theirs.
+        assertEquals(DeepLink.Thread("Env-A", "T-1"), DeepLink.parse("SpecWithCode://THREAD/Env-A/T-1"))
+        assertEquals(DeepLink.Home, DeepLink.parse("specwithcode://Home"))
+        assertEquals(DeepLink.Pair(null), DeepLink.parse("SpecWithCode://PAIR"))
+    }
 }
