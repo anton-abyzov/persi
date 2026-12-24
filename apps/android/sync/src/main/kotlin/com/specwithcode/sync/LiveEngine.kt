@@ -662,10 +662,16 @@ class LiveEngine(
 
     /**
      * [MachineEntry.settingsGeneration] for a settings call about to go out on [socket], read once
-     * that socket's config has landed: a reconnect's config is older than the call's answer.
+     * that socket's config has landed: a reconnect's config is older than the call's answer. A
+     * socket replaced or refused meanwhile never gets its config, so the call starts over.
      */
     internal suspend fun settingsGenerationFor(entry: MachineEntry, socket: RpcSocket): Int {
-        withTimeoutOrNull(timing.socketWaitMillis) { entry.configuredSocket.first { it === socket } }
+        withTimeoutOrNull(timing.socketWaitMillis) {
+            kotlinx.coroutines.flow.combine(entry.configuredSocket, entry.connection.socket) { configured, current ->
+                configured === socket || current !== socket
+            }.first { it }
+        }
+        if (entry.connection.socket.value !== socket) throw TransportException.Closed(sent = false)
         return withContext(engineDispatcher) { entry.settingsGeneration }
     }
 
