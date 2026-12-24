@@ -30,10 +30,10 @@ from `/Applications` or `~/Applications` and only on the default home: developme
 disk images, translocated copies and a custom `STUDIO_HOME` never do.
 
 macOS reports an item someone removed exactly like one that was never added. So the app
-records the bundle path macOS confirmed as enabled. If that bundle is no longer enabled,
+records the bundle path macOS confirmed as enabled. Once confirmed and no longer enabled,
 the person turned it off, and the app does not register again until they use the switch.
-A new bundle path, for example after a rename, registers again. A denial in System
-Settings is never registered over.
+macOS reports an app that was moved by hand the same way, so a move also needs the switch.
+A denial in System Settings is never registered over.
 
 At sign-in the app can start beside a `persi service install` agent. It waits for that
 agent and attaches to it. If the agent stays down for 15 seconds, the app starts its own

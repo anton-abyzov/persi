@@ -98,18 +98,19 @@ export function planOpenAtLogin(input: {
   }
   // The person or their organization switched it off in macOS; only they allow it again.
   if (status === "requires-approval" || record.optedOut) return "leave";
-  return record.confirmedBundle === bundle ? "record-opt-out" : "register";
+  // Also at another path: macOS reports a moved app and a removed item alike, and a person's
+  // no outweighs a start that one switch brings back.
+  return record.confirmedBundle === null ? "register" : "record-opt-out";
 }
 
 export function openAtLoginState(input: {
   readonly status: LoginItemStatus;
-  readonly bundle: string;
   readonly record: OpenAtLoginRecord;
 }): DesktopOpenAtLoginState {
   if (input.status === "enabled") return "on";
   if (input.record.optedOut) return "off";
   if (input.status === "requires-approval") return "needs-approval";
-  return input.record.confirmedBundle === input.bundle ? "off" : "failed";
+  return input.record.confirmedBundle === null ? "failed" : "off";
 }
 
 const recordOf = (settings: DesktopAppSettings.DesktopSettings): OpenAtLoginRecord => ({
@@ -199,7 +200,6 @@ export const applyOpenAtLogin = Effect.fn("desktop.openAtLogin.apply")(function*
   }
   return openAtLoginState({
     status: loginItem.status(),
-    bundle,
     record: recordOf(yield* settings.get),
   });
 });

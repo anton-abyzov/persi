@@ -121,14 +121,14 @@ describe("open at sign-in", () => {
     }).pipe(layer, Effect.provide(DesktopAppSettings.layerTest()));
   });
 
-  it.effect("registers again from the new path after the bundle was renamed", () => {
+  it.effect("keeps a removal in System Settings when the app moved before its next start", () => {
     const { mac, layer } = makeMac();
     return Effect.gen(function* () {
-      yield* reconcileOpenAtLogin(installed("/Applications/SpecWithCode.app"));
-      mac.status = "not-found";
       yield* reconcileOpenAtLogin(installed());
-      assert.deepEqual(mac.sets, [true, true]);
-      assert.equal(yield* applyOpenAtLogin("read", installed()), "on");
+      mac.removedInSystemSettings();
+      yield* reconcileOpenAtLogin(installed("/Users/me/Applications/Persi.app"));
+      assert.deepEqual(mac.sets, [true]);
+      assert.equal(yield* applyOpenAtLogin("read", installed()), "off");
     }).pipe(layer, Effect.provide(DesktopAppSettings.layerTest()));
   });
 });
