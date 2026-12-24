@@ -182,6 +182,9 @@ class LiveEngine(
         /** Bumped each time settings are adopted, so a call answered with older ones is dropped. */
         var settingsGeneration = 0
 
+        /** The socket whose config was last read (or failed to read): settings calls wait for it. */
+        val configuredSocket = kotlinx.coroutines.flow.MutableStateFlow<RpcSocket?>(null)
+
         /**
          * Until then the machine, not connected yet, reads "Connecting" while its first attempt
          * runs. Cleared once it connects or an attempt fails. By [LiveTiming.now].
@@ -250,13 +253,15 @@ class LiveEngine(
 
         /**
          * Keeps an acknowledged edit visible through unrelated shell updates, as on iPhone. The
-         * stream takes over once its revision catches up or the project is gone.
+         * stream takes over once its revision catches up or the project is gone. [projectId] weighs
+         * only that project, for a snapshot that already shows the others' saves, as on iPhone.
          */
-        fun reconcileConfirmedSettings() {
+        fun reconcileConfirmedSettings(projectId: String? = null) {
             val current = snapshot ?: return
             if (confirmedSettings.isEmpty()) return
             var projects = current.projects
             for ((id, settings) in confirmedSettings.toMap()) {
+                if (projectId != null && id != projectId) continue
                 val index = projects.indexOfFirst { it.id == id && it.deletedAt == null }
                 if (index < 0 || (projects[index].workspaceSettings?.revision ?: -1) >= settings.revision) {
                     confirmedSettings.remove(id)
@@ -632,8 +637,9 @@ class LiveEngine(
             defaultModelSelection = if (settings.defaultModel == null) null else Nullable.of(model),
         )
         if (patch.isEmpty) return
-        val generation = withContext(engineDispatcher) { entry.settingsGeneration }
+        var generation = 0
         val updated = sessions.withRetry(machineId) { socket ->
+            generation = settingsGenerationFor(entry, socket)
             socket.call(RpcMethod.ServerUpdateSettings, UpdateServerSettingsInput(patch), UpdateServerSettingsInput.serializer(), ServerSettings.serializer())
         }
         withContext(engineDispatcher) { settingsChanged(entry, updated, generation) }
@@ -649,17 +655,33 @@ class LiveEngine(
                 project.projectId to ProjectSettingsOverrideChange(set = ProjectSettingsOverrides(responseStyle = style.rawValue)),
             ),
         )
-        val generation = withContext(engineDispatcher) { entry.settingsGeneration }
+        var generation = 0
         val updated = sessions.withRetry(project.environmentId) { socket ->
+            generation = settingsGenerationFor(entry, socket)
             socket.call(RpcMethod.ServerUpdateSettings, UpdateServerSettingsInput(patch), UpdateServerSettingsInput.serializer(), ServerSettings.serializer())
         }
         withContext(engineDispatcher) { settingsChanged(entry, updated, generation) }
     }
 
     /**
+     * [MachineEntry.settingsGeneration] for a settings call about to go out on [socket], read once
+     * that socket's config has landed: a reconnect's config is older than the call's answer. A
+     * socket replaced or refused meanwhile never gets its config, so the call starts over.
+     */
+    internal suspend fun settingsGenerationFor(entry: MachineEntry, socket: RpcSocket): Int {
+        withTimeoutOrNull(timing.socketWaitMillis) {
+            kotlinx.coroutines.flow.combine(entry.configuredSocket, entry.connection.socket) { configured, current ->
+                configured === socket || current !== socket
+            }.first { it }
+        }
+        if (entry.connection.socket.value !== socket) throw TransportException.Closed(sent = false)
+        return withContext(engineDispatcher) { entry.settingsGeneration }
+    }
+
+    /**
      * Settings a call answered with, taken as the settings stream's are: names and colours keep
      * their newest, the phone's copy is saved, and a machine removed meanwhile is left alone.
-     * [generation] is [MachineEntry.settingsGeneration] when the call went out: settings adopted
+     * [generation] is [settingsGenerationFor] the socket the call went out on: settings adopted
      * since (the stream, a new socket's config) are newer, so the answer is dropped. Before any
      * config the answer is dropped too; the config, read after it, carries settings as new.
      * Runs on the engine lane.
@@ -915,6 +937,7 @@ class LiveEngine(
             throw e
         } catch (e: Exception) {
             syncLog.log(Level.INFO, "Config failed on ${entry.label}: ${e.message}")
+            entry.configuredSocket.value = socket
             return true
         }
         // The socket must belong to the paired machine (PROTOCOL.md step 7): a reused hostname
@@ -929,6 +952,7 @@ class LiveEngine(
         entry.teamRules = config.teamRules
         entry.settingsWritable = settingsWritable(entry, entry.connection.routeOf(socket))
         rememberAide(entry)
+        entry.configuredSocket.value = socket
         // Learn the machine's other addresses, bound to the issuer of the token in use.
         val route = entry.connection.routeOf(socket)
         // Under the machine's lock, so a Disconnect, pairing or Remove meanwhile is never undone by

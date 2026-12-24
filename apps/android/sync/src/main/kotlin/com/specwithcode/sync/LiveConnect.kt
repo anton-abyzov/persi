@@ -214,7 +214,13 @@ internal suspend fun LiveEngine.connectFinishEndedSession() {
     if (runtime.push.signingOut) return
     // Asked before the sign-out drops this phone's key. Unanswered: finish on a later refresh.
     val removed = connectSessionEnded() ?: return
-    if (runtime.push.userId == null && runtime.subjects.read() == null) return
+    // One step under the lock, so two refreshes that both see the session end sign out once.
+    val claimed = runtime.push.applyLock.withLock {
+        if (runtime.push.signingOut || (runtime.push.userId == null && runtime.subjects.read() == null)) return@withLock false
+        runtime.push.signingOut = true
+        true
+    }
+    if (!claimed) return
     syncLog.log(Level.INFO, "The Connect session ended; signing out")
     // The relay refuses a removed phone's unregistration; it already dropped it.
     if (removed) connectForgetRegistration()
