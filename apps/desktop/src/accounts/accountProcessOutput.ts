@@ -22,16 +22,17 @@ export const ACCOUNT_OUTPUT_LIMITS = {
 /** The redaction reads a bounded amount per call, and drops what is past it. */
 const REDACT_CHUNK = 8_192;
 
-// Colour changes. Taken out with nothing in their place, so a token coloured in pieces is
-// one token again and the letter that ends an escape does not sit against it.
-// oxlint-disable-next-line no-control-regex -- The escape character is what is matched.
-const COLOUR_ESCAPES = /(?:\u001B\[|\u009B)[0-9;:]*m/gu;
-// Any other terminal sequence or control character (a cursor move, an erase, a title, a
-// carriage return inside the line). What follows one either continues the word before it,
-// starts a new one or takes no column at all, and mixed in one line no single reading is
-// safe to redact: such a line is hidden whole.
+// Any terminal sequence or control character: a colour change, a cursor move, an erase, a
+// title, a carriage return inside the line. What follows one either continues the word
+// before it, starts a new one or takes no column at all, so no single reading of such a
+// line is safe to redact (a colour change between a label and a key leaves no word
+// boundary; one inside a key must leave none). Such a line is hidden whole. Error output
+// read through a pipe is rarely coloured, so little is lost.
 // oxlint-disable-next-line no-control-regex -- Control characters are what is matched.
-const OTHER_CONTROLS = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F]/u;
+const CONTROLS = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F]/u;
+// The shared redactor reads up to eight blanks between an authorization scheme and its
+// value; a logger that pads the scheme to a column writes more.
+const PADDED_SCHEME = /\b(Bearer|Basic|token)[ \t]{2,}/giu;
 const CONTROLS_HIDDEN = "[line with terminal control codes hidden]";
 
 /**
@@ -40,11 +41,11 @@ const CONTROLS_HIDDEN = "[line with terminal control codes hidden]";
  */
 const redact = (input: string, homeDir: string | null): string => {
   // A Windows line end is not a redraw.
-  const text = input.replace(COLOUR_ESCAPES, "").replace(/\r+\n/gu, "\n");
+  const text = input.replace(/\r+\n/gu, "\n");
   let out = "";
   let batch = "";
   const flushBatch = () => {
-    if (batch !== "") out += redactDiagnosticText(batch, homeDir);
+    if (batch !== "") out += redactDiagnosticText(batch.replace(PADDED_SCHEME, "$1 "), homeDir);
     batch = "";
   };
   let start = 0;
@@ -56,7 +57,7 @@ const redact = (input: string, homeDir: string | null): string => {
     if (length > REDACT_CHUNK) {
       flushBatch();
       out += `[line of ${length} characters hidden]\n`;
-    } else if (OTHER_CONTROLS.test(line)) {
+    } else if (CONTROLS.test(line)) {
       flushBatch();
       out += line.endsWith("\n") ? `${CONTROLS_HIDDEN}\n` : CONTROLS_HIDDEN;
     } else {

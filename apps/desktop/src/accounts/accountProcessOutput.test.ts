@@ -275,4 +275,37 @@ describe("an account process's error output", () => {
     expect(lines).toContain("third fatal");
     expect(lines.filter((line) => line.startsWith("--- start pid="))).toHaveLength(4);
   });
+  it("hides a coloured line whole and redacts a scheme padded to a column", async () => {
+    vi.useFakeTimers();
+    try {
+      const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "account-output-"));
+      dirs.push(dir);
+      const filePath = NodePath.join(dir, "account-n12.stderr.log");
+      const output = makeAccountProcessOutput({ filePath, homeDir: null });
+      const first = output.started(1);
+      // A colour change between a label and a key leaves no word boundary once removed.
+      first.write("error\u001B[");
+      await vi.advanceTimersByTimeAsync(1_000);
+      output.started(2).close();
+      first.write("31msk-syntheticexample123456\u001B[0m\n");
+      first.write("request\u001B[32mBea\u001B[33mrer abcdefghijklmnopqr\u001B[0m\n");
+      first.write(`eight Bearer${" ".repeat(8)}abcdefghijklmnopqr\n`);
+      first.write(`nine Bearer${" ".repeat(4)}`);
+      await vi.advanceTimersByTimeAsync(1_000);
+      first.write(`${" ".repeat(5)}abcdefghijklmnopqr\n`);
+      first.write(`tabs token${"\t".repeat(9)}abcdefghijklmnopqr\nlast\n`);
+      const tail = first.tail();
+      const text = NodeFS.readFileSync(filePath, "utf8");
+      for (const written of [text, tail]) {
+        expect(written).not.toContain("syntheticexample123456");
+        expect(written).not.toContain("abcdefghijklmnopqr");
+        expect(written).not.toContain("request");
+        expect(written).toContain("eight Bearer <redacted>\n");
+        expect(written).toContain("nine Bearer <redacted>\n");
+        expect(written).toContain("tabs token <redacted>\nlast");
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
