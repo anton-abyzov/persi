@@ -21,7 +21,8 @@ export const formatAmounts = (amounts: NonNullable<SubscriptionWindow["amounts"]
 /** The reset as a local date and time: "Nov 21, 2:00 PM". */
 export const formatDateTime = (at: number) => dateTimeFormat.format(new Date(at));
 
-function WindowLine({
+/** One limit window: what is left, as a bar and in words, and when it resets. */
+export function WindowLine({
   window,
   color,
   now,

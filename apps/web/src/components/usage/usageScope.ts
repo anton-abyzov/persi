@@ -42,6 +42,14 @@ export const FILTER_SUPPORT: Record<
       project: "limits are per account, not per project",
     },
   },
+  accounts: {
+    provider: true,
+    machine: true,
+    reasons: {
+      model: "it lists accounts, not models",
+      project: "it lists accounts, not projects",
+    },
+  },
   machines: {
     provider: true,
     machine: true,
