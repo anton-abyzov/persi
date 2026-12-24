@@ -73,16 +73,29 @@ export const runServiceSwitch = (
     );
   });
 
-/** Without it no prompt or banner can be drawn until the next sign-in. It outlives this app. */
-const startAgent = (note: (detail: string) => void): void => {
+export type SpawnAgent = (
+  file: string,
+  args: ReadonlyArray<string>,
+  env: NodeJS.ProcessEnv,
+) => Pick<NodeChildProcess.ChildProcess, "on" | "unref">;
+
+const spawnAgent: SpawnAgent = (file, args, env) =>
+  NodeChildProcess.spawn(file, [...args], { shell: false, detached: true, stdio: "ignore", env });
+
+/**
+ * Without it no prompt or banner can be drawn until the next sign-in. It outlives this app, and
+ * starts it again to draw them, so it is told where the app is, as at sign-in.
+ */
+export const startAgent = (
+  note: (detail: string) => void,
+  spawn: SpawnAgent = spawnAgent,
+): void => {
   const { ELECTRON_RUN_AS_NODE: _node, ...env } = process.env;
-  const child = NodeChildProcess.spawn(SCREEN_BROKER_PATH, ["agent"], {
-    shell: false,
-    detached: true,
-    stdio: "ignore",
-    env,
-  });
+  const child = spawn(SCREEN_BROKER_PATH, ["agent", process.execPath], env);
   child.on("error", (error: Error) => note(`The session agent did not start: ${error.message}`));
+  child.on("exit", (code: number | null) => {
+    if (code !== 0) note(`The session agent ended: exit ${code ?? "by a signal"}.`);
+  });
   child.unref();
 };
 

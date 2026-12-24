@@ -235,6 +235,8 @@ on the display, but not who is connected. After you sign in, nothing is shown un
   service runs yet.
 - **No display attached**, or one that is unplugged. There is nothing to show.
 - **Another user's session.** Only the user who turned sharing on.
+- **The pointer on a rotated display.** The picture and the keyboard work. Clicks and scrolling do
+  nothing, because Persi does not guess where they would land.
 - **The AppImage.**
 - **Not proven yet:** NVIDIA graphics, computers with two graphics chips, HDR, several displays,
   desktops other than GNOME on Wayland, the login screen right after a restart, and a full sign-in

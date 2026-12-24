@@ -158,10 +158,16 @@ describe("desktop side socket (2018)", () => {
     expect(fitted.state.audit.length).toBeGreaterThan(50);
     expect(fitted.state.audit.at(-1)).toEqual(audit(499));
 
+    // As many as the store keeps, in both lists.
+    const most = Array.from({ length: 50 }, (_, index) => grant(index));
+    const full = fitDesktopState({ ...state, grants: most, controlGrants: most, audit: entries })!;
+    expect(full.state).toMatchObject({ grants: most, controlGrants: most });
+    expect(full.state.audit).not.toHaveLength(0);
+
     const machine = { environmentId: "e".repeat(150), name: "n".repeat(80) };
-    const many = Array.from({ length: 50 }, (_, index) => ({ ...grant(index), machine }));
+    const many = Array.from({ length: 150 }, (_, index) => ({ ...grant(index), machine }));
     const plain = fitDesktopState({ ...state, grants: many })!;
-    expect(plain.state.grants).toEqual(Array.from({ length: 50 }, (_, index) => grant(index)));
+    expect(plain.state.grants).toEqual(Array.from({ length: 150 }, (_, index) => grant(index)));
 
     const long = many.map((each) => ({ ...each, label: "x".repeat(400) }));
     expect(fitDesktopState({ ...state, grants: long })).toBeNull();

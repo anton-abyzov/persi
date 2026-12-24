@@ -121,16 +121,17 @@ export class BrokerScreen {
 
   readonly keepAwake = (on: boolean): void => this.link.send({ t: "awake", on });
 
-  /** Whether other displays are there than before. */
+  /** Whether the banners there are no longer the ones needed: other displays, or joined ones now mirrored. */
   heardDisplays(displays: Displays): boolean {
+    const places = this.places();
     const ids = (from: Displays) =>
       from.displays
         .map(({ id }) => id)
         .toSorted()
         .join("\n");
-    const changed = ids(displays) !== ids(this.shown);
+    const others = ids(displays) !== ids(this.shown);
     this.shown = displays;
-    return changed;
+    return others || this.places() !== places;
   }
 
   heardSession(session: BrokerSessionState): void {

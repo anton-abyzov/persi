@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, Instant};
 
-/// How long udev may take to set up a new device.
+/// How long udev may take to set up the new devices, together: the rules wait 3 seconds for both.
 const SETTING_UP: Duration = Duration::from_secs(2);
 /// How long the desktop takes to start listening to it after that.
 const NOTICED: Duration = Duration::from_millis(250);
@@ -43,8 +43,7 @@ fn is_set_up(minor: u32, since: u64) -> bool {
 }
 
 /// The event node of a device made after `since`, once udev is done with it.
-fn node(device: &mut VirtualDevice, since: u64) -> io::Result<PathBuf> {
-    let deadline = Instant::now() + SETTING_UP;
+fn node(device: &mut VirtualDevice, since: u64, deadline: Instant) -> io::Result<PathBuf> {
     loop {
         for path in device.enumerate_dev_nodes_blocking()?.flatten() {
             let meta = path.metadata();
@@ -95,11 +94,12 @@ pub struct Pads {
 impl Pads {
     pub fn open() -> io::Result<Self> {
         let since = monotonic();
+        let deadline = Instant::now() + SETTING_UP;
         let keys: AttributeSet<KeyCode> = KEYS.iter().map(|(_, code)| KeyCode(*code)).collect();
         let mut keyboard = build("Persi Virtual Keyboard", 1)?
             .with_keys(&keys)?
             .build()?;
-        let private = node(&mut keyboard, since)?;
+        let private = node(&mut keyboard, since, deadline)?;
         require_private(&private)?;
         let buttons: AttributeSet<KeyCode> =
             [KeyCode::BTN_LEFT, KeyCode::BTN_RIGHT, KeyCode::BTN_MIDDLE]
@@ -120,7 +120,7 @@ impl Pads {
             .with_absolute_axis(&axis(AbsoluteAxisCode::ABS_X))?
             .with_absolute_axis(&axis(AbsoluteAxisCode::ABS_Y))?
             .build()?;
-        node(&mut pointer, since)?;
+        node(&mut pointer, since, deadline)?;
         thread::sleep(NOTICED);
         require_private(&private)?;
         Ok(Self {
@@ -203,7 +203,7 @@ impl Nudger {
             .with_keys(&button)?
             .with_relative_axes(&axes)?
             .build()?;
-        node(&mut device, since)?;
+        node(&mut device, since, Instant::now() + SETTING_UP)?;
         thread::sleep(NOTICED);
         Ok(Self(device))
     }

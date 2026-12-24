@@ -86,6 +86,9 @@ export class FakeBroker {
       decoder.push(chunk, (frame) => {
         const message = parseToBroker(frame);
         if (message === null) throw new Error("the rules sent what the broker does not read");
+        // Nor does the real one read half a surrogate pair, which only JSON.parse lets through.
+        if (/\\ud[89a-f]/i.test(JSON.stringify(message)))
+          throw new Error("the rules sent text that is not well-formed");
         this.activity += 1;
         // A pair of streams in one process answers inside the write; two processes never do.
         queueMicrotask(() => this.heard(message));
@@ -104,8 +107,10 @@ export class FakeBroker {
     this.tellSession();
   }
 
-  addDisplay(): void {
-    const second = { ...DISPLAY, id: "card1-DP-2", primary: false, x: DISPLAY.width };
+  /** The second display, beside the first or showing the same. */
+  addDisplay(mirrored = false): void {
+    const x = mirrored ? DISPLAY.x : DISPLAY.width;
+    const second = { ...DISPLAY, id: "card1-DP-2", primary: false, x };
     this.tell({ t: "displays", displays: [DISPLAY, second], reason: null });
   }
 

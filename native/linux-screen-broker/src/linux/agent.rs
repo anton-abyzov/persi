@@ -22,6 +22,9 @@ use zbus::zvariant::OwnedValue;
 const LOOK: Duration = Duration::from_secs(1);
 /// What lasted this long worked: the next wait is a short one again.
 const STEADY: Duration = Duration::from_secs(60);
+/// The longest wait before the broker is tried again. It lets no agent in while another session is in
+/// front, and after a remote sign-in the rules wait 45 seconds for the banner.
+const AGAIN: Duration = Duration::from_secs(10);
 /// How long the windows program has to end by itself.
 const ENDING: Duration = Duration::from_secs(5);
 
@@ -360,6 +363,6 @@ pub fn run(app: &Path) {
             Some(None) => return,
             None => {}
         }
-        thread::sleep(wait.next());
+        thread::sleep(wait.next().min(AGAIN));
     }
 }

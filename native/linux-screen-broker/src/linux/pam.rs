@@ -10,6 +10,11 @@ const PROMPT_ECHO_OFF: c_int = 1;
 const ERROR_TEXT: c_int = 3;
 const TEXT_INFO: c_int = 4;
 const ITEM_USER: c_int = 2;
+const ITEM_REMOTE_HOST: c_int = 4;
+/// Says that nobody is at the machine, so a fingerprint reader is not waited for until the check runs
+/// out of time. The broker does not know the real address. A number needs no lookup, which the
+/// service's network rules would let hang.
+const REMOTE_HOST: &CStr = c"0.0.0.0";
 const DISALLOW_NULL_PASSWORD: c_int = 1;
 /// What PAM says of a password that is wrong or an account that may not sign in: authentication
 /// failed, user unknown, too many tries, and the account and password states of `pam_acct_mgmt`.
@@ -42,6 +47,7 @@ type Handle = *mut c_void;
 type Start =
     unsafe extern "C" fn(*const c_char, *const c_char, *const Conversation, *mut Handle) -> c_int;
 type Step = unsafe extern "C" fn(Handle, c_int) -> c_int;
+type SetItem = unsafe extern "C" fn(Handle, c_int, *const c_void) -> c_int;
 type GetItem = unsafe extern "C" fn(Handle, c_int, *mut *const c_void) -> c_int;
 
 /// What the conversation knows: the password, until it was given once.
@@ -130,15 +136,21 @@ pub fn check(service: &CStr, user: &str, password: &[u8]) -> Checked {
             let start: Symbol<Start> = library.get(b"pam_start\0")?;
             let authenticate: Symbol<Step> = library.get(b"pam_authenticate\0")?;
             let account: Symbol<Step> = library.get(b"pam_acct_mgmt\0")?;
+            let set: Symbol<SetItem> = library.get(b"pam_set_item\0")?;
             let item: Symbol<GetItem> = library.get(b"pam_get_item\0")?;
             let end: Symbol<Step> = library.get(b"pam_end\0")?;
-            Ok((start, authenticate, account, item, end))
+            Ok((start, set, authenticate, account, item, end))
         };
-        let Ok((start, authenticate, account, item, end)) = functions() else {
+        let Ok((start, set, authenticate, account, item, end)) = functions() else {
             return Checked::Unavailable;
         };
         let mut handle = null_mut();
         if start(service.as_ptr(), name.as_ptr(), &conversation, &mut handle) != SUCCESS {
+            return Checked::Unavailable;
+        }
+        let remote = set(handle, ITEM_REMOTE_HOST, REMOTE_HOST.as_ptr().cast());
+        if remote != SUCCESS {
+            end(handle, remote);
             return Checked::Unavailable;
         }
         let mut code = authenticate(handle, DISALLOW_NULL_PASSWORD);

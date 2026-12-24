@@ -31,7 +31,7 @@ import {
 
 export const DESKTOP_SOCKET_PATH = "/run/persi-screen/app.sock";
 /** The longest line, its newline not counted. */
-export const DESKTOP_MAX_LINE_BYTES = 16 * 1024;
+export const DESKTOP_MAX_LINE_BYTES = 48 * 1024;
 
 /** The first line on every connection. */
 export interface DesktopHello {

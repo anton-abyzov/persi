@@ -24,6 +24,8 @@ const IDLE: Duration = Duration::from_secs(10);
 const LOOK: Duration = Duration::from_millis(250);
 /// How often connectors are compared while nothing happens.
 const REST: Duration = Duration::from_secs(2);
+/// How often drawing is tried again where it failed.
+const AGAIN: Duration = Duration::from_secs(30);
 /// Several devices may each wait for one picture. More than this is a fault.
 const WAITING: usize = 16;
 const DISPLAYS_MAX: usize = 16;
@@ -62,6 +64,7 @@ impl Capture {
                 outputs: Outputs::default(),
                 told: false,
                 broken: false,
+                tried: started,
                 signature: String::new(),
                 asked: None,
                 switched: started,
@@ -132,6 +135,8 @@ struct Thread {
     told: bool,
     /// The graphics libraries cannot draw here.
     broken: bool,
+    /// When drawing was last tried where it failed.
+    tried: Instant,
     signature: String,
     asked: Option<Instant>,
     switched: Instant,
@@ -192,6 +197,7 @@ impl Thread {
                 self.refresh();
             }
             self.watch();
+            self.mend();
             let wanted = self.asked.is_some_and(|at| at.elapsed() < IDLE);
             if !wanted && !(self.hold.waiting() && self.switched.elapsed() < IDLE) {
                 self.eye = None;
@@ -257,6 +263,18 @@ impl Thread {
             for name in names {
                 self.look(&name);
             }
+        }
+    }
+
+    /// Tries to draw again. Viewers are turned away while that fails, so no picture is asked for that
+    /// would find out that it works by now.
+    fn mend(&mut self) {
+        if !self.broken || self.tried.elapsed() < AGAIN {
+            return;
+        }
+        self.tried = Instant::now();
+        if self.open().is_some() {
+            let _ = self.ready();
         }
     }
 
@@ -344,26 +362,33 @@ impl Thread {
         None
     }
 
+    /// Makes the painter when there is none, and reports whether that works here.
+    fn ready(&mut self) -> Result<(), String> {
+        let eye = self.eye.as_mut().ok_or("no card")?;
+        if eye.painter.is_some() {
+            return Ok(());
+        }
+        let node = eye.card.render_node().map_err(|error| error.to_string())?;
+        let painter = Painter::open(node);
+        if self.broken != painter.is_err() {
+            self.broken = painter.is_err();
+            self.tried = Instant::now();
+            self.outputs.unsupported = self.broken;
+            let _ = self.events.send(Event::Outputs(self.outputs.clone()));
+        }
+        eye.painter = Some(painter?);
+        Ok(())
+    }
+
     fn paint(
         &mut self,
         scene: &Scene,
         size: (u32, u32),
         pixels: &mut Vec<u8>,
     ) -> Result<(), String> {
+        self.ready()?;
         let eye = self.eye.as_mut().ok_or("no card")?;
-        let painter = match &mut eye.painter {
-            Some(painter) => painter,
-            empty => {
-                let node = eye.card.render_node().map_err(|error| error.to_string())?;
-                let painter = Painter::open(node);
-                if self.broken != painter.is_err() {
-                    self.broken = painter.is_err();
-                    self.outputs.unsupported = self.broken;
-                    let _ = self.events.send(Event::Outputs(self.outputs.clone()));
-                }
-                empty.insert(painter?)
-            }
-        };
+        let painter = eye.painter.as_mut().ok_or("no painter")?;
         let memory = scene
             .planes
             .iter()

@@ -76,8 +76,10 @@ describe("the Linux screen service (2018)", () => {
     await viewer.drain();
     const live = viewer.states.find((state) => state.phase === "live");
     expect(live).toMatchObject({ platform: "linux", features: expect.any(Array) });
-    for (const missing of ["actions", "text", "fn", "window_keys", "gestures", "keys2"])
-      expect((live as unknown as { features: Array<string> }).features).not.toContain(missing);
+    const { features } = live as unknown as { features: Array<string> };
+    for (const missing of ["actions", "text", "fn", "window_keys", "gestures"])
+      expect(features).not.toContain(missing);
+    expect(features).toContain("keys2");
     expect(shows(viewer)).toEqual(new Set(["picture of the desktop"]));
     expect(h.store.grants).toEqual([]);
   });
@@ -195,6 +197,53 @@ describe("the Linux screen service (2018)", () => {
     await h.advance(2_000);
     expect(h.broker.captures.length).toBeGreaterThan(looks);
     expect(h.closes).toEqual([]);
+  });
+
+  it("asks for the banners again when the same displays are joined or mirrored", async () => {
+    const device = await makeDevice();
+    const h = await screenHost({ grants: { device } });
+    const { windows } = await h.desktop();
+    const viewer = (await h.view(device))!;
+    await h.advance(1_000);
+    await viewer.tell(R.frameReceived, { seq: 1 });
+    const asked = () =>
+      h.broker.told(windows, "banner").map((banner) => (banner as { displays: number }).displays);
+    h.broker.addDisplay();
+    await h.settle();
+    expect(asked().at(-1)).toBe(2);
+    h.broker.draws = false;
+    h.broker.addDisplay(true);
+    await h.settle();
+    expect(asked().at(-1)).toBe(1);
+    const looks = h.broker.captures.length;
+    await h.advance(2_000);
+    expect(h.broker.captures).toHaveLength(looks);
+    h.broker.draws = true;
+    h.broker.addDisplay();
+    await h.settle();
+    expect(asked().at(-1)).toBe(2);
+    const count = asked().length;
+    h.broker.addDisplay();
+    await h.settle();
+    expect(asked()).toHaveLength(count);
+    await h.advance(2_000);
+    expect(h.broker.captures.length).toBeGreaterThan(looks);
+    expect(h.closes).toEqual([]);
+  });
+
+  it("sends the broker no half of a surrogate pair out of a device's name", async () => {
+    const made = await makeDevice();
+    const device = { ...made, device: { ...made.device, label: "Phone \ud83d" } };
+    const h = await screenHost({ grants: { device } });
+    const { windows } = await h.desktop();
+    await h.view(device);
+    await h.advance(1_000);
+    expect(h.broker.told(windows, "banner")).not.toHaveLength(0);
+    const settings = h.broker.connect("settings");
+    h.broker.say(settings, { t: "get" });
+    await h.advance(1_000);
+    expect(JSON.stringify(h.broker.told(settings, "state"))).toContain("Phone \ufffd");
+    expect(h.exits).toEqual([]);
   });
 
   it("answers Settings about a permission only once the person has", async () => {

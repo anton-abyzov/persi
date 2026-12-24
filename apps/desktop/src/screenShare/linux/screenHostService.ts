@@ -11,10 +11,11 @@
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- one byte stream handed in, outside any Effect.
 import type * as NodeStream from "node:stream";
 
-import type {
-  ScreenShareControlBlock,
-  ScreenShareHostLink,
-  ScreenShareLocalState,
+import {
+  SCREEN_SHARE_FEATURES,
+  type ScreenShareControlBlock,
+  type ScreenShareHostLink,
+  type ScreenShareLocalState,
 } from "@specweave-studio/contracts";
 
 import {
@@ -211,7 +212,7 @@ export class ScreenHostService {
         noDisplay: screen.noDisplay,
         openedRemotely: () => screen.armed,
         bannerWaitMs: programs.bannerWaitMs,
-        features: [],
+        features: [SCREEN_SHARE_FEATURES.keys2],
       },
       attempts: deps.attempts,
     });

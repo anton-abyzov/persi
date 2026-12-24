@@ -4,6 +4,7 @@
  * keeps the page waiting for a service that does not answer.
  */
 import * as NodeEvents from "node:events";
+import * as NodeFS from "node:fs";
 import * as NodeStream from "node:stream";
 
 import type { ScreenShareLocalState } from "@specweave-studio/contracts";
@@ -16,7 +17,12 @@ import {
   type ServiceSwitch,
   type ServiceSwitchResult,
 } from "./settingsClient.ts";
-import { runServiceSwitch, SCREEN_BROKER_PATH, type SpawnSwitch } from "./settingsClient.system.ts";
+import {
+  runServiceSwitch,
+  SCREEN_BROKER_PATH,
+  startAgent,
+  type SpawnSwitch,
+} from "./settingsClient.system.ts";
 
 const THUMB = "abcDEF123";
 const CONFIG = JSON.stringify({ v: 1, uid: 1000, user: "alex" });
@@ -280,5 +286,30 @@ describe("turning the service on or off through pkexec", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("starting the session agent from Settings", () => {
+  it("starts it as the sign-in does, with the app's own path, and says when it failed", () => {
+    const child = Object.assign(new NodeEvents.EventEmitter(), { unref: () => {} });
+    const spawned: Array<ReadonlyArray<string>> = [];
+    const notes: Array<string> = [];
+    startAgent(
+      (note) => notes.push(note),
+      (file, args) => {
+        spawned.push([file, ...args]);
+        return child as never;
+      },
+    );
+    const autostart = NodeFS.readFileSync(
+      new URL("../../../resources/linux/screen/persi-screen-agent.desktop", import.meta.url),
+      "utf8",
+    );
+    const atSignIn = /^Exec=(\S+) (\S+) "@APP_DIR@\/@APP_EXECUTABLE@"$/m.exec(autostart);
+    expect(spawned).toEqual([[atSignIn?.[1], atSignIn?.[2], process.execPath]]);
+    child.emit("exit", 0);
+    expect(notes).toEqual([]);
+    child.emit("exit", 2);
+    expect(notes).toEqual(["The session agent ended: exit 2."]);
   });
 });

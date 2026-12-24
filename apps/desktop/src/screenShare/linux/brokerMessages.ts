@@ -350,7 +350,14 @@ export const parseToRules = ({ type, payload }: BrokerFrame): ToRulesMessage | n
   }
 };
 
-const json = (value: unknown): Buffer => Buffer.from(JSON.stringify(value), "utf8");
+/** The broker refuses the whole link over half a surrogate pair, which a cut name may end in. */
+const json = (value: unknown): Buffer =>
+  Buffer.from(
+    JSON.stringify(value, (_key, item: unknown) =>
+      typeof item === "string" ? item.toWellFormed() : item,
+    ),
+    "utf8",
+  );
 
 const TO_BROKER = {
   control_open: BROKER_FRAME.controlOpen,

@@ -1,7 +1,8 @@
 //! The lines of the desktop side socket, which any program of the desktop user can write to.
 use serde_json::{Map, Value};
 
-pub const LINE_MAX: usize = 16 * 1024;
+/// Holds the longest list of permissions, and fits a frame to the broker with room to spare.
+pub const LINE_MAX: usize = 48 * 1024;
 pub const CONNECTIONS_MAX: usize = 8;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
