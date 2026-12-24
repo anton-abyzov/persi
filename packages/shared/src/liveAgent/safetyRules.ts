@@ -106,7 +106,7 @@ export interface SafetyContext {
    * new text, so a command split over several `type` lines is still seen whole.
    */
   readonly typedSoFar?: string;
-  /** What earlier steps of this request typed into the target itself, by its number. */
+  /** What earlier steps of this request typed into the field this step types into. */
   readonly typedInTarget?: string;
   /** The task still rests on a partial transcript. */
   readonly speculative: boolean;
@@ -2678,8 +2678,9 @@ export function stepClass(
     case "typeElement": {
       if (/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(command.text)) return "ambiguous";
       // Keys that follow each other in one field may be one secret; separate fields are not.
-      const run = (command.verb === "type" ? ctx.typedSoFar : ctx.typedInTarget) ?? "";
-      if (looksSecret(command.text) || looksSecret(run + command.text)) return "ambiguous";
+      const runs = ["", ctx.typedInTarget ?? ""];
+      if (command.verb === "type") runs.push(ctx.typedSoFar ?? "");
+      if (runs.some((run) => looksSecret(run + command.text))) return "ambiguous";
       const fields =
         command.verb === "typeElement"
           ? [ctx.target]

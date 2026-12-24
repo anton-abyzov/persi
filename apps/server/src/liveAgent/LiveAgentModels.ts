@@ -88,6 +88,7 @@ import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Crypto from "effect/Crypto";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -717,6 +718,8 @@ interface GrantState {
    */
   turn: { readonly settle: Effect.Effect<void> } | null;
   revoked: boolean;
+  /** Done once the grant ended, for work beside the turn (`whileGranted`). */
+  readonly ended: Deferred.Deferred<void>;
   /** On the plan: the Codex home Settings named at start. Another home is another account. */
   readonly codexHome: string | null;
   /**
@@ -802,6 +805,16 @@ export class LiveAgentModels extends Context.Service<
       config: LiveAgentConfig,
       plan?: CodexRunOptions,
     ) => Effect.Effect<PlannerSetup>;
+    /** The first of these plan models the team rules and holds allow now, or null. */
+    readonly firstAllowed: (
+      config: LiveAgentConfig,
+      ids: readonly string[],
+    ) => Effect.Effect<string | null>;
+    /** Runs this while the grant lasts: its end interrupts the work, and the answer is null. */
+    readonly whileGranted: <A>(
+      session: string,
+      work: Effect.Effect<A | null>,
+    ) => Effect.Effect<A | null>;
     /** Whether the plan planner may be chosen and used on this Mac now. */
     readonly codexAvailable: Effect.Effect<boolean>;
     /**
@@ -1002,6 +1015,20 @@ const make = Effect.gen(function* () {
         : ("consent_required" as const);
     });
 
+  const firstAllowed = (config: LiveAgentConfig, ids: readonly string[]) =>
+    Effect.gen(function* () {
+      for (const model of ids) if ((yield* policy({ ...config, model })) === null) return model;
+      return null;
+    });
+
+  const whileGranted = <A>(session: string, work: Effect.Effect<A | null>) =>
+    Effect.suspend(() => {
+      const state = grants.get(session);
+      return state === undefined || state.revoked
+        ? Effect.succeed(null)
+        : Effect.raceFirst(work, Effect.as(Deferred.await(state.ended), null));
+    });
+
   const sessionId = Effect.map(
     crypto.randomUUIDv4,
     (uuid) => `hands-${uuid.replaceAll("-", "")}`,
@@ -1010,6 +1037,7 @@ const make = Effect.gen(function* () {
   const endState = (state: GrantState) =>
     Effect.gen(function* () {
       state.revoked = true;
+      yield* Deferred.succeed(state.ended, undefined);
       // The turn in flight stops now: no more model output or spend on a revoked grant.
       if (state.turn !== null) yield* state.turn.settle;
       // No plan thread outlives its session.
@@ -1312,6 +1340,7 @@ const make = Effect.gen(function* () {
         lastUsedMs: now,
         turn: null,
         revoked: false,
+        ended: Deferred.makeUnsafe<void>(),
         codexHome,
         platform,
       });
@@ -1891,6 +1920,8 @@ const make = Effect.gen(function* () {
     check,
     turn,
     planner,
+    firstAllowed,
+    whileGranted,
     codexAvailable,
     decisionsAllowed,
     planStatus,

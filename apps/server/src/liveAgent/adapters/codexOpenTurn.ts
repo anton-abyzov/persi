@@ -429,7 +429,8 @@ export class OpenTurn {
       case "error":
         // Codex asks the service again by itself. Lines that left may have run already, so an
         // answer that would write them a second time ends here instead.
-        if (params.willRetry === true && this.written === 0) {
+        if (params.willRetry === true && this.written === 0 && this.call === null) {
+          this.calls = 0;
           for (const id of this.items.keys()) this.items.set(id, null);
           return;
         }

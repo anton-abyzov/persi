@@ -11769,14 +11769,68 @@ describe("opening by name and the progress rule (t80)", () => {
       r.typed("remove the first row");
       await vi.waitFor(() => expect(r.rows).toHaveLength(1));
       expect(consult).toHaveBeenCalledTimes(2);
-      expect(consult.mock.calls[0]).toMatchObject([
-        { task: "remove the first row", question: "how do I remove this row?" },
-      ]);
+      expect(consult.mock.calls[0]?.[0 as never]).toMatchObject({
+        task: "remove the first row",
+        question: "how do I remove this row?",
+      });
       expect(r.turnRequests[1]?.feedback).toContain("Advice from a stronger model");
       expect(r.turnRequests[3]?.feedback).toContain("No stronger model can help now");
       // Neither the line behind the question nor the advised step ran without the person.
       expect(r.count("confirm")).toBe(1);
       expect(r.count("act")).toBe(0);
+    });
+
+    it("goes on with advice after a stalled step, and ends the question on Stop", async () => {
+      const r = openRig({
+        grants: planGrants,
+        server: (base) => ({ ...base, consult: async () => "Press Search." }),
+        answers: { observe: form, waitChange: () => ({ changed: false, t: 30 }) },
+        turns: [
+          stream("press #2\n"),
+          stream('consult "why did nothing happen?"\n'),
+          stream('consult "and now?"\n'),
+          stream('done "Searched."\n'),
+        ],
+      });
+      r.typed("search this page");
+      await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+      expect(r.turnRequests).toHaveLength(4);
+
+      let signal: AbortSignal | undefined;
+      const stopped = openRig({
+        grants: planGrants,
+        server: (base) => ({
+          ...base,
+          consult: (_request: unknown, given?: AbortSignal) => {
+            signal = given;
+            return new Promise<null>(() => undefined);
+          },
+        }),
+        answers: { observe: form },
+        turns: [stream('consult "what now?"\n')],
+      });
+      stopped.typed("search this page");
+      await vi.waitFor(() => expect(signal).toBeDefined());
+      expect(signal!.aborted).toBe(false);
+      stopped.typed("stop");
+      await vi.waitFor(() => expect(signal!.aborted).toBe(true));
+    });
+
+    it("checks a secret typed in parts into one field, with another field between", async () => {
+      const decide = vi.fn(async (request: { command: string }) => ({
+        command: request.command,
+        score: 0.1,
+      }));
+      const notes = { ...field, name: "Notes" };
+      const r = openRig({
+        grants: planGrants,
+        server: (base) => ({ ...base, decide }),
+        answers: { observe: () => frameBody({ elements: [notes, { ...field, n: 3 }] }) },
+        turns: [stream('type #1 "45321234"\ntype #3 "a"\ntype #1 "56789012"\ndone\n')],
+      });
+      r.typed("fill the page");
+      await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+      expect(decide).toHaveBeenCalledTimes(1);
     });
 
     it("keeps looking while an app works, and stops when nothing but looks come", async () => {

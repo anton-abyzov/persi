@@ -1225,6 +1225,22 @@ describe("open turns", () => {
     ]);
     expect(texts(whole)).toEqual(["press #1\n"]);
     expect(whole.at(-1)).toEqual({ type: "end", reason: "stop" });
+    // A look announced before the cut is asked again: that is one look, not two.
+    const looking = (at: StartedTurn, id: string) => ({
+      method: "item/started",
+      params: {
+        threadId: at.thread,
+        turnId: at.turn,
+        item: { type: "dynamicToolCall", id, tool: "look" },
+      },
+    });
+    const again = await answer((at) => [
+      looking(at, "t1"),
+      reconnecting(at, true),
+      looking(at, "t2"),
+      lookCall(at, "call-1"),
+    ]);
+    expect(again.at(-1)).toEqual({ type: "end", reason: "stop" });
     const limited = { type: "end", reason: "error", code: "provider_rate_limited" };
     // A line that left may have run: the new answer would write it again.
     const late = await answer((at) => [

@@ -828,8 +828,8 @@ interface Task {
   }[];
   typedSinceFocus: boolean;
   typedSoFar: string;
-  /** The field element steps typed into last, and all they typed there. */
-  typedIn: { field: string; text: string } | null;
+  /** All this request typed into each field, by `fieldKey`. */
+  readonly typedIn: Map<string, string>;
   voiceMs: TimingRow["voiceMs"];
   /** The backend id the final came from, when the helper said. */
   speech: string | undefined;
@@ -1170,14 +1170,21 @@ function handoffSeed(request: string): string {
 /** Roles that take typed text; focusing one by Accessibility makes it the focused field. */
 const fieldKey = (element: { role: string; name: string }) => `${element.role} ${element.name}`;
 
-/** Keeps what element steps typed into one field, so a secret cut in two is still read whole. */
-function typedInto(task: Task, command: AgentCommand, obs: TurnLook): void {
-  if (command.verb !== "typeElement") return;
-  const element = targetOf(command, obs)?.element;
-  if (!element) return;
-  const field = fieldKey(element);
-  const before = task.typedIn?.field === field ? task.typedIn.text : "";
-  task.typedIn = { field, text: (before + command.text).slice(-4_000) };
+/** The field a typing step writes into: its element, or for `type` the one with focus. */
+function typedField(
+  command: AgentCommand,
+  turn: Pick<Turn, "focus" | "focusHint">,
+  element: ScreenElement | null | undefined,
+) {
+  if (command.verb === "typeElement") return element ?? null;
+  return command.verb === "type" ? (turn.focus ?? turn.focusHint) : null;
+}
+
+/** Keeps what was typed into each field, so a secret typed in parts is still read whole. */
+function typedInto(task: Task, command: AgentCommand, into: ReturnType<typeof typedField>): void {
+  if (!into || (command.verb !== "type" && command.verb !== "typeElement")) return;
+  const field = fieldKey(into);
+  task.typedIn.set(field, ((task.typedIn.get(field) ?? "") + command.text).slice(-4_000));
 }
 
 const TEXT_ROLE = /^(?:AXTextField|AXTextArea|AXComboBox|AXSearchField)$/;
@@ -2754,7 +2761,7 @@ export class LiveAgentLoop {
       acts: [],
       typedSinceFocus: false,
       typedSoFar: "",
-      typedIn: null,
+      typedIn: new Map(),
       voiceMs: this.#voiceMs?.(now),
       speech: bound === null ? this.#finalSpeech : undefined,
       speechMs: bound === null ? this.#finalSpeechMs : undefined,
@@ -6750,17 +6757,25 @@ export class LiveAgentLoop {
     if (!(await this.#grantOk(task, gen))) return;
     task.consults++;
     this.#state("thinking", undefined, CONSULTING_TEXT);
-    // Stop, a take-over and a newer request end the wait at once; a late answer is dropped.
+    // Stop, a take-over and a newer request end the question at once, and the turn with it.
+    const asking = new AbortController();
+    asking.signal.addEventListener("abort", () => turn.abort.abort(), { once: true });
+    this.#turnAbort = asking;
     const advice = await server
-      .consult({
-        session: grants.grant.session,
-        task: task.text,
-        question: line.text,
-        jpeg: obs.frame.jpeg,
-      })
+      .consult(
+        {
+          session: grants.grant.session,
+          task: task.text,
+          question: line.text,
+          jpeg: obs.frame.jpeg,
+        },
+        asking.signal,
+      )
       .catch(() => null);
     if (this.#stale(gen) || task.finished) return;
     this.#state("thinking");
+    // Advice is something new to go on with, like a finished wait.
+    if (advice !== null) task.turnOutcomes.push(`consult:${task.consults}`);
     task.progressAt = this.#deps.now();
     this.#history(task, line, advice === null ? "error" : "ok");
     this.#feedback(
@@ -7464,6 +7479,7 @@ export class LiveAgentLoop {
     /** What goes to the helper: a cross-window drag carries what its drop must still show. */
     const acted: AgentCommand =
       command.verb === "drag" && expect ? { ...command, expect } : command;
+    const into = typedField(command, turn, target?.element);
     const context: SafetyContext = {
       task: task.text,
       app: { name: obs.app.name, bundleId: obs.app.bundleId },
@@ -7488,8 +7504,8 @@ export class LiveAgentLoop {
         : null,
       typedSinceFocus: task.typedSinceFocus,
       ...(task.typedSoFar ? { typedSoFar: task.typedSoFar } : {}),
-      ...(target?.element && task.typedIn?.field === fieldKey(target.element)
-        ? { typedInTarget: task.typedIn.text }
+      ...(into && task.typedIn.has(fieldKey(into))
+        ? { typedInTarget: task.typedIn.get(fieldKey(into))! }
         : {}),
       speculative: task.speculative,
     };
@@ -7633,7 +7649,7 @@ export class LiveAgentLoop {
       if (command.verb === "type" || command.verb === "typeElement") {
         task.typedSinceFocus = true;
         task.typedSoFar = (task.typedSoFar + command.text).slice(-4_000);
-        typedInto(task, command, obs);
+        typedInto(task, command, into);
       } else if (command.verb === "press") {
         task.typedSoFar = typedAfterPress(task.typedSoFar, command.keys).slice(-4_000);
       }
@@ -8013,7 +8029,7 @@ export class LiveAgentLoop {
         if (command.verb === "type" || command.verb === "typeElement") {
           task.typedSinceFocus = true;
           task.typedSoFar = (task.typedSoFar + command.text).slice(-4_000);
-          typedInto(task, command, obs);
+          typedInto(task, command, into);
         } else if (command.verb === "press") {
           // A key at a time is typing too: the shell rules see `type "rm -rf "`, `press /` whole.
           task.typedSoFar = typedAfterPress(task.typedSoFar, command.keys).slice(-4_000);

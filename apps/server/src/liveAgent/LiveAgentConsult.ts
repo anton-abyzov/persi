@@ -15,7 +15,7 @@ import * as Effect from "effect/Effect";
 
 import type { LiveAgentModels } from "./LiveAgentModels.ts";
 
-/** Strongest first. A plan that lists none of them answers on the model already in use. */
+/** Strongest first. A plan or team rules that offer none leave the model already in use. */
 const STRONGEST = ["gpt-6.3-astra", "gpt-6.2-sol"];
 /** Hidden reasoning counts toward the cap too. */
 const CONSULT_OUTPUT_TOKENS = 6_000;
@@ -33,7 +33,9 @@ export const consult = (
   Effect.gen(function* () {
     if (config.provider !== "codex-plan") return null;
     const { models: listed } = yield* models.planStatus(false);
-    const model = STRONGEST.find((id) => listed.some((each) => each.id === id)) ?? config.model;
+    const offered = STRONGEST.filter((id) => listed.some((each) => each.id === id));
+    const model = yield* models.firstAllowed(config, [...offered, config.model]);
+    if (model === null) return null;
     const setup = yield* models.planner({ ...config, model }, { effort: "medium" });
     if (!setup.ok) return null;
     return yield* Effect.tryPromise(async (signal) => {
@@ -53,7 +55,8 @@ export const consult = (
         else if (event.type === "end" && event.reason !== "stop" && event.reason !== "length")
           return null;
       }
-      return text.trim().slice(0, LIVE_AGENT_MAX_ADVICE).trim() || null;
+      const plain = text.replace(/(?![\t\n\r])[\p{Cc}\p{Cf}]/gu, "").trim();
+      return plain.slice(0, LIVE_AGENT_MAX_ADVICE).toWellFormed().trim() || null;
     });
   }).pipe(
     Effect.timeout(LIVE_AGENT_CONSULT_TIMEOUT_MS),

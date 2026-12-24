@@ -4827,6 +4827,54 @@ it.effect("a question goes to the plan's strongest model alone, and to no other 
   }).pipe(Effect.provide(h.socket));
 });
 
+it.effect("a question keeps to the team rules, and ends with its session", () => {
+  const rules = {
+    state: {
+      status: "active",
+      rules: { ai: { models: [LIVE_AGENT_PLAN_DEFAULT_MODEL] } },
+      fingerprint: "f",
+      warnings: [],
+    } as unknown as TeamRulesState,
+  };
+  const started = Deferred.makeUnsafe<void>();
+  const stub = planStub({}, (turn, thread) => {
+    const input = stub.seen.at(-1)?.params?.input as { text: string }[];
+    if (input[0]!.text === WARMUP_TEXT) return answerScript(turn, thread);
+    Deferred.doneUnsafe(started, Effect.void);
+    return [];
+  });
+  const h = harness({ codex: stub.open, rules });
+  return Effect.gen(function* () {
+    const { json } = yield* h.client;
+    yield* json("PUT", LIVE_AGENT_ROUTES.config, {
+      provider: "codex-plan",
+      decider: "planner",
+      enabled: true,
+      consent: {
+        recipients: ["OpenAI"],
+        version: LIVE_AGENT_CONSENT_VERSION,
+        share: LIVE_AGENT_SHARE_SCREEN,
+      },
+    });
+    const session = yield* startGrant(json);
+    expect(session).toEqual(expect.any(String));
+    const asking = yield* Effect.forkChild(
+      json("POST", LIVE_AGENT_ROUTES.consult, {
+        session,
+        task: "clean the sheet",
+        question: "which formula?",
+        jpeg: "AAAA",
+      }),
+    );
+    yield* Deferred.await(started);
+    const sent = stub.seen.filter((rpc) => rpc.method === "turn/start").at(-1)!;
+    expect(sent.params).toMatchObject({ model: LIVE_AGENT_PLAN_DEFAULT_MODEL });
+    yield* json("POST", LIVE_AGENT_ROUTES.session, { action: "end", session });
+    expect((yield* Fiber.join(asking)).status).toBeGreaterThanOrEqual(400);
+    expect(stub.seen.some((rpc) => rpc.method === "turn/interrupt")).toBe(true);
+  }).pipe(Effect.provide(h.socket));
+});
+
 it.effect("one request's turns share one model turn, only for a real act screen", () => {
   const message = (turn: string, thread: string, id: string, delta: string) =>
     [

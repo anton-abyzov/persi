@@ -641,7 +641,10 @@ export const routeLayer = HttpRouter.use((router) =>
           if (request === null) return refuse("bad_request");
           const checked = yield* models.check(request.session, "act");
           if (!checked.ok) return refuse(checked.error);
-          const advice = yield* consult(models, request, checked.config);
+          const advice = yield* models.whileGranted(
+            request.session,
+            consult(models, request, checked.config),
+          );
           const still = yield* models.check(request.session, "act");
           if (!still.ok) return refuse(still.error);
           return json({ advice });
