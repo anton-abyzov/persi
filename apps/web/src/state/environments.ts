@@ -7,6 +7,7 @@ import {
 import { Discovery } from "@specweave-studio/client-runtime/relay";
 import type { EnvironmentId } from "@specweave-studio/contracts";
 import * as Option from "effect/Option";
+import { Atom } from "effect/reactivity";
 import { useMemo } from "react";
 
 import {
@@ -15,6 +16,7 @@ import {
   connectSignInShown,
 } from "../cloud/connectAccountState";
 import { environmentCatalog } from "../connection/catalog";
+import { isDesktopLocalConnectionTarget, isWslConnectionTarget } from "../connection/desktopLocal";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { txNow, useLocale } from "../i18n";
 import { translateDeviceRefusal } from "../studio/connectDevices.logic";
@@ -110,8 +112,58 @@ export function readEnvironments(): ReadonlyArray<EnvironmentPresentation> {
   );
 }
 
+/** What a project list needs to know about a machine. */
+export interface MachinePlace {
+  readonly environmentId: EnvironmentId;
+  /** The label it was saved under. */
+  readonly label: string;
+  /** A sandbox on this device (desktop-local, WSL): a copy here, not another machine. */
+  readonly desktopLocal: boolean;
+  readonly wsl: boolean;
+}
+
+/**
+ * The saved machines, without their connection or server state: those change many times a
+ * minute and move nothing here, so a reader of this list renders only when it does change.
+ */
+const machinePlacesAtom = Atom.make((get): ReadonlyArray<MachinePlace> =>
+  [...get(environmentCatalog.catalogValueAtom).entries].map(([environmentId, { target }]) => ({
+    environmentId,
+    label: target.label,
+    desktopLocal: isDesktopLocalConnectionTarget(target),
+    wsl: isWslConnectionTarget(target),
+  })),
+).pipe(
+  Atom.withEquality<ReadonlyArray<MachinePlace>>(
+    (kept, next) =>
+      kept.length === next.length &&
+      kept.every((machine, index) => {
+        const other = next[index]!;
+        return (
+          machine.environmentId === other.environmentId &&
+          machine.label === other.label &&
+          machine.desktopLocal === other.desktopLocal &&
+          machine.wsl === other.wsl
+        );
+      }),
+  ),
+  Atom.withLabel("machine-places"),
+);
+
+export function useMachinePlaces(): ReadonlyArray<MachinePlace> {
+  return useAtomValue(machinePlacesAtom);
+}
+
+export function readMachinePlaces(): ReadonlyArray<MachinePlace> {
+  return appAtomRegistry.get(machinePlacesAtom);
+}
+
 export function usePrimaryEnvironmentId(): EnvironmentId | null {
   return useAtomValue(primaryEnvironmentIdAtom);
+}
+
+export function readPrimaryEnvironmentId(): EnvironmentId | null {
+  return appAtomRegistry.get(primaryEnvironmentIdAtom);
 }
 
 export function useEnvironment(

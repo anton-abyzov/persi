@@ -169,6 +169,7 @@ vi.mock("@tanstack/react-router", () => ({
     }),
 }));
 vi.mock("./settings/useSettingsProjectGroups", () => ({
+  readSettingsProjectGroups: () => state.groups,
   useSettingsProjectGroups: () => state.groups,
 }));
 vi.mock("../state/entities", () => ({
@@ -216,6 +217,7 @@ vi.mock("../state/environments", () => ({
   usePrimaryEnvironmentId: () => state.primary,
   useUnreachableEnvironmentIds: () => new Set<string>(),
   useEnvironments: () => ({ environments: [] }),
+  useMachinePlaces: () => [],
   useEnvironment: () =>
     state.environmentLabel === undefined ? null : { label: state.environmentLabel },
 }));

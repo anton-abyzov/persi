@@ -78,7 +78,7 @@ export function labelSameComputerAccount(
   return name;
 }
 
-interface MachineNameSources {
+export interface MachineNameSources {
   readonly nicknames: MachineNicknames;
   /** Each connected machine's own host label, for callers that pass none. */
   readonly labels: ReadonlyMap<string, string>;
@@ -146,13 +146,13 @@ export function useMachineNameSources(): MachineNameSources {
   return sourcesOf(useAtomValue(machineNameSourcesAtom));
 }
 
+export function readMachineNameSources(): MachineNameSources {
+  return sourcesOf(appAtomRegistry.get(machineNameSourcesAtom));
+}
+
 /** A machine's name outside React: notices, toasts, plain functions. */
 export function machineNickname(environmentId: string, fallbackLabel?: string | null): string {
-  return shownMachineName(
-    sourcesOf(appAtomRegistry.get(machineNameSourcesAtom)),
-    environmentId,
-    fallbackLabel,
-  );
+  return shownMachineName(readMachineNameSources(), environmentId, fallbackLabel);
 }
 
 /** Resolves any machine's name; re-renders when a nickname or host label changes. */

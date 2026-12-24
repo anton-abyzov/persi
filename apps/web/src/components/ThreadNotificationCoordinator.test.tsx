@@ -175,6 +175,7 @@ vi.mock("@tanstack/react-router", () => ({
     }),
 }));
 vi.mock("./settings/useSettingsProjectGroups", () => ({
+  readSettingsProjectGroups: () => state.groups,
   useSettingsProjectGroups: () => state.groups,
 }));
 vi.mock("../state/entities", () => ({
@@ -220,14 +221,13 @@ vi.mock("../state/environments", () => ({
   useEnvironmentIds: () => state.environmentIds,
   usePrimaryEnvironmentId: () => state.primary,
   useUnreachableEnvironmentIds: () => new Set<string>(),
-  useEnvironments: () => ({
-    environments: state.desktopLocal.map((environmentId) => ({
+  useMachinePlaces: () =>
+    state.desktopLocal.map((environmentId) => ({
       environmentId,
-      entry: {
-        target: { _tag: "BearerConnectionTarget", connectionId: `local:${environmentId}` },
-      },
+      label: environmentId,
+      desktopLocal: true,
+      wsl: false,
     })),
-  }),
   useEnvironment: () =>
     state.environmentLabel === undefined ? null : { label: state.environmentLabel },
 }));

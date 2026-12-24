@@ -192,6 +192,7 @@ vi.mock("../../../threadRoutes", () => ({
         : null,
 }));
 vi.mock("../../settings/useSettingsProjectGroups", () => ({
+  readSettingsProjectGroups: () => state.groups,
   useSettingsProjectGroups: () => state.groups,
 }));
 vi.mock("../../sidebar/SidebarChrome", () => ({

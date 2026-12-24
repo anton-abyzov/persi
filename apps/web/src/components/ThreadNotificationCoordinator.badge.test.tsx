@@ -32,7 +32,10 @@ vi.mock("@tanstack/react-router", () => ({
   useParams: () => ({}),
   useSearch: () => null,
 }));
-vi.mock("./settings/useSettingsProjectGroups", () => ({ useSettingsProjectGroups: () => [] }));
+vi.mock("./settings/useSettingsProjectGroups", () => ({
+  readSettingsProjectGroups: () => [],
+  useSettingsProjectGroups: () => [],
+}));
 vi.mock("../state/entities", () => ({ readThreadShell: () => null, useProjects: () => [] }));
 vi.mock("./ui/toast", () => ({ toastManager: { add: state.toast } }));
 vi.mock("../state/shell", () => ({ environmentShell: { stateValueAtom: (id: string) => id } }));
@@ -51,6 +54,7 @@ vi.mock("../state/environments", () => ({
   useUnreachableEnvironmentIds: () => new Set(),
   useEnvironment: () => null,
   useEnvironments: () => ({ environments: [] }),
+  useMachinePlaces: () => [],
 }));
 vi.mock("../notificationTarget", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../notificationTarget")>()),
