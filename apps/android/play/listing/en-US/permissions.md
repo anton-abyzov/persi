@@ -10,6 +10,7 @@ What the 1.1.0 release asks Android for, and why. Taken from `app/src/main/Andro
 | `ACCESS_NETWORK_STATE` | No | Reconnecting to computers as soon as the phone's network changes. |
 | `CAMERA` | Yes, when first used | Scanning the pairing QR code (CameraX and ML Kit). "Take photo" and "Record video" hand off to the camera app. |
 | `RECORD_AUDIO` | Yes, when first used | Dictation, Talk (built-in turns, Scribe with "Transcribe with ElevenLabs", GPT-Live turns) and voice memos. |
+| `MODIFY_AUDIO_SETTINGS` | No | GPT-Live Talk turns: switching this phone to the communication audio mode (so the voice path cancels Persi's own echo) and routing Persi's reply to the speaker or a Bluetooth headset. Without it Android ignores the audio mode, speaker and Bluetooth calls. |
 | `FOREGROUND_SERVICE` | No | Starting the Talk foreground service below. |
 | `FOREGROUND_SERVICE_MICROPHONE` | No | The Talk foreground service's type, `microphone`, required on Android 14 and later. |
 | `POST_NOTIFICATIONS` | Yes, on Android 13 and later: once, the first time Talk is used with a computer (with the microphone), and after Connect sign-in in builds with push | The Talk notification with Stop, agent alerts and the ongoing agent activity card. Without it Talk still runs, but its notification stays out of the shade. |
