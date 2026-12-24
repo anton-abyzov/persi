@@ -223,9 +223,26 @@ class VoiceTalk(
      * restarted audio): the session ends and [what] is said in the phone's voice.
      */
     fun liveAudioStopped(what: String) {
-        val turn = liveTurn as? LiveTurn ?: return
-        audioStoppedNotice = what
-        turn.audioStopped()
+        (liveTurn as? LiveTurn)?.let { turn ->
+            audioStoppedNotice = what
+            turn.audioStopped()
+            return
+        }
+        // Still opening: the microphone opened at the tap is gone, so the turn ends here and says
+        // why, rather than open a session that hears nothing.
+        val (turn, task) = openingLive ?: return
+        openingLive = null
+        starting = null
+        task.cancel()
+        turn.stop()
+        live?.release?.invoke()
+        mutableState.update { it.copy(live = null) }
+        val voice = controller()
+        settle?.cancel()
+        settle = scope.launch {
+            voice.announce(what)
+            finish()
+        }
     }
 
     /** The model is going away (sample data on or off): stop, and let Persi's chat go. */

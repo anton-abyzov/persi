@@ -327,4 +327,33 @@ class VoiceTalkLiveTest {
         assertEquals("Your computer is not reachable for GPT-Live. Using built-in voice.", parts.speaker.spoken.first())
         assertFalse(parts.device.listening)
     }
+
+    /** The microphone opened at the tap stops while the computer still opens the session: the turn ends and says why, never stuck on Listening. */
+    @Test fun theAudioStoppingWhileTheSessionOpensEndsTheTurnAndSaysSo() = runTest {
+        val relay = FakeLiveChannel().apply { holdOpen = true }
+        val parts = make({ relay })
+        backgroundScope.launch { parts.talk.talk() }
+        settle()
+        assertEquals(LivePhase.Connecting, parts.talk.state.value.live)
+        parts.talk.liveAudioStopped(LiveRoute.ROUTE_CHANGED)
+        assertFalse(parts.device.listening)
+        assertTrue("release" in parts.events, "the audio and call mode are given back")
+        relay.releaseOpen()
+        settle()
+        assertFalse(parts.talk.isRunning)
+        assertNull(parts.talk.state.value.live)
+        assertNull(parts.talk.liveTurn, "no session runs without a microphone")
+        assertEquals(listOf(LiveRoute.ROUTE_CHANGED), parts.speaker.spoken)
+        assertTrue(relay.sent.none { it is LiveUplink.Audio })
+        assertEquals(1, parts.events.count { it == "ended" })
+    }
+
+    /** A tap during a live reply is traced once, by the live turn itself (iPhone `onInterrupt`). */
+    @Test fun aTapDuringALiveReplyIsTracedOnce() = runTest {
+        val (parts, relay) = started()
+        relay.push(LiveDownlink.Audio(ByteArray(960) { 1 }))
+        assertEquals("", parts.talk.talk())
+        assertEquals(listOf("tap:0"), parts.traces.turns.last().interrupts)
+        parts.talk.stop()
+    }
 }

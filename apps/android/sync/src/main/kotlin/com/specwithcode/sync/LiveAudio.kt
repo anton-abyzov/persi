@@ -262,5 +262,6 @@ enum class LiveRoute {
         /** What a turn says when the phone's audio stopped under it (the iPhone's words). */
         const val ROUTE_CHANGED = "The audio route changed and live audio stopped."
         const val AUDIO_RESTARTED = "The system restarted audio and live audio stopped."
+        const val AUDIO_TAKEN = "A call or another app took the audio and live audio stopped."
     }
 }
