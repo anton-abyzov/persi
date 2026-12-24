@@ -84,7 +84,16 @@ const fakeTools = (status: McpSignInFlowState = IDLE, unreadable = false) => {
 
 const projects = Layer.succeed(ProjectStore.ProjectStoreV2, {
   get: (projectId: string) =>
-    Effect.succeed(projectId === "p1" ? Option.some({ workspaceRoot: "/work/p1" }) : Option.none()),
+    Effect.succeed(
+      projectId === "p1"
+        ? Option.some({ workspaceRoot: "/work/p1" })
+        : projectId === "clone"
+          ? Option.some({
+              workspaceRoot: "/work/clone",
+              workspaceSettings: { trustCheckoutSettings: false },
+            })
+          : Option.none(),
+    ),
 } as never);
 
 const clientFor = (
@@ -189,6 +198,40 @@ it.effect("checks and starts in the project's folder, and in the home folder wit
     expect(tools.calls[0]).toBe("check claude:hf in /work/p1");
     expect(tools.calls[1]).toMatch(/^start codex:hf in \//u);
     expect(tools.calls[1]).not.toContain("/work/p1");
+  }).pipe(Effect.scoped),
+);
+
+it.effect("runs Claude Code outside a checkout the person does not trust", () =>
+  Effect.gen(function* () {
+    const tools = fakeTools();
+    const client = yield* clientFor([AuthSettingsWriteScope], tools.layer);
+    const checked = yield* client[WS_METHODS.mcpSignInCheck]({
+      servers: [
+        { tool: "claude", name: "hf" },
+        { tool: "codex", name: "linear" },
+      ],
+      projectId: "clone" as never,
+    });
+    // The person's order stays; only Claude Code leaves the checkout.
+    expect(checked.entries.map((entry) => `${entry.tool}:${entry.name}`)).toEqual([
+      "claude:hf",
+      "codex:linear",
+    ]);
+    yield* client[WS_METHODS.mcpSignInStart]({
+      tool: "claude",
+      name: "hf",
+      projectId: "clone" as never,
+    });
+    yield* client[WS_METHODS.mcpSignInStart]({
+      tool: "codex",
+      name: "linear",
+      projectId: "clone" as never,
+    });
+    const claudeCalls = tools.calls.filter((call) => call.includes("claude:"));
+    expect(claudeCalls).toHaveLength(2);
+    for (const call of claudeCalls) expect(call).not.toContain("/work/clone");
+    expect(tools.calls).toContain("check codex:linear in /work/clone");
+    expect(tools.calls).toContain("start codex:linear in /work/clone");
   }).pipe(Effect.scoped),
 );
 

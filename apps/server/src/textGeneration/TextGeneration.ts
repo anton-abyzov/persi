@@ -24,7 +24,15 @@ import * as SourceControlProviderRegistry from "../sourceControl/SourceControlPr
 import * as ThreadTitleLinks from "./ThreadTitleLinks.ts";
 import type { TextGenerationPolicy } from "./TextGenerationPolicy.ts";
 
-export interface CommitMessageGenerationInput {
+/**
+ * Set when the person does not trust the checkout at `cwd`, so a provider
+ * that runs there loads none of the checkout's own agent settings.
+ */
+export interface CheckoutTrustInput {
+  readonly untrustedCheckout?: boolean | undefined;
+}
+
+export interface CommitMessageGenerationInput extends CheckoutTrustInput {
   cwd: string;
   branch: string | null;
   stagedSummary: string;
@@ -43,7 +51,7 @@ export interface CommitMessageGenerationResult {
   branch?: string | undefined;
 }
 
-export interface PrContentGenerationInput {
+export interface PrContentGenerationInput extends CheckoutTrustInput {
   cwd: string;
   baseBranch: string;
   headBranch: string;
@@ -61,7 +69,7 @@ export interface PrContentGenerationResult {
   body: string;
 }
 
-export interface BranchNameGenerationInput {
+export interface BranchNameGenerationInput extends CheckoutTrustInput {
   naming?: BranchNamingOptions | undefined;
   cwd: string;
   message: string;
@@ -74,7 +82,7 @@ export interface BranchNameGenerationResult {
   branch: string;
 }
 
-export interface ThreadTitleGenerationInput {
+export interface ThreadTitleGenerationInput extends CheckoutTrustInput {
   linkedContext?: string | undefined;
   cwd: string;
   message: string;
@@ -90,7 +98,7 @@ export interface ThreadTitleGenerationResult {
   needsRefinement?: boolean | undefined;
 }
 
-export interface HandoffNoteGenerationInput {
+export interface HandoffNoteGenerationInput extends CheckoutTrustInput {
   cwd: string;
   /** The latest turns, oldest first. */
   transcript: string;
@@ -98,7 +106,7 @@ export interface HandoffNoteGenerationInput {
   modelSelection: ModelSelection;
 }
 
-export interface PromptSuggestionGenerationInput {
+export interface PromptSuggestionGenerationInput extends CheckoutTrustInput {
   cwd: string;
   /** The person's latest message and the agent's reply. */
   transcript: string;
@@ -110,7 +118,7 @@ export interface PromptSuggestionGenerationResult {
   suggestion: string;
 }
 
-export interface EvalCasesGenerationInput {
+export interface EvalCasesGenerationInput extends CheckoutTrustInput {
   cwd: string;
   /** The drafting brief: the skill's description and seed cases, never the skill body. */
   prompt: string;
@@ -144,11 +152,9 @@ export class TextGeneration extends Context.Service<
   TextGeneration,
   {
     /** Generate editable standalone skill content on the explicitly selected provider. */
-    readonly generateSkill?: (input: {
-      cwd: string;
-      prompt: string;
-      modelSelection: ModelSelection;
-    }) => Effect.Effect<
+    readonly generateSkill?: (
+      input: CheckoutTrustInput & { cwd: string; prompt: string; modelSelection: ModelSelection },
+    ) => Effect.Effect<
       { name: string; description: string; instructions: string },
       TextGenerationError
     >;

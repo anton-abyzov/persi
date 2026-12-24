@@ -1,4 +1,5 @@
 import { backgroundCopilotSpawn } from "./CopilotMcpSignInGuard.ts";
+import { withUntrustedCheckoutSpawn } from "./geminiCheckoutTrust.ts";
 import {
   AcpRegistryListProvidersResult,
   AcpRegistryOperationError,
@@ -515,7 +516,10 @@ export interface AcpRegistryConfigurationProbeInput {
   readonly environment: NodeJS.ProcessEnv;
 }
 
-type AcpRegistryManagementInput = AcpRegistryConfigurationProbeInput;
+type AcpRegistryManagementInput = AcpRegistryConfigurationProbeInput & {
+  /** The person does not trust the checkout at `cwd`; Gemini is told so, as in a session. */
+  readonly untrustedCheckout?: boolean | undefined;
+};
 
 export interface AcpRegistryConfigurationProbeResult {
   readonly probe: AcpRegistryProbeResult;
@@ -698,8 +702,12 @@ const makeAcpRegistryManagementRuntime = Effect.fn("AcpRegistryProbe.makeManagem
       .pipe(Effect.mapError(AcpRegistrySupport.toAcpRegistryOperationError));
     const runtimeContext = yield* Layer.build(
       AcpSessionRuntime.layer({
-        spawn: yield* Effect.promise(() =>
-          backgroundCopilotSpawn(input.settings, resolved, input.cwd, input.environment),
+        spawn: withUntrustedCheckoutSpawn(
+          input.settings,
+          yield* Effect.promise(() =>
+            backgroundCopilotSpawn(input.settings, resolved, input.cwd, input.environment),
+          ),
+          input.untrustedCheckout === true,
         ),
         cwd: input.cwd,
         clientCapabilities: {

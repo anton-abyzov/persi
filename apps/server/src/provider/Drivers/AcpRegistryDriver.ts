@@ -1386,7 +1386,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
         orchestrationAdapter,
         textGeneration: makeUnsupportedTextGeneration(),
         acpSessionManagement: {
-          listSessions: ({ cwd, cursor }) =>
+          listSessions: ({ cwd, cursor, untrustedCheckout }) =>
             copilotEnvironment.pipe(
               Effect.flatMap(({ environment, missing }) =>
                 missing !== undefined
@@ -1399,12 +1399,13 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
                         settings: effectiveConfig,
                         cwd,
                         environment,
+                        untrustedCheckout,
                         ...(cursor === undefined ? {} : { cursor }),
                       }),
                     ),
               ),
             ),
-          deleteSession: ({ cwd, sessionId }) =>
+          deleteSession: ({ cwd, sessionId, untrustedCheckout }) =>
             copilotEnvironment.pipe(
               Effect.flatMap(({ environment, missing }) =>
                 missing !== undefined
@@ -1417,21 +1418,23 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
                         settings: effectiveConfig,
                         cwd,
                         environment,
+                        untrustedCheckout,
                         sessionId,
                       }),
                     ),
               ),
             ),
-          listProviders: (cwd) =>
+          listProviders: (cwd, options) =>
             provideAcpManagementServices(
               listAcpRegistryProviders({
                 instanceId,
                 settings: effectiveConfig,
                 cwd,
                 environment: processEnvironment,
+                untrustedCheckout: options?.untrustedCheckout,
               }),
             ),
-          setProvider: ({ cwd, providerId, apiType, baseUrl, headers }) =>
+          setProvider: ({ cwd, providerId, apiType, baseUrl, headers, untrustedCheckout }) =>
             refuseAcpEndpointByTeamRules
               .pipe(
                 Effect.andThen(
@@ -1441,6 +1444,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
                       settings: effectiveConfig,
                       cwd,
                       environment: processEnvironment,
+                      untrustedCheckout,
                       providerId,
                       apiType,
                       baseUrl,
@@ -1450,13 +1454,14 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
                 ),
               )
               .pipe(Effect.tap(() => liveSnapshotSemaphore.withPermit(invalidateEnrichmentCache))),
-          disableProvider: ({ cwd, providerId }) =>
+          disableProvider: ({ cwd, providerId, untrustedCheckout }) =>
             provideAcpManagementServices(
               disableAcpRegistryProvider({
                 instanceId,
                 settings: effectiveConfig,
                 cwd,
                 environment: processEnvironment,
+                untrustedCheckout,
                 providerId,
               }),
             ).pipe(Effect.tap(() => liveSnapshotSemaphore.withPermit(invalidateEnrichmentCache))),

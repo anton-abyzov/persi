@@ -145,6 +145,7 @@ import {
   WsCoreRpcGroup,
   ModsError,
   firstFeatureGuideFinishedIn,
+  type Project,
 } from "@specweave-studio/contracts";
 import { resolveServerBackgroundActivitySettings } from "@specweave-studio/shared/backgroundActivitySettings";
 import {
@@ -252,6 +253,7 @@ import * as ProviderRegistry from "./provider/ProviderRegistry.ts";
 import * as ProviderInstanceRegistry from "./provider/ProviderInstanceRegistry.ts";
 import * as AcpRegistrySupport from "./provider/acp/AcpRegistrySupport.ts";
 import * as AcpRegistryRuntimeCoordinator from "./provider/acp/AcpRegistryRuntimeCoordinator.ts";
+import { withCheckoutTrust } from "./provider/acp/acpSessionManagementTrust.ts";
 import * as ModelManifest from "./provider/ModelManifest.ts";
 import * as ProviderMaintenance from "./provider/providerMaintenance.ts";
 import * as ProviderMaintenanceRunner from "./provider/providerMaintenanceRunner.ts";
@@ -1932,6 +1934,7 @@ const layerWsRpc = (
 
       const acpSessionManager = Effect.fn("ws.acpRegistry.sessionManager")(function* (
         instanceId: ProviderInstanceId,
+        project?: Pick<Project, "workspaceSettings">,
       ) {
         const instance = yield* providerInstances.getInstance(instanceId);
         if (instance === undefined) {
@@ -1946,7 +1949,7 @@ const layerWsRpc = (
             message: `Provider instance ${instanceId} does not expose ACP session management.`,
           });
         }
-        return { instance, manager: instance.acpSessionManagement };
+        return { instance, manager: withCheckoutTrust(instance.acpSessionManagement, project) };
       });
 
       const importedAcpThreadId = (input: {
@@ -1964,7 +1967,7 @@ const layerWsRpc = (
         input: AcpRegistryListSessionsInput,
       ) {
         const project = yield* acpRegistryProject(input.projectId);
-        const { instance, manager } = yield* acpSessionManager(input.instanceId);
+        const { instance, manager } = yield* acpSessionManager(input.instanceId, project);
         const listed = yield* manager.listSessions({
           cwd: project.workspaceRoot,
           ...(input.cursor === undefined ? {} : { cursor: input.cursor }),
@@ -2096,7 +2099,7 @@ const layerWsRpc = (
         return yield* acpRegistryRuntimeCoordinator.withSessionMutation(
           Effect.gen(function* () {
             const project = yield* acpRegistryProject(input.projectId);
-            const { instance, manager } = yield* acpSessionManager(input.instanceId);
+            const { instance, manager } = yield* acpSessionManager(input.instanceId, project);
             const snapshot = yield* instance.snapshot.getSnapshot;
             if (snapshot.nativeSessions?.canDelete !== true) {
               return yield* new AcpRegistryOperationError({
@@ -2138,7 +2141,7 @@ const layerWsRpc = (
         input: AcpRegistryListProvidersInput,
       ) {
         const project = yield* acpRegistryProject(input.projectId);
-        const { instance, manager } = yield* acpSessionManager(input.instanceId);
+        const { instance, manager } = yield* acpSessionManager(input.instanceId, project);
         const snapshot = yield* instance.snapshot.getSnapshot;
         if (snapshot.configurableProviders !== true) {
           return yield* new AcpRegistryOperationError({
@@ -2153,7 +2156,7 @@ const layerWsRpc = (
         input: AcpRegistrySetProviderInput,
       ) {
         const project = yield* acpRegistryProject(input.projectId);
-        const { manager } = yield* acpSessionManager(input.instanceId);
+        const { manager } = yield* acpSessionManager(input.instanceId, project);
         if (input.headers !== undefined && Object.keys(input.headers).length > 32) {
           return yield* new AcpRegistryOperationError({
             reason: "provider_configuration_failed",
@@ -2195,7 +2198,7 @@ const layerWsRpc = (
         input: AcpRegistryDisableProviderInput,
       ) {
         const project = yield* acpRegistryProject(input.projectId);
-        const { manager } = yield* acpSessionManager(input.instanceId);
+        const { manager } = yield* acpSessionManager(input.instanceId, project);
         const listed = yield* manager.listProviders(project.workspaceRoot);
         const provider = listed.providers.find(
           (candidate) => candidate.providerId === input.providerId,

@@ -24,6 +24,7 @@ import {
   type McpSignInEntry,
   type McpSignInTool,
   type ProjectId,
+  projectTrustsCheckoutSettings,
 } from "@specweave-studio/contracts";
 import { HostProcessEnvironment, HostProcessPlatform } from "@specweave-studio/shared/hostProcess";
 import { resolveSpawnCommand } from "@specweave-studio/shared/shell";
@@ -45,6 +46,7 @@ import {
 } from "./ClaudeAccountConnectors.ts";
 import { makeMcpSignInFlow, McpSignInRefused, type McpSignInFlow } from "./McpSignInFlow.ts";
 import { checkMcpSignIn, type McpToolRun } from "./McpSignInStatus.ts";
+import { checkInSignInFolders, signInFolder } from "./mcpSignInCheckoutTrust.ts";
 
 const RUN_TIMEOUT_MS = 30_000;
 const OUTPUT_LIMIT = 1_048_576;
@@ -210,34 +212,43 @@ export const layerHandlers = WsMcpSignInRpcGroup.middleware(RpcInstrumentation).
   Effect.gen(function* () {
     const tools = yield* McpSignInTools;
     const projects = yield* ProjectStore.ProjectStoreV2;
+    const home = { folder: NodeOS.homedir(), untrusted: false, home: NodeOS.homedir() };
     const folder = (projectId: ProjectId | undefined) =>
       projectId === undefined
-        ? Effect.succeed(NodeOS.homedir())
+        ? Effect.succeed(home)
         : projects.get(projectId).pipe(
             Effect.flatMap((project) =>
               Option.isNone(project)
-                ? Effect.succeed(NodeOS.homedir())
+                ? Effect.succeed(home)
                 : // A project with no folder checks from its app-managed folder. When that
                   // cannot be made the check reads as for no project: only sign-ins, no agent.
                   runtimeRootOf({
                     id: project.value.projectId,
                     workspaceRoot: project.value.workspaceRoot,
-                  }).pipe(Effect.map((root) => root ?? NodeOS.homedir())),
+                  }).pipe(
+                    Effect.map((root) => ({
+                      ...home,
+                      folder: root ?? home.folder,
+                      untrusted: !projectTrustsCheckoutSettings(project.value.workspaceSettings),
+                    })),
+                  ),
             ),
-            Effect.orElseSucceed(() => NodeOS.homedir()),
+            Effect.orElseSucceed(() => home),
           );
     return {
       [WS_METHODS.mcpSignInCheck]: (input) =>
         Effect.gen(function* () {
-          const cwd = yield* folder(input.projectId);
-          const entries = yield* Effect.promise(() => tools.check(input.servers, cwd));
+          const where = yield* folder(input.projectId);
+          const entries = yield* Effect.promise(() =>
+            checkInSignInFolders(tools.check, input.servers, where),
+          );
           return { checkedAt: yield* Clock.currentTimeMillis, entries };
         }),
       [WS_METHODS.mcpSignInStart]: (input) =>
         Effect.gen(function* () {
           const refused = teamRulesConnectionRefusal(yield* currentTeamRules, [input.name]);
           if (refused !== null) return yield* failure(refused.message);
-          const cwd = yield* folder(input.projectId);
+          const cwd = signInFolder(input.tool, yield* folder(input.projectId));
           return yield* Effect.try({
             try: () => tools.flow.start(input.tool, input.name, cwd),
             catch: refusal,
