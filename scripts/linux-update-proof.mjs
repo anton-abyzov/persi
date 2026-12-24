@@ -757,7 +757,7 @@ const prove = async () => {
       ...SCREEN_FILES.map(([file]) => file),
       ...SCREEN_OWNER_FILES,
       "/var/lib/persi-screen",
-      "/run/persi-screen/armed",
+      "/run/persi-screen",
     ].filter(rootSees);
     if (left.length > 0) fail(`The removal left ${left.join(", ")}`);
     const state = systemctl("show", "-p", "LoadState", "--value", SCREEN_UNIT);
