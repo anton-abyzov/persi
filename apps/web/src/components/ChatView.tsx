@@ -200,9 +200,8 @@ import {
   TerminalOpenInput,
   type WorktreeSetupSnapshot,
   isInlineRunTerminalId,
-  isPersonOnlyPendingUserInput,
+  isPersonOnlyPendingQuestion,
   isProjectCoordinatorThreadId,
-  isUnreadablePagePaymentCard,
   projectDisplayTitle,
 } from "@specweave-studio/contracts";
 import {
@@ -4168,10 +4167,7 @@ function useChatViewState(props: ChatViewProps) {
     const derived = derivePendingUserInputs(pendingRequests.userInputs);
     if (!transcriptOnly || !allowPendingRequestActions) return derived;
     return derived.filter((request) =>
-      isPersonOnlyPendingUserInput({
-        id: request.requestId,
-        unreadablePage: isUnreadablePagePaymentCard(request.requestId, request.questions),
-      }),
+      isPersonOnlyPendingQuestion(request.requestId, request.questions),
     );
   }, [allowPendingRequestActions, pendingRequests.userInputs, transcriptOnly]);
   const activePendingUserInput = pendingUserInputs[0] ?? null;

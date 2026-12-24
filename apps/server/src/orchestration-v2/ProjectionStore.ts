@@ -103,6 +103,7 @@ import { cancelledForUpdate } from "./RestartQueueHold.ts";
 import { isDismissedAtTurnEnd, isDismissedTurnEndCard } from "./ClaudeFormResponses.ts";
 import {
   parsePendingQuestionSource,
+  pendingRequestPersonOnly,
   pendingRequestPrompt,
   pendingRequestUnreadablePage,
 } from "./pendingQuestionPrompt.ts";
@@ -2027,6 +2028,7 @@ export function threadShellFromProjection(
               return {
                 ...pendingRequestPrompt(pendingRuntimeRequest, source),
                 ...pendingRequestUnreadablePage(pendingRuntimeRequest, source),
+                ...pendingRequestPersonOnly(pendingRuntimeRequest, source),
               };
             })(),
           },
@@ -2202,6 +2204,8 @@ type ShellThreadState = {
   readonly pendingQuestionPrompt?: string | undefined;
   /** True when a payment probe only reports an unreadable page; see pendingRequestUnreadablePage. */
   readonly pendingUnreadablePage?: true | undefined;
+  /** True when only the person may accept the open question; see pendingRequestPersonOnly. */
+  readonly pendingPersonOnly?: true | undefined;
   readonly latestUserMessageAt: DateTime.Utc | null;
   readonly latestUserAuthoredMessageAt: DateTime.Utc | null;
   readonly hasActionableProposedPlan: boolean;
@@ -2523,6 +2527,7 @@ function shellFromState(input: {
               ? {}
               : { prompt: input.state.pendingQuestionPrompt }),
             ...(input.state.pendingUnreadablePage === true ? { unreadablePage: true } : {}),
+            ...(input.state.pendingPersonOnly === true ? { personOnly: true } : {}),
             ...(input.state.pendingRuntimeRequest.secretRequest === true
               ? { secretRequest: true }
               : {}),
@@ -7015,8 +7020,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 LIMIT 1
               ) AS pending_request_payload_json,
               (
-                -- The newest open ask_user or update-reopened card's questions,
-                -- for the row's words. Used only when its requestId is the
+                -- The newest open ask_user, update-reopened, payment or Codex
+                -- question card's questions, for the row's words and the
+                -- person-only marks. Used only when its requestId is the
                 -- pending request above. Such a card has a node of its own, so
                 -- the node lookup reads one item, never a run's history.
                 SELECT json_object(
@@ -7032,7 +7038,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                   AND request.kind = 'user_input'
                   AND (request.runtime_request_id LIKE 'ask-user:%'
                     OR request.runtime_request_id LIKE 'update-reopen%'
-                    OR request.runtime_request_id LIKE 'payment:%')
+                    OR request.runtime_request_id LIKE 'payment:%'
+                    OR json_extract(request.payload_json, '$.nativeRequestRef.driver') = 'codex')
                   AND (request.runtime_request_id NOT LIKE 'update-reopen%' OR NOT EXISTS (
                     SELECT 1 FROM orchestration_v2_projection_runtime_requests answered
                     WHERE answered.thread_id = request.thread_id AND answered.status = 'resolved'
@@ -7962,6 +7969,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
               pendingQuestionPrompt: pendingRequestPrompt(pendingRuntimeRequest, source).prompt,
               pendingUnreadablePage: pendingRequestUnreadablePage(pendingRuntimeRequest, source)
                 .unreadablePage,
+              pendingPersonOnly: pendingRequestPersonOnly(pendingRuntimeRequest, source).personOnly,
             };
           })(),
           latestUserMessageAt:

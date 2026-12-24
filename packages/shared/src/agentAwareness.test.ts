@@ -215,6 +215,25 @@ describe("projectThreadAwarenessV2", () => {
     }
   });
 
+  it("tells the owner when a nested subagent waits on a Codex MCP tool approval question (2026)", () => {
+    expect(
+      projectThreadAwarenessV2({
+        environmentId: "env-1" as EnvironmentId,
+        project,
+        thread: v2Thread({
+          creationSource: "mcp",
+          lineage: delegatedLineage,
+          pendingRuntimeRequest: {
+            id: RuntimeRequestId.make("codex-question-1"),
+            kind: "user_input",
+            personOnly: true,
+            createdAt: updatedAt,
+          },
+        }),
+      }),
+    ).toMatchObject({ phase: "waiting_for_input", threadId: "thread-2" });
+  });
+
   it("tells the owner when a direct coordinator worker asks an ordinary user_input question", () => {
     expect(
       projectThreadAwarenessV2({
