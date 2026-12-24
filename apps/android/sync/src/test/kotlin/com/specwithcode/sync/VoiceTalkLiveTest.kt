@@ -119,6 +119,26 @@ class VoiceTalkLiveTest {
         return parts to relay
     }
 
+    /** The engine hold covers a GPT-Live turn: up through leaving the front, let go when the relay ends it. */
+    @Test fun aGptLiveTurnHoldsTheEngineUntilItEnds() = runTest {
+        val relay = FixtureLiveRelay()
+        val parts = make({ relay })
+        val told = mutableListOf<Boolean>()
+        val holds = EngineHolds { told += it }
+        parts.talk.hooks = holds.holdingVoice(parts.talk.hooks)
+        holds.scene(true)
+        backgroundScope.launch { parts.talk.talk() }
+        settle()
+        assertEquals("live", parts.talk.lastPath)
+        assertEquals(setOf(EngineHolds.VOICE), holds.holds)
+        holds.scene(false)
+        assertEquals(listOf(true), told, "the turn keeps the engine up in the background")
+        relay.push(LiveDownlink.Ended(null))
+        settle()
+        assertFalse(parts.talk.isRunning)
+        assertEquals(listOf(true, false), told, "the engine goes inactive once the turn ends")
+    }
+
     @Test fun aReadyComputerRunsTheTurnLiveUntilItEnds() = runTest {
         val (parts, relay) = started()
         // Never chosen: the computer's ready answer chose GPT-Live for this phone.

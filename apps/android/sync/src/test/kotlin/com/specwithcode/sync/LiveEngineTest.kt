@@ -18,6 +18,7 @@ import com.specwithcode.wire.WireJson
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
@@ -121,6 +122,9 @@ class LiveEngineTest {
     @Volatile private var holdConfigStream = false
     private val configStreams = CopyOnWriteArrayList<Pair<FakeMachineSocket, String>>()
 
+    /** Open `voice.liveStream` streams: the peer and the request id. */
+    private val liveStreams = CopyOnWriteArrayList<Pair<FakeMachineSocket, String>>()
+
     /** Open `subscribeShell` streams: the peer and the request id. */
     private val shellStreams = CopyOnWriteArrayList<Pair<FakeMachineSocket, String>>()
 
@@ -205,6 +209,9 @@ class LiveEngineTest {
     private inner class FakeMachineSocket : WebSocketListener() {
         @Volatile var socket: WebSocket? = null
 
+        /** The phone closed this socket (or it failed). */
+        @Volatile var closed = false
+
         override fun onOpen(webSocket: WebSocket, response: Response) {
             socket = webSocket
         }
@@ -216,7 +223,12 @@ class LiveEngineTest {
         }
 
         override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+            closed = true
             webSocket.close(1000, null)
+        }
+
+        override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+            closed = true
         }
 
         private fun handle(webSocket: WebSocket, message: JsonObject) {
@@ -250,6 +262,8 @@ class LiveEngineTest {
                             else -> fail(webSocket, id, "Unknown method")
                         }
                         "orchestration.dispatchCommand" -> exit(webSocket, id, """{"sequence":300}""")
+                        // A GPT-Live session's downlink stays open until the machine pushes on it.
+                        "voice.liveStream" -> liveStreams += this to id
                         "server.updateSettings" -> exit(webSocket, id, updatedSettings)
                         // The connection drops before the machine answers, as a sleeping laptop's would.
                         in dropOnceOn -> { dropOnceOn -= tag; webSocket.cancel() }
@@ -402,6 +416,72 @@ class LiveEngineTest {
         second.chooseAideSeat(null, "percy-link")
         eventually { again.value.takeIf { it.aideSeatPicks.isEmpty() } }
         assertTrue(AideSeatStore(preferences).choice.picks.isEmpty())
+    }
+
+    /**
+     * The voice hold (port of the iPhone's EngineHolds): a built-in turn's call in flight when the
+     * app leaves the front keeps its socket and gets its reply; the engine goes inactive only when
+     * the turn ends, still in the background.
+     */
+    @Test
+    fun aVoiceTurnInFlightSurvivesLeavingTheFrontAndItsReplyArrives() = runBlocking {
+        val (live, model) = start()
+        eventually { model.value.takeIf { it.machines.singleOrNull()?.status == MachineStatus.Connected } }
+        val holds = EngineHolds { live.setActive(it) }
+        val hooks = holds.holdingVoice(VoiceTalk.Hooks())
+        holds.scene(true)
+        hooks.began()
+        val latch = java.util.concurrent.CountDownLatch(1)
+        holdOn["voice.reply"] = latch
+        values["voice.reply"] = """{"text":"Two threads need you."}"""
+        val reply = async(Dispatchers.IO) { live.voiceRpc("env-1").call("voice.reply", JsonObject(emptyMap())) }
+        eventually { payloads("voice.reply").firstOrNull() }
+        // The screen turns off: MainActivity.onStop.
+        holds.scene(false)
+        delay(300)
+        val peer = peers.single()
+        assertFalse(peer.closed, "the turn's socket stays open while the turn runs")
+        latch.countDown()
+        assertEquals("Two threads need you.", withTimeout(10_000) { reply.await() }.jsonObject.getValue("text").jsonPrimitive.content)
+        // The turn ends with the app still in the background: now the sockets close.
+        hooks.ended()
+        eventually { peer.closed.takeIf { it } }
+        assertEquals(false, holds.applied)
+    }
+
+    /** The same for a GPT-Live turn: its downlink stream keeps delivering after the app leaves the front. */
+    @Test
+    fun aGptLiveTurnKeepsItsStreamAfterLeavingTheFront() = runBlocking {
+        val (live, model) = start()
+        eventually { model.value.takeIf { it.machines.singleOrNull()?.status == MachineStatus.Connected } }
+        val holds = EngineHolds { live.setActive(it) }
+        val hooks = holds.holdingVoice(VoiceTalk.Hooks())
+        holds.scene(true)
+        hooks.began()
+        val first = async(Dispatchers.IO) {
+            live.voiceRpc("env-1").stream("voice.liveStream", JsonObject(mapOf("sessionId" to JsonPrimitive("live-1")))).first()
+        }
+        val (peer, id) = eventually { liveStreams.firstOrNull() }
+        holds.scene(false)
+        delay(300)
+        assertFalse(peer.closed)
+        peer.push(id, """[{"_tag":"Transcript","text":"On it."}]""")
+        assertEquals("On it.", withTimeout(10_000) { first.await() }.jsonObject.getValue("text").jsonPrimitive.content)
+        hooks.ended()
+        eventually { peer.closed.takeIf { it } }
+        Unit
+    }
+
+    /** Without a turn, leaving the front closes the sockets as before. */
+    @Test
+    fun leavingTheFrontWithoutATurnClosesTheSockets() = runBlocking {
+        val (live, model) = start()
+        eventually { model.value.takeIf { it.machines.singleOrNull()?.status == MachineStatus.Connected } }
+        val holds = EngineHolds { live.setActive(it) }
+        holds.scene(true)
+        holds.scene(false)
+        eventually { peers.single().closed.takeIf { it } }
+        Unit
     }
 
     @Test

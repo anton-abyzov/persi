@@ -157,6 +157,7 @@ class AppGraph(context: Context) {
         phonePreferences = phonePreferences,
         scope = kotlinx.coroutines.MainScope(),
         platform = { com.specwithcode.android.app.voice.AndroidVoicePlatform(appContext) },
+        holds = sessions.holds,
     )
 
     /** The recorded memo sheet's recorder and on-device transcriber; instrumented tests swap in fakes. */

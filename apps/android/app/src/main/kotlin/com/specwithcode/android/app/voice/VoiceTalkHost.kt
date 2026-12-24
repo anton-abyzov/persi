@@ -3,6 +3,7 @@ package com.specwithcode.android.app.voice
 import android.os.SystemClock
 import android.util.Log
 import com.specwithcode.android.app.AppSession
+import com.specwithcode.sync.EngineHolds
 import com.specwithcode.sync.AppModel
 import com.specwithcode.sync.AudioClipPlayer
 import com.specwithcode.sync.ComputerVoiceSpeaker
@@ -140,6 +141,8 @@ class VoiceTalkHost(
     private val scope: CoroutineScope,
     private val platform: () -> VoicePlatform,
     private val now: () -> Long = SystemClock::elapsedRealtime,
+    /** Holds the engine up through each turn; null in tests that run no engine. */
+    private val holds: EngineHolds? = null,
 ) {
     private var session: AppSession? = null
     private var talk: VoiceTalk? = null
@@ -292,7 +295,9 @@ class VoiceTalkHost(
             traces = VoiceTurnTraceStore(preferences),
             live = live,
         )
-        created.hooks = VoiceTalk.Hooks(
+        // The engine stays connected for the whole turn, with the screen off or the app behind
+        // another: leaving the front closes the sockets only once the turn ends.
+        val turnHooks = VoiceTalk.Hooks(
             began = { if (!next.isSample) devicePlatform().began() },
             phase = { phase, spoken -> if (!next.isSample) devicePlatform().phase(phase, spoken) },
             ended = {
@@ -301,6 +306,7 @@ class VoiceTalkHost(
                 runCatching { Log.i(TAG, "turn path: ${created.lastPath}") }
             },
         )
+        created.hooks = holds?.holdingVoice(turnHooks) ?: turnHooks
         talk = created
         talks.value = created
     }
