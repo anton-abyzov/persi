@@ -164,6 +164,8 @@ class AndroidVoicePlatform(private val context: Context) : VoicePlatform {
     private val voice by lazy { AndroidVoiceSpeaker(context) }
 
     override fun listener() = AndroidVoiceListener(context)
+    override fun listener(capture: ScribeCapture) = AndroidVoiceListener(context, capture)
+    override val capturesAudio: Boolean get() = android.os.Build.VERSION.SDK_INT >= 33
     override fun systemVoice() = voice
     override fun clipPlayer() = MemoryClipPlayer()
     override fun audio(use: com.specwithcode.sync.VoiceAudioUse) = focus.apply(use)

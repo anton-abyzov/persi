@@ -19,6 +19,11 @@ import com.specwithcode.sync.VoiceStatusAnswer
 import com.specwithcode.sync.VoiceTalk
 import com.specwithcode.sync.VoiceTalkState
 import com.specwithcode.sync.VoiceTurnTraceStore
+import com.specwithcode.sync.VoiceEngineChoice
+import com.specwithcode.sync.VoiceSeats
+import com.specwithcode.sync.UtteranceRecorder
+import com.specwithcode.sync.ScribeVoiceListener
+import com.specwithcode.sync.ReplyVoiceEditor
 import com.specwithcode.wire.LiveVoice
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -46,14 +51,52 @@ data class TalkUi(
     val chosenVoiceId: String? = null,
     /** Why Talk could not start, with a way to Settings. */
     val notice: String? = null,
+    /** The Voice card in Settings. */
+    val settings: VoiceCardUi = VoiceCardUi(),
 ) {
     /** The Talk button's state description: the phase while a turn runs. */
     val phaseLabel: String get() = if (isRunning) phase.label else ""
 }
 
+/** What the Voice card in Settings shows (1690 AC-08), in the iPhone's order. */
+data class VoiceCardUi(
+    val engine: VoiceEngineChoice = VoiceEngineChoice.BuiltIn,
+    /** GPT-Live can be chosen: this phone runs it and the computer has it ready. */
+    val engineChoosable: Boolean = false,
+    /** Said under the engine while GPT-Live cannot run on this phone; null when it can. */
+    val engineNote: String? = null,
+    val voiceLabel: String = "Default",
+    val voiceGroups: List<LiveVoiceSections.Group> = emptyList(),
+    val chosenVoiceId: String? = null,
+    val voiceChoosable: Boolean = false,
+    val spend: String = VoiceSettings.NO_SPEND,
+    /** The Scribe switch shows: this phone can hand the recognizer its own capture. */
+    val scribeShown: Boolean = false,
+    val scribe: Boolean = false,
+    val scribeAvailable: Boolean = false,
+    /** The computer whose reply voice the editor changes, and whether it is online. */
+    val replyMachineId: String? = null,
+    val replyMachineName: String = "",
+    val replyMachineOnline: Boolean = false,
+) {
+    /** The Scribe switch's subtitle: what it sends, and what is missing on the computer. */
+    val scribeSubtitle: String
+        get() = listOfNotNull(VoiceSettings.SCRIBE_LINE, VoiceSettings.SCRIBE_MISSING_LINE.takeIf { !scribeAvailable }).joinToString("\n")
+
+    companion object {
+        const val GPT_LIVE_NOT_HERE = "GPT-Live is not available on this phone yet."
+    }
+}
+
 /** The phone's parts a Talk turn uses; sample data swaps them for scripted ones. */
 interface VoicePlatform {
     fun listener(): VoiceListener
+
+    /** The listener for a phrase Scribe may hear too; [capture] keeps its audio when it says so. */
+    fun listener(capture: ScribeCapture): VoiceListener = listener()
+
+    /** This phone can give the recognizer its own capture (Android 13 and newer), so Scribe can hear it. */
+    val capturesAudio: Boolean get() = false
 
     /** The phone's own voice, shared by every turn. */
     fun systemVoice(): VoiceSpeaker
@@ -81,6 +124,7 @@ class VoiceTalkHost(
 ) {
     private var session: AppSession? = null
     private var talk: VoiceTalk? = null
+    private var picker: VoiceMachinePicker? = null
     private var devicePlatform: VoicePlatform? = null
     private val notice = MutableStateFlow<String?>(null)
 
@@ -98,7 +142,8 @@ class VoiceTalkHost(
             val model = session?.model
             if (current == null || model == null) MutableStateFlow(TalkUi()) else {
                 combine(model.state, current.state, notice, settingsRevision) { state, turn, notice, _ ->
-                    ui(state.aideEnabled && state.aide != null, turn, current.settings, notice)
+                    val replyMachine = picker?.voiceEnvironment(VoiceSeats.of(state.aide))?.let { id -> state.machines.firstOrNull { it.id == id } }
+                    ui(state.aideEnabled && state.aide != null, turn, current.settings, notice, scribeShown(), replyMachine)
                 }
             }
         }.onEach { mutableUi.value = it }.launchIn(scope)
@@ -143,6 +188,40 @@ class VoiceTalkHost(
         settingsRevision.value += 1
     }
 
+    /** "Transcribe with ElevenLabs" for built-in turns. Off by default. */
+    fun setScribe(on: Boolean) {
+        talk?.settings?.transcribeWithElevenLabs = on
+        settingsRevision.value += 1
+    }
+
+    /**
+     * Reads the voice computer's status again, as each visit to Settings does. With no computer
+     * it reads as unavailable; an unreachable one keeps what it said last.
+     */
+    suspend fun refreshVoiceStatus() {
+        val current = talk ?: return
+        val model = session?.model ?: return
+        val machine = picker?.voiceEnvironment(VoiceSeats.of(model.value.aide))
+        current.settings.take(if (machine == null) VoiceStatusAnswer.Failed else model.engine.voiceStatus(machine))
+        settingsRevision.value += 1
+    }
+
+    /** The reply voice editor for the voice computer, or null with none. */
+    fun replyVoiceEditor(): ReplyVoiceEditor? {
+        val model = session?.model ?: return null
+        val machineId = picker?.voiceEnvironment(VoiceSeats.of(model.value.aide)) ?: return null
+        val name = model.value.machines.firstOrNull { it.id == machineId }?.label ?: ""
+        return ReplyVoiceEditor(
+            machineName = name,
+            load = { model.engine.loadReplyVoice(machineId) },
+            save = { model.engine.saveReplyVoice(it, machineId) },
+            voices = { (model.engine.voiceStatus(machineId) as? VoiceStatusAnswer.Answered)?.status?.voices.orEmpty() },
+        )
+    }
+
+    /** The Scribe switch shows where a turn can capture its own audio; sample data needs none. */
+    private fun scribeShown(): Boolean = session?.isSample == true || devicePlatform().capturesAudio
+
     /** Whether Talk asks for the microphone first: sample data hears scripted words and needs none. */
     val needsMicrophone: Boolean get() = session?.isSample != true
 
@@ -153,8 +232,10 @@ class VoiceTalkHost(
         session = next
         val preferences = if (next.isSample) next.samplePreferences else phonePreferences
         val model = next.model
-        val settings = VoiceSettings(preferences)
+        // GPT-Live is not on Android yet: a ready computer never chooses it for this phone.
+        val settings = VoiceSettings(preferences, liveSupported = false)
         val picker = VoiceMachinePicker(preferences, scope, now) { (model.engine.voiceStatus(it) as? VoiceStatusAnswer.Answered)?.status }
+        this.picker = picker
         lateinit var created: VoiceTalk
         created = VoiceTalk(
             model = model,
@@ -188,7 +269,20 @@ class VoiceTalkHost(
         val speaker = ComputerVoiceSpeaker(scope, device.clipPlayer(), makeFallback = { device.systemVoice() }) { text ->
             talk.replyEnvironmentId?.let { model.engine.synthesizeReply(text, it) }
         }
-        return PersiVoiceController(link, device.listener(), speaker, scope, audio = device::audio, hints = link::hints)
+        // With "Transcribe with ElevenLabs" on, the phrase also goes once to the voice computer's
+        // Scribe, whose words win if they come back within 2 s.
+        val recorder = UtteranceRecorder()
+        val capturing = { talk.settings.transcribeWithElevenLabs && device.capturesAudio }
+        val listener = ScribeVoiceListener(
+            inner = device.listener(ScribeCapture(recorder, capturing)),
+            recorder = recorder,
+            scope = scope,
+            capture = capturing,
+            ready = { talk.settings.scribeReady },
+        ) { request ->
+            picker?.voiceEnvironment(VoiceSeats.of(model.value.aide))?.let { model.engine.transcribe(request, it) }
+        }
+        return PersiVoiceController(link, listener, speaker, scope, audio = device::audio, hints = link::hints)
     }
 
     private fun devicePlatform(): VoicePlatform = devicePlatform ?: platform().also { devicePlatform = it }
@@ -196,7 +290,14 @@ class VoiceTalkHost(
     companion object {
         private const val TAG = "PersiTalk"
 
-        fun ui(available: Boolean, turn: VoiceTalkState, settings: VoiceSettings, notice: String?): TalkUi = TalkUi(
+        fun ui(
+            available: Boolean,
+            turn: VoiceTalkState,
+            settings: VoiceSettings,
+            notice: String?,
+            scribeShown: Boolean = false,
+            replyMachine: com.specwithcode.sync.MachineSummary? = null,
+        ): TalkUi = TalkUi(
             available = available,
             isRunning = turn.isRunning,
             phase = turn.phase,
@@ -206,7 +307,29 @@ class VoiceTalkHost(
             voiceGroups = LiveVoiceSections.of(settings.voices),
             chosenVoiceId = settings.liveVoiceId ?: LiveVoice.DEFAULT_ID.takeIf { id -> settings.voices.any { it.id == id } },
             notice = notice,
+            settings = card(settings, scribeShown, replyMachine),
         )
+
+        /** The Voice card: GPT-Live rows stay off while this phone cannot run it. */
+        fun card(settings: VoiceSettings, scribeShown: Boolean, replyMachine: com.specwithcode.sync.MachineSummary?): VoiceCardUi {
+            val live = settings.liveSupported && settings.gptLiveReady
+            return VoiceCardUi(
+                engine = settings.engine,
+                engineChoosable = live,
+                engineNote = VoiceCardUi.GPT_LIVE_NOT_HERE.takeIf { !settings.liveSupported },
+                voiceLabel = settings.liveVoiceLabel,
+                voiceGroups = LiveVoiceSections.of(settings.voices),
+                chosenVoiceId = settings.liveVoiceId ?: LiveVoice.DEFAULT_ID.takeIf { id -> settings.voices.any { it.id == id } },
+                voiceChoosable = live && settings.voices.isNotEmpty(),
+                spend = settings.spend?.label ?: VoiceSettings.NO_SPEND,
+                scribeShown = scribeShown,
+                scribe = settings.transcribeWithElevenLabs,
+                scribeAvailable = settings.scribeAvailable,
+                replyMachineId = replyMachine?.id,
+                replyMachineName = replyMachine?.label ?: "",
+                replyMachineOnline = replyMachine?.status?.isOnline == true,
+            )
+        }
     }
 }
 

@@ -29,13 +29,18 @@ import kotlin.coroutines.resumeWithException
  * recognizer (Android 12 and newer), partial results, the product's and the person's words as
  * biasing strings (Android 13 and newer). The phrase ends on [VoicePhrase]'s own timers, as on
  * the iPhone; the recognizer is stopped then and its last words are taken. Main thread only.
+ *
+ * With [capture] set and saying so at the start of a phrase (Transcribe with ElevenLabs on,
+ * Android 13 and newer), the app opens the microphone itself and feeds the recognizer through a
+ * pipe, keeping a copy of the phrase in [capture]'s recorder for Scribe.
  */
-class AndroidVoiceListener(private val context: Context) : VoiceListener {
+class AndroidVoiceListener(private val context: Context, private val capture: ScribeCapture? = null) : VoiceListener {
     private val main = Handler(Looper.getMainLooper())
     private var recognizer: SpeechRecognizer? = null
     private var waiting: CancellableContinuation<String>? = null
     private var phrase: VoicePhrase? = null
     private var onDevice = false
+    private var tap: MicrophoneTap? = null
 
     override suspend fun listen(locale: String, hints: List<String>): String {
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
@@ -76,9 +81,28 @@ class AndroidVoiceListener(private val context: Context) : VoiceListener {
         if (Build.VERSION.SDK_INT >= 33) {
             intent.putStringArrayListExtra(RecognizerIntent.EXTRA_BIASING_STRINGS, ArrayList(hints))
             intent.putExtra(RecognizerIntent.EXTRA_ENABLE_FORMATTING, RecognizerIntent.FORMATTING_OPTIMIZE_QUALITY)
+            feedFromMicrophone(intent)
         }
         created.startListening(intent)
         schedule()
+    }
+
+    /** With Scribe on, the recognizer hears the app's own capture, and the recorder keeps a copy. */
+    @androidx.annotation.RequiresApi(33)
+    private fun feedFromMicrophone(intent: Intent) {
+        tap?.stop()
+        tap = null
+        val scribe = capture ?: return
+        if (!scribe.wanted()) return
+        val started = MicrophoneTap(context) { samples, count -> scribe.recorder.append(samples, MicrophoneTap.RATE.toDouble(), count) }
+        val pipe = if (started.start()) started.pipe else null
+        // Without the app's own capture the recognizer listens as usual and Scribe is skipped.
+        if (pipe == null) return
+        tap = started
+        intent.putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE, pipe.readSide)
+        intent.putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_CHANNEL_COUNT, 1)
+        intent.putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_ENCODING, android.media.AudioFormat.ENCODING_PCM_16BIT)
+        intent.putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_SAMPLING_RATE, MicrophoneTap.RATE)
     }
 
     /** Checks the phrase's deadline again when it may have passed. */
@@ -110,6 +134,8 @@ class AndroidVoiceListener(private val context: Context) : VoiceListener {
     private fun release() {
         main.removeCallbacks(tick)
         phrase = null
+        tap?.stop()
+        tap = null
         recognizer?.let {
             it.cancel()
             it.destroy()
@@ -160,3 +186,6 @@ class AndroidVoiceListener(private val context: Context) : VoiceListener {
     private fun Bundle?.best(): String? =
         this?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.takeIf { it.isNotBlank() }
 }
+
+/** Scribe's copy of a Talk phrase: [wanted] is read when each phrase starts, [recorder] keeps it. */
+class ScribeCapture(val recorder: com.specwithcode.sync.UtteranceRecorder, val wanted: () -> Boolean)

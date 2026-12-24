@@ -578,6 +578,8 @@ fun AppNavHost(app: AppViewModel, versionName: String, versionCode: Int, onPushP
                     onCoordinatorBeside = root::keepCoordinatorBeside,
                     phoneSection = {
                         DictationLanguageCard(phone.dictationLanguage, app::setDictationLanguage)
+                        // Voice sits after Dictation and before the phone's name, as on the iPhone.
+                        com.specwithcode.android.ui.voice.LocalTalk.current?.let { com.specwithcode.android.ui.settings.VoiceSettingsCard(it) }
                         DeviceNameField(phone.deviceName, placeholder = DeviceLabel.resolve(null, android.os.Build.MODEL), onName = app::setDeviceName)
                     },
                     connectSection = {

@@ -47,9 +47,24 @@ class TalkTest {
         val phrases = ArrayDeque<String>()
         val spoken = mutableListOf<String>()
 
+        /** Set to stand for a phone that can hand the recognizer its own capture (Android 13 and newer). */
+        var captures = false
+        override val capturesAudio: Boolean get() = captures
+
         override fun listener() = object : VoiceListener {
             override suspend fun listen(locale: String, hints: List<String>): String {
                 events += "listen"
+                return phrases.removeFirstOrNull() ?: ""
+            }
+
+            override fun cancel() {}
+        }
+
+        /** Hears the phrase and, when Scribe wants it, one second of 16 kHz audio for its recorder. */
+        override fun listener(capture: com.specwithcode.android.app.voice.ScribeCapture) = object : VoiceListener {
+            override suspend fun listen(locale: String, hints: List<String>): String {
+                events += "listen"
+                if (capture.wanted()) capture.recorder.append(ShortArray(16_000) { 400 }, 16_000.0)
                 return phrases.removeFirstOrNull() ?: ""
             }
 
@@ -191,6 +206,58 @@ class TalkTest {
         setup.host.chooseVoice("gpt:cedar")
         runCurrent()
         assertEquals("gpt:cedar", setup.host.ui.value.chosenVoiceId)
+    }
+
+    @Test fun theVoiceCardRereadsTheComputerAndKeepsBuiltInOnThisPhone() = runTest {
+        val setup = setup(sample = false)
+        assertEquals(VoiceSettings.NO_SPEND, setup.host.ui.value.settings.spend)
+        setup.host.refreshVoiceStatus()
+        runCurrent()
+        val card = setup.host.ui.value.settings
+        assertEquals("$1.25 of $10.00 this month", card.spend)
+        // The sample computer has GPT-Live ready, but this phone cannot run it: Built-in stays.
+        assertEquals(VoiceEngineChoice.BuiltIn, card.engine)
+        assertFalse(card.engineChoosable)
+        assertFalse(card.voiceChoosable)
+        assertEquals("GPT-Live is not available on this phone yet.", card.engineNote)
+        assertTrue(card.scribeAvailable)
+        assertFalse(card.scribeShown, "a phone that cannot capture for Scribe hides the switch")
+        assertEquals(VoiceSettings.SCRIBE_LINE, card.scribeSubtitle)
+        assertTrue(card.replyMachineId != null && card.replyMachineName.isNotEmpty() && card.replyMachineOnline)
+        assertTrue(listOf(VoiceSettings.CONSENT_LINE, VoiceSettings.SCRIBE_LINE).none { "iPhone" in it })
+    }
+
+    @Test fun scribeIsOffByDefaultAndItsWordsWinOnceSwitchedOn() = runTest {
+        val setup = setup(sample = false)
+        setup.platform.captures = true
+        setup.host.refreshVoiceStatus()
+        runCurrent()
+        assertTrue(setup.host.ui.value.settings.scribeShown)
+        assertFalse(setup.host.ui.value.settings.scribe)
+        // Off: the phone's recognizer's words go to Persi.
+        setup.platform.phrases += "What changed today?"
+        setup.host.talk()
+        settle()
+        assertEquals("What changed today?", setup.engine.spokenSends.last().text)
+        // On: the same phrase goes once to the computer's Scribe, whose words win.
+        setup.host.setScribe(true)
+        runCurrent()
+        assertTrue(setup.host.ui.value.settings.scribe)
+        setup.platform.phrases += "What change today"
+        setup.host.talk()
+        settle()
+        assertEquals(PersiVoiceController.FIXTURE_WORDS, setup.engine.spokenSends.last().text)
+    }
+
+    @Test fun theReplyVoiceEditorSavesOneFieldOnTheVoiceComputer() = runTest {
+        val setup = setup(sample = false)
+        val editor = setup.host.replyVoiceEditor() ?: fail("Persi's computer has a reply voice")
+        editor.load()
+        assertEquals("elevenlabs", editor.state.saved?.provider)
+        assertEquals("Sarah", editor.state.voiceLabel)
+        editor.submit(com.specwithcode.wire.ReplyVoiceEdit.Provider("local"))
+        assertEquals("local", editor.state.saved?.provider)
+        assertEquals("sample-sarah", editor.state.saved?.elevenLabsVoiceId, "the voice was not resent")
     }
 
     @Test fun theControlsAndTheNotificationSayWhatTheTurnDoes() {
