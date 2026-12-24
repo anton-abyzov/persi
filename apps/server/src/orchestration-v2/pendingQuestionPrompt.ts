@@ -1,4 +1,7 @@
-import { isUnreadablePagePaymentCard } from "@specweave-studio/contracts";
+import {
+  isCodexToolApprovalQuestionId,
+  isUnreadablePagePaymentCard,
+} from "@specweave-studio/contracts";
 import { pendingQuestionPrompt } from "@specweave-studio/shared/attentionAsk";
 
 /**
@@ -18,7 +21,7 @@ export function pendingRequestPrompt(
   request: { readonly id: string; readonly kind: string } | null,
   source: unknown,
 ): { readonly prompt?: string } {
-  // The same cards as the SQL shell read (see ProjectionStore).
+  // Cards the SQL shell reads questions for (see ProjectionStore), less payment and Codex ones.
   if (request === null || request.kind !== "user_input") return {};
   if (!OWN_NODE_CARD.test(request.id)) return {};
   if (typeof source !== "object" || source === null) return {};
@@ -99,6 +102,31 @@ export function pendingRequestUnreadablePage(
     ];
   });
   return isUnreadablePagePaymentCard(request.id, questions) ? { unreadablePage: true } : {};
+}
+
+/**
+ * Marks a question card only the person may accept although its id carries no
+ * person-only prefix: a Codex MCP tool approval asked as a question, which
+ * `CardAnswerGate` refuses to a lead. A worker's such card then reaches the
+ * person instead of waiting on its lead (2026 review round 4).
+ */
+export function pendingRequestPersonOnly(
+  request: { readonly id: string; readonly kind: string } | null,
+  source: unknown,
+): { readonly personOnly?: true } {
+  if (request === null || request.kind !== "user_input") return {};
+  if (typeof source !== "object" || source === null) return {};
+  const { requestId, questions } = source as Record<string, unknown>;
+  if (requestId !== request.id || !Array.isArray(questions)) return {};
+  return questions.some(
+    (question: unknown) =>
+      typeof question === "object" &&
+      question !== null &&
+      typeof (question as { id?: unknown }).id === "string" &&
+      isCodexToolApprovalQuestionId((question as { id: string }).id),
+  )
+    ? { personOnly: true }
+    : {};
 }
 
 /** The SQL shell row's `pending_question_json` column, parsed without failing the row. */

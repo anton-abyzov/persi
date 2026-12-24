@@ -202,6 +202,7 @@ it.layer(layerTest)("RuntimePolicyV2 advisor", (it) => {
         modelSelection: sol,
       });
       assert.deepEqual(codexChild.sandboxPolicy, readOnly);
+      assert.equal(codexChild.approvalPolicy, "never");
       assert.isUndefined(codexChild.advisorGuidance);
       // Off in settings changes nothing for a child: Claude's own setting must not reach it.
       yield* setAdvisor({ enabled: false });

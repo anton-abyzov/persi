@@ -544,12 +544,15 @@ describe("OpenCode 2 through the orchestrator", () => {
           reply("agent.list", agentList(cwd)),
           out("session.update", { sessionID: SESSION, permissions: autoEditRules(name) }),
           reply("session.update", null),
+          // Only Full access carries the asking rule, so the instructions change with the mode.
+          ...instructionsWritten,
           ...answeredPrompt("SECOND"),
           // Back to Full access: the narrowing rules go.
           out("session.get", { sessionID: SESSION }),
           reply("session.get", sessionInfo(cwd, autoEditRules(name))),
           out("session.update", { sessionID: SESSION, permissions: studioRules(name) }),
           reply("session.update", null),
+          ...instructionsWritten,
           ...answeredPrompt("THIRD"),
         ],
         commands: [
@@ -590,6 +593,8 @@ describe("OpenCode 2 through the orchestrator", () => {
           reply("session.update", null),
           out("session.switchAgent", { sessionID: SESSION, agent: "build" }),
           reply("session.switchAgent", null),
+          // Leaving plan mode on Full access adds the asking rule.
+          ...instructionsWritten,
           ...answeredPrompt("BUILT"),
         ],
         commands: [

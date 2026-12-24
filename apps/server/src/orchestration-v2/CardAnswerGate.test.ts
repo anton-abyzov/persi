@@ -5,6 +5,7 @@ import {
   type OrchestrationV2RuntimeRequest,
   type OrchestrationV2TurnItem,
   NodeId,
+  ProviderDriverKind,
   RuntimeRequestId,
   ThreadId,
   TurnItemId,
@@ -38,6 +39,7 @@ import {
   mcpCallerProvenance,
   provenanceOf,
 } from "./CardAnswerGate.ts";
+import { codexUnturnedNativeRequestId } from "./CodexToolApprovalQuestion.ts";
 
 const person: CardAnswerProvenance = { presence: "person", route: "own-app" };
 const system: CardAnswerProvenance = { presence: "system", route: "server" };
@@ -368,4 +370,149 @@ it("judges the reach card by its approval answer, not the project multi-select (
     assert.isFalse(cardAnswerAllowed(reach, approved, answeredBy));
   // Choices alone never accept: smuggled values outside the approval question decide nothing.
   assert.isFalse(isAccept(reach, { answers: { projects: ["project:a"] } }));
+});
+
+describe("a Codex MCP tool approval asked as a question (2026 finding 3)", () => {
+  const codexRef = {
+    driver: ProviderDriverKind.make("codex"),
+    nativeId: "call-1",
+    strength: "strong",
+  } as const;
+  const questionItem = (requestId: string, questionId: string): OrchestrationV2TurnItem => ({
+    ...approvalItem(requestId),
+    type: "user_input_request",
+    requestId: RuntimeRequestId.make(requestId),
+    questions: [
+      {
+        id: questionId,
+        header: "Approve app tool call?",
+        question: "Allow the github MCP server to run tool create_issue?",
+        options: ["Allow", "Allow for this session", "Cancel"].map((label) => ({
+          label,
+          description: label,
+        })),
+      },
+    ],
+  });
+  const codexQuestion = (questionId: string, item = true): AnsweredCard => ({
+    request: {
+      id: RuntimeRequestId.make(`codex:${questionId}`),
+      kind: "user_input",
+      nativeRequestRef: codexRef,
+    },
+    item: item ? questionItem(`codex:${questionId}`, questionId) : undefined,
+  });
+  const toolApproval = codexQuestion("mcp_tool_call_approval_call-1");
+  const conversationGrant = codexQuestion("codex-mcp-conversation-grant-0123");
+
+  it("takes its Allow from the person only, never Full access or an agent", () => {
+    for (const card of [toolApproval, conversationGrant]) {
+      assert.equal(acceptRuleOf(card), "person");
+      const questionId = (card.item as { questions: ReadonlyArray<{ id: string }> }).questions[0]!
+        .id;
+      for (const value of [
+        "Allow",
+        "Allow for this session",
+        "Allow and don't ask me again",
+        ["Allow"],
+        "allow it",
+      ]) {
+        const answers = { [questionId]: value };
+        assert.isTrue(cardAnswerAllowed(card, { answers }, person));
+        for (const answeredBy of [system, fleetWindow, agent, undefined]) {
+          assert.isFalse(cardAnswerAllowed(card, { answers }, answeredBy), `${String(value)}`);
+          // A cancel that carries an Allow is still an accept.
+          assert.isFalse(cardAnswerAllowed(card, { decision: "cancel", answers }, answeredBy));
+        }
+      }
+      assert.isFalse(cardAnswerAllowed(card, { decision: "accept" }, agent));
+    }
+  });
+
+  it("lets every route answer Cancel, cancel or decline it", () => {
+    for (const card of [toolApproval, conversationGrant]) {
+      const questionId = (card.item as { questions: ReadonlyArray<{ id: string }> }).questions[0]!
+        .id;
+      for (const answeredBy of everyone) {
+        assert.isTrue(cardAnswerAllowed(card, { answers: { [questionId]: "Cancel" } }, answeredBy));
+        assert.isTrue(
+          cardAnswerAllowed(card, { answers: { [questionId]: ["Cancel"] } }, answeredBy),
+        );
+        for (const decision of declines)
+          assert.isTrue(cardAnswerAllowed(card, { decision }, answeredBy));
+        // No answer: Codex aborts the tool call (`mcp_tool_call.rs:2924-2932`).
+        assert.isTrue(cardAnswerAllowed(card, { answers: {} }, answeredBy));
+      }
+    }
+  });
+
+  it("fails closed for a Codex question whose card has not landed", () => {
+    const early = codexQuestion("mcp_tool_call_approval_call-2", false);
+    assert.equal(acceptRuleOf(early), "person");
+    assert.isFalse(cardAnswerAllowed(early, { answers: { x: "Allow" } }, agent));
+    assert.isTrue(cardAnswerAllowed(early, { answers: { x: "Cancel" } }, agent));
+  });
+
+  it("takes an MCP server install from the person only; anyone may skip it", () => {
+    // `codex-rs/core/src/mcp_skill_dependencies.rs:37-39,278-330`: "Install"
+    // writes the servers into the user's global config.
+    const install = codexQuestion("skill_mcp_dependency_install");
+    assert.equal(acceptRuleOf(install), "person");
+    const id = "skill_mcp_dependency_install";
+    assert.isTrue(cardAnswerAllowed(install, { answers: { [id]: "Install" } }, person));
+    for (const answeredBy of [system, fleetWindow, agent, undefined])
+      assert.isFalse(cardAnswerAllowed(install, { answers: { [id]: "Install" } }, answeredBy));
+    for (const answeredBy of everyone) {
+      assert.isTrue(
+        cardAnswerAllowed(install, { answers: { [id]: "Continue anyway" } }, answeredBy),
+      );
+      assert.isTrue(cardAnswerAllowed(install, { answers: {} }, answeredBy));
+    }
+    // "Continue anyway" is a skip only on the install question.
+    assert.isFalse(
+      cardAnswerAllowed(
+        toolApproval,
+        { answers: { "mcp_tool_call_approval_call-1": "Continue anyway" } },
+        agent,
+      ),
+    );
+  });
+
+  it("leaves an ordinary Codex question to anyone, as before", () => {
+    const plain = codexQuestion("q1");
+    assert.equal(acceptRuleOf(plain), "anyone");
+    for (const answeredBy of everyone)
+      assert.isTrue(cardAnswerAllowed(plain, { answers: { q1: "Compact" } }, answeredBy));
+    // A question from elsewhere without a landed card is unchanged too.
+    assert.equal(acceptRuleOf(question), "anyone");
+    assert.isTrue(cardAnswerAllowed(question, { answers: { q1: "Allow" } }, agent));
+  });
+});
+
+describe("a Codex prompt that came without a turn id (2026 review round 4)", () => {
+  const unturned = (nativeId: string, driver = "codex"): AnsweredCard => ({
+    request: {
+      id: RuntimeRequestId.make("codex-unturned"),
+      kind: "mcp-elicitation",
+      nativeRequestRef: { driver: ProviderDriverKind.make(driver), nativeId, strength: "strong" },
+    },
+    item: confirmOnly.item,
+  });
+
+  it("takes its accept from the person only, never Full access", () => {
+    const card = unturned(codexUnturnedNativeRequestId("mcp-elicitation:github"));
+    assert.equal(acceptRuleOf(card), "person");
+    for (const decision of accepts) {
+      assert.isTrue(cardAnswerAllowed(card, { decision }, person));
+      assert.isFalse(cardAnswerAllowed(card, { decision }, system));
+    }
+    for (const decision of declines) assert.isTrue(cardAnswerAllowed(card, { decision }, system));
+  });
+
+  it("leaves a confirm-only prompt inside a turn to Full access, as before", () => {
+    assert.equal(acceptRuleOf(unturned("mcp-elicitation:github")), "person-or-full-access");
+    // Only the Codex driver marks prompts this way.
+    const other = unturned(codexUnturnedNativeRequestId("x"), "opencode");
+    assert.equal(acceptRuleOf(other), "person-or-full-access");
+  });
 });

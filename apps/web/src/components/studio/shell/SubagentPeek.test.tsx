@@ -201,6 +201,13 @@ describe("SubagentPeek", () => {
         secretRequest: true,
         createdAt: DateTime.makeUnsafe("2026-12-17T10:00:00.000Z"),
       },
+      // A Codex MCP tool approval asked as a question (2026).
+      {
+        id: RuntimeRequestId.make("codex-question-1"),
+        kind: "user_input" as const,
+        personOnly: true,
+        createdAt: DateTime.makeUnsafe("2026-12-17T10:00:00.000Z"),
+      },
     ]) {
       await renderPeek(makeShell(pending));
       expect(chatViewPropsSpy).toHaveBeenLastCalledWith(
