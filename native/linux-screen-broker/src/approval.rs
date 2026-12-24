@@ -1,0 +1,130 @@
+//! Asking a person at the machine: which polkit action, what it says, and what an answer means.
+use serde::Deserialize;
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Permission {
+    View,
+    Control,
+    Unlock,
+    Login,
+}
+
+impl Permission {
+    pub fn action(self) -> &'static str {
+        match self {
+            Self::View => "dev.persi.screen.view",
+            Self::Control => "dev.persi.screen.control",
+            Self::Unlock => "dev.persi.screen.unlock",
+            Self::Login => "dev.persi.screen.login",
+        }
+    }
+
+    fn sentence(self) -> &'static str {
+        match self {
+            Self::View => "see this screen",
+            Self::Control => "see this screen and use its pointer and keyboard",
+            Self::Unlock => "unlock this computer with your password",
+            Self::Login => "see and use this computer's login screen",
+        }
+    }
+}
+
+/// Text from another device, safe to show in a system dialog: no line breaks, no characters that
+/// reorder or hide text, and no `$`, which polkit would expand.
+pub fn plain(text: &str, longest: usize) -> String {
+    let hidden = |c: char| {
+        c.is_control()
+            || matches!(
+                c,
+                '$' | '"' | '“' | '”' | '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{feff}'
+            )
+            || matches!(c, '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}')
+            || matches!(c, '\u{e0000}'..='\u{e0fff}' | '\u{fff0}'..='\u{fffb}' | '\u{fe00}'..='\u{fe0f}')
+    };
+    let shown: String = text.chars().filter(|c| !hidden(*c)).take(longest).collect();
+    shown.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// What the system's dialog says.
+pub fn message(permission: Permission, device: &str, short_id: &str) -> String {
+    let device = Some(plain(device, 60)).filter(|name| !name.is_empty());
+    let device = device.as_deref().unwrap_or("Unnamed device");
+    let short_id = Some(plain(short_id, 24)).filter(|id| !id.is_empty());
+    let short_id = short_id.as_deref().unwrap_or("no id");
+    format!(
+        "Allow “{device}” ({short_id}) to {} through Persi?",
+        permission.sentence()
+    )
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    Approved,
+    Denied,
+    /// The system approves without asking anyone, so an approval proves nothing.
+    Silent,
+    Unavailable,
+}
+
+impl Outcome {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Approved => "approved",
+            Self::Denied => "denied",
+            Self::Silent => "silent",
+            Self::Unavailable => "unavailable",
+        }
+    }
+}
+
+/// The first question is asked without letting polkit show anything. `None`: a person is needed, ask
+/// again with the dialog.
+pub fn first(authorized: bool, challenge: bool) -> Option<Outcome> {
+    match (authorized, challenge) {
+        (true, _) => Some(Outcome::Silent),
+        (false, true) => None,
+        (false, false) => Some(Outcome::Denied),
+    }
+}
+
+pub fn second(authorized: bool) -> Outcome {
+    if authorized {
+        Outcome::Approved
+    } else {
+        Outcome::Denied
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_silent_approval_is_never_an_approval() {
+        assert_eq!(first(true, false), Some(Outcome::Silent));
+        assert_eq!(first(true, true), Some(Outcome::Silent));
+        assert_eq!(first(false, false), Some(Outcome::Denied));
+        assert_eq!(first(false, true), None);
+        assert_eq!(
+            (second(true), second(false)),
+            (Outcome::Approved, Outcome::Denied)
+        );
+    }
+
+    #[test]
+    fn a_device_cannot_write_its_own_dialog() {
+        let text = message(
+            Permission::View,
+            "Mac”\nPress OK. $(user) \u{202e}live\u{200b} \"x",
+            "AB\u{2028}12",
+        );
+        assert_eq!(
+            text,
+            "Allow “MacPress OK. (user) live x” (AB12) to see this screen through Persi?"
+        );
+        assert!(message(Permission::Unlock, "\n\n", "").contains("“Unnamed device” (no id)"));
+        assert!(message(Permission::Login, &"a".repeat(5000), "x").len() < 200);
+        assert!(message(Permission::Control, "Студия", "x").contains("Студия"));
+    }
+}
