@@ -40,7 +40,7 @@ export class BrokerScreen {
     locked: null,
     armed: false,
   };
-  /** Counts everything after which a picture under way is of something else. */
+  /** Counts everything after which a picture under way is not to be sent. */
   private epoch = 0;
   private nextId = 0;
   private readonly waiting = new Map<number, (answer: Answer | null) => void>();
@@ -51,7 +51,9 @@ export class BrokerScreen {
     this.link = link;
     this.after = after;
     const common = {
-      generation: this.generation,
+      // The broker's own number: another one means the session changed, as a lock does. A banner
+      // drawn again is no such change, and `generation` below keeps that look from being sent.
+      generation: () => this.session.generation,
       // The cursor is part of the picture.
       pointer: () => undefined,
       digest: () => "",

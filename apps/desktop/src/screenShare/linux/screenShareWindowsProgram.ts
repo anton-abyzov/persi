@@ -21,7 +21,7 @@ import { ScreenShareWindows } from "../ScreenShareWindows.ts";
 import { LINUX_SCREEN_SHARE_WORDS } from "../screenShareWindows.logic.ts";
 import { BANNER_AFTER_SIGN_IN_MS } from "./desktopPrograms.ts";
 import { openDesktopSocket } from "./desktopConnection.ts";
-import { runWindowsProgram } from "./screenShareWindowsProgram.logic.ts";
+import { BANNER_SETTLE_MS, runWindowsProgram } from "./screenShareWindowsProgram.logic.ts";
 
 /** Only this user can open it, and it goes with the program, or with the desktop session. */
 const makePrivateFolder = (): string => {
@@ -70,6 +70,7 @@ void Electron.app.whenReady().then(() => {
         LINUX_SCREEN_SHARE_WORDS,
         // The service has the shorter wait; a starting desktop may paint late.
         BANNER_AFTER_SIGN_IN_MS,
+        BANNER_SETTLE_MS,
       ),
     after: (ms, run) => {
       const timer = setTimeout(run, ms);

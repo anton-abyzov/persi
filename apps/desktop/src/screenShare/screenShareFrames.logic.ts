@@ -42,15 +42,6 @@ export async function grabSessionFrame(
   session.grabbing = false;
   if (!owner.current() || session.displayId !== displayId || session.lockEpoch !== lockEpoch)
     return;
-  // 2018: a look is refused as "locked" also when the banner began to be drawn again during it.
-  // Nothing may be shown until that one is ready, and the next look says what is in front.
-  if (
-    !lock &&
-    grab.kind === "locked" &&
-    capture.lockState?.() === "unlocked" &&
-    !desktopReady(session, deps)
-  )
-    return;
   if (grab.kind === "locked" || grab.kind === "none") {
     session.fastLooks = fastLooksAfter(session.fastLooks, false);
     if (grab.kind === "locked" || lock) owner.locked(false);

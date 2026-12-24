@@ -148,7 +148,25 @@ describe("a frame in flight when the banner stops counting is dropped (round 2)"
     expect(viewer.frames).toEqual([]);
   });
 
-  it("a look refused because the banner is drawn again is not taken for a lock (2018)", async () => {
+  it("a look under way when the banner is drawn again is dropped, and is no lock (2018)", async () => {
+    const r = rig();
+    const grab = deferred<ReturnType<typeof frame>>();
+    r.state.heldGrab = grab.promise;
+    const going = live(r, await makeDevice());
+    await vi.waitFor(() => expect(r.state.grabbed).toHaveLength(1));
+    // Drawn and ready again before the picture is there.
+    r.state.generation += 1;
+    grab.resolve(frame("old"));
+    const viewer = await going;
+    expect(viewer.states.map(({ phase }) => phase)).not.toContain("locked");
+    expect(viewer.frames).toEqual([]);
+    r.state.grabs.push(frame("new"));
+    await r.advance(1_000);
+    await viewer.drain();
+    expect(viewer.frames).toHaveLength(1);
+  });
+
+  it("a lock that came and went during a look counts while the banner is drawn again too", async () => {
     const r = rig();
     const grab = deferred<{ kind: "locked" }>();
     r.state.heldGrab = grab.promise;
@@ -157,12 +175,7 @@ describe("a frame in flight when the banner stops counting is dropped (round 2)"
     r.state.bannerReady = false;
     grab.resolve({ kind: "locked" });
     const viewer = await going;
-    expect(viewer.states.map(({ phase }) => phase)).not.toContain("locked");
-    r.state.bannerReady = true;
-    r.state.grabs.push(frame("a"));
-    await r.advance(1_000);
-    await viewer.drain();
-    expect(viewer.frames).toHaveLength(1);
+    expect(viewer.states.at(-1)?.phase).toBe("locked");
   });
 
   it("a machine that did lock meanwhile still says so", async () => {

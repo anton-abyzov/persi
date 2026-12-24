@@ -79,8 +79,9 @@ const overEverything = (window: Electron.BrowserWindow) => {
 export class ScreenShareWindows {
   private prompt: Electron.BrowserWindow | undefined;
   private banners: Array<Electron.BrowserWindow> = [];
-  /** The banners being replaced: they stay up until every one in `banners` is ready. */
+  /** The banners being replaced: they stay up until every one in `banners` is ready and on screen. */
   private retiring: Array<Electron.BrowserWindow> = [];
+  private retireTimer: ReturnType<typeof setTimeout> | undefined;
   /** Banners whose own page said it is loaded with its Stop wired, and the wait for those that did not yet. */
   private readonly readiness = new Map<
     Electron.BrowserWindow,
@@ -103,15 +104,21 @@ export class ScreenShareWindows {
   private readonly handlers: ScreenShareWindowHandlers;
   private readonly words: ScreenShareWords | undefined;
   private readonly readyMs: number;
+  private readonly settleMs: number;
 
-  /** `words`, 2018: a Linux machine's; a Mac's when absent. */
+  /**
+   * `words`, 2018: a Linux machine's; a Mac's when absent. `settleMs`: how long after its page is
+   * painted a banner may still not be on screen; the ones it replaces stay up that long.
+   */
   constructor(
     preload: string,
     handlers: ScreenShareWindowHandlers,
     words?: ScreenShareWords,
     readyMs = BANNER_READY_MS,
+    settleMs = 0,
   ) {
     this.readyMs = readyMs;
+    this.settleMs = settleMs;
     this.preload = preload;
     this.handlers = handlers;
     this.words = words;
@@ -221,6 +228,8 @@ export class ScreenShareWindows {
 
   /** Makes room for new banners. The ready ones stay up when `keep`; one that never got ready goes. */
   private retire(keep: boolean): void {
+    // The wait starts again with the new ones: until then the last one seen on screen stays.
+    clearTimeout(this.retireTimer);
     const up = [...this.retiring, ...this.banners];
     this.retiring = keep ? up.filter((window) => this.isReady(window)) : [];
     this.banners = [];
@@ -313,10 +322,16 @@ export class ScreenShareWindows {
     clearTimeout(state.timer);
     if (!this.allReady()) return;
     // The new set is up and working: the one it replaces goes.
+    clearTimeout(this.retireTimer);
+    if (this.settleMs === 0) this.dropRetiring();
+    else this.retireTimer = setTimeout(() => this.dropRetiring(), this.settleMs);
+    this.settleWaiters(true);
+  }
+
+  private dropRetiring(): void {
     const retiring = this.retiring;
     this.retiring = [];
     this.destroy(retiring);
-    this.settleWaiters(true);
   }
 
   private settleWaiters(ready: boolean): void {
@@ -392,6 +407,7 @@ export class ScreenShareWindows {
     this.bannerUrl = undefined;
     this.owner = undefined;
     this.listen(false);
+    clearTimeout(this.retireTimer);
     const windows = [...this.banners, ...this.retiring];
     // Emptied first, so their closing is not taken for a lost banner.
     this.banners = [];

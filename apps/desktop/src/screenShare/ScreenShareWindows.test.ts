@@ -223,6 +223,80 @@ describe("banner readiness", () => {
   });
 });
 
+describe("a banner painted but not on screen yet (2018, Linux)", () => {
+  const SETTLE_MS = 1_500;
+  let lost = 0;
+  let windows: ScreenShareWindows;
+  const at = (index: number) => mocks.windows[index] as FakeWindow;
+  beforeEach(() => {
+    vi.useFakeTimers();
+    mocks.listeners.length = 0;
+    mocks.windows.length = 0;
+    lost = 0;
+    const handlers = {
+      answer: () => {},
+      stop: () => {},
+      bannerLost: () => {
+        lost += 1;
+      },
+    };
+    windows = new ScreenShareWindows(
+      "/preload.js",
+      handlers,
+      undefined,
+      BANNER_READY_MS,
+      SETTLE_MS,
+    );
+    windows.showBanner(view);
+    say(at(0), "ready");
+  });
+  afterEach(() => {
+    windows.dispose();
+    vi.useRealTimers();
+  });
+
+  it("leaves the one it replaces up until it had time to appear", () => {
+    windows.showBanner({ ...view, controlling: true });
+    say(at(1), "ready");
+    expect(windows.ready()).toBe(true);
+    vi.advanceTimersByTime(SETTLE_MS - 1);
+    expect(at(0).isDestroyed()).toBe(false);
+    vi.advanceTimersByTime(1);
+    expect(at(0).isDestroyed()).toBe(true);
+    expect(at(1).isDestroyed()).toBe(false);
+    expect(lost).toBe(0);
+  });
+
+  it("keeps the last one on screen through two quick changes of wording", () => {
+    windows.showBanner({ ...view, controlling: true });
+    say(at(1), "ready");
+    vi.advanceTimersByTime(SETTLE_MS - 100);
+    windows.showBanner(view);
+    // The wait of the one now replaced in turn ends nothing.
+    vi.advanceTimersByTime(200);
+    expect(at(0).isDestroyed()).toBe(false);
+    say(at(2), "ready");
+    vi.advanceTimersByTime(SETTLE_MS - 1);
+    expect(at(0).isDestroyed()).toBe(false);
+    vi.advanceTimersByTime(1);
+    expect([0, 1, 2].map((index) => at(index).isDestroyed())).toEqual([true, true, false]);
+  });
+
+  it("takes every one down at once with the session, and for another one", () => {
+    windows.showBanner({ ...view, controlling: true });
+    say(at(1), "ready");
+    windows.showBanner({ ...view, shortId: "Z9ZZ", startedAt: 1 });
+    expect([0, 1].map((index) => at(index).isDestroyed())).toEqual([true, true]);
+    say(at(2), "ready");
+    windows.showBanner({ ...view, shortId: "Z9ZZ", startedAt: 1, controlling: true });
+    say(at(3), "ready");
+    windows.hideBanner();
+    expect([2, 3].map((index) => at(index).isDestroyed())).toEqual([true, true]);
+    vi.advanceTimersByTime(SETTLE_MS);
+    expect(lost).toBe(0);
+  });
+});
+
 describe("banners for displays known elsewhere first (2018)", () => {
   it("are not ready until each of that many displays has its own", async () => {
     vi.useFakeTimers();

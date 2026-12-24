@@ -16,7 +16,7 @@ export type ProgramWindows = Pick<
 /**
  * A painted banner reaches the screen only with the desktop's next picture, and a desktop that is
  * still starting was measured to take 0.8 s. A banner that replaces one already up on
- * the same displays needs no wait.
+ * the same displays is reported at once: `ScreenShareWindows` keeps the old one up for this long.
  */
 export const BANNER_SETTLE_MS = 1_500;
 
