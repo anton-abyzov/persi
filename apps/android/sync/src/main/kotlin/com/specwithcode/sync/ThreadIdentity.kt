@@ -13,6 +13,10 @@ data class ThreadPlacement(
     val runsOn: String? = null,
     /** Set when the machine that answers for the thread is unreachable: its state is unknown. */
     val unknown: Unknown? = null,
+    /** The colour of the machine it lives on. */
+    val ownerColor: com.specwithcode.wire.MachineColor? = null,
+    /** The colour of the machine it runs on, when that is another machine. */
+    val runsOnColor: com.specwithcode.wire.MachineColor? = null,
 ) {
     data class Unknown(
         /** The unreachable machine. */

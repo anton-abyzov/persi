@@ -99,6 +99,25 @@ class LiveEngineTest {
     /** Tags whose request drops the connection instead of answering. */
     private val dropOn: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
 
+    /** Methods whose next call drops the connection once; the retry is answered. */
+    private val dropOnceOn: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+
+    /** What `subscribeThread` sends; null sends the recorded events. */
+    @Volatile private var threadFrames: String? = null
+
+    /** Threads whose stream the machine refuses as not found. */
+    private val missingThreads: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet<String>().apply { add("thr_gone") }
+
+    /** The thread `projects.coordinatorSend` answers with. */
+    @Volatile private var coordinatorThread = "thr_coord"
+
+    /** Open `subscribeThread` streams: the peer and the request id. */
+    private val threadStreams = CopyOnWriteArrayList<Pair<FakeMachineSocket, String>>()
+
+    /** `subscribeServerConfig` stays open, recorded in [configStreams], instead of ending at once. */
+    @Volatile private var holdConfigStream = false
+    private val configStreams = CopyOnWriteArrayList<Pair<FakeMachineSocket, String>>()
+
     /** Open `subscribeShell` streams: the peer and the request id. */
     private val shellStreams = CopyOnWriteArrayList<Pair<FakeMachineSocket, String>>()
 
@@ -122,6 +141,9 @@ class LiveEngineTest {
 
     /** `attachments.createUploadUrl` fails with the server's error. */
     @Volatile private var refuseUploads = false
+
+    /** What a signed upload answers with. */
+    @Volatile private var uploadReply = "{}"
 
     private fun json(body: String) = MockResponse().setHeader("Content-Type", "application/json").setBody(body)
 
@@ -153,7 +175,7 @@ class LiveEngineTest {
                     }
                     "/api/attachments/upload/tok.sig" -> {
                         uploads += request.requestUrl!!.encodedPath to request.body.readByteArray()
-                        json("{}")
+                        json(uploadReply)
                     }
                     "/ws" -> MockResponse().withWebSocketUpgrade(FakeMachineSocket().also { peers += it })
                     "/v1/environments" -> if (listConnectMachines) {
@@ -212,11 +234,13 @@ class LiveEngineTest {
                             chunk(webSocket, id, """[{"kind":"synchronized"}]""")
                         }
                         // A deleted thread has no stream, as the server refuses it.
-                        "orchestration.subscribeThread" -> if (payload["threadId"]?.jsonPrimitive?.content == "thr_gone") {
+                        "orchestration.subscribeThread" -> if (payload["threadId"]?.jsonPrimitive?.content in missingThreads) {
                             fail(webSocket, id, "Thread not found.")
                         } else {
-                            chunk(webSocket, id, TestData.text("threadEvents.json"))
+                            threadStreams += this to id
+                            chunk(webSocket, id, threadFrames ?: TestData.text("threadEvents.json"))
                         }
+                        "subscribeServerConfig" -> if (holdConfigStream) configStreams += this to id else exit(webSocket, id, "null")
                         "subscribeDeviceState" -> when {
                             refuseDevices -> failAuthorization(id)
                             deviceState != null -> chunk(webSocket, id, "[$deviceState]")
@@ -225,6 +249,7 @@ class LiveEngineTest {
                         "orchestration.dispatchCommand" -> exit(webSocket, id, """{"sequence":300}""")
                         "server.updateSettings" -> exit(webSocket, id, updatedSettings)
                         // The connection drops before the machine answers, as a sleeping laptop's would.
+                        in dropOnceOn -> { dropOnceOn -= tag; webSocket.cancel() }
                         in dropOn -> webSocket.cancel()
                         in holdOn.keys -> {
                             val answer = values[tag] ?: "null"
@@ -237,7 +262,7 @@ class LiveEngineTest {
                             exit(webSocket, id, """{"attachmentId":"pending-abc","relativeUrl":"/api/attachments/upload/tok.sig","expiresAt":1}""")
                         }
                         "assets.createUrl" -> exit(webSocket, id, """{"relativeUrl":"/api/assets/tok.sig","expiresAt":1}""")
-                        "projects.coordinatorSend" -> exit(webSocket, id, """{"threadId":"thr_coord","created":true}""")
+                        "projects.coordinatorSend" -> exit(webSocket, id, """{"threadId":"$coordinatorThread","created":true}""")
                         else -> answers[tag]?.let { webSocket.send("""{"_tag":"Exit","requestId":"$id","exit":$it}""") }
                             ?: exit(webSocket, id, answerBy[tag]?.invoke(payload) ?: values[tag] ?: "null")
                     }
@@ -248,6 +273,11 @@ class LiveEngineTest {
         /** Sends stream items on an open subscription. */
         fun push(id: String, values: String) {
             socket?.let { chunk(it, id, values) }
+        }
+
+        /** Ends a request with a defect, as a server bug would. */
+        fun die(id: String) {
+            socket?.send("""{"_tag":"Exit","requestId":"$id","exit":{"_tag":"Failure","cause":[{"_tag":"Die","defect":"boom"}]}}""")
         }
 
         /** Ends a request with the server's authorization failure. */
@@ -322,6 +352,9 @@ class LiveEngineTest {
         journal: HandoffJournal = InMemoryHandoffJournal(),
         /** A second paired machine that never answers, so the fleet is only partly loaded. */
         silentSecondMachine: Boolean = false,
+        /** A second paired machine, with a token, at this address. */
+        secondMachine: MachineRoute? = null,
+        timing: LiveTiming = LiveTiming(),
     ): Pair<LiveEngine, AppModel> = runBlocking {
         registry = MachineRegistry(File(dir, "machines.json"))
         val route = route ?: directRoute
@@ -330,13 +363,15 @@ class LiveEngineTest {
         if (viaConnect) registry.recordConnect("env-1", "M4", connectRoute)
         credentials = InMemoryCredentialStore().apply {
             save(MachineCredential("tok-1", Instant.now().plusSeconds(86_400), tokenPermissions), "env-1", route.address)
+            if (secondMachine != null) save(MachineCredential("tok-2", Instant.now().plusSeconds(86_400), tokenPermissions), "env-2", secondMachine.address)
         }
+        if (secondMachine != null) registry.recordPairing("env-2", "Mini", secondMachine)
         val configuration = MachineConnection.Configuration(retry = RetryPolicy(baseDelayMillis = 20, maxDelayMillis = 100))
         val http = MachineHttp()
         val connect = account?.let {
             ConnectRuntime(ConnectConfig("pk_test_x", base.trimEnd('/')), it, InMemoryDpopKeyStore(), credentials, http, "device-1", "Test phone")
         }
-        val live = LiveEngine(registry, credentials, "Test phone", http = http, configuration = configuration, connect = connect, fleetCache = fleetCache, handoffJournal = journal)
+        val live = LiveEngine(registry, credentials, "Test phone", http = http, configuration = configuration, connect = connect, fleetCache = fleetCache, handoffJournal = journal, timing = timing)
         engine = live
         val model = AppModel(live)
         live.setActive(true)
@@ -1708,5 +1743,398 @@ class LiveEngineTest {
         assertEquals(MachineDevices.NOT_ALLOWED_MESSAGE, devices.support.message)
         delay(400)
         assertEquals(1, calls.count { it.first == "subscribeDeviceState" })
+    }
+
+    private fun dispatches(type: String) = payloads("orchestration.dispatchCommand").filter { it["type"]?.jsonPrimitive?.content == type }
+
+    @Test
+    fun aReadOnlyPairingBlocksTheComposer() = runBlocking {
+        tokenPermissions = listOf("orchestration:read")
+        val (live, model) = start()
+        eventually { model.value.takeIf { it.recentThreads.isNotEmpty() } }
+        val target = ChatTarget.Thread(ThreadRef("env-1", "thr_1"))
+        val session = model.session(target)
+        model.openSession(session)
+        eventually { session.value.takeIf { it.isLoaded && it.sendBlockedReason == COMPOSER_READ_ONLY_REASON } }
+        val error = runCatching { live.send("Ship it", target = target) }.exceptionOrNull()
+        assertEquals(COMPOSER_READ_ONLY_REASON, error?.message)
+        assertTrue(dispatches("message.dispatch").isEmpty())
+        // Reading is still a visit the machine would refuse, so none is sent.
+        delay(200)
+        assertTrue(dispatches("thread.visit").isEmpty())
+        model.closeSession(session)
+    }
+
+    @Test
+    fun theSameUtteranceDeliveredTwiceRunsOnce() = runBlocking {
+        val (live, model) = start()
+        eventually { model.value.takeIf { it.recentThreads.isNotEmpty() } }
+        val target = ChatTarget.Thread(ThreadRef("env-1", "thr_1"))
+        val session = model.session(target)
+        model.openSession(session)
+        eventually { session.value.takeIf { it.isLoaded } }
+        val utterance = "9F1C2D3E-4B5A-4C6D-8E7F-0A1B2C3D4E5F"
+        live.send("Count once", utterance, null, target)
+        live.send("Count once", utterance, null, target)
+        val sent = eventually { dispatches("message.dispatch").takeIf { it.size == 2 } }
+        // The machine sees the same command twice, so it runs once; the phone shows one row.
+        assertEquals(setOf("utterance-9f1c2d3e-4b5a-4c6d-8e7f-0a1b2c3d4e5f"), sent.map { it["commandId"]?.jsonPrimitive?.content }.toSet())
+        assertEquals(setOf("9f1c2d3e-4b5a-4c6d-8e7f-0a1b2c3d4e5f"), sent.map { it["messageId"]?.jsonPrimitive?.content }.toSet())
+        assertEquals(1, session.value.rows.count { (it.kind as? TranscriptRow.Kind.User)?.text == "Count once" })
+        model.closeSession(session)
+    }
+
+    @Test
+    fun spokenWordsGoAloneOnlyToAMachineThatKnowsThem() = runBlocking {
+        capabilities = """{"connectionProbe":true,"spokenCoordinatorSend":true}"""
+        val (live, model) = start()
+        eventually { model.value.takeIf { it.projects.isNotEmpty() && it.recentThreads.isNotEmpty() } }
+        val project = ChatTarget.Project(ProjectRef("env-1", "proj_1"))
+        live.send("  What is running?  ", null, SpokenSend.phone("What is running?"), project)
+        val sent = eventually { payloads("projects.coordinatorSend").lastOrNull() }
+        assertEquals("What is running?", sent["prompt"]?.jsonPrimitive?.content)
+        val spoken = assertNotNull(sent["spoken"]?.jsonObject)
+        assertEquals("phone", spoken["surface"]?.jsonPrimitive?.content)
+        // A thread has no such field: the note stays in the text.
+        live.send("What is running?", null, SpokenSend.phone("What is running?"), ChatTarget.Thread(ThreadRef("env-1", "thr_1")))
+        val dispatch = eventually { dispatches("message.dispatch").lastOrNull() }
+        assertEquals("What is running?\n\n" + PhoneVoiceNote.ENGLISH, dispatch["text"]?.jsonPrimitive?.content)
+    }
+
+    @Test
+    fun anOlderMachineGetsTheVoiceNoteInThePrompt() = runBlocking {
+        val (live, model) = start()
+        eventually { model.value.takeIf { it.projects.isNotEmpty() } }
+        val project = ChatTarget.Project(ProjectRef("env-1", "proj_1"))
+        live.send("What is running?", null, SpokenSend.phone("What is running?"), project)
+        val legacy = eventually { payloads("projects.coordinatorSend").lastOrNull() }
+        assertEquals("What is running?\n\n" + PhoneVoiceNote.ENGLISH, legacy["prompt"]?.jsonPrimitive?.content)
+        assertNull(legacy["spoken"])
+        // Asked for the full answer: no note anywhere.
+        live.send("Tell me more", null, SpokenSend.phone("Tell me more"), project)
+        eventually { payloads("projects.coordinatorSend").takeIf { it.size == 2 } }
+        assertEquals("Tell me more", payloads("projects.coordinatorSend").last()["prompt"]?.jsonPrimitive?.content)
+    }
+
+    @Test
+    fun visitSendsTheServerClockOncePerRun() = runBlocking {
+        val (_, model) = start()
+        eventually { model.value.takeIf { it.recentThreads.isNotEmpty() } }
+        val thread = TestData.json("shellStreamItem.snapshot.json").jsonObject.getValue("snapshot").jsonObject.getValue("threads")
+            .let { it as kotlinx.serialization.json.JsonArray }.first { it.jsonObject["id"]?.jsonPrimitive?.content == "thr_1" }.jsonObject
+        val unread = JsonObject(
+            thread + mapOf(
+                "updatedAt" to JsonPrimitive("2026-10-18T04:00:01.500Z"),
+                "latestRunCompletedAt" to JsonPrimitive("2026-10-18T04:00:01.000Z"),
+                "lastVisitedAt" to JsonPrimitive("2026-10-18T03:00:00.000Z"),
+            ),
+        )
+        val (peer, id) = eventually { shellStreams.lastOrNull() }
+        peer.push(id, """[{"kind":"thread.updated","sequence":43,"thread":$unread}]""")
+        eventually { model.value.recentThreads.firstOrNull { it.ref.threadId == "thr_1" }?.takeIf { it.isUnread } }
+        val session = model.session(ChatTarget.Thread(ThreadRef("env-1", "thr_1")))
+        model.openSession(session)
+        val visit = eventually { dispatches("thread.visit").firstOrNull() }
+        assertEquals("2026-10-18T04:00:01.500Z", visit["visitedAt"]?.jsonPrimitive?.content)
+        // Another change to the same run, still unread on the machine, is not a second visit.
+        val later = JsonObject(unread + ("updatedAt" to JsonPrimitive("2026-10-18T04:00:02.000Z")))
+        peer.push(id, """[{"kind":"thread.updated","sequence":44,"thread":$later}]""")
+        eventually { model.value.recentThreads.firstOrNull { it.ref.threadId == "thr_1" }?.takeIf { it.updatedAt == Instant.parse("2026-10-18T04:00:02Z") } }
+        delay(200)
+        assertEquals(1, dispatches("thread.visit").size)
+        model.closeSession(session)
+    }
+
+    @Test
+    fun eachMachineIsAskedOnceAndItsMatchesNameItsOwnThreads() = runBlocking {
+        values["orchestration.searchThreads"] =
+            """{"matches":[{"threadId":"thr_9","projectId":"p1","source":"user","snippet":"Fixed the push alerts","messageCreatedAt":"2026-12-02T10:00:00.000Z"}]}"""
+        val (live, model) = start()
+        eventually { model.value.machines.singleOrNull()?.takeIf { it.status == MachineStatus.Connected } }
+        val matches = live.searchThreadContent("  the thread where we fixed the notifications last week.  ")
+        assertEquals(listOf(ThreadContentMatch(ThreadRef("env-1", "thr_9"), "Fixed the push alerts", Instant.parse("2026-12-02T10:00:00Z"))), matches)
+        val sent = payloads("orchestration.searchThreads")
+        assertEquals(1, sent.size)
+        assertEquals("the thread where we fixed the notifications last week.", sent.single()["query"]?.jsonPrimitive?.content)
+    }
+
+    @Test
+    fun aMachineWithoutTheSearchMethodAddsNothing() = runBlocking {
+        answers["orchestration.searchThreads"] =
+            """{"_tag":"Failure","cause":[{"_tag":"Fail","error":{"_tag":"RpcClientError","message":"Unknown method"}}]}"""
+        val (live, model) = start()
+        eventually { model.value.machines.singleOrNull()?.takeIf { it.status == MachineStatus.Connected } }
+        assertTrue(live.searchThreadContent("push alerts").isEmpty())
+    }
+
+    @Test
+    fun aRecordingGoesToTheSignedUploadAndReturnsTheMachinesAnswer() = runBlocking {
+        uploadReply = """{"answer":"Two threads are running.","request":"What is running?"}"""
+        val (live, model) = start()
+        eventually { model.value.machines.singleOrNull()?.takeIf { it.status == MachineStatus.Connected } }
+        val target = ChatTarget.Project(ProjectRef("env-1", "proj_1"))
+        val bytes = byteArrayOf(1, 2, 3, 4)
+        // Nothing leaves the phone without consent.
+        assertNotNull(runCatching { live.analyzeRecording(bytes, "audio/mp4", target, consent = false) }.exceptionOrNull())
+        assertTrue(payloads("attachments.createUploadUrl").isEmpty())
+        val analysis = live.analyzeRecording(bytes, "audio/mp4", target, consent = true)
+        assertEquals(RecordingAnalysis("Two threads are running.", "What is running?"), analysis)
+        val ticket = payloads("attachments.createUploadUrl").single()
+        assertEquals("audio", ticket["type"]?.jsonPrimitive?.content)
+        assertEquals("true", ticket["consent"]?.toString())
+        assertEquals("4", ticket["sizeBytes"]?.toString())
+        assertEquals(bytes.toList(), uploads.single().second.toList())
+    }
+
+    @Test
+    fun aMachineStillConnectingReadsConnectingUntilTheGracePasses() = runBlocking {
+        val hang = MockWebServer()
+        hang.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest) = MockResponse().setSocketPolicy(okhttp3.mockwebserver.SocketPolicy.NO_RESPONSE)
+        }
+        hang.start()
+        try {
+            val address = hang.url("/").toString()
+            val (_, model) = start(secondMachine = MachineRoute(address, address.replaceFirst("http", "ws")), timing = LiveTiming(connectingGraceMillis = 600))
+            // No socket yet is not "offline": the row reads Connecting inside the grace.
+            val settling = eventually { model.machine("env-2")?.takeIf { it.isSettling } }
+            assertEquals(MachineStatus.Connecting, settling.status)
+            assertFalse(settling.status.isOnline)
+            // The grace ends by itself, with no other event to publish it.
+            eventually(5_000) { model.machine("env-2")?.takeIf { !it.isSettling } }
+            Unit
+        } finally {
+            engine?.shutdown()
+            engine = null
+            hang.shutdown()
+        }
+    }
+
+    @Test
+    fun aRefusedAttemptShowsOfflineAtOnce() = runBlocking {
+        val (_, model) = start(secondMachine = MachineRoute("http://127.0.0.1:9/", "ws://127.0.0.1:9/"), timing = LiveTiming(connectingGraceMillis = 60_000))
+        // Well inside a one-minute grace, a failed attempt is not dressed up as connecting.
+        val refused = eventually { model.machine("env-2")?.takeIf { it.status != MachineStatus.Connecting } }
+        assertFalse(refused.isSettling)
+        assertEquals(MachineStatus.Offline, refused.status)
+    }
+
+    @Test
+    fun reopeningAChatResumesInsteadOfRefetching() = runBlocking {
+        val (_, model) = start()
+        eventually { model.value.takeIf { it.recentThreads.isNotEmpty() } }
+        val session = model.session(ChatTarget.Thread(ThreadRef("env-1", "thr_1")))
+        model.openSession(session)
+        eventually { session.value.takeIf { it.isLoaded } }
+        eventually { payloads("orchestration.subscribeThread").firstOrNull() }
+        val fetched = requests.count { it.startsWith("GET /api/orchestration/threads/thr_1") }
+        model.closeSession(session)
+        model.openSession(session)
+        // The closed chat's projection was kept, so the stream resumes after it with no new fetch.
+        val resumed = eventually { payloads("orchestration.subscribeThread").takeIf { it.size >= 2 }?.last() }
+        assertNotNull(resumed["afterSequence"].int())
+        assertEquals(fetched, requests.count { it.startsWith("GET /api/orchestration/threads/thr_1") })
+        assertTrue(session.value.isLoaded)
+        model.closeSession(session)
+    }
+
+    @Test
+    fun aResyncResumesTheShellWithoutAnotherSnapshot() = runBlocking {
+        val (live, model) = start()
+        eventually { model.value.takeIf { it.projects.isNotEmpty() } }
+        eventually { payloads("orchestration.subscribeShell").firstOrNull() }
+        // Back in front with the socket still open: the shell subscribes again from its sequence.
+        live.setActive(true)
+        val again = eventually { payloads("orchestration.subscribeShell").takeIf { it.size >= 2 }?.last() }
+        assertEquals(42, again["afterSequence"].int())
+        assertEquals(1, requests.count { it == "GET /api/orchestration/shell" })
+    }
+
+    @Test
+    fun settingsReadByACallKeepANewerColour() = runBlocking {
+        configExtra = ""","settings":{"machineNicknames":{"env-1":{"name":"Studio","updatedAt":"2026-11-02T00:00:00.000Z","color":"rose"}}}"""
+        answers["server.getSettings"] = success("""{"machineNicknames":{"env-1":{"name":"Studio","updatedAt":"2026-11-01T00:00:00.000Z"}}}""")
+        val (live, model) = start()
+        eventually { model.value.machines.singleOrNull()?.takeIf { it.displayName == "Studio" } }
+        live.loadMachineSettings("env-1")
+        // The older answer of a call never wipes the colour the stream already holds.
+        val color = withContext(live.engineDispatcher) { live.machines.getValue("env-1").settings?.machineNicknames?.get("env-1")?.color }
+        assertEquals(com.specwithcode.wire.MachineColor.Rose, color)
+    }
+
+    @Test
+    fun aServerWithoutTheMarkerStillMarksTheListCaughtUp() = runBlocking {
+        val (_, model) = start()
+        // Notifications are cleared only against a list known to be current.
+        eventually { model.value.machines.singleOrNull()?.takeIf { it.caughtUpAt != null } }
+        Unit
+    }
+
+    private fun subscribes(threadId: String) = payloads("orchestration.subscribeThread").count { it["threadId"]?.jsonPrimitive?.content == threadId }
+
+    @Test
+    fun aSendStartsAMissingCoordinatorItsChatHadStoppedOn() = runBlocking {
+        val coordinator = "project-coordinator:proj_1"
+        missingThreads += coordinator
+        coordinatorThread = coordinator
+        val (live, model) = start()
+        eventually { model.value.takeIf { it.projects.isNotEmpty() } }
+        val project = ChatTarget.Project(ProjectRef("env-1", "proj_1"))
+        val session = model.session(project)
+        model.openSession(session, startingCoordinator = false)
+        // Not on the machine yet: an empty chat, stopped until something starts it.
+        eventually { session.value.takeIf { it.isLoaded && subscribes(coordinator) == 1 } }
+        missingThreads -= coordinator
+        live.send("hello", target = project)
+        // The send created the same thread, so the chat subscribes to it again.
+        eventually { subscribes(coordinator).takeIf { it >= 2 } }
+        model.closeSession(session)
+    }
+
+    @Test
+    fun aDefectEndingTheThreadStreamLeavesTheChatStale() = runBlocking {
+        val (_, model) = start()
+        eventually { model.value.takeIf { it.recentThreads.isNotEmpty() } }
+        val session = model.session(ChatTarget.Thread(ThreadRef("env-1", "thr_1")))
+        model.openSession(session)
+        eventually { session.value.takeIf { it.isLoaded && !it.isStale } }
+        val (peer, id) = eventually { threadStreams.lastOrNull() }
+        peer.die(id)
+        // Stopped until a new socket: the chat must not read as live.
+        eventually { session.value.takeIf { it.isStale } }
+        model.closeSession(session)
+    }
+
+    @Test
+    fun aSavedColourSurvivesAnOlderAnswerThatBeatsTheCacheRead() = runBlocking {
+        val folder = File(dir, "fleet")
+        FleetCache(folder).setNicknames(
+            mapOf("env-1" to com.specwithcode.wire.MachineNicknameEntry("Studio", "2026-11-02T00:00:00.000Z", com.specwithcode.wire.MachineColor.Rose)),
+            "env-1",
+        )
+        // The rest of the cache is read only after the machine has answered.
+        val gate = java.util.concurrent.CountDownLatch(1)
+        val cache = object : FleetCache(folder) {
+            override fun dismissed(): Set<String> {
+                gate.await()
+                return super.dismissed()
+            }
+        }
+        configExtra = ""","settings":{"machineNicknames":{"env-1":{"name":"Studio","updatedAt":"2026-11-01T00:00:00.000Z"}}}"""
+        val (live, model) = start(fleetCache = cache)
+        withTimeout(10_000) {
+            while (withContext(live.engineDispatcher) { live.machines["env-1"]?.settings == null }) delay(20)
+        }
+        gate.countDown()
+        eventually { model.value.takeIf { !it.isLoading } }
+        val color = withContext(live.engineDispatcher) { live.machines.getValue("env-1").settings?.machineNicknames?.get("env-1")?.color }
+        assertEquals(com.specwithcode.wire.MachineColor.Rose, color)
+    }
+
+    @Test
+    fun anOlderCallAnswerNeverUndoesANewerStreamedSetting() = runBlocking {
+        configExtra = ""","settings":{"aideEnabled":false}"""
+        holdConfigStream = true
+        val gate = java.util.concurrent.CountDownLatch(1)
+        holdOn["server.getSettings"] = gate
+        values["server.getSettings"] = """{"aideEnabled":false}"""
+        val (live, model) = start()
+        eventually { model.value.machines.singleOrNull()?.takeIf { it.status == MachineStatus.Connected } }
+        val (peer, id) = eventually { configStreams.lastOrNull() }
+        val read = async { live.loadMachineSettings("env-1") }
+        eventually { payloads("server.getSettings").firstOrNull() }
+        // While the read is out, another client turns Persi on.
+        peer.push(id, """[{"type":"settingsUpdated","payload":{"settings":{"aideEnabled":true}}}]""")
+        withTimeout(10_000) {
+            while (withContext(live.engineDispatcher) { live.machines.getValue("env-1").settings?.aideEnabled != true }) delay(20)
+        }
+        gate.countDown()
+        read.await()
+        assertEquals(true, withContext(live.engineDispatcher) { live.machines.getValue("env-1").settings?.aideEnabled })
+    }
+
+    @Test
+    fun aQuietThreadOnAMarkerServerIsLiveOnceItSynchronizes() = runBlocking {
+        configExtra = ""","threadResumeCompletionMarker":true"""
+        // Nothing happened since the snapshot: the stream only says it caught up.
+        threadFrames = """[{"kind":"synchronized"}]"""
+        val (_, model) = start()
+        eventually { model.value.takeIf { it.recentThreads.isNotEmpty() } }
+        val session = model.session(ChatTarget.Thread(ThreadRef("env-1", "thr_1")))
+        model.openSession(session)
+        eventually { threadStreams.lastOrNull() }
+        eventually { session.value.takeIf { it.isLoaded && !it.isStale } }
+        model.closeSession(session)
+    }
+
+    @Test
+    fun aQuietThreadWithoutTheMarkerIsLiveOnceItsStreamOpens() = runBlocking {
+        threadFrames = "[]"
+        val (_, model) = start()
+        eventually { model.value.takeIf { it.recentThreads.isNotEmpty() } }
+        val session = model.session(ChatTarget.Thread(ThreadRef("env-1", "thr_1")))
+        model.openSession(session)
+        eventually { threadStreams.lastOrNull() }
+        eventually { session.value.takeIf { it.isLoaded && !it.isStale } }
+        model.closeSession(session)
+    }
+
+    /** The fixture shell with a second project, both at revision 3. */
+    private fun shellWithTwoProjects(): String {
+        val snapshot = TestData.json("shellStreamItem.snapshot.json").jsonObject.getValue("snapshot").jsonObject
+        val projects = snapshot.getValue("projects") as kotlinx.serialization.json.JsonArray
+        val second = JsonObject(projects.first().jsonObject + ("id" to JsonPrimitive("proj_2")))
+        return JsonObject(snapshot + ("projects" to kotlinx.serialization.json.JsonArray(projects + second))).toString()
+    }
+
+    /** proj_N as a save answers it: revision 4, coordinator on Sonnet. */
+    private fun savedProject(id: String): JsonObject {
+        val project = (WireJson.parseToJsonElement(shellWithTwoProjects()).jsonObject.getValue("projects") as kotlinx.serialization.json.JsonArray)
+            .first { it.jsonObject["id"]?.jsonPrimitive?.content == id }.jsonObject
+        val settings = project.getValue("workspaceSettings").jsonObject + mapOf(
+            "revision" to JsonPrimitive(4),
+            "coordinatorModelSelection" to WireJson.parseToJsonElement("""{"instanceId":"claudeAgent","model":"claude-sonnet-5-5"}"""),
+        )
+        return JsonObject(project + ("workspaceSettings" to JsonObject(settings)))
+    }
+
+    @Test
+    fun savingOneProjectKeepsAnotherProjectsConfirmedSettings() = runBlocking {
+        shellJson = shellWithTwoProjects()
+        val (live, model) = start()
+        eventually { model.value.takeIf { it.projects.isNotEmpty() } }
+        withTimeout(10_000) {
+            while (withContext(live.engineDispatcher) { live.machines.getValue("env-1").snapshot?.projects?.size } != 2) delay(20)
+        }
+        val one = savedProject("proj_1")
+        val two = savedProject("proj_2")
+        withContext(live.engineDispatcher) {
+            live.confirmSettings(ProjectRef("env-1", "proj_1"), WireJson.decodeFromJsonElement(com.specwithcode.wire.ProjectShell.serializer(), one))
+            live.confirmSettings(ProjectRef("env-1", "proj_2"), WireJson.decodeFromJsonElement(com.specwithcode.wire.ProjectShell.serializer(), two))
+        }
+        // The shell catches up on proj_2 only; proj_1 is still at revision 3 there.
+        val event = JsonObject(mapOf("kind" to JsonPrimitive("project.updated"), "sequence" to JsonPrimitive(43), "project" to two))
+        val (peer, id) = eventually { shellStreams.lastOrNull() }
+        peer.push(id, "[$event]")
+        withTimeout(10_000) {
+            while (withContext(live.engineDispatcher) { "proj_2" in live.machines.getValue("env-1").confirmedSettings }) delay(20)
+        }
+        val revision = withContext(live.engineDispatcher) {
+            live.machines.getValue("env-1").snapshot?.projects?.first { it.id == "proj_1" }?.workspaceSettings?.revision
+        }
+        assertEquals(4, revision)
+    }
+
+    @Test
+    fun aSettingsReadRetriedOnANewSocketKeepsItsAnswer() = runBlocking {
+        configExtra = ""","settings":{"aideEnabled":false}"""
+        values["server.getSettings"] = """{"aideEnabled":true}"""
+        val (live, model) = start()
+        eventually { model.value.machines.singleOrNull()?.takeIf { it.status == MachineStatus.Connected } }
+        // The first read drops the socket; the new socket's config lands before the retry answers.
+        dropOnceOn += "server.getSettings"
+        live.loadMachineSettings("env-1")
+        assertEquals(2, payloads("server.getSettings").size)
+        assertEquals(true, withContext(live.engineDispatcher) { live.machines.getValue("env-1").settings?.aideEnabled })
     }
 }

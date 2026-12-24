@@ -59,17 +59,44 @@ internal suspend fun LiveEngine.loadFleetCache() {
         if (entry.snapshot == null) entry.cachedSnapshot = cached.snapshot
         if (entry.lastSeenAt == null) entry.lastSeenAt = cached.lastSeenAt
         entry.cachedAideEnabled = cached.aideEnabled
+        if (entry.cachedNicknames == null) entry.cachedNicknames = cached.nicknames
     }
 }
 
 /** Saves the machine's Persi switch when it changes, for the next cold start. */
 internal fun LiveEngine.rememberAide(entry: LiveEngine.MachineEntry) {
-    val enabled = entry.settings?.aideEnabled ?: return
+    val settings = entry.settings ?: return
+    val id = entry.environmentId
+    if (entry.cachedNicknames != settings.machineNicknames) {
+        val nicknames = settings.machineNicknames
+        entry.cachedNicknames = nicknames
+        // Values are read here on the engine lane; the one fleet lane writes them in this order,
+        // so two quick changes never save the older.
+        fleetCache?.let { cache -> scope.launch(fleetIo) { cache.setNicknames(nicknames, id) } }
+    }
+    val enabled = settings.aideEnabled
     if (entry.cachedAideEnabled == enabled) return
     entry.cachedAideEnabled = enabled
     val cache = fleetCache ?: return
-    val id = entry.environmentId
-    scope.launch(Dispatchers.IO) { cache.setAideEnabled(enabled, id) }
+    scope.launch(fleetIo) { cache.setAideEnabled(enabled, id) }
+}
+
+/**
+ * Takes the machine's settings from the current socket. `getConfig`, the settings stream and its
+ * first snapshot can arrive out of order, so machine names and colours each keep their newest by
+ * their own stamps. The first answer on a socket replaces what an earlier one or the last launch
+ * left, except a newer colour of a machine it still names.
+ */
+internal fun LiveEngine.adoptSettings(entry: LiveEngine.MachineEntry, settings: com.specwithcode.wire.ServerSettings): com.specwithcode.wire.ServerSettings {
+    val current = entry.settings
+    val nicknames = if (entry.settingsLive && current != null) {
+        MachineNickname.mergeEntries(listOf(current.machineNicknames, settings.machineNicknames))
+    } else {
+        MachineNickname.keepingColors(current?.machineNicknames ?: entry.cachedNicknames ?: emptyMap(), settings.machineNicknames)
+    }
+    entry.settingsLive = true
+    entry.settingsGeneration += 1
+    return if (nicknames == settings.machineNicknames) settings else settings.copy(machineNicknames = nicknames)
 }
 
 /** The machine was connected until now: remembers when, and its thread list. */
@@ -80,7 +107,7 @@ internal fun LiveEngine.markSeen(entry: LiveEngine.MachineEntry) {
     val cache = fleetCache ?: return
     val id = entry.environmentId
     val snapshot = entry.snapshot
-    scope.launch(Dispatchers.IO) {
+    scope.launch(fleetIo) {
         cache.setLastSeen(now, id)
         if (snapshot != null) cache.saveSnapshot(snapshot, id)
     }
@@ -116,13 +143,13 @@ internal suspend fun LiveEngine.dismissFromFleet(environmentId: String) {
     fleetHome -= environmentId
     fleetLinkedAt.remove(environmentId)
     val cache = fleetCache ?: return
-    runCatching { withContext(Dispatchers.IO) { cache.dismiss(environmentId) } }
+    runCatching { withContext(fleetIo) { cache.dismiss(environmentId) } }
 }
 
 /** Clears a removal's cached state, after a pairing by hand saved (which cleared the registry's mark). */
 internal suspend fun LiveEngine.undismiss(environmentId: String) {
     fleetRemoved -= environmentId
-    fleetCache?.let { cache -> runCatching { withContext(Dispatchers.IO) { cache.undismiss(environmentId) } } }
+    fleetCache?.let { cache -> runCatching { withContext(fleetIo) { cache.undismiss(environmentId) } } }
 }
 
 /** A new machine paired by hand lists its projects. */
@@ -266,7 +293,11 @@ private suspend fun LiveEngine.rememberRoster(roster: PhoneRoster) {
 
 /** Every machine's nickname, merged from all the machines' settings. */
 internal val LiveEngine.fleetNicknames: Map<String, String>
-    get() = MachineNickname.merge(machines.values.mapNotNull { it.settings?.machineNicknames })
+    get() = fleetNicknameEntries.mapValues { it.value.name }
+
+/** Every machine's whole nickname entry, colour included; a machine not answered yet lends what the phone saved. */
+internal val LiveEngine.fleetNicknameEntries: Map<String, com.specwithcode.wire.MachineNicknameEntry>
+    get() = MachineNickname.mergeEntries(machines.values.mapNotNull { it.settings?.machineNicknames ?: it.cachedNicknames })
 
 /** The name the person knows a machine by. */
 internal fun LiveEngine.displayName(entry: LiveEngine.MachineEntry, nicknames: Map<String, String> = fleetNicknames): String =
