@@ -15,6 +15,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Laptop
+import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -22,6 +24,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
@@ -49,7 +52,12 @@ import com.specwithcode.android.ui.components.Tone
 import com.specwithcode.android.ui.linked.LinkedProjectMachinesCard
 import com.specwithcode.android.ui.theme.Weave
 import com.specwithcode.android.ui.theme.WeaveSpacing
+import com.specwithcode.android.ui.chat.CoordinatorOptions
+import com.specwithcode.android.ui.chat.hidesKeyboardOnDrag
+import com.specwithcode.sync.AideLink
 import com.specwithcode.sync.AppEngine
+import com.specwithcode.sync.isLinkedAide
+import com.specwithcode.sync.machinesOf
 import com.specwithcode.sync.AppState
 import com.specwithcode.sync.ProjectKind
 import com.specwithcode.sync.ProjectIcon
@@ -122,7 +130,7 @@ fun ProjectSettingsScreen(
                 if (!isPersonal) LinkedProjectMachinesCard(viewModel.project, state, engine)
             }
             ProjectSettingsUi.Phase.Loaded -> if (draft != null) Column(
-                Modifier.fillMaxSize().padding(padding).imePadding().verticalScroll(rememberScrollState()).padding(WeaveSpacing.gutter).testTag("projectSettings.form"),
+                Modifier.fillMaxSize().padding(padding).imePadding().hidesKeyboardOnDrag().verticalScroll(rememberScrollState()).padding(WeaveSpacing.gutter).testTag("projectSettings.form"),
                 verticalArrangement = Arrangement.spacedBy(WeaveSpacing.s6),
             ) {
                 ui.saveError?.let { Banner(it, Tone.Fail, Modifier.testTag("projectSettings.error"), actionLabel = "Dismiss", onAction = viewModel::dismissError) }
@@ -171,7 +179,8 @@ fun ProjectSettingsScreen(
                     Box {
                         DetailRow(
                             "Coordinator model",
-                            trailingText = draft.selectedCoordinator?.label ?: draft.coordinatorModel ?: "Default",
+                            icon = Icons.Filled.Memory,
+                            trailingText = draft.selectedChoice?.name ?: draft.coordinatorModel ?: "Default",
                             showsChevron = draft.coordinatorChoices.isNotEmpty(),
                             enabled = draft.coordinatorChoices.isNotEmpty(),
                             tag = "projectSettings.model",
@@ -180,10 +189,16 @@ fun ProjectSettingsScreen(
                             draft.coordinatorChoices.forEach { choice ->
                                 DropdownMenuItem(
                                     text = { Text(choice.label) },
-                                    leadingIcon = if (choice == draft.selectedCoordinator) ({ Icon(Icons.Filled.Check, contentDescription = "Chosen") }) else null,
+                                    leadingIcon = if (choice.id == draft.selectedChoice?.id) ({ Icon(Icons.Filled.Check, contentDescription = "Chosen") }) else null,
                                     onClick = { picking = false; viewModel.pickCoordinator(choice) },
                                 )
                             }
+                        }
+                    }
+                    if (draft.coordinatorControls.isNotEmpty()) {
+                        RowDivider()
+                        Box(Modifier.padding(horizontal = WeaveSpacing.s4).testTag("projectSettings.options")) {
+                            CoordinatorOptions(draft, compact = false, enabled = !ui.saving) { id, value -> viewModel.edit { it.setCoordinatorOption(id, value) } }
                         }
                     }
                     RowDivider()
@@ -195,8 +210,21 @@ fun ProjectSettingsScreen(
                         trailing = { Switch(checked = draft.paused, onCheckedChange = null) },
                     )
                 }
-                if (!isPersonal) {
+                if (summary?.isLinkedAide == true) {
+                    // Each seat answers for itself, so there is no coordinator to move.
+                    Column(Modifier.testTag("percy.machines"), verticalArrangement = Arrangement.spacedBy(WeaveSpacing.s2)) {
+                        GroupedCard(title = "Machines") {
+                            state.machinesOf(summary).forEachIndexed { index, machine ->
+                                if (index > 0) RowDivider()
+                                DetailRow(machine.name, icon = Icons.Filled.Laptop, trailingText = machine.statusLabel, tag = "percy.machine.${machine.id}")
+                            }
+                        }
+                        Text(AideLink.SAME_ON_EACH_MACHINE, style = MaterialTheme.typography.bodySmall, color = Weave.colors.muted, modifier = Modifier.padding(horizontal = WeaveSpacing.s4))
+                    }
+                } else if (!isPersonal) {
                     LinkedProjectMachinesCard(viewModel.project, state, engine)
+                }
+                if (!isPersonal) {
                     GroupedCard {
                         DetailRow("Archive", icon = Icons.Filled.Delete, destructive = true, enabled = !ui.saving, tag = "projectSettings.archive") { confirmArchive = true }
                     }
