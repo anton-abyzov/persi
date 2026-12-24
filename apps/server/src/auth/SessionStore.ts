@@ -20,6 +20,7 @@ import * as Context from "effect/Context";
 import * as Crypto from "effect/Crypto";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
+import { HostProcessPlatform } from "@specweave-studio/shared/hostProcess";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
@@ -33,6 +34,13 @@ import * as Option from "effect/Option";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as AuthSessions from "../persistence/AuthSessions.ts";
+import {
+  type MachineVerification,
+  machineVerification,
+  VerificationReader,
+  verificationRequired,
+  verifiedSession,
+} from "./ConnectVerification.ts";
 import * as ServerSecretStore from "./ServerSecretStore.ts";
 import {
   REUSABLE_DEV_SESSION_EXPIRES_AT,
@@ -278,7 +286,17 @@ export class WebSocketSessionRevokedError extends Schema.TaggedError<WebSocketSe
   }
 }
 
+export class IndependentVerificationRequired extends Schema.TaggedError<IndependentVerificationRequired>()(
+  "IndependentVerificationRequired",
+  {},
+) {
+  override get message(): string {
+    return verificationRequired;
+  }
+}
+
 export const SessionCredentialInvalidError = Schema.Union([
+  IndependentVerificationRequired,
   DeviceReapprovalRequiredError,
   MalformedSessionTokenError,
   InvalidSessionTokenSignatureError,
@@ -451,6 +469,11 @@ export class WorkerGrantRenewalError extends Schema.TaggedError<WorkerGrantRenew
 export class SessionStore extends Context.Service<
   SessionStore,
   {
+    readonly connectVerification: Effect.Effect<MachineVerification>;
+    readonly transferSessionActive: (
+      sessionId: AuthSessionId,
+      kind: "owner" | "worker",
+    ) => Effect.Effect<boolean>;
     readonly setPrincipalRevoked: (
       principal: AuthPrincipal,
       revoked: boolean,
@@ -531,6 +554,7 @@ export class SessionStore extends Context.Service<
      */
     readonly watchEnd: (session: {
       readonly sessionId: AuthSessionId;
+      readonly directLocal?: boolean;
       readonly expiresAt?: DateTime.DateTime | undefined;
     }) => Effect.Effect<Effect.Effect<void>, never, Scope.Scope>;
     readonly revoke: (
@@ -632,6 +656,13 @@ function toAuthClientSession(input: Omit<AuthClientSession, "current">): AuthCli
   };
 }
 
+/** The running store is authoritative. Missing support is unknown. */
+export const currentVerificationFields = Effect.gen(function* () {
+  const store = yield* Effect.serviceOption(SessionStore);
+  if (Option.isNone(store)) return {};
+  return { independentVerification: (yield* store.value.connectVerification).status };
+});
+
 export const make = Effect.gen(function* () {
   const crypto = yield* Crypto.Crypto;
   const serverConfig = yield* ServerConfig.ServerConfig;
@@ -698,6 +729,20 @@ export const make = Effect.gen(function* () {
     environmentId: yield* serverEnvironment.getEnvironmentId,
     development: serverConfig.devUrl !== undefined,
   } as const;
+  const connectVerification = machineVerification(
+    (yield* VerificationReader)(serverConfig.stateDir, yield* HostProcessPlatform),
+    cookieInput.environmentId,
+    secretStore,
+  );
+  const checkVerification = (row: AuthSessions.AuthSessionRecord, directLocal = true) =>
+    connectVerification.pipe(
+      Effect.flatMap((state) =>
+        (state.status === "off" || row.proofKeyThumbprint || directLocal) &&
+        verifiedSession(state, row, inMemorySessions.has(row.sessionId))
+          ? Effect.void
+          : Effect.fail(new IndependentVerificationRequired({})),
+      ),
+    );
   const cookieName = resolveSessionCookieName(cookieInput);
   const legacyCookieName = resolveLegacySessionCookieName(cookieInput);
   const movedCookiePrefix = resolveMovedSessionCookiePrefix(cookieInput);
@@ -960,6 +1005,12 @@ export const make = Effect.gen(function* () {
         expiresAt,
         proofKeyThumbprint: claims.jkt ?? null,
       } satisfies AuthSessions.CreateAuthSessionInput;
+      if (!verifiedSession(yield* connectVerification, sessionRecord, input?.inMemory === true)) {
+        return yield* new SessionCredentialIssueError({
+          sessionId,
+          cause: new IndependentVerificationRequired({}),
+        });
+      }
       if (input?.inMemory) {
         inMemorySessions.set(sessionId, {
           ...sessionRecord,
@@ -1047,6 +1098,7 @@ export const make = Effect.gen(function* () {
             revokedAt: row.value.revokedAt,
           });
         }
+        yield* checkVerification(row.value);
         const observedAt = yield* DateTime.now;
         if (row.value.expiresAt.epochMilliseconds <= observedAt.epochMilliseconds) {
           return yield* new SessionTokenExpiredError({
@@ -1114,6 +1166,7 @@ export const make = Effect.gen(function* () {
       }
 
       yield* checkPrincipal(row.value);
+      yield* checkVerification({ ...row.value, proofKeyThumbprint: claims.jkt ?? null });
       yield* backfillProofKey(row.value, claims.jkt);
       return {
         ...(row.value.principal
@@ -1188,6 +1241,14 @@ export const make = Effect.gen(function* () {
         ),
       );
     const original = yield* getOriginal();
+    if (
+      !verifiedSession(
+        yield* connectVerification,
+        { ...original, proofKeyThumbprint: claims.jkt },
+        false,
+      )
+    )
+      return yield* invalid();
     if (!original.principal)
       return yield* new WorkerGrantRenewalError({
         code: "grant_invalid",
@@ -1349,6 +1410,7 @@ export const make = Effect.gen(function* () {
     }
 
     yield* checkPrincipal(row.value);
+    yield* checkVerification(row.value);
     return {
       ...(row.value.principal
         ? { principal: row.value.principal, principalGeneration: row.value.principalGeneration }
@@ -1402,12 +1464,17 @@ export const make = Effect.gen(function* () {
       // read still reaches this watch.
       const changes = yield* PubSub.subscribe(changesPubSub);
       const isActive = getSessionRow({ sessionId: session.sessionId }).pipe(
-        Effect.map((row) => Option.isSome(row) && row.value.revokedAt === null),
-        // An unreadable row is not proof of revocation; keep watching.
+        Effect.flatMap((row) =>
+          Option.isSome(row) && row.value.revokedAt === null
+            ? Effect.isSuccess(checkVerification(row.value, session.directLocal === true))
+            : Effect.succeed(false),
+        ),
+        // Preserve the old retry on an unprotected installation only.
         Effect.catchCause((cause) =>
           Effect.logWarning("Could not confirm a watched session is still active.").pipe(
             Effect.annotateLogs({ sessionId: session.sessionId, cause }),
-            Effect.as(true),
+            Effect.andThen(connectVerification),
+            Effect.map((state) => state.status === "off"),
           ),
         ),
       );
@@ -1430,7 +1497,11 @@ export const make = Effect.gen(function* () {
       // own change stream, so the row is read again on an interval.
       const removedElsewhere = Effect.gen(function* () {
         while (true) {
-          yield* Effect.sleep(SESSION_WATCH_RECHECK_INTERVAL);
+          yield* Effect.sleep(
+            (yield* connectVerification).status === "off"
+              ? SESSION_WATCH_RECHECK_INTERVAL
+              : Duration.seconds(5),
+          );
           if (!(yield* isActive)) return;
         }
       });
@@ -1543,6 +1614,23 @@ export const make = Effect.gen(function* () {
     });
 
   return SessionStore.of({
+    connectVerification,
+    transferSessionActive: (sessionId, kind) =>
+      Effect.gen(function* () {
+        const row = yield* getSessionRow({ sessionId });
+        if (
+          Option.isNone(row) ||
+          row.value.revokedAt !== null ||
+          row.value.expiresAt.epochMilliseconds <= (yield* DateTime.now).epochMilliseconds ||
+          row.value.subject !== (kind === "owner" ? "desktop-bootstrap" : "mcp-client")
+        )
+          return false;
+        const state = yield* connectVerification;
+        return (
+          state.status === "active" &&
+          verifiedSession(state, row.value, inMemorySessions.has(sessionId))
+        );
+      }).pipe(Effect.orElseSucceed(() => false)),
     setPrincipalRevoked,
     cookieName,
     legacyCookieName,

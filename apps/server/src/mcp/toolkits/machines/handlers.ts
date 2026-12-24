@@ -1,3 +1,4 @@
+import { currentVerificationFields } from "../../../auth/SessionStore.ts";
 import type { OrchestratorMcpMachineListResult, RuntimeMode } from "@specweave-studio/contracts";
 import * as Effect from "effect/Effect";
 
@@ -43,10 +44,12 @@ export const layer = McpToolAccess.toLayer(MachinesToolkit, {
       const showsIncoming =
         !machineCredential && (work === undefined || work.grant.owner === "self");
       yield* assertAssistantMayReadId(context.caller?.projectId, input.projectId);
-      const { incoming, ...rest } = yield* remote.listMachines({
+      const { incoming, local, ...rows } = yield* remote.listMachines({
         projectId: input.projectId ?? context.caller?.projectId,
+        fresh: input.fresh,
         probe: context.caller !== undefined || (client !== undefined && !machineCredential),
       });
+      const rest = { ...rows, local: { ...local, ...(yield* currentVerificationFields) } };
       const listed = showsIncoming && incoming !== undefined ? { ...rest, incoming } : rest;
       return client === undefined || machineCredential
         ? listed

@@ -7,7 +7,10 @@ import * as PlatformError from "effect/PlatformError";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
-import { getOrCreateEnvironmentKeyPairFromSecretStore } from "./environmentKeys.ts";
+import {
+  existingLinkKeyId,
+  getOrCreateEnvironmentKeyPairFromSecretStore,
+} from "./environmentKeys.ts";
 
 const layerServerSecretStore = () =>
   ServerSecretStore.layer.pipe(
@@ -23,7 +26,10 @@ it.layer(NodeServices.layer)("getOrCreateEnvironmentKeyPairFromSecretStore", (it
     Effect.gen(function* () {
       const secretStore = yield* ServerSecretStore.ServerSecretStore;
 
+      assert.isNull(yield* existingLinkKeyId(secretStore));
+      assert.isTrue(Option.isNone(yield* secretStore.get("cloud-link-ed25519-key-pair")));
       const first = yield* getOrCreateEnvironmentKeyPairFromSecretStore(secretStore);
+      assert.match((yield* existingLinkKeyId(secretStore)) ?? "", /^[A-Za-z0-9_-]{43}$/u);
       const second = yield* getOrCreateEnvironmentKeyPairFromSecretStore(secretStore);
 
       assert.deepEqual(second, first);

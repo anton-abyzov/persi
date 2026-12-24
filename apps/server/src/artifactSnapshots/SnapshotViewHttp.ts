@@ -1,6 +1,8 @@
 // @effect-diagnostics nodeBuiltinImport:off -- short-lived, process-local HMACs.
-import * as Crypto from "node:crypto";
+import * as NodeCrypto from "node:crypto";
 import type { ArtifactSnapshotId } from "@specweave-studio/contracts";
+import { ConnectDeviceTrust, type DeviceBinding } from "../fleet/ConnectDeviceTrust.ts";
+import { viewClaimSuffix, viewRefused } from "../fleet/deviceBoundTransfers.ts";
 import * as Clock from "effect/Clock";
 import * as Layer from "effect/Layer";
 import * as Effect from "effect/Effect";
@@ -12,13 +14,18 @@ import { appAncestors, pageHeaders, wrapperDocument, wrapperHeaders } from "./sn
 
 const prefix = "/api/snapshots/view";
 // A restart invalidates previews. No long-lived share key is used here.
-const key = Crypto.randomBytes(32);
-const sign = (claim: string) => Crypto.createHmac("sha256", key).update(claim).digest("hex");
+const key = NodeCrypto.randomBytes(32);
+const sign = (claim: string) => NodeCrypto.createHmac("sha256", key).update(claim).digest("hex");
 const lifetime = 5 * 60 * 1000;
 
-export const mintView = (id: ArtifactSnapshotId, scripts: boolean, now: number) => {
+export const mintView = (
+  id: ArtifactSnapshotId,
+  scripts: boolean,
+  now: number,
+  binding?: DeviceBinding,
+) => {
   const expiresAt = now + lifetime;
-  const claim = [id, Number(scripts), expiresAt].join(".");
+  const claim = [id, Number(scripts), expiresAt].join(".") + viewClaimSuffix(binding);
   return {
     relativeUrl: prefix + "/" + claim + "." + sign(claim) + "/snapshot.html",
     scripts,
@@ -28,20 +35,20 @@ export const mintView = (id: ArtifactSnapshotId, scripts: boolean, now: number) 
 
 const parseView = (path: string, now: number) => {
   const match =
-    /^\/api\/snapshots\/view\/(([a-f0-9]{32})\.([01])\.(\d{13}))\.([a-f0-9]{64})\/(page\/)?snapshot\.html$/.exec(
+    /^\/api\/snapshots\/view\/(([a-f0-9]{32})\.([01])\.(\d{13})(?:\.([A-Za-z0-9_-]+))?)\.([a-f0-9]{64})\/(page\/)?snapshot\.html$/.exec(
       path,
     );
   if (!match) return null;
-  const [, claim, id, flag, expiry, mac, inner] = match;
+  const [, claim, id, flag, expiry, segment, mac, inner] = match;
   if (
     !claim ||
     !id ||
     !mac ||
     Number(expiry) <= now ||
-    !Crypto.timingSafeEqual(Buffer.from(mac), Buffer.from(sign(claim)))
+    !NodeCrypto.timingSafeEqual(Buffer.from(mac), Buffer.from(sign(claim)))
   )
     return null;
-  return { id: id as ArtifactSnapshotId, scripts: flag === "1", inner: !!inner };
+  return { segment, id: id as ArtifactSnapshotId, scripts: flag === "1", inner: !!inner };
 };
 
 const refusal = (status: number) =>
@@ -59,6 +66,7 @@ const refusal = (status: number) =>
 export const layer = Layer.unwrap(
   Effect.gen(function* () {
     const store = yield* SnapshotStore;
+    const trust = yield* ConnectDeviceTrust;
     const config = yield* ServerConfig.ServerConfig;
     const ancestors = appAncestors(
       config.devUrl ? [config.devUrl.origin, ...config.devAllowedOrigins] : [],
@@ -82,7 +90,7 @@ export const layer = Layer.unwrap(
         )
           return refusal(400);
         const view = parseView(url.pathname, yield* Clock.currentTimeMillis);
-        if (!view) return refusal(404);
+        if (!view || (yield* viewRefused(trust, view.segment))) return refusal(404);
         const destination = request.headers["sec-fetch-dest"];
         if (view.inner && destination !== "iframe") {
           if (destination !== "document") return refusal(403);

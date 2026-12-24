@@ -4,6 +4,8 @@ import {
   WS_METHODS,
   WsArtifactSnapshotsRpcGroup,
 } from "@specweave-studio/contracts";
+import { ConnectDeviceTrust } from "../fleet/ConnectDeviceTrust.ts";
+import { requestDeviceClaim } from "../fleet/deviceBoundTransfers.ts";
 import * as Clock from "effect/Clock";
 import { mintView } from "./SnapshotViewHttp.ts";
 import * as Effect from "effect/Effect";
@@ -46,6 +48,7 @@ export const layerRpcHandlers = (session: Effect.Effect<CardAnswerProvenance | u
               manifest.id,
               manifest.origin === "own" || input.runScripts,
               yield* Clock.currentTimeMillis,
+              yield* requestDeviceClaim(yield* ConnectDeviceTrust),
             );
           });
           return input.runScripts

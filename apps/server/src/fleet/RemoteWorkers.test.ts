@@ -614,16 +614,23 @@ describe("RemoteWorkers", () => {
     });
     const reporting = setup({
       orchestrator_capabilities: () => ({
-        result: { ...capabilities, platform: { os: "darwin", arch: "arm64", iosSimulators: true } },
+        result: {
+          ...capabilities,
+          independentVerification: "active",
+          platform: { os: "darwin", arch: "arm64", iosSimulators: true },
+        },
       }),
     });
     const older = setup();
     return Effect.gen(function* () {
       expect(yield* list.pipe(Effect.provide(reporting.layer))).toMatchObject({
+        independentVerification: "active",
         platform: { os: "darwin", arch: "arm64", iosSimulators: true },
       });
       // A machine from before the report says nothing, so it reads as unknown.
-      expect(yield* list.pipe(Effect.provide(older.layer))).not.toHaveProperty("platform");
+      const legacy = yield* list.pipe(Effect.provide(older.layer));
+      expect(legacy).not.toHaveProperty("platform");
+      expect(legacy).not.toHaveProperty("independentVerification");
     });
   });
 

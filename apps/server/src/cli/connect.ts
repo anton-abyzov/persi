@@ -4,7 +4,6 @@ import {
   type RelayClientInstallProgressStage,
 } from "@specweave-studio/contracts";
 import { RelayOkResponse } from "@specweave-studio/contracts/relay";
-import { HostProcessPlatform } from "@specweave-studio/shared/hostProcess";
 import { teamRulesReachRefusal } from "@specweave-studio/shared/teamRules";
 import { CloudLinkTeamRulesRefusedError } from "../cloud/CloudLink.ts";
 import { readMachineTeamRules } from "../teamRules/TeamRules.ts";
@@ -15,6 +14,7 @@ import * as Config from "effect/Config";
 import * as Console from "effect/Console";
 import * as Crypto from "effect/Crypto";
 import * as Duration from "effect/Duration";
+import { HostProcessPlatform } from "@specweave-studio/shared/hostProcess";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
@@ -26,6 +26,13 @@ import { Command, Flag, GlobalFlag, Prompt } from "effect/cli";
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import * as HttpApiClient from "effect/http-api/HttpApiClient";
 
+import { existingLinkKeyId } from "../cloud/environmentKeys.ts";
+import {
+  machineVerification,
+  VerificationReader,
+  verificationDirectory,
+  type MachineVerification,
+} from "../auth/ConnectVerification.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as BootService from "../cloud/bootService.ts";
 import * as CliState from "../cloud/CliState.ts";
@@ -139,6 +146,10 @@ function stringToBytes(value: string): Uint8Array {
 }
 
 interface CloudCliStatus {
+  readonly independentVerification: MachineVerification["status"];
+  readonly verificationDirectory: string;
+  readonly environmentId: string;
+  readonly linkKeyId: string | null;
   readonly desired: boolean;
   readonly authenticated: boolean;
   readonly linked: boolean;
@@ -196,6 +207,7 @@ function formatCloudStatus(status: CloudCliStatus, options?: { readonly json?: b
     `  Exposure: ${status.desired ? "enabled" : "disabled"}`,
     `  Authorization: ${status.authenticated ? "stored credential" : "missing"}`,
     `  Environment link: ${provisioned}`,
+    `  Independent verification (saved machine policy): ${status.independentVerification}`,
     `  Relay: ${status.relayUrl ?? "not provisioned"}`,
     `  Publish agent activity: ${status.publishAgentActivity ? "enabled" : "disabled"}`,
     ...formatRelayClientStatus(status.relayClient),
@@ -293,6 +305,7 @@ const runLiveCloudUnlink = Effect.fn("cloud.cli.run_live_unlink")(function* () {
 
 type RelayUnlinkResult =
   | { readonly status: "not-authenticated" }
+  | { readonly status: "admin-proof-required" }
   | { readonly status: "revoked" }
   | { readonly status: "not-linked" };
 
@@ -329,8 +342,13 @@ const unlinkRelayEnvironment = Effect.fn("cloud.cli.unlink_relay_environment")(f
     httpClient.execute,
     Effect.flatMap(filterRelayResponse),
     Effect.flatMap(HttpClientResponse.schemaBodyJson(RelayOkResponse)),
+    Effect.catchTags({
+      RelayRequestError: (error) =>
+        error.independentVerificationRequired ? Effect.succeed(null) : Effect.fail(error),
+    }),
     withRelayClientTracing,
   );
+  if (response === null) return { status: "admin-proof-required" } satisfies RelayUnlinkResult;
   return response.ok
     ? ({ status: "revoked" } satisfies RelayUnlinkResult)
     : ({ status: "not-linked" } satisfies RelayUnlinkResult);
@@ -365,6 +383,10 @@ export const reportCloudDisconnectResults = Effect.fn("cloud.cli.report_disconne
         input.clearAuthorization
           ? "Could not revoke the relay-side environment record before signing out.\nThe stored CLI authorization was still removed locally."
           : "Could not revoke the relay-side environment record yet.\nRun `specweave-studio connect unlink` again when the relay is reachable.",
+      );
+    } else if (input.relayResult.value.status === "admin-proof-required") {
+      yield* Console.warn(
+        "The relay link remains active. Revoke it with an independently approved relay admin key. This CLI only sends a sign-in token.",
       );
     } else if (input.relayResult.value.status === "revoked") {
       yield* Console.log("Revoked the relay-side environment record.");
@@ -554,7 +576,22 @@ const connectStatusCommand = Command.make("status", {
             ],
             { concurrency: "unbounded" },
           );
+        const { stateDir } = yield* ServerConfig.ServerConfig;
+        const environmentId = yield* (yield* ServerEnvironment.ServerEnvironmentIdentity)
+          .getEnvironmentId;
+        const platform = yield* HostProcessPlatform;
+        const verification = yield* machineVerification(
+          (yield* VerificationReader)(stateDir, platform),
+          environmentId,
+          secrets,
+        );
         const status: CloudCliStatus = {
+          independentVerification: verification.status,
+          verificationDirectory: verificationDirectory(stateDir, platform),
+          environmentId,
+          linkKeyId: flags.json
+            ? yield* existingLinkKeyId(secrets).pipe(Effect.orElseSucceed(() => null))
+            : null,
           desired,
           authenticated,
           linked: Option.isSome(cloudUserId),

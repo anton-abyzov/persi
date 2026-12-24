@@ -1,3 +1,4 @@
+import { linkKeyId } from "@specweave-studio/shared/connectVerification";
 import * as HttpServer from "effect/http/HttpServer";
 import {
   RelayClientAuth,
@@ -688,6 +689,19 @@ describe("relay managed tunnel recovery", () => {
       };
 
       yield* verifyEnvironmentTunnelRecoveryProof(request);
+      const policy = { userId: request.userId, issuedAt, expiresAt: issuedAt + 60 };
+      const recover = (key: string) =>
+        verifyEnvironmentTunnelRecoveryProof(request).pipe(
+          Effect.provideService(RelayConfiguration.RelayConfiguration, {
+            ...relaySettings,
+            connectVerification: {
+              ...policy,
+              grants: [{ destination: request.environmentId, purpose: "link", key }],
+            },
+          }),
+        );
+      expect(yield* Effect.isFailure(recover("another-key"))).toBe(true);
+      yield* recover(yield* Effect.promise(() => linkKeyId(keyPair.publicKey)));
 
       const wrongOwner = yield* Effect.flip(
         verifyEnvironmentTunnelRecoveryProof({ ...request, userId: "user-2" }),
