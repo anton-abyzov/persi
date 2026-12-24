@@ -1910,4 +1910,24 @@ class LiveEngineTest {
         assertTrue(session.value.isLoaded)
         model.closeSession(session)
     }
+
+    @Test
+    fun aResyncResumesTheShellWithoutAnotherSnapshot() = runBlocking {
+        val (live, model) = start()
+        eventually { model.value.takeIf { it.projects.isNotEmpty() } }
+        eventually { payloads("orchestration.subscribeShell").firstOrNull() }
+        // Back in front with the socket still open: the shell subscribes again from its sequence.
+        live.setActive(true)
+        val again = eventually { payloads("orchestration.subscribeShell").takeIf { it.size >= 2 }?.last() }
+        assertEquals(42, again["afterSequence"].int())
+        assertEquals(1, requests.count { it == "GET /api/orchestration/shell" })
+    }
+
+    @Test
+    fun aServerWithoutTheMarkerStillMarksTheListCaughtUp() = runBlocking {
+        val (_, model) = start()
+        // Notifications are cleared only against a list known to be current.
+        eventually { model.value.machines.singleOrNull()?.takeIf { it.caughtUpAt != null } }
+        Unit
+    }
 }

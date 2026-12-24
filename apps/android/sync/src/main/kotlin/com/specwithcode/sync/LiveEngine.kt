@@ -271,9 +271,12 @@ class LiveEngine(
                         try {
                             var first = true
                             // A resync restarts the shell stream from its sequence on the same socket.
+                            // Only the socket's first subscription takes the HTTP snapshot; the
+                            // stream never returns on its own, so the flag flips before it runs.
                             shellRestart.collectLatest {
-                                followShell(this@MachineEntry, socket, seed = first)
+                                val seed = first
                                 first = false
+                                followShell(this@MachineEntry, socket, seed = seed)
                             }
                         } finally {
                             settings.cancel()
@@ -745,6 +748,13 @@ class LiveEngine(
             // A new socket (a reconnect) takes a fresh snapshot, so nothing missed while away is lost.
             if (first) seedShell(entry)
             first = false
+            // Without the marker the list is current once the snapshot lands, or at once when
+            // resuming: the stream's own chunks then never mark the catch-up.
+            if (!marker && entry.shell.isSynchronized) {
+                entry.caughtUpAt = Instant.now()
+                entry.answered = true
+                publish()
+            }
             try {
                 val input = WireJson.encodeToJsonElement(
                     SubscribeShellInputSerializer,
