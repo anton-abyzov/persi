@@ -138,11 +138,31 @@ data class ProjectSummary(
     val coordinatorElsewhereId: String? = null,
     /** Its machine is still on its first attempt, inside the connecting grace: not shown as offline. */
     val machineSettling: Boolean = false,
+    /**
+     * Persi's seat only: its machine is not connected and the attempt that would say whether it
+     * is reachable has not ended. True through the connecting grace and after it, and all the
+     * time the app is in the background. The seat is kept until then (1989).
+     */
+    val machineAwaiting: Boolean = false,
+    /** The linked project its copies share; null for an unlinked project. */
+    val logicalProjectId: String? = null,
+    /**
+     * Each copy's place in its repository (`groupingKey` lowercased, a newline, the folder inside
+     * the checkout). Navigation hints only: a matching remote never makes two projects members.
+     */
+    val repositoryPlaces: Map<ProjectRef, String> = emptyMap(),
+    /** An assistant that is not part of the linked Persi listed beside it, so its row says which machine it is on. */
+    val aideNotJoined: Boolean = false,
+    /** The colour of the row's machine: the one picked for it, else its default. */
+    val machineColor: com.specwithcode.wire.MachineColor? = null,
 ) {
     val id: ProjectRef get() = ref
 
     /** True for this project's row or any machine's copy of it. */
     fun contains(other: ProjectRef): Boolean = ref == other || members.any { it.ref == other }
+
+    /** Its machine is unreachable and past its first attempt, so rows say offline. */
+    val showsMachineOffline: Boolean get() = !machineOnline && !machineSettling
 }
 
 /** One machine's copy of a project linked across machines. */
@@ -157,7 +177,18 @@ data class ProjectMember(
     val isLinked: Boolean = true,
     /** The copy's folder on its machine, normalized. */
     val folder: String? = null,
-)
+    /** Only the linked roster names this copy: its machine's projects have never loaded. */
+    val isUnreached: Boolean = false,
+    /** The machine is still on its first attempt, inside the connecting grace. */
+    val machineSettling: Boolean = false,
+    /** A seat of Persi only; see [ProjectSummary.machineAwaiting]. */
+    val machineAwaiting: Boolean = false,
+    /** The colour of the copy's machine, when known. */
+    val machineColor: com.specwithcode.wire.MachineColor? = null,
+) {
+    /** Its machine is unreachable and past its first attempt, so it reads offline. */
+    val showsMachineOffline: Boolean get() = !machineOnline && !machineSettling
+}
 
 // MARK: - Threads
 

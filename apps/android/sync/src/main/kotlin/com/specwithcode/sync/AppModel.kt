@@ -8,8 +8,15 @@ import kotlinx.coroutines.flow.update
 /** Everything the UI shows outside an open conversation. */
 data class AppState(
     val machines: List<MachineSummary> = emptyList(),
-    /** The personal assistant project, if one exists on any machine. */
+    /** The personal assistant project, if one exists on any machine: the row the phone lands on. */
     val aide: ProjectSummary? = null,
+    /**
+     * Persi's rows, [aide] first: one for the seats machines linked, whose members are those
+     * seats, then one per assistant that is not linked (see [AideLink]).
+     */
+    val aideSeats: List<ProjectSummary> = emptyList(),
+    /** The machine chosen on this phone for each linked Persi, by link id. Absent means automatic. */
+    val aideSeatPicks: Map<String, ProjectRef> = emptyMap(),
     /** Whether Persi is shown. While false, [aide] is null and Persi's chats are left out of every list. */
     val aideEnabled: Boolean = false,
     /** Code projects across machines, pinned first, then by title. */
@@ -67,10 +74,23 @@ data class AppState(
 
     fun machine(id: String): MachineSummary? = machines.firstOrNull { it.id == id }
 
-    /** The project row for a project or any machine's copy of it. */
+    /** Whether a project is a machine's Persi: a row, or a seat of a linked one. */
+    fun isAideSeat(ref: ProjectRef): Boolean = aide?.contains(ref) == true || aideSeats.any { it.contains(ref) }
+
+    /** The project row for a project or any machine's copy of it; a Persi seat resolves to its row. */
     fun project(ref: ProjectRef): ProjectSummary? {
         if (aide?.ref == ref) return aide
+        aideSeats.firstOrNull { it.ref == ref }?.let { return it }
+        (listOfNotNull(aide) + aideSeats).firstOrNull { it.contains(ref) }?.let { return it }
         return projects.firstOrNull { it.ref == ref } ?: projects.firstOrNull { it.contains(ref) }
+    }
+
+    /** "Laptop is offline, Persi is answering from Studio", for a Persi chat on the seat that stands in for the chosen machine. */
+    fun aideStandInLine(target: ChatTarget): String? {
+        val shown = (target as? ChatTarget.Aide)?.project ?: return null
+        val row = project(shown) ?: return null
+        val link = row.logicalProjectId ?: return null
+        return row.aideStandInLine(shown, aideSeatPicks[link])
     }
 
     fun threads(project: ProjectRef): List<ThreadSummary> =
@@ -105,6 +125,7 @@ class AppModel(val engine: AppEngine) {
     // Shortcuts for the current snapshot.
     val machines: List<MachineSummary> get() = value.machines
     val aide: ProjectSummary? get() = value.aide
+    val aideSeats: List<ProjectSummary> get() = value.aideSeats
     val aideEnabled: Boolean get() = value.aideEnabled
     val projects: List<ProjectSummary> get() = value.projects
     val threadsByProject: Map<ProjectRef, List<ThreadSummary>> get() = value.threadsByProject
@@ -115,6 +136,7 @@ class AppModel(val engine: AppEngine) {
 
     fun machine(id: String): MachineSummary? = value.machine(id)
     fun project(ref: ProjectRef): ProjectSummary? = value.project(ref)
+    fun isAideSeat(ref: ProjectRef): Boolean = value.isAideSeat(ref)
     fun threads(project: ProjectRef): List<ThreadSummary> = value.threads(project)
     fun thread(ref: ThreadRef): ThreadSummary? = value.thread(ref)
 

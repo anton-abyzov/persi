@@ -75,6 +75,13 @@ interface AppEngine {
 
     suspend fun setupAide(): ProjectRef
 
+    /**
+     * Chooses the machine a linked Persi ([link] is its `logicalProject.id`) opens on from this
+     * phone, kept across launches; null goes back to automatic. An offline seat can be chosen:
+     * Persi answers from another machine until it is back (1989).
+     */
+    fun chooseAideSeat(seat: ProjectRef?, link: String) {}
+
     suspend fun loadProjectSettings(project: ProjectRef): ProjectSettingsDraft
 
     suspend fun saveProjectSettings(draft: ProjectSettingsDraft, project: ProjectRef)
