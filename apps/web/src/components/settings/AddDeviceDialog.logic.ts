@@ -31,6 +31,11 @@ export interface AddDevicePlan {
     readonly text: MachinePhrase;
     readonly action: MachinePhrase;
     readonly target: string;
+    /**
+     * Shown as an underlined inline action instead of a button. A computer on this
+     * account joins by signing in, so with Connect on the join line is the rare way in.
+     */
+    readonly quiet: boolean;
   };
 }
 
@@ -88,6 +93,7 @@ export function addDevicePlan(input: {
         text: { text: "Cannot use Connect? Pair over your own network." },
         action: { text: "Pair with a private QR code" },
         target: PRIVATE_PAIRING_TARGET,
+        quiet: false,
       },
     };
   return {
@@ -107,6 +113,7 @@ export function addDevicePlan(input: {
       text: { text: "Another account, or no Connect? Use a join line or a code." },
       action: { text: "Use a join line" },
       target: OTHER_ACCOUNT_TARGET,
+      quiet: on,
     },
   };
 }

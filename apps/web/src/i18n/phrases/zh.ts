@@ -515,7 +515,7 @@ export const zh: PhraseCatalog = {
     "会话开始后，仍在输入框下方保留分支和工作树控件。",
   "Keep every chat's raw event log (replay detail) this many days. Older activity folds into the chat itself: messages, steps, titles and pull request links stay readable. Chats linked to another machine or still working are never folded. 7 days by default.":
     "每个聊天的原始事件日志（回放细节）保留这么多天。更早的活动会并入聊天本身：消息、步骤、标题和拉取请求链接仍可阅读。关联到其他电脑或仍在运行的聊天不会被并入。默认 7 天。",
-  "Link Persi on the other machine": "在另一台电脑上关联 Persi",
+  "Make the other machine reachable": "让另一台电脑可以被访问",
   "Make a join line there": "在那里生成加入代码",
   "Mark the app folder here when it passes this size, or when a part of it grows by 10 GB or more between checks. The size is checked every six hours. A notice appears only when the disk itself runs low.":
     "当应用文件夹超过此大小，或其中某部分在两次检查之间增长 10 GB 以上时，在这里标记。每六小时检查一次大小。只有磁盘本身空间不足时才会显示通知。",
@@ -2749,8 +2749,8 @@ export const zh: PhraseCatalog = {
   "Add machine": "添加电脑",
   "Adding a Linux server you rent? Start with the {a}.": "要添加租用的 Linux 服务器？请先阅读{a}。",
   "Linux worker guide": "Linux worker 指南",
-  "Link Persi here first, then make a line to paste on your main machine.":
-    "先在这里关联 Persi，然后生成一行命令粘贴到你的主电脑上。",
+  "Make a line here to paste on your main machine. This machine needs Persi remote access or Tailscale first.":
+    "在这里生成一行命令，粘贴到你的主电脑上。此机器需要先开启 Persi 远程访问或 Tailscale。",
   "Make a join line": "生成加入命令",
   "Turn Auto off": "关闭 Auto",
   "Long audio is transcribed first (speech to text), the transcript is split into chunks that fit the model's context, and the cheaper model works through the chunks. Auto never sends audio to a model that cannot hear it.":
@@ -3705,8 +3705,10 @@ export const zh: PhraseCatalog = {
   "{label} is not authenticated on this server. Sign in or configure credentials using the {tool} tool on the server host to enable change request features.":
     "{label} 尚未在此服务器上认证。请在服务器主机上使用 {tool} 工具登录或配置凭据，以启用变更请求功能。",
   "Could not verify {label}. {detail}": "无法验证 {label}。{detail}",
-  "Open Settings > Machines > Persi remote access there, or run this command. Any Connect account works. This machine does not need to be signed in.":
-    "在那台机器上打开 设置 > 机器 > Persi 远程访问，或运行此命令。任何 Connect 账号都可以。此机器无需登录。",
+  "Turn on Persi remote access there under Settings > Machines, or run this command. Any Connect account works, and this machine does not need to be signed in.":
+    "在那台机器上的 设置 > 机器 中开启 Persi 远程访问，或运行此命令。任何 Connect 账号都可以，此机器无需登录。",
+  "Both machines on the same Tailscale network? You can skip this step: the join line uses Tailscale instead.":
+    "两台机器在同一个 Tailscale 网络中？可以跳过这一步：加入代码会改用 Tailscale。",
   "There, choose Join one of your machines under Settings > Machines and enter this machine’s ID:":
     "在那台机器上，于 设置 > 机器 中选择“加入你的一台电脑”，然后输入此机器的 ID：",
   "Picks the model for this project's delegated workers by what the task needs: routine work such as translation, transcripts or a first animation draft can run on a cheaper model, while final code, review and design stay on a strong one. A model named for a thread always wins. Decided by rules, without a model call.":

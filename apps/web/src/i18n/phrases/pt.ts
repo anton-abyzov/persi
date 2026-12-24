@@ -530,7 +530,7 @@ export const pt: PhraseCatalog = {
     "Manter os controles de branch e worktree abaixo do campo de mensagem depois que uma thread começa.",
   "Keep every chat's raw event log (replay detail) this many days. Older activity folds into the chat itself: messages, steps, titles and pull request links stay readable. Chats linked to another machine or still working are never folded. 7 days by default.":
     "Manter o log bruto de eventos de cada chat (detalhes para reprodução) por esta quantidade de dias. A atividade mais antiga é incorporada ao próprio chat: mensagens, passos, títulos e links de pull requests continuam legíveis. Chats ligados a outra máquina ou ainda em andamento nunca são incorporados. 7 dias por padrão.",
-  "Link Persi on the other machine": "Vincule o Persi na outra máquina",
+  "Make the other machine reachable": "Deixe a outra máquina acessível",
   "Make a join line there": "Gere uma linha de entrada lá",
   "Mark the app folder here when it passes this size, or when a part of it grows by 10 GB or more between checks. The size is checked every six hours. A notice appears only when the disk itself runs low.":
     "Marcar a pasta do app aqui quando ela passar deste tamanho, ou quando uma parte dela crescer 10 GB ou mais entre verificações. O tamanho é verificado a cada seis horas. Um aviso só aparece quando o próprio disco está com pouco espaço.",
@@ -2860,8 +2860,8 @@ export const pt: PhraseCatalog = {
   "Adding a Linux server you rent? Start with the {a}.":
     "Vai adicionar um servidor Linux alugado? Comece pelo {a}.",
   "Linux worker guide": "guia de workers Linux",
-  "Link Persi here first, then make a line to paste on your main machine.":
-    "Vincule primeiro o Persi aqui e depois gere uma linha para colar na sua máquina principal.",
+  "Make a line here to paste on your main machine. This machine needs Persi remote access or Tailscale first.":
+    "Gere aqui uma linha para colar na sua máquina principal. Esta máquina precisa antes do Acesso remoto do Persi ou do Tailscale.",
   "Make a join line": "Gerar linha de entrada",
   "Turn Auto off": "Desligar o Auto",
   "Long audio is transcribed first (speech to text), the transcript is split into chunks that fit the model's context, and the cheaper model works through the chunks. Auto never sends audio to a model that cannot hear it.":
@@ -3846,8 +3846,10 @@ export const pt: PhraseCatalog = {
   "{label} is not authenticated on this server. Sign in or configure credentials using the {tool} tool on the server host to enable change request features.":
     "{label} não está autenticado neste servidor. Entre ou configure credenciais com a ferramenta {tool} no host do servidor para ativar os recursos de solicitações de mudança.",
   "Could not verify {label}. {detail}": "Não foi possível verificar {label}. {detail}",
-  "Open Settings > Machines > Persi remote access there, or run this command. Any Connect account works. This machine does not need to be signed in.":
-    "Lá, abra Configurações > Máquinas > Acesso remoto do Persi ou execute este comando. Qualquer conta do Connect serve. Esta máquina não precisa estar conectada.",
+  "Turn on Persi remote access there under Settings > Machines, or run this command. Any Connect account works, and this machine does not need to be signed in.":
+    "Lá, ative o Acesso remoto do Persi em Configurações > Máquinas ou execute este comando. Qualquer conta do Connect serve, e esta máquina não precisa estar conectada.",
+  "Both machines on the same Tailscale network? You can skip this step: the join line uses Tailscale instead.":
+    "As duas máquinas estão na mesma rede Tailscale? Você pode pular esta etapa: a linha de entrada usa o Tailscale no lugar.",
   "There, choose Join one of your machines under Settings > Machines and enter this machine’s ID:":
     "Lá, escolha Conecte-se a uma das suas máquinas em Configurações > Máquinas e informe o ID desta máquina:",
   "Picks the model for this project's delegated workers by what the task needs: routine work such as translation, transcripts or a first animation draft can run on a cheaper model, while final code, review and design stay on a strong one. A model named for a thread always wins. Decided by rules, without a model call.":

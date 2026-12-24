@@ -532,7 +532,7 @@ export const de: PhraseCatalog = {
     "Branch- und Worktree-Steuerung nach dem Start eines Threads unter dem Eingabefeld behalten.",
   "Keep every chat's raw event log (replay detail) this many days. Older activity folds into the chat itself: messages, steps, titles and pull request links stay readable. Chats linked to another machine or still working are never folded. 7 days by default.":
     "Das rohe Ereignisprotokoll jedes Chats (Details zum Abspielen) so viele Tage aufbewahren. Ältere Aktivität wird in den Chat selbst übernommen: Nachrichten, Schritte, Titel und Pull-Request-Links bleiben lesbar. Chats, die mit einem anderen Rechner verknüpft sind oder noch arbeiten, werden nie zusammengefasst. Standardmäßig 7 Tage.",
-  "Link Persi on the other machine": "Verknüpfe Persi auf dem anderen Rechner",
+  "Make the other machine reachable": "Mach den anderen Rechner erreichbar",
   "Make a join line there": "Erstelle dort eine Beitrittszeile",
   "Mark the app folder here when it passes this size, or when a part of it grows by 10 GB or more between checks. The size is checked every six hours. A notice appears only when the disk itself runs low.":
     "Den App-Ordner hier markieren, wenn er diese Größe überschreitet oder ein Teil davon zwischen zwei Prüfungen um 10 GB oder mehr wächst. Die Größe wird alle sechs Stunden geprüft. Ein Hinweis erscheint nur, wenn auf der Festplatte selbst der Platz knapp wird.",
@@ -2867,8 +2867,8 @@ export const de: PhraseCatalog = {
   "Adding a Linux server you rent? Start with the {a}.":
     "Fügst du einen gemieteten Linux-Server hinzu? Beginne mit der {a}.",
   "Linux worker guide": "Anleitung für Linux-Worker",
-  "Link Persi here first, then make a line to paste on your main machine.":
-    "Verknüpfe hier zuerst Persi und erstelle dann eine Zeile zum Einfügen auf deinem Hauptrechner.",
+  "Make a line here to paste on your main machine. This machine needs Persi remote access or Tailscale first.":
+    "Erstelle hier eine Zeile zum Einfügen auf deinem Hauptrechner. Dieser Rechner braucht dafür zuerst Persi-Fernzugriff oder Tailscale.",
   "Make a join line": "Beitrittszeile erstellen",
   "Turn Auto off": "Auto ausschalten",
   "Long audio is transcribed first (speech to text), the transcript is split into chunks that fit the model's context, and the cheaper model works through the chunks. Auto never sends audio to a model that cannot hear it.":
@@ -3857,8 +3857,10 @@ export const de: PhraseCatalog = {
   "{label} is not authenticated on this server. Sign in or configure credentials using the {tool} tool on the server host to enable change request features.":
     "{label} ist auf diesem Server nicht authentifiziert. Melde dich an oder konfiguriere Zugangsdaten mit dem Werkzeug {tool} auf dem Serverhost, um Funktionen für Änderungsanfragen zu aktivieren.",
   "Could not verify {label}. {detail}": "{label} konnte nicht geprüft werden. {detail}",
-  "Open Settings > Machines > Persi remote access there, or run this command. Any Connect account works. This machine does not need to be signed in.":
-    "Öffne dort Einstellungen > Rechner > Persi-Fernzugriff oder führe diesen Befehl aus. Jedes Connect-Konto funktioniert. Dieser Rechner muss nicht angemeldet sein.",
+  "Turn on Persi remote access there under Settings > Machines, or run this command. Any Connect account works, and this machine does not need to be signed in.":
+    "Schalte dort unter Einstellungen > Rechner den Persi-Fernzugriff ein oder führe diesen Befehl aus. Jedes Connect-Konto funktioniert, und dieser Rechner muss nicht angemeldet sein.",
+  "Both machines on the same Tailscale network? You can skip this step: the join line uses Tailscale instead.":
+    "Beide Rechner im selben Tailscale-Netzwerk? Dann kannst du diesen Schritt überspringen: Die Beitrittszeile nutzt stattdessen Tailscale.",
   "There, choose Join one of your machines under Settings > Machines and enter this machine’s ID:":
     "Wähle dort unter Einstellungen > Rechner „Einem deiner Rechner beitreten“ und gib die ID dieses Rechners ein:",
   "Picks the model for this project's delegated workers by what the task needs: routine work such as translation, transcripts or a first animation draft can run on a cheaper model, while final code, review and design stay on a strong one. A model named for a thread always wins. Decided by rules, without a model call.":

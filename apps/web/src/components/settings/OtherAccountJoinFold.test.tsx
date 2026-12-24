@@ -2,9 +2,14 @@ import { act } from "react";
 import { create, type ReactTestInstance } from "react-test-renderer";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-const search = vi.hoisted(() => ({ targetId: null as string | null, scroll: vi.fn() }));
+const search = vi.hoisted(() => ({
+  targetId: null as string | null,
+  scroll: vi.fn(),
+  handled: vi.fn(),
+}));
 vi.mock("./settingsLayout", () => ({
   useSettingsSearchTargetId: () => search.targetId,
+  useSettingsSearchTargetHandled: () => search.handled,
   scrollToSettingsTarget: search.scroll,
 }));
 
@@ -41,6 +46,10 @@ async function mount(openFor = false) {
 beforeEach(() => {
   search.targetId = null;
   search.scroll.mockClear();
+  // The page clears the jump from the address once a row reports it handled.
+  search.handled.mockReset().mockImplementation(() => {
+    search.targetId = null;
+  });
 });
 
 describe("Another account, or no Connect", () => {
@@ -93,6 +102,22 @@ describe("Another account, or no Connect", () => {
     await view.update(false);
     expect(view.details().props.open).toBe(true);
     expect(search.scroll).toHaveBeenCalledExactlyOnceWith("private-machines-add");
+    await view.unmount();
+  });
+
+  it("ends the jump, so the same jump opens it again after the owner folded it", async () => {
+    search.targetId = "private-machines-add";
+    const view = await mount();
+    expect(search.handled).toHaveBeenCalledOnce();
+    // The address no longer holds the jump: nothing forces the section, and it stays open.
+    await view.update(false);
+    expect(view.details().props.open).toBe(true);
+    await view.toggle(false);
+    search.targetId = "private-machines-add";
+    await view.update(false);
+    expect(view.details().props.open).toBe(true);
+    expect(search.scroll).toHaveBeenCalledTimes(2);
+    expect(search.handled).toHaveBeenCalledTimes(2);
     await view.unmount();
   });
 });

@@ -6,7 +6,7 @@ import { useTx } from "~/i18n";
 import { cn } from "~/lib/utils";
 import { useEnvironment } from "~/state/environments";
 import { useMachineNickname } from "~/studio/machineNickname";
-import { Button } from "../ui/button";
+import { Button, InlineButton } from "../ui/button";
 import {
   Dialog,
   DialogDescription,
@@ -202,9 +202,15 @@ function AddDeviceBody({
                   : tx("This build adds computers with a join line or a code.")
                 : tx(plan.fallback.text.text)}
             </p>
-            <Button size="xs" variant="outline" onClick={showFallback}>
-              {tx(plan.fallback.action.text)}
-            </Button>
+            {plan.fallback.quiet ? (
+              <InlineButton tone="muted" className="text-xs" onClick={showFallback}>
+                {tx(plan.fallback.action.text)}
+              </InlineButton>
+            ) : (
+              <Button size="xs" variant="outline" onClick={showFallback}>
+                {tx(plan.fallback.action.text)}
+              </Button>
+            )}
           </div>
         </div>
       </DialogPanel>

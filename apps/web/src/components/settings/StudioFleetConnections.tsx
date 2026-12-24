@@ -1313,13 +1313,18 @@ export function StudioFleetRoster({
                 )}
               </p>
               <ol className="list-decimal space-y-2.5 ps-4 marker:text-xs marker:text-muted-foreground">
-                <AddMachineStep title={tx("Link Persi on the other machine")}>
+                <AddMachineStep title={tx("Make the other machine reachable")}>
                   <p>
                     {tx(
-                      "Open Settings > Machines > Persi remote access there, or run this command. Any Connect account works. This machine does not need to be signed in.",
+                      "Turn on Persi remote access there under Settings > Machines, or run this command. Any Connect account works, and this machine does not need to be signed in.",
                     )}
                   </p>
                   <CopyableCode value="specwithcode connect link" label={tx("Connect command")} />
+                  <p>
+                    {tx(
+                      "Both machines on the same Tailscale network? You can skip this step: the join line uses Tailscale instead.",
+                    )}
+                  </p>
                 </AddMachineStep>
                 <AddMachineStep title={tx("Make a join line there")}>
                   <p>
@@ -1396,7 +1401,9 @@ export function StudioFleetRoster({
                 <span className="min-w-0">
                   <span className="block text-sm">{tx("Join one of your machines")}</span>
                   <span className="block text-xs text-muted-foreground">
-                    {tx("Link Persi here first, then make a line to paste on your main machine.")}
+                    {tx(
+                      "Make a line here to paste on your main machine. This machine needs Persi remote access or Tailscale first.",
+                    )}
                   </span>
                 </span>
                 <TeamRulesInert lock={linkLock}>
