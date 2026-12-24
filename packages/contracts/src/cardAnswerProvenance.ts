@@ -226,19 +226,45 @@ export const isSecretRequestCard = (requestId: string): boolean =>
   baseCardRequestId(requestId).startsWith("turn-item:secret-request:");
 
 /**
+ * The question ids Codex 0.180.0 gives an MCP tool-call approval it asks as a
+ * question (`codex-rs/core/src/mcp_tool_call.rs:2124-2128`). The tool runs on
+ * any answer but `Cancel`, so only the person may accept one (2026).
+ */
+const CODEX_TOOL_APPROVAL_QUESTION_ID =
+  /^(?:mcp_tool_call_approval_|codex-mcp-conversation-grant-)/u;
+
+/** Whether a question id is one Codex gives an MCP tool-call approval. */
+export const isCodexToolApprovalQuestionId = (questionId: string): boolean =>
+  CODEX_TOOL_APPROVAL_QUESTION_ID.test(questionId);
+
+/**
  * Whether a pending `user_input` request is strictly person-only (never delegated
- * to a parent agent on a nested subagent): secret requests and real person-only
- * confirmation cards, excluding `Page unavailable` unreadable-page cards.
+ * to a parent agent on a nested subagent): secret requests, real person-only
+ * confirmation cards and a card the shell marks `personOnly` (a Codex MCP tool
+ * approval asked as a question), excluding `Page unavailable` unreadable-page cards.
  */
 export const isPersonOnlyPendingUserInput = (pending: {
   readonly id: string;
   readonly unreadablePage?: boolean | undefined;
   readonly secretRequest?: boolean | undefined;
+  readonly personOnly?: boolean | undefined;
 }): boolean =>
   pending.unreadablePage !== true &&
   (pending.secretRequest === true ||
+    pending.personOnly === true ||
     isSecretRequestCard(pending.id) ||
     isPersonOnlyQuestionCard(pending.id));
+
+/** The same rule read from an open card's own questions, as a loaded thread has them. */
+export const isPersonOnlyPendingQuestion = (
+  requestId: string,
+  questions: Parameters<typeof isUnreadablePagePaymentCard>[1],
+): boolean =>
+  isPersonOnlyPendingUserInput({
+    id: requestId,
+    unreadablePage: isUnreadablePagePaymentCard(requestId, questions),
+    personOnly: questions.some((question) => isCodexToolApprovalQuestionId(question.id)),
+  });
 
 /** Whether one answer value is a person-only question card's decline. */
 export const isPersonOnlyQuestionDecline = (requestId: string, value: unknown): boolean =>

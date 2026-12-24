@@ -14,23 +14,19 @@
  *
  * Kept free of orchestration imports: `CardAnswerGate` calls it.
  */
-import type {
-  OrchestrationV2RuntimeRequest,
-  OrchestrationV2TurnItem,
+import {
+  isCodexToolApprovalQuestionId,
+  type OrchestrationV2RuntimeRequest,
+  type OrchestrationV2TurnItem,
 } from "@specweave-studio/contracts";
-
-/** `MCP_TOOL_APPROVAL_QUESTION_ID_PREFIX` and the conversation-grant id, `mcp_tool_call.rs:2124-2128`. */
-const CODEX_TOOL_APPROVAL_QUESTION_ID =
-  /^(?:mcp_tool_call_approval_|codex-mcp-conversation-grant-)/u;
 
 /** `MCP_TOOL_APPROVAL_CANCEL`, `mcp_tool_call.rs:1799`. */
 export const CODEX_TOOL_APPROVAL_CANCEL = "Cancel";
 
 const CODEX_DRIVER = "codex";
 
-/** Whether a question id is one Codex gives an MCP tool-call approval. */
-export const isCodexToolApprovalQuestionId = (questionId: string): boolean =>
-  CODEX_TOOL_APPROVAL_QUESTION_ID.test(questionId);
+/** The question ids, shared with the shell's `personOnly` mark (contracts). */
+export { isCodexToolApprovalQuestionId };
 
 /** The card a question gate sees: its request, and its card once it has landed. */
 export interface QuestionCard {
