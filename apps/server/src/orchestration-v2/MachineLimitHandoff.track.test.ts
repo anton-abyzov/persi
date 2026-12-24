@@ -5,11 +5,7 @@ import * as Effect from "effect/Effect";
 import * as TestClock from "effect/testing/TestClock";
 import { describe, expect } from "vite-plus/test";
 
-import {
-  ACCOUNT_KEYS_V2,
-  accountFingerprint,
-  accountPoolKey,
-} from "../usage/providerUsageSummary.ts";
+import { accountFingerprint, accountPoolKey } from "../usage/providerUsageSummary.ts";
 import { type LimitHandoffCheckInput } from "./MachineLimitHandoff.ts";
 import {
   stoppedAt,
@@ -108,15 +104,12 @@ describe("the automatic start when a thread's track is out here (1390 T-13)", ()
         });
         // A Daily thread asks for Daily as its own track, never as a fallback.
         expect(asked.allowDailyFallback).toBeUndefined();
-        // Every pool the track ran out on here, on both providers, and the
-        // mark that says this machine names every account it can.
-        expect([...asked.accountFingerprints].sort()).toEqual(
-          [
-            sourcePool,
-            accountFingerprint(accountPoolKey(codex(stoppedAt, 100))!),
-            ACCOUNT_KEYS_V2,
-          ].sort(),
-        );
+        // Every pool the track ran out on here, on both providers. Both are
+        // keys every version compares, so an older machine is told the same.
+        const pools = [sourcePool, accountFingerprint(accountPoolKey(codex(stoppedAt, 100))!)];
+        expect([...asked.accountFingerprints].sort()).toEqual([...pools].sort());
+        expect([...(asked.accountKeys?.fingerprints ?? [])].sort()).toEqual([...pools].sort());
+        expect(asked.accountKeys?.unnamedDrivers).toEqual([]);
         expect(result.requests).toHaveLength(1);
         expect(result.requests[0]).toMatchObject({
           destinationEnvironmentId: minis,

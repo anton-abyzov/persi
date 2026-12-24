@@ -36,8 +36,6 @@ import {
 import { judgeAccountEvidence } from "@specweave-studio/shared/machineFallback";
 import * as Schema from "effect/Schema";
 
-import { ACCOUNT_KEYS_V2 } from "../usage/providerUsageSummary.ts";
-
 import { runGit } from "../fleet/folderTransfer/git.ts";
 import {
   createBundle,
@@ -116,6 +114,18 @@ export const PeerCheckRequest = Schema.Struct({
       driverKind: text(64),
       accountFingerprints: Schema.Array(fingerprint).check(Schema.isMaxLength(16)),
       /**
+       * Every account the source can name, and the providers where it ran out
+       * on a sign-in it cannot name. `accountFingerprints` keeps only what a
+       * machine released before these keys compares, and such a machine
+       * ignores this field. Left out by such a source.
+       */
+      accountKeys: Schema.optionalKey(
+        Schema.Struct({
+          fingerprints: Schema.Array(fingerprint).check(Schema.isMaxLength(16)),
+          unnamedDrivers: Schema.Array(text(64)).check(Schema.isMaxLength(16)),
+        }),
+      ),
+      /**
        * A Complex thread may run on the receiver's Daily entries that take
        * complex work: the source's Complex is empty by choice and its Daily
        * fallback switch is on (1934). Older machines ignore it and answer Complex only.
@@ -163,9 +173,9 @@ export interface CheckSignIn {
   readonly provider: PreflightProvider;
   readonly usage: OrchestratorMcpProviderUsage;
   /**
-   * The fingerprint a source that does not send `ACCOUNT_KEYS_V2` could have
-   * computed for this sign-in, null when it had no key for it. Left out, the
-   * sign-in is compared by `usage.accountFingerprint` whatever the source.
+   * The fingerprint a source that sends no `accountKeys` could have computed
+   * for this sign-in, null when it had no key for it. Left out, the sign-in
+   * is compared by `usage.accountFingerprint` whatever the source.
    */
   readonly legacyAccountFingerprint?: string | null;
 }
@@ -188,7 +198,7 @@ export function confirmTarget(input: {
   readonly otherHolder: string | null;
   readonly thread: Pick<
     PeerCheckRequest["threads"][number],
-    "modelSelection" | "track" | "driverKind" | "accountFingerprints"
+    "modelSelection" | "track" | "driverKind" | "accountFingerprints" | "accountKeys"
   >;
   /**
    * This machine's entries for the thread's track, in order. Null when its copy
@@ -281,19 +291,29 @@ export function confirmTarget(input: {
       continue;
     }
     const name = providerName(provider);
-    // A source that does not send the mark named only the accounts it had a
+    // A source that sends no `accountKeys` named only the accounts it had a
     // key for. A fingerprint it could never have computed proves no other
     // account, so this sign-in is compared as that source would compute it.
-    const marked = thread.accountFingerprints.includes(ACCOUNT_KEYS_V2);
-    const usage =
-      marked || signIn.legacyAccountFingerprint === undefined
+    const keys = thread.accountKeys;
+    const sourceFingerprints = keys?.fingerprints ?? thread.accountFingerprints;
+    const compared =
+      keys !== undefined || signIn.legacyAccountFingerprint === undefined
         ? signIn.usage
         : { ...signIn.usage, accountFingerprint: signIn.legacyAccountFingerprint };
+    // The source ran out on a sign-in to this provider that it could not name.
+    // Unless this one is a named spent account, it may be that very account.
+    const unnamed =
+      keys?.unnamedDrivers.includes(provider.driver) === true &&
+      !(
+        compared.accountFingerprint !== null &&
+        sourceFingerprints.includes(compared.accountFingerprint)
+      );
+    const usage = unnamed ? { ...compared, accountFingerprint: null } : compared;
     const evidence = judgeAccountEvidence({
       providerName: name,
       sourceLabel: input.sourceLabel,
-      sameDriver: provider.driver === thread.driverKind,
-      sourceFingerprints: thread.accountFingerprints,
+      sameDriver: unnamed || provider.driver === thread.driverKind,
+      sourceFingerprints,
       usage,
       thresholdPercent: input.thresholdPercent,
       nowMs: input.nowMs,

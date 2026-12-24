@@ -29,7 +29,6 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import { unscopedGrant } from "../fleet/workGrantPolicy.ts";
-import { ACCOUNT_KEYS_V2 } from "../usage/providerUsageSummary.ts";
 import { handoffRef } from "./checkpointGit.ts";
 import {
   buildHandoffPlan,
@@ -194,7 +193,7 @@ describe("the receiver confirms its own track, account and usage (AC-38)", () =>
 
     // A source that names every account it can has said its Copilot is not this one.
     const current = confirm({
-      thread: { ...thread, accountFingerprints: [poolA, ACCOUNT_KEYS_V2] },
+      thread: { ...thread, accountKeys: { fingerprints: [poolA], unnamedDrivers: [] } },
       trackEntries: [copilot],
       signIns: [target],
     });
@@ -203,6 +202,59 @@ describe("the receiver confirms its own track, account and usage (AC-38)", () =>
       automatic: true,
       accountFingerprint: poolB,
     });
+    // It can name more accounts than an older machine compares: a match among those counts.
+    const sharedLater = confirm({
+      thread: {
+        ...thread,
+        accountFingerprints: [],
+        accountKeys: { fingerprints: [poolB], unnamedDrivers: [] },
+      },
+      trackEntries: [copilot],
+      signIns: [target],
+    });
+    expect(sharedLater.evidence).toMatchObject({ kind: "same-account", automatic: false });
+  });
+
+  it("does not call a sign-in another account when the source ran out on one it cannot name", () => {
+    // The thread stopped on Claude, and its track also ran out on a Copilot
+    // sign-in the source has no key for. This machine's Copilot may be that one.
+    const copilot: ModelSelection = {
+      instanceId: ProviderInstanceId.make("acpRegistry_copilot"),
+      model: "auto",
+    };
+    const thread = {
+      modelSelection: fable,
+      track: "complex" as const,
+      driverKind: "claudeAgent",
+      accountFingerprints: [poolA],
+      accountKeys: { fingerprints: [poolA], unnamedDrivers: ["acpRegistry"] },
+    };
+    const unnamed = confirm({
+      thread,
+      trackEntries: [copilot],
+      signIns: [signIn(copilot, "acpRegistry", "Copilot", { accountFingerprint: poolB })],
+    });
+    expect(unnamed.evidence).toMatchObject({ automatic: false, accountFingerprint: null });
+    expect(unnamed.evidence?.kind).not.toBe("different-account");
+
+    // A sign-in to a provider the source named every spent account of is still judged.
+    const named = confirm({
+      thread,
+      trackEntries: [astra],
+      signIns: [signIn(astra, "codex", "Codex", { accountFingerprint: poolB, usedPercent: 12 })],
+    });
+    expect(named.evidence).toMatchObject({ kind: "different-account", automatic: true });
+
+    // And one the source did name stays the same account, unnamed sign-ins or not.
+    const same = confirm({
+      thread: {
+        ...thread,
+        accountKeys: { fingerprints: [poolA, poolB], unnamedDrivers: ["acpRegistry"] },
+      },
+      trackEntries: [copilot],
+      signIns: [signIn(copilot, "acpRegistry", "Copilot", { accountFingerprint: poolB })],
+    });
+    expect(same.evidence).toMatchObject({ kind: "same-account", automatic: false });
   });
 
   it("says nothing about its sign-ins for a project outside the grant", () => {

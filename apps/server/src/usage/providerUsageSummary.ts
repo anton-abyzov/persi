@@ -52,38 +52,6 @@ export const accountFingerprint = (key: string) =>
   `sha256:${NodeCrypto.createHash("sha256").update(`${FINGERPRINT_SALT}${key}`).digest("hex")}`;
 
 /**
- * Sent among a thread's source fingerprints by a machine that names every
- * account `accountPoolKey` can. A machine without it left some of its spent
- * accounts unnamed (it had no key for them), so a fingerprint only this
- * version computes is no proof of another account: the answer to such a
- * machine uses `legacyAccountFingerprint` instead.
- */
-export const ACCOUNT_KEYS_V2 = accountFingerprint("capability:account-keys:v2");
-
-/** The fingerprint a machine before `ACCOUNT_KEYS_V2` would compare against. */
-export function legacyAccountFingerprint(provider: ServerProvider): string | null {
-  const key = accountPoolKey(provider, { legacy: true });
-  return key === null ? null : accountFingerprint(key);
-}
-
-/**
- * The fingerprints of the accounts a thread ran out on, as another machine is
- * told them. The capability mark rides along only when there is an account to
- * name: an empty list already reads as "unknown" on every version.
- */
-export function withAccountKeysMark(
-  fingerprints: ReadonlyArray<string>,
-  max: number,
-): ReadonlyArray<string> {
-  // A full list has no room for the mark, and is then answered as an older machine's.
-  return fingerprints.length === 0 ||
-    fingerprints.length >= max ||
-    fingerprints.includes(ACCOUNT_KEYS_V2)
-    ? fingerprints
-    : [...fingerprints, ACCOUNT_KEYS_V2];
-}
-
-/**
  * `STUDIO_SIMULATE_PROVIDER_USAGE` lists `instanceId=percent@account`
  * entries (comma separated) whose usage this machine reports instead of the
  * real reading, for two-server tests. `percent` may be `?` for unknown usage
@@ -203,4 +171,59 @@ export function withSimulatedUsage(
       },
     };
   });
+}
+
+/**
+ * The fingerprint a machine released before the later account keys (a Copilot
+ * login, a key hash, an email it never read) computes for this sign-in: null
+ * where it had no key. A simulated reading is the same on every version.
+ */
+export function legacyAccountFingerprint(
+  provider: ServerProvider,
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): string | null {
+  const simulated = simulatedProviderUsage(env).get(provider.instanceId);
+  if (simulated)
+    return simulated.account === null
+      ? null
+      : accountFingerprint(`${provider.driver}:sim:${simulated.account}`);
+  const key = accountPoolKey(provider, { legacy: true });
+  return key === null ? null : accountFingerprint(key);
+}
+
+/** The accounts a thread ran out on, as another machine is told them. */
+export interface SpentAccountKeys {
+  /** Every account this machine can name. */
+  readonly fingerprints: ReadonlyArray<string>;
+  /** Those an older machine can compare: it is sent these and nothing else it would misread. */
+  readonly legacyFingerprints: ReadonlyArray<string>;
+  /**
+   * Providers with a spent sign-in this machine cannot name. Another machine's
+   * sign-in to one of them may be that very account, so it proves nothing.
+   */
+  readonly unnamedDrivers: ReadonlyArray<string>;
+}
+
+export function spentAccountKeys(
+  providers: ReadonlyArray<ServerProvider>,
+  nowMs: number,
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): SpentAccountKeys {
+  const fingerprints = new Set<string>();
+  const legacyFingerprints = new Set<string>();
+  const unnamedDrivers = new Set<string>();
+  for (const provider of providers) {
+    const fingerprint = providerUsageSummary(provider, nowMs, env).accountFingerprint;
+    if (fingerprint !== null) fingerprints.add(fingerprint);
+    // An open model bills its vendor's key, and a signed-out entry holds no account.
+    else if (!provider.openModelPreset && provider.auth.status !== "unauthenticated")
+      unnamedDrivers.add(provider.driver);
+    const legacy = legacyAccountFingerprint(provider, env);
+    if (legacy !== null) legacyFingerprints.add(legacy);
+  }
+  return {
+    fingerprints: [...fingerprints],
+    legacyFingerprints: [...legacyFingerprints],
+    unnamedDrivers: [...unnamedDrivers],
+  };
 }

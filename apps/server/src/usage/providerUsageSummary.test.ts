@@ -7,13 +7,12 @@ import {
 import { describe, expect, it } from "vite-plus/test";
 
 import {
-  ACCOUNT_KEYS_V2,
   accountFingerprint,
   accountPoolKey,
   legacyAccountFingerprint,
   providerUsageSummary,
   simulatedProviderUsage,
-  withAccountKeysMark,
+  spentAccountKeys,
   withSimulatedUsage,
 } from "./providerUsageSummary.ts";
 
@@ -149,12 +148,25 @@ describe("accountPoolKey for providers that report no email", () => {
     expect(legacyAccountFingerprint(antigravity)).toBeNull();
   });
 
-  it("marks a list of spent accounts only when there is one to name and room for it", () => {
-    const one = accountFingerprint("claudeAgent:anton@example.com");
-    expect(withAccountKeysMark([], 16)).toEqual([]);
-    expect(withAccountKeysMark([one], 16)).toEqual([one, ACCOUNT_KEYS_V2]);
-    expect(withAccountKeysMark([one, ACCOUNT_KEYS_V2], 16)).toEqual([one, ACCOUNT_KEYS_V2]);
-    expect(withAccountKeysMark([one], 1)).toEqual([one]);
+  it("tells an older machine only the spent accounts it compares, and names what has no key", () => {
+    const claude = provider();
+    const noEmail = provider({
+      instanceId: ProviderInstanceId.make("claude_work"),
+      auth: { status: "authenticated" },
+    });
+    const signedOut = provider({
+      instanceId: ProviderInstanceId.make("claude_old"),
+      auth: { status: "unauthenticated" },
+    });
+    const keys = spentAccountKeys([claude, copilot("alex"), noEmail, signedOut], now, {});
+    const claudePool = accountFingerprint("claudeAgent:anton@example.com");
+    expect([...keys.fingerprints].sort()).toEqual(
+      [claudePool, accountFingerprint(accountPoolKey(copilot("alex"))!)].sort(),
+    );
+    // A Copilot login is a later key: an older machine would only misread it.
+    expect(keys.legacyFingerprints).toEqual([claudePool]);
+    // The Claude sign-in with no email is spent and unnamed; the signed-out one holds no account.
+    expect(keys.unnamedDrivers).toEqual(["claudeAgent"]);
   });
 });
 
