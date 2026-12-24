@@ -409,4 +409,35 @@ class VoiceTalkLiveTest {
         repeat(20) { feed(voice) }
         assertEquals(sent, relay.sent.count { it is LiveUplink.Audio }, "no audio after the controls went")
     }
+
+    /** The microphone opens at the tap, so the notification says Listening before the computer answers, and stops saying it when the start fails. */
+    @Test fun theNotificationSaysListeningOnceTheMicrophoneOpens() = runTest {
+        val relay = FakeLiveChannel().apply { holdOpen = true }
+        val parts = make({ relay })
+        val phases = mutableListOf<VoicePhase>()
+        val base = parts.talk.hooks
+        parts.talk.hooks = VoiceTalk.Hooks(began = base.began, ended = base.ended, phase = { phase, _ -> phases += phase })
+        backgroundScope.launch { parts.talk.talk() }
+        settle()
+        assertTrue(parts.device.listening, "the microphone opens at the tap")
+        assertEquals(LivePhase.Connecting, parts.talk.state.value.live)
+        assertEquals(VoicePhase.Listening, phases.lastOrNull(), "the notification says Listening while the microphone captures: $phases")
+        parts.talk.stop()
+        settle()
+        assertFalse(parts.talk.isRunning)
+    }
+
+    /** A start that fails gives the microphone back, and the notification no longer says Listening. */
+    @Test fun aFailedStartStopsSayingListening() = runTest {
+        val relay = FakeLiveChannel().apply { holdOpen = true; failure = TransportException.Unreachable("Offline") }
+        val parts = make({ relay })
+        val phases = mutableListOf<VoicePhase>()
+        parts.talk.hooks = VoiceTalk.Hooks(phase = { phase, _ -> phases += phase })
+        backgroundScope.launch { parts.talk.talk() }
+        settle()
+        assertEquals(listOf(VoicePhase.Listening), phases, "Listening while the session opens")
+        relay.releaseOpen()
+        settle(30_000)
+        assertEquals(VoicePhase.Ready, phases.getOrNull(1), "the notification stops saying Listening once the start failed: $phases")
+    }
 }

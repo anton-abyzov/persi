@@ -417,6 +417,9 @@ class VoiceTalk(
             surface = VoiceSurface.Phone,
             voice = settings.liveVoiceId,
         )
+        // The microphone opens with the start, before the computer answers: the notification says
+        // Listening from here, while the panel still shows Connecting.
+        hooks.phase(VoicePhase.Listening, null)
         // Opened beside the tap's coroutine, so a stop can cancel the start and its retries.
         val opened = CompletableDeferred<Result<LiveSessionInfo>>()
         val task = scope.launch { opened.complete(runCatching { turn.start(request) { starting === attempt } }) }
@@ -430,8 +433,9 @@ class VoiceTalk(
             // Stop released this attempt: a newer turn may own the audio now.
             if (starting !== attempt) return VoiceTurnStart.LiveOpen.Failed(LiveUnavailable.Unsupported)
             mutableState.update { it.copy(live = null) }
-            // The audio goes back before built-in voice runs.
+            // The audio goes back before built-in voice runs, and the notification stops saying Listening.
             parts.release()
+            hooks.phase(VoicePhase.Ready, null)
             val reason = (e as? LiveUnavailableException)?.reason ?: LiveUnavailable.Unreachable
             return VoiceTurnStart.LiveOpen.Failed(reason)
         }
