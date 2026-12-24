@@ -206,8 +206,11 @@ export const applyOpenAtLogin = Effect.fn("desktop.openAtLogin.apply")(function*
 
 /** Waits for the launch step first: before it, a first start would read as a refusal. */
 export const applyOpenAtLoginHere = (action: "read" | "on" | "off") =>
-  Deferred.await(launchReconciled).pipe(
-    Effect.timeoutOption("30 seconds"),
-    Effect.andThen(currentTarget),
-    Effect.flatMap((target) => applyOpenAtLogin(action, target)),
-  );
+  Effect.gen(function* () {
+    const target = yield* currentTarget;
+    // Only an installed app on the default home has that step; an extra account does not.
+    if (target.kind === "installed") {
+      yield* Deferred.await(launchReconciled).pipe(Effect.timeoutOption("30 seconds"));
+    }
+    return yield* applyOpenAtLogin(action, target);
+  });
