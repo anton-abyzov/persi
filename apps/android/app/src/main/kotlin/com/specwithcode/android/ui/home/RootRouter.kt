@@ -21,6 +21,7 @@ import com.specwithcode.sync.PhonePreferences
 import com.specwithcode.sync.ProjectRef
 import com.specwithcode.sync.ProjectSummary
 import com.specwithcode.sync.ThreadRef
+import com.specwithcode.sync.aideSeat
 
 /**
  * Where the phone is, in the iPhone router's terms: the chat at the root and the thread opened
@@ -268,10 +269,23 @@ class RootRouter(val preferences: PhonePreferences, val live: Boolean) {
      * sheet keeps it ([CoordinatorDestinations.resolve]); [beside] is true in the wide column,
      * where a machine choice changes the column, not the screen.
      */
-    fun open(destination: CoordinatorDestination, from: ProjectRef, beside: Boolean, state: AppState, engine: AppEngine): SwitcherNav =
-        when (val go = CoordinatorDestinations.resolve(destination, from, state, picks, engine::chooseAideSeat)) {
+    fun open(
+        destination: CoordinatorDestination,
+        from: ProjectRef,
+        beside: Boolean,
+        state: AppState,
+        engine: AppEngine,
+        /** The app's state as it is now, read again after the choice is kept. */
+        current: () -> AppState = { state },
+    ): SwitcherNav {
+        awaitingSeat = null
+        return when (val go = CoordinatorDestinations.resolve(destination, from, state, picks, reread = current, chooseSeat = engine::chooseAideSeat)) {
             null -> SwitcherNav.Stay
             is CoordinatorDestinations.Go.Machine -> SwitcherNav.Machine(go.environmentId)
+            is CoordinatorDestinations.Go.AwaitSeat -> {
+                awaitingSeat = AwaitedSeat(go.link, from, beside)
+                SwitcherNav.Stay
+            }
             is CoordinatorDestinations.Go.Open -> {
                 val shown = when (val target = go.target) {
                     is ChatTarget.Aide -> target.project
@@ -287,6 +301,33 @@ class RootRouter(val preferences: PhonePreferences, val live: Boolean) {
                 }
             }
         }
+    }
+
+    /** Automatic chosen for a linked Persi ([link]) from the chat of [from], until the engine publishes it. */
+    data class AwaitedSeat(val link: String, val from: ProjectRef, val beside: Boolean)
+
+    /** The Automatic choice still waiting for the engine; [awaitedSeat] ends it. */
+    var awaitingSeat by mutableStateOf<AwaitedSeat?>(null)
+        private set
+
+    /**
+     * Once the engine has published Automatic for a linked Persi, where to go: the seat its row
+     * now leads with, in place of [current] (or beside the open thread). Null while it still
+     * waits. A chat no longer on screen by then keeps what the person opened instead.
+     */
+    fun awaitedSeat(current: ChatTarget?, state: AppState): SwitcherNav? {
+        val wait = awaitingSeat ?: return null
+        if (wait.link in state.aideSeatPicks) return null
+        awaitingSeat = null
+        val row = state.project(wait.from) ?: return SwitcherNav.Stay
+        val seat = row.aideSeat(row.ref)
+        if (wait.beside) {
+            if (current is ChatTarget.Thread) chosenBeside = seat
+            return SwitcherNav.Stay
+        }
+        if (current !is ChatTarget.Aide || !row.contains(current.project) || current.project == seat) return SwitcherNav.Stay
+        return SwitcherNav.Open(ChatTarget.Aide(seat))
+    }
 
     /** Makes [ref] the default on this phone and shows it. A machine not reached yet cannot be one. */
     fun chooseCoordinator(ref: ProjectRef, beside: Boolean, state: AppState, engine: AppEngine): SwitcherNav =

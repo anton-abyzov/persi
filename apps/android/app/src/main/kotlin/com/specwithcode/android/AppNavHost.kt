@@ -231,7 +231,7 @@ fun AppNavHost(app: AppViewModel, versionName: String, versionCode: Int, onPushP
             openPersiSettings = if (connectConfigured) { { nav.navigate(SettingsRoute) } } else null,
             openOverview = { nav.navigate(ProjectThreadsRoute(it.environmentId, it.projectId)) },
             choose = { destination, from ->
-                when (val next = root.open(destination, from, beside, model.value, model.engine)) {
+                when (val next = root.open(destination, from, beside, model.value, model.engine) { model.value }) {
                     is com.specwithcode.android.ui.home.SwitcherNav.Open -> if (beside) replaceDetail(ChatRoute.of(next.target)) else openReplacing(target, next.target)
                     is com.specwithcode.android.ui.home.SwitcherNav.Machine -> nav.navigate(MachineRoute(next.environmentId))
                     com.specwithcode.android.ui.home.SwitcherNav.Stay -> Unit

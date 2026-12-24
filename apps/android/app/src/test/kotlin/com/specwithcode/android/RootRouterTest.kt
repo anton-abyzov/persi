@@ -8,6 +8,7 @@ import com.specwithcode.android.ui.home.RootEmpty
 import com.specwithcode.android.ui.home.RootPlace
 import com.specwithcode.android.ui.home.RootRouter
 import com.specwithcode.android.ui.home.SwitcherNav
+import com.specwithcode.sync.AppEngine
 import com.specwithcode.sync.AppModel
 import com.specwithcode.sync.AppState
 import com.specwithcode.sync.ChatTarget
@@ -17,6 +18,7 @@ import com.specwithcode.sync.FixtureScenario
 import com.specwithcode.sync.MachineStatus
 import com.specwithcode.sync.MachineSummary
 import com.specwithcode.sync.MemoryPhonePreferences
+import com.specwithcode.sync.ProjectRef
 import com.specwithcode.sync.ThreadRef
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
@@ -160,12 +162,64 @@ class RootRouterTest {
         val (model, engine) = fixture()
         val router = RootRouter(MemoryPhonePreferences(), live = true)
         router.open(CoordinatorDestination.MakeDefault(laptop), studio, beside = false, model.value, engine)
-        val nav = router.open(CoordinatorDestination.Automatic, laptop, beside = false, model.value, engine)
+        // The app reads the model again after the choice, as the iPhone's switcher does.
+        val nav = router.open(CoordinatorDestination.Automatic, laptop, beside = false, model.value, engine) { model.value }
         assertTrue(model.value.aideSeatPicks.isEmpty())
         assertNull(router.defaultCoordinator(model.value.aide!!, model.value))
         // Automatic keeps the seat Persi was using: nothing moves.
         assertEquals(laptop, model.value.aide?.ref)
         assertEquals(SwitcherNav.Open(ChatTarget.Aide(laptop)), nav)
+    }
+
+    @Test fun automaticWaitsForTheEngineInsteadOfOpeningTheOldSeat() = runTest {
+        val (model, engine) = fixture()
+        val router = RootRouter(MemoryPhonePreferences(), live = true)
+        router.open(CoordinatorDestination.MakeDefault(laptop), studio, beside = false, model.value, engine)
+        // The live engine keeps the choice and publishes it a moment later.
+        var kept: Pair<ProjectRef?, String>? = null
+        val later = object : AppEngine by engine {
+            override fun chooseAideSeat(seat: ProjectRef?, link: String) {
+                kept = seat to link
+            }
+        }
+        val nav = router.open(CoordinatorDestination.Automatic, laptop, beside = false, model.value, later) { model.value }
+        assertEquals(SwitcherNav.Stay, nav, "Nothing opens before the row leads with automatic's seat")
+        assertEquals(null to link, kept)
+        assertNull(router.awaitedSeat(ChatTarget.Aide(laptop), model.value), "Still waiting")
+        engine.chooseAideSeat(null, link)
+        // Automatic keeps Laptop, which is on screen: the chat is not replaced at all.
+        assertEquals(laptop, model.value.aide?.ref)
+        assertEquals(SwitcherNav.Stay, router.awaitedSeat(ChatTarget.Aide(laptop), model.value))
+        assertNull(router.awaitingSeat)
+    }
+
+    @Test fun automaticOpensTheSeatItPicksOnceThePublishArrives() = runTest {
+        val (model, engine) = fixture()
+        val router = RootRouter(MemoryPhonePreferences(), live = true)
+        val later = object : AppEngine by engine {
+            override fun chooseAideSeat(seat: ProjectRef?, link: String) {}
+        }
+        // Laptop's chat is open while Persi has a choice for Studio.
+        engine.chooseAideSeat(studio, link)
+        router.open(CoordinatorDestination.Automatic, laptop, beside = false, model.value, later) { model.value }
+        engine.chooseAideSeat(null, link)
+        val seat = model.value.aide!!.ref
+        val expected = if (seat == laptop) SwitcherNav.Stay else SwitcherNav.Open(ChatTarget.Aide(seat))
+        assertEquals(expected, router.awaitedSeat(ChatTarget.Aide(laptop), model.value))
+    }
+
+    @Test fun automaticGivesUpWhenThePersonOpenedSomethingElse() = runTest {
+        val (model, engine) = fixture()
+        val router = RootRouter(MemoryPhonePreferences(), live = true)
+        engine.chooseAideSeat(studio, link)
+        val later = object : AppEngine by engine {
+            override fun chooseAideSeat(seat: ProjectRef?, link: String) {}
+        }
+        router.open(CoordinatorDestination.Automatic, studio, beside = false, model.value, later) { model.value }
+        engine.chooseAideSeat(null, link)
+        val elsewhere = ChatTarget.Thread(model.threads(studio).first().ref)
+        assertEquals(SwitcherNav.Stay, router.awaitedSeat(elsewhere, model.value))
+        assertNull(router.awaitingSeat)
     }
 
     @Test fun onlyACoordinatorOrPersiOverHomeAfterTheLandingIsTheRootChat() = runTest {

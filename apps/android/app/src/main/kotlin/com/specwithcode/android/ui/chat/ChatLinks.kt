@@ -60,6 +60,8 @@ data class ChatLinks(
         when (destination) {
             is CoordinatorDestinations.Go.Open -> replace?.invoke(destination.target)
             is CoordinatorDestinations.Go.Machine -> openMachine?.invoke(destination.environmentId)
+            // Only the app's router waits for the engine; a chat on its own stays where it is.
+            is CoordinatorDestinations.Go.AwaitSeat -> Unit
         }
     }
 }

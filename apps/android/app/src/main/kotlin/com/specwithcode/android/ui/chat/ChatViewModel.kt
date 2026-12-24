@@ -832,7 +832,7 @@ class ChatViewModel(
      */
     fun coordinatorDestination(destination: CoordinatorDestination): CoordinatorDestinations.Go? {
         val current = coordinatorProject ?: (destination as? CoordinatorDestination.View)?.ref ?: return null
-        return CoordinatorDestinations.resolve(destination, current, model.value, coordinatorPicks) { ref, link -> model.engine.chooseAideSeat(ref, link) }
+        return CoordinatorDestinations.resolve(destination, current, model.value, coordinatorPicks, reread = { model.value }) { ref, link -> model.engine.chooseAideSeat(ref, link) }
     }
 
     // Continue a personal conversation on another machine

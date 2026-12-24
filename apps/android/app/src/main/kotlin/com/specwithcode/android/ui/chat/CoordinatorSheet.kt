@@ -124,6 +124,13 @@ object CoordinatorDestinations {
 
         /** Open a machine's connection. */
         data class Machine(val environmentId: String) : Go
+
+        /**
+         * Automatic for a linked Persi, before the engine has published the cleared choice: the
+         * row will lead with the seat automatic picks, so open nothing until it does, rather than
+         * open the old seat now and move again a moment later.
+         */
+        data class AwaitSeat(val link: String) : Go
     }
 
     /** Every project, and a Persi linked across machines. A Persi that is not linked lives on one machine: nothing to switch. */
@@ -139,14 +146,17 @@ object CoordinatorDestinations {
         current: ProjectRef,
         state: AppState,
         picks: CoordinatorPickStore,
+        /** The app's state as it is now, read again after a choice is kept; the live engine publishes it a moment later. */
+        reread: () -> AppState = { state },
         chooseSeat: (ProjectRef?, String) -> Unit,
     ): Go? {
         val row = state.project(current) ?: return null
-        fun view(ref: ProjectRef): Go {
-            val aide = state.isAideSeat(ref)
-            val shown = if (aide) state.project(ref)?.aideSeat(ref) ?: ref else ref
+        fun viewIn(now: AppState, ref: ProjectRef): Go {
+            val aide = now.isAideSeat(ref)
+            val shown = if (aide) now.project(ref)?.aideSeat(ref) ?: ref else ref
             return Go.Open(if (aide) ChatTarget.Aide(shown) else ChatTarget.Project(shown))
         }
+        fun view(ref: ProjectRef): Go = viewIn(state, ref)
         fun choose(ref: ProjectRef): Go? {
             val project = state.project(ref) ?: return null
             if (!PersiRouting.canChooseCoordinator(project, ref)) return null
@@ -163,9 +173,16 @@ object CoordinatorDestinations {
             is CoordinatorDestination.MakeDefault -> if (row.contains(destination.ref)) choose(destination.ref) else null
             CoordinatorDestination.Automatic -> {
                 val link = row.logicalProjectId
-                if (row.isLinkedAide && link != null) chooseSeat(null, link) else picks.clear(row)
-                // A linked Persi's row leads with the seat automatic picks.
-                view(state.project(current)?.ref ?: row.ref)
+                if (row.isLinkedAide && link != null) {
+                    chooseSeat(null, link)
+                    // A linked Persi's row leads with the seat automatic picks: read it again, as
+                    // the iPhone does. Until the engine has published the cleared choice, wait.
+                    val now = reread()
+                    if (link in now.aideSeatPicks) Go.AwaitSeat(link) else viewIn(now, now.project(current)?.ref ?: row.ref)
+                } else {
+                    picks.clear(row)
+                    view(row.ref)
+                }
             }
             is CoordinatorDestination.Connection -> Go.Machine(destination.environmentId)
             is CoordinatorDestination.Linked -> {
