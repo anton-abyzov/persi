@@ -639,7 +639,14 @@ export const make = Effect.gen(function* () {
                   yield* removeRejectedToken(input.expectedEnvironmentId, token.accessToken);
                   return yield* sessionChanged();
                 }
-                const saved = yield* tokenStore.get(input.expectedEnvironmentId);
+                // A read that fails says nothing about the save; the token is good either way.
+                const saved = yield* tokenStore
+                  .get(input.expectedEnvironmentId)
+                  .pipe(
+                    Effect.catch(() =>
+                      Effect.succeed(Option.none<TokenStore.RemoteDpopAccessToken>()),
+                    ),
+                  );
                 if (Option.isSome(saved) && saved.value.accessToken === token.accessToken) {
                   unsavedTokens.delete(input.expectedEnvironmentId);
                 } else {

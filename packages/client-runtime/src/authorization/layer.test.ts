@@ -1309,36 +1309,34 @@ describe("a token the store does not keep", () => {
         expect((yield* Ref.get(harness.tokens)).size).toBe(0);
 
         // The token lasts an hour; close to its end it is replaced as a stored one is.
-        yield* TestClock.adjust("59 minutes 30 seconds");
+        yield* TestClock.adjust("3570 seconds");
         expect((yield* authorize).httpAuthorization.accessToken).toBe("second-token");
       }).pipe(Effect.provide(harness.layer));
       expect(yield* Ref.get(harness.bootstrapCalls)).toBe(2);
     }),
   );
 
-  it.effect("is not reused once the machine rejects it", () =>
+  it.effect("is not served again once the machine rejects it, also before a new one exists", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness({
         dropPuts: true,
-        responses: [
-          Response.json(DESCRIPTOR),
-          accessToken("rejected-token"),
-          authInvalid(),
-          Response.json(DESCRIPTOR),
-          accessToken("replacement-token"),
-          websocketTicket("replacement-ticket"),
-        ],
+        responses: [Response.json(DESCRIPTOR), accessToken("rejected-token")],
       });
       yield* Effect.gen(function* () {
         const remote = yield* RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization;
-        const http = remote.authorizeDpopHttp({ expectedEnvironmentId: ENVIRONMENT_ID });
-        expect((yield* http).httpAuthorization.accessToken).toBe("rejected-token");
-        // The socket presents the kept token, is refused, and gets a new one.
-        const socket = yield* remote.authorizeDpop({ expectedEnvironmentId: ENVIRONMENT_ID });
-        expect(socket.httpAuthorization.accessToken).toBe("replacement-token");
-        expect((yield* http).httpAuthorization.accessToken).toBe("replacement-token");
+        const authorize = remote.authorizeDpopHttp({ expectedEnvironmentId: ENVIRONMENT_ID });
+        expect((yield* authorize).httpAuthorization.accessToken).toBe("rejected-token");
+        // The rejection starts a renewal backoff, so no replacement is minted yet.
+        const rejected = yield* remote
+          .authorizeDpopHttp({
+            expectedEnvironmentId: ENVIRONMENT_ID,
+            rejectedAccessToken: "rejected-token",
+          })
+          .pipe(Effect.flip);
+        expect(rejected._tag).toBe("ConnectionBlockedError");
+        expect((yield* authorize.pipe(Effect.flip))._tag).toBe("ConnectionBlockedError");
       }).pipe(Effect.provide(harness.layer));
-      expect(yield* Ref.get(harness.bootstrapCalls)).toBe(2);
+      expect(yield* Ref.get(harness.bootstrapCalls)).toBe(1);
     }),
   );
 
