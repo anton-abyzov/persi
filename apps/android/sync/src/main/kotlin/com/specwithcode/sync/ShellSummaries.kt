@@ -566,14 +566,15 @@ object ShellSummaries {
                 // The step in plain words; its label is a command line or a prompt.
                 thread.activeWork?.let { return it.phrase }
             }
-            CanonicalState.Failed -> thread.lastError?.takeIf { it.isNotEmpty() }?.let { return oneLine(it) }
+            CanonicalState.Failed -> thread.lastError?.let(::oneLine)?.takeIf { it.isNotEmpty() }?.let { return it }
             else -> {
                 if ((thread.heldQueuedCount ?: 0) > 0) return "Queue held"
                 ThreadAttention.dependencyWait(thread)?.let { return it }
             }
         }
         thread.latestVisibleMessage?.text?.takeIf { it.isNotEmpty() }?.let { return oneLine(it) }
-        thread.reportedBlocker?.takeIf { it.isNotEmpty() }?.let { return oneLine(it) }
+        // "None" and the like report no blocker, so they say nothing under the title.
+        thread.reportedBlocker?.takeIf { it.isNotEmpty() && !ThreadAttention.isNoBlockerText(it) }?.let { return oneLine(it) }
         return null
     }
 
@@ -616,7 +617,8 @@ object ShellSummaries {
             activityAt = activityAt,
             identity = ThreadIdentity.from(thread.modelIdentity?.current ?: thread.modelSelection, providers),
             waitReason = ThreadAttention.dependencyWait(thread),
-            asksForAccess = thread.pendingRuntimeRequest?.isAccessRequest == true,
+            // Only a request still waiting on the person: a resolved thread keeps its old one on record.
+            asksForAccess = canonical == CanonicalState.NeedsYou && thread.pendingRuntimeRequest?.isAccessRequest == true,
             modelSelection = thread.modelSelection,
             runtimeMode = RuntimeModeChoice.fromRaw(thread.runtimeMode.rawValue),
             latestRunStartedAt = thread.latestRunStartedAt,
@@ -664,7 +666,9 @@ object ShellSummaries {
     internal fun oneLine(text: String, limit: Int = 240): String {
         val collapsed = text.lines().map { it.trim() }.filter { it.isNotEmpty() }.joinToString(" ")
         if (collapsed.length <= limit) return collapsed
-        return collapsed.take(limit).trim() + "…"
+        // Never cut a surrogate pair in half.
+        val end = if (collapsed[limit - 1].isHighSurrogate()) limit - 1 else limit
+        return collapsed.take(end).trim() + "…"
     }
 }
 
