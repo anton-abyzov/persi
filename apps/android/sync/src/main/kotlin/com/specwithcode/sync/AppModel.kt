@@ -32,6 +32,8 @@ data class AppState(
     val thisPhoneShortId: String? = null,
     /** Simulators and emulators open on each machine, by machine id. A machine is missing until it answers. */
     val devices: Map<String, MachineDevices> = emptyMap(),
+    /** Each known machine's colour by environment id: the one picked for it, else its default. */
+    val machineColors: Map<String, com.specwithcode.wire.MachineColor> = emptyMap(),
 ) {
     /** The devices [thread] has open on its machine. */
     fun deviceSessions(thread: ThreadRef): List<DeviceSessionSummary> =
@@ -83,7 +85,7 @@ class AppModel(val engine: AppEngine) {
     private val mutableState = MutableStateFlow(AppState())
     val state: StateFlow<AppState> = mutableState.asStateFlow()
 
-    private val sessions = mutableMapOf<ChatTarget, ChatSession>()
+    private val sessions = java.util.concurrent.ConcurrentHashMap<ChatTarget, ChatSession>()
     private val sessionViewers = mutableMapOf<ChatTarget, Int>()
 
     init {
@@ -130,6 +132,9 @@ class AppModel(val engine: AppEngine) {
         if (remaining > 0) sessionViewers[session.id] = remaining else sessionViewers.remove(session.id)
         if (remaining <= 0) engine.close(session)
     }
+
+    /** The session already made for a target, open or not; null when no screen asked for one yet. */
+    fun cachedSession(target: ChatTarget): ChatSession? = sessions[target]
 
     /** The shared session for a target; screens call [openSession] when they appear. */
     fun session(target: ChatTarget): ChatSession = sessions.getOrPut(target) {
@@ -199,7 +204,16 @@ data class ChatState(
     val coordinatorModel: String? = null,
     /** The coordinator's model may be changed from this phone: its machine is online and may be operated. */
     val canEditCoordinatorModel: Boolean = false,
-)
+    /** The machine is still on its first attempt, inside the connecting grace: no offline notice yet. */
+    val machineSettling: Boolean = false,
+    /** When the phone last had the machine connected, for "last seen" while it is offline. */
+    val machineLastSeenAt: java.time.Instant? = null,
+    /** A thread chat's project title. */
+    val projectTitle: String? = null,
+) {
+    /** The machine is offline and not still on its first attempt. */
+    val showsMachineOffline: Boolean get() = !machineOnline && !machineSettling
+}
 
 /** One open conversation. The engine keeps it current while a screen shows it. */
 class ChatSession(val id: ChatTarget, title: String, subtitle: String, machineLabel: String, machineOnline: Boolean) {
@@ -210,6 +224,9 @@ class ChatSession(val id: ChatTarget, title: String, subtitle: String, machineLa
 
     /** Opening this chat may create the project's coordinator thread. */
     var startsCoordinator: Boolean = true
+
+    /** The prompt suggestion's lifecycle; the engine lane owns it, and it outlives the chat's stream. */
+    internal val suggestion = ComposerSuggestion()
 
     fun update(change: (ChatState) -> ChatState) = mutableState.update(change)
 

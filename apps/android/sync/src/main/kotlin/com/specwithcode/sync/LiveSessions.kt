@@ -31,8 +31,12 @@ import com.specwithcode.wire.ThreadLaunchResult
 import com.specwithcode.wire.ThreadProjection
 import com.specwithcode.wire.ThreadShell
 import com.specwithcode.wire.ThreadMetadataUpdateCommand
+import com.specwithcode.wire.SearchThreadsInput
+import com.specwithcode.wire.SearchThreadsResult
+import com.specwithcode.wire.UserInputAnswer
 import com.specwithcode.wire.WireJson
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -59,6 +63,11 @@ internal class SessionHub(private val engine: LiveEngine) {
         val running: Boolean,
         val threadId: String?,
         val serverResolves: Boolean,
+        /** What the machine stores: the words, with the written voice note when it reads one. */
+        val text: String,
+        val origin: com.specwithcode.wire.SpokenOrigin?,
+        /** The chat whose suggestion this send hides, open or closed. */
+        val session: ChatSession?,
     )
 
     /** A message on its way, shown until the machine echoes it. */
@@ -71,11 +80,10 @@ internal class SessionHub(private val engine: LiveEngine) {
         val attachments: List<TranscriptAttachment> = emptyList(),
     )
 
-    private inner class Controller(val session: ChatSession) {
+    private inner class Controller(val session: ChatSession, val sync: ThreadSync = ThreadSync()) {
         val target: ChatTarget = session.id
         val environmentId: String = target.environmentId
         var threadId: String? = (target as? ChatTarget.Thread)?.thread?.threadId
-        val sync = ThreadSync()
         val restart = MutableStateFlow(0)
         var job: Job? = null
         val pending = mutableListOf<PendingMessage>()
@@ -87,8 +95,48 @@ internal class SessionHub(private val engine: LiveEngine) {
         /** The `coordinatorStart` id, reused when the call is retried. */
         val startCommandId: String = engine.newId()
 
-        /** The shell `updatedAt` last reported as seen. */
-        var visited: Instant? = null
+        /** Whether a visit was sent, and the `latestRunCompletedAt` it was for, so each finished run is visited once. */
+        var visitedRunKnown = false
+        var visitedRun: Instant? = null
+
+        /** The coordinator thread the project named when last read, so the chat follows a change of that name. */
+        var namedCoordinator: String? = null
+
+        /** A coordinator thread the machine did not have when subscribed; subscribed again once the shell shows it. */
+        var missingThread: String? = null
+
+        /** The stream stopped for a reason a resubscribe on this socket cannot fix; only a new socket retries it. */
+        var heldOn: RpcSocket? = null
+
+        /** When the current subscription started, by [LiveTiming.now], to throttle catch-ups on reopen. */
+        var subscribedAt: Long? = null
+
+        /** The thread list's `updatedAt` this chat last subscribed again to catch up with. */
+        var caughtUpTo: Instant? = null
+
+        /** Waits out the stale-thread grace before deciding the chat trails the list. */
+        var lagJob: Job? = null
+
+        /** What the machine's state looked like when last rendered, so a publish redraws only on a change. */
+        var renderedMeta: Any? = null
+
+        /** Persi or a project: the chat shows a coordinator thread. */
+        val isCoordinator: Boolean get() = target !is ChatTarget.Thread
+
+        /** The project the chat belongs to, once known. */
+        val projectId: String?
+            get() = when (val target = target) {
+                is ChatTarget.Aide -> target.project.projectId
+                is ChatTarget.Project -> target.project.projectId
+                is ChatTarget.Thread -> sync.projection?.thread?.projectId
+            }
+
+        fun cancel() {
+            job?.cancel()
+            job = null
+            lagJob?.cancel()
+            lagJob = null
+        }
 
         /** The shell row last rendered, so a shell change elsewhere on the machine skips this chat. */
         var renderedShellThread: ThreadShell? = null
@@ -111,16 +159,30 @@ internal class SessionHub(private val engine: LiveEngine) {
         val queuedCount: Int,
         val promptSuggestion: String?,
         val plan: PlanProgress?,
+        val labels: Map<String, String>,
     )
 
     private val controllers = HashMap<ChatTarget, Controller>()
+
+    /** Thread state of recently closed chats, least recently closed first, so reopening one resumes from its sequence. */
+    private val retained = LinkedHashMap<ChatTarget, ThreadSync>()
 
     // Following
 
     fun open(session: ChatSession) {
         engine.scope.launch {
-            if (controllers[session.id] != null) return@launch
-            val controller = Controller(session)
+            val existing = controllers[session.id]
+            if (existing != null && existing.session === session) {
+                // Opening a chat again catches it up, in case its stream stalled; not while its
+                // subscription is still loading or has only just started.
+                val started = existing.subscribedAt
+                if (existing.sync.isSynchronized && (started == null || engine.timing.now() - started >= engine.timing.resyncIntervalMillis)) {
+                    resync(existing)
+                }
+                return@launch
+            }
+            existing?.cancel()
+            val controller = Controller(session, retained.remove(session.id) ?: ThreadSync())
             controllers[session.id] = controller
             controller.job = launch { follow(controller) }
         }
@@ -131,8 +193,146 @@ internal class SessionHub(private val engine: LiveEngine) {
             val controller = controllers[session.id] ?: return@launch
             if (controller.session !== session) return@launch
             controllers.remove(session.id)
-            controller.job?.cancel()
+            controller.cancel()
+            // Kept so reopening resumes with `afterSequence` instead of downloading the thread again.
+            if (engine.machines[controller.environmentId] == null) return@launch
+            retained.remove(session.id)
+            retained[session.id] = controller.sync
+            while (retained.size > RETAINED_THREAD_LIMIT) retained.remove(retained.keys.first())
         }
+    }
+
+    /** Subscribes an open chat again on its machine's socket, resuming from the last sequence it applied. */
+    private fun resync(controller: Controller) {
+        val threadId = controller.threadId ?: return
+        if (controllers[controller.target] !== controller || isHeld(controller, threadId)) return
+        controller.heldOn = null
+        controller.restart.value += 1
+    }
+
+    /** Every open chat catches up, as when the app returns to the front with sockets that stayed open. */
+    fun resyncAll() {
+        for (controller in controllers.values.toList()) resync(controller)
+    }
+
+    /**
+     * Moves a chat to [threadId]: a coordinator the project now names, or the thread a send
+     * started. Clears every stop, then subscribes.
+     */
+    private fun bind(controller: Controller, threadId: String) {
+        controller.missingThread = null
+        controller.heldOn = null
+        controller.loadError = null
+        if (controller.threadId == threadId) return
+        controller.threadId = threadId
+        controller.caughtUpTo = null
+        controller.lagJob?.cancel()
+        controller.lagJob = null
+        controller.restart.value += 1
+    }
+
+    /** A stop that only a new socket, or the shell listing the thread, may lift. */
+    private fun isHeld(controller: Controller, threadId: String): Boolean {
+        if (controller.missingThread == threadId) return true
+        val held = controller.heldOn ?: return false
+        return held === engine.machines[controller.environmentId]?.connection?.socket?.value
+    }
+
+    /** A thread the shell no longer lists is gone; the chat does not loop on it. */
+    private fun isGone(controller: Controller, threadId: String): Boolean {
+        val entry = engine.machines[controller.environmentId] ?: return false
+        if (entry.snapshot == null) return false
+        return entry.thread(threadId) == null
+    }
+
+    /** A typed failure of the thread stream worth subscribing again for on the same socket. */
+    private fun isRetryable(error: ServerError, controller: Controller, threadId: String): Boolean {
+        when (error.kind) {
+            is ServerError.Kind.Authorization, ServerError.Kind.Defect, ServerError.Kind.Interrupted -> return false
+            else -> Unit
+        }
+        if (controller.missingThread == threadId) return false
+        return !isGone(controller, threadId)
+    }
+
+    /**
+     * A project's chat follows the coordinator thread the project names now, for example after the
+     * coordinator moved to a fresh thread. Only a change of the name counts: a send can bind to a
+     * new thread before the project names it, and must not be pulled back to the old one.
+     */
+    private fun followCoordinator(controller: Controller) {
+        if (!controller.isCoordinator) return
+        val current = controller.threadId ?: return
+        val entry = engine.machines[controller.environmentId] ?: return
+        val project = controller.projectId?.let { entry.project(it) } ?: return
+        val id = (CoordinatorRouting.resolve(project) as? CoordinatorRouting.Resolution.Known)?.threadId ?: return
+        if (id == controller.namedCoordinator) return
+        val previous = controller.namedCoordinator
+        controller.namedCoordinator = id
+        if (previous == null || id == current) return
+        bind(controller, id)
+    }
+
+    /** Subscribes again to a coordinator thread that was missing, once the shell shows it. */
+    private fun retryMissingCoordinator(controller: Controller) {
+        val missing = controller.missingThread ?: return
+        val entry = engine.machines[controller.environmentId] ?: return
+        val project = controller.projectId?.let { entry.project(it) } ?: return
+        val named = project.workspaceSettings?.coordinatorThreadId?.ifEmpty { null }
+        val target = named ?: missing
+        // The same missing thread is tried again only once the shell lists it.
+        if (target == missing && entry.thread(missing) == null) return
+        controller.missingThread = null
+        controller.heldOn = null
+        if (controller.threadId == target) controller.restart.value += 1 else bind(controller, target)
+    }
+
+    /**
+     * The thread list says the thread changed after what the open chat shows. Events can trail
+     * the list briefly, so after the stale-thread grace a chat still behind subscribes again,
+     * once per list value. This heals a stream that stalled on an open socket.
+     */
+    private fun checkBehind(controller: Controller) {
+        if (controller.lagJob != null || !isBehind(controller)) return
+        controller.lagJob = engine.scope.launch {
+            delay(engine.timing.staleThreadGraceMillis)
+            controller.lagJob = null
+            if (controllers[controller.target] !== controller || !isBehind(controller)) return@launch
+            val threadId = controller.threadId ?: return@launch
+            val listed = engine.machines[controller.environmentId]?.thread(threadId)?.updatedAt ?: return@launch
+            controller.caughtUpTo = listed
+            syncLog.log(Level.INFO, "Chat trails the thread list; subscribing again")
+            resync(controller)
+        }
+    }
+
+    private fun isBehind(controller: Controller): Boolean {
+        val threadId = controller.threadId ?: return false
+        val projection = controller.sync.projection ?: return false
+        val entry = engine.machines[controller.environmentId] ?: return false
+        if (!entry.online || !entry.shell.isSynchronized || isHeld(controller, threadId)) return false
+        val listed = entry.thread(threadId)?.updatedAt ?: return false
+        controller.caughtUpTo?.let { if (listed <= it) return false }
+        // A visit moves the thread's own `updatedAt` but not the projection's.
+        return listed > maxOf(projection.updatedAt, projection.thread.updatedAt)
+    }
+
+    /** After every publish: coordinator moves, missing coordinators, stalled streams, visits and machine state. */
+    fun published() {
+        for (controller in controllers.values.toList()) {
+            if (controller.threadId != null) {
+                retryMissingCoordinator(controller)
+                followCoordinator(controller)
+                checkBehind(controller)
+            }
+            if (controller.renderedMeta != metaKey(controller)) render(controller)
+        }
+    }
+
+    /** The machine state a chat's header and composer read. */
+    private fun metaKey(controller: Controller): Any {
+        val entry = engine.machines[controller.environmentId] ?: return "unknown"
+        return listOf(entry.online, entry.isSettling(engine.timing.now()), engine.displayName(entry), entry.lastSeenAt, entry.record.enabled, entry.status.state, engine.canOperate(entry))
     }
 
     private suspend fun follow(controller: Controller) {
@@ -154,6 +354,11 @@ internal class SessionHub(private val engine: LiveEngine) {
                 return@collectLatest
             }
             controller.threadId = threadId
+            // Stopped for good on this socket (authorization, a defect, a gone thread): wait for the next.
+            if (isHeld(controller, threadId)) {
+                render(controller)
+                return@collectLatest
+            }
             followThread(controller, entry, socket, threadId)
         }
     }
@@ -173,7 +378,7 @@ internal class SessionHub(private val engine: LiveEngine) {
         }
         controller.loadError = null
         return when (val resolution = CoordinatorRouting.resolve(project)) {
-            is CoordinatorRouting.Resolution.Known -> resolution.threadId
+            is CoordinatorRouting.Resolution.Known -> resolution.threadId.also { controller.namedCoordinator = it }
             is CoordinatorRouting.Resolution.NeedsStart -> {
                 if (!controller.session.startsCoordinator) {
                     controller.waitingForFirstSend = true
@@ -199,11 +404,15 @@ internal class SessionHub(private val engine: LiveEngine) {
     /** HTTP snapshot, then `subscribeThread` from its sequence; resubscribes with backoff on the same socket. */
     private suspend fun followThread(controller: Controller, entry: LiveEngine.MachineEntry, socket: RpcSocket, threadId: String) {
         controller.waitingForFirstSend = false
+        controller.subscribedAt = engine.timing.now()
         // Without the server's completion marker a resumed stream never says `synchronized`.
         val marker = entry.config?.threadResumeCompletionMarker == true
+        // A held projection of this thread (a reopened chat, a resync) resumes from its sequence
+        // instead of downloading the thread again.
+        val held = controller.sync.threadId == threadId && controller.sync.hasProjection
         controller.sync.begin(threadId, awaitsMarker = marker)
         render(controller)
-        seedThread(controller, entry, threadId)
+        if (!held) seedThread(controller, entry, threadId)
         var failures = 0
         while (true) {
             try {
@@ -229,14 +438,31 @@ internal class SessionHub(private val engine: LiveEngine) {
                 syncLog.log(Level.INFO, "Thread stream ended for $threadId: ${e.message}")
                 // A revoked pairing leaves the socket open: check the token before resubscribing.
                 engine.verifyAfterFailure(entry, e)
-                if (e is ServerError && !controller.sync.hasProjection) {
-                    controller.loadError = e.message
+                if (e is ServerError) {
+                    // A coordinator that does not exist yet appears once a message starts it.
+                    if (controller.isCoordinator && entry.thread(threadId) == null && controller.threadId == threadId) {
+                        controller.missingThread = threadId
+                    }
+                    // A coordinator that does not exist yet is an empty conversation; any other
+                    // thread that never loaded says so.
+                    if (!controller.sync.hasProjection && controller.missingThread != threadId) controller.loadError = e.message
                     render(controller)
+                    if (!isRetryable(e, controller, threadId)) {
+                        controller.heldOn = socket
+                        render(controller)
+                        return
+                    }
                 }
             }
             if (entry.connection.socket.value !== socket) return
+            // A thread the shell no longer lists is not subscribed again on this socket.
+            if (isGone(controller, threadId)) {
+                controller.heldOn = socket
+                render(controller)
+                return
+            }
+            delay(engine.timing.resubscribeDelay(failures))
             failures += 1
-            delay(minOf(30_000L, 1_000L shl minOf(failures, 5)))
             if (entry.connection.socket.value !== socket) return
             controller.sync.begin(threadId, awaitsMarker = marker)
         }
@@ -332,9 +558,13 @@ internal class SessionHub(private val engine: LiveEngine) {
 
     fun shellChanged(environmentId: String) {
         val entry = engine.machines[environmentId]
-        for (controller in controllers.values) {
+        for (controller in controllers.values.toList()) {
             if (controller.environmentId != environmentId) continue
             if (controller.threadId == null && !controller.waitingForFirstSend) controller.restart.value += 1
+            if (controller.threadId != null) {
+                retryMissingCoordinator(controller)
+                followCoordinator(controller)
+            }
             // A chat reads only its own thread's shell row; other threads' changes leave it as is.
             val threadId = controller.threadId
             if (threadId != null && controller.renderedShellKnown && entry?.thread(threadId) === controller.renderedShellThread &&
@@ -351,6 +581,7 @@ internal class SessionHub(private val engine: LiveEngine) {
     }
 
     fun machineRemoved(environmentId: String) {
+        retained.keys.removeAll { it.environmentId == environmentId }
         for (controller in controllers.values.filter { it.environmentId == environmentId }) {
             controller.job?.cancel()
             controller.loadError = SyncError.UnknownMachine.message
@@ -369,6 +600,12 @@ internal class SessionHub(private val engine: LiveEngine) {
         return entry.project(projectId)?.workspaceSettings?.coordinatorModelSelection
     }
 
+    /** The project a chat's header and composer read: its own, or its thread's. */
+    private fun projectOf(controller: Controller, entry: LiveEngine.MachineEntry): com.specwithcode.wire.ProjectShell? {
+        val id = controller.projectId ?: controller.threadId?.let { entry.thread(it) }?.projectId ?: return null
+        return entry.project(id)
+    }
+
     private fun render(controller: Controller) {
         val entry = engine.machines[controller.environmentId]
         val projection = controller.sync.projection
@@ -376,12 +613,18 @@ internal class SessionHub(private val engine: LiveEngine) {
         val online = entry?.online == true
         val mode = entry?.settings?.promptSuggestions ?: "all"
         val derived = projection?.let { derive(controller, it, mode) }
+        controller.renderedMeta = metaKey(controller)
+        // A new run's suggestion replaces the last; a sent one stays hidden until the next run.
+        if (projection != null) controller.session.suggestion.update(projection.latestRun?.id, derived?.promptSuggestion)
+        val name = entry?.let { engine.displayName(it) }
+        val project = entry?.let { projectOf(controller, it) }
+        val projectTitle = project?.displayTitle?.trim()?.ifEmpty { null }
         val rows = (derived?.rows ?: emptyList()) +
             controller.pending.map { TranscriptRow("pending:${it.messageId}", TranscriptRow.Kind.User(it.text, UserMessageState.Sending, it.attachments)) }
         val shellThread = controller.threadId?.let { entry?.thread(it) }
         controller.renderedShellThread = shellThread
         controller.renderedShellKnown = controller.threadId != null
-        val loaded = projection != null || controller.waitingForFirstSend || controller.loadError != null
+        val loaded = projection != null || controller.waitingForFirstSend || controller.loadError != null || controller.missingThread != null
         val history = controller.sync.history
         // A coordinator's model: the project's saved choice, else the model its thread runs.
         val projectSelection = coordinatorSelection(controller, entry)
@@ -389,23 +632,34 @@ internal class SessionHub(private val engine: LiveEngine) {
         val coordinatorModel = if (controller.target is ChatTarget.Thread || entry == null) {
             null
         } else {
-            (projectSelection ?: shellThread?.modelSelection)?.let { engine.modelName(it, entry) }
+            (projectSelection ?: shellThread?.modelSelection ?: project?.let { engine.inheritedCoordinatorModel(entry, it) })
+                ?.let { engine.modelName(it, entry) }
         }
         controller.session.update { state ->
             state.copy(
                 title = if (controller.target is ChatTarget.Thread) {
-                    (projection?.thread?.title ?: shellThread?.title)?.trim()?.ifEmpty { null } ?: state.title
+                    (projection?.thread?.title ?: shellThread?.title)?.trim()?.ifEmpty { null }?.let(ThreadTitle::shown) ?: state.title
                 } else {
-                    state.title
+                    // A coordinator chat keeps its project's title, renamed or not.
+                    projectTitle ?: state.title
                 },
+                subtitle = when {
+                    name == null -> state.subtitle
+                    controller.target !is ChatTarget.Thread -> "Coordinator · $name"
+                    projectTitle != null -> ChatSession.threadSubtitle(projectTitle, name, project?.isPersonal == true)
+                    else -> state.subtitle
+                },
+                projectTitle = if (controller.target is ChatTarget.Thread) projectTitle ?: state.projectTitle else state.projectTitle,
+                machineLastSeenAt = entry?.lastSeenAt,
+                machineSettling = entry?.isSettling(engine.timing.now()) == true,
                 rows = rows,
                 isLoaded = state.isLoaded || loaded,
                 isStale = !online || (projection != null && !controller.sync.isSynchronized),
                 isRunning = derived?.isRunning ?: false,
                 queuedCount = derived?.queuedCount ?: 0,
-                promptSuggestion = derived?.promptSuggestion,
+                promptSuggestion = controller.session.suggestion.visible,
                 plan = derived?.plan,
-                machineLabel = entry?.let { MachineNickname.shortName(it.label) } ?: state.machineLabel,
+                machineLabel = name ?: state.machineLabel,
                 machineOnline = online,
                 sendBlockedReason = blockedReason(controller.target),
                 loadError = if (projection != null) null else controller.loadError,
@@ -423,14 +677,19 @@ internal class SessionHub(private val engine: LiveEngine) {
     }
 
     private fun derive(controller: Controller, projection: ThreadProjection, mode: String): Derived {
+        val labels = machineLabels()
         controller.derived?.let {
-            if (it.projection === projection && it.environmentId == controller.environmentId && it.mode == mode) return it
+            if (it.projection === projection && it.environmentId == controller.environmentId && it.mode == mode && it.labels == labels) return it
         }
+        val fleet = engine.fleetNames
+        val nicknames = engine.fleetNicknames
+        val resolver: (String) -> String = { id -> labels[id] ?: MachineNickname.resolve(id, fleet[id].orEmpty(), nicknames) }
         return Derived(
             projection = projection,
             environmentId = controller.environmentId,
             mode = mode,
-            rows = TranscriptMapper.rows(projection, controller.environmentId),
+            labels = labels,
+            rows = TranscriptMapper.rows(projection, controller.environmentId, resolver),
             isRunning = TranscriptMapper.isRunning(projection),
             queuedCount = TranscriptMapper.queuedCount(projection),
             promptSuggestion = TranscriptMapper.promptSuggestion(projection, mode),
@@ -438,14 +697,25 @@ internal class SessionHub(private val engine: LiveEngine) {
         ).also { controller.derived = it }
     }
 
-    /** Tells the machine the open thread was seen, once per shell update. */
+    /** Each paired machine's display name by environment id, for routed messages. */
+    private fun machineLabels(): Map<String, String> {
+        val nicknames = engine.fleetNicknames
+        return engine.machines.mapValues { (_, entry) -> engine.displayName(entry, nicknames) }
+    }
+
+    /** Marks an open thread read once per finished run, like the web app does on view. */
     private fun markVisited(controller: Controller, entry: LiveEngine.MachineEntry?) {
         val threadId = controller.threadId ?: return
         val thread = entry?.thread(threadId) ?: return
-        if (!entry.online || !thread.isUnread || controller.visited == thread.updatedAt) return
-        controller.visited = thread.updatedAt
+        if (!entry.online || !engine.canOperate(entry) || !thread.isUnread) return
+        val run = thread.latestRunCompletedAt
+        if (controller.visitedRunKnown && controller.visitedRun == run) return
+        controller.visitedRunKnown = true
+        controller.visitedRun = run
+        // A server-clock watermark, never the phone's clock, which may run ahead of the machine.
+        val visitedAt = maxOf(thread.updatedAt, run ?: thread.updatedAt)
         engine.scope.launch {
-            runCatching { dispatch(OrchestrationCommand.visit(engine.newId(), threadId, thread.updatedAt), controller.environmentId) }
+            runCatching { dispatch(OrchestrationCommand.visit(engine.newId(), threadId, visitedAt), controller.environmentId) }
         }
     }
 
@@ -470,60 +740,122 @@ internal class SessionHub(private val engine: LiveEngine) {
         }
     }
 
-    /** Why the composer is off, when it is. */
-    private fun blockedReason(target: ChatTarget): String? {
-        val entry = engine.machines[target.environmentId] ?: return SyncError.UnknownMachine.message
-        if (!entry.record.enabled) return "Turn on the connection to ${MachineNickname.shortName(entry.label)} to send messages."
+    /** Why nothing can be sent to the machine at all: switched off, paired again or too old. */
+    private fun machineBlock(entry: LiveEngine.MachineEntry): String? {
+        val name = engine.displayName(entry)
+        if (!entry.record.enabled) return "Turn on the connection to $name to send messages."
         return when (entry.status.state) {
-            MachineConnection.State.NEEDS_REPAIR -> "Pair ${MachineNickname.shortName(entry.label)} again to send messages."
-            MachineConnection.State.UNSUPPORTED -> "Update Persi to send messages to ${MachineNickname.shortName(entry.label)}."
+            MachineConnection.State.NEEDS_REPAIR -> "Pair $name again to send messages."
+            MachineConnection.State.UNSUPPORTED -> "Update Persi to send messages to $name."
             else -> null
         }
     }
 
+    /**
+     * Why the composer is off, when it is. Port of the iOS `blockedReason`, in its order, after
+     * the machine's own blocks. [offline] false leaves the machine being offline to the send,
+     * which waits a moment for it.
+     */
+    private fun blockedReason(target: ChatTarget, offline: Boolean = true): String? {
+        val entry = engine.machines[target.environmentId] ?: return SyncError.UnknownMachine.message
+        machineBlock(entry)?.let { return it }
+        val controller = controllers[target]
+        val projection = controller?.sync?.projection
+        val threadId = (target as? ChatTarget.Thread)?.thread?.threadId
+        val shell = (controller?.threadId ?: threadId)?.let { entry.thread(it) }
+        if (threadId != null) {
+            // The shell drops a deleted thread at once, so the projection is what still knows.
+            if (projection?.thread?.deletedAt != null) return DELETED_REASON
+            if (projection?.thread?.movedTo?.isHandoff == true) return HANDED_OFF_REASON
+            handoffBlock(entry.thread(threadId))?.let { return it }
+        }
+        if (offline && !entry.online) return SyncError.MachineOffline(engine.displayName(entry)).message
+        if (!engine.canOperate(entry)) return COMPOSER_READ_ONLY_REASON
+        val project = (controller?.projectId ?: (target as? ChatTarget.Aide)?.project?.projectId ?: (target as? ChatTarget.Project)?.project?.projectId
+            ?: shell?.projectId)?.let { entry.project(it) }
+        if (project != null) {
+            if (project.isArchived) return "This project is archived."
+            if (threadId == null && project.isPaused) return "This project is paused. Resume it to send messages."
+        }
+        if (threadId != null) {
+            val archived = shell?.isArchived ?: (projection?.thread?.archivedAt != null)
+            if (archived) return "This thread is archived."
+        }
+        return null
+    }
+
     // Commands
 
-    suspend fun send(text: String, images: List<OutgoingImage>, target: ChatTarget, modelSelection: ModelSelection? = null) {
-        val clean = text.trim()
-        if (clean.isEmpty() && images.isEmpty()) throw SyncError.EmptyMessage
+    /**
+     * The ids a send carries to the machine. An utterance keeps its own, so a second delivery of
+     * it is the same command there and runs once.
+     */
+    internal fun sendIds(utteranceId: String?): Pair<String, String> {
+        val key = utteranceId?.let { runCatching { java.util.UUID.fromString(it) }.getOrNull() }?.toString()?.lowercase()
+            ?: return engine.newId() to engine.newId()
+        return "utterance-$key" to key
+    }
+
+    suspend fun send(
+        text: String,
+        images: List<OutgoingImage>,
+        target: ChatTarget,
+        modelSelection: ModelSelection? = null,
+        utteranceId: String? = null,
+        spoken: SpokenSend? = null,
+    ) {
+        val words = text.trim()
+        if (words.isEmpty() && images.isEmpty()) throw SyncError.EmptyMessage
         PhotoLimits.check(images)
-        val messageId = engine.newId()
-        val commandId = engine.newId()
+        val (commandId, messageId) = sendIds(utteranceId)
+        val sendId = engine.newId()
         val prepared = withContext(engine.engineDispatcher) {
-            blockedReason(target)?.let { throw SyncError.SendBlocked(it) }
+            blockedReason(target, offline = false)?.let { throw SyncError.SendBlocked(it) }
+            // Said again, an utterance shows no second "sending" row: the machine may hold the first.
+            val again = utteranceId?.let { !engine.attemptedUtterances.add(it) } ?: false
+            val entry = engine.machines[target.environmentId]
+            val descriptor = entry?.status?.descriptor ?: entry?.config?.environment
+            // Words said aloud go alone, with where they were said beside them, only to a
+            // coordinator on a machine that knows it; anything else carries the written note (1886).
+            val origin = if (target !is ChatTarget.Thread && SpokenSend.understood(descriptor?.capabilities)) spoken?.origin else null
+            val body = if (origin == null) spoken?.written(words) ?: words else words
             val controller = controllers[target]
             val projection = controller?.sync?.projection
             val known = if (target is ChatTarget.Thread) null else {
                 projection?.let { TranscriptMapper.receivedUserMessages(it).map { m -> m.messageId }.toSet() } ?: emptySet()
             }
+            val session = controller?.session ?: engine.model.cachedSession(target)
+            session?.suggestion?.begin(sendId)
+            session?.update { state -> state.copy(lastError = null, promptSuggestion = session.suggestion.visible) }
             controller?.let {
-                it.pending += PendingMessage(messageId, clean, known, images.map { image -> image.transcriptAttachment })
-                it.session.update { state -> state.copy(lastError = null) }
+                if (!again) it.pending += PendingMessage(messageId, body, known, images.map { image -> image.transcriptAttachment })
                 render(it)
             }
-            val entry = engine.machines[target.environmentId]
-            val descriptor = entry?.status?.descriptor ?: entry?.config?.environment
             Prepared(
                 controller,
                 projection?.activeRun != null,
                 (target as? ChatTarget.Thread)?.thread?.threadId,
                 descriptor?.capabilities?.serverResolvedCommandContext == true,
+                body,
+                origin,
+                session,
             )
         }
-        val (controller, running, threadId, serverResolves) = prepared
+        val controller = prepared.controller
         try {
             // Staged once, before the send's own retries, so a retried send reuses the same ids.
             val attachments = upload(images, target.environmentId)
+            val threadId = prepared.threadId
             if (threadId != null) {
                 val command = MessageDispatchCommand(
                     commandId = commandId,
                     threadId = threadId,
                     messageId = messageId,
-                    text = clean,
+                    text = prepared.text,
                     // A server that resolves command context picks the mode from its own state
                     // (client-runtime commands.ts); older servers get the local guess.
-                    dispatchMode = if (running && !serverResolves) DispatchMode.QueueAfterActive else DispatchMode.StartImmediately,
-                    deliveryIntent = if (serverResolves) DeliveryIntent.Auto else null,
+                    dispatchMode = if (prepared.running && !prepared.serverResolves) DispatchMode.QueueAfterActive else DispatchMode.StartImmediately,
+                    deliveryIntent = if (prepared.serverResolves) DeliveryIntent.Auto else null,
                     modelSelection = modelSelection,
                     attachments = attachments,
                 )
@@ -533,22 +865,28 @@ internal class SessionHub(private val engine: LiveEngine) {
                 val result = withRetry(target.environmentId) { socket ->
                     socket.call(
                         RpcMethod.CoordinatorSend,
-                        CoordinatorSendInput(projectId, commandId, clean, attachments = attachments.ifEmpty { null }),
+                        CoordinatorSendInput(projectId, commandId, prepared.text, attachments = attachments.ifEmpty { null }, spoken = prepared.origin),
                         CoordinatorSendInput.serializer(),
                         CoordinatorResult.serializer(),
                     )
                 }
-                withContext(engine.engineDispatcher) {
-                    if (controller != null && controller.threadId == null) {
-                        controller.threadId = result.threadId
-                        controller.restart.value += 1
-                    }
+                // The chat follows the thread the send went to, also when the project still names another.
+                withContext(engine.engineDispatcher) { controllers[target]?.let { bind(it, result.threadId) } }
+            }
+            withContext(engine.engineDispatcher) {
+                prepared.session?.let { session ->
+                    session.suggestion.finish(sendId, accepted = true)
+                    session.update { it.copy(promptSuggestion = session.suggestion.visible) }
                 }
             }
         } catch (e: Exception) {
             val error = SyncError.wrap(e)
-            withContext(engine.engineDispatcher) {
-                controller?.let {
+            withContext(NonCancellable + engine.engineDispatcher) {
+                prepared.session?.let { session ->
+                    session.suggestion.finish(sendId, accepted = false)
+                    session.update { it.copy(promptSuggestion = session.suggestion.visible, lastError = error.message) }
+                }
+                (controllers[target] ?: controller)?.let {
                     it.pending.removeAll { p -> p.messageId == messageId }
                     it.session.update { state -> state.copy(lastError = error.message) }
                     render(it)
@@ -556,6 +894,33 @@ internal class SessionHub(private val engine: LiveEngine) {
             }
             throw error
         }
+    }
+
+    /**
+     * Sends a recorded voice or video memo for the machine to answer (1810). With the person's
+     * consent, `attachments.createUploadUrl` names it, the bytes go to the signed URL, and the
+     * upload's reply carries the machine's answer and the request it heard.
+     */
+    suspend fun analyzeRecording(data: ByteArray, mime: String, target: ChatTarget, consent: Boolean): RecordingAnalysis {
+        if (!consent) throw SyncError.SendBlocked("Allow the recording to be sent first.")
+        val entry = withContext(engine.engineDispatcher) { engine.machines[target.environmentId] } ?: throw SyncError.UnknownMachine
+        val video = mime.startsWith("video/")
+        val payload = JsonObject(
+            mapOf(
+                "type" to JsonPrimitive(if (video) "video" else "audio"),
+                "consent" to JsonPrimitive(true),
+                "name" to JsonPrimitive(if (video) "memo.mov" else "memo.m4a"),
+                "mimeType" to JsonPrimitive(mime),
+                "sizeBytes" to JsonPrimitive(data.size),
+            ),
+        )
+        val response = withRetry(target.environmentId) { socket ->
+            val fields = socket.call(RpcMethod.AttachmentsCreateUploadUrl.tag, payload) as? JsonObject
+            val relativeUrl = fields?.string("relativeUrl") ?: throw TransportException.InvalidResponse("upload ticket")
+            val route = entry.connection.routeOf(socket) ?: throw TransportException.Closed()
+            entry.connection.uploadSigned(data, mime, relativeUrl, route)
+        }
+        return RecordingAnalysis.decode(response)
     }
 
     /**
@@ -629,16 +994,64 @@ internal class SessionHub(private val engine: LiveEngine) {
     }
 
     suspend fun respond(requestId: String, target: ChatTarget, decision: ApprovalDecision) {
-        val threadId = withContext(engine.engineDispatcher) { threadIdFor(target) } ?: throw SyncError.RequestGone
+        val (threadId, isQuestion) = withContext(engine.engineDispatcher) {
+            val entry = engine.machines[target.environmentId] ?: throw SyncError.UnknownMachine
+            if (!engine.canOperate(entry)) throw SyncError.SendBlocked(COMPOSER_READ_ONLY_REASON)
+            val threadId = threadIdFor(target) ?: throw SyncError.RequestGone
+            // A question takes accept or cancel; the approval words map onto those.
+            threadId to (controllers[target]?.sync?.projection?.runtimeRequest(requestId)?.kind?.isUserInput == true)
+        }
         val wire = when (decision) {
             ApprovalDecision.Approve -> ProviderApprovalDecision.Accept
-            ApprovalDecision.ApproveForSession -> ProviderApprovalDecision.AcceptForSession
-            ApprovalDecision.ApproveAlways -> ProviderApprovalDecision.AcceptAlways
-            ApprovalDecision.Deny -> ProviderApprovalDecision.Decline
+            ApprovalDecision.ApproveForSession -> if (isQuestion) ProviderApprovalDecision.Accept else ProviderApprovalDecision.AcceptForSession
+            ApprovalDecision.ApproveAlways -> if (isQuestion) ProviderApprovalDecision.Accept else ProviderApprovalDecision.AcceptAlways
+            ApprovalDecision.Deny -> if (isQuestion) ProviderApprovalDecision.Cancel else ProviderApprovalDecision.Decline
             ApprovalDecision.Cancel -> ProviderApprovalDecision.Cancel
         }
         val command = RuntimeRequestRespondCommand(engine.newId(), threadId, requestId, decision = wire)
         dispatch(OrchestrationCommand.RuntimeRequestRespond(command), target.environmentId)
+    }
+
+    /** Answers a question card's questions, by question id, on the thread that asked. */
+    suspend fun answerQuestions(answers: Map<String, UserInputAnswer>, requestId: String, target: ChatTarget) {
+        val threadId = withContext(engine.engineDispatcher) {
+            val entry = engine.machines[target.environmentId] ?: throw SyncError.RequestGone
+            val threadId = threadIdFor(target) ?: throw SyncError.RequestGone
+            if (!engine.canOperate(entry)) throw SyncError.SendBlocked(COMPOSER_READ_ONLY_REASON)
+            threadId
+        }
+        val command = RuntimeRequestRespondCommand(engine.newId(), threadId, requestId, answers = answers)
+        dispatch(OrchestrationCommand.RuntimeRequestRespond(command), target.environmentId)
+    }
+
+    /**
+     * One request per online machine, side by side; a machine that is offline, refuses or runs a
+     * build without the method adds nothing. Each match is keyed by the machine that answered,
+     * so it can only name that machine's threads.
+     */
+    suspend fun searchThreadContent(text: String): List<ThreadContentMatch> {
+        val query = SearchThreadsInput.query(text) ?: return emptyList()
+        val online = withContext(engine.engineDispatcher) {
+            engine.machines.values.filter { it.record.enabled && it.online }.map { it.environmentId }
+        }
+        val payload = WireJson.encodeToJsonElement(SearchThreadsInput.serializer(), SearchThreadsInput(query))
+        return kotlinx.coroutines.supervisorScope {
+            online.map { environmentId ->
+                async {
+                    try {
+                        val result = withRetry(environmentId) { socket ->
+                            WireJson.decodeFromJsonElement(SearchThreadsResult.serializer(), socket.call(RpcMethod.OrchestrationSearchThreads.tag, payload))
+                        }
+                        result.matches.map { ThreadContentMatch(ThreadRef(environmentId, it.threadId), it.snippet, it.messageCreatedAt) }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        syncLog.log(Level.INFO, "Thread search unavailable on $environmentId: ${e.message}")
+                        emptyList()
+                    }
+                }
+            }.awaitAll().flatten()
+        }
     }
 
     suspend fun answerAccess(request: AccessRequestRow, target: ChatTarget, answer: AccessAnswer) {
@@ -665,8 +1078,10 @@ internal class SessionHub(private val engine: LiveEngine) {
             ThreadAction.MarkUnread -> {
                 // An open chat would otherwise mark it read again right away.
                 withContext(engine.engineDispatcher) {
-                    val controller = controllers[ChatTarget.Thread(thread)]
-                    controller?.visited = engine.machines[thread.environmentId]?.thread(id)?.updatedAt?.plusSeconds(1)
+                    controllers[ChatTarget.Thread(thread)]?.let { controller ->
+                        controller.visitedRunKnown = true
+                        controller.visitedRun = engine.machines[thread.environmentId]?.thread(id)?.latestRunCompletedAt
+                    }
                 }
                 OrchestrationCommand.ThreadMarkUnread(commandId, id)
             }
@@ -688,7 +1103,9 @@ internal class SessionHub(private val engine: LiveEngine) {
             )
         }
         withContext(engine.engineDispatcher) {
-            blockedReason(ChatTarget.Thread(thread))?.let { throw SyncError.SendBlocked(it) }
+            val entry = engine.machines[thread.environmentId] ?: throw SyncError.UnknownMachine
+            machineBlock(entry)?.let { throw SyncError.SendBlocked(it) }
+            if (!engine.canOperate(entry)) throw SyncError.SendBlocked(COMPOSER_READ_ONLY_REASON)
         }
         dispatch(command, thread.environmentId)
     }
@@ -699,7 +1116,8 @@ internal class SessionHub(private val engine: LiveEngine) {
         val env = request.project.environmentId
         val selection = withContext(engine.engineDispatcher) {
             val entry = engine.machines[env] ?: throw SyncError.UnknownMachine
-            blockedReason(ChatTarget.Project(request.project))?.let { throw SyncError.SendBlocked(it) }
+            machineBlock(entry)?.let { throw SyncError.SendBlocked(it) }
+            if (!engine.canOperate(entry)) throw SyncError.SendBlocked(COMPOSER_READ_ONLY_REASON)
             val project = entry.project(request.project.projectId) ?: throw SyncError.ProjectNotFound
             request.model?.let { ModelSelection(it.instanceId, it.model, request.options.ifEmpty { null }) }
                 ?: project.defaultModelSelection
@@ -782,9 +1200,9 @@ internal class SessionHub(private val engine: LiveEngine) {
                 }
                 val transient = e is TransportException.Closed || e is TransportException.TimedOut ||
                     e is TransportException.Unreachable || (e is ServerError && e.kind == ServerError.Kind.Interrupted)
-                if (!transient || attempt >= 2) throw SyncError.wrap(e)
+                if (!transient || attempt >= engine.timing.retryLimit) throw SyncError.wrap(e)
                 attempt += 1
-                delay(500L * attempt)
+                delay(engine.timing.retryDelayMillis)
             }
         }
     }
@@ -792,10 +1210,11 @@ internal class SessionHub(private val engine: LiveEngine) {
     internal suspend fun awaitSocket(environmentId: String): RpcSocket {
         val entry = withContext(engine.engineDispatcher) { engine.machines[environmentId] } ?: throw SyncError.UnknownMachine
         entry.connection.socket.value?.let { return it }
-        if (!entry.record.enabled) throw SyncError.MachineOffline(MachineNickname.shortName(entry.label))
+        val name = withContext(engine.engineDispatcher) { engine.displayName(entry) }
+        if (!entry.record.enabled) throw SyncError.MachineOffline(name)
         entry.connection.networkChanged()
-        return withTimeoutOrNull(15_000) { entry.connection.socket.filterNotNull().first() }
-            ?: throw SyncError.MachineOffline(MachineNickname.shortName(entry.label))
+        return withTimeoutOrNull(engine.timing.socketWaitMillis) { entry.connection.socket.filterNotNull().first() }
+            ?: throw SyncError.MachineOffline(name)
     }
 }
 
@@ -815,3 +1234,32 @@ internal fun resolveRelative(httpBase: String, relative: String): String? {
 
 /** How long a thread link waits for one machine's archived threads. */
 private const val ARCHIVED_LOOKUP_MILLIS = 8_000L
+
+/** Closed chats whose thread state is kept so reopening resumes. */
+private const val RETAINED_THREAD_LIMIT = 8
+
+internal const val DELETED_REASON = "This thread was deleted."
+
+/** Why a pairing without `orchestration:operate` cannot send, in the iPhone's words. */
+internal const val COMPOSER_READ_ONLY_REASON = "This computer was paired without permission to make changes. Pair it again to send messages."
+
+/** A thread whose own messages match a search, as its machine reports it. */
+data class ThreadContentMatch(
+    val ref: ThreadRef,
+    /** Up to 240 characters around the match. */
+    val snippet: String,
+    val messageCreatedAt: Instant? = null,
+)
+
+/** What the machine made of a recorded memo: its answer, and the request it heard. */
+data class RecordingAnalysis(val answer: String, val request: String) {
+    companion object {
+        internal fun decode(bytes: ByteArray): RecordingAnalysis {
+            val fields = runCatching { WireJson.parseToJsonElement(bytes.decodeToString()) as? JsonObject }.getOrNull()
+            val answer = fields?.string("answer")
+            val request = fields?.string("request")
+            if (answer == null || request == null) throw SyncError.UnreadableAnswer
+            return RecordingAnalysis(answer, request)
+        }
+    }
+}

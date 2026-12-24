@@ -47,6 +47,7 @@ internal suspend fun LiveEngine.readProjectSettings(project: ProjectRef): Projec
         val settings = result.settings
         val shell = entry.project(project.projectId)
         val saved = settings.coordinatorModelSelection?.let { choice(it, entry) }
+        val inherited = if (settings.coordinatorModelSelection == null) shell?.let { inheritedCoordinatorModel(entry, it) } else null
         ProjectSettingsDraft(
             title = shell?.displayTitle.orEmpty(),
             goal = settings.goal,
@@ -57,6 +58,8 @@ internal suspend fun LiveEngine.readProjectSettings(project: ProjectRef): Projec
             revision = settings.revision,
             coordinatorChoices = if (canOperate(entry)) coordinatorChoices(entry, saved) else emptyList(),
             savedCoordinator = saved,
+            savedCoordinatorSelection = settings.coordinatorModelSelection,
+            inheritedCoordinatorSelection = inherited,
         )
     }
 }
@@ -70,7 +73,9 @@ internal suspend fun LiveEngine.writeProjectSettings(draft: ProjectSettingsDraft
     if (!allowed) throw SyncError.SendBlocked(READ_ONLY_REASON)
     val title = draft.title.trim()
     if (title.isEmpty()) throw SyncError.EmptyTitle
-    val picked = draft.pickedCoordinator?.takeIf { it != draft.savedCoordinator }
+    // The pick with its options; an older screen picks a model alone.
+    val picked = draft.pickedCoordinatorSelection
+        ?: draft.pickedCoordinator?.takeIf { it != draft.savedCoordinator }?.let { ModelSelection(it.instanceId, it.model) }
     val command = ProjectUpdateCommand(
         commandId = newId(),
         projectId = project.projectId,
@@ -79,7 +84,7 @@ internal suspend fun LiveEngine.writeProjectSettings(draft: ProjectSettingsDraft
             expectedRevision = draft.revision,
             goal = draft.goal,
             instructions = draft.instructions,
-            coordinatorModelSelection = picked?.let { Nullable.of(ModelSelection(it.instanceId, it.model)) },
+            coordinatorModelSelection = picked?.let { Nullable.of(it) },
             paused = draft.paused,
             archived = draft.archived,
         ),
@@ -94,6 +99,65 @@ internal suspend fun LiveEngine.writeProjectSettings(draft: ProjectSettingsDraft
         val latest = runCatching { readProjectSettings(project) }.getOrNull()
         throw SyncError.ProjectConflict(latest)
     }
+}
+
+/**
+ * Saves only the coordinator's model: the revision and the selection, nothing else of the draft.
+ * Needs the machine online and a pairing that may operate it.
+ */
+internal suspend fun LiveEngine.writeCoordinatorModel(draft: ProjectSettingsDraft, project: ProjectRef) {
+    withContext(engineDispatcher) {
+        val entry = machines[project.environmentId] ?: throw SyncError.UnknownMachine
+        if (!entry.online) throw SyncError.MachineOffline(displayName(entry))
+        if (!canOperate(entry)) throw SyncError.SendBlocked(READ_ONLY_REASON)
+    }
+    val selection = draft.pickedCoordinatorSelection ?: draft.pickedCoordinator?.let { ModelSelection(it.instanceId, it.model) } ?: return
+    val command = ProjectUpdateCommand(
+        commandId = newId(),
+        projectId = project.projectId,
+        workspaceSettings = WorkspacePatch(expectedRevision = draft.revision, coordinatorModelSelection = Nullable.of(selection)),
+    )
+    try {
+        sessions.withRetry(project.environmentId) { socket ->
+            socket.call(RpcMethod.ProjectsMutate, command, ProjectUpdateCommand.serializer(), ProjectShell.serializer())
+        }
+    } catch (e: SyncError) {
+        if (!isRevisionConflict(e)) throw e
+        val latest = runCatching { readProjectSettings(project) }.getOrNull()
+        throw SyncError.ProjectConflict(latest)
+    }
+}
+
+/**
+ * An explicit refresh reads the machine's catalog again (`server.getConfig`) before the
+ * project's settings: a workspace read alone cannot recover from an empty catalog at startup.
+ */
+internal suspend fun LiveEngine.reloadProjectCatalog(project: ProjectRef): ProjectSettingsDraft {
+    val entry = withContext(engineDispatcher) { machines[project.environmentId] } ?: throw SyncError.UnknownMachine
+    if (withContext(engineDispatcher) { canOperate(entry) }) {
+        val config = sessions.withRetry(project.environmentId) { socket ->
+            socket.call(RpcMethod.ServerGetConfig, EmptyInput(), EmptyInput.serializer(), com.specwithcode.wire.ServerConfig.serializer())
+        }
+        withContext(engineDispatcher) {
+            if (machines[project.environmentId] === entry && config.environment.environmentId == entry.environmentId) {
+                val changed = entry.config?.providers != config.providers
+                entry.config = entry.config?.copy(providers = config.providers) ?: config
+                entry.teamRules = config.teamRules
+                if (changed) schedulePublish()
+            }
+        }
+    }
+    return readProjectSettings(project)
+}
+
+/**
+ * With nothing saved, what a project's coordinator runs on: its coordinator thread's model, else
+ * the project's default. A saved choice takes priority over this; no provider is guessed.
+ */
+internal fun LiveEngine.inheritedCoordinatorModel(entry: LiveEngine.MachineEntry, project: ProjectShell): ModelSelection? {
+    val threads = (entry.snapshot ?: entry.cachedSnapshot)?.threads
+    val thread = threads?.firstOrNull { it.id == project.coordinatorThreadId && it.projectId == project.id }
+    return thread?.modelSelection ?: project.defaultModelSelection
 }
 
 /** `server.getSettings`: the machine's own settings, read fresh. */
@@ -155,9 +219,9 @@ private fun choice(selection: ModelSelection, entry: LiveEngine.MachineEntry): M
     return ModelChoice(selection.instanceId, providerName ?: selection.instanceId, selection.model, name)
 }
 
-/** The machine's ready models, with the saved one kept even when its provider is not ready. */
+/** The machine's ready models that can coordinate, with the saved one kept even when its provider is not ready. */
 private fun coordinatorChoices(entry: LiveEngine.MachineEntry, saved: ModelChoice?): List<ModelChoice> {
-    val ready = LiveEngine.modelChoices(entry.config)
+    val ready = ModelChoice.coordinators(entry.config?.providers ?: emptyList())
     if (saved == null || ready.any { it.instanceId == saved.instanceId && it.model == saved.model }) return ready
     return listOf(saved) + ready
 }
