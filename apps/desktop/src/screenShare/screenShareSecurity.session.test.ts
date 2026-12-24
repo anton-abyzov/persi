@@ -147,6 +147,36 @@ describe("a frame in flight when the banner stops counting is dropped (round 2)"
     expect(viewer.states.at(-1)?.phase).toBe("live");
     expect(viewer.frames).toEqual([]);
   });
+
+  it("a look refused because the banner is drawn again is not taken for a lock (2018)", async () => {
+    const r = rig();
+    const grab = deferred<{ kind: "locked" }>();
+    r.state.heldGrab = grab.promise;
+    const going = live(r, await makeDevice());
+    await vi.waitFor(() => expect(r.state.grabbed).toHaveLength(1));
+    r.state.bannerReady = false;
+    grab.resolve({ kind: "locked" });
+    const viewer = await going;
+    expect(viewer.states.map(({ phase }) => phase)).not.toContain("locked");
+    r.state.bannerReady = true;
+    r.state.grabs.push(frame("a"));
+    await r.advance(1_000);
+    await viewer.drain();
+    expect(viewer.frames).toHaveLength(1);
+  });
+
+  it("a machine that did lock meanwhile still says so", async () => {
+    const r = rig();
+    const grab = deferred<{ kind: "locked" }>();
+    r.state.heldGrab = grab.promise;
+    const going = live(r, await makeDevice());
+    await vi.waitFor(() => expect(r.state.grabbed).toHaveLength(1));
+    r.state.bannerReady = false;
+    r.state.lockState = "locked";
+    grab.resolve({ kind: "locked" });
+    const viewer = await going;
+    expect(viewer.states.at(-1)?.phase).toBe("locked");
+  });
 });
 
 describe("a banner counts once its page said it is ready (major 3)", () => {
