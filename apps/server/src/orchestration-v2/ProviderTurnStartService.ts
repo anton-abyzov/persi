@@ -1414,6 +1414,7 @@ export const layer: Layer.Layer<
             importHistoryInFork = importHistoryHeldByFork({
               handoffs: effectiveHandoffs,
               forkNativeId,
+              holdsOmitted: importFork,
               now: yield* DateTime.now,
             });
             const held = new Set(importHistoryInFork.map((handoff) => handoff.id));

@@ -86,6 +86,12 @@ export function withoutImportFork<T extends Pick<OrchestrationV2ProviderThread, 
 export function importHistoryHeldByFork(input: {
   readonly handoffs: ReadonlyArray<OrchestrationV2ContextHandoff>;
   readonly forkNativeId: string;
+  /**
+   * A real native fork copies the whole original, the items a budget left out
+   * of the handoff included. A session that only received the handoff's own
+   * messages (false) is not credited with the omitted ones.
+   */
+  readonly holdsOmitted: boolean;
   readonly now: DateTime.Utc;
 }): ReadonlyArray<OrchestrationV2ContextHandoff> {
   return input.handoffs
@@ -102,7 +108,7 @@ export function importHistoryHeldByFork(input: {
         status: "injected" as const,
         itemIds: [
           ...(handoff.history?.messages.map((message) => message.itemId) ?? []),
-          ...(handoff.history?.omittedItemIds ?? []),
+          ...(input.holdsOmitted ? (handoff.history?.omittedItemIds ?? []) : []),
         ],
       },
       updatedAt: input.now,

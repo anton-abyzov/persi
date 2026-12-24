@@ -19,22 +19,35 @@ export const ACCOUNT_OUTPUT_LIMITS = {
   tailChars: 2_048,
 };
 
-/** The redaction reads a bounded amount per call. */
+/** The redaction reads a bounded amount per call, and drops what is past it. */
 const REDACT_CHUNK = 8_192;
 
+/**
+ * Redacts whole lines only, several per call. A line longer than one call reads cannot be
+ * redacted whole, and cut in two it could show a token or a home path: it is replaced.
+ */
 const redact = (text: string, homeDir: string | null): string => {
   let out = "";
+  let batch = "";
+  const flushBatch = () => {
+    if (batch !== "") out += redactDiagnosticText(batch, homeDir);
+    batch = "";
+  };
   let start = 0;
   while (start < text.length) {
-    // Cut at a line end where one is near, so a token is not split between two calls.
-    let end = Math.min(start + REDACT_CHUNK, text.length);
-    if (end < text.length) {
-      const lineEnd = text.lastIndexOf("\n", end);
-      if (lineEnd > start) end = lineEnd + 1;
+    const lineEnd = text.indexOf("\n", start);
+    const end = lineEnd === -1 ? text.length : lineEnd + 1;
+    const length = end - start;
+    if (length > REDACT_CHUNK) {
+      flushBatch();
+      out += `[line of ${length} characters hidden]\n`;
+    } else {
+      if (batch.length + length > REDACT_CHUNK) flushBatch();
+      batch += text.slice(start, end);
     }
-    out += redactDiagnosticText(text.slice(start, end), homeDir);
     start = end;
   }
+  flushBatch();
   return out;
 };
 
@@ -125,7 +138,10 @@ export function makeAccountProcessOutput(input: {
     }
     let text = redact(raw, input.homeDir);
     if (fragment !== "") {
-      text += `${redact(dropLastWord(fragment), input.homeDir)}[line cut]\n`;
+      const kept = dropLastWord(fragment);
+      // A fragment too long to redact whole is hidden by `redact`, with its own newline.
+      const shown = redact(kept, input.homeDir);
+      text += kept.length > REDACT_CHUNK ? shown : `${shown}[line cut]\n`;
       hideLine = true;
     }
     if (dropped > 0) text += `\n[${dropped} bytes dropped]\n`;

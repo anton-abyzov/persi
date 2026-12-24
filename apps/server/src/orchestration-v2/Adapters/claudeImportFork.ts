@@ -164,12 +164,13 @@ function forkSpecificFailure(
   failureClass: string | undefined,
 ): boolean {
   const said = texts.filter((text): text is string => text !== undefined);
+  // An account limit or an API or network failure says nothing about the source, even
+  // when the same message also says the session could not be loaded.
+  if (failureClass === "usage_limit" || failureClass === "permission_error") return false;
+  if (said.some((text) => CLAUDE_TRANSIENT_ERROR.test(text))) return false;
   if (said.some((text) => CLAUDE_SESSION_ERROR.test(text))) return true;
-  // A started session or an account limit says nothing about the source.
-  if (started || failureClass === "usage_limit" || failureClass === "permission_error") {
-    return false;
-  }
-  return !said.some((text) => CLAUDE_TRANSIENT_ERROR.test(text));
+  // A session that started was forked.
+  return !started;
 }
 
 export type ClaudeImportForks = ReturnType<typeof makeClaudeImportForks>;

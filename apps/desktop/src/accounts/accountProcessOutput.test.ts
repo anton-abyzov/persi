@@ -113,4 +113,52 @@ describe("an account process's error output", () => {
       expect(written).not.toContain("its end");
     }
   });
+
+  it("hides a line too long to redact whole, in the file and in the trace end", async () => {
+    vi.useFakeTimers();
+    try {
+      const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "account-output-"));
+      dirs.push(dir);
+      const home = NodePath.join(dir, "home", "someone");
+      const filePath = NodePath.join(dir, "account-n6.stderr.log");
+      const output = makeAccountProcessOutput({ filePath, homeDir: home });
+      // The token and the home path each straddle the end of one redaction read.
+      output.write(`before\n${" ".repeat(8_189)}sk-`);
+      await vi.advanceTimersByTimeAsync(1_000);
+      output.write("syntheticexample123456\n");
+      output.write(`${" ".repeat(8_192 - home.length + 4)}${home}/project\nlast\n`);
+      const tail = output.tail();
+      const text = NodeFS.readFileSync(filePath, "utf8");
+      for (const written of [text, tail]) {
+        expect(written).toContain("characters hidden]\nlast");
+        expect(written).not.toContain("syntheticexample123456");
+        expect(written).not.toContain("sk-");
+        expect(written).not.toContain("someone");
+      }
+      expect(text).toContain("before\n[line of 8215 characters hidden]\n");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("hides a cut fragment that is too long to redact whole", () => {
+    const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "account-output-"));
+    dirs.push(dir);
+    const filePath = NodePath.join(dir, "account-n7.stderr.log");
+    const output = makeAccountProcessOutput({
+      filePath,
+      homeDir: null,
+      limits: { flushMs: 60_000, pendingBytes: 9_000 },
+    });
+    output.write(`${" ".repeat(8_189)}sk-syntheticexample123456 word `);
+    output.write(`${"x".repeat(2_000)} end\nnext line\n`);
+    const tail = output.tail();
+    const text = NodeFS.readFileSync(filePath, "utf8");
+    for (const written of [text, tail]) {
+      expect(written).toContain("characters hidden]\n");
+      expect(written).toContain("next line");
+      expect(written).not.toContain("syntheticexample123456");
+      expect(written).not.toContain(" end");
+    }
+  });
 });

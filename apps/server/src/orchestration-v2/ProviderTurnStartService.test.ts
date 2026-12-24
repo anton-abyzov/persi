@@ -3436,6 +3436,61 @@ it("marks only the importer's history as held by the fork", () => {
     { ...base, id: "manual", history: undefined },
   ] as unknown as ReadonlyArray<OrchestrationV2ThreadProjection["contextHandoffs"][number]>;
   expect(
-    importHistoryHeldByFork({ handoffs, forkNativeId: "fork", now }).map((handoff) => handoff.id),
+    importHistoryHeldByFork({ handoffs, forkNativeId: "fork", holdsOmitted: true, now }).map(
+      (handoff) => handoff.id,
+    ),
   ).toEqual(["imported-history"]);
+});
+
+it("does not credit a session that is not a fork with the history items left out", () => {
+  const now = DateTime.makeUnsafe("2026-12-24T12:00:00Z");
+  const providerThreadId = ProviderThreadId.make("thread");
+  const message = (itemId: string) => ({ itemId });
+  const handoff = (id: string, messages: ReadonlyArray<string>, omitted: ReadonlyArray<string>) =>
+    ({
+      id,
+      transferId: null,
+      fromProviderThreadIds: [],
+      toProviderThreadId: providerThreadId,
+      strategy: "manual_context",
+      status: "ready",
+      createdByProviderInstanceId: null,
+      history: {
+        messages: messages.map(message),
+        coverage: "",
+        omittedItems: omitted.length,
+        omittedItemIds: omitted,
+      },
+    }) as unknown as OrchestrationV2ThreadProjection["contextHandoffs"][number];
+  const inSession = (
+    handoffs: ReadonlyArray<OrchestrationV2ThreadProjection["contextHandoffs"][number]>,
+    pending: OrchestrationV2ThreadProjection["contextHandoffs"][number],
+  ) =>
+    importHistoryInSession({ handoffs, pending: [pending], providerThreadId, nativeId: "fresh" });
+  // 1. A fresh session received only A.
+  const first = {
+    ...handoff("first", ["A"], ["B"]),
+    delivery: { nativeThreadId: "fresh", status: "injected" as const, itemIds: ["A"] },
+  } as unknown as OrchestrationV2ThreadProjection["contextHandoffs"][number];
+  // 2. A replacement with A in its messages and B left out is covered, and held.
+  const second = handoff("second", ["A"], ["B"]);
+  expect(inSession([first, second], second)).toBe(true);
+  const [held] = importHistoryHeldByFork({
+    handoffs: [second],
+    forkNativeId: "fresh",
+    holdsOmitted: false,
+    now,
+  });
+  expect(held?.delivery?.itemIds).toEqual(["A"]);
+  // 3. A later handoff with both messages is still sent: B never reached the session.
+  const third = handoff("third", ["A", "B"], []);
+  expect(inSession([first, held!, third], third)).toBe(false);
+  // A real fork copies the whole original, B included.
+  const [forked] = importHistoryHeldByFork({
+    handoffs: [second],
+    forkNativeId: "fresh",
+    holdsOmitted: true,
+    now,
+  });
+  expect(inSession([first, forked!, third], third)).toBe(true);
 });
