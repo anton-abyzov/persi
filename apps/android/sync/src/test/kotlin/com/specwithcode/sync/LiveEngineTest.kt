@@ -1891,4 +1891,23 @@ class LiveEngineTest {
         assertFalse(refused.isSettling)
         assertEquals(MachineStatus.Offline, refused.status)
     }
+
+    @Test
+    fun reopeningAChatResumesInsteadOfRefetching() = runBlocking {
+        val (_, model) = start()
+        eventually { model.value.takeIf { it.recentThreads.isNotEmpty() } }
+        val session = model.session(ChatTarget.Thread(ThreadRef("env-1", "thr_1")))
+        model.openSession(session)
+        eventually { session.value.takeIf { it.isLoaded } }
+        eventually { payloads("orchestration.subscribeThread").firstOrNull() }
+        val fetched = requests.count { it.startsWith("GET /api/orchestration/threads/thr_1") }
+        model.closeSession(session)
+        model.openSession(session)
+        // The closed chat's projection was kept, so the stream resumes after it with no new fetch.
+        val resumed = eventually { payloads("orchestration.subscribeThread").takeIf { it.size >= 2 }?.last() }
+        assertNotNull(resumed["afterSequence"].int())
+        assertEquals(fetched, requests.count { it.startsWith("GET /api/orchestration/threads/thr_1") })
+        assertTrue(session.value.isLoaded)
+        model.closeSession(session)
+    }
 }
