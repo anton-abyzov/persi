@@ -87,6 +87,9 @@ internal class SessionHub(private val engine: LiveEngine) {
         val restart = MutableStateFlow(0)
         var job: Job? = null
         val pending = mutableListOf<PendingMessage>()
+
+        /** Echoes that already confirmed a pending message, so a redraw of the same projection never spends them again. */
+        val consumedEchoes = mutableSetOf<String>()
         var loadError: String? = null
 
         /** The coordinator does not exist yet and opening the chat must not create it. */
@@ -104,6 +107,12 @@ internal class SessionHub(private val engine: LiveEngine) {
 
         /** A coordinator thread the machine did not have when subscribed; subscribed again once the shell shows it. */
         var missingThread: String? = null
+
+        /**
+         * A thread stream is open right now. Synchronization alone is not enough: without the
+         * marker, `begin` reads a resumed thread as synchronized before any stream is open.
+         */
+        var streaming = false
 
         /** The stream stopped for a reason a resubscribe on this socket cannot fix; only a new socket retries it. */
         var heldOn: RpcSocket? = null
@@ -160,6 +169,8 @@ internal class SessionHub(private val engine: LiveEngine) {
         val promptSuggestion: String?,
         val plan: PlanProgress?,
         val labels: Map<String, String>,
+        val fleet: Map<String, String>,
+        val nicknames: Map<String, String>,
     )
 
     private val controllers = HashMap<ChatTarget, Controller>()
@@ -220,10 +231,15 @@ internal class SessionHub(private val engine: LiveEngine) {
      * started. Clears every stop, then subscribes.
      */
     private fun bind(controller: Controller, threadId: String) {
+        val stopped = controller.missingThread != null || controller.heldOn != null
         controller.missingThread = null
         controller.heldOn = null
         controller.loadError = null
-        if (controller.threadId == threadId) return
+        if (controller.threadId == threadId) {
+            // A stopped subscription of the same thread (a coordinator a send just created) starts again.
+            if (stopped) controller.restart.value += 1
+            return
+        }
         controller.threadId = threadId
         controller.caughtUpTo = null
         controller.lagJob?.cancel()
@@ -336,6 +352,8 @@ internal class SessionHub(private val engine: LiveEngine) {
             entry.online, entry.isSettling(engine.timing.now()), engine.displayName(entry), entry.lastSeenAt, entry.record.enabled, entry.status.state, engine.canOperate(entry),
             // Rows, the suggestion, model names and the project header read these too.
             entry.settings?.promptSuggestions, machineLabels(), entry.config?.providers, projectOf(controller, entry),
+            // Routed messages name machines the phone knows only from a roster too.
+            engine.fleetNames, engine.fleetNicknames,
         )
     }
 
@@ -384,10 +402,9 @@ internal class SessionHub(private val engine: LiveEngine) {
         return when (val resolution = CoordinatorRouting.resolve(project)) {
             is CoordinatorRouting.Resolution.Known -> resolution.threadId.also { controller.namedCoordinator = it }
             is CoordinatorRouting.Resolution.NeedsStart -> {
-                if (!controller.session.startsCoordinator) {
-                    controller.waitingForFirstSend = true
-                    return null
-                }
+                // Without starting it here (not asked to, or a pairing that may only read), the
+                // default thread is followed, so a coordinator another device creates appears, as on iPhone.
+                if (!controller.session.startsCoordinator || !engine.canOperate(entry)) return resolution.fallback
                 try {
                     socket.call(
                         RpcMethod.CoordinatorStart,
@@ -398,8 +415,9 @@ internal class SessionHub(private val engine: LiveEngine) {
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    controller.loadError = SyncError.wrap(e).message
-                    null
+                    // The default id still subscribes; a send creates it.
+                    syncLog.log(Level.INFO, "Coordinator start failed: ${e.message}")
+                    resolution.fallback
                 }
             }
         }
@@ -408,6 +426,7 @@ internal class SessionHub(private val engine: LiveEngine) {
     /** HTTP snapshot, then `subscribeThread` from its sequence; resubscribes with backoff on the same socket. */
     private suspend fun followThread(controller: Controller, entry: LiveEngine.MachineEntry, socket: RpcSocket, threadId: String) {
         controller.waitingForFirstSend = false
+        controller.streaming = false
         controller.subscribedAt = engine.timing.now()
         // Without the server's completion marker a resumed stream never says `synchronized`. Read
         // again per subscription: the config may land after the socket does.
@@ -434,6 +453,7 @@ internal class SessionHub(private val engine: LiveEngine) {
                     // One long turn is windowed too, as on the web; older rows page in below its start.
                     boundLongTurns = true,
                 )
+                controller.streaming = true
                 socket.stream(RpcMethod.SubscribeThread.tag, WireJson.encodeToJsonElement(SubscribeThreadInputSerializer, input)).collect { values ->
                     val update = controller.sync.apply(values)
                     if (update != null) {
@@ -443,10 +463,13 @@ internal class SessionHub(private val engine: LiveEngine) {
                         render(controller)
                     }
                 }
+                controller.streaming = false
                 ended = true
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                // Every end of the stream, typed or not, leaves the chat stale until it is open again.
+                controller.streaming = false
                 if (e !is ServerError) ended = true
                 syncLog.log(Level.INFO, "Thread stream ended for $threadId: ${e.message}")
                 // A revoked pairing leaves the socket open: check the token before resubscribing.
@@ -675,7 +698,7 @@ internal class SessionHub(private val engine: LiveEngine) {
                 machineSettling = entry?.isSettling(engine.timing.now()) == true,
                 rows = rows,
                 isLoaded = state.isLoaded || loaded,
-                isStale = !online || (projection != null && !controller.sync.isSynchronized),
+                isStale = !online || (projection != null && (!controller.sync.isSynchronized || !controller.streaming)),
                 isRunning = derived?.isRunning ?: false,
                 queuedCount = derived?.queuedCount ?: 0,
                 promptSuggestion = controller.session.suggestion.visible,
@@ -699,17 +722,21 @@ internal class SessionHub(private val engine: LiveEngine) {
 
     private fun derive(controller: Controller, projection: ThreadProjection, mode: String): Derived {
         val labels = machineLabels()
-        controller.derived?.let {
-            if (it.projection === projection && it.environmentId == controller.environmentId && it.mode == mode && it.labels == labels) return it
-        }
         val fleet = engine.fleetNames
         val nicknames = engine.fleetNicknames
+        controller.derived?.let {
+            if (it.projection === projection && it.environmentId == controller.environmentId && it.mode == mode && it.labels == labels &&
+                it.fleet == fleet && it.nicknames == nicknames
+            ) return it
+        }
         val resolver: (String) -> String = { id -> labels[id] ?: MachineNickname.resolve(id, fleet[id].orEmpty(), nicknames) }
         return Derived(
             projection = projection,
             environmentId = controller.environmentId,
             mode = mode,
             labels = labels,
+            fleet = fleet,
+            nicknames = nicknames,
             rows = TranscriptMapper.rows(projection, controller.environmentId, resolver),
             isRunning = TranscriptMapper.isRunning(projection),
             queuedCount = TranscriptMapper.queuedCount(projection),
@@ -743,7 +770,7 @@ internal class SessionHub(private val engine: LiveEngine) {
     private fun reconcilePending(controller: Controller) {
         val projection = controller.sync.projection ?: return
         if (controller.pending.isEmpty()) return
-        val unconfirmed = unconfirmed(controller.pending, TranscriptMapper.receivedUserMessages(projection))
+        val unconfirmed = unconfirmed(controller.pending, TranscriptMapper.receivedUserMessages(projection), controller.consumedEchoes)
         controller.pending.retainAll { it in unconfirmed }
     }
 
@@ -816,41 +843,48 @@ internal class SessionHub(private val engine: LiveEngine) {
         PhotoLimits.check(images)
         val (commandId, messageId) = sendIds(utteranceId)
         val sendId = engine.newId()
-        val prepared = withContext(engine.engineDispatcher) {
-            blockedReason(target, offline = false)?.let { throw SyncError.SendBlocked(it) }
-            // Said again, an utterance shows no second "sending" row: the machine may hold the first.
-            // Keyed as its message id is, so one utterance in another letter case is the same.
-            val again = utteranceId?.let { !engine.attemptedUtterances.add(if (commandId == "utterance-$messageId") messageId else it) } ?: false
-            val entry = engine.machines[target.environmentId]
-            val descriptor = entry?.status?.descriptor ?: entry?.config?.environment
-            // Words said aloud go alone, with where they were said beside them, only to a
-            // coordinator on a machine that knows it; anything else carries the written note (1886).
-            val origin = if (target !is ChatTarget.Thread && SpokenSend.understood(descriptor?.capabilities)) spoken?.origin else null
-            val body = if (origin == null) spoken?.written(words) ?: words else words
-            val controller = controllers[target]
-            val projection = controller?.sync?.projection
-            val known = if (target is ChatTarget.Thread) null else {
-                projection?.let { TranscriptMapper.receivedUserMessages(it).map { m -> m.messageId }.toSet() } ?: emptySet()
-            }
-            val session = controller?.session ?: engine.model.cachedSession(target)
-            session?.suggestion?.begin(sendId)
-            session?.update { state -> state.copy(lastError = null, promptSuggestion = session.suggestion.visible) }
-            controller?.let {
-                if (!again) it.pending += PendingMessage(messageId, body, known, images.map { image -> image.transcriptAttachment })
-                render(it)
-            }
-            Prepared(
-                controller,
-                projection?.activeRun != null,
-                (target as? ChatTarget.Thread)?.thread?.threadId,
-                descriptor?.capabilities?.serverResolvedCommandContext == true,
-                body,
-                origin,
-                session,
-            )
-        }
-        val controller = prepared.controller
+        // What preparing already changed, for the cleanup: a cancel can land as the preparation
+        // hands back, after it added the row and hid the suggestion but before its result arrives.
+        var began = false
+        var beganSession: ChatSession? = null
+        var beganController: Controller? = null
         try {
+            val prepared = withContext(engine.engineDispatcher) {
+                blockedReason(target, offline = false)?.let { throw SyncError.SendBlocked(it) }
+                began = true
+                // Said again, an utterance shows no second "sending" row: the machine may hold the first.
+                // Keyed as its message id is, so one utterance in another letter case is the same.
+                val again = utteranceId?.let { !engine.attemptedUtterances.add(if (commandId == "utterance-$messageId") messageId else it) } ?: false
+                val entry = engine.machines[target.environmentId]
+                val descriptor = entry?.status?.descriptor ?: entry?.config?.environment
+                // Words said aloud go alone, with where they were said beside them, only to a
+                // coordinator on a machine that knows it; anything else carries the written note (1886).
+                val origin = if (target !is ChatTarget.Thread && SpokenSend.understood(descriptor?.capabilities)) spoken?.origin else null
+                val body = if (origin == null) spoken?.written(words) ?: words else words
+                val controller = controllers[target]
+                val projection = controller?.sync?.projection
+                val known = if (target is ChatTarget.Thread) null else {
+                    projection?.let { TranscriptMapper.receivedUserMessages(it).map { m -> m.messageId }.toSet() } ?: emptySet()
+                }
+                val session = controller?.session ?: engine.model.cachedSession(target)
+                beganSession = session
+                beganController = controller
+                session?.suggestion?.begin(sendId)
+                session?.update { state -> state.copy(lastError = null, promptSuggestion = session.suggestion.visible) }
+                controller?.let {
+                    if (!again) it.pending += PendingMessage(messageId, body, known, images.map { image -> image.transcriptAttachment })
+                    render(it)
+                }
+                Prepared(
+                    controller,
+                    projection?.activeRun != null,
+                    (target as? ChatTarget.Thread)?.thread?.threadId,
+                    descriptor?.capabilities?.serverResolvedCommandContext == true,
+                    body,
+                    origin,
+                    session,
+                )
+            }
             // Staged once, before the send's own retries, so a retried send reuses the same ids.
             val attachments = upload(images, target.environmentId)
             val threadId = prepared.threadId
@@ -888,11 +922,14 @@ internal class SessionHub(private val engine: LiveEngine) {
                 }
             }
         } catch (e: Exception) {
+            // Refused before anything changed: nothing to undo, and the refusal is the caller's to show.
+            if (!began) throw e
             val error = SyncError.wrap(e)
             // A cancelled send is not a failure to show: only its row and suggestion are undone.
             val shown = if (e is CancellationException) null else error.message
+            val controller = beganController
             withContext(NonCancellable + engine.engineDispatcher) {
-                prepared.session?.let { session ->
+                beganSession?.let { session ->
                     session.suggestion.finish(sendId, accepted = false)
                     session.update { it.copy(promptSuggestion = session.suggestion.visible, lastError = shown ?: it.lastError) }
                 }
@@ -1240,8 +1277,8 @@ internal class SessionHub(private val engine: LiveEngine) {
          * The pending messages the machine has not echoed yet. Each echo confirms one message
          * only, so two identical sends wait for two echoes, as on iPhone.
          */
-        fun unconfirmed(pending: List<PendingMessage>, received: List<ReceivedUserMessage>): List<PendingMessage> {
-            val echoes = received.toMutableList()
+        fun unconfirmed(pending: List<PendingMessage>, received: List<ReceivedUserMessage>, consumed: MutableSet<String>): List<PendingMessage> {
+            val echoes = received.filter { it.messageId !in consumed }.toMutableList()
             return pending.filter { message ->
                 val known = message.knownAtSend
                 val index = if (known == null) {
@@ -1255,7 +1292,7 @@ internal class SessionHub(private val engine: LiveEngine) {
                             it.attachmentNames == message.attachments.map { a -> a.name }
                     }
                 }
-                if (index >= 0) echoes.removeAt(index)
+                if (index >= 0) consumed += echoes.removeAt(index).messageId
                 index < 0
             }
         }
