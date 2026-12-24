@@ -10,6 +10,14 @@ import androidx.compose.ui.input.pointer.positionChangeIgnoreConsumed
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
+import android.content.Context
+import android.database.ContentObserver
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import kotlin.math.abs
@@ -44,10 +52,31 @@ fun Modifier.hidesKeyboardOnDrag(): Modifier = composed {
 /** A fixed answer for [hardwareKeyboardAttached], set by UI tests; null reads the phone. */
 val LocalFixedHardwareKeyboard = staticCompositionLocalOf<Boolean?> { null }
 
-/** Whether a hardware keyboard is attached, kept current as one connects or disconnects (as the iPhone's `HardwareKeyboard`). */
+/**
+ * Whether a hardware keyboard is attached and keeps the software one away, kept current as one
+ * connects or disconnects and as "Show on-screen keyboard" changes (as the iPhone's
+ * `HardwareKeyboard`).
+ */
 @Composable
 fun hardwareKeyboardAttached(): Boolean {
     LocalFixedHardwareKeyboard.current?.let { return it }
     val configuration = LocalConfiguration.current
-    return ComposerFocusPolicy.hardwareKeyboard(configuration.keyboard, configuration.hardKeyboardHidden)
+    val context = LocalContext.current
+    val showsSoftwareKeyboard by produceState(initialValue = showsImeWithHardKeyboard(context) == true, context) {
+        val resolver = context.contentResolver
+        val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
+            override fun onChange(selfChange: Boolean) {
+                value = showsImeWithHardKeyboard(context) == true
+            }
+        }
+        val watching = runCatching {
+            resolver.registerContentObserver(Settings.Secure.getUriFor(ComposerFocusPolicy.SHOW_IME_WITH_HARD_KEYBOARD), false, observer)
+        }.isSuccess
+        awaitDispose { if (watching) resolver.unregisterContentObserver(observer) }
+    }
+    return ComposerFocusPolicy.hardwareKeyboard(configuration.keyboard, configuration.hardKeyboardHidden, showsSoftwareKeyboard)
 }
+
+/** Whether "Show on-screen keyboard" is on beside a physical keyboard; null when the phone does not say. Off by default. */
+internal fun showsImeWithHardKeyboard(context: Context): Boolean? =
+    runCatching { Settings.Secure.getInt(context.contentResolver, ComposerFocusPolicy.SHOW_IME_WITH_HARD_KEYBOARD, 0) != 0 }.getOrNull()

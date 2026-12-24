@@ -66,10 +66,20 @@ object ComposerFocusPolicy {
     /** A suggestion fills the draft; the next tap is Send, so the software keyboard comes up only if asked for. */
     fun focusesOnSuggestion(hardwareKeyboard: Boolean): Boolean = hardwareKeyboard
 
-    /** Whether a hardware keyboard is attached and open, from the configuration's keyboard fields. */
-    fun hardwareKeyboard(keyboard: Int, hardKeyboardHidden: Int): Boolean =
+    /**
+     * Whether a hardware keyboard is attached and open, from the configuration's keyboard fields,
+     * and focusing the field raises no software keyboard. On the iPhone an attached keyboard always
+     * keeps the software one away; on Android "Show on-screen keyboard"
+     * ([SHOW_IME_WITH_HARD_KEYBOARD], [showsSoftwareKeyboard]) keeps it up beside a physical one,
+     * and then focus costs screen space again.
+     */
+    fun hardwareKeyboard(keyboard: Int, hardKeyboardHidden: Int, showsSoftwareKeyboard: Boolean = false): Boolean =
         keyboard == android.content.res.Configuration.KEYBOARD_QWERTY &&
-            hardKeyboardHidden == android.content.res.Configuration.HARDKEYBOARDHIDDEN_NO
+            hardKeyboardHidden == android.content.res.Configuration.HARDKEYBOARDHIDDEN_NO &&
+            !showsSoftwareKeyboard
+
+    /** The secure setting behind Settings > System > Keyboard > Physical keyboard > Show on-screen keyboard. */
+    const val SHOW_IME_WITH_HARD_KEYBOARD = "show_ime_with_hard_keyboard"
 
     /** A test's fixed answer for whether a hardware keyboard is attached: `yes`, `no`, else none. */
     fun fixedHardwareKeyboard(raw: String?): Boolean? = when (raw?.lowercase()) {

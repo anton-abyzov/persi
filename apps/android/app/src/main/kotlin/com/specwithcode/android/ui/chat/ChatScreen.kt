@@ -1097,6 +1097,7 @@ fun Composer(
     var focused by remember { mutableStateOf(false) }
     val latestUi by rememberUpdatedState(ui)
     val latestGrants by rememberUpdatedState(grantsFocus)
+    val latestCovered by rememberUpdatedState(com.specwithcode.android.ui.home.LocalChatCovered.current)
     LaunchedEffect(focusNow) {
         if (!focusNow) return@LaunchedEffect
         // After the drawer has closed, as on the iPhone, so the keyboard does not race it.
@@ -1108,14 +1109,16 @@ fun Composer(
         // Used up either way, so it can never raise the keyboard later.
         val granted = latestGrants(latestUi.chat.isEmptyConversation)
         onFocusTaken()
-        if (granted) runCatching { focus.requestFocus() }
+        if (granted && !latestCovered()) runCatching { focus.requestFocus() }
     }
     // Only a hardware keyboard focuses a chat as it opens: it raises no keyboard over the chat.
+    // Nothing may cover the chat by then, as the iPhone's `isUncovered`: keys typed into an open
+    // drawer must not land in a draft behind it.
     val latestFocusesOnOpen by rememberUpdatedState(focusesOnOpen)
     LaunchedEffect(Unit) {
         if (!latestFocusesOnOpen) return@LaunchedEffect
         if (!wide) kotlinx.coroutines.delay(ComposerFocusPolicy.DRAWER_WAIT_MILLIS)
-        if (latestFocusesOnOpen) runCatching { focus.requestFocus() }
+        if (latestFocusesOnOpen && !latestCovered()) runCatching { focus.requestFocus() }
     }
     // Unplugging the keyboard would raise the software one over a chat that was only being read.
     val hadHardwareKeyboard = remember { booleanArrayOf(hardwareKeyboard) }
@@ -1139,6 +1142,8 @@ fun Composer(
     val micIsMain = ComposerRules.micIsMain(hasMic = true, held = micHeld, empty = ui.isEmpty, showsStop = ui.showsStop)
     val latestMicIsMain by rememberUpdatedState(micIsMain)
     LaunchedEffect(ui.isDictating) { micHeld = ComposerRules.micHeld(ui.isDictating, latestMicIsMain) }
+    // One mic action for both placements, so a permission answer survives the mic changing slot.
+    val micPress = rememberMicPress(ui.isDictating, cursor = { field.selection.max }, actions = input)
     fun send() {
         // Empty the field with the send, so a keystroke landing before the view
         // model's clear starts a new draft instead of extending the sent one.
@@ -1241,7 +1246,8 @@ fun Composer(
                             Key.Escape -> ComposerKey.Escape
                             else -> ComposerKey.Other
                         }
-                        val soft = (event.nativeKeyEvent.flags and android.view.KeyEvent.FLAG_SOFT_KEYBOARD) != 0
+                        val native = event.nativeKeyEvent
+                        val soft = ComposerRules.isSoftKey(native.flags, native.deviceId, android.view.InputDevice.getDevice(native.deviceId)?.isVirtual)
                         val action = ComposerRules.keyAction(key, event.isShiftPressed, event.isCtrlPressed, event.isAltPressed, event.isMetaPressed, soft)
                         if (action == ComposerKeyAction.None) return@onPreviewKeyEvent false
                         // The key's release is used up with its press, so it never reaches the field.
@@ -1272,7 +1278,7 @@ fun Composer(
             com.specwithcode.android.ui.voice.ComposerTalkButton(onBeforeTalk = input.onStopDictation)
             // Always offered, so a message can be dictated in parts. With nothing to send it is the
             // main control, in Send's place.
-            if (!micIsMain) MicButton(enabled = true, dictating = ui.isDictating, cursor = { field.selection.max }, actions = input)
+            if (!micIsMain) MicButton(enabled = true, dictating = ui.isDictating, onPress = micPress)
             AnimatedContent(
                 targetState = when {
                     micIsMain -> TrailingSlot.Mic
@@ -1283,7 +1289,7 @@ fun Composer(
                 label = "trailing",
             ) { slot ->
                 if (slot == TrailingSlot.Mic) {
-                    MicButton(enabled = true, dictating = ui.isDictating, cursor = { field.selection.max }, actions = input, main = true)
+                    MicButton(enabled = true, dictating = ui.isDictating, onPress = micPress, main = true)
                 } else if (slot == TrailingSlot.Stop) {
                     StopButton(enabled = ui.composerLine == null, onStop = onStop)
                 } else {

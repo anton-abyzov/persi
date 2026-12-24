@@ -268,27 +268,42 @@ internal fun ComposerPhotoStrip(photos: List<OutgoingImage>, preparing: Int, onR
 }
 
 /**
- * The mic. The first tap asks for the microphone; a refusal shows why dictation is off, with a
- * way to Settings. While listening the button turns accent-coloured, pulses (still when the phone
- * has animations off) and stops on the next tap. As the [main] control, standing where Send does
- * while there is nothing to send, it is always filled.
+ * What a tap on the mic does: the first one asks for the microphone, and a refusal shows why
+ * dictation is off. Owned by the composer, not by one mic button, so the answer to the
+ * permission dialog still starts dictation when the mic moves between the field and the main
+ * slot while the dialog is up (the iPhone's two mic placements share the one `onMic`).
  */
 @Composable
-internal fun MicButton(enabled: Boolean, dictating: Boolean, cursor: () -> Int?, actions: ComposerInputActions, main: Boolean = false) {
+internal fun rememberMicPress(dictating: Boolean, cursor: () -> Int?, actions: ComposerInputActions): () -> Unit {
     val context = LocalContext.current
+    val latestDictating by androidx.compose.runtime.rememberUpdatedState(dictating)
+    val latestCursor by androidx.compose.runtime.rememberUpdatedState(cursor)
+    val latestActions by androidx.compose.runtime.rememberUpdatedState(actions)
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) actions.onToggleDictation(cursor()) else actions.onDictationDenied()
+        if (granted) latestActions.onToggleDictation(latestCursor()) else latestActions.onDictationDenied()
     }
-    val filled = dictating || main
-    val pulse = pulseAlpha(dictating)
-    IconButton(
-        onClick = {
-            if (dictating || ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-                actions.onToggleDictation(cursor())
+    return remember(context, permission) {
+        {
+            if (latestDictating || ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                latestActions.onToggleDictation(latestCursor())
             } else {
                 permission.launch(Manifest.permission.RECORD_AUDIO)
             }
-        },
+        }
+    }
+}
+
+/**
+ * The mic ([onPress] from [rememberMicPress]). While listening the button turns accent-coloured,
+ * pulses (still when the phone has animations off) and stops on the next tap. As the [main]
+ * control, standing where Send does while there is nothing to send, it is always filled.
+ */
+@Composable
+internal fun MicButton(enabled: Boolean, dictating: Boolean, onPress: () -> Unit, main: Boolean = false) {
+    val filled = dictating || main
+    val pulse = pulseAlpha(dictating)
+    IconButton(
+        onClick = onPress,
         enabled = enabled || dictating,
         modifier = Modifier.padding(bottom = 4.dp).size(WeaveSize.minTap).testTag("composer.mic"),
         colors = IconButtonDefaults.iconButtonColors(

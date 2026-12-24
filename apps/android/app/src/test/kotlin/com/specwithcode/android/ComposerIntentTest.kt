@@ -55,6 +55,21 @@ class ComposerIntentTest {
         assertEquals(ComposerKeyAction.None, ComposerRules.keyAction(ComposerKey.Other, shift = false, ctrl = false, alt = false, meta = false))
     }
 
+    /**
+     * As the iPhone's `ComposerBar`, where `onKeyPress` hears only a hardware keyboard: an Enter
+     * an input method or accessibility service sends without the soft-keyboard flag still adds a
+     * line, since it comes from the virtual keyboard device. A physical keyboard's Enter sends.
+     */
+    @Test fun onlyAPhysicalKeyboardsEnterCountsAsHardware() {
+        val soft = android.view.KeyEvent.FLAG_SOFT_KEYBOARD
+        val virtual = android.view.KeyCharacterMap.VIRTUAL_KEYBOARD
+        assertTrue(ComposerRules.isSoftKey(soft, deviceId = 7, deviceIsVirtual = false), "flagged by the input method")
+        assertTrue(ComposerRules.isSoftKey(0, deviceId = virtual, deviceIsVirtual = null), "sent through the input connection without the flag")
+        assertTrue(ComposerRules.isSoftKey(0, deviceId = 12, deviceIsVirtual = true), "a virtual device")
+        assertTrue(ComposerRules.isSoftKey(0, deviceId = 12, deviceIsVirtual = null), "a device Android does not know")
+        assertFalse(ComposerRules.isSoftKey(0, deviceId = 7, deviceIsVirtual = false), "a physical keyboard")
+    }
+
     /** A suggestion fills the draft; the next tap is Send, so only a hardware keyboard takes focus. */
     @Test fun aSuggestionFocusesTheFieldOnlyWithAHardwareKeyboard() {
         assertFalse(ComposerFocusPolicy.focusesOnSuggestion(hardwareKeyboard = false))
@@ -62,6 +77,20 @@ class ComposerIntentTest {
         assertTrue(ComposerFocusPolicy.hardwareKeyboard(Configuration.KEYBOARD_QWERTY, Configuration.HARDKEYBOARDHIDDEN_NO))
         assertFalse(ComposerFocusPolicy.hardwareKeyboard(Configuration.KEYBOARD_QWERTY, Configuration.HARDKEYBOARDHIDDEN_YES), "folded away")
         assertFalse(ComposerFocusPolicy.hardwareKeyboard(Configuration.KEYBOARD_NOKEYS, Configuration.HARDKEYBOARDHIDDEN_NO))
+    }
+
+    /**
+     * The iPhone gives focus freely with a hardware keyboard because it raises no software one.
+     * Android's "Show on-screen keyboard" keeps the software keyboard up beside a physical one, so
+     * focus is then given as without one: not on open, not from a suggestion.
+     */
+    @Test fun showOnScreenKeyboardBesideAPhysicalOneCountsAsNoHardwareKeyboard() {
+        val attached = ComposerFocusPolicy.hardwareKeyboard(Configuration.KEYBOARD_QWERTY, Configuration.HARDKEYBOARDHIDDEN_NO, showsSoftwareKeyboard = true)
+        assertFalse(attached)
+        assertFalse(ComposerFocusPolicy.focusesOnOpen(attached, inColumn = false, threadBeside = false))
+        assertFalse(ComposerFocusPolicy.focusesOnSuggestion(attached))
+        assertTrue(ComposerFocusPolicy.resignsOnReturn(awayMillis = 61_000, hasDraft = false, hardwareKeyboard = attached))
+        assertEquals("show_ime_with_hard_keyboard", ComposerFocusPolicy.SHOW_IME_WITH_HARD_KEYBOARD)
     }
 
     /**

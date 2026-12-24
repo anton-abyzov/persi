@@ -8,6 +8,9 @@ import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberCoroutineScope
@@ -21,6 +24,12 @@ import com.specwithcode.sync.AppState
 import com.specwithcode.sync.ChatTarget
 import com.specwithcode.sync.ProjectRef
 import kotlinx.coroutines.launch
+
+/**
+ * Whether something covers the chat, read by a composer about to take focus by itself (the
+ * iPhone's `isUncovered`): the drawer, open or opening. Outside a [RootChatFrame], never.
+ */
+val LocalChatCovered = staticCompositionLocalOf<() -> Boolean> { { false } }
 
 /**
  * The frame of a chat that stands for the iPhone's root chat ([isRoot], see
@@ -94,6 +103,9 @@ fun RootChatFrame(
             }
         },
     ) {
-        content(if (hasDrawer) ({ scope.launch { drawer.open() } }) else null)
+        val covered = remember(drawer) { { drawer.targetValue == DrawerValue.Open || drawer.currentValue == DrawerValue.Open } }
+        CompositionLocalProvider(LocalChatCovered provides covered) {
+            content(if (hasDrawer) ({ scope.launch { drawer.open() } }) else null)
+        }
     }
 }

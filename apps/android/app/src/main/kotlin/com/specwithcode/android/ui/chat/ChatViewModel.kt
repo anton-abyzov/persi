@@ -289,6 +289,18 @@ internal object ComposerRules {
      * Any other chord is left to the field. Escape takes focus out of the field. A key a software
      * keyboard sends ([soft]) is left to the field, so its Enter adds a line.
      */
+    /**
+     * Whether a key came from an on-screen keyboard or another virtual source rather than a
+     * physical keyboard. An input method or an accessibility service may send its own Enter
+     * without [android.view.KeyEvent.FLAG_SOFT_KEYBOARD]; it still comes from the virtual keyboard
+     * device, or from a device Android calls virtual ([deviceIsVirtual]; null when Android does
+     * not know the device). Only a physical keyboard's Enter sends, as on the iPhone.
+     */
+    fun isSoftKey(flags: Int, deviceId: Int, deviceIsVirtual: Boolean?): Boolean =
+        (flags and android.view.KeyEvent.FLAG_SOFT_KEYBOARD) != 0 ||
+            deviceId == android.view.KeyCharacterMap.VIRTUAL_KEYBOARD ||
+            deviceIsVirtual != false
+
     fun keyAction(key: ComposerKey, shift: Boolean, ctrl: Boolean, alt: Boolean, meta: Boolean, soft: Boolean = false): ComposerKeyAction {
         if (soft) return ComposerKeyAction.None
         return when (key) {

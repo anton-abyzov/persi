@@ -76,6 +76,7 @@ import com.specwithcode.android.app.AndroidSpeechEngine
 import com.specwithcode.android.ui.chat.ComposerInputActions
 import com.specwithcode.android.ui.chat.DictationDraft
 import com.specwithcode.android.ui.chat.MicButton
+import com.specwithcode.android.ui.chat.rememberMicPress
 import com.specwithcode.android.ui.chat.SpeechDictation
 import com.specwithcode.android.ui.components.Banner
 import com.specwithcode.android.ui.components.PersiMark
@@ -652,10 +653,13 @@ internal fun FinderMic(finder: Finder, read: () -> String, write: (String) -> Un
         MicButton(
             enabled = true,
             dictating = active,
-            cursor = { null },
-            actions = ComposerInputActions(
-                onToggleDictation = { finder.dictation.toggle(language(), DictationDraft(read, write)) },
-                onDictationDenied = { finder.dictation.denied() },
+            onPress = rememberMicPress(
+                dictating = active,
+                cursor = { null },
+                actions = ComposerInputActions(
+                    onToggleDictation = { finder.dictation.toggle(language(), DictationDraft(read, write)) },
+                    onDictationDenied = { finder.dictation.denied() },
+                ),
             ),
         )
     }

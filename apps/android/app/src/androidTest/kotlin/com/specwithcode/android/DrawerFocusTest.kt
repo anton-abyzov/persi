@@ -17,6 +17,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.specwithcode.android.ui.home.LocalChatCovered
 import com.specwithcode.android.ui.home.RootChatFrame
 import com.specwithcode.android.ui.home.RootRouter
 import com.specwithcode.android.ui.home.SidebarActions
@@ -70,5 +71,30 @@ class DrawerFocusTest {
         compose.waitUntil(timeoutMillis = 5_000) { !router.focuses(target) }
         compose.onNodeWithTag("composer.input").assertIsNotFocused()
         assertFalse("a focus request outlived the drawer", router.focuses(target))
+    }
+
+    /**
+     * As the iPhone's `focusOnOpen`, which checks `isUncovered` after waiting for the drawer: a
+     * composer about to take focus by itself sees the drawer covering the chat, so keys typed into
+     * the drawer never land in the draft behind it.
+     */
+    @Test fun theChatReadsAsCoveredWhileTheDrawerIsOpen() {
+        var covered: () -> Boolean = { true }
+        compose.setContent {
+            RootChatFrame(
+                isRoot = true,
+                state = AppState(),
+                sidebar = rememberSidebarState(),
+                actions = SidebarActions(onOpen = {}, onNewThread = {}, onProjectThreads = {}, onEditProject = null),
+                host = null,
+                selected = null,
+            ) { onMenu ->
+                covered = LocalChatCovered.current
+                Button(onClick = { onMenu?.invoke() }, modifier = Modifier.testTag("chat.menu")) { Text("Projects") }
+            }
+        }
+        compose.runOnIdle { assertFalse("nothing covers a chat with the drawer shut", covered()) }
+        compose.onNodeWithTag("chat.menu").performClick()
+        compose.waitUntil(timeoutMillis = 5_000) { covered() }
     }
 }
