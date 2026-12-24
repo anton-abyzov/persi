@@ -14,6 +14,7 @@
  * | Tool approval | person, or `system` (Full access) |
  * | Project-action card | person |
  * | Gmail-send card | person |
+ * | Codex MCP tool approval asked as a question | person |
  * | Other `user_input` question, ask_user | anyone |
  *
  * A command that reaches the gate without provenance counts as code (D-08).
@@ -36,6 +37,10 @@ import { UNKNOWN_ANSWER_PROVENANCE } from "../auth/answerProvenance.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { thisMachineLabel } from "../environment/thisMachineLabel.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import {
+  codexToolApprovalAnswersAccept,
+  isCodexToolApprovalCard,
+} from "./CodexToolApprovalQuestion.ts";
 
 /** What a refused accept answers; the card stays open. */
 export const cardAnswerRefusal = (machineLabel?: string | undefined): string =>
@@ -50,7 +55,8 @@ export type CardAcceptRule = "person" | "person-or-full-access" | "anyone";
 
 /** The card being answered: its request, and its card when it has landed. */
 export interface AnsweredCard {
-  readonly request: Pick<OrchestrationV2RuntimeRequest, "id" | "kind">;
+  readonly request: Pick<OrchestrationV2RuntimeRequest, "id" | "kind"> &
+    Partial<Pick<OrchestrationV2RuntimeRequest, "nativeRequestRef">>;
   readonly item?: OrchestrationV2TurnItem | undefined;
 }
 
@@ -103,7 +109,7 @@ export {
 export function acceptRuleOf(card: AnsweredCard): CardAcceptRule {
   const { id, kind } = card.request;
   if (isPersonOnlyQuestionCard(id)) return "person";
-  if (kind === "user_input") return "anyone";
+  if (kind === "user_input") return isCodexToolApprovalCard(card) ? "person" : "anyone";
   if (TOOL_APPROVAL_KINDS.has(kind)) return "person-or-full-access";
   if (kind === "mcp-elicitation")
     return isConfirmOnlyElicitation(card.item?.type === "approval_request" ? card.item : undefined)
@@ -127,6 +133,11 @@ export function isAccept(card: AnsweredCard, answer: CardAnswer): boolean {
     if (personOnlyAnswersAccept(id, answer.answers)) return true;
     return answer.decision !== undefined && !isDeclineDecision(answer.decision);
   }
+  if (isCodexToolApprovalCard(card))
+    return (
+      codexToolApprovalAnswersAccept(answer.answers) ||
+      (answer.decision !== undefined && !isDeclineDecision(answer.decision))
+    );
   return !isDeclineDecision(answer.decision);
 }
 

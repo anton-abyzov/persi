@@ -360,6 +360,13 @@ const PERSON_ONLY_CARDS = {
     accept: { answers: { send: "Send" } },
     decline: { answers: { send: "Don't send" } },
   },
+  "Codex MCP tool approval question": {
+    kind: "user_input",
+    requestId: (name) => `request:${name}`,
+    question: { id: "mcp_tool_call_approval_call_1", labels: ["Allow", "Cancel"] },
+    accept: { answers: { mcp_tool_call_approval_call_1: "Allow" } },
+    decline: { answers: { mcp_tool_call_approval_call_1: "Cancel" } },
+  },
 } satisfies Record<string, CardSpec>;
 type PersonOnlyCard = keyof typeof PERSON_ONLY_CARDS;
 const CARD_NAMES = Object.keys(PERSON_ONLY_CARDS) as ReadonlyArray<PersonOnlyCard>;
