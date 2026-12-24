@@ -1,3 +1,4 @@
+import { awayFields, lockedRefusal } from "./screenShareAway.logic.ts";
 // @effect-diagnostics globalDate:off -- A plain class outside any Effect fiber; its clock is handed in and only formatted here.
 /**
  * The rules of a screen sharing session on the machine being viewed (1490).
@@ -331,7 +332,8 @@ export class ScreenShareSessions {
   opened(sid: string, environmentId: string, device: ScreenShareViewerDevice): void {
     const { store, platformSupported } = this.deps;
     const refuse = (reason: ScreenShareEndReason) => {
-      audit(this.deps, { id: sid, device, outcome: "refused", reason, endedAt: this.deps.now() });
+      if (store.storeHealthy)
+        audit(this.deps, { id: sid, device, outcome: "refused", reason, endedAt: this.deps.now() });
       this.deps.close(sid, reason);
     };
     // A helper from the last session still on its way out: its banner is still up, so this waits.
@@ -622,6 +624,7 @@ export class ScreenShareSessions {
       endsAt: session.startedAt! + SCREEN_SHARE_SESSION_MAX_MS,
       features,
       ...fields,
+      ...awayFields(this.deps.store, session.device, !!session.lockAvailable),
       ...(canControl && blocked !== null ? { controlBlocked: blocked } : {}),
       ...(this.deps.control?.list === undefined ? {} : { controlList: this.deps.control.list }),
     });
@@ -928,6 +931,16 @@ export class ScreenShareSessions {
   private sendControl(session: Session, state: ScreenShareControlState): void {
     // Only a viewer that asked reads this record; a slice-1 viewer never gets one.
     if (!session.control.requested) return;
+    if (state.mode === "viewing" && state.reason === "unavailable" && !state.why) {
+      state = {
+        ...state,
+        why: !this.deps.store.storeWritable
+          ? "store_unwritable"
+          : this.deps.viewerBusy?.()
+            ? "live_control_busy"
+            : "helper_blocked",
+      };
+    }
     if (
       state.mode === "controlling" &&
       state.blocked === "locked" &&
@@ -969,12 +982,17 @@ export class ScreenShareSessions {
     control.requested = true;
     // Asked again while asking or controlling: nothing new.
     if (control.mode !== "off") return;
+    const relocking = this.lock.relock.blocks(session);
     if (
-      this.lock.relock.blocks(session) ||
+      relocking ||
       ((session.showingLocked || session.deferredBanner) &&
         (!this.lock.enabled(session) || session.lockGate === "locked"))
     )
-      return this.sendControl(session, { mode: "viewing", reason: "unavailable" });
+      return this.sendControl(session, {
+        mode: "viewing",
+        reason: "unavailable",
+        why: lockedRefusal(relocking, this.lock.mode(session), session.lockGate === "locked"),
+      });
     // Nobody here is asked for what could not start: the viewer hears why at once.
     if (session.controlBlocked != null)
       return this.sendControl(session, {
@@ -1083,7 +1101,7 @@ export class ScreenShareSessions {
   private refuseWhileTearingDown(session: Session): void {
     const control = session.control;
     control.mode = "off";
-    this.sendControl(session, { mode: "viewing", reason: "unavailable" });
+    this.sendControl(session, { mode: "viewing", reason: "unavailable", why: "live_control_busy" });
     this.deps.changed();
     this.viewingOnceGone(session);
   }
