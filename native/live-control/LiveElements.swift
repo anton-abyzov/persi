@@ -90,9 +90,25 @@ struct AgentAX {
   func childrenIfKnown(_ element: AXUIElement, limit: Int = 12) -> [AXUIElement]? {
     guard !expired else { return nil }
     var values: CFArray?
-    switch AXUIElementCopyAttributeValues(element, kAXChildrenAttribute as CFString, 0, limit, &values) {
-    case .success: return values as? [AXUIElement] ?? []
+    let key = kAXChildrenAttribute as CFString
+    let result = AXUIElementCopyAttributeValues(element, key, 0, limit, &values)
+    guard !expired else { return nil }
+    return Self.childList(result, values: values as? [AXUIElement]) {
+      var count = 0
+      guard !expired, AXUIElementGetAttributeValueCount(element, key, &count) == .success,
+            !expired else { return nil }
+      return count
+    }
+  }
+
+  /// A range starting at zero can be out of bounds on an empty AXChildren array. Only a
+  /// confirmed zero distinguishes that leaf from a broken read. This matters both before
+  /// switching Electron on and while walking the published tree.
+  static func childList<Node>(_ result: AXError, values: [Node]?, count: () -> Int?) -> [Node]? {
+    switch result {
+    case .success: return values
     case .noValue, .attributeUnsupported: return []
+    case .illegalArgument: return count() == 0 ? [] : nil
     default: return nil
     }
   }
@@ -1264,22 +1280,28 @@ enum AgentLabels {
   /// published): `found`; `none` only after every node up to the cap was read and none had it;
   /// `unknown` on a read error, the deadline or the node cap.
   static func webContent(_ window: AXUIElement, _ ax: AgentAX) -> AgentFound {
+    webContent(window, role: { ax.read($0, kAXRoleAttribute) },
+               children: { ax.childrenIfKnown($0, limit: $1) }, expired: { ax.expired })
+  }
+
+  static func webContent<Node>(_ window: Node, role: (Node) -> AgentAXRead,
+                               children: (Node, Int) -> [Node]?, expired: () -> Bool) -> AgentFound {
     var queue = [window]
     var index = 0
     while index < queue.count {
-      guard index < webContentNodes, !ax.expired else { return .unknown }
+      guard index < webContentNodes, !expired() else { return .unknown }
       let element = queue[index]
       index += 1
-      switch ax.read(element, kAXRoleAttribute) {
+      switch role(element) {
       case .unknown: return .unknown
       case .value(let role) where (role as? String) == "AXWebArea":
-        guard let inside = ax.childrenIfKnown(element, limit: 1) else { return .unknown }
+        guard let inside = children(element, 1) else { return .unknown }
         if !inside.isEmpty { return .found }
         continue
       default: break
       }
       // A list as long as the cap runs the queue past it, which reads as unknown above.
-      guard let below = ax.childrenIfKnown(element, limit: webContentNodes) else { return .unknown }
+      guard let below = children(element, webContentNodes) else { return .unknown }
       queue.append(contentsOf: below)
     }
     return .none
