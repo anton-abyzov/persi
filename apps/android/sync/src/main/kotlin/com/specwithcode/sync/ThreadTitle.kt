@@ -21,6 +21,7 @@ object ThreadTitle {
     fun isHarnessMarkup(title: String): Boolean {
         val trimmed = title.trim()
         if (AGENTS_HEADING.containsMatchIn(trimmed)) return true
+        if (APP_LEADS.any { it.containsMatchIn(trimmed) }) return true
         if (!trimmed.startsWith("<")) return false
         val rest = trimmed.substring(1)
         // ASCII only, as the server's `\w` reads a tag name.
@@ -39,6 +40,17 @@ object ThreadTitle {
     private fun Char.isAsciiLetter() = this in 'a'..'z' || this in 'A'..'Z'
 
     private val AGENTS_HEADING = Regex("""^#+ AGENTS\.md instructions""")
+
+    /**
+     * The heading of the project context the desktop puts in front of a turn, or one of its
+     * `[Persi: …]` notes, as an earlier import stored it. Mirrors the server's `isAppLeadTitle`.
+     */
+    private val APP_LEADS = listOf(
+        Regex("""^Project context \([^)\n]+\)( — (current snapshot|changed sections)|${'$'})"""),
+        Regex(
+            """^\[Persi(: (the agent in thread "|the coordinator on linked machine "|routine "|a tool caller sent this message|this thread still shows the user a decision)| owner check, from project names, not the user's words:)""",
+        ),
+    )
 
     /** Block names that are also words a person types count only with the attribute their harness always writes, or as the whole title. */
     private val harnessAttribute = mapOf("wake" to "reason=", "relay" to "from=", "image" to "name=")
