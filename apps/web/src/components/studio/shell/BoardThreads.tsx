@@ -354,7 +354,10 @@ export function useBoardThreads(input: {
         thread,
         tone: threadTone(thread, offline, statusContext),
         canonicalState: canonical.state,
-        detail: canonical.detail,
+        // An outdated delivery record rides along as a note, never as the state.
+        detail: canonical.recordNote
+          ? [canonical.detail, canonical.recordNote.text].filter(Boolean).join(" ")
+          : canonical.detail,
         needsYou,
         wait: needsYou ? boardThreadWait(thread, offline, { lead, coordinatorThreadId }) : null,
         status: threadStatusWord(

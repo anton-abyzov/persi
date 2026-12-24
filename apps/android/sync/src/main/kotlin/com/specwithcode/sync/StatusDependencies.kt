@@ -139,7 +139,6 @@ internal object StatusDependencyGraph {
                 LifecycleVerdict.Obligation.Kind.Unknown -> Node.Unknown
                 LifecycleVerdict.Obligation.Kind.Waiting -> Node.Waiting
             }
-            is LifecycleVerdict.Expired, is LifecycleVerdict.Superseded -> return Node.Unknown
             is LifecycleVerdict.WaitingGate -> return Node.Waiting
             else -> Unit
         }

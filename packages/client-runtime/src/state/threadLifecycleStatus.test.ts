@@ -4,6 +4,7 @@ import type {
   ProviderInstanceId,
   RunId,
   ThreadId,
+  ThreadPullRequestLink,
 } from "@specweave-studio/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -1327,5 +1328,146 @@ describe("buildThreadDependencyGraph inactive recorded peer dependencies", () =>
       });
       expect(directPeerNode?.detail).toContain(expectedDetailFragment);
     }
+  });
+});
+
+describe("stale delivery records fall through to the real state", () => {
+  const staleSummary = {
+    runId: "run-0",
+    acceptanceRevision: "run-0",
+    requestedAt: "2026-12-18T16:00:00.000Z",
+    recordedAt: "2026-12-18T16:30:00.000Z",
+    validUntil: "2026-12-19T16:30:00.000Z",
+    kind: "code" as const,
+    scope: "Earlier turn delivery",
+    reportedBy: "thread:worker-1",
+    gates: {
+      push: "verified" as const,
+      merge: "verified" as const,
+      deployment: "verified" as const,
+      deliverable: "verified" as const,
+      verification: "verified" as const,
+    },
+    pendingGates: [],
+    obligations: [],
+    obligationCount: 0,
+    goalObligations: [],
+    goalObligationCount: 0,
+  };
+  const superseded = makeThread({ lifecycleSummary: staleSummary });
+  const note = { kind: "superseded", reportedBy: "thread:worker-1" };
+
+  it("shows a live wait, a stalled delegation, or Finished instead of Unknown or Needs you", () => {
+    const watchedPr = {
+      host: "github.com",
+      repository: "org/repo",
+      number: 77,
+      url: "https://github.com/org/repo/pull/77",
+      source: "agent",
+      linkedAt: "2026-12-18T16:00:00.000Z",
+      snapshot: { state: "open", isDraft: false },
+      stack: null,
+      watch: {
+        startedAt: "2026-12-18T16:00:00.000Z",
+        failedChecks: [],
+        passed: false,
+        conflicting: false,
+      },
+    } as unknown as ThreadPullRequestLink;
+    expect(
+      classifyCanonicalThreadStatus({
+        thread: makeThread({ lifecycleSummary: staleSummary, pullRequests: [watchedPr] }),
+        nowMs: NOW,
+      }),
+    ).toMatchObject({ state: "waiting", label: "Waiting on PR #77", recordNote: note });
+    expect(
+      classifyCanonicalThreadStatus({
+        thread: superseded,
+        nowMs: NOW,
+        delegation: {
+          working: [{ threadId: "sub-1", title: "Audit worker" }],
+          stalled: [],
+          unread: [],
+        },
+      }),
+    ).toMatchObject({ state: "waiting", label: "Waiting on Audit worker", recordNote: note });
+    expect(
+      classifyCanonicalThreadStatus({
+        thread: superseded,
+        nowMs: NOW,
+        delegation: {
+          working: [],
+          stalled: [{ threadId: "sub-2", title: "Stuck worker" }],
+          unread: [],
+        },
+      }),
+    ).toMatchObject({ state: "failed", readyToResolve: false, recordNote: note });
+
+    const asksUser = makeThread({
+      lifecycleSummary: {
+        ...staleSummary,
+        obligations: [
+          {
+            kind: "user_action" as const,
+            reason: "Approve the release",
+            owner: "user",
+            nextEvent: "Owner approval",
+            needsUserOutput: true,
+          },
+        ],
+        obligationCount: 1,
+      },
+    });
+    const asksStatus = classifyCanonicalThreadStatus({ thread: asksUser, nowMs: NOW });
+    expect(asksStatus.state).not.toBe("needs_you");
+    expect(asksStatus).toMatchObject({
+      state: "finished",
+      readyToResolve: false,
+      recordNote: note,
+    });
+  });
+
+  it("keeps a current record with an unknown obligation Unknown and marks a stale dependency completed", () => {
+    const currentUnknown = makeThread({
+      lifecycleSummary: {
+        ...staleSummary,
+        runId: "run-1",
+        acceptanceRevision: "run-1",
+        obligations: [
+          {
+            kind: "unknown" as const,
+            reason: "Deploy state could not be read",
+            owner: "thread:worker-1",
+            nextEvent: "Fresh deploy check",
+            needsUserOutput: false,
+          },
+        ],
+        obligationCount: 1,
+      },
+    });
+    expect(classifyCanonicalThreadStatus({ thread: currentUnknown, nowMs: NOW })).toMatchObject({
+      state: "unknown",
+      group: "Unknown",
+      recordNote: null,
+    });
+
+    const parent = makeThread({ id: "dep-parent" as ThreadId, title: "Dep parent" });
+    const child = makeThread({
+      id: "dep-child" as ThreadId,
+      title: "Dep child",
+      lineage: {
+        rootThreadId: "dep-parent" as ThreadId,
+        parentThreadId: "dep-parent" as ThreadId,
+        relationshipToParent: "subagent",
+      },
+      lifecycleSummary: staleSummary,
+    });
+    const graph = buildThreadDependencyGraph({
+      roots: [parent],
+      shells: [parent, child],
+      nowMs: NOW,
+    });
+    const node = graph.get(`${ENV}:dep-parent`)!.nodes.find((n) => n.threadId === "dep-child");
+    expect(node?.status).toBe("completed");
   });
 });

@@ -236,6 +236,11 @@ export function deriveSessions(
           : null;
       const stepPhrase =
         waitingOnStep === null ? null : activeWorkPhrase(waitingOnStep.label, waitingOnStep.kind);
+      // An expired or superseded delivery record no longer sets the state; its
+      // note rides along in the detail of rows that read the canonical status.
+      const recordNote = canonical.recordNote?.text ?? null;
+      const withRecordNote = (detail: string | null): string | null =>
+        recordNote === null ? detail : detail ? `${detail} ${recordNote}` : recordNote;
       const [observedState, observedDetail]: [string, string | null] =
         stall !== null && observedAttention === null
           ? [`No activity for ${formatMinutes(stall.idleMs)}`, stall.label]
@@ -245,18 +250,21 @@ export function deriveSessions(
             : observedAttention
               ? [sessionAttentionLabel(observedAttention, thread), null]
               : canonical.group === "Needs you"
-                ? [canonical.label, canonical.detail]
+                ? [canonical.label, withRecordNote(canonical.detail)]
                 : canonical.group === "Waiting" || status === "waiting"
                   ? waitingOnStep !== null && stepPhrase !== null
                     ? [
                         `${dependencies?.summaryLabel ?? stepPhrase} · ${formatMinutes(waitingOnStep.waitingMs)}`,
-                        waitingOnStep.label,
+                        withRecordNote(waitingOnStep.label),
                       ]
-                    : [canonical.waitLabel ?? "Waiting for background work", canonical.detail]
+                    : [
+                        canonical.waitLabel ?? "Waiting for background work",
+                        withRecordNote(canonical.detail),
+                      ]
                   : waitingOnStep !== null && stepPhrase !== null
                     ? [
                         `${stepPhrase} · ${formatMinutes(waitingOnStep.waitingMs)}`,
-                        waitingOnStep.label,
+                        withRecordNote(waitingOnStep.label),
                       ]
                     : observedWorking
                       ? ["Working", null]
@@ -268,11 +276,11 @@ export function deriveSessions(
                             canonical.group === "Planned"
                           ? [
                               canonical.idleReason?.label ?? canonical.label,
-                              canonical.idleReason?.detail ?? canonical.detail,
+                              withRecordNote(canonical.idleReason?.detail ?? canonical.detail),
                             ]
                           : canonical.readyToResolve
-                            ? [canonical.label, canonical.detail]
-                            : ["Ready", null];
+                            ? [canonical.label, withRecordNote(canonical.detail)]
+                            : ["Ready", recordNote];
       // Disconnected shells retain navigation and history, but cannot prove current activity.
       const connected = connectedEnvironmentIds.has(thread.environmentId);
       return {

@@ -30,7 +30,7 @@ class ThreadStatusTimeTest {
         assertNull(cache.nextWake(wake))
     }
 
-    /** A verified receipt reads finished while its window holds and unknown once it expires. */
+    /** A verified delivery record reads finished while its window holds and still finished once it expires. */
     @Test fun aReceiptExpiringWakesThePhone() {
         val receipt = LifecycleSummary(
             runId = "run-r",
@@ -44,7 +44,9 @@ class ThreadStatusTimeTest {
         assertEquals(CanonicalState.Finished, build(cache, listOf(thread), now, "thr_receipt"))
         val wake = assertNotNull(cache.nextWake(now))
         assertEquals(now.plusSeconds(121), wake)
-        assertEquals(CanonicalState.Unknown, build(cache, listOf(thread), wake, "thr_receipt"))
+        // An expired delivery record counts as no record, so the thread stays Finished (not ready
+        // to resolve). The wake at validUntil is still scheduled so the phone re-reads the record.
+        assertEquals(CanonicalState.Finished, build(cache, listOf(thread), wake, "thr_receipt"))
         assertNull(cache.nextWake(wake))
     }
 

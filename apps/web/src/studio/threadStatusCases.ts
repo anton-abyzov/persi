@@ -578,7 +578,7 @@ export const threadStatusScenarios: readonly ThreadStatusScenario[] = [
     }),
   ),
   one(
-    "stale receipt that asks the person",
+    "outdated delivery record that asks the person",
     ran("thr_obligation_user_stale", "completed", {
       lifecycleSummary: receipt("thr_obligation_user_stale", {
         runId: "run_earlier",
@@ -589,13 +589,13 @@ export const threadStatusScenarios: readonly ThreadStatusScenario[] = [
     }),
   ),
   one(
-    "receipt expired",
+    "delivery record expired",
     ran("thr_receipt_expired", "completed", {
       lifecycleSummary: receipt("thr_receipt_expired", { validUntil: T.past }),
     }),
   ),
   one(
-    "receipt from an earlier turn",
+    "delivery record from an earlier turn",
     ran("thr_receipt_superseded", "completed", {
       lifecycleSummary: receipt("thr_receipt_superseded", {
         runId: "run_earlier",
@@ -603,6 +603,36 @@ export const threadStatusScenarios: readonly ThreadStatusScenario[] = [
       }),
     }),
   ),
+  one(
+    "outdated delivery record with a background task pending",
+    ran("thr_record_outdated_wait", "completed", {
+      lifecycleSummary: receipt("thr_record_outdated_wait", {
+        runId: "run_earlier",
+        acceptanceRevision: "run_earlier",
+      }),
+      pendingBackgroundTasks: [
+        { taskId: "task_5", kind: "command", description: "Run the test suite" },
+      ],
+    }),
+  ),
+  {
+    name: "outdated delivery record with a subagent that went quiet",
+    shells: [
+      ran("thr_record_outdated_stall", "completed", {
+        lifecycleSummary: receipt("thr_record_outdated_stall", {
+          runId: "run_earlier",
+          acceptanceRevision: "run_earlier",
+        }),
+      }),
+      child(
+        "thr_record_outdated_stall",
+        active("sub_record_quiet", "running", {
+          activeRunActivityAt: T.created,
+          updatedAt: T.created,
+        }),
+      ),
+    ],
+  },
   one(
     "receipt on a stopped thread",
     ran("thr_receipt_stopped", "interrupted", {
