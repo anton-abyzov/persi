@@ -87,6 +87,7 @@ import {
 } from "../ProviderAdapterDriver.ts";
 import { makeSubagentChildThread, subagentThreadTitle } from "../SubagentProjection.ts";
 import { openCodeToolTurnItem } from "./OpenCodeToolItems.ts";
+import * as SessionMode from "./OpenCodeSessionMode.ts";
 
 export { openCodeToolProjectionKind } from "./OpenCodeToolItems.ts";
 
@@ -1167,6 +1168,14 @@ export function makeOpenCodeAdapterV2(
             const failure = yield* visit(rootId, false);
             if (failure) return yield* Effect.fail(failure);
           }).pipe(Effect.timeout("15 seconds"));
+
+        const lowering = SessionMode.makeOpenCodeSessionLowering({
+          driver: OPENCODE_PROVIDER,
+          rulesFor: openCodePermissionRules,
+          abortDescendants,
+          turnItemId: idAllocator.derive.turnItemFromProviderItem,
+          itemOrdinal: (turn: ActiveOpenCodeTurn, id: string) => itemOrdinal(turn, id),
+        });
 
         const updateProviderSession = (
           status: OrchestrationV2ProviderSession["status"],
@@ -3141,9 +3150,13 @@ export function makeOpenCodeAdapterV2(
               // Only a row that already carries a native session can be
               // resumed; a placeholder without one still needs session.create.
               if (threadInput.existingProviderThread?.nativeThreadRef != null) {
-                return yield* runtimeSession.resumeThread({
-                  providerThread: threadInput.existingProviderThread,
-                });
+                const resumed = yield* SessionMode.nullWhenLowered(
+                  runtimeSession.resumeThread({
+                    providerThread: threadInput.existingProviderThread,
+                    runtimePolicy: threadInput.runtimePolicy,
+                  }),
+                );
+                if (resumed !== null) return resumed;
               }
               // No title: OpenCode generates one from the first prompt only when
               // session.create leaves it unset (SessionPrompt.ensureTitle).
@@ -3199,6 +3212,11 @@ export function makeOpenCodeAdapterV2(
                 client.session.get({ sessionID: sessionId }),
               );
               const nativeSession = unwrapData("session.get", response);
+              yield* lowering.refuseWiderSession({
+                providerThreadId: threadInput.providerThread.id,
+                session: nativeSession,
+                runtimePolicy: threadInput.runtimePolicy,
+              });
               const resumedAt = yield* DateTime.now;
               const providerThread = {
                 ...threadInput.providerThread,
@@ -3328,6 +3346,8 @@ export function makeOpenCodeAdapterV2(
               state.activeTurn = turn;
               state.providerTurns.set(String(providerTurnId), providerTurn);
               yield* emitProviderTurn(state, turn, "running", null);
+              const loweredNotice = lowering.takeNotice(turn, sessionId);
+              if (loweredNotice !== undefined) yield* emitProviderEvent(loweredNotice);
               yield* updateProviderThread(state, {
                 status: "active",
                 firstRunOrdinal: state.providerThread.firstRunOrdinal ?? turnInput.runOrdinal,

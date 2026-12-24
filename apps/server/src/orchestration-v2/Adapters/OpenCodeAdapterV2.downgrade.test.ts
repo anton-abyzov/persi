@@ -1,15 +1,45 @@
 import { assert, describe, it } from "@effect/vitest";
+import type { PermissionRuleset } from "@opencode-ai/sdk/v2";
+import {
+  CheckpointId,
+  MessageId,
+  NodeId,
+  OpenCodeSettings,
+  ProjectId,
+  ProviderInstanceId,
+  ProviderSessionId,
+  ProviderThreadId,
+  RunAttemptId,
+  RunId,
+  ThreadId,
+  type OrchestrationV2ProviderThread,
+} from "@specweave-studio/contracts";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 
+import type * as ServerConfig from "../../config.ts";
+import type { OpenCodeRuntimeShape } from "../../provider/opencodeRuntime.ts";
+import * as IdAllocator from "../IdAllocator.ts";
 import { ProviderAdapterV2RuntimePolicy } from "../ProviderAdapter.ts";
-import { openCodeChildPermissionRules, openCodePermissionRules } from "./OpenCodeAdapterV2.ts";
+import {
+  makeOpenCodeAdapterV2,
+  OPENCODE_PROVIDER,
+  openCodeChildPermissionRules,
+  openCodePermissionRules,
+} from "./OpenCodeAdapterV2.ts";
 
 type Rules = ReturnType<typeof openCodePermissionRules>;
+type Mode = ProviderAdapterV2RuntimePolicy["runtimeMode"];
 
-const policy = (runtimeMode: ProviderAdapterV2RuntimePolicy["runtimeMode"]) =>
+const policy = (runtimeMode: Mode, override: Partial<ProviderAdapterV2RuntimePolicy> = {}) =>
   ProviderAdapterV2RuntimePolicy.make({
     runtimeMode,
     interactionMode: "default",
     cwd: "/workspace",
+    ...override,
   });
 
 /** OpenCode applies the last rule that matches. */
@@ -33,4 +63,359 @@ describe("OpenCode Task child after a thread is lowered", () => {
     const child = openCodeChildPermissionRules(policy("full-access"), [deny]);
     assert.equal(action(child, "external_directory"), "deny");
   });
+});
+
+const SETTINGS = Schema.decodeSync(OpenCodeSettings)({});
+const OLD_SESSION = "ses_old_root";
+
+/** A fake OpenCode 1.x server holding one root session created with `rules`. */
+const openLowering = Effect.fn("openLowering")(function* (input: {
+  readonly suffix: string;
+  readonly sessionRules: PermissionRuleset | undefined;
+  readonly turnPolicy: ProviderAdapterV2RuntimePolicy;
+  readonly children?: ReadonlyArray<string>;
+}) {
+  const idAllocator = yield* IdAllocator.IdAllocatorV2;
+  const calls = { create: [] as Array<unknown>, abort: [] as Array<string>, fork: 0 };
+  const sessions = new Map<string, PermissionRuleset | undefined>([
+    [OLD_SESSION, input.sessionRules],
+  ]);
+  const nativeSession = (id: string) => ({
+    id,
+    time: { created: 1, updated: 1 },
+    ...(sessions.get(id) === undefined ? {} : { permission: sessions.get(id) }),
+  });
+  const client = {
+    event: {
+      subscribe: async (_input: unknown, options?: { readonly signal?: AbortSignal }) => ({
+        stream: {
+          [Symbol.asyncIterator]: () => ({
+            next: () =>
+              new Promise<IteratorResult<never>>((resolve) => {
+                const done = () => resolve({ done: true, value: undefined });
+                if (options?.signal?.aborted) return done();
+                options?.signal?.addEventListener("abort", done, { once: true });
+              }),
+          }),
+        },
+      }),
+    },
+    session: {
+      get: async ({ sessionID }: { sessionID: string }) => ({ data: nativeSession(sessionID) }),
+      create: async (body: { permission?: PermissionRuleset }) => {
+        calls.create.push(body);
+        const id = `ses_new_${calls.create.length}`;
+        sessions.set(id, body.permission);
+        return { data: nativeSession(id) };
+      },
+      children: async ({ sessionID }: { sessionID: string }) => ({
+        data:
+          sessionID === OLD_SESSION
+            ? (input.children ?? []).map((id) => ({ id, time: { created: 1, updated: 1 } }))
+            : [],
+      }),
+      abort: async ({ sessionID }: { sessionID: string }) => {
+        calls.abort.push(sessionID);
+        return { data: true };
+      },
+      messages: async () => ({ data: [] }),
+      fork: async () => {
+        calls.fork += 1;
+        return { data: { id: `ses_fork_${calls.fork}`, time: { created: 1, updated: 1 } } };
+      },
+      summarize: async () => ({ data: true }),
+    },
+  };
+  const instanceId = ProviderInstanceId.make(`opencode-${input.suffix}`);
+  const threadId = ThreadId.make(`thread-opencode-${input.suffix}`);
+  const modelSelection = { instanceId, model: "anthropic/claude-sonnet", options: [] };
+  const adapter = makeOpenCodeAdapterV2({
+    instanceId,
+    settings: SETTINGS,
+    environment: {},
+    runtime: {
+      connectToOpenCodeServer: () => Effect.succeed({ url: "http://test.invalid", external: true }),
+      createOpenCodeSdkClient: () => client,
+    } as unknown as OpenCodeRuntimeShape,
+    idAllocator,
+    serverConfig: {
+      cwd: "/workspace",
+      attachmentsDir: "/tmp/attachments",
+    } as ServerConfig.ServerConfig["Service"],
+  });
+  const runtime = yield* adapter.openSession({
+    threadId,
+    providerSessionId: ProviderSessionId.make(`session-opencode-${input.suffix}`),
+    modelSelection,
+    runtimePolicy: input.turnPolicy,
+  });
+  const now = yield* DateTime.now;
+  // The thread's stored row: the app keeps only the native session id.
+  const row: OrchestrationV2ProviderThread = {
+    id: ProviderThreadId.make(`provider-thread:opencode:${input.suffix}`),
+    driver: OPENCODE_PROVIDER,
+    providerInstanceId: instanceId,
+    providerSessionId: null,
+    appThreadId: threadId,
+    ownerNodeId: null,
+    nativeThreadRef: { driver: OPENCODE_PROVIDER, nativeId: OLD_SESSION, strength: "strong" },
+    nativeConversationHeadRef: null,
+    status: "not_loaded",
+    firstRunOrdinal: 1,
+    lastRunOrdinal: 1,
+    handoffIds: [],
+    forkedFrom: null,
+    createdAt: now,
+    updatedAt: now,
+  };
+  /** The resume the turn start makes, with the turn's runtime policy. */
+  const resume = () =>
+    runtime.resumeThread({
+      providerThread: row,
+      threadId,
+      modelSelection,
+      runtimePolicy: input.turnPolicy,
+    });
+  /** The fallback after a failed resume: the same row, without its native ref. */
+  const replace = () =>
+    runtime.ensureThread({
+      threadId,
+      modelSelection,
+      runtimePolicy: input.turnPolicy,
+      existingProviderThread: { ...row, nativeThreadRef: null },
+    });
+  /** A `/compact` turn: it ends without native events. Returns its system notices. */
+  const noticesOfTurn = (providerThread: OrchestrationV2ProviderThread, ordinal: number) =>
+    Effect.gen(function* () {
+      yield* runtime.startTurn({
+        appThread: {
+          id: threadId,
+          projectId: ProjectId.make(`project-opencode-${input.suffix}`),
+          title: input.suffix,
+          providerInstanceId: instanceId,
+          modelSelection,
+          runtimeMode: input.turnPolicy.runtimeMode,
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+          activeProviderThreadId: providerThread.id,
+          lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+          forkedFrom: null,
+          createdBy: "user",
+          creationSource: "web",
+          createdAt: now,
+          updatedAt: now,
+          archivedAt: null,
+          settledOverride: null,
+          settledAt: null,
+          lastVisitedAt: null,
+          deletedAt: null,
+        },
+        threadId,
+        runId: RunId.make(`run-${input.suffix}-${ordinal}`),
+        runOrdinal: ordinal,
+        providerTurnOrdinal: ordinal,
+        attemptId: RunAttemptId.make(`attempt-${input.suffix}-${ordinal}`),
+        rootNodeId: NodeId.make(`node-${input.suffix}-${ordinal}`),
+        providerThread,
+        message: {
+          createdBy: "user",
+          creationSource: "web",
+          messageId: MessageId.make(`message-${input.suffix}-${ordinal}`),
+          text: "/compact",
+          attachments: [],
+        },
+        modelSelection,
+        runtimePolicy: input.turnPolicy,
+      });
+      const events = yield* runtime.events.pipe(
+        Stream.takeUntil((event) => event.type === "turn.terminal"),
+        Stream.runCollect,
+      );
+      return events.flatMap((event) =>
+        event.type === "turn_item.updated" && event.turnItem.type === "system_notice"
+          ? [event.turnItem.message]
+          : [],
+      );
+    });
+  return { calls, noticesOfTurn, replace, resume, row, runtime, threadId };
+});
+
+const rulesOf = (mode: Mode, override: Partial<ProviderAdapterV2RuntimePolicy> = {}) =>
+  openCodePermissionRules(policy(mode, override));
+
+describe("OpenCode 1.x session after its thread's mode changes", () => {
+  it.effect("refuses to resume a Full access session for a lower mode and starts a new one", () =>
+    Effect.gen(function* () {
+      for (const mode of ["approval-required", "auto-accept-edits", "auto"] as const) {
+        const harness = yield* openLowering({
+          suffix: `full-to-${mode}`,
+          sessionRules: rulesOf("full-access"),
+          turnPolicy: policy(mode),
+        });
+        const resumed = yield* Effect.exit(harness.resume());
+        assert.isTrue(Exit.isFailure(resumed), `${mode} resumed the Full access session`);
+        assert.deepEqual(harness.calls.create, []);
+
+        const replacement = yield* harness.replace();
+        assert.equal(replacement.id, harness.row.id);
+        assert.equal(replacement.nativeThreadRef?.nativeId, "ses_new_1");
+        assert.deepEqual(harness.calls.create, [{ permission: rulesOf(mode) }]);
+      }
+    }).pipe(Effect.provide(IdAllocator.layer), Effect.scoped),
+  );
+
+  it.effect("refuses an Auto-accept edits session for Supervised but keeps it for Auto", () =>
+    Effect.gen(function* () {
+      const supervised = yield* openLowering({
+        suffix: "edits-to-supervised",
+        sessionRules: rulesOf("auto-accept-edits"),
+        turnPolicy: policy("approval-required"),
+      });
+      assert.isTrue(Exit.isFailure(yield* Effect.exit(supervised.resume())));
+
+      // Auto ranks above Auto-accept edits even though its rules allow no edit.
+      for (const mode of ["auto", "full-access"] as const) {
+        const raised = yield* openLowering({
+          suffix: `edits-to-${mode}`,
+          sessionRules: rulesOf("auto-accept-edits"),
+          turnPolicy: policy(mode),
+        });
+        const resumed = yield* raised.resume();
+        assert.equal(resumed.nativeThreadRef?.nativeId, OLD_SESSION);
+        assert.deepEqual(raised.calls.create, []);
+      }
+    }).pipe(Effect.provide(IdAllocator.layer), Effect.scoped),
+  );
+
+  it.effect("keeps the session on a raise, on the same mode and between Auto and Supervised", () =>
+    Effect.gen(function* () {
+      const cases: ReadonlyArray<readonly [Mode, Mode]> = [
+        ["approval-required", "full-access"],
+        ["full-access", "full-access"],
+        ["auto-accept-edits", "auto-accept-edits"],
+        ["auto", "approval-required"],
+        ["approval-required", "auto"],
+      ];
+      for (const [held, next] of cases) {
+        const harness = yield* openLowering({
+          suffix: `${held}-to-${next}`,
+          sessionRules: rulesOf(held),
+          turnPolicy: policy(next),
+        });
+        const resumed = yield* harness.resume();
+        assert.equal(resumed.nativeThreadRef?.nativeId, OLD_SESSION, `${held} to ${next}`);
+        assert.deepEqual(harness.calls.create, []);
+        assert.deepEqual(harness.calls.abort, []);
+      }
+    }).pipe(Effect.provide(IdAllocator.layer), Effect.scoped),
+  );
+
+  it.effect("keeps a session whose rules match a turn that allows edits without asking", () =>
+    Effect.gen(function* () {
+      // Supervised by name, but `never` with a writable workspace allows
+      // edits: the replacement would hold the same rules, so it must not loop.
+      const override = {
+        approvalPolicy: "never",
+        sandboxPolicy: { type: "workspaceWrite", writableRoots: [], networkAccess: false },
+      };
+      const harness = yield* openLowering({
+        suffix: "workspace-write",
+        sessionRules: rulesOf("approval-required", override),
+        turnPolicy: policy("approval-required", override),
+      });
+      const resumed = yield* harness.resume();
+      assert.equal(resumed.nativeThreadRef?.nativeId, OLD_SESSION);
+      assert.deepEqual(harness.calls.create, []);
+    }).pipe(Effect.provide(IdAllocator.layer), Effect.scoped),
+  );
+
+  it.effect("leaves snapshot, rewind and fork reads of a Full access session alone", () =>
+    Effect.gen(function* () {
+      const harness = yield* openLowering({
+        suffix: "reads",
+        sessionRules: rulesOf("full-access"),
+        turnPolicy: policy("approval-required"),
+      });
+      // Callers that only read pass no runtime policy.
+      const resumed = yield* harness.runtime.resumeThread({ providerThread: harness.row });
+      assert.equal(resumed.nativeThreadRef?.nativeId, OLD_SESSION);
+      const snapshot = yield* harness.runtime.readThreadSnapshot({ providerThread: harness.row });
+      assert.equal(snapshot.providerThread.nativeThreadRef?.nativeId, OLD_SESSION);
+      const rewound = yield* harness.runtime.rollbackThread({
+        providerThread: harness.row,
+        target: { type: "thread_start", checkpointId: CheckpointId.make("cp-0"), appRunOrdinal: 0 },
+        providerThreadTurns: [],
+      });
+      assert.equal(rewound.providerThread.nativeThreadRef?.nativeId, OLD_SESSION);
+      const fork = yield* harness.runtime.forkThread({
+        sourceProviderThread: harness.row,
+        targetThreadId: ThreadId.make("thread-opencode-reads-fork"),
+      });
+      assert.equal(fork.nativeThreadRef?.nativeId, "ses_fork_1");
+      assert.deepEqual(harness.calls.create, []);
+      assert.deepEqual(harness.calls.abort, []);
+    }).pipe(Effect.provide(IdAllocator.layer), Effect.scoped),
+  );
+
+  it.effect("creates a new session when ensureThread gets a lowered session's row", () =>
+    Effect.gen(function* () {
+      const harness = yield* openLowering({
+        suffix: "ensure-existing",
+        sessionRules: rulesOf("full-access"),
+        turnPolicy: policy("approval-required"),
+      });
+      const thread = yield* harness.runtime.ensureThread({
+        threadId: harness.threadId,
+        modelSelection: { instanceId: harness.row.providerInstanceId, model: "a/b", options: [] },
+        runtimePolicy: policy("approval-required"),
+        existingProviderThread: harness.row,
+      });
+      assert.equal(thread.id, harness.row.id);
+      assert.equal(thread.nativeThreadRef?.nativeId, "ses_new_1");
+      assert.deepEqual(harness.calls.create, [{ permission: rulesOf("approval-required") }]);
+    }).pipe(Effect.provide(IdAllocator.layer), Effect.scoped),
+  );
+
+  it.effect("shows one notice on the first turn after a lowered replacement", () =>
+    Effect.gen(function* () {
+      const harness = yield* openLowering({
+        suffix: "notice",
+        sessionRules: rulesOf("full-access"),
+        turnPolicy: policy("approval-required"),
+      });
+      yield* Effect.exit(harness.resume());
+      const replacement = yield* harness.replace();
+      const first = yield* harness.noticesOfTurn(replacement, 1);
+      assert.deepEqual(first, [
+        "Permissions were lowered from Full access to Supervised, so OpenCode started a new session. It got a summary of this thread, not its full history, and any background tasks of the old session were stopped.",
+      ]);
+      assert.deepEqual(yield* harness.noticesOfTurn(replacement, 2), []);
+    }).pipe(Effect.provide(IdAllocator.layer), Effect.scoped),
+  );
+
+  it.effect("shows no notice after a raise", () =>
+    Effect.gen(function* () {
+      const harness = yield* openLowering({
+        suffix: "raise-notice",
+        sessionRules: rulesOf("approval-required"),
+        turnPolicy: policy("full-access"),
+      });
+      const resumed = yield* harness.resume();
+      assert.deepEqual(yield* harness.noticesOfTurn(resumed, 1), []);
+    }).pipe(Effect.provide(IdAllocator.layer), Effect.scoped),
+  );
+
+  it.effect("stops the old session's background tasks before it is replaced", () =>
+    Effect.gen(function* () {
+      const harness = yield* openLowering({
+        suffix: "children",
+        sessionRules: rulesOf("full-access"),
+        turnPolicy: policy("approval-required"),
+        children: ["ses_task_child"],
+      });
+      assert.isTrue(Exit.isFailure(yield* Effect.exit(harness.resume())));
+      assert.deepEqual(harness.calls.abort, ["ses_task_child"]);
+    }).pipe(Effect.provide(IdAllocator.layer), Effect.scoped),
+  );
 });
