@@ -41,6 +41,9 @@ class MachineNicknameTest {
         // An empty nickname is a reset to the default name.
         assertEquals("MacBook M4MAX", MachineNickname.resolve("e", "Sam's MacBook M4MAX", mapOf("e" to "")))
         assertEquals("e", MachineNickname.resolve("e", " "))
+        // A macOS host name with a no-break space reads as on iPhone.
+        assertEquals("MacBook", MachineNickname.shortName("Sam's\u00A0MacBook"))
+        assertEquals("A B", MachineNickname.normalize("A\u202FB"))
         assertNull(MachineNickname.known("e", ""))
     }
 
