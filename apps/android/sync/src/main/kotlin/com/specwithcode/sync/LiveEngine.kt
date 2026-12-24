@@ -257,6 +257,9 @@ class LiveEngine(
                     // The relay said the Clerk session is gone: the account screen and this
                     // machine should ask to sign in, not to pair again.
                     if (isSignedOut(next.lastError)) connect?.refreshSignedIn()
+                    // Refused after a fresh token: ask the account before showing signed out.
+                    if (isSessionRefused(next.lastError)) scope.launch { connectSessionRejected() }
+                    if (next.state == MachineConnection.State.CONNECTED && next.route?.issuer == ConnectAuthorizer.ISSUER) connect?.session?.setNotice(null)
                     publish()
                     sessions.machineChanged(environmentId)
                 }
@@ -965,6 +968,7 @@ class LiveEngine(
             color = color,
             isSettling = settling,
             caughtUpAt = if (entry.online) entry.caughtUpAt else null,
+            checkedAt = if (entry.online) null else connect?.session?.checkedAt?.get(entry.environmentId),
         )
     }
 
