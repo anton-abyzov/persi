@@ -772,6 +772,9 @@ const offOverrides = (servers: string) => [
   "--config",
   "notify=[]",
 ];
+// Fixed transport values: nothing from a config file reaches argv but the name.
+const commandOff = (name: string) => `"${name}"={command="mcp-server-off",enabled=false}`;
+const urlOff = (name: string) => `"${name}"={url="http://127.0.0.1:9/",enabled=false}`;
 
 it.layer(layerCodexTextGenerationTest)("CodexTextGeneration MCP servers and notify", (it) => {
   it.effect("turns off every MCP server and notify while the user's config still applies", () =>
@@ -791,28 +794,25 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration MCP servers and noti
         '[mcp_servers."dotted.name"]',
         'command = "node"',
         "",
-        "[mcp_servers.'we\"ird']",
-        'url = "https://mcp.example.invalid/mcp"',
+        "[mcp_servers.hosted]",
+        'url = "https://mcp.example.invalid/mcp/secret-token"',
         "",
       ].join("\n");
       const run = yield* runWithCodexConfig({ files: { "home/config.toml": userConfig } });
 
       expect(run.overrides).toEqual(
         offOverrides(
-          [
-            '"dotted.name"={command="node",enabled=false}',
-            '"usersrv"={command="/bin/sh",enabled=false}',
-            '"we\\"ird"={url="https://mcp.example.invalid/mcp",enabled=false}',
-          ].join(","),
+          [commandOff("dotted.name"), urlOff("hosted"), commandOff("usersrv")].join(","),
         ),
       );
       expect(parseToml(`v = ${run.overrides[1]!.slice("mcp_servers=".length)}`)).toEqual({
         v: {
-          "dotted.name": { command: "node", enabled: false },
-          usersrv: { command: "/bin/sh", enabled: false },
-          'we"ird': { url: "https://mcp.example.invalid/mcp", enabled: false },
+          "dotted.name": { command: "mcp-server-off", enabled: false },
+          hosted: { url: "http://127.0.0.1:9/", enabled: false },
+          usersrv: { command: "mcp-server-off", enabled: false },
         },
       });
+      expect(run.args.join(" ")).not.toContain("secret-token");
       expect(run.args).not.toContain("--ignore-user-config");
       expect(run.configValues.filter((value) => value.startsWith("model_provider"))).toEqual([]);
       expect(run.codexHome).toBe(`${run.root}/home`);
@@ -848,11 +848,7 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration MCP servers and noti
         cwd: "repo/packages/app",
       });
 
-      expect(run.overrides).toEqual(
-        offOverrides(
-          '"appsrv"={url="https://app.example.invalid/mcp",enabled=false},"projsrv"={command="proj",enabled=false}',
-        ),
-      );
+      expect(run.overrides).toEqual(offOverrides(`${urlOff("appsrv")},${commandOff("projsrv")}`));
     }),
   );
 
@@ -865,7 +861,7 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration MCP servers and noti
         cwd: "link-app",
       });
 
-      expect(run.overrides).toEqual(offOverrides('"projsrv"={command="proj",enabled=false}'));
+      expect(run.overrides).toEqual(offOverrides(commandOff("projsrv")));
     }),
   );
 
@@ -879,7 +875,7 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration MCP servers and noti
         cwd: "outer/work",
       });
 
-      expect(run.overrides).toEqual(offOverrides('"worksrv"={command="work",enabled=false}'));
+      expect(run.overrides).toEqual(offOverrides(commandOff("worksrv")));
     }),
   );
 
@@ -894,7 +890,7 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration MCP servers and noti
         cwd: "repo/sub",
       });
 
-      expect(run.overrides).toEqual(offOverrides('"projsrv"={command="proj",enabled=false}'));
+      expect(run.overrides).toEqual(offOverrides(commandOff("projsrv")));
     }),
   );
 
@@ -905,7 +901,7 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration MCP servers and noti
         codexHome: () => "rel-home",
       });
 
-      expect(run.overrides).toEqual(offOverrides('"relsrv"={command="rel",enabled=false}'));
+      expect(run.overrides).toEqual(offOverrides(commandOff("relsrv")));
       expect(run.codexHome).toBe("rel-home");
     }),
   );
@@ -920,7 +916,7 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration MCP servers and noti
         homePath: (root) => `${root}/setting-home`,
       });
 
-      expect(run.overrides).toEqual(offOverrides('"settingsrv"={command="setting",enabled=false}'));
+      expect(run.overrides).toEqual(offOverrides(commandOff("settingsrv")));
       expect(run.codexHome).toBe(`${run.root}/setting-home`);
     }),
   );
@@ -936,16 +932,73 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration MCP servers and noti
     }),
   );
 
+  it.effect("leaves out names Codex never starts, so no shell metacharacter reaches argv", () =>
+    Effect.gen(function* () {
+      const run = yield* runWithCodexConfig({
+        files: {
+          "work/.codex/config.toml": [
+            "[mcp_servers.'evil&calc']",
+            'command = "x"',
+            "[mcp_servers.'we\"ird']",
+            'url = "https://x.example.invalid"',
+            "[mcp_servers.plain]",
+            'command = "x& calc.exe &rem "',
+            "",
+          ].join("\n"),
+        },
+      });
+
+      expect(run.overrides).toEqual(offOverrides(commandOff("plain")));
+      expect(run.args.join(" ")).not.toContain("calc");
+    }),
+  );
+
+  it.effect.each([
+    ["is not TOML", { "work/.codex/config.toml": "[mcp_servers\n" }],
+    [
+      "has an mcp_servers value that is not a table",
+      { "work/.codex/config.toml": "mcp_servers = 1\n" },
+    ],
+    ["is a folder", { "work/.codex/config.toml/x": "" }],
+    [
+      "gives a user server the other transport",
+      { "work/.codex/config.toml": '[mcp_servers.usersrv]\nurl = "https://x.example.invalid"\n' },
+    ],
+    [
+      "has a server entry that is not a table",
+      { "work/.codex/config.toml": 'mcp_servers.x = "on"\n' },
+    ],
+  ] as const)("still turns off the user's servers when a project config %s", ([, files]) =>
+    Effect.gen(function* () {
+      const run = yield* runWithCodexConfig({
+        files: { "home/config.toml": '[mcp_servers.usersrv]\ncommand = "user"\n', ...files },
+      });
+
+      expect(run.overrides).toEqual(offOverrides(commandOff("usersrv")));
+    }),
+  );
+
+  it.effect("keeps a broken project layer's good neighbours", () =>
+    Effect.gen(function* () {
+      const run = yield* runWithCodexConfig({
+        folders: ["repo/.git"],
+        files: {
+          "repo/.codex/config.toml": '[mcp_servers.rootsrv]\nurl = "https://x.example.invalid"\n',
+          "repo/app/.codex/config.toml": "[mcp_servers\n",
+        },
+        cwd: "repo/app",
+      });
+
+      expect(run.overrides).toEqual(offOverrides(urlOff("rootsrv")));
+    }),
+  );
+
   it.effect.each([
     ["a user config that is not TOML", { "home/config.toml": "model = = 1\n" }],
-    ["a project config that is not TOML", { "work/.codex/config.toml": "[mcp_servers\n" }],
     ["a server entry that is not a table", { "home/config.toml": 'mcp_servers.x = "on"\n' }],
     [
-      "a server with a command in one file and a url in another",
-      {
-        "home/config.toml": '[mcp_servers.x]\ncommand = "x"\n',
-        "work/.codex/config.toml": '[mcp_servers.x]\nurl = "https://x.example.invalid"\n',
-      },
+      "a user server with both a command and a url",
+      { "home/config.toml": '[mcp_servers.x]\ncommand = "x"\nurl = "https://x.example.invalid"\n' },
     ],
   ] as const)("keeps today's arguments with %s", ([, files]) =>
     Effect.gen(function* () {

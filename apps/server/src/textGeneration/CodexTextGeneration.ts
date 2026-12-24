@@ -62,6 +62,43 @@ const parseTomlLayer = (text: string): TomlTable | undefined => {
   }
 };
 
+/** Codex starts only servers whose name matches this (`validate_mcp_server_name`). */
+const CODEX_MCP_SERVER_NAME = /^[a-zA-Z0-9_:@/.-]+$/;
+
+/**
+ * Fixed transport values for the turned-off entries, so nothing a config file
+ * holds reaches argv but a name Codex accepts. None of these characters is a
+ * cmd.exe metacharacter, which matters for the Windows `codex.cmd` shim, and
+ * no hosted MCP URL or token shows up in the process list.
+ */
+const MCP_SERVER_OFF = {
+  command: 'command="mcp-server-off"',
+  url: 'url="http://127.0.0.1:9/"',
+} as const;
+
+type McpTransport = keyof typeof MCP_SERVER_OFF;
+
+/**
+ * The transport of each server a layer defines, or `undefined` when the layer
+ * has a shape Codex rejects: an `mcp_servers` value or entry that is not a
+ * table, a non-string `command` or `url`, or an entry with both.
+ */
+const layerMcpTransports = (layer: TomlTable): Map<string, McpTransport> | undefined => {
+  const transports = new Map<string, McpTransport>();
+  const servers = layer.mcp_servers;
+  if (servers === undefined) return transports;
+  if (!isTomlTable(servers)) return undefined;
+  for (const [name, server] of Object.entries(servers)) {
+    if (!isTomlTable(server)) return undefined;
+    const kinds = (["command", "url"] as const).filter((key) => server[key] !== undefined);
+    if (kinds.some((key) => typeof server[key] !== "string") || kinds.length > 1) {
+      return undefined;
+    }
+    if (kinds[0] !== undefined) transports.set(name, kinds[0]);
+  }
+  return transports;
+};
+
 /**
  * `--config` overrides that keep MCP servers and the `notify` command from
  * starting for one `codex exec` run, while every other key of the user's and
@@ -69,17 +106,21 @@ const parseTomlLayer = (text: string): TomlTable | undefined => {
  * privacy and permission settings).
  *
  * Codex has no switch that turns configured MCP servers off, so every server a
- * config layer names gets `enabled = false` next to its own `command` or `url`.
- * An `enabled`-only entry for a server whose layer Codex did not load (an
- * untrusted project) fails with "invalid transport"; the mirrored one is valid
- * either way. The table goes in one value because Codex splits `-c` keys on
- * every dot, which also drops servers the launch args define.
+ * config layer names gets `enabled = false` next to a placeholder of its own
+ * transport kind. An `enabled`-only entry for a server whose layer Codex did
+ * not load (an untrusted project) fails with "invalid transport", and the
+ * other kind next to a loaded one fails the same way. The table goes in one
+ * value because Codex splits `-c` keys on every dot, which also drops servers
+ * the launch args define.
  *
  * Layers read: the system config, `<CODEX_HOME>/config.toml` (a relative
  * CODEX_HOME resolves against the run's cwd, as in Codex) and each
  * `.codex/config.toml` from the project root down to cwd, walked from the
- * given and the real cwd. A file that cannot be read or parsed gives no
- * overrides: today's arguments.
+ * given and the real cwd. A system or user file that cannot be read or has a
+ * shape Codex rejects gives no overrides: today's arguments, which fail the
+ * same way. A project file is the checkout's to write, so one that cannot be
+ * read or parsed is skipped, and so is a project entry that gives a known
+ * server the other transport; the rest still turn off.
  */
 const codexMcpAndNotifyOff = Effect.fn("codexMcpAndNotifyOff")(function* (input: {
   readonly environment: NodeJS.ProcessEnv;
@@ -95,7 +136,7 @@ const codexMcpAndNotifyOff = Effect.fn("codexMcpAndNotifyOff")(function* (input:
   const codexHome = input.environment.CODEX_HOME
     ? path.resolve(input.cwd, input.environment.CODEX_HOME)
     : path.join(input.environment.HOME || expandHomePath("~"), ".codex");
-  const layers: Array<TomlTable | undefined> = [
+  const baseLayers = [
     yield* readLayer(
       process.platform === "win32"
         ? path.join(
@@ -109,14 +150,23 @@ const codexMcpAndNotifyOff = Effect.fn("codexMcpAndNotifyOff")(function* (input:
     yield* readLayer(path.join(codexHome, "config.toml")),
   ];
   let markers: ReadonlyArray<string> = [".git"];
-  for (const layer of layers) {
+  const transports = new Map<string, McpTransport>();
+  for (const layer of baseLayers) {
     if (layer === undefined) return todayArgs;
     const value = layer.project_root_markers;
-    if (value === undefined) continue;
-    if (!Array.isArray(value) || !value.every((marker) => typeof marker === "string")) {
-      return todayArgs;
+    if (value !== undefined) {
+      if (!Array.isArray(value) || !value.every((marker) => typeof marker === "string")) {
+        return todayArgs;
+      }
+      markers = value;
     }
-    markers = value;
+    const layerTransports = layerMcpTransports(layer);
+    if (layerTransports === undefined) return todayArgs;
+    for (const [name, kind] of layerTransports) {
+      // Both kinds would fail in Codex too.
+      if (transports.has(name) && transports.get(name) !== kind) return todayArgs;
+      transports.set(name, kind);
+    }
   }
   // Project layers run from the nearest folder with a root marker down to
   // cwd, or cwd alone when no folder has one.
@@ -140,31 +190,20 @@ const codexMcpAndNotifyOff = Effect.fn("codexMcpAndNotifyOff")(function* (input:
     }
   }
   for (const folder of projectFolders) {
-    layers.push(yield* readLayer(path.join(folder, ".codex", "config.toml")));
-  }
-  const transports = new Map<string, string>();
-  for (const layer of layers) {
-    if (layer === undefined) return todayArgs;
-    const servers = layer.mcp_servers;
-    if (servers === undefined) continue;
-    if (!isTomlTable(servers)) return todayArgs;
-    for (const [name, server] of Object.entries(servers)) {
-      if (!isTomlTable(server)) return todayArgs;
-      for (const key of ["command", "url"] as const) {
-        const value = server[key];
-        if (value === undefined) continue;
-        const known = transports.get(name);
-        // Both keys would fail in Codex too, unless one layer is not loaded.
-        if (typeof value !== "string" || (known && !known.startsWith(`${key}=`))) {
-          return todayArgs;
-        }
-        transports.set(name, `${key}=${tomlString(value)}`);
-      }
+    const layer = yield* readLayer(path.join(folder, ".codex", "config.toml")).pipe(
+      Effect.orElseSucceed(() => undefined),
+    );
+    const layerTransports = layer === undefined ? undefined : layerMcpTransports(layer);
+    for (const [name, kind] of layerTransports ?? []) {
+      // If Codex loads this layer it fails on the mixed entry by itself; if it
+      // skips the layer as untrusted, the kind already known is the valid one.
+      if (!transports.has(name)) transports.set(name, kind);
     }
   }
   const servers = [...transports]
+    .filter(([name]) => CODEX_MCP_SERVER_NAME.test(name))
     .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
-    .map(([name, transport]) => `${tomlString(name)}={${transport},enabled=false}`);
+    .map(([name, kind]) => `${tomlString(name)}={${MCP_SERVER_OFF[kind]},enabled=false}`);
   return ["--config", `mcp_servers={${servers.join(",")}}`, "--config", "notify=[]"];
 });
 
