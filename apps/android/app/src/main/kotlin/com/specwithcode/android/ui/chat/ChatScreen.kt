@@ -1041,6 +1041,11 @@ fun Composer(
     sync.reconcile(field.text, ui.draft, ui.draftEdit)?.let { text ->
         field = TextFieldValue(text, TextRange(field.selection.max.coerceAtMost(text.length)))
     }
+    // Dictation begun with the mic as the main control keeps it there until it stops.
+    var micHeld by remember { mutableStateOf(false) }
+    val micIsMain = ComposerRules.micIsMain(hasMic = true, held = micHeld, empty = ui.isEmpty, showsStop = ui.showsStop)
+    val latestMicIsMain by rememberUpdatedState(micIsMain)
+    LaunchedEffect(ui.isDictating) { micHeld = ComposerRules.micHeld(ui.isDictating, latestMicIsMain) }
     fun send() {
         // Empty the field with the send, so a keystroke landing before the view
         // model's clear starts a new draft instead of extending the sent one.
@@ -1156,13 +1161,21 @@ fun Composer(
             )
             // "Talk live with Persi", in every chat while Persi is on; it stops dictation first.
             com.specwithcode.android.ui.voice.ComposerTalkButton(onBeforeTalk = input.onStopDictation)
-            MicButton(enabled = true, dictating = ui.isDictating, cursor = { field.selection.max }, actions = input)
+            // Always offered, so a message can be dictated in parts. With nothing to send it is the
+            // main control, in Send's place.
+            if (!micIsMain) MicButton(enabled = true, dictating = ui.isDictating, cursor = { field.selection.max }, actions = input)
             AnimatedContent(
-                targetState = ui.showsStop,
+                targetState = when {
+                    micIsMain -> TrailingSlot.Mic
+                    ui.showsStop -> TrailingSlot.Stop
+                    else -> TrailingSlot.Send
+                },
                 transitionSpec = { (scaleIn(tween(150)) + fadeIn(tween(150))) togetherWith (scaleOut(tween(150)) + fadeOut(tween(150))) },
                 label = "trailing",
-            ) { stop ->
-                if (stop) {
+            ) { slot ->
+                if (slot == TrailingSlot.Mic) {
+                    MicButton(enabled = true, dictating = ui.isDictating, cursor = { field.selection.max }, actions = input, main = true)
+                } else if (slot == TrailingSlot.Stop) {
                     StopButton(enabled = ui.composerLine == null, onStop = onStop)
                 } else {
                     FilledIconButton(
@@ -1177,6 +1190,9 @@ fun Composer(
         }
     }
 }
+
+/** What stands at the end of the composer: the mic while there is nothing to send, Stop while a run works, else Send. */
+private enum class TrailingSlot { Mic, Stop, Send }
 
 /** Stops the agent's current turn. The turning ring ties it to the reply still running. */
 @Composable

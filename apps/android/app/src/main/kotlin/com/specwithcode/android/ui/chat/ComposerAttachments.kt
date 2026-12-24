@@ -10,6 +10,7 @@ import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
@@ -268,14 +269,18 @@ internal fun ComposerPhotoStrip(photos: List<OutgoingImage>, preparing: Int, onR
 
 /**
  * The mic. The first tap asks for the microphone; a refusal shows why dictation is off, with a
- * way to Settings. While listening the button turns accent-coloured and stops on the next tap.
+ * way to Settings. While listening the button turns accent-coloured, pulses (still when the phone
+ * has animations off) and stops on the next tap. As the [main] control, standing where Send does
+ * while there is nothing to send, it is always filled.
  */
 @Composable
-internal fun MicButton(enabled: Boolean, dictating: Boolean, cursor: () -> Int?, actions: ComposerInputActions) {
+internal fun MicButton(enabled: Boolean, dictating: Boolean, cursor: () -> Int?, actions: ComposerInputActions, main: Boolean = false) {
     val context = LocalContext.current
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) actions.onToggleDictation(cursor()) else actions.onDictationDenied()
     }
+    val filled = dictating || main
+    val pulse = pulseAlpha(dictating)
     IconButton(
         onClick = {
             if (dictating || ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
@@ -287,10 +292,31 @@ internal fun MicButton(enabled: Boolean, dictating: Boolean, cursor: () -> Int?,
         enabled = enabled || dictating,
         modifier = Modifier.padding(bottom = 4.dp).size(WeaveSize.minTap).testTag("composer.mic"),
         colors = IconButtonDefaults.iconButtonColors(
-            containerColor = if (dictating) Weave.colors.iris else Color.Transparent,
-            contentColor = if (dictating) Weave.colors.onIris else Weave.colors.muted,
+            containerColor = if (filled) Weave.colors.iris else Color.Transparent,
+            contentColor = if (filled) Weave.colors.onIris else Weave.colors.muted,
         ),
     ) {
-        Icon(ComposerIcons.Mic, contentDescription = if (dictating) "Stop dictation" else "Dictate")
+        val tint = if (filled) Weave.colors.onIris else Weave.colors.muted
+        Icon(ComposerIcons.Mic, contentDescription = if (dictating) "Stop dictation" else "Dictate", tint = tint.copy(alpha = tint.alpha * pulse))
     }
+}
+
+/**
+ * The iPhone's `.symbolEffect(.pulse)`: the glyph fades in and out while [active], drawn through
+ * its tint so no layer is composited offscreen. 1 when idle or when the phone has animations off.
+ */
+@Composable
+internal fun pulseAlpha(active: Boolean): Float {
+    if (!active || animationsOff()) return 1f
+    val transition = androidx.compose.animation.core.rememberInfiniteTransition(label = "pulse")
+    val alpha by transition.animateFloat(
+        initialValue = 1f,
+        targetValue = 0.35f,
+        animationSpec = androidx.compose.animation.core.infiniteRepeatable(
+            androidx.compose.animation.core.tween(700),
+            androidx.compose.animation.core.RepeatMode.Reverse,
+        ),
+        label = "pulseAlpha",
+    )
+    return alpha
 }

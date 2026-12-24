@@ -165,7 +165,8 @@ data class ChatUi(
             approvalMachine = approvalMachine,
         )
 
-    private val isEmpty: Boolean get() = draft.isBlank() && photos.isEmpty()
+    /** Nothing to send: no text and no photo. */
+    val isEmpty: Boolean get() = draft.isBlank() && photos.isEmpty()
 
     /** Send is on when there is text or a photo and nothing blocks it. */
     val canSend: Boolean get() = !isEmpty && composerLine == null && !sending && chat.loadError == null
@@ -235,6 +236,17 @@ internal object ComposerRules {
     }
 
     fun showsStop(running: Boolean, stale: Boolean, empty: Boolean): Boolean = running && !stale && empty
+
+    /**
+     * The mic stands where Send does while there is nothing to send and no Stop, as the iPhone's
+     * `micIsMain`. A dictation that began there keeps it ([held]), even if a reply starts or words
+     * arrive meanwhile, so the button that stops it never moves under the finger.
+     */
+    fun micIsMain(hasMic: Boolean, held: Boolean, empty: Boolean, showsStop: Boolean): Boolean =
+        hasMic && (held || (empty && !showsStop))
+
+    /** Whether the mic keeps the main slot as dictation starts or stops: only one begun there. */
+    fun micHeld(listening: Boolean, micIsMain: Boolean): Boolean = listening && micIsMain
 
     /** "Queue a message…" while a run works; otherwise what this kind of chat is for. */
     fun placeholder(target: ChatTarget?, running: Boolean): String = when {

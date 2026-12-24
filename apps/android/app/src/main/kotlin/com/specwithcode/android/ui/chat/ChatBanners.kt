@@ -231,7 +231,7 @@ internal fun RunningRing(modifier: Modifier = Modifier) {
 
 /** Whether the phone has animations switched off (the Reduce Motion counterpart). */
 @Composable
-private fun animationsOff(): Boolean {
+internal fun animationsOff(): Boolean {
     val context = LocalContext.current
     return remember(context) {
         android.provider.Settings.Global.getFloat(context.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
