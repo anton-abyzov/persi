@@ -30,4 +30,24 @@ class AppConfigurationTest {
             .map { it.getAttributeNS(androidNs, "name") }
         assertTrue(permissions.toString(), "android.permission.MODIFY_AUDIO_SETTINGS" in permissions)
     }
+
+    @Test
+    fun deviceAndAccountBoundPreferencesStayOutOfEveryBackup() {
+        // phone.xml: machine ids, seats, last opened thread, voice trace. talk.xml: whether Talk asked
+        // for notifications. Both are bound to this phone and its account, as credentials are.
+        val bound = listOf("credentials.xml", "connect.xml", "agent_alerts.xml", "agent_activity.xml", "phone.xml", "talk.xml")
+        val legacy = xml("src/main/res/xml/backup_rules.xml")
+        val modern = xml("src/main/res/xml/data_extraction_rules.xml")
+        val sections = mapOf(
+            "full-backup-content" to legacy,
+            "cloud-backup" to modern.children("cloud-backup").single(),
+            "device-transfer" to modern.children("device-transfer").single(),
+        )
+        for ((name, section) in sections) {
+            val excluded = section.children("exclude")
+                .filter { it.getAttribute("domain") == "sharedpref" }
+                .map { it.getAttribute("path") }
+            for (file in bound) assertTrue("$name keeps $file in the backup: $excluded", file in excluded)
+        }
+    }
 }

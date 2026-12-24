@@ -8,6 +8,10 @@
         <!-- Seen alert ids, whether the notification permission was asked and the activity card's state: per install. -->
         <exclude domain="sharedpref" path="agent_alerts.xml" />
         <exclude domain="sharedpref" path="agent_activity.xml" />
+        <!-- Machine ids, linked Persi seats, the last opened thread, voice choices and the Talk trace: bound to this
+             phone and the signed-in account. Whether Talk asked for notifications: per install. -->
+        <exclude domain="sharedpref" path="phone.xml" />
+        <exclude domain="sharedpref" path="talk.xml" />
         <exclude domain="file" path="credentials" />
         <exclude domain="file" path="datastore/credentials.preferences_pb" />
         <exclude domain="file" path="machines.json" />
@@ -19,6 +23,10 @@
         <!-- Seen alert ids, whether the notification permission was asked and the activity card's state: per install. -->
         <exclude domain="sharedpref" path="agent_alerts.xml" />
         <exclude domain="sharedpref" path="agent_activity.xml" />
+        <!-- Machine ids, linked Persi seats, the last opened thread, voice choices and the Talk trace: bound to this
+             phone and the signed-in account. Whether Talk asked for notifications: per install. -->
+        <exclude domain="sharedpref" path="phone.xml" />
+        <exclude domain="sharedpref" path="talk.xml" />
         <exclude domain="file" path="credentials" />
         <exclude domain="file" path="datastore/credentials.preferences_pb" />
         <exclude domain="file" path="machines.json" />
