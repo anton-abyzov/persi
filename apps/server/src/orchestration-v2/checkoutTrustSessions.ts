@@ -14,8 +14,9 @@ const COVERED_DRIVERS: ReadonlySet<string> = new Set(["claudeAgent", "cursor", "
 export const checkoutTrustCoversDriver = (driver: string): boolean => COVERED_DRIVERS.has(driver);
 
 /**
- * Why a reused session that fixes its settings at start must restart:
- * its access mode changed, only its checkout trust changed, or neither.
+ * Why a reused session that fixes its settings at start must restart: its
+ * checkout trust changed (with or without its access mode, so the wait for
+ * background work is never skipped), only its access mode changed, or neither.
  */
 export const sessionPolicyChange = (
   live: {
@@ -24,10 +25,10 @@ export const sessionPolicyChange = (
   },
   policy: ProviderAdapterV2RuntimePolicy,
 ): "runtime_mode" | "checkout_trust" | null =>
-  live.runtimeMode !== policy.runtimeMode
-    ? "runtime_mode"
-    : live.projectSettingsUntrusted !== (policy.projectSettingsUntrusted === true)
-      ? "checkout_trust"
+  live.projectSettingsUntrusted !== (policy.projectSettingsUntrusted === true)
+    ? "checkout_trust"
+    : live.runtimeMode !== policy.runtimeMode
+      ? "runtime_mode"
       : null;
 
 /** A trust change waits for background work as well as turns, so a shell or subagent is not cut. */
