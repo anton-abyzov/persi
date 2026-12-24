@@ -1,6 +1,7 @@
 package com.specwithcode.android.app.voice
 
 import android.Manifest
+import android.app.ActivityManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -60,10 +61,12 @@ class VoiceTurnService : Service() {
                     ServiceCompat.startForeground(this, NOTIFICATION_ID, notification(this, latest), type)
                     true
                 } catch (_: Exception) {
-                    // Not allowed from here (in the background, or the microphone refused meanwhile):
-                    // the turn runs while the app stays open, without a notification.
+                    // Not allowed from here (in the background, or the microphone refused meanwhile;
+                    // Android clears the start-foreground deadline before it refuses, so stopping
+                    // is safe): the turn ends rather than listen without its service.
                     lifecycle.foregroundRefused()
                     stopSelf()
+                    (application as? SpecWithCodeApp)?.graph?.voice?.stop()
                     false
                 }
                 // A turn that ended before the service started stops it only now, in the
@@ -108,20 +111,34 @@ class VoiceTurnService : Service() {
             )
         }
 
-        /** A turn is opening the microphone: the service starts, if the microphone is allowed. */
-        fun begin(context: Context) {
+        /**
+         * A turn is opening the microphone: the service starts. Returns why it may not (no
+         * microphone permission, the app not in front), and then nothing was started.
+         */
+        fun begin(context: Context): VoiceServiceLifecycle.Refusal? {
             latest = null
-            if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return
+            val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+            lifecycle.refusal(granted, inFront())?.let { return it }
             ensureChannel(context)
             if (!lifecycle.begin()) {
                 if (lifecycle.postsNotification) update(context, latest)
-                return
+                return null
             }
-            try {
+            return try {
                 ContextCompat.startForegroundService(context, Intent(context, VoiceTurnService::class.java))
+                null
             } catch (_: Exception) {
+                // ForegroundServiceStartNotAllowedException: Android counts the app as in the background.
                 lifecycle.startRefused()
+                VoiceServiceLifecycle.Refusal.NotInFront
             }
+        }
+
+        /** The app shows a window: the only state Android 14 starts a microphone-type service from. */
+        private fun inFront(): Boolean {
+            val state = ActivityManager.RunningAppProcessInfo()
+            ActivityManager.getMyMemoryState(state)
+            return state.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE
         }
 
         /** The turn's phase changed: the notification says so, while the service owns it. */
@@ -195,7 +212,15 @@ class AndroidVoicePlatform(private val context: Context) : VoicePlatform {
     override fun audio(use: com.specwithcode.sync.VoiceAudioUse) = focus.apply(use)
     override val supportsLive: Boolean get() = true
     override fun liveAudio(onStopped: (String) -> Unit): com.specwithcode.sync.LiveAudioDevice = AndroidLiveAudio(context, onStopped)
-    override fun began() = VoiceTurnService.begin(context)
+    override fun began() {
+        val refusal = VoiceTurnService.begin(context) ?: return
+        // No turn without its service: ended after the turn's own start returns, never inside it.
+        android.os.Handler(android.os.Looper.getMainLooper()).post {
+            val host = (context.applicationContext as? SpecWithCodeApp)?.graph?.voice ?: return@post
+            host.stop()
+            if (refusal == VoiceServiceLifecycle.Refusal.NoMicrophone) host.microphoneDenied()
+        }
+    }
     override fun phase(phase: VoicePhase, spoken: String?) = VoiceTurnService.update(context, phase)
     override fun ended() = VoiceTurnService.end(context)
 }
