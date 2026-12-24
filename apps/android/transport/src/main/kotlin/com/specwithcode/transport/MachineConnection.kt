@@ -357,16 +357,15 @@ class MachineConnection(
     }
 
     /** Posts bytes to a signed URL this machine issued, on the route in use. */
-    suspend fun uploadSigned(body: ByteArray, contentType: String, relativeUrl: String) {
+    suspend fun uploadSigned(body: ByteArray, contentType: String, relativeUrl: String): ByteArray {
         val route = _status.value.route
         if (_status.value.state != State.CONNECTED || route == null) throw TransportException.Unreachable("Offline")
-        http.uploadSigned(body, contentType, relativeUrl, route.httpBase)
+        return http.uploadSigned(body, contentType, relativeUrl, route.httpBase)
     }
 
-    /** Posts bytes to a signed URL on the [route] that issued it, never a newer one. */
-    suspend fun uploadSigned(body: ByteArray, contentType: String, relativeUrl: String, route: MachineRoute) {
+    /** Posts bytes to a signed URL on the [route] that issued it, never a newer one, and returns the machine's reply. */
+    suspend fun uploadSigned(body: ByteArray, contentType: String, relativeUrl: String, route: MachineRoute): ByteArray =
         http.uploadSigned(body, contentType, relativeUrl, route.httpBase)
-    }
 
     // Supervisor
 
