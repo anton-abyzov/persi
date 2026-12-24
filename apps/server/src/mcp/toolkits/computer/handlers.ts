@@ -355,6 +355,10 @@ const requireAppAccess = (
     ) {
       return yield* new ComputerUseToolError({ reason: AccessGate.SELF_CONTROL_REFUSAL });
     }
+    // The lock screen and password prompts are the owner's to type into (2011).
+    if ((input || action.kind === "open") && apps.some(AccessGate.isOwnerSignInApp)) {
+      return yield* new ComputerUseToolError({ reason: AccessGate.OWNER_SIGN_IN_REFUSAL });
+    }
     // Bringing Persi forward changes nothing in it; input there is refused above.
     // Only its own bundle id exempts it: an app that only takes its name is
     // refused below. A url open is never exempt: it opens System Settings.
@@ -374,14 +378,43 @@ const requireAppAccess = (
       });
     }
     const access = yield* AccessRequests.AccessRequests;
-    const isAllowed = (app: AppIdentity) =>
+    const grantedTo = (app: AppIdentity) =>
       access.isAllowed(
         threadId as Parameters<typeof access.isAllowed>[0],
         AccessGate.appBundleGrantKey(app.bundleId),
       );
-    // Already allowed by bundle id: no lookup and no card.
+    // Full access stands in for the Allow on ordinary apps, read per call and never saved.
+    let fullAccess: boolean | undefined;
+    let usedFullAccess = false;
+    const coveredByFullAccess = (app: AppIdentity) =>
+      Effect.gen(function* () {
+        if (!AccessGate.fullAccessCoversApp(app)) return false;
+        fullAccess ??= yield* AccessGate.callerInFullAccess(scope);
+        if (!fullAccess) return false;
+        usedFullAccess = true;
+        return true;
+      });
+    const isAllowed = (app: AppIdentity) =>
+      grantedTo(app).pipe(
+        Effect.flatMap((granted) => (granted ? Effect.succeed(true) : coveredByFullAccess(app))),
+      );
     const missing: Array<AppIdentity> = [];
     for (const app of apps) if (!(yield* isAllowed(app))) missing.push(app);
+    // With no card shown, input named at an app (or a captured window) still
+    // never runs while a sign-in prompt or the lock screen is in front.
+    if (input && usedFullAccess) {
+      const status = yield* broker.invoke({ kind: "status" }, { threadId });
+      if (
+        (status.frontmostApplication !== undefined || status.frontmostBundleId !== undefined) &&
+        AccessGate.isOwnerSignInApp({
+          name: status.frontmostApplication ?? "",
+          bundleId: status.frontmostBundleId,
+        })
+      ) {
+        return yield* new ComputerUseToolError({ reason: AccessGate.OWNER_SIGN_IN_REFUSAL });
+      }
+    }
+    // Already allowed by bundle id or Full access: no lookup and no card.
     if (missing.length === 0) return apps;
 
     const subjects: Array<AccessRequestSubject> = [];
@@ -418,6 +451,9 @@ const requireAppAccess = (
           }),
       ),
     );
+    // Re-read the thread's mode after the card returns: a downgrade while the
+    // card was open must apply to the post-card check too (2011).
+    fullAccess = undefined;
     if (result.status !== "allowed") {
       return yield* new ComputerUseToolError({
         reason: AccessGate.accessRefusal(result.status, title),
@@ -430,6 +466,9 @@ const requireAppAccess = (
     const grantedKeys = new Set(subjects.map((subject) => subject.key));
     const now = yield* targetApps(action, broker, threadId);
     for (const app of now) {
+      if (AccessGate.isOwnerSignInApp(app)) {
+        return yield* new ComputerUseToolError({ reason: AccessGate.OWNER_SIGN_IN_REFUSAL });
+      }
       if (AccessGate.isSpecWithCodeApp(app)) {
         return yield* new ComputerUseToolError({
           reason: `The app in front changed while the user was answering: Persi is there now. ${AccessGate.SELF_CONTROL_REFUSAL} ${bringBack}`,

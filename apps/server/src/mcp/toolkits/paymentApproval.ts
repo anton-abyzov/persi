@@ -26,19 +26,38 @@ export const PAYMENT_PROBE = String.raw`(() => {
   const hasField = Array.from(fields).some(el =>
     /\b(cc-(number|csc|exp|exp-month|exp-year)|card[ _-]*(number|no|expiry|expiration|cvc|cvv)|cvv2?|cvc2?|credit card|debit card)\b/i.test(
       ["autocomplete","placeholder","aria-label","name","id","title"].map(key => el.getAttribute(key) || "").concat(el.labels?.[0]?.innerText || "").join(" ")));
-  const pay = Array.from(buttons).some(el =>
+  // A plain link to another site pays nothing here: the payment is on that
+  // site, where this check runs again. A button role or an inline handler may
+  // act on this page, so those links still count, as does every same-site link.
+  const leaves = el => {
+    if (el.tagName !== "A" || ["role","onclick","data-method","data-turbo-method"].some(key => el.getAttribute(key) !== null)) return false;
+    try {
+      const to = new URL(el.getAttribute("href") || "", location.href);
+      return (to.protocol === "http:" || to.protocol === "https:") && to.origin !== location.origin;
+    } catch { return false; }
+  };
+  const pay = Array.from(buttons).some(el => !leaves(el) &&
     [el.innerText, el.getAttribute("aria-label"), el.getAttribute("title"), el.tagName === "INPUT" && el.getAttribute("value")]
       .some(label => label && /^(?:pay\b|buy now\b|place (?:your )?order\b|(?:confirm|complete|submit|make) (?:the )?(?:purchase|payment|order)\b|purchase\b|subscribe now\b)/i.test(label.trim())));
   const text = document.body.innerText || "";
-  const payment = hasField || pay || /\b(?:card number|credit card details|security code \(cvv\))\b/i.test(text);
+  const signal = hasField ? "field" : /\b(?:card number|credit card details|security code \(cvv\))\b/i.test(text) ? "text" : pay ? "control" : "";
+  const payment = signal !== "";
   const total = payment && text.match(/(?:^|\n)\s*(?:grand total|order total|total(?: due| today)?|amount due|pay)\s*:?\s*((?:[$€£¥]|USD|EUR|GBP|CAD|AUD|JPY)\s*\d[\d.,]{0,13})(?![\d.,])/im);
   const merchant = payment && text.match(/(?:^|\n)\s*(?:payee|merchant|sold by|pay to)\s*:\s*([^\r\n]{1,64})(?:\r?\n|$)/i);
-  return {origin:location.origin, documentId:performance.timeOrigin, payment,
+  return {origin:location.origin, documentId:performance.timeOrigin, payment, signal,
     amount:total ? total[1] : "", payee:merchant ? merchant[1] : ""};
 })()`;
 
+// Why the page was recognised. Only these fixed values leave the page.
+const signals = {
+  field: "It has a field for card details.",
+  text: "Its text asks for card details.",
+  control: "It has a button or link labelled as a payment.",
+} as const;
+type Signal = keyof typeof signals;
 type Payment = {
   site: string;
+  signal: Signal;
   amount: string;
   payee: string;
   documentId: number;
@@ -47,6 +66,7 @@ type Payment = {
 const unknown = "Unknown";
 const unreadable: Payment = {
   site: unknown,
+  signal: "control",
   amount: unknown,
   payee: unknown,
   documentId: 0,
@@ -86,7 +106,12 @@ export function paymentPage(value: unknown): Payment | null {
     typeof data.payee === "string" && /^[\p{L}][\p{L} .&'-]{0,63}$/u.test(data.payee)
       ? data.payee
       : unknown;
-  return { site: origin, amount, payee, documentId: data.documentId, unreadable: false };
+  // A probe result without a known signal still holds; only its wording is generic.
+  const signal: Signal =
+    typeof data.signal === "string" && Object.hasOwn(signals, data.signal)
+      ? (data.signal as Signal)
+      : "control";
+  return { site: origin, signal, amount, payee, documentId: data.documentId, unreadable: false };
 }
 
 export const PAYMENT_ALLOW = "Allow once";
@@ -109,7 +134,7 @@ function question(
     id: "allow",
     header: "Payment review",
     question: [
-      "This page looks like a checkout. Check the details on the site before continuing.",
+      `This page looks like a checkout. ${signals[page.signal]} Check the details on the site before continuing.`,
       `Site: ${page.site}\nAmount: ${page.amount}\nPayee: ${page.payee}`,
       `Requested action: ${action}. Only enter card details yourself, directly on the site.`,
       canAllow
@@ -155,8 +180,11 @@ export const checkPayment = Effect.fn("mcp.checkPayment")(function* (
     .pipe(Effect.mapError(() => fail));
   const now = DateTime.toEpochMillis(yield* DateTime.now);
   for (const [id, expiry] of spent) if (expiry <= now) spent.delete(id);
+  // The signal only words the card. A card field that loads after the first
+  // attempt must not open a second card or orphan the answer to the first.
+  const { signal: _signal, ...facts } = page;
   const digest = sha256(
-    [salt, stringifyJson([threadId, target, action, page, canAllow ? input : null])],
+    [salt, stringifyJson([threadId, target, action, facts, canAllow ? input : null])],
     "hex",
   );
   const prefix = "payment:v1:" + digest + ":";
@@ -169,7 +197,9 @@ export const checkPayment = Effect.fn("mcp.checkPayment")(function* (
       ? "Preview could not read the page. The action was blocked. End your turn. Do not retry or use another route."
       : page.unreadable
         ? "Persi could not read the page, so the action is held for the user. End your turn. Read the page with chrome_snapshot or chrome_screenshot instead, or leave this step to the user."
-        : "Action held for a person-only payment card. End your turn. Only retry this exact action if the user selects Allow once. Never enter card details or use another route.",
+        : canAllow
+          ? "Action held for a person-only payment card. End your turn. Only retry this exact action if the user selects Allow once. Never enter card details or use another route."
+          : "Action held for a person-only payment card. End your turn. The card cannot authorize this action: the user does this step on the site or stops it. Do not retry, enter card details or use another route.",
   );
   if (cards.some((c) => c.status === "pending")) return yield* waiting;
   const last = cards

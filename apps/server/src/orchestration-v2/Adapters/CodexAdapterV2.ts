@@ -1569,6 +1569,12 @@ export function isCodexThreadStoreFailure(
 
 export function codexThreadRuntimeParams(input: {
   readonly threadId: ThreadId | null;
+  /**
+   * This adapter's provider instance: the thread's studio-code credential is
+   * read for it alone, so a lingering Codex runtime after a provider switch
+   * never carries another instance's credential (1715).
+   */
+  readonly providerInstanceId?: ProviderInstanceId;
   readonly modelSelection?: { readonly model: string };
   readonly runtimePolicy?: ProviderAdapterV2RuntimePolicy;
   /** The app-server's environment, which the GitHub variables are numbered against. */
@@ -1611,7 +1617,9 @@ export function codexThreadRuntimeParams(input: {
           ),
         };
   const mcpSession =
-    input.threadId === null ? undefined : McpProviderSession.readMcpProviderSession(input.threadId);
+    input.threadId === null
+      ? undefined
+      : McpProviderSession.readMcpProviderSession(input.threadId, input.providerInstanceId);
   return {
     ...(input.runtimePolicy?.cwd == null ? {} : { cwd: input.runtimePolicy.cwd }),
     ...(input.modelSelection === undefined ? {} : { model: input.modelSelection.model }),
@@ -3820,6 +3828,7 @@ export function makeCodexAdapterV2(adapterOptions: CodexAdapterV2Options): Provi
                             // The parent turn's policy, so a child reloaded here
                             // keeps its parent's worktree guard and shell.
                             ...codexThreadRuntimeParams({
+                              providerInstanceId: adapterOptions.instanceId,
                               threadId: input.context.projectionThreadId,
                               environment: adapterOptions.environment,
                               runtimePolicy: input.context.input.runtimePolicy,
@@ -7288,6 +7297,7 @@ export function makeCodexAdapterV2(adapterOptions: CodexAdapterV2Options): Provi
                       threadId: nativeThreadId,
                       excludeTurns: true,
                       ...codexThreadRuntimeParams({
+                        providerInstanceId: adapterOptions.instanceId,
                         environment: adapterOptions.environment,
                         threadId: turn?.threadId ?? appThreadId,
                         ...(turn?.modelSelection === undefined
@@ -7391,7 +7401,10 @@ export function makeCodexAdapterV2(adapterOptions: CodexAdapterV2Options): Provi
                     ),
                     Effect.orElseSucceed(() => null),
                   );
-            const mcpSession = McpProviderSession.readMcpProviderSession(turnInput.threadId);
+            const mcpSession = McpProviderSession.readMcpProviderSession(
+              turnInput.threadId,
+              adapterOptions.instanceId,
+            );
             const baseTurnStartParams = yield* buildCodexTurnStartParams({
               nativeThreadId: threadId,
               ...(turnInput.projectAdditionalDirectories === undefined
@@ -7732,6 +7745,7 @@ export function makeCodexAdapterV2(adapterOptions: CodexAdapterV2Options): Provi
                 client.request(
                   "thread/start",
                   codexThreadRuntimeParams({
+                    providerInstanceId: adapterOptions.instanceId,
                     environment: adapterOptions.environment,
                     threadId: threadInput.threadId,
                     modelSelection: threadInput.modelSelection,
@@ -7767,6 +7781,7 @@ export function makeCodexAdapterV2(adapterOptions: CodexAdapterV2Options): Provi
                 threadId: nativeThreadId,
                 excludeTurns: true,
                 ...codexThreadRuntimeParams({
+                  providerInstanceId: adapterOptions.instanceId,
                   environment: adapterOptions.environment,
                   threadId: threadInput.threadId ?? threadInput.providerThread.appThreadId,
                   ...(threadInput.modelSelection === undefined
@@ -8876,6 +8891,7 @@ export function makeCodexAdapterV2(adapterOptions: CodexAdapterV2Options): Provi
                   threadId,
                   excludeTurns: true,
                   ...codexThreadRuntimeParams({
+                    providerInstanceId: adapterOptions.instanceId,
                     environment: adapterOptions.environment,
                     threadId: threadInput.providerThread.appThreadId,
                     modelSelection: input.modelSelection,
@@ -8927,6 +8943,7 @@ export function makeCodexAdapterV2(adapterOptions: CodexAdapterV2Options): Provi
                       ? {}
                       : { lastTurnId: boundary.lastTurnId }),
                     ...codexThreadRuntimeParams({
+                      providerInstanceId: adapterOptions.instanceId,
                       environment: adapterOptions.environment,
                       threadId: threadInput.targetThreadId,
                       ...(threadInput.modelSelection === undefined

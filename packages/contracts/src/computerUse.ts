@@ -354,6 +354,8 @@ export const ComputerUseActionResult = Schema.Struct({
    */
   bundleIdChecks: Schema.optional(Schema.Boolean),
   screenshot: Schema.optional(ComputerUseScreenshot),
+  /** For status: the console lock from macOS (ioreg and lock events); absent when unknown. */
+  screenLocked: Schema.optional(Schema.Boolean),
   /** Whether the action ran in the background via Accessibility or fell back to foreground HID. */
   delivery: Schema.optional(ComputerUseDelivery),
   /** True when a background AX click selected an editable text field; false/absent otherwise. */
@@ -532,11 +534,56 @@ export const ComputerToolScreenshotResult = Schema.Struct({
 });
 export type ComputerToolScreenshotResult = typeof ComputerToolScreenshotResult.Type;
 
+/**
+ * Whether agents can use computer use on this machine right now, read without
+ * a screenshot, input or permission prompt (1715 AC-03). Lock state is
+ * inferred from the frontmost app; the frontmost app's name never leaves the
+ * server.
+ */
+export const ComputerUseReadinessState = Schema.Literals([
+  /** A desktop app on a supported platform answered the status probe. */
+  "ready",
+  /** Team rules turn computer use off here. */
+  "team-rules",
+  /** The server's OS has no computer use. */
+  "unsupported",
+  /** No Persi desktop app is open on this machine. */
+  "no-host",
+  /** Another action held the desktop; `permissions` and `locked` are the last reading, if any. */
+  "busy",
+  /** The probe failed. */
+  "error",
+]);
+export type ComputerUseReadinessState = typeof ComputerUseReadinessState.Type;
+
+export const ComputerUseReadiness = Schema.Struct({
+  state: ComputerUseReadinessState,
+  /** The server's platform as the host names it (`macos`, `windows`, `linux`). */
+  platform: Schema.String,
+  /** Persi's grants on this machine, from the desktop app's preflight read. */
+  permissions: Schema.optionalKey(ComputerUsePermissions),
+  /**
+   * True when the login window is in front (the Mac is locked), false when
+   * another app is; absent when the host could not tell.
+   */
+  locked: Schema.optionalKey(Schema.Boolean),
+  /** The screen saver is in front; it may or may not need a password to leave. */
+  screenSaver: Schema.optionalKey(Schema.Boolean),
+  checkedAt: Schema.String,
+});
+export type ComputerUseReadiness = typeof ComputerUseReadiness.Type;
+
+/** Apps in front while a Mac is locked or its screen saver runs. */
+export const COMPUTER_USE_LOCK_APPS: ReadonlyArray<string> = ["loginwindow"];
+export const COMPUTER_USE_SCREEN_SAVER_APPS: ReadonlyArray<string> = ["ScreenSaverEngine"];
+
 export const COMPUTER_USE_RPC_METHODS = {
   /** The desktop app offers itself as this machine's computer-use host. */
   computerUseHost: "computerUse.host",
   /** The host answers one request. */
   computerUseRespond: "computerUse.respond",
+  /** Read-only: whether computer use can run on this machine now (1715). */
+  computerUseReadiness: "computerUse.readiness",
 } as const;
 
 export const computerUseRpcs = [
@@ -550,5 +597,10 @@ export const computerUseRpcs = [
     payload: ComputerUseRespondInput,
     success: Schema.Struct({}),
     error: Schema.Union([ComputerUseHostError, EnvironmentAuthorizationError]),
+  }),
+  Rpc.make(COMPUTER_USE_RPC_METHODS.computerUseReadiness, {
+    payload: Schema.Struct({}),
+    success: ComputerUseReadiness,
+    error: EnvironmentAuthorizationError,
   }),
 ] as const;
