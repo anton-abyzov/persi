@@ -80,13 +80,13 @@ describe("the windows program", () => {
   });
 
   it("reports only the banner last asked for as ready, and never a lost one", async () => {
-    await tell({ t: "banner", id: 1, view });
-    await tell({ t: "banner", id: 2, view: { ...view, controlling: true } });
+    await tell({ t: "banner", id: 1, displays: 1, view });
+    await tell({ t: "banner", id: 2, displays: 1, view: { ...view, controlling: true } });
     for (const ready of waits.splice(0)) ready(true);
     await settled();
     expect(heard.slice(1)).toEqual([{ t: "banner_ready", id: 2 }]);
 
-    await tell({ t: "banner", id: 3, view });
+    await tell({ t: "banner", id: 3, displays: 1, view });
     handlers.bannerLost();
     handlers.bannerLost();
     for (const ready of waits.splice(0)) ready(true);
@@ -94,7 +94,7 @@ describe("the windows program", () => {
     expect(heard.slice(2)).toEqual([{ t: "banner_lost", id: 3 }]);
 
     canShow = false;
-    await tell({ t: "banner", id: 4, view });
+    await tell({ t: "banner", id: 4, displays: 1, view });
     expect(heard.slice(3)).toEqual([{ t: "banner_lost", id: 4 }]);
   });
 

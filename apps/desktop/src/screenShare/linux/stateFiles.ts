@@ -46,6 +46,13 @@ const writeWhole = (file: string, bytes: Uint8Array): void => {
     NodeFS.closeSync(fd);
   }
   NodeFS.renameSync(temporary, file);
+  // The new name too, or a power cut could bring back an old count of failed Unlocks.
+  const folder = NodeFS.openSync(NodePath.dirname(file), "r");
+  try {
+    NodeFS.fsyncSync(folder);
+  } finally {
+    NodeFS.closeSync(folder);
+  }
 };
 
 /** The random key beside the store. It is made once; one of a wrong length is never replaced. */

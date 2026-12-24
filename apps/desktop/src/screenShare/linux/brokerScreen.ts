@@ -105,6 +105,10 @@ export class BrokerScreen {
   readonly displays = (): ReturnType<ScreenShareSessionDeps["capture"]["displays"]> =>
     this.shown.displays.map(({ id, label, primary }) => ({ id, label, primary }));
 
+  /** How many places the displays have, at least one: those that mirror each other share a banner. */
+  readonly places = (): number =>
+    Math.max(1, new Set(this.shown.displays.map(({ x, y }) => `${x}:${y}`)).size);
+
   readonly bounds = (displayId: string): DisplayBounds | null => {
     const display = this.display(displayId);
     if (display === undefined) return null;

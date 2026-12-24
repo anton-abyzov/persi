@@ -1378,7 +1378,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     yield* fs.makeDirectory(systemDir, { recursive: true });
     yield* fs.makeDirectory(desktopDistDir, { recursive: true });
     for (const [name] of LINUX_SCREEN_SYSTEM_FILES) {
-      yield* fs.writeFileString(path.join(systemDir, name), `"@APP_EXECUTABLE@" in "@APP_DIR@"\n`);
+      yield* fs.writeFileString(path.join(systemDir, name), `"@APP_DIR@/@APP_EXECUTABLE@"\n`);
       // A checkout under a strict umask must not reach the package.
       yield* fs.chmod(path.join(systemDir, name), 0o600);
     }
@@ -1428,7 +1428,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         for (const [name] of LINUX_SCREEN_SYSTEM_FILES) {
           assert.equal(
             yield* fs.readFileString(staged(name)),
-            '"/opt/SpecWithCode (Nightly)/specweave-studio-desktop" in "/opt/SpecWithCode (Nightly)"\n',
+            '"/opt/SpecWithCode (Nightly)/specweave-studio-desktop"\n',
           );
         }
         assert.equal(
@@ -1465,7 +1465,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
           assert.include(missing.message, file);
           yield* fs.rename(`${file}.away`, file);
         }
-        const unit = path.join(systemDir, "persi-screen.service");
+        const unit = path.join(systemDir, "persi-screen-host.service");
         yield* fs.writeFileString(unit, "ExecStart=@APP_PATH@\n");
         const unknown = yield* stage("SpecWithCode").pipe(Effect.flip);
         assert.instanceOf(unknown, LinuxScreenHostPlaceholderError);
@@ -1511,9 +1511,9 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         for (const [destination, name] of [
           ["/usr/lib/specwithcode/persi-screen-broker", "persi-screen-broker"],
           ["/usr/lib/specwithcode/screen-host.cjs", "screen-host.cjs"],
-          ["/usr/lib/systemd/system/persi-screen.service", "persi-screen.service"],
+          ["/usr/lib/systemd/system/persi-screen-host.service", "persi-screen-host.service"],
           ["/usr/lib/sysusers.d/persi-screen.conf", "persi-screen.sysusers.conf"],
-          ["/usr/lib/udev/rules.d/70-persi-screen.rules", "70-persi-screen.rules"],
+          ["/usr/lib/udev/rules.d/71-persi-screen.rules", "71-persi-screen.rules"],
           ["/etc/pam.d/persi-screen", "persi-screen.pam"],
           ["/usr/share/polkit-1/actions/dev.persi.screen.policy", "dev.persi.screen.policy"],
           ["/etc/xdg/autostart/persi-screen-agent.desktop", "persi-screen-agent.desktop"],

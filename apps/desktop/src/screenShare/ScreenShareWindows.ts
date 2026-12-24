@@ -71,6 +71,8 @@ export class ScreenShareWindows {
   private owner: string | undefined;
   /** The banner's page while banners are up, for a display that arrives later. */
   private bannerUrl: string | undefined;
+  /** 2018: how many displays must have a banner; one more may be known elsewhere than here yet. */
+  private displaysNeeded = 1;
   private readonly onMessage: (event: Electron.IpcMainEvent, message: unknown) => void;
   private readonly preload: string;
   private readonly handlers: ScreenShareWindowHandlers;
@@ -168,8 +170,10 @@ export class ScreenShareWindows {
   /**
    * One banner per display. False when none could be put up, or when the file
    * that carries its Stop button is missing: a banner that cannot stop is not one.
+   * With fewer displays here than `displaysNeeded` they are not ready until the others arrive.
    */
-  showBanner(view: ScreenShareBannerView): boolean {
+  showBanner(view: ScreenShareBannerView, displaysNeeded = 1): boolean {
+    this.displaysNeeded = displaysNeeded;
     if (!NodeFS.existsSync(this.preload)) {
       this.hideBanner();
       return false;
@@ -209,7 +213,7 @@ export class ScreenShareWindows {
     // Every display of the current set is covered: by its own ready banner, or, while that one
     // loads, by a ready one of this same session on that display. A display added since has none.
     return (
-      this.banners.length > 0 &&
+      this.banners.length >= this.displaysNeeded &&
       this.banners.every(
         (window) =>
           this.isReady(window) ||
@@ -223,8 +227,15 @@ export class ScreenShareWindows {
   /** True once every banner last shown is ready; false when one is lost or they are taken down. */
   whenReady(): Promise<boolean> {
     if (this.banners.length === 0) return Promise.resolve(false);
-    if (this.banners.every((window) => this.isReady(window))) return Promise.resolve(true);
+    if (this.allReady()) return Promise.resolve(true);
     return new Promise((resolve) => this.readyWaiters.push(resolve));
+  }
+
+  private allReady(): boolean {
+    return (
+      this.banners.length >= this.displaysNeeded &&
+      this.banners.every((window) => this.isReady(window))
+    );
   }
 
   private isReady(window: Electron.BrowserWindow): boolean {
@@ -236,7 +247,7 @@ export class ScreenShareWindows {
     if (state === undefined || state.ready) return;
     state.ready = true;
     clearTimeout(state.timer);
-    if (!this.banners.every((each) => this.isReady(each))) return;
+    if (!this.allReady()) return;
     // The new set is up and working: the one it replaces goes.
     const retiring = this.retiring;
     this.retiring = [];

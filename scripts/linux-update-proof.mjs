@@ -58,14 +58,14 @@ const KEYRING = "/usr/lib/specwithcode/update-key.gpg";
 const POLICY = "/usr/share/polkit-1/actions/com.specwithcode.studio.update.policy";
 const ACTION = "com.specwithcode.studio.update";
 const SCREEN_BROKER = "/usr/lib/specwithcode/persi-screen-broker";
-const SCREEN_UNIT = "persi-screen.service";
+const SCREEN_UNIT = "persi-screen-host.service";
 /** What the package installs for Shared Desktop hosting, with the owner, group and mode of each. */
 const SCREEN_FILES = [
   [SCREEN_BROKER, "root root 755"],
   ["/usr/lib/specwithcode/screen-host.cjs", "root root 644"],
-  ["/usr/lib/systemd/system/persi-screen.service", "root root 644"],
+  ["/usr/lib/systemd/system/persi-screen-host.service", "root root 644"],
   ["/usr/lib/sysusers.d/persi-screen.conf", "root root 644"],
-  ["/usr/lib/udev/rules.d/70-persi-screen.rules", "root root 644"],
+  ["/usr/lib/udev/rules.d/71-persi-screen.rules", "root root 644"],
   ["/etc/pam.d/persi-screen", "root root 644"],
   ["/usr/share/polkit-1/actions/dev.persi.screen.policy", "root root 644"],
   ["/etc/xdg/autostart/persi-screen-agent.desktop", "root root 644"],

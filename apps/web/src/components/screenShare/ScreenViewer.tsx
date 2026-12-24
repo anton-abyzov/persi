@@ -183,6 +183,8 @@ export interface ScreenViewerViewProps {
   model: ScreenViewerModel;
   /** 2018: the machine's system as its environment says it, for words until the machine itself does. */
   hostOs?: string;
+  /** 2018: this device's ID as a Linux machine's own dialog shows it, for comparing the two. */
+  ownDeviceId?: string | null;
   /** Epoch milliseconds, for the time left. */
   now: number;
   canvasRef: RefObject<HTMLCanvasElement | null>;
@@ -243,6 +245,7 @@ export function ScreenViewerView({
   machine,
   model,
   hostOs,
+  ownDeviceId = null,
   now,
   canvasRef,
   areaRef,
@@ -327,6 +330,14 @@ export function ScreenViewerView({
                 : keyboardHere
                   ? "Keys go to {machine}. Control+Option+Escape gives them back to this window."
                   : "Click the screen to type on {machine}."));
+
+  const compareId =
+    linux && ownDeviceId !== null ? (
+      <span data-screen-device-id="">
+        {tx("Allow it there only if the system dialog shows this ID:")}{" "}
+        <span className="font-mono whitespace-nowrap text-foreground">{ownDeviceId}</span>
+      </span>
+    ) : null;
 
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-screen-viewer={phase.kind}>
@@ -585,6 +596,7 @@ export function ScreenViewerView({
           {refusal
             ? t(refusal, { machine })
             : tx(controlWords, { machine, permission, holder: control.holder ?? "" })}
+          {live && control.mode === "asking" && compareId !== null ? <> {compareId}</> : null}
         </p>
       ) : null}
       {statsLine != null ? (
@@ -691,6 +703,9 @@ export function ScreenViewerView({
                       machine,
                     })}
                   </p>
+                  {phase.kind === "waiting_for_approval" && compareId !== null ? (
+                    <p className="mt-2 text-xs text-muted-foreground">{compareId}</p>
+                  ) : null}
                   {lockHint ? (
                     <p className="mt-2 text-xs text-muted-foreground">{t(lockHint, { machine })}</p>
                   ) : null}

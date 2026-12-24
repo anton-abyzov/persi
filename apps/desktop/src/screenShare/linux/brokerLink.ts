@@ -5,7 +5,7 @@
  * go of all input and locks by itself.
  */
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- one byte stream handed in, outside any Effect.
-import type { Duplex } from "node:stream";
+import type * as NodeStream from "node:stream";
 
 import { BrokerFrameDecoder, BrokerLinkError } from "./brokerFrames.ts";
 import {
@@ -27,12 +27,12 @@ export interface BrokerLinkHandlers {
 }
 
 export class BrokerLink {
-  private readonly stream: Duplex;
+  private readonly stream: NodeStream.Duplex;
   private readonly handlers: BrokerLinkHandlers;
   private greeted = false;
   private over = false;
 
-  constructor(stream: Duplex, handlers: BrokerLinkHandlers) {
+  constructor(stream: NodeStream.Duplex, handlers: BrokerLinkHandlers) {
     this.stream = stream;
     this.handlers = handlers;
     const decoder = new BrokerFrameDecoder("toRules");

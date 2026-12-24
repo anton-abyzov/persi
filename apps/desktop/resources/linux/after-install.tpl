@@ -75,12 +75,12 @@ fi
 
 if [ -d /run/systemd/system ] && command -v systemctl > /dev/null 2>&1; then
     systemctl daemon-reload || true
-    if systemctl is-enabled --quiet persi-screen.service 2> /dev/null; then
+    if systemctl is-enabled --quiet persi-screen-host.service 2> /dev/null; then
         # The package's before-remove script already ended a session. A restart is a normal stop too:
         # it lets go of all input and locks a machine that was unlocked from another device.
-        systemctl reset-failed persi-screen.service 2> /dev/null || true
-        systemctl restart persi-screen.service ||
-            echo "Shared Desktop hosting did not start again. See: systemctl status persi-screen" >&2
+        systemctl reset-failed persi-screen-host.service 2> /dev/null || true
+        systemctl restart persi-screen-host.service ||
+            echo "Shared Desktop hosting did not start again. See: systemctl status persi-screen-host" >&2
     fi
 fi
 

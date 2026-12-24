@@ -289,8 +289,18 @@ export class ScreenShareLock {
         if (s.showingLocked) this.host.refresh(s);
         else this.host.locked(s, false);
       }
-    } else if (unlocked) this.success(s);
+    } else if (unlocked && this.deps.system === undefined) this.success(s);
+    // 2018: on Linux a lock that opens by itself was opened at the machine, or only says it is
+    // open. The answer to an Unlock is what counts there.
     this.sync(s);
+  }
+
+  /** The machine is open, and as far as can be told because of the Unlock whose answer was lost. */
+  private openedByUnlock() {
+    const { capture, system } = this.deps;
+    return (
+      capture.lockState?.() === "unlocked" && (system === undefined || system.openedRemotely())
+    );
   }
 
   private recordSuccess(s: Session) {
@@ -375,7 +385,7 @@ export class ScreenShareLock {
       const end = pending.exit;
       if (!end || end.leave || this.left(end.reason)) continue;
       if (graceEnds.has(end.reason)) end.reason = "turned_off";
-      if (this.deps.capture.lockState?.() === "unlocked") this.lateSuccess(pending);
+      if (this.openedByUnlock()) this.lateSuccess(pending);
     }
     this.relock.force(thumbprint);
   }
@@ -515,7 +525,7 @@ export class ScreenShareLock {
             pending.finish();
             if (a.generation !== generation) return;
             const state = this.deps.capture.lockState?.();
-            if (state === "unlocked") this.lateSuccess(pending);
+            if (this.openedByUnlock()) this.lateSuccess(pending);
             else if (state === "locked" || this.deps.attempts) this.failure(s, a);
             else this.event(s.sid, "unlock_failed");
           });

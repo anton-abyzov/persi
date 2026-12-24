@@ -1410,9 +1410,9 @@ export const LINUX_SCREEN_RULES_NAME = "screen-host.cjs";
  * the .deb installs it. The AppImage cannot install them, so it cannot host.
  */
 export const LINUX_SCREEN_SYSTEM_FILES = [
-  ["persi-screen.service", "/usr/lib/systemd/system/persi-screen.service"],
+  ["persi-screen-host.service", "/usr/lib/systemd/system/persi-screen-host.service"],
   ["persi-screen.sysusers.conf", "/usr/lib/sysusers.d/persi-screen.conf"],
-  ["70-persi-screen.rules", "/usr/lib/udev/rules.d/70-persi-screen.rules"],
+  ["71-persi-screen.rules", "/usr/lib/udev/rules.d/71-persi-screen.rules"],
   ["persi-screen.pam", "/etc/pam.d/persi-screen"],
   ["dev.persi.screen.policy", "/usr/share/polkit-1/actions/dev.persi.screen.policy"],
   ["persi-screen-agent.desktop", "/etc/xdg/autostart/persi-screen-agent.desktop"],
@@ -2658,7 +2658,7 @@ export const stageLinuxScreenHost = Effect.fn("stageLinuxScreenHost")(function* 
     const source = path.join(systemDir, name);
     const text = (yield* fs.readFileString(source))
       .replaceAll("@APP_DIR@", appDir)
-      .replaceAll("@APP_EXECUTABLE@", `${appDir}/${LINUX_EXECUTABLE_NAME}`);
+      .replaceAll("@APP_EXECUTABLE@", LINUX_EXECUTABLE_NAME);
     const placeholder = /@[A-Z][A-Z_]*@/.exec(text)?.[0];
     if (placeholder !== undefined) {
       return yield* new LinuxScreenHostPlaceholderError({ filePath: source, placeholder });

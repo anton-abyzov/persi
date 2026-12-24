@@ -37,10 +37,10 @@ case "${1:-}" in
         rm -rf /etc/persi/screen-host.* /var/lib/persi-screen /run/persi-screen/armed
         rmdir /etc/persi /run/persi-screen 2> /dev/null || true
         # Normally gone already (before-remove.sh). Left behind, it would turn a later install on.
-        rm -f /etc/systemd/system/*.wants/persi-screen.service
+        rm -f /etc/systemd/system/*.wants/persi-screen-host.service
         if [ -d /run/systemd/system ] && command -v systemctl > /dev/null 2>&1; then
             systemctl daemon-reload || true
-            systemctl reset-failed persi-screen.service 2> /dev/null || true
+            systemctl reset-failed persi-screen-host.service 2> /dev/null || true
         fi
         if [ -d /run/udev ] && command -v udevadm > /dev/null 2>&1; then
             udevadm control --reload || true

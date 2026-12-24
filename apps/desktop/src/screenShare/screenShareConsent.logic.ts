@@ -14,6 +14,7 @@ import {
   type ScreenShareAuditLockEvent,
   type ScreenShareGrant,
 } from "@specweave-studio/contracts";
+import { deviceShortIdOfThumbprint } from "@specweave-studio/shared/deviceShortId";
 import {
   acceptScreenShareProof,
   makeScreenShareOpener,
@@ -84,22 +85,24 @@ export class ScreenShareConsent {
   private async personPresent(
     reason: string,
     approval?: ScreenShareApproval,
-  ): Promise<"present" | "absent" | "not_asked"> {
+  ): Promise<"present" | "without_unlock" | "absent" | "not_asked"> {
     if (this.asking) return "not_asked";
     // A dialog that was just cancelled or failed is not put straight back up:
     // a click that keeps summoning it gets one dialog every few seconds at most.
     if (this.deps.now() - this.notPresentAt < AUTHENTICATE_PAUSE_MS) return "not_asked";
     this.asking = true;
-    let present = false;
+    let answer: boolean | "without_unlock" = false;
     try {
-      present = (await this.deps.authenticate(reason, approval)) === true;
+      answer = await this.deps.authenticate(reason, approval);
     } catch {
-      present = false;
+      answer = false;
     } finally {
       this.asking = false;
     }
-    if (!present) this.notPresentAt = this.deps.now();
-    return present ? "present" : "absent";
+    if (answer === true) return "present";
+    if (answer === "without_unlock" && approval?.unlock === true) return answer;
+    this.notPresentAt = this.deps.now();
+    return "absent";
   }
 
   /** A button in the prompt window. Only the window's own frame may call this. */
@@ -116,7 +119,7 @@ export class ScreenShareConsent {
     if (answer === "deny") return this.owner.end(session, "denied");
     if (session.phase !== "prompt" || this.asking) return;
     session.phase = "authenticating";
-    const { shortId } = session.device;
+    const { shortId, thumbprint } = session.device;
     const label = viewerName(session.device);
     // The dialog says which of the two was pressed, so a press that was not the
     // person's own reads wrong to them before they authenticate.
@@ -124,7 +127,7 @@ export class ScreenShareConsent {
       answer === "always"
         ? `always allow "${label}" (${shortId}) to view this Mac's screen without asking again`
         : `allow "${label}" (${shortId}) to view this Mac's screen this once`,
-      { action: "view", label, shortId },
+      { action: "view", label, thumbprint, once: answer !== "always" },
     );
     // The session may have timed out, been denied or ended while the dialog was up:
     // then the answer is for nothing, and is dropped.
@@ -199,6 +202,12 @@ export class ScreenShareConsent {
         attestedThumbprint: session.device.thumbprint,
         machineKey: this.deps.store.machineKey,
       });
+      // 2018: where the server is not trusted, an ID that is not this key's is a false name.
+      if (
+        this.deps.system !== undefined &&
+        deviceShortIdOfThumbprint(session.device.thumbprint) !== session.device.shortId
+      )
+        throw new Error("the short ID is another key's");
     } catch {
       return this.owner.end(session, "handshake_failed");
     }
@@ -311,11 +320,11 @@ export class ScreenShareConsent {
     // Control has no "once": the first time is the choice to allow it for good (D-05).
     if (answer !== "always" || control.mode !== "asking" || this.asking) return;
     control.mode = "authenticating";
-    const { shortId } = session.device;
+    const { shortId, thumbprint } = session.device;
     const label = viewerName(session.device);
     const present = await this.personPresent(
       `always allow "${label}" (${shortId}) to control${unlock ? " and unlock" : ""} this Mac, also with nobody at it`,
-      { action: "control", label, shortId, ...(unlock ? { unlock } : {}) },
+      { action: "control", label, thumbprint, ...(unlock ? { unlock } : {}) },
     );
     // Denied, timed out, ended or asked about again while the dialog was up: the answer is for nothing.
     if (
@@ -324,7 +333,8 @@ export class ScreenShareConsent {
       control.mode !== "authenticating"
     )
       return;
-    if (present !== "present") {
+    const withUnlock = unlock && present === "present";
+    if (present !== "present" && present !== "without_unlock") {
       if (present === "absent") control.authTries += 1;
       if (control.authTries >= AUTHENTICATE_TRIES)
         return this.refuseControl(session, "denied", true);
@@ -336,11 +346,11 @@ export class ScreenShareConsent {
     this.deps.prompt.hide();
     const prompt = this.promptVersion;
     const attempt = control.attempt + 1;
-    await this.owner.start(session, unlock);
+    await this.owner.start(session, withUnlock);
     // A control save failure downgrades this attempt to one session and skips
     // grantWithControl. Never replace a newer prompt with the old result.
     if (
-      unlock &&
+      withUnlock &&
       this.owner.current() === session &&
       prompt === this.promptVersion &&
       control.attempt === attempt &&
@@ -427,7 +437,7 @@ export class ScreenShareConsent {
         (await this.personPresent(reason, {
           action: "unlock",
           label: viewerName(grant),
-          shortId: grant.shortId,
+          thumbprint,
         })) !== "present" ||
         version !== this.version ||
         this.unlockOwner(thumbprint)?.grantedAt !== grant.grantedAt
@@ -459,7 +469,7 @@ export class ScreenShareConsent {
         (await this.personPresent(`allow "${label}" (${shortId}) to use the login screen`, {
           action: "login",
           label,
-          shortId,
+          thumbprint,
         })) !== "present" ||
         version !== this.version ||
         this.unlockOwner(thumbprint)?.grantedAt !== grant.grantedAt

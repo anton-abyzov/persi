@@ -9,7 +9,7 @@
  * own dialog; the programs of the desktop user can only take away.
  */
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- one byte stream handed in, outside any Effect.
-import type { Duplex } from "node:stream";
+import type * as NodeStream from "node:stream";
 
 import type {
   ScreenShareControlBlock,
@@ -86,7 +86,7 @@ export class ScreenHostService {
   private turnedOff = false;
   private ending = false;
 
-  constructor(stream: Duplex, deps: ScreenHostDeps) {
+  constructor(stream: NodeStream.Duplex, deps: ScreenHostDeps) {
     this.deps = deps;
     this.cancelHello = deps.after(HELLO_MS, () => this.link.fail("no hello"));
     this.link = new BrokerLink(stream, {
@@ -157,7 +157,7 @@ export class ScreenHostService {
     });
     const programs: DesktopPrograms = new DesktopPrograms(
       link,
-      { after, now, front: screen.front },
+      { after, now, front: screen.front, places: screen.places },
       {
         answer: (sid, answer, unlock) => void sessions.answerPrompt(sid, answer, unlock),
         stop: () => sessions.stop(),
@@ -209,6 +209,7 @@ export class ScreenHostService {
         platform: "linux",
         front: screen.front,
         noDisplay: screen.noDisplay,
+        openedRemotely: () => screen.armed,
         bannerWaitMs: programs.bannerWaitMs,
         features: [],
       },

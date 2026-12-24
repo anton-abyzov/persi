@@ -74,6 +74,8 @@ export class DesktopPrograms {
     readonly after: (ms: number, run: () => void) => () => void;
     readonly now: () => number;
     readonly front: () => ScreenShareFront;
+    /** How many banners cover the displays there are now. */
+    readonly places: () => number;
   };
   private readonly handlers: Handlers;
   private readonly roles = new Map<number, DesktopRole>();
@@ -131,7 +133,7 @@ export class DesktopPrograms {
       this.banner = { id, view: cut(view), cancel, ready: false };
       this.handlers.bannerChanged();
       this.need();
-      this.toWindows({ t: "banner", id, view: this.banner.view });
+      this.toWindows(this.bannerMessage(this.banner));
       return true;
     },
     hide: () => {
@@ -151,6 +153,10 @@ export class DesktopPrograms {
   /** From now: a program that starts cold, or the rest of a sign-in's longer wait. */
   readonly bannerWaitMs = (): number =>
     Math.max(BANNER_WAIT_MS, this.signedInAt + BANNER_AFTER_SIGN_IN_MS - this.deps.now());
+
+  private bannerMessage({ id, view }: Banner): ToWindowsMessage {
+    return { t: "banner", id, displays: this.deps.places(), view };
+  }
 
   private dropBanner(): void {
     this.banner?.cancel();
@@ -192,8 +198,7 @@ export class DesktopPrograms {
     if (role === "agent" && this.needed) this.toAgent(conn, true);
     if (role !== "windows") return;
     this.windows = conn;
-    if (this.banner !== null)
-      this.toWindows({ t: "banner", id: this.banner.id, view: this.banner.view });
+    if (this.banner !== null) this.toWindows(this.bannerMessage(this.banner));
     if (this.prompt !== null) this.toWindows({ t: "prompt", view: this.prompt });
     if (!this.needed) this.toAgents(false);
   }

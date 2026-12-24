@@ -50,7 +50,10 @@ export interface BrokerAsk {
   readonly action: BrokerAction;
   /** The device's name, cleaned, as the system's dialog shows it. */
   readonly device: string;
+  /** Made from the key the device proved (`deviceLongIdOfThumbprint`). */
   readonly shortId: string;
+  /** With `view`, and only there: this once, or from now on. The dialog says which. */
+  readonly once?: boolean;
 }
 
 /** One message on a desktop program's connection. `data` is read by `desktopSocket.ts`. */
@@ -197,12 +200,20 @@ export const parseToBroker = ({ type, payload }: BrokerFrame): ToBrokerMessage |
     case BROKER_FRAME.awake:
       return typeof fields.on === "boolean" ? { t: "awake", on: fields.on } : null;
     case BROKER_FRAME.ask: {
-      const { id, action, device, shortId } = fields;
+      const { id, action, device, shortId, once } = fields;
       return isNumber(id) &&
         isOneOf(action, BROKER_ACTIONS) &&
         isText(device, BROKER_MAX_DEVICE_NAME) &&
-        isText(shortId, BROKER_MAX_SHORT_ID)
-        ? { t: "ask", id, action, device, shortId }
+        isText(shortId, BROKER_MAX_SHORT_ID) &&
+        (action === "view" ? typeof once === "boolean" : once === undefined)
+        ? {
+            t: "ask",
+            id,
+            action,
+            device,
+            shortId,
+            ...(typeof once === "boolean" ? { once } : {}),
+          }
         : null;
     }
     case BROKER_FRAME.askCancel:

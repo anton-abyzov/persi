@@ -52,7 +52,7 @@ export const runWindowsProgram = (input: {
         case "banner": {
           const { id } = message;
           banner = id;
-          if (!windows.showBanner(message.view)) return lost();
+          if (!windows.showBanner(message.view, message.displays)) return lost();
           void windows.whenReady().then((ready) => {
             // Only for the banner last asked for: the wait for a replaced one ends with it.
             if (ready && banner === id) connection.send({ t: "banner_ready", id });

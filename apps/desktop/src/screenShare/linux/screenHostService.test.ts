@@ -2,9 +2,13 @@
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import { SCREEN_SHARE_RECORD as R, packScreenShareUnlock } from "@specweave-studio/contracts";
+import {
+  deviceLongIdOfThumbprint,
+  deviceShortIdOfThumbprint,
+} from "@specweave-studio/shared/deviceShortId";
 import { describe, expect, it } from "vite-plus/test";
 
-import { makeDevice, SID, SID2, type Device } from "../screenShareSession.testkit.ts";
+import { makeDevice as anyDevice, SID, SID2, type Device } from "../screenShareSession.testkit.ts";
 import { PASSWORD, screenHost, type ScreenHost } from "./screenHost.testkit.ts";
 
 const LOCK_VIEW = { width: 1280, height: 720, picture: "auto", lockScreen: true };
@@ -16,6 +20,13 @@ const press = (n: number) => ({
     { t: "key", code: "KeyA", down: false },
   ],
 });
+
+/** With the short ID of its own key: the service turns any other away. */
+const makeDevice = async (): Promise<Device> => {
+  const made = await anyDevice();
+  const shortId = deviceShortIdOfThumbprint(made.device.thumbprint)!;
+  return { ...made, device: { ...made.device, shortId } };
+};
 
 /** A device its owner linked on the server; the lock and login screens need that too. */
 const linked = async (): Promise<Device> => {
@@ -46,7 +57,8 @@ describe("the Linux screen service (2018)", () => {
   it("shows the desktop after a prompt, the system's dialog and the code, with the banner up", async () => {
     const h = await screenHost();
     const { agent, windows } = await h.desktop();
-    const viewer = (await h.view(await makeDevice(), false))!;
+    const device = await makeDevice();
+    const viewer = (await h.view(device, false))!;
     expect(h.broker.told(agent, "windows_needed").at(-1)).toEqual({
       t: "windows_needed",
       on: true,
@@ -54,7 +66,10 @@ describe("the Linux screen service (2018)", () => {
     expect(h.broker.asked).toEqual([]);
     h.broker.say(windows, { t: "answer", sid: SID, answer: "once" });
     await h.settle();
-    expect(h.broker.asked).toMatchObject([{ action: "view", device: "Work laptop" }]);
+    const shortId = deviceLongIdOfThumbprint(device.device.thumbprint);
+    expect(h.broker.asked).toMatchObject([
+      { action: "view", device: "Work laptop", shortId, once: true },
+    ]);
     expect(h.broker.captures).toEqual([]);
     await viewer.tell(R.confirmCode, { code: viewer.code });
     await h.advance(500);
@@ -65,6 +80,47 @@ describe("the Linux screen service (2018)", () => {
       expect((live as unknown as { features: Array<string> }).features).not.toContain(missing);
     expect(shows(viewer)).toEqual(new Set(["picture of the desktop"]));
     expect(h.store.grants).toEqual([]);
+  });
+
+  it("turns away a device under another key's short ID, before anyone is asked", async () => {
+    const device = await makeDevice();
+    const h = await screenHost();
+    await h.desktop();
+    const named = { ...device, device: { ...device.device, shortId: "2222" } };
+    expect(await h.view(named)).toBeNull();
+    expect(h.closes).toEqual([{ sid: SID, reason: "handshake_failed" }]);
+    expect(h.broker.asked).toEqual([]);
+  });
+
+  it("asks the system about a lasting permission in other words than about one time", async () => {
+    const h = await screenHost();
+    const { windows } = await h.desktop();
+    await h.view(await makeDevice());
+    h.broker.say(windows, { t: "answer", sid: SID, answer: "always" });
+    await h.settle();
+    expect(h.broker.asked).toMatchObject([{ action: "view", once: false }]);
+  });
+
+  it("gives control without unlock when only the second dialog is refused", async () => {
+    const device = await linked();
+    const { thumbprint } = device.device;
+    const h = await screenHost({ grants: { device } });
+    const { windows } = await h.desktop();
+    const viewer = (await h.view(device))!;
+    await viewer.tell(R.viewport, LOCK_VIEW);
+    await viewer.tell(R.controlRequest, {});
+    h.broker.person = null;
+    h.broker.say(windows, { t: "answer", sid: SID, answer: "always", unlock: true });
+    await h.settle();
+    h.broker.tell({ t: "ask_answer", id: h.broker.asked.at(-1)!.id, result: "approved" });
+    await h.settle();
+    expect(h.broker.asked.map(({ action }) => action)).toEqual(["control", "unlock"]);
+    h.broker.tell({ t: "ask_answer", id: h.broker.asked.at(-1)!.id, result: "denied" });
+    await h.settle();
+    await viewer.drain();
+    expect(viewer.controls.at(-1)).toMatchObject({ mode: "controlling" });
+    expect(h.store.hasControlGrant(thumbprint)).toBe(true);
+    expect(h.store.hasUnlockGrant(thumbprint)).toBe(false);
   });
 
   it.each(["silent", "denied", "unavailable"] as const)(
@@ -129,7 +185,11 @@ describe("the Linux screen service (2018)", () => {
     const looks = h.broker.captures.length;
     await h.advance(2_000);
     expect(h.broker.captures).toHaveLength(looks);
-    const { id } = h.broker.told(windows, "banner").at(-1) as { id: number };
+    const { id, displays } = h.broker.told(windows, "banner").at(-1) as {
+      id: number;
+      displays: number;
+    };
+    expect(displays).toBe(2);
     expect(id).toBeGreaterThan(before.id);
     h.broker.say(windows, { t: "banner_ready", id });
     await h.advance(2_000);
@@ -239,6 +299,58 @@ describe("the Linux screen service (2018)", () => {
     await unlock(viewer, PASSWORD);
     expect(again.broker.lines.filter(({ t }) => t === "unlock")).toHaveLength(1);
     expect(again.broker.locked).toBe(true);
+  });
+
+  it("takes a lock that opened by itself for nobody's Unlock", async () => {
+    const device = await linked();
+    const h = await screenHost({ grants: { device, control: true, unlock: true } });
+    const { windows } = await h.desktop();
+    h.broker.show("user", true);
+    const viewer = (await h.view(device))!;
+    await viewer.tell(R.viewport, LOCK_VIEW);
+    await viewer.tell(R.controlRequest, {});
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      await unlock(viewer, "wrong");
+      await h.advance(10_000);
+    }
+    // Someone unlocks at the machine, or a program only says so.
+    h.broker.show("user", false);
+    await h.advance(3_000);
+    const events = () =>
+      h.store.audit.flatMap((row) => row.lock ?? []).map(({ event }) => event as string);
+    expect(events()).not.toContain("unlock_ok");
+    expect(h.broker.told(windows, "banner").at(-1)).not.toMatchObject({ view: { unlocked: true } });
+    // The two tries still count: the next wrong one pauses.
+    h.broker.show("user", true);
+    await h.advance(1_000);
+    await unlock(viewer, "wrong");
+    await h.advance(10_000);
+    await viewer.drain();
+    expect(viewer.states.at(-1)).toMatchObject({ lockScreen: { state: "paused" } });
+    // Nothing was opened from here, so leaving locks nothing.
+    h.broker.show("user", false);
+    await h.advance(3_000);
+    h.broker.say(windows, { t: "stop" });
+    await h.advance(3_000);
+    expect(h.broker.locked).toBe(false);
+  });
+
+  it("keeps a view through a display that changes while no session is in front", async () => {
+    const device = await makeDevice();
+    const h = await screenHost({ grants: { device } });
+    await h.desktop();
+    const viewer = (await h.view(device))!;
+    await h.advance(1_000);
+    await viewer.tell(R.frameReceived, { seq: 1 });
+    h.broker.show("none");
+    h.broker.addDisplay();
+    await h.advance(1_000);
+    expect(h.closes).toEqual([]);
+    const looks = h.broker.captures.length;
+    h.broker.show("user");
+    await h.advance(3_000);
+    expect(h.closes).toEqual([]);
+    expect(h.broker.captures.length).toBeGreaterThan(looks);
   });
 
   it("types no password when the attempt cannot be written, or the kept ones do not read", async () => {

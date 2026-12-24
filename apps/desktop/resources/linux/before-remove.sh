@@ -4,7 +4,7 @@
 # service lets go of all input and locks a machine that was unlocked from another device.
 # It never fails: an update or a removal must not hang on a service that is already broken.
 
-UNIT=persi-screen.service
+UNIT=persi-screen-host.service
 BROKER=/usr/lib/specwithcode/persi-screen-broker
 
 if [ "${1:-}" = remove ] && command -v systemctl > /dev/null 2>&1; then

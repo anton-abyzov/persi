@@ -17,13 +17,14 @@ import { Schema } from "effect";
 import type { ScreenShareBannerView, ScreenSharePromptView } from "../screenShareSession.deps.ts";
 import { parseViewerMachine } from "../screenShareViewerName.logic.ts";
 import type { ControlPromptView } from "../screenShareWindows.logic.ts";
-import { DESKTOP_ROLES, type DesktopRole } from "./brokerMessages.ts";
+import { BROKER_MAX_DISPLAYS, DESKTOP_ROLES, type DesktopRole } from "./brokerMessages.ts";
 import {
   asFields,
   isFiniteWithin,
   isNumber,
   isOneOf,
   isText,
+  isWhole,
   readJsonFields,
   type Fields,
 } from "./linkFields.ts";
@@ -45,7 +46,13 @@ export type ToAgentMessage = { readonly t: "windows_needed"; readonly on: boolea
 export type ToWindowsMessage =
   | { readonly t: "prompt"; readonly view: ControlPromptView }
   | { readonly t: "prompt_gone" }
-  | { readonly t: "banner"; readonly id: number; readonly view: ScreenShareBannerView }
+  | {
+      readonly t: "banner";
+      readonly id: number;
+      /** Ready only once this many displays have a drawn banner. */
+      readonly displays: number;
+      readonly view: ScreenShareBannerView;
+    }
   | { readonly t: "banner_gone" };
 
 export type FromWindowsMessage =
@@ -255,7 +262,11 @@ export const parseToWindows = (value: unknown): ToWindowsMessage | null => {
       return { t: "prompt_gone" };
     case "banner": {
       const view = readBannerView(fields.view);
-      return view === null || !isNumber(fields.id) ? null : { t: "banner", id: fields.id, view };
+      return view === null ||
+        !isNumber(fields.id) ||
+        !isWhole(fields.displays, 1, BROKER_MAX_DISPLAYS)
+        ? null
+        : { t: "banner", id: fields.id, displays: fields.displays, view };
     }
     case "banner_gone":
       return { t: "banner_gone" };

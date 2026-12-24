@@ -200,6 +200,34 @@ describe("banner readiness", () => {
   });
 });
 
+describe("banners for displays known elsewhere first (2018)", () => {
+  it("are not ready until each of that many displays has its own", async () => {
+    vi.useFakeTimers();
+    mocks.listeners.length = 0;
+    mocks.windows.length = 0;
+    const windows = new ScreenShareWindows("/preload.js", {
+      answer: () => {},
+      stop: () => {},
+      bannerLost: () => {},
+    });
+    windows.showBanner(view, 2);
+    let ready: boolean | undefined;
+    void windows.whenReady().then((value) => {
+      ready = value;
+    });
+    say(mocks.windows[0] as FakeWindow, "ready");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(ready).toBeUndefined();
+    expect(windows.ready()).toBe(false);
+    mocks.displayAdded?.({}, { id: 2, workArea: { x: 1512, y: 0, width: 2560, height: 1440 } });
+    say(mocks.windows[1] as FakeWindow, "ready");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(ready).toBe(true);
+    windows.dispose();
+    vi.useRealTimers();
+  });
+});
+
 describe("the prompt window (1958)", () => {
   const SID = "0f1e2d3c-4b5a-4978-8695-a4b3c2d1e0f9";
   const prompt = {

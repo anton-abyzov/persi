@@ -3,14 +3,11 @@
  * the machine authenticates there; a click in Persi's prompt only starts it.
  * One question at a time, and any answer but `approved` is a no.
  */
+import { deviceLongIdOfThumbprint } from "@specweave-studio/shared/deviceShortId";
+
 import type { ScreenShareApproval } from "../screenShareSession.deps.ts";
 import type { BrokerLink } from "./brokerLink.ts";
-import {
-  BROKER_MAX_DEVICE_NAME,
-  BROKER_MAX_SHORT_ID,
-  type BrokerAction,
-  type BrokerAnswer,
-} from "./brokerMessages.ts";
+import { BROKER_MAX_DEVICE_NAME, type BrokerAction, type BrokerAnswer } from "./brokerMessages.ts";
 
 /** The broker gives a person two minutes; a little more for its answer to come back. */
 export const QUESTION_MS = 125_000;
@@ -46,12 +43,15 @@ export class BrokerQuestions {
   }
 
   /** `authenticate` of the session rules. */
-  readonly approve = async (approval: ScreenShareApproval | undefined): Promise<boolean> => {
+  readonly approve = async (
+    approval: ScreenShareApproval | undefined,
+  ): Promise<boolean | "without_unlock"> => {
     if (approval === undefined) return false;
     const { action, unlock } = approval;
     if (!(await this.ask(action, approval))) return false;
     // Each dialog names one permission, so the second one is asked for by itself.
-    return unlock !== true || (await this.ask("unlock", approval, true));
+    if (unlock !== true) return true;
+    return (await this.ask("unlock", approval, true)) || "without_unlock";
   };
 
   /** The prompt is gone: the question it started goes too. One from Settings stays. */
@@ -74,10 +74,12 @@ export class BrokerQuestions {
 
   private ask(
     action: BrokerAction,
-    { label, shortId }: ScreenShareApproval,
+    { label, thumbprint, once }: ScreenShareApproval,
     forPrompt = action === "view" || action === "control",
   ): Promise<boolean> {
-    if (this.open !== null || !this.deps.desktop()) return Promise.resolve(false);
+    const shortId = deviceLongIdOfThumbprint(thumbprint);
+    if (this.open !== null || shortId === undefined || !this.deps.desktop())
+      return Promise.resolve(false);
     const id = (this.nextId += 1);
     return new Promise((resolve) => {
       const cancel = this.deps.after(QUESTION_MS, () => {
@@ -98,7 +100,9 @@ export class BrokerQuestions {
         id,
         action,
         device: plain(label, BROKER_MAX_DEVICE_NAME) || "Unnamed device",
-        shortId: plain(shortId, BROKER_MAX_SHORT_ID) || "unknown",
+        shortId,
+        // Without a word it is the narrower one that is asked about, and given.
+        ...(action === "view" ? { once: once !== false } : {}),
       });
     });
   }

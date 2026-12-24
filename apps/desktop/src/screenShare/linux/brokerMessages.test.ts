@@ -65,6 +65,7 @@ describe("broker messages (2018)", () => {
       { t: "capture", ...capture },
       { t: "awake", on: true },
       { t: "ask", ...ask },
+      { t: "ask", ...ask, action: "view", once: true },
       { t: "ask_cancel", id: 2 },
       { t: "hosting_off" },
       { t: "desktop_message", conn: 3, data: { t: "stop" } },
@@ -93,6 +94,18 @@ describe("broker messages (2018)", () => {
       heard.push(parseToRules(frame)),
     );
     expect(heard).toEqual(toRules);
+  });
+
+  it("says for a view, and only there, whether it is this once", () => {
+    const asked = (fields: object) =>
+      parseToBroker({
+        type: BROKER_FRAME.ask,
+        payload: Buffer.from(JSON.stringify({ ...ask, ...fields }), "utf8"),
+      });
+    expect(asked({ action: "view" })).toBeNull();
+    expect(asked({ action: "view", once: "true" })).toBeNull();
+    expect(asked({ action: "control", once: false })).toBeNull();
+    expect(asked({ action: "view", once: false })).toMatchObject({ once: false });
   });
 
   it("puts nothing but the fields of the contract in a frame", () => {

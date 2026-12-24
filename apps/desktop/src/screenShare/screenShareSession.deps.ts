@@ -120,8 +120,11 @@ export type ScreenShareFront = "desktop" | "lock" | "login" | "other" | "none";
 export interface ScreenShareApproval {
   readonly action: "view" | "control" | "unlock" | "login";
   readonly label: string;
-  readonly shortId: string;
-  /** With `control`: Can unlock was ticked, so the person approves that as well. */
+  /** The key the device proved. The dialog shows an ID made from it, not one the server sent. */
+  readonly thumbprint: string;
+  /** With `view`: whether it is allowed this once or from now on. */
+  readonly once?: boolean;
+  /** With `control`: Can unlock was ticked, so the person is asked about that as well. */
   readonly unlock?: true;
 }
 
@@ -132,6 +135,11 @@ export interface ScreenShareHostSystem {
   readonly front: () => ScreenShareFront;
   /** Why nothing can be shown although this machine's own session is in front. */
   readonly noDisplay: () => boolean;
+  /**
+   * Whether this machine is open because of an Unlock or a sign-in from another device. A lock
+   * state that changed by itself does not say so: a program of the user can set it.
+   */
+  readonly openedRemotely: () => boolean;
   /** How long the banner may take after an unlock or a sign-in; a Mac's has 2 seconds. */
   readonly bannerWaitMs: () => number;
   /** Features of the live state beyond viewport, control and control_status that work here. */
@@ -159,7 +167,11 @@ export interface ScreenShareSessionDeps {
   /** Tells the server the session is over, with the reason the viewer reads. */
   readonly close: (sid: string, reason: ScreenShareEndReason) => void;
   /** The system's own check that a person is here: Touch ID or the account password. */
-  readonly authenticate: (reason: string, approval?: ScreenShareApproval) => Promise<boolean>;
+  readonly authenticate: (
+    reason: string,
+    approval?: ScreenShareApproval,
+    // 2018: `without_unlock`: control was approved and Can unlock was refused in a dialog of its own.
+  ) => Promise<boolean | "without_unlock">;
   readonly prompt: {
     readonly show: (view: ScreenSharePromptView) => void;
     readonly hide: () => void;

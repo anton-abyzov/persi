@@ -73,7 +73,7 @@ describe("desktop side socket (2018)", () => {
       { t: "prompt", view: prompt },
       { t: "prompt", view: { ...prompt, kind: "control", unlockSaveFailed: true } },
       { t: "prompt_gone" },
-      { t: "banner", id: 1, view: banner },
+      { t: "banner", id: 1, displays: 1, view: banner },
       { t: "banner_gone" },
     ] as const)
       expect(parseToWindows(through(message))).toEqual(message);

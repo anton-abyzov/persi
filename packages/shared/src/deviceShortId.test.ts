@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { deviceShortIdOfThumbprint } from "./deviceShortId.ts";
+import { deviceLongIdOfThumbprint, deviceShortIdOfThumbprint } from "./deviceShortId.ts";
 
 /**
  * The vectors the server, the web app and the iPhone all assert (1406 AC-04):
@@ -22,5 +22,20 @@ describe("deviceShortIdOfThumbprint (1406)", () => {
   it("gives nothing for text that is not a thumbprint", () => {
     for (const text of ["", "abc", "not a thumbprint", "abc+/=xyz"])
       expect(deviceShortIdOfThumbprint(text)).toBeUndefined();
+  });
+
+  it("gives a longer ID that starts with the short one (2018)", () => {
+    for (const [thumbprint, id] of DEVICE_SHORT_ID_VECTORS) {
+      const long = deviceLongIdOfThumbprint(thumbprint);
+      expect(long).toMatch(/^([2-9A-HJKMNP-Z]{4}-){3}[2-9A-HJKMNP-Z]{4}$/);
+      expect(long?.startsWith(`${id}-`)).toBe(true);
+    }
+    // One more byte of the key changes it although the short ID stays.
+    const other = "NzbLsXh8uDCcd-6MAwXF4W_7noWXFZAfHkxZsRGC9Xs";
+    expect(deviceShortIdOfThumbprint(other)).toBe("TSKR");
+    expect(deviceLongIdOfThumbprint(other)).not.toBe(
+      deviceLongIdOfThumbprint(DEVICE_SHORT_ID_VECTORS[0][0]),
+    );
+    expect(deviceLongIdOfThumbprint("NzbLsXh8")).toBeUndefined();
   });
 });

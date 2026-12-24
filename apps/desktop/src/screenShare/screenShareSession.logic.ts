@@ -484,6 +484,14 @@ export class ScreenShareSessions {
     const session = this.session;
     if (session?.phase !== "live" || this.bannerAway(session)) return;
     this.releaseHeld(session);
+    const front = this.deps.system?.front();
+    if (front === "none" || front === "other") {
+      // No banner can be drawn now. It is put up again when this user's session is back.
+      session.cancelBanner?.();
+      delete session.cancelBanner;
+      session.deferredBanner = true;
+      return this.deps.banner.hide();
+    }
     this.restoreBanner(session, this.lock.relock.armed(session));
   }
 

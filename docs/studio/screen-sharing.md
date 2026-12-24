@@ -193,7 +193,11 @@ section says what is different.
 3. Enter an administrator password in the system's dialog. A click alone never turns it on. If the
    system would approve without asking anyone, Persi refuses.
 4. From another device, open the view. At the Linux computer, choose **Allow once** or **Always
-   allow**, then authenticate in the system's dialog. It names the device and the permission. Read it.
+   allow**, then authenticate in the system's dialog. It names the device and the permission, and says
+   whether it is for this once or from now on. Read it.
+5. Compare the ID in that dialog, four groups such as `7K3Q-ABCD-EFGH-JKMN`, with the one the viewing
+   device shows while it waits. The ID is made from the device's own key. The name beside it is only
+   what the device calls itself. If the IDs differ, deny.
 
 The package installs this turned off, and an update never turns it on. It works for one user of the
 computer at a time: the one who turned it on.
@@ -215,7 +219,8 @@ until you turn it on for a device. Removing a permission needs no password and t
 **Unlock.** Enter your login password in the viewer's **Locked** panel. The system checks it. Persi
 does not type it into your session, store it or log it. After 3 wrong passwords that device waits 15
 minutes, also if the service restarts. A computer unlocked this way locks again when the session
-ends, also after **Stop** at the computer and after a crash of the service. On a Mac, Stop leaves it
+ends, also after **Stop** at the computer and after a crash of the service. If somebody unlocks it at
+the computer instead, it stays unlocked. On a Mac, Stop leaves it
 unlocked; here it locks, because another program could press Stop.
 
 **Login screen.** What you type there goes to the login screen itself, so its keyboard layout counts,
@@ -246,7 +251,8 @@ on the display, but not who is connected. After you sign in, nothing is shown un
   sends no keys and changes no grant.
 - **Persi's server only passes sealed bytes on**, as on a Mac. The service proves itself to it with a
   key that opens nothing else.
-- **No picture and no input without a banner** while your desktop is unlocked. While nobody is
+- **No picture and no input without a banner** while your desktop is unlocked, unless a program of
+  yours interferes (see below). While nobody is
   viewing, the service takes no pictures.
 - **Only your own session.** The service checks who is signed in before and after each picture and
   before input. When the session changes, it waits for the new one's first picture, because a display
@@ -262,6 +268,10 @@ on the display, but not who is connected. After you sign in, nothing is shown un
   is locked. If one does, a device you already allowed to view and unlock can see your desktop
   without the banner. The program gains nothing else: while the screen counts as locked, keys and
   clicks are refused, no password is typed anywhere, and no new device gets in.
+- **A program of yours that pretends to be the banner.** It can say that a banner is up when none is.
+  A device you already allowed can then see your desktop, and use it if you allowed control, without
+  a banner on the screen. The program itself gets no picture, sends no keys and lets no new device in.
+  It can also keep sharing from working, by stopping the parts that draw.
 - **A program of yours that imitates a dialog.** It can draw a window that looks like the system's
   password prompt, as it could without Persi. It can also press Stop or Deny.
 - **GNOME's overview covers the banner.** The banner sits above ordinary and full-screen windows, but
@@ -283,7 +293,7 @@ first. If sharing was on, the service then starts again with your devices kept.
   allowed devices and keys. The empty `persi-screen` system account stays, as is usual on Debian and
   Ubuntu; `sudo userdel persi-screen` deletes it. If you install Persi again, sharing starts off.
 
-If the service does not answer, `systemctl status persi-screen` and `journalctl -u persi-screen` say
+If the service does not answer, `systemctl status persi-screen-host` and `journalctl -u persi-screen-host` say
 why.
 
 ## What the viewer gets

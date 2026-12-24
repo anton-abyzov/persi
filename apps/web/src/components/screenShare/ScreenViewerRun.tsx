@@ -20,6 +20,7 @@ import { useEffect, useMemo, useRef, useState, type MutableRefObject } from "rea
 
 import { useTx } from "../../i18n";
 import { useServerConfigs } from "../../state/entities";
+import { useOwnDeviceLongId } from "../devices/ownDeviceId";
 import { Button } from "../ui/button";
 import {
   browserMachineKeyPins,
@@ -205,6 +206,7 @@ function ScreenViewerSessionRun({
   // For words until the machine itself says what it runs; keys and input wait for that.
   const hostOs = useServerConfigs().get(environmentId)?.environment.platform.os;
   const linux = model.platform === "linux";
+  const ownDeviceId = useOwnDeviceLongId();
   const [panelSeen, setPanelSeen] = useState(false);
   const [typeTextOpen, setTypeTextOpen] = useState(false);
   const boundary = useRef({
@@ -474,6 +476,7 @@ function ScreenViewerSessionRun({
       machine={machine}
       model={model}
       {...(hostOs === undefined ? {} : { hostOs })}
+      ownDeviceId={ownDeviceId}
       now={now}
       canvasRef={canvasRef}
       areaRef={areaRef}
