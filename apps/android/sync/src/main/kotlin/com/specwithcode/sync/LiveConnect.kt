@@ -112,11 +112,14 @@ suspend fun LiveEngine.connectSignIn(provider: String? = null) {
 
 /**
  * Signs out of Connect and drops every Connect route and the session tokens bought through it.
- * Machines reached only through Connect stay listed and wait for a new sign-in; machines also
- * paired directly reconnect over their direct routes. Storage and Keystore work runs on
- * [Dispatchers.IO], so the screen calling it never blocks.
+ * Machines also paired directly reconnect over their direct routes. With [forgetMachines] (a
+ * sign-out here, this phone removed, the account deleted) machines reached only through Connect
+ * go from the phone with their cached projects and threads, as the iPhone's `forgetConnect`
+ * does; a session that merely ended elsewhere keeps them listed until the next sign-in, as the
+ * iPhone's does. Storage and Keystore work runs on [Dispatchers.IO], so the screen calling it
+ * never blocks.
  */
-suspend fun LiveEngine.connectSignOut() {
+suspend fun LiveEngine.connectSignOut(forgetMachines: Boolean = true) {
     val runtime = connect ?: return
     var connectOnly = emptyList<String>()
     runtime.noteSigningOut()
@@ -155,6 +158,7 @@ suspend fun LiveEngine.connectSignOut() {
         }
         publish()
     }
+    if (forgetMachines) connectForgetAccountMachines()
 }
 
 /**
@@ -229,7 +233,8 @@ internal suspend fun LiveEngine.connectFinishEndedSession() {
     syncLog.log(Level.INFO, "The Connect session ended; signing out")
     // The relay refuses a removed phone's unregistration; it already dropped it.
     if (removed) connectForgetRegistration()
-    connectSignOut()
+    // Removed from the account: nothing of it stays. A session that ended keeps its computers listed.
+    connectSignOut(forgetMachines = removed)
 }
 
 /**

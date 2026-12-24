@@ -717,6 +717,53 @@ class LiveEngineTest {
         assertEquals(directRoute.address, machine.address)
     }
 
+    /**
+     * The iPhone's `forgetConnect`: signing out removes a computer reached only through the
+     * account, from the list and from the fleet cache on disk, so Home shows nothing of the
+     * account that left. A computer also paired directly stays (the test above).
+     */
+    @Test
+    fun signingOutRemovesComputersReachedOnlyThroughConnectAndTheirCache() = runBlocking {
+        listConnectMachines = true
+        val account = FakeAccount()
+        val cacheDir = File(dir, "fleet")
+        val cache = FleetCache(cacheDir)
+        val (live, model) = start(direct = false, viaConnect = true, account = account, fleetCache = cache)
+        eventually { model.value.machines.singleOrNull()?.takeIf { it.viaConnect } }
+        // What the cache holds for the account's computer: its thread list, label, last seen and Home place.
+        val shell = File(File(cacheDir, "shells"), "env-1.json")
+        shell.parentFile.mkdirs()
+        shell.writeText("{}")
+        cache.setLabels(mapOf("env-1" to "M4"))
+        cache.setLastSeen(Instant.now(), "env-1")
+        cache.addHome("env-1")
+
+        live.connectSignOut()
+        assertNull(registry.machine("env-1"), "the account's computer stayed paired")
+        eventually { model.value.takeIf { it.machines.isEmpty() } }
+        assertTrue(model.value.projects.none { it.ref.environmentId == "env-1" })
+        assertTrue(model.value.recentThreads.none { it.ref.environmentId == "env-1" })
+        assertTrue(model.value.threadsByProject.keys.none { it.environmentId == "env-1" })
+        assertFalse(shell.exists(), "the cached thread list stayed on disk")
+        val saved = File(cacheDir, "fleet.json").readText()
+        assertFalse("\"env-1\":" in saved.replace("\"dismissed\":[\"env-1\"]", ""), "fleet.json still describes the computer: $saved")
+    }
+
+    /** Signing in again brings the account's computer back, its cache allowed again. */
+    @Test
+    fun signingInAgainAfterSignOutListsTheComputerAgain() = runBlocking {
+        listConnectMachines = true
+        val account = FakeAccount()
+        val (live, model) = start(direct = false, viaConnect = true, account = account, fleetCache = FleetCache(File(dir, "fleet")))
+        eventually { model.value.machines.singleOrNull()?.takeIf { it.viaConnect } }
+        live.connectSignOut()
+        eventually { model.value.takeIf { it.machines.isEmpty() } }
+        account.session = true
+        live.refreshConnect(throwing = true)
+        eventually { model.value.machines.singleOrNull()?.takeIf { it.viaConnect } }
+        Unit
+    }
+
     @Test
     fun anEndedClerkSessionAsksToSignInInsteadOfPairingAgain() = runBlocking {
         // The account lists the machine at its Connect address, so the launch refresh keeps it
