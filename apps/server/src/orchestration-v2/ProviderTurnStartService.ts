@@ -84,6 +84,7 @@ import { executedHistory, historyRange } from "./handoffRunHistory.ts";
 import {
   importedSessionToFork,
   importHistoryHeldByFork,
+  importHistoryInSession,
   settleImportFork,
   withoutImportFork,
 } from "./importedSessionFork.ts";
@@ -1391,8 +1392,18 @@ export const layer: Layer.Layer<
         );
         if (resumed._tag === "Success") {
           const forkNativeId = resumed.success.nativeThreadRef?.nativeId;
-          if (importFork && forkNativeId != null) {
-            if (forkNativeId !== providerThread.nativeThreadRef?.nativeId) {
+          // The fork just made holds the importer's history; so does a resumed
+          // session that already got it (a retry after its first turn failed).
+          if (
+            forkNativeId != null &&
+            (importFork ||
+              importHistoryInSession({
+                handoffs: projection.contextHandoffs,
+                providerThreadId: providerThread.id,
+                nativeId: forkNativeId,
+              }))
+          ) {
+            if (importFork && forkNativeId !== providerThread.nativeThreadRef?.nativeId) {
               yield* Effect.logInfo("Imported native session forked", {
                 driver: session.driver,
                 providerThreadId: providerThread.id,

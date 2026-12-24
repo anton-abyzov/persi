@@ -10,6 +10,8 @@ export const ACCOUNT_OUTPUT_LIMITS = {
   maxFiles: 2,
   /** Writes are batched, so a noisy process never blocks the app's main thread. */
   flushMs: 250,
+  /** An unfinished last line is written once after this long with no new output. */
+  idleFlushMs: 5_000,
   /** Kept in memory between flushes; more is dropped and counted. */
   pendingBytes: 256 * 1024,
   /** The end of the output that goes into the trace line of an unexpected exit. */
@@ -66,6 +68,7 @@ export function makeAccountProcessOutput(input: {
   let dropped = 0;
   let recent = "";
   let timer: ReturnType<typeof setTimeout> | null = null;
+  let timerMode: "lines" | "idle" | null = null;
 
   const append = (text: string) => {
     try {
@@ -79,43 +82,50 @@ export function makeAccountProcessOutput(input: {
       // No log folder: the output is dropped, the process goes on.
     }
   };
-  const flush = (all: boolean) => {
+  // "lines" keeps an unfinished last line back; "idle" writes it once the process went
+  // quiet; "all" also ends the decoder (exit).
+  const flush = (mode: "lines" | "idle" | "all") => {
     if (timer !== null) clearTimeout(timer);
     timer = null;
-    if (all) {
+    timerMode = null;
+    if (mode === "all") {
       const rest = decoder.end();
       decoder = new StringDecoder("utf8");
       if (rest !== "") pending.push(rest);
     }
     let raw = pending.join("");
     let held = "";
-    if (!all && raw.length < limits.pendingBytes) {
+    if (mode === "lines" && raw.length < limits.pendingBytes) {
       const lineEnd = raw.lastIndexOf("\n");
       held = raw.slice(lineEnd + 1);
       raw = raw.slice(0, lineEnd + 1);
     }
     pending = held === "" ? [] : [held];
     pendingBytes = held.length;
-    if (raw === "" && dropped === 0) {
-      if (held !== "") schedule();
-      return;
-    }
+    // A held line waits for the next write, the exit, or one idle deadline; it never
+    // re-arms the short timer, which would wake the app four times a second for good.
+    if (held !== "") arm(limits.idleFlushMs, "idle");
+    if (raw === "" && dropped === 0) return;
     let text = redact(raw, input.homeDir);
     if (dropped > 0) text += `\n[${dropped} bytes dropped]\n`;
     dropped = 0;
-    // A line still open waits for its end, or for the exit.
-    if (held !== "") schedule();
     recent = (recent + text).slice(-limits.tailChars);
     append(text);
   };
-  const schedule = () => {
-    if (timer !== null) return;
-    timer = setTimeout(() => flush(false), limits.flushMs);
+  const arm = (ms: number, mode: "lines" | "idle") => {
+    timer = setTimeout(() => flush(mode), ms);
     timer.unref?.();
+    timerMode = mode;
+  };
+  // New output gets the short batch timer, which replaces an idle deadline.
+  const schedule = () => {
+    if (timerMode === "lines") return;
+    if (timer !== null) clearTimeout(timer);
+    arm(limits.flushMs, "lines");
   };
   return {
     started: (pid) => {
-      flush(true);
+      flush("all");
       recent = "";
       append(`--- start pid=${pid ?? "none"} ${now().toISOString()}\n`);
     },
@@ -129,9 +139,9 @@ export function makeAccountProcessOutput(input: {
       }
       schedule();
     },
-    flush: () => flush(true),
+    flush: () => flush("all"),
     tail: () => {
-      flush(true);
+      flush("all");
       return recent.trim();
     },
   };

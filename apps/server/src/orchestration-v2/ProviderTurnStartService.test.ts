@@ -1399,6 +1399,16 @@ function makeLocalCommandHarness(input: {
     ) => {
       projection = edit(projection);
     },
+    /** The Orchestrator prepares the import handoff again while no run completed. */
+    prepareImportHandoffAgain: () => {
+      projection = {
+        ...projection,
+        contextHandoffs: [
+          ...projection.contextHandoffs,
+          { ...legacyHandoff, id: "handoff-legacy-import-again" as never },
+        ],
+      };
+    },
     start: Effect.gen(function* () {
       yield* (yield* ProviderTurnStart.ProviderTurnStartServiceV2).start({ threadId, runId });
     }).pipe(Effect.provide(layer)),
@@ -3122,6 +3132,16 @@ function makeImportedSessionHarness(input: {
               ],
       };
     },
+    /** The Orchestrator prepares the import handoff again while no run completed. */
+    prepareImportHandoffAgain: () => {
+      projection = {
+        ...projection,
+        contextHandoffs: [
+          ...projection.contextHandoffs,
+          { ...legacyHandoff, id: "handoff-legacy-import-again" as never },
+        ],
+      };
+    },
     start: Effect.gen(function* () {
       yield* (yield* ProviderTurnStart.ProviderTurnStartServiceV2).start({ threadId, runId });
     }).pipe(Effect.provide(layer)),
@@ -3156,12 +3176,20 @@ effectIt.effect("forks an imported Codex session once and never resumes the orig
 
     // A retry after a failed first message resumes the fork.
     harness.failAndRetry();
+    harness.prepareImportHandoffAgain();
     yield* harness.start;
     expect(harness.forkThread).toHaveBeenCalledOnce();
     expect(harness.resumeThread).toHaveBeenCalledOnce();
     expect(harness.resumeThread.mock.calls[0]?.[0].providerThread.nativeThreadRef?.nativeId).toBe(
       harness.forkId,
     );
+    // The fork already holds the history: the second import handoff is held too,
+    // and no empty handoff wrapper reaches the prompt.
+    const again = harness
+      .projection()
+      .contextHandoffs.find((h) => (h.id as string) === "handoff-legacy-import-again");
+    expect(again?.delivery).toMatchObject({ nativeThreadId: harness.forkId, status: "injected" });
+    expect(harness.startRootRun.mock.calls[1]?.[0].message.text).not.toContain("Context handoff");
   }),
 );
 

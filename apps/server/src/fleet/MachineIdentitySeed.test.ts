@@ -32,7 +32,7 @@ const services = Layer.mergeAll(
   Layer.mock(ServerEnvironment.ServerEnvironment)({
     getDescriptor: Effect.succeed({
       environmentId: EnvironmentId.make("env-new"),
-      label: "Anton M5MAX PROLED",
+      label: "Sam's MacBook M5MAX",
     } as never),
   }),
   Layer.succeed(FleetTargets.FleetTargets, {

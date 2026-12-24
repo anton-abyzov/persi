@@ -10,6 +10,7 @@ const state = vi.hoisted(() => ({
   later: null as { otherAccounts?: { using: number; unknown: number } } | null,
   file: { status: "missing", file: null } as { status: string; file: object | null },
   save: vi.fn(),
+  reads: 0,
 }));
 vi.mock("../../hooks/useSettings", () => ({
   useEnvironmentSettings: () => state.settings,
@@ -23,7 +24,10 @@ vi.mock("../../hooks/useStudioProjectFileScripts", () => ({
 }));
 vi.mock("../../studio/useProjectFolderHealth", () => ({
   RECHECK_AFTER_MS: 120_000,
-  readProjectFolderCheck: async () => state.later,
+  readProjectFolderCheck: async () => {
+    state.reads += 1;
+    return state.later;
+  },
   useProjectFolderCheck: () => state.check,
   useProjectFolderCheckCommand: () => null,
 }));
@@ -100,6 +104,23 @@ describe("SharedFolderNotice", () => {
       expect(notice()).toBeNull();
       await act(async () => vi.advanceTimersByTime(121_000));
       expect(notice()).not.toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("stops looking again after ten checks when an account never says", async () => {
+    vi.useFakeTimers();
+    try {
+      state.check = { otherAccounts: { using: 0, unknown: 1 } };
+      state.later = { otherAccounts: { using: 0, unknown: 1 } };
+      state.reads = 0;
+      await render();
+      for (let step = 0; step < 15; step += 1) {
+        await act(async () => vi.advanceTimersByTime(121_000));
+      }
+      expect(state.reads).toBe(10);
+      expect(notice()).toBeNull();
     } finally {
       vi.useRealTimers();
     }

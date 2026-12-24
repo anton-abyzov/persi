@@ -14,12 +14,27 @@ const NONE: ReadonlyMap<string, string> = new Map();
  * offered as an old record.
  */
 export function sameComputerAccounts(state: AccountSwitcherState): ReadonlyMap<string, string> {
-  const next = new Map<string, string>();
-  for (const account of state.accounts) {
-    if (account.current || account.environmentId === undefined) continue;
-    next.set(account.environmentId, account.name?.trim() || account.email?.trim() || "");
+  const siblings = state.accounts.flatMap((account) =>
+    account.current || account.environmentId === undefined
+      ? []
+      : [{ ...account, environmentId: account.environmentId }],
+  );
+  if (siblings.length === 0) return NONE;
+  // Accounts that share a display name (personal and work, both under one person's
+  // name) are labelled by email, so their machine rows read differently.
+  const names = new Map<string, number>();
+  for (const account of siblings) {
+    const name = account.name?.trim().toLowerCase();
+    if (name) names.set(name, (names.get(name) ?? 0) + 1);
   }
-  return next.size === 0 ? NONE : next;
+  const next = new Map<string, string>();
+  for (const account of siblings) {
+    const name = account.name?.trim() ?? "";
+    const email = account.email?.trim() ?? "";
+    const shared = name !== "" && (names.get(name.toLowerCase()) ?? 0) > 1;
+    next.set(account.environmentId, (shared && email) || name || email);
+  }
+  return next;
 }
 
 const sameMaps = (a: ReadonlyMap<string, string>, b: ReadonlyMap<string, string>) =>

@@ -3233,6 +3233,32 @@ describe("ClaudeAdapterV2 imported session fork", () => {
     ),
   );
 
+  it.effect("fails the next fork once two forks of a present original left no fork", () =>
+    withForkHarness({}, (harness) =>
+      Effect.gen(function* () {
+        const runtime = yield* harness.openRuntime;
+        const bound = yield* prepare(runtime, harness.imported);
+        // An empty or corrupt transcript: the CLI exits without naming the cause.
+        const exited = ["Claude Code process exited with code 1"];
+        yield* harness.turn(runtime, bound, { fail: exited });
+        yield* harness.turn(runtime, yield* prepare(runtime, bound), { fail: exited });
+        const third = yield* Effect.result(prepare(runtime, bound));
+        assert.equal(third._tag, "Failure");
+        if (third._tag === "Failure") {
+          assert.equal(third.failure._tag, "ProviderAdapterForkThreadError");
+        }
+        // A fork that exists is still resumed, never the original.
+        yield* harness.writeTranscript(FORK);
+        yield* harness.turn(runtime, yield* prepare(runtime, bound));
+        assert.deepEqual(harness.opened.map(identity), [
+          forkOfOriginal,
+          forkOfOriginal,
+          resumeOfFork,
+        ]);
+      }),
+    ),
+  );
+
   it.effect("fails the next fork once the CLI could not find the original", () =>
     withForkHarness({ home: "other" }, (harness) =>
       Effect.gen(function* () {

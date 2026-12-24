@@ -66,4 +66,25 @@ describe("an account process's error output", () => {
     expect(text).toContain("cost €\n");
     expect(text).not.toContain("0123456789");
   });
+
+  it("holds an unfinished line without polling, then writes it once the process goes quiet", async () => {
+    vi.useFakeTimers();
+    const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "account-output-"));
+    dirs.push(dir);
+    const filePath = NodePath.join(dir, "account-n4.stderr.log");
+    const output = makeAccountProcessOutput({
+      filePath,
+      homeDir: null,
+      limits: { flushMs: 10, idleFlushMs: 1_000 },
+    });
+    output.write("whole line\nhalf a line");
+    await vi.advanceTimersByTimeAsync(20);
+    expect(NodeFS.readFileSync(filePath, "utf8")).toBe("whole line\n");
+    // Only the idle deadline is left, not a 10 ms timer that keeps re-arming.
+    expect(vi.getTimerCount()).toBe(1);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(NodeFS.readFileSync(filePath, "utf8")).toBe("whole line\nhalf a line");
+    expect(vi.getTimerCount()).toBe(0);
+    vi.useRealTimers();
+  });
 });

@@ -21,6 +21,9 @@ import {
 } from "../../studio/useProjectFolderHealth";
 import { Button } from "../ui/button";
 
+/** About 20 minutes of looking again on an open page. */
+const MAX_RECHECKS = 10;
+
 /**
  * Shown once on a project whose folder another Persi account on this computer also has as a
  * project, so threads of both would commit in one checkout. Either answer saves the project's
@@ -50,7 +53,12 @@ export function SharedFolderNotice({
   useEffect(() => {
     if (!waiting) return;
     let live = true;
+    let rechecks = 0;
     const timer = setInterval(() => {
+      // An account that never publishes (stopped, or on an older build) is not waited on
+      // for as long as the page stays open.
+      rechecks += 1;
+      if (rechecks >= MAX_RECHECKS) clearInterval(timer);
       void readProjectFolderCheck(runCheck, { environmentId, id: projectId, workspaceRoot }).then(
         (check) => {
           if (live && check !== null)

@@ -4345,14 +4345,26 @@ export function makeClaudeAdapterV2(
           // before the CLI accepts or rejects the fork.
           if (forkSource !== undefined) {
             const cwd = threadInput.runtimePolicy?.cwd;
-            if ((yield* transcriptPresence(nativeId, cwd)) === true) return;
-            const source = importForks.sourceMissing(forkSource)
-              ? false
-              : yield* transcriptPresence(forkSource, cwd);
-            if (source !== false) return;
-            yield* Effect.logWarning("claude.import-fork.source-missing", {
-              providerThreadId: threadInput.providerThread.id,
+            const forkTranscript = yield* transcriptPresence(nativeId, cwd);
+            if (forkTranscript === true) return;
+            // A source whose fork keeps failing with no fork made (empty or
+            // corrupt transcript) is treated as gone, so the start goes fresh.
+            const unforkable = importForks.sourceUnforkable({
+              source: forkSource,
+              forkId: nativeId,
+              forkTranscript,
             });
+            const source =
+              importForks.sourceMissing(forkSource) || unforkable
+                ? false
+                : yield* transcriptPresence(forkSource, cwd);
+            if (source !== false) return;
+            yield* Effect.logWarning(
+              unforkable
+                ? "claude.import-fork.source-unforkable"
+                : "claude.import-fork.source-missing",
+              { providerThreadId: threadInput.providerThread.id },
+            );
             return yield* new ProviderAdapter.ProviderAdapterProtocolError({
               driver: CLAUDE_PROVIDER,
               detail: "The imported Claude session has no transcript to fork.",

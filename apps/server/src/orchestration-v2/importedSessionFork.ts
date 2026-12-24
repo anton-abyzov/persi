@@ -110,6 +110,26 @@ export function importHistoryHeldByFork(input: {
 }
 
 /**
+ * The importer's history already reached this native session (the fork made
+ * at the first message, or a fresh session that got it). A retry after that
+ * first turn failed prepares the import handoff again; sending it would wrap
+ * an empty history block around the prompt, so it is taken as held too.
+ */
+export function importHistoryInSession(input: {
+  readonly handoffs: ReadonlyArray<OrchestrationV2ContextHandoff>;
+  readonly providerThreadId: OrchestrationV2ProviderThread["id"];
+  readonly nativeId: string;
+}): boolean {
+  return input.handoffs.some(
+    (handoff) =>
+      isImportHistoryHandoff(handoff) &&
+      handoff.toProviderThreadId === input.providerThreadId &&
+      handoff.delivery?.nativeThreadId === input.nativeId &&
+      handoff.delivery.status === "injected",
+  );
+}
+
+/**
  * The handoff the importer's history becomes (ContextHandoffService's
  * prepareLegacyImport): history with no source provider thread, transfer or
  * creating instance. A subagent result names its source thread and a manual
