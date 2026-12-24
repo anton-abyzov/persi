@@ -103,6 +103,8 @@ export class OpenTurn {
   private turnId: string | null = null;
   /** Messages that arrive before `turn/start` answers, replayed once its id is known. */
   private early: (() => void)[] | null = null;
+  /** The calls among them, refused when the turn closes first. */
+  private earlyCalls: unknown[] = [];
   private step: OpenStep | null = null;
   private written = 0;
   /** The id of the `look` call that waits, once it came. */
@@ -204,6 +206,7 @@ export class OpenTurn {
     if (typeof id !== "string") throw new Error("no turn id");
     this.turnId = id;
     this.early = null;
+    this.earlyCalls = [];
     // Closed while it started: the turn is over before it wrote anything.
     if (this.isClosed()) return this.interrupt();
     for (const replay of early) replay();
@@ -225,6 +228,8 @@ export class OpenTurn {
     if (live) this.interrupt();
     if (this.call !== null) this.host.refuse(this.call.id);
     this.call = null;
+    for (const id of this.earlyCalls) this.host.refuse(id);
+    this.earlyCalls = [];
     this.items.clear();
     this.usage = null;
     this.host.closed(this);
@@ -252,6 +257,7 @@ export class OpenTurn {
   /** A tool call from the app-server. False: not one this turn takes, so it is refused. */
   toolCall(id: unknown, params: Rec): boolean {
     if (this.early !== null) {
+      this.earlyCalls.push(id);
       this.early.push(() => {
         if (!this.toolCall(id, params)) {
           this.host.refuse(id);
@@ -421,6 +427,12 @@ export class OpenTurn {
         return this.done ? this.finish() : this.settle();
       }
       case "error":
+        // Codex asks the service again by itself. Lines that left may have run already, so an
+        // answer that would write them a second time ends here instead.
+        if (params.willRetry === true && this.written === 0) {
+          for (const id of this.items.keys()) this.items.set(id, null);
+          return;
+        }
         return this.close({
           type: "end",
           reason: "error",

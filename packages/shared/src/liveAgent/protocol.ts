@@ -118,7 +118,11 @@ export const LIVE_AGENT_MAX_RECIPIENTS = 8;
  */
 export const LIVE_AGENT_RISK_CONFIRM = 0.6;
 /** A decision answer later than this grants nothing. */
-export const LIVE_AGENT_DECIDE_TIMEOUT_MS = 2500;
+export const LIVE_AGENT_DECIDE_TIMEOUT_MS = 4000;
+/** How long a stronger model may think about one question of a request. */
+export const LIVE_AGENT_CONSULT_TIMEOUT_MS = 60_000;
+/** The longest advice that goes back into a request. */
+export const LIVE_AGENT_MAX_ADVICE = 1_600;
 
 // ---------------------------------------------------------------------------------------------
 // Settings vocabulary (Ask Persi settings are not part of generic server settings)
@@ -3213,6 +3217,8 @@ export const LIVE_AGENT_ROUTES = {
   turn: `${LIVE_AGENT_ROUTE_PREFIX}/turn`,
   /** POST a risk question; answers `{score}`. */
   decide: `${LIVE_AGENT_ROUTE_PREFIX}/decide`,
+  /** POST a `LiveAgentConsultRequest`; answers `{advice}`. Only on the ChatGPT plan. */
+  consult: `${LIVE_AGENT_ROUTE_PREFIX}/consult`,
   /** POST sends a reviewed hand-off; GET `?session=&requestId=` reads its state. */
   handoff: `${LIVE_AGENT_ROUTE_PREFIX}/handoff`,
   /** GET: readiness, recipients and spend. */
@@ -5085,6 +5091,40 @@ export function parseDecideResponse(value: unknown): LiveAgentDecideResponse | n
 export function decisionScore(request: LiveAgentDecideRequest, response: unknown): number | null {
   const answer = parseDecideResponse(response);
   return answer && answer.command === request.command ? answer.score : null;
+}
+
+// Consult ------------------------------------------------------------------------------------
+
+/**
+ * One question of a running request for a stronger model of the same plan, with the screen the
+ * request is on: the same recipient the person agreed to, and nothing else goes with it.
+ */
+export interface LiveAgentConsultRequest {
+  readonly session: string;
+  readonly task: string;
+  readonly question: string;
+  readonly jpeg: string;
+}
+
+export function parseConsultRequest(value: unknown): LiveAgentConsultRequest | null {
+  return isRecord(value) &&
+    keys(value, ["session", "task", "question", "jpeg"]) &&
+    typeof value.session === "string" &&
+    SESSION_ID.test(value.session) &&
+    prose(value.task, LIVE_AGENT_MAX_TEXT) &&
+    prose(value.question, LIVE_AGENT_MAX_HANDOFF_TEXT) &&
+    jpeg(value.jpeg)
+    ? (value as unknown as LiveAgentConsultRequest)
+    : null;
+}
+
+/** `advice: null`: no answer came in time. */
+export function parseConsultResponse(value: unknown): { readonly advice: string | null } | null {
+  return isRecord(value) &&
+    keys(value, ["advice"]) &&
+    (value.advice === null || prose(value.advice, LIVE_AGENT_MAX_ADVICE))
+    ? (value as unknown as { readonly advice: string | null })
+    : null;
 }
 
 // Hand-off -----------------------------------------------------------------------------------

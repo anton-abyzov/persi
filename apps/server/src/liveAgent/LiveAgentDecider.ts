@@ -5,9 +5,9 @@
  * intent. The backends are the planner model (strict `{"score": S}`), OpenAI Decisions on this
  * feature's own OpenAI key at its own reviewed price, Jev at the destination the grant was issued
  * for at its published price, or off. Every paid check reserves its worst case against the session
- * cap first; with no room left, nothing is sent. An answer that is late (2.5 s), malformed or about another command is
+ * cap first; with no room left, nothing is sent. An answer that is late (4 s), malformed or about another command is
  * `score: null`, which grants nothing. There is no fallback between backends. Up to
- * `LIVE_AGENT_MAX_CHECKS` checks of one session run at once; a further one waits within its 2.5 s.
+ * `LIVE_AGENT_MAX_CHECKS` checks of one session run at once; a further one waits within its 4 s.
  * On the ChatGPT plan each passes the plan's admission on its own, at the saved speed.
  */
 import {
@@ -157,7 +157,7 @@ const make = Effect.gen(function* () {
 
   /**
    * One paid check: the reservation is taken uninterruptibly and always committed, also when the
-   * 2.5 s bound interrupts the call. No room left under the cap: nothing is sent.
+   * 4 s bound interrupts the call. No room left under the cap: nothing is sent.
    */
   const reserved = <E, R>(
     session: string,

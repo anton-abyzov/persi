@@ -193,6 +193,12 @@ The action risk check is a separate role. It rates each planned step for risk
 before it runs and never picks a step. You choose it in setup and in
 Settings.
 
+On the ChatGPT plan, Persi Jarvis can ask a stronger model on the same plan for
+help when a step is hard, at most twice in a request. The bar then says
+**Asking a stronger model.** That model gets your request, the question and the
+current screen. Its answer is advice only: it never clicks or types, and every
+step that needs your approval still asks you.
+
 ### Set it up
 
 Everything you need is set up in this one window, in five steps: welcome,

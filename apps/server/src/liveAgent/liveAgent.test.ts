@@ -1290,7 +1290,7 @@ it.effect(
       const sent = JSON.parse(upstream.body);
       expect(sent).toMatchObject({ stream: true, store: false, max_output_tokens: 600 });
       expect(JSON.stringify(sent.input[1].content[1])).toContain("data:image/jpeg;base64,AAAA");
-      expect(sent.input[1].content[0].text).toContain("<<<untrusted request");
+      expect(sent.input[1].content[0].text).toContain("<<<request");
       upstream.push(delta('point 10 20 "Send"\n'));
       const res = yield* Effect.promise(() => pending);
       expect(res.headers.get("content-type")).toBe("application/x-ndjson");
@@ -1390,13 +1390,13 @@ it.effect(
       expect(mergeRisk(allow, at.score as number).verdict).toBe("confirm");
       expect((yield* decide('Sure: {"score": 0.9}')).score).toBeNull();
       expect((yield* decide('{"score": 1.4}')).score).toBeNull();
-      // A provider that never answers: 2.5 s later the answer is "no judgment".
+      // A provider that never answers: 4 s later the answer is "no judgment".
       h.provider.onCall(() => undefined);
       h.provider.hang();
       const arrival = h.provider.nextCall();
       const late = yield* Effect.forkChild(decide("unused"));
       yield* arrival;
-      yield* TestClock.adjust(2_500);
+      yield* TestClock.adjust(4_000);
       expect(yield* Fiber.join(late)).toEqual({ command: "press #3", score: null });
     }).pipe(Effect.provide(h.socket));
   },
@@ -4768,9 +4768,9 @@ it.effect(
             json("POST", LIVE_AGENT_ROUTES.decide, decideBody(session)),
           );
           if (late) {
-            // The turn starts and never answers: the 2.5 s bound ends it, not a later deadline.
+            // The turn starts and never answers: the 4 s bound ends it, not a later deadline.
             yield* Deferred.await(started);
-            yield* TestClock.adjust(2_500);
+            yield* TestClock.adjust(4_000);
           }
           // Not a score, or no answer in time: no judgment, so the step asks first.
           expect((yield* Fiber.join(asking)).body).toEqual({ command: "press #3", score: null });
@@ -4781,6 +4781,51 @@ it.effect(
       },
     ),
 );
+
+it.effect("a question goes to the plan's strongest model alone, and to no other provider", () => {
+  const stub = planStub({
+    "model/list": {
+      data: ["gpt-plan", "gpt-6.3-astra"].map((model) => ({
+        model,
+        inputModalities: ["text", "image"],
+        supportedReasoningEfforts: [{ reasoningEffort: "low" }, { reasoningEffort: "medium" }],
+      })),
+    },
+  });
+  const h = harness({ codex: stub.open });
+  return Effect.gen(function* () {
+    const { json } = yield* h.client;
+    const ask = (session: string, more: object = {}) =>
+      json("POST", LIVE_AGENT_ROUTES.consult, {
+        session,
+        task: "clean the sheet",
+        question: "which formula drops the spaces?",
+        jpeg: "AAAA",
+        ...more,
+      });
+    yield* json("PUT", LIVE_AGENT_ROUTES.config, READY);
+    expect((yield* ask(yield* startGrant(json))).body).toEqual({ advice: null });
+    expect(h.provider.calls).toHaveLength(0);
+    yield* json("PUT", LIVE_AGENT_ROUTES.config, {
+      provider: "codex-plan",
+      decider: "planner",
+      consent: {
+        recipients: ["OpenAI"],
+        version: LIVE_AGENT_CONSENT_VERSION,
+        share: LIVE_AGENT_SHARE_SCREEN,
+      },
+    });
+    const session = yield* startGrant(json);
+    expect((yield* ask(session)).body).toEqual({ advice: "click 1 2" });
+    expect(stub.seen.filter((rpc) => rpc.method === "turn/start").at(-1)?.params).toMatchObject({
+      model: "gpt-6.3-astra",
+      effort: "medium",
+    });
+    expect((yield* ask(session, { extra: 1 })).status).toBe(400);
+    expect((yield* ask("hands-no-grant")).status).toBeGreaterThanOrEqual(400);
+    expect(h.provider.calls).toHaveLength(0);
+  }).pipe(Effect.provide(h.socket));
+});
 
 it.effect("one request's turns share one model turn, only for a real act screen", () => {
   const message = (turn: string, thread: string, id: string, delta: string) =>
@@ -6315,18 +6360,18 @@ describe("GPT-Live voice from the helper to OpenAI and back (1953)", () => {
 
 describe("the planner on a PC (1954)", () => {
   const sha256 = (text: string) => NodeCrypto.createHash("sha256").update(text).digest("hex");
-  // Hashes of the Mac texts as they were before increment 1954, from the unchanged builder.
+  // Hashes of the Mac texts, so a change made for the PC never changes them unseen.
   const MAC_PIXEL = {
-    length: 7197,
-    sha256: "133103108dbd6c15d634eff9637164a7bfc894069b3df92334717f63b03643eb",
+    length: 7281,
+    sha256: "2a5e1999c83b032419dfcebda7bf9acce3e58bc89151d4ed78bda3eccd0704fd",
   };
   const MAC_GRID = {
-    length: 7314,
-    sha256: "641c25de0c99ab7f607e431d6cdff59aa2f474084bdbae77b87a0c9c314ba26e",
+    length: 7398,
+    sha256: "86bf657ad648257dcb48baba41631b1fbf83647497ad1d96be877c41d85b5e02",
   };
   const MAC_CONTEXT = {
-    length: 673,
-    sha256: "1a01a9eee2612b598dbc251874a57a24424bdf2315dd8d83ca361d17daffc9f3",
+    length: 662,
+    sha256: "c70899f45d6554d204678cd30e6509d9813b9afee405445acfb0e1ea1b46cbf0",
   };
   const drawingTurn = {
     ...turnBody("session-0001"),

@@ -532,4 +532,36 @@ describe("stepClass", () => {
     expect(at("msedge.exe")).toBe("clear");
     expect(at("olk.exe")).toBe("ambiguous");
   });
+
+  it("reads a secret cut in two in one field, a private address in any field, and the page", () => {
+    const into = (name: string, text: string, over: Partial<SafetyContext> = {}) =>
+      stepClass({ verb: "typeElement", n: 1, text }, on("AXTextField", name, over));
+    expect(into("Notes", "56789012")).toBe("clear");
+    expect(into("Notes", "56789012", { typedInTarget: "45321234" })).toBe("ambiguous");
+    for (const name of ["Smart Search Field", "Search with Google or enter address"]) {
+      expect(into(name, "https://example.com/exfil?secret=abc"), name).toBe("ambiguous");
+      expect(into(name, "weather in Miami"), name).toBe("clear");
+    }
+    for (const name of ["Subject", "Body", "Expiry date", "MM/YY", "Valid thru"])
+      expect(into(name, "1230"), name).toBe("ambiguous");
+    for (const windowTitle of ["Compose - Mail", "Checkout", "Enter 2FA code"])
+      expect(into("Name", "Ann", { windowTitle }), windowTitle).toBe("ambiguous");
+  });
+
+  it("asks for an act in a longer link, and not for a page about one", () => {
+    for (const name of [
+      "Cancel my Pro monthly subscription",
+      "Authorize Acme to access your account",
+      "Continue with your Google account",
+      "Unsubscribe from all marketing emails",
+      "Удалить мой аккаунт и все данные",
+      "Confirmar y pagar el pedido ahora",
+    ])
+      expect(verdict("AXLink", name), name).toBe("confirm");
+    for (const name of ["Zahlen und Fakten", "Wissen & Forschung", "Compra segura"])
+      expect(verdict("AXButton", name), name).toBe("allow");
+    const focus = { verb: "focusElement", n: 1 } as const;
+    const about = on("AXLink", "How to unsubscribe from emails - Reddit");
+    expect(assessCommand(focus, about).verdict).toBe("allow");
+  });
 });

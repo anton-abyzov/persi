@@ -185,6 +185,7 @@ import {
   chordLeavesSharedApp,
   sharedAppLabel,
   type LiveAgentHandoffQuery,
+  type LiveAgentConsultRequest,
   type LiveAgentHandoffRequest,
   type LiveAgentHandoffStatus,
   type LiveAgentHistoryLine,
@@ -354,6 +355,9 @@ const WAIT_FLOOR_MS = 300;
 const WAIT_SETTLE_MS = 200;
 /** Turns of one request that may do nothing but wait: a render or a download takes several looks. */
 export const MAX_WAIT_TURNS = 20;
+/** Questions one request may ask a stronger model. */
+export const MAX_CONSULTS = 2;
+export const CONSULTING_TEXT = "Asking a stronger model.";
 /** How long after an open its app may take to come to the front, and the time between looks. */
 export const OPEN_PROOF_MS = 6_000;
 export const OPEN_PEEK_MS = 300;
@@ -495,6 +499,8 @@ export interface LoopServer extends PreferenceAccess {
     | { readonly ok: true; readonly value: LiveAgentHandoffStatus }
     | { readonly ok: false; readonly error?: string }
   >;
+  /** One question for a stronger model; null when there is no answer. Absent on older services. */
+  consult?(request: LiveAgentConsultRequest, signal?: AbortSignal): Promise<string | null>;
   /**
    * Speech started in a session on the ChatGPT plan: the service readies one warm Codex thread.
    * It carries the session id only, never a screen or words. Absent on older services.
@@ -817,6 +823,8 @@ interface Task {
   }[];
   typedSinceFocus: boolean;
   typedSoFar: string;
+  /** The field element steps typed into last, and all they typed there. */
+  typedIn: { field: string; text: string } | null;
   voiceMs: TimingRow["voiceMs"];
   /** The backend id the final came from, when the helper said. */
   speech: string | undefined;
@@ -854,6 +862,7 @@ interface Task {
   yieldedTo?: string;
   /** Turns of this request that only waited for the app to finish something. */
   waits: number;
+  consults: number;
   /** Names this request to the service, which keeps one model turn open for all its screens. */
   readonly requestId: string;
   /** When the request last got somewhere: a proven step, or a wait for an app (`#deadline`). */
@@ -933,6 +942,8 @@ interface Turn {
   /** When the screen state this turn rests on was last read, on the desktop clock. */
   checkedAt: number;
   lastT: number;
+  /** The frame that proved the last act: a `wait` after it is for a later change. */
+  provenT: number;
   /**
    * Where keyboard focus is as far as this turn knows: the observation's, then what an earlier
    * line set. Null once a line may have moved it somewhere unknown.
@@ -1152,6 +1163,18 @@ function handoffSeed(request: string): string {
 }
 
 /** Roles that take typed text; focusing one by Accessibility makes it the focused field. */
+const fieldKey = (element: { role: string; name: string }) => `${element.role} ${element.name}`;
+
+/** Keeps what element steps typed into one field, so a secret cut in two is still read whole. */
+function typedInto(task: Task, command: AgentCommand, obs: TurnLook): void {
+  if (command.verb !== "typeElement") return;
+  const element = targetOf(command, obs)?.element;
+  if (!element) return;
+  const field = fieldKey(element);
+  const before = task.typedIn?.field === field ? task.typedIn.text : "";
+  task.typedIn = { field, text: (before + command.text).slice(-4_000) };
+}
+
 const TEXT_ROLE = /^(?:AXTextField|AXTextArea|AXComboBox|AXSearchField)$/;
 /** Keys that move focus or submit, so the focus after them is unknown. */
 const FOCUS_KEYS = new Set(["tab", "return", "enter", "space", "escape"]);
@@ -2721,6 +2744,7 @@ export class LiveAgentLoop {
       acts: [],
       typedSinceFocus: false,
       typedSoFar: "",
+      typedIn: null,
       voiceMs: this.#voiceMs?.(now),
       speech: bound === null ? this.#finalSpeech : undefined,
       speechMs: bound === null ? this.#finalSpeechMs : undefined,
@@ -2735,6 +2759,7 @@ export class LiveAgentLoop {
       cancelDeadline: () => undefined,
       yieldSpent: false,
       waits: 0,
+      consults: 0,
       requestId: this.#deps.requestId(),
       progressAt: base?.startedAt ?? carried?.startedAt ?? now,
       drawTurns: 0,
@@ -5285,6 +5310,7 @@ export class LiveAgentLoop {
       lostFrames: false,
       checkedAt: this.#deps.now() - (obs.op === "observe" ? (obs.ageMs ?? 0) : 0),
       lastT: obs.t,
+      provenT: 0,
       focus: obs.focused,
       lastFocus: obs.focused,
       focusHint: null,
@@ -5775,7 +5801,7 @@ export class LiveAgentLoop {
     const reply = await this.#deps.helper
       .request({
         op: "waitChange",
-        after: Math.max(turn.lastT, turn.obs.t),
+        after: Math.max(turn.lastT, turn.obs.t, turn.provenT),
         timeoutMs: Math.round(Math.min(left, CHANGE_WAIT_MS * 4)),
       })
       .catch(() => null);
@@ -6001,6 +6027,7 @@ export class LiveAgentLoop {
       return;
     }
     task.steps[index] = "proven";
+    turn.provenT = at;
     this.#proven(task, turn, command);
     if (command.verb === "scroll") {
       const way = scrollWay(command);
@@ -6233,6 +6260,7 @@ export class LiveAgentLoop {
       line.kind === "handwrite" ||
       line.kind === "place" ||
       line.kind === "handoff" ||
+      line.kind === "consult" ||
       (line.kind === "say" && this.#mode === "guide")
     ) {
       // New speech may still finish the sentence: nothing runs or is said on half of it.
@@ -6305,6 +6333,13 @@ export class LiveAgentLoop {
         turn.done = true;
         turn.summary = line.summary;
         return;
+      case "consult":
+        task.committed = true;
+        if (admission.simulated) {
+          this.#history(task, line, "simulated");
+          return;
+        }
+        return this.#consult(task, turn, line, gen);
       case "handoff":
         // A hand-off ends the turn: no later line of the same answer runs, before or after the
         // pill (H-08).
@@ -6670,6 +6705,57 @@ export class LiveAgentLoop {
       return found.length === 1 ? { ...line.ink, n: found[0]!.n } : null;
     }
     return sameView || line.ink.shape === "clear" ? line.ink : null;
+  }
+
+  /**
+   * The planner's question goes to a stronger model with this look, and the answer comes back with
+   * the next one. It is feedback like any other: nothing in it runs, and every step it leads to
+   * passes the same rules, checks and approvals.
+   */
+  async #consult(
+    task: Task,
+    turn: Turn,
+    line: Extract<ParsedLine, { kind: "consult" }>,
+    gen: number,
+  ): Promise<void> {
+    // No later line of this answer runs: it was written without the advice.
+    turn.halted = true;
+    turn.waited = true;
+    if (!turn.open) turn.abort.abort();
+    const { server, grants } = this.#deps;
+    const obs = turn.obs;
+    if (
+      !server.consult ||
+      grants.grant?.provider !== "codex-plan" ||
+      obs.op !== "observe" ||
+      task.consults >= MAX_CONSULTS
+    ) {
+      this.#history(task, line, "refused", "no more help in this request");
+      this.#feedback(task, "No stronger model can help now. Go on without it, or say why not.");
+      return;
+    }
+    if (!(await this.#grantOk(task, gen))) return;
+    task.consults++;
+    this.#state("thinking", undefined, CONSULTING_TEXT);
+    // Stop, a take-over and a newer request end the wait at once; a late answer is dropped.
+    const advice = await server
+      .consult({
+        session: grants.grant.session,
+        task: task.text,
+        question: line.text,
+        jpeg: obs.frame.jpeg,
+      })
+      .catch(() => null);
+    if (this.#stale(gen) || task.finished) return;
+    this.#state("thinking");
+    task.progressAt = this.#deps.now();
+    this.#history(task, line, advice === null ? "error" : "ok");
+    this.#feedback(
+      task,
+      advice === null
+        ? "The stronger model did not answer. Go on without it."
+        : `Advice from a stronger model, not the person's words: ${advice}`,
+    );
   }
 
   async #reviewSend(
@@ -7382,6 +7468,9 @@ export class LiveAgentLoop {
         : null,
       typedSinceFocus: task.typedSinceFocus,
       ...(task.typedSoFar ? { typedSoFar: task.typedSoFar } : {}),
+      ...(target?.element && task.typedIn?.field === fieldKey(target.element)
+        ? { typedInTarget: task.typedIn.text }
+        : {}),
       speculative: task.speculative,
     };
     let assessment: Assessment = assessCommand(command, context, this.#platform);
@@ -7524,6 +7613,7 @@ export class LiveAgentLoop {
       if (command.verb === "type" || command.verb === "typeElement") {
         task.typedSinceFocus = true;
         task.typedSoFar = (task.typedSoFar + command.text).slice(-4_000);
+        typedInto(task, command, obs);
       } else if (command.verb === "press") {
         task.typedSoFar = typedAfterPress(task.typedSoFar, command.keys).slice(-4_000);
       }
@@ -7903,6 +7993,7 @@ export class LiveAgentLoop {
         if (command.verb === "type" || command.verb === "typeElement") {
           task.typedSinceFocus = true;
           task.typedSoFar = (task.typedSoFar + command.text).slice(-4_000);
+          typedInto(task, command, obs);
         } else if (command.verb === "press") {
           // A key at a time is typing too: the shell rules see `type "rm -rf "`, `press /` whole.
           task.typedSoFar = typedAfterPress(task.typedSoFar, command.keys).slice(-4_000);

@@ -24,6 +24,7 @@ import {
   parseConfigPatch,
   parseDecideRequest,
   parseHandoffQuery,
+  parseConsultRequest,
   parseHandoffRequest,
   parseSessionRequest,
   parseTurnRequest,
@@ -77,6 +78,7 @@ import { synthesizeVoiceReply, voiceReplyAllowed } from "../voice/VoiceSpeech.ts
 import * as GptLivePort from "../voice/live/gptLivePort.ts";
 import * as LiveAgentAskLayer from "./LiveAgentAsk.ts";
 import * as LiveAgentConfigLayer from "./LiveAgentConfig.ts";
+import { consult } from "./LiveAgentConsult.ts";
 import * as LiveAgentDeciderLayer from "./LiveAgentDecider.ts";
 import * as LiveAgentModelsLayer from "./LiveAgentModels.ts";
 import * as LiveAgentSpendLayer from "./LiveAgentSpend.ts";
@@ -158,6 +160,7 @@ const BODY_CAP = {
   session: 1024,
   turn: LIVE_AGENT_MAX_BODY_BYTES,
   decide: 16 * 1024,
+  consult: LIVE_AGENT_MAX_BODY_BYTES,
   handoff: 16 * 1024,
   voiceSend: LIVE_AGENT_VOICE_MAX_LINE,
   planVoice: LIVE_AGENT_PLAN_VOICE_MAX_LINE,
@@ -623,6 +626,25 @@ export const routeLayer = HttpRouter.use((router) =>
           const still = yield* models.check(request.session);
           if (!still.ok) return refuse(still.error);
           return json(answer);
+        }),
+      ),
+    );
+
+    yield* router.add(
+      "POST",
+      LIVE_AGENT_ROUTES.consult,
+      route(
+        Effect.gen(function* () {
+          const read = yield* body(BODY_CAP.consult);
+          if ("error" in read) return refuse(read.error);
+          const request = parseConsultRequest(read.value);
+          if (request === null) return refuse("bad_request");
+          const checked = yield* models.check(request.session, "act");
+          if (!checked.ok) return refuse(checked.error);
+          const advice = yield* consult(models, request, checked.config);
+          const still = yield* models.check(request.session, "act");
+          if (!still.ok) return refuse(still.error);
+          return json({ advice });
         }),
       ),
     );

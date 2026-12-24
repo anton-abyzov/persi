@@ -490,6 +490,8 @@ interface Live {
   hearing?: boolean;
   /** What the person said or typed while the grant is renewed; it runs right after. */
   held?: HelperEvent[];
+  /** The grant renewal that runs, settled either way. */
+  renewing?: Promise<unknown>;
   /** Wakes the checklist wait on every permissions or mode event. */
   changed: (() => void) | null;
   state: LiveAgentState;
@@ -747,6 +749,9 @@ export class LiveAgentSessions {
     if (!server.planChoose) return Promise.resolve({ ok: false, error: "unavailable" });
     const live = this.#live;
     const wanted = choice as LiveAgentPlanChoice;
+    // Two model changes never cross: the later one would end the grant the earlier just took.
+    if (live?.renewing && wanted?.model !== undefined)
+      return live.renewing.then(() => this.planChoose(wanted));
     if (!live?.loop || live.probe || live.halted) return server.planChoose(wanted);
     // A speed keeps the grant, so it is safe at any time.
     if (wanted?.model !== undefined && (live.loop.busy || live.held))
@@ -1625,10 +1630,13 @@ export class LiveAgentSessions {
       else if (!live.halted) this.#stop(live);
       return result;
     };
+    const renewed = live.grants.during(renew());
+    live.renewing = renewed.catch(() => undefined);
     try {
-      return await live.grants.during(renew());
+      return await renewed;
     } finally {
       delete live.held;
+      delete live.renewing;
       for (const event of held) if (!live.halted) this.#event(live, event);
     }
   }

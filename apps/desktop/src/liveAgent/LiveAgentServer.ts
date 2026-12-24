@@ -26,6 +26,7 @@ import {
   type LiveAgentPlanWarm,
 } from "@specweave-studio/shared/liveAgent/planStatus";
 import {
+  LIVE_AGENT_CONSULT_TIMEOUT_MS,
   LIVE_AGENT_DECIDE_TIMEOUT_MS,
   LIVE_AGENT_MAX_STREAM_LINE,
   LIVE_AGENT_CONFIG_KEY_SOURCES_QUERY,
@@ -36,6 +37,7 @@ import {
   parseConfig,
   parseConfigPatch,
   parseGrant,
+  parseConsultResponse,
   parseHandoffStatus,
   parseProjectsResponse,
   parseRouteError,
@@ -55,6 +57,7 @@ import {
   type LiveAgentConfig,
   type LiveAgentDecideRequest,
   type LiveAgentGrant,
+  type LiveAgentConsultRequest,
   type LiveAgentHandoffQuery,
   type LiveAgentHandoffRequest,
   type LiveAgentHandoffStatus,
@@ -494,6 +497,18 @@ export class LiveAgentServer {
       LIVE_AGENT_DECIDE_TIMEOUT_MS,
     );
     return result.ok ? result.value : null;
+  }
+
+  /** Advice from a stronger model of the plan, or null: none came, or this service has none. */
+  async consult(request: LiveAgentConsultRequest, signal?: AbortSignal): Promise<string | null> {
+    const result = await this.#json(
+      LIVE_AGENT_ROUTES.consult,
+      { method: "POST", body: request },
+      parseConsultResponse,
+      signal,
+      LIVE_AGENT_CONSULT_TIMEOUT_MS + 2_000,
+    );
+    return result.ok ? result.value.advice : null;
   }
 
   handoff(

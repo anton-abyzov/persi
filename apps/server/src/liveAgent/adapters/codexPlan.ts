@@ -491,6 +491,8 @@ export interface CodexRunOptions {
   /** The open session whose warm thread a screen turn takes. */
   readonly session?: string;
   readonly tier?: LiveAgentPlanTier;
+  /** A deeper answer than a screen step: this effort when the model lists it, else its lowest. */
+  readonly effort?: "medium" | "high";
   /** A text-only risk check of `session`: it may take a thread warmed for checks. */
   readonly check?: boolean;
   /** The frame the model sees: lines that parse on it may be released while they stream. */
@@ -599,6 +601,8 @@ export class CodexPlanClient {
   private readonly sinks = new Map<string, Sink>();
   /** Each checked model by id. */
   private readonly models = new Map<string, CodexPlanModel>();
+  /** The efforts each listed model takes. */
+  private readonly efforts = new Map<string, ReadonlySet<unknown>>();
   /** Models a check or a turn found missing since the last list. */
   private readonly missing = new Set<string>();
   /** A session's warm threads for one screen each, by session. */
@@ -1063,7 +1067,8 @@ export class CodexPlanClient {
         else fail(this.failureCode(turn?.error));
         return;
       }
-      if (method === "error") fail(this.failureCode(params.error));
+      // Codex asks the service again by itself: the warm-up goes on.
+      if (method === "error" && params.willRetry !== true) fail(this.failureCode(params.error));
     };
     this.sinks.set(thread, {
       push: (event) => {
@@ -1175,7 +1180,10 @@ export class CodexPlanClient {
       this.holdRefusal(null);
       return "provider_rate_limited";
     }
-    if (info === "rateLimitExceeded" || info === "serverOverloaded") return "provider_rate_limited";
+    // Too many requests also comes as a lost stream that carries the status.
+    const status = Object.values(rec(info) ?? {}).map((each) => rec(each)?.httpStatusCode);
+    if (info === "rateLimitExceeded" || info === "serverOverloaded" || status.includes(429))
+      return "provider_rate_limited";
     if (info === "unauthorized") return "provider_auth";
     return "provider_unavailable";
   }
@@ -1441,7 +1449,13 @@ export class CodexPlanClient {
       if (!Array.isArray(list.data)) throw new CodexRefused("provider_unavailable");
       for (const entry of (list.data as unknown[]).map(rec)) {
         const info = modelOf(entry);
-        if (info !== null && !found.some((each) => each.id === info.id)) found.push(info);
+        if (info === null || found.some((each) => each.id === info.id)) continue;
+        found.push(info);
+        const listed = entry?.supportedReasoningEfforts;
+        this.efforts.set(
+          info.id,
+          new Set(Array.isArray(listed) ? listed.map((each) => rec(each)?.reasoningEffort) : []),
+        );
       }
       if (typeof list.nextCursor !== "string" || list.nextCursor === "") break;
       cursor = list.nextCursor;
@@ -1811,7 +1825,10 @@ export class CodexPlanClient {
       if (signal.aborted) throw new CodexRefused("provider_unavailable");
       // Named on every thread and turn, so the person's own Codex default never applies.
       const info = await this.modelReady(call.model, signal);
-      const effort = info.effort;
+      const effort =
+        options.effort !== undefined && this.efforts.get(call.model)?.has(options.effort)
+          ? options.effort
+          : info.effort;
       const tier = resolvePlanTier(options.tier, info).wire;
       if (signal.aborted) throw new CodexRefused("provider_unavailable");
       await this.admitLimit(signal);
@@ -2022,8 +2039,20 @@ export class CodexPlanClient {
             );
             return;
           }
-          if (method === "error")
+          if (method === "error") {
+            // Codex asks the service again by itself. Only an answer with nothing out yet may
+            // start over; what it held so far is not part of the new one.
+            if (params.willRetry === true && written === 0) {
+              for (const [id, item] of items) {
+                if (item.kind !== "held") continue;
+                items.set(id, { kind: "done", phase: item.phase });
+                take(held, id);
+              }
+              for (const id of [...early.keys()]) take(early, id);
+              return;
+            }
             push({ type: "end", reason: "error", code: this.failureCode(params.error) });
+          }
         },
       });
       // The last checks before the screen is sent: a cancel, or a limit reached since.

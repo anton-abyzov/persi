@@ -1197,6 +1197,46 @@ describe("open turns", () => {
     expect(client.stats).toMatchObject({ openTurns: 1, openLooks: 2 });
   });
 
+  const reconnecting = (at: StartedTurn, willRetry: boolean) => ({
+    method: "error",
+    params: {
+      threadId: at.thread,
+      turnId: at.turn,
+      willRetry,
+      error: {
+        message: "Reconnecting... 1/5",
+        codexErrorInfo: { responseStreamDisconnected: { httpStatusCode: 429 } },
+      },
+    },
+  });
+
+  it("waits while Codex reconnects by itself, and never repeats lines that left", async () => {
+    const answer = async (screen: (at: StartedTurn) => object[]) => {
+      const stub = appServer({ isolates: true, screen });
+      const client = new CodexPlanClient(stub.open, "/Users/example/plan");
+      return collect(client.run(call({ jpeg: "SCREEN1" }), open("req-1")));
+    };
+    const whole = await answer((at) => [
+      started(at.thread, at.turn, "cut", "commentary"),
+      delta_(at.thread, at.turn, "cut", "press"),
+      reconnecting(at, true),
+      ...message(at, "m1", ["press #1\n"]),
+      lookCall(at, "call-1"),
+    ]);
+    expect(texts(whole)).toEqual(["press #1\n"]);
+    expect(whole.at(-1)).toEqual({ type: "end", reason: "stop" });
+    const limited = { type: "end", reason: "error", code: "provider_rate_limited" };
+    // A line that left may have run: the new answer would write it again.
+    const late = await answer((at) => [
+      ...message(at, "m1", ["press #1\n"]),
+      reconnecting(at, true),
+      ...message(at, "m2", ["press #1\n"]),
+    ]);
+    expect(texts(late)).toEqual(["press #1\n"]);
+    expect(late.at(-1)).toEqual(limited);
+    expect((await answer((at) => [reconnecting(at, false)])).at(-1)).toEqual(limited);
+  });
+
   it("goes on in a new turn of the same thread when the model stopped without done", async () => {
     let count = 0;
     const stub = appServer({
