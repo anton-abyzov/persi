@@ -12,7 +12,7 @@ What the 1.1.0 release asks Android for, and why. Taken from `app/src/main/Andro
 | `RECORD_AUDIO` | Yes, when first used | Dictation, Talk (built-in turns, Scribe with "Transcribe with ElevenLabs", GPT-Live turns) and voice memos. |
 | `FOREGROUND_SERVICE` | No | Starting the Talk foreground service below. |
 | `FOREGROUND_SERVICE_MICROPHONE` | No | The Talk foreground service's type, `microphone`, required on Android 14 and later. |
-| `POST_NOTIFICATIONS` | Yes, on Android 13 and later, only after Connect sign-in | Agent alerts, the ongoing agent activity card and the Talk notification with Stop. |
+| `POST_NOTIFICATIONS` | Yes, on Android 13 and later: once, the first time Talk is used with a computer (with the microphone), and after Connect sign-in in builds with push | The Talk notification with Stop, agent alerts and the ongoing agent activity card. Without it Talk still runs, but its notification stays out of the shade. |
 | `POST_PROMOTED_NOTIFICATIONS` | No | Lets Android 16 show the agent activity card as a live update. |
 
 `android.hardware.camera` is declared with `required="false"`, so phones without a camera can install the app.

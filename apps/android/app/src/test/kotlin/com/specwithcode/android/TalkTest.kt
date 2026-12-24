@@ -284,6 +284,18 @@ class TalkTest {
         assertTrue(TalkMicrophone.asksFirst(needsMicrophone = true, granted = false))
         assertFalse(TalkMicrophone.asksFirst(needsMicrophone = true, granted = true))
         assertFalse(TalkMicrophone.asksFirst(needsMicrophone = false, granted = false))
+        // The Talk notification with Stop needs Android 13's notification permission, which
+        // builds without push never asked for: a real turn asks for it once, beside the microphone.
+        val mic = android.Manifest.permission.RECORD_AUDIO
+        val notifications = android.Manifest.permission.POST_NOTIFICATIONS
+        fun asks(needs: Boolean = true, mic: Boolean = false, android13: Boolean = true, granted: Boolean = false, asked: Boolean = false) =
+            TalkMicrophone.permissions(needs, mic, android13, granted, asked)
+        assertEquals(listOf(mic, notifications), asks())
+        assertEquals(listOf(notifications), asks(mic = true), "the microphone was allowed before")
+        assertEquals(listOf(mic), asks(asked = true), "notifications are asked for once")
+        assertEquals(listOf(mic), asks(granted = true))
+        assertEquals(listOf(mic), asks(android13 = false))
+        assertEquals(emptyList(), asks(needs = false), "never on sample data")
         assertFalse(VoiceAudioRules.holdsFocus(VoiceAudioUse.Idle))
         assertTrue(VoiceAudioUse.entries.filter { it != VoiceAudioUse.Idle }.all(VoiceAudioRules::holdsFocus))
         // A call (a short loss in ringtone or call mode) or another app taking the audio ends the turn;

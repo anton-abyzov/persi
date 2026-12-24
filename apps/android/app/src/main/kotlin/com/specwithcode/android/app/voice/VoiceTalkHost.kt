@@ -425,4 +425,23 @@ object TalkMicrophone {
 
     /** Talk asks for the microphone first only on real machines without it. */
     fun asksFirst(needsMicrophone: Boolean, granted: Boolean): Boolean = needsMicrophone && !granted
+
+    /**
+     * What a Talk tap asks Android for before the turn starts. The microphone as [asksFirst] says.
+     * On Android 13 and later ([notificationsAreAsked]) the Talk notification with Stop shows only
+     * with the notification permission, so a real turn asks for it once too, whether or not this
+     * build has push; never on sample data.
+     */
+    fun permissions(
+        needsMicrophone: Boolean,
+        microphoneGranted: Boolean,
+        notificationsAreAsked: Boolean,
+        notificationsGranted: Boolean,
+        notificationsAskedBefore: Boolean,
+    ): List<String> = buildList {
+        if (asksFirst(needsMicrophone, microphoneGranted)) add(android.Manifest.permission.RECORD_AUDIO)
+        if (needsMicrophone && notificationsAreAsked && !notificationsGranted && !notificationsAskedBefore) {
+            add(android.Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
 }

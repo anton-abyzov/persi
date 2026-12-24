@@ -6,5 +6,4 @@ Persi 1.1 for Android.
 - Search threads by meaning.
 - Drafts stay where you typed them.
 - Concise activity in each thread.
-- Clearer notifications, one per thread.
 - The composer stays out of the way until you type; with nothing to send, the mic is the main button.

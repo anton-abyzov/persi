@@ -2,7 +2,10 @@ package com.specwithcode.android.ui.voice
 
 import android.Manifest
 import androidx.compose.animation.core.animateFloat
+import android.content.Context
 import android.content.pm.PackageManager
+import android.os.Build
+import androidx.core.content.edit
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -91,18 +94,30 @@ fun rememberTalkStarter(): ((TalkRequest) -> Unit)? {
     val host = LocalTalk.current ?: return null
     val context = LocalContext.current
     val latest by rememberUpdatedState(host)
-    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) latest.talk() else latest.microphoneDenied()
+    fun microphoneGranted() = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+    // The microphone and, once, the notification that carries Stop; the turn needs only the first.
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { answers ->
+        val microphone = answers[Manifest.permission.RECORD_AUDIO] ?: microphoneGranted()
+        if (microphone || !TalkMicrophone.asksFirst(latest.needsMicrophone, granted = false)) latest.talk() else latest.microphoneDenied()
     }
     return remember(host, permission) {
         { request ->
             when (request) {
                 TalkRequest.WhatNeedsMe -> host.askWhatNeedsMe()
                 TalkRequest.Talk -> {
-                    val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+                    val prefs = context.getSharedPreferences(TALK_PREFS, Context.MODE_PRIVATE)
+                    val asks = TalkMicrophone.permissions(
+                        needsMicrophone = host.needsMicrophone,
+                        microphoneGranted = microphoneGranted(),
+                        notificationsAreAsked = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU,
+                        notificationsGranted = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+                            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED,
+                        notificationsAskedBefore = prefs.getBoolean(NOTIFICATIONS_ASKED, false),
+                    )
                     // A running turn is stopped by the same tap, with or without the microphone.
-                    if (!host.ui.value.isRunning && TalkMicrophone.asksFirst(host.needsMicrophone, granted)) {
-                        permission.launch(Manifest.permission.RECORD_AUDIO)
+                    if (!host.ui.value.isRunning && asks.isNotEmpty()) {
+                        if (Manifest.permission.POST_NOTIFICATIONS in asks) prefs.edit { putBoolean(NOTIFICATIONS_ASKED, true) }
+                        permission.launch(asks.toTypedArray())
                     } else {
                         host.talk()
                     }
@@ -111,6 +126,9 @@ fun rememberTalkStarter(): ((TalkRequest) -> Unit)? {
         }
     }
 }
+
+private const val TALK_PREFS = "talk"
+private const val NOTIFICATIONS_ASKED = "notifications_asked"
 
 /**
  * Talk to Persi by voice, beside Persi's row (1690). The microphone glyph turns to a waveform in
