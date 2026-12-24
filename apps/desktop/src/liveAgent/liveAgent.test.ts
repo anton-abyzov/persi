@@ -11244,15 +11244,22 @@ describe("opening by name and the progress rule (t80)", () => {
   );
 
   it("plans a different request once it diverges from a mic check", async () => {
-    const r = loopRig("act", { turns: [stream('say "Which video?"\ndone\n')] });
+    const planWarm = vi.fn(async () => ({ ok: true, value: { warm: "warming" } }));
+    const r = loopRig("act", {
+      grants: () => ({ grant: { ...grant, provider: "codex-plan" }, check: async () => true }),
+      server: (base) => ({ ...base, planWarm }),
+      turns: [stream('say "Which video?"\ndone\n')],
+    });
     r.loop.handle({ event: "partial", utterance: 1, revision: 1, text: "Can you hear" });
     r.loop.handle({ event: "quiet", utterance: 1, revision: 1 });
     await flush();
     expect(r.count("observe")).toBe(0);
+    expect(planWarm).not.toHaveBeenCalled();
     const words = { utterance: 1, revision: 2, text: "Can you hear the video" };
     r.loop.handle({ event: "partial", ...words });
     r.loop.handle({ event: "quiet", utterance: 1, revision: 2 });
     await vi.waitFor(() => expect(r.turnRequests).toHaveLength(1));
+    expect(planWarm).toHaveBeenCalledTimes(1);
     expect(r.turnRequests[0]).toMatchObject({ task: words.text, speculative: true });
     r.loop.handle({ event: "final", ...words, revision: 3 });
     await vi.waitFor(() => expect(r.rows).toHaveLength(1));

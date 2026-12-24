@@ -1806,7 +1806,7 @@ export class LiveAgentLoop {
   /** Requests that ended in this panel session, oldest first; memory only, never written. */
   readonly #recent: LiveAgentRecentRequest[] = [];
   /** When the newest utterance was first heard. */
-  #opened: { readonly utterance: number; readonly at: number } | null = null;
+  #opened: { readonly utterance: number; readonly at: number; warmPending: boolean } | null = null;
   /**
    * A plan on partial speech that was not started because the speech may finish the waiting
    * request: the final decides, and the waiting request goes on if the speech is dropped.
@@ -1984,13 +1984,20 @@ export class LiveAgentLoop {
         const before = this.#voice.utterance;
         const actions = this.#voice.onPartial(event.utterance, event.revision, event.text, now);
         const open = this.#voice.utterance;
-        if (open !== null && open !== before) {
-          this.#opened = { utterance: open, at: now };
+        if (open !== null && open !== before)
+          this.#opened = { utterance: open, at: now, warmPending: true };
+        // "Can you" can still become a screen request. Warm once when the accepted
+        // words rule out a mic check, even if that takes several revisions.
+        if (
+          open === event.utterance &&
+          this.#opened?.warmPending &&
+          !couldBeMicCheck(this.#voice.heard)
+        ) {
+          this.#opened.warmPending = false;
           if (
             !this.#windowChoice &&
-            !showBar(event.text) &&
-            !windowRequest(event.text) &&
-            !couldBeMicCheck(event.text)
+            !showBar(this.#voice.heard) &&
+            !windowRequest(this.#voice.heard)
           )
             this.#warmPlan();
         }
