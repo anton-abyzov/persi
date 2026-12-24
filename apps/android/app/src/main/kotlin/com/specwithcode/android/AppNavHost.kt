@@ -472,6 +472,7 @@ fun AppNavHost(app: AppViewModel, versionName: String, versionCode: Int, onPushP
                     onConnectionOptions = { nav.navigate(MachineRoute(target.environmentId)) },
                     focusComposer = root.focuses(target),
                     onComposerFocused = { root.focusTaken(target) },
+                    focusIsFresh = { root.focusIsFresh(target) },
                     state = state,
                     links = chatLinks(target, beside = false),
                     header = { covered ->

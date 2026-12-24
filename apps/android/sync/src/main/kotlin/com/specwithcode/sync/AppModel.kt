@@ -256,6 +256,14 @@ data class ChatState(
 ) {
     /** The machine is offline and not still on its first attempt. */
     val showsMachineOffline: Boolean get() = !machineOnline && !machineSettling
+
+    /** Nothing has been said here yet; null while that is not known (not loaded, or the load failed). */
+    val isEmptyConversation: Boolean?
+        get() = when {
+            rows.isNotEmpty() || historyCursor != null -> false
+            isLoaded && loadError == null -> true
+            else -> null
+        }
 }
 
 /** One open conversation. The engine keeps it current while a screen shows it. */

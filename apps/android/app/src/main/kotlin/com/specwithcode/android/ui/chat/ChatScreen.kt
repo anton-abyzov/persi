@@ -136,6 +136,7 @@ import com.specwithcode.sync.ThreadSummary
 import com.specwithcode.sync.TimelineDetail
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlin.coroutines.cancellation.CancellationException
 
@@ -161,9 +162,13 @@ fun ChatScreen(
     onOpenProjectSettings: (() -> Unit)? = null,
     /** "Connection options" while nothing has loaded yet. */
     onConnectionOptions: (() -> Unit)? = null,
-    /** A new chat: the field takes focus once, then [onComposerFocused]. Never on a plain open. */
+    /**
+     * A new chat asks for the field's focus once, then [onComposerFocused], granted or not. Never
+     * on a plain open. [ComposerFocusPolicy] decides; [focusIsFresh] says the request is still young.
+     */
     focusComposer: Boolean = false,
     onComposerFocused: () -> Unit = {},
+    focusIsFresh: () -> Boolean = { true },
     /** The app's state, for the coordinator sheet, Persi's machines and the copies of a project. */
     state: AppState = AppState(),
     /** Where the chat's buttons lead outside it. */
@@ -512,9 +517,15 @@ fun ChatScreen(
                     }
                 }
                 val pending = ui.pendingAccesses
+                val configuration = androidx.compose.ui.platform.LocalConfiguration.current
+                val wideScreen = com.specwithcode.android.ui.home.WeaveLayoutClass.of(configuration.screenWidthDp.dp) == com.specwithcode.android.ui.home.WeaveLayoutClass.Wide
+                val hardwareKeyboard = configuration.keyboard == android.content.res.Configuration.KEYBOARD_QWERTY &&
+                    configuration.hardKeyboardHidden == android.content.res.Configuration.HARDKEYBOARDHIDDEN_NO
                 Composer(
                     focusNow = focusComposer,
                     onFocusTaken = onComposerFocused,
+                    wide = wideScreen,
+                    grantsFocus = { isEmpty -> focusIsFresh() && ComposerFocusPolicy.grantsNewChat(isEmpty, wideScreen, hardwareKeyboard) },
                     ui = ui,
                     onDraft = { text, edit -> viewModel.setDraft(text, edit) },
                     onSend = {
@@ -969,9 +980,13 @@ fun Composer(
     /** The access request waiting here, answered above the field. */
     access: @Composable () -> Unit = {},
     input: ComposerInputActions = ComposerInputActions(),
-    /** Take focus once, as a new chat opens; [onFocusTaken] says it happened. */
+    /** Asked to take focus once, as a new chat opens; [onFocusTaken] says the request is used up. */
     focusNow: Boolean = false,
     onFocusTaken: () -> Unit = {},
+    /** A wide screen has no drawer to wait for. */
+    wide: Boolean = false,
+    /** Whether the request is granted, once it is known whether the conversation is empty (null: not known). */
+    grantsFocus: (isEmpty: Boolean?) -> Boolean = { true },
 ) {
     val colors = Weave.colors
     val chat = ui.chat
@@ -979,12 +994,20 @@ fun Composer(
     val short = isShortScreen()
     val focus = remember { FocusRequester() }
     var focused by remember { mutableStateOf(false) }
+    val latestUi by rememberUpdatedState(ui)
+    val latestGrants by rememberUpdatedState(grantsFocus)
     LaunchedEffect(focusNow) {
         if (!focusNow) return@LaunchedEffect
         // After the drawer has closed, as on the iPhone, so the keyboard does not race it.
-        kotlinx.coroutines.delay(350)
-        runCatching { focus.requestFocus() }
+        if (!wide) kotlinx.coroutines.delay(ComposerFocusPolicy.DRAWER_WAIT_MILLIS)
+        // Whether there is history is known once the conversation has loaded.
+        kotlinx.coroutines.withTimeoutOrNull(ComposerFocusPolicy.HISTORY_WAIT_MILLIS) {
+            snapshotFlow { latestUi.chat.isEmptyConversation }.first { it != null }
+        }
+        // Used up either way, so it can never raise the keyboard later.
+        val granted = latestGrants(latestUi.chat.isEmptyConversation)
         onFocusTaken()
+        if (granted) runCatching { focus.requestFocus() }
     }
     // The field's own value, for the cursor dictation writes at. Replaced only when the draft
     // changes from elsewhere (dictation, a failed send), so typing keeps its IME composition. The

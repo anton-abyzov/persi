@@ -75,7 +75,12 @@ sealed interface LandingStep {
  * sample data, which neither lands nor restores and saves nothing.
  */
 @Stable
-class RootRouter(val preferences: PhonePreferences, val live: Boolean) {
+class RootRouter(
+    val preferences: PhonePreferences,
+    val live: Boolean,
+    /** The time now, in milliseconds; tests move it. */
+    private val clock: () -> Long = System::currentTimeMillis,
+) {
     val picks = CoordinatorPickStore(preferences)
     private val lastOpened = LastOpenedStore(preferences)
 
@@ -87,8 +92,12 @@ class RootRouter(val preferences: PhonePreferences, val live: Boolean) {
     var landingPending by mutableStateOf(live)
         private set
 
-    /** The chat whose composer takes focus once, after "New chat". Never set by a plain open. */
-    var pendingFocus by mutableStateOf<ChatTarget?>(null)
+    /** A request for one chat's composer to take focus, after "New chat", and when it was made. */
+    data class FocusRequest(val target: ChatTarget, val madeAtMillis: Long)
+
+    /** The chat whose composer may take focus once, after "New chat". Never set by a plain open. */
+    var pendingFocus by mutableStateOf<FocusRequest?>(null)
+        private set
 
     /** The machine viewed beside the open thread, picked in the column's switcher or pinned for Persi. */
     var chosenBeside by mutableStateOf<ProjectRef?>(null)
@@ -165,14 +174,24 @@ class RootRouter(val preferences: PhonePreferences, val live: Boolean) {
     /** "New chat": Persi on the seat the phone talks to, else the current project; its composer takes focus once. */
     fun newChat(root: ChatTarget?, state: AppState): ChatTarget? {
         val target = PersiRouting.newChatTarget(root, state) ?: return null
-        return opening(target, state).also { pendingFocus = it }
+        return opening(target, state).also { pendingFocus = FocusRequest(it, clock()) }
     }
 
-    /** Whether [target]'s composer should take focus now; [focusTaken] ends it. */
-    fun focuses(target: ChatTarget): Boolean = pendingFocus == target
+    /**
+     * Whether [target]'s chat should answer a focus request now; [focusTaken] ends it either way.
+     * The chat decides with [ComposerFocusPolicy][com.specwithcode.android.ui.chat.ComposerFocusPolicy],
+     * since it knows its width and whether the conversation has history.
+     */
+    fun focuses(target: ChatTarget): Boolean = pendingFocus?.target == target
+
+    /** Whether the request for [target] is still young enough to act on. */
+    fun focusIsFresh(target: ChatTarget): Boolean {
+        val request = pendingFocus?.takeIf { it.target == target } ?: return false
+        return com.specwithcode.android.ui.chat.ComposerFocusPolicy.isFresh(request.madeAtMillis, clock())
+    }
 
     fun focusTaken(target: ChatTarget) {
-        if (pendingFocus == target) pendingFocus = null
+        if (pendingFocus?.target == target) pendingFocus = null
     }
 
     /**

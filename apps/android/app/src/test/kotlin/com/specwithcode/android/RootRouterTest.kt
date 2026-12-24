@@ -4,6 +4,7 @@ import androidx.compose.runtime.saveable.SaverScope
 import com.specwithcode.android.app.AppSession
 import com.specwithcode.android.app.CoordinatorBesideSetting
 import com.specwithcode.android.app.EngineMode
+import com.specwithcode.android.ui.chat.ComposerFocusPolicy
 import com.specwithcode.android.ui.chat.CoordinatorDestination
 import com.specwithcode.android.ui.home.LandingStep
 import com.specwithcode.android.ui.home.RootEmpty
@@ -128,6 +129,34 @@ class RootRouterTest {
         assertEquals(LandingStep.Wait, router.coldStart(loading, onHomeOnly = true))
         router.save(RootPlace(ChatTarget.Aide(laptop)), loading)
         assertNull(router.saved())
+    }
+
+    /**
+     * As the iPhone's `ComposerFocusPolicy`: "New chat" raises the software keyboard only over an
+     * empty conversation on a screen that is not wide, unless a hardware keyboard is attached, and
+     * a request is good for 3 seconds.
+     */
+    @Test fun aNewChatFocusesOnlyAnEmptyConversationOnANarrowScreen() = runTest {
+        val (model, _) = fixture()
+        var now = 1_000L
+        val router = RootRouter(MemoryPhonePreferences(), live = true) { now }
+        val target = router.newChat(null, model.value)!!
+        assertTrue(router.focusIsFresh(target))
+        now += ComposerFocusPolicy.REQUEST_LIFE_MILLIS + 1
+        assertFalse(router.focusIsFresh(target), "a request outlived its 3 seconds")
+        assertTrue(router.focuses(target))
+
+        assertTrue(ComposerFocusPolicy.grantsNewChat(isEmpty = true, wide = false, hardwareKeyboard = false))
+        assertFalse(ComposerFocusPolicy.grantsNewChat(isEmpty = false, wide = false, hardwareKeyboard = false), "history keeps the keyboard down")
+        assertFalse(ComposerFocusPolicy.grantsNewChat(isEmpty = null, wide = false, hardwareKeyboard = false), "not known yet keeps it down")
+        assertFalse(ComposerFocusPolicy.grantsNewChat(isEmpty = true, wide = true, hardwareKeyboard = false), "a wide screen keeps it down")
+        assertTrue(ComposerFocusPolicy.grantsNewChat(isEmpty = false, wide = true, hardwareKeyboard = true))
+
+        val empty = com.specwithcode.sync.ChatState(title = "", subtitle = "", machineLabel = "", machineOnline = true, isLoaded = true)
+        assertEquals(true, empty.isEmptyConversation)
+        assertEquals(null, empty.copy(isLoaded = false).isEmptyConversation)
+        assertEquals(null, empty.copy(loadError = "lost").isEmptyConversation)
+        assertEquals(false, empty.copy(historyCursor = "older").isEmptyConversation)
     }
 
     @Test fun aNewChatGoesToTheSeatThePhoneTalksTo() = runTest {
