@@ -10,6 +10,7 @@ import { symlinksSupported } from "@specweave-studio/shared/testing/symlinks";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
+import { replayMarkerName } from "../cloud/cloudReplayMarkers.ts";
 import * as ServerConfig from "../config.ts";
 import { ANTIGRAVITY_DATA_FOLDERS } from "../provider/antigravityAuthSupport.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
@@ -1946,6 +1947,52 @@ describe("makeSensitivePathGuard", () => {
       ).toBe(true);
       // Normal workspace file stays readable.
       expect(await guard.matchesProtectedIdentity(safeFile, new Map(), "read")).toBe(false);
+    } finally {
+      await NodeFS.promises.rm(temp, { recursive: true, force: true });
+    }
+  });
+
+  it("reads ordinary files however many replay markers the secrets folder holds, and still fails closed past the file limit", async () => {
+    const temp = await NodeFS.promises.mkdtemp(NodePath.join(NodeOS.tmpdir(), "studio-markers-"));
+    try {
+      const homeDir = NodePath.join(temp, "home");
+      const baseDir = NodePath.join(homeDir, ".specwithcode");
+      const stateDir = NodePath.join(baseDir, "userdata");
+      const secretsDir = NodePath.join(stateDir, "secrets");
+      await NodeFS.promises.mkdir(secretsDir, { recursive: true });
+      const fill = (nameOf: (index: number) => string) => {
+        for (let i = 0; i <= 16_384; i += 1)
+          NodeFS.writeFileSync(NodePath.join(secretsDir, nameOf(i)), "");
+      };
+      const newGuard = () =>
+        WorkspaceSensitivePaths.makeSensitivePathGuard({
+          baseDir,
+          stateDir,
+          secretsDir,
+          settingsPath: NodePath.join(stateDir, "settings.json"),
+          dbPath: NodePath.join(stateDir, "statev2.sqlite"),
+          homeDir,
+        });
+      const isProtected = async (file: string) =>
+        newGuard().isProtectedFileIdentity(await NodeFS.promises.stat(file, { bigint: true }));
+
+      const secret = NodePath.join(secretsDir, "server-signing-key.bin");
+      await NodeFS.promises.writeFile(secret, "sk-test-signing");
+      const hardLink = NodePath.join(temp, "linked.txt");
+      await NodeFS.promises.link(secret, hardLink);
+      const ordinary = NodePath.join(temp, "notes.md");
+      await NodeFS.promises.writeFile(ordinary, "hello");
+
+      fill((index) => `${replayMarkerName("cloud-mint-jti-", String(index))}.bin`);
+      expect(await isProtected(ordinary)).toBe(false);
+      expect(await isProtected(hardLink)).toBe(true);
+      expect(
+        newGuard().isDenied(NodePath.join(secretsDir, NodeFS.readdirSync(secretsDir)[0]!)),
+      ).toBe(true);
+
+      // Names that only resemble a marker count, and past the limit nothing is trusted.
+      fill((index) => `cloud-mint-jti-${String(index)}.bin`);
+      expect(await isProtected(ordinary)).toBe(true);
     } finally {
       await NodeFS.promises.rm(temp, { recursive: true, force: true });
     }

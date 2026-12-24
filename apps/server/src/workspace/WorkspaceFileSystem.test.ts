@@ -19,6 +19,7 @@ import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as WorkspaceEntries from "./WorkspaceEntries.ts";
 import * as WorkspaceFileSystem from "./WorkspaceFileSystem.ts";
 import * as WorkspacePaths from "./WorkspacePaths.ts";
+import { layerPrivateHome } from "./privateHome.testkit.ts";
 import { HostProcessPlatform } from "@specweave-studio/shared/hostProcess";
 import { symlinksSupported } from "@specweave-studio/shared/testing/symlinks";
 
@@ -37,6 +38,7 @@ const layerTest = Layer.empty.pipe(
       prefix: "studio-workspace-files-test-",
     }),
   ),
+  Layer.provideMerge(layerPrivateHome),
   Layer.provideMerge(NodeServices.layer),
 );
 

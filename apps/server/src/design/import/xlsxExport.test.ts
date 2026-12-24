@@ -21,6 +21,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 
 import * as ServerConfig from "../../config.ts";
+import { layerPrivateHome } from "../../workspace/privateHome.testkit.ts";
 import { importWorkbook, saveWorkbook, workbookRevision } from "./WorkbookSave.ts";
 import { previewWorkbook } from "./OfficePreview.ts";
 import { writeXlsxWorkbook, zipFiles } from "./xlsxExport.ts";
@@ -28,7 +29,7 @@ import { readXlsxWorkbook } from "./xlsxImport.ts";
 
 const layerTest = ServerConfig.ServerConfig.layerTest(process.cwd(), {
   prefix: "studio-xlsx-export-test-",
-}).pipe(Layer.provideMerge(NodeServices.layer));
+}).pipe(Layer.provideMerge(layerPrivateHome), Layer.provideMerge(NodeServices.layer));
 
 const BOOK: SheetDocument = {
   v: SHEET_ARTIFACT_VERSION,
