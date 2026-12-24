@@ -184,6 +184,15 @@ describe("ServerBrowserSurface control", () => {
     expect(status(viewOnly.host)).toBe("View only");
   });
 
+  it("does not take the tab from the agent when control was never asked for", async () => {
+    // An unclaimed tab is handed to its viewer; the agent claims it while the socket is down.
+    await mount("tab-granted");
+    await control("you");
+    await dropSocket();
+    await control("agent");
+    expect(takes()).toHaveLength(0);
+  });
+
   it("keeps the user driving when the tab's surface is replaced within 5 seconds", async () => {
     const docked = await drive("tab-dock");
     await unmount(docked.root);

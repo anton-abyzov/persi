@@ -202,8 +202,14 @@ export function ServerBrowserSurface(props: {
   const controlRef = useRef<PreviewStreamControl | null>(null);
   const [control, setControl] = useState<PreviewStreamControl | null>(null);
   const handoffKey = `${environmentId}\n${threadId}\n${tabId}`;
-  /** The user is driving, or was when the last socket closed. Cleared by Hand back. */
+  /**
+   * The user took over and has not handed back, even if the last socket closed since.
+   * Control the server grants by itself on an unclaimed tab does not count: a viewer
+   * who never pressed Take over must not take the tab from the agent after a reconnect.
+   */
   const drivingRef = useRef(false);
+  /** Take over was pressed on this socket and its answer is still out. */
+  const takeRequestedRef = useRef(false);
   /** Hand back arrived while a take was on its way; release as soon as it lands. */
   const releaseOnGrantRef = useRef(false);
   /** An explicit, non-touch Take over moves the keyboard to the page once granted. */
@@ -347,6 +353,7 @@ export function ServerBrowserSurface(props: {
       if (!controlRef.current?.canOperate || controlRef.current.controller === "you") return;
       releaseOnGrantRef.current = false;
       focusOnGrantRef.current = options?.touch !== true;
+      takeRequestedRef.current = true;
       send({ type: "takeControl" });
     },
     [send],
@@ -354,7 +361,7 @@ export function ServerBrowserSurface(props: {
 
   const releaseControl = useCallback(() => {
     drivingRef.current = false;
-    focusOnGrantRef.current = false;
+    focusOnGrantRef.current = takeRequestedRef.current = false;
     drivingHandoffs.delete(handoffKey);
     if (controlRef.current?.controller === "you") send({ type: "releaseControl" });
     // A take already on its way would otherwise land after this.
@@ -507,7 +514,8 @@ export function ServerBrowserSurface(props: {
             client.send({ type: "releaseControl" });
             return;
           }
-          drivingRef.current = true;
+          if (takeRequestedRef.current || socket.takeSent) drivingRef.current = true;
+          takeRequestedRef.current = false;
           if (previous?.controller !== "you") {
             const size = sizeRef.current;
             if (followSize && size) client.send({ type: "resize", ...size });
@@ -516,7 +524,7 @@ export function ServerBrowserSurface(props: {
         onConnectedChange: (connected) => {
           if (connected) return;
           socket = null;
-          releaseOnGrantRef.current = focusOnGrantRef.current = false;
+          releaseOnGrantRef.current = focusOnGrantRef.current = takeRequestedRef.current = false;
           setFileChooser(null);
           controlRef.current = null;
           setControl(null);
@@ -546,7 +554,7 @@ export function ServerBrowserSurface(props: {
       client.stop();
       if (clientRef.current === client) clientRef.current = null;
       controlRef.current = null;
-      releaseOnGrantRef.current = focusOnGrantRef.current = false;
+      releaseOnGrantRef.current = focusOnGrantRef.current = takeRequestedRef.current = false;
       setControl(null);
       controlChanged(null);
       clearInput();
