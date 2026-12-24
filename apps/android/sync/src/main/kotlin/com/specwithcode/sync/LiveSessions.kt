@@ -332,7 +332,11 @@ internal class SessionHub(private val engine: LiveEngine) {
     /** The machine state a chat's header and composer read. */
     private fun metaKey(controller: Controller): Any {
         val entry = engine.machines[controller.environmentId] ?: return "unknown"
-        return listOf(entry.online, entry.isSettling(engine.timing.now()), engine.displayName(entry), entry.lastSeenAt, entry.record.enabled, entry.status.state, engine.canOperate(entry))
+        return listOf(
+            entry.online, entry.isSettling(engine.timing.now()), engine.displayName(entry), entry.lastSeenAt, entry.record.enabled, entry.status.state, engine.canOperate(entry),
+            // Rows, the suggestion, model names and the project header read these too.
+            entry.settings?.promptSuggestions, machineLabels(), entry.config?.providers, projectOf(controller, entry),
+        )
     }
 
     private suspend fun follow(controller: Controller) {
@@ -584,7 +588,8 @@ internal class SessionHub(private val engine: LiveEngine) {
             // A chat reads only its own thread's shell row; other threads' changes leave it as is.
             val threadId = controller.threadId
             if (threadId != null && controller.renderedShellKnown && entry?.thread(threadId) === controller.renderedShellThread &&
-                coordinatorSelection(controller, entry) == controller.renderedCoordinatorSelection
+                coordinatorSelection(controller, entry) == controller.renderedCoordinatorSelection &&
+                controller.renderedMeta == metaKey(controller)
             ) {
                 continue
             }
@@ -599,7 +604,7 @@ internal class SessionHub(private val engine: LiveEngine) {
     fun machineRemoved(environmentId: String) {
         retained.keys.removeAll { it.environmentId == environmentId }
         for (controller in controllers.values.filter { it.environmentId == environmentId }) {
-            controller.job?.cancel()
+            controller.cancel()
             controller.loadError = SyncError.UnknownMachine.message
             render(controller)
         }
