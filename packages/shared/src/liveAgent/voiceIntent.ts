@@ -117,7 +117,7 @@ const STARTS_OVER =
 
 /** Words that take something back, anywhere in the request: "quit, no, don't", "leave it open". */
 const DECLINES =
-  /\b(?:no|not|don't|dont|do not|never|nevermind|never mind|leave it|keep it|cancel|stop|wait|hold on)\b/;
+  /\b(?:no|not|don't|dont|do not|never|nevermind|never mind|leave it|keep it|cancel|stop|wait|hold on)\b|(?:^| )стоп(?: |$)/u;
 
 /** Whether the words take back or refuse something anywhere, not only at the start. */
 export function declines(text: string): boolean {

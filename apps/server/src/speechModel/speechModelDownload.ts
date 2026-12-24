@@ -370,13 +370,15 @@ const REFUSED_STATUSES = new Set([401, 403, 429, 451]);
 
 /**
  * Whether another source may serve what this one could not: not published there, refused (401, 403,
- * 429, 451), a server error, a failed connection or a stall. Wrong bytes, a cancel or a full disk
+ * 429, 451), a server error, a failed connection, a stall or a short body. Wrong bytes, a cancel or a full disk
  * end the download.
  */
 const triesNextSource = (error: SpeechModelDownloadError): boolean =>
   error.code === "not_published" ||
   error.code === "offline" ||
   error.code === "stalled" ||
+  // The answer ended early or had no body; the partial file continues on the next source.
+  error.code === "failed" ||
   (error.code === "http" &&
     (REFUSED_STATUSES.has(error.status ?? 0) || (error.status ?? 0) >= 500));
 
@@ -388,6 +390,7 @@ const SOURCE_ERRORS: ReadonlyArray<SpeechModelErrorCode> = [
   "http",
   "stalled",
   "offline",
+  "failed",
   "not_published",
 ];
 
@@ -673,6 +676,8 @@ async function writeBody(
   let written = resume.offset();
   const hash = resume.hash();
   try {
+    // An abort before the listener above was added never reaches it.
+    if (abort.signal.aborted) throw stopped();
     try {
       handle = await NodeFSP.open(partial, written > 0 ? "a" : "w", 0o600);
       await handle.chmod(0o600);
@@ -716,6 +721,8 @@ async function writeBody(
     if (written < asset.bytes) throw new SpeechModelDownloadError("failed");
   } finally {
     abort.signal.removeEventListener("abort", onAbort);
+    // Ends the response when this stopped early; after the whole body it does nothing.
+    reader.cancel().catch(() => undefined);
     // Closed before returning, so a resume never sees a short file.
     await handle?.close();
   }

@@ -247,6 +247,13 @@ describe("downloadSpeechModel", () => {
     expect(await NodeFSP.readFile(NodePath.join(directory, "encoder.onnx"))).toEqual(ENCODER);
   });
 
+  it("continues on the next source when the first ends early without an error", async () => {
+    const { fetch, second } = twoSources(async () => new Response(ENCODER.subarray(0, CHUNK)));
+    await downloadSpeechModel({ directory, assets: [ASSETS[0]!], fetch, freeBytes: plenty });
+    expect(second.seen.map((request) => request.range)).toEqual([`bytes=${CHUNK}-`]);
+    expect(await isSpeechModelReady(directory, [ASSETS[0]!])).toBe(true);
+  });
+
   it("never asks the next source after wrong bytes or a full disk", async () => {
     const wrong = Buffer.from(ENCODER);
     wrong[10] = (wrong[10]! + 1) % 256;

@@ -2778,8 +2778,11 @@ it("lets a plan user add a speech-only key and return to the Mac without startin
   expect(text()).not.toContain("synthetic-speech-only");
   expect(text()).toContain("Speech uses this key.");
   expect(links()).not.toContain("https://platform.openai.com/api-keys");
+  const reads = bridge.permissions.mock.calls.length;
   await click("Use");
   expect(bridge.saveConfig).toHaveBeenLastCalledWith({ speechBackend: "apple" });
+  // Another recognizer may need another permission: what is allowed is read again at once.
+  expect(bridge.permissions.mock.calls.length).toBe(reads + 1);
   expect(await bridge.getConfig()).toMatchObject({
     value: {
       provider: "codex-plan",

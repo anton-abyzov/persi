@@ -515,7 +515,10 @@ function LiveAgentControls({
         setClaudeDraft(null);
         if (result.value.provider === "anthropic") setChoosingClaude(false);
         if (patch.model !== undefined) setDiscovery("idle");
-        if (patch.enabled === true && !practiceOpen.current && !refreshAfterPractice.current)
+        // Which permissions voice needs follows the speech choice.
+        const rereads =
+          patch.enabled === true || (patch.speechBackend !== undefined && result.value.enabled);
+        if (rereads && !practiceOpen.current && !refreshAfterPractice.current)
           await refreshPermissions();
         await refreshStatus();
         return true;

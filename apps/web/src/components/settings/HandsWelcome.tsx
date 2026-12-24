@@ -2906,7 +2906,14 @@ export function HandsSteps({
                 busy={busy}
                 live={liveHere}
                 planVoice={planVoiceHere}
-                save={(patch) => void run(() => read(patch))}
+                save={(patch) =>
+                  void run(async () => {
+                    const saved = await read(patch);
+                    // Which permissions voice needs follows the speech choice.
+                    if (saved && patch.speechBackend !== undefined)
+                      await refresh(recheckVersion.current);
+                  })
+                }
               />
             )}
           </WithLocalSpeech>

@@ -1048,6 +1048,8 @@ describe("voice intent", () => {
     expect(stopPhrase("Стоп.")).toBe("whole");
     expect(stopPhrase("Стопка бумаги")).toBeNull();
     expect(correctionAfterStop("Стоп, d4 instead")).toBeNull();
+    expect(declines("Close that tab, стоп.")).toBe(true);
+    expect(declines("Move the стопка")).toBe(false);
   });
 
   it("finds a correction after a stop word in a typed line (t98)", () => {
