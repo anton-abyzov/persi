@@ -141,7 +141,7 @@ internal fun LiveEngine.confirmSettings(project: ProjectRef, reply: ProjectShell
     if ((entry.project(project.projectId)?.workspaceSettings?.revision ?: -1) >= settings.revision) return
     if ((entry.confirmedSettings[project.projectId]?.revision ?: -1) >= settings.revision) return
     entry.confirmedSettings[project.projectId] = settings
-    entry.reconcileConfirmedSettings()
+    entry.reconcileConfirmedSettings(project.projectId)
     publish()
     sessions.shellChanged(project.environmentId)
 }
@@ -181,12 +181,15 @@ internal fun LiveEngine.inheritedCoordinatorModel(entry: LiveEngine.MachineEntry
 /** `server.getSettings`: the machine's own settings, read fresh. */
 internal suspend fun LiveEngine.readMachineSettings(machineId: String): MachineSettings {
     val entry = withContext(engineDispatcher) { machines[machineId] } ?: throw SyncError.UnknownMachine
-    val generation = withContext(engineDispatcher) { entry.settingsGeneration }
-    val settings = sessions.withRetry(machineId) { socket ->
+    var generation = 0
+    val answer = sessions.withRetry(machineId) { socket ->
+        generation = settingsGenerationFor(entry, socket)
         socket.call(RpcMethod.ServerGetSettings, EmptyInput(), EmptyInput.serializer(), ServerSettings.serializer())
     }
     return withContext(engineDispatcher) {
-        settingsChanged(entry, settings, generation)
+        settingsChanged(entry, answer, generation)
+        // A dropped answer is older than what the machine holds now.
+        val settings = entry.settings ?: answer
         MachineSettings(
             defaultRuntimeMode = settings.defaultRuntimeMode?.let { RuntimeModeChoice.fromRaw(it.rawValue) },
             defaultModel = settings.defaultModelSelection?.model,
