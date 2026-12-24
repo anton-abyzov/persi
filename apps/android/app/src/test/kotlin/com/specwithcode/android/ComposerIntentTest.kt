@@ -1,5 +1,7 @@
 package com.specwithcode.android
 
+import android.content.res.Configuration
+import com.specwithcode.android.ui.chat.ComposerFocusPolicy
 import com.specwithcode.android.ui.chat.ComposerKey
 import com.specwithcode.android.ui.chat.ComposerKeyAction
 import com.specwithcode.android.ui.chat.ComposerRules
@@ -46,5 +48,14 @@ class ComposerIntentTest {
         assertEquals(ComposerKeyAction.None, enter(soft = true), "the software Enter adds a line")
         assertEquals(ComposerKeyAction.LeaveField, ComposerRules.keyAction(ComposerKey.Escape, shift = false, ctrl = false, alt = false, meta = false))
         assertEquals(ComposerKeyAction.None, ComposerRules.keyAction(ComposerKey.Other, shift = false, ctrl = false, alt = false, meta = false))
+    }
+
+    /** A suggestion fills the draft; the next tap is Send, so only a hardware keyboard takes focus. */
+    @Test fun aSuggestionFocusesTheFieldOnlyWithAHardwareKeyboard() {
+        assertFalse(ComposerFocusPolicy.focusesOnSuggestion(hardwareKeyboard = false))
+        assertTrue(ComposerFocusPolicy.focusesOnSuggestion(hardwareKeyboard = true))
+        assertTrue(ComposerFocusPolicy.hardwareKeyboard(Configuration.KEYBOARD_QWERTY, Configuration.HARDKEYBOARDHIDDEN_NO))
+        assertFalse(ComposerFocusPolicy.hardwareKeyboard(Configuration.KEYBOARD_QWERTY, Configuration.HARDKEYBOARDHIDDEN_YES), "folded away")
+        assertFalse(ComposerFocusPolicy.hardwareKeyboard(Configuration.KEYBOARD_NOKEYS, Configuration.HARDKEYBOARDHIDDEN_NO))
     }
 }

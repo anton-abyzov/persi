@@ -7,6 +7,8 @@ import androidx.compose.ui.composed
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChangeIgnoreConsumed
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import kotlin.math.abs
@@ -36,4 +38,11 @@ fun Modifier.hidesKeyboardOnDrag(): Modifier = composed {
             }
         }
     }
+}
+
+/** Whether a hardware keyboard is attached, kept current as one connects or disconnects (as the iPhone's `HardwareKeyboard`). */
+@Composable
+fun hardwareKeyboardAttached(): Boolean {
+    val configuration = LocalConfiguration.current
+    return ComposerFocusPolicy.hardwareKeyboard(configuration.keyboard, configuration.hardKeyboardHidden)
 }

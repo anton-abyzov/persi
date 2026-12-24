@@ -25,7 +25,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.SubdirectoryArrowRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Warning
@@ -175,7 +175,8 @@ internal fun SuggestionChip(text: String, onAccept: () -> Unit) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(WeaveSpacing.s2),
         ) {
-            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = Weave.colors.ink, modifier = Modifier.size(16.dp))
+            // The iPhone's "arrow.turn.down.right": use this as the reply.
+            Icon(Icons.Filled.SubdirectoryArrowRight, contentDescription = null, tint = Weave.colors.ink, modifier = Modifier.size(16.dp))
             Text(text, style = MaterialTheme.typography.bodyMedium, color = Weave.colors.ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
     }

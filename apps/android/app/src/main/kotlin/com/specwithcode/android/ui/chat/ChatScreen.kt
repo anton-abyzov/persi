@@ -538,12 +538,12 @@ fun ChatScreen(
                 val pending = ui.pendingAccesses
                 val configuration = androidx.compose.ui.platform.LocalConfiguration.current
                 val wideScreen = com.specwithcode.android.ui.home.WeaveLayoutClass.of(configuration.screenWidthDp.dp) == com.specwithcode.android.ui.home.WeaveLayoutClass.Wide
-                val hardwareKeyboard = configuration.keyboard == android.content.res.Configuration.KEYBOARD_QWERTY &&
-                    configuration.hardKeyboardHidden == android.content.res.Configuration.HARDKEYBOARDHIDDEN_NO
+                val hardwareKeyboard = hardwareKeyboardAttached()
                 Composer(
                     focusNow = focusComposer,
                     onFocusTaken = onComposerFocused,
                     wide = wideScreen,
+                    hardwareKeyboard = hardwareKeyboard,
                     grantsFocus = { isEmpty -> focusIsFresh() && ComposerFocusPolicy.grantsNewChat(isEmpty, wideScreen, hardwareKeyboard) },
                     ui = ui,
                     onDraft = { text, edit -> viewModel.setDraft(text, edit) },
@@ -1009,6 +1009,8 @@ fun Composer(
     onFocusTaken: () -> Unit = {},
     /** A wide screen has no drawer to wait for. */
     wide: Boolean = false,
+    /** One is attached, so focusing the field raises no software keyboard. */
+    hardwareKeyboard: Boolean = false,
     /** Whether the request is granted, once it is known whether the conversation is empty (null: not known). */
     grantsFocus: (isEmpty: Boolean?) -> Boolean = { true },
 ) {
@@ -1109,7 +1111,8 @@ fun Composer(
                 SuggestionChip(suggestion) {
                     onDraft(suggestion, sync.nextEdit())
                     field = TextFieldValue(suggestion, TextRange(suggestion.length))
-                    focus.requestFocus()
+                    // The next tap is Send; the keyboard comes up only if asked for.
+                    if (ComposerFocusPolicy.focusesOnSuggestion(hardwareKeyboard)) runCatching { focus.requestFocus() }
                 }
             }
         }

@@ -63,6 +63,14 @@ object ComposerFocusPolicy {
     fun resignsOnReturn(awayMillis: Long, hasDraft: Boolean, hardwareKeyboard: Boolean, limitMillis: Long = AWAY_LIMIT_MILLIS): Boolean =
         !hardwareKeyboard && !hasDraft && awayMillis > limitMillis
 
+    /** A suggestion fills the draft; the next tap is Send, so the software keyboard comes up only if asked for. */
+    fun focusesOnSuggestion(hardwareKeyboard: Boolean): Boolean = hardwareKeyboard
+
+    /** Whether a hardware keyboard is attached and open, from the configuration's keyboard fields. */
+    fun hardwareKeyboard(keyboard: Int, hardKeyboardHidden: Int): Boolean =
+        keyboard == android.content.res.Configuration.KEYBOARD_QWERTY &&
+            hardKeyboardHidden == android.content.res.Configuration.HARDKEYBOARDHIDDEN_NO
+
     /** Unplugging the keyboard would raise the software one over a chat that was only being read. */
     fun resignsOnDisconnect(hasDraft: Boolean): Boolean = !hasDraft
 }
