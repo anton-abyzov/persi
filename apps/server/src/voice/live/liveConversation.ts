@@ -27,7 +27,10 @@ export const SETTLE_CAP_MS = 4_000;
 const SEEN_LIMIT = 512;
 const DELEGATION_LIMIT = 32;
 
-export const NEEDS_YOU_LINE = "Persi needs your OK. Open SpecWithCode on your phone.";
+export const NEEDS_YOU_LINE = "Persi needs your OK. Open Persi on your phone.";
+/** Said once when Persi is in the middle of other work and the request waits its turn (1886 AC-08). */
+export const QUEUED_LINE =
+  "Persi is busy with other work. Your request is queued and the answer will follow.";
 export const NOT_HEARD_LINE = "Sorry, I did not catch that. Please say it again.";
 
 type DelegationStatus = "settling" | "asked" | "answered" | "superseded";
@@ -41,6 +44,7 @@ interface Delegation {
   /** The request this one replaced, while that one had not been answered. */
   readonly corrects: string | null;
   readonly needsYouSaid: boolean;
+  readonly queuedSaid: boolean;
 }
 
 export interface LiveConversationState {
@@ -85,6 +89,8 @@ export type LiveConversationInput =
       readonly outcome: PercyOutcome;
       readonly at: number;
     }
+  /** Persi took the request but is busy: it waits behind other work. */
+  | { readonly type: "queued"; readonly delegationId: string; readonly at: number }
   /** The phone hung up or went idle: close now. */
   | { readonly type: "close"; readonly at: number };
 
@@ -227,6 +233,7 @@ const onEvent = (
         request: null,
         corrects,
         needsYouSaid: false,
+        queuedSaid: false,
       });
       commands.push({ type: "settle-later", delegationId: id, afterMs: SETTLE_QUIET_MS });
       return {
@@ -258,6 +265,7 @@ const onEvent = (
 };
 
 const onSettle = (
+  correct: ((text: string) => string) | undefined,
   state: LiveConversationState,
   delegationId: string,
   at: number,
@@ -294,10 +302,12 @@ const onSettle = (
       commands: [said.command],
     };
   }
+  // Keep raw history for reconnects. Only the request sent to Persi is corrected.
+  const resolved = correct?.(heard) ?? heard;
   const request =
     delegation.corrects === null
-      ? heard
-      : `${heard}\n\n(This corrects an earlier voice request: "${delegation.corrects}")`;
+      ? resolved
+      : `${resolved}\n\n(This corrects an earlier voice request: "${delegation.corrects}")`;
   return {
     state: withDelegation(
       { ...state, previousHeard: heard, heard: "", lastHeardAt: null, modelSpokeSinceHeard: false },
@@ -341,17 +351,39 @@ const onPercy = (
   };
 };
 
+const onQueued = (state: LiveConversationState, delegationId: string): LiveConversationStep => {
+  const delegation = state.delegations.find((candidate) => candidate.id === delegationId);
+  if (
+    delegation === undefined ||
+    delegation.status !== "asked" ||
+    delegation.queuedSaid ||
+    state.current !== delegationId ||
+    !state.open ||
+    state.closing !== null
+  ) {
+    return { state, commands: [] };
+  }
+  const said = say(state, delegationId, QUEUED_LINE);
+  return {
+    state: withDelegation(said.state, delegationId, (d) => ({ ...d, queuedSaid: true })),
+    commands: [said.command],
+  };
+};
+
 export const stepLiveConversation = (
   state: LiveConversationState,
   input: LiveConversationInput,
+  correct?: (text: string) => string,
 ): LiveConversationStep => {
   switch (input.type) {
     case "event":
       return onEvent(state, input.event, input.at);
     case "settle":
-      return onSettle(state, input.delegationId, input.at);
+      return onSettle(correct, state, input.delegationId, input.at);
     case "percy":
       return onPercy(state, input.delegationId, input.outcome);
+    case "queued":
+      return onQueued(state, input.delegationId);
     case "close":
       return closeNow(state);
   }

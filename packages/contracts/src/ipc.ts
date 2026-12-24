@@ -10,6 +10,7 @@ export type {
   StudioServiceUpdateStatus,
   StudioServiceUpdateState,
 } from "./managedUpdates.ts";
+import type { DesktopAccountsBridge } from "./desktopAccounts.ts";
 import type { DesktopUpdateBridge } from "./desktopUpdateBridge.ts";
 import type { DesktopArtifactAppsBridge } from "./artifactApps.ts";
 export type { DesktopUpdateBridge } from "./desktopUpdateBridge.ts";
@@ -529,6 +530,23 @@ export const DesktopCommandLineToolResultSchema = Schema.Struct({
   state: DesktopCommandLineToolStateSchema,
 });
 export type DesktopCommandLineToolResult = typeof DesktopCommandLineToolResultSchema.Type;
+
+export const DesktopOpenAtLoginActionSchema = Schema.Literals(["read", "on", "off"]);
+export type DesktopOpenAtLoginAction = typeof DesktopOpenAtLoginActionSchema.Type;
+
+/**
+ * Whether macOS opens the app at sign-in. `needs-approval`: switched off in
+ * System Settings, where only the person can allow it. `failed`: wanted, but
+ * macOS did not add it. `not-installed`: the app runs outside Applications.
+ */
+export const DesktopOpenAtLoginStateSchema = Schema.Literals([
+  "on",
+  "off",
+  "needs-approval",
+  "failed",
+  "not-installed",
+]);
+export type DesktopOpenAtLoginState = typeof DesktopOpenAtLoginStateSchema.Type;
 
 export interface PickFolderOptions {
   initialPath?: string | null;
@@ -1143,6 +1161,7 @@ export const SystemSettingsPaneSchema = Schema.Literals([
   "accessibility",
   "automation",
   "sharing",
+  "login-items",
 ]);
 export type SystemSettingsPane = typeof SystemSettingsPaneSchema.Type;
 
@@ -1175,6 +1194,30 @@ export const DesktopOpenProjectWindowInputSchema = Schema.Struct({
   title: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(256))),
 });
 export type DesktopOpenProjectWindowInput = typeof DesktopOpenProjectWindowInputSchema.Type;
+
+/**
+ * Something the operating system asked the app to open (1728): a file by its
+ * full path on this machine, or a `studio://app/artifact` link to a project file.
+ */
+export const DesktopOpenRequestSchema = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literal("file"),
+    path: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(4096)),
+    /**
+     * A one-file grant the app's own process got for a board no project owns
+     * (1728 D-03), so it opens editable. Only for a file the operating system
+     * handed over, and only to the main window; the window keeps it in memory.
+     */
+    grantId: Schema.optionalKey(
+      Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(128)),
+    ),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("link"),
+    url: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(8192)),
+  }),
+]);
+export type DesktopOpenRequest = typeof DesktopOpenRequestSchema.Type;
 
 /** The thread a native thread notification opens when clicked. */
 export const DesktopThreadNotificationTargetSchema = Schema.Struct({
@@ -1237,6 +1280,98 @@ export interface FirstRunResumeMarker {
   readonly at: number;
 }
 
+/** Every Ask Persi bridge answer: a value, or a fixed error word. Never a key or a token. */
+export type DesktopLiveAgentResult =
+  | { readonly ok: true; readonly value: unknown }
+  | { readonly ok: false; readonly error: string };
+
+/**
+ * The structural form of `LiveAgentBridge` (shared cannot be a dependency of contracts). Each call
+ * goes from the main process to this Mac's server with the desktop owner proof; values are
+ * already checked there with the shared parsers.
+ */
+export interface DesktopLiveAgentBridge {
+  readonly shareableApps?: () => Promise<DesktopLiveAgentResult>;
+  /** Redirect this Mac's talk shortcut to setup for the lifetime of the subscription. */
+  readonly testShortcut?: (listener: (shortcut: string, taken: boolean) => void) => () => void;
+  /** Final desktop request. The listener returns a cancellation callback for Stop. */
+  readonly onProjectRequest?: (
+    listener: (
+      text: string,
+      authorize: (project: string) => Promise<boolean>,
+      finish: (answer: string) => Promise<boolean>,
+    ) => () => void,
+  ) => () => void;
+  /**
+   * `listener` gets an error code. `note` gets a session's own words, already written out; the
+   * page keeps warnings until dismissed. A confirmed preference change expires on its own.
+   */
+  readonly onNotice?: (
+    listener: (error: string) => void,
+    note?: (message: string, confirmation?: boolean) => void,
+  ) => () => void;
+  readonly visionModels?: (version: number) => Promise<DesktopLiveAgentResult>;
+  /** A connection or picture check on the draft. The key is write-only. */
+  readonly routeCheck?: (request: {
+    readonly check: "connection" | "vision";
+    readonly baseUrl: string;
+    readonly model: string;
+    readonly apiKey?: string;
+  }) => Promise<DesktopLiveAgentResult>;
+  readonly getConfig: () => Promise<DesktopLiveAgentResult>;
+  readonly saveConfig: (
+    patch: Readonly<Record<string, unknown>>,
+  ) => Promise<DesktopLiveAgentResult>;
+  readonly status: () => Promise<DesktopLiveAgentResult>;
+  /** The ChatGPT plan check; `recheck` runs a new one. Absent on desktop builds before it. */
+  readonly planStatus?: (recheck: boolean) => Promise<DesktopLiveAgentResult>;
+  /** Saves the plan's speed tier, model, or both, and answers the plan status. */
+  readonly planChoose?: (choice: {
+    readonly tier?: "standard" | "faster" | "ultrafast";
+    readonly model?: string;
+  }) => Promise<DesktopLiveAgentResult>;
+  /**
+   * The ChatGPT voice check. `run: false` reads the last result for this Mac; `run: true` runs a
+   * new one (only from its button: it uses plan voice allowance), naming each step to `onStep`.
+   * Absent on desktop builds before it.
+   */
+  readonly planVoiceCheck?: (
+    run: boolean,
+    onStep?: (step: string) => void,
+  ) => Promise<DesktopLiveAgentResult>;
+  readonly permissions: () => Promise<DesktopLiveAgentResult>;
+  /** A permission button or the explicit local voice check. No grants are automatic. */
+  readonly permissionAction: (
+    name: string,
+    action: "request" | "openPane" | "reveal" | "voiceCheck" | "elevenLabsCheck" | "rehearsalCheck",
+    practice?: {
+      readonly id: string;
+      readonly onReady: () => void;
+      readonly inline?: "silent" | "reply";
+      readonly onSignal?: (signal: number | string) => void;
+    },
+  ) => Promise<DesktopLiveAgentResult>;
+  readonly cancelVoiceCheck?: (id: string) => Promise<DesktopLiveAgentResult>;
+  readonly start: (
+    options?:
+      | { readonly listen?: boolean; readonly reviewedVersion?: number }
+      | {
+          readonly input: true;
+          readonly card?: {
+            readonly x: number;
+            readonly y: number;
+            readonly w: number;
+            readonly h: number;
+          };
+        },
+  ) => Promise<DesktopLiveAgentResult>;
+  /**
+   * The sidebar button: the same activation as the File menu and the talk shortcut, without
+   * listening. Absent on desktop builds before it.
+   */
+  readonly activate?: () => Promise<DesktopLiveAgentResult>;
+}
+
 export interface DesktopBridge extends DesktopUpdateBridge, DesktopArtifactAppsBridge {
   getAppBranding: () => DesktopAppBranding | null;
   /** Absolute path of a dropped or picked file; absent on desktop builds predating it. */
@@ -1288,6 +1423,15 @@ export interface DesktopBridge extends DesktopUpdateBridge, DesktopArtifactAppsB
    */
   startFileDrag?: (path: string) => Promise<boolean>;
   /**
+   * The files and project-file links the operating system handed to the app
+   * since the last call (a board opened from Finder, a `studio://app/artifact`
+   * link). Each is returned once, and only to the main window. Absent on
+   * desktop builds predating it.
+   */
+  takeOpenRequests?: () => Promise<ReadonlyArray<DesktopOpenRequest>>;
+  /** Fires when something new is waiting for `takeOpenRequests`. */
+  onOpenRequest?: (listener: () => void) => () => void;
+  /**
    * Prints a document page (HTML the app built, pictures as data URLs) to PDF
    * in a hidden window that runs no script, then asks where to save it.
    * Resolves the saved path, or null when the person cancels. Absent on
@@ -1306,6 +1450,12 @@ export interface DesktopBridge extends DesktopUpdateBridge, DesktopArtifactAppsB
   setKeepAwake?: (state: DesktopKeepAwakeReport) => Promise<DesktopKeepAwakeState | void>;
   /** Screen sharing on this machine (1490). Absent on desktop builds predating it. */
   screenShare?: ScreenShareBridge;
+  /**
+   * Ask Persi settings and start (1884), on macOS only. Absent elsewhere and on builds
+   * predating it. The typed shape is `LiveAgentBridge` in
+   * `@specweave-studio/shared/liveAgent/protocol`.
+   */
+  liveAgent?: DesktopLiveAgentBridge;
   /**
    * Performs one computer-use action on this machine's desktop for an agent.
    * Rejects with a message written for the agent. Absent on desktop builds
@@ -1354,7 +1504,13 @@ export interface DesktopBridge extends DesktopUpdateBridge, DesktopArtifactAppsB
   /** Shows the macOS microphone prompt when unanswered; on Linux downloads the speech files. */
   requestVoiceAccess?: () => Promise<DesktopVoiceStatus>;
   /** The window may open the microphone only while its call or dictation is active. */
-  setVoiceCallActive?: (state: { active: boolean }) => Promise<void>;
+  setVoiceCallActive?: (state: {
+    active: boolean;
+    projectCall?: { id: string; name: string };
+  }) => Promise<void>;
+  /** A status-only mirror. The Mac can end this session but cannot send a message or an approval. */
+  updateProjectCall?: (state: { id: string; phase: string; caption: string }) => Promise<void>;
+  onProjectCallStop?: (listener: (id: string) => void) => () => void;
   /** On-device speech to text for a 16 kHz mono WAV. */
   transcribeVoice?: (input: {
     audio: Uint8Array;
@@ -1370,7 +1526,10 @@ export interface DesktopBridge extends DesktopUpdateBridge, DesktopArtifactAppsB
   previewLocalVoice?: (input: { voiceId: string; rate: number }) => Promise<Uint8Array>;
   /** The user's own words for speech recognition, kept on this machine only. */
   readVoiceVocabulary?: () => Promise<DesktopVoiceVocabulary>;
-  saveVoiceVocabulary?: (input: { text: string }) => Promise<DesktopVoiceVocabulary>;
+  saveVoiceVocabulary?: (input: {
+    text: string;
+    watchLive?: boolean;
+  }) => Promise<DesktopVoiceVocabulary>;
   /** On-device speech. ElevenLabs replies come from the server (`voice.synthesize`). */
   synthesizeVoice?: (input: {
     text: string;
@@ -1383,6 +1542,12 @@ export interface DesktopBridge extends DesktopUpdateBridge, DesktopArtifactAppsB
   recordVoiceReply?: (input: DesktopVoiceReplyRecord) => Promise<void>;
   openMicrophoneSettings?: () => Promise<void>;
   onTrackpadScrollEnd?: (listener: () => void) => () => void;
+  /**
+   * Every plain Escape pressed in the window. Chromium's PDF viewer keeps the
+   * keys pressed in it from the page, so the page answers this one only while
+   * focus is in such a frame (1777).
+   */
+  onFrameEscape?: (listener: () => void) => () => void;
   /**
    * The OS locale as a BCP-47 tag, which the renderer cannot read for itself:
    * the packaged app ships only the `en-US` Chromium locale pak, so
@@ -1464,6 +1629,12 @@ export interface DesktopBridge extends DesktopUpdateBridge, DesktopArtifactAppsB
   ) => Promise<AuthWebSocketTicketResult>;
   onSshPasswordPrompt: (listener: (request: DesktopSshPasswordPromptRequest) => void) => () => void;
   resolveSshPasswordPrompt: (requestId: string, password: string | null) => Promise<void>;
+  /**
+   * Reads or changes whether macOS opens the app at sign-in (2004). Resolves
+   * null where it does not apply: other systems, development, a separate
+   * STUDIO_HOME. Absent on desktop builds predating it.
+   */
+  openAtLogin?: (action: DesktopOpenAtLoginAction) => Promise<DesktopOpenAtLoginState | null>;
   /** Optional: older desktop builds have no command-line tool action. */
   commandLineTool?: (action: DesktopCommandLineToolAction) => Promise<DesktopCommandLineToolResult>;
   getServerExposureState: () => Promise<DesktopServerExposureState>;
@@ -1482,6 +1653,8 @@ export interface DesktopBridge extends DesktopUpdateBridge, DesktopArtifactAppsB
   setWslBackendEnabled: (enabled: boolean) => Promise<DesktopWslState>;
   setWslDistro: (distro: string | null) => Promise<DesktopWslState>;
   setWslOnly: (enabled: boolean) => Promise<DesktopWslState>;
+  downloadShareZip?: (url: string) => Promise<ShareZipDownloadResult>;
+  pickSaveFile?: (title: string) => Promise<string | null>;
   pickFolder: (options?: PickFolderOptions) => Promise<string | null>;
   /** Optional while older desktop shells can host a newer web client. */
   pickProjectFavicon?: (initialPath?: string) => Promise<string | null>;
@@ -1547,6 +1720,8 @@ export interface DesktopBridge extends DesktopUpdateBridge, DesktopArtifactAppsB
    * Optional: older desktop builds never emit it.
    */
   onConnectSignInState?: (listener: (state: DesktopConnectSignInState) => void) => () => void;
+  /** Persi accounts side by side (2005). Optional: older desktop builds hold one account. */
+  accounts?: DesktopAccountsBridge;
   /**
    * Quit-confirmation hint pushes. Optional: older desktop builds never emit
    * them.
@@ -1677,6 +1852,8 @@ export interface ConfirmDialogOptions {
  */
 export interface LocalApi {
   dialogs: {
+    downloadShareZip?: (url: string) => Promise<ShareZipDownloadResult>;
+    pickSaveFile?: (title: string) => Promise<string | null>;
     pickFolder: (options?: PickFolderOptions) => Promise<string | null>;
     confirm: (message: string, options?: ConfirmDialogOptions) => Promise<boolean>;
   };
@@ -1697,3 +1874,6 @@ export interface LocalApi {
     setClientSettings: (settings: ClientSettings) => Promise<void>;
   };
 }
+
+export const ShareZipDownloadResult = Schema.Literals(["completed", "cancelled", "failed"]);
+export type ShareZipDownloadResult = typeof ShareZipDownloadResult.Type;

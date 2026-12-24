@@ -88,6 +88,9 @@ const LOGO_BY_BRAND: Readonly<Record<ProviderBrand, Icon>> = {
 };
 
 const BRAND_BY_DRIVER: Readonly<Record<string, ProviderBrand>> = {
+  deepseek: "deepseek",
+  gemini: "gemini",
+  copilot: "copilot",
   claudeAgent: "claude",
   codex: "openai",
   grok: "grok",
@@ -159,7 +162,7 @@ export function providerBrandFor(input: {
   readonly acpRegistryAgentId?: string | null | undefined;
   readonly acpRegistryIconUrl?: string | null | undefined;
   /** The open-model preset id a Claude Code instance was made from. */
-  readonly openModelPreset?: string | null | undefined;
+  readonly openModelPreset: string | null | undefined;
 }): ProviderBrand | null {
   const openModelBrand = openModelBrandFor(input.driverKind, input.openModelPreset);
   if (openModelBrand) return openModelBrand;

@@ -38,6 +38,28 @@ public struct RootView: View {
   }
 }
 
+/// Settles a linked Persi's seat on the two changes its rows do not carry:
+/// the app coming back to the front, and the end of a hold (a draft sent or
+/// cleared, a reply finished) that kept the chat on a stand-in seat. Its own
+/// view, so typing does not redraw the screens.
+private struct AideSeatWatcher: View {
+  let model: AppModel
+  @Environment(AppRouter.self) private var router
+  @Environment(\.scenePhase) private var scenePhase
+
+  var body: some View {
+    Color.clear
+      .onChange(of: scenePhase, initial: true) { old, phase in
+        router.isAppActive = phase == .active
+        // At launch the screens settle once their saved chat is restored.
+        if old != phase { router.settleAideSeat(in: model) }
+      }
+      .onChange(of: router.aideReturnIsHeld(in: model)) { _, held in
+        if !held { router.settleAideSeat(in: model) }
+      }
+  }
+}
+
 /// Drawer, main navigation stack, sheets and toasts for one model.
 private struct AppScreens: View {
   let model: AppModel
@@ -69,6 +91,7 @@ private struct AppScreens: View {
     // A sheet covers this overlay, so while one is up the sheet shows the toast.
     .weaveToast(Binding(get: { router.sheet == nil ? router.toast : nil }, set: { router.toast = $0 }))
     .linkedMachinesPrompt()
+    .background(AideSeatWatcher(model: model))
     .environment(model)
     .environment(router)
     .environment(router.main)
@@ -78,8 +101,11 @@ private struct AppScreens: View {
       router.applyRestore(in: model)
       router.settleAideSeat(in: model)
     }
-    // A linked Persi's open chat stays on the seat it shows (see `settleAideSeat`).
+    // A linked Persi's open chat follows its machines (see `settleAideSeat`).
     .onChange(of: model.aideSeats) { router.settleAideSeat(in: model) }
+    .onChange(of: model.aideSeatPicks) { router.settleAideSeat(in: model) }
+    .onChange(of: router.main.path) { router.pinAideSeatBesideThread(in: model) }
+    .onChange(of: router.root) { router.pinAideSeatBesideThread(in: model) }
   }
 
   /// The drawer and the main stack. At regular width with room for both,
@@ -235,7 +261,7 @@ private struct LoadingView: View {
         .weaveFont(.callout)
         .foregroundStyle(Color.weave.muted)
       if model.connect != nil {
-        WeaveButton("SpecWithCode Connect", kind: .secondary) { router.sheet = .globalSettings }
+        WeaveButton("Persi", kind: .secondary) { router.sheet = .globalSettings }
       }
       WeaveButton("Machines", kind: .secondary) { router.push(.machines) }
       WeaveButton("Settings", kind: .ghost) { router.sheet = .globalSettings }
@@ -259,7 +285,7 @@ private struct OfflineMachinesView: View {
           systemName: "wifi.slash",
           title: title,
           message: "Persi and your projects appear when \(offline.count == 1 ? "it reconnects" : "they reconnect").",
-          actionTitle: model.connect != nil ? "SpecWithCode Connect" : offline.contains(where: \.canRetryConnection) ? "Reconnect" : nil,
+          actionTitle: model.connect != nil ? "Persi" : offline.contains(where: \.canRetryConnection) ? "Reconnect" : nil,
           action: model.connect != nil ? { router.sheet = .globalSettings } : reconnect
         )
         if model.connect != nil, offline.contains(where: \.canRetryConnection) {
@@ -274,7 +300,7 @@ private struct OfflineMachinesView: View {
       ScreenHeader {
         MenuButton()
       } center: {
-        HeaderTitle(title: "SpecWithCode")
+        HeaderTitle(title: "Persi")
       } trailing: {
         EmptyView()
       }
@@ -304,7 +330,7 @@ private struct SetUpAideView: View {
   var body: some View {
     ScrollView {
       EmptyState(
-        systemName: WeaveLucide.assistantSystemName,
+        mark: .lavender,
         title: "Set up Persi",
         message: "Persi is your personal assistant. It answers questions and starts work in your projects on \(machineName).",
         actionTitle: working ? nil : "Set up Persi",
@@ -322,7 +348,7 @@ private struct SetUpAideView: View {
       ScreenHeader {
         MenuButton()
       } center: {
-        HeaderTitle(title: "SpecWithCode")
+        HeaderTitle(title: "Persi")
       } trailing: {
         EmptyView()
       }

@@ -81,6 +81,8 @@ export interface CompiledClaudeModelSelection {
   readonly effort: string | undefined;
   readonly promptEffort: string | undefined;
   readonly settings: ClaudeSelectionSettings;
+  /** The model's catalog entry offers the Ultracode toggle; Automatic applies only then. */
+  readonly offersUltracode: boolean;
   /** Variables the session's environment gets on top of the provider's. */
   readonly environment: Readonly<Record<string, string>>;
   readonly queryIdentity: string;
@@ -210,9 +212,10 @@ export function compileClaudeModelSelection(
   const rawEffort = legacyUltracode ? "xhigh" : storedEffort;
   const resolvedEffort = resolveClaudeCatalogEffort(catalog, selection.model, rawEffort);
   const effort = normalizeClaudeCatalogEffort(catalog, resolvedEffort, selection.model);
-  const fastMode = supportsBoolean("fastMode")
-    ? (getModelSelectionBooleanOptionValue(selection, "fastMode") ?? false)
-    : undefined;
+  // Always said, so a person's own `fastMode` setting never bills credits from here.
+  const fastMode =
+    supportsBoolean("fastMode") &&
+    getModelSelectionBooleanOptionValue(selection, "fastMode") === true;
   const thinking = supportsBoolean("thinking")
     ? getModelSelectionBooleanOptionValue(selection, "thinking")
     : undefined;
@@ -222,7 +225,7 @@ export function compileClaudeModelSelection(
     (legacyUltracode ? true : undefined);
   const settings: ClaudeSelectionSettings = {
     ...(typeof thinking === "boolean" ? { alwaysThinkingEnabled: thinking } : {}),
-    ...(typeof fastMode === "boolean" ? { fastMode } : {}),
+    fastMode,
     ...(supportsBoolean("ultracode") && typeof ultracode === "boolean" ? { ultracode } : {}),
     // A flag setting outranks the person's own advisorModel.
     ...(advisor?.kind === "model" ? { advisorModel: advisor.model } : {}),
@@ -237,6 +240,7 @@ export function compileClaudeModelSelection(
     effort,
     promptEffort,
     settings,
+    offersUltracode: supportsBoolean("ultracode"),
     environment,
     // Ultracode is launch context like the workflow mode it merges with; the
     // adapter keys the process on the value that reaches the CLI instead. The

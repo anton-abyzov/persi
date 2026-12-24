@@ -1,9 +1,6 @@
 package com.specwithcode.sync
 
-import com.specwithcode.wire.BackgroundTaskKind
-import com.specwithcode.wire.CreationSource
 import com.specwithcode.wire.ThreadShell
-import com.specwithcode.wire.ThreadStatus
 
 /** "1 needs you", "2 need you": the one way a count of attention is said. */
 fun needsYouLabel(count: Int): String = "$count ${if (count == 1) "needs" else "need"} you"
@@ -43,50 +40,24 @@ object ThreadAttention {
         }
     }
 
-    /** A child's report is read by an agent, not the person: a provider's subagent, or a delegated child of anything but a coordinator. */
-    fun reportsToParentAgent(thread: ThreadShell): Boolean {
-        if (!thread.isSubagent) return false
-        if (thread.creationSource == CreationSource.Provider) return true
-        return thread.lineage.parentThreadId?.let { !it.startsWith("project-coordinator:") } ?: false
-    }
+    /** A child's report is read by an agent, not the person (`reportsToParentAgent`, with no coordinator named). */
+    fun reportsToParentAgent(thread: ThreadShell): Boolean = StatusAttention.reportsToParentAgent(StatusShell(thread, ""))
 
-    private fun isActive(thread: ThreadShell): Boolean = thread.status.isWorking || thread.activityRunStatus?.isWorking == true
+    /** True when a blocker line says nothing blocks the work (`isNoBlockerText`). */
+    fun isNoBlockerText(text: String): Boolean = NoBlocker.isNoBlockerText(text)
 
-    /** The ask lives only in the thread's last message; a resumed turn supersedes it. */
+    /**
+     * The ask lives only in the thread's last message: the report's own Blockers, on a thread
+     * that is not resolved, not running and asks nothing else. A resumed turn supersedes it.
+     */
     fun needsReply(thread: ThreadShell): Boolean {
-        if (thread.isSettled || thread.pendingRuntimeRequest != null || isActive(thread)) return false
+        val shell = StatusShell(thread, "")
+        if (shell.settled || thread.pendingRuntimeRequest != null || shell.runtimeActive) return false
         val blocker = thread.reportedBlocker?.trim()
-        if (blocker.isNullOrEmpty()) return false
-        return !reportsToParentAgent(thread) && reportWaitReason(blocker) == null
+        if (blocker.isNullOrEmpty() || NoBlocker.isNoBlockerText(blocker)) return false
+        return !StatusAttention.reportsToParentAgent(shell) && reportWaitReason(blocker) == null
     }
 
-    private fun backgroundWait(thread: ThreadShell): String? {
-        val tasks = thread.pendingBackgroundTasks
-        if (tasks.isEmpty() || thread.status == ThreadStatus.Failed || (thread.heldQueuedCount ?: 0) > 0 ||
-            thread.hasActionableProposedPlan || needsReply(thread)
-        ) {
-            return null
-        }
-        if (isActive(thread)) return null
-        if (tasks.all { it.kind == BackgroundTaskKind.Command }) return "Background command running"
-        return if (tasks.all { it.kind == BackgroundTaskKind.Subagent }) "Waiting for subagents" else "Waiting for background work"
-    }
-
-    /** What a thread is waiting on other than the person. Words for its row; the thread itself counts as working. */
-    fun dependencyWait(thread: ThreadShell): String? {
-        // A failed run waits on nothing; here it needs the person, whatever its last report said.
-        if (thread.isSettled || thread.archivedAt != null || thread.status == ThreadStatus.Failed) return null
-        backgroundWait(thread)?.let { return it }
-        if (thread.isSubagent && thread.status in setOf(ThreadStatus.Completed, ThreadStatus.Cancelled, ThreadStatus.Failed, ThreadStatus.Interrupted)) {
-            return null
-        }
-        if (thread.status == ThreadStatus.Waiting) {
-            if (thread.activeWork?.waitThreadId != null) return "Waiting for subagents"
-            return reportWaitReason(thread.activeWork?.label ?: "") ?: "Waiting for background work"
-        }
-        if (isActive(thread) || reportsToParentAgent(thread)) return null
-        val blocker = thread.reportedBlocker
-        if (!blocker.isNullOrEmpty() && reportWaitReason(blocker) == null) return null
-        return thread.reportedWait ?: reportWaitReason(thread.reportedBlocker ?: "")
-    }
+    /** What a thread is waiting on other than the person (`threadDependencyWait`): words for its row. */
+    fun dependencyWait(thread: ThreadShell): String? = StatusAttention.dependencyWait(StatusShell(thread, ""))
 }

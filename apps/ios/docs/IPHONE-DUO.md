@@ -1,10 +1,10 @@
-# SpecWithCode: iPhone Duo readiness
+# Persi: iPhone Duo readiness
 
 Target: Anton's physical phone acceptance on November 3, 2026. Simulator evidence is a prerequisite, not hardware acceptance.
 
 ## Research, October 25
 
-Public posts demonstrate accessing a remote Duo simulator from an iPhone, with Ubuntu controlling an iOS simulator on a connected Mac mini through another coding-agent app. These posts establish a remote development workflow, not layout requirements or proof that SpecWithCode works on Duo. Text was recovered from the FxTwitter public JSON mirror after X returned HTTP 403; the video interaction was not independently reproduced.
+Public posts demonstrate accessing a remote Duo simulator from an iPhone, with Ubuntu controlling an iOS simulator on a connected Mac mini through another coding-agent app. These posts establish a remote development workflow, not layout requirements or proof that Persi works on Duo. Text was recovered from the FxTwitter public JSON mirror after X returned HTTP 403; the video interaction was not independently reproduced.
 
 Apple's [preparation guide](https://developer.apple.com/iphone-duo/prepare/) requires current view/scene geometry, dynamic resizing and removal of device/orientation assumptions. iOS 26 SDK builds remain compatibility layouts. iOS 27 adds expanded resizing; iOS 27.1 adds full display use and vertical system bars. [Prepare your app](https://developer.apple.com/videos/play/tech-talks/111461/) covers size classes, navigation and safe areas. [Adaptive layouts](https://developer.apple.com/videos/play/tech-talks/111463/) covers reserved regions and hinge/camera-aware placement. Use the [design guidance](https://developer.apple.com/design/human-interface-guidelines/designing-for-iphone-duo) for pose behavior.
 
@@ -48,7 +48,7 @@ The left column and the screen beside it are always about the same project: goin
 
 Every thread row leads with its status in a fixed column, in the desktop's language from `ModStatGlyph`: speech bubble needs you, barred circle failed, spinner working, check finished, hollow dot idle or offline. A finished thread used to map to idle and idle drew nothing, so most rows had no status. Rows sort by `activityAt`, never `updatedAt`, so a status change or streamed update does not move them; All, Needs you, Working and Offline chips filter instead of grouping, hidden when empty. When a project spans machines each row names its machine, because the same check launched on two machines reads as a duplicate without it.
 
-Status words follow the desktop's: groups are Needs you, Working, Offline, Idle and Resolved. Waiting on subagents, CI, a review or a merge counts as Working, and "Waiting" survives only as a row's reason, such as "Waiting for CI". A count reads "1 needs you" or "2 need you". An ask found only in a thread's last message reads "Reply needed" and clears on reply; "Answer needed" stays for native question requests. `ThreadAttention` holds these rules, ported from `reportWaitReason` and `threadDependencyWait`.
+Status words follow the desktop's states and groups, in the order `packages/shared/src/threadStatusGroups.json` gives: Needs you, Failed, Working, Waiting, Stopped, Planned & paused, Unknown & offline, Finished, not resolved, and Resolved (see `thread-list-parity.md`). Waiting on subagents, CI, a review or a merge is Waiting, apart from Working. A count reads "1 needs you" or "2 need you". An ask found only in a thread's last message reads "Reply needed" and clears on reply; "Answer needed" stays for native question requests. `ThreadAttention` holds these rules, ported from `reportWaitReason` and `threadDependencyWait`.
 
 ## Simulator commands
 

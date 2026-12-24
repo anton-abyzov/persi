@@ -11,6 +11,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import type { EnvironmentThreadShell } from "@specweave-studio/client-runtime/state/shell";
+import type { BoardFilterRoute } from "./useBoardFilter";
 import type { ProjectPaneBarProps } from "./ProjectPaneBar";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -193,12 +194,14 @@ describe("BoardPane Needs you, Kind filter, and routine exceptions", () => {
   const render = async (
     threads: EnvironmentThreadShell[] = [],
     onOpenThread: (t: EnvironmentThreadShell) => void = () => undefined,
+    filterRoute?: BoardFilterRoute,
   ) => {
     await act(async () => {
       root.render(
         <BoardPane
           environmentId={environmentId}
           projectId={projectId}
+          filterRoute={filterRoute}
           workspaceRoot="/repo"
           bar={bar}
           specweave
@@ -221,6 +224,61 @@ describe("BoardPane Needs you, Kind filter, and routine exceptions", () => {
     [...container.querySelectorAll("[data-board-routine]")].map((el) =>
       el.getAttribute("data-board-routine"),
     );
+
+  it("uses a shared kind without a saved status and distinguishes approvals from review", async () => {
+    localStorage.setItem(
+      "studio.board.filters." + JSON.stringify([environmentId, projectId]),
+      JSON.stringify({ status: "done" }),
+    );
+    const initialUrl = window.location.href;
+    try {
+      window.history.replaceState(null, "", "?kind=social-post");
+      runtime.reply = board([
+        card("1111-post", "review", {
+          workKind: "social-post",
+          columnReason: "status",
+          status: "in-review",
+        }),
+        card("1112-fix", "review", { workKind: "fix" }),
+      ]);
+      runtime.routines = [
+        {
+          id: "post-approval",
+          projectId,
+          title: "Daily Instagram post",
+          enabled: true,
+          lastRunStatus: "succeeded",
+          threadId: "draft",
+          brief: { prepareOnly: true },
+        },
+      ];
+      await render([threadShell("draft", "Instagram draft", true)]);
+      expect(groupCards("review")).toEqual(["1111-post"]);
+      const reviewTags = container.querySelector(
+        '[data-increment="1111-post"] .sws-board-card-tags',
+      )?.textContent;
+      expect(reviewTags).toContain("In review");
+      expect(reviewTags).not.toContain("Ready to close");
+      expect(container.querySelector('[data-work-kind="social-post"]')).not.toBeNull();
+      expect(routineIds()).toEqual(["post-approval"]);
+      const status = container.querySelector<HTMLSelectElement>('select[aria-label="Status"]')!;
+      await act(async () => {
+        status.value = "needs-you";
+        status.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+      expect(groupCards("review")).toEqual([]);
+      expect(routineIds()).toEqual(["post-approval"]);
+      expect(location.search).toContain("status=needs-you");
+      await act(async () => {
+        status.value = "in-review";
+        status.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+      expect(groupCards("review")).toEqual(["1111-post"]);
+      expect(routineIds()).toEqual([]);
+    } finally {
+      window.history.replaceState(null, "", initialUrl);
+    }
+  });
 
   it("surfaces waiting increments in Needs you without Ready to close or Complete, and returns them when answered", async () => {
     const waitingCard = card("0101-waiting", "active", { tasks: { total: 4, done: 1 } });
@@ -346,22 +404,6 @@ describe("BoardPane Needs you, Kind filter, and routine exceptions", () => {
     expect(kindPill("all")).not.toBeNull();
     await act(async () => kindPill("all").click());
     expect(groupCards("active")).toEqual(["0201-eng", "0202-mkt"]);
-  });
-
-  it("always shows all four Kind filter choices with counts even on an engineering-only board", async () => {
-    runtime.reply = board([card("0301-eng", "active", { kind: "engineering" })]);
-    runtime.routines = [];
-    await render();
-    const kindPill = (kind: string) =>
-      container.querySelector(`[data-kind="${kind}"]`) as HTMLButtonElement;
-    expect(kindPill("all")?.textContent).toContain("All");
-    expect(kindPill("all")?.textContent).toContain("1");
-    expect(kindPill("engineering")?.textContent).toContain("Engineering");
-    expect(kindPill("engineering")?.textContent).toContain("1");
-    expect(kindPill("marketing")?.textContent).toContain("Marketing");
-    expect(kindPill("marketing")?.textContent).toContain("0");
-    expect(kindPill("routines")?.textContent).toContain("Routines");
-    expect(kindPill("routines")?.textContent).toContain("0");
   });
 
   it("includes routine exceptions in the Needs you health pill while keeping increment count separate", async () => {
@@ -625,16 +667,5 @@ describe("BoardPane Needs you, Kind filter, and routine exceptions", () => {
     await act(async () => engPill.click());
     expect(groupCards("active")).toEqual(["0902-eng"]);
     expect(routineIds()).toEqual(["r-eng-fail"]);
-  });
-
-  it("renders all four Kind pills with zero counts on a loaded empty board", async () => {
-    runtime.reply = board([]);
-    runtime.routines = [];
-    await render();
-    for (const kind of ["all", "engineering", "marketing", "routines"]) {
-      const pill = container.querySelector(`[data-kind="${kind}"]`) as HTMLButtonElement | null;
-      expect(pill).not.toBeNull();
-      expect(pill?.textContent).toContain("0");
-    }
   });
 });

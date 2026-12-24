@@ -40,8 +40,8 @@ export function worktreeSwitchLine(input: {
   if (!input.usesWorktrees)
     return "Use worktrees is off for this project: threads work in the project folder, on whatever branch is checked out there.";
   return discovery.separateClones
-    ? "Use worktrees is on for this project: a new thread gets its own folder with a worktree of each repository its task names by path, and adds others with studio_worktree_add_repository."
-    : "Use worktrees is on for this project: a new thread gets its own worktree of the project folder's repository.";
+    ? 'Use worktrees is on for this project, for building work: a new thread launched with increment "new", a feature or fix increment, or while another thread edits the project folder gets its own folder with a worktree of each repository its task names by path, and adds others with studio_worktree_add_repository. Questions, reviews, research, media, marketing, social posts and small fixes (increment "none" or no increment) work in the project folder.'
+    : 'Use worktrees is on for this project, for building work: a new thread launched with increment "new", a feature or fix increment, or while another thread edits the project folder gets its own worktree of the project folder\'s repository. Questions, reviews, research, media, marketing, social posts and small fixes (increment "none" or no increment) work in the project folder.';
 }
 
 /** The found repositories as lines: name, relative path, origin, branch, and a saved id when there is one. */
@@ -72,6 +72,8 @@ export function projectEnvironmentContext(input: {
   readonly environment: ProjectEnvironmentSettings;
   readonly discovery: ProjectRepositoryDiscovery | null;
   readonly usesWorktrees: boolean | null;
+  /** Repositories other projects on this machine also use (1721); "" or absent for none. */
+  readonly sharedRepositories?: string | undefined;
 }): string {
   const redundant = new Set(
     (input.discovery?.redundantEntries ?? []).map((entry) => entry.repositoryId),
@@ -106,5 +108,6 @@ export function projectEnvironmentContext(input: {
       : [
           `Repositories in the project folder, available to every thread with nothing to register (name: path relative to the project folder, origin, checked-out branch). Name one by its path in a launch's repository or repositories, or in studio_worktree_add_repository:\n${lines}`,
         ]),
+    ...(input.sharedRepositories ? [input.sharedRepositories] : []),
   ].join("\n");
 }

@@ -7,6 +7,7 @@
  * shows where to go instead of a control.
  */
 import {
+  SCREEN_SHARE_UNLOCK_GRANT_ID_PREFIX,
   type ScreenShareAuditEntry,
   type ScreenShareEndReason,
   type ScreenShareLocalState,
@@ -16,7 +17,12 @@ import { EyeIcon, ShieldAlertIcon } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 
 import { useTx } from "../../i18n";
-import { formatRelativeTimeLabel } from "../../timestampFormat";
+import {
+  formatDayAwareTimestamp,
+  formatRelativeTimeLabel,
+  formatShortTimestamp,
+  parseTimestampDate,
+} from "../../timestampFormat";
 import { SettingsSection } from "../settings/settingsLayout";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
@@ -52,14 +58,82 @@ const REASON_HERE: Readonly<Partial<Record<ScreenShareEndReason, string>>> = {
   host_replaced: "another program took the link",
 };
 
+/**
+ * 1958 (AC-76): what Can unlock means, word for word as the consent prompt at
+ * this Mac says it.
+ */
+export const SCREEN_SHARE_UNLOCK_SENTENCE =
+  "It can also type this Mac's login password at the lock screen to unlock it. That password also opens the keychain and FileVault. Persi never keeps it.";
+
+/** 1958: a Can unlock change made here, outside any session, has an entry of its own. */
+const isUnlockGrantEntry = (entry: ScreenShareAuditEntry): boolean =>
+  entry.id.startsWith(SCREEN_SHARE_UNLOCK_GRANT_ID_PREFIX) && entry.lock !== undefined;
+
+/**
+ * 1958: what happened at the lock screen in one session, in a few words. Kinds
+ * only: the list never holds anything about the password. `warn` when the Mac
+ * was meant to lock again and did not.
+ */
+const lockSummary = (
+  entry: ScreenShareAuditEntry,
+): { readonly parts: ReadonlyArray<string>; readonly warn: boolean } | null => {
+  const events = new Set((entry.lock ?? []).map((item) => item.event));
+  const parts = [
+    events.has("unlock_grant_added") ? "Can unlock turned on" : undefined,
+    events.has("unlock_grant_removed") ? "Can unlock turned off" : undefined,
+    events.has("unlock_ok")
+      ? "unlocked this Mac"
+      : events.has("unlock_failed")
+        ? "could not unlock this Mac"
+        : undefined,
+    events.has("relock_failed")
+      ? "could not lock this Mac again"
+      : events.has("relocked")
+        ? "locked this Mac again"
+        : undefined,
+  ].filter((part): part is string => part !== undefined);
+  return parts.length === 0 ? null : { parts, warn: events.has("relock_failed") };
+};
+
 const sessionOutcome = (entry: ScreenShareAuditEntry): string =>
-  entry.outcome === "refused"
-    ? "Not shown"
-    : entry.outcome === "allowed_once"
-      ? "Allowed once"
-      : entry.outcome === "allowed_always"
-        ? "Allowed, now always"
-        : "Always allowed";
+  isUnlockGrantEntry(entry)
+    ? entry.outcome === "refused"
+      ? "Can unlock turned off here"
+      : "Can unlock turned on here"
+    : entry.outcome === "refused"
+      ? "Not shown"
+      : entry.outcome === "allowed_once"
+        ? "Allowed once"
+        : entry.outcome === "allowed_always"
+          ? "Allowed, now always"
+          : "Always allowed";
+
+const sameCalendarDay = (aIso: string, bIso: string): boolean => {
+  const a = parseTimestampDate(aIso);
+  const b = parseTimestampDate(bIso);
+  return (
+    a !== null &&
+    b !== null &&
+    a.getFullYear() === b.getFullYear() &&
+    a.getMonth() === b.getMonth() &&
+    a.getDate() === b.getDate()
+  );
+};
+
+const sessionTimes = (entry: ScreenShareAuditEntry, tx: ReturnType<typeof useTx>): string => {
+  if (entry.startedAt !== undefined) {
+    const start = formatDayAwareTimestamp(entry.startedAt, "locale");
+    if (entry.endedAt !== undefined) {
+      const end = sameCalendarDay(entry.startedAt, entry.endedAt)
+        ? formatShortTimestamp(entry.endedAt, "locale")
+        : formatDayAwareTimestamp(entry.endedAt, "locale");
+      if (start !== "" && end !== "") return tx("{start} to {end}", { start, end });
+    }
+    if (start !== "") return tx("Started {start}", { start });
+  }
+  const at = entry.endedAt ?? entry.at;
+  return formatDayAwareTimestamp(at, "locale") || formatRelativeTimeLabel(entry.at);
+};
 
 function Notice({ children }: { children: ReactNode }) {
   return (
@@ -90,6 +164,11 @@ export interface ScreenShareSettingsViewProps {
   busy: boolean;
   onSetEnabled: (enabled: boolean) => void;
   onRemoveGrant: (thumbprint: string) => void;
+  /**
+   * 1958: Can unlock on or off for a device that may control this screen.
+   * Turning it on asks for Touch ID or the password. Absent on an app without it.
+   */
+  onSetUnlock?: ((thumbprint: string, on: boolean) => void) | undefined;
   /** Opens macOS's list that gives the app control, asking first where the system prompt has not been answered. */
   onOpenAccessibility?: (() => void) | undefined;
   /**
@@ -169,11 +248,11 @@ function ControlReadiness({
               )
             : blocked === "accessibility"
               ? tx(
-                  "Devices can view this screen but not click or type here. Turn on SpecWithCode in System Settings > Privacy & Security > {permission}. A view that is open gets Request control within about 15 seconds.",
+                  "Devices can view this screen but not click or type here. Turn on Persi in System Settings > Privacy & Security > {permission}. A view that is open gets Request control within about 15 seconds.",
                   { permission },
                 )
               : tx(
-                  "This version of SpecWithCode cannot be controlled from another device. Update SpecWithCode on this machine.",
+                  "This version of Persi cannot be controlled from another device. Update Persi on this machine.",
                 )}
         </p>
         {blocked === "accessibility" ? (
@@ -183,22 +262,22 @@ function ControlReadiness({
           >
             {wasAllowed
               ? tx(
-                  "Control worked here on an earlier version of SpecWithCode, so the switch in {permission} likely still reads as on for that version.",
+                  "Control worked here on an earlier version of Persi, so the switch in {permission} likely still reads as on for that version.",
                   { permission },
                 )
               : tx("Already on there?")}{" "}
             {resetNow === undefined
               ? tx(
-                  "Turn SpecWithCode off and on again in the list. If control is still refused, select SpecWithCode, remove it with the minus button, then add it again with the plus button.",
+                  "Turn Persi off and on again in the list. If control is still refused, select Persi, remove it with the minus button, then add it again with the plus button.",
                 )
               : tx(
-                  "Turn SpecWithCode off and on again in the list. If control is still refused, click Reset and ask again, or remove SpecWithCode with the minus button and add it again with the plus button.",
+                  "Turn Persi off and on again in the list. If control is still refused, click Reset and ask again, or remove Persi with the minus button and add it again with the plus button.",
                 )}
           </p>
         ) : null}
         {reset.kind === "done" && blocked === "accessibility" ? (
           <p className="mt-1 text-xs" role="status" data-screen-share-control-reset="done">
-            {tx("Reset. Turn on SpecWithCode in the list System Settings opened.")}
+            {tx("Reset. Turn on Persi in the list System Settings opened.")}
           </p>
         ) : null}
         {reset.kind === "failed" ? (
@@ -208,7 +287,7 @@ function ControlReadiness({
             data-screen-share-control-reset="failed"
           >
             {tx(
-              "Could not reset: {error}. In the list, remove SpecWithCode with the minus button, then add it again with the plus button.",
+              "Could not reset: {error}. In the list, remove Persi with the minus button, then add it again with the plus button.",
               { error: reset.error },
             )}
           </p>
@@ -279,13 +358,13 @@ function ScreenRecordingReadiness({
         </p>
         <p className="mt-0.5 text-xs text-muted-foreground">
           {allowed
-            ? tx("macOS lets SpecWithCode record this screen, so a device can view it.")
+            ? tx("macOS lets Persi record this screen, so a device can view it.")
             : pending
               ? tx(
-                  "macOS now lets SpecWithCode record this screen. It takes effect when SpecWithCode is quit and reopened.",
+                  "macOS now lets Persi record this screen. It takes effect when Persi is quit and reopened.",
                 )
               : tx(
-                  "Nothing can be shown until SpecWithCode may record this screen. Turn it on in System Settings > Privacy & Security > Screen & System Audio Recording, then quit and reopen SpecWithCode. Already on? Turn it off and on again, then quit and reopen.",
+                  "Nothing can be shown until Persi may record this screen. Turn it on in System Settings > Privacy & Security > Screen & System Audio Recording, then quit and reopen Persi. Already on? Turn it off and on again, then quit and reopen.",
                 )}
         </p>
       </div>
@@ -323,18 +402,20 @@ export function ScreenShareSettingsView({
   busy,
   onSetEnabled,
   onRemoveGrant,
+  onSetUnlock,
   onOpenAccessibility,
   onResetAccessibility,
   onOpenScreenRecording,
   onRelaunch,
 }: ScreenShareSettingsViewProps) {
   const tx = useTx();
+  const [showAllSessions, setShowAllSessions] = useState(false);
   if (place === "elsewhere")
     return (
       <SettingsSection id="screen-sharing" title={tx(SECTION_TITLE)}>
         <p className={`text-sm text-muted-foreground ${ROW}`} data-screen-share-elsewhere="">
           {tx(
-            "Turn this on at that machine. Screen sharing is switched on only in the SpecWithCode app on the machine whose screen is shown, by a person at it.",
+            "Turn this on at that machine. Screen sharing is switched on only in the Persi app on the machine whose screen is shown, by a person at it.",
           )}
         </p>
       </SettingsSection>
@@ -350,13 +431,14 @@ export function ScreenShareSettingsView({
       <SettingsSection id="screen-sharing" title={tx(SECTION_TITLE)}>
         <p className={`text-sm text-muted-foreground ${ROW}`} data-screen-share-unsupported="">
           {tx(
-            "This machine cannot show its screen yet. Screen sharing needs the SpecWithCode app on a Mac.",
+            "This machine cannot show its screen yet. Screen sharing needs the Persi app on a Mac.",
           )}
         </p>
       </SettingsSection>
     );
 
-  const sessions = state.audit.slice(0, SESSIONS_SHOWN);
+  const hasMoreSessions = state.audit.length > SESSIONS_SHOWN;
+  const sessions = showAllSessions ? state.audit : state.audit.slice(0, SESSIONS_SHOWN);
   // Each device once, with what it may do: view, control, or both (1519).
   const devices = [...state.grants, ...(state.controlGrants ?? [])]
     .filter(
@@ -367,6 +449,7 @@ export function ScreenShareSettingsView({
       grant,
       view: state.grants.find((other) => other.thumbprint === grant.thumbprint),
       control: state.controlGrants?.find((other) => other.thumbprint === grant.thumbprint),
+      unlock: state.unlockGrants?.find((other) => other.thumbprint === grant.thumbprint),
     }));
   return (
     <SettingsSection
@@ -437,7 +520,7 @@ export function ScreenShareSettingsView({
         {state.link === "refused" || state.link === "replaced" ? (
           <Notice>
             {tx(
-              "Another program holds this machine's screen sharing link, so no device can view this screen through SpecWithCode right now. The app tries again every minute. If you did not start that program, turn screen sharing off.",
+              "Another program holds this machine's screen sharing link, so no device can view this screen through Persi right now. The app tries again every minute. If you did not start that program, turn screen sharing off.",
             )}
           </Notice>
         ) : null}
@@ -480,7 +563,7 @@ export function ScreenShareSettingsView({
             </p>
           ) : (
             <ul className="space-y-2">
-              {devices.map(({ grant, view, control }) => (
+              {devices.map(({ grant, view, control, unlock }) => (
                 <li
                   key={grant.thumbprint}
                   className="flex items-start gap-3"
@@ -510,6 +593,42 @@ export function ScreenShareSettingsView({
                         )}
                       </p>
                     ) : null}
+                    {control ? (
+                      <div className="mt-2 flex items-start gap-3" data-screen-share-unlock-row="">
+                        <div className="min-w-0 flex-1">
+                          <p
+                            className="text-xs font-medium text-foreground"
+                            id={`screen-share-unlock-${grant.thumbprint}`}
+                          >
+                            {tx("Can unlock this Mac")}
+                          </p>
+                          <p
+                            className="text-xs text-muted-foreground"
+                            id={`screen-share-unlock-note-${grant.thumbprint}`}
+                          >
+                            {tx(SCREEN_SHARE_UNLOCK_SENTENCE)}
+                          </p>
+                          {unlock ? (
+                            <p
+                              className="text-xs text-muted-foreground"
+                              data-screen-share-unlock-used=""
+                            >
+                              {tx("Last used {used}. Ends after 30 days unused.", {
+                                used: formatRelativeTimeLabel(unlock.lastUsedAt),
+                              })}
+                            </p>
+                          ) : null}
+                        </div>
+                        <Switch
+                          aria-labelledby={`screen-share-unlock-${grant.thumbprint}`}
+                          aria-describedby={`screen-share-unlock-note-${grant.thumbprint}`}
+                          checked={unlock !== undefined}
+                          disabled={busy || onSetUnlock === undefined}
+                          onCheckedChange={(on) => onSetUnlock?.(grant.thumbprint, on)}
+                          data-screen-share-unlock-grant=""
+                        />
+                      </div>
+                    ) : null}
                   </div>
                   <Button
                     size="sm"
@@ -530,39 +649,70 @@ export function ScreenShareSettingsView({
           {sessions.length === 0 ? (
             <p className="text-sm text-muted-foreground">{tx("No device has asked yet.")}</p>
           ) : (
-            <ul className="space-y-1.5">
-              {sessions.map((entry) => {
-                const reason = entry.reason === undefined ? undefined : REASON_HERE[entry.reason];
-                return (
-                  <li
-                    key={entry.id}
-                    className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-sm"
-                    data-screen-share-session={entry.outcome}
-                  >
-                    <DeviceName label={entry.label} machine={entry.machine} />
-                    <ShortId id={entry.shortId} />
-                    <span
-                      className={
-                        entry.outcome === "refused"
-                          ? "text-muted-foreground"
-                          : "text-success-foreground"
-                      }
+            <>
+              <ul
+                className={
+                  showAllSessions ? "max-h-96 space-y-1.5 overflow-y-auto pr-1" : "space-y-1.5"
+                }
+              >
+                {sessions.map((entry) => {
+                  const lock = isUnlockGrantEntry(entry) ? null : lockSummary(entry);
+                  const reason = entry.reason === undefined ? undefined : REASON_HERE[entry.reason];
+                  return (
+                    <li
+                      key={entry.id}
+                      className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-sm"
+                      data-screen-share-session={entry.outcome}
                     >
-                      {tx(sessionOutcome(entry))}
-                      {entry.control !== undefined && entry.control.outcome !== "refused"
-                        ? tx(", and controlled")
-                        : null}
-                    </span>
-                    {reason ? (
-                      <span className="text-xs text-muted-foreground">{tx(reason)}</span>
-                    ) : null}
-                    <span className="ml-auto text-xs text-muted-foreground tabular-nums">
-                      {formatRelativeTimeLabel(entry.at)}
-                    </span>
-                  </li>
-                );
-              })}
-            </ul>
+                      <DeviceName label={entry.label} machine={entry.machine} />
+                      <ShortId id={entry.shortId} />
+                      <span
+                        className={
+                          entry.outcome === "refused"
+                            ? "text-muted-foreground"
+                            : "text-success-foreground"
+                        }
+                      >
+                        {tx(sessionOutcome(entry))}
+                        {entry.control !== undefined && entry.control.outcome !== "refused"
+                          ? tx(", and controlled")
+                          : null}
+                      </span>
+                      {reason ? (
+                        <span className="text-xs text-muted-foreground">{tx(reason)}</span>
+                      ) : null}
+                      {lock ? (
+                        <span
+                          className={`text-xs ${lock.warn ? "text-warning-foreground" : "text-muted-foreground"}`}
+                          data-screen-share-lock=""
+                        >
+                          {lock.parts.map((part) => tx(part)).join(", ")}
+                        </span>
+                      ) : null}
+                      <span
+                        className="ml-auto text-xs text-muted-foreground tabular-nums"
+                        data-screen-share-session-times=""
+                      >
+                        {sessionTimes(entry, tx)}
+                      </span>
+                    </li>
+                  );
+                })}
+              </ul>
+              {hasMoreSessions ? (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="self-start"
+                  onClick={() => setShowAllSessions((shown) => !shown)}
+                  data-screen-share-sessions-toggle=""
+                >
+                  {showAllSessions
+                    ? tx("Show fewer")
+                    : tx("Show all {count} attempts", { count: state.audit.length })}
+                </Button>
+              ) : null}
+            </>
           )}
           <p className="text-xs text-muted-foreground">
             {tx(
@@ -638,6 +788,8 @@ export function ScreenShareSettings({ otherMachine = false }: { readonly otherMa
         onRemoveGrant={() => {}}
       />
     );
+  // 1958: an app from before Can unlock has no such call; the switch then stays off and disabled.
+  const setUnlock = bridge.setUnlock;
   const change = (ask: Promise<ScreenShareLocalState>) => {
     setBusy(true);
     void ask
@@ -655,6 +807,9 @@ export function ScreenShareSettings({ otherMachine = false }: { readonly otherMa
       // The app's main process asks the system for Touch ID or the password; the answer says what is true afterwards.
       onSetEnabled={(enabled) => change(bridge.setEnabled(enabled))}
       onRemoveGrant={(thumbprint) => change(bridge.removeGrant(thumbprint))}
+      onSetUnlock={
+        setUnlock === undefined ? undefined : (thumbprint, on) => change(setUnlock(thumbprint, on))
+      }
       onOpenScreenRecording={
         requestPermission === undefined
           ? undefined

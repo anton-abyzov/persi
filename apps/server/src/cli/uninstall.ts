@@ -18,6 +18,7 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import { Command, Flag, GlobalFlag, Prompt } from "effect/cli";
 
+import { extraAccountServiceRefusal, isExtraAccountHome } from "../accountHome.ts";
 import * as BootService from "../cloud/bootService.ts";
 import { pinnedRuntimeVersionsDir } from "../cloud/pinnedRuntime.ts";
 import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
@@ -174,6 +175,10 @@ const runUninstall = Effect.fn("cli.uninstall.run")(function* (input: {
   const platform = yield* HostProcessPlatform;
   const environment = yield* HostProcessEnvironment;
   const service = yield* BootService.BootService;
+  // It would strip every home's Terminal block; the Persi app removes an extra account (2005).
+  if (isExtraAccountHome(input.baseDir)) {
+    return yield* new CliUninstallError({ reason: extraAccountServiceRefusal(input.baseDir) });
+  }
   const plan = yield* planUninstall({ baseDir: input.baseDir });
 
   if (!plan.service && plan.launcher === undefined && plan.runtimeDir === undefined) {
@@ -197,7 +202,7 @@ const runUninstall = Effect.fn("cli.uninstall.run")(function* (input: {
     yield* Console.log(`  every downloaded version under ${plan.runtimeDir}`);
   }
   if (platform !== "win32") {
-    yield* Console.log("  the SpecWithCode commands block in your Terminal startup file, if any");
+    yield* Console.log("  the Persi commands block in your Terminal startup file, if any");
   }
   yield* Console.log(
     `Your projects, threads, and settings under ${plan.userdataDir} are kept. Delete that directory yourself if you want them gone too.`,
@@ -261,7 +266,7 @@ const runUninstall = Effect.fn("cli.uninstall.run")(function* (input: {
   }
   if (platform !== "win32") yield* removeTerminalCommands(input.baseDir);
   yield* Console.log("");
-  yield* Console.log("specweave-studio is uninstalled. Thanks for trying SpecWithCode.");
+  yield* Console.log("specweave-studio is uninstalled. Thanks for trying Persi.");
 });
 
 /** The Terminal block and the commands folder it lists; a file that refused is named, not fatal. */
@@ -281,5 +286,5 @@ const removeTerminalCommands = Effect.fn("cli.uninstall.terminal_commands")(func
     .remove(terminalCommandsDir(baseDir), { recursive: true, force: true })
     .pipe(Effect.ignore);
   if (left.length === 0)
-    yield* Console.log("No SpecWithCode commands block is left in your Terminal startup files.");
+    yield* Console.log("No Persi commands block is left in your Terminal startup files.");
 });

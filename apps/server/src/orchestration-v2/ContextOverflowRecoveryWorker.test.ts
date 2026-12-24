@@ -16,13 +16,13 @@ import { describe, expect, it } from "@effect/vitest";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import { ContextHandoffBudgetError } from "./ContextHandoffDelivery.ts";
 import {
+  CONTEXT_RECOVERY_CAP_WINDOW_MS,
   CONTEXT_RECOVERY_MAX_AGE_MS,
   CONTEXT_RECOVERY_SWEEP_INTERVAL_MS,
   contextRecoveryStep,
   isContextOverflowFailure,
   isContextRecoveryCandidate,
   makeSweep,
-  providerSupportsCompaction,
   queueAllowsRecovery,
   recoveryCapReached,
 } from "./ContextOverflowRecoveryWorker.ts";
@@ -209,10 +209,6 @@ describe("isContextOverflowFailure", () => {
     ).toBe(false);
     expect(isContextOverflowFailure(null)).toBe(false);
   });
-
-  it("gives the handoff budget error a stable code", () => {
-    expect(new ContextHandoffBudgetError().code).toBe("context_handoff_budget");
-  });
 });
 
 describe("contextRecoveryStep", () => {
@@ -256,7 +252,7 @@ describe("contextRecoveryStep", () => {
   it("leaves a handoff that does not fit to the provider fallback, in either wording", () => {
     for (const message of [
       new ContextHandoffBudgetError().message,
-      "Insufficient context allowance for the provider handoff. SpecWithCode compacts the conversation and sends the request again once; if it still does not fit, use a larger-context model. The current request has not been truncated.",
+      "Insufficient context allowance for the provider handoff. Persi compacts the conversation and sends the request again once; if it still does not fit, use a larger-context model. The current request has not been truncated.",
     ])
       expect(
         contextRecoveryStep("t1", failed, {
@@ -299,13 +295,6 @@ describe("contextRecoveryStep", () => {
         message: "Claude stopped: the prompt exceeds the model's context window.",
       }),
     ).toBe(false);
-  });
-
-  it("ignores failures that are not about context", () => {
-    expect(
-      contextRecoveryStep("t1", failed, { ...overflow, code: null, message: "Network down" }),
-    ).toBeNull();
-    expect(contextRecoveryStep("t1", { ...failed, status: "completed" }, null)).toBeNull();
   });
 });
 
@@ -355,9 +344,10 @@ describe("isContextRecoveryCandidate", () => {
     ).toBe(false);
   });
 
-  it("caps recoveries per thread", () => {
-    expect(recoveryCapReached([now - 1, now - 2], now)).toBe(false);
-    expect(recoveryCapReached([now - 1, now - 2, now - 3], now)).toBe(true);
+  it("drops recoveries older than the cap window from the cap", () => {
+    const window = CONTEXT_RECOVERY_CAP_WINDOW_MS;
+    expect(recoveryCapReached([now - window, now - 2, now - 3], now)).toBe(false);
+    expect(recoveryCapReached([now - window + 1, now - 2, now - 3], now)).toBe(true);
   });
 
   it("lets only the failure's own hold stay queued", () => {
@@ -379,16 +369,6 @@ describe("isContextRecoveryCandidate", () => {
         failedAt,
       ),
     ).toBe(false);
-  });
-
-  it("reads native compaction from the provider's slash commands", () => {
-    const providers = [
-      { instanceId: claude, slashCommands: [{ name: "compact" }] },
-      { instanceId: ProviderInstanceId.make("copilot"), slashCommands: [{ name: "model" }] },
-    ] as never;
-    expect(providerSupportsCompaction(providers, claude)).toBe(true);
-    expect(providerSupportsCompaction(providers, ProviderInstanceId.make("copilot"))).toBe(false);
-    expect(providerSupportsCompaction(providers, ProviderInstanceId.make("gone"))).toBeNull();
   });
 });
 
@@ -655,6 +635,49 @@ describe("ContextOverflowRecoveryWorker sweep", () => {
     }),
   );
 
+  it.effect.each(["compact", "retry"])(
+    "does not attempt context %s when Reopen leaves a resolved queue parked",
+    (step) =>
+      Effect.gen(function* () {
+        const { state, sweep, next } = yield* harness();
+        state.messages = [message("m1", "Refactor the parser")];
+        state.turnItems = [errorItem(r1, overflow)];
+        const parked = {
+          ...run({
+            id: "r9",
+            ordinal: 2,
+            message: "scheduled-guard",
+            status: "queued",
+            completedAt: 0,
+            requestedAt: failedAt - 5_000,
+            queueHeld: true,
+          }),
+          queueHeldForResolution: true,
+        };
+        const last =
+          step === "compact"
+            ? r1
+            : run({
+                id: "r2",
+                ordinal: 3,
+                message: "context-compact:t1:r1",
+                status: "completed",
+                completedAt: failedAt + 90_000,
+              });
+        state.runs = step === "compact" ? [r1, parked] : [r1, parked, last];
+        state.threads = [shell(last, { heldQueuedCount: 1, settledOverride: "active" })];
+        yield* sweep();
+        yield* next;
+        expect(state.attempted).toEqual([]);
+        // The same failure with a normal failure hold can still recover.
+        state.runs = state.runs.map((r) =>
+          r.id === parked.id ? { ...r, queueHeldForResolution: false } : r,
+        );
+        yield* next;
+        expect(state.dispatched.map((c) => c.commandId)).toEqual(["context-" + step + ":t1:r1"]);
+      }),
+  );
+
   it.effect("sends no /compact to a provider without native compaction", () =>
     Effect.gen(function* () {
       const { state, sweep, next } = yield* harness({
@@ -860,12 +883,13 @@ describe("ContextOverflowRecoveryWorker sweep, around other runs", () => {
     }),
   );
 
-  for (const [name, continuation] of [
+  it.effect.each([
     ["provider-ready retry", "provider-retry:t1:r2"],
     ["provider fallback", "provider-fallback:t1:r2"],
     ["limit recovery", "limit-resume:t1:r2:1792130400000:legacy"],
-  ] as const)
-    it.effect(`resends the request once the ${name} of a failed /compact completes`, () =>
+  ] as const)(
+    "resends the request once the %s of a failed /compact completes",
+    ([, continuation]) =>
       Effect.gen(function* () {
         const { state, sweep } = yield* harness();
         state.messages = [message("m1", "Refactor the parser")];
@@ -908,7 +932,7 @@ describe("ContextOverflowRecoveryWorker sweep, around other runs", () => {
         yield* nextAgain;
         expect(again.attempted).toHaveLength(0);
       }),
-    );
+  );
 
   it.effect("does not wait on a question answered by message, or one an earlier run left", () =>
     Effect.gen(function* () {

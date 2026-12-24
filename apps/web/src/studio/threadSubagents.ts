@@ -8,17 +8,22 @@
  */
 import type { EnvironmentThreadShell } from "@specweave-studio/client-runtime/state/shell";
 import { threadRuntimeIsActive } from "@specweave-studio/client-runtime/state/shell";
+import { isLeadHandledPendingRequest } from "@specweave-studio/client-runtime/state/projectAttention";
 import {
   subagentExecutionStatus,
   threadAwaitingPerson,
   type SubagentExecutionStatus,
 } from "@specweave-studio/client-runtime/state/models";
+import {
+  threadDelegationState,
+  type ThreadDelegationState,
+} from "@specweave-studio/client-runtime/state/thread-delegation";
 import type {
   OrchestrationV2PendingBackgroundTask,
   OrchestrationV2Subagent,
   OrchestrationV2TurnItem,
 } from "@specweave-studio/contracts";
-import { isOrchestrationV2WorkActive } from "@specweave-studio/contracts";
+import { isOrchestrationV2WorkActive, type ThreadId } from "@specweave-studio/contracts";
 import * as DateTime from "effect/DateTime";
 
 import { isOrchestratorThreadId } from "./projectCoordinatorThreads";
@@ -75,7 +80,7 @@ export function subagentHostThread<T extends LineageShell>(
  * it, so the index is built once per list, not once per thread.
  */
 interface LineageIndex<T> {
-  readonly byId: ReadonlyMap<string, T>;
+  readonly parents: ReadonlyMap<string, T>;
   readonly children: ReadonlyMap<string, readonly T[]>;
 }
 const lineageIndexes = new WeakMap<
@@ -93,18 +98,25 @@ function lineageIndex<T extends LineageShell & Pick<EnvironmentThreadShell, "del
   if (!byEnvironment) byCoordinators.set(coordinatorIds, (byEnvironment = new Map()));
   let index = byEnvironment.get(environmentId) as LineageIndex<T> | undefined;
   if (!index) {
-    const byId = new Map<string, T>();
     const children = new Map<string, T[]>();
     for (const shell of shells) {
       if (shell.environmentId !== environmentId) continue;
-      byId.set(String(shell.id), shell);
       if (shell.deletedAt !== null || !isNestedSubagentThread(shell, coordinatorIds)) continue;
       const key = shell.lineage.parentThreadId!;
       const list = children.get(key);
       if (list) list.push(shell);
       else children.set(key, [shell]);
     }
-    index = { byId, children };
+    // Only retain shells that actually parent a nested subagent rather than indexing every host thread.
+    const parents = new Map<string, T>();
+    if (children.size > 0) {
+      for (const shell of shells) {
+        if (shell.environmentId !== environmentId) continue;
+        const id = String(shell.id);
+        if (children.has(id)) parents.set(id, shell);
+      }
+    }
+    index = { parents, children };
     byEnvironment.set(environmentId, index);
   }
   return index;
@@ -155,6 +167,10 @@ export interface SubagentEntry {
   readonly kind?: "subagent" | "workflow";
   /** Set while its run is blocked on the person; the row then reads waiting, not working. */
   readonly awaitingPerson?: SubagentAwaitingPerson;
+  /** Its question goes to the agent that started it, not to the person. */
+  readonly leadHandles?: true;
+  /** False when the entry came from a parent record whose backing shell was omitted on the wire. */
+  readonly shellLoaded?: boolean;
 }
 
 export type SubagentAwaitingPerson = NonNullable<ReturnType<typeof threadAwaitingPerson>>["kind"];
@@ -210,7 +226,7 @@ export function threadSubagentEntries(input: {
   );
   const entries: SubagentEntry[] = [];
   const listed = new Set<string>();
-  const sameHost = lineageIndex(input.shells, input.parent.environmentId, coordinatorIds).byId;
+  const sameHost = lineageIndex(input.shells, input.parent.environmentId, coordinatorIds).parents;
   for (const { thread, depth } of subagentDescendants(input.shells, input.parent, coordinatorIds)) {
     const agent = byChild.get(thread.id);
     listed.add(thread.id);
@@ -228,6 +244,10 @@ export function threadSubagentEntries(input: {
       title: agent?.title?.trim() || thread.title || "Subagent",
       status: awaitingPerson !== null && isSubagentEntryActive({ status }) ? "waiting" : status,
       ...(awaitingPerson === null ? {} : { awaitingPerson }),
+      ...(awaitingPerson !== null &&
+      isLeadHandledPendingRequest(thread.source?.pendingRuntimeRequest)
+        ? { leadHandles: true as const }
+        : {}),
       origin: agent?.origin ?? null,
       providerInstanceId: agent?.providerInstanceId ?? thread.modelSelection.instanceId,
       model: agent?.model ?? thread.modelSelection.model,
@@ -248,13 +268,22 @@ export function threadSubagentEntries(input: {
     if (listedRecords.has(String(agent.id))) continue;
     listedRecords.add(String(agent.id));
     if (agent.childThreadId !== null) {
-      if (listed.has(String(agent.childThreadId)) || sameHost.has(String(agent.childThreadId)))
+      if (
+        listed.has(String(agent.childThreadId)) ||
+        sameHost.has(String(agent.childThreadId)) ||
+        input.shells.some(
+          (shell) =>
+            shell.environmentId === input.parent.environmentId &&
+            String(shell.id) === String(agent.childThreadId),
+        )
+      )
         continue;
       listed.add(String(agent.childThreadId));
     }
     entries.push({
       key: agent.id,
-      childThreadId: null,
+      childThreadId: agent.childThreadId,
+      shellLoaded: false,
       title: agent.title?.trim() || firstLine(agent.prompt) || "Subagent",
       status: input.unreachable?.has(input.parent.environmentId)
         ? "unknown"
@@ -296,6 +325,14 @@ export function runningSubagentCount(
   projected: readonly ProjectedSubagent[] = [],
   unreachable?: ReadonlySet<string>,
 ): number {
+  const backedProjected =
+    projected.length === 0 ? projected : projected.filter((agent) => agent.childThreadId !== null);
+  if (
+    backedProjected.length === 0 &&
+    !lineageIndex(shells, parent.environmentId, coordinatorIds).children.has(parent.id)
+  ) {
+    return 0;
+  }
   return workingSubagentEntryCount(
     threadSubagentEntries({
       parent,
@@ -303,8 +340,8 @@ export function runningSubagentCount(
       coordinatorIds,
       unreachable,
       // Records without a loaded backing thread are counted by the popover, not the list.
-      projected: projected.filter((agent) => agent.childThreadId !== null),
-    }).filter((entry) => entry.childThreadId !== null),
+      projected: backedProjected,
+    }).filter((entry) => entry.childThreadId !== null && entry.shellLoaded !== false),
   );
 }
 
@@ -334,11 +371,82 @@ export function listedRunningSubagents(input: {
   return counts;
 }
 
-/** "Working · 2 subagents": the parent's status word with its working subagents. */
+/** Each listed thread's direct children at a given time, by `environmentId:threadId`. */
+export type ListedDelegation = (nowMs: number) => ReadonlyMap<string, ThreadDelegationState>;
+
+/**
+ * What each listed thread's direct children are doing: at work, stalled or
+ * finished unread (see threadDelegationState). It reads shells only, so a
+ * parent's state does not change with which thread is open.
+ */
+export function listedThreadDelegation(input: {
+  readonly threads: readonly EnvironmentThreadShell[];
+  readonly shells: readonly EnvironmentThreadShell[];
+  readonly coordinatorIds: ReadonlySet<string>;
+  readonly unreachable?: ReadonlySet<string> | undefined;
+  readonly nowMs: number;
+}): Map<string, ThreadDelegationState> {
+  const states = new Map<string, ThreadDelegationState>();
+  for (const parent of input.threads) {
+    const { children } = lineageIndex(input.shells, parent.environmentId, input.coordinatorIds);
+    states.set(
+      `${parent.environmentId}:${parent.id}`,
+      threadDelegationState({
+        parent,
+        childrenOf: (id) => children.get(id) ?? [],
+        unreachable: input.unreachable,
+        nowMs: input.nowMs,
+      }),
+    );
+  }
+  return states;
+}
+
+/**
+ * The children an idle thread waits on, as subagent rows for the open thread's
+ * background-work strip, which opens each one. Children the provider already
+ * lists are left out. They are not the provider's work: Stop does not end them.
+ */
+export function waitedOnBackgroundTasks(
+  state: ThreadDelegationState | undefined,
+  pending: readonly OrchestrationV2PendingBackgroundTask[],
+  waitTarget?: { readonly threadId: ThreadId; readonly title: string } | null,
+): OrchestrationV2PendingBackgroundTask[] {
+  const listed = new Set(
+    pending.map((task) => (task.kind === "subagent" ? task.childThreadId : undefined)),
+  );
+  const rows: OrchestrationV2PendingBackgroundTask[] = [];
+  if (waitTarget && !listed.has(waitTarget.threadId)) {
+    listed.add(waitTarget.threadId);
+    rows.push({
+      taskId: `waiting-on:${waitTarget.threadId}`,
+      kind: "subagent",
+      description: waitTarget.title,
+      childThreadId: waitTarget.threadId,
+    });
+  }
+  for (const child of state?.working ?? []) {
+    if (listed.has(child.threadId as ThreadId)) continue;
+    listed.add(child.threadId as ThreadId);
+    rows.push({
+      taskId: `waiting-on:${child.threadId}`,
+      kind: "subagent",
+      description: child.title,
+      childThreadId: child.threadId as ThreadId,
+    });
+  }
+  return rows;
+}
+
+/**
+ * "Working · 2 subagents": the parent's status word with its working subagents.
+ * Only a thread that says "Working" itself gets a count; an idle parent says
+ * what it waits on instead (threadDelegationWords), never "Working".
+ */
 export function withRunningSubagents(word: string | null, running: number): string | null {
-  if (running <= 0) return word;
+  if (running <= 0 || word === null) return word;
   const count = `${running} ${running === 1 ? "subagent" : "subagents"}`;
-  return `${word ?? "Working"} · ${count}`;
+  return `${word} · ${count}`;
 }
 
 export function firstLine(text: string | null | undefined): string | null {

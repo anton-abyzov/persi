@@ -6,6 +6,7 @@ import {
   createEnvironmentRpcCommand,
   createEnvironmentRpcQueryAtomFamily,
   createEnvironmentGuardedRpcQueryAtomFamily,
+  createEnvironmentRpcSubscriptionAtomFamily,
 } from "./runtime.ts";
 
 /** Project identity always travels with the destination environment. No mount starts a worker. */
@@ -36,7 +37,7 @@ export function createProjectWorkspaceAtoms<R, E>(
     browserExtensionStatus: createEnvironmentGuardedRpcQueryAtomFamily(runtime, {
       label: "browser-extension:status",
       tag: WS_METHODS.browserExtensionStatus,
-      staleTimeMs: 0,
+      staleTimeMs: 15_000,
       idleTtlMs: 30_000,
     }),
     // Read-only: computer use readiness on that machine, without a prompt (1715).
@@ -90,7 +91,7 @@ export function createProjectWorkspaceAtoms<R, E>(
     connections: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "project-connections:read",
       tag: WS_METHODS.projectsConnectionsRead,
-      staleTimeMs: 0,
+      staleTimeMs: 15_000,
       idleTtlMs: 30_000,
     }),
     connectionSave: createEnvironmentRpcCommand(runtime, {
@@ -112,8 +113,8 @@ export function createProjectWorkspaceAtoms<R, E>(
     environmentRead: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "project-environment:read",
       tag: WS_METHODS.projectsEnvironmentRead,
-      staleTimeMs: 0,
-      idleTtlMs: 30_000,
+      staleTimeMs: 15_000,
+      idleTtlMs: 60_000,
     }),
     environmentPrepare: createEnvironmentRpcCommand(runtime, {
       label: "project-environment:prepare",
@@ -184,7 +185,7 @@ export function createProjectWorkspaceAtoms<R, E>(
     memoryRead: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "project-workspace:memory",
       tag: WS_METHODS.projectsMemoryRead,
-      staleTimeMs: 0,
+      staleTimeMs: 10_000,
       idleTtlMs: 30_000,
     }),
     /** One-off reads for exporting memory; the open file uses `memoryRead`. */
@@ -226,6 +227,36 @@ export function createProjectWorkspaceAtoms<R, E>(
     skillAuthoring: createEnvironmentRpcCommand(runtime, {
       label: "project-workspace:skill-authoring",
       tag: WS_METHODS.projectsSkillAuthoring,
+    }),
+    /** Skill evals (1928): a skill's cases and its recent runs. */
+    skillEvals: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "project-workspace:skill-evals",
+      tag: WS_METHODS.projectsSkillEvalsRead,
+      staleTimeMs: 5_000,
+      idleTtlMs: 60_000,
+    }),
+    /** Without `confirm` returns the diff and target path; with it writes. */
+    skillEvalsSaveCases: createEnvironmentRpcCommand(runtime, {
+      label: "project-workspace:skill-evals-save-cases",
+      tag: WS_METHODS.projectsSkillEvalsSaveCases,
+    }),
+    skillEvalsDraftCases: createEnvironmentRpcCommand(runtime, {
+      label: "project-workspace:skill-evals-draft-cases",
+      tag: WS_METHODS.projectsSkillEvalsDraftCases,
+    }),
+    /** Returns a run id at once; progress arrives on `skillEvalRuns`. */
+    skillEvalsStart: createEnvironmentRpcCommand(runtime, {
+      label: "project-workspace:skill-evals-start",
+      tag: WS_METHODS.projectsSkillEvalsStart,
+    }),
+    skillEvalsCancel: createEnvironmentRpcCommand(runtime, {
+      label: "project-workspace:skill-evals-cancel",
+      tag: WS_METHODS.projectsSkillEvalsCancel,
+    }),
+    /** Run snapshots: every tracked run first, then each change. */
+    skillEvalRuns: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+      label: "project-workspace:skill-eval-runs",
+      tag: WS_METHODS.subscribeSkillEvalRuns,
     }),
     skillStudioLink: createEnvironmentRpcCommand(runtime, {
       label: "project-workspace:skill-studio-link",
@@ -269,7 +300,7 @@ export function createProjectWorkspaceAtoms<R, E>(
     library: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "project-workspace:library",
       tag: WS_METHODS.projectsLibraryRead,
-      staleTimeMs: 5_000,
+      staleTimeMs: 15_000,
       idleTtlMs: 30_000,
     }),
     knowledge: createEnvironmentRpcQueryAtomFamily(runtime, {
@@ -313,18 +344,25 @@ export function createProjectWorkspaceAtoms<R, E>(
     coordinatorMessages: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "project-workspace:coordinator-messages",
       tag: WS_METHODS.projectsCoordinatorMessages,
-      staleTimeMs: 2_000,
+      staleTimeMs: 10_000,
       idleTtlMs: 60_000,
     }),
     threadReports: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "project-workspace:thread-reports",
       tag: WS_METHODS.projectsThreadReportsRead,
-      staleTimeMs: 5_000,
+      staleTimeMs: 15_000,
       idleTtlMs: 60_000,
     }),
     threadIncrementProgress: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "project-workspace:thread-increment-progress",
       tag: WS_METHODS.projectsThreadIncrementProgressRead,
+      staleTimeMs: 15_000,
+      idleTtlMs: 60_000,
+    }),
+    /** The skills each thread and its subagents and workers used (1781). */
+    threadSkillUses: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "project-workspace:thread-skill-uses",
+      tag: WS_METHODS.projectsThreadSkillUsesRead,
       staleTimeMs: 5_000,
       idleTtlMs: 60_000,
     }),

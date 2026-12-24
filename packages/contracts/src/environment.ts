@@ -87,7 +87,7 @@ export type ServerInstallation = typeof ServerInstallation.Type;
 
 /** What update path a client should offer for a server: one of the RPC
     self-update methods above, or "desktop-managed" when the backend's
-    version belongs to the SpecWithCode desktop app supervising it — updating the
+    version belongs to the Persi desktop app supervising it — updating the
     app on that machine is the only way to update the server. */
 export const ServerSelfUpdateCapability = Schema.Literals([
   "boot-service",
@@ -130,6 +130,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   cleanOldAppVersions: Schema.optionalKey(Schema.Boolean),
   /** Server answers `server.getStorageCleanupPlan` and `server.runStorageCleanup`. */
   storageCleanupPlan: Schema.optionalKey(Schema.Boolean),
+  /** Server answers `server.getStorageReclaim` and `server.runStorageReclaim` (Settings > Machines > Storage > Reclaim). */
+  storageReclaim: Schema.optionalKey(Schema.Boolean),
   /** Server answers `cloudEnvironments.*` (Settings > Machines > Cloud environments). */
   cloudEnvironments: Schema.optionalKey(Schema.Boolean),
   projectWorktreeCleanup: Schema.optionalKey(Schema.Boolean),
@@ -159,6 +161,10 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   /** Server reads a project's `modelLanes` and `adversarialReview` overrides field by
       field; an older server fills a partial one with defaults, so it gets whole values. */
   projectTrackOverrides: Schema.optionalKey(Schema.Boolean),
+  /** Server stores an empty-by-choice Complex track (`modelLanes.complexEmpty`)
+      and the `complexFallsBackToDaily` switch, and keeps both when a write leaves
+      them out. Older servers drop them, so clients offer neither there. */
+  emptyComplexTrack: Schema.optionalKey(Schema.Boolean),
   /** Server understands thread.snooze / thread.unsnooze commands. Same
       version-skew contract as threadSettlement. */
   threadSnooze: Schema.optionalKey(Schema.Boolean),
@@ -196,6 +202,10 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   /** Server understands regenerateTitle on thread.meta.update. Absent on
       older servers, so clients hide the action instead of sending it. */
   threadTitleRegeneration: Schema.optionalKey(Schema.Boolean),
+  /** Answers `server.subscribeMachineResources` and `server.runMachineResourceAction`
+      (the machine resource leaderboard). Absent on older servers, so clients show a plain
+      reason instead of subscribing. */
+  machineResources: Schema.optionalKey(Schema.Boolean),
   /** Accepts `thread.move-to-project`; older servers omit it. */
   threadProjectMove: Schema.optionalKey(Schema.Boolean),
   /** Accepts `design.move` and answers moved designs with `movedTo`; older servers omit it. */
@@ -216,12 +226,14 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   designCommentReplies: Schema.optionalKey(Schema.Boolean),
   /** Enforces a ceiling carried with work from another machine; older servers omit it. */
   teamRulesCarried: Schema.optionalKey(Schema.Boolean),
+  /** Keeps a single-hop worker from starting work on a further machine; older servers omit it. */
+  singleHopWorkers: Schema.optionalKey(Schema.Boolean),
   /** Keeps a review thread's reviewer lock when one is handed to it (the
       `reviewLock` of a handoff checkpoint). Older servers omit it and are
       never sent a review thread. */
   handoffReviewLock: Schema.optionalKey(Schema.Boolean),
   /** Knows the local-network path of a folder copy (1390 T-17): the code, never the
-      setting. Older servers omit it and their copies run on SpecWithCode Connect. */
+      setting. Older servers omit it and their copies run on Persi. */
   folderCopyLan: Schema.optionalKey(Schema.Boolean),
   /** Answers `usage.machineReport`: recorded usage per subscription account (1357).
       Older servers omit it and are read through their usage summary instead. */
@@ -262,7 +274,7 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
       coordinator asks the owner to add it there by hand. */
   fleetSelfAllowWorkers: Schema.optionalKey(Schema.Boolean),
   /** Server adds a machine and allows its workers for a sign-in through this
-      account's SpecWithCode Connect at `/api/studio/fleet/workers/account-join`.
+      account's Persi at `/api/studio/fleet/workers/account-join`.
       Absent on older servers: the other machine's owner uses a join line. */
   fleetAccountJoinWorkers: Schema.optionalKey(Schema.Boolean),
   /** Server reports its disk room for a release at `/api/studio/fleet/disk-room`.
@@ -375,6 +387,9 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   /** Server connects a Google account for read-only Gmail, Calendar and Drive
       (`googleAccount.*`). Absent on older servers. */
   googleAccount: Schema.optionalKey(Schema.Boolean),
+  /** Server connects a Slack workspace for agents to search, read and, after a
+      person approves each message, send (`slack.*`). Absent on older servers. */
+  slack: Schema.optionalKey(Schema.Boolean),
   /** Server links a project with its copy on another machine (`projectLink.*`,
       `projects.fingerprint`). Absent on older servers, which reject those calls,
       so clients ask to update that machine first. */
@@ -425,6 +440,14 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
       (`pauseWorkForUpdates`). Absent on older servers, which drop the key and
       still pause work after their wait, so clients show no value for them. */
   updatePauseSetting: Schema.optionalKey(Schema.Boolean),
+  /** Has the per-machine "Include pre-releases" setting (`includePrereleases`).
+      Absent on older servers, which drop the key and stay on promoted releases,
+      so clients show the switch off and disabled for them. */
+  prereleaseUpdateSetting: Schema.optionalKey(Schema.Boolean),
+  /** `projects.coordinatorSend` takes `spoken`: a phone sends the words alone
+      and the machine adds the short-reply instruction (1886). Absent on older
+      servers, which drop the key, so phones keep the written note for them. */
+  spokenCoordinatorSend: Schema.optionalKey(Schema.Boolean),
 });
 export type ExecutionEnvironmentCapabilities = typeof ExecutionEnvironmentCapabilities.Type;
 

@@ -108,7 +108,12 @@ import { CodexSetupSection, CodexManagedRuntimeFields } from "./CodexSetupSectio
 import { readCodexSetupMode } from "./CodexSetupSection.logic";
 import { DRIVER_OPTIONS, getDriverOption } from "./providerDriverMeta";
 import { searchableSetting } from "./settingsSearch";
-import { acpAgentIdForInstanceConfig, groupBySharedKey } from "../../providerInstances";
+import {
+  acpAgentIdForInstanceConfig,
+  applyProviderInstanceSettings,
+  deriveProviderInstanceEntries,
+  groupBySharedKey,
+} from "../../providerInstances";
 import {
   backgroundActivityOverrideSettings,
   buildProviderInstanceUpdatePatch,
@@ -167,7 +172,7 @@ function configuredBinaryPath(config: unknown): string {
 
 function providerEnvironmentDetail(environment: EnvironmentPresentation): string {
   if (environment.entry.target._tag === "PrimaryConnectionTarget") return "Primary device";
-  if (environment.relayManaged) return "SpecWithCode Connect";
+  if (environment.relayManaged) return "Persi";
   if (environment.entry.target._tag === "SshConnectionTarget") return "SSH";
   if (isDesktopLocalConnectionTarget(environment.entry.target)) return "Local device";
   return environment.displayUrl ?? "Remote device";
@@ -544,6 +549,11 @@ export function EnvironmentProviderSettings({
   const serverProviders =
     useAtomValue(serverEnvironment.providersValueAtom(environmentId)) ?? EMPTY_SERVER_PROVIDERS;
   useProviderRecheck(environmentId, serverProviders, canRefreshProviders);
+  // Settings-applied, so ACP siblings carry the agent id the card compares against.
+  const instanceSiblings = useMemo(
+    () => applyProviderInstanceSettings(deriveProviderInstanceEntries(serverProviders), settings),
+    [serverProviders, settings],
+  );
   // Only the person's own projects: an archived one takes no new work, and neither a check's
   // project nor the "No project" folder has sessions worth resuming.
   const scratchRoot = useServerConfigs().get(environmentId)?.scratchWorkspaceRoot ?? null;
@@ -1094,6 +1104,7 @@ export function EnvironmentProviderSettings({
         environmentId={environmentId}
         acpProjects={projects}
         instanceId={row.instanceId}
+        instanceSiblings={instanceSiblings}
         instance={row.instance}
         driverOption={driverOption}
         liveProvider={liveProvider}
@@ -1359,6 +1370,35 @@ export function EnvironmentProviderSettings({
       />
 
       <SettingsSection title={tx("Advanced")} reach={{ kind: "machine", name: environmentLabel }}>
+        <SettingsRow
+          title={tx("Close idle provider sessions")}
+          description="Close idle agent processes after this many minutes. Chats resume on the next message. Set to 0 to keep idle sessions open."
+          control={
+            <div className="flex shrink-0 items-center gap-2">
+              <NumberField
+                value={settings.providerSessionIdleMinutes}
+                min={0}
+                max={1440}
+                step={1}
+                size="sm"
+                className="w-32"
+                disabled={!canWriteSettings}
+                onValueChange={(value) => {
+                  if (value !== null && Number.isInteger(value) && value >= 0 && value <= 1440) {
+                    updateSettings({ providerSessionIdleMinutes: value });
+                  }
+                }}
+              >
+                <NumberFieldGroup>
+                  <NumberFieldDecrement aria-label={tx("Decrease provider idle timeout")} />
+                  <NumberFieldInput aria-label={tx("Provider idle timeout in minutes")} />
+                  <NumberFieldIncrement aria-label={tx("Increase provider idle timeout")} />
+                </NumberFieldGroup>
+              </NumberField>
+              <span className="text-xs text-muted-foreground">{tx("minutes")}</span>
+            </div>
+          }
+        />
         <SettingsRow
           id={searchableSetting("provider-health-check-interval").id}
           title={

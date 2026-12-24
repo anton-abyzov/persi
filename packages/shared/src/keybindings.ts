@@ -1,4 +1,5 @@
 import {
+  ACCOUNT_SWITCH_KEYBINDING_COMMANDS,
   type KeybindingRule,
   type KeybindingShortcut,
   type KeybindingWhenNode,
@@ -102,12 +103,11 @@ export function matchesKeybindingShortcut(
   shortcut: KeybindingShortcut,
   platform: string,
 ): boolean {
-  if (
-    !isMacPlatform(platform) &&
-    event.getModifierState?.("AltGraph") &&
-    !/^[a-z0-9]$/i.test(event.key)
-  )
-    return false;
+  if (!isMacPlatform(platform) && event.getModifierState?.("AltGraph")) {
+    if (!/^[a-z0-9]$/i.test(event.key)) return false;
+    // AltGr types a character on a digit on most layouts (2005): never a shortcut.
+    if (/^[0-9]$/.test(shortcut.key)) return false;
+  }
   if (!matchesKeybindingShortcutModifiers(event, shortcut, platform)) return false;
   return resolveEventKeys(event).has(shortcut.key);
 }
@@ -208,6 +208,11 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
     key: `mod+${index + 1}`,
     command,
     when: "modelPickerOpen && isDesktop",
+  })),
+  // Cmd+Option+N, Ctrl+Alt+N: free in every default above (thread jumps are mod+N).
+  ...ACCOUNT_SWITCH_KEYBINDING_COMMANDS.map((command, index) => ({
+    key: `mod+alt+${index + 1}`,
+    command,
   })),
   { key: "c", command: "usage.cost", when: "usagePageOpen" },
   { key: "t", command: "usage.tokens", when: "usagePageOpen" },

@@ -2,6 +2,9 @@ import type { PhraseCatalog } from "../../phrases";
 
 /** Each AI tool's own sign-in to a web-address MCP server (1557). */
 export const mcpSignInJa: PhraseCatalog = {
+  "Preparing link…": "リンクを準備中…",
+  "Approval link ready": "承認用リンクの準備ができました",
+  "Back to server list": "サーバー一覧に戻る",
   "The sign-in stopped on {machine}. Start again.":
     "{machine} でのサインインが止まりました。もう一度始めてください。",
   "{machine} stopped answering. Check sign-in again when it is back.":
@@ -20,8 +23,10 @@ export const mcpSignInJa: PhraseCatalog = {
   "Each AI tool signs in to a web-address server on its own. Check asks Claude Code and Codex on {machine}; each sign-in stays in that tool.":
     "各 AI ツールは Web アドレスのサーバーにそれぞれサインインします。確認では {machine} の Claude Code と Codex に問い合わせます。各サインインはそのツールに保存されます。",
   "No sign-in needed": "サインイン不要",
-  "Not checked. Sign in to this server from Copilot CLI itself.":
-    "未確認です。Copilot CLI 自体でこのサーバーにサインインしてください。",
+  "In a terminal on {machine}: run copilot, then /mcp auth {name}. Keep it open until the browser says you are signed in.":
+    "{machine} の端末で copilot を起動し、/mcp auth {name} を実行してください。ブラウザーにサインイン完了と表示されるまで端末を開いたままにしてください。",
+  "Sign-in did not finish": "サインインが完了しませんでした",
+  "Try again": "再試行",
   "Not checked. Sign in from the tool: {command}":
     "未確認。ツールからサインインしてください: {command}",
   "Open link": "リンクを開く",
@@ -42,8 +47,8 @@ export const mcpSignInJa: PhraseCatalog = {
     "ツールはサインインの代わりに設定のキーを送信します。",
   "This address may imitate another site. Check {host} before you sign in.":
     "このアドレスは別のサイトを装っている可能性があります。サインインする前に {host} を確認してください。",
-  "Update SpecWithCode on {machine} to check sign-in from here.":
-    "ここからサインインを確認するには、{machine} の SpecWithCode を更新してください。",
+  "Update Persi on {machine} to check sign-in from here.":
+    "ここからサインインを確認するには、{machine} の Persi を更新してください。",
   "Uses a key": "キーを使用",
   "{tool} on {machine} is signed in to {name}.":
     "{machine} の {tool} は {name} にサインインしました。",

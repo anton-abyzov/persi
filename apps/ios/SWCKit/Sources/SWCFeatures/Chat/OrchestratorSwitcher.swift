@@ -2,109 +2,121 @@ import SwiftUI
 import SWCSync
 import Weave
 
-/// Picks which machine's orchestrator a project on several machines shows.
-/// Switching only changes the view: messages then go to that machine's
-/// coordinator, and no thread moves.
+/// A project's view switch is temporary: only the default picker changes
+/// what the project row opens. For a linked Persi a tap on a machine is the
+/// choice itself, kept on this phone (1989). A separate project never
+/// appears as one of its members.
 struct OrchestratorSwitcher: View {
   let current: ProjectRef
+  let project: ProjectSummary
+  let navigate: (CoordinatorDestination) -> Void
 
   @Environment(AppModel.self) private var model
+  @Environment(AppRouter.self) private var router
 
   var body: some View {
-    let members = Self.choices(model.project(current)?.members ?? [], current: current)
-    if members.count > 1 {
-      let rows = members.map { member in
-        MenuRow(ref: member.ref, title: Self.title(member, among: members),
-                detail: Self.detail(member, approvalCode: model.machine(member.ref.environmentId)?.deviceApprovalCode),
-                isUnreached: member.isUnreached)
-      }
-      let viewing = members.first { $0.ref == current }
-      ChoicesMenu(current: current, rows: rows, label: viewing?.machineLabel ?? "Machine", offline: viewing?.showsMachineOffline == true)
-        .equatable()
-    }
-  }
-
-  private nonisolated struct MenuRow: Equatable {
-    let ref: ProjectRef
-    let title: String
-    let detail: String
-    let isUnreached: Bool
-  }
-
-  private struct ChoicesMenu: View, Equatable {
-    let current: ProjectRef
-    let rows: [MenuRow]
-    let label: String
-    let offline: Bool
-
-    @Environment(AppModel.self) private var model
-    @Environment(AppRouter.self) private var router
-    @Environment(\.isBesideCoordinator) private var isBesideCoordinator
-
-    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
-      lhs.current == rhs.current && lhs.rows == rhs.rows && lhs.label == rhs.label && lhs.offline == rhs.offline
-    }
-
-    var body: some View {
-      Menu {
-        Section("Coordinator runs on") {
-          ForEach(rows, id: \.ref) { member in
-            Button {
-              if member.ref != current {
-                // After the menu closes: the switch replaces the chat that
-                // holds this menu, so it must not happen inside its action.
-                let beside = isBesideCoordinator
-                Task { @MainActor in
-                  await Task.yield()
-                  if member.isUnreached {
-                    router.push(.machine(member.ref.environmentId))
-                    return
-                  }
-                  router.chooseCoordinator(member.ref, besideThread: beside, in: model)
-                }
+    let members = Self.choices(project.members, current: current)
+    let missing = project.linkedMachineIds.filter { id in !project.members.contains { $0.ref.environmentId == id } }
+    let preferred = router.defaultCoordinator(for: project)
+    let related = project.linkedAlternatives(to: current, in: model.projects)
+    let persi = project.isLinkedAide
+    if members.count > 1 || !missing.isEmpty {
+      Section {
+        ForEach(members) { member in
+          let name = Self.title(member, among: members)
+          let status = Self.detail(member, approvalCode: model.machine(member.ref.environmentId)?.deviceApprovalCode, lead: persi ? Self.persiLead : "Coordinator")
+          Button {
+            if member.isUnreached { navigate(.connection(member.ref.environmentId)) }
+            else if Self.tapOpens(member.ref, current: current, persi: persi, preferred: preferred) { navigate(.view(member.ref)) }
+          } label: {
+            HStack {
+              Image(systemName: "laptopcomputer").foregroundStyle(Color.weave.muted)
+              VStack(alignment: .leading) {
+                Text(name).foregroundStyle(Color.weave.ink)
+                Text(status).font(.weave(.caption)).foregroundStyle(Color.weave.muted)
               }
-            } label: {
+              Spacer()
               if member.ref == current {
-                Label(member.title, systemImage: "checkmark")
-              } else {
-                Text(member.title)
+                Image(systemName: "checkmark").foregroundStyle(Color.weave.iris)
               }
-              Text(member.detail)
             }
-            .accessibilityIdentifier("orchestrator.member")
+            .frame(minHeight: WeaveSize.minTap)
+            .contentShape(Rectangle())
           }
+          // An offline seat can be chosen: Persi answers from another machine
+          // and goes back to this one when it is connected. A machine not
+          // reached yet opens its connection.
+          .accessibilityLabel(persi ? "Use Persi on \(name), \(status)" : "View \(name), \(status)")
+          .accessibilityAddTraits(member.ref == current ? .isSelected : [])
+          .accessibilityIdentifier("coordinator.view.\(member.ref.environmentId)")
         }
-      } label: {
-        HStack(spacing: 6) {
-          Circle()
-            .fill(offline ? Color.weave.muted : Color.weave.pass)
-            .frame(width: 7, height: 7)
-            .accessibilityHidden(true)
-          // Long machine names keep both ends ("coordinator…M1").
-          Text(label)
-            .font(.weave(.callout, weight: .medium))
-            .lineLimit(1)
-            .truncationMode(.middle)
-            .frame(maxWidth: 120, alignment: .leading)
-            .fixedSize(horizontal: false, vertical: true)
-          Image(systemName: "chevron.down")
-            .font(.system(size: 10, weight: .bold))
-            .foregroundStyle(Color.weave.muted)
-            .accessibilityHidden(true)
+        ForEach(missing, id: \.self) { id in
+          let machine = model.machine(id)
+          Button(machine?.displayName ?? "Unpaired machine · \(id.prefix(6))") {
+            navigate(.connection(id))
+          }
+          .disabled(machine == nil)
         }
-        .foregroundStyle(offline ? Color.weave.muted : Color.weave.ink)
-        .padding(.leading, WeaveSpacing.s3)
-        .padding(.trailing, WeaveSpacing.s2)
-        .frame(height: WeaveSize.minTap)
-        .contentShape(Rectangle())
+        if members.count > 1 {
+          let automatic = "Automatic · \(project.machineLabel)"
+          let saved = members.first { $0.ref == preferred }.map { Self.title($0, among: members) }
+          CoordinatorMenu(title: persi ? Self.persiDefaultTitle : "Default on this phone", value: saved ?? automatic) {
+            Button { navigate(.automatic) } label: {
+              if preferred == nil { Label(automatic, systemImage: "checkmark") }
+              else { Text(automatic) }
+            }
+            ForEach(members) { member in
+              let name = Self.title(member, among: members)
+              Button { navigate(.makeDefault(member.ref)) } label: {
+                if member.ref == preferred { Label(name, systemImage: "checkmark") }
+                else { Text(name) }
+              }
+              .disabled(member.isUnreached)
+            }
+          }
+          .accessibilityIdentifier("coordinator.default")
+        }
+      } header: {
+        Text(persi ? "Persi on" : "View coordinator")
+      } footer: {
+        Text(persi ? Self.persiFooter : "Each machine has its own conversation. Switching keeps your threads and drafts in place.")
       }
-      .menuIndicator(.hidden)
-      .buttonStyle(.plain)
-      .accessibilityLabel("Viewing \(label)")
-      .accessibilityHint("Shows another machine's coordinator for this project")
-      .accessibilityIdentifier("orchestrator.switcher")
+    }
+    if !related.isEmpty {
+      Section {
+        ForEach(related) { other in
+          let destination = router.defaultCoordinator(for: other) ?? other.ref
+          let name = other.members.first { $0.ref == destination }?.machineLabel ?? other.machineLabel
+          Button {
+            navigate(.linked(other.ref))
+          } label: {
+            VStack(alignment: .leading) {
+              Text("Open \(other.title) on \(name)")
+              Text(model.machines(of: other).map(\.name).joined(separator: " · "))
+                .font(.weave(.caption)).foregroundStyle(Color.weave.muted)
+            }
+            .frame(minHeight: WeaveSize.minTap)
+          }
+          .accessibilityIdentifier("coordinator.open-linked")
+        }
+      } header: {
+        Text("Linked project in this repository")
+      } footer: {
+        Text("This is a separate project. Opening it keeps both histories intact.")
+      }
     }
   }
+
+  /// Whether a tap on a machine's row does anything. The row already shown
+  /// has nowhere to go, except for a linked Persi whose shown machine is a
+  /// stand-in or automatic's: the tap still makes it the choice (1989).
+  static func tapOpens(_ ref: ProjectRef, current: ProjectRef, persi: Bool, preferred: ProjectRef?) -> Bool {
+    ref != current || (persi && preferred != ref)
+  }
+
+  static let persiLead = "New chats start here"
+  static let persiDefaultTitle = "New chats start on"
+  static let persiFooter = "Persi is the same on each machine. Tap a machine to use it from this phone. If it is offline, Persi answers from another machine and returns to yours when it is back. Automatic keeps one machine while it is reachable and accepts messages."
 
   /// One entry per folder on each machine: same-folder copies on one machine
   /// would otherwise list that machine twice, while separate checkouts of the
@@ -136,8 +148,9 @@ struct OrchestratorSwitcher: View {
     return "\(member.machineLabel) · \(folder)"
   }
 
-  /// "Coordinator", "Offline · last seen 2:05 PM", or "Online".
-  static func detail(_ member: ProjectMember, approvalCode: String? = nil, now: Date = .now) -> String {
+  /// "Coordinator", "Offline · last seen 2:05 PM", or "Online". `lead` names
+  /// the member the row leads with: the coordinator, or Persi's machine.
+  static func detail(_ member: ProjectMember, approvalCode: String? = nil, now: Date = .now, lead: String = "Coordinator") -> String {
     if member.isUnreached {
       if let approvalCode, !approvalCode.isEmpty {
         return "Waiting for approval · type \(approvalCode) on \(member.machineLabel)"
@@ -145,7 +158,7 @@ struct OrchestratorSwitcher: View {
       return member.machineSettling ? "Connecting" : "Not reached yet"
     }
     var parts: [String] = []
-    if member.isCoordinator { parts.append("Coordinator") }
+    if member.isCoordinator { parts.append(lead) }
     if member.machineOnline {
       if parts.isEmpty { parts.append("Online") }
     } else if member.machineSettling {

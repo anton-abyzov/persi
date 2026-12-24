@@ -27,15 +27,19 @@ nonisolated enum Elapsed {
   }
 }
 
-/// A project's threads split the way the overview shows them.
+/// A project's threads in the desktop's groups (`CanonicalThreadGroup.ordered`),
+/// in that order, empty groups left out. Every list, chip and count walks
+/// `groups`; none assumes which group comes where.
 nonisolated struct ThreadGroups: Equatable {
-  /// Waiting for an answer, or failed.
-  var needsYou: [ThreadSummary] = []
-  /// Running, or waiting on subagents, CI, a review or a merge.
-  var working: [ThreadSummary] = []
-  var offline: [ThreadSummary] = []
-  var idle: [ThreadSummary] = []
-  var resolved: [ThreadSummary] = []
+  struct Group: Equatable, Identifiable {
+    let group: CanonicalThreadGroup
+    var threads: [ThreadSummary]
+    var id: CanonicalThreadGroup { group }
+    var heading: String { group.heading }
+  }
+
+  /// The groups that hold threads, in the shared order.
+  var groups: [Group] = []
 
   init(_ threads: [ThreadSummary], query: String = "", content: [ThreadContentMatch] = [], now: Date = .now) {
     let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -46,29 +50,24 @@ nonisolated struct ThreadGroups: Equatable {
       if $0.activityAt != $1.activityAt { return $0.activityAt > $1.activityAt }
       return ($0.ref.environmentId, $0.ref.threadId) < ($1.ref.environmentId, $1.ref.threadId)
     }
+    var byGroup: [CanonicalThreadGroup: [ThreadSummary]] = [:]
     for thread in threads.sorted(by: order) where needle.isEmpty || thread.matches(needle) || meant.contains(thread.ref) {
-      if thread.showsMachineOffline {
-        if thread.isResolved { resolved.append(thread) } else { offline.append(thread) }
-      }
-      else if thread.isUnknown {
-        if thread.isResolved { resolved.append(thread) } else { idle.append(thread) }
-      }
-      else if thread.activity == .needsYou { needsYou.append(thread) }
-      else if thread.activity == .working { working.append(thread) }
-      else if thread.waitsOnUser { needsYou.append(thread) }
-      else if thread.isResolved { resolved.append(thread) }
-      else if thread.waitReason != nil { working.append(thread) }
-      else {
-        switch thread.activity {
-        case .needsYou, .failed: needsYou.append(thread)
-        case .working: working.append(thread)
-        case .idle: idle.append(thread)
-        }
-      }
+      byGroup[thread.group, default: []].append(thread)
+    }
+    groups = CanonicalThreadGroup.ordered.compactMap { entry in
+      byGroup[entry.group].map { Group(group: entry.group, threads: $0) }
     }
   }
 
-  var isEmpty: Bool { needsYou.isEmpty && working.isEmpty && offline.isEmpty && idle.isEmpty && resolved.isEmpty }
+  /// One group's threads; empty when it holds none.
+  func threads(in group: CanonicalThreadGroup) -> [ThreadSummary] {
+    groups.first { $0.group == group }?.threads ?? []
+  }
+
+  /// The threads that need the person.
+  var needsYou: [ThreadSummary] { threads(in: .needsYou) }
+
+  var isEmpty: Bool { groups.isEmpty }
 }
 
 /// Drawer search over projects and threads. Typed and spoken queries go

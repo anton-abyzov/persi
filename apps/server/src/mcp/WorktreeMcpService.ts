@@ -31,9 +31,12 @@ import { NARROW_PROJECT_WORKTREE_MESSAGE } from "../project/assistantAccess.ts";
 import { projectKeepsConversationsNarrow } from "../project/assistantNarrowMode.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as VcsStatusBroadcaster from "../vcs/VcsStatusBroadcaster.ts";
+import * as DeclaredRepositories from "../project/DeclaredRepositories.ts";
 import { addRepositoryToThread } from "../project/ThreadRepositories.ts";
 import type { McpInvocationScope, McpThreadInvocationScope } from "./McpInvocationContext.ts";
 import { projectUsesWorktrees } from "./toolkits/project/launchWorkspace.ts";
+import { removeWorktreeOrigin } from "../worktreeOrigin.ts";
+import { recordWorktreeOrigin } from "../worktreeOriginRecord.ts";
 
 export class WorktreeMcpService extends Context.Service<
   WorktreeMcpService,
@@ -78,6 +81,7 @@ const make = Effect.gen(function* () {
   const gitWorkflow = yield* GitWorkflowService.GitWorkflowService;
   const setupScriptRunner = yield* ProjectSetupScriptRunner.ProjectSetupScriptRunner;
   const vcsStatusBroadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
+  const declared = yield* DeclaredRepositories.DeclaredRepositories;
   const fileSystem = yield* Effect.serviceOption(FileSystem.FileSystem);
   const diskSpace = yield* Effect.serviceOption(DiskSpaceMonitor.DiskSpaceMonitor);
 
@@ -92,7 +96,7 @@ const make = Effect.gen(function* () {
       ? Effect.fail(
           failure(
             "thread_credential_required",
-            "Worktree handoff and status act as the calling SpecWithCode thread, so they need an agent running inside SpecWithCode.",
+            "Worktree handoff and status act as the calling Persi thread, so they need an agent running inside Persi.",
           ),
         )
       : Effect.succeed(scope as McpThreadInvocationScope);
@@ -205,7 +209,7 @@ const make = Effect.gen(function* () {
     if (!projectUsesWorktrees(resolveProjectSettings(settings, project.id, project))) {
       return yield* failure(
         "invalid_request",
-        "Use worktrees is off for this project, so this thread cannot move into a new worktree. Keep working in the project folder and create or switch to your branch there; for a separate worktree the user can turn on Use worktrees in the project's settings (in SpecWithCode, with the one-click button the thread shows), then call this again.",
+        "Use worktrees is off for this project, so this thread cannot move into a new worktree. Keep working in the project folder and create or switch to your branch there; for a separate worktree the user can turn on Use worktrees in the project's settings (in Persi, with the one-click button the thread shows), then call this again.",
       );
     }
 
@@ -322,6 +326,23 @@ const make = Effect.gen(function* () {
             .pipe(asOperationFailed("Unable to create the worktree")),
         );
         const worktreePath = worktree.worktree.path;
+        // Which repository a folder in Persi's worktrees directory came from,
+        // for restore after it is gone; a path the caller chose is its own.
+        if (input.path === undefined && Option.isSome(fileSystem))
+          yield* fileSystem.value.exists(worktreePath).pipe(
+            Effect.flatMap((made) =>
+              made
+                ? recordWorktreeOrigin(
+                    worktreePath,
+                    { repository: projectCwd, branch: worktree.worktree.refName, baseRef },
+                    { replace: true },
+                  )
+                : Effect.void,
+            ),
+            Effect.provideService(FileSystem.FileSystem, fileSystem.value),
+            Effect.provideService(Path.Path, path),
+            Effect.ignore,
+          );
 
         // Shared shape for "the handoff already succeeded, so report the failure
         // in the result instead of failing the call" (continuation, setup script).
@@ -348,6 +369,15 @@ const make = Effect.gen(function* () {
                   force: true,
                 }),
               ),
+            ),
+            Effect.andThen(
+              Option.isSome(fileSystem)
+                ? removeWorktreeOrigin(worktreePath).pipe(
+                    Effect.provideService(FileSystem.FileSystem, fileSystem.value),
+                    Effect.provideService(Path.Path, path),
+                    Effect.ignore,
+                  )
+                : Effect.void,
             ),
           ),
         ).pipe(Effect.ignoreCause({ log: true }));
@@ -582,6 +612,8 @@ const make = Effect.gen(function* () {
       submodules: resolved.settings.worktreeSubmodules,
       storage,
       addedBy: "agent",
+      declared,
+      projectId: project.id,
     }).pipe(
       Effect.provideService(FileSystem.FileSystem, fileSystem.value),
       Effect.provideService(Path.Path, path),
@@ -624,6 +656,7 @@ export const layer: Layer.Layer<
   WorktreeMcpService,
   never,
   | Crypto.Crypto
+  | DeclaredRepositories.DeclaredRepositories
   | Path.Path
   | ThreadManagementService.ThreadManagementService
   | ProjectService.ProjectService

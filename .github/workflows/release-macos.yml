@@ -1,7 +1,7 @@
 name: Release macOS
 run-name: Release macOS ${{ inputs.version || 'next' }}${{ inputs.resume && ' (resume)' || '' }}${{ inputs.requested_by && format(' · {0}', inputs.requested_by) || '' }}
 
-# One-button SpecWithCode release on a Mac runner: scripts/release/release.sh --ci, the same
+# One-button Persi release on a Mac runner: scripts/release/release.sh --ci, the same
 # stages the M4 runs (stage 1, server suite, signed and notarized build, bundle, plan, drafts,
 # both feeds, merge) minus the fleet rollout and the desktop swap. The hosts' update agents
 # install the release from the public feed on their next hourly check; on the M4,
@@ -37,7 +37,7 @@ run-name: Release macOS ${{ inputs.version || 'next' }}${{ inputs.resume && ' (r
 #
 # Repository variables (public identifiers; optional): STUDIO_CLERK_PUBLISHABLE_KEY,
 # STUDIO_CLERK_JWT_TEMPLATE, STUDIO_CLERK_CLI_OAUTH_CLIENT_ID, STUDIO_RELAY_URL. With all four
-# set the release ships SpecWithCode Connect on; otherwise it builds without it
+# set the release ships Persi Connect on; otherwise it builds without it
 # (docs/operations/connect-launch.md).
 
 on:
@@ -91,6 +91,7 @@ jobs:
       version: ${{ steps.plan.outputs.version }}
       resume: ${{ steps.plan.outputs.resume }}
       mode: ${{ steps.plan.outputs.mode }}
+      latest: ${{ steps.plan.outputs.latest }}
     steps:
       - name: Checkout the release scripts
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -112,7 +113,7 @@ jobs:
           python3 -B scripts/release/release_plan.py "${args[@]}"
 
   release:
-    name: Release SpecWithCode ${{ needs.plan.outputs.version }}
+    name: Release Persi ${{ needs.plan.outputs.version }}
     needs: [plan]
     if: ${{ needs.plan.outputs.action == 'release' }}
     runs-on: ${{ vars.RELEASE_MACOS_RUNNER || 'swc-release' }}
@@ -180,6 +181,7 @@ jobs:
         id: attempt
         env:
           PLAN_RESUME: ${{ needs.plan.outputs.resume }}
+          PLAN_MINOR_BASE: ${{ needs.plan.outputs.mode == 'minor' && needs.plan.outputs.latest || '' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -232,7 +234,9 @@ jobs:
         uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
         with:
           toolchain: stable
-          targets: aarch64-apple-darwin
+          # The Linux targets are the static resource monitor each Linux service archive carries
+          # (scripts/studio-fleet/resource-monitor-helper.mjs), linked here with Rust's own linker.
+          targets: aarch64-apple-darwin, x86_64-unknown-linux-musl, aarch64-unknown-linux-musl
 
       # Everything release.sh reads from outside the repository, written mode 600 under the
       # runner's temp folder and removed by the last step.
@@ -350,6 +354,7 @@ jobs:
       contents: read
     steps:
       - name: Start the Windows and Linux build
+        id: windows_linux
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.plan.outputs.version }}
@@ -369,10 +374,13 @@ jobs:
             echo "v$VERSION is not published; nothing to build for Windows and Linux"
             exit 0
           fi
+          if [ -n "${GITHUB_OUTPUT:-}" ]; then
+            echo "published=true" >> "$GITHUB_OUTPUT"
+          fi
           # Match this version's own run by title (release-windows-linux.yml's run-name), not by
           # time: release runs overlap, and a build dispatched for another version while this one
           # ran made 1.0.265 skip its own. With RELEASE_WINDOWS_LINUX_ON_PUBLISH on, the release
-          # event's run (titled with the release name, "SpecWithCode X.Y.Z") counts too. Only a run
+          # event's run (titled with the release name, "Persi X.Y.Z") counts too. Only a run
           # still going or one that succeeded counts; a failed, cancelled, timed-out, skipped or
           # never-started one leaves the version to build again.
           started="$(gh run list -R "$GITHUB_REPOSITORY" --workflow release-windows-linux.yml \
@@ -385,6 +393,18 @@ jobs:
           gh workflow run release-windows-linux.yml -R "$GITHUB_REPOSITORY" \
             -f version="$VERSION" -f dry_run=false
           echo "Started the Windows and Linux build for $VERSION"
+
+      # Each platform is released on its own (docs/studio/release-train.md): the macOS files are
+      # signed, notarized, checked and published now, so Release train can make the build Latest
+      # with Windows and Linux pending, without waiting for their attach or the hourly run. Never a
+      # reason to fail the release: the train also runs hourly and after the attach.
+      - name: Ask for the promotion to Latest
+        if: steps.windows_linux.outputs.published == 'true' && contains(fromJSON('["anton-abyzov/persi","anton-abyzov/specwithcode"]'), github.repository)
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: gh workflow run release-train.yml -R "$GITHUB_REPOSITORY" --ref main
 
   # Provenance for the published macOS files, while the repository is public.
   attest_macos:

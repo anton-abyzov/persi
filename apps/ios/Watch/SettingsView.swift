@@ -24,6 +24,8 @@ struct SettingsView: View {
           }
           .accessibilityIdentifier("watch-voice")
         }
+        NavigationLink("Sound check") { WatchSoundCheck() }
+        NavigationLink("Record a memo") { MemoView() }
         Section("Talk to") {
           if store.snapshot.coordinators.isEmpty {
             Text(store.snapshot.emptyReason ?? "No project to talk to yet.").font(.footnote).foregroundStyle(WatchTheme.muted)
@@ -41,7 +43,7 @@ struct SettingsView: View {
                 }
                 Spacer()
                 if coordinator.id == store.coordinator?.id {
-                  Image(systemName: "checkmark").foregroundStyle(WatchTheme.iris)
+                  Image(systemName: "checkmark").foregroundStyle(WatchTheme.gold)
                 }
               }
             }
@@ -68,7 +70,9 @@ struct SettingsView: View {
           Label(store.phoneAnswered ? "iPhone connected" : PhoneLinkCopy.looking, systemImage: store.phoneAnswered ? "iphone" : "iphone.slash")
             .foregroundStyle(store.phoneAnswered ? WatchTheme.pass : WatchTheme.warn)
           Label(machines, systemImage: "desktopcomputer")
-          Text("The watch works through SpecWithCode on your iPhone and keeps no sign-in of its own.")
+          Text(store.snapshot.machinesOnline == 0
+               ? "Live Talk needs one Mac running Persi. When your iPhone is locked, voice can connect separately. Sound check only needs your iPhone."
+               : "The watch works through Persi on your iPhone and keeps no sign-in of its own.")
             .font(.caption2)
             .foregroundStyle(WatchTheme.muted)
         }
@@ -119,7 +123,7 @@ struct VoicePickerView: View {
                   }
                   Spacer()
                   if voice.id == store.snapshot.voiceId {
-                    Image(systemName: "checkmark").foregroundStyle(WatchTheme.iris)
+                    Image(systemName: "checkmark").foregroundStyle(WatchTheme.gold)
                   }
                 }
               }

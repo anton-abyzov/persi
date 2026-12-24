@@ -1,15 +1,14 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { englishPhrase } from "~/i18n";
 import {
+  type AdminAccountsView,
   adminFilterParams,
   parseAdminAccountsView,
+  QUICK_FILTERS,
+  quickFiltersOn,
   readDates,
   readRange,
-  viewChips,
-  viewFilters,
-  viewWith,
-  viewWithoutFilters,
+  withQuickFilters,
   writeRange,
 } from "./ConnectAdminFilters.logic";
 
@@ -94,30 +93,38 @@ describe("the Accounts view in the URL", () => {
     expect(params.firstSeenFrom).toBe(new Date(2026, 11, 1).toISOString());
     expect(params.firstSeenBefore).toBe(new Date(2026, 11, 9).toISOString());
   });
+});
 
-  it("names each filter as a chip and clears filters but keeps the sort", () => {
-    const view = parseAdminAccountsView({
-      seen: "7d",
-      machines: "2-",
-      founder: "yes",
-      plan: "free",
-      by: "machines",
+describe("the quick filters", () => {
+  it("are values the URL keeps and the relay reads", () => {
+    for (const quick of QUICK_FILTERS) {
+      const view = { [quick.field]: quick.value };
+      expect(parseAdminAccountsView(view)).toEqual(view);
+      expect(Object.keys(adminFilterParams(view, NOW)).length).toBeGreaterThan(0);
+    }
+    expect(adminFilterParams({ machines: "2-", phones: "1-" }, NOW)).toMatchObject({
+      machinesMin: "2",
+      phonesMin: "1",
     });
-    expect(viewChips(englishPhrase, view, (date) => date).map((chip) => chip.label)).toEqual([
-      "Machines: 2 or more",
-      "Founders only",
-      "Plan: Free plan",
-      "Last seen: last 7 days",
+  });
+
+  it("are on only for their exact value", () => {
+    expect(quickFiltersOn({ machines: "2-", seen: "7d", plan: "free" })).toEqual([
+      "machines",
+      "seen",
     ]);
-    expect(
-      viewChips(englishPhrase, { founder: "3-9", limit: "-5" }, (date) => date).map(
-        (chip) => chip.label,
-      ),
-    ).toEqual(["Founder: #3 to #9", "Machine limit: at most 5"]);
-    expect(viewFilters(view)).toBe(true);
-    expect(viewWithoutFilters(view)).toEqual({ by: "machines" });
-    expect(viewFilters(viewWithoutFilters(view))).toBe(false);
-    expect(viewWith(view, "machines", undefined).machines).toBeUndefined();
-    expect(viewWith({}, "phones", "1-").phones).toBe("1-");
+    expect(quickFiltersOn({ machines: "3-", seen: "30d", founder: "no" })).toEqual([]);
+  });
+
+  it("turn on and off without touching other filters or a custom value", () => {
+    const view: AdminAccountsView = { plan: "free", machines: "3-", by: "machines" };
+    // Turning one on keeps a custom value of another field.
+    expect(withQuickFilters(view, ["founder"])).toEqual({ ...view, founder: "yes" });
+    // Turning off a quick filter that is not on leaves the custom value alone.
+    expect(withQuickFilters(view, [])).toEqual(view);
+    // Pressing a quick filter replaces a custom value of the same field.
+    expect(withQuickFilters(view, ["machines"])).toEqual({ ...view, machines: "2-" });
+    expect(withQuickFilters({ founder: "1-50" }, ["founder"])).toEqual({ founder: "yes" });
+    expect(withQuickFilters({ seen: "7d", joined: "7d" }, ["joined"])).toEqual({ joined: "7d" });
   });
 });

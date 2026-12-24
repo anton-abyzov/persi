@@ -10,6 +10,10 @@ import {
 } from "lucide-react";
 import { scopeProjectRef } from "@specweave-studio/client-runtime/environment";
 import {
+  isAbsoluteHostPath,
+  parentDirectoryForAssetCwd,
+} from "@specweave-studio/client-runtime/media-source";
+import {
   Fragment,
   lazy,
   type ReactNode,
@@ -22,6 +26,7 @@ import {
 import { createPortal } from "react-dom";
 
 import { useProject, useThreadShell } from "../state/entities";
+import { reportedFrameEscape, shellFrameEscape } from "./frameEscape";
 import {
   InViewerOverlay,
   threadOwnerKey,
@@ -141,12 +146,19 @@ function useEscapeCloses(active: ViewerOverlayEntry | null, close: (key: string)
   const key = active?.key ?? null;
   useEffect(() => {
     if (key === null) return;
+    // A link target steps back to the viewer first, as Back does.
+    const stepBack = () => {
+      const store = useViewerOverlayStore.getState();
+      if (store.linked !== null) store.closeLinked();
+      else close(key);
+    };
+    const overlayElement = () => document.querySelector("[data-viewer-overlay]");
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.isComposing || event.defaultPrevented) return;
       // A modified Escape is a shortcut, such as stopping the thread.
       if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
       const target = event.target;
-      const overlay = document.querySelector("[data-viewer-overlay]");
+      const overlay = overlayElement();
       // Focus elsewhere (the page behind, a menu portaled out) keeps the key,
       // unless it is the page's body: then the overlay is what is in front.
       if (
@@ -159,13 +171,25 @@ function useEscapeCloses(active: ViewerOverlayEntry | null, close: (key: string)
       if (escapeIsTaken(target)) return;
       event.preventDefault();
       event.stopPropagation();
-      // A link target steps back to the viewer first, as Back does.
-      const store = useViewerOverlayStore.getState();
-      if (store.linked !== null) store.closeLinked();
-      else close(key);
+      stepBack();
     };
+    // A page in a frame (a whiteboard, an HTML file, a render) keeps its keys:
+    // it reports an Escape nothing in it used, and that steps back the same way.
+    const onMessage = (event: MessageEvent) => {
+      if (reportedFrameEscape(event, overlayElement()) !== null) stepBack();
+    };
+    // A PDF reports nothing: the desktop window sends every Escape, and only
+    // one pressed while focus is in the PDF is the viewer's.
+    const stopShellEscape = window.desktopBridge?.onFrameEscape?.(() => {
+      if (shellFrameEscape(overlayElement()) !== null) stepBack();
+    });
     window.addEventListener("keydown", onKeyDown, true);
-    return () => window.removeEventListener("keydown", onKeyDown, true);
+    window.addEventListener("message", onMessage);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown, true);
+      window.removeEventListener("message", onMessage);
+      stopShellEscape?.();
+    };
   }, [close, key]);
 }
 
@@ -181,9 +205,11 @@ function crumbLabel(crumb: ViewerCrumb, source: string | null): string {
  */
 function OverlayHeader(props: {
   readonly entry: ViewerOverlayEntry;
-  /** A link target in the viewer's place: the header names it and Back returns to the viewer. */
+  /** A link target in the viewer's place: the header names it and Back returns one level. */
   readonly linked: ViewerLinkTarget | null;
+  readonly linkedHistory: ReadonlyArray<ViewerLinkTarget>;
   readonly onCloseLinked: () => void;
+  readonly onPopLinkedTo: (depth: number) => void;
   readonly showThreadToggle: boolean;
   readonly threadCollapsed: boolean;
   readonly onThreadCollapsedChange: (collapsed: boolean) => void;
@@ -191,17 +217,27 @@ function OverlayHeader(props: {
   readonly setLinkedActionsSlot: (element: HTMLElement | null) => void;
   readonly onClose: () => void;
 }) {
-  const { linked } = props;
+  const { linked, linkedHistory } = props;
   const linkedHeader = linked ? viewerLinkHeader(linked) : null;
+  const priorLinkedCrumbs = linkedHistory.slice(0, -1).map((target) => {
+    const h = viewerLinkHeader(target);
+    return { kind: h.kind, title: h.title };
+  });
+  const baseTrailLength = props.entry.trail.length;
   const entry: ViewerOverlayEntry = linkedHeader
     ? {
         ...props.entry,
         tone: null,
         ...linkedHeader,
-        trail: [...props.entry.trail, { kind: props.entry.kind, title: props.entry.title }],
+        trail: [
+          ...props.entry.trail,
+          { kind: props.entry.kind, title: props.entry.title },
+          ...priorLinkedCrumbs,
+        ],
         onBack: props.onCloseLinked,
       }
     : props.entry;
+  const stackDepth = 1 + entry.trail.length;
   const shell = useThreadShell(entry.threadRef);
   const source = entry.threadRef
     ? isCoordinator(entry.threadRef)
@@ -232,14 +268,29 @@ function OverlayHeader(props: {
               <span className="truncate">{source}</span>
             </li>
           ) : null}
-          {entry.trail.map((crumb, index) => (
-            <Fragment key={`${index}:${crumb.kind}:${crumb.title}`}>
-              <li className="viewer-overlay-crumb" data-crumb="trail">
-                <ChevronRightIcon aria-hidden className="viewer-overlay-crumb-sep" />
-                <span className="truncate">{crumbLabel(crumb, source)}</span>
-              </li>
-            </Fragment>
-          ))}
+          {entry.trail.map((crumb, index) => {
+            const linkedDepth = linkedHeader ? index - baseTrailLength : -1;
+            const canJump = linkedHeader !== null && linkedDepth >= 0;
+            const label = crumbLabel(crumb, source);
+            return (
+              <Fragment key={`${index}:${crumb.kind}:${crumb.title}`}>
+                <li className="viewer-overlay-crumb" data-crumb="trail">
+                  <ChevronRightIcon aria-hidden className="viewer-overlay-crumb-sep" />
+                  {canJump ? (
+                    <button
+                      type="button"
+                      className="viewer-overlay-crumb-btn truncate"
+                      onClick={() => props.onPopLinkedTo(linkedDepth)}
+                    >
+                      {label}
+                    </button>
+                  ) : (
+                    <span className="truncate">{label}</span>
+                  )}
+                </li>
+              </Fragment>
+            );
+          })}
           <li className="viewer-overlay-crumb" data-crumb="current" aria-current="page">
             {source || entry.trail.length > 0 ? (
               <ChevronRightIcon aria-hidden className="viewer-overlay-crumb-sep" />
@@ -264,6 +315,15 @@ function OverlayHeader(props: {
           </li>
         </ol>
       </nav>
+      {stackDepth > 1 ? (
+        <span
+          className="viewer-overlay-depth"
+          data-viewer-depth={stackDepth}
+          aria-label={`Viewing level ${stackDepth} in overlay history`}
+        >
+          {stackDepth} levels
+        </span>
+      ) : null}
       {entry.detail ? <span className="viewer-overlay-detail">{entry.detail}</span> : null}
       {/* The viewer's actions stay mounted while a link target is in front, out of sight. */}
       <div ref={props.setActionsSlot} className="viewer-overlay-actions" hidden={linked !== null} />
@@ -355,7 +415,13 @@ function closeFocusedFile() {
 function FocusedFileActions(props: { readonly file: ViewerFileTarget }) {
   const { file } = props;
   const beside = useFileReaderPlacement(file.threadRef) === "beside";
-  const read = useProjectFileQuery(file.environmentId, file.cwd, file.path);
+  const readCwd =
+    file.cwd.trim() !== ""
+      ? file.cwd
+      : isAbsoluteHostPath(file.path)
+        ? parentDirectoryForAssetCwd(file.path)
+        : "";
+  const read = useProjectFileQuery(file.environmentId, readCwd, readCwd === "" ? null : file.path);
   if (read.error !== null && (read.data?.contents ?? null) === null && mayBeMissing(read.readError))
     return null;
   return (
@@ -373,16 +439,18 @@ function FocusedFileActions(props: { readonly file: ViewerFileTarget }) {
           {file.revealLabel ?? "Reveal"}
         </Button>
       ) : null}
-      <Button
-        type="button"
-        size="xs"
-        variant="ghost"
-        onClick={moveFocusedFileToPanel}
-        data-focused-file-move=""
-      >
-        <PanelRightOpenIcon aria-hidden />
-        {beside ? "Open beside" : "Open in panel"}
-      </Button>
+      {file.threadRef ? (
+        <Button
+          type="button"
+          size="xs"
+          variant="ghost"
+          onClick={moveFocusedFileToPanel}
+          data-focused-file-move=""
+        >
+          <PanelRightOpenIcon aria-hidden />
+          {beside ? "Open beside" : "Open in panel"}
+        </Button>
+      ) : null}
     </>
   );
 }
@@ -400,7 +468,7 @@ export function FocusedFileViewer(): ReactNode {
   // Everything the link knew, with the thread's folder for a link that had none.
   const target = useMemo<Extract<ViewerLinkTarget, { kind: "file" }> | null>(
     () =>
-      focused !== null && threadRef !== null
+      focused !== null
         ? { kind: "file", file: { ...focused, threadRef, cwd: focused.cwd || cwd || "" } }
         : null,
     [cwd, focused, threadRef],
@@ -456,7 +524,10 @@ function ViewerOverlayDialog(props: {
   const setCollapsed = useViewerOverlayStore((state) => state.setThreadCollapsed);
   const setThreadComposerSlot = useViewerOverlayStore((state) => state.setThreadComposerSlot);
   const linked = useViewerOverlayStore((state) => state.linked);
+  const linkedHistory = useViewerOverlayStore((state) => state.linkedHistory);
   const closeLinked = useViewerOverlayStore((state) => state.closeLinked);
+  const popLinkedTo = useViewerOverlayStore((state) => state.popLinkedTo);
+  const clearLinked = useViewerOverlayStore((state) => state.clearLinked);
   const [linkedActions, setLinkedActions] = useState<HTMLElement | null>(null);
   const contentRef = useRef<HTMLDivElement | null>(null);
   const open = active !== null;
@@ -507,7 +578,9 @@ function ViewerOverlayDialog(props: {
           <OverlayHeader
             entry={active}
             linked={linked}
+            linkedHistory={linkedHistory}
             onCloseLinked={closeLinked}
+            onPopLinkedTo={popLinkedTo}
             showThreadToggle={hasThread}
             threadCollapsed={collapsed}
             onThreadCollapsedChange={setCollapsed}
@@ -555,7 +628,7 @@ function ViewerOverlayDialog(props: {
                       return;
                     }
                     // The picked artifact replaces whatever a link opened in front.
-                    useViewerOverlayStore.setState({ linked: null, linkedFrom: null });
+                    clearLinked();
                     setPicked(key);
                   }}
                 />

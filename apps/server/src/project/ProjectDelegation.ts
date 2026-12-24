@@ -6,6 +6,7 @@ import type {
   ServerSettings,
   ThreadId,
 } from "@specweave-studio/contracts";
+import { isProjectCoordinatorThreadId } from "@specweave-studio/contracts";
 import { isHeldSource, withTrackRowOptions } from "@specweave-studio/shared/modelTracks";
 import { resolveProjectSettings } from "@specweave-studio/shared/projectSettings";
 import { liveQuotaBoosts } from "@specweave-studio/shared/quotaBoost";
@@ -156,6 +157,21 @@ export function projectLimitRule(
   const resolved = resolveProjectSettings(settings, project.id, project).settings;
   const model = projectWorkerModel(settings, project);
   return model === null ? resolved : { ...resolved, defaultModelSelection: model };
+}
+
+/**
+ * `projectLimitRule` for one thread: the project's coordinator falls back
+ * along Daily and never onto a Complex-only model (1997).
+ */
+export function threadLimitRule(
+  settings: ServerSettings,
+  project: Pick<Project, "id" | "defaultModelSelection" | "workspaceSettings">,
+  threadId: string,
+): ServerSettings & { readonly coordinatorThread?: boolean } {
+  const rule = projectLimitRule(settings, project);
+  return isProjectCoordinatorThreadId(threadId, project)
+    ? { ...rule, coordinatorThread: true }
+    : rule;
 }
 
 /**

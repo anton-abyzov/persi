@@ -47,6 +47,7 @@ import {
   resolveCopilotHome,
 } from "../copilotUsageLimits.ts";
 import { mergeProviderInstanceEnvironment } from "../ProviderInstanceEnvironment.ts";
+import { withCopilotPersonalSkillDirsFor } from "../acp/CopilotPersonalSkillDirs.ts";
 import {
   defaultProviderContinuationIdentity,
   type ProviderDriver,
@@ -56,7 +57,10 @@ import { providerModelsFromSettings } from "../providerSnapshot.ts";
 import { withRegistryAvailableVersion } from "../acp/AcpRegistryAvailableVersion.ts";
 import { mergeSessionModelsIntoCatalog } from "../acp/AcpSessionModelMerge.ts";
 import { readGeminiAuthSource, withGeminiAuthSource } from "../acp/GeminiAuthSource.ts";
+import { withGeminiVertexTarget } from "../acp/GeminiVertexTarget.ts";
+import { suspendedProject } from "../providerAccountRefusal.ts";
 import {
+  clearCopilotAccountPin,
   readCopilotAccountPinState,
   readCopilotProbeEnvironment,
   withCopilotAccountWarning,
@@ -92,6 +96,14 @@ import * as AcpRegistryRuntimeCoordinator from "../acp/AcpRegistryRuntimeCoordin
 import * as AcpRegistryAuth from "../acp/AcpRegistryAuth.ts";
 import * as AcpRegistryAuthenticationState from "../acp/AcpRegistryAuthenticationState.ts";
 import {
+  makeGeminiAuthScope,
+  saveAcpRegistryCredential,
+  withAcpSignInCapabilities,
+  withSignedOutRecord,
+} from "../acp/AcpRegistryCredentialSettings.ts";
+import * as AcpSignedOutRecord from "../acp/AcpSignedOutRecord.ts";
+import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
+import {
   EMPTY_GEMINI_API_MODEL_CACHE,
   fetchGeminiApiModels,
   geminiApiKeyForInstance,
@@ -99,6 +111,8 @@ import {
   type GeminiApiListedModel,
   type GeminiApiModelCache,
 } from "../acp/GeminiApiModelCatalog.ts";
+import { GEMINI_UNLISTED_MODELS } from "../acp/GeminiMultimodalToolUse.ts";
+import { geminiCliSkillsForCwd } from "../acp/GeminiCliSkills.ts";
 
 const DRIVER_KIND = ProviderDriverKind.make("acpRegistry");
 const decodeSettings = Schema.decodeSync(AcpRegistrySettings);
@@ -130,21 +144,13 @@ const makeUnsupportedTextGeneration = (): TextGeneration["Service"] => {
 };
 
 /**
- * Official Cloud coding models accepted by Gemini CLI's unrestricted
- * session/set_model, but missing from its bundled catalog (0.68 and 0.70).
- * Google Cloud's Gemini 4 guide and publisher metadata confirm these IDs.
- * This is model existence, not the selected account's inference entitlement.
- * Keep the CLI/API-key catalog first and preserve its names and ordering.
+ * Models an agent accepts but does not list itself. Keep the CLI/API-key
+ * catalog first and preserve its names and ordering.
  */
 const UNLISTED_AGENT_MODELS: Readonly<
   Record<string, ReadonlyArray<{ readonly id: string; readonly name: string }>>
 > = {
-  gemini: [
-    { id: "gemini-4-argon", name: "Gemini 4 Argon" },
-    { id: "gemini-4-carbon", name: "Gemini 4 Carbon" },
-    { id: "gemini-4-neon", name: "Gemini 4 Neon" },
-    { id: "gemini-4-hydrogen", name: "Gemini 4 Hydrogen" },
-  ],
+  gemini: GEMINI_UNLISTED_MODELS,
 };
 
 const GEMINI_CATALOG_ACCESS_NOTE =
@@ -223,51 +229,6 @@ function retainedVersionMessage(
     ? `${running} is running; the ACP Registry lists ${availableVersion}.`
     : `${running} is running; ${availableVersion} is available. Use Install / update agent in Settings → Providers.`;
 }
-
-/**
- * Stores an API key accepted at sign-in as a secret environment variable on
- * this instance, so later sessions on this machine read it. The settings
- * service moves sensitive values into the machine's secret store.
- */
-export const saveAcpRegistryCredential = (
-  serverSettings: ServerSettings.ServerSettingsService["Service"],
-  instanceId: ProviderInstance["instanceId"],
-  credential: AcpRegistryAuth.AcpRegistryCredential,
-): Effect.Effect<void, ProviderSetupError> => {
-  const saveFailed = new ProviderSetupError({
-    instanceId,
-    operation: "save",
-    detail: credential.keepEnvironment
-      ? `Signed in with the ${credential.envName} already set on this machine, but the sign-in method could not be saved. Sign in again so later sessions use it.`
-      : "The API key worked but could not be saved on this machine. The agent here now expects an API key: sign in again to save it, or choose another sign-in method.",
-  });
-  return Effect.gen(function* () {
-    const settings = yield* serverSettings.getSettings;
-    const instance = settings.providerInstances[instanceId];
-    if (!instance) return yield* saveFailed;
-    const config =
-      instance.config !== null && typeof instance.config === "object"
-        ? (instance.config as Record<string, unknown>)
-        : {};
-    yield* serverSettings.updateProviderInstance({
-      operation: "upsert",
-      instanceId,
-      instance: {
-        ...instance,
-        environment: credential.keepEnvironment
-          ? (instance.environment ?? [])
-          : [
-              ...(instance.environment ?? []).filter(
-                (variable) => variable.name !== credential.envName,
-              ),
-              { name: credential.envName, value: credential.value, sensitive: true },
-            ],
-        config: { ...config, authMethodId: credential.authMethodId },
-      },
-    });
-    // Settings errors can carry the written snapshot, so the cause is dropped.
-  }).pipe(Effect.mapError(() => saveFailed));
-};
 
 /**
  * The command a person installed and named for this agent, when it runs from
@@ -522,7 +483,7 @@ const buildInitialAcpRegistrySnapshot = Effect.fn("AcpRegistryDriver.buildInitia
       auth: { status: "unknown" },
       message: input.settings.enabled
         ? "Checking ACP Registry agent readiness..."
-        : "ACP Registry is disabled in SpecWithCode settings.",
+        : "ACP Registry is disabled in Persi settings.",
     });
   },
 );
@@ -571,7 +532,7 @@ export function buildCheckedAcpRegistrySnapshot(
           ? `Sign in in provider settings using "${advertisedAuthMethod.name}". The login terminal runs on this environment.`
           : advertisedAuthMethod.type === "env_var" &&
               (advertisedAuthMethod.envVarNames?.length ?? 0) > 0
-            ? `Set ${advertisedAuthMethod.envVarNames!.join(", ")} under this instance's environment variables in provider settings. SpecWithCode will detect it on the next provider refresh.`
+            ? `Set ${advertisedAuthMethod.envVarNames!.join(", ")} under this instance's environment variables in provider settings. Persi will detect it on the next provider refresh.`
             : `Sign in in provider settings using "${advertisedAuthMethod.name}".`
       : undefined;
   return withRegistryAvailableVersion(
@@ -606,6 +567,9 @@ export function buildCheckedAcpRegistrySnapshot(
                 ? {}
                 : { action: input.probeError.authAction }),
               ...(refusal === undefined ? {} : { refusal }),
+              ...(refusal === "project_suspended" && suspendedProject(input.probeError.cause)
+                ? { suspendedProject: suspendedProject(input.probeError.cause)! }
+                : {}),
             }
           : { status: "unknown" },
       ...(input.probeError
@@ -631,7 +595,9 @@ export const checkAcpRegistryProviderStatus = Effect.fn("AcpRegistryDriver.check
       return yield* buildInitialAcpRegistrySnapshot(input);
     }
     const catalog = yield* AcpRegistrySupport.AcpRegistryCatalog;
-    const inspected = yield* Effect.result(catalog.inspect(input.settings, input.environment));
+    const inspected = yield* Effect.result(
+      catalog.inspect(input.settings, input.environment, { refreshIfStale: true }),
+    );
     if (Result.isFailure(inspected)) {
       return buildCheckedAcpRegistrySnapshot({
         ...input,
@@ -680,10 +646,20 @@ export const checkAcpRegistryProviderStatus = Effect.fn("AcpRegistryDriver.check
  */
 export function withLastProbedSignOut(
   placeholder: ServerProvider,
-  lastProbedAuth: ServerProvider["auth"]["status"] | null,
+  lastProbedAuth: ServerProvider["auth"] | null,
 ): ServerProvider {
-  return placeholder.auth.status === "unknown" && lastProbedAuth === "unauthenticated"
-    ? { ...placeholder, auth: { ...placeholder.auth, status: "unauthenticated" } }
+  return placeholder.auth.status === "unknown" && lastProbedAuth?.status === "unauthenticated"
+    ? {
+        ...placeholder,
+        auth: {
+          ...placeholder.auth,
+          status: "unauthenticated",
+          ...(lastProbedAuth.refusal ? { refusal: lastProbedAuth.refusal } : {}),
+          ...(lastProbedAuth.suspendedProject
+            ? { suspendedProject: lastProbedAuth.suspendedProject }
+            : {}),
+        },
+      }
     : placeholder;
 }
 
@@ -803,7 +779,10 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
         continuationKey: continuationIdentity.continuationKey,
       };
       const effectiveConfig = { ...config, enabled } satisfies AcpRegistrySettings;
-      const processEnvironment = mergeProviderInstanceEnvironment(environment, hostEnvironment);
+      const processEnvironment = withCopilotPersonalSkillDirsFor(
+        effectiveConfig,
+        mergeProviderInstanceEnvironment(environment, hostEnvironment),
+      );
       const orchestrationAdapter = yield* AcpRegistryAdapterV2Driver.create({
         instanceId,
         displayName,
@@ -836,6 +815,28 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
           processEnvironment,
         });
       const isCopilotInstance = readsCopilotUsage(effectiveConfig);
+      const signedOutRecord = { cacheDir: serverConfig.providerStatusCacheDir, instanceId };
+      const withRecordServices = <A, E>(
+        effect: Effect.Effect<A, E, FileSystem.FileSystem | Path.Path | Crypto.Crypto>,
+      ) =>
+        effect.pipe(
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+          Effect.provideService(Path.Path, path),
+          Effect.provideService(Crypto.Crypto, crypto),
+        );
+      // Gemini CLI has no ACP logout, so sign-out and Change account are the app's own.
+      const geminiScope =
+        effectiveConfig.source !== "local" && effectiveConfig.agentId === "gemini"
+          ? makeGeminiAuthScope({
+              serverSettings,
+              secrets: yield* Effect.serviceOption(ServerSecretStore.ServerSecretStore),
+              instanceId,
+              instanceEnvironment: environment ?? [],
+              processEnvironment,
+              stateDir: serverConfig.stateDir,
+              join: (...segments) => path.join(...segments),
+            })
+          : undefined;
       // Gemini CLI on a Gemini API key: the key's own model list, read at most
       // once per probe window, adds models the CLI release does not list yet.
       const geminiApiKey = geminiApiKeyForInstance(effectiveConfig, processEnvironment);
@@ -925,18 +926,31 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
       const withLiveRuntimeState = (input: ServerProvider) =>
         Effect.gen(function* () {
           if (input.auth.status === "unauthenticated") yield* confirmedAuthentication.set(false);
-          const confirmed =
-            input.enabled &&
-            input.installed &&
-            input.auth.status === "unknown" &&
-            (yield* confirmedAuthentication.get)
+          // Signed out in the app stays signed out, even while shared credentials still work.
+          const confirmed = (yield* withRecordServices(
+            AcpSignedOutRecord.isSignedOut(signedOutRecord),
+          ))
+            ? withSignedOutRecord(input, "this machine")
+            : input.enabled &&
+                input.installed &&
+                input.auth.status === "unknown" &&
+                (yield* confirmedAuthentication.get)
               ? { ...input, auth: { ...input.auth, status: "authenticated" as const } }
               : input;
-          const provider = isCopilotInstance
-            ? withCopilotLogin(confirmed, yield* Ref.get(copilotLogin))
-            : effectiveConfig.agentId === "gemini" && confirmed.auth.status !== "unauthenticated"
-              ? withGeminiAuthSource(confirmed, readGeminiAuthSource(processEnvironment))
-              : confirmed;
+          const provider = withAcpSignInCapabilities(
+            isCopilotInstance
+              ? withCopilotLogin(confirmed, yield* Ref.get(copilotLogin))
+              : effectiveConfig.agentId === "gemini"
+                ? withGeminiVertexTarget(
+                    confirmed.auth.status === "unauthenticated"
+                      ? confirmed
+                      : withGeminiAuthSource(confirmed, readGeminiAuthSource(processEnvironment)),
+                    { instanceEnvironment: environment ?? [], processEnvironment },
+                  )
+                : confirmed,
+            geminiScope,
+            effectiveConfig.authMethodId,
+          );
           return yield* Option.isNone(runtimeCoordinator)
             ? Effect.succeed(provider)
             : Effect.all({
@@ -961,7 +975,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
                 }),
               );
         }).pipe(Effect.flatMap(withCurrentCopilotAccountWarning));
-      const lastProbedAuth = yield* Ref.make<ServerProvider["auth"]["status"] | null>(null);
+      const lastProbedAuth = yield* Ref.make<ServerProvider["auth"] | null>(null);
       const checkProvider = refreshCopilotLogin.pipe(
         Effect.andThen(checkAcpRegistryProviderReadiness(readinessInput)),
         Effect.provideService(AcpRegistrySupport.AcpRegistryCatalog, catalog),
@@ -1139,7 +1153,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
                           Ref.get(enrichmentCache).pipe(
                             Effect.flatMap((current) =>
                               current.generation === answer.generation
-                                ? Ref.set(lastProbedAuth, answer.provider.auth.status).pipe(
+                                ? Ref.set(lastProbedAuth, answer.provider.auth).pipe(
                                     Effect.andThen(withLiveRuntimeState(answer.provider)),
                                     Effect.flatMap(publishSnapshot),
                                   )
@@ -1278,9 +1292,18 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
         settings: effectiveConfig,
         cwd: serverConfig.cwd,
         environment: processEnvironment,
+        ...(geminiScope ? { gemini: geminiScope } : {}),
         onChanged: (authenticated) =>
-          confirmedAuthentication
-            .set(authenticated)
+          withRecordServices(
+            authenticated
+              ? AcpSignedOutRecord.clearSignedOut(signedOutRecord)
+              : Effect.gen(function* () {
+                  const at = yield* Clock.currentTimeMillis;
+                  yield* AcpSignedOutRecord.markSignedOut({ ...signedOutRecord, at: String(at) });
+                  if (isCopilotInstance) yield* clearCopilotAccountPin(copilotPinKey);
+                }).pipe(Effect.ignore),
+          )
+            .pipe(Effect.andThen(confirmedAuthentication.set(authenticated)))
             .pipe(
               Effect.andThen(authenticated ? Effect.void : clearLiveState),
               Effect.andThen(invalidateCopilotUsage),
@@ -1295,13 +1318,16 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
         // The save rebuilds this instance; the note lets the rebuilt one
         // confirm sign-in for the same key.
         saveCredential: (credential) =>
-          AcpRegistryAuthenticationState.rememberVerifiedCredential({
-            cacheDir: serverConfig.providerStatusCacheDir,
-            instanceId,
-            authMethodId: credential.authMethodId,
-            envName: credential.envName,
-            value: credential.value,
-          }).pipe(
+          AcpSignedOutRecord.clearSignedOut(signedOutRecord).pipe(
+            Effect.andThen(
+              AcpRegistryAuthenticationState.rememberVerifiedCredential({
+                cacheDir: serverConfig.providerStatusCacheDir,
+                instanceId,
+                authMethodId: credential.authMethodId,
+                envName: credential.envName,
+                value: credential.value,
+              }),
+            ),
             Effect.andThen(saveAcpRegistryCredential(serverSettings, instanceId, credential)),
             Effect.tapError(() =>
               AcpRegistryAuthenticationState.forgetVerifiedCredential({
@@ -1355,6 +1381,8 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
           environment: processEnvironment,
           agentId: effectiveConfig.agentId,
         },
+        // Gemini CLI advertises no skills over ACP: its folders are scanned per thread folder.
+        ...geminiCliSkillsForCwd(readinessInput, snapshot, withRecordServices),
         orchestrationAdapter,
         textGeneration: makeUnsupportedTextGeneration(),
         acpSessionManagement: {
@@ -1479,3 +1507,5 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
       } satisfies ProviderInstance;
     }),
 };
+
+export { saveAcpRegistryCredential };

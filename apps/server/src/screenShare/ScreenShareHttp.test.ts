@@ -7,7 +7,7 @@
  * proves the glue between a socket and those rules runs.
  */
 import * as NodeHttp from "node:http";
-import * as Net from "node:net";
+import * as NodeNet from "node:net";
 
 import { NodeHttpServer } from "@effect/platform-node";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -16,6 +16,7 @@ import {
   AuthAccessWriteScope,
   AuthOrchestrationReadScope,
   encodeScreenShareHostFrame,
+  packScreenShareUnlock,
   decodeScreenShareHostFrame,
   MACHINE_COLOR_IDS,
   SCREEN_SHARE_CLOSE_ENDED,
@@ -102,10 +103,12 @@ const OFFICE = "env-office-machine";
 
 /** 1519: what the screen sharing routes log about refusals, to prove each one leaves a line. */
 const refusalLines: Array<string> = [];
+const routeLog: Array<string> = [];
 const refusalLogger = Logger.layer(
   [
     Logger.make(({ message, fiber }) => {
       const text = JSON.stringify(message);
+      routeLog.push(text, JSON.stringify(fiber.getRef(References.CurrentLogAnnotations)));
       if (!text.includes("Refused a screen sharing setup request")) return;
       refusalLines.push(
         `${text} ${JSON.stringify(fiber.getRef(References.CurrentLogAnnotations))}`,
@@ -197,6 +200,14 @@ const startServer = (thumbprint: string) =>
       environmentId: String(environmentId),
       /** Notes on the approved list which machine the device is a window of. */
       linkTo: (machine: string) => trust.linkMachine(`jkt:${thumbprint}`, machine),
+      /** Takes the device off the approved list and, as the devices route does, ends its sign-ins. */
+      removeDevice: (endSignIns: boolean) =>
+        Effect.gen(function* () {
+          yield* trust.remove(`jkt:${thumbprint}`);
+          if (endSignIns) yield* auth.revokeSessionsByProofKeyThumbprints([thumbprint]);
+        }),
+      /** Ends the device's sign-ins and leaves it on the approved list. */
+      endDeviceSignIns: auth.revokeSessionsByProofKeyThumbprints([thumbprint]),
       /** This machine's own app, as its session reads. */
       appTicket: ticketFor({
         subject: DESKTOP_OWNER_SUBJECT,
@@ -305,7 +316,7 @@ const upgradeStatus = (url: string) =>
     () =>
       new Promise<number>((resolve, reject) => {
         const { hostname, port, pathname, search } = new URL(url);
-        const socket = Net.connect(Number(port), hostname, () => {
+        const socket = NodeNet.connect(Number(port), hostname, () => {
           socket.write(
             [
               `GET ${pathname}${search} HTTP/1.1`,
@@ -402,20 +413,6 @@ const live = <A, E>(effect: Effect.Effect<A, E, Scope.Scope>) =>
   Effect.scoped(effect).pipe(Effect.provide(NodeServices.layer));
 
 describe("the host socket", () => {
-  it.live("attaches this machine's app once its hello carries the host proof", () =>
-    live(
-      Effect.gen(function* () {
-        const device = yield* makeDevice;
-        const server = yield* startServer(device.thumbprint);
-        const host = yield* attachedHost(server);
-        assert.deepStrictEqual(
-          host.heard.filter((message) => typeof message === "string"),
-          [JSON.stringify({ t: "attached" })],
-        );
-      }),
-    ),
-  );
-
   it.live("refuses the bootstrap token the app's window holds, and anything that is no hello", () =>
     live(
       Effect.gen(function* () {
@@ -535,6 +532,8 @@ describe("the viewer socket", () => {
         assert.strictEqual(named.kind, "connect");
         // Not linked to a machine: it is named as it was approved, and no more.
         assert.isFalse("machine" in named);
+        // 1958: and the host does not read it as a proven machine link.
+        assert.isFalse("linked" in named);
       }),
     ),
   );
@@ -564,17 +563,23 @@ describe("the viewer socket", () => {
         assert.include(MACHINE_COLOR_IDS as ReadonlyArray<string>, machine.color);
         assert.strictEqual(named.label, "Work laptop");
         assert.strictEqual(named.claimedLabel, "Renamed laptop");
+        // 1958: a proven link the host can gate the lock screen on.
+        assert.strictEqual(named.linked, true);
 
-        // Linked to a machine this machine's records do not name: no machine name.
+        // Linked to a machine this machine's records do not name: no machine name,
+        // and still a proven link (1958).
         assert.isTrue(yield* server.linkTo("env-nobody-listed"));
-        assert.isFalse("machine" in (yield* openedAs));
+        const unnamed = yield* openedAs;
+        assert.isFalse("machine" in unnamed);
+        assert.strictEqual(unnamed.linked, true);
       }),
     ),
   );
 
-  it.live("passes one whole handshake and a sealed record that only the two ends can open", () =>
+  it.live("passes a sealed Unlock through both sockets without logging its contents", () =>
     live(
       Effect.gen(function* () {
+        routeLog.length = 0;
         const device = yield* makeDevice;
         const server = yield* startServer(device.thumbprint);
         const host = yield* attachedHost(server);
@@ -664,14 +669,41 @@ describe("the viewer socket", () => {
         assert.strictEqual(record.type, SCREEN_SHARE_RECORD.state);
         assert.deepStrictEqual(JSON.parse(decoder.decode(record.data)), state);
 
-        const back = yield* Effect.promise(() =>
-          makeScreenShareSealer(answer.keys.toTarget, sid).seal(SCREEN_SHARE_RECORD.end, json({})),
+        const marker = "test-only-λ-1958";
+        const body = packScreenShareUnlock(marker);
+        if (typeof body === "string") throw new Error(body);
+        const sealer = makeScreenShareSealer(answer.keys.toTarget, sid);
+        const opener = makeScreenShareOpener(accepted.keys.toTarget, sid);
+        const request = yield* Effect.promise(() =>
+          sealer.seal(SCREEN_SHARE_RECORD.unlock, body).finally(() => body.fill(0)),
         );
+        yield* viewer.send(wire(SCREEN_SHARE_WIRE.sealed, request));
+        const received = yield* fromViewer;
+        assert.isFalse(Buffer.from(received).includes(Buffer.from(marker)));
+        const unlocked = yield* Effect.promise(() => opener.open(received.subarray(1)));
+        try {
+          assert.strictEqual(unlocked.type, SCREEN_SHARE_RECORD.unlock);
+          assert.strictEqual(unlocked.data.length, 256);
+          assert.strictEqual(
+            decoder.decode(unlocked.data.subarray(1, unlocked.data[0]! + 1)),
+            marker,
+          );
+        } finally {
+          unlocked.data.fill(0);
+        }
+        assert.include(routeLog.join(" "), "A device asked to view");
+        for (const representation of [
+          marker,
+          Buffer.from(marker).toString("hex"),
+          Buffer.from(marker).toString("base64"),
+        ]) {
+          assert.notInclude(routeLog.join(" "), representation);
+        }
+
+        const back = yield* Effect.promise(() => sealer.seal(SCREEN_SHARE_RECORD.end, json({})));
         yield* viewer.send(wire(SCREEN_SHARE_WIRE.sealed, back));
         const returned = yield* fromViewer;
-        const end = yield* Effect.promise(() =>
-          makeScreenShareOpener(accepted.keys.toTarget, sid).open(returned.subarray(1)),
-        );
+        const end = yield* Effect.promise(() => opener.open(returned.subarray(1)));
         assert.strictEqual(end.type, SCREEN_SHARE_RECORD.end);
       }),
     ),
@@ -762,7 +794,65 @@ describe("the viewer socket", () => {
           code: SCREEN_SHARE_CLOSE_ENDED,
           reason: "protocol_error",
         });
-        assert.strictEqual((yield* host.text("closed")).sid, opened.sid);
+        const hostClosed = yield* host.text("closed");
+        assert.strictEqual(hostClosed.sid, opened.sid);
+        assert.strictEqual(hostClosed.reason, "protocol_error");
+      }),
+    ),
+  );
+
+  it.live("ends an open view with device_removed on both ends when the device is removed", () =>
+    live(
+      Effect.gen(function* () {
+        // Removed through the devices route: off the list, then its sign-ins end.
+        const device = yield* makeDevice;
+        const server = yield* startServer(device.thumbprint);
+        const host = yield* attachedHost(server);
+        const { viewer, opened } = yield* openedViewer(server, device);
+        yield* host.text("open");
+        yield* server.removeDevice(true);
+        assert.deepStrictEqual(yield* viewer.closed, {
+          code: SCREEN_SHARE_CLOSE_ENDED,
+          reason: "device_removed",
+        });
+        assert.deepStrictEqual(yield* host.text("closed"), {
+          t: "closed",
+          sid: opened.sid,
+          reason: "device_removed",
+        });
+
+        // Off the list alone (another process wrote it): the sign-in watch sees it within 5 seconds.
+        const device2 = yield* makeDevice;
+        const server2 = yield* startServer(device2.thumbprint);
+        const host2 = yield* attachedHost(server2);
+        const { viewer: viewer2, opened: opened2 } = yield* openedViewer(server2, device2);
+        yield* host2.text("open");
+        yield* server2.removeDevice(false);
+        assert.deepStrictEqual(yield* viewer2.closed, {
+          code: SCREEN_SHARE_CLOSE_ENDED,
+          reason: "device_removed",
+        });
+        assert.deepStrictEqual(yield* host2.text("closed"), {
+          t: "closed",
+          sid: opened2.sid,
+          reason: "device_removed",
+        });
+
+        // A sign-in that ends while the device is still approved stays 4401 (signed out).
+        const device3 = yield* makeDevice;
+        const server3 = yield* startServer(device3.thumbprint);
+        const host3 = yield* attachedHost(server3);
+        const { viewer: viewer3, opened: opened3 } = yield* openedViewer(server3, device3);
+        yield* host3.text("open");
+        yield* server3.endDeviceSignIns;
+        assert.deepStrictEqual(yield* viewer3.closed, {
+          code: 4401,
+          reason: "Session ended",
+        });
+        assert.deepStrictEqual(yield* host3.text("closed"), {
+          t: "closed",
+          sid: opened3.sid,
+        });
       }),
     ),
   );

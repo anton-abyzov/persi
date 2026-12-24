@@ -2,12 +2,12 @@ import type { PhraseCatalog } from "../../phrases";
 
 /** Sync between machines: the Sync dialog, its results and the sync fact on machine rows. */
 export const syncDe: PhraseCatalog = {
-  'Update SpecWithCode on {machine} to sync with Git. "Compare all files…" works now.':
-    "Aktualisiere SpecWithCode auf {machine}, um mit Git zu synchronisieren. „Alle Dateien vergleichen…“ funktioniert schon jetzt.",
+  'Update Persi on {machine} to sync with Git. "Compare all files…" works now.':
+    "Aktualisiere Persi auf {machine}, um mit Git zu synchronisieren. „Alle Dateien vergleichen…“ funktioniert schon jetzt.",
   "{machine} is offline. Sync needs both machines connected.":
     "{machine} ist offline. Für die Synchronisierung müssen beide Rechner verbunden sein.",
-  "This window can only read {machine}, so it cannot sync it. Open SpecWithCode on {machine}, or connect to it with full access.":
-    "Dieses Fenster kann {machine} nur lesen und deshalb nicht synchronisieren. Öffne SpecWithCode auf {machine} oder verbinde dich mit vollem Zugriff.",
+  "This window can only read {machine}, so it cannot sync it. Open Persi on {machine}, or connect to it with full access.":
+    "Dieses Fenster kann {machine} nur lesen und deshalb nicht synchronisieren. Öffne Persi auf {machine} oder verbinde dich mit vollem Zugriff.",
   "{machine} does not have this project.": "{machine} hat dieses Projekt nicht.",
   "A personal project is not synced between machines.":
     "Ein persönliches Projekt wird nicht zwischen Rechnern synchronisiert.",
@@ -100,8 +100,8 @@ export const syncDe: PhraseCatalog = {
     "Bleibt auf {source}: {reason}. „Alle Dateien vergleichen…“ kann es mitbringen.",
   'Stays on {source}: it is over a size limit. "Compare all files…" can bring it.':
     "Bleibt auf {source}: Es überschreitet eine Größengrenze. „Alle Dateien vergleichen…“ kann es mitbringen.",
-  "Stays on {source}: update SpecWithCode on {target} first.":
-    "Bleibt auf {source}: Aktualisiere zuerst SpecWithCode auf {target}.",
+  "Stays on {source}: update Persi on {target} first.":
+    "Bleibt auf {source}: Aktualisiere zuerst Persi auf {target}.",
   "Stays on {source}: {reason}.": "Bleibt auf {source}: {reason}.",
   "Stays on {source}: it could not be sent.":
     "Bleibt auf {source}: Es konnte nicht gesendet werden.",
@@ -145,10 +145,18 @@ export const syncDe: PhraseCatalog = {
   "Syncing…": "Wird synchronisiert…",
   Sync: "Synchronisieren",
   "Same as {shown}": "Wie {shown}",
-  "Same as {shown} · as of {time}": "Wie {shown} · Stand {time}",
   "{k} of {n} repositories differ": "{k} von {n} Repositorys weichen ab",
-  "{k} of {n} repositories differ · as of {time}":
-    "{k} von {n} Repositorys weichen ab · Stand {time}",
+  "Same commits as {shown}": "Gleiche Commits wie {shown}",
+  "{fact} · as of {time}": "{fact} · Stand {time}",
+  "{repository}: {difference}": "{repository}: {difference}",
+  "Project folder": "Projektordner",
+  "Other commit": "Anderer Commit",
+  "Other branch": "Anderer Branch",
+  "Same commit": "Gleicher Commit",
+  "Uncommitted files": "Nicht committete Dateien",
+  "1 commit behind origin": "1 Commit hinter origin",
+  "{n} commits behind origin": "{n} Commits hinter origin",
+  "Only the project folder was checked": "Nur der Projektordner wurde geprüft",
   "Not checked yet": "Noch nicht geprüft",
   "Sync…": "Synchronisieren…",
   "1 uncommitted file stays on {source}: Git carries commits only. Commit them, or choose Copy the whole folder under Details.":
@@ -216,8 +224,8 @@ export const syncDe: PhraseCatalog = {
     "Die Synchronisierung ist beendet, aber nicht alles wurde vorgerückt oder gesendet. Bei jedem Repository steht der Grund.",
   'No answer came for this repository, and it may have moved. "Check again" shows where it stands':
     "Für dieses Repository kam keine Antwort; es kann vorgerückt sein. „Erneut prüfen“ zeigt, wo es steht",
-  "{machine} answered in a way this version does not read. Update SpecWithCode on this machine, then check again.":
-    "{machine} hat so geantwortet, dass diese Version es nicht lesen kann. Aktualisiere SpecWithCode auf diesem Rechner und prüfe dann erneut.",
+  "{machine} answered in a way this version does not read. Update Persi on this machine, then check again.":
+    "{machine} hat so geantwortet, dass diese Version es nicht lesen kann. Aktualisiere Persi auf diesem Rechner und prüfe dann erneut.",
   "Nothing was moved or sent.": "Nichts wurde vorgerückt oder gesendet.",
   "The rest of the extras from {machine} were not sent.":
     "Die übrigen Extras von {machine} wurden nicht gesendet.",
@@ -319,9 +327,9 @@ export const syncDe: PhraseCatalog = {
   "Could not compare: a repository could not be read":
     "Kein Vergleich möglich: Ein Repository konnte nicht gelesen werden",
   "Over your local network": "Über dein lokales Netzwerk",
-  "Over SpecWithCode Connect": "Über SpecWithCode Connect",
-  "Partly over your local network, the rest over SpecWithCode Connect":
-    "Teilweise über dein lokales Netzwerk, der Rest über SpecWithCode Connect",
+  "Over Persi": "Über Persi",
+  "Partly over your local network, the rest over Persi":
+    "Teilweise über dein lokales Netzwerk, der Rest über Persi",
   "{machine}: fetching…": "{machine}: wird abgerufen…",
   "{machine}: still fetching after {seconds} s…": "{machine}: ruft nach {seconds} s noch ab…",
   "{machine}: fetched": "{machine}: abgerufen",

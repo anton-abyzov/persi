@@ -19,6 +19,9 @@ export const WAL_SIZE_LIMIT_BYTES = 32 * 1024 * 1024;
 // SQLite page cache for the server connection: 64 MiB.
 export const PAGE_CACHE_KIB = 64 * 1024;
 
+// SQLite memory-mapped I/O window for hot page reads: 256 MiB.
+export const MMAP_SIZE_BYTES = 256 * 1024 * 1024;
+
 /**
  * Whether a database created from nothing starts with `auto_vacuum =
  * INCREMENTAL`, so StorageMaintenance can return freed pages to the file
@@ -64,6 +67,8 @@ const layerSetupWith = <R>(afterOpen: Effect.Effect<void, never, R>) =>
       // The default 2 MiB page cache cannot hold one full shell scan, so every
       // scan read its pages back from the file. A negative value is in KiB.
       yield* sql.unsafe(`PRAGMA cache_size = -${PAGE_CACHE_KIB};`);
+      // Memory-map hot B-tree pages so read-heavy scans avoid repeated read(2) syscalls.
+      yield* sql.unsafe(`PRAGMA mmap_size = ${MMAP_SIZE_BYTES};`);
       yield* runMigrations();
     }),
   );
@@ -80,12 +85,12 @@ const layerSetup = layerSetupWith(Effect.void);
 const refuseDuringReclaim = (dbPath: string) =>
   Effect.gen(function* () {
     // A pid whose start time cannot be read counts as stale: refusing would keep
-    // SpecWithCode down for good, and a live reclaim's exclusive lock still holds.
+    // Persi down for good, and a live reclaim's exclusive lock still holds.
     const pid = yield* activeReclaim(dbPath, "stale");
     if (pid !== null) {
       return yield* Effect.die(
         new Error(
-          `db reclaim (pid ${pid}) is rewriting ${dbPath}; SpecWithCode starts once it finishes. ${staleLockHint(dbPath)}`,
+          `db reclaim (pid ${pid}) is rewriting ${dbPath}; Persi starts once it finishes. ${staleLockHint(dbPath)}`,
         ),
       );
     }
@@ -126,7 +131,7 @@ export const missingDatabaseHint = (dbPath: string) =>
       backups[0] !== undefined
         ? "the database from before db reclaim"
         : "the copy db reclaim checked";
-    return `${dbPath} is missing, but db reclaim left ${[...backups, ...copies].join(", ")} beside it. Move ${path.join(directory, found)} (${what}) to ${dbPath}, then start SpecWithCode again. To start with an empty database instead, move those files out of ${directory}.`;
+    return `${dbPath} is missing, but db reclaim left ${[...backups, ...copies].join(", ")} beside it. Move ${path.join(directory, found)} (${what}) to ${dbPath}, then start Persi again. To start with an empty database instead, move those files out of ${directory}.`;
   });
 
 const refuseMissingAfterReclaim = (dbPath: string) =>
@@ -149,7 +154,7 @@ const sameFileAfterOpen = (dbPath: string, before: string | null) =>
     const after = yield* fileIdentity(dbPath);
     if (before !== null && after !== before) {
       return yield* Effect.die(
-        new Error(`${dbPath} was replaced while it was being opened; start SpecWithCode again.`),
+        new Error(`${dbPath} was replaced while it was being opened; start Persi again.`),
       );
     }
     yield* refuseDuringReclaim(dbPath);

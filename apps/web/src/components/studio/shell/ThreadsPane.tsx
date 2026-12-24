@@ -2,21 +2,25 @@ import {
   needsYouLabel,
   type ProjectAttention,
 } from "@specweave-studio/client-runtime/state/projectAttention";
-/**
- * The project's Threads pane: what is waiting on the person first, then what
- * is idle or done. Each row names who runs the thread and on which model. In
- * a SpecWeave project, threads that changed code without an increment carry
- * a muted No increment glyph, and the header can narrow the list to them.
- */
 import type { DesignSummary, EnvironmentId, ThreadId } from "@specweave-studio/contracts";
 import type { StudioFleetRemoteWorker } from "@specweave-studio/contracts/studioFleet";
 import type { EnvironmentThreadShell } from "@specweave-studio/client-runtime/state/shell";
+import {
+  buildThreadDependencyGraph,
+  classifyCanonicalThreadStatus,
+  resolveIdleReason,
+  type CanonicalThreadStatus,
+  type DependencyNodeStatus,
+  type ThreadDependencyNode,
+  type ThreadDependencySummary,
+} from "@specweave-studio/client-runtime/state/thread-status-engine";
 import { scopeThreadRef, scopedThreadKey } from "@specweave-studio/client-runtime/environment";
 import type { AttentionReason } from "@specweave-studio/shared/projectAttention";
 import { resolveThreadCurrentPullRequestLink } from "@specweave-studio/shared/threadPullRequests";
 import { useRouter } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
 import {
+  ChartGanttIcon,
   CheckIcon,
   ChevronDownIcon,
   ChevronRightIcon,
@@ -24,6 +28,7 @@ import {
   LaptopIcon,
   ListChecksIcon,
   ListFilterIcon,
+  ListIcon,
   PaletteIcon,
   RotateCcwIcon,
   SearchIcon,
@@ -31,18 +36,27 @@ import {
   WifiOffIcon,
   XIcon,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from "react";
 
 import { useLocalStorage } from "../../../hooks/useLocalStorage";
 import { PULL_REQUEST_STATE_PRESENTATION } from "../../pullRequest/pullRequestIcons";
-import { useNowMinute } from "../../../hooks/useNowMinute";
+import { useLifecycleNow } from "../../../hooks/useLifecycleNow";
 import { sessionStateSince } from "../../../studio/overviewModel";
-import {
-  threadAttentionNote,
-  type ProjectThreadGroup,
-} from "../../../studio/projectWorkspaceModel";
+import { threadAttentionNote } from "../../../studio/projectWorkspaceModel";
 import { paneWords, withPinnedTopics } from "../../../studio/assistantTerms";
 import { threadLocation } from "../../../studio/threadLocation";
+import { paneAsks } from "../../../studio/threadsPaneAsks";
+import { ThreadsPaneAskPills } from "./ThreadsPaneAskPills";
+import { ThreadsPaneSummary } from "./ThreadsPaneSummary";
+import { ThreadDependencyTimeline } from "./ThreadDependencyTimeline";
 import { remoteWorkerCardStatus } from "../../../studio/remoteWorkerCards";
 import {
   machineColumnCh,
@@ -58,24 +72,22 @@ import {
 } from "../../../studio/threadPaneFilters";
 import { useMachineNicknames } from "../../../studio/machineNickname";
 import { useMachineIdentities } from "../../../studio/machineIdentity";
-import { withRunningSubagents } from "../../../studio/threadSubagents";
+import { type ListedDelegation, withRunningSubagents } from "../../../studio/threadSubagents";
 import { useEnvironments, usePrimaryEnvironmentId } from "../../../state/environments";
 import {
   buildThreadPaneGroups,
   threadToneShowsDot,
   compactAge,
   modelLabel,
-  nowFromMinute,
   THREAD_GROUP_PAGE,
-  THREAD_GROUP_PAGE_STEP,
   type ThreadPaneGroup,
   THREAD_GROUPS_FOLDED_BY_DEFAULT,
   THREAD_SORT_LABELS,
   THREAD_SORTS,
   THREAD_TONE_LABELS,
-  attentionActionWord,
   hiddenWaiting,
-  threadAttentionWord,
+  threadRowLead,
+  threadAttentionOpenTarget,
   threadsSummary,
   threadStatusWord,
   threadTone,
@@ -95,7 +107,6 @@ import {
   MenuSeparator,
   MenuTrigger,
 } from "../../ui/menu";
-import { Button } from "../../ui/button";
 import { toastManager } from "../../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../../ui/tooltip";
 import { ModelBadgeMark, ThreadModelBadge, useProviderEntriesByEnvironment } from "./ModelBadge";
@@ -105,6 +116,11 @@ import { useProjectThreadIncrementProgress } from "../../../studio/useThreadIncr
 import { useSidebarThreadPlans } from "../../sidebar/SidebarPlanProgress";
 import { ProjectPaneBar, type ProjectPaneBarProps } from "./ProjectPaneBar";
 import { Tip } from "./Tip";
+import type { ResolveNotice } from "../../../studio/projectThreadResolution";
+import { ThreadRowRequests } from "./ThreadRowRequests";
+import { ThreadUnpinButton, threadRowMenuHandlers } from "./threadRowMenu";
+import { ThreadGroupPager } from "./ThreadGroupPager";
+import { failureTimeResolver, foldOlderFailures } from "../../../studio/failedThreadFold";
 import { UnplannedThreadChip, UnplannedThreadsFilter } from "./UnplannedThreads";
 import { useUnplannedNotice } from "../../../studio/unplannedNotice";
 import { HandoffRowAction, HandoffRowBadge } from "../../handoff/HandoffBadge";
@@ -130,6 +146,75 @@ const SORT_STORAGE_KEY = "studio:project-threads-sort:v1";
 const SortSchema = Schema.Literals(THREAD_SORTS);
 const FOLDED_STORAGE_KEY = "studio:project-threads-folded:v1";
 const FoldedSchema = Schema.Array(Schema.String);
+const VIEW_STORAGE_KEY = "studio:project-threads-view:v1";
+const ViewSchema = Schema.Literals(["list", "timeline"]);
+type ThreadsPaneView = typeof ViewSchema.Type;
+
+function depNodeDotTone(status: DependencyNodeStatus): string {
+  switch (status) {
+    case "working":
+      return "working";
+    case "waiting":
+      return "background";
+    case "needs_you":
+      return "waiting";
+    case "failed":
+    case "stalled":
+      return "failed";
+    case "completed":
+      return "resolved";
+    case "unknown":
+      return "unknown";
+    case "stopped":
+    case "paused":
+    case "planned":
+      return "idle";
+  }
+}
+
+export function displayedDependencyNodes(dep: ThreadDependencySummary | undefined): {
+  readonly nodes: readonly ThreadDependencyNode[];
+  readonly chain: boolean;
+  readonly overflow: number;
+} {
+  if (!dep || dep.activeNodes.length === 0) return { nodes: [], chain: false, overflow: 0 };
+  if (dep.primaryChain.length > 1) {
+    const displayedKeys = new Set(dep.primaryChain.map((node) => node.key));
+    const overflow = dep.activeNodes.reduce(
+      (count, node) => count + (displayedKeys.has(node.key) ? 0 : 1),
+      0,
+    );
+    return {
+      nodes: dep.primaryChain,
+      chain: true,
+      overflow,
+    };
+  }
+  if (dep.primaryChain.length === 1 && dep.primaryChain[0]?.kind === "external_wait") {
+    const primary = dep.primaryChain[0];
+    const peerChild = dep.nodes.find(
+      (node) => node.parentKey === primary.key && node.kind === "thread_wait",
+    );
+    if (peerChild) {
+      const displayedKeys = new Set([primary.key, peerChild.key]);
+      const overflow = dep.activeNodes.reduce(
+        (count, node) => count + (displayedKeys.has(node.key) ? 0 : 1),
+        0,
+      );
+      return {
+        nodes: [primary, peerChild],
+        chain: true,
+        overflow,
+      };
+    }
+  }
+  const limit = 3;
+  return {
+    nodes: dep.activeNodes.slice(0, limit),
+    chain: false,
+    overflow: Math.max(0, dep.activeNodes.length - limit),
+  };
+}
 // The machine each project's list is narrowed to, by `environmentId:projectId`.
 const MACHINE_FILTER_STORAGE_KEY = "studio:project-threads-machine:v1";
 const MachineFilterSchema = Schema.Record(Schema.String, Schema.String);
@@ -169,8 +254,16 @@ export function ThreadsPane({
   /** Every host has answered, so a machine missing from the list is really gone. */
   threadsLoaded?: boolean;
   threads: readonly EnvironmentThreadShell[];
+  /** All shells in the project (including subagents) for multi-hop dependency resolution. */
+  allShells?: readonly EnvironmentThreadShell[];
+  /** Coordinator thread ids so dependency graphs never treat a coordinator as a worker wait. */
+  coordinatorIds?: ReadonlySet<string>;
+  /** Precomputed multi-hop dependency summaries per `environmentId:threadId`. */
+  dependencies?: ReadonlyMap<string, ThreadDependencySummary>;
   /** Working subagents per `environmentId:threadId`; they roll up into their thread's row. */
   runningSubagents?: ReadonlyMap<string, number>;
+  /** What each thread's direct children do at a given time: waiting on, stalled, unread. */
+  delegation?: ListedDelegation;
   attention?: ProjectAttention;
   /** A check's project: its summary counts nothing as waiting on the person. */
   unattended?: boolean | undefined;
@@ -185,18 +278,22 @@ export function ThreadsPane({
    * on the machine that runs it, so this is not `canChangeThread`, which is about this machine.
    * Without it the row follows `canChangeThread`, then `canChange`.
    */
+  resolveNotice?: (thread: EnvironmentThreadShell) => ResolveNotice | undefined;
   resolveBlockedReason?: (thread: EnvironmentThreadShell) => string | null;
   machineLabels?: ReadonlyMap<string, string>;
   onToggleResolved: (thread: EnvironmentThreadShell) => void;
-  /**
-   * Anything the project has to say above the list, such as a failed archive load. It
-   * receives the machine filter, so per-machine notices such as remote workers follow it.
-   */
+  /** Opens a row's own thread menu; false when none opened, so the right-click keeps its default. */
+  onThreadMenu?: (thread: EnvironmentThreadShell, position: { x: number; y: number }) => boolean;
+  /** Unpins a pinned topic from its row. */
+  onUnpin?: (thread: EnvironmentThreadShell) => void;
+  /** Whether the thread's own machine lets this window unpin it; without it, `canChange`. */
+  canUnpinThread?: (thread: EnvironmentThreadShell) => boolean;
+  /** Above the groups, including remote worker cards that follow the filters. */
   renderNotice?: (scope: {
     readonly machineFilter: string | null;
     readonly hasMenuFilter: boolean;
   }) => ReactNode;
-  /** The project's artifacts shelf, above the threads. */
+  /** Project artifacts stay visible across thread filters. */
   shelf?: ReactNode;
   /** Workers this project runs on other machines; they are not threads here. */
   remoteWorkerCount?: number;
@@ -235,7 +332,8 @@ export function ThreadsPane({
   const router = useRouter();
   const say = paneWords(props.personal);
   const tx = useTx();
-  const now = nowFromMinute(useNowMinute());
+  const now = useLifecycleNow(props.allShells ?? allThreads);
+  const delegation = useMemo(() => props.delegation?.(now), [props.delegation, now]);
   const [sortBy, setSortBy] = useLocalStorage<ThreadSort, ThreadSort>(
     SORT_STORAGE_KEY,
     "activity",
@@ -246,6 +344,12 @@ export function ThreadsPane({
     THREAD_GROUPS_FOLDED_BY_DEFAULT,
     FoldedSchema,
   );
+  const [viewMode, setViewMode] = useLocalStorage<ThreadsPaneView, ThreadsPaneView>(
+    VIEW_STORAGE_KEY,
+    "list",
+    ViewSchema,
+  );
+  const [idleTriage, setIdleTriage] = useState<"all" | "ready" | "unverified">("all");
   const setGroupFolded = (group: ThreadPaneGroup["group"], fold: boolean) =>
     setFolded((current) =>
       fold
@@ -263,7 +367,13 @@ export function ThreadsPane({
   });
   const findKeys = useFinderThreadKeys(allThreads, query);
   const findButtonRef = useRef<HTMLButtonElement>(null);
-  const [limits, setLimits] = useState<Partial<Record<ThreadPaneGroup["group"], number>>>({});
+  const [limits, setLimits] = useState<Readonly<Record<string, number>>>({});
+  // Failures older than 7 days wait behind one line; it starts folded in every window.
+  const [olderFailedOpen, setOlderFailedOpen] = useState(false);
+  const failedAt = useMemo(
+    () => failureTimeResolver(props.allShells ?? allThreads, delegation),
+    [props.allShells, allThreads, delegation],
+  );
   // With the project on one machine the composer already names it, so rows stay quiet.
   // Once it lives on several, every row names its own, so rows compare at a glance.
   const multiMachine =
@@ -510,6 +620,7 @@ export function ThreadsPane({
   const unplannedCount = allThreads.filter(
     (thread) => isUnplanned(thread) && freshUnplanned.has(thread.id),
   ).length;
+  const [blockedClick, setBlockedClick] = useState<string | null>(null);
   const [unplannedOnly, setUnplannedOnly] = useState(false);
   // The filter lets go by itself once nothing is left to count (linked, cleared,
   // dismissed in another window or switched off), so a later unplanned thread
@@ -518,15 +629,45 @@ export function ThreadsPane({
   // counts nothing yet, so only an answered read lets it go.
   if (unplannedOnly && unplannedAnswered && unplannedCount === 0) setUnplannedOnly(false);
   const showUnplannedOnly = unplannedOnly && unplannedCount > 0;
-  const groups = useMemo(() => {
-    const grouped = buildThreadPaneGroups(
+  // Multi-hop dependency graph (peer waits, subagents, workflows, PR watches, background tasks).
+  const dependencies = useMemo(
+    () =>
+      props.dependencies ??
+      buildThreadDependencyGraph({
+        roots: allThreads,
+        shells: props.allShells ?? allThreads,
+        coordinatorIds: props.coordinatorIds,
+        unreachable,
+        nowMs: now,
+      }),
+    [props.dependencies, allThreads, props.allShells, props.coordinatorIds, unreachable, now],
+  );
+  // The list and the hidden waiting counts use the same unfiltered ordering.
+  const grouped = useMemo(
+    () =>
+      buildThreadPaneGroups(
+        allThreads,
+        sortBy,
+        "",
+        props.runningSubagents,
+        unreachable,
+        props.attention,
+        delegation,
+        dependencies,
+        now,
+      ),
+    [
       allThreads,
       sortBy,
-      "",
       props.runningSubagents,
       unreachable,
       props.attention,
-    );
+      delegation,
+      dependencies,
+      now,
+    ],
+  );
+  const groups = useMemo(() => {
     const built = findKeys
       ? grouped.map((entry) => ({
           ...entry,
@@ -545,32 +686,13 @@ export function ThreadsPane({
         }))
       : built;
     return props.personal ? withPinnedTopics(unplannedShown) : unplannedShown;
-  }, [
-    props.personal,
-    allThreads,
-    findKeys,
-    sortBy,
-    props.runningSubagents,
-    props.attention,
-    props.environmentId,
-    unreachable,
-    showUnplannedOnly,
-    freshUnplanned,
-  ]);
+  }, [props.personal, grouped, findKeys, props.environmentId, showUnplannedOnly, freshUnplanned]);
   // A thread waiting on the person marks its machine while the filters keep it off the
   // list. Searching does not count: the find field is in view and says what it hides.
   const machinesWaiting = useMemo(() => {
     const waiting = new Map<string, number>();
     if (props.unattended) return waiting;
-    const unsearched = buildThreadPaneGroups(
-      allThreads,
-      sortBy,
-      "",
-      props.runningSubagents,
-      unreachable,
-      props.attention,
-    );
-    const needsYouThreads = unsearched.find((entry) => entry.group === "Needs you")?.threads ?? [];
+    const needsYouThreads = grouped.find((entry) => entry.group === "Needs you")?.threads ?? [];
     const countedWaitingByMachineAndThread = new Set<string>();
     for (const thread of needsYouThreads) {
       const key = `${thread.environmentId}:${thread.id}`;
@@ -600,14 +722,10 @@ export function ThreadsPane({
     }
     return waiting;
   }, [
-    allThreads,
+    grouped,
     props.remoteWorkers,
     props.waitingRemoteWorkers,
-    sortBy,
-    props.runningSubagents,
-    props.attention,
     props.unattended,
-    unreachable,
     threadFacts,
     machineFilter,
     agentFilter,
@@ -623,6 +741,89 @@ export function ThreadsPane({
       }))
     : groups;
   const matches = shownGroups.reduce((sum, group) => sum + group.threads.length, 0);
+  const finishedGroupThreads =
+    shownGroups.find((entry) => entry.group === "Finished")?.threads ?? [];
+  const idleTriageAvailability = useMemo(() => {
+    if (finishedGroupThreads.length <= 1) return { ready: 0, unverified: 0 };
+    let ready = 0;
+    let unverified = 0;
+    for (const thread of finishedGroupThreads) {
+      const reason = resolveIdleReason(
+        thread,
+        delegation?.get(`${thread.environmentId}:${thread.id}`),
+        now,
+      );
+      if (reason.kind === "ready_to_resolve") {
+        ready += 1;
+      } else {
+        unverified += 1;
+      }
+    }
+    return { ready, unverified };
+  }, [finishedGroupThreads, delegation, now]);
+  useEffect(() => {
+    if (idleTriage === "ready" && idleTriageAvailability.ready === 0) {
+      setIdleTriage("all");
+    } else if (idleTriage === "unverified" && idleTriageAvailability.unverified === 0) {
+      setIdleTriage("all");
+    }
+  }, [idleTriage, idleTriageAvailability]);
+  const jumpToGroup = useCallback(
+    (group: "Needs you" | "Working" | "Waiting") => {
+      const elementId =
+        group === "Needs you"
+          ? "sws-threads-needs-you"
+          : group === "Working"
+            ? "sws-threads-working"
+            : "sws-threads-waiting";
+      setGroupFolded(group, false);
+      if (viewMode !== "list") {
+        setViewMode("list");
+        requestAnimationFrame(() => {
+          document.getElementById(elementId)?.scrollIntoView({ block: "nearest" });
+        });
+        return;
+      }
+      document.getElementById(elementId)?.scrollIntoView({ block: "nearest" });
+    },
+    [setGroupFolded, setViewMode, viewMode],
+  );
+  const jumpToNeedsYou = useCallback(() => jumpToGroup("Needs you"), [jumpToGroup]);
+  const timelineThreads = useMemo(
+    () => shownGroups.flatMap((entry) => entry.threads),
+    [shownGroups],
+  );
+  const canonicalStatuses = useMemo(() => {
+    const map = new Map<string, CanonicalThreadStatus>();
+    for (const thread of timelineThreads) {
+      const key = `${thread.environmentId}:${thread.id}`;
+      const root = props.attention?.roots.find(
+        (entry) =>
+          entry.thread.id === thread.id && entry.thread.environmentId === thread.environmentId,
+      );
+      map.set(
+        key,
+        classifyCanonicalThreadStatus({
+          thread,
+          hostOffline: unreachable.has(thread.environmentId),
+          attentionRoot: root,
+          delegation: delegation?.get(key),
+          runningSubagents: props.runningSubagents?.get(key),
+          dependencies: dependencies.get(key),
+          nowMs: now,
+        }),
+      );
+    }
+    return map;
+  }, [
+    timelineThreads,
+    props.attention,
+    unreachable,
+    delegation,
+    props.runningSubagents,
+    dependencies,
+    now,
+  ]);
   const matchingRemoteWorkers =
     activeMenuFilters === 0
       ? (props.remoteWorkers ?? []).filter(
@@ -633,27 +834,28 @@ export function ThreadsPane({
   // A filter is a lasting focus, so Resolved stays folded and paging stays on. A search or
   // the unplanned list looks inside everything, because a hidden match would read as none.
   const openEverything = searching || showUnplannedOnly;
+  const foldOptions = { nowMs: now, showAll: openEverything, timeOf: failedAt };
+  const sections = foldOlderFailures(shownGroups, foldOptions);
   const offerStarters =
     allThreads.length === 0 &&
     props.starters != null &&
     !(props.remoteWorkerCount ?? props.remoteWorkers?.length);
-  // The coordinator is not a row here, so a question it asks is offered in the header,
-  // one per asking coordinator. A coordinator on another machine is named, because
-  // answering it opens that machine's coordinator.
+  // The coordinator is not a row here, so its own ask is offered in the header, one per
+  // asking coordinator. Since increment 1863 a worker's ask is never lifted onto its
+  // coordinator, so this pill means the coordinator itself waits. A coordinator on another
+  // machine is named, because answering it opens that machine's coordinator.
+  // The machine to name beside a thread, or null when it runs on this pane's machine.
+  const machineNamed = (thread: EnvironmentThreadShell) => {
+    const location = locate(thread);
+    return thread.environmentId === props.environmentId && !location.moved
+      ? null
+      : location.label.split(" → ").at(-1)!;
+  };
   const coordinatorAsks = (props.attention?.roots ?? []).flatMap((root) => {
     const action = root.coordinator ? root.actions[0] : undefined;
     if (!action) return [];
-    const location = locate(root.thread);
-    return [
-      {
-        action,
-        machineId: location.executionMachineId,
-        machine:
-          root.thread.environmentId === props.environmentId && !location.moved
-            ? null
-            : location.label.split(" → ").at(-1)!,
-      },
-    ];
+    const machineId = locate(root.thread).executionMachineId;
+    return [{ action, machineId, machine: machineNamed(root.thread) }];
   });
   // Under a machine filter the summary keeps the project's count, as the badge does,
   // and says how many of them the narrowed list and header still show.
@@ -661,10 +863,18 @@ export function ThreadsPane({
     machineFilter === null
       ? null
       : (machineRow.find((choice) => choice.machineId === machineFilter)?.label ?? null);
+  // Workers that need the person also get pills (increment 1863). One with a row adds
+  // nothing to the count below; one known only from another machine's follower does.
+  const asks = paneAsks(
+    props.unattended || offerStarters ? undefined : props.attention,
+    coordinatorAsks,
+    (root) => locate(root.thread).executionMachineId,
+    machineFilter,
+  );
   const shownWaitingCount =
+    asks.remote.length +
     (shownGroups.find((entry) => entry.group === "Needs you")?.threads.length ?? 0) +
-    coordinatorAsks.filter((ask) => machineFilter === null || ask.machineId === machineFilter)
-      .length;
+    asks.coordinators.length;
   const shownWaiting =
     filteredMachine === null ? undefined : { label: filteredMachine, count: shownWaitingCount };
   // What the filters leave out of the count, where it waits, and one press to list it.
@@ -689,6 +899,30 @@ export function ThreadsPane({
         {...bar}
         tools={
           <>
+            {!offerStarters ? (
+              <Tip
+                label={say(
+                  viewMode === "timeline" ? "Switch to thread list" : "Dependency timeline",
+                )}
+              >
+                <button
+                  type="button"
+                  className="sws-icon-button"
+                  aria-label={say(
+                    viewMode === "timeline" ? "Switch to thread list" : "Dependency timeline",
+                  )}
+                  aria-pressed={viewMode === "timeline"}
+                  data-threads-view-toggle={viewMode}
+                  onClick={() => setViewMode((mode) => (mode === "timeline" ? "list" : "timeline"))}
+                >
+                  {viewMode === "timeline" ? (
+                    <ListIcon aria-hidden />
+                  ) : (
+                    <ChartGanttIcon aria-hidden />
+                  )}
+                </button>
+              </Tip>
+            ) : null}
             <Tip label={say("Find a thread (/)")}>
               <button
                 ref={findButtonRef}
@@ -821,11 +1055,15 @@ export function ThreadsPane({
           {/* A first visit gets a greeting; after that the summary leads on its own. */}
           {offerStarters ? <h2>Welcome.</h2> : null}
           <p role="status">
-            {offerStarters && !props.attention
-              ? props.personal
-                ? "No topics yet. Ask Persi for a new topic, or pick one below."
-                : "No threads yet. Pick a first task, or ask the coordinator for one."
-              : say(
+            {offerStarters && !props.attention ? (
+              props.personal ? (
+                "No topics yet. Ask Persi for a new topic, or pick one below."
+              ) : (
+                "No threads yet. Pick a first task, or ask the coordinator for one."
+              )
+            ) : (
+              <ThreadsPaneSummary
+                text={say(
                   threadsSummary(
                     allThreads,
                     props.remoteWorkerCount,
@@ -834,8 +1072,25 @@ export function ThreadsPane({
                     props.attention,
                     props.unattended,
                     shownWaiting,
+                    delegation,
+                    dependencies,
+                    now,
                   ),
                 )}
+                asks={asks}
+                scope={filterKey}
+                plain={props.unattended}
+                workingListed={shownGroups.some(
+                  (entry) => entry.group === "Working" && entry.threads.length > 0,
+                )}
+                waitingListed={shownGroups.some(
+                  (entry) => entry.group === "Waiting" && entry.threads.length > 0,
+                )}
+                onJumpToGroup={jumpToGroup}
+                onOpen={props.onOpen}
+                onOpenAction={props.onOpenAction ?? props.onOpen}
+              />
+            )}
           </p>
           {waitingElsewhere ? (
             <button
@@ -848,26 +1103,20 @@ export function ThreadsPane({
               {say(waitingElsewhere.text)} · {say("Show all")}
             </button>
           ) : null}
-          {coordinatorAsks.map(({ action, machine }) => (
-            <button
-              key={`${action.environmentId}:${action.threadId}`}
-              type="button"
-              className="sws-threads-ask"
-              data-coordinator-ask
-              data-coordinator-machine={machine ?? undefined}
-              onClick={() =>
-                (props.onOpenAction ?? props.onOpen)(
-                  action.threadId as ThreadId,
-                  action.environmentId as EnvironmentId,
-                  action.reason,
-                )
-              }
-            >
-              <span className="sws-dot" data-tone="waiting" aria-hidden />
-              {props.personal ? "Persi" : machine ? `${machine} coordinator` : "Coordinator"} ·{" "}
-              {attentionActionWord(action.reason)}
-            </button>
-          ))}
+          <ThreadsPaneAskPills
+            asks={asks}
+            coordinators={coordinatorAsks}
+            personal={props.personal}
+            say={say}
+            machineOf={machineNamed}
+            onOpen={props.onOpen}
+            onOpenAction={props.onOpenAction ?? props.onOpen}
+            onShowMoreNeedsYou={jumpToNeedsYou}
+          />
+        </header>
+        {props.shelf}
+        <SignedOutBanner />
+        <div className="px-2 pb-3.5 empty:hidden">
           {unplannedCount > 0 && !offerStarters ? (
             <UnplannedThreadsFilter
               count={unplannedCount}
@@ -1038,9 +1287,7 @@ export function ThreadsPane({
               ) : null}
             </div>
           ) : null}
-        </header>
-        {props.shelf}
-        <SignedOutBanner />
+        </div>
         {props.renderNotice?.({ machineFilter, hasMenuFilter: activeMenuFilters > 0 })}
         <div id="sws-threads-find">
           {findShown ? (
@@ -1092,391 +1339,609 @@ export function ThreadsPane({
           </p>
         ) : null}
         {offerStarters ? props.starters : null}
-        {(offerStarters ? [] : shownGroups).map(({ group, threads }) => {
+        {!offerStarters && viewMode === "timeline" ? (
+          <ThreadDependencyTimeline
+            threads={timelineThreads}
+            statuses={canonicalStatuses}
+            dependencies={dependencies}
+            nowMs={now}
+            onOpen={props.onOpen}
+            say={say}
+          />
+        ) : null}
+        {(offerStarters || viewMode === "timeline" ? [] : sections).map((section) => {
+          const { group, threads, key, total, older } = section;
           // A group with nothing in it takes no room; the summary line says what is quiet.
-          if (threads.length === 0) return null;
-          const limit = openEverything ? threads.length : (limits[group] ?? THREAD_GROUP_PAGE);
-          const rows = threads.slice(0, limit);
-          const hidden = threads.length - rows.length;
-          const slug = group.replace(/\s+/g, "-").toLowerCase();
+          // The older failures fold away with their group.
+          if (total === 0 || (older && folded.includes(group))) return null;
+          const finishedMeta =
+            group === "Finished"
+              ? threads.map((thread) => ({
+                  thread,
+                  reason: resolveIdleReason(
+                    thread,
+                    delegation?.get(`${thread.environmentId}:${thread.id}`),
+                    now,
+                  ),
+                }))
+              : null;
+          const finishedReadyCount =
+            finishedMeta?.filter(({ reason }) => reason.kind === "ready_to_resolve").length ?? 0;
+          const finishedUnverifiedCount =
+            finishedMeta?.filter(({ reason }) => reason.kind !== "ready_to_resolve").length ?? 0;
+          const showIdleTriage =
+            group === "Finished" &&
+            threads.length > 1 &&
+            finishedReadyCount > 0 &&
+            finishedUnverifiedCount > 0;
+          const activeIdleTriage = !showIdleTriage
+            ? "all"
+            : idleTriage === "ready" && finishedReadyCount === 0
+              ? "all"
+              : idleTriage === "unverified" && finishedUnverifiedCount === 0
+                ? "all"
+                : idleTriage;
+          const visibleThreads =
+            group === "Finished" && finishedMeta && activeIdleTriage !== "all"
+              ? finishedMeta
+                  .filter(({ reason }) =>
+                    activeIdleTriage === "ready"
+                      ? reason.kind === "ready_to_resolve"
+                      : reason.kind !== "ready_to_resolve",
+                  )
+                  .map(({ thread }) => thread)
+              : threads;
+          const limit = openEverything ? visibleThreads.length : (limits[key] ?? THREAD_GROUP_PAGE);
+          const rows = visibleThreads.slice(0, limit);
+          const hidden = visibleThreads.length - rows.length;
+          const slug = key.replace(/\s+/g, "-").toLowerCase();
           const headingId = `sws-threads-${slug}`;
           const listId = `sws-threads-${slug}-list`;
           // A search looks inside folded groups too; hiding a match would read as "not found".
-          const isFolded = !openEverything && folded.includes(group);
+          const isFolded = older ? !olderFailedOpen : !openEverything && folded.includes(group);
+          const toggle = older
+            ? () => setOlderFailedOpen(isFolded)
+            : () => setGroupFolded(group, !isFolded);
           return (
             <section
               className="sws-thread-group"
-              key={group}
+              key={key}
               aria-labelledby={headingId}
               data-group={group}
+              data-older-failures={older || undefined}
             >
               <h3 id={headingId}>
                 <button
                   type="button"
-                  className="sws-group-bar"
+                  className={older ? "sws-group-bar sws-group-bar-older" : "sws-group-bar"}
                   aria-expanded={!isFolded}
                   aria-controls={isFolded ? undefined : listId}
                   // A search opens every group on purpose; folding one then would change
                   // nothing on screen and still be remembered.
                   aria-disabled={openEverything || undefined}
-                  onClick={openEverything ? undefined : () => setGroupFolded(group, !isFolded)}
+                  onClick={openEverything ? undefined : toggle}
                 >
                   {isFolded ? <ChevronRightIcon aria-hidden /> : <ChevronDownIcon aria-hidden />}
-                  {threadGroupHeading(group)}
+                  {older ? null : threadGroupHeading(group)}
                   <span className="sws-group-count">
-                    {threads.length}
-                    {openEverything ? " shown" : ""}
-                    <span className="sr-only">{say(" threads")}</span>
+                    {total}
+                    {older ? " older" : openEverything ? " shown" : ""}
+                    <span className="sr-only">{say(older ? " failed threads" : " threads")}</span>
                   </span>
                 </button>
               </h3>
               {isFolded ? null : (
-                <div className="sws-thread-list" id={listId}>
-                  {rows.map((thread) => {
-                    const subagentsWorking =
-                      props.runningSubagents?.get(`${thread.environmentId}:${thread.id}`) ?? 0;
-                    const hostOffline = unreachable.has(thread.environmentId);
-                    const ownTone = threadTone(thread, hostOffline);
-                    // A subagent's question puts its parent here; the row says which one.
-                    const attentionWord = threadAttentionWord(thread, props.attention);
-                    const tone = attentionWord
-                      ? group === "Working"
-                        ? "background"
-                        : "waiting"
-                      : subagentsWorking > 0 && ownTone === "idle"
-                        ? "working"
-                        : ownTone;
-                    const entry =
-                      entriesByEnvironment
-                        .get(thread.environmentId)
-                        ?.get(
-                          (thread.modelIdentity?.current ?? thread.modelSelection).instanceId,
-                        ) ?? null;
-                    const currentModel = thread.modelIdentity?.current ?? thread.modelSelection;
-                    const label = modelLabel(entry, currentModel.instanceId, currentModel.model);
-                    const settled = thread.settledOverride === "settled";
-                    const archived = thread.archivedAt !== null;
-                    const action = archived || settled ? "Reopen" : "Resolve";
-                    const resolveBlockedText = props.resolveBlockedReason?.(thread) ?? null;
-                    const resolveBlocked =
-                      resolveBlockedText === null ? null : say(resolveBlockedText);
-                    // The group heading already says "Working" or "Needs you"; a row
-                    // names only a more specific state, such as "Answer needed".
-                    const statusWord =
-                      attentionWord ??
-                      (settled && subagentsWorking > 0
-                        ? `${subagentsWorking} ${subagentsWorking === 1 ? "subagent" : "subagents"} working`
-                        : withRunningSubagents(
-                            threadStatusWord(
-                              thread,
-                              hostOffline,
-                              hostReach.get(thread.environmentId),
-                              identityMismatched.has(thread.environmentId),
-                              hostNotes.get(thread.environmentId) ?? null,
-                            ),
-                            subagentsWorking,
-                          ));
-                    const rowStatus = statusWord === group ? null : statusWord;
-                    const location = locate(thread);
-                    // A thread that runs away from home says so even in a one-machine project.
-                    const machine = multiMachine || location.moved ? location : null;
-                    const showDot = threadToneShowsDot(tone);
-                    const pullRequest = threadPullRequest(thread);
-                    const plan =
-                      thread.environmentId === props.environmentId
-                        ? compactThreadPlan(
-                            incrementProgress.get(thread.id) ?? null,
-                            thread.planProgress,
-                          )
-                        : (plansElsewhere.get(
-                            scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
-                          ) ?? null);
-                    return (
-                      <div key={`${thread.environmentId}:${thread.id}`}>
-                        <article
-                          className="sws-thread-row project-thread-card"
-                          data-tone={tone}
-                          data-attention={group === "Needs you" ? "" : undefined}
-                          data-thread-id={thread.id}
-                          data-thread-environment={thread.environmentId}
+                <>
+                  {showIdleTriage ? (
+                    <div
+                      className="sws-idle-triage"
+                      role="group"
+                      aria-label={say("Filter finished threads")}
+                      data-idle-triage
+                    >
+                      <button
+                        type="button"
+                        className="sws-idle-triage-choice"
+                        aria-pressed={activeIdleTriage === "all"}
+                        data-idle-triage-choice="all"
+                        onClick={() => setIdleTriage("all")}
+                      >
+                        All <span className="sws-filter-count">{threads.length}</span>
+                      </button>
+                      {finishedReadyCount > 0 ? (
+                        <button
+                          type="button"
+                          className="sws-idle-triage-choice"
+                          aria-pressed={activeIdleTriage === "ready"}
+                          data-idle-triage-choice="ready"
+                          onClick={() => setIdleTriage("ready")}
                         >
-                          <button
-                            type="button"
-                            className="sws-thread-open"
-                            onClick={() => props.onOpen(thread.id, thread.environmentId)}
+                          Ready to resolve{" "}
+                          <span className="sws-filter-count">{finishedReadyCount}</span>
+                        </button>
+                      ) : null}
+                      {finishedUnverifiedCount > 0 ? (
+                        <button
+                          type="button"
+                          className="sws-idle-triage-choice"
+                          aria-pressed={activeIdleTriage === "unverified"}
+                          data-idle-triage-choice="unverified"
+                          onClick={() => setIdleTriage("unverified")}
+                        >
+                          Unverified{" "}
+                          <span className="sws-filter-count">{finishedUnverifiedCount}</span>
+                        </button>
+                      ) : null}
+                    </div>
+                  ) : null}
+                  <div className="sws-thread-list" id={listId}>
+                    {rows.map((thread) => {
+                      const rowKey = `${thread.environmentId}:${thread.id}`;
+                      const subagentsWorking = props.runningSubagents?.get(rowKey) ?? 0;
+                      const hostOffline = unreachable.has(thread.environmentId);
+                      const attentionRoot = props.attention?.roots.find(
+                        (entry) =>
+                          entry.thread.id === thread.id &&
+                          entry.thread.environmentId === thread.environmentId,
+                      );
+                      const rowDelegation = delegation?.get(rowKey);
+                      const rowDependencies = dependencies.get(rowKey);
+                      const statusContext = {
+                        attentionRoot,
+                        delegation: rowDelegation,
+                        runningSubagents: subagentsWorking,
+                        dependencies: rowDependencies,
+                        nowMs: now,
+                      };
+                      const canonical = canonicalStatuses.get(rowKey);
+                      const ownTone = threadTone(thread, hostOffline, statusContext);
+                      // A quiet thread says what its children leave (waiting on, stalled, unread);
+                      // else a subagent's question puts its parent here and the row says which one.
+                      const lead = threadRowLead(
+                        thread,
+                        ownTone,
+                        group,
+                        delegation,
+                        props.attention,
+                        say,
+                        dependencies,
+                      );
+                      const idleReason =
+                        canonical?.idleReason ??
+                        (group === "Finished" || group === "Failed" || group === "Stopped"
+                          ? resolveIdleReason(thread, rowDelegation, now)
+                          : null);
+                      const tone = lead.tone;
+                      const entry =
+                        entriesByEnvironment
+                          .get(thread.environmentId)
+                          ?.get(
+                            (thread.modelIdentity?.current ?? thread.modelSelection).instanceId,
+                          ) ?? null;
+                      const currentModel = thread.modelIdentity?.current ?? thread.modelSelection;
+                      const label = modelLabel(entry, currentModel.instanceId, currentModel.model);
+                      const settled = thread.settledOverride === "settled";
+                      const archived = thread.archivedAt !== null;
+                      const action = archived || settled ? "Reopen" : "Resolve";
+                      const resolveKey = scopedThreadKey(
+                        scopeThreadRef(thread.environmentId, thread.id),
+                      );
+                      const resolveBlockedText = props.resolveBlockedReason?.(thread) ?? null;
+                      const resolveBlocked =
+                        resolveBlockedText === null ? null : say(resolveBlockedText);
+                      const notice =
+                        resolveBlocked !== null
+                          ? blockedClick === resolveKey
+                            ? { pending: false, message: resolveBlocked }
+                            : undefined
+                          : props.resolveNotice?.(thread);
+                      // The group heading already says "Working" or "Needs you"; a row
+                      // names only a more specific state, such as "Answer needed".
+                      const statusWord =
+                        lead.word ??
+                        (settled && subagentsWorking > 0
+                          ? `${subagentsWorking} ${subagentsWorking === 1 ? "subagent" : "subagents"} working`
+                          : withRunningSubagents(
+                              threadStatusWord(
+                                thread,
+                                hostOffline,
+                                hostReach.get(thread.environmentId),
+                                identityMismatched.has(thread.environmentId),
+                                hostNotes.get(thread.environmentId) ?? null,
+                                statusContext,
+                              ),
+                              subagentsWorking,
+                            ));
+                      const rowStatus =
+                        statusWord === group ||
+                        (idleReason?.kind === "ready_to_resolve" &&
+                          statusWord?.startsWith("Ready to resolve"))
+                          ? null
+                          : statusWord;
+                      const location = locate(thread);
+                      // A thread that runs away from home says so even in a one-machine project.
+                      const machine = multiMachine || location.moved ? location : null;
+                      const showDot = threadToneShowsDot(tone);
+                      const pullRequest = threadPullRequest(thread);
+                      const plan =
+                        thread.environmentId === props.environmentId
+                          ? compactThreadPlan(
+                              incrementProgress.get(thread.id) ?? null,
+                              thread.planProgress,
+                            )
+                          : (plansElsewhere.get(
+                              scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
+                            ) ?? null);
+                      return (
+                        <div key={`${thread.environmentId}:${thread.id}`}>
+                          <article
+                            className="sws-thread-row project-thread-card"
+                            data-tone={tone}
+                            data-attention={group === "Needs you" ? "" : undefined}
+                            data-thread-id={thread.id}
+                            data-thread-environment={thread.environmentId}
+                            {...threadRowMenuHandlers(
+                              props.onThreadMenu &&
+                                ((position) => props.onThreadMenu!(thread, position)),
+                            )}
                           >
-                            <span
-                              className="sws-dot"
-                              data-tone={showDot ? tone : "none"}
-                              aria-hidden
-                            />
-                            <span className="sws-thread-text">
-                              <strong>{thread.title || say("Untitled thread")}</strong>
-                              <span className="sws-thread-meta">
-                                <span className="sws-thread-meta-lead">
-                                  {rowStatus
-                                    ? (() => {
-                                        const blocker = threadAttentionNote(thread);
-                                        const word = (
-                                          <span
-                                            className="sws-thread-status"
-                                            data-tone={tone}
-                                            style={
-                                              tone === "background"
-                                                ? { color: "var(--muted-foreground)" }
-                                                : undefined
-                                            }
-                                          >
-                                            {tone === "limited" ? (
-                                              <GaugeIcon aria-hidden className="sws-limit-icon" />
-                                            ) : null}
-                                            {rowStatus}
-                                          </span>
-                                        );
-                                        // A report blocker's whole ask shows on hover; the row shows its first sentence.
-                                        return blocker ? (
-                                          <Tip label={blocker} side="top">
-                                            {word}
-                                          </Tip>
-                                        ) : (
-                                          word
-                                        );
-                                      })()
-                                    : null}
-                                  <ThreadModelBadge
-                                    thread={thread}
-                                    entries={
-                                      entriesByEnvironment.get(thread.environmentId) ?? new Map()
-                                    }
-                                  />
-                                </span>
-                                <span className="sws-thread-meta-rest">
-                                  {plan ? <PlanProgressChip plan={plan} /> : null}
-                                  {unplannedNoticeShown && isUnplanned(thread) ? (
-                                    <UnplannedThreadChip
-                                      canAct={
-                                        props.canChangeThread
-                                          ? props.canChangeThread(thread)
-                                          : props.canChange
-                                      }
-                                    />
-                                  ) : null}
-                                  {pullRequest ? (
-                                    <span className="sws-thread-pr" data-state={pullRequest.state}>
-                                      <pullRequest.Icon
-                                        aria-hidden
-                                        className={pullRequest.toneClassName}
-                                      />
-                                      <span className="sr-only">Pull request </span>#
-                                      {pullRequest.number}
-                                      <span className="sr-only">, {pullRequest.label}</span>
-                                    </span>
-                                  ) : null}
-                                  <HandoffRowBadge
-                                    environmentId={thread.environmentId}
-                                    threadId={thread.id}
-                                    localEnvironmentId={props.environmentId}
-                                    hostOffline={hostOffline}
-                                  />
-                                  {thread.runtime?.lastError ? (
-                                    <span className="sws-thread-error">
-                                      {thread.runtime.lastError}
-                                    </span>
-                                  ) : null}
-                                </span>
-                              </span>
-                            </span>
-                            {machine ? (
-                              <Tooltip>
-                                <TooltipTrigger
-                                  render={
-                                    <span
-                                      className="sws-thread-machine machine-mark"
-                                      data-machine-id={machine.executionMachineId}
-                                      data-machine-color={
-                                        machineIdentity(machine.executionMachineId).color
-                                      }
-                                      data-execution={machine.state}
-                                      data-moved={machine.moved || undefined}
-                                    />
-                                  }
-                                >
-                                  {machine.state === "unknown" ? (
-                                    <WifiOffIcon aria-hidden />
-                                  ) : (
-                                    <LaptopIcon aria-hidden />
-                                  )}
-                                  <span className="sr-only">{machine.description}</span>
-                                  <span className="sws-thread-machine-name" aria-hidden>
-                                    {machine.moved ? (
-                                      <span className="sws-thread-machine-arrow">→ </span>
-                                    ) : null}
-                                    {machine.label.split(" → ").at(-1)}
-                                  </span>
-                                </TooltipTrigger>
-                                <TooltipPopup side="bottom">{machine.description}</TooltipPopup>
-                              </Tooltip>
-                            ) : null}
-                            <span className="sr-only">
-                              , {THREAD_TONE_LABELS[tone]}, {label.full}, updated
-                            </span>
-                            <time className="sws-thread-age" dateTime={sessionStateSince(thread)}>
-                              {compactAge(sessionStateSince(thread), now)}
-                            </time>
-                          </button>
-                          {(() => {
-                            const bound = props.designsByThread?.get(thread.id);
-                            if (!bound || bound.ref.owner.kind !== "project") return null;
-                            const owner = {
-                              kind: "project",
-                              projectId: bound.ref.owner.projectId,
-                            } as const;
-                            return (
-                              <Tip label={`Open the design ${bound.title || "Untitled"}`}>
-                                <button
-                                  type="button"
-                                  className="sws-thread-design-action"
-                                  data-testid="thread-design-pill"
-                                  onClick={() =>
-                                    void router.navigate(designRoute(owner, bound.ref.designId))
-                                  }
-                                >
-                                  <PaletteIcon aria-hidden />
-                                  Design
-                                </button>
-                              </Tip>
-                            );
-                          })()}
-                          <HandoffRowAction
-                            environmentId={thread.environmentId}
-                            threadId={thread.id}
-                            localEnvironmentId={props.environmentId}
-                            hostOffline={hostOffline}
-                            canOperate={
-                              props.canChangeThread
-                                ? props.canChangeThread(thread)
-                                : props.canChange
-                            }
-                            onOpenThread={(threadId, environmentId) =>
-                              props.onOpen(threadId, environmentId)
-                            }
-                          />
-                          <Tip label={resolveBlocked ?? `${action} ${thread.title}`}>
                             <button
                               type="button"
-                              className="sws-thread-action"
-                              disabled={
-                                props.resolveBlockedReason
-                                  ? false
-                                  : props.canChangeThread
-                                    ? !props.canChangeThread(thread)
-                                    : !props.canChange
+                              className="sws-thread-open"
+                              onClick={() =>
+                                props.onOpen(
+                                  // Only a subagent asks: open it, where its card is.
+                                  threadAttentionOpenTarget(thread, props.attention) ?? thread.id,
+                                  thread.environmentId,
+                                )
                               }
-                              // Blocked says why on hover and on click: a disabled button does neither.
-                              aria-disabled={resolveBlocked !== null || undefined}
-                              aria-label={action}
-                              onClick={() => {
-                                if (resolveBlocked !== null) {
-                                  toastManager.add({
-                                    // One notice per thread, however often it is clicked.
-                                    id: `thread-resolve-blocked:${thread.environmentId}:${thread.id}`,
-                                    type: "warning",
-                                    title: say(`Can't ${action.toLowerCase()} this thread`),
-                                    description: resolveBlocked,
-                                  });
-                                  return;
-                                }
-                                // Show where it went, so the same row can undo it.
-                                if (action === "Resolve") setGroupFolded("Resolved", false);
-                                props.onToggleResolved(thread);
-                              }}
                             >
-                              {settled || archived ? (
-                                <RotateCcwIcon aria-hidden />
-                              ) : (
-                                <CheckIcon aria-hidden />
-                              )}
-                              <span>{action}</span>
-                            </button>
-                          </Tip>
-                        </article>
-                        {(() => {
-                          const root = props.attention?.roots.find(
-                            (root) =>
-                              root.thread.id === thread.id &&
-                              root.thread.environmentId === thread.environmentId,
-                          );
-                          const children =
-                            root?.actions.filter((action) => action.threadId !== thread.id) ?? [];
-                          if (!children.length) return null;
-                          return (
-                            <details className="w-full px-4 pb-2 text-xs" data-attention-requests>
-                              <summary className="cursor-pointer">
-                                {children.length} {children.length === 1 ? "request" : "requests"}{" "}
-                                from subagents
-                              </summary>
-                              <ul>
-                                {children.map((request) => (
-                                  <li key={request.key}>
-                                    <button
-                                      type="button"
-                                      className="py-1 text-left underline"
-                                      data-request-id={request.requestId}
-                                      onClick={() =>
-                                        (props.onOpenAction ?? props.onOpen)(
-                                          request.threadId as ThreadId,
-                                          request.environmentId as EnvironmentId,
-                                          request.reason,
-                                        )
+                              <span
+                                className="sws-dot"
+                                data-tone={showDot ? tone : "none"}
+                                aria-hidden
+                              />
+                              <span className="sws-thread-text">
+                                <strong>{thread.title || say("Untitled thread")}</strong>
+                                <span className="sws-thread-meta">
+                                  <span className="sws-thread-meta-lead">
+                                    {rowStatus
+                                      ? (() => {
+                                          const blocker =
+                                            lead.tip ??
+                                            threadAttentionNote(thread) ??
+                                            canonical?.detail ??
+                                            (idleReason?.kind === "failed" ||
+                                            idleReason?.kind === "stopped"
+                                              ? idleReason.detail
+                                              : null);
+                                          const word = (
+                                            <span
+                                              className="sws-thread-status"
+                                              data-tone={tone}
+                                              style={
+                                                tone === "background"
+                                                  ? { color: "var(--muted-foreground)" }
+                                                  : undefined
+                                              }
+                                            >
+                                              {tone === "limited" ? (
+                                                <GaugeIcon aria-hidden className="sws-limit-icon" />
+                                              ) : null}
+                                              {rowStatus}
+                                            </span>
+                                          );
+                                          // A report blocker's whole ask shows on hover; the row shows its first sentence.
+                                          return blocker ? (
+                                            <Tip label={blocker} side="top">
+                                              {word}
+                                            </Tip>
+                                          ) : (
+                                            word
+                                          );
+                                        })()
+                                      : null}
+                                    <ThreadModelBadge
+                                      thread={thread}
+                                      entries={
+                                        entriesByEnvironment.get(thread.environmentId) ?? new Map()
                                       }
-                                    >
-                                      {attentionActionWord(request.reason)} ·{" "}
-                                      {request.title || "Subagent"}. Open{" "}
-                                      {request.reason === "message" ? "message" : "request"}
-                                    </button>
-                                  </li>
-                                ))}
-                              </ul>
-                            </details>
-                          );
-                        })()}
-                      </div>
-                    );
-                  })}
-                </div>
+                                    />
+                                  </span>
+                                  <span className="sws-thread-meta-rest">
+                                    {plan ? <PlanProgressChip plan={plan} /> : null}
+                                    {unplannedNoticeShown && isUnplanned(thread) ? (
+                                      <UnplannedThreadChip
+                                        canAct={
+                                          props.canChangeThread
+                                            ? props.canChangeThread(thread)
+                                            : props.canChange
+                                        }
+                                      />
+                                    ) : null}
+                                    {idleReason?.kind === "ready_to_resolve" ? (
+                                      <Tip label={idleReason.detail ?? idleReason.label} side="top">
+                                        <span
+                                          className="sws-idle-cue"
+                                          data-idle-reason="ready_to_resolve"
+                                        >
+                                          {idleReason.label.startsWith("Ready to resolve")
+                                            ? idleReason.label
+                                            : `Ready to resolve · ${idleReason.label}`}
+                                        </span>
+                                      </Tip>
+                                    ) : null}
+                                    {pullRequest ? (
+                                      <span
+                                        className="sws-thread-pr"
+                                        data-state={pullRequest.state}
+                                      >
+                                        <pullRequest.Icon
+                                          aria-hidden
+                                          className={pullRequest.toneClassName}
+                                        />
+                                        <span className="sr-only">Pull request </span>#
+                                        {pullRequest.number}
+                                        <span className="sr-only">, {pullRequest.label}</span>
+                                      </span>
+                                    ) : null}
+                                    <HandoffRowBadge
+                                      environmentId={thread.environmentId}
+                                      threadId={thread.id}
+                                      localEnvironmentId={props.environmentId}
+                                      hostOffline={hostOffline}
+                                    />
+                                    {thread.runtime?.lastError ? (
+                                      <span className="sws-thread-error">
+                                        {thread.runtime.lastError}
+                                      </span>
+                                    ) : null}
+                                  </span>
+                                </span>
+                              </span>
+                              {machine ? (
+                                <Tooltip>
+                                  <TooltipTrigger
+                                    render={
+                                      <span
+                                        className="sws-thread-machine machine-mark"
+                                        data-machine-id={machine.executionMachineId}
+                                        data-machine-color={
+                                          machineIdentity(machine.executionMachineId).color
+                                        }
+                                        data-execution={machine.state}
+                                        data-moved={machine.moved || undefined}
+                                      />
+                                    }
+                                  >
+                                    {machine.state === "unknown" ? (
+                                      <WifiOffIcon aria-hidden />
+                                    ) : (
+                                      <LaptopIcon aria-hidden />
+                                    )}
+                                    <span className="sr-only">{machine.description}</span>
+                                    <span className="sws-thread-machine-name" aria-hidden>
+                                      {machine.moved ? (
+                                        <span className="sws-thread-machine-arrow">→ </span>
+                                      ) : null}
+                                      {machine.label.split(" → ").at(-1)}
+                                    </span>
+                                  </TooltipTrigger>
+                                  <TooltipPopup side="bottom">{machine.description}</TooltipPopup>
+                                </Tooltip>
+                              ) : null}
+                              <span className="sr-only">
+                                ,{" "}
+                                {lead.spoken ??
+                                  rowStatus ??
+                                  canonical?.label ??
+                                  THREAD_TONE_LABELS[tone]}
+                                , {label.full}, updated
+                              </span>
+                              <time className="sws-thread-age" dateTime={sessionStateSince(thread)}>
+                                {compactAge(sessionStateSince(thread), now)}
+                              </time>
+                            </button>
+                            {(() => {
+                              const bound = props.designsByThread?.get(thread.id);
+                              if (!bound || bound.ref.owner.kind !== "project") return null;
+                              const owner = {
+                                kind: "project",
+                                projectId: bound.ref.owner.projectId,
+                              } as const;
+                              return (
+                                <Tip label={`Open the design ${bound.title || "Untitled"}`}>
+                                  <button
+                                    type="button"
+                                    className="sws-thread-design-action"
+                                    data-testid="thread-design-pill"
+                                    onClick={() =>
+                                      void router.navigate(designRoute(owner, bound.ref.designId))
+                                    }
+                                  >
+                                    <PaletteIcon aria-hidden />
+                                    Design
+                                  </button>
+                                </Tip>
+                              );
+                            })()}
+                            <HandoffRowAction
+                              environmentId={thread.environmentId}
+                              threadId={thread.id}
+                              localEnvironmentId={props.environmentId}
+                              hostOffline={hostOffline}
+                              canOperate={
+                                props.canChangeThread
+                                  ? props.canChangeThread(thread)
+                                  : props.canChange
+                              }
+                              onOpenThread={(threadId, environmentId) =>
+                                props.onOpen(threadId, environmentId)
+                              }
+                            />
+                            {props.personal && props.onUnpin && thread.pinnedAt != null ? (
+                              <ThreadUnpinButton
+                                label={say("Unpin thread")}
+                                disabled={
+                                  hostOffline ||
+                                  !(props.canUnpinThread?.(thread) ?? props.canChange)
+                                }
+                                onUnpin={() => props.onUnpin?.(thread)}
+                              />
+                            ) : null}
+                            <Tip label={resolveBlocked ?? `${action} ${thread.title}`}>
+                              <button
+                                type="button"
+                                className="sws-thread-action"
+                                disabled={
+                                  props.resolveBlockedReason
+                                    ? false
+                                    : props.canChangeThread
+                                      ? !props.canChangeThread(thread)
+                                      : !props.canChange
+                                }
+                                // Blocked says why on hover and on click: a disabled button does neither.
+                                aria-busy={notice?.pending || undefined}
+                                aria-disabled={
+                                  resolveBlocked !== null || notice?.pending || undefined
+                                }
+                                aria-label={action}
+                                onClick={() => {
+                                  if (notice?.pending) return;
+                                  setBlockedClick(resolveBlocked === null ? null : resolveKey);
+                                  if (resolveBlocked !== null) {
+                                    toastManager.add({
+                                      // One notice per thread, however often it is clicked.
+                                      id: `thread-resolve-blocked:${thread.environmentId}:${thread.id}`,
+                                      type: "warning",
+                                      title: say(`Can't ${action.toLowerCase()} this thread`),
+                                      description: resolveBlocked,
+                                    });
+                                    return;
+                                  }
+                                  // Show where it went, so the same row can undo it.
+                                  if (action === "Resolve") setGroupFolded("Resolved", false);
+                                  props.onToggleResolved(thread);
+                                }}
+                              >
+                                {settled || archived ? (
+                                  <RotateCcwIcon aria-hidden />
+                                ) : (
+                                  <CheckIcon aria-hidden />
+                                )}
+                                <span>{action}</span>
+                              </button>
+                            </Tip>
+                          </article>
+                          {notice && (
+                            <p
+                              className="sws-resolve-note"
+                              role={notice.pending ? "status" : "alert"}
+                            >
+                              {notice.message}
+                            </p>
+                          )}
+                          {(() => {
+                            if (group !== "Waiting" && group !== "Working") return null;
+                            const displayed = displayedDependencyNodes(rowDependencies);
+                            if (displayed.nodes.length === 0) return null;
+                            return (
+                              <div
+                                className="sws-thread-deps"
+                                role="group"
+                                data-thread-deps={thread.id}
+                                aria-label={say("Active dependencies")}
+                              >
+                                <span className="sws-thread-deps-label">
+                                  {group === "Waiting" ? "Waiting on" : "Running"}
+                                </span>
+                                <span className="sws-thread-deps-chain">
+                                  {displayed.nodes.map((node, idx) => {
+                                    const clickable =
+                                      node.threadId !== null && node.environmentId !== null;
+                                    const inactivePeerDetail =
+                                      (node.kind === "thread_wait" || node.kind === "subagent") &&
+                                      node.detail &&
+                                      node.status !== "working" &&
+                                      node.status !== "waiting" &&
+                                      node.status !== "needs_you"
+                                        ? node.detail
+                                        : null;
+                                    const chipText = inactivePeerDetail
+                                      ? `${node.label} · ${inactivePeerDetail}`
+                                      : node.label;
+                                    const chip = clickable ? (
+                                      <button
+                                        type="button"
+                                        className="sws-dep-chip"
+                                        data-dep-kind={node.kind}
+                                        data-dep-status={node.status}
+                                        onClick={() =>
+                                          props.onOpen(node.threadId!, node.environmentId!)
+                                        }
+                                      >
+                                        <span
+                                          className="sws-dot"
+                                          data-tone={depNodeDotTone(node.status)}
+                                          aria-hidden
+                                        />
+                                        <span>{chipText}</span>
+                                      </button>
+                                    ) : (
+                                      <span
+                                        className="sws-dep-chip"
+                                        data-dep-kind={node.kind}
+                                        data-dep-status={node.status}
+                                      >
+                                        <span
+                                          className="sws-dot"
+                                          data-tone={depNodeDotTone(node.status)}
+                                          aria-hidden
+                                        />
+                                        <span>{chipText}</span>
+                                      </span>
+                                    );
+                                    return (
+                                      <span key={node.key} className="sws-thread-deps-item">
+                                        {idx > 0 && displayed.chain ? (
+                                          <span className="sws-thread-deps-arrow" aria-hidden>
+                                            →
+                                          </span>
+                                        ) : null}
+                                        <Tip label={node.detail ?? node.label}>{chip}</Tip>
+                                      </span>
+                                    );
+                                  })}
+                                  {displayed.overflow > 0 ? (
+                                    <span className="sws-thread-deps-more">
+                                      +{displayed.overflow} more
+                                    </span>
+                                  ) : null}
+                                </span>
+                              </div>
+                            );
+                          })()}
+                          <ThreadRowRequests
+                            attention={props.attention}
+                            thread={thread}
+                            onOpen={props.onOpenAction ?? props.onOpen}
+                          />
+                        </div>
+                      );
+                    })}
+                  </div>
+                </>
               )}
-              {isFolded ? null : hidden > 0 ? (
-                <Button
-                  variant="outline"
-                  size="xs"
-                  className="mx-auto mt-0.5 mb-1 flex w-fit"
-                  data-thread-group-pager
-                  onClick={() =>
-                    setLimits((previous) => ({
-                      ...previous,
-                      [group]: limit + THREAD_GROUP_PAGE_STEP,
-                    }))
-                  }
-                >
-                  Show more
-                  <span className="sr-only">
-                    , {Math.min(hidden, THREAD_GROUP_PAGE_STEP)} of {hidden} hidden{" "}
-                    {threadGroupHeading(group)} threads
-                  </span>
-                </Button>
-              ) : !openEverything && threads.length > THREAD_GROUP_PAGE ? (
-                <Button
-                  variant="outline"
-                  size="xs"
-                  className="mx-auto mt-0.5 mb-1 flex w-fit"
-                  data-thread-group-pager
-                  onClick={() =>
-                    setLimits((previous) => ({ ...previous, [group]: THREAD_GROUP_PAGE }))
-                  }
-                >
-                  Show fewer
-                </Button>
-              ) : null}
+              {isFolded ? null : (
+                <ThreadGroupPager
+                  available={visibleThreads.length}
+                  limit={limit}
+                  hidden={hidden}
+                  label={older ? `older ${threadGroupHeading(group)}` : threadGroupHeading(group)}
+                  canShowFewer={!openEverything}
+                  onLimit={(next) => setLimits((previous) => ({ ...previous, [key]: next }))}
+                />
+              )}
             </section>
           );
         })}

@@ -52,6 +52,8 @@ import * as ProjectStore from "../../orchestration-v2/ProjectStore.ts";
 import * as ServiceUpdateHold from "../../serviceUpdate/ServiceUpdateHold.ts";
 import { currentTeamRules } from "../../teamRules/TeamRules.ts";
 import { GptLive, type GptLiveConnection, type GptLiveHistoryTurn } from "./gptLivePort.ts";
+import { ServerConfig } from "../../config.ts";
+import { readWatchCorrector, watchCorrector } from "./watchVocabulary.ts";
 import { liveInstructions } from "./instructions.ts";
 import { VoiceLiveBudget } from "./liveBudget.ts";
 import { endedDownlink } from "./liveRelay.ts";
@@ -69,6 +71,7 @@ import {
 import { gptLiveVoices, LiveVoices, resolveLiveVoice } from "./liveVoices.ts";
 import { findPercy, observePercy, percyState, sendToPercy } from "./percyLink.ts";
 import { VoiceKeyStore } from "./VoiceKeyStore.ts";
+import { VoiceTranscripts } from "./VoiceTranscripts.ts";
 import { voiceRefusal } from "./voiceRefusal.ts";
 
 /** Earlier turns a reopened session is given, per phone. */
@@ -173,6 +176,9 @@ const make = Effect.gen(function* () {
   const keys = yield* VoiceKeyStore;
   /** Absent in tests that do not need it: GPT-Live's voices only (1705). */
   const liveVoices = Option.getOrNull(yield* Effect.serviceOption(LiveVoices));
+  /** Absent in tests that do not need it: no transcript is saved (1795 AC-06). */
+  const transcripts = Option.getOrNull(yield* Effect.serviceOption(VoiceTranscripts));
+  const config = Option.getOrNull(yield* Effect.serviceOption(ServerConfig));
   const bridgeScope = yield* Effect.scope;
   const starting = yield* Semaphore.make(1);
   /**
@@ -272,6 +278,8 @@ const make = Effect.gen(function* () {
         lockedPhoneVoice: snapshot.preferences.lockedPhoneVoice,
         percy,
         voices: liveVoices === null ? gptLiveVoices : yield* liveVoices.list,
+        // The same key test `voice.transcribe` makes (1886).
+        transcribeAvailable: liveVoices !== null && (yield* liveVoices.elevenLabsKey) !== null,
       } satisfies VoiceStatus;
     }),
   );
@@ -310,7 +318,13 @@ const make = Effect.gen(function* () {
             yield* markLockedPhone(previous);
             return startResult(previous, yield* Clock.currentTimeMillis);
           }
-          if (previous !== undefined) yield* endLiveSession(previous, "phone");
+          // Dropped at once (1886 AC-07): waiting for OpenAI to confirm the close
+          // held the new start for up to 15 s.
+          if (previous !== undefined) {
+            yield* previous.relay.stop === null
+              ? endLiveSession(previous, "phone")
+              : stopLiveSession(previous, "phone");
+          }
 
           const surface = input.surface ?? "phone";
           const elevenLabsKey = liveVoices === null ? null : yield* liveVoices.elevenLabsKey;
@@ -324,6 +338,12 @@ const make = Effect.gen(function* () {
                   ),
                 );
           const voice = resolveLiveVoice(input.voice, offered);
+          const correct =
+            surface !== "watch"
+              ? undefined
+              : config === null
+                ? watchCorrector([])
+                : yield* Effect.promise(() => readWatchCorrector(config.baseDir));
           // From the reservation on, nothing stops halfway (the phone dropping
           // or cancelling the call): the start either fails with the scope
           // closed and the reservation committed, or leaves a session in `live`
@@ -420,6 +440,7 @@ const make = Effect.gen(function* () {
                     device,
                     turnId: input.turnId,
                     voice: voice.id,
+                    ownVoice: `gpt:${voice.gptVoice}`,
                     elevenLabs:
                       voice.elevenLabsVoiceId === null || elevenLabsKey === null
                         ? null
@@ -437,7 +458,10 @@ const make = Effect.gen(function* () {
                     closedAt: () => record.socketClosedAt,
                     cutBy: () => record.cutBy,
                   });
-                  if (record.lockedPhone) session.relay.lockedPhone = true;
+                  if (record.lockedPhone) {
+                    session.relay.lockedPhone = true;
+                    session.relay.lockedAt = startedAt;
+                  }
                   record.session = session;
                   live.set(device, session);
                   return session;
@@ -449,6 +473,7 @@ const make = Effect.gen(function* () {
               }
               const session = admitted;
               yield* runLiveSession(session, {
+                ...(correct ? { correct } : {}),
                 surface,
                 percy,
                 reservation,
@@ -459,6 +484,7 @@ const make = Effect.gen(function* () {
                   if (live.get(device) === session) live.delete(device);
                   keepEnded(session.sessionId, device, result);
                 },
+                ...(transcripts === null ? {} : { transcripts }),
               });
               // A cutoff between admission and here (the switch, the deadline) has
               // already ended it: the phone hears the refusal, not a dead session.
@@ -509,6 +535,8 @@ const make = Effect.gen(function* () {
         Effect.gen(function* () {
           if (!(yield* lockedPhoneVoice)) return yield* voiceRefusal("live-unavailable");
           session.relay.lockedPhone = true;
+          // The transcript says when the phone locked, not that the whole call was locked.
+          session.relay.lockedAt ??= yield* Clock.currentTimeMillis;
         }),
       );
     });

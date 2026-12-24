@@ -88,7 +88,7 @@ const EXPECT = {
     chip: "restricted",
     computer: "restricted",
     chrome: "ready",
-    text: "The SpecWithCode app is not open on Office Mac",
+    text: "The Persi app is not open on Office Mac",
   },
   "chrome-via-peer": {
     chip: "unknown",
@@ -260,7 +260,7 @@ for (const theme of ["light", "dark"]) {
     if (facts.computer !== "restricted") fail(`computer is ${facts.computer}`);
     if (facts.chrome !== "unknown") fail(`chrome is ${facts.chrome}`);
     for (const text of [
-      "SpecWithCode needs Accessibility on Office Mac",
+      "Persi needs Accessibility on Office Mac",
       "On Office Mac: System Settings > Privacy & Security > Accessibility",
       "Chrome on Desk Mac (Work) has allowed Office Mac",
     ])

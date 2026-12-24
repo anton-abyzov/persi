@@ -203,11 +203,12 @@ describe("planModelReplacement", () => {
     expect(plan.machine).toEqual({});
   });
 
-  it("refuses a free model on Complex and Review, and before a paid one on Daily (AC-02)", () => {
+  it("allows a free model on Complex, and refuses it on Review or before a paid one on Daily", () => {
     const plan = planModelReplacement({
       settings: settings({
         routine: [sel("codex", "gpt-6.1-sol"), sel("claudeAgent", "claude-opus-5-5")],
         complex: [sel("codex", "gpt-6.1-sol")],
+        reviewers: [sel("codex", "gpt-6.1-sol")],
       }),
       providers,
       from: SOL_61,
@@ -215,9 +216,9 @@ describe("planModelReplacement", () => {
     });
     expect(plan.skipped.map((row) => [row.track, row.reason])).toEqual([
       ["daily", "free-not-last"],
-      ["complex", "free-in-hard-track"],
+      ["review", "free-in-hard-track"],
     ]);
-    expect(plan.machine).toEqual({});
+    expect(plan.machine).toEqual({ complex: [sel("codex", "gpt-6-luna")] });
   });
 
   it("holds a model that reports no billing on a source whose models report it", () => {
@@ -459,5 +460,28 @@ describe("newerReleaseOffers", () => {
         providers: [paid],
       }),
     ).toEqual([]);
+  });
+});
+
+describe("an emptied Complex track (1934)", () => {
+  it("is not a built-in track, and nothing is written to it", () => {
+    const emptied = settings({});
+    const plan = planModelReplacement({
+      settings: { ...emptied, modelLanes: { ...emptied.modelLanes, complexEmpty: true } },
+      providers,
+      from: { slug: "claude-fable-5-2" },
+      to: { slug: "claude-fable-5-3" },
+    });
+    expect(plan.builtIn).not.toContain("complex");
+    expect(plan.machine.complex).toBeUndefined();
+    // Left built-in, Complex runs Fable: the plan names it.
+    expect(
+      planModelReplacement({
+        settings: emptied,
+        providers,
+        from: { slug: "claude-fable-5-2" },
+        to: { slug: "claude-fable-5-3" },
+      }).builtIn,
+    ).toContain("complex");
   });
 });

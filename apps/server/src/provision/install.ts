@@ -415,8 +415,7 @@ export async function serviceIdle(ctx: Ctx): Promise<boolean | null> {
 export async function installServer(ctx: Ctx) {
   const { host, paths } = ctx;
   const base = (
-    host.env.STUDIO_RELEASE_BASE_URL ??
-    "https://github.com/anton-abyzov/specwithcode/releases/download"
+    host.env.STUDIO_RELEASE_BASE_URL ?? "https://github.com/anton-abyzov/persi/releases/download"
   ).replace(/\/+$/u, "");
   if (!base.startsWith("https://") && !/^http:\/\/(127\.0\.0\.1|localhost):\d+$/u.test(base))
     throw new Error("STUDIO_RELEASE_BASE_URL must be an https:// address.");
@@ -424,7 +423,7 @@ export async function installServer(ctx: Ctx) {
   const sums = await host.fetchText(`${base}/v${version}/SHA256SUMS`);
   if (!sums.ok)
     throw new Error(
-      `SpecWithCode ${version} has no SHA256SUMS at ${base}/v${version} (HTTP ${sums.status}).`,
+      `Persi ${version} has no SHA256SUMS at ${base}/v${version} (HTTP ${sums.status}).`,
     );
   const sha = /^([0-9a-f]{64}) [ *]install\.sh$/mu.exec(sums.text)?.[1];
   if (!sha) throw new Error(`SHA256SUMS for ${version} does not list install.sh.`);

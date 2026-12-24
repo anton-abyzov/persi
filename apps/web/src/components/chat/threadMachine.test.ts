@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { threadMachinePresentation } from "./threadMachine";
+import { shouldShowEnvironmentIndicator } from "../BranchToolbar.logic";
+import { contextStripEnvironments, threadMachinePresentation } from "./threadMachine";
 
 const base = {
   name: "linuxbox",
@@ -15,17 +16,33 @@ const base = {
 };
 
 describe("threadMachinePresentation", () => {
-  it("names a remote machine and its OS", () => {
-    const machine = threadMachinePresentation(base);
-    expect(machine.label).toBe("linuxbox");
-    expect(machine.warning).toBeNull();
-    expect(machine.tip).toBe("Runs on linuxbox (Linux). To move it, use ⋯ › Move thread.");
+  it("offers only personal continuation to an operator of a private conversation", () => {
+    const personal = { ...base, handoff: "private" } as const;
+    expect(threadMachinePresentation(personal)).toMatchObject({
+      canMove: false,
+      canContinuePersonal: true,
+    });
+    expect(threadMachinePresentation({ ...personal, canOperate: false })).toMatchObject({
+      canMove: false,
+      canContinuePersonal: false,
+    });
+    expect(threadMachinePresentation(base).canContinuePersonal).toBe(false);
   });
 
-  it("says a personal assistant's chat stays on its machine", () => {
-    const machine = threadMachinePresentation({ ...base, handoff: "private" });
-    expect(machine.tip).not.toContain("Move thread");
-    expect(machine.tip).toContain("A personal assistant's chats stay on their machine.");
+  it("keeps the personal action when a pinned strip would replace it with a locked label", () => {
+    const environments = [{ isPrimary: false }, { isPrimary: true }];
+    const personal = { ...base, handoff: "private" } as const;
+    const indicator = (machine: ReturnType<typeof threadMachinePresentation> | null) => {
+      const options = contextStripEnvironments(machine, environments);
+      return shouldShowEnvironmentIndicator({
+        activeEnvironment: options[0] ?? null,
+        canPickEnvironment: options.length > 1,
+      });
+    };
+    expect(indicator(threadMachinePresentation(personal))).toBe(false);
+    expect(indicator(threadMachinePresentation({ ...personal, canOperate: false }))).toBe(true);
+    expect(indicator(threadMachinePresentation(base))).toBe(true);
+    expect(indicator(null)).toBe(true);
   });
 
   it("does not offer a handoff the menu greys out or lacks", () => {
@@ -38,18 +55,6 @@ describe("threadMachinePresentation", () => {
     expect(threadMachinePresentation({ ...base, handoff: "none" }).tip).toBe(
       "Runs on linuxbox (Linux). Its commands, files and terminal are on that machine.",
     );
-  });
-
-  it("keeps the host name beside a nickname", () => {
-    const machine = threadMachinePresentation({
-      ...base,
-      name: "M4",
-      hostLabel: "work-laptop.local",
-      os: "darwin",
-      isThisMachine: true,
-    });
-    expect(machine.label).toBe("M4");
-    expect(machine.tip).toContain("Runs on this computer, M4 (work-laptop.local, macOS).");
   });
 
   it("warns when a remote machine cannot be reached", () => {

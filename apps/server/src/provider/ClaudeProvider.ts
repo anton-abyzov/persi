@@ -62,6 +62,7 @@ import {
   type ClaudeModelCatalog,
   formatClaudeVersionUpgradeMessage,
   resolveClaudeModelsForVersion,
+  withClaudeFastModeCost,
 } from "./ClaudeModelCatalog.ts";
 
 const DEFAULT_CLAUDE_MODEL_CAPABILITIES: ModelCapabilities = createModelCapabilities({
@@ -400,6 +401,7 @@ type ClaudeCapabilitiesProbe = {
    * `undefined` when the request itself failed. Absent windows on an
    * otherwise successful response mean the account has none (API key).
    */
+  readonly usageObservedAt?: string;
   readonly usage?: Pick<SDKControlGetUsageResponse, "rate_limits_available" | "rate_limits">;
 };
 
@@ -526,6 +528,8 @@ const probeClaudeCapabilities = (
         // Usage has its own deadline so a slow optional request cannot discard initialization.
         // Only the rate limits are read, so skip the local transcript scan that fills
         // `behaviors`: with a few GB of transcripts it outlasts the deadline.
+        // Keep the start of the native read across cache hits and concurrent rejections.
+        const usageObservedAt = DateTime.formatIso(yield* DateTime.now);
         const usageResult = includeUsage
           ? yield* Effect.tryPromise(() =>
               q.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true }),
@@ -557,7 +561,7 @@ const probeClaudeCapabilities = (
           apiProvider: account?.apiProvider,
           ...(Array.isArray(init.models) ? { models: init.models } : {}),
           slashCommands: parseClaudeInitializationCommands(init.commands),
-          ...(usage ? { usage } : {}),
+          ...(usage ? { usage, usageObservedAt } : {}),
         } satisfies ClaudeCapabilitiesProbe;
       }),
     ),
@@ -689,7 +693,7 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
 > {
   const resolvedEnvironment = environment ?? process.env;
   const checkedAt = DateTime.formatIso(yield* DateTime.now);
-  const allModels = providerModelsFromSettings(
+  const allModels = claudeModelsFromSettings(
     modelCatalog.models.map((entry) => entry.model),
     claudeSettings.customModels,
     DEFAULT_CLAUDE_MODEL_CAPABILITIES,
@@ -706,7 +710,7 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
         version: null,
         status: "warning",
         auth: { status: "unknown" },
-        message: "Claude is disabled in SpecWithCode settings.",
+        message: "Claude is disabled in Persi settings.",
       },
     });
   }
@@ -783,7 +787,7 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
   const capabilities = resolveCapabilities
     ? yield* resolveCapabilities(claudeSettings).pipe(Effect.orElseSucceed(() => undefined))
     : undefined;
-  const models = providerModelsFromSettings(
+  const models = claudeModelsFromSettings(
     resolveClaudeModelsForVersion(
       mergeClaudeNativeModels(
         capabilities ? modelCatalog : (lastKnownCatalog ?? modelCatalog),
@@ -972,9 +976,12 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
       : scopedLimitNames
         ? yield* recordClaudeUsageResponse(scopedLimitNames, {
             response: capabilities.usage,
-            checkedAt,
+            checkedAt: capabilities.usageObservedAt ?? checkedAt,
           })
-        : claudeUsageResponseToLimits({ response: capabilities.usage, checkedAt }).limits;
+        : claudeUsageResponseToLimits({
+            response: capabilities.usage,
+            checkedAt: capabilities.usageObservedAt ?? checkedAt,
+          }).limits;
   // Which subscription this read belongs to, so a sign-in to another one in
   // the same CLI is told apart from the old one (see subscriptionIdentity.ts).
   const subscriptionKey =
@@ -1027,6 +1034,10 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
   });
 });
 
+/** The listed models with custom ones, whose saved Fast mode switch may predate the billing text. */
+const claudeModelsFromSettings = (...args: Parameters<typeof providerModelsFromSettings>) =>
+  providerModelsFromSettings(...args).map(withClaudeFastModeCost);
+
 const nowIso = Effect.map(DateTime.now, DateTime.formatIso);
 
 export const makePendingClaudeProvider = (
@@ -1035,7 +1046,7 @@ export const makePendingClaudeProvider = (
 ): Effect.Effect<ServerProviderDraft> =>
   Effect.gen(function* () {
     const checkedAt = yield* nowIso;
-    const models = providerModelsFromSettings(
+    const models = claudeModelsFromSettings(
       modelCatalog.models.map((entry) => entry.model),
       claudeSettings.customModels,
       DEFAULT_CLAUDE_MODEL_CAPABILITIES,
@@ -1052,7 +1063,7 @@ export const makePendingClaudeProvider = (
           version: null,
           status: "warning",
           auth: { status: "unknown" },
-          message: "Claude is disabled in SpecWithCode settings.",
+          message: "Claude is disabled in Persi settings.",
         },
       });
     }

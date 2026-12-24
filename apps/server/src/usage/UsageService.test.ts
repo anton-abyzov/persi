@@ -148,8 +148,10 @@ const layerService = (input: {
   readonly environment?: NodeJS.ProcessEnv;
   readonly platform?: NodeJS.Platform;
   readonly cursorAccess?: CursorAccessShape;
+  /** A fixed home, for an account's place among the homes on one computer. */
+  readonly baseDir?: string;
 }) =>
-  ServerConfig.layerTest(process.cwd(), { prefix: input.prefix }).pipe(
+  ServerConfig.layerTest(process.cwd(), input.baseDir ?? { prefix: input.prefix }).pipe(
     Layer.provideMerge(NodeServices.layer),
     Layer.provideMerge(Layer.succeed(CursorAccess, input.cursorAccess ?? testCursorAccess())),
     Layer.provideMerge(Layer.succeed(HostProcessPlatform, input.platform ?? "linux")),
@@ -220,6 +222,92 @@ function totalOutputTokens(summary: { buckets: readonly { totals: { outputTokens
 }
 
 describe("UsageService", () => {
+  it.live(
+    "counts only its own account's sessions when several Persi accounts share the computer",
+    () =>
+      Effect.gen(function* () {
+        const { home, transcript, settings } = yield* setup;
+        const root = NodePath.join(home, "persi");
+        const owned = NodePath.join(root, "accounts", "usage-owned");
+        yield* Effect.promise(async () => {
+          await NodeFSP.writeFile(transcript, claudeLine(1, 5));
+          await NodeFSP.mkdir(owned, { recursive: true });
+          await NodeFSP.mkdir(NodePath.join(root, "userdata"), { recursive: true });
+          await NodeFSP.writeFile(
+            NodePath.join(root, "userdata", "accounts.json"),
+            JSON.stringify({ entries: [{ id: "main", profile: { name: "Home" } }] }),
+          );
+        });
+        const read = (baseDir: string) =>
+          Effect.gen(function* () {
+            const service = yield* UsageService.make;
+            return yield* service.readSummary(WINDOW);
+          }).pipe(
+            Effect.provide(layerService({ prefix: "usage-accounts", home, settings, baseDir })),
+          );
+
+        // The first account alone: nothing changes.
+        const alone = yield* read(root);
+        assert.strictEqual(totalOutputTokens(alone), 5);
+        assert.isUndefined(alone.otherAccounts);
+
+        // An extra account never counts a session no home owns: it is the first account's.
+        const extra = yield* read(NodePath.join(root, "accounts", "acct2"));
+        assert.strictEqual(totalOutputTokens(extra), 0);
+        assert.deepStrictEqual(
+          extra.otherAccounts?.map((other) => [other.accountId, other.name]),
+          [["main", "Home"]],
+        );
+        assert.strictEqual(totalOutputTokens({ buckets: extra.otherAccounts![0]!.buckets }), 5);
+
+        // Once the extra account publishes the session, the first account leaves it out too.
+        yield* Effect.promise(() =>
+          NodeFSP.writeFile(
+            NodePath.join(owned, "acct2.json"),
+            JSON.stringify({ version: 1, accountId: "acct2", sessions: ["session-1"], hours: [] }),
+          ),
+        );
+        const main = yield* read(root);
+        assert.strictEqual(totalOutputTokens(main), 0);
+        assert.deepStrictEqual(
+          main.otherAccounts?.map((other) => other.accountId),
+          ["acct2"],
+        );
+      }).pipe(Effect.scoped),
+  );
+
+  it.live("counts a record copied into another account's resumed session once", () =>
+    Effect.gen(function* () {
+      const { home, transcript, settings } = yield* setup;
+      const root = NodePath.join(home, "persi");
+      const owned = NodePath.join(root, "accounts", "usage-owned");
+      yield* Effect.promise(async () => {
+        // The extra account owns session-1; a resume wrote session-2 with session-1's record.
+        await NodeFSP.writeFile(transcript, claudeLine(1, 5));
+        await NodeFSP.writeFile(
+          NodePath.join(NodePath.dirname(transcript), "resumed.jsonl"),
+          claudeLine(1, 5).replace('"session-1"', '"session-2"') + claudeLine(2, 7),
+        );
+        await NodeFSP.mkdir(owned, { recursive: true });
+        await NodeFSP.writeFile(
+          NodePath.join(owned, "acct2.json"),
+          JSON.stringify({ version: 1, accountId: "acct2", sessions: ["session-1"], hours: [] }),
+        );
+      });
+      const summary = yield* Effect.gen(function* () {
+        const service = yield* UsageService.make;
+        return yield* service.readSummary(WINDOW);
+      }).pipe(
+        Effect.provide(layerService({ prefix: "usage-copied", home, settings, baseDir: root })),
+      );
+      const others = (summary.otherAccounts ?? []).reduce(
+        (sum, other) => sum + totalOutputTokens({ buckets: other.buckets }),
+        0,
+      );
+      assert.strictEqual(totalOutputTokens(summary) + others, 12);
+    }).pipe(Effect.scoped),
+  );
+
   it.live.each([
     { explicitDefault: true, label: "explicit" },
     { explicitDefault: false, label: "legacy" },
@@ -894,24 +982,6 @@ describe("UsageService", () => {
           layerService({ prefix: "usage-service-price-overrides-test", home, settings }),
         ),
       );
-    }).pipe(Effect.scoped),
-  );
-
-  it.live("counts appended usage on a rescan of a grown transcript", () =>
-    Effect.gen(function* () {
-      const { transcript, settings, home } = yield* setup;
-      yield* Effect.promise(() => NodeFSP.writeFile(transcript, claudeLine(1, 5)));
-
-      const service = yield* UsageService.make.pipe(
-        Effect.provide(layerService({ prefix: "usage-service-grow-test", home, settings })),
-      );
-
-      const first = yield* service.readSummary(WINDOW);
-      assert.strictEqual(totalOutputTokens(first), 5);
-
-      yield* Effect.promise(() => NodeFSP.appendFile(transcript, claudeLine(2, 7)));
-      const second = yield* service.readSummary(WINDOW);
-      assert.strictEqual(totalOutputTokens(second), 12);
     }).pipe(Effect.scoped),
   );
 

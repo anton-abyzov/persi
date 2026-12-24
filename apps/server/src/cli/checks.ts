@@ -3,7 +3,7 @@
  * `specweave-studio checks`: run full lint, typecheck and test suites one at
  * a time on this machine, in one reusable verification copy.
  *
- * - `checks run [--label TEXT] [--wait-timeout 10m] -- <command...>` takes
+ * - `checks run [--label TEXT] [--wait-timeout 10m] [--expect-ref COMMIT] -- <command...>` takes
  *   the machine-wide heavy-check gate, runs the command with this terminal's
  *   input and output, and exits with the command's exit code.
  * - `checks status [--json]` prints who holds the gate and who waits.
@@ -13,7 +13,7 @@
  *
  * Exit codes of `run`: the command's own; 75 when `--wait-timeout` passed
  * before the gate was free (the command did not run); 127 when the command
- * could not be started; 2 for a bad flag. Of `copy`: 0 with the path on
+ * could not be started; 2 for a bad flag; 3 for a commit mismatch. Of `copy`: 0 with the path on
  * stdout; 2 when the copy has uncommitted files; 3 when the gate is held by
  * someone else and the copy would have to change; 1 for any other failure.
  *
@@ -48,6 +48,7 @@ import {
   runUnderHeavyCheckGate,
   tryAcquireHeavyCheckLock,
 } from "./heavyCheckLock.ts";
+import { redactArgv } from "./redactArgv.ts";
 import {
   ensureVerificationCopy,
   ensureVerificationCopyDependencies,
@@ -311,11 +312,13 @@ export function recordChecksRunReceipt(input: {
     const lockPath = `${receiptPath}.lock`;
 
     return withReceiptFileLock(lockPath, () => {
-      const commandText = input.command.join(" ").trim();
+      // Receipts outlive the run and any agent can read them: never store a secret.
+      const argv = redactArgv(input.command);
+      const commandText = argv.join(" ").trim();
       const nowIso = new Date().toISOString();
       const nextEntry: ChecksReceiptCommandEntry = {
         command: commandText,
-        argv: [...input.command],
+        argv,
         runCwd,
         ok: input.exitCode === 0,
         exitCode: input.exitCode,
@@ -352,6 +355,13 @@ export function recordChecksRunReceipt(input: {
           priorCommands = [];
         }
       }
+
+      // A receipt written before redaction may still hold a secret: redact it on
+      // rewrite, and so its key matches the new, redacted entry for the same command.
+      priorCommands = priorCommands.map((entry) => {
+        const redacted = redactArgv(entry.argv);
+        return { ...entry, argv: redacted, command: redacted.join(" ").trim() };
+      });
 
       const mergedCommands = [
         ...priorCommands.filter((entry) => receiptCommandKey(entry.runCwd, entry.argv) !== nextKey),
@@ -402,6 +412,12 @@ const runCommand = Command.make("run", {
     ),
     Flag.optional,
   ),
+  expectRef: Flag.String("expect-ref").pipe(
+    Flag.withDescription(
+      "Refuse to run unless the current checkout is at this full commit ID when the gate is acquired.",
+    ),
+    Flag.optional,
+  ),
   command: Argument.String("command").pipe(
     Argument.withDescription("The command and its arguments, after --."),
     Argument.variadic,
@@ -417,6 +433,9 @@ const runCommand = Command.make("run", {
           CHECKS_EXIT_USAGE,
           "checks run: give the command after --, for example: specweave-studio checks run -- pnpm test",
         );
+      const expectedRef = Option.getOrUndefined(flags.expectRef)?.toLowerCase();
+      if (expectedRef !== undefined && !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(expectedRef))
+        return yield* fail(CHECKS_EXIT_USAGE, "checks run: --expect-ref takes a full commit ID.");
       let waitTimeoutMs: number | undefined;
       if (Option.isSome(flags.waitTimeout)) {
         const parsed = parseWaitTimeout(flags.waitTimeout.value);
@@ -441,6 +460,7 @@ const runCommand = Command.make("run", {
               command: argv,
               cwd: runCwd,
               label: Option.getOrNull(flags.label),
+              ...(expectedRef === undefined ? {} : { expectedRef }),
               waitTimeoutMs,
               log: (line) => process.stderr.write(`${line}\n`),
               beforeSpawn: () => {

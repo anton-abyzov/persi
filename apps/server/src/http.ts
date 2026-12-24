@@ -4,8 +4,15 @@ import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   EnvironmentHttpApi,
+  LOOSE_FILE_GRANT_PATH,
+  SLACK_OAUTH_CALLBACK_PATH,
 } from "@specweave-studio/contracts";
 import { isDevProxiedPath } from "@specweave-studio/shared/devProxy";
+import {
+  LIVE_AGENT_ROUTE_PREFIX,
+  LIVE_AGENT_ROUTES,
+} from "@specweave-studio/shared/liveAgent/protocol";
+import { LIVE_SELECTION_PATH } from "@specweave-studio/shared/liveSelection";
 import { decodeOtlpTraceRecords } from "@specweave-studio/shared/observability";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
@@ -351,8 +358,24 @@ const routeMatcher = (paths: ReadonlyArray<`/${string}`>) => {
   };
 };
 
-/** The MCP transport's path; McpHttpServer serves it. */
-const isMcpRequest = routeMatcher(["/mcp"]);
+/**
+ * Paths no page may call: the MCP transport (McpHttpServer), and the loose-file grant, live
+ * selection and Persi Jarvis routes, which only the desktop app's own process uses. Every Persi
+ * Jarvis route sits under one prefix, the plan routes included, so a route added later is covered.
+ */
+const isMcpRequest = routeMatcher([
+  "/mcp",
+  LOOSE_FILE_GRANT_PATH,
+  LIVE_SELECTION_PATH,
+  ...Object.values(LIVE_AGENT_ROUTES),
+  `${LIVE_AGENT_ROUTE_PREFIX}/*`,
+]);
+const isContainedView = routeMatcher([
+  "/s",
+  "/s/*",
+  "/api/snapshots/*",
+  "/api/share-bundles/view/*",
+]);
 
 export const layerHttpCompression = HttpRouter.middleware(HttpMiddleware.compression(), {
   global: true,
@@ -380,13 +403,13 @@ export const layerBrowserApiCors = Layer.unwrap(
       allowedHeaders: browserApiCorsAllowedHeaders,
       maxAge: 600,
     });
-    // `/mcp` refuses every browser origin (McpHttpServer), so no CORS answer or
-    // preflight may invite a page to call it.
+    // Contained views set their own policy. Only bundle files allow the opaque
+    // frame origin. Never add the general browser API policy to these routes.
     return HttpRouter.middleware(
       (httpEffect) => {
         const withCors = cors(httpEffect);
         return Effect.flatMap(HttpServerRequest.HttpServerRequest, (request) =>
-          isMcpRequest(request) ? httpEffect : withCors,
+          isMcpRequest(request) || isContainedView(request) ? httpEffect : withCors,
         );
       },
       { global: true },
@@ -506,11 +529,15 @@ export const layerOtlpTracesProxyRoute = HttpRouter.add(
   ),
 );
 
-// The Google sign-in callback carries a one-time authorization code in its query,
+// The Google and Slack sign-in callbacks carry a one-time authorization code in their query,
 // and the socket upgrade a connection ticket.
 // Signed URLs (webhooks, assets, attachment uploads) carry bearer tokens in
 // the path itself, where query redaction cannot reach them.
 const SIGNED_URL_ROUTES = [
+  "/s",
+  "/s/*",
+  "/api/snapshots/*",
+  "/api/share-bundles/view/*",
   `${WEBHOOK_ROUTE_PREFIX}/*`,
   `${ASSET_ROUTE_PREFIX}/*`,
   `${ATTACHMENT_UPLOAD_ROUTE_PREFIX}/*`,
@@ -526,6 +553,7 @@ const isUntracedRequest = routeMatcher([
   OTLP_TRACES_PROXY_PATH,
   GOOGLE_CALLBACK_PATH,
   GOOGLE_DRIVE_PICKER_PATH,
+  SLACK_OAUTH_CALLBACK_PATH,
   "/ws",
   ...SIGNED_URL_ROUTES,
 ]);
@@ -658,6 +686,10 @@ export const layerAttachmentUploadRoute = HttpRouter.add(
     // Keep the request stream in the route scope until the response is sent.
     const bodyPull = yield* Stream.toPull(request.stream);
     const stored = yield* storeAttachmentUpload(claims, Stream.fromPull(Effect.succeed(bodyPull)));
+    if (stored.ok && "answer" in stored)
+      return HttpServerResponse.jsonUnsafe(stored.answer, {
+        headers: { "cache-control": "no-store" },
+      });
     return stored.ok
       ? HttpServerResponse.empty({ status: 204 })
       : HttpServerResponse.text(stored.detail, { status: stored.status });

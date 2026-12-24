@@ -29,16 +29,19 @@ import * as ProjectPlanService from "../project/ProjectPlanService.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ProjectUsageService from "../usage/ProjectUsageService.ts";
 import * as ProjectSkillsService from "../project/ProjectSkillsService.ts";
+import * as DeclaredRepositories from "../project/DeclaredRepositories.ts";
 import * as ProjectWorkspaceService from "../project/ProjectWorkspaceService.ts";
 import * as ProjectKnowledge from "../project/knowledge/ProjectKnowledge.ts";
 import * as ProjectStarterSuggestions from "../project/ProjectStarterSuggestions.ts";
 import * as ProjectCoordinatorService from "../project/ProjectCoordinatorService.ts";
 import * as OfficeArtifactService from "../project/OfficeArtifactService.ts";
 import * as ThreadReportService from "../project/ThreadReportService.ts";
+import * as BoardAutoStartService from "../project/BoardAutoStartService.ts";
 import * as ThreadIncrementProgressService from "../project/ThreadIncrementProgressService.ts";
 import * as AdversarialReviewService from "../review/AdversarialReviewService.ts";
 import * as UsageLimitAvailability from "./UsageLimitAvailability.ts";
 import * as LostBackgroundWorkWake from "./LostBackgroundWorkWake.ts";
+import * as BenchEventWriter from "./BenchEventWriter.ts";
 import * as UsageLimitRecoveryWorker from "./UsageLimitRecoveryWorker.ts";
 import * as ProviderFallbackWorker from "./ProviderFallbackWorker.ts";
 import * as ContextOverflowRecoveryWorker from "./ContextOverflowRecoveryWorker.ts";
@@ -261,7 +264,14 @@ const layerProviderTurnStartServiceProvided = ProviderTurnStartService.layer.pip
   Layer.provide(
     Layer.mergeAll(
       ProjectContextDelivery.layer.pipe(
-        Layer.provide(Layer.merge(layerProjectWorkspaceProvided, layerProjectKnowledgeProvided)),
+        Layer.provide(
+          Layer.mergeAll(
+            layerProjectWorkspaceProvided,
+            layerProjectKnowledgeProvided,
+            // The owner check reads the stored message (1771).
+            ProjectionStore.layer,
+          ),
+        ),
       ),
       layerContextHandoffServiceProvided,
       layerEventSinkProvided,
@@ -365,9 +375,14 @@ export const layerProjectSetupScriptRunner = ProjectSetupScriptRunner.layer.pipe
 const layerManagedProjectFoldersProvided = ManagedProjectFolders.layer.pipe(
   Layer.provide(Layer.merge(layerProjectService, layerSpecweaveSetupProvided)),
 );
+/** Needs the server's identity resolver, source control and config, which the server provides. */
+export const layerDeclaredRepositories = DeclaredRepositories.layer.pipe(
+  Layer.provide(layerProjectWorkspaceProvided),
+);
 const layerThreadLaunchProvided = ThreadLaunchService.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
+      layerDeclaredRepositories,
       layerProjectService,
       layerProjectSetupScriptRunner,
       layerManagedProjectFoldersProvided,
@@ -589,6 +604,18 @@ const layerLinkedMemorySyncProvided = LinkedMemorySync.layer.pipe(
   ),
 );
 
+export const layerUsageLimitRecoveryWorker = UsageLimitRecoveryWorker.layer.pipe(
+  Layer.provide(
+    Layer.mergeAll(
+      ProjectStore.layer,
+      ProjectionStore.layer,
+      layerProviderSessionManagerProvided,
+      layerThreadManagementProvided,
+      layerMachineLimitHandoffProvided,
+    ),
+  ),
+);
+
 export const layerProduction = Layer.mergeAll(
   ProjectRuntimeAccess.layer.pipe(
     Layer.provide(Layer.merge(layerOrchestratorProvided, ProjectStore.layer)),
@@ -658,6 +685,16 @@ export const layerProduction = Layer.mergeAll(
   layerProjectService,
   layerManagedProjectFoldersProvided,
   layerThreadLaunchProvided,
+  BoardAutoStartService.layerStart.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        ProjectStore.layer,
+        CoordinatorWakeGate.layer,
+        layerCoordinatorRoleProvided,
+        layerThreadLaunchProvided,
+      ),
+    ),
+  ),
   layerAdversarialReviewProvided,
   layerThreadMoveProvided,
   ThreadWorkspaceRestore.layer.pipe(
@@ -672,16 +709,7 @@ export const layerProduction = Layer.mergeAll(
   layerProjectFolderProvided,
   layerProjectActionRequestsProvided,
   layerMachineLimitHandoffProvided,
-  UsageLimitRecoveryWorker.layer.pipe(
-    Layer.provide(
-      Layer.mergeAll(
-        ProjectStore.layer,
-        ProjectionStore.layer,
-        layerThreadManagementProvided,
-        layerMachineLimitHandoffProvided,
-      ),
-    ),
-  ),
+  layerUsageLimitRecoveryWorker,
   ProviderFallbackWorker.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
@@ -702,6 +730,8 @@ export const layerProduction = Layer.mergeAll(
       ),
     ),
   ),
+  // Benchmark-only event writer; inert unless the hill-climb probe is preloaded.
+  BenchEventWriter.layer.pipe(Layer.provide(layerEventSinkProvided)),
   // Starts a turn on a thread whose awaited background work was cut off.
   LostBackgroundWorkWake.layer.pipe(
     Layer.provide(

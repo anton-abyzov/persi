@@ -1,3 +1,4 @@
+import { LIVE_AGENT_SETTINGS_LABEL } from "@specweave-studio/shared/liveAgent/names";
 import { isElectron } from "~/env";
 import { DESIGN_FEATURES } from "~/components/design/designFeatures";
 import { isMacPlatform, isWindowsPlatform, normalizeSearchText } from "~/lib/utils";
@@ -29,6 +30,9 @@ export type SettingsPath =
   | "/settings/quick-ask"
   | "/settings/providers"
   | "/settings/models"
+  | "/settings/jarvis"
+  | "/settings/model-defaults"
+  | "/settings/model-usage"
   | "/settings/integrations"
   | "/settings/scheduled-tasks"
   | "/settings/source-control"
@@ -36,6 +40,7 @@ export type SettingsPath =
   | "/settings/mods"
   | "/settings/messaging"
   | "/settings/google"
+  | "/settings/writing-style"
   | "/settings/connections"
   | "/settings/machines"
   | "/settings/chrome"
@@ -114,17 +119,21 @@ export interface SettingsSearchAvailability {
 export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/percy": "Persi",
   "/settings/google": "Google account",
+  "/settings/writing-style": "Writing style",
   "/settings/messaging": "Messaging",
   "/settings/machines": "Machines",
   "/settings/updates": "Updates",
   "/settings/storage": "Storage",
   "/settings/chrome": "Chrome",
   "/settings/connections": "Advanced connections",
-  // Owners of SpecWithCode Connect only; the sidebar hides it from everyone else.
+  // Owners of Persi Connect only; the sidebar hides it from everyone else.
   "/settings/connect-admin": "Connect admin",
-  "/settings/agents": "Agents",
+  "/settings/models": "Tracks",
+  "/settings/model-defaults": "Defaults",
+  "/settings/model-usage": "Usage",
+  "/settings/jarvis": LIVE_AGENT_SETTINGS_LABEL,
   "/settings/providers": "Providers",
-  "/settings/models": "Models",
+  "/settings/agents": "Instructions",
   "/settings/integrations": "Integrations",
   "/settings/skills": "Skills",
   "/settings/mods": "Mods",
@@ -143,19 +152,33 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
 };
 
 /**
- * The five areas of Settings, each one sidebar entry whose pages are its tabs,
- * in tab order. Each area answers one question: Persi (what the assistant can
- * do, hear and reach), Machines (which computers are mine and what each may
- * do), Agents (which AI tools and plans do the work), Projects (how project
- * work behaves) and App (how the window looks and behaves). Every path appears
- * exactly once. Advanced connections, Diagnostics and Open source licenses
- * open from a page and belong to its area (`settingsAreas.ts`).
+ * The areas of Settings, each one sidebar entry whose pages are its tabs, in
+ * tab order. Each answers one question: Persi (what the assistant can do, hear
+ * and reach), Machines (which computers are mine and what each may do), then
+ * under the AI heading the things a person tunes for the agents themselves
+ * (owner request, December 8, 2026): Models (which models each track runs, in
+ * the person's own order, and the defaults), Providers (which tools are signed
+ * in), Instructions (what every agent is told), Integrations, Skills and Mods;
+ * then Projects (how project work behaves) and App (how the window looks and
+ * behaves). Every path appears exactly once. Advanced connections, Diagnostics
+ * and Open source licenses open from a page and belong to its area
+ * (`settingsAreas.ts`).
  */
 export const SETTINGS_NAV_GROUPS: ReadonlyArray<{
   readonly label: string;
   readonly paths: readonly SettingsPath[];
+  /** A small heading shown once above the first area that carries it. */
+  readonly heading?: "AI";
 }> = [
-  { label: "Persi", paths: ["/settings/percy", "/settings/google", "/settings/messaging"] },
+  {
+    label: "Persi",
+    paths: [
+      "/settings/percy",
+      "/settings/google",
+      "/settings/writing-style",
+      "/settings/messaging",
+    ],
+  },
   {
     label: "Machines",
     paths: [
@@ -168,16 +191,16 @@ export const SETTINGS_NAV_GROUPS: ReadonlyArray<{
     ],
   },
   {
-    label: "Agents",
-    paths: [
-      "/settings/agents",
-      "/settings/providers",
-      "/settings/models",
-      "/settings/integrations",
-      "/settings/skills",
-      "/settings/mods",
-    ],
+    label: "Models",
+    heading: "AI",
+    paths: ["/settings/models", "/settings/model-defaults", "/settings/model-usage"],
   },
+  { label: LIVE_AGENT_SETTINGS_LABEL, heading: "AI", paths: ["/settings/jarvis"] },
+  { label: "Providers", heading: "AI", paths: ["/settings/providers"] },
+  { label: "Instructions", heading: "AI", paths: ["/settings/agents"] },
+  { label: "Integrations", heading: "AI", paths: ["/settings/integrations"] },
+  { label: "Skills", heading: "AI", paths: ["/settings/skills"] },
+  { label: "Mods", heading: "AI", paths: ["/settings/mods"] },
   {
     label: "Projects",
     paths: [
@@ -204,7 +227,7 @@ export const SETTINGS_NAV_GROUPS: ReadonlyArray<{
 ];
 
 /**
- * Pages only the owners of SpecWithCode Connect may find. A search lists one
+ * Pages only the owners of Persi Connect may find. A search lists one
  * only when its caller names it, as the sidebar does once the relay confirmed
  * the account; the command palette never does.
  */
@@ -234,12 +257,16 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
   "/settings/keybindings": null,
   "/settings/providers": null,
   "/settings/models": null,
+  "/settings/jarvis": null,
+  "/settings/model-defaults": "project-defaults",
+  "/settings/model-usage": null,
   "/settings/integrations": null,
   "/settings/source-control": "environment-defaults",
   "/settings/storage": "project-defaults",
   "/settings/mods": null,
   "/settings/messaging": null,
   "/settings/google": null,
+  "/settings/writing-style": null,
   "/settings/privacy": null,
   "/settings/connections": "connections",
   "/settings/machines": null,
@@ -351,6 +378,7 @@ const PROJECT_PAGE_SEARCH_IDS: ReadonlySet<string> = new Set([
   "worktree-submodules",
   "start-from-origin",
   "automatic-pull",
+  "keep-checkouts-current",
   "remove-agent-credits-on-merge",
   "pull-request-merge-method",
   "thread-finish-action",
@@ -433,7 +461,10 @@ export function searchSettingsBySection(
     query,
     sections.map((section) => {
       const label = SETTINGS_SECTION_LABELS[section];
-      return { section, label, searchTerms: translated(label) };
+      // A page also answers to its area's name ("models" finds Tracks and Overview).
+      const area = SETTINGS_NAV_GROUPS.find((group) => group.paths.includes(section))?.label;
+      const areaTerms = area === undefined || area === label ? [] : [area, ...translated(area)];
+      return { section, label, searchTerms: [...translated(label), ...areaTerms] };
     }),
     items
       .filter((item) => open.has(item.to) && isSettingsSearchItemOnPlatform(item, platform))

@@ -1,5 +1,9 @@
 import { TeamRulesCarried } from "./teamRules.ts";
-import { LifecycleReceipt, LifecycleReceiptReport } from "./threadLifecycleEvidence.ts";
+import {
+  LifecycleReceipt,
+  LifecycleReceiptReport,
+  ThreadLifecycleSummary,
+} from "./threadLifecycleEvidence.ts";
 import { ThreadRuntimeModeSetCommand } from "./threadRuntimeModeCommand.ts";
 import { ManualCodexCreditIntent } from "./manualCodexCredits.ts";
 import {
@@ -8,6 +12,7 @@ import {
   ThreadReviewMode,
 } from "./adversarialReview.ts";
 import { AdvisorTaskPurpose, ThreadAdvisorMode } from "./advisor.ts";
+import { SkillUseStamp } from "./skillUse.ts";
 export {
   ManualCodexCreditIntent,
   manualCreditBindingMatches,
@@ -76,6 +81,7 @@ import {
   OrchestrationV2FullAccessRaiseJson,
 } from "./fullAccessRaise.ts";
 import { ChatAttachment } from "./chatAttachment.ts";
+import { SpokenMessageOrigin } from "./voice.ts";
 import { OrchestrationV2McpElicitation } from "./mcpElicitation.ts";
 import {
   OrchestrationGetFullThreadDiffInput,
@@ -127,8 +133,19 @@ export const OrchestrationV2CreationSource = Schema.Literals([
 ]);
 export type OrchestrationV2CreationSource = typeof OrchestrationV2CreationSource.Type;
 
+// Keep this closed set compatible with older clients decoding the whole
+// machine shell. An older reader ignores the separate continuation field.
 export const OrchestrationV2ThreadHistoryOrigin = Schema.Literals(["native", "v1_import"]);
 export type OrchestrationV2ThreadHistoryOrigin = typeof OrchestrationV2ThreadHistoryOrigin.Type;
+
+/** These threads begin with local transcript items created before any provider run. */
+export function hasRunlessHistory(
+  thread: Pick<OrchestrationV2AppThread, "historyOrigin" | "continuationOrigin">,
+): boolean {
+  return (
+    thread.historyOrigin === "v1_import" || thread.continuationOrigin === "personal_continuation"
+  );
+}
 
 const OrchestrationV2CreationFields = {
   createdBy: OrchestrationV2Actor,
@@ -456,6 +473,17 @@ export const OrchestrationV2ThreadOrigin = Schema.Struct({
 });
 export type OrchestrationV2ThreadOrigin = typeof OrchestrationV2ThreadOrigin.Type;
 
+/**
+ * What a review thread reviews: the thread whose work it reads and that
+ * thread's increment, null when it had none. Written once, when the review
+ * starts.
+ */
+export const OrchestrationV2ReviewOf = Schema.Struct({
+  threadId: ThreadId,
+  incrementId: Schema.NullOr(TrimmedNonEmptyString),
+});
+export type OrchestrationV2ReviewOf = typeof OrchestrationV2ReviewOf.Type;
+
 export const OrchestrationV2AppThread = Schema.Struct({
   ...OrchestrationV2CreationFields,
   id: ThreadId,
@@ -475,6 +503,7 @@ export const OrchestrationV2AppThread = Schema.Struct({
   branchPullRequest: Schema.optional(Schema.NullOr(ThreadLinkedPullRequest)),
   activeProviderThreadId: Schema.NullOr(ProviderThreadId),
   historyOrigin: Schema.optional(OrchestrationV2ThreadHistoryOrigin),
+  continuationOrigin: Schema.optional(Schema.Literal("personal_continuation")),
   origin: Schema.optional(OrchestrationV2ThreadOrigin),
   lineage: OrchestrationV2AppThreadLineage,
   forkedFrom: Schema.NullOr(
@@ -526,14 +555,28 @@ export const OrchestrationV2AppThread = Schema.Struct({
   launchFallbackFrom: Schema.optional(Schema.NullOr(ModelSelection)),
   /** The model a usage pre-switch moved this thread off, until it goes back or a pick replaces it. */
   limitPreswitchFrom: Schema.optional(Schema.NullOr(OrchestrationV2LimitPreswitchOrigin)),
+  /** Earlier fallback runs cannot undo a manual selection or repeat a completed return. */
+  limitSelectionBoundary: Schema.optional(
+    Schema.Struct({
+      atMs: Schema.Number,
+      returned: Schema.Boolean,
+    }),
+  ),
   pinnedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   autoSettleDisabledAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
+  /**
+   * When the person last dismissed the decision the thread's report asked
+   * them for. A Blockers part reported after it is a new decision.
+   */
+  reportBlockerDismissedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   /** The thread's own advisor choice; absent or null follows the project. */
   advisorMode: Schema.optional(Schema.NullOr(ThreadAdvisorMode)),
   /** The thread's own adversarial review choice; absent or null follows the project. */
   reviewMode: Schema.optional(Schema.NullOr(ThreadReviewMode)),
   /** Set on a child that exists only to advise its parent; never changed. */
   purpose: Schema.optional(AdvisorTaskPurpose),
+  /** Set on a review thread: the work it reviews. A review thread is known by this, not its title. */
+  reviewOf: Schema.optional(OrchestrationV2ReviewOf),
   // Fractional-index slot in the user-arranged pinned order. Optional so
   // payloads from pre-reorder servers still decode.
   pinOrderKey: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
@@ -783,6 +826,8 @@ export const OrchestrationV2Run = Schema.Struct({
    * person's, and only the person releases it.
    */
   queueHeldForRestart: Schema.optional(Schema.Boolean),
+  /** Resolve retained this message. Automatic recovery cannot release it, even after Reopen. */
+  queueHeldForResolution: Schema.optional(Schema.Boolean),
   /** A service update cancelled this queued run; the restart queues its message again. */
   cancelledForUpdate: Schema.optional(Schema.Boolean),
   /** Starts at once or never: not queued or continued before a provider takes it (1427). */
@@ -1436,7 +1481,14 @@ export const OrchestrationV2ConversationMessage = Schema.Struct({
   scheduledTaskId: Schema.optional(ScheduledTaskId),
   // The sending agent's thread in this environment, separate from the receiving thread.
   senderThreadId: Schema.optional(ThreadId),
+  /**
+   * The sending thread's run that was going when it sent this, written by the
+   * server. The automatic review walks it back to who started the work.
+   */
+  senderRunId: Schema.optional(RunId),
   peerMessage: Schema.optional(CoordinatorPeerMessage), // Another machine's coordinator message.
+  /** Said aloud, written by the server from the send (1886); the text is the words alone. */
+  spoken: Schema.optional(SpokenMessageOrigin),
   id: MessageId,
   threadId: ThreadId,
   runId: Schema.NullOr(RunId),
@@ -1653,7 +1705,7 @@ export const OrchestrationV2CommandAction = Schema.Struct({
 export type OrchestrationV2CommandAction = typeof OrchestrationV2CommandAction.Type;
 
 /**
- * What SpecWithCode cut from a tool item's body when it saved it: the item
+ * What Persi cut from a tool item's body when it saved it: the item
  * keeps a head and a tail of each named field with a note between them. Old
  * clients ignore it and show the kept text as the output.
  */
@@ -1683,17 +1735,21 @@ const OrchestrationV2FileChangeExtraFields = {
 
 const OrchestrationV2CommandExtraFields = {
   bodyCut: Schema.optional(OrchestrationV2TurnItemBodyCut),
-  /** SpecWithCode's ingestion kept only this many trailing characters of the output. */
+  /** Persi's ingestion kept only this many trailing characters of the output. */
   outputKeptTailChars: Schema.optional(NonNegativeInt),
   commandActions: Schema.optional(Schema.Array(OrchestrationV2CommandAction)),
   /** The user declined the command. Status stays `cancelled` for older clients. */
   declined: Schema.optional(Schema.Boolean),
+  /** The skill this command read, stamped at ingest (1781). */
+  skillUse: Schema.optional(SkillUseStamp),
 };
 
 const OrchestrationV2DynamicToolExtraFields = {
   bodyCut: Schema.optional(OrchestrationV2TurnItemBodyCut),
-  /** SpecWithCode's ingestion kept only this many trailing characters of the output. */
+  /** Persi's ingestion kept only this many trailing characters of the output. */
   outputKeptTailChars: Schema.optional(NonNegativeInt),
+  /** The skill this tool used, stamped at ingest (1781). */
+  skillUse: Schema.optional(SkillUseStamp),
 };
 
 export const OrchestrationV2ProviderFailureClass = Schema.Literals([
@@ -1776,7 +1832,7 @@ export function runInterruptResultMessage(cause: OrchestrationV2RunInterruptCaus
     case "agent":
       return "Stopped by an agent";
     case "service_update":
-      return "Stopped for the SpecWithCode update";
+      return "Stopped for the Persi update";
     case "delegated_cancel":
       return "Cancelled by its coordinator";
     case null:
@@ -2383,6 +2439,13 @@ export const OrchestrationV2PendingRuntimeRequestSummary = Schema.Struct({
    * older servers, whose rows then say only "Answer needed".
    */
   prompt: Schema.optional(Schema.String),
+  /**
+   * True when a payment probe only reports an unreadable page (`Page unavailable`,
+   * with no `Allow once` option). Real `Payment review` checkout cards never set this.
+   */
+  unreadablePage: Schema.optional(Schema.Boolean),
+  /** True when this summary stands in for a pending `secret_request` turn item. */
+  secretRequest: Schema.optional(Schema.Boolean),
 });
 export type OrchestrationV2PendingRuntimeRequestSummary =
   typeof OrchestrationV2PendingRuntimeRequestSummary.Type;
@@ -2406,6 +2469,7 @@ export const OrchestrationV2ThreadPlanProgress = Schema.Struct({
 export type OrchestrationV2ThreadPlanProgress = typeof OrchestrationV2ThreadPlanProgress.Type;
 
 export const OrchestrationV2ThreadShell = Schema.Struct({
+  reviewOf: Schema.optional(OrchestrationV2ReviewOf),
   /** Authoritative current and preferred models, independent of client drafts. */
   modelIdentity: Schema.optional(
     Schema.Struct({
@@ -2437,6 +2501,7 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   forkedFrom: Schema.NullOr(OrchestrationV2AppThread.fields.forkedFrom),
   activeProviderThreadId: Schema.NullOr(ProviderThreadId),
   historyOrigin: Schema.optional(OrchestrationV2ThreadHistoryOrigin),
+  continuationOrigin: OrchestrationV2AppThread.fields.continuationOrigin,
   origin: Schema.optional(OrchestrationV2ThreadOrigin),
   latestRunId: Schema.NullOr(RunId),
   latestRunRequestedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
@@ -2491,12 +2556,20 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
    */
   planProgress: Schema.optional(Schema.NullOr(OrchestrationV2ThreadPlanProgress)),
   /**
-   * What the thread's last report says stops the work (its Blockers part),
-   * while nobody has written to the thread since. Null when it names none.
+   * The decision the thread's newest report with a Blockers part still asks
+   * the person for. It stays through later turns until a report says none or
+   * the person dismisses it. Null when none is open, and for a project
+   * coordinator's blocker that links a thread: that thread holds the ask.
    */
   reportedBlocker: Schema.optional(Schema.NullOr(Schema.String)),
   /** Explicit dependency named by the latest report; never user attention. */
   reportedWait: Schema.optional(Schema.NullOr(Schema.String)),
+  /**
+   * Labels of the background work the latest run was left waiting on when a
+   * restart or update ended it, while no later run has started. The thread is
+   * stalled until something runs it again. Omitted by servers that predate it.
+   */
+  lostBackgroundWork: Schema.optional(Schema.Array(Schema.String)),
   /** Latest parent receipt for a provider-native child, even when parent detail is closed. */
   nativeSubagentStatus: Schema.optional(Schema.NullOr(OrchestrationV2Subagent.fields.status)),
   nativeSubagentCompletedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
@@ -2528,6 +2601,8 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   settledOverride: Schema.NullOr(Schema.Literals(["settled", "active"])),
   settledAt: Schema.NullOr(Schema.DateTimeUtc),
   unsettledAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
+  /** Bounded projection of persisted lifecycleReceipt; omitted when absent or on older servers. */
+  lifecycleSummary: Schema.optional(Schema.NullOr(ThreadLifecycleSummary)),
   snoozedUntil: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   snoozedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   limitRecovery: Schema.optional(Schema.NullOr(OrchestrationV2LimitRecovery)),
@@ -2614,6 +2689,12 @@ export const OrchestrationV2ShellStreamItem = Schema.Union([
     sequence: NonNegativeInt,
     location: Schema.Literals(["active", "archive"]),
     thread: OrchestrationV2ThreadShell,
+    /**
+     * Omitted nested-subagent ancestors restored atomically alongside a live
+     * delta when subscribed in compact mode. Older clients never request
+     * compact mode and never receive this field.
+     */
+    ancestors: Schema.optionalKey(Schema.Array(OrchestrationV2ThreadShell)),
   }),
   Schema.Struct({
     kind: Schema.Literal("thread.removed"),
@@ -2644,6 +2725,7 @@ export const OrchestrationV2AppThreadJson = OrchestrationV2AppThread.mapFields((
   snoozedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtcFromString)),
   pinnedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtcFromString)),
   autoSettleDisabledAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtcFromString)),
+  reportBlockerDismissedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtcFromString)),
   lastVisitedAt: Schema.NullOr(Schema.DateTimeUtcFromString).pipe(
     Schema.withDecodingDefault(Effect.succeed(null)),
   ),
@@ -3443,6 +3525,12 @@ export const OrchestrationV2Command = Schema.Union([
     limitRecovery: Schema.optional(Schema.NullOr(OrchestrationV2LimitRecoveryUpdate)),
     /** Link (object) or unlink (null) a pull request (#8160); absent leaves it unchanged. */
     linkedPullRequest: Schema.optional(Schema.NullOr(ThreadLinkedPullRequest)),
+    /**
+     * Close the decision the thread's last Blockers report asked the person
+     * for: they answered it elsewhere or no longer need it. A server from
+     * before this field ignores it.
+     */
+    dismissReportBlocker: Schema.optional(Schema.Literal(true)),
   }),
   Schema.Struct({
     type: Schema.Literal("thread.pull-request.link"),
@@ -3519,6 +3607,8 @@ export const OrchestrationV2Command = Schema.Union([
      * replaces a pick made after it was planned.
      */
     expectedModelSelection: Schema.optional(ModelSelection),
+    expectedReturnRunId: Schema.optional(RunId),
+    expectedReturnUpdatedAtMs: Schema.optional(Schema.Number),
   }),
   Schema.Struct({
     type: Schema.Literal("thread.advisor-mode.set"),
@@ -3557,6 +3647,8 @@ export const OrchestrationV2Command = Schema.Union([
     /** Seed the temporary title and generate a durable replacement for the first message. */
     titleSeed: Schema.optional(TrimmedNonEmptyString),
     modelSelection: Schema.optional(ModelSelection),
+    /** The person selected this model even if it equals the current stand-in. */
+    modelSelectionExplicit: Schema.optional(Schema.Boolean),
     sourcePlanRef: Schema.optional(Schema.Struct({ threadId: ThreadId, planId: PlanId })),
     restartContinuationOfRunId: Schema.optional(RunId),
     /** The completed report an automatic subscription-change message would continue. */
@@ -4015,12 +4107,19 @@ export type OrchestrationV2ServerCommand =
         readonly type:
           | "thread.metadata.update"
           | "thread.create"
+          | "delegated_task.request"
           | "thread.auto-settle"
+          | "thread.settle"
           | "thread.runtime-mode.set"
           | "runtime-request.respond"
-          | "thread.user-input.dismiss";
+          | "thread.user-input.dismiss"
+          | "message.dispatch";
       }
     >
+  | (Extract<OrchestrationV2Command, { readonly type: "thread.settle" }> & {
+      /** The destination accepted a direct app action. Never sent over the wire. */
+      readonly directResolve?: boolean;
+    })
   | (Extract<OrchestrationV2Command, { readonly type: "thread.runtime-mode.set" }> & {
       /**
        * Server only (1550 AC-10): who raised the thread, derived on this
@@ -4029,6 +4128,8 @@ export type OrchestrationV2ServerCommand =
        * that waited from before the raise stays with the person.
        */
       readonly raisedBy?: CardAnswerProvenance;
+      /** Server only. Direct single-hop origin verified on the destination for this owner action. */
+      readonly ownerWorkerFrom?: EnvironmentId;
     })
   | (Extract<
       OrchestrationV2Command,
@@ -4047,6 +4148,10 @@ export type OrchestrationV2ServerCommand =
       /** Server only: retry a recorded receipt independently of the PR merge setting. */
       readonly fromDeliveryReceipt?: true;
     })
+  | (Extract<OrchestrationV2Command, { readonly type: "delegated_task.request" }> & {
+      /** Only the host can bind a review to the resolved increment. */
+      readonly reviewOf?: OrchestrationV2ReviewOf;
+    })
   | (Extract<OrchestrationV2Command, { readonly type: "thread.create" }> & {
       /**
        * Server only: who outside this machine's UI started the thread. Absent
@@ -4054,6 +4159,23 @@ export type OrchestrationV2ServerCommand =
        * no client can set a thread's origin badge.
        */
       readonly origin?: OrchestrationV2ThreadOrigin;
+      /** Server only, like `origin`: marks a review thread, so no client can pose as one. */
+      readonly reviewOf?: OrchestrationV2ReviewOf;
+    })
+  | (Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }> & {
+      /**
+       * Server only: the sending thread's live run, filled in from
+       * `senderThreadId` when the command is taken. A replay of a stored
+       * message passes that message's own value, null when it had none, so
+       * a run going now is never named for it. Absent from the public command
+       * schema and stripped at transport decoding.
+       */
+      readonly senderRunId?: RunId | null;
+      /**
+       * Server only: the words were said aloud (1886). Set from a coordinator
+       * send or the machine's own voice link, never from a client command.
+       */
+      readonly spoken?: SpokenMessageOrigin;
     })
   | (Extract<OrchestrationV2Command, { readonly type: "thread.metadata.update" }> & {
       /** Server only: absent from the public command schema and stripped at transport decoding. */
@@ -4186,8 +4308,25 @@ export const OrchestrationV2SubscribeShellInput = Schema.Struct({
   afterSequence: Schema.optionalKey(NonNegativeInt),
   /** Requests a marker between initial catch-up and live delivery. */
   requestCompletionMarker: Schema.optionalKey(Schema.Boolean),
+  /**
+   * Requests compact shell snapshots and deltas: historical idle nested
+   * subagents and stale or non-essential shell fields are omitted until live
+   * activity brings them back (with omitted ancestors attached). Older servers
+   * ignore it.
+   */
+  compact: Schema.optionalKey(Schema.Boolean),
 });
 export type OrchestrationV2SubscribeShellInput = typeof OrchestrationV2SubscribeShellInput.Type;
+
+export const OrchestrationV2ArchivedShellInput = Schema.Struct({
+  /**
+   * Requests compact archived shell snapshots and deltas: archived nested
+   * subagents and stale or non-essential shell fields are omitted. Older
+   * servers ignore it.
+   */
+  compact: Schema.optionalKey(Schema.Boolean),
+});
+export type OrchestrationV2ArchivedShellInput = typeof OrchestrationV2ArchivedShellInput.Type;
 
 export const OrchestrationV2SubscribeThreadInput = Schema.Struct({
   threadId: ThreadId,
@@ -4542,7 +4681,7 @@ export const OrchestrationV2RpcSchemas = {
     output: OrchestrationGetFullThreadDiffResult,
   },
   getArchivedShellSnapshot: {
-    input: Schema.Struct({}),
+    input: OrchestrationV2ArchivedShellInput,
     output: OrchestrationV2ArchivedShellSnapshot,
   },
   getThreadProjection: {
@@ -4566,7 +4705,7 @@ export const OrchestrationV2RpcSchemas = {
     output: StartAdversarialReviewResult,
   },
   subscribeArchivedShell: {
-    input: Schema.Struct({}),
+    input: OrchestrationV2ArchivedShellInput,
     output: OrchestrationV2ArchivedShellStreamItem,
   },
   subscribeShell: {

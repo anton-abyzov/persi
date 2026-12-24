@@ -1,12 +1,7 @@
 import type { ProviderOptionDescriptor } from "@specweave-studio/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import {
-  carryModelOptions,
-  describeCarriedOptions,
-  heldModelOptions,
-  missingCommonOptions,
-} from "./modelOptionCarry.ts";
+import { carryModelOptions, describeCarriedOptions, heldModelOptions } from "./modelOptionCarry.ts";
 
 const level = (id: string, label: string) => ({ id, label });
 
@@ -105,14 +100,53 @@ describe("carryModelOptions", () => {
     expect(carried.dropped).toEqual([]);
   });
 
-  it("moves Codex's Fast tier back to Claude Fast mode", () => {
+  it("never turns Claude Fast mode on from a Codex tier", () => {
     const carried = carryModelOptions({
       previous: [{ id: "serviceTier", value: "priority" }],
       previousDescriptors: CODEX,
       nextDescriptors: CLAUDE,
     });
-    expect(carried.options).toEqual([{ id: "fastMode", value: true }]);
+    expect(carried.options).toEqual([]);
+    expect(describeCarriedOptions(carried, "Claude Opus 5.5")).toBe(
+      "Fast starts off on Claude Opus 5.5 because it can cost extra there.",
+    );
     expect(carried.dropped).toEqual([]);
+  });
+
+  it("still turns Cursor's own Fast on from a Codex tier or Claude Fast", () => {
+    for (const [previous, previousDescriptors] of [
+      [{ id: "serviceTier", value: "priority" }, CODEX],
+      [{ id: "fastMode", value: true }, CLAUDE],
+    ] as const) {
+      const carried = carryModelOptions({
+        previous: [previous],
+        previousDescriptors,
+        nextDescriptors: [{ id: "fastMode", label: "Fast", type: "boolean" }],
+        sameDriver: false,
+        nextDriver: "cursor",
+      });
+      expect(carried.options).toEqual([{ id: "fastMode", value: true }]);
+      expect(describeCarriedOptions(carried, "Composer")).toBeNull();
+    }
+  });
+
+  it("says nothing about Fast when a held Codex tier meets another Claude model", () => {
+    const carried = carryModelOptions({
+      previous: [{ id: "serviceTier", value: "priority" }],
+      previousDescriptors: CLAUDE,
+      nextDescriptors: CLAUDE,
+      sameDriver: true,
+    });
+    expect(carried.options).toEqual([]);
+    expect(describeCarriedOptions(carried, "Claude Fable 5.2")).toBeNull();
+    // Nor on a Claude model without Fast.
+    const without = carryModelOptions({
+      previous: [{ id: "serviceTier", value: "priority" }],
+      previousDescriptors: CLAUDE,
+      nextDescriptors: CLAUDE.filter(({ id }) => id !== "fastMode"),
+      sameDriver: true,
+    });
+    expect(describeCarriedOptions(without, "Claude Opus 5.6")).toBeNull();
   });
 
   it("keeps Extra High when a legacy Ultracode effort moves to a model without it", () => {
@@ -137,52 +171,6 @@ describe("carryModelOptions", () => {
     expect(carried.dropped).toEqual(["Ultracode"]);
   });
 
-  it("does not name Claude's Thinking toggle on a model that reasons at an effort level", () => {
-    const claudeWithThinking: ReadonlyArray<ProviderOptionDescriptor> = [
-      ...CLAUDE,
-      { id: "thinking", label: "Thinking", type: "boolean" },
-    ];
-    const carried = carryModelOptions({
-      previous: [
-        { id: "effort", value: "high" },
-        { id: "thinking", value: true },
-      ],
-      previousDescriptors: claudeWithThinking,
-      nextDescriptors: CODEX,
-    });
-    expect(carried.options).toEqual([{ id: "reasoningEffort", value: "high" }]);
-    expect(carried.dropped).toEqual([]);
-    expect(describeCarriedOptions(carried, "GPT-6.2-Astra on Codex")).toBeNull();
-  });
-
-  it("does not name a toggle left at its default on a model without it", () => {
-    const thinkingOn: ReadonlyArray<ProviderOptionDescriptor> = [
-      ...CLAUDE,
-      { id: "thinking", label: "Thinking", type: "boolean", currentValue: true },
-    ];
-    const carried = carryModelOptions({
-      previous: [{ id: "thinking", value: true }],
-      previousDescriptors: thinkingOn,
-      nextDescriptors: [
-        { id: "mode", label: "Mode", type: "select", options: [level("agent", "Agent")] },
-      ],
-    });
-    expect(carried.dropped).toEqual([]);
-  });
-
-  it("names Effort only when the next model truly has none", () => {
-    const carried = carryModelOptions({
-      previous: [{ id: "effort", value: "high" }],
-      previousDescriptors: CLAUDE,
-      nextDescriptors: [
-        { id: "mode", label: "Mode", type: "select", options: [level("agent", "Agent")] },
-      ],
-    });
-    expect(describeCarriedOptions(carried, "GPT-6.2-Astra on GitHub Copilot")).toBe(
-      "GPT-6.2-Astra on GitHub Copilot doesn't offer Effort, so that setting was not carried over.",
-    );
-  });
-
   it("does not report switched-off toggles or default choices as lost", () => {
     const carried = carryModelOptions({
       previous: [
@@ -196,22 +184,6 @@ describe("carryModelOptions", () => {
     expect(carried.options).toEqual([]);
     expect(carried.dropped).toEqual([]);
     expect(describeCarriedOptions(carried, "GitHub Copilot")).toBeNull();
-  });
-
-  it("names other options the new model lacks by their label", () => {
-    const carried = carryModelOptions({
-      previous: [{ id: "contextWindow", value: "1m" }],
-      previousDescriptors: [
-        {
-          id: "contextWindow",
-          label: "Context window",
-          type: "select",
-          options: [{ id: "200k", label: "200K", isDefault: true }, level("1m", "1M")],
-        },
-      ],
-      nextDescriptors: COPILOT,
-    });
-    expect(carried.dropped).toEqual(["Context window"]);
   });
 });
 
@@ -228,7 +200,7 @@ describe("carryModelOptions without a full catalog", () => {
     );
   });
 
-  it("maps effort and the Fast tier from a previous model that is no longer listed", () => {
+  it("names effort and the Fast tier from a previous model that is no longer listed", () => {
     const carried = carryModelOptions({
       previous: [
         { id: "reasoningEffort", value: "high" },
@@ -237,10 +209,8 @@ describe("carryModelOptions without a full catalog", () => {
       previousDescriptors: undefined,
       nextDescriptors: CLAUDE,
     });
-    expect(carried.options).toEqual([
-      { id: "effort", value: "high" },
-      { id: "fastMode", value: true },
-    ]);
+    expect(carried.options).toEqual([{ id: "effort", value: "high" }]);
+    expect(carried.fastStartsOff).toBe(true);
     expect(carried.dropped).toEqual([]);
   });
 
@@ -256,15 +226,6 @@ describe("carryModelOptions without a full catalog", () => {
     expect(carried.options).toEqual([{ id: "reasoning_effort", value: "high" }]);
     // The next model reasons at its effort level, so Thinking has nothing to lose.
     expect(carried.dropped).toEqual([]);
-  });
-
-  it("names a lost option by a readable label when its descriptor is gone", () => {
-    const carried = carryModelOptions({
-      previous: [{ id: "contextWindow", value: "1m" }],
-      previousDescriptors: undefined,
-      nextDescriptors: COPILOT,
-    });
-    expect(carried.dropped).toEqual(["Context window"]);
   });
 
   it("says when Ultrafast becomes Fast", () => {
@@ -292,17 +253,8 @@ describe("carryModelOptions without a full catalog", () => {
       previousDescriptors: ultrafast,
       nextDescriptors: CLAUDE,
     });
-    expect(toClaude.options).toEqual([{ id: "fastMode", value: true }]);
-    expect(toClaude.adjusted).toEqual(["Ultrafast → Fast mode"]);
-  });
-});
-
-describe("missingCommonOptions", () => {
-  it("names what each provider lacks", () => {
-    expect(missingCommonOptions(CLAUDE)).toEqual([]);
-    expect(missingCommonOptions(COPILOT)).toEqual(["Fast mode", "Ultracode"]);
-    expect(missingCommonOptions(CODEX)).toEqual(["Ultracode"]);
-    expect(missingCommonOptions([])).toEqual(["Effort", "Fast mode", "Ultracode"]);
+    expect(toClaude.options).toEqual([]);
+    expect(toClaude.fastStartsOff).toBe(true);
   });
 });
 

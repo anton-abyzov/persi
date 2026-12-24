@@ -71,6 +71,7 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as SynchronizedRef from "effect/SynchronizedRef";
 
+import { withOwnAccountHome } from "../accountHome.ts";
 import * as ServerConfig from "../config.ts";
 import { mergeProviderInstanceEnvironment } from "../provider/ProviderInstanceEnvironment.ts";
 import { resolveCodexHomeLayout } from "../provider/Drivers/CodexHomeLayout.ts";
@@ -89,6 +90,7 @@ import { launchctlGetenvSshAuthSock, makeSshAgentSocketLookup } from "./sshAgent
 import { withGitHubSpawnEnvironment } from "../sourceControl/gitHubSpawnEnvironment.ts";
 import * as PortScanner from "../preview/PortScanner.ts";
 import * as NativeTelemetryClient from "../resourceTelemetry/NativeTelemetryClient.ts";
+import * as ProcessOwners from "../resourceTelemetry/ProcessOwners.ts";
 import {
   ELEVATION_CLEANUP_TIMEOUT_SECONDS,
   type ElevatedCleanupFailureReason,
@@ -1595,7 +1597,8 @@ function createTerminalSpawnEnv(
   if (!spawnEnv.COLORTERM && runtimeEnv?.COLORTERM === undefined) {
     spawnEnv.COLORTERM = "truecolor";
   }
-  return stripAppImageRuntimeEnv(spawnEnv);
+  // STUDIO_* is dropped above, but an extra account's terminal must keep its home (2005).
+  return stripAppImageRuntimeEnv(withOwnAccountHome(spawnEnv, baseEnv, platform));
 }
 
 function normalizedRuntimeEnv(
@@ -3244,6 +3247,15 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
                   eventStamp = advanceEventSequence(session);
                   return [true, state] as const;
                 });
+
+                if (registered) {
+                  // Machine resource leaderboard: the PTY and its children belong to this terminal.
+                  yield* (yield* ProcessOwners.ProcessOwnerRegistry).registerRoot({
+                    key: `terminal:${toSessionKey(session.threadId, session.terminalId)}`,
+                    pid: processPid,
+                    owner: ProcessOwners.terminalProcessOwner(session.threadId, session.terminalId),
+                  });
+                }
 
                 if (!registered) {
                   // Manager was disposed or this session was removed while spawn was in flight.

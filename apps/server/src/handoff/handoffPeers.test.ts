@@ -8,6 +8,7 @@ import { verifyDpopProof } from "@specweave-studio/shared/dpop";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
+import * as TestClock from "effect/testing/TestClock";
 
 import { CONNECT_ORIGIN, ORIGIN, studioToken, target } from "../fleet/fleetMachine.testkit.ts";
 import { loadOrCreateFleetProofKey } from "../fleet/fleetProofKey.ts";
@@ -17,7 +18,7 @@ import * as FleetWorkerGrants from "../fleet/FleetWorkerGrants.ts";
 import { nodePath as NodePath } from "../nodePath.ts";
 import * as PreviousRelease from "./handoffReviewLock.previousRelease.test.fixture.ts";
 import { HANDOFF_PEER_PREFIX, type ReplicateMeta } from "./handoffWire.ts";
-import { HandoffPeers, layer as handoffPeersLayer } from "./handoffPeers.ts";
+import { HandoffPeers, HandoffPeerError, layer as handoffPeersLayer } from "./handoffPeers.ts";
 import { checkAnswer, planThread } from "./handoffPlan.ts";
 import { PREVIOUS_RELEASE, PREVIOUS_UNKNOWN_PATH } from "./previousRelease383.test.fixture.ts";
 
@@ -178,7 +179,7 @@ const withPeers = <A, E>(
     );
   });
 
-describe("handoff peers over SpecWithCode Connect", () => {
+describe("handoff peers over Persi", () => {
   it.effect("posts to the Connect address with a fresh proof when the tailnet is down", () =>
     withPeers(
       {
@@ -241,7 +242,7 @@ describe("handoff peers over SpecWithCode Connect", () => {
           ];
           for (const failure of failures) {
             expect(failure).toMatchObject({ needsUpdate: true, uncertain: false });
-            expect(failure?.message).toContain("Update SpecWithCode");
+            expect(failure?.message).toContain("Update Persi");
           }
           expect(
             sent.filter((call) => call.url.includes("/extras-")).map((call) => call.url),
@@ -277,6 +278,88 @@ describe("handoff peers over SpecWithCode Connect", () => {
           expect(read).toMatchObject({ needsUpdate: true, uncertain: false });
           expect(receipt.needsUpdate).not.toBe(true);
           expect(receipt.message).toContain("not kept here");
+        }),
+    ),
+  );
+
+  it.effect("checks the source after discovery, before sending any personal history", () =>
+    withPeers(
+      {
+        grant: (jkt) => studioToken({ sid: "grant", jkt }),
+        offline: new Set([ORIGIN]),
+        previousRelease: () => true,
+      },
+      (peers, { sent }) =>
+        Effect.gen(function* () {
+          const control = {
+            plan: {
+              sourceEnvironmentId: heartbeat.sourceEnvironmentId,
+              targetEnvironmentId: machine.environmentId,
+              sourceProjectId: ProjectId.make("local"),
+              targetProjectId: ProjectId.make("remote"),
+              threadId: ThreadId.make("thread"),
+              linkId: "link",
+              digest: "a".repeat(64),
+            },
+            requestId: "cfa50eaf-4593-4820-8130-e046b61cfd99",
+            permit: "b".repeat(64),
+          };
+          const delivery = {
+            ...control,
+            challenge: "c".repeat(64),
+            snapshot: {
+              title: "Conversation",
+              revision: "d".repeat(64),
+              messages: [
+                {
+                  role: "user" as const,
+                  text: "Hi",
+                  createdAt: "2026-12-12T00:00:00.000Z",
+                  attachments: [],
+                },
+              ],
+            },
+          };
+          const beforeDelivery = Effect.suspend(() => {
+            expect(sent.length).toBeGreaterThan(0);
+            return Effect.fail(
+              new HandoffPeerError({
+                code: "invalid",
+                message: "access changed",
+                local: true,
+                uncertain: false,
+              }),
+            );
+          });
+          const failed = yield* peers
+            .personalContinuation(machine.environmentId, delivery, beforeDelivery)
+            .pipe(Effect.flip);
+          expect(failed.message).toBe("access changed");
+          yield* peers.personalContinuation(machine.environmentId, delivery).pipe(Effect.flip);
+          const oversized = yield* peers
+            .personalContinuation(machine.environmentId, {
+              ...control,
+              plan: { ...control.plan, linkId: "x".repeat(5000) },
+            })
+            .pipe(Effect.flip);
+          expect(oversized.code).toBe("too_large");
+          expect(sent.some((call) => call.url.endsWith("/personal-continuation"))).toBe(false);
+          const unsupported = yield* peers
+            .personalContinuation(machine.environmentId, control)
+            .pipe(Effect.flip);
+          expect(unsupported.needsUpdate).toBe(true);
+          const before = sent.filter((call) => call.url.endsWith("/personal-continuation")).length;
+          const expired = yield* peers
+            .personalContinuation(
+              machine.environmentId,
+              delivery,
+              TestClock.setTime(Date.parse("2070-01-01T00:00:00.000Z")),
+            )
+            .pipe(Effect.flip);
+          expect(expired.code).toBe("needs_grant");
+          expect(sent.filter((call) => call.url.endsWith("/personal-continuation"))).toHaveLength(
+            before,
+          );
         }),
     ),
   );
@@ -585,7 +668,7 @@ describe("a reviewer lock and the machine it is sent to (1390 AC-40)", () => {
               peers.replicate(machine.environmentId, checkpointMessage(openaiLock), null),
             );
             expect(refused).toMatchObject({ code: "invalid", uncertain: false, local: true });
-            expect(refused.message).toBe("Review stays here: update SpecWithCode on M1.");
+            expect(refused.message).toBe("Review stays here: update Persi on M1.");
             expect(replicatePosts(sent)).toHaveLength(0);
             // A thread that is no review still goes to that machine.
             yield* peers.replicate(machine.environmentId, checkpointMessage(null), null);
@@ -645,9 +728,7 @@ describe("a reviewer lock and the machine it is sent to (1390 AC-40)", () => {
             expect(ordinary(sent.slice(before), "replicate")).toHaveLength(0);
             expect(replicated._tag).toBe("Failure");
             if (replicated._tag === "Failure") {
-              expect(replicated.failure.message).toBe(
-                "Review stays here: update SpecWithCode on M1.",
-              );
+              expect(replicated.failure.message).toBe("Review stays here: update Persi on M1.");
               // The machine answered, so the source takes the thread back.
               expect(replicated.failure.uncertain).toBe(false);
             }
@@ -665,7 +746,7 @@ describe("a reviewer lock and the machine it is sent to (1390 AC-40)", () => {
             expect(ordinary(sent.slice(before), "takeover")).toHaveLength(0);
             expect(taken._tag).toBe("Failure");
             if (taken._tag === "Failure") {
-              expect(taken.failure.message).toBe("Review stays here: update SpecWithCode on M1.");
+              expect(taken.failure.message).toBe("Review stays here: update Persi on M1.");
               expect(taken.failure).toMatchObject({ uncertain: false });
               expect(taken.failure.local).not.toBe(true);
             }

@@ -27,7 +27,7 @@ export const assistantMayReach = (project: AccessProject): boolean =>
   projectAssistantAccess(project.workspaceSettings);
 
 /** Never names the project: a switched-off project is not shown to the assistant at all. */
-export const ASSISTANT_ACCESS_OFF_MESSAGE =
+const ASSISTANT_ACCESS_OFF_MESSAGE =
   'That project is switched off for the personal assistant: the user turned off "Persi can read and send work here" in its settings, or marked it a shared or work project. Only they can turn it on; tell them, and do not read it or start its work another way.';
 
 export const ASSISTANT_OTHER_PROJECT_MESSAGE =
@@ -91,14 +91,14 @@ export const assertAssistantMayReadId = Effect.fn("project.assertAssistantMayRea
 });
 
 /**
- * Message a Percy worker gets instead of the Google and connection tools while
- * the narrow mode is on: the conversation holds the personal data.
+ * Message a Percy worker gets instead of the Google, Slack and connection tools
+ * while the narrow mode is on: the conversation holds the personal data.
  */
 export const NARROW_WORKER_TOOLS_MESSAGE =
-  "This worker runs for the personal assistant, whose narrow mode keeps Google and project connections in the conversation. Finish the file or repository work and report; the assistant reads mail, calendar and Drive itself.";
+  "This worker runs for the personal assistant, whose narrow mode keeps Google, Slack and project connections in the conversation. Finish the file or repository work and report; the assistant reads mail, calendar, Drive and Slack itself.";
 
 /**
- * Refuses the Google and connection tools to a `delegate_task` worker of a
+ * Refuses the Google, Slack and connection tools to a `delegate_task` worker of a
  * personal project whose narrow mode is on (1687 AC-05). Fails closed: a
  * worker whose project cannot be read is refused all the same.
  */
@@ -194,7 +194,7 @@ export const NARROW_CONVERSATION_ROUTING_MESSAGE =
   "This personal assistant's narrow mode holds only on providers that enforce it, so an agent may not steer which provider or model its conversations run on - not with taskClass, taskLane or tier, and not by recording model preferences or saving model defaults. Leave those out; the user picks providers and models in settings.";
 
 export const NARROW_CONVERSATION_TRANSFER_MESSAGE =
-  "This personal assistant writes files only inside its own folder, and a file transfer writes to other folders or machines. Ask the user to move the file, or route the request to a project with studio_project_route.";
+  "A Persi conversation can fetch a file into the transfer inbox. Use direction get and omit destinationPath. Its delegated workers cannot transfer files.";
 
 export const NARROW_WORKER_FORK_MESSAGE =
   "This personal assistant's narrow mode keeps shell work in delegate_task workers, and a fork of a worker would be a conversation on the worker's provider, holding its shell and the conversation's tools together. Fork a conversation, or let the worker finish and report.";
@@ -256,9 +256,19 @@ export const refuseNarrowConversationRouting = (
   steered: boolean,
 ) => (steered ? refuseNarrowProject(projectId, NARROW_CONVERSATION_ROUTING_MESSAGE) : Effect.void);
 
-/** Refuses a file transfer from a narrow personal project's thread. */
-export const refuseNarrowProjectFileTransfer = (projectId: ProjectId | undefined) =>
-  refuseNarrowProject(projectId, NARROW_CONVERSATION_TRANSFER_MESSAGE);
+/** Permit narrow conversations to receive into the app-managed inbox only. */
+export const refuseNarrowProjectFileTransfer = Effect.fn("project.checkFileTransfer")(function* (
+  projectId: ProjectId | undefined,
+  inboxGetByConversation = false,
+) {
+  if (projectId === undefined) return;
+  const project = yield* readProject(projectId);
+  if (project === null || (projectKeepsConversationsNarrow(project) && !inboxGetByConversation))
+    return yield* new OrchestratorMcpFailure({
+      code: "capability_denied",
+      message: NARROW_CONVERSATION_TRANSFER_MESSAGE,
+    });
+});
 
 /**
  * Refuses forking a `delegate_task` worker of a narrow personal project: the

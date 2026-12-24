@@ -9,8 +9,10 @@ import SWCTransport
   var calls: [(method: String, payload: JSONValue)] = []
   var streams: [(payload: JSONValue, continuation: AsyncThrowingStream<JSONValue, Error>.Continuation)] = []
   var answer: @MainActor (String, JSONValue) throws -> JSONValue = { _, _ in .object([:]) }
+  var rejectStream = false
   /// While set, `voice.liveSend` waits here.
   var holdSends = false
+  var stopped = false
   private var held: [CheckedContinuation<Void, Never>] = []
 
   func call(_ method: String, _ payload: JSONValue) async throws -> JSONValue {
@@ -22,6 +24,7 @@ import SWCTransport
   }
 
   func stream(_ method: String, _ payload: JSONValue) async throws -> AsyncThrowingStream<JSONValue, Error> {
+    if rejectStream { throw CancellationError() }
     let (stream, continuation) = AsyncThrowingStream.makeStream(of: JSONValue.self)
     streams.append((payload, continuation))
     return stream
@@ -74,6 +77,66 @@ func settle(_ condition: @MainActor () -> Bool) async {
 
   func frame(_ seq: Int) -> LiveUplink { .audio(seq: seq, pcm: Data(repeating: UInt8(seq % 256), count: 960)) }
 
+  @Test(arguments: [true, false])
+  func releasedVoiceLoginNeverRetriesCancelledSends(closing: Bool) async throws {
+    let rpc = scripted()
+    let answer = rpc.answer
+    var attempts = 0
+    rpc.answer = { method, payload in
+      if method == VoiceMethod.liveSend {
+        attempts += 1
+        if attempts == 1 { throw CancellationError() }
+      }
+      return try answer(method, payload)
+    }
+    let channel = makeChannel(rpc)
+    defer { channel.cancel() }
+    var heard: [LiveDownlink] = []
+    _ = try await channel.open(LiveSessionRequest(turnId: "turn-release")) { heard.append($0) }
+    await settle { !rpc.streams.isEmpty }
+    let stream = try #require(rpc.streams.first)
+    stream.continuation.onTermination = { _ in Task { @MainActor in rpc.stopped = true } }
+    if closing { channel.send(.close) }
+    else { for seq in 0..<5 { channel.send(frame(seq)) } }
+    await settle { rpc.stopped || attempts > 1 }
+    #expect(attempts == 1)
+    #expect(rpc.stopped)
+    #expect(heard == (closing ? [] : [.ended(reason: LiveUnavailable.unreachable.rawValue)]))
+  }
+
+  @Test func losingALockedLoginEndsAQuietTurnWithoutWaitingForAudio() async throws {
+    let rpc = scripted()
+    let channel = makeChannel(rpc)
+    defer { channel.cancel() }
+    var heard: [LiveDownlink] = []
+    _ = try await channel.open(LiveSessionRequest(turnId: "quiet-release")) { heard.append($0) }
+    await settle { !rpc.streams.isEmpty }
+    let stream = try #require(rpc.streams.first)
+    rpc.rejectStream = true
+    stream.continuation.finish(throwing: TransportError.closed)
+    await settle { !heard.isEmpty }
+    #expect(heard == [.ended(reason: LiveUnavailable.unreachable.rawValue)])
+    #expect(rpc.sends.isEmpty)
+  }
+
+  @Test func cancelledStreamDuringHangupDoesNotAnnounceFailure() async throws {
+    let rpc = scripted()
+    let channel = makeChannel(rpc)
+    defer { channel.cancel() }
+    var heard: [LiveDownlink] = []
+    _ = try await channel.open(LiveSessionRequest(turnId: "quiet-close")) { heard.append($0) }
+    await settle { !rpc.streams.isEmpty }
+    let stream = try #require(rpc.streams.first)
+    rpc.holdSends = true
+    channel.send(.close)
+    await settle { !rpc.sends.isEmpty }
+    stream.continuation.finish(throwing: CancellationError())
+    for _ in 0..<20 { await Task.yield() }
+    rpc.release()
+    #expect(heard.isEmpty)
+    #expect(rpc.sends == [[.close]])
+  }
+
   @Test func startsThenListensOnTheSameSession() async throws {
     let rpc = scripted()
     let channel = makeChannel(rpc)
@@ -92,6 +155,22 @@ func settle(_ condition: @MainActor () -> Bool) async {
     #expect(heard == [.speechStarted, .audio(pcm: Data([1, 2])), .ended(reason: "spendLimit")])
     channel.send(frame(0))
     #expect(rpc.sends.isEmpty, "Nothing goes up after the session ended")
+  }
+
+  /// 1742: a start its caller gave up is not sent again, so it cannot reach
+  /// the machine after a newer start and end that one's session.
+  @Test func aCancelledStartStopsRetrying() async throws {
+    let rpc = FakeVoiceRpc()
+    rpc.answer = { _, _ in throw TransportError.closed }
+    let channel = makeChannel(rpc)
+    let start = Task { try await channel.open(LiveSessionRequest(turnId: "turn-7f3a2c10", locale: "en_US", surface: .watch)) { _ in } }
+    await settle { rpc.calls.count >= 3 }
+    start.cancel()
+    _ = await start.result
+    let sent = rpc.calls.count
+    for _ in 0..<200 { await Task.yield() }
+    #expect(rpc.calls.count == sent)
+    #expect(sent >= 3, "It was retrying before the cancel")
   }
 
   @Test func audioGoesUpInBatchesOfFiveWithOneCallInFlight() async throws {
@@ -125,14 +204,28 @@ func settle(_ condition: @MainActor () -> Bool) async {
     #expect(rpc.sends == [[frame(0)]])
   }
 
-  @Test func anInterruptGoesUpAtOnceBehindTheAudioBeforeIt() async throws {
+  @Test func anInterruptGoesUpAtOnceAheadOfQueuedAudio() async throws {
     let rpc = scripted()
     let channel = makeChannel(rpc)
     _ = try await channel.open(LiveSessionRequest(turnId: "turn-barge01")) { _ in }
     channel.send(frame(0))
     channel.send(.interrupt)
     await settle { rpc.sends.count == 1 }
-    #expect(rpc.sends[0] == [frame(0), .interrupt])
+    #expect(rpc.sends[0] == [.interrupt, frame(0)])
+  }
+
+  @Test func anInterruptDoesNotWaitForASendInFlight() async throws {
+    let rpc = scripted()
+    let channel = makeChannel(rpc)
+    _ = try await channel.open(LiveSessionRequest(turnId: "turn-barge02")) { _ in }
+    rpc.holdSends = true
+    for seq in 0..<5 { channel.send(frame(seq)) }
+    await settle { rpc.sends.count == 1 }
+    channel.send(.interrupt)
+    await settle { rpc.sends.count == 2 }
+    #expect(rpc.sends.count == 2 && rpc.sends[1] == [.interrupt], "on its own call, with the audio still in flight")
+    rpc.holdSends = false
+    rpc.release()
   }
 
   @Test func aFailedSendGoesAgainFromTheSameSeq() async throws {
@@ -258,6 +351,7 @@ func settle(_ condition: @MainActor () -> Bool) async {
     #expect(status?.gptLiveReady == true && status?.lockedPhoneReady == true)
     rpc.answer = { _, _ in throw ServerError(kind: .other(tag: "RpcMethodNotFound"), message: "No such method.") }
     #expect(await RpcVoiceStatusSource(rpc: rpc).voiceStatus() == .unavailable, "A machine without the call says no")
+    #expect(await RpcVoiceStatusSource(rpc: rpc).voiceAnswer() == .failed, "A failed call is not the machine's answer")
     rpc.answer = { _, _ in throw TransportError.closed }
     #expect(await RpcVoiceStatusSource(rpc: rpc).voiceStatus() == nil, "An unreachable machine says nothing")
   }
@@ -272,6 +366,20 @@ func settle(_ condition: @MainActor () -> Bool) async {
     await settings.refresh(from: RpcVoiceStatusSource(rpc: rpc))
     #expect(settings.worksWhenLocked)
     #expect(settings.lockedPhoneReady)
+  }
+
+  /// 1795 AC-02: a machine that refuses `voice.status` (an older app, a
+  /// refused login) never turns Talk while locked off.
+  @Test func aRefusedStatusCallKeepsTalkWhileLocked() async {
+    let settings = VoiceSettings(defaults: UserDefaults(suiteName: "voice-refused-\(UUID().uuidString)")!)
+    let rpc = FakeVoiceRpc()
+    rpc.answer = { _, _ in try .from(VoiceStatus(liveKeySaved: true, liveAvailable: true, lockedPhoneVoice: true)) }
+    await settings.refresh(from: RpcVoiceStatusSource(rpc: rpc))
+    settings.worksWhenLocked = true
+    rpc.answer = { _, _ in throw ServerError(kind: .other(tag: "RpcMethodNotFound"), message: "No such method.") }
+    await settings.refresh(from: RpcVoiceStatusSource(rpc: rpc))
+    #expect(settings.worksWhenLocked)
+    #expect(settings.status == .unavailable)
   }
 
   @Test func theSwitchTurnedOffMidCallEndsTheTurnAsLockedOff() async throws {

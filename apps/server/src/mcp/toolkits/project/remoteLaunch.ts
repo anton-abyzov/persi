@@ -497,6 +497,7 @@ export const launchRemote = Effect.fn("mcp.launchRemote")(function* (input: {
   readonly context: Caller;
   readonly machine: RemoteWorkers.MachineTarget & { readonly kind: "remote" };
   readonly params: LaunchTargetInput;
+  readonly assistantWorker?: boolean;
   readonly project: Project | undefined;
   readonly commandId: string;
   readonly runtimeMode: RuntimeMode;
@@ -627,9 +628,24 @@ export const launchRemote = Effect.fn("mcp.launchRemote")(function* (input: {
       message: params.message,
       // Resolved by the machine that runs the thread, against its own checkout.
       increment: params.increment,
+      // Decides there, with the increment, whether the thread gets a worktree (1731).
+      taskClass: params.taskClass,
       // Only a thread here can be woken when its worker finishes.
       reportBack: principal.kind === "thread" && (params.reportBack ?? true),
-      delegation: outgoing.delegation,
+      delegation: input.assistantWorker
+        ? {
+            ...outgoing.delegation,
+            singleHop: true,
+            carried: {
+              ...(outgoing.delegation.carried ?? {
+                owner: "Persi",
+                from: context.scope.environmentId,
+              }),
+              ceiling: "approval-required",
+              workerPolicyCeiling: outgoing.delegation.carried?.ceiling ?? null,
+            },
+          }
+        : outgoing.delegation,
       // Display text for the badge there: the client's name, or the thread here.
       originHint:
         principal.kind === "client"

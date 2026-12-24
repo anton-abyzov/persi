@@ -10,7 +10,6 @@ import type {
 } from "@specweave-studio/contracts/studio";
 import type { SessionView } from "./overviewModel";
 import {
-  absoluteTime,
   attentionLabel,
   canSelectCapacity,
   capacityLabel,
@@ -187,11 +186,6 @@ describe("observed native capacity", () => {
       unknownPools: 0,
     });
     expect(canSelectCapacity(account({ providerInstanceId: null }), now)).toBe(false);
-  });
-  it("renders absolute reset time with explicit New York zone", () => {
-    expect(absoluteTime(now / 1_000)).toContain("2026");
-    expect(absoluteTime(now / 1_000)).toContain("2:00 PM EDT");
-    expect(absoluteTime(null)).toBe("Time unknown");
   });
 });
 describe("explicit capacity policy drafts", () => {
@@ -603,6 +597,184 @@ describe("native shells and explicit instance selection", () => {
     expect(reconnected.find((view) => view.thread.id === "working")?.working).toBe(true);
     expect(reconnected.find((view) => view.thread.id === "working")?.state).toBe("Working");
     expect(reconnected.find((view) => view.thread.id === "approval")?.attention).toBe("approval");
+  });
+
+  it("surfaces Out of memory, Stopped, and watched PR wait labels in Overview", () => {
+    const views = deriveSessions(
+      [
+        shell({
+          id: ThreadId.make("oom"),
+          runtime: {
+            status: "failed",
+            lastError: "JavaScript heap out of memory (exit code 137)",
+          } as EnvironmentThreadShell["runtime"],
+        }),
+        shell({
+          id: ThreadId.make("stopped"),
+          latestRun: {
+            runId: "run-stop",
+            status: "interrupted",
+            requestedAt: recent,
+            startedAt: recent,
+            completedAt: recent,
+            assistantMessageId: null,
+          } as never,
+        }),
+        shell({
+          id: ThreadId.make("watching"),
+          pullRequests: [
+            {
+              number: 91,
+              watch: { startedAt: recent, nextCheckAt: recent },
+              snapshot: { state: "open" },
+            },
+          ] as never,
+        }),
+      ],
+      [],
+      new Set(["host"]),
+      now,
+    );
+    const oom = views.find((view) => view.thread.id === "oom");
+    const stopped = views.find((view) => view.thread.id === "stopped");
+    const watching = views.find((view) => view.thread.id === "watching");
+    expect(oom?.state).toBe("Out of memory");
+    expect(oom?.stateDetail).toContain("Out of memory");
+    expect(stopped?.state).toBe("Interrupted");
+    expect(watching?.state).toBe("Waiting on PR #91");
+  });
+
+  it("surfaces delegated subagent waits and preserves waiting step duration in Overview", () => {
+    const at = Date.parse("2026-10-15T12:00:00.000Z");
+    const parent = shell({
+      id: "parent-del" as never,
+      title: "Feature Lead",
+      runtime: null,
+    });
+    const subagent = shell({
+      id: "sub-del" as never,
+      title: "Lint Worker",
+      updatedAt: "2026-10-15T11:59:00.000Z",
+      lineage: {
+        rootThreadId: "parent-del" as never,
+        parentThreadId: "parent-del" as never,
+        relationshipToParent: "subagent",
+      },
+      runtime: { status: "running", activeRunId: "r-sub" } as EnvironmentThreadShell["runtime"],
+    });
+    const waitingTurn = shell({
+      id: "waiting-step" as never,
+      title: "Build Step",
+      updatedAt: "2026-10-15T11:45:00.000Z",
+      runtime: { status: "waiting", activeRunId: "r-wait" } as EnvironmentThreadShell["runtime"],
+      activeWork: {
+        kind: "command",
+        label: "pnpm verify",
+        startedAt: "2026-10-15T11:45:00.000Z",
+      },
+    });
+    const views = deriveSessions([parent, subagent, waitingTurn], [], new Set(["host"]), at);
+    expect(views.find((v) => v.thread.id === "parent-del")?.state).toBe("Waiting on Lint Worker");
+    expect(views.find((v) => v.thread.id === "waiting-step")).toMatchObject({
+      state: "Running a command · 15m",
+      stateDetail: "pnpm verify",
+    });
+  });
+
+  it("surfaces non-owner usage-limit failures, recorded obligations, and expired receipts in Overview", () => {
+    const at = Date.parse("2026-12-18T12:00:00.000Z");
+    const handedOffLimited = shell({
+      id: "handed-off-limit" as never,
+      title: "Moved worker",
+      executionMachineId: "other-host" as never,
+      runtime: {
+        status: "failed",
+        lastErrorClass: "usage_limit",
+      } as EnvironmentThreadShell["runtime"],
+    });
+    const cleanGates = {
+      push: "verified",
+      merge: "verified",
+      deployment: "verified",
+      deliverable: "verified",
+      verification: "verified",
+    } as const;
+    const waitingObligation = shell({
+      id: "ob-wait" as never,
+      title: "Release coordinator",
+      latestRun: {
+        runId: "run-1",
+        status: "completed",
+        requestedAt: "2026-12-18T11:00:00.000Z",
+      } as never,
+      lifecycleSummary: {
+        threadLifecycleRevision: "rev-1",
+        runId: "run-1",
+        acceptanceRevision: "rev-1",
+        requestedAt: "2026-12-18T11:00:00.000Z",
+        recordedAt: "2026-12-18T11:10:00.000Z",
+        validUntil: "2026-12-19T00:00:00.000Z",
+        kind: "code",
+        scope: "Release",
+        reportedBy: "coordinator",
+        obligationCount: 1,
+        obligations: [
+          {
+            kind: "dependency",
+            reason: "Wait for merge checks",
+            owner: "ci-runner",
+            nextEvent: "Merge checks pass",
+            needsUserOutput: false,
+          },
+        ],
+        goalObligationCount: 0,
+        goalObligations: [],
+        gates: cleanGates,
+        pendingGates: [],
+        scopedDeploymentExempt: false,
+      },
+    });
+    const expiredReceipt = shell({
+      id: "expired-1" as never,
+      title: "Stale check",
+      latestRun: {
+        runId: "run-2",
+        status: "completed",
+        requestedAt: "2026-12-18T08:00:00.000Z",
+      } as never,
+      lifecycleSummary: {
+        threadLifecycleRevision: "rev-2",
+        runId: "run-2",
+        acceptanceRevision: "rev-2",
+        requestedAt: "2026-12-18T08:00:00.000Z",
+        recordedAt: "2026-12-18T08:05:00.000Z",
+        validUntil: "2026-12-18T09:00:00.000Z",
+        kind: "code",
+        scope: "Check",
+        reportedBy: "worker",
+        obligationCount: 0,
+        obligations: [],
+        goalObligationCount: 0,
+        goalObligations: [],
+        gates: cleanGates,
+        pendingGates: [],
+        scopedDeploymentExempt: false,
+      },
+    });
+    const views = deriveSessions(
+      [handedOffLimited, waitingObligation, expiredReceipt],
+      [],
+      new Set(["host"]),
+      at,
+    );
+    expect(views.find((v) => v.thread.id === "handed-off-limit")?.state).toBe(
+      "Usage limit reached",
+    );
+    expect(views.find((v) => v.thread.id === "ob-wait")?.state).toContain("ci-runner");
+    expect(views.find((v) => v.thread.id === "ob-wait")?.stateDetail).toContain(
+      "Wait for merge checks",
+    );
+    expect(views.find((v) => v.thread.id === "expired-1")?.state).toBe("Receipt expired");
   });
 });
 

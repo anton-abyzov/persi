@@ -86,7 +86,7 @@ struct ColumnHeader<Actions: View, ModeTrailing: View>: View {
 
   private var waitingOnYou: Int {
     guard let scope = router.followedProject(in: model) else { return 0 }
-    return ThreadGroups(model.threads(in: scope).filter { !$0.isResolved }).needsYou.count
+    return model.threads(in: scope).count(where: \.needsAttention)
   }
 
   private var modes: some View {
@@ -145,7 +145,7 @@ struct PaneSwitch: View {
     } label: {
       Image(systemName: symbol)
         .font(.system(size: 15, weight: .semibold))
-        .foregroundStyle(selected ? Color.weave.iris : Color.weave.muted)
+        .foregroundStyle(selected ? Color.weave.gold : Color.weave.muted)
         .frame(width: 36, height: WeaveSize.minTap)
         .contentShape(Rectangle())
     }

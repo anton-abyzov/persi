@@ -9,7 +9,6 @@ import {
   rowOfSelection,
   selectionOfRow,
   tracksPatch,
-  triggerOfSchedule,
 } from "./live.ts";
 import { type FakeApp, makeFakeApp } from "./live.testkit.ts";
 import { parseManifest, printManifest } from "./manifest.ts";
@@ -340,7 +339,77 @@ describe("the app's data in the manifest's terms", () => {
     });
   });
 
-  it("skips a trigger this build does not know", () => {
-    assert.strictEqual(triggerOfSchedule({ type: "lunar" }), null);
+  it("keeps the Complex flags, and makes a config Complex list never empty by choice", () => {
+    const fable = { instanceId: "claudeAgent", model: "claude-fable-5-2" };
+    const sol = { instanceId: "codex", model: "gpt-6.1-sol" };
+    const machine = {
+      modelLanes: { complex: [], routine: [], complexEmpty: true, complexFallsBackToDaily: false },
+    };
+    // Setting Daily sends the flags back as they are.
+    assert.deepStrictEqual(
+      tracksPatch(
+        {
+          type: "tracks",
+          scope: ROOT,
+          set: { daily: [trackRow("codex/gpt-6.1-sol", {})] },
+          clear: [],
+        },
+        null,
+        machine,
+      ),
+      {
+        modelLanes: {
+          complex: [],
+          routine: [sol],
+          complexEmpty: true,
+          complexFallsBackToDaily: false,
+        },
+      },
+    );
+    // Setting Complex, even to [], is the built-in order or a list; the switch stays.
+    assert.deepStrictEqual(
+      tracksPatch({ type: "tracks", scope: ROOT, set: { complex: [] }, clear: [] }, null, machine),
+      {
+        modelLanes: {
+          complex: [],
+          routine: [],
+          complexEmpty: false,
+          complexFallsBackToDaily: false,
+        },
+      },
+    );
+    // A project's mark goes with the Complex list the operation drops; its switch stays.
+    assert.deepStrictEqual(
+      tracksPatch(
+        { type: "tracks", scope: ROOT, set: {}, clear: ["complex"] },
+        {
+          id: "project-1",
+          current: {
+            modelLanes: { complex: [], complexEmpty: true, complexFallsBackToDaily: false },
+          },
+        },
+      ),
+      {
+        projectSettingsOverrideChanges: {
+          "project-1": { set: { modelLanes: { complexFallsBackToDaily: false } } },
+        },
+      },
+    );
+    assert.deepStrictEqual(
+      tracksPatch(
+        {
+          type: "tracks",
+          scope: ROOT,
+          set: { complex: [trackRow("claudeAgent/claude-fable-5-2", {})] },
+          clear: [],
+        },
+        { id: "project-1", current: { modelLanes: { complex: [], complexEmpty: true } } },
+      ),
+      {
+        projectSettingsOverrideChanges: {
+          "project-1": { set: { modelLanes: { complex: [fable] } } },
+        },
+      },
+    );
   });
 });

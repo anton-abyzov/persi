@@ -60,6 +60,37 @@ describe("RemoteWorkers", () => {
     }).pipe(Effect.provide(layer));
   });
 
+  it.live("names the assistant launch cap when the destination grants Full access", () => {
+    const { remote, layer } = setup({}, {}, { singleHopWorkers: true });
+    return Effect.gen(function* () {
+      yield* allow("full-access");
+      const workers = yield* RemoteWorkers.RemoteWorkers;
+      const from = EnvironmentId.make("env-m4");
+      const refused = yield* workers
+        .launch(
+          launchInput({
+            runtimeMode: "full-access",
+            requestedRuntimeMode: "full-access",
+            delegation: {
+              path: [from],
+              hops: 1,
+              singleHop: true,
+              carried: {
+                from,
+                owner: "Persi",
+                ceiling: "approval-required",
+                workerPolicyCeiling: null,
+              },
+            },
+          }),
+        )
+        .pipe(Effect.flip);
+      expect(refused.code).toBe("runtime_mode_escalation_denied");
+      expect(refused.message).toContain("Persi starts personal assistant workers in Supervised");
+      expect(remote.toolCalls.some((call) => call.name === "studio_thread_launch")).toBe(false);
+    }).pipe(Effect.provide(layer));
+  });
+
   it.live("sends no work during a hold", () => {
     const { remote, layer } = setup({ studio_thread_launch: () => ({ result: launchAnswer }) });
     return Effect.gen(function* () {
@@ -90,23 +121,21 @@ describe("RemoteWorkers", () => {
         remote.toolCalls.find((call) => call.name === "studio_thread_launch")?.args.delegation,
       ).toEqual({ path: ["env-m4"], hops: 1 });
       // A worker from before grants had scopes neither refuses loops nor limits projects.
-      expect(older.machineNotice).toContain("older SpecWithCode");
+      expect(older.machineNotice).toContain("older Persi");
       answer = { ...launchAnswer, threadId: "b-thread-2", delegationChecked: true };
       const current = yield* workers.launch(launchInput({ commandId: "command-2" }));
       expect(current.machineNotice).toBeUndefined();
     }).pipe(Effect.provide(layer));
   });
 
-  it.live("sends who asked here as the originHint, only when there is one", () => {
+  it.live("sends the increment and task class so that machine picks the workspace", () => {
     const { remote, layer } = setup({ studio_thread_launch: () => ({ result: launchAnswer }) });
     return Effect.gen(function* () {
       yield* allow();
       const workers = yield* RemoteWorkers.RemoteWorkers;
-      yield* workers.launch(launchInput({ originHint: { clientLabel: "Grok" } }));
-      yield* workers.launch(launchInput({ commandId: "command-2" }));
-      const sent = remote.toolCalls.filter((call) => call.name === "studio_thread_launch");
-      expect(sent[0]?.args.originHint).toEqual({ clientLabel: "Grok" });
-      expect(sent[1]?.args).not.toHaveProperty("originHint");
+      yield* workers.launch(launchInput({ increment: "none", taskClass: "review" }));
+      const args = remote.toolCalls.find((call) => call.name === "studio_thread_launch")?.args;
+      expect(args).toMatchObject({ increment: "none", taskClass: "review" });
     }).pipe(Effect.provide(layer));
   });
 
@@ -986,10 +1015,15 @@ describe("RemoteWorkers", () => {
         .pipe(Effect.flip);
       expect(missing.code).toBe("machine_not_authorized");
       // A relayed error keeps the step on the machine it is done on: this one, not the target.
-      expect(missing.message).toContain(
-        'Workers are not allowed on Machine B yet. On Machine A (not on Machine B), the user opens Settings > Machines and chooses Allow on Machine B\'s card, on the line "Agents on … can start work on Machine B".',
-      );
+      const step =
+        "On Machine A, open Settings > Machines, expand Machine B’s card and choose Set up… for work from Machine A to Machine B. In Connection details, choose Allow under “Most access for agents from Machine A”. This requires Manage access.";
+      expect(missing.message).toContain(`Workers are not allowed on Machine B yet. ${step}`);
       expect(missing.message).not.toContain("this machine");
+      const personal = launchInput({ machine: { ...M1, label: "Machine B" } });
+      const denied = yield* workers
+        .launch({ ...personal, delegation: { ...personal.delegation, singleHop: true } })
+        .pipe(Effect.flip);
+      expect(denied.message).toBe(`I don’t have access to Machine B. ${step}`);
     }).pipe(Effect.provide(layer.pipe(Layer.provide(named))));
   });
 
@@ -1081,6 +1115,36 @@ describe("RemoteWorkers", () => {
       expect(
         yield* sent({ explicitModelSelection: held, pickedModelSelection: undefined }),
       ).toMatchObject(held);
+    });
+  });
+
+  // That machine fits a speed nobody named; one the caller named is checked there (1907 AC-06).
+  it.live("marks an inherited or picked speed for fitting, never a named one", () => {
+    const fast = {
+      instanceId: ProviderInstanceId.make("codex"),
+      model: "gpt-5.5",
+      options: [{ id: "serviceTier", value: "ultrafast" }],
+    } as ModelSelection;
+    const sent = (input: Parameters<typeof launchInput>[0]) => {
+      const { remote, layer } = setup();
+      return Effect.gen(function* () {
+        yield* allow();
+        yield* (yield* RemoteWorkers.RemoteWorkers).launch(launchInput(input));
+        return remote.toolCalls.find((call) => call.name === "studio_thread_launch")?.args;
+      }).pipe(Effect.provide(layer));
+    };
+    return Effect.gen(function* () {
+      expect(yield* sent({ inheritedModelSelection: fast })).toMatchObject({
+        modelSelection: fast,
+        speedInherited: true,
+      });
+      expect(yield* sent({ pickedModelSelection: fast })).toMatchObject({
+        modelSelection: fast,
+        speedInherited: true,
+      });
+      const named = yield* sent({ explicitModelSelection: fast });
+      expect(named).toMatchObject({ modelSelection: fast });
+      expect(named).not.toHaveProperty("speedInherited");
     });
   });
 
@@ -1414,6 +1478,12 @@ describe("RemoteWorkers", () => {
         (current) => current[0]?.remoteThreadId === "b-thread-1",
       );
       expect(listed).toMatchObject([{ machineId: "m1", remoteThreadId: "b-thread-1" }]);
+      const projectId = ProjectId.make("local-project");
+      const empty = ProjectId.make("empty-project");
+      expect(yield* workers.workersForProjects([projectId, empty])).toEqual([
+        { projectId, workers: listed },
+        { projectId: empty, workers: [] },
+      ]);
     }).pipe(Effect.provide(layer));
   });
 

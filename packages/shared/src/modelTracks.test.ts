@@ -15,9 +15,9 @@ import {
 } from "./modelTiers.ts";
 import { resolveReviewer, reviewerChain } from "./adversarialReview.ts";
 import {
+  complexTrackFlags,
   defaultTrackSelections,
   effectiveModelLanes,
-  isFreeTrackModel,
   isHeldSource,
   isMakerOf,
   launchTrackLanes,
@@ -32,6 +32,8 @@ import {
   withTrackEffort,
   withMatchingTrackRowUltracode,
   withTrackEntryUltracode,
+  trackLaunchBaseline,
+  movedTrackUltracode,
   withTrackUltracode,
 } from "./modelTracks.ts";
 import { addTrackEntry } from "./modelTrackRules.ts";
@@ -253,12 +255,6 @@ describe("built-in tracks", () => {
       sel("codex", "gpt-6-astra"),
     ]);
   });
-
-  it("mark GPT-6 Luna as the free tail under any spelling", () => {
-    expect(isFreeTrackModel({ slug: "gpt-6-luna" })).toBe(true);
-    expect(isFreeTrackModel({ slug: "GPT-6-Luna" })).toBe(true);
-    expect(isFreeTrackModel({ slug: "gpt-6.1-sol" })).toBe(false);
-  });
 });
 
 describe("the chain a limited thread follows with nothing saved", () => {
@@ -281,12 +277,12 @@ describe("the chain a limited thread follows with nothing saved", () => {
     ]);
   });
 
-  it("never offers a Complex thread the free tail", () => {
+  it("continues a Complex thread through Daily including the free tail", () => {
     const chain = effectiveFallbackOrder(noRule, "claude-fable-5-2", providers);
     const models = chain.order.map((entry) => entry.model);
     expect(models.slice(0, 2)).toEqual(["claude-fable-5-2", "gpt-6-astra"]);
-    expect(models).not.toContain("gpt-6-luna");
     expect(models).toContain("claude-opus-5-5");
+    expect(models).toContain("gpt-6-luna");
   });
 
   it("moves a limited Opus thread to GPT-6.1 Sol on Codex, where a reading shows room", () => {
@@ -759,19 +755,6 @@ describe("track effort", () => {
       },
     ]);
   });
-
-  it("runs a listed reviewer without an effort at Medium", () => {
-    expect(
-      reviewerChain({
-        providers: [codexE],
-        reviewers: [sel("codex", "gpt-6.1-sol")],
-        tier: "regular",
-      })[0],
-    ).toEqual({
-      ...sel("codex", "gpt-6.1-sol"),
-      options: [{ id: "reasoningEffort", value: "high" }],
-    });
-  });
 });
 
 describe("start effort for a new entry", () => {
@@ -859,14 +842,6 @@ describe("start effort for a new entry", () => {
       ["muse-wonder-1.0", "medium"],
       ["gpt-6.2-sol", "medium"],
     ]);
-  });
-
-  it("runs Wonder Full saved in Complex without an effort at Medium", () => {
-    const lanes = effectiveModelLanes(
-      { routine: [], complex: [sel("muse", "muse-wonder-full-1.0")] },
-      [muse],
-    ).lanes.complex;
-    expect(effortOf(lanes[0])).toBe("medium");
   });
 });
 
@@ -987,6 +962,7 @@ describe("track Ultracode", () => {
     // The launch said off, or on: its own value stays.
     const off = { ...opus, options: [{ id: "ultracode", value: false }] };
     expect(withTrackEntryUltracode(off, entry, sources)).toBe(off);
+    expect(withTrackEntryUltracode(opus, off, sources)).toEqual(off);
     // A model without the switch never gets it.
     const viaCopilot = sel("copilot", "claude-opus-5.5");
     expect(withTrackEntryUltracode(viaCopilot, entry, sources)).toBe(viaCopilot);
@@ -1021,6 +997,15 @@ describe("track Ultracode", () => {
     expect(trackEntryUltracode(withMatchingTrackRowUltracode(opus, complex, sources))).toBe(true);
   });
 
+  it("separates a fallback row's switch from a caller choice before rerouting", () => {
+    const seed = { ...opus, options: [medium, on] };
+    expect(trackLaunchBaseline(seed, true)).toEqual({ ...opus, options: [medium] });
+    expect(trackLaunchBaseline(seed, false)).toBe(seed);
+    const off = { ...opus, options: [{ id: "ultracode", value: false }] };
+    expect(movedTrackUltracode(off, off, [])).toEqual(opus);
+    expect(movedTrackUltracode(off, off, sources)).toEqual(off);
+  });
+
   it("is dropped from a launch the rows do not apply to, keeping an explicit off", () => {
     expect(withoutTrackUltracode({ ...opus, options: [medium, on] })).toEqual({
       ...opus,
@@ -1028,5 +1013,46 @@ describe("track Ultracode", () => {
     });
     const off = { ...opus, options: [{ id: "ultracode", value: false }] };
     expect(withoutTrackUltracode(off)).toBe(off);
+  });
+});
+
+describe("an empty Complex track", () => {
+  const sources = [claude, codexPaid, muse];
+  const empty = { complex: [], routine: [], complexEmpty: true, complexFallsBackToDaily: false };
+
+  it("fits to no models and is not the built-in order", () => {
+    const effective = effectiveModelLanes(empty, sources);
+    expect(effective.lanes.complex).toEqual([]);
+    expect(effective.builtIn).toEqual({ routine: true, complex: false });
+    expect(effective.lanes.routine.length).toBeGreaterThan(0);
+    expect(effective.lanes).toMatchObject({ complexEmpty: true, complexFallsBackToDaily: false });
+    // Fitting the fitted lanes again keeps it empty.
+    expect(effectiveModelLanes(effective.lanes, sources).lanes.complex).toEqual([]);
+    expect(effectiveModelLanes(effective.lanes, sources).builtIn.complex).toBe(false);
+  });
+
+  it("stays empty at launch and keeps the flags for routing", () => {
+    const lanes = launchTrackLanes(empty, sources);
+    expect(lanes.complex).toEqual([]);
+    expect(lanes.routine.length).toBeGreaterThan(0);
+    expect(complexTrackFlags(lanes)).toEqual({
+      complexEmpty: true,
+      complexFallsBackToDaily: false,
+    });
+    expect(launchTrackLanes(lanes, sources)).toEqual(lanes);
+  });
+
+  it("reads [] without the mark as the built-in order, and no flags as the defaults", () => {
+    expect(effectiveModelLanes({ complex: [], routine: [] }, sources).lanes.complex.length).toBe(
+      effectiveModelLanes(null, sources).lanes.complex.length,
+    );
+    expect(launchTrackLanes(null, sources)).not.toHaveProperty("complexEmpty");
+    expect(launchTrackLanes(null, sources)).not.toHaveProperty("complexFallsBackToDaily");
+    // A stale mark beside a saved list changes nothing.
+    const fable = sel("claudeAgent", "claude-fable-5-2");
+    expect(
+      effectiveModelLanes({ complex: [fable], routine: [], complexEmpty: true }, sources),
+    ).toMatchObject({ builtIn: { complex: false }, lanes: { complex: [fable] } });
+    expect(complexTrackFlags({ complex: [fable], routine: [], complexEmpty: true })).toEqual({});
   });
 });

@@ -15,7 +15,7 @@ import {
   MonitorIcon,
   PackageCheckIcon,
 } from "lucide-react";
-import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import {
   cursorKeychainAccessEnvironments,
   refreshUsageLimits,
@@ -80,6 +80,13 @@ import { UsageLimitsSection } from "./UsageLimitsSection";
 import { ResetExpiryBanner } from "./alerts/ResetExpiryBanner";
 import { resetBannerModel } from "./alerts/resetBanner.logic";
 import { UsageMachinesSection } from "./machines/UsageMachinesSection";
+import { ProviderAccountPicker } from "./machines/ProviderAccounts";
+import {
+  UsageProviderAccountTable,
+  mergeProviderAccountUsage,
+  providerAccountsOf,
+} from "./UsageProviderAccounts";
+import type { ProviderAccountFilter } from "@specweave-studio/shared/usageProviderAccounts";
 import { UsagePriceOverrides } from "./UsagePriceOverrides";
 import { UsageProviderChart } from "./UsageProviderChart";
 import { SpeedPremium, UsageModelDialog } from "./UsageModelDialog";
@@ -104,20 +111,23 @@ import {
   type UsagePagePreferences,
 } from "./usagePagePreferences";
 
+import { RecordedUsageCoverage } from "./RecordedUsageCoverage";
 import { UsageCostBasis } from "./UsageCostBasis";
+import { UsageOtherAccounts, otherAccountUse } from "./UsageOtherAccounts";
 import { UsageScopeBar } from "./UsageScopeBar";
 import { UsageEnvironmentFilter } from "./UsageEnvironmentFilter";
 import { UsageRangeControl } from "./UsageRangeControl";
 import { UsageDeliveredSection } from "./delivered/UsageDeliveredSection";
 import {
   driverOfUsageKind,
-  driversWithoutCost,
+  unmeasuredDrivers,
+  keepsDriver,
   notAppliedNotes,
-  usageKindOfDriver,
   usageKindsOfDrivers,
 } from "./usageScope";
 import {
   providerFilterCatalog,
+  otherRecordedDrivers,
   providerFilterOptions,
   providerKeyLabel,
   sortProviderKeys,
@@ -130,7 +140,7 @@ import {
   NO_USAGE_FILTERS,
   costText,
   matchesModelQuery,
-  toggleUsageProvider,
+  toggleUsageGroup,
   usageBucketFilter,
   type UsageFilters,
 } from "./usageFilters";
@@ -203,6 +213,7 @@ export function UsagePage({
   const [selectedModelKey, setSelectedModelKey] = useState<string | null>(null);
   const [selectedEnvironmentIds, setSelectedEnvironmentIds] =
     useState<ReadonlySet<EnvironmentId> | null>(null);
+  const [accountFilter, setAccountFilter] = useState<ProviderAccountFilter>(null);
   const { range, window } = windowSelection;
   const isPast24Hours = range.kind === "preset" && range.days === 1;
   const today = todayIn(window.timeZone);
@@ -233,15 +244,33 @@ export function UsagePage({
   );
   const presentations = useAtomValue(environmentPresentations.presentationsAtom);
   /** Selected providers Cost and Tokens can show; empty when no provider is selected. */
-  const selectedKinds = useMemo(() => usageKindsOfDrivers(filters.drivers), [filters.drivers]);
+  const otherDrivers = useMemo(
+    () => otherRecordedDrivers(selectedEnvironments),
+    [selectedEnvironments],
+  );
+  const otherKeys = useMemo(() => [...new Set(otherDrivers.values())], [otherDrivers]);
+  const selectedKinds = useMemo(() => {
+    const kinds = new Set(usageKindsOfDrivers(filters.drivers));
+    if (filters.drivers.size && otherKeys.some((key) => keepsDriver(filters.drivers, key)))
+      kinds.add("other");
+    return kinds;
+  }, [filters.drivers, otherKeys]);
   const chartMerged = useMemo(() => {
-    const keep = usageBucketFilter(filters, false);
+    const keep = usageBucketFilter(filters, false, otherDrivers);
+    if (accountFilter) return mergeProviderAccountUsage(selectedEnvironments, keep, accountFilter);
     return keep ? mergeAnsweredUsage(selectedEnvironments, keep) : fullMerged;
-  }, [filters, selectedEnvironments, fullMerged]);
+  }, [filters, selectedEnvironments, fullMerged, otherDrivers, accountFilter]);
   const merged = useMemo(() => {
-    const keep = usageBucketFilter(filters, true);
+    const keep = usageBucketFilter(filters, true, otherDrivers);
+    if (accountFilter) return mergeProviderAccountUsage(selectedEnvironments, keep, accountFilter);
     return keep ? mergeAnsweredUsage(selectedEnvironments, keep) : fullMerged;
-  }, [filters, selectedEnvironments, fullMerged]);
+  }, [filters, selectedEnvironments, fullMerged, otherDrivers, accountFilter]);
+  // Sessions are counted per folder, never per account: a narrowed view counts responses.
+  const countsResponses = filters.period !== null || accountFilter !== null;
+  const otherAccounts = useMemo(
+    () => otherAccountUse(selectedEnvironments, usageBucketFilter(filters, true, otherDrivers)),
+    [filters, selectedEnvironments, otherDrivers],
+  );
   const [billingNow, setBillingNow] = useState(Date.now);
   useEffect(() => {
     const timer = globalThis.setInterval(() => setBillingNow(Date.now()), 60_000);
@@ -249,6 +278,11 @@ export function UsagePage({
   }, []);
   const billing = usageBillingPicture(presentations, selectedEnvironmentIds, billingNow);
   const availableProviders = providersWithUsage(fullMerged.providers);
+  const keysForKind = useCallback(
+    (kind: UsageProviderKind) =>
+      kind === "other" && otherKeys.length ? otherKeys : [driverOfUsageKind(kind)],
+    [otherKeys],
+  );
   const estimate = costText({
     ...merged,
     unpricedRecords: merged.models.reduce((sum, model) => sum + model.unpricedRecords, 0),
@@ -287,16 +321,36 @@ export function UsagePage({
       ),
     [presentations, selectedEnvironmentIds],
   );
+  const [deliveredOptions, setDeliveredOptions] = useState<
+    ReturnType<typeof providerFilterCatalog>
+  >(() => new Map());
+  const optionsCatalog = useMemo(
+    () => (showingDelivered ? new Map([...deliveredOptions, ...providerCatalog]) : providerCatalog),
+    [deliveredOptions, providerCatalog, showingDelivered],
+  );
   const driverOptions = useMemo(
     () =>
       providerFilterOptions({
-        catalog: providerCatalog,
-        used: providersWithUsage(fullMerged.providers).map(driverOfUsageKind),
+        catalog: optionsCatalog,
+        used: [
+          ...providersWithUsage(fullMerged.providers).flatMap(keysForKind),
+          ...(showingDelivered ? deliveredOptions.keys() : []),
+        ],
         selected: filters.drivers,
       }),
-    [providerCatalog, fullMerged.providers, filters.drivers],
+    [
+      optionsCatalog,
+      deliveredOptions,
+      showingDelivered,
+      fullMerged.providers,
+      filters.drivers,
+      keysForKind,
+    ],
   );
-  const providerLabel = (key: string) => providerCatalog.get(key)?.label ?? providerKeyLabel(key);
+  const providerLabel = (key: string) =>
+    key === "acpRegistry"
+      ? "All registry agents"
+      : (optionsCatalog.get(key)?.label ?? providerKeyLabel(key));
   const rangeLabel =
     range.kind === "custom"
       ? formatUsageRange(range.sinceDay, range.untilDay, today)
@@ -317,9 +371,9 @@ export function UsagePage({
       machinesNarrowed: selectedEnvironmentIds !== null,
     }),
     ...(metric === "cost" || metric === "tokens"
-      ? driversWithoutCost(filters.drivers, providersWithUsage(fullMerged.providers)).map(
+      ? unmeasuredDrivers(filters.drivers, metric, selectedEnvironments, otherDrivers).map(
           (driver) =>
-            `No measured ${metric === "cost" ? "cost" : "tokens"} for ${providerLabel(driver)} in this range${usageKindOfDriver(driver) === null ? ": it keeps no readable token history here" : ""}.`,
+            `No measured ${metric === "cost" ? "cost" : "tokens"} for ${providerLabel(driver)} in this range.`,
         )
       : []),
     ...(rangeIsPast && !showingLimits
@@ -327,9 +381,7 @@ export function UsagePage({
           `This range ended ${formatDayShort(window.untilDay)}, so the forecast and current plan chips are hidden.`,
         ]
       : []),
-    ...(showingLimits && range.kind === "custom"
-      ? ["Limits counts whole reset weeks, not the page range."]
-      : []),
+    ...(showingLimits ? ["Limits counts whole reset weeks, not the page range."] : []),
   ];
   const periodLabel =
     filters.period === null
@@ -731,6 +783,11 @@ export function UsagePage({
                 metric={metric}
                 filters={filters}
                 setFilters={setFilters}
+                onClearMachines={
+                  selectedEnvironmentIds === null
+                    ? undefined
+                    : () => setSelectedEnvironmentIds(null)
+                }
                 driverOptions={driverOptions}
                 projectOptions={projectOptions}
                 periodLabel={
@@ -782,6 +839,7 @@ export function UsagePage({
                     : []),
                 ]}
                 refreshKey={machinesRefreshKey}
+                onProvidersChange={setDeliveredOptions}
                 onProjectsChange={setProjectOptions}
               />
             ) : showingLimits ? (
@@ -822,15 +880,22 @@ export function UsagePage({
                 <section className="grid gap-6 lg:grid-cols-[minmax(0,19rem)_minmax(0,1fr)]">
                   <div className="flex min-w-0 flex-col gap-5">
                     <div className="flex flex-col gap-1">
-                      <h2 className="text-xs font-medium text-muted-foreground">
-                        Measured {metric === "cost" ? "API-equivalent value" : "processed tokens"}
-                      </h2>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <h2 className="text-xs font-medium text-muted-foreground">
+                          Measured {metric === "cost" ? "API-equivalent value" : "processed tokens"}
+                        </h2>
+                        <ProviderAccountPicker
+                          accounts={providerAccountsOf(merged)}
+                          value={accountFilter}
+                          onChange={setAccountFilter}
+                        />
+                      </div>
                       <span className="text-4xl font-semibold text-foreground tabular-nums">
                         {metric === "cost" ? estimate.text : formatTokens(merged.totalTokens)}
                       </span>
                       <span className="text-xs text-muted-foreground">
-                        {filters.period
-                          ? `${formatCount(merged.records)} responses on ${periodLabel}`
+                        {countsResponses
+                          ? `${formatCount(merged.records)} responses${filters.period ? ` on ${periodLabel}` : ""}`
                           : `${formatCount(merged.providers.filter((provider) => filters.drivers.size === 0 || selectedKinds.has(provider.provider)).reduce((sum, provider) => sum + provider.sessions, 0))} sessions`}
                         {metric === "cost" ? " · API-equivalent estimate, not a bill" : null}
                         {metric === "cost" && merged.costQuality.unpricedShare > 0 ? (
@@ -872,11 +937,11 @@ export function UsagePage({
                       const totals = merged.providers.find((entry) => entry.provider === provider);
                       const share =
                         metric === "cost" ? (totals?.costShare ?? 0) : (totals?.tokenShare ?? 0);
-                      const providerSessions = filters.period
+                      const providerSessions = countsResponses
                         ? (totals?.records ?? 0)
                         : (totals?.sessions ?? 0);
                       const sessionLabel = `${formatCount(providerSessions)} ${
-                        filters.period
+                        countsResponses
                           ? "responses"
                           : providerSessions === 1
                             ? "session"
@@ -891,10 +956,10 @@ export function UsagePage({
                           onClick={() =>
                             setFilters((current) => ({
                               ...current,
-                              drivers: toggleUsageProvider(
+                              drivers: toggleUsageGroup(
                                 current.drivers,
-                                driverOfUsageKind(provider),
-                                availableProviders.map(driverOfUsageKind),
+                                keysForKind(provider),
+                                availableProviders.flatMap(keysForKind),
                               ),
                             }))
                           }
@@ -1023,11 +1088,27 @@ export function UsagePage({
                     onOpenLimits={() => selectMetric("limits")}
                   />
                 ) : null}
+                <UsageProviderAccountTable
+                  merged={merged}
+                  metric={metric === "tokens" ? "tokens" : "cost"}
+                  providerAccount={accountFilter}
+                />
+                <UsageOtherAccounts
+                  use={otherAccounts}
+                  metric={metric === "tokens" ? "tokens" : "cost"}
+                />
+                <RecordedUsageCoverage
+                  environments={selectedEnvironments}
+                  selected={selectedKinds}
+                  drivers={filters.drivers}
+                  otherDrivers={otherDrivers}
+                  filtered={filters.drivers.size > 0}
+                />
                 {billing.untracked.length > 0 ? (
                   <p className="text-xs text-muted-foreground">
-                    <span className="font-medium text-foreground">Not in these totals: </span>
-                    {billing.untracked.join(", ")}. These providers do not report readable token
-                    history here.
+                    <span className="font-medium text-foreground">Other sources </span>
+                    {billing.untracked.join(", ")}. Only recorded turns with token counts contribute
+                    to totals.
                   </p>
                 ) : null}
                 <section className="flex flex-col gap-2">
@@ -1217,6 +1298,7 @@ export function UsagePage({
         <UsageModelDialog
           model={selectedModel}
           pinnedPeriod={filters.period}
+          providerAccount={accountFilter}
           environments={selectedEnvironments}
           metric={metric === "tokens" ? "tokens" : "cost"}
           chartWindow={{

@@ -21,6 +21,7 @@ import { SHEET_ARTIFACT_SUFFIX } from "@specweave-studio/shared/officeSheet";
 import { isFormPath } from "@specweave-studio/shared/officeForm";
 import { isWhiteboardPath } from "@specweave-studio/shared/officeWhiteboard";
 
+import { isThreadPageId } from "../pinnedPages";
 import { libraryFileExtension, libraryFileType } from "./projectPaneModel";
 
 export type ProjectArtifactKind =
@@ -49,6 +50,18 @@ export interface ProjectArtifactApp {
   readonly attachmentId: string;
   readonly title: string;
   readonly installedAt: string;
+  /** A project .html file installed as an app (1776); absent for a thread's page. */
+  readonly source?:
+    | { readonly kind: "project-file"; readonly projectId: string; readonly path: string }
+    | undefined;
+}
+
+/** A page a thread published with `html_render`, as the project's machine lists it (1776). */
+export interface ProjectArtifactReport {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly attachmentId: string;
+  readonly title: string;
 }
 
 export interface ProjectArtifactThread {
@@ -80,9 +93,16 @@ export interface ProjectArtifact {
   readonly design: DesignSummary | null;
   /** An installed page app; opening it opens the app. */
   readonly app: ProjectArtifactApp | null;
+  /** A thread's `html_render` report; it can be installed as an app. */
+  readonly report: ProjectArtifactReport | null;
   /** A registered file that is gone, or a link the hub must not open. */
   readonly missing: boolean;
   readonly pinned: boolean;
+  /**
+   * The project whose threads alone worked on this file's increment. Absent for
+   * this project's own artifacts, which every other source and a pin make it.
+   */
+  readonly otherProject?: { readonly id: string; readonly title: string } | undefined;
 }
 
 /** What one thread's artifacts list kept, as `useArtifactShelfState` snapshots it. */
@@ -108,6 +128,11 @@ export interface ProjectArtifactsInput {
   readonly pinned: ReadonlySet<string>;
   /** Pages from this project's threads installed as apps on this computer. */
   readonly apps?: ReadonlyArray<ProjectArtifactApp> | undefined;
+  /**
+   * Looks up a live thread on the machine whose Library listed the reports; a
+   * report of any other thread is dropped. Without it no report is listed.
+   */
+  readonly reportThreadOf?: ((threadId: string) => ProjectArtifactThread | null) | undefined;
 }
 
 const SOURCE_RANK: Record<ProjectArtifactSource, number> = {
@@ -224,6 +249,7 @@ const BLANK = {
   increment: null,
   design: null,
   app: null,
+  report: null,
   missing: false,
   root: null,
 } as const;
@@ -251,6 +277,13 @@ function merge(current: Draft, next: Draft): Draft {
     byteLength: lead.byteLength ?? other.byteLength,
     thread: lead.thread ?? other.thread,
     increment: lead.increment ?? other.increment,
+    // The newer version of a page, whichever source named it first.
+    report:
+      lead.report && other.report
+        ? (other.updatedAt ?? -Infinity) > (lead.updatedAt ?? -Infinity)
+          ? other.report
+          : lead.report
+        : (lead.report ?? other.report),
     // The hub's flag is a live check of the disk; only another live listing
     // (an output the server just found) overrides it. A thread's mention is
     // not evidence the file is still there.
@@ -258,6 +291,8 @@ function merge(current: Draft, next: Draft): Draft {
       ? [lead, other].some((draft) => draft.source === "registered" && draft.missing) &&
         ![lead, other].some((draft) => draft.source === "output")
       : lead.missing && other.missing,
+    // Any source of this project's own (a thread, the hub) makes the file this project's.
+    otherProject: lead.otherProject && other.otherProject ? lead.otherProject : undefined,
   };
 }
 
@@ -298,15 +333,48 @@ export function collectProjectArtifacts(input: ProjectArtifactsInput): ProjectAr
   }
 
   for (const app of input.apps ?? []) {
+    // A file app is the project's file: it joins that file's row, which then opens the app.
+    const file = app.source?.path ?? null;
     add({
       ...BLANK,
-      id: `app:${app.installId}`,
+      id: file === null ? `app:${app.installId}` : fileId(file),
       kind: "page",
       source: "app",
       title: app.name || app.title,
       updatedAt: time(app.installedAt),
+      path: file,
       app,
-      thread: input.threadOf?.(app.threadId) ?? null,
+      thread: file === null ? (input.threadOf?.(app.threadId) ?? null) : null,
+    });
+  }
+
+  // A report already installed shows once, as its app.
+  const installed = new Set(
+    (input.apps ?? [])
+      .filter((app) => app.source === undefined)
+      .map((app) => `${app.environmentId}\u0000${app.threadId}\u0000${app.title}`),
+  );
+  for (const report of input.library?.reports ?? []) {
+    const thread = input.reportThreadOf?.(report.threadId) ?? null;
+    // Only this project's threads, and only a page id that thread could have minted.
+    if (thread === null || !isThreadPageId(report.threadId, report.attachmentId)) continue;
+    if (installed.has(`${thread.environmentId}\u0000${thread.threadId}\u0000${report.title}`)) {
+      continue;
+    }
+    add({
+      ...BLANK,
+      id: `report:${thread.threadId}:${report.title}`,
+      kind: "page",
+      source: "thread",
+      title: report.title,
+      updatedAt: time(report.publishedAt),
+      thread,
+      report: {
+        environmentId: thread.environmentId,
+        threadId: thread.threadId,
+        attachmentId: report.attachmentId,
+        title: report.title,
+      },
     });
   }
 
@@ -351,6 +419,21 @@ export function collectProjectArtifacts(input: ProjectArtifactsInput): ProjectAr
       path: output.path,
       byteLength: output.byteLength,
       increment: output.increment,
+    });
+  }
+
+  for (const output of input.library?.otherOutputs ?? []) {
+    add({
+      ...BLANK,
+      id: fileId(output.path),
+      kind: artifactKindOfFile(output.path),
+      source: "output",
+      title: baseName(output.path),
+      updatedAt: time(output.modifiedAt),
+      path: output.path,
+      byteLength: output.byteLength,
+      increment: output.increment,
+      otherProject: { id: output.project.projectId, title: output.project.title },
     });
   }
 
@@ -405,8 +488,24 @@ export function collectProjectArtifacts(input: ProjectArtifactsInput): ProjectAr
   }
 
   return [...byId.values()]
-    .map((draft) => ({ ...draft, pinned: input.pinned.has(draft.id) }))
+    .map((draft) =>
+      // A pin keeps a file with this project, whoever worked on it.
+      input.pinned.has(draft.id)
+        ? { ...draft, pinned: true, otherProject: undefined }
+        : { ...draft, pinned: false },
+    )
     .toSorted(compareArtifacts);
+}
+
+/** This project's artifacts, and the files only other projects' threads worked on. */
+export function splitProjectArtifacts(all: ReadonlyArray<ProjectArtifact>): {
+  readonly artifacts: ReadonlyArray<ProjectArtifact>;
+  readonly others: ReadonlyArray<ProjectArtifact>;
+} {
+  const artifacts: ProjectArtifact[] = [];
+  const others: ProjectArtifact[] = [];
+  for (const artifact of all) (artifact.otherProject ? others : artifacts).push(artifact);
+  return { artifacts, others };
 }
 
 export function compareArtifacts(left: ProjectArtifact, right: ProjectArtifact): number {
@@ -456,7 +555,7 @@ function sortValue(artifact: ProjectArtifact, column: ArtifactSortColumn): strin
   if (column === "modified") return artifact.updatedAt;
   if (column === "size") return artifact.byteLength;
   if (column === "name") return artifact.title;
-  return artifact.thread?.title ?? artifact.increment;
+  return artifact.thread?.title ?? artifact.otherProject?.title ?? artifact.increment;
 }
 
 /** Pinned stay first and an artifact with no value stays last, whichever way a column runs. */
@@ -614,6 +713,7 @@ export function searchArtifacts(
       artifact.path ?? "",
       artifact.url ?? "",
       artifact.thread?.title ?? "",
+      artifact.otherProject?.title ?? "",
       artifact.increment ?? "",
       ARTIFACT_KIND_LABELS[artifact.kind],
       ARTIFACT_TYPE_FILTER_LABELS[artifactFilterOf(artifact)],
@@ -714,4 +814,12 @@ export function filterProjectArtifacts(input: {
     visible: narrowed.filter((artifact) => artifactMatchesType(input.type, artifact)),
     chips,
   };
+}
+
+/**
+ * How many artifacts the project's Artifacts tab can show: none while the project has
+ * no folder, since the tab then offers to attach one instead of listing anything.
+ */
+export function visibleProjectArtifactCount(workspaceRoot: string | null, listed: number): number {
+  return workspaceRoot === null ? 0 : listed;
 }

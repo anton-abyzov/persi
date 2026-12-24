@@ -1,9 +1,8 @@
 import {
   fileBasename,
   formatFilePathPosition,
-  inlineCodeFilePathCandidate,
+  type FilePathPosition,
   isRelativeFilePath,
-  looksLikeHostname,
   normalizeMarkdownLinkDestination,
   parseFileUrlHref,
   parseMarkdownFileLink,
@@ -12,10 +11,22 @@ import {
   workspaceRelativeFilePath,
 } from "@specweave-studio/client-runtime/markdown-links";
 
+import {
+  expandBraceShorthand,
+  inlineCodeFileTarget,
+  isExtensionlessFileName,
+  isPlainRelativePath,
+  pathListLines,
+} from "@specweave-studio/shared/markdownFilePaths";
+import type { ListItem, Root, RootContent } from "mdast";
+import remarkParse from "remark-parse";
+import { unified } from "unified";
+
+import { CHAT_REMARK_GFM } from "./markdown-gfm";
 import { formatWorkspaceRelativePath } from "./filePathDisplay";
 import { isTerminalLinkActivation, resolvePathLinkTarget } from "./terminal-links";
 
-export { normalizeMarkdownLinkDestination };
+export { expandBraceShorthand, normalizeMarkdownLinkDestination, pathListLines };
 
 const MARKDOWN_LINK_HREF_PATTERN =
   /\[[^\]]*]\(\s*(?:<([^>\n]+)>|([^\s)]+))(?:\s+["'][^"']*["'])?\s*\)/g;
@@ -44,7 +55,12 @@ export interface MarkdownFileLinkMeta {
    * Where to search by file name when no candidate exists, with the path as
    * the message wrote it (`CoordinatorConversation.tsx`, `apps/web/x.ts`).
    */
-  search?: { readonly roots: ReadonlyArray<string>; readonly path: string };
+  search?: {
+    readonly roots: ReadonlyArray<string>;
+    readonly path: string;
+    /** An explicit relative folder such as `docs/` is a hint for bare names only. */
+    readonly preferredPath?: string;
+  };
   /** Every path the host was asked about when none of them exists. */
   unresolved?: ReadonlyArray<string>;
   /**
@@ -60,104 +76,6 @@ export interface MarkdownFileLinkMeta {
   expansions?: ReadonlyArray<MarkdownFileLinkMeta>;
   /** A file name pattern (`findings-*.md`) the host's listing of `folder` settles. */
   glob?: { readonly folder: string; readonly pattern: string };
-}
-
-/** Wider than this, shorthand is a pattern, not a list of files a report names. */
-const MAX_SHORTHAND_PATHS = 32;
-const NUMERIC_RANGE_PATTERN = /^(-?\d+)\.\.(-?\d+)$/;
-const LETTER_RANGE_PATTERN = /^([A-Za-z])\.\.([A-Za-z])$/;
-
-function braceRange(body: string): string[] | null {
-  const numeric = NUMERIC_RANGE_PATTERN.exec(body);
-  if (numeric) {
-    const [from, to] = [Number(numeric[1]), Number(numeric[2])];
-    if (Math.abs(to - from) >= MAX_SHORTHAND_PATHS) return [];
-    // `{01..03}` pads like the shell does.
-    const padded = /^-?0\d/.test(numeric[1]!) || /^-?0\d/.test(numeric[2]!);
-    const width = padded ? Math.max(numeric[1]!.length, numeric[2]!.length) : 0;
-    const step = from <= to ? 1 : -1;
-    const values: string[] = [];
-    for (let value = from; value !== to + step; value += step) {
-      values.push(String(value).padStart(width, "0"));
-    }
-    return values;
-  }
-  const letters = LETTER_RANGE_PATTERN.exec(body);
-  if (!letters) return null;
-  const [from, to] = [letters[1]!.charCodeAt(0), letters[2]!.charCodeAt(0)];
-  if (Math.abs(to - from) >= MAX_SHORTHAND_PATHS) return [];
-  const step = from <= to ? 1 : -1;
-  const values: string[] = [];
-  for (let code = from; code !== to + step; code += step) values.push(String.fromCharCode(code));
-  return values;
-}
-
-/** The comma-separated parts of a brace body, nested groups kept whole. */
-function braceAlternatives(body: string): string[] {
-  const parts: string[] = [];
-  let depth = 0;
-  let start = 0;
-  for (let index = 0; index < body.length; index++) {
-    const char = body[index];
-    if (char === "{") depth++;
-    else if (char === "}") depth--;
-    else if (char === "," && depth === 0) {
-      parts.push(body.slice(start, index));
-      start = index + 1;
-    }
-  }
-  parts.push(body.slice(start));
-  return parts;
-}
-
-function expandBraces(text: string, from: number, state: { overflow: boolean }): string[] | null {
-  for (let open = text.indexOf("{", from); open >= 0; open = text.indexOf("{", open + 1)) {
-    // `${HOME}` is a variable, not a list.
-    if (open > 0 && (text[open - 1] === "$" || text[open - 1] === "\\")) continue;
-    let depth = 0;
-    let close = -1;
-    for (let index = open; index < text.length; index++) {
-      if (text[index] === "{") depth++;
-      else if (text[index] === "}" && --depth === 0) {
-        close = index;
-        break;
-      }
-    }
-    if (close < 0) return null;
-    const body = text.slice(open + 1, close);
-    const alternatives = braceAlternatives(body);
-    // `{id}` alone stays as written, as in the shell.
-    const parts = alternatives.length > 1 ? alternatives : braceRange(body);
-    if (parts === null) continue;
-    if (parts.length === 0) state.overflow = true;
-    const head = text.slice(0, open);
-    const tail = text.slice(close + 1);
-    const paths: string[] = [];
-    for (const part of parts) {
-      const joined = `${head}${part}${tail}`;
-      paths.push(...(expandBraces(joined, open, state) ?? [joined]));
-      if (state.overflow || paths.length > MAX_SHORTHAND_PATHS) {
-        state.overflow = true;
-        return [];
-      }
-    }
-    return paths;
-  }
-  return null;
-}
-
-/**
- * The paths shell brace shorthand stands for: `findings-{B,C}.md` is
- * `findings-B.md` and `findings-C.md`, `shot-{1..3}.png` is three files, and
- * groups nest. Null when the text has none: `${HOME}` and a lone `{id}` are
- * not shorthand. Empty when it stands for more paths than a report would list.
- */
-export function expandBraceShorthand(text: string): string[] | null {
-  const state = { overflow: false };
-  const paths = expandBraces(text, 0, state);
-  if (paths === null) return null;
-  if (state.overflow) return [];
-  return [...new Set(paths.filter((path) => path.length > 0))];
 }
 
 /** `*` in a file name, never in a folder: the host's listing of that folder settles it. */
@@ -220,8 +138,10 @@ export function resolveMarkdownFileLinkTarget(
 ): string | null {
   if (!href) return null;
   const target = parseMarkdownFileLink(href);
-  if (!target) return null;
+  return target ? pathLinkTarget(target, baseDir) : null;
+}
 
+function pathLinkTarget(target: FilePathPosition, baseDir: string | undefined): string | null {
   const pathWithPosition = formatFilePathPosition(target);
   if (!isRelativeFilePath(pathWithPosition)) return pathWithPosition;
   if (!baseDir) return null;
@@ -306,98 +226,23 @@ function singleInlineCodeFileLinkMeta(
   cwd?: string,
   baseDir: string | undefined = cwd,
 ): MarkdownFileLinkMeta | null {
-  const trimmed = codeText.trim();
-  const directory = inlineCodeDirectoryCandidate(trimmed);
-  if (directory !== null) {
-    const meta = resolveMarkdownFileLinkMeta(directory, cwd, baseDir);
-    if (!meta) return null;
+  const target = inlineCodeFileTarget(codeText);
+  if (!target) return null;
+  const path = pathLinkTarget(target, baseDir);
+  if (!path) return null;
+  const meta = buildFileLinkMetaFromTarget(path, cwd);
+  if (target.directory) {
     return fileLinkMetaAtPath(
       { ...meta, directory: true },
       meta.filePath.replaceAll("/./", "/"),
       cwd,
     );
   }
-  // `serverRuntimeStartup.ts:353-357`: a line range opens at its first line.
-  const range = LINE_RANGE_PATTERN.exec(trimmed);
-  if (range && !trimmed.startsWith(":")) {
-    const meta = singleInlineCodeFileLinkMeta(range[1]!, cwd, baseDir);
-    const endLine = Number(range[2]);
-    return meta && meta.line !== undefined && endLine > meta.line ? { ...meta, endLine } : meta;
-  }
-  const candidate = inlineCodeFilePathCandidate(codeText) ?? bareDocumentFileName(trimmed);
-  if (candidate === null) return null;
-
-  return resolveMarkdownFileLinkMeta(candidate, cwd, baseDir);
+  return target.endLine !== undefined ? { ...meta, endLine: target.endLine } : meta;
 }
 
-const LINE_RANGE_PATTERN = /^(.+:\d+)\s*[-–]\s*(\d+)$/;
 // `:396-399` or `:238` after a file reference: lines in that same file.
 const BARE_LINE_REFERENCE_PATTERN = /^:(\d+)(?:\s*[-–]\s*(\d+))?$/;
-
-// `png/app/`, `explorations/`, `~/Projects/app/`: a trailing slash is how a
-// report names a folder.
-const INLINE_CODE_DIRECTORY_PATTERN = /^(?:~\/|\.{1,2}\/|\/)?(?:[A-Za-z0-9._@-]+\/)+$/;
-// `origin/` names a remote's branches, not a folder.
-const GIT_REMOTE_NAMES = new Set(["origin", "upstream", "fork"]);
-const EXPLICIT_PATH_PREFIX_PATTERN = /^(?:~\/|\.{1,2}\/|\/)/;
-
-function inlineCodeDirectoryCandidate(text: string): string | null {
-  if (!INLINE_CODE_DIRECTORY_PATTERN.test(text)) return null;
-  const path = text.replace(/\/+$/, "");
-  if (path.length === 0 || path === "~" || /^\.{1,2}$/.test(path)) return null;
-  const firstSegment = path.replace(EXPLICIT_PATH_PREFIX_PATTERN, "").split("/")[0] ?? "";
-  if (looksLikeHostname(firstSegment, false)) return null;
-  if (!path.includes("/") && GIT_REMOTE_NAMES.has(path)) return null;
-  // A lone segment needs `./` to read as a path rather than a word.
-  return EXPLICIT_PATH_PREFIX_PATTERN.test(path) || path.includes("/") ? path : `./${path}`;
-}
-
-// Bare names only for documents and media, which a report names as
-// deliverables (`README.md`, `logo.svg`); `Node.js` or `index.ts` in prose
-// stay code.
-const BARE_DOCUMENT_EXTENSIONS = new Set([
-  "md",
-  "mdx",
-  "txt",
-  "pdf",
-  "html",
-  "csv",
-  "log",
-  "png",
-  "jpg",
-  "jpeg",
-  "gif",
-  "webp",
-  "svg",
-  "ico",
-  "icns",
-  "mp4",
-  "mov",
-  "webm",
-  "mp3",
-  "wav",
-  "m4a",
-  // Packages and office files a worker hands over to upload or send.
-  "zip",
-  "tgz",
-  "gz",
-  "dmg",
-  "pkg",
-  "crx",
-  "docx",
-  "xlsx",
-  "pptx",
-]);
-
-function bareDocumentFileName(text: string): string | null {
-  const match = /^[A-Za-z0-9_][A-Za-z0-9._-]*\.([A-Za-z0-9]+)$/.exec(text);
-  return match && BARE_DOCUMENT_EXTENSIONS.has(match[1]!.toLowerCase()) ? text : null;
-}
-
-/** A path written relative to nothing in particular: no `/`, `~/`, `./` or `../`. */
-function isPlainRelativePath(text: string): boolean {
-  return !EXPLICIT_PATH_PREFIX_PATTERN.test(text) && isRelativeFilePath(text);
-}
 
 /** A path whose last segment has no extension: a folder, unless the host says otherwise. */
 export function mayBeDirectory(meta: MarkdownFileLinkMeta): boolean {
@@ -405,9 +250,8 @@ export function mayBeDirectory(meta: MarkdownFileLinkMeta): boolean {
   if (meta.line !== undefined) return false;
   return (
     !/\.[A-Za-z0-9_-]+$/.test(meta.basename) &&
-    !/^[A-Z][A-Za-z]*file$|^(?:LICENSE|README|CHANGELOG|NOTICE|AUTHORS|CODEOWNERS)$/.test(
-      meta.basename,
-    )
+    !/^[A-Z][A-Za-z]*file$/.test(meta.basename) &&
+    !isExtensionlessFileName(meta.basename)
   );
 }
 
@@ -487,7 +331,26 @@ export function resolveInlineCodeFileLinks(
   baseDir: string | undefined = cwd,
   contextFolders: ReadonlyArray<string> = [],
 ): Map<string, MarkdownFileLinkMeta> {
-  const ownBaseDirs = inferInlineCodeBaseDirs(spans, cwd, baseDir);
+  return resolveFileReferences(
+    spans.map((span) => ({ key: span, span })),
+    cwd,
+    baseDir,
+    contextFolders,
+  );
+}
+
+/** Identical text may refer to different files at different points in a message. */
+export function resolveFileReferences<Key>(
+  references: ReadonlyArray<{ key: Key; span: string }>,
+  cwd?: string,
+  baseDir: string | undefined = cwd,
+  contextFolders: ReadonlyArray<string> = [],
+): Map<Key, MarkdownFileLinkMeta> {
+  const ownBaseDirs = inferInlineCodeBaseDirs(
+    references.map(({ span }) => span),
+    cwd,
+    baseDir,
+  );
   // A bare name may sit in a folder an earlier message named; the message's
   // own folders come first.
   const inferredBaseDirs = {
@@ -496,16 +359,17 @@ export function resolveInlineCodeFileLinks(
       (folder) => folder !== cwd,
     ),
   };
-  const metaByText = new Map<string, MarkdownFileLinkMeta>();
+  const links = new Map<Key, MarkdownFileLinkMeta>();
   let lastFile: MarkdownFileLinkMeta | null = null;
   let lastFolder: string | null = null;
-  for (const span of spans) {
+  let relativeFolder: string | null = null;
+  for (const { key, span } of references) {
     const bareLines = BARE_LINE_REFERENCE_PATTERN.exec(span.trim());
     if (bareLines) {
-      if (lastFile !== null && !metaByText.has(span)) {
+      if (lastFile !== null && !links.has(key)) {
         const line = Number(bareLines[1]);
         const endLine = bareLines[2] === undefined ? undefined : Number(bareLines[2]);
-        metaByText.set(span, {
+        links.set(key, {
           ...fileLinkMetaAtPath({ line }, lastFile.filePath, cwd),
           ...(endLine !== undefined && endLine > line ? { endLine } : {}),
           ...(lastFile.candidates ? { candidates: lastFile.candidates } : {}),
@@ -516,34 +380,59 @@ export function resolveInlineCodeFileLinks(
       }
       continue;
     }
-    if (metaByText.has(span)) {
-      const known = metaByText.get(span)!;
-      if (!known.directory) lastFile = known.expansions?.at(-1) ?? known;
-      else if (inferredBaseDirs.forPaths.includes(known.filePath)) lastFolder = known.filePath;
-      continue;
-    }
     // The folder named last before this span comes first: "Files are in
     // `<folder>`:" followed by the files in it.
-    const baseDirs =
+    const baseDirs: typeof inferredBaseDirs =
       lastFolder === null
         ? inferredBaseDirs
         : {
             forPaths: nearestFirst(lastFolder, inferredBaseDirs.forPaths),
             forNames: nearestFirst(lastFolder, inferredBaseDirs.forNames),
           };
-    const shorthand = shorthandFileLinkMeta(span.trim(), (path) =>
-      settleInlineCodeFileLink(path, cwd, baseDir, baseDirs, lastFolder === null),
-    );
-    const settled =
-      shorthand === undefined
-        ? settleInlineCodeFileLink(span, cwd, baseDir, baseDirs, lastFolder === null)
-        : shorthand && withLiteralPath(shorthand, cwd, baseDir);
-    if (!settled) continue;
-    metaByText.set(span, settled);
-    if (!settled.directory) lastFile = settled.expansions?.at(-1) ?? settled;
-    else if (inferredBaseDirs.forPaths.includes(settled.filePath)) lastFolder = settled.filePath;
+    const resolve = (path: string) => {
+      // A validated pattern such as findings-*.md isn't itself a filename.
+      // Resolve it against the folder the message named so the host lists
+      // that folder and checks the literal name there before expanding it.
+      const folder = relativeFolder ?? lastFolder;
+      if (
+        folder &&
+        isBareFileNameSpan(path) &&
+        (path.includes("*") || path.includes(QUESTION_MARK))
+      ) {
+        const pattern = singleInlineCodeFileLinkMeta(`./${path}`, cwd, folder);
+        return pattern && { ...pattern, requiresHost: true as const };
+      }
+      const meta = settleInlineCodeFileLink(path, cwd, baseDir, baseDirs, lastFolder === null);
+      if (!relativeFolder || !meta?.requiresHost || !meta.search) return meta;
+      // A relative folder is a hint to check on the host, not a new base
+      // for paths with separators (which may already include that folder).
+      const preferredPath = resolvePathLinkTarget(meta.basename, relativeFolder);
+      return { ...meta, search: { ...meta.search, preferredPath } };
+    };
+    // Text-keyed callers keep the first resolution. Chat supplies a distinct
+    // key for each occurrence, including identical line suffixes.
+    let settled = links.get(key);
+    if (!settled) {
+      const shorthand = shorthandFileLinkMeta(span.trim(), resolve);
+      const meta =
+        shorthand === undefined
+          ? resolve(span)
+          : shorthand && withLiteralPath(shorthand, cwd, baseDir);
+      if (!meta) continue;
+      settled = meta;
+      links.set(key, settled);
+    }
+    // A named absolute folder can be written with or without a trailing slash.
+    if (inferredBaseDirs.forPaths.includes(settled.filePath)) {
+      lastFolder = settled.filePath;
+      relativeFolder = null;
+    } else if (settled.directory) {
+      relativeFolder = settled.filePath;
+    } else {
+      lastFile = settled.expansions?.at(-1) ?? settled;
+    }
   }
-  return metaByText;
+  return links;
 }
 
 function nearestFirst(folder: string, folders: ReadonlyArray<string>): string[] {
@@ -669,133 +558,78 @@ function buildFileLinkMetaFromTarget(targetPath: string, cwd?: string): Markdown
   };
 }
 
-// Fences a worker lists files in: no language, or plain text.
-const PATH_LIST_LANGUAGES = new Set(["", "text", "txt", "plain", "plaintext"]);
-const MAX_PATH_LIST_LINES = 50;
-
-function isPathListLine(line: string): boolean {
-  if (/\s/.test(line)) return false;
-  const expanded = expandBraceShorthand(line);
-  if (expanded !== null && expanded.length > 1) return expanded.every(isPathListLine);
-  return (
-    inlineCodeFilePathCandidate(line) !== null ||
-    bareDocumentFileName(line) !== null ||
-    inlineCodeDirectoryCandidate(line) !== null
-  );
-}
+const fileParser = unified().use(remarkParse).use([CHAT_REMARK_GFM]).freeze();
 
 /**
- * The paths of a fenced block that lists files and nothing else, one per line
- * (`/Users/me/cws/icon-128.png`, `screenshot-1.png`), or null. A command, a
- * placeholder like `(leave empty)` or a language other than plain text makes
- * it code.
+ * Use the renderer's block boundaries, including Setext headings, list items
+ * and both kinds of fences. An authored link owns its label, so inline code in
+ * one is never a second file reference. Path lists keep their own text keys.
  */
-export function pathListLines(code: string, language = ""): string[] | null {
-  if (!PATH_LIST_LANGUAGES.has(language.trim().toLowerCase())) return null;
-  const lines = code
-    .split(/\r?\n/)
-    .map((line) => line.replace(/[\u200B\u2060\uFEFF\u00AD]/g, "").trim())
-    .filter((line) => line.length > 0);
-  if (lines.length === 0 || lines.length > MAX_PATH_LIST_LINES) return null;
-  return lines.every(isPathListLine) ? lines : null;
+export function markdownFileReferences(text: string, tree?: Root) {
+  const inline: { key: number; offset: number; end: number; span: string }[] = [];
+  const paths: { key: string; span: string }[] = [];
+  function visit(node: Root | RootContent, item?: ListItem) {
+    if (node.type === "link" || node.type === "linkReference") return;
+    if (node.type === "inlineCode") {
+      const start = node.position?.start.offset;
+      const span = node.value.replace(/[ \t]*\r?\n[ \t]*/g, " ").trim();
+      const end = node.position?.end.offset;
+      if (start === undefined || end === undefined) return;
+      // Chat passes its recovered tree. A list item may have positions from
+      // a different parse, so carry its occurrence through to the renderer.
+      // Standalone callers need the original offsets to slice raw spans.
+      const key = tree ? inline.length : start;
+      if (tree) {
+        const data = (node.data ??= {});
+        data.hProperties = { ...data.hProperties, dataInlineCode: String(key) };
+      }
+      // The viewer orders inline names alongside authored links by source
+      // offset. Recovered items have synthetic positions, so look within
+      // the original item if the position doesn't point at its code span.
+      let offset = start;
+      const from = item?.position?.start.offset;
+      const to = item?.position?.end.offset;
+      if (
+        from !== undefined &&
+        to !== undefined &&
+        (start < from || end > to || text[start] !== "`")
+      ) {
+        const match = text.slice(from, to).indexOf(`\`${span}\``);
+        offset = match < 0 ? from : from + match;
+      }
+      inline.push({ key, offset, end, span });
+    } else if (node.type === "code") {
+      const start = node.position?.start.offset;
+      if (start === undefined || !/^(?:`{3,}|~{3,})/.test(text.slice(start, start + 3))) return;
+      for (const span of pathListLines(node.value, node.lang ?? "") ?? []) {
+        paths.push({ key: span, span });
+      }
+    } else if ("children" in node) {
+      node.children.forEach((child) => visit(child, node.type === "listItem" ? node : item));
+    }
+  }
+  if (text.includes("`") || text.includes("~~~")) visit(tree ?? fileParser.parse(text));
+  return { inline, paths };
 }
 
-const FENCED_BLOCK_PATTERN =
-  /(?:^|\n) {0,3}(`{3,}|~{3,})([^\n`]*)\n([\s\S]*?)\n {0,3}\1[ \t]*(?=\n|$)/g;
-// A fence opens on a line of its own (its info string has no backtick) and
-// closes on a line of at least as many backticks; ``` anywhere else is
-// inline code.
-const FENCE_PATTERN =
-  /(?:^|\n) {0,3}(`{3,})[^`\n]*(?=\n|$)[\s\S]*?(?:\n {0,3}\1`*[ \t]*(?=\n|$)|$)/g;
-
-/** A message with its backtick fences cut out, as the stretches between them. */
-function unfencedSegments(text: string): string[] {
-  const segments: string[] = [];
-  let last = 0;
-  for (const match of text.matchAll(FENCE_PATTERN)) {
-    segments.push(text.slice(last, match.index));
-    last = match.index + match[0].length;
-  }
-  segments.push(text.slice(last));
-  return segments;
+/** Raw span text before whitespace normalization, without the matching delimiters. */
+export function inlineCodeSpans(text: string): string[] {
+  return markdownFileReferences(text).inline.map(({ key, end }) => {
+    let width = 0;
+    while (text[key + width] === "`") width++;
+    return text.slice(key + width, end - width);
+  });
 }
 
 /** The paths of every fenced path list in a message, in order. */
 export function fencedPathListLines(text: string): string[] {
-  const lines: string[] = [];
-  for (const match of text.matchAll(FENCED_BLOCK_PATTERN)) {
-    const language = (match[2] ?? "").trim().split(/\s+/)[0] ?? "";
-    lines.push(...(pathListLines(match[3] ?? "", language) ?? []));
-  }
-  return lines;
+  return markdownFileReferences(text).paths.map(({ span }) => span);
 }
 
-/**
- * The inline code of a stretch of Markdown, read as Markdown reads it: a run
- * of backticks opens a span that the next run of the same length closes; a
- * backslash before a backtick outside code (\\`) opens nothing, while inside
- * code it is a plain character (`C:\\`); a blank line ends the paragraph.
- */
-const ASCII_PUNCTUATION = /^[!-/:-@[-`{-~]$/;
-
-export function inlineCodeSpans(text: string): string[] {
-  const spans: string[] = [];
-  let index = 0;
-  while (index < text.length) {
-    const char = text[index]!;
-    // Outside code a backslash escapes the punctuation after it (`\\` too).
-    if (char === "\\" && ASCII_PUNCTUATION.test(text[index + 1] ?? "")) {
-      index += 2;
-      continue;
-    }
-    if (char !== "`") {
-      index += 1;
-      continue;
-    }
-    let run = 0;
-    while (text[index + run] === "`") run += 1;
-    const start = index + run;
-    let cursor = start;
-    let end = -1;
-    while (cursor < text.length) {
-      if (text[cursor] === "\n" && /^\n[ \t]*\n/.test(text.slice(cursor))) break;
-      if (text[cursor] !== "`") {
-        cursor += 1;
-        continue;
-      }
-      let closing = 0;
-      while (text[cursor + closing] === "`") closing += 1;
-      if (closing === run) {
-        end = cursor;
-        break;
-      }
-      cursor += closing;
-    }
-    if (end === -1) {
-      // An unmatched run is plain text.
-      index = start;
-      continue;
-    }
-    spans.push(text.slice(start, end));
-    index = end + run;
-  }
-  return spans;
-}
-
-/**
- * Every span of a message that may name a file: inline code outside fences,
- * then the lines of fenced path lists.
- */
+/** Every inline span outside fences, then the lines of fenced path lists. */
 export function fileReferenceSpans(text: string): string[] {
-  const spans: string[] = [];
-  for (const segment of unfencedSegments(text)) {
-    for (const code of inlineCodeSpans(segment)) {
-      // Markdown reads a line break inside inline code as a space.
-      const span = code.replace(/[ \t]*\n[ \t]*/g, " ").trim();
-      if (span) spans.push(span);
-    }
-  }
-  return [...spans, ...fencedPathListLines(text)];
+  const { inline, paths } = markdownFileReferences(text);
+  return [...inline, ...paths].map(({ span }) => span).filter(Boolean);
 }
 
 const MAX_CONTEXT_FOLDERS = 4;
@@ -808,6 +642,8 @@ const MAX_CONTEXT_FOLDERS = 4;
 export function threadFileFolders(texts: ReadonlyArray<string>, cwd?: string): string[] {
   const folders: string[] = [];
   for (const text of texts.toReversed()) {
+    // Bare names cannot introduce a new folder outside the workspace.
+    if (!/[/\\]/.test(text)) continue;
     const spans = expandedSpans(fileReferenceSpans(text)).toReversed();
     for (const span of spans) {
       const meta = resolveInlineCodeFileLinkMeta(span, cwd);

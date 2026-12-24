@@ -1,6 +1,9 @@
 import type {
   DesktopArtifactAppPowerEvent,
+  DesktopAccountsState,
   DesktopBridge,
+  DesktopLiveAgentBridge,
+  DesktopLiveAgentResult,
   ScreenCaptureKeyMessage,
   DesktopConnectSignInState,
   DesktopPreviewPointerEvent,
@@ -14,8 +17,13 @@ import type {
 import { exposeClerkBridge } from "@clerk/electron/preload";
 import { contextBridge, ipcRenderer, webFrame, webUtils } from "electron";
 
+// The preload's bundle rule (vite.config.ts) inlines every `@specweave-studio/shared/` import,
+// because a sandboxed preload cannot load a package at run time.
+import { liveAgentAvailableOn } from "@specweave-studio/shared/liveAgent/platform";
+import { coalescedRead } from "./coalescedRead.ts";
 import * as IpcChannels from "./ipc/channels.ts";
 import { mergeLegacyLocalStorage } from "./legacyLocalStorageMerge.ts";
+import { systemLocaleRead } from "./systemLocaleRead.ts";
 
 const SNAP_SHOT_EVENT_TYPES = new Set([
   "requested",
@@ -33,6 +41,33 @@ function isSnapShotEvent(value: unknown): value is DesktopSnapShotEvent {
     (id === undefined || typeof id === "string")
   );
 }
+
+// The renderer's connection poll reads the local environment list from several
+// modules in one pass, and each `sendSync` blocks its main thread. Callers within
+// a second share one read; a backend that becomes ready drops it at once.
+const LOCAL_ENVIRONMENT_BOOTSTRAPS_SHARE_MS = 1_000;
+const localEnvironmentBootstraps = coalescedRead({
+  read: (): ReturnType<DesktopBridge["getLocalEnvironmentBootstraps"]> => {
+    const result = ipcRenderer.sendSync(IpcChannels.GET_LOCAL_ENVIRONMENT_BOOTSTRAPS_CHANNEL);
+    return Array.isArray(result)
+      ? (result as ReturnType<DesktopBridge["getLocalEnvironmentBootstraps"]>)
+      : [];
+  },
+  windowMs: LOCAL_ENVIRONMENT_BOOTSTRAPS_SHARE_MS,
+  now: () => performance.now(),
+});
+ipcRenderer.on(IpcChannels.BACKEND_READY_CHANNEL, () => localEnvironmentBootstraps.clear());
+// Changing this setting relaunches the app, so one read lasts the window's life.
+const localEnvironmentEnabled = coalescedRead({
+  read: () => ipcRenderer.sendSync(IpcChannels.GET_LOCAL_ENVIRONMENT_ENABLED_CHANNEL) !== false,
+  windowMs: Number.POSITIVE_INFINITY,
+  now: () => 0,
+});
+// Every formatted date reads the locale; one read lasts until the window regains focus.
+const systemLocale = systemLocaleRead({
+  read: () => ipcRenderer.sendSync(IpcChannels.GET_SYSTEM_LOCALE_CHANNEL),
+  focusTarget: window,
+});
 
 // Every state the main process may send; a new one must be added here to pass.
 const CONNECT_SIGN_IN_STATES = {
@@ -62,6 +97,8 @@ try {
 
 // oxlint-disable-next-line studio/no-global-process-runtime -- Electron exposes the client platform in its sandboxed preload process.
 const clientPlatform = process.platform;
+// Persi Jarvis: always on macOS, on Windows only while `LIVE_AGENT_WINDOWS` is on.
+const liveAgentHere = liveAgentAvailableOn(clientPlatform);
 // Set by the shell when it creates the window (DESKTOP_WINDOW_ROLE_ARGUMENT).
 const windowRole = process.argv.includes("--studio-window-role=quick-ask")
   ? "quick-ask"
@@ -149,6 +186,32 @@ function takeThreadNotificationOpen() {
 ipcRenderer.on(IpcChannels.THREAD_NOTIFICATION_OPEN_CHANNEL, takeThreadNotificationOpen);
 takeThreadNotificationOpen();
 
+/** One Ask Persi call; anything but a well-formed answer reads as unavailable. */
+async function liveAgentCall(channel: string, payload?: unknown): Promise<DesktopLiveAgentResult> {
+  try {
+    const result: unknown = await ipcRenderer.invoke(channel, payload);
+    if (typeof result === "object" && result !== null && "ok" in result) {
+      if (result.ok === true && "value" in result) return { ok: true, value: result.value };
+      if (result.ok === false && "error" in result && typeof result.error === "string")
+        return { ok: false, error: result.error };
+    }
+  } catch {
+    // The main process refused the sender or the call failed.
+  }
+  return { ok: false, error: "unavailable" };
+}
+
+// Serialize the two edges. A strict-mode remount must not be unguarded by a late release.
+let shortcutTests = 0;
+let shortcutEdge = Promise.resolve(true);
+function setShortcutTest(active: boolean) {
+  shortcutEdge = shortcutEdge.then(async () => {
+    const wanted = shortcutTests > 0;
+    if (active !== wanted) return true;
+    return (await liveAgentCall(IpcChannels.LIVE_AGENT_SHORTCUT_TEST_CHANNEL, active)).ok;
+  });
+}
+
 contextBridge.exposeInMainWorld("desktopBridge", {
   getAppBranding: () => {
     const result = ipcRenderer.sendSync(IpcChannels.GET_APP_BRANDING_CHANNEL);
@@ -170,6 +233,8 @@ contextBridge.exposeInMainWorld("desktopBridge", {
       ipcRenderer.invoke(IpcChannels.SCREEN_SHARE_SET_ENABLED_CHANNEL, enabled),
     removeGrant: (thumbprint) =>
       ipcRenderer.invoke(IpcChannels.SCREEN_SHARE_REMOVE_GRANT_CHANNEL, thumbprint),
+    setUnlock: (thumbprint, on) =>
+      ipcRenderer.invoke(IpcChannels.SCREEN_SHARE_SET_UNLOCK_CHANNEL, { thumbprint, on }),
     beginView: (input) => ipcRenderer.invoke(IpcChannels.SCREEN_SHARE_BEGIN_VIEW_CHANNEL, input),
     endView: (token, receipt) =>
       ipcRenderer.invoke(
@@ -179,7 +244,7 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     noteView: (token, receipt) =>
       ipcRenderer.invoke(IpcChannels.SCREEN_SHARE_NOTE_VIEW_CHANNEL, { token, receipt }),
     openViewer: (input) => ipcRenderer.invoke(IpcChannels.SCREEN_SHARE_OPEN_VIEWER_CHANNEL, input),
-    ...(process.platform === "darwin"
+    ...(clientPlatform === "darwin"
       ? {
           captureKeys: (lease) =>
             ipcRenderer.invoke(IpcChannels.SCREEN_SHARE_CAPTURE_CHANNEL, lease),
@@ -198,7 +263,172 @@ contextBridge.exposeInMainWorld("desktopBridge", {
       : {}),
     keysToMachine: (on) => ipcRenderer.invoke(IpcChannels.SCREEN_SHARE_KEYS_TO_MACHINE_CHANNEL, on),
   },
+  openAtLogin: (action) => ipcRenderer.invoke(IpcChannels.OPEN_AT_LOGIN_CHANNEL, action),
   commandLineTool: (action) => ipcRenderer.invoke(IpcChannels.COMMAND_LINE_TOOL_CHANNEL, action),
+  // Ask Persi settings: the main process asks this computer's server; no key reaches this page.
+  ...(liveAgentHere
+    ? {
+        liveAgent: {
+          testShortcut: (listener) => {
+            const channel = IpcChannels.LIVE_AGENT_SHORTCUT_TEST_CHANNEL;
+            const pressed = (_event: Electron.IpcRendererEvent, chord: unknown, taken: unknown) => {
+              if (typeof chord === "string" && typeof taken === "boolean") listener(chord, taken);
+            };
+            ipcRenderer.on(channel, pressed);
+            if (++shortcutTests === 1) setShortcutTest(true);
+            let active = true;
+            return () => {
+              if (!active) return;
+              active = false;
+              ipcRenderer.removeListener(channel, pressed);
+              if (--shortcutTests === 0) setShortcutTest(false);
+            };
+          },
+          onProjectRequest: (listener) => {
+            const channel = IpcChannels.LIVE_AGENT_PROJECT_CHANNEL;
+            const active = new Map<string, () => void>();
+            const receive = (_event: Electron.IpcRendererEvent, id: string, text?: string) => {
+              if (typeof id !== "string") return;
+              if (typeof text !== "string") {
+                active.get(id)?.();
+                active.delete(id);
+                return;
+              }
+              if (active.has(id)) return;
+              const cancel = listener(
+                text,
+                async (project) =>
+                  (await ipcRenderer.invoke(channel, { id, project }).catch(() => false)) === true,
+                async (answer) => {
+                  if (!active.delete(id)) return false;
+                  return (
+                    (await ipcRenderer.invoke(channel, { id, answer }).catch(() => false)) === true
+                  );
+                },
+              );
+              active.set(id, cancel);
+            };
+            ipcRenderer.on(channel, receive);
+            return () => {
+              ipcRenderer.removeListener(channel, receive);
+              for (const cancel of active.values()) cancel();
+              active.clear();
+            };
+          },
+          onNotice: (listener, note) => {
+            const channel = IpcChannels.LIVE_AGENT_NOTICE_CHANNEL;
+            const notice = (_event: Electron.IpcRendererEvent, error: unknown) => {
+              if (typeof error === "string") listener(error);
+              else if (typeof note === "function") {
+                // A session's own words, as `{ note }`. A page from before them passes no `note`.
+                const text = (error as { note?: unknown } | null)?.note;
+                if (typeof text === "string") {
+                  if ((error as { confirmation?: unknown }).confirmation === true) note(text, true);
+                  else note(text);
+                }
+              }
+            };
+            ipcRenderer.on(channel, notice);
+            // Only a page that shows notes is sent them. An app from before notes has no handler.
+            const shows = (listening: boolean) =>
+              typeof note === "function" &&
+              void ipcRenderer.invoke(channel, listening).catch(() => undefined);
+            shows(true);
+            return () => {
+              ipcRenderer.removeListener(channel, notice);
+              shows(false);
+            };
+          },
+          getConfig: async () => {
+            // Never invite a test before the main process has accepted this window's claim.
+            if (shortcutTests && !(await shortcutEdge)) {
+              setShortcutTest(true);
+              return { ok: false, error: "unavailable" };
+            }
+            return liveAgentCall(IpcChannels.LIVE_AGENT_GET_CONFIG_CHANNEL);
+          },
+          shareableApps: () => liveAgentCall(IpcChannels.LIVE_AGENT_SHAREABLE_APPS_CHANNEL),
+          saveConfig: (patch) => liveAgentCall(IpcChannels.LIVE_AGENT_SAVE_CONFIG_CHANNEL, patch),
+          visionModels: (version) =>
+            liveAgentCall(IpcChannels.LIVE_AGENT_VISION_MODELS_CHANNEL, version),
+          routeCheck: (request) =>
+            liveAgentCall(IpcChannels.LIVE_AGENT_ROUTE_CHECK_CHANNEL, request),
+          status: () => liveAgentCall(IpcChannels.LIVE_AGENT_STATUS_CHANNEL),
+          planStatus: (recheck) =>
+            liveAgentCall(IpcChannels.LIVE_AGENT_PLAN_STATUS_CHANNEL, recheck === true),
+          planChoose: (choice) => liveAgentCall(IpcChannels.LIVE_AGENT_PLAN_CHOICE_CHANNEL, choice),
+          planVoiceCheck: async (run, onStep) => {
+            const channel = IpcChannels.LIVE_AGENT_PLAN_VOICE_CHECK_STEP_CHANNEL;
+            const step = (_event: unknown, value: unknown) => {
+              if (typeof value === "string" && value.length <= 32) onStep?.(value);
+            };
+            if (run && onStep) ipcRenderer.on(channel, step);
+            try {
+              return await liveAgentCall(
+                IpcChannels.LIVE_AGENT_PLAN_VOICE_CHECK_CHANNEL,
+                run === true,
+              );
+            } finally {
+              ipcRenderer.removeListener(channel, step);
+            }
+          },
+          permissions: () => liveAgentCall(IpcChannels.LIVE_AGENT_PERMISSIONS_CHANNEL),
+          permissionAction: async (name, action, practice) => {
+            const channel = IpcChannels.LIVE_AGENT_PERMISSION_ACTION_CHANNEL;
+            if (!practice) return liveAgentCall(channel, { name, action });
+            const ready = (_event: unknown, id: unknown, signal?: number | string) => {
+              if (id !== practice.id) return;
+              if (signal === undefined) practice.onReady();
+              else if (
+                practice.inline &&
+                (typeof signal === "number"
+                  ? Number.isInteger(signal) && signal >= 0 && signal <= 100
+                  : [
+                      "listening",
+                      "recognizing",
+                      "heard",
+                      "day",
+                      "sunset",
+                      "night",
+                      "missed",
+                      "silence",
+                      "unavailable",
+                      "noPermission",
+                      "noRecognizer",
+                      "noMicrophone",
+                      "playbackFailed",
+                    ].includes(signal) ||
+                    // The words this window's own check recognized, to show; one line, at most 600.
+                    (typeof signal === "string" &&
+                      signal.startsWith("said:") &&
+                      signal.length <= 605 &&
+                      !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(signal)))
+              )
+                practice.onSignal?.(signal);
+            };
+            ipcRenderer.on(channel, ready);
+            try {
+              return await liveAgentCall(channel, {
+                name,
+                action,
+                practiceId: practice.id,
+                ...(practice.inline ? { inline: practice.inline } : {}),
+              });
+            } finally {
+              ipcRenderer.removeListener(channel, ready);
+            }
+          },
+          cancelVoiceCheck: (practiceId) =>
+            liveAgentCall(IpcChannels.LIVE_AGENT_PERMISSION_ACTION_CHANNEL, {
+              name: "microphone",
+              action: "cancelVoiceCheck",
+              practiceId,
+            }),
+          start: (options) => liveAgentCall(IpcChannels.LIVE_AGENT_START_CHANNEL, options),
+          activate: () => liveAgentCall(IpcChannels.LIVE_AGENT_ACTIVATE_CHANNEL),
+        } satisfies DesktopLiveAgentBridge,
+      }
+    : {}),
   ...(clientPlatform === "darwin"
     ? {
         runComputerUseAction: async (action) => {
@@ -256,6 +486,17 @@ contextBridge.exposeInMainWorld("desktopBridge", {
         },
         getVoiceStatus: () => ipcRenderer.invoke(IpcChannels.VOICE_GET_STATUS_CHANNEL),
         requestVoiceAccess: () => ipcRenderer.invoke(IpcChannels.VOICE_REQUEST_ACCESS_CHANNEL),
+        updateProjectCall: (frame) =>
+          ipcRenderer.invoke(IpcChannels.PROJECT_CALL_UPDATE_CHANNEL, frame),
+        onProjectCallStop: (listener) => {
+          const stop = (_event: unknown, id: unknown) => {
+            if (typeof id === "string") listener(id);
+          };
+          ipcRenderer.on(IpcChannels.PROJECT_CALL_STOP_CHANNEL, stop);
+          return () => {
+            ipcRenderer.removeListener(IpcChannels.PROJECT_CALL_STOP_CHANNEL, stop);
+          };
+        },
         setVoiceCallActive: (state) =>
           ipcRenderer.invoke(IpcChannels.VOICE_SET_CALL_ACTIVE_CHANNEL, state),
         transcribeVoice: async (input) => {
@@ -347,34 +588,37 @@ contextBridge.exposeInMainWorld("desktopBridge", {
       ipcRenderer.removeListener(IpcChannels.ARTIFACT_APP_UNINSTALL_REQUEST_CHANNEL, handler);
   },
   startFileDrag: (path) => ipcRenderer.invoke(IpcChannels.START_FILE_DRAG_CHANNEL, { path }),
+  takeOpenRequests: () => ipcRenderer.invoke(IpcChannels.TAKE_OPEN_REQUESTS_CHANNEL, undefined),
+  onOpenRequest: (listener) => {
+    const handler = () => listener();
+    ipcRenderer.on(IpcChannels.OPEN_REQUEST_CHANNEL, handler);
+    return () => ipcRenderer.removeListener(IpcChannels.OPEN_REQUEST_CHANNEL, handler);
+  },
   printDocumentPdf: (input) => ipcRenderer.invoke(IpcChannels.PRINT_DOCUMENT_PDF_CHANNEL, input),
   onNotificationBadgeClear: (listener) => {
     const handler = () => listener();
     ipcRenderer.on(IpcChannels.SET_NOTIFICATION_BADGE_CHANNEL, handler);
     return () => ipcRenderer.removeListener(IpcChannels.SET_NOTIFICATION_BADGE_CHANNEL, handler);
   },
+  onFrameEscape: (listener) => {
+    const handler = () => listener();
+    ipcRenderer.on(IpcChannels.FRAME_ESCAPE_CHANNEL, handler);
+    return () => ipcRenderer.removeListener(IpcChannels.FRAME_ESCAPE_CHANNEL, handler);
+  },
   onTrackpadScrollEnd: (listener) => {
     const handler = () => listener();
     ipcRenderer.on(IpcChannels.TRACKPAD_SCROLL_END_CHANNEL, handler);
     return () => ipcRenderer.removeListener(IpcChannels.TRACKPAD_SCROLL_END_CHANNEL, handler);
   },
-  getSystemLocale: () => {
-    const result = ipcRenderer.sendSync(IpcChannels.GET_SYSTEM_LOCALE_CHANNEL);
-    return typeof result === "string" ? result : null;
-  },
-  getLocalEnvironmentBootstraps: () => {
-    const result = ipcRenderer.sendSync(IpcChannels.GET_LOCAL_ENVIRONMENT_BOOTSTRAPS_CHANNEL);
-    if (!Array.isArray(result)) {
-      return [];
-    }
-    return result as ReturnType<DesktopBridge["getLocalEnvironmentBootstraps"]>;
-  },
+  getSystemLocale: () => systemLocale.get(),
+  getLocalEnvironmentBootstraps: () => localEnvironmentBootstraps.get(),
   getLocalEnvironmentBearerToken: () =>
     ipcRenderer.invoke(IpcChannels.GET_LOCAL_ENVIRONMENT_BEARER_TOKEN_CHANNEL),
-  getLocalEnvironmentEnabled: () =>
-    ipcRenderer.sendSync(IpcChannels.GET_LOCAL_ENVIRONMENT_ENABLED_CHANNEL) !== false,
+  getLocalEnvironmentEnabled: () => localEnvironmentEnabled.get(),
   setLocalEnvironmentEnabled: (enabled) =>
-    ipcRenderer.invoke(IpcChannels.SET_LOCAL_ENVIRONMENT_ENABLED_CHANNEL, enabled),
+    ipcRenderer
+      .invoke(IpcChannels.SET_LOCAL_ENVIRONMENT_ENABLED_CHANNEL, enabled)
+      .finally(() => localEnvironmentEnabled.clear()),
   ownsBundledService: () => ipcRenderer.invoke(IpcChannels.GET_OWNS_BUNDLED_SERVICE_CHANNEL),
   getClientSettings: () => ipcRenderer.invoke(IpcChannels.GET_CLIENT_SETTINGS_CHANNEL),
   setClientSettings: (settings) =>
@@ -479,6 +723,8 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     ipcRenderer.invoke(IpcChannels.SET_WSL_BACKEND_ENABLED_CHANNEL, enabled),
   setWslDistro: (distro) => ipcRenderer.invoke(IpcChannels.SET_WSL_DISTRO_CHANNEL, distro),
   setWslOnly: (enabled) => ipcRenderer.invoke(IpcChannels.SET_WSL_ONLY_CHANNEL, enabled),
+  downloadShareZip: (url) => ipcRenderer.invoke(IpcChannels.DOWNLOAD_SHARE_ZIP_CHANNEL, url),
+  pickSaveFile: (title) => ipcRenderer.invoke(IpcChannels.PICK_SAVE_FILE_CHANNEL, title),
   pickFolder: (options) => ipcRenderer.invoke(IpcChannels.PICK_FOLDER_CHANNEL, options),
   pickProjectFavicon: (initialPath) =>
     ipcRenderer.invoke(IpcChannels.PICK_PROJECT_FAVICON_CHANNEL, initialPath),
@@ -543,6 +789,38 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     return () => {
       ipcRenderer.removeListener(IpcChannels.CONNECT_SIGN_IN_STATE_CHANNEL, wrappedListener);
     };
+  },
+  accounts: {
+    getState: () => ipcRenderer.invoke(IpcChannels.ACCOUNTS_GET_STATE_CHANNEL),
+    onState: (listener) => {
+      const wrappedListener = (_event: Electron.IpcRendererEvent, state: unknown) => {
+        listener(state as DesktopAccountsState);
+      };
+      ipcRenderer.on(IpcChannels.ACCOUNTS_STATE_CHANNEL, wrappedListener);
+      return () => {
+        ipcRenderer.removeListener(IpcChannels.ACCOUNTS_STATE_CHANNEL, wrappedListener);
+      };
+    },
+    switchTo: (accountId) => ipcRenderer.invoke(IpcChannels.ACCOUNTS_SWITCH_CHANNEL, accountId),
+    add: () => ipcRenderer.invoke(IpcChannels.ACCOUNTS_ADD_CHANNEL),
+    claim: (profile, previousOwner) =>
+      ipcRenderer.invoke(IpcChannels.ACCOUNTS_CLAIM_CHANNEL, { profile, previousOwner }),
+    signedOut: () => ipcRenderer.invoke(IpcChannels.ACCOUNTS_SIGNED_OUT_CHANNEL),
+    remove: (accountId) => ipcRenderer.invoke(IpcChannels.ACCOUNTS_REMOVE_CHANNEL, accountId),
+    signOutAll: () => ipcRenderer.invoke(IpcChannels.ACCOUNTS_SIGN_OUT_ALL_CHANNEL),
+    onSignOut: (listener) => {
+      const wrappedListener = () => listener();
+      ipcRenderer.on(IpcChannels.ACCOUNTS_SIGN_OUT_CHANNEL, wrappedListener);
+      // Asked while no window was open, or before this one listened.
+      void ipcRenderer
+        .invoke(IpcChannels.ACCOUNTS_SIGN_OUT_PENDING_CHANNEL)
+        .then((pending: unknown) => {
+          if (pending === true) listener();
+        });
+      return () => {
+        ipcRenderer.removeListener(IpcChannels.ACCOUNTS_SIGN_OUT_CHANNEL, wrappedListener);
+      };
+    },
   },
   onSnapShotEvent: (listener) => {
     const wrappedListener = (_event: Electron.IpcRendererEvent, event: unknown) => {

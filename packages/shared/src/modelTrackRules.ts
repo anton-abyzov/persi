@@ -40,10 +40,10 @@ import {
   isPerTokenProvider,
   isUnknownBillingAgent,
   providerUsedPercent,
-  usageResetAt,
   type UsageUnknownReason,
   usageUnknownReason,
 } from "./providerFallback.ts";
+import { providerUsageReading } from "./providerUsageReading.ts";
 
 export type SourceState = "ready" | "limited" | "sign-in" | "not-installed" | "not-ready";
 
@@ -51,24 +51,35 @@ export interface SourceStatus {
   readonly state: SourceState;
   /** When a limited source has room again, when the provider says. */
   readonly until: number | null;
+  /**
+   * A spent source that still runs its included models (Copilot's premium
+   * requests used up). It stays limited: premium models are refused there.
+   */
+  readonly stillRuns: boolean;
 }
 
-/** Whether `provider` can run `model` now, and what stands in the way when it cannot. */
+/**
+ * Whether `provider` can run `model` now, and what stands in the way when it
+ * cannot. A spent limit and its reset come from the shared usage reading, so
+ * this chip and the provider card never disagree. Only an account-wide or
+ * model-matched spend, or every model group spent, counts: one spent model
+ * group (one Antigravity quota) does not stop the whole source. A native
+ * denial reads as spent only on a ready provider; any other provider that
+ * cannot take a turn is `not-ready`, so its own error shows.
+ */
 export function sourceStatus(
   provider: ServerProvider,
   nowMs: number,
   model?: string | undefined,
 ): SourceStatus {
-  if (!provider.installed) return { state: "not-installed", until: null };
-  if (provider.auth.status === "unauthenticated") return { state: "sign-in", until: null };
-  const used = providerUsedPercent(provider, nowMs, model);
-  if (used !== null && used >= 100)
-    return { state: "limited", until: usageResetAt(provider, 100, nowMs, model) };
-  if (!canTakeTurn(provider, model)) {
-    const until = usageResetAt(provider, 100, nowMs, model);
-    return until === null ? { state: "not-ready", until: null } : { state: "limited", until };
-  }
-  return { state: "ready", until: null };
+  if (!provider.installed) return { state: "not-installed", until: null, stillRuns: false };
+  if (provider.auth.status === "unauthenticated")
+    return { state: "sign-in", until: null, stillRuns: false };
+  const reading = providerUsageReading(provider, nowMs, model);
+  if (reading.kind === "spent")
+    return { state: "limited", until: reading.resetsAt, stillRuns: reading.stillRuns };
+  if (!canTakeTurn(provider, model)) return { state: "not-ready", until: null, stillRuns: false };
+  return { state: "ready", until: null, stillRuns: false };
 }
 
 /** Why a source is never picked on its own, or null when it may be. */
@@ -240,7 +251,7 @@ export interface TrackRow {
   readonly builtIn: boolean;
   /** Free tail: tried last, on a free plan first. */
   readonly free: boolean;
-  /** A free model saved in Complex or Review, where it does not belong. */
+  /** A free model saved in Review, where it does not belong. */
   readonly misplaced: boolean;
   /** The newer release this entry runs on, when its source lists one. */
   readonly follows: string | null;
@@ -262,6 +273,11 @@ export interface TrackRow {
 export function describeTrack(input: {
   readonly track: ModelTrack;
   readonly saved: ReadonlyArray<ModelSelection>;
+  /**
+   * The track was emptied by choice (`isComplexTrackEmpty`): with nothing
+   * saved it has no rows, not the built-in order. Only Complex can be.
+   */
+  readonly empty?: boolean | undefined;
   readonly providers: ReadonlyArray<ServerProvider>;
   readonly sourceOrder?: ReadonlyArray<ProviderInstanceId> | null | undefined;
   readonly nowMs: number;
@@ -324,6 +340,7 @@ export function describeTrack(input: {
       };
     });
   };
+  if (input.saved.length === 0 && input.empty === true && input.track === "complex") return [];
   if (input.saved.length > 0) {
     return input.saved.map((selection) => {
       const provider = input.providers.find((entry) => entry.instanceId === selection.instanceId);
@@ -332,7 +349,7 @@ export function describeTrack(input: {
       const free = input.track === "daily" && freeModel;
       // Saved from a built-in row: it runs and reads like that row (`followsBuiltInFamily`).
       const family = followsBuiltInFamily(input.track, selection.model);
-      const sources = sourcesOf(selection.model, free, selection.instanceId, family);
+      const sources = sourcesOf(selection.model, freeModel, selection.instanceId, family);
       const first = family ? sources.find((source) => source.used) : undefined;
       const listedName =
         first === undefined ? undefined : describeModel(first.provider, first.slug).name;
@@ -355,7 +372,7 @@ export function describeTrack(input: {
             : (builtInName ?? names.name ?? selection.model),
         builtIn: false,
         free,
-        misplaced: freeModel && input.track !== "daily",
+        misplaced: freeModel && input.track === "review",
         follows: newer ?? null,
         sources,
         effort:
@@ -398,8 +415,11 @@ export function savedBuiltInTrack(input: {
   readonly rows: ReadonlyArray<TrackRow>;
   readonly at: number;
   readonly selection: ModelSelection;
+  /** The row at `at` moves to `selection`'s source and model, not only its options. */
+  readonly replaceSource?: boolean;
 }): ReadonlyArray<ModelSelection> {
   return input.rows.flatMap((row, index) => {
+    if (index === input.at && input.replaceSource === true) return [input.selection];
     const instanceId =
       row.selection?.instanceId ?? makerInstanceId({ slug: row.model, name: row.name });
     if (instanceId === null) return [];
@@ -460,7 +480,7 @@ function otherSources(
     providers: input.providers,
     model: names,
     order: input.sourceOrder ?? undefined,
-    // A free model only joins Daily, where a free plan is tried before a paid one.
+    // For a free model, a free plan is tried before a paid one.
     preferFree: isFreeTrackModel(names),
   }).filter(
     ({ provider, slug }) =>
@@ -492,7 +512,7 @@ export function trackEntryRefusal(input: {
     );
   if (input.existing.some((entry) => isSameModel(names(entry), input.model))) return "duplicate";
   if (input.existing.length >= MAX_LANE_MODELS) return "full";
-  if (input.track !== "daily" && isFreeTrackModel(input.model)) return "free-in-hard-track";
+  if (input.track === "review" && isFreeTrackModel(input.model)) return "free-in-hard-track";
   const source = input.providers.find((entry) => entry.instanceId === input.instanceId);
   if (source === undefined) return null;
   if (isOpenModelRoute(source)) return input.track === "review" ? "open-model-review" : null;

@@ -14,7 +14,9 @@
 @import "./components/documents/documents.css";
 @import "./components/onboarding/setupMotion.css";
 @import "./components/studio/firstFeature/firstFeature.css";
+@import "./styles/ambient.css";
 @import "./components/quickAsk/quickAsk.css";
+@import "./components/machineResources/machineResources.css";
 
 :root {
   color-scheme: light;
@@ -76,6 +78,17 @@
   --update: var(--primary);
   --update-foreground: var(--primary);
   --update-surface: color-mix(in srgb, var(--update) 12%, transparent);
+  /* Weave gold (wv-accent*): active, selected and highlighted states, badges
+     and markers. Iris (--primary) stays the colour of actions, links and
+     focus; gold is never an action, a link or a status, and it is yellower
+     than --warning so it never reads as waiting. Light uses the deep tone for
+     text and markers; --gold-fill is a badge ground under
+     --gold-fill-foreground only (under 3:1 on light surfaces). */
+  --gold: #7a5800;
+  --gold-strong: #574000;
+  --gold-surface: #fbf2cc;
+  --gold-fill: #ffd15c;
+  --gold-fill-foreground: #241a00;
   /* Access request card (chat and macOS permissions): a blue shield tile, a
      near-black answer button, an amber scope tag and a green granted tag. */
   --access-card: var(--card);
@@ -140,6 +153,11 @@
     --warning-surface: color-mix(in srgb, var(--warning) 16%, transparent);
     --update-foreground: color-mix(in oklab, var(--primary) 70%, var(--color-white));
     --update-surface: color-mix(in srgb, var(--update) 18%, transparent);
+    --gold: #ffd15c;
+    --gold-strong: #ffe08f;
+    --gold-surface: #332e12;
+    --gold-fill: #ffd15c;
+    --gold-fill-foreground: #241a00;
     --access-card: color-mix(in srgb, var(--background) 93%, white);
     --access-tile: #4a86f0;
     --access-primary: var(--color-white);
@@ -786,7 +804,8 @@ code {
   position: fixed;
   inset: 0;
   z-index: 50;
-  background: color-mix(in oklab, black 40%, transparent);
+  background: color-mix(in oklab, black 48%, transparent);
+  backdrop-filter: blur(2px);
   transition: opacity 150ms ease;
 }
 
@@ -796,17 +815,47 @@ code {
 }
 
 .viewer-overlay {
-  inset: 2.75rem 1rem 1rem;
+  inset: 3rem 1.25rem 1.25rem;
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  border: 1px solid var(--border);
+  border: 1px solid color-mix(in oklab, var(--border) 88%, var(--foreground) 12%);
   border-radius: var(--radius-dialog);
   background: var(--background);
-  box-shadow: 0 32px 80px -24px rgb(0 0 0 / 55%);
+  box-shadow:
+    0 28px 72px -18px rgb(0 0 0 / 58%),
+    0 0 0 1px color-mix(in oklab, var(--foreground) 6%, transparent);
   transition:
     opacity 150ms ease,
     transform 150ms ease;
+}
+
+.viewer-overlay-crumb-btn {
+  border-radius: 0.25rem;
+  padding: 0.125rem 0.25rem;
+  color: var(--muted-foreground);
+  transition:
+    color 120ms ease,
+    background-color 120ms ease;
+}
+
+.viewer-overlay-crumb-btn:hover {
+  background: color-mix(in oklab, var(--muted) 75%, transparent);
+  color: var(--foreground);
+}
+
+.viewer-overlay-depth {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  border: 1px solid color-mix(in oklab, var(--border) 85%, transparent);
+  border-radius: 9999px;
+  background: color-mix(in oklab, var(--muted) 65%, transparent);
+  padding: 0.125rem 0.5rem;
+  font-size: var(--text-2xs);
+  font-weight: 500;
+  line-height: 1.25;
+  color: var(--muted-foreground);
 }
 
 .viewer-overlay[data-starting-style],
@@ -1070,8 +1119,8 @@ code {
 }
 
 .viewer-thread-artifact[aria-current="true"] {
-  border-color: var(--primary);
-  box-shadow: 0 0 0 1px var(--primary);
+  border-color: var(--gold);
+  box-shadow: 0 0 0 1px var(--gold);
 }
 
 .viewer-thread-artifact .artifact-card-thumb {
@@ -1389,7 +1438,7 @@ video.artifact-viewer-media {
 
 .report-outline-dash[data-active="true"] {
   width: 1.25rem;
-  background-color: var(--primary);
+  background-color: var(--gold);
 }
 
 .report-outline-list {
@@ -2180,6 +2229,12 @@ video.artifact-viewer-media {
   animation: sidebar-drag-label-reveal 200ms step-end;
 }
 
+@keyframes hands-opening {
+  50% {
+    transform: scaleY(0.6);
+  }
+}
+
 @keyframes sidebar-drag-label-reveal {
   from {
     visibility: hidden;
@@ -2362,19 +2417,49 @@ video.artifact-viewer-media {
   overflow: hidden;
   background: var(--background);
 }
+/* The card is as wide as its thread pane, which can be 280px inside a wide window, so the
+   header follows its own width, not the window's: the buttons drop below the title, and
+   then wrap, before the title is squeezed. */
 .html-report-card-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 12px;
-  padding: 14px 18px;
+  gap: 10px 12px;
+  padding: 12px 16px;
   border-bottom: 1px solid var(--border);
   background: var(--card);
 }
+/* Icon and title stay together. The basis is the room the title keeps beside the buttons;
+   alone on its row the block may be narrower, in a card that is narrower still. */
+.html-report-card-main {
+  display: flex;
+  flex: 1 1 15rem;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+.html-report-card-text {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.html-report-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+}
 .html-report-card-title {
+  display: -webkit-box;
+  overflow: hidden;
   font-size: var(--text-sm);
   font-weight: 600;
   line-height: 1.4;
   overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
 }
 .html-report-card-kind,
 .html-report-card-foot {
@@ -2424,14 +2509,6 @@ video.artifact-viewer-media {
   min-height: 0;
 }
 @media (max-width: 480px) {
-  .html-report-card-head {
-    padding: 12px;
-    gap: 8px;
-    flex-wrap: wrap;
-  }
-  .html-report-card-head > div {
-    flex-basis: calc(100% - 32px);
-  }
   .html-report-preview-page {
     padding: 16px;
   }

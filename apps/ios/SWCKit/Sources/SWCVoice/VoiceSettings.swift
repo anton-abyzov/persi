@@ -28,6 +28,26 @@ public enum VoiceEngineChoice: String, CaseIterable, Identifiable, Sendable {
 public protocol VoiceStatusSource: AnyObject {
   /// Nil when the computer could not be asked; the last answer then stands.
   func voiceStatus() async -> VoiceStatus?
+  /// The same, saying whether the computer itself answered (1795 AC-02).
+  func voiceAnswer() async -> VoiceStatusAnswer
+}
+
+/// What asking a computer for its voice status gave.
+public enum VoiceStatusAnswer: Hashable, Sendable {
+  /// The computer's own status.
+  case answered(VoiceStatus)
+  /// The call failed (no such call, refused, unreadable): it reads as
+  /// unavailable, but says nothing about the owner's switches.
+  case failed
+  /// The computer could not be reached.
+  case none
+}
+
+extension VoiceStatusSource {
+  public func voiceAnswer() async -> VoiceStatusAnswer {
+    guard let status = await voiceStatus() else { return .none }
+    return .answered(status)
+  }
 }
 
 /// The phone's voice settings (1690 AC-08). Kept in the App Group's defaults
@@ -40,11 +60,36 @@ public final class VoiceSettings {
   nonisolated static let engineKey = "swc.voice.engine"
   nonisolated static let lockedKey = "swc.voice.lockedPhone"
   nonisolated static let liveVoiceKey = "swc.voice.liveVoice"
+  nonisolated static let scribeKey = "swc.voice.scribe"
 
   public static let consentLine = "GPT-Live sends what you say to OpenAI, on your own OpenAI key saved on your computer. Built-in keeps speech on this iPhone when your language allows."
   public static let lockedSubtitle = "Anyone who can use Persi from your Lock Screen or paired Watch can ask about your work and request actions. Your usual approvals still require a tap."
+  public static let watchPauseLine = "If your iPhone pauses a conversation in the background, start it again on your Apple Watch."
   public static let noSpend = "Shown once your computer counts it"
-  public static let notYetLine = "GPT-Live and Talk while locked arrive with a SpecWithCode update on your computer."
+  public static let scribeLine = "Built-in sends what you say to ElevenLabs once you stop talking, on the ElevenLabs account saved on your computer."
+  public static let scribeMissingLine = "Add an ElevenLabs key in Persi's voice settings on your computer to use it."
+  public enum LockedCheck: Equatable, Sendable {
+    case allowed, needsPermission, unavailable
+
+    public var guidance: String? {
+      switch self {
+      case .allowed: nil
+      case .needsPermission: "On your Mac, open Persi → Settings → Persi and turn on “Talk while your iPhone is locked”. Then tap the switch here again."
+      case .unavailable: "Couldn’t check permission. Open Persi on your Mac, then tap the switch again."
+      }
+    }
+  }
+
+  /// Only a fresh answer from the same voice host can enable this phone.
+  /// A cached grant can outlive a revocation, a host change or a disconnect.
+  public func enableLockedVoice(from source: (any VoiceStatusSource)?, stillCurrent: () -> Bool) async -> LockedCheck {
+    guard let source, case let .answered(answer) = await source.voiceAnswer(),
+          !Task.isCancelled, stillCurrent() else { return .unavailable }
+    apply(answer)
+    guard answer.lockedPhoneVoice else { return .needsPermission }
+    worksWhenLocked = true
+    return .allowed
+  }
 
   /// What the computer last reported. GPT-Live and the locked-phone key need
   /// its voice RPCs (1690 T-04 to T-06); until it says they are ready, both
@@ -67,28 +112,58 @@ public final class VoiceSettings {
   /// "Marin", or "Default" before the computer has listed its voices.
   public var liveVoiceLabel: String { liveVoice?.name ?? "Default" }
 
+  /// The computer said it can transcribe with ElevenLabs (1886).
+  public var scribeAvailable: Bool { status.transcribeAvailable == true }
+
+  /// A built-in turn sends its words through Scribe: the switch is on and
+  /// the computer can. Never read on a GPT-Live turn, which hears for itself.
+  public var scribeReady: Bool { transcribeWithElevenLabs && scribeAvailable }
+
   /// The engine a turn runs on: GPT-Live only while the computer has it ready.
   public var effectiveEngine: VoiceEngineChoice { engine == .gptLive && gptLiveReady ? .gptLive : .builtIn }
 
-  /// Takes the computer's status. Talk while locked turns itself off when the
-  /// computer can no longer mint the voice-only key.
-  public func apply(_ status: VoiceStatus) {
+  /// Takes the computer's status. Talk while locked turns itself off only
+  /// when the computer itself says it no longer mints the voice-only key
+  /// (`lockedPhoneVoice: false`); a status read from a failed call
+  /// (`explicit: false`) never does (1795 AC-02).
+  public func apply(_ status: VoiceStatus, explicit: Bool = true) {
     self.status = status
-    if !status.lockedPhoneReady, worksWhenLocked { worksWhenLocked = false }
+    // Never chosen: GPT-Live once the computer has it ready (1886 AC-01). A
+    // person who picked Built-in keeps it.
+    if !engineChosen, status.gptLiveReady { engine = .gptLive }
+    if explicit, !status.lockedPhoneVoice, worksWhenLocked { worksWhenLocked = false }
   }
 
   public func refresh(from source: (any VoiceStatusSource)?) async {
-    guard let source else { return apply(.unavailable) }
+    guard let source else { return apply(.unavailable, explicit: false) }
+    let answer = await source.voiceAnswer()
+    guard !Task.isCancelled else { return }
+    take(answer)
+  }
+
+  /// Takes one answer to a status read.
+  public func take(_ answer: VoiceStatusAnswer) {
+    switch answer {
+    case let .answered(status): apply(status)
+    // A failed call is not a "no" from the owner: keep the switch.
+    case .failed: apply(.unavailable, explicit: false)
     // Offline for a moment is not a "no": keep the owner's settings.
-    guard let status = await source.voiceStatus() else { return }
-    apply(status)
+    case .none: return
+    }
   }
 
   @ObservationIgnored private let defaults: UserDefaults
 
   public var engine: VoiceEngineChoice {
-    didSet { defaults.set(engine.rawValue, forKey: Self.engineKey) }
+    didSet {
+      engineChosen = true
+      defaults.set(engine.rawValue, forKey: Self.engineKey)
+    }
   }
+
+  /// False until an engine was saved, by the person or by the first ready
+  /// answer: an unset engine means "GPT-Live when the computer has it".
+  public private(set) var engineChosen: Bool
 
   /// Off by default (1690 D-02).
   public var worksWhenLocked: Bool {
@@ -100,11 +175,19 @@ public final class VoiceSettings {
     didSet { defaults.set(liveVoiceId, forKey: Self.liveVoiceKey) }
   }
 
+  /// "Transcribe with ElevenLabs" for built-in turns (1886). Off by default:
+  /// every utterance is billed to the owner's ElevenLabs account.
+  public var transcribeWithElevenLabs: Bool {
+    didSet { defaults.set(transcribeWithElevenLabs, forKey: Self.scribeKey) }
+  }
+
   public init(defaults: UserDefaults = VoiceSettings.sharedDefaults()) {
     self.defaults = defaults
+    engineChosen = defaults.string(forKey: Self.engineKey).flatMap(VoiceEngineChoice.init(rawValue:)) != nil
     engine = defaults.string(forKey: Self.engineKey).flatMap(VoiceEngineChoice.init(rawValue:)) ?? .builtIn
     worksWhenLocked = defaults.bool(forKey: Self.lockedKey)
     liveVoiceId = defaults.string(forKey: Self.liveVoiceKey)
+    transcribeWithElevenLabs = defaults.bool(forKey: Self.scribeKey)
   }
 
   public static let shared = VoiceSettings()

@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { act } from "react";
+import { replaceAllBasis, replaceAllReady } from "./handoffCopyAuto";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 
@@ -119,6 +120,8 @@ const row = (overrides: Record<string, unknown> = {}) => ({
 });
 const previewed = (rows: unknown[], decisionsNeeded = 0) => ({
   ...copyStatus("previewed"),
+  destinationRevision: "seen",
+  selection: [],
   rows,
   disk: null,
   totals: { filesToMove: 1, bytesToMove: 1, bytesPresent: 0, decisionsNeeded },
@@ -159,7 +162,10 @@ it.each([
     try {
       // The source's session loaded after the copy started: this window may not send secrets.
       state.sourceAccess = "denied";
-      pointer({ ...extra, secrets: { included: true, out: [] } });
+      const reviewed = plan();
+      const basis = "replaceAll" in extra ? replaceAllBasis(reviewed as never) : undefined;
+      if (basis) expect(replaceAllReady(reviewed as never, basis)).toBe(true);
+      pointer({ ...extra, replaceAllBasis: basis, secrets: { included: true, out: [] } });
       state.handlers.copyStatus = plan;
       state.handlers.copySourceStatus = withSecret;
       const calls: string[] = [];
@@ -209,13 +215,13 @@ it.each([
   {
     access: "denied" as const,
     who: "only the source's own window can send",
-    text: "1 secret-like file (.env and similar) stayed on M4. This window can't send them: only SpecWithCode on M4 can. Start the copy again there with Secrets ticked.",
+    text: "1 secret-like file (.env and similar) stayed on M4. This window can't send them: only Persi on M4 can. Start the copy again there with Secrets ticked.",
   },
   {
     // An unanswered session may turn out denied: no promise that this window can.
     access: "unknown" as const,
     who: "the source's window sends, while this window's access is unconfirmed,",
-    text: "1 secret-like file (.env and similar) stayed on M4. To send them, start the copy again in SpecWithCode on M4 with Secrets ticked.",
+    text: "1 secret-like file (.env and similar) stayed on M4. To send them, start the copy again in Persi on M4 with Secrets ticked.",
   },
   {
     access: "granted" as const,

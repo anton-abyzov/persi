@@ -30,6 +30,113 @@ import SWCWire
     #expect(ShellSummaries.activity(thread) == .idle)
   }
 
+  @Test func onlyFreshRequestsReopenResolvedRows() throws {
+    var thread = try TestData.thread()
+    let at = Date(timeIntervalSince1970: 20)
+    thread.settledOverride = .settled
+    thread.settledAt = at
+    func row() -> ThreadSummary {
+      ShellSummaries.threadSummary(thread, environmentId: "env", projectTitle: nil, machineLabel: "Mac", machineOnline: true)
+    }
+    thread.pendingRuntimeRequest = PendingRuntimeRequestSummary(id: "old", kind: .userInput, createdAt: at)
+    #expect(row().isResolved)
+    #expect(!row().needsAttention)
+    thread.pendingRuntimeRequest = PendingRuntimeRequestSummary(id: "new", kind: .userInput, createdAt: at.addingTimeInterval(1))
+    #expect(!row().isResolved)
+    #expect(row().needsAttention)
+    // A server update may restore a card long after the question was asked.
+    let json = #"{"id":"update-reopen:1","kind":"user_input","createdAt":"1970-01-01T00:00:31.000Z","reopenedFromAskedAt":"1970-01-01T00:00:10.000Z"}"#
+    thread.pendingRuntimeRequest = try WireCoding.decoder.decode(PendingRuntimeRequestSummary.self, from: Data(json.utf8))
+    #expect(thread.pendingRuntimeRequest?.reopenedFromAskedAt == Date(timeIntervalSince1970: 10))
+    #expect(!row().needsAttention)
+    thread.pendingRuntimeRequest?.reopenedFromAskedAt = nil
+    #expect(!row().needsAttention)
+    thread.pendingRuntimeRequest?.reopenedFromAskedAt = at.addingTimeInterval(1)
+    #expect(row().needsAttention)
+  }
+
+  @Test func aToolCallIsNotAnApprovalAndDoesNotHideAPlan() throws {
+    var thread = try TestData.thread()
+    thread.pendingRuntimeRequest = PendingRuntimeRequestSummary(id: "call", kind: .dynamicToolCall, createdAt: Date())
+    #expect(ShellSummaries.activity(thread) == .idle)
+    thread.hasActionableProposedPlan = true
+    #expect(ShellSummaries.activity(thread) == .needsYou)
+    #expect(ShellSummaries.preview(thread) == "Plan ready")
+  }
+
+  @Test func usageStopsRespectTheExecutingMachineParentAndResolution() throws {
+    var thread = try TestData.thread()
+    thread.status = .failed
+    thread.lastErrorClass = .usageLimit
+    thread.executionMachineId = "here"
+    func row(_ machine: String) -> ThreadSummary {
+      ShellSummaries.threadSummary(thread, environmentId: machine, projectTitle: nil, machineLabel: machine, machineOnline: true)
+    }
+    #expect(!row("elsewhere").waitsOnUser)
+    thread.lastError = "   "
+    #expect(row("here").preview == "Usage limit reached")
+    thread.settledOverride = .settled
+    thread.settledAt = Date(timeIntervalSince1970: 20)
+    thread.latestRunCompletedAt = Date(timeIntervalSince1970: 10)
+    #expect(!row("here").waitsOnUser)
+    thread.latestRunCompletedAt = Date(timeIntervalSince1970: 30)
+    #expect(row("here").waitsOnUser)
+    #expect(!row("here").isResolved)
+    thread.lineage = ThreadLineage(parentThreadId: "lead", relationshipToParent: .subagent, rootThreadId: "lead")
+    #expect(!row("here").waitsOnUser)
+  }
+
+  @Test func soleNoBlockerStatementNeverTriggersNeedsYouOrHidesBackgroundWait() throws {
+    var thread = try TestData.thread()
+    thread.status = .completed
+    thread.reportedBlocker = "none requiring Anton’s action."
+    thread.pendingBackgroundTasks = [
+      PendingBackgroundTask(taskId: "bg:review", kind: .subagent)
+    ]
+    let row = ShellSummaries.threadSummary(
+      thread, environmentId: "env", projectTitle: nil, machineLabel: "M5", machineOnline: true
+    )
+    #expect(!row.needsAttention)
+    #expect(!row.waitsOnUser)
+    #expect(row.activity == .idle)
+    #expect(row.waitReason == "Waiting for subagents")
+    #expect(row.preview == "Waiting for subagents")
+
+    // Increment 1925 PR #1782 multi-sentence no-user-action report keeps background CI wait.
+    thread.reportedBlocker = "No user action needed. Merge and live verification remain pending. Continuous camera streaming and independent foreground control remain unsupported."
+    thread.pendingBackgroundTasks = [
+      PendingBackgroundTask(taskId: "pull-request-watch:github.com/anton-abyzov/persi#1782", kind: .monitor)
+    ]
+    let prRow = ShellSummaries.threadSummary(
+      thread, environmentId: "env", projectTitle: nil, machineLabel: "M5", machineOnline: true
+    )
+    #expect(!prRow.needsAttention)
+    #expect(!prRow.waitsOnUser)
+    #expect(prRow.activity == .idle)
+    #expect(prRow.waitReason == "Waiting for background work")
+    #expect(prRow.preview == "Waiting for background work")
+
+    // Genuine blockers (including take-backs and flattened multi-item asks) still require attention.
+    for blocker in [
+      "none requiring Anton’s action, except the signing key.",
+      "None for now. On M5: approve the redirect URI.",
+      "None for now. On M5, reconnect the Work drive for Unreal Engine testing.",
+      "None for now. Apple notarization key expired.",
+      "none for now; Apple notarization key expired",
+      "No user action needed; Apple notarization key expired",
+      "No user action needed. On M5, reconnect the Work drive.",
+      "No user action needed, except approving the Stripe live key.",
+      "no action needed from CI. Anton needs to sign in on M5.",
+    ] {
+      thread.reportedBlocker = blocker
+      let realRow = ShellSummaries.threadSummary(
+        thread, environmentId: "env", projectTitle: nil, machineLabel: "M5", machineOnline: true
+      )
+      #expect(realRow.needsAttention)
+      #expect(realRow.preview == "Reply needed")
+    }
+  }
+
   @Test func failedStatus() throws {
     var thread = try TestData.thread()
     thread.status = .failed
@@ -809,17 +916,36 @@ import SWCWire
     #expect(output.recentThreads.last?.ref.threadId == "t5")
   }
 
+  /// The row's spinner and "N working" count the desktop's working and
+  /// waiting threads; a thread that needs you is not at work.
   @Test func projectCountsWorkAndUnread() throws {
     var working = try TestData.thread(id: "w")
+    working.latestRunId = "run-w"
+    working.activeRunId = "run-w"
     working.status = .running
-    var waiting = try TestData.thread(id: "q")
-    waiting.pendingRuntimeRequest = PendingRuntimeRequestSummary(id: "r", kind: .command, createdAt: Date())
+    var lead = try TestData.thread(id: "l")
+    lead.latestRunId = "run-l"
+    lead.status = .completed
+    var child = try TestData.thread(id: "c")
+    child.lineage = ThreadLineage(parentThreadId: "l", relationshipToParent: .subagent, rootThreadId: "l")
+    child.latestRunId = "run-c"
+    child.activeRunId = "run-c"
+    child.status = .running
+    child.updatedAt = Date()
+    var asks = try TestData.thread(id: "q")
+    asks.pendingRuntimeRequest = PendingRuntimeRequestSummary(id: "r", kind: .command, createdAt: Date())
     var unread = try TestData.thread(id: "u")
     unread.latestRunCompletedAt = TestData.date("2026-10-18T06:10:00.000Z")
     unread.lastVisitedAt = TestData.date("2026-10-18T06:00:00.000Z")
-    let output = ShellSummaries.build([machine("env", threads: [working, waiting, unread], projects: [try TestData.project()])])
+    let output = ShellSummaries.build([machine("env", threads: [working, lead, child, asks, unread], projects: [try TestData.project()])])
     let project = try #require(output.projects.first)
-    #expect(project.workingCount == 2)
+    let states = Dictionary(uniqueKeysWithValues: (output.threadsByProject[project.ref] ?? []).map { ($0.ref.threadId, $0.state) })
+    #expect(states["w"] == .working)
+    #expect(states["l"] == .waiting)
+    #expect(states["q"] == .needsYou)
+    // Working and waiting are counted apart, as the desktop sidebar does.
+    #expect(project.workingCount == 1)
+    #expect(project.waitingCount == 1)
     #expect(project.hasUnread)
     #expect(project.machineLabel == "ENV")
   }
@@ -891,7 +1017,7 @@ import SWCWire
   @Test func targetNamesTheMachineThatRefuses() {
     let machines = [M(environmentId: "b", displayName: "Mac mini", aideEnabled: false), M(environmentId: "a", displayName: "M4", aideEnabled: false)]
     #expect(throws: SyncError.aideDisabledOn(label: "M4")) { try AideSetting.target(machines, readOnlyReason: "ro") }
-    #expect(SyncError.aideDisabledOn(label: "M4").localizedDescription == "Persi is turned off on M4. Turn it on in SpecWithCode's settings there.")
+    #expect(SyncError.aideDisabledOn(label: "M4").localizedDescription == "Persi is turned off on M4. Turn it on in Settings there.")
     #expect(throws: SyncError.aideDisabled) { try AideSetting.target([], readOnlyReason: "ro") }
   }
 
@@ -979,8 +1105,11 @@ import SWCWire
 
   @Test func theLinkedRowSumsItsSeatsCounts() throws {
     var machines = try fleet(runner: studio)
-    machines[0].snapshot?.threads[0].status = .running
-    machines[1].snapshot?.threads[0].status = .running
+    for index in 0..<2 {
+      machines[index].snapshot?.threads[0].latestRunId = "run-\(index)"
+      machines[index].snapshot?.threads[0].activeRunId = "run-\(index)"
+      machines[index].snapshot?.threads[0].status = .running
+    }
     machines[1].snapshot?.threads[0].latestRunCompletedAt = TestData.date("2026-11-24T10:00:00.000Z")
     machines[1].snapshot?.threads[0].lastVisitedAt = TestData.date("2026-11-24T09:00:00.000Z")
     let row = try #require(ShellSummaries.build(machines).aide)
@@ -1048,8 +1177,9 @@ import SWCWire
     let output = ShellSummaries.build(try fleet(runner: studio, offline: [studio.environmentId]))
     #expect(output.aide?.ref == laptop)
     #expect(output.aide?.machineOnline == true)
-    // A runner still on its first attempt is not online yet either.
-    #expect(ShellSummaries.build(try fleet(runner: studio, settling: [studio.environmentId])).aide?.ref == laptop)
+    // A runner still on its first attempt keeps the seat (1885): handing it
+    // to Laptop for those seconds moved Persi twice on every launch.
+    #expect(ShellSummaries.build(try fleet(runner: studio, settling: [studio.environmentId])).aide?.ref == studio)
   }
 
   @Test func withNoRunnerThePhoneTalksToTheFirstOnlineSeatByEnvironmentId() throws {
@@ -1217,7 +1347,7 @@ import SWCWire
   }
 
   @Test func wordingSaysWhatAChatDoes() {
-    #expect(AideLink.sameOnEachMachine == "Persi is the same on each machine where you turned it on. A chat stays on the machine it was started on.")
-    #expect(AideLink.chatStaysOnItsMachine == "A chat with Persi stays on the machine it was started on, so it cannot be handed off.")
+    #expect(AideLink.sameOnEachMachine == "Persi is the same on each machine where you turned it on. Choose Continue on another machine to copy a chat into a new topic.")
+    #expect(AideLink.chatStaysOnItsMachine == "Use Continue on another machine to start a new topic with this history. The original stays here.")
   }
 }

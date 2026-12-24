@@ -1,5 +1,6 @@
 import SwiftUI
 import SWCSync
+import SWCVoice
 import Weave
 
 /// The side drawer: Persi, projects, recent threads, machines, settings and a
@@ -60,11 +61,7 @@ struct DrawerView: View {
     HStack(spacing: WeaveSpacing.s2) {
       WeaveLogo(size: 30)
         .accessibilityHidden(true)
-      Text("SpecWithCode")
-        .weaveFont(.title, weight: .bold)
-        .foregroundStyle(Color.weave.ink)
-        .lineLimit(1)
-        .minimumScaleFactor(0.7)
+      PersiWordmark(height: 22)
         .accessibilityAddTraits(.isHeader)
       Spacer(minLength: 0)
       if !router.isDrawerSearching {
@@ -92,7 +89,7 @@ struct DrawerView: View {
     } else if model.allMachinesLoaded {
       // Only once every machine has answered: an offline one may hold Persi.
       WeaveRow("Set up Persi", subtitle: "Your personal assistant", action: setUpAide) {
-        ProjectAvatar(icon: .lucide(name: "concierge-bell", tint: "violet"), title: "Persi", size: 24, style: .plain)
+        ProjectAvatar(icon: .mark(.lavender), title: "Persi", size: 24, style: .plain)
           .frame(width: 28)
           .accessibilityHidden(true)
       } trailing: {
@@ -108,7 +105,7 @@ struct DrawerView: View {
       .disabled(settingUpAide)
     } else if !model.machines.isEmpty, !model.isLoading, model.aide == nil {
       HStack(spacing: WeaveSpacing.s3) {
-        ProjectAvatar(icon: .lucide(name: "concierge-bell", tint: "violet"), title: "Persi", size: 24, style: .plain)
+        ProjectAvatar(icon: .mark(.lavender), title: "Persi", size: 24, style: .plain)
           .frame(width: 28)
           .opacity(0.5)
           .accessibilityHidden(true)
@@ -131,6 +128,7 @@ struct DrawerView: View {
       // The Talk button sits beside the row, never inside its button, and
       // only on the Persi that voice talks to (the phone's own Persi).
       if seat.ref == model.aide?.ref {
+        voiceMenu
         talkButton.padding(.trailing, WeaveSpacing.s2)
       }
     }
@@ -138,7 +136,7 @@ struct DrawerView: View {
 
   private func aideSeatLink(_ seat: ProjectSummary, target: ChatTarget) -> some View {
     WeaveRow(seat.aideRowTitle, subtitle: seat.aideRowSubtitle, titleLineLimit: 1, action: { router.open(target) }) {
-      ProjectAvatar(icon: seat.icon.avatarIcon, title: seat.title, size: 24, style: .plain)
+      ProjectAvatar(icon: seat.avatarIcon, title: seat.title, size: 24, style: .plain)
         .frame(width: 28)
         .accessibilityHidden(true)
     } trailing: {
@@ -147,6 +145,37 @@ struct DrawerView: View {
     .accessibilityValue(ProjectStatusGlyphs.spoken(seat))
     .accessibilityIdentifier("drawer.percy.\(seat.ref.environmentId)")
     .drawerSelection(router.main.path.isEmpty && router.showsAide(seat, in: model))
+  }
+
+  /// Persi's voice, one tap from Talk (1886 AC-13). It says when the last
+  /// session spoke in another voice than the one chosen.
+  @ViewBuilder private var voiceMenu: some View {
+    let settings = VoiceSettings.shared
+    let talk = VoiceTalk.shared
+    if settings.engine == .gptLive, !settings.voices.isEmpty {
+      Menu {
+        if let used = talk.voiceSubstitute {
+          Section("Last talk used \(used). \(settings.liveVoiceLabel) is not on the computer that answered.") {}
+        }
+        Picker("Persi's voice", selection: Bindable(settings).liveVoiceId) {
+          ForEach(LiveVoicePicker.sections(settings.voices), id: \.title) { section in
+            Section(section.title) {
+              ForEach(section.voices) { voice in
+                LiveVoicePicker.label(voice).tag(Optional(voice.id))
+              }
+            }
+          }
+        }
+      } label: {
+        Image(systemName: talk.voiceSubstitute == nil ? "person.wave.2" : "exclamationmark.bubble")
+          .font(.system(size: 14, weight: .medium))
+          .foregroundStyle(talk.voiceSubstitute == nil ? Color.weave.muted : Color.weave.warn)
+          .frame(width: 32, height: 32)
+          .contentShape(Rectangle())
+      }
+      .accessibilityLabel(talk.voiceSubstitute.map { "Persi's voice, \(settings.liveVoiceLabel). Last talk used \($0)." } ?? "Persi's voice, \(settings.liveVoiceLabel)")
+      .accessibilityIdentifier("drawer.percy.voice")
+    }
   }
 
   /// Talk to Persi by voice (1690). Its value is the turn's phase, spoken by VoiceOver.
@@ -232,7 +261,7 @@ struct DrawerView: View {
       ? MachineMark.text(project.machineLabel, model.machineColors[project.ref.environmentId])
       : MachineMark.joined(machines.map { MachineMark.text($0.name, $0.color) })
     return WeaveRow(project.title, subtitle: subtitle, styledSubtitle: styled, titleLineLimit: 1, subtitleLineLimit: machines.count > 1 ? 2 : 1, action: { router.open(target) }) {
-      ProjectAvatar(icon: project.icon.avatarIcon, title: project.title, size: 24, style: .plain)
+      ProjectAvatar(icon: project.avatarIcon, title: project.title, size: 24, style: .plain)
         .frame(width: 28)
         .accessibilityHidden(true)
     } trailing: {
@@ -427,6 +456,7 @@ struct ProjectStatusGlyphs: View {
   static func spoken(_ project: ProjectSummary) -> String {
     var parts: [String] = []
     if project.workingCount > 0 { parts.append("\(project.workingCount) working") }
+    if project.waitingCount > 0 { parts.append("\(project.waitingCount) waiting") }
     if project.hasUnread { parts.append("Unread") }
     if project.paused { parts.append("Paused") }
     if project.showsMachineOffline { parts.append("\(project.machineLabel) offline") }
@@ -440,10 +470,19 @@ struct ProjectStatusGlyphs: View {
 struct RecentThreadGlyph: View {
   let thread: ThreadSummary
 
+  /// The states a recent row marks; every other state is quiet, and a quiet
+  /// row shows its unread dot.
+  static func isQuiet(_ thread: ThreadSummary) -> Bool {
+    switch thread.state {
+    case .needsYou, .working, .waiting, .failed: false
+    default: true
+    }
+  }
+
   var body: some View {
     HStack(spacing: WeaveSpacing.s2) {
-      if thread.isUnread, thread.activity == .idle || thread.isUnknown { UnreadDot() }
-      switch thread.isUnknown ? .idle : thread.activity {
+      if thread.isUnread, Self.isQuiet(thread) { UnreadDot() }
+      switch thread.state {
       case .needsYou where thread.asksForAccess:
         Image(systemName: "hand.raised")
           .font(.system(size: 14, weight: .medium))
@@ -451,32 +490,39 @@ struct RecentThreadGlyph: View {
           .accessibilityHidden(true)
       case .needsYou: StatusDot(.needsYou).accessibilityHidden(true)
       case .working: StatusDot(.working).accessibilityHidden(true)
+      // Waiting on CI, a review or another thread: not working, not idle.
+      case .waiting:
+        Image(systemName: "hourglass")
+          .font(.system(size: 13, weight: .semibold))
+          .foregroundStyle(Color.weave.iris)
+          .accessibilityHidden(true)
       case .failed:
         Image(systemName: "exclamationmark.triangle")
           .font(.system(size: 15, weight: .regular))
           .foregroundStyle(Color.weave.fail)
           .accessibilityHidden(true)
-      case .idle: EmptyView()
+      default: EmptyView()
       }
     }
   }
 
   static func symbol(for thread: ThreadSummary) -> String {
     if thread.isUnknown { return "questionmark.circle" }
-    return switch thread.activity {
+    return switch thread.state {
     case .needsYou: "hand.raised"
     case .working: "ellipsis.bubble"
+    case .waiting: "hourglass"
     case .failed: "exclamationmark.bubble"
-    case .idle: thread.isPinned ? "pin" : "bubble.left"
+    default: thread.isPinned ? "pin" : "bubble.left"
     }
   }
 
   static func tint(for thread: ThreadSummary) -> Color? {
-    thread.activity == .idle || thread.isUnknown ? Color.weave.muted : Color.weave.ink
+    isQuiet(thread) ? Color.weave.muted : Color.weave.ink
   }
 
   static func spoken(_ thread: ThreadSummary) -> String {
-    var parts = [thread.isUnknown ? "Unknown" : thread.activity.label]
+    var parts = [thread.state.label]
     if let wait = thread.accessWaitLine { parts.append(wait) }
     parts.append(ProjectOverviewView.spokenPlacement(thread.placement))
     if let project = thread.projectTitle { parts.append(project) }

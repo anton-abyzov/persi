@@ -71,12 +71,14 @@ import { ScreenShareWindows } from "../../screenShare/ScreenShareWindows.ts";
 import { ScreenViewerWindows } from "../../screenShare/ScreenViewerWindows.ts";
 import { screenViewing } from "../../screenShare/screenViewing.logic.ts";
 import { viewerMenuShortcuts } from "../../screenShare/screenViewerKeys.logic.ts";
+import { liveControlGate } from "../../window/liveControlGate.ts";
 import {
   SCREEN_SHARE_CAPTURE_CHANNEL,
   SCREEN_SHARE_CAPTURE_EVENT,
   SCREEN_SHARE_GET_STATE_CHANNEL,
   SCREEN_SHARE_REMOVE_GRANT_CHANNEL,
   SCREEN_SHARE_SET_ENABLED_CHANNEL,
+  SCREEN_SHARE_SET_UNLOCK_CHANNEL,
   SCREEN_SHARE_BEGIN_VIEW_CHANNEL,
   SCREEN_SHARE_END_VIEW_CHANNEL,
   SCREEN_SHARE_NOTE_VIEW_CHANNEL,
@@ -100,7 +102,7 @@ export const SCREEN_SHARE_CONTROLLED_REFUSAL =
   "Someone is controlling this Mac's screen from another of your devices right now, so computer use is paused here. It resumes when they stop.";
 
 export const SCREEN_SHARE_VIEWING_REFUSAL =
-  "SpecWithCode is showing another machine's screen on this Mac right now, so computer use is paused here. It resumes when that view is closed.";
+  "Persi is showing another machine's screen on this Mac right now, so computer use is paused here. It resumes when that view is closed.";
 
 const NOT_HERE: ScreenShareLocalState = {
   supported: false,
@@ -175,6 +177,8 @@ export const installScreenShare = Effect.fn("desktop.ipc.installScreenShare")(fu
     reveal: (window) => void runWindowEffect(electronWindow.reveal(window)),
     openExternal: (url) =>
       void runWindowEffect(electronShell.openExternal(url).pipe(Effect.ignore)),
+    // 1884: checked again once the window exists, so an agent start meanwhile wins.
+    blocked: () => liveControlGate.agentRunning,
   });
   // A page that reloads or whose process ends loses its views; one that closes loses everything.
   const watched = new Set<number>();
@@ -200,6 +204,9 @@ export const installScreenShare = Effect.fn("desktop.ipc.installScreenShare")(fu
           const contents =
             event === undefined ? undefined : Electron.webContents.fromId(event.sender.id);
           if (contents === undefined) return "invalid" as const;
+          // 1884: Ask Persi captures this screen; another machine's picture stays off it.
+          if (liveControlGate.agentRunning && !screenViewing.holds(contents.id, input.token))
+            return "busy" as const;
           watch(contents);
           // The receipt kept from the start: replaced by what the page notes as the view goes on.
           const seed =
@@ -272,7 +279,10 @@ export const installScreenShare = Effect.fn("desktop.ipc.installScreenShare")(fu
       handler: (input, event) =>
         event !== undefined && viewerWindows.owns(event.sender.id)
           ? Effect.succeed("invalid" as const)
-          : Effect.promise(() => viewerWindows.open(input.environmentId, input.name)),
+          : // 1884: no new viewer window while Ask Persi captures this screen.
+            liveControlGate.agentRunning
+            ? Effect.succeed("busy" as const)
+            : Effect.promise(() => viewerWindows.open(input.environmentId, input.name)),
     }),
   );
   let captureOwner: {
@@ -405,7 +415,11 @@ export const installScreenShare = Effect.fn("desktop.ipc.installScreenShare")(fu
 
   if (environment.platform !== "darwin") {
     // Other systems cannot show their screen yet. The window still asks, and hears "not here".
-    for (const channel of [SCREEN_SHARE_SET_ENABLED_CHANNEL, SCREEN_SHARE_REMOVE_GRANT_CHANNEL])
+    for (const channel of [
+      SCREEN_SHARE_SET_ENABLED_CHANNEL,
+      SCREEN_SHARE_REMOVE_GRANT_CHANNEL,
+      SCREEN_SHARE_SET_UNLOCK_CHANNEL,
+    ])
       yield* ipc.handle(
         DesktopIpc.makeIpcMethod({
           channel,
@@ -527,7 +541,7 @@ export const installScreenShare = Effect.fn("desktop.ipc.installScreenShare")(fu
   const windows: ScreenShareWindows = new ScreenShareWindows(
     environment.path.join(environment.dirname, "screen-share-preload.cjs"),
     {
-      answer: (sid, answer) => void sessions.answerPrompt(sid, answer),
+      answer: (sid, answer, unlock) => void sessions.answerPrompt(sid, answer, unlock === true),
       stop: () => sessions.stop(),
       bannerLost: () => sessions.bannerLost(),
     },
@@ -562,6 +576,8 @@ export const installScreenShare = Effect.fn("desktop.ipc.installScreenShare")(fu
     capture,
     changed: () => host.publishStatus(),
     control: controlDeps,
+    admitViewer: () => liveControlGate.admitViewer(),
+    viewerBusy: () => liveControlGate.agentRunning,
   });
   const recordLink = (link: ScreenShareHostLink) => {
     if (link !== "refused" && link !== "replaced") return;
@@ -651,7 +667,6 @@ export const installScreenShare = Effect.fn("desktop.ipc.installScreenShare")(fu
   let recordingPending = false;
   const readRecordingPending = coalescedProbe(async () => {
     recordingPending =
-      process.platform === "darwin" &&
       !screenRecordingGranted() &&
       (await currentPermissions().then(
         (fresh) => fresh.screenRecording,
@@ -668,10 +683,11 @@ export const installScreenShare = Effect.fn("desktop.ipc.installScreenShare")(fu
     storeWritable: store.storeWritable,
     grants: [...store.grants],
     controlGrants: [...store.controlGrants],
+    unlockGrants: [...store.unlockGrants],
     ...(controlDeps.last() === undefined ? {} : { controlBlocked: controlDeps.last() ?? null }),
     controlList: controlDeps.list,
     controlWasAllowed: readiness.current()?.controlWasAllowed === true,
-    audit: [...store.audit].reverse(),
+    audit: store.audit.toReversed(),
     active: sessions.active(),
   });
 
@@ -713,6 +729,21 @@ export const installScreenShare = Effect.fn("desktop.ipc.installScreenShare")(fu
         }),
     }),
   );
+  yield* ipc.handle(
+    DesktopIpc.makeIpcMethod({
+      channel: SCREEN_SHARE_SET_UNLOCK_CHANNEL,
+      payload: Schema.Struct({ thumbprint: Schema.String, on: Schema.Boolean }),
+      result: ScreenShareLocalState,
+      // 1958: the store is never written from here. The sessions ask for Touch ID or the password
+      // to turn Can unlock on (the one dialog at a time every other choice shares) and not to turn
+      // it off, and record the change in the session list.
+      handler: ({ thumbprint, on }) =>
+        Effect.promise(() => sessions.setUnlockGrant(thumbprint, on)).pipe(
+          Effect.tap((saved) => Effect.logInfo("Screen sharing Can unlock.", { asked: on, saved })),
+          Effect.map(state),
+        ),
+    }),
+  );
 
   // 1519 security review: Electron's updater quits without this shutdown and waits on every
   // window, and the banner is one only its owner closes. So the install first stops new sessions
@@ -731,6 +762,12 @@ export const installScreenShare = Effect.fn("desktop.ipc.installScreenShare")(fu
       Ref.update(desktopState.updateQuitGuards, (guards) =>
         guards.filter((guard) => guard !== updateQuitGuard),
       ),
+  );
+
+  // 1884: the server hears "busy" as soon as Ask Persi starts, and idle again once it ended.
+  yield* Effect.acquireRelease(
+    Effect.sync(() => liveControlGate.onAgentChange(() => host.publishStatus())),
+    (stopAgentWatch) => Effect.sync(stopAgentWatch),
   );
 
   yield* Effect.acquireRelease(

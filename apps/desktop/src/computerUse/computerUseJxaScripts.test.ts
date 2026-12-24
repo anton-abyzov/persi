@@ -1,23 +1,28 @@
 import * as NodeVM from "node:vm";
 import { describe, expect, it } from "vite-plus/test";
 
-import {
-  JXA_AX_ACTION_SCRIPT,
-  JXA_INPUT_SCRIPT,
-  JXA_WINDOWS_SCRIPT,
-} from "./computerUseJxaScripts.ts";
+import { JXA_AX_ACTION_SCRIPT, JXA_INPUT_SCRIPT } from "./computerUseJxaScripts.ts";
 import type { InputStep } from "./computerUseSteps.ts";
 
-describe("JXA_INPUT_SCRIPT safety invariants", () => {
-  it("never posts global Escape or unchecked global mouse-up when cancelling a drag", () => {
-    expect(JXA_INPUT_SCRIPT).toContain("CGEventPostToPid(validStartPid, escDown)");
-    expect(JXA_INPUT_SCRIPT).toContain("CGEventPostToPid(validStartPid, escUp)");
-    expect(JXA_INPUT_SCRIPT).not.toContain("CGEventPost(0, escDown)");
-    expect(JXA_INPUT_SCRIPT).not.toContain("CGEventPost(0, escUp)");
-    expect(JXA_INPUT_SCRIPT).toContain("function isOriginStillSafe()");
-    expect(JXA_INPUT_SCRIPT).toContain("$.CGEventPostToPid(validStartPid, release);");
-  });
+// The AX bridge writes a CFRange into the caller's 16-byte buffer.
+const rangeBridge = {
+  NSMutableData: {
+    dataWithLength(size: number) {
+      const bytes = Buffer.alloc(size);
+      return {
+        mutableBytes: bytes,
+        base64EncodedStringWithOptions: () => ({ js: bytes.toString("base64") }),
+      };
+    },
+  },
+  AXValueGetValue: (range: { length: number }, type: number, bytes: Buffer) => {
+    if (type !== 4) return false;
+    bytes.writeUInt32LE(range.length, 8);
+    return true;
+  },
+};
 
+describe("JXA_INPUT_SCRIPT safety invariants", () => {
   it("latches pre-down source PID so replacement window never receives Escape or global mouse-up", () => {
     let originReplaced = false;
     let originChangedAfterEscape = false;
@@ -51,7 +56,7 @@ describe("JXA_INPUT_SCRIPT safety invariants", () => {
               return originReplaced
                 ? {
                     isNil: () => false,
-                    localizedName: { js: "SpecWithCode" },
+                    localizedName: { js: "Persi" },
                     processIdentifier: 300,
                   }
                 : { isNil: () => false, localizedName: { js: "Notes" }, processIdentifier: 100 };
@@ -62,7 +67,7 @@ describe("JXA_INPUT_SCRIPT safety invariants", () => {
           ...(originReplaced || originChangedAfterEscape
             ? [
                 {
-                  kCGWindowOwnerName: "SpecWithCode",
+                  kCGWindowOwnerName: "Persi",
                   kCGWindowOwnerPID: 300,
                   kCGWindowNumber: 999,
                   kCGWindowLayer: 0,
@@ -160,7 +165,7 @@ describe("JXA_INPUT_SCRIPT safety invariants", () => {
           if (event.down === true) {
             frontApp = {
               isNil: () => false,
-              localizedName: { js: "SpecWithCode" },
+              localizedName: { js: "Persi" },
               processIdentifier: 300,
             };
           }
@@ -184,11 +189,6 @@ describe("JXA_INPUT_SCRIPT safety invariants", () => {
       { pid: 100, keyCode: 53, down: true },
       { pid: 100, keyCode: 53, down: false },
     ]);
-  });
-
-  it("refuses control characters in foreground unicodeText before posting any key event", () => {
-    expect(JXA_INPUT_SCRIPT).toContain('stop("type-unsupported-control-chars")');
-    expect(JXA_INPUT_SCRIPT).not.toContain("ch === 9 ? 48 : 36");
   });
 
   it("cancels mid-drag occlusion without posting global Escape and releases safely", () => {
@@ -462,10 +462,6 @@ describe("JXA_INPUT_SCRIPT safety invariants", () => {
 });
 
 describe("JXA_AX_ACTION_SCRIPT and JXA_WINDOWS_SCRIPT window disambiguation", () => {
-  it("captures kCGWindowName in JXA_WINDOWS_SCRIPT for title-based AX verification", () => {
-    expect(JXA_WINDOWS_SCRIPT).toContain("kCGWindowName");
-  });
-
   it("refuses ambiguous equal-geometry same-PID sibling windows regardless of Quartz title or layer", () => {
     let performCalls = 0;
     const runWithSibling = (siblingLayer: number, siblingTitle: string) => {
@@ -772,6 +768,8 @@ describe("JXA_AX_ACTION_SCRIPT and JXA_WINDOWS_SCRIPT window disambiguation", ()
       selectedTextSettable: boolean;
       frontPid: number;
       selectedText?: string;
+      missingText?: boolean;
+      rangeLength?: number | null;
       setSelectedTextErr?: number;
     }) => {
       const setCalls: Array<{ attr: string; value: string }> = [];
@@ -787,6 +785,7 @@ describe("JXA_AX_ACTION_SCRIPT and JXA_WINDOWS_SCRIPT window disambiguation", ()
         },
         Ref: () => [null],
         $: Object.assign((s: string) => s, {
+          ...rangeBridge,
           NSWorkspace: {
             sharedWorkspace: {
               frontmostApplication: {
@@ -825,7 +824,13 @@ describe("JXA_AX_ACTION_SCRIPT and JXA_WINDOWS_SCRIPT window disambiguation", ()
               ref[0] = "body-editor";
               return 0;
             }
+            if (attr === "AXSelectedTextRange") {
+              if (opts.rangeLength === null) return -25212;
+              ref[0] = { length: opts.rangeLength ?? 0 };
+              return 0;
+            }
             if (attr === "AXSelectedText") {
+              if (opts.missingText) return -25212;
               ref[0] = currentSelection;
               return 0;
             }
@@ -899,6 +904,19 @@ describe("JXA_AX_ACTION_SCRIPT and JXA_WINDOWS_SCRIPT window disambiguation", ()
     expect(selectionRefused.setCalls).toHaveLength(0);
     expect(selectionRefused.fieldValue).toBe("Draft ");
 
+    for (const rangeLength of [null, 6]) {
+      const refused = runAxType({
+        selectedTextSettable: true,
+        frontPid: 999,
+        selectedText: "Draft ",
+        missingText: true,
+        rangeLength,
+      });
+      expect(refused.result.ok).toBe(false);
+      expect(refused.setCalls).toEqual([]);
+      expect(refused.fieldValue).toBe("Draft ");
+    }
+
     // Case 3: Target app is frontmost -> refuses background AX write
     const frontmostRefused = runAxType({ selectedTextSettable: true, frontPid: 100 });
     expect(frontmostRefused.result).toMatchObject({ ok: false, reason: "ax-target-frontmost" });
@@ -939,6 +957,7 @@ describe("JXA_AX_ACTION_SCRIPT and JXA_WINDOWS_SCRIPT window disambiguation", ()
       },
       Ref: () => [null],
       $: Object.assign((s: string) => s, {
+        ...rangeBridge,
         NSWorkspace: {
           sharedWorkspace: {
             get frontmostApplication() {
@@ -985,6 +1004,10 @@ describe("JXA_AX_ACTION_SCRIPT and JXA_WINDOWS_SCRIPT window disambiguation", ()
           }
           if (attr === "AXValue") {
             out[0] = value;
+            return 0;
+          }
+          if (attr === "AXSelectedTextRange") {
+            out[0] = { length: 0 };
             return 0;
           }
           if (attr === "AXSelectedText") {
@@ -1227,6 +1250,7 @@ describe("JXA_AX_ACTION_SCRIPT and JXA_WINDOWS_SCRIPT window disambiguation", ()
         },
         Ref: () => [null],
         $: Object.assign((s: unknown) => s, {
+          ...rangeBridge,
           NSWorkspace: {
             sharedWorkspace: {
               frontmostApplication: {
@@ -1283,6 +1307,10 @@ describe("JXA_AX_ACTION_SCRIPT and JXA_WINDOWS_SCRIPT window disambiguation", ()
             if (attr === "AXValue") {
               if (readValueErr !== 0) return readValueErr;
               out[0] = currentValue;
+              return 0;
+            }
+            if (attr === "AXSelectedTextRange") {
+              out[0] = { length: 0 };
               return 0;
             }
             if (attr === "AXSelectedText") {

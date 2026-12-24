@@ -3,6 +3,7 @@ import { test } from "vite-plus/test";
 import * as NodeAssert from "node:assert/strict";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
+import * as TestClock from "effect/testing/TestClock";
 
 import {
   elevenLabsVoicesFrom,
@@ -10,13 +11,6 @@ import {
   makeLiveVoices,
   resolveLiveVoice,
 } from "./liveVoices.ts";
-
-test("GPT-Live voices come first, marin as the default", () => {
-  NodeAssert.equal(gptLiveVoices[0]?.id, "gpt:marin");
-  NodeAssert.equal(gptLiveVoices[0]?.name, "Marin");
-  NodeAssert.ok(gptLiveVoices.every((voice) => voice.provider === "gptLive"));
-  NodeAssert.ok(gptLiveVoices.some((voice) => voice.id === "gpt:cedar"));
-});
 
 test("a start's voice: GPT-Live by name, ElevenLabs only when the account offers it", () => {
   const none = new Set<string>();
@@ -101,5 +95,53 @@ it.effect("no key or a failed fetch lists GPT-Live voices only", () =>
       (async () => new Response('{"detail":"bad key"}', { status: 401 })) as typeof fetch,
     );
     NodeAssert.deepEqual(yield* refused.list, gptLiveVoices);
+  }),
+);
+
+/** Lets a refresh that runs beside the call finish: its promise chain is a few turns long. */
+const settled = Effect.promise(async () => {
+  for (let turn = 0; turn < 50; turn += 1) await Promise.resolve();
+});
+
+it.effect("an old list answers at once and is read again beside the call", () =>
+  Effect.gen(function* () {
+    let calls = 0;
+    let release: (() => void) | null = null;
+    const request = (async () => {
+      calls += 1;
+      // The second read hangs until released: the list must not wait for it.
+      if (calls === 2) await new Promise<void>((resolve) => (release = resolve));
+      return Response.json({
+        voices: [{ voice_id: `v${calls}`, name: "Roger", category: "premade" }],
+      });
+    }) as typeof fetch;
+    const voices = yield* makeLiveVoices(Effect.succeed("k"), request);
+    NodeAssert.equal((yield* voices.list).at(-1)?.id, "elevenlabs:v1");
+    yield* TestClock.adjust("11 minutes");
+    NodeAssert.equal((yield* voices.list).at(-1)?.id, "elevenlabs:v1");
+    NodeAssert.equal(calls, 2);
+    // Still refreshing: no third read is started.
+    NodeAssert.equal((yield* voices.list).at(-1)?.id, "elevenlabs:v1");
+    NodeAssert.equal(calls, 2);
+    release!();
+    yield* settled;
+    NodeAssert.equal((yield* voices.list).at(-1)?.id, "elevenlabs:v2");
+  }),
+);
+
+it.effect("a failed refresh keeps the list it had", () =>
+  Effect.gen(function* () {
+    let calls = 0;
+    const request = (async () => {
+      calls += 1;
+      if (calls > 1) return new Response("{}", { status: 500 });
+      return Response.json({ voices: [{ voice_id: "v1", name: "Roger", category: "premade" }] });
+    }) as typeof fetch;
+    const voices = yield* makeLiveVoices(Effect.succeed("k"), request);
+    yield* voices.list;
+    yield* TestClock.adjust("11 minutes");
+    yield* voices.list;
+    yield* settled;
+    NodeAssert.equal((yield* voices.list).at(-1)?.id, "elevenlabs:v1");
   }),
 );

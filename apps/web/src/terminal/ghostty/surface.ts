@@ -2,7 +2,9 @@ import { isMacPlatform } from "../../lib/utils";
 import { SELECTION_MULTI_CLICK_INTERVAL_MS } from "../../lib/selectionActions";
 import { collectWrappedTerminalLinkLine, extractTerminalLinks } from "../../terminal-links";
 import {
+  GHOSTTY_CELL_WIDE,
   GhosttyTerminalCore,
+  type GhosttyCell,
   type GhosttyScrollbar,
   type GhosttySnapshot,
   type GhosttyTheme,
@@ -231,15 +233,23 @@ export function terminalGridCellAt(options: {
   };
 }
 
+// Wide glyphs occupy two cells but contribute text once. A wrap
+// placeholder before a wide glyph contributes no text at all.
+function linkCellText(cell: GhosttyCell): string {
+  if (cell.wide === GHOSTTY_CELL_WIDE.spacerHead || cell.wide === GHOSTTY_CELL_WIDE.spacerTail)
+    return "";
+  return cell.text || " ";
+}
+
 function terminalRowText(row: GhosttySnapshot["rowData"][number], trimRight: boolean): string {
-  const text = row.cells.map((cell) => cell.text || " ").join("");
+  const text = row.cells.map(linkCellText).join("");
   return trimRight ? text.trimEnd() : text;
 }
 
 function terminalColumnOffset(row: GhosttySnapshot["rowData"][number], column: number): number {
   let offset = 0;
   for (let cellIndex = 0; cellIndex < column; cellIndex += 1) {
-    offset += row.cells[cellIndex]?.text.length || 1;
+    offset += linkCellText(row.cells[cellIndex]!).length;
   }
   return offset;
 }
@@ -263,8 +273,9 @@ function isSameTerminalLink(
 }
 
 function terminalColumnAtOffset(row: GhosttySnapshot["rowData"][number], offset: number): number {
+  let nextOffset = 0;
   for (let column = 0; column < row.cells.length; column += 1) {
-    const nextOffset = terminalColumnOffset(row, column + 1);
+    nextOffset += linkCellText(row.cells[column]!).length;
     if (offset < nextOffset) return column;
   }
   return Math.max(0, row.cells.length - 1);
@@ -275,6 +286,9 @@ export function terminalLinkAtPositionWithRange(
   rowIndex: number,
   column: number,
 ): TerminalLinkWithRange | null {
+  const hit = rows[rowIndex]?.cells[column];
+  if (!hit || hit.wide === GHOSTTY_CELL_WIDE.spacerHead) return null;
+  const hitColumn = hit.wide === GHOSTTY_CELL_WIDE.spacerTail ? Math.max(0, column - 1) : column;
   const wrappedLine = collectWrappedTerminalLinkLine(rowIndex + 1, (index) => {
     const row = rows[index];
     if (!row) return null;
@@ -298,8 +312,10 @@ export function terminalLinkAtPositionWithRange(
   // Ghostty's soft-wrap flag is authoritative: when the last collected row
   // still wraps onward, its continuation is outside the viewport.
   const continuesBelowViewport = lastRow !== undefined && lastRow.wrapsToNext;
-  const offset = segment.startIndex + terminalColumnOffset(row, column);
-  for (const match of extractTerminalLinks(wrappedLine.text)) {
+  const offset = segment.startIndex + terminalColumnOffset(row, hitColumn);
+  for (const match of extractTerminalLinks(wrappedLine.text, {
+    truncated: continuesBelowViewport,
+  })) {
     if (offset >= match.start && offset < match.end) {
       // A truncated tail must not activate as a complete link.
       if (match.end === wrappedLine.text.length && continuesBelowViewport) return null;
@@ -312,6 +328,8 @@ export function terminalLinkAtPositionWithRange(
       const startRow = startSegment ? rows[startSegment.bufferLineNumber - 1] : undefined;
       const endRow = endSegment ? rows[endSegment.bufferLineNumber - 1] : undefined;
       if (!startSegment || !endSegment || !startRow || !endRow) return null;
+      const last = terminalColumnAtOffset(endRow, match.end - 1 - endSegment.startIndex);
+      const wideEnd = endRow.cells[last + 1]?.wide === GHOSTTY_CELL_WIDE.spacerTail;
       return {
         text: match.text,
         range: {
@@ -320,7 +338,7 @@ export function terminalLinkAtPositionWithRange(
             y: startSegment.bufferLineNumber - 1,
           },
           end: {
-            x: terminalColumnAtOffset(endRow, match.end - 1 - endSegment.startIndex),
+            x: wideEnd ? last + 1 : last,
             y: endSegment.bufferLineNumber - 1,
           },
         },
@@ -331,9 +349,10 @@ export function terminalLinkAtPositionWithRange(
 }
 
 export function isTerminalCopyShortcut(
-  event: Pick<KeyboardEvent, "ctrlKey" | "key" | "metaKey" | "shiftKey">,
+  event: Pick<KeyboardEvent, "altKey" | "ctrlKey" | "key" | "metaKey" | "shiftKey">,
   platform = navigator.platform,
 ) {
+  if (event.altKey || (event.ctrlKey && event.metaKey)) return false;
   const key = event.key.toLowerCase();
   if (key === "insert" && !isMacPlatform(platform)) {
     return event.ctrlKey && !event.shiftKey && !event.metaKey;
@@ -384,15 +403,18 @@ export function applyTerminalCopyEvent(
 }
 
 export function isTerminalPasteShortcut(
-  event: Pick<KeyboardEvent, "ctrlKey" | "key" | "metaKey" | "shiftKey">,
+  event: Pick<KeyboardEvent, "altKey" | "ctrlKey" | "key" | "metaKey" | "shiftKey">,
   platform = navigator.platform,
 ) {
+  if (event.altKey || (event.ctrlKey && event.metaKey)) return false;
   const key = event.key.toLowerCase();
   if (key === "insert" && !isMacPlatform(platform)) {
     return event.shiftKey && !event.ctrlKey && !event.metaKey;
   }
   if (key !== "v") return false;
-  return isMacPlatform(platform) ? event.metaKey : event.ctrlKey && event.shiftKey;
+  return isMacPlatform(platform)
+    ? event.metaKey
+    : event.ctrlKey && (event.shiftKey || /^win/i.test(platform));
 }
 
 /**
@@ -615,6 +637,7 @@ export class GhosttyTerminalSurface {
     y: number;
     clickCount: number;
   } | null = null;
+  private explicitLink: TerminalLinkWithRange | null = null;
   private hoveredLink: TerminalLinkWithRange | null = null;
   private hoverPointer: { x: number; y: number } | null = null;
   private selectionClickSequence: TerminalSelectionClickSequence | null = null;
@@ -755,6 +778,7 @@ export class GhosttyTerminalSurface {
     this.forceFullRender = true;
     this.scrollbarDirty = true;
     if (!visible) {
+      this.pasteShortcutToken += 1;
       this.cancelRender();
       this.setSelectionAutoscroll(0);
       return;
@@ -764,6 +788,7 @@ export class GhosttyTerminalSurface {
 
   write(data: string): void {
     if (this.disposed) return;
+    this.explicitLink = null;
     this.core.write(data);
     this.synchronizeMouseTrackingState();
     // Restart the blink cycle from the visible phase so the cursor never sits
@@ -776,6 +801,7 @@ export class GhosttyTerminalSurface {
   resetAndWrite(data: string): void {
     if (this.disposed) return;
     this.lastMouseMotionData = "";
+    this.explicitLink = null;
     this.core.resetAndWrite(data);
     this.synchronizeMouseTrackingState();
     // A replayed session starts from the visible phase like any other write:
@@ -818,6 +844,7 @@ export class GhosttyTerminalSurface {
 
   private applyFontMetrics(): void {
     this.metrics = measureGhosttyCell(this.context, this.fontSize, this.fontFamily);
+    this.explicitLink = null;
     this.core.resize(this.cols, this.rows, this.metrics.width, this.metrics.height);
     // Cached IME textarea coordinates are stale in the new cell geometry.
     this.inputLeft = -1;
@@ -906,6 +933,7 @@ export class GhosttyTerminalSurface {
     if (grid.cols !== this.cols || grid.rows !== this.rows || !this.resizeNotified) {
       this.cols = grid.cols;
       this.rows = grid.rows;
+      this.explicitLink = null;
       this.core.resize(grid.cols, grid.rows, this.metrics.width, this.metrics.height);
       this.notifyResize();
       this.forceFullRender = true;
@@ -951,7 +979,7 @@ export class GhosttyTerminalSurface {
   ): Promise<void> {
     const token = ++this.pasteShortcutToken;
     const text = await readText();
-    if (this.disposed || this.pasteShortcutToken !== token || !isCurrent()) return;
+    if (!this.visible || this.disposed || this.pasteShortcutToken !== token || !isCurrent()) return;
     // As in every paste path, delivering bumps the token so a clipboard read
     // still in flight cannot land after this text reaches the shell.
     this.pasteShortcutToken += 1;
@@ -1022,6 +1050,7 @@ export class GhosttyTerminalSurface {
   }
 
   scrollToBottom(): void {
+    this.explicitLink = null;
     this.core.scrollToBottom();
     this.forceFullRender = true;
     this.scrollbarDirty = true;
@@ -1074,14 +1103,14 @@ export class GhosttyTerminalSurface {
       this.suppressedKeyCodes.add(event.code);
       return;
     }
-    if (isTerminalCopyShortcut(event) && this.hasSelection()) {
+    const selection = isTerminalCopyShortcut(event) ? this.getSelection() : "";
+    if (selection) {
       // A plain Ctrl+C/Cmd+C fires the browser's native copy event, caught in
       // onCopyEvent; not preventing the default keeps that path alive. WebKit
       // omits the keyboard copy event without a DOM selection, so race the
       // clipboard write against it the same way paste races its read. Ctrl+Shift+C
       // and Ctrl+Insert have no native copy event (Chrome binds the former to
       // inspect), so synthesize one with execCommand("copy").
-      const selection = this.getSelection();
       this.primeCopy(selection);
       if (event.shiftKey || event.key.toLowerCase() === "insert") {
         event.preventDefault();
@@ -1141,7 +1170,7 @@ export class GhosttyTerminalSurface {
         const token = ++this.pasteShortcutToken;
         void clipboard.readText().then(
           (text) => {
-            if (this.disposed || this.pasteShortcutToken !== token) return;
+            if (!this.visible || this.disposed || this.pasteShortcutToken !== token) return;
             this.pasteShortcutToken += 1;
             if (text.length > 0) this.options.onData(this.core.encodePaste(text));
           },
@@ -1161,6 +1190,19 @@ export class GhosttyTerminalSurface {
     this.clearPrimedCopy();
     const data = this.core.encodeKey(event);
     if (data.length === 0) return;
+    // An interrupt or EOF can hand the next prompt to a different program.
+    // Kitty encodes these chords as CSI u instead of a single control byte.
+    if (
+      data === "\x03" ||
+      data === "\x04" ||
+      (event.ctrlKey &&
+        !event.altKey &&
+        !event.metaKey &&
+        !event.shiftKey &&
+        /^[cd]$/i.test(event.key))
+    ) {
+      this.pasteShortcutToken += 1;
+    }
     this.suppressedKeyCodes.delete(event.code);
     event.preventDefault();
     event.stopPropagation();
@@ -1189,6 +1231,7 @@ export class GhosttyTerminalSurface {
 
   private readonly onBlur = () => {
     this.focused = false;
+    this.pasteShortcutToken += 1;
     this.refreshHoveredLink();
     // Suppressions survive blur deliberately: a shortcut that moves focus (for
     // example terminal-toggle) must still swallow its own keyup if focus comes
@@ -1223,7 +1266,7 @@ export class GhosttyTerminalSurface {
   }
 
   private readonly onCopyEvent = (event: ClipboardEvent) => {
-    const selection = this.hasSelection() ? this.getSelection() : this.input.value;
+    const selection = this.getSelection() || this.input.value;
     // Menu-role Copy never hits the keydown primer. The native action reads
     // this.input, so park the current selection first — including when
     // clipboardData is missing and we must not preventDefault.
@@ -1582,9 +1625,7 @@ export class GhosttyTerminalSurface {
     const magnitude = Math.abs(delta.rows);
     if (shouldReportTerminalMouse(this.core.isMouseTracking(), event)) {
       const button = delta.rows < 0 ? 4 : 5;
-      for (let index = 0; index < magnitude; index += 1) {
-        this.sendMouse("press", button, event);
-      }
+      this.sendMouse("press", button, event, magnitude);
       return;
     }
     if (this.core.isAlternateScreen()) {
@@ -1748,6 +1789,7 @@ export class GhosttyTerminalSurface {
       this.scrollbarState = { ...state, offset };
     }
     if (delta === 0) return;
+    this.explicitLink = null;
     this.core.scroll(delta);
     this.forceFullRender = true;
     this.scrollbarDirty = true;
@@ -1827,6 +1869,7 @@ export class GhosttyTerminalSurface {
       this.cancelRender();
       return;
     }
+    this.explicitLink = null;
     this.snapshot = this.core.snapshot();
     // A cursor that is not blinking right now must be drawn, never caught in an
     // off phase left behind by a blink that has since been turned off.
@@ -1956,8 +1999,19 @@ export class GhosttyTerminalSurface {
       originY: this.originY,
     });
     if (!cell) return null;
+    if (this.snapshot.rowData[cell.y]?.cells[cell.x]?.wide === GHOSTTY_CELL_WIDE.spacerHead)
+      return null;
     const explicitHyperlink = this.core.hyperlinkAt(cell.x, cell.y);
     if (explicitHyperlink) {
+      // Always ask Ghostty for the URI and recheck activation permissions in
+      // linkAt. Only reuse the span if this cell belongs to the same run.
+      const cached = this.explicitLink;
+      if (cached?.text === explicitHyperlink) {
+        const { start, end } = cached.range;
+        const position = cell.y * this.cols + cell.x;
+        if (start.y * this.cols + start.x <= position && position <= end.y * this.cols + end.x)
+          return cached;
+      }
       const start = { ...cell };
       const end = { ...cell };
       while (true) {
@@ -1982,15 +2036,18 @@ export class GhosttyTerminalSurface {
         end.x = next.x;
         end.y = next.y;
       }
-      return {
-        text: explicitHyperlink,
-        range: { start, end },
-      };
+      this.explicitLink = { text: explicitHyperlink, range: { start, end } };
+      return this.explicitLink;
     }
     return terminalLinkAtPositionWithRange(this.snapshot.rowData, cell.y, cell.x);
   }
 
-  private sendMouse(action: TerminalMouseAction, button: number | null, event: MouseEvent): void {
+  private sendMouse(
+    action: TerminalMouseAction,
+    button: number | null,
+    event: MouseEvent,
+    count = 1,
+  ): void {
     const bounds = this.canvas.getBoundingClientRect();
     const data = this.core.encodeMouse({
       action,
@@ -2014,7 +2071,17 @@ export class GhosttyTerminalSurface {
     });
     const resolution = resolveTerminalMouseData(action, data, this.lastMouseMotionData);
     this.lastMouseMotionData = resolution.nextMotionData;
-    if (resolution.send) this.options.onData(data);
+    if (!resolution.send || !Number.isSafeInteger(count)) return;
+    if (count === 1) {
+      this.options.onData(data);
+      return;
+    }
+    // Wheel rows share one encoded report. Bound each PTY write even for
+    // page-mode events on large terminals.
+    const batch = Math.max(1, Math.floor(4096 / data.length));
+    for (let remaining = count; remaining > 0; remaining -= batch) {
+      this.options.onData(data.repeat(Math.min(remaining, batch)));
+    }
   }
 
   private synchronizeMouseTrackingState(): boolean {

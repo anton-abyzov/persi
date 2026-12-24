@@ -31,7 +31,11 @@ import { resolveProjectSettings } from "@specweave-studio/shared/projectSettings
 import { InfoIcon } from "lucide-react";
 
 import { useTx } from "../../i18n";
-import { useThreadShell, useThreadVisibleTurnItems } from "../../state/entities";
+import {
+  useThreadProjection,
+  useThreadShell,
+  useThreadVisibleTurnItems,
+} from "../../state/entities";
 import { useEnvironment } from "../../state/environments";
 import { threadEnvironment } from "../../state/threads";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
@@ -341,6 +345,7 @@ export function ThreadAdvisorMenu(props: {
   readonly separated: boolean;
 }) {
   const shell = useThreadShell(props.threadRef);
+  const projection = useThreadProjection(props.threadRef);
   const turnItems = useThreadVisibleTurnItems(props.threadRef);
   const environment = useEnvironment(props.threadRef.environmentId);
   const setAdvisorMode = useOrchestrationCommand(threadEnvironment.setAdvisorMode);
@@ -362,7 +367,7 @@ export function ThreadAdvisorMenu(props: {
   const projectSettings = resolveProjectSettings(settings, shell.projectId).settings;
   const advisorState = threadAdvisorMenuState(shell.source.advisorMode, projectSettings.advisor, {
     title: shell.title,
-    routing: shell.source.routing,
+    routing: projection?.projection.thread.routing ?? shell.source.routing,
   });
   const providers = config?.providers ?? [];
   // The same rule the session uses, read when the menu opens; the context
@@ -379,6 +384,11 @@ export function ThreadAdvisorMenu(props: {
                 sourceOrder: projectSettings.defaultModelProviders,
                 excludedModels: projectSettings.providerLimitExcludedModels,
                 thread: shell.modelSelection,
+                origin: {
+                  title: shell.title,
+                  routing: projection?.projection.thread.routing ?? shell.source.routing,
+                },
+                longWaitFallback: projectSettings.advisor.longWaitFallback,
                 claudeBuiltIn: projectSettings.advisor.claudeBuiltIn,
                 nowMs: Date.now(),
               })

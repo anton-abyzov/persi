@@ -31,6 +31,7 @@ import {
   isTerminalRunStatus,
   ThreadManagementService,
 } from "../../orchestration-v2/ThreadManagementService.ts";
+import { asksForDetail } from "../../orchestration-v2/spokenTurnNote.ts";
 import { personalAssistantEnabled } from "../../project/ProjectService.ts";
 import { NEEDS_YOU_LINE } from "./liveConversation.ts";
 import { voiceRefusal } from "./voiceRefusal.ts";
@@ -45,51 +46,18 @@ const ON_YOUR_PHONE = {
   more: "The rest is on your phone.",
   none: "My answer is on your phone.",
 };
-const FAILED_LINE = "Persi's turn failed. Open SpecWithCode for details.";
+const FAILED_LINE = "Persi's turn failed. Open Persi for details.";
 const STOPPED_LINE = "Persi stopped before answering.";
 
-const SURFACE_NAME: Record<VoiceSurface, string> = {
-  phone: "iPhone",
-  carplay: "CarPlay",
-  siri: "Siri",
-  watch: "Apple Watch",
-};
-
 /**
- * Mirrors the Watch's note (`SWCWatchCore/VoiceText.swift`): answers are short
- * to hear, detail comes on request, and a find request names one match or asks
- * one question (1702 AC-06, AC-07).
+ * Whether the words ask for the full answer (1702 AC-07). The phrases live
+ * with the instruction itself, in `spokenTurnNote.ts`.
  */
-export const listeningNote = (surface: VoiceSurface) =>
-  `(Sent by voice from ${SURFACE_NAME[surface]}. Answer first in two or three short sentences that work read aloud; give detail only when asked. To find a thread or project, search for it, then name the best match or ask one clarifying question.)`;
-
-/**
- * Words that ask for the full answer: such a message goes without the
- * listening note, so the detail is not cut short again (1702 AC-07). The same
- * phrases as `SpokenText.detailPhrases` in `SWCWatchCore/VoiceText.swift`.
- */
-const DETAIL_PHRASES = [
-  "tell me more",
-  "more detail",
-  "in detail",
-  "full answer",
-  "whole answer",
-  "explain",
-  "elaborate",
-  "подробнее",
-  "подробно",
-  "расскажи больше",
-  "объясни",
-  "полный ответ",
-];
-
-export const asksForDetail = (text: string): boolean => {
-  const lowered = text.toLowerCase();
-  return DETAIL_PHRASES.some((phrase) => lowered.includes(phrase));
-};
+export { asksForDetail };
 
 const commandIdOf = (key: string) => CommandId.make(`voice:${key}`);
-const messageIdOf = (key: string) => MessageId.make(`voice-message:${key}`);
+/** The id of a request posted to Percy; `observePercy` finds the request by it. */
+export const percyMessageIdOf = (key: string) => MessageId.make(`voice-message:${key}`);
 
 type PercyLookup =
   | { readonly state: "ready"; readonly target: PercyTarget }
@@ -135,10 +103,10 @@ export const sendToPercy = (
         projectId: target.projectId,
         threadId: target.threadId,
         commandId: commandIdOf(input.key),
-        messageId: messageIdOf(input.key),
-        text: asksForDetail(input.text)
-          ? input.text
-          : `${input.text}\n\n${listeningNote(input.surface)}`,
+        messageId: percyMessageIdOf(input.key),
+        // The words alone; the provider turn gets a short-reply instruction (1886).
+        text: input.text,
+        spoken: { surface: input.surface, reply: asksForDetail(input.text) ? "full" : "short" },
         attachments: [],
         // Voice never interrupts work in progress.
         mode: "queue",
@@ -238,7 +206,7 @@ export const observePercy = (
   Effect.gen(function* () {
     const threads = yield* ThreadManagementService;
     const sent = yield* threads
-      .getProjectThreadRecords(target, ["messages"], { messageIds: [messageIdOf(input.key)] })
+      .getProjectThreadRecords(target, ["messages"], { messageIds: [percyMessageIdOf(input.key)] })
       .pipe(Effect.mapError(() => voiceRefusal("not-found")));
     const question = sent.messages[0];
     const runId: RunId | null = question?.runId ?? null;

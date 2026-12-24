@@ -14,6 +14,12 @@ import com.specwithcode.android.ui.components.markdown.MarkdownThreadLink
 import com.specwithcode.android.ui.components.markdown.MermaidConfig
 import com.specwithcode.android.ui.components.markdown.MermaidOutcome
 import com.specwithcode.sync.TranscriptRow
+import java.io.File
+import java.text.NumberFormat
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.double
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
 import org.junit.Test
@@ -47,6 +53,38 @@ class MarkdownRenderingTest {
         assertEquals(listOf(Block.Diagram("flowchart TD\n  A --> B")), MarkdownParser.parse("```mermaid\nflowchart TD\n  A --> B\n```"))
         assertEquals(listOf(Block.Code("mermaid", "flowchart TD\n  A --> B")), MarkdownParser.parse("```mermaid\nflowchart TD\n  A --> B"))
         assertEquals(listOf(Block.Code("mermaid", "")), MarkdownParser.parse("```mermaid\n```"))
+    }
+
+    @Test fun chartTotalsAndSharesReflectTheAmounts() {
+        val number = NumberFormat.getNumberInstance()
+        val split = "```Chart\nstack | Split | GB\nA | 1\nB | 1\nC | 1\n```"
+        val chart = assertIs<Block.Chart>(MarkdownParser.parse(split).single()).chart
+        assertEquals(number.format(3) + " GB", chart.total)
+        assertEquals(number.format(1) + " GB", chart.rows.first().amount)
+        assertEquals(listOf(33.4, 33.3, 33.3).map { number.format(it) + "%" }, chart.rows.mapNotNull { it.share })
+        val tiny = "```chart\nstack | Tiny | GB\nA | 0.001\nB | 99.999\n```"
+        val rows = assertIs<Block.Chart>(MarkdownParser.parse(tiny).single()).chart.rows
+        assertEquals("<" + number.format(0.1) + "%", rows.first().share)
+        assertEquals(">" + number.format(99.9) + "%", rows.last().share)
+    }
+
+    @Test fun chartFencesMatchWebAndIPhoneAndStayCodeUntilClosed() {
+        val vectors = File("../../../packages/shared/test-fixtures/markdown-charts.json").readText()
+        for (vector in Json.parseToJsonElement(vectors).jsonArray) {
+            val source = vector.jsonObject.getValue("source").jsonPrimitive.content
+            val widths = vector.jsonObject.getValue("widths").jsonArray.map { it.jsonPrimitive.double }
+            val open = "```chart\n" + source
+            val raw = Block.Code("chart", source)
+            assertEquals(raw, MarkdownParser.parse(open).single())
+            val block = MarkdownParser.parse(open + "\n```").single()
+            if (widths.isEmpty()) {
+                assertEquals(raw, block)
+            } else {
+                val rows = assertIs<Block.Chart>(block).chart.rows
+                assertEquals(widths.size, rows.size)
+                rows.zip(widths).forEach { (row, width) -> assertEquals(width, row.fraction, 0.0000001) }
+            }
+        }
     }
 
     @Test fun nestedListsAndTaskMarkers() {
@@ -114,6 +152,32 @@ class MarkdownRenderingTest {
         assertNull(HostFileLink.hostPath("relative/x.png"))
         assertNull(HostFileLink.pathForTarget("https://example.com/x.png"))
         assertEquals("/srv/report.md", HostFileLink.pathForTarget("/srv/report.md"))
+    }
+
+    @Test fun remoteAudioImageEmbedsBecomeLinksWithoutTouchingCodeOrImageQueries() {
+        val url = "https://example.com/take.MP3?download=1#t=2"
+        assertEquals(listOf(Block.Paragraph("Hear [Take]($url) here.")), MarkdownParser.parse("Hear ![Take]($url) here."))
+        assertEquals(listOf(Block.Paragraph("[Audio](https://example.com/clip.wav)")), MarkdownParser.parse("![](//example.com/clip.wav)"))
+        assertEquals(listOf(Block.Paragraph("`![Take]($url)`")), MarkdownParser.parse("`![Take]($url)`"))
+        assertEquals(listOf(Block.Paragraph("[Take](https://example.com)")), MarkdownParser.parse("[![Take]($url)](https://example.com)"))
+        assertEquals(url, MarkdownParser.inline("[Take]($url)").single().url)
+        val art = "https://example.com/art.png?name=a.mp3"
+        assertEquals(listOf(Block.Image("art", MarkdownImageSource.Web(art))), MarkdownParser.parse("![art]($art)"))
+    }
+
+    @Test fun audioDestinationsSurviveInlineParsing() {
+        for (url in listOf(
+            "https://example.com/Voice Memo (1).m4a",
+            "https://example.com/a)b.mp3?sig=x%2Fy#t=2",
+            "https://audio_host.example/clip.mp3?filter[type]=a|b{c}",
+            "https://example.com/clip%2Emp3?x=1",
+        )) {
+            val block = MarkdownParser.parse("![Take](<$url>)").single() as Block.Paragraph
+            assertEquals(url.replace(" ", "%20"), MarkdownParser.inline(block.text).single().url)
+        }
+        for (url in listOf("https://example.com/folder.mp3/", "https://example.com/.mp3")) {
+            assertEquals(listOf(Block.Image("Art", MarkdownImageSource.Web(url))), MarkdownParser.parse("![Art]($url)"))
+        }
     }
 
     @Test fun mediaFallbackPicksTheFirstNamedPictureUnlessOneIsEmbedded() {
@@ -193,10 +257,10 @@ class MarkdownRenderingTest {
             assertTrue(MermaidConfig.bootstrap.contains(needle), needle)
         }
         val vars = MermaidConfig.themeVariables(dark = false)
-        assertEquals("#4a56e2", vars["primaryBorderColor"])
-        assertEquals("#4a56e2", vars["pie1"])
+        assertEquals("#6d4fb5", vars["primaryBorderColor"])
+        assertEquals("#6d4fb5", vars["pie1"])
         assertEquals("transparent", vars["background"])
-        assertEquals("#8f9bff", MermaidConfig.themeVariables(dark = true)["nodeBorder"])
+        assertEquals("#a88cf6", MermaidConfig.themeVariables(dark = true)["nodeBorder"])
     }
 
     @Test fun mermaidResultsDecode() {

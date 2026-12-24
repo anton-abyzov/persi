@@ -64,6 +64,15 @@ export const ProviderAdapterV2RuntimePolicy = Schema.Struct({
   runtimeMode: RuntimeMode,
   interactionMode: ProviderInteractionMode,
   cwd: Schema.NullOr(Schema.String),
+  /** Present only for a folder the owner added to a project on this machine. */
+  userProjectRoot: Schema.optional(Schema.String),
+  /** Local only. Never serialize a checkout credential or put it in launch arguments. */
+  repositoryGitHub: Schema.optional(
+    Schema.Struct({
+      token: Schema.Redacted(Schema.String, { disallowJsonEncode: true }),
+      fingerprint: Schema.String,
+    }),
+  ),
   approvalPolicy: Schema.optional(Schema.Unknown),
   sandboxPolicy: Schema.optional(Schema.Unknown),
   reasoningEffort: Schema.optional(Schema.String),
@@ -72,12 +81,12 @@ export const ProviderAdapterV2RuntimePolicy = Schema.Struct({
   /** Absent means concise, the default response style. */
   responseStyle: Schema.optional(ResponseStyle),
   /**
-   * Prefer the paired SpecWithCode Browser over a provider's own built-in
+   * Prefer the paired Persi Browser over a provider's own built-in
    * Chrome tools (Claude in Chrome). Absent means the default, on.
    */
   preferSpecWithCodeBrowser: Schema.optional(Schema.Boolean),
   /**
-   * The thread works in the project's own checkout rather than a SpecWithCode
+   * The thread works in the project's own checkout rather than a Persi
    * worktree, so its agents get a git that refuses to add worktrees (see
    * ManualWorktreeGuard.ts). A string is the project folder of a thread that
    * has its own folder: its agents get a git that refuses commits and branch
@@ -610,6 +619,12 @@ export interface ProviderAdapterV2SessionRuntime {
    */
   readonly hasPendingBackgroundWork?: Effect.Effect<boolean>;
   /**
+   * Verifies settled background work against the live native process and prunes
+   * entries whose process or thread is already gone. Called before deciding
+   * whether background work blocks idle release or a process restart/replacement.
+   */
+  readonly reconcileBackgroundWork?: Effect.Effect<void>;
+  /**
    * Why this native process can serve no more turns (for example Codex after
    * its account changed outside it), or null while it can. The session
    * manager then starts no new turn on it and replaces it once no turn or
@@ -665,6 +680,20 @@ export interface ProviderAdapterV2SessionRuntime {
    * Compaction thresholds are still discarded. Unknown transitions invalidate usage.
    */
   readonly canReuseContextUsage?: (previous: ModelSelection, next: ModelSelection) => boolean;
+  /** An eager adapter may have opened an unused native session before project folders
+   * were known. Bind its final identity before persisting the attempt or any handoff. */
+  readonly bindProjectFolders?: (
+    input: Pick<
+      ProviderAdapterV2TurnInput,
+      | "appThread"
+      | "threadId"
+      | "runId"
+      | "providerThread"
+      | "runtimePolicy"
+      | "nativeThreadHasTurns"
+      | "projectAdditionalDirectories"
+    >,
+  ) => Effect.Effect<OrchestrationV2ProviderThread, ProviderAdapterV2Error>;
   readonly ensureThread: (
     input: ProviderAdapterV2EnsureThreadInput,
   ) => Effect.Effect<OrchestrationV2ProviderThread, ProviderAdapterV2Error>;

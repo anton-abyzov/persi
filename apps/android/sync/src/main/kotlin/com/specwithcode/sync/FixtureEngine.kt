@@ -93,7 +93,7 @@ class FixtureEngine(
     private val lastSeen = mutableMapOf<String, Instant>()
     private var counter = 0
 
-    private fun requireModel(): AppModel = model ?: throw FixtureFailure("SpecWithCode isn't ready yet. Try again in a moment.")
+    private fun requireModel(): AppModel = model ?: throw FixtureFailure("Persi isn't ready yet. Try again in a moment.")
 
     // MARK: AppEngine
 
@@ -137,7 +137,7 @@ class FixtureEngine(
         pause(latencyMs)
         if (trimmed.isEmpty() || trimmed.lowercase().contains("bad")) {
             throw FixtureFailure(
-                "This pairing link didn't work. It may have expired or been used already. Create a new one in SpecWithCode on your computer and try again.",
+                "This pairing link didn't work. It may have expired or been used already. Create a new one in Persi on your computer and try again.",
             )
         }
         val model = requireModel()
@@ -150,7 +150,7 @@ class FixtureEngine(
         val address = host?.let { h -> "${url.scheme ?: "https"}://$h${if (url.port != -1) ":${url.port}" else ""}" }
         if (expectedEnvironmentId != null && (address == null || model.machines.firstOrNull { it.address == address }?.id != expectedEnvironmentId)) {
             val label = model.machine(expectedEnvironmentId)?.label ?: "this machine"
-            throw FixtureFailure("This pairing link is for a different machine. Create one in SpecWithCode on $label and try again.")
+            throw FixtureFailure("This pairing link is for a different machine. Create one in Persi on $label and try again.")
         }
         val existing = address?.let { a -> model.machines.firstOrNull { it.address == a } }
         if (existing != null) {
@@ -240,7 +240,7 @@ class FixtureEngine(
             "u",
             Kind.User(text, if (queues) UserMessageState.Queued else UserMessageState.Sent, images.map { it.transcriptAttachment }),
         )
-        touch(target, text, ThreadActivity.Working)
+        touch(target, text, CanonicalState.Working)
         if (queues) {
             queued[target] = (queued[target] ?: 0) + 1
             refresh(target)
@@ -257,7 +257,7 @@ class FixtureEngine(
         val held = queued[target] ?: 0
         val notice = if (held > 0) "Stopped. $held queued message${if (held == 1) " is" else "s are"} on hold." else "Stopped."
         rows(target) += row("n", Kind.Notice(notice))
-        touch(target, "Stopped", ThreadActivity.Idle)
+        touch(target, "Stopped", CanonicalState.Stopped)
         refresh(target)
     }
 
@@ -277,13 +277,13 @@ class FixtureEngine(
         }
         if (decision == ApprovalDecision.Deny) {
             rows += row("n", Kind.Notice("Denied. The run will look for another way."))
-            touch(target, "Approval denied", ThreadActivity.Idle)
+            touch(target, "Approval denied", CanonicalState.Finished)
             refresh(target)
             return
         }
         rows += row("t", Kind.Tool("Ran $prompt", "Exit code 0", "terminal", ToolStatus.Completed))
         advancePlan(target)
-        touch(target, "Publishing 3.1.0", ThreadActivity.Working)
+        touch(target, "Publishing 3.1.0", CanonicalState.Working)
         running += target
         startReply("Published **3.1.0** to the `next` tag. The release workflow is running; I'll open the release PR once it's green.", target)
     }
@@ -315,8 +315,9 @@ class FixtureEngine(
         when (action) {
             ThreadAction.Pin -> updateThread(thread) { it.copy(isPinned = true) }
             ThreadAction.Unpin -> updateThread(thread) { it.copy(isPinned = false) }
-            ThreadAction.Resolve -> updateThread(thread) { it.copy(isResolved = true) }
-            ThreadAction.Unresolve -> updateThread(thread) { it.copy(isResolved = false) }
+            // Resolved is a canonical state; Reopen leaves the thread Finished, not resolved.
+            ThreadAction.Resolve -> updateThread(thread) { it.copy(state = CanonicalState.Resolved, failedAt = null) }
+            ThreadAction.Unresolve -> updateThread(thread) { if (it.isResolved) it.copy(state = CanonicalState.Finished) else it }
             ThreadAction.MarkUnread -> updateThread(thread) { it.copy(isUnread = true) }
             is ThreadAction.SetRuntimeMode -> {
                 threadModes[thread] = action.mode
@@ -353,8 +354,8 @@ class FixtureEngine(
             ref = ref,
             projectRef = project.ref,
             projectTitle = project.title,
-            title = text.lineSequence().first().take(72),
-            activity = ThreadActivity.Working,
+            title = initialThreadTitle(text),
+            state = CanonicalState.Working,
             preview = text,
             updatedAt = now,
             workStartedAt = now,
@@ -451,7 +452,7 @@ class FixtureEngine(
         continuedThreads[thread] = next
         val moved = original.copy(
             ref = next,
-            activity = ThreadActivity.Idle,
+            state = CanonicalState.Finished,
             preview = "Sample continuation",
             updatedAt = clock(),
             workStartedAt = null,
@@ -460,7 +461,7 @@ class FixtureEngine(
             placement = ThreadPlacement(owner = destination.name),
         )
         model.update { state -> state.copy(threadsByProject = state.threadsByProject + (project to (state.threadsByProject[project] ?: emptyList()) + moved)) }
-        updateThread(thread) { it.copy(activity = ThreadActivity.Idle, placement = it.placement.copy(runsOn = destination.name)) }
+        updateThread(thread) { it.copy(state = CanonicalState.Finished, placement = it.placement.copy(runsOn = destination.name)) }
         return next
     }
 
@@ -609,7 +610,8 @@ class FixtureEngine(
             fun refreshed(project: ProjectSummary): ProjectSummary {
                 val threads = threadsByProject[project.ref] ?: emptyList()
                 return project.copy(
-                    workingCount = threads.count { it.activity == ThreadActivity.Working && !it.isResolved },
+                    workingCount = ThreadActivityCounts.of(threads).working,
+                    waitingCount = ThreadActivityCounts.of(threads).waiting,
                     hasUnread = threads.any { it.isUnread },
                     machineOnline = online[project.ref.environmentId] ?: false,
                     machineLabel = state.machine(project.ref.environmentId)?.label ?: project.machineLabel,
@@ -689,14 +691,14 @@ class FixtureEngine(
         recompute()
     }
 
-    private fun touch(target: ChatTarget, preview: String, activity: ThreadActivity) {
+    private fun touch(target: ChatTarget, preview: String, state: CanonicalState) {
         if (target !is ChatTarget.Thread) return
         val line = preview.lineSequence().firstOrNull() ?: preview
         val now = clock()
         updateThread(target.thread) {
-            var next = it.copy(preview = line.replace("*", "").replace("`", ""), updatedAt = now, activity = activity)
-            if (activity == ThreadActivity.Working && it.activity != ThreadActivity.Working) next = next.copy(workStartedAt = now)
-            if (activity == ThreadActivity.Idle) next = next.copy(workStartedAt = null)
+            var next = it.copy(preview = line.replace("*", "").replace("`", ""), updatedAt = now, state = state, failedAt = if (state.group == CanonicalGroup.Failed) now else null)
+            if (state == CanonicalState.Working && it.state != CanonicalState.Working) next = next.copy(workStartedAt = now)
+            if (state != CanonicalState.Working) next = next.copy(workStartedAt = null)
             next
         }
     }
@@ -755,7 +757,7 @@ class FixtureEngine(
             startReply(reply(target), target)
         } else {
             running -= target
-            touch(target, text, ThreadActivity.Idle)
+            touch(target, text, CanonicalState.Finished)
             refresh(target)
         }
     }
@@ -819,11 +821,11 @@ class FixtureEngine(
             is ChatTarget.Project -> {
                 val title = model?.project(target.project)?.title ?: "this project"
                 val threads = model?.threads(target.project) ?: emptyList()
-                val working = threads.count { it.activity == ThreadActivity.Working }
-                val needs = threads.count { it.activity == ThreadActivity.NeedsYou }
+                val working = threads.count { it.state == CanonicalState.Working }
+                val needs = threads.count { it.state == CanonicalState.NeedsYou }
                 val needsLabel = if (needs == 1) "1 needs you" else "$needs need you"
-                var summary = "Here's where **$title** stands: $working working, $needsLabel, ${threads.size - working - needs} idle."
-                threads.firstOrNull { it.activity == ThreadActivity.NeedsYou }?.let {
+                var summary = "Here's where **$title** stands: $working working, $needsLabel, ${threads.size - working - needs} other."
+                threads.firstOrNull { it.state == CanonicalState.NeedsYou }?.let {
                     summary += "\n\n*${it.title}* needs an answer before it can continue."
                 }
                 listOf(row("u", Kind.User("What's the status?")), row("a", Kind.Assistant(summary, streaming = false)))
@@ -834,18 +836,19 @@ class FixtureEngine(
                 val thread = model?.thread(ref) ?: return listOf(row("n", Kind.Notice("No messages yet.")))
                 val rows = mutableListOf(row("u", Kind.User(thread.title)))
                 thread.planProgress?.let { rows += row("p", Kind.Plan(FixtureSample.steps(it))) }
-                when (thread.activity) {
-                    ThreadActivity.Working -> {
+                when (thread.state) {
+                    // A Waiting thread has no run of its own, so the sample does not start one.
+                    CanonicalState.Working -> {
                         rows += row("t", Kind.Tool("Read the open increment", ".specweave/increments/spec.md", "doc.text", ToolStatus.Completed))
                         rows += row("t", Kind.Tool(thread.preview ?: "Working", null, "terminal", ToolStatus.Running))
                         running += target
                     }
-                    ThreadActivity.Failed -> {
+                    CanonicalState.Failed -> {
                         rows += row("t", Kind.Tool("Ran npm test", "3 files failed · exit code 1", "terminal", ToolStatus.Failed))
                         rows += row("e", Kind.Error(thread.preview ?: "The run failed."))
                     }
-                    ThreadActivity.NeedsYou -> rows += row("q", Kind.Approval("req-${ref.threadId}", "git push origin HEAD", resolved = false))
-                    ThreadActivity.Idle -> rows += row("a", Kind.Assistant(thread.preview ?: "Done.", streaming = false))
+                    CanonicalState.NeedsYou -> rows += row("q", Kind.Approval("req-${ref.threadId}", "git push origin HEAD", resolved = false))
+                    else -> rows += row("a", Kind.Assistant(thread.preview ?: "Done.", streaming = false))
                 }
                 rows
             }

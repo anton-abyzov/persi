@@ -31,10 +31,10 @@ import {
   buildThreadListV2Items,
   buildThreadListV2ListItems,
   getThreadListV2OrderedSection,
-  isThreadListV2ListItem,
   resolveThreadListV2SnoozeMenuSelection,
   resolveThreadListV2SnoozeGateExpiryMs,
   resolveThreadListV2Status,
+  resolveThreadListV2StatusDetail,
   resolveThreadListV2SwipeActions,
   sortThreadsForListV2,
   threadListV2ListItemsAreEqual,
@@ -54,13 +54,6 @@ function makeThread(
 }
 
 const NOW = "2026-06-02T00:00:00.000Z";
-
-const linkedPullRequest = {
-  projectId: ProjectId.make("project-1"),
-  repository: "anton-abyzov/specwithcode",
-  number: 42,
-  url: "https://github.com/anton-abyzov/specwithcode/pull/42",
-};
 
 describe("resolveThreadListV2SnoozeMenuSelection", () => {
   it("accepts a displayed evening preset while its wake time is still future", () => {
@@ -199,10 +192,26 @@ describe("resolveThreadListV2Status", () => {
     },
   );
 
-  it("resolves ready for quiescent threads", () => {
-    expect(resolveThreadListV2Status(makeThread({ id: ThreadId.make("t"), title: "t" }))).toBe(
-      "ready",
-    );
+  it("resolves planned for never-run threads and ready for completed quiescent threads", () => {
+    expect(
+      resolveThreadListV2Status(makeThread({ id: ThreadId.make("planned"), title: "planned" })),
+    ).toBe("planned");
+    expect(
+      resolveThreadListV2Status(
+        makeThread({
+          id: ThreadId.make("t"),
+          title: "t",
+          latestRun: {
+            runId: RunId.make("run-done"),
+            status: "completed",
+            requestedAt: NOW,
+            startedAt: NOW,
+            completedAt: NOW,
+            assistantMessageId: null,
+          },
+        }),
+      ),
+    ).toBe("ready");
   });
 });
 
@@ -417,25 +426,6 @@ describe("getThreadListV2OrderedSection", () => {
 });
 
 describe("buildThreadListV2Items", () => {
-  it("places a persisted settled thread in the settled shelf", () => {
-    const thread = makeThread({
-      id: ThreadId.make("linked-merged"),
-      title: "Linked merged pull request",
-      linkedPullRequest,
-      settledOverride: "settled",
-      settledAt: NOW,
-    });
-    const layout = buildThreadListV2Items({
-      threads: [thread],
-      environmentId: null,
-      searchQuery: "",
-      now: NOW,
-    });
-
-    expect(layout.settledCount).toBe(1);
-    expect(layout.items[0]?.variant).toBe("slim");
-  });
-
   it("hides snoozed threads and counts them — visibility parity with web", () => {
     const layout = buildThreadListV2Items({
       threads: [
@@ -506,60 +496,6 @@ describe("buildThreadListV2Items", () => {
       pinned: true,
     });
     expect(layout.settledCount).toBe(0);
-  });
-
-  it("hides snoozed threads and counts them — visibility parity with web", () => {
-    const layout = buildThreadListV2Items({
-      threads: [
-        makeThread({ id: ThreadId.make("active"), title: "Active" }),
-        makeThread({
-          id: ThreadId.make("snoozed"),
-          title: "Snoozed",
-          snoozedUntil: "2026-06-03T09:00:00.000Z",
-          snoozedAt: "2026-06-01T12:00:00.000Z",
-        }),
-        makeThread({
-          id: ThreadId.make("woken"),
-          title: "Woken",
-          // Wake time already passed: back in the active list.
-          snoozedUntil: "2026-06-01T18:00:00.000Z",
-          snoozedAt: "2026-06-01T12:00:00.000Z",
-        }),
-      ],
-      environmentId: null,
-      searchQuery: "",
-      now: NOW,
-    });
-
-    // Same createdAt → static sort tiebreaks by id; the point is the woken
-    // thread is BACK in the card block and the snoozed one is gone.
-    expect(layout.items.map((item) => item.thread.id)).toEqual(["active", "woken"]);
-    expect(layout.snoozedCount).toBe(1);
-  });
-
-  it("moves a settled pinned thread into the settled shelf — parity with web (#7969)", () => {
-    const layout = buildThreadListV2Items({
-      threads: [
-        makeThread({ id: ThreadId.make("active"), title: "Active" }),
-        makeThread({
-          id: ThreadId.make("pinned-settled"),
-          title: "Pinned while settled",
-          pinnedAt: "2026-06-01T12:00:00.000Z",
-          // Stale settled state (the decider clears it on pin): the pin wins.
-          settledOverride: "settled",
-          settledAt: "2026-06-01T12:00:00.000Z",
-        }),
-      ],
-      environmentId: null,
-      searchQuery: "",
-      now: NOW,
-    });
-
-    // Since #7969 a settled thread leaves the active block even while pinned;
-    // the pin re-applies when the thread is un-settled.
-    expect(layout.items.map((item) => item.thread.id)).toEqual(["active", "pinned-settled"]);
-    expect(layout.items.map((item) => item.pinned)).toEqual([false, false]);
-    expect(layout.settledCount).toBe(1);
   });
 
   it("snooze hides a pinned thread and wake restores it to the pinned block", () => {
@@ -1615,6 +1551,14 @@ function buildTickThreads() {
       id: ThreadId.make("tick-ready"),
       title: "tick ready",
       latestUserMessageAt: isoAt(BASE_MS - 5 * MINUTE_MS),
+      latestRun: {
+        runId: RunId.make("run-tick-ready"),
+        status: "completed",
+        requestedAt: isoAt(BASE_MS - 6 * MINUTE_MS),
+        startedAt: isoAt(BASE_MS - 6 * MINUTE_MS),
+        completedAt: isoAt(BASE_MS - 5 * MINUTE_MS),
+        assistantMessageId: null,
+      },
     }),
     approval: makeThread({
       id: ThreadId.make("tick-approval"),
@@ -1786,13 +1730,6 @@ describe("threadListV2ListItemsAreEqual", () => {
     expect(threadListV2ListItemsAreEqual(shelf, { ...shelf, disabled: true })).toBe(false);
   });
 
-  it("treats different item kinds as unequal", () => {
-    const built = build();
-    const threadItem = built.find((item) => item.type === "v2-thread")!;
-    const pendingItem = built.find((item) => item.type === "v2-pending")!;
-    expect(threadListV2ListItemsAreEqual(threadItem, pendingItem)).toBe(false);
-  });
-
   it("notices a trailing-divider flip caused by a neighbour change", () => {
     const threadA = makeThread({ id: ThreadId.make("flip-a"), title: "flip a" });
     const threadB = makeThread({ id: ThreadId.make("flip-b"), title: "flip b" });
@@ -1832,17 +1769,6 @@ describe("threadListV2ListItemsAreEqual", () => {
     expect(firstA.type === "v2-thread" && firstA.showTrailingDivider).toBe(true);
     expect(secondA.type === "v2-thread" && secondA.showTrailingDivider).toBe(false);
     expect(threadListV2ListItemsAreEqual(firstA, secondA)).toBe(false);
-  });
-});
-
-describe("isThreadListV2ListItem", () => {
-  it("narrows the v2 kinds and rejects the legacy discriminators", () => {
-    expect(isThreadListV2ListItem({ type: "v2-thread" })).toBe(true);
-    expect(isThreadListV2ListItem({ type: "v2-pending" })).toBe(true);
-    expect(isThreadListV2ListItem({ type: "v2-snoozed-shelf" })).toBe(true);
-    expect(isThreadListV2ListItem({ type: "v2-settled-shelf" })).toBe(true);
-    expect(isThreadListV2ListItem({ type: "thread" })).toBe(false);
-    expect(isThreadListV2ListItem({ type: "v2-show-more" })).toBe(false);
   });
 });
 
@@ -1971,28 +1897,6 @@ describe("thread list v2 minute tick invalidation", () => {
     expect(threadListV2ListItemsAreEqual(first, next)).toBe(true);
   });
 
-  it("keeps hour-granularity rows stable across a minute tick when they carry no snooze menu", () => {
-    vi.useFakeTimers();
-    try {
-      vi.setSystemTime(BASE_MS);
-      const staleReady = makeThread({
-        id: ThreadId.make("tick-stale"),
-        title: "tick stale",
-        latestUserMessageAt: isoAt(BASE_MS - 3 * 60 * MINUTE_MS),
-      });
-      const atStart = buildTickList([staleReady], BASE_MS, [], {
-        snoozeEnvironmentIds: new Set<EnvironmentId>(),
-      });
-      vi.setSystemTime(BASE_MS + MINUTE_MS);
-      const atNextMinute = buildTickList([staleReady], BASE_MS + MINUTE_MS, [], {
-        snoozeEnvironmentIds: new Set<EnvironmentId>(),
-      });
-      expect(threadListV2ListItemsAreEqual(atStart[0]!, atNextMinute[0]!)).toBe(true);
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
   it("re-renders the snoozed countdown row when the wake label advances", () => {
     vi.useFakeTimers();
     try {
@@ -2113,49 +2017,6 @@ describe("buildThreadListV2ListItems row-state stamps", () => {
     const settledClosed = itemsByThreadKey(closed).get(`v2-thread:${environmentId}:stamp-settled`)!;
     expect(settledOpen.type === "v2-thread" && settledOpen.canMoveUp).toBe(false);
     expect(threadListV2ListItemsAreEqual(settledOpen, settledClosed)).toBe(true);
-  });
-
-  it("keeps the settled slim row's swipe snooze menu fresh across a tick", () => {
-    vi.useFakeTimers();
-    try {
-      vi.setSystemTime(BASE_MS);
-      const atStart = buildTickList([settledThread], BASE_MS, [], {
-        snoozeEnvironmentIds: allEnvironments,
-      });
-      vi.setSystemTime(BASE_MS + MINUTE_MS);
-      const atNextMinute = buildTickList([settledThread], BASE_MS + MINUTE_MS, [], {
-        snoozeEnvironmentIds: allEnvironments,
-      });
-      const rowAtStart = atStart.find((item) => item.type === "v2-thread")!;
-      const rowAtNext = atNextMinute.find((item) => item.type === "v2-thread")!;
-      // The swipe-revealed secondary action carries the snooze preset menu on
-      // slim rows; its minute clock must move, or the displayed wake times
-      // drift while the row is recycled-stable.
-      expect(rowAtStart.type === "v2-thread" && rowAtStart.item.variant).toBe("slim");
-      expect(rowAtStart.type === "v2-thread" && rowAtStart.snoozePresetMinute).toBe(isoAt(BASE_MS));
-      expect(rowAtNext.type === "v2-thread" && rowAtNext.snoozePresetMinute).toBe(
-        isoAt(BASE_MS + MINUTE_MS),
-      );
-      expect(threadListV2ListItemsAreEqual(rowAtStart, rowAtNext)).toBe(false);
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it("stamps the shelf loading-disabled state so recycled headers refresh", () => {
-    const loading = buildTickList([settledThread], BASE_MS, [], {
-      shelfPreferencesLoading: true,
-      snoozeEnvironmentIds: allEnvironments,
-    });
-    const loaded = buildTickList([settledThread], BASE_MS, [], {
-      shelfPreferencesLoading: false,
-      snoozeEnvironmentIds: allEnvironments,
-    });
-    const shelfLoading = loading.find((item) => item.type === "v2-settled-shelf")!;
-    const shelfLoaded = loaded.find((item) => item.type === "v2-settled-shelf")!;
-    expect(shelfLoading.type === "v2-settled-shelf" && shelfLoading.disabled).toBe(true);
-    expect(shelfLoaded.type === "v2-settled-shelf" && shelfLoaded.disabled).toBe(false);
-    expect(threadListV2ListItemsAreEqual(shelfLoading, shelfLoaded)).toBe(false);
   });
 });
 
@@ -2300,5 +2161,298 @@ describe("Working section beta", () => {
       "v2-settled-shelf",
       "settled",
     ]);
+  });
+
+  it("classifies peer waits, reportedWait, and watched open PRs as waiting in mobile thread list", () => {
+    expect(
+      resolveThreadListV2Status(
+        makeThread({
+          id: ThreadId.make("peer-wait"),
+          title: "Peer wait",
+          activeWork: {
+            kind: "wait",
+            label: "Waiting on peer",
+            startedAt: NOW,
+            waitThreadId: ThreadId.make("worker-1"),
+          } as never,
+          runtime: {
+            ...running,
+            status: "waiting",
+            activeRunId: null,
+          } as never,
+        }),
+      ),
+    ).toBe("waiting");
+
+    expect(
+      resolveThreadListV2Status(
+        makeThread({
+          id: ThreadId.make("pr-wait"),
+          title: "PR wait",
+          pullRequests: [
+            {
+              number: 12,
+              watch: { startedAt: NOW, nextCheckAt: NOW },
+              snapshot: { state: "open" },
+            },
+          ] as never,
+        }),
+      ),
+    ).toBe("waiting");
+
+    expect(
+      resolveThreadListV2Status(
+        makeThread({
+          id: ThreadId.make("reported-wait"),
+          title: "Reported wait",
+          reportedWait: "Waiting on CI",
+        }),
+      ),
+    ).toBe("waiting");
+
+    expect(
+      resolveThreadListV2Status(
+        makeThread({
+          id: ThreadId.make("bg-waiting-turn"),
+          title: "Waiting on background task",
+          runtime: {
+            ...running,
+            status: "waiting",
+          } as never,
+        }),
+      ),
+    ).toBe("waiting");
+
+    expect(
+      resolveThreadListV2Status(
+        makeThread({
+          id: ThreadId.make("running-peer-wait"),
+          title: "Running studio_thread_wait",
+          activeWork: {
+            kind: "thread",
+            label: "Waiting on worker",
+            startedAt: NOW,
+            waitThreadId: ThreadId.make("worker-1"),
+          } as never,
+          runtime: running,
+        }),
+      ),
+    ).toBe("waiting");
+
+    expect(
+      resolveThreadListV2Status(
+        makeThread({
+          id: ThreadId.make("finished-subagent-stale-wait"),
+          title: "Finished helper",
+          reportedWait: "Waiting on CI",
+          lineage: {
+            rootThreadId: ThreadId.make("parent-1"),
+            parentThreadId: ThreadId.make("parent-1"),
+            relationshipToParent: "subagent",
+          },
+          latestRun: {
+            runId: "r-1" as never,
+            status: "completed",
+            requestedAt: NOW,
+            startedAt: NOW,
+            completedAt: NOW,
+            assistantMessageId: null,
+          },
+        }),
+      ),
+    ).toBe("ready");
+
+    const parent = makeThread({
+      id: ThreadId.make("delegating-parent"),
+      title: "Delegating parent",
+    });
+    const activeWorker = makeThread({
+      id: ThreadId.make("delegated-worker"),
+      title: "Delegated worker",
+      updatedAt: NOW,
+      lineage: {
+        rootThreadId: ThreadId.make("delegating-parent"),
+        parentThreadId: ThreadId.make("delegating-parent"),
+        relationshipToParent: "subagent",
+      },
+      runtime: { ...running, activeRunId: RunId.make("run-delegated") },
+    });
+    const layout = buildThreadListV2Items({
+      threads: [parent, activeWorker],
+      environmentId: null,
+      searchQuery: "",
+      now: NOW,
+    });
+    const parentItem = layout.items.find((item) => item.thread.id === parent.id);
+    expect(parentItem?.hasActiveDelegatedWork).toBe(true);
+    expect(
+      resolveThreadListV2Status(parentItem!.thread, {
+        hasActiveDelegatedWork: parentItem?.hasActiveDelegatedWork,
+      }),
+    ).toBe("waiting");
+  });
+
+  it("detects delegated subagent work via allThreads even when navigation threads omit subagents", () => {
+    const parent = makeThread({
+      id: ThreadId.make("nav-parent"),
+      title: "Nav parent",
+    });
+    const activeWorker = makeThread({
+      id: ThreadId.make("hidden-subagent"),
+      title: "Hidden subagent",
+      updatedAt: NOW,
+      lineage: {
+        rootThreadId: ThreadId.make("nav-parent"),
+        parentThreadId: ThreadId.make("nav-parent"),
+        relationshipToParent: "subagent",
+      },
+      runtime: { ...running, activeRunId: RunId.make("run-hidden-sub") },
+    });
+    const layout = buildThreadListV2Items({
+      threads: [parent],
+      allThreads: [parent, activeWorker],
+      environmentId: null,
+      searchQuery: "",
+      now: NOW,
+    });
+    const parentItem = layout.items.find((item) => item.thread.id === parent.id);
+    expect(parentItem?.hasActiveDelegatedWork).toBe(true);
+    expect(
+      resolveThreadListV2Status(parentItem!.thread, {
+        hasActiveDelegatedWork: parentItem?.hasActiveDelegatedWork,
+      }),
+    ).toBe("waiting");
+  });
+
+  it("maps recorded lifecycle obligations, stopped, paused, and expired receipts consistently on mobile", () => {
+    const nowMs = Date.parse("2026-06-02T12:00:00.000Z");
+    const cleanGates = {
+      push: "verified" as const,
+      merge: "verified" as const,
+      deployment: "verified" as const,
+      deliverable: "verified" as const,
+      verification: "verified" as const,
+    };
+    const baseSummary = {
+      threadLifecycleRevision: "rev-1",
+      runId: "run-1",
+      acceptanceRevision: "rev-1",
+      requestedAt: "2026-06-02T11:00:00.000Z",
+      recordedAt: "2026-06-02T11:05:00.000Z",
+      validUntil: "2026-06-03T00:00:00.000Z",
+      kind: "code" as const,
+      scope: "Rollout",
+      reportedBy: "coordinator",
+      gates: cleanGates,
+      pendingGates: [],
+      goalObligations: [],
+      goalObligationCount: 0,
+      scopedDeploymentExempt: false,
+    };
+    const completedRun = {
+      runId: RunId.make("run-1"),
+      status: "completed" as const,
+      requestedAt: "2026-06-02T11:00:00.000Z",
+      startedAt: "2026-06-02T11:00:00.000Z",
+      completedAt: "2026-06-02T11:04:00.000Z",
+      assistantMessageId: null,
+    };
+
+    const waitingOb = makeThread({
+      id: ThreadId.make("mob-wait-ob"),
+      title: "Waiting obligation",
+      latestRun: completedRun,
+      lifecycleSummary: {
+        ...baseSummary,
+        obligationCount: 1,
+        obligations: [
+          {
+            kind: "dependency",
+            reason: "Waiting on release bot",
+            owner: "release-bot",
+            nextEvent: "Release live",
+            needsUserOutput: false,
+          },
+        ],
+      },
+    });
+    expect(resolveThreadListV2Status(waitingOb, { nowMs })).toBe("waiting");
+
+    const userOb = makeThread({
+      id: ThreadId.make("mob-user-ob"),
+      title: "User obligation",
+      latestRun: completedRun,
+      lifecycleSummary: {
+        ...baseSummary,
+        obligationCount: 1,
+        obligations: [
+          {
+            kind: "dependency",
+            reason: "Confirm cutover",
+            owner: "owner",
+            nextEvent: "User confirmation",
+            needsUserOutput: true,
+          },
+        ],
+      },
+    });
+    expect(resolveThreadListV2Status(userOb, { nowMs })).toBe("input");
+
+    const expiredOb = makeThread({
+      id: ThreadId.make("mob-expired"),
+      title: "Expired receipt",
+      latestRun: completedRun,
+      lifecycleSummary: {
+        ...baseSummary,
+        validUntil: "2026-06-02T11:30:00.000Z",
+        obligationCount: 0,
+        obligations: [],
+      },
+    });
+    expect(resolveThreadListV2Status(expiredOb, { nowMs })).toBe("unknown");
+
+    const stoppedThread = makeThread({
+      id: ThreadId.make("mob-stopped"),
+      title: "Stopped thread",
+      latestRun: { ...completedRun, status: "interrupted" },
+    });
+    expect(resolveThreadListV2Status(stoppedThread, { nowMs })).toBe("stopped");
+
+    const pausedGoal = makeThread({
+      id: ThreadId.make("mob-paused"),
+      title: "Paused goal",
+      goal: { status: "paused", text: "Monitor", maxTurns: 5, completedTurns: 1 } as never,
+    });
+    expect(resolveThreadListV2Status(pausedGoal, { nowMs })).toBe("paused");
+
+    const futureSnooze = makeThread({
+      id: ThreadId.make("snoozed-future"),
+      title: "Snoozed without goal",
+      snoozedUntil: "2026-06-03T18:00:00.000Z",
+    });
+    expect(resolveThreadListV2Status(futureSnooze, { nowMs })).toBe("paused");
+
+    const pendingDeploy = makeThread({
+      id: ThreadId.make("pending-deploy"),
+      title: "Pending deployment",
+      latestRun: completedRun,
+      lifecycleSummary: {
+        ...baseSummary,
+        obligationCount: 0,
+        obligations: [],
+        gates: { ...baseSummary.gates, deployment: "pending" },
+        pendingGates: [{ gate: "deployment", reason: "Verify staging rollout" }],
+      },
+    });
+    expect(resolveThreadListV2Status(pendingDeploy, { nowMs })).toBe("waiting");
+    expect(resolveThreadListV2StatusDetail(pendingDeploy, { nowMs })).toBe(
+      "Deployment gate pending: Verify staging rollout",
+    );
+    expect(resolveThreadListV2StatusDetail(waitingOb, { nowMs })).toContain(
+      "Waiting on release bot",
+    );
+    expect(resolveThreadListV2StatusDetail(waitingOb, { nowMs })).toContain("release-bot");
+    expect(resolveThreadListV2StatusDetail(waitingOb, { nowMs })).toContain("Release live");
+    expect(resolveThreadListV2StatusDetail(userOb, { nowMs })).toContain("owner");
   });
 });

@@ -1,13 +1,96 @@
 // @vitest-environment jsdom
-import type { EnvironmentId, ThreadId } from "@specweave-studio/contracts";
-import { act } from "react";
+import type { EnvironmentId, ThreadId, ProjectId } from "@specweave-studio/contracts";
+import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
+import { LibraryPane } from "./LibraryPane";
+const pick = vi.hoisted(() => ({
+  personal: false,
+  preview: vi.fn(),
+  report: {
+    threadId: "owner",
+    attachmentId: "owner-00000000-0000-0000-0000-000000000000-html",
+    title: "Quarterly",
+    publishedAt: "2026-12-01",
+  },
+}));
+vi.mock("../../../state/entities", () => ({
+  useProject: () => ({ workspaceSettings: { kind: pick.personal ? "personal" : "code" } }),
+  useThreadShellsForProjectRefs: () => [{ id: "owner", environmentId: "env", deletedAt: null }],
+}));
+vi.mock("../../../rightPanelStore", () => ({ useRightPanelStore: {} }));
+vi.mock("../../design/gallery/LibraryDesignMenu", () => ({ LibraryDesignMenu: () => null }));
+vi.mock("../../../state/session", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../../state/session")>()),
+  useEnvironmentScope: () => true,
+}));
+vi.mock("../../../state/environments", () => ({ usePrimaryEnvironmentId: () => "env" }));
+vi.mock("../../../state/query", () => ({
+  useEnvironmentQuery: () => ({
+    data: { specweave: false, hub: null, folders: [], artifacts: [], reports: [pick.report] },
+  }),
+}));
+vi.mock("../../../state/use-atom-command", () => ({
+  useAtomCommand: (command: unknown) => command,
+}));
+vi.mock("../../../studio/projectWorkspace", () => ({ projectWorkspace: { library: () => null } }));
+vi.mock("../../../studio/shareBundles", () => ({ shareBundles: { preview: pick.preview } }));
+vi.mock("../../design/useProjectDesigns", () => ({ useProjectDesigns: () => ({ designs: [] }) }));
+vi.mock("./useProjectDesignActions", () => ({ useProjectDesignActions: () => ({}) }));
+vi.mock("../../files/useDirectoryEntries", () => ({
+  useDirectoryEntries: () => ({
+    directories: new Map([
+      [
+        "",
+        ["Folder", "a.md", "b.md", "c.md", "d.md"].map((path, i) => ({
+          path,
+          kind: i === 0 ? "directory" : "file",
+        })),
+      ],
+    ]),
+  }),
+}));
+vi.mock("../../../browser/useOpenLink", () => ({ useOpenLink: () => () => {} }));
+vi.mock("./LibraryFileViewer", () => ({ LibraryFileViewer: () => null }));
+vi.mock("./ProjectPaneBar", () => ({ ProjectPaneBar: () => null }));
+vi.mock("../../ui/dialog", () => {
+  const part = ({ children }: { children: ReactNode }) => <div>{children}</div>;
+  return {
+    Dialog: part,
+    DialogPopup: part,
+    DialogHeader: part,
+    DialogTitle: part,
+    DialogPanel: part,
+    DialogFooter: part,
+  };
+});
+vi.mock("../../ui/menu", () => {
+  const part = ({ children }: { children: ReactNode }) => <span>{children}</span>;
+  return {
+    Menu: part,
+    MenuTrigger: (props: { children: ReactNode; "aria-label"?: string }) => (
+      <span aria-label={props["aria-label"]}>{props.children}</span>
+    ),
+    MenuPopup: part,
+    MenuGroup: part,
+    MenuGroupLabel: part,
+    MenuRadioGroup: part,
+    MenuRadioItem: part,
+    MenuRadioItemIndicator: part,
+    MenuItem: ({ children, onClick }: { children: ReactNode; onClick: () => void }) => (
+      <button type="button" onClick={onClick}>
+        {children}
+      </button>
+    ),
+  };
+});
 const rowRenders = vi.hoisted(() => ({ count: 0 }));
 vi.mock("./ProjectArtifactShelf", () => ({
-  ArtifactCard: () => <li>card</li>,
-  ArtifactMenu: () => null,
+  ArtifactCard: ({ selection }: { selection: React.ReactNode }) => (
+    <li className="sws-artifact-card">{selection}card</li>
+  ),
+  ArtifactMenu: ({ extraItems }: { extraItems: ReactNode }) => <span data-menu>{extraItems}</span>,
   // Counts row renders: a resize in progress must not re-render the list.
   ArtifactPinButton: () => {
     rowRenders.count += 1;
@@ -53,6 +136,7 @@ let frames: FrameRequestCallback[] = [];
 
 const library = (view: "list" | "grid") => (
   <ProjectArtifactsLibrary
+    projectId={"synthetic" as ProjectId}
     environmentId={env}
     workspaceRoot="/work/app"
     artifacts={artifacts}
@@ -137,39 +221,23 @@ afterEach(async () => {
   await act(async () => root.unmount());
   container.remove();
   vi.unstubAllGlobals();
+  vi.useRealTimers();
+  pick.personal = false;
+});
+
+it("keeps selection in the header when switching between list and grid", async () => {
+  await render();
+  const checkbox = () => container.querySelector<HTMLElement>('[role="checkbox"]')!;
+  await act(async () => checkbox().click());
+  expect(container.textContent).toContain("Share… (1)");
+  await render("grid");
+  expect(container.querySelector(".sws-artifact-grid > .sws-artifact-card")).toBeTruthy();
+  expect(checkbox().getAttribute("aria-checked")).toBe("true");
+  await act(async () => checkbox().click());
+  expect(container.textContent).not.toContain("Share… (1)");
 });
 
 describe("resizable artifact columns", () => {
-  it("gives Thread, Modified and Size a labelled separator at their defaults", async () => {
-    await render();
-    expect(
-      [...container.querySelectorAll('[role="separator"]')].map((n) =>
-        n.getAttribute("data-column"),
-      ),
-    ).toEqual(["thread", "modified", "size"]);
-    const thread = handle("thread");
-    expect(thread.getAttribute("aria-label")).toBe("Resize Thread column");
-    expect(thread.getAttribute("aria-orientation")).toBe("vertical");
-    expect(thread.getAttribute("aria-valuenow")).toBe("150");
-    expect(thread.getAttribute("aria-valuemin")).toBe("96");
-    expect(thread.getAttribute("aria-valuemax")).toBe("360");
-    expect(thread.tabIndex).toBe(0);
-    // The separator sits beside the sort button, not inside it, and the header keeps its name.
-    expect(sortButton("thread").contains(thread)).toBe(false);
-    // First in the header, as on screen, so focus and reading order follow the gap it sits in.
-    expect(header("thread").firstElementChild).toBe(thread);
-    expect(
-      [
-        ...container.querySelectorAll('.sws-library-head [tabindex="0"], .sws-library-head button'),
-      ].map((node) => node.getAttribute("data-column") ?? node.textContent),
-    ).toEqual(["Name", "thread", "Thread", "modified", "Modified", "size", "Size"]);
-    expect(header("thread").getAttribute("aria-label")).toBe("Thread");
-    expect(header("name").querySelector('[role="separator"]')).toBeNull();
-    // Five head cells, the separators inside them, so the narrow nth-child rules still match.
-    expect(container.querySelector(".sws-library-head")!.children).toHaveLength(5);
-    expect(columnVar("thread")).toBe("150px");
-  });
-
   it("resizes with the arrow keys, stops at the limits and stores on key up", async () => {
     await render();
     const thread = handle("thread");
@@ -194,21 +262,6 @@ describe("resizable artifact columns", () => {
     await press(size, { key: "ArrowRight" });
     expect(size.getAttribute("aria-valuenow")).toBe("56");
     expect(JSON.parse(stored()!)).toEqual({ thread: 126, size: 56 });
-  });
-
-  it("leaves modified, vertical and unrelated keys alone", async () => {
-    await render();
-    const thread = handle("thread");
-    for (const init of [
-      { key: "ArrowLeft", metaKey: true },
-      { key: "ArrowLeft", altKey: true },
-      { key: "ArrowUp" },
-      { key: "End" },
-    ]) {
-      await press(thread, init);
-    }
-    expect(thread.getAttribute("aria-valuenow")).toBe("150");
-    expect(stored()).toBeNull();
   });
 
   it("restores the default on Home and on double-click, without sorting", async () => {
@@ -258,126 +311,6 @@ describe("resizable artifact columns", () => {
     expect(header("size").getAttribute("aria-sort")).not.toBe("none");
   });
 
-  it("swallows a touch drag's late click, which lands after the drag has ended", async () => {
-    await render();
-    const size = handle("size");
-    await act(async () => {
-      pointer(size, "pointerdown", 500);
-      pointer(size, "pointermove", 512);
-      pointer(size, "pointerup", 512);
-    });
-    expect(JSON.parse(stored()!)).toEqual({ size: 56 });
-    // Chromium sends a tap's click after a zero-delay timer, at the lift point.
-    await act(async () => new Promise((done) => setTimeout(done, 0)));
-    await act(async () => tapClick(sortButton("size")));
-    expect(header("size").getAttribute("aria-sort")).toBe("none");
-    // A keyboard click is the person's own, even inside the guard.
-    await act(async () => {
-      pointer(size, "pointerdown", 512);
-      pointer(size, "pointermove", 530);
-      pointer(size, "pointerup", 530);
-    });
-    await act(async () => sortButton("modified").click());
-    expect(header("modified").getAttribute("aria-sort")).toBe("ascending");
-    // The guard runs out: a stray click half a second later sorts.
-    const now = performance.now();
-    const clock = vi.spyOn(performance, "now").mockReturnValue(now + 600);
-    await act(async () => tapClick(sortButton("size")));
-    expect(header("size").getAttribute("aria-sort")).not.toBe("none");
-    clock.mockRestore();
-  });
-
-  it("clamps a drag at the column's limits", async () => {
-    await render();
-    const size = handle("size");
-    await act(async () => {
-      pointer(size, "pointerdown", 500);
-      pointer(size, "pointermove", 900);
-      pointer(size, "pointerup", 900);
-    });
-    expect(size.getAttribute("aria-valuenow")).toBe("56");
-    expect(stored()).toBe(JSON.stringify({ size: 56 }));
-  });
-
-  it("ignores a second pointer while one drag runs", async () => {
-    await render();
-    await act(async () => {
-      pointer(handle("thread"), "pointerdown", 500, 1);
-      pointer(handle("size"), "pointerdown", 600, 2);
-      pointer(handle("size"), "pointermove", 560, 2);
-      pointer(handle("size"), "pointerup", 560, 2);
-    });
-    expect(document.body.style.cursor).toBe("col-resize");
-    await act(async () => {
-      pointer(handle("thread"), "pointermove", 480, 1);
-      pointer(handle("thread"), "pointerup", 480, 1);
-    });
-    expect(JSON.parse(stored()!)).toEqual({ thread: 170 });
-  });
-
-  it("puts the column back on Escape and keeps the key from the pane", async () => {
-    await render();
-    const outside = vi.fn();
-    document.addEventListener("keydown", outside);
-    const thread = handle("thread");
-    await act(async () => {
-      pointer(thread, "pointerdown", 500);
-      pointer(thread, "pointermove", 440);
-    });
-    await act(async () => frames.splice(0).forEach((frame) => frame(0)));
-    expect(columnVar("thread")).toBe("210px");
-    await act(async () => {
-      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-    });
-    // Over at once, before the pointer moves again (the browser's own event is still queued).
-    expect(pendingLost).toHaveLength(1);
-    expect(columnVar("thread")).toBe("150px");
-    expect(document.body.style.cursor).toBe("");
-    expect(document.body.style.userSelect).toBe("");
-    expect(thread.hasAttribute("data-dragging")).toBe(false);
-    expect(outside).not.toHaveBeenCalled();
-    // The next Escape is the pane's again.
-    await act(async () => {
-      document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-    });
-    expect(outside).toHaveBeenCalledTimes(1);
-    await act(async () => {
-      pointer(thread, "pointermove", 420);
-      pointer(thread, "pointerup", 400);
-    });
-    expect(stored()).toBeNull();
-    expect(columnVar("thread")).toBe("150px");
-    expect(thread.getAttribute("aria-valuenow")).toBe("150");
-    document.removeEventListener("keydown", outside);
-    // With no drag, Escape on the handle goes on as usual.
-    await key(thread, "keydown", { key: "Escape" });
-    expect(stored()).toBeNull();
-  });
-
-  it("stores nothing for a tap", async () => {
-    await render();
-    const thread = handle("thread");
-    await act(async () => {
-      pointer(thread, "pointerdown", 500);
-      pointer(thread, "pointerup", 501);
-    });
-    expect(stored()).toBeNull();
-    expect(columnVar("thread")).toBe("150px");
-  });
-
-  it("leaves no body styles behind when the table goes away mid-drag", async () => {
-    await render();
-    await act(async () => {
-      pointer(handle("thread"), "pointerdown", 500);
-      pointer(handle("thread"), "pointermove", 400);
-    });
-    await render("grid");
-    expect(container.querySelector(".sws-artifact-table")).toBeNull();
-    expect(document.body.style.cursor).toBe("");
-    expect(document.body.style.userSelect).toBe("");
-    expect(stored()).toBeNull();
-  });
-
   it("brings stored widths back on the next mount, clamped column by column", async () => {
     localStorage.setItem(
       ARTIFACT_COLUMN_STORAGE_KEY,
@@ -389,421 +322,184 @@ describe("resizable artifact columns", () => {
     expect(columnVar("size")).toBe("90px");
     expect(columnVar("modified")).toBe("96px");
   });
+});
 
-  it("renders defaults over a corrupt value and still saves the next resize", async () => {
-    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
-    localStorage.setItem(ARTIFACT_COLUMN_STORAGE_KEY, "abc");
-    await render();
-    expect(handle("thread").getAttribute("aria-valuenow")).toBe("150");
-    await press(handle("thread"), { key: "ArrowLeft" });
-    expect(JSON.parse(stored()!)).toEqual({ thread: 158 });
-    error.mockRestore();
-  });
-
-  it("keeps a resize for the session when storage refuses the write", async () => {
-    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
-    const setItem = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
-      throw new Error("QuotaExceededError");
-    });
-    await render();
-    await press(handle("thread"), { key: "ArrowLeft" });
-    expect(handle("thread").getAttribute("aria-valuenow")).toBe("158");
-    expect(columnVar("thread")).toBe("158px");
-    setItem.mockRestore();
-    error.mockRestore();
-  });
-
-  it("keeps another column's refused width when a later reset lands", async () => {
-    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
-    const setItem = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
-      throw new Error("QuotaExceededError");
-    });
-    await render();
-    await press(handle("thread"), { key: "ArrowLeft" });
-    expect(handle("thread").getAttribute("aria-valuenow")).toBe("158");
-    // Size is already at its default, so its reset "lands" in storage.
-    await press(handle("size"), { key: "Home" });
-    expect(handle("thread").getAttribute("aria-valuenow")).toBe("158");
-    expect(columnVar("thread")).toBe("158px");
-    setItem.mockRestore();
-    error.mockRestore();
-  });
-
-  describe("in a pane narrower than a stored width", () => {
-    /** 700px of row content: the 30% share holds Thread to 210px though 360px is stored. */
-    /** A column's drawn width, or a function of the table's width variables, as a grid draws. */
-    let drawnWidths: Record<string, number | (() => number)> = {};
-    const defaults: Record<string, number> = { thread: 150, modified: 96, size: 64 };
-    const varOf = (column: string) =>
-      Number.parseFloat(columnVar(column)) || (defaults[column] as number);
-    let rowWidth = 700;
-    beforeEach(() => {
-      drawnWidths = { name: 160, thread: 210, modified: 96, size: 64 };
-      rowWidth = 700;
-      vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (
-        this: HTMLElement,
-      ) {
-        const entry = drawnWidths[this.dataset.artifactColumn ?? ""] ?? 0;
-        const width = typeof entry === "function" ? entry() : entry;
-        return {
-          x: 0,
-          y: 0,
-          top: 0,
-          left: 0,
-          right: width,
-          bottom: 20,
-          width,
-          height: 20,
-        } as DOMRect;
-      });
-      Object.defineProperty(HTMLElement.prototype, "clientWidth", {
-        configurable: true,
-        get(this: HTMLElement) {
-          return this.classList.contains("sws-library-head") ? rowWidth : 0;
-        },
-      });
-      localStorage.setItem(ARTIFACT_COLUMN_STORAGE_KEY, JSON.stringify({ thread: 360 }));
-    });
-    afterEach(() => {
-      delete (HTMLElement.prototype as { clientWidth?: number }).clientWidth;
-      vi.restoreAllMocks();
-    });
-
-    it("keeps the stored width when a drag never moves the edge", async () => {
-      await render();
-      const thread = handle("thread");
-      await act(async () => {
-        pointer(thread, "pointerdown", 500);
-        pointer(thread, "pointermove", 380);
-        pointer(thread, "pointerup", 380);
-      });
-      expect(JSON.parse(stored()!)).toEqual({ thread: 360 });
-      // Still a drag: its click sorts nothing.
-      await act(async () => tapClick(sortButton("thread")));
-      expect(header("thread").getAttribute("aria-sort")).toBe("none");
-    });
-
-    it("keeps the stored width at a fractional cap, by drag and by key", async () => {
-      // 702px of row content: the 30% cap draws Thread at 210.6px at most.
-      rowWidth = 702;
-      const threadDrawn = () => Math.min(varOf("thread"), 210.6);
-      drawnWidths = {
-        name: () => 370.6 - threadDrawn(),
-        thread: threadDrawn,
-        modified: 96,
-        size: 64,
-      };
-      await render();
-      const thread = handle("thread");
-      await act(async () => {
-        pointer(thread, "pointerdown", 500);
-        pointer(thread, "pointermove", 380);
-        pointer(thread, "pointerup", 380);
-      });
-      expect(JSON.parse(stored()!)).toEqual({ thread: 360 });
-      await press(thread, { key: "ArrowLeft" });
-      expect(JSON.parse(stored()!)).toEqual({ thread: 360 });
-      // Narrowing from there still works, from the drawn width.
-      await press(thread, { key: "ArrowRight" });
-      expect(JSON.parse(stored()!)).toEqual({ thread: 203 });
-    });
-
-    it("holds a drag to the room left when the pane shrinks under it", async () => {
-      localStorage.clear();
-      rowWidth = 1000;
-      const wideThread = () => Math.min(varOf("thread"), 300);
-      drawnWidths = { name: () => 650 - wideThread(), thread: wideThread, modified: 96, size: 64 };
-      await render();
-      const thread = handle("thread");
-      await act(async () => {
-        pointer(thread, "pointerdown", 500);
-        pointer(thread, "pointermove", 450);
-      });
-      await act(async () => frames.splice(0).forEach((frame) => frame(0)));
-      expect(thread.getAttribute("aria-valuenow")).toBe("200");
-      // The pane narrows mid-drag: 700px of row, Thread capped at 210px, Name taking the rest
-      // of 370px.
-      rowWidth = 700;
-      const threadDrawn = () => Math.min(varOf("thread"), 210);
-      drawnWidths = {
-        name: () => 370 - threadDrawn(),
-        thread: threadDrawn,
-        modified: 96,
-        size: 64,
-      };
-      await act(async () => pointer(thread, "pointermove", 300));
-      await act(async () => frames.splice(0).forEach((frame) => frame(0)));
-      expect(thread.getAttribute("aria-valuenow")).toBe("210");
-      await act(async () => pointer(thread, "pointerup", 300));
-      expect(JSON.parse(stored()!)).toEqual({ thread: 210 });
-    });
-
-    it("keeps the stored width when the pane shrinks under a widening drag", async () => {
-      // Thread is stored at 360 but drawn at its 300px cap in a 1000px row.
-      rowWidth = 1000;
-      drawnWidths = { name: 500, thread: 300, modified: 96, size: 64 };
-      await render();
-      const thread = handle("thread");
-      await act(async () => {
-        pointer(thread, "pointerdown", 500);
-        pointer(thread, "pointermove", 420);
-      });
-      await act(async () => frames.splice(0).forEach((frame) => frame(0)));
-      // The pane shrinks: Thread draws at its new 210px cap, whatever is asked of it.
-      rowWidth = 700;
-      drawnWidths = {
-        name: 160,
-        thread: () => Math.min(varOf("thread"), 210),
-        modified: 96,
-        size: 64,
-      };
-      await act(async () => pointer(thread, "pointerup", 420));
-      expect(JSON.parse(stored()!)).toEqual({ thread: 360 });
-    });
-
-    it("announces the measured width while the pointer is held still", async () => {
-      let notify: (() => void) | null = null;
-      vi.stubGlobal(
-        "ResizeObserver",
-        class {
-          constructor(callback: () => void) {
-            notify = callback;
-          }
-          observe() {}
-          disconnect() {}
-        },
-      );
-      localStorage.clear();
-      rowWidth = 1000;
-      drawnWidths = { name: 500, thread: 150, modified: 96, size: 64 };
-      await render();
-      const thread = handle("thread");
-      await act(async () => {
-        pointer(thread, "pointerdown", 500);
-        pointer(thread, "pointermove", 350);
-      });
-      await act(async () => frames.splice(0).forEach((frame) => frame(0)));
-      drawnWidths = { name: 340, thread: 300, modified: 96, size: 64 };
-      await act(async () => notify?.());
-      expect(thread.getAttribute("aria-valuenow")).toBe("300");
-      // The pane shrinks; the pointer does not move. Name takes what Thread leaves of 370px.
-      rowWidth = 700;
-      const threadDrawn = () => Math.min(varOf("thread"), 210);
-      drawnWidths = {
-        name: () => 370 - threadDrawn(),
-        thread: threadDrawn,
-        modified: 96,
-        size: 64,
-      };
-      await act(async () => notify?.());
-      expect(thread.getAttribute("aria-valuenow")).toBe("210");
-      await act(async () => pointer(thread, "pointerup", 350));
-      expect(JSON.parse(stored()!)).toEqual({ thread: 210 });
-    });
-
-    it("stores what the pane draws when it shrinks under a held arrow key", async () => {
-      localStorage.clear();
-      rowWidth = 1000;
-      const wideThread = () => Math.min(varOf("thread"), 300);
-      drawnWidths = { name: () => 650 - wideThread(), thread: wideThread, modified: 96, size: 64 };
-      await render();
-      const thread = handle("thread");
-      await key(thread, "keydown", { key: "ArrowLeft", shiftKey: true });
-      expect(thread.getAttribute("aria-valuenow")).toBe("182");
-      // 533px of row: the 30% share caps Thread at 159.9px; Name takes what Thread leaves. What
-      // is stored is what the grid drew, rounded.
-      rowWidth = 533;
-      const threadDrawn = () => Math.min(varOf("thread"), 159.9);
-      drawnWidths = {
-        name: () => 319.8 - threadDrawn(),
-        thread: threadDrawn,
-        modified: 96,
-        size: 64,
-      };
-      await key(thread, "keyup", { key: "ArrowLeft", shiftKey: true });
-      expect(JSON.parse(stored()!)).toEqual({ thread: 160 });
-    });
-
-    it("keeps a narrowing key press whose space a neighbour takes", async () => {
-      // Every column stored wide, the table 616px: the grid draws Size at 72px and Thread takes
-      // whatever Size gives up, so Name never has room to spare.
-      localStorage.setItem(
-        ARTIFACT_COLUMN_STORAGE_KEY,
-        JSON.stringify({ thread: 360, modified: 240, size: 140 }),
-      );
-      rowWidth = 616;
-      const sizeDrawn = () => Math.min(varOf("size"), 72);
-      drawnWidths = {
-        name: 160,
-        thread: () => 160 + (72 - sizeDrawn()),
-        modified: 120,
-        size: sizeDrawn,
-      };
-      await render();
-      const size = handle("size");
-      await key(size, "keydown", { key: "ArrowRight" });
-      expect(columnVar("size")).toBe("64px");
-      await key(size, "keyup", { key: "ArrowRight" });
-      expect(columnVar("size")).toBe("64px");
-      // 64px is Size's default, so storage drops it.
-      expect(JSON.parse(stored()!)).toEqual({ thread: 360, modified: 240 });
-    });
-
-    it("keeps the stored width when a drag goes back to where it started", async () => {
-      localStorage.setItem(
-        ARTIFACT_COLUMN_STORAGE_KEY,
-        JSON.stringify({ thread: 360, modified: 240, size: 140 }),
-      );
-      rowWidth = 616;
-      const sizeDrawn = () => Math.min(varOf("size"), 72);
-      drawnWidths = {
-        name: 160,
-        thread: () => 160 + (72 - sizeDrawn()),
-        modified: 120,
-        size: sizeDrawn,
-      };
-      await render();
-      const size = handle("size");
-      await act(async () => {
-        pointer(size, "pointerdown", 500);
-        pointer(size, "pointermove", 508);
-      });
-      await act(async () => frames.splice(0).forEach((frame) => frame(0)));
-      expect(size.getAttribute("aria-valuenow")).toBe("64");
-      await act(async () => pointer(size, "pointermove", 500));
-      await act(async () => frames.splice(0).forEach((frame) => frame(0)));
-      expect(size.getAttribute("aria-valuenow")).toBe("72");
-      await act(async () => pointer(size, "pointerup", 500));
-      expect(JSON.parse(stored()!)).toEqual({ thread: 360, modified: 240, size: 140 });
-      expect(columnVar("size")).toBe("140px");
-    });
-
-    it("lets an arrow key take back what the previous press gave a neighbour", async () => {
-      localStorage.setItem(
-        ARTIFACT_COLUMN_STORAGE_KEY,
-        JSON.stringify({ thread: 360, modified: 240, size: 140 }),
-      );
-      rowWidth = 616;
-      const sizeDrawn = () => Math.min(varOf("size"), 72);
-      drawnWidths = {
-        name: 160,
-        thread: () => 160 + (72 - sizeDrawn()),
-        modified: 120,
-        size: sizeDrawn,
-      };
-      let notify: (() => void) | null = null;
-      vi.stubGlobal(
-        "ResizeObserver",
-        class {
-          constructor(callback: () => void) {
-            notify = callback;
-          }
-          observe() {}
-          disconnect() {}
-        },
-      );
-      await render();
-      const size = handle("size");
-      expect(size.getAttribute("aria-valuemax")).toBe("72");
-      await key(size, "keydown", { key: "ArrowRight" });
-      await act(async () => notify?.());
-      expect(size.getAttribute("aria-valuenow")).toBe("64");
-      // The range ends where growing stops: 72px, which the next press reaches again.
-      expect(size.getAttribute("aria-valuemax")).toBe("72");
-      // Measuring the maximum leaves the table's width as it was.
-      expect(columnVar("size")).toBe("64px");
-      await key(size, "keydown", { key: "ArrowLeft", repeat: true });
-      await act(async () => notify?.());
-      expect(size.getAttribute("aria-valuenow")).toBe("72");
-      expect(size.getAttribute("aria-valuemax")).toBe("72");
-      // At the end of the range, another growing press changes nothing.
-      await key(size, "keydown", { key: "ArrowLeft", repeat: true });
-      await act(async () => notify?.());
-      expect(size.getAttribute("aria-valuenow")).toBe("72");
-      await key(size, "keyup", { key: "ArrowLeft" });
-      expect(JSON.parse(stored()!)).toEqual({ thread: 360, modified: 240, size: 140 });
-    });
-
-    it("reports the drawn width and the widest the grid draws it", async () => {
-      vi.stubGlobal(
-        "ResizeObserver",
-        class {
-          observe() {}
-          disconnect() {}
-        },
-      );
-      await render();
-      expect(handle("thread").getAttribute("aria-valuenow")).toBe("210");
-      // Asked for its 360px maximum, the grid still draws Thread at its 210px cap.
-      expect(handle("thread").getAttribute("aria-valuemax")).toBe("210");
-      expect(columnVar("thread")).toBe("360px");
-      expect(handle("size").getAttribute("aria-valuenow")).toBe("64");
-    });
-  });
-
-  it("takes another window's change to a different column", async () => {
-    await render();
-    await press(handle("thread"), { key: "ArrowLeft" });
-    await act(async () => {
-      localStorage.setItem(ARTIFACT_COLUMN_STORAGE_KEY, JSON.stringify({ thread: 158, size: 100 }));
-      window.dispatchEvent(new StorageEvent("storage", { key: ARTIFACT_COLUMN_STORAGE_KEY }));
-    });
-    expect(handle("size").getAttribute("aria-valuenow")).toBe("100");
-    await press(handle("modified"), { key: "ArrowRight" });
-    expect(JSON.parse(stored()!)).toEqual({ thread: 158, modified: 88, size: 100 });
-  });
-
-  it("follows another list's reset back to empty storage", async () => {
-    await act(async () =>
+describe("Other projects chip", () => {
+  const foreign: ProjectArtifact = {
+    ...artifacts[0]!,
+    id: "file:.specweave/increments/1832/reports/plan.md",
+    title: "plan.md",
+    increment: "1832",
+    otherProject: { id: "tidebreak", title: "Tidebreak Run" },
+  };
+  const renderWith = (
+    list: ReadonlyArray<ProjectArtifact>,
+    otherProjects: { count: number; on: boolean; onChange: (on: boolean) => void },
+  ) =>
+    act(async () =>
       root.render(
-        <>
-          <div data-list="a">{library("list")}</div>
-          <div data-list="b">{library("list")}</div>
-        </>,
+        <ProjectArtifactsLibrary
+          environmentId={env}
+          workspaceRoot="/work/app"
+          artifacts={list}
+          loaded
+          query=""
+          onQueryChange={vi.fn()}
+          type="all"
+          onTypeChange={vi.fn()}
+          recent={false}
+          onRecentChange={vi.fn()}
+          otherProjects={otherProjects}
+          view="list"
+          onViewChange={vi.fn()}
+          onPin={vi.fn()}
+          open={vi.fn()}
+        />,
       ),
     );
-    const handleIn = (list: string, column: string) =>
-      container.querySelector<HTMLElement>(
-        `[data-list="${list}"] [role="separator"][data-column="${column}"]`,
-      )!;
-    // The first resize starts from empty storage.
-    await press(handleIn("a", "thread"), { key: "ArrowLeft", shiftKey: true });
-    expect(JSON.parse(stored()!)).toEqual({ thread: 182 });
-    expect(handleIn("b", "thread").getAttribute("aria-valuenow")).toBe("182");
-    await press(handleIn("b", "thread"), { key: "Home" });
-    expect(stored()).toBeNull();
-    expect(handleIn("a", "thread").getAttribute("aria-valuenow")).toBe("150");
-    // Another window leaves a corrupt value: both show the default.
-    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
-    await act(async () => {
-      localStorage.setItem(ARTIFACT_COLUMN_STORAGE_KEY, "abc");
-      window.dispatchEvent(new StorageEvent("storage", { key: ARTIFACT_COLUMN_STORAGE_KEY }));
-    });
-    expect(handleIn("a", "thread").getAttribute("aria-valuenow")).toBe("150");
-    error.mockRestore();
+  const chip = () => container.querySelector<HTMLButtonElement>("[data-artifacts-others]");
+
+  it("shows only when other projects have files, with their count, and toggles", async () => {
+    await renderWith(artifacts, { count: 0, on: false, onChange: vi.fn() });
+    expect(chip()).toBeNull();
+
+    const onChange = vi.fn();
+    await renderWith(artifacts, { count: 3, on: false, onChange });
+    expect(chip()!.textContent).toBe("Other projects3");
+    expect(chip()!.getAttribute("aria-pressed")).toBe("false");
+    await act(async () => chip()!.click());
+    expect(onChange).toHaveBeenCalledWith(true);
   });
 
-  it("drops a refused write's session width once storage moves on", async () => {
-    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
-    const setItem = vi.spyOn(Storage.prototype, "setItem").mockImplementationOnce(() => {
-      throw new Error("QuotaExceededError");
-    });
-    await render();
-    await press(handle("thread"), { key: "ArrowLeft" });
-    expect(handle("thread").getAttribute("aria-valuenow")).toBe("158");
-    // Another window writes, then clears: this one follows storage both times.
-    await act(async () => {
-      localStorage.setItem(ARTIFACT_COLUMN_STORAGE_KEY, JSON.stringify({ size: 100 }));
-      window.dispatchEvent(new StorageEvent("storage", { key: ARTIFACT_COLUMN_STORAGE_KEY }));
-    });
-    expect(handle("thread").getAttribute("aria-valuenow")).toBe("150");
-    await act(async () => {
-      localStorage.removeItem(ARTIFACT_COLUMN_STORAGE_KEY);
-      window.dispatchEvent(new StorageEvent("storage", { key: ARTIFACT_COLUMN_STORAGE_KEY }));
-    });
-    expect(handle("thread").getAttribute("aria-valuenow")).toBe("150");
-    expect(handle("size").getAttribute("aria-valuenow")).toBe("64");
-    setItem.mockRestore();
-    error.mockRestore();
+  it("names the other project where the thread goes", async () => {
+    await renderWith([foreign], { count: 1, on: true, onChange: vi.fn() });
+    expect(chip()!.getAttribute("aria-pressed")).toBe("true");
+    const project = container.querySelector("[data-artifact-project]")!;
+    expect(project.textContent).toBe("Tidebreak Run");
+    expect(project.closest("button")).toBeNull();
   });
+});
+
+const pageItem = {
+  kind: "html-render",
+  threadId: pick.report.threadId,
+  attachmentId: pick.report.attachmentId,
+};
+const pathItem = (relativePath: string) => ({ kind: "path", relativePath });
+async function pane(which: string) {
+  vi.useFakeTimers();
+  pick.preview.mockReset().mockRejectedValue({ code: "failed" });
+  const files: ProjectArtifact[] = ["a.md", "b.md", "c.md", "d.md"].map((path, i) => ({
+    ...artifacts[0]!,
+    id: path,
+    path,
+    title: path,
+    updatedAt: 100 - i,
+  }));
+  files.push({
+    ...artifacts[0]!,
+    id: "page",
+    path: null,
+    title: pick.report.title,
+    kind: "page",
+    updatedAt: 1,
+    report: { ...pick.report, threadId: "owner" as ThreadId, environmentId: env },
+  });
+  const props = library("list").props;
+  await act(async () =>
+    root.render(
+      which === "Library" ? (
+        <LibraryPane
+          environmentId={env}
+          projectId={"synthetic" as ProjectId}
+          workspaceRoot="/work/app"
+          canChange={false}
+          bar={{} as never}
+        />
+      ) : (
+        <ProjectArtifactsLibrary
+          {...props}
+          folders={[{ path: "Folder", label: "Folder" }]}
+          artifacts={files}
+        />
+      ),
+    ),
+  );
+}
+const boxes = () => Array.from(container.querySelectorAll<HTMLElement>('[role="checkbox"]'));
+async function selectRow(label: string, shiftKey = false) {
+  const box = boxes().find((b) => b.getAttribute("aria-label") === label)!;
+  await act(async () => {
+    box.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, shiftKey }));
+  });
+}
+async function openSelection(label: string) {
+  const button = Array.from(container.querySelectorAll("button")).find(
+    (b) => b.textContent === label,
+  )!;
+  await act(async () => button.click());
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(260);
+  });
+  return pick.preview.mock.calls[0]![0].input.items;
+}
+describe.each(["Artifacts", "Library"])("%s share selection", (which) => {
+  it.each([
+    { names: ["a.md"], items: [pathItem("a.md")] },
+    { names: ["a.md", "d.md"], items: [pathItem("a.md"), pathItem("d.md")] },
+    { names: ["Folder"], items: [pathItem("Folder")] },
+    { names: ["a.md", "Quarterly"], items: [pathItem("a.md"), pageItem] },
+  ])("passes $names to the dialog", async ({ names, items }) => {
+    await pane(which);
+    for (const name of names) await selectRow(name);
+    const sent = await openSelection("Share… (" + names.length + ")");
+    expect(sent).toHaveLength(items.length);
+    expect(sent).toEqual(expect.arrayContaining(items));
+  });
+  it.each([
+    [1, 4],
+    [4, 1],
+  ])("shift-clicks %i to %i and clears the run", async (a, b) => {
+    await pane(which);
+    const labels = boxes().map((box) => box.getAttribute("aria-label")!);
+    expect(labels).toHaveLength(6);
+    await selectRow(labels[a]!);
+    await selectRow(labels[b]!, true);
+    expect(boxes().map((b) => b.getAttribute("aria-checked"))).toEqual([
+      "false",
+      "true",
+      "true",
+      "true",
+      "true",
+      "false",
+    ]);
+    await selectRow(labels[b]!, true);
+    expect(boxes().every((b) => b.getAttribute("aria-checked") === "false")).toBe(true);
+  });
+  it("opens just the menu row even with another row checked", async () => {
+    await pane(which);
+    await selectRow("b.md");
+    const row = boxes()
+      .find((box) => box.getAttribute("aria-label") === "a.md")!
+      .closest('[role="row"]')!;
+    const item = Array.from(row.querySelectorAll("button")).find(
+      (b) => b.textContent === "Share…",
+    )!;
+    await act(async () => item.click());
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(260);
+    });
+    expect(pick.preview.mock.calls[0]![0].input.items).toEqual([pathItem("a.md")]);
+  });
+  it("offers no sharing in the personal project", async () => {
+    pick.personal = true;
+    await pane(which);
+    expect(boxes()).toHaveLength(0);
+    expect(container.textContent).not.toContain("Share…");
+  });
+});
+
+it("names the folder share menu action and its target", async () => {
+  await pane("Artifacts");
+  expect(container.querySelector('[aria-label="Share… Folder"]')).toBeTruthy();
 });

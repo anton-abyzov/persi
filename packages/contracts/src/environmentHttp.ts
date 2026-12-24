@@ -21,6 +21,8 @@ import {
   StudioFleetTailscaleSignInInput,
   StudioFleetTailscaleSignInResult,
   StudioFleetTailscaleStatus,
+  StudioFleetRemoteWorkerDismissInput,
+  StudioFleetRemoteWorkerDismissResult,
   StudioFleetRemoteWorkersResult,
   StudioFleetWorkersAccountJoinInput,
   StudioFleetWorkersAllowInput,
@@ -67,6 +69,7 @@ import {
 } from "./deviceSignIn.ts";
 import {
   ConnectDevicesApproveInput,
+  ConnectDevicesApproveOnFleetMachineInput,
   ConnectDevicesApproveResult,
   ConnectDevicesDenyInput,
   ConnectDevicesDenyResult,
@@ -314,7 +317,7 @@ export class EnvironmentAuthInvalidError extends Schema.TaggedError<EnvironmentA
   override get message(): string {
     if (this.teamRulesMessage !== undefined) return this.teamRulesMessage;
     return this.reason === "device_reapproval_required"
-      ? "Approve this device again in SpecWithCode. Create a new pairing code on the receiving machine and sign in again."
+      ? "Approve this device again in Persi. Create a new pairing code on the receiving machine and sign in again."
       : `The environment rejected this client's credentials (${this.reason}).`;
   }
 }
@@ -717,7 +720,7 @@ export const AuthClientSessionRevokeResult = Schema.Struct({
   /** Revoked on this machine. Kept under this name for older clients. */
   revoked: Schema.Boolean,
   /**
-   * For a SpecWithCode Connect phone (1690): `removed` from the account, so
+   * For a Persi Connect phone (1690): `removed` from the account, so
    * every other machine ends its access too; `pending`, kept on this machine
    * and retried until the account records it; `none`, nothing to remove
    * account-wide (not a phone, or this machine is not linked).
@@ -918,6 +921,15 @@ const EnvironmentOrchestrationThreadBoundedSnapshotQuery = Schema.Struct({
   boundLongTurns: Schema.optionalKey(Schema.Literal("1")),
 });
 
+/**
+ * `compact=1` omits historical idle nested subagents and stale or non-essential
+ * shell fields that open threads hydrate on demand from their projection. Older
+ * servers ignore the parameter.
+ */
+const EnvironmentOrchestrationShellSnapshotQuery = Schema.Struct({
+  compact: Schema.optionalKey(Schema.Literal("1")),
+});
+
 const EnvironmentOrchestrationThreadHistoryErrors = [
   EnvironmentRequestInvalidError,
   EnvironmentScopeRequiredError,
@@ -929,6 +941,7 @@ class EnvironmentOrchestrationHttpApi extends HttpApiGroup.make("orchestration")
   .add(
     HttpApiEndpoint.get("shellSnapshot", "/api/orchestration/shell", {
       headers: OrchestrationProtocolHeaders,
+      query: EnvironmentOrchestrationShellSnapshotQuery,
       success: OrchestrationV2ShellSnapshot,
       error: EnvironmentOrchestrationSnapshotErrors,
     }).middleware(EnvironmentAuthenticatedAuth),
@@ -1253,6 +1266,20 @@ class EnvironmentStudioFleetHttpApi extends HttpApiGroup.make("studioFleet")
     }).middleware(EnvironmentAuthenticatedAuth),
   )
   .add(
+    /** The owner's app approves its own device code on a headless fleet machine (1724). */
+    HttpApiEndpoint.post("approveDeviceOnFleetMachine", "/api/studio/fleet/devices/approve", {
+      headers: OptionalBearerHeaders,
+      payload: ConnectDevicesApproveOnFleetMachineInput,
+      success: ConnectDevicesApproveResult,
+      error: [
+        ...EnvironmentScopedOperationErrors,
+        EnvironmentHttpBadRequestError,
+        EnvironmentHttpForbiddenError,
+        EnvironmentHttpInternalServerError,
+      ],
+    }).middleware(EnvironmentAuthenticatedAuth),
+  )
+  .add(
     /**
      * A coordinator's management token adds that coordinator to this
      * machine's fleet from its own invitation line and allows its workers.
@@ -1271,7 +1298,7 @@ class EnvironmentStudioFleetHttpApi extends HttpApiGroup.make("studioFleet")
   )
   .add(
     /**
-     * A sign-in through this account's SpecWithCode Connect hands over another
+     * A sign-in through this account's Persi Connect hands over another
      * machine's invitation line: this machine adds it and allows its workers.
      */
     HttpApiEndpoint.post("accountJoinFleetWorkers", "/api/studio/fleet/workers/account-join", {
@@ -1421,6 +1448,19 @@ class EnvironmentStudioFleetHttpApi extends HttpApiGroup.make("studioFleet")
       query: StudioFleetRemoteWorkersQuery,
       success: StudioFleetRemoteWorkersResult,
       error: [...EnvironmentScopedOperationErrors, EnvironmentHttpInternalServerError],
+    }).middleware(EnvironmentAuthenticatedAuth),
+  )
+  .add(
+    HttpApiEndpoint.post("dismissRemoteWorker", "/api/studio/fleet/remote-workers/dismiss", {
+      headers: OptionalBearerHeaders,
+      payload: StudioFleetRemoteWorkerDismissInput,
+      success: StudioFleetRemoteWorkerDismissResult,
+      error: [
+        ...EnvironmentScopedOperationErrors,
+        EnvironmentHttpBadRequestError,
+        EnvironmentHttpForbiddenError,
+        EnvironmentHttpInternalServerError,
+      ],
     }).middleware(EnvironmentAuthenticatedAuth),
   )
   .add(

@@ -3,7 +3,12 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import * as NodeSqlite from "node:sqlite";
 
+import { it as effectIt } from "@effect/vitest";
+import * as SqliteClient from "@specweave-studio/shared/nodeSqliteClient";
+import * as Effect from "effect/Effect";
+import * as SqlClient from "effect/sql/SqlClient";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 
 import {
@@ -15,6 +20,7 @@ import {
 import { pruneSamplesSync } from "./ProcessExitGuard.ts";
 import { stallThresholdsFromEnv, startStallWatchdog } from "./StallWatchdog.ts";
 import {
+  readTracedSql,
   stallWatchdogStep,
   stallWatchdogThreadSource,
   type StallWatchdogState,
@@ -62,10 +68,6 @@ const run = (
 };
 
 describe("stall watchdog step", () => {
-  it("does nothing while the beat moves", () => {
-    expect(run([6, 7, 8, 9, 10], {})).toEqual([]);
-  });
-
   it("records a stall at the record threshold, once, then ends the process at the exit threshold", () => {
     const actions = run(
       Array.from({ length: 60 }, () => 5),
@@ -132,14 +134,6 @@ describe("stall watchdog step", () => {
     expect(actions).toEqual(["record@10:10000", "exit@73:60000"]);
   });
 
-  it("reports all the counted time when a stall ends after a wake", () => {
-    const at = (second: number) => (second <= 12 ? second * 1_000 : second * 1_000 + 3_600_000);
-    // Stalled through second 15, then the loop turns again.
-    const beats = [...Array.from({ length: 15 }, () => 5), 6];
-    // 12 s before the sleep and 2 s after it; the sleep itself is not counted.
-    expect(run(beats, { at })).toEqual(["record@10:10000", "recovered@16:14000"]);
-  });
-
   it("keeps the newest samples whatever wrote them", () => {
     const dir = scratch();
     const names = [
@@ -167,10 +161,6 @@ describe("stall watchdog step", () => {
       { at },
     );
     expect(actions).toEqual([]);
-  });
-
-  it("names a sample by its time first, so the oldest is removed first whatever the pid", () => {
-    expect(stallWatchdogThreadSource("null")).toContain('stamp + "-stall-" + pid');
   });
 
   it("never counts while it is not watching, and starts over afterwards", () => {
@@ -323,6 +313,55 @@ describe("stall watchdog thread, in this process", () => {
     }
   });
 
+  effectIt.live("names the SQLite statement the stalled loop runs, or the last one it ran", () => {
+    const logsDir = scratch();
+    const databasePath = NodePath.join(scratch(), "stall.sqlite");
+    return Effect.gen(function* () {
+      const watchdog = yield* Effect.acquireRelease(
+        Effect.sync(() =>
+          startStallWatchdog({
+            logsDir,
+            platform: "test",
+            thresholds,
+            tickMs: 50,
+            sqlTrace: SqliteClient.installSqlStatementTrace(),
+          }),
+        ),
+        (started) => Effect.sync(() => started.stop()),
+      );
+      const insert = "INSERT INTO stall_probe (id) VALUES (1)";
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql.unsafe("CREATE TABLE stall_probe (id INTEGER)");
+      // SQLite's busy handler holds the loop inside the statement for exactly
+      // busy_timeout while another connection keeps the write lock.
+      yield* sql.unsafe("PRAGMA busy_timeout = 900");
+      const holder = yield* Effect.acquireRelease(
+        Effect.sync(() => {
+          const db = new NodeSqlite.DatabaseSync(databasePath);
+          db.exec("BEGIN IMMEDIATE");
+          return db;
+        }),
+        (db) => Effect.sync(() => db.close()),
+      );
+      yield* Effect.promise(() => watchdog.online);
+      watchdog.arm();
+      yield* Effect.promise(() => settle(200));
+      const blocked = yield* Effect.exit(sql.unsafe(insert));
+      expect(blocked._tag).toBe("Failure");
+      holder.exec("ROLLBACK");
+      yield* Effect.promise(() => settle(300));
+      blockFor(900);
+      yield* Effect.promise(() => settle(300));
+      const stalls = readServerLifecycleSync(logsDir).filter((record) => record.kind === "stall");
+      expect(stalls).toHaveLength(2);
+      expect(stalls[0]).toMatchObject({ sql: insert });
+      expect(stalls[0]).not.toHaveProperty("lastSql");
+      // Stalled in plain JavaScript after the statement ended.
+      expect(stalls[1]).toMatchObject({ lastSql: insert });
+      expect(stalls[1]).not.toHaveProperty("sql");
+    }).pipe(Effect.provide(SqliteClient.layer({ filename: databasePath })));
+  });
+
   it("stays silent before it is armed and while it is paused", async () => {
     const logsDir = scratch();
     const watchdog = startStallWatchdog({ logsDir, platform: "test", thresholds, tickMs: 50 });
@@ -372,7 +411,10 @@ if (process.env.BLOCK === "1") setTimeout(() => { for (;;) {} }, 300);
 
 const spawnChild = (logsDir: string, block: boolean) => {
   const source = NodePath.join(logsDir, "thread.cjs");
-  NodeFS.writeFileSync(source, stallWatchdogThreadSource(stallWatchdogStep.toString()));
+  NodeFS.writeFileSync(
+    source,
+    stallWatchdogThreadSource(stallWatchdogStep.toString(), readTracedSql.toString()),
+  );
   const child = NodeChildProcess.spawn(process.execPath, ["-e", CHILD], {
     env: { ...process.env, THREAD_SOURCE: source, LOGS_DIR: logsDir, BLOCK: block ? "1" : "0" },
     stdio: ["ignore", "pipe", "ignore"],

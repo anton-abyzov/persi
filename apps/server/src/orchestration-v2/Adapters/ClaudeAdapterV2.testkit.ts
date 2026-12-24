@@ -382,7 +382,7 @@ function withoutDefaultWorkflowSettings(expected: unknown, actual: unknown): unk
 }
 
 /**
- * Recordings made before SpecWithCode kept Claude sessions from publishing
+ * Recordings made before Persi kept Claude sessions from publishing
  * provider-hosted documents (1320) lack those disallowed tools. Only that whole
  * set is tolerated against such a recording; any other list compares in full.
  * A replay therefore passes with or without the set; the adapter test "keeps
@@ -404,6 +404,30 @@ function withoutProviderHostedDocumentTools(expected: unknown, actual: unknown):
       rest.length === 0 && expectedTools === undefined
         ? others
         : { ...others, disallowedTools: rest },
+  };
+}
+
+/**
+ * Recordings made before Persi always said whether Claude Fast mode is on (2006)
+ * lack `fastMode`. Only an off is tolerated against such a recording; an on, or
+ * a recording that has the key, compares in full. claudeModelOptions.test.ts
+ * asserts the off is sent.
+ */
+function withoutFastModeOff(expected: unknown, actual: unknown): unknown {
+  const actualSettings = queryOpenSettings(actual);
+  if (actualSettings === undefined || actualSettings.fastMode !== false) return actual;
+  if (Object.hasOwn(queryOpenSettings(expected) ?? {}, "fastMode")) return actual;
+  const { fastMode: _fastMode, ...settings } = actualSettings;
+  const { settings: _settings, ...options } = Reflect.get(actual as object, "options") as Record<
+    string,
+    unknown
+  >;
+  return {
+    ...(actual as Record<string, unknown>),
+    options:
+      Object.keys(settings).length === 0 && queryOpenSettings(expected) === undefined
+        ? options
+        : { ...options, settings },
   };
 }
 
@@ -498,12 +522,31 @@ function isAgentSecretDenyRule(rule: string, paths: ReadonlyArray<string>): bool
 }
 
 /**
+ * The same stores in any extra account home (2005), which the adapter names with
+ * `*` under `<home>/accounts` for homes added after a session starts.
+ */
+function laterAccountHomePaths(paths: ReadonlyArray<string>): ReadonlyArray<string> {
+  return paths.flatMap((entry) => {
+    const home = /^(.*?)([\\/])userdata[\\/]secrets$/u.exec(entry);
+    if (home === null) return [];
+    const [, base, sep] = home;
+    return [
+      ["userdata", "secrets"],
+      ["userdata", "server-browser", "profiles"],
+      ["userdata", "providers", "antigravity"],
+      ["electron"],
+      ["studio-fleet.json"],
+    ].map((names) => [base, "accounts", "*", ...names].join(sep));
+  });
+}
+
+/**
  * Recordings are made without the credential-store deny settings the adapter
  * adds from the replay server's temp folders (`AgentProtectedPaths.ts`), so
  * their paths differ on every run. Only that exact shape is tolerated against a
  * recording that has no `permissions` or `sandbox`: `permissions.deny` alone,
- * every rule built from one of the `sandbox.filesystem.denyRead` paths, each
- * path with its `Read` rule, and `denyWrite` equal to `denyRead`. Anything
+ * every rule built from one of the `sandbox.filesystem.denyRead` paths or its
+ * extra account homes, each `denyRead` path with its `Read` rule, and `denyWrite` equal to `denyRead`. Anything
  * else, or a recording that has either key, compares in full.
  */
 function withoutAgentSecretDenySettings(expected: unknown, actual: unknown): unknown {
@@ -526,7 +569,8 @@ function withoutAgentSecretDenySettings(expected: unknown, actual: unknown): unk
   const deny = stringArray(Reflect.get(permissions, "deny"));
   if (denyRead === undefined || denyWrite === undefined || deny === undefined) return actual;
   if (denyRead.length === 0 || denyRead.join("\0") !== denyWrite.join("\0")) return actual;
-  if (!deny.every((rule) => isAgentSecretDenyRule(rule, denyRead))) return actual;
+  const known = [...denyRead, ...laterAccountHomePaths(denyRead)];
+  if (!deny.every((rule) => isAgentSecretDenyRule(rule, known))) return actual;
   if (!denyRead.every((entry) => deny.includes(`Read(${claudeRulePath(entry)})`))) return actual;
   const { settings: _settings, ...options } = Reflect.get(actual as object, "options") as Record<
     string,
@@ -1002,9 +1046,12 @@ function makeReplayQueryRunner(
             expected,
             withoutAgentSecretDenySettings(
               expected,
-              withoutProviderHostedDocumentTools(
+              withoutFastModeOff(
                 expected,
-                withoutReadOnlyToolSearch(expected, withoutPromptOfferUuid(actual)),
+                withoutProviderHostedDocumentTools(
+                  expected,
+                  withoutReadOnlyToolSearch(expected, withoutPromptOfferUuid(actual)),
+                ),
               ),
             ),
           ),

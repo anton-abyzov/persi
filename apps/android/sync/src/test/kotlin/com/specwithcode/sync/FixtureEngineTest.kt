@@ -35,13 +35,32 @@ class FixtureEngineTest {
         assertEquals(listOf("SpecWeave", "Verified Skill", "Docs site", "Recipe app"), model.projects.map { it.title })
         assertEquals(2, model.pinnedProjects.size)
         val specweave = model.projects.first()
+        // Working and Waiting are counted apart: a waiting thread is neither working nor idle.
         assertEquals(2, specweave.workingCount)
+        assertEquals(1, specweave.waitingCount)
         assertTrue(specweave.hasUnread)
         assertEquals(false, model.projects.firstOrNull { it.title == "Docs site" }?.machineOnline)
-        assertEquals(14, model.threadsByProject.values.sumOf { it.size })
+        assertEquals(16, model.threadsByProject.values.sumOf { it.size })
         assertEquals(10, model.recentThreads.size)
         assertEquals(true, model.recentThreads.firstOrNull()?.isPinned)
-        assertEquals(ThreadActivity.entries.toSet(), model.threadsByProject.values.flatten().map { it.activity }.toSet())
+        // The sample shows every group a phone list needs to look right, and the Failed fold.
+        val states = model.threadsByProject.values.flatten().map { it.state }.toSet()
+        assertTrue(
+            states.containsAll(setOf(CanonicalState.NeedsYou, CanonicalState.Working, CanonicalState.Waiting, CanonicalState.Failed, CanonicalState.Finished, CanonicalState.Resolved)),
+            "sample states: $states",
+        )
+        // SpecWeave's list in the shared order: a failure about 2 days old is a row, one about
+        // 12 days old waits behind "1 older".
+        val lines = ThreadListLayout.lines(ProjectThreadSections.of(model.threads(FixtureSample.specweave)), java.time.Instant.now(), query = "")
+        val sampleGroups = setOf(CanonicalGroup.NeedsYou, CanonicalGroup.Failed, CanonicalGroup.Working, CanonicalGroup.Waiting, CanonicalGroup.Finished, CanonicalGroup.Resolved)
+        assertEquals(
+            ThreadStatusGroups.ordered.map { it.group }.filter { it in sampleGroups },
+            lines.filterIsInstance<ThreadListLayout.Line.Heading>().map { it.group },
+        )
+        val failedRows = lines.filterIsInstance<ThreadListLayout.Line.Row>().filter { it.group == CanonicalGroup.Failed }.map { it.thread.ref.threadId }
+        assertEquals(listOf("t-flaky"), failedRows)
+        assertEquals("1 older", lines.filterIsInstance<ThreadListLayout.Line.OlderFailures>().single().label)
+        assertEquals(2, lines.filterIsInstance<ThreadListLayout.Line.Heading>().first { it.group == CanonicalGroup.Failed }.total)
         // Threads on the offline laptop show an unknown state, not idle.
         assertTrue(model.threads(FixtureSample.docs).all { it.isUnknown })
     }
@@ -130,13 +149,13 @@ class FixtureEngineTest {
         engine.send("First", target = target)
         engine.send("Second", target = target)
         assertEquals(1, session.queuedCount)
-        assertEquals(ThreadActivity.Working, model.thread(thread)?.activity)
+        assertEquals(CanonicalState.Working, model.thread(thread)?.state)
         engine.stop(target)
         assertFalse(session.isRunning)
         assertEquals(1, session.queuedCount)
         assertEquals(Kind.Notice("Stopped. 1 queued message is on hold."), session.rows.last().kind)
         assertTrue(session.rows.any { it.kind == Kind.User("Second", UserMessageState.Held) })
-        assertEquals(ThreadActivity.Idle, model.thread(thread)?.activity)
+        assertEquals(CanonicalState.Stopped, model.thread(thread)?.state)
     }
 
     @Test fun queuedMessagesShowTheirStateUntilTheyRun() = runTest {
@@ -199,9 +218,9 @@ class FixtureEngineTest {
         engine.respond("req-publish", target, ApprovalDecision.Approve)
         assertTrue(session.rows.any { it.kind == Kind.Approval("req-publish", "npm publish --tag next", resolved = true) })
         assertEquals(PlanProgress(4, 5), session.plan)
-        assertEquals(ThreadActivity.Working, model.thread(release)?.activity)
+        assertEquals(CanonicalState.Working, model.thread(release)?.state)
         advanceUntilIdle()
-        assertEquals(ThreadActivity.Idle, model.thread(release)?.activity)
+        assertEquals(CanonicalState.Finished, model.thread(release)?.state)
         assertFailsWith<FixtureFailure> { engine.respond("req-missing", target, ApprovalDecision.Deny) }
     }
 
@@ -215,8 +234,10 @@ class FixtureEngineTest {
         assertEquals("Deduplicate imports", model.thread(thread)?.title)
         engine.perform(ThreadAction.Resolve, thread)
         assertEquals(true, model.thread(thread)?.isResolved)
+        assertEquals(CanonicalState.Resolved, model.thread(thread)?.state)
         engine.perform(ThreadAction.Unresolve, thread)
         assertEquals(false, model.thread(thread)?.isResolved)
+        assertEquals(CanonicalState.Finished, model.thread(thread)?.state)
         engine.perform(ThreadAction.MarkUnread, thread)
         assertEquals(true, model.thread(thread)?.isUnread)
         engine.perform(ThreadAction.Delete, thread)
@@ -312,6 +333,19 @@ class FixtureEngineTest {
         assertEquals("Release 3.1 checklist", first.title)
     }
 
+    @Test fun launchTitlePreservesUnicodeAtTheLimitAndLeavesTheMessageIntact() = runTest {
+        val (model, engine) = make()
+        val prefix = "a".repeat(59)
+        val text = "$prefix🚀 launch\nSecond line"
+        val ref = engine.startThread(NewThreadRequest(FixtureSample.specweave, text))
+        assertEquals("$prefix…", model.thread(ref)?.title)
+        val session = model.session(ChatTarget.Thread(ref))
+        engine.open(session)
+        assertEquals(text, assertIs<Kind.User>(session.rows.first().kind).text)
+        assertEquals("a".repeat(58) + "🚀", initialThreadTitle("a".repeat(58) + "🚀"))
+        assertEquals("$prefix…", initialThreadTitle(prefix + "e\u0301 more"))
+    }
+
     @Test fun startThreadAddsAWorkingThreadWithItsMessage() = runTest {
         val (model, engine) = make()
         val choices = assertNotNull(model.value.modelChoices[studio])
@@ -319,7 +353,7 @@ class FixtureEngineTest {
         val ref = engine.startThread(NewThreadRequest(FixtureSample.specweave, "  Add a dark theme\nwith tokens ", choices.first(), RuntimeModeChoice.Auto))
         val thread = assertNotNull(model.thread(ref))
         assertEquals("Add a dark theme", thread.title)
-        assertEquals(ThreadActivity.Working, thread.activity)
+        assertEquals(CanonicalState.Working, thread.state)
         assertTrue(model.threads(FixtureSample.specweave).any { it.ref == ref })
         val session = model.session(ChatTarget.Thread(ref))
         engine.open(session)

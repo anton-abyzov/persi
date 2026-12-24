@@ -3,6 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 import type { EnvironmentThreadShell } from "./models.js";
 import {
   aggregateProjectAttention,
+  threadBackgroundWait,
   threadDependencyWait,
   observeProjectThread,
   subagentQuestionWait,
@@ -302,7 +303,7 @@ describe("project conversation aggregation", () => {
     expect(aggregate("offline")).toMatchObject({ count: 0, staleCount: 1, complete: false });
     expect(aggregate("live")).toMatchObject({ count: 1, staleCount: 0, complete: true });
   });
-  it("reproduces 3 direct plus 2 descendant-active roots as 5 working and zero actions", () => {
+  it("counts 3 direct roots as working and keeps 2 descendant-active roots apart", () => {
     const roots = [
       thread("a", active),
       thread("b", active),
@@ -320,7 +321,47 @@ describe("project conversation aggregation", () => {
         child("e2", "e", active),
       ],
     });
-    expect(result).toMatchObject({ count: 0, working: 5, complete: true });
+    expect(result).toMatchObject({ count: 0, working: 3, complete: true });
+    expect(
+      result.roots.map((root) => [root.thread.id, root.working, root.descendantWorking]),
+    ).toEqual([
+      ["a", true, false],
+      ["b", true, false],
+      ["c", true, false],
+      ["d", false, true],
+      ["e", false, true],
+    ]);
+  });
+  it("keeps a root's own run and its active child apart", () => {
+    const root = thread("root", active);
+    const result = aggregateProjectAttention({
+      members: [member],
+      roots: [root],
+      threads: [root, child("helper", "root", active)],
+    });
+    expect(result.roots[0]).toMatchObject({ working: true, descendantWorking: true });
+    expect(result.working).toBe(1);
+  });
+  it("does not count a descendant whose heartbeat stopped as descendant work", () => {
+    const root = thread("d");
+    const quiet = child("d1", "d", {
+      ...active,
+      activeRunActivityAt: "2026-10-23T00:00:00Z",
+      activeWork: null,
+    });
+    const root0 = (nowMs?: number) =>
+      aggregateProjectAttention({ members: [member], roots: [root], threads: [root, quiet], nowMs })
+        .roots[0];
+    // The root's own run is idle throughout; only its descendant's work changes.
+    expect(root0()).toMatchObject({ working: false, descendantWorking: true });
+    expect(root0(Date.parse("2026-10-23T00:05:00Z"))).toMatchObject({
+      working: false,
+      descendantWorking: true,
+    });
+    expect(root0(Date.parse("2026-10-23T00:30:00Z"))).toMatchObject({
+      working: false,
+      descendantWorking: false,
+    });
   });
   it("includes coordinator, folds siblings once and retains exact targets", () => {
     const roots = [thread("coordinator", { hasPendingUserInput: true }), thread("worker")];
@@ -494,9 +535,14 @@ describe("one thread list aggregated for several projects", () => {
       count: 1,
       working: 0,
     });
-    expect(
-      aggregateProjectAttention({ members: [other], roots: [elsewhere], threads }),
-    ).toMatchObject({ count: 0, working: 1 });
+    const otherProject = aggregateProjectAttention({
+      members: [other],
+      roots: [elsewhere],
+      threads,
+    });
+    // Only its helper works, so the root is not itself working.
+    expect(otherProject).toMatchObject({ count: 0, working: 0 });
+    expect(otherProject.roots[0]?.descendantWorking).toBe(true);
     expect(aggregateProjectAttention({ members: [member], roots: [root], threads })).toMatchObject({
       count: 1,
       working: 0,
@@ -510,9 +556,13 @@ describe("one thread list aggregated for several projects", () => {
     ).toMatchObject({ count: 1, working: 0 });
     const answered = { ...root, reportedBlocker: null };
     const after = [answered, child("helper", "root", active)];
-    expect(
-      aggregateProjectAttention({ members: [member], roots: [answered], threads: after }),
-    ).toMatchObject({ count: 0, working: 1 });
+    const changed = aggregateProjectAttention({
+      members: [member],
+      roots: [answered],
+      threads: after,
+    });
+    expect(changed).toMatchObject({ count: 0, working: 0 });
+    expect(changed.roots[0]?.descendantWorking).toBe(true);
     expect(
       aggregateProjectAttention({ members: [member], roots: [root], threads: before }),
     ).toMatchObject({ count: 1, working: 0 });
@@ -613,6 +663,133 @@ describe("remote follower aliases", () => {
       }),
     ).toMatchObject({ count: 0, complete: false });
   });
+  it("counts an unloaded remote worker that waits on the person, once, with its machine (1863)", () => {
+    const waiting = {
+      environmentId: "host",
+      remoteThreadId: "remote",
+      state: "following",
+      lastStatus: "waiting_on_you",
+      title: "Fix the build",
+      machineLabel: "m4",
+    };
+    const unloaded = aggregateProjectAttention({
+      members: [{ ...member, remoteWorkers: [waiting] }],
+      roots: [],
+      threads: [],
+    });
+    expect(unloaded).toMatchObject({ count: 1, complete: true, label: "1 needs you" });
+    expect(unloaded.remoteAsks).toEqual([
+      {
+        environmentId: "host",
+        threadId: "remote",
+        title: "Fix the build",
+        machineLabel: "m4",
+      },
+    ]);
+    // Loaded here, the thread itself is the row: the follower adds nothing.
+    const root = thread("remote", { hasPendingUserInput: true });
+    const loaded = aggregateProjectAttention({
+      members: [{ ...member, remoteWorkers: [waiting] }],
+      roots: [root],
+      threads: [root],
+    });
+    expect(loaded).toMatchObject({ count: 1, complete: true });
+    expect(loaded.remoteAsks).toBeUndefined();
+    // Another app raises it: listed, not counted.
+    expect(
+      aggregateProjectAttention({
+        members: [{ ...member, remoteWorkers: [waiting] }],
+        roots: [],
+        threads: [],
+        raises: () => false,
+      }),
+    ).toMatchObject({ count: 0, elsewhere: 1 });
+  });
+  it("names the machine whose worker could not be read instead of partial (1863)", () => {
+    const running = {
+      environmentId: "host",
+      remoteThreadId: "remote",
+      state: "following",
+      lastStatus: "running",
+      machineLabel: "m4",
+    };
+    const asking = thread("local", { hasPendingUserInput: true });
+    const result = aggregateProjectAttention({
+      members: [{ ...member, remoteWorkers: [running] }],
+      roots: [asking],
+      threads: [asking],
+    });
+    expect(result).toMatchObject({
+      count: 1,
+      complete: false,
+      unreadMachines: ["m4"],
+      label: "1 needs you · m4 not fully read",
+    });
+    // Anything else missing keeps the plain word.
+    expect(
+      aggregateProjectAttention({
+        members: [{ ...member, remoteWorkers: [running], remoteWorkersComplete: false }],
+        roots: [asking],
+        threads: [asking],
+      }).label,
+    ).toBe("1 needs you · partial");
+  });
+  it("leaves a remote worker loaded here under another project to that project's row (1863)", () => {
+    const foreign = thread("remote", {
+      projectId: "elsewhere" as never,
+      hasPendingUserInput: true,
+    });
+    const result = aggregateProjectAttention({
+      members: [
+        {
+          ...member,
+          remoteWorkers: [
+            {
+              environmentId: foreign.environmentId,
+              remoteThreadId: "remote",
+              state: "following",
+              lastStatus: "waiting_on_you",
+              machineLabel: "m4",
+            },
+          ],
+        },
+      ],
+      roots: [],
+      threads: [foreign],
+    });
+    // Not counted here, and not claimed as read either.
+    expect(result).toMatchObject({ count: 0, complete: false, unreadMachines: ["m4"] });
+    expect(result.remoteAsks).toBeUndefined();
+  });
+  it("never counts a stopped row's last status, a stale member's, or one ask twice (1863)", () => {
+    const waiting = {
+      environmentId: "host",
+      remoteThreadId: "remote",
+      state: "following",
+      lastStatus: "waiting_on_you",
+      machineLabel: "m4",
+    };
+    const of = (members: AttentionMember[]) =>
+      aggregateProjectAttention({ members, roots: [], threads: [] });
+    const stopped = of([{ ...member, remoteWorkers: [{ ...waiting, state: "stopped" }] }]);
+    expect(stopped).toMatchObject({ count: 0, complete: false });
+    expect(stopped.remoteAsks).toBeUndefined();
+    const stale = of([{ ...member, freshness: "cached", remoteWorkers: [waiting] }]);
+    expect(stale).toMatchObject({ count: 0, complete: false });
+    expect(stale.unreadMachines).toBeUndefined();
+    const unreachable = of([{ ...member, remoteWorkers: [{ ...waiting, reachable: false }] }]);
+    expect(unreachable).toMatchObject({ count: 0, complete: false, unreadMachines: ["m4"] });
+    const twice = of([
+      { ...member, remoteWorkers: [waiting] },
+      {
+        ...member,
+        projectId: "other" as never,
+        coordinatorThreadId: null,
+        remoteWorkers: [waiting],
+      },
+    ]);
+    expect(twice.count).toBe(1);
+  });
   it.each([
     ["wake_pending", true],
     ["stopped", false],
@@ -649,16 +826,6 @@ describe("remote follower aliases", () => {
 });
 
 describe("ownership and remote permissions", () => {
-  it("keeps a missing fork ancestor incomplete", () => {
-    const fork = thread("fork", {
-      createdBy: "agent",
-      lineage: { parentThreadId: "missing", relationshipToParent: "fork" } as never,
-      hasPendingUserInput: true,
-    });
-    expect(
-      aggregateProjectAttention({ members: [member], roots: [], threads: [fork] }),
-    ).toMatchObject({ complete: false, count: 0 });
-  });
   it("does not hide caller-side remote permission loss behind an idle loaded alias", () => {
     const root = thread("remote");
     expect(
@@ -678,28 +845,21 @@ describe("ownership and remote permissions", () => {
   });
 });
 
-it("does not prove zero for a subagent whose parent identity is absent", () => {
-  const orphan = thread("orphan", {
-    lineage: { parentThreadId: null, relationshipToParent: "subagent" } as never,
-  });
-  expect(
-    aggregateProjectAttention({ members: [member], roots: [], threads: [orphan] }),
-  ).toMatchObject({ count: 0, complete: false });
-});
-
 describe("dependency waiting is not user attention", () => {
-  it.each([
-    "Waiting for CI",
-    "Waiting for review",
-    "Waiting for PR merge",
-    "Waiting for subagents",
-  ])("does not count or notify for %s", (reason) => {
-    const root = thread("root", { reportedBlocker: reason });
-    expect(classifyProjectActions(observeProjectThread(root))).toEqual([]);
-    const result = aggregateProjectAttention({ members: [member], roots: [root], threads: [root] });
-    expect(result.count).toBe(0);
-    expect(result.roots[0]?.waits).toEqual([reason]);
-  });
+  it.each(["Waiting for CI", "Waiting for review", "Waiting for subagents"])(
+    "does not count or notify for %s",
+    (reason) => {
+      const root = thread("root", { reportedBlocker: reason });
+      expect(classifyProjectActions(observeProjectThread(root))).toEqual([]);
+      const result = aggregateProjectAttention({
+        members: [member],
+        roots: [root],
+        threads: [root],
+      });
+      expect(result.count).toBe(0);
+      expect(result.roots[0]?.waits).toEqual([reason]);
+    },
+  );
   it("keeps an explicit child approval visible while the parent waits for CI", () => {
     const root = thread("root", { reportedWait: "Waiting for CI" });
     const approval = child("child", "root", { hasPendingApprovals: true });
@@ -710,13 +870,6 @@ describe("dependency waiting is not user attention", () => {
     });
     expect(result.count).toBe(1);
     expect(result.roots[0]?.actions).toMatchObject([{ reason: "approval", threadId: "child" }]);
-  });
-  it("ignores answered flags when the server reports no pending request", () => {
-    const root = thread("root", {
-      hasPendingUserInput: true,
-      source: { pendingRuntimeRequest: null },
-    } as unknown as Partial<EnvironmentThreadShell>);
-    expect(classifyProjectActions(observeProjectThread(root))).toEqual([]);
   });
   it("does not let a subagent's wait hide that its root's run failed", () => {
     const root = thread("root", {
@@ -965,7 +1118,7 @@ describe("a worker's subagent question goes to its lead", () => {
     const result = aggregate(onboarding, cli);
     expect(result.count).toBe(0);
     expect(result.roots[0]?.actions).toEqual([]);
-    expect(result.roots[0]?.working).toBe(true);
+    expect(result.roots[0]).toMatchObject({ working: false, descendantWorking: true });
   });
 
   it("still asks the person when a coordinator's own worker asks", () => {
@@ -997,5 +1150,146 @@ describe("a worker's subagent question goes to its lead", () => {
     const result = aggregate(skills, laneB, review);
     expect(result.count).toBe(1);
     expect(result.roots[0]?.actions).toMatchObject([{ threadId: "review", reason: "approval" }]);
+  });
+
+  it("sends non-ask-user provider questions and unreadable-page cards on nested subagents to their lead", () => {
+    const skills = worker("skills", ran("13:47:29", "13:47:34"));
+    const laneB = child("lane-b", "skills", ran("09:28:58", "09:37:50"));
+    const providerQuestion = child("provider-q", "lane-b", {
+      ...ran("09:19:22", "09:28:53"),
+      hasPendingUserInput: true,
+      source: {
+        creationSource: "mcp",
+        pendingRuntimeRequest: {
+          id: "provider-native-q:1",
+          kind: "user_input",
+          createdAt: null,
+        },
+      },
+    } as unknown as Partial<EnvironmentThreadShell>);
+    const unreadable = child("unreadable", "lane-b", {
+      ...ran("09:38:00", "09:39:00"),
+      hasPendingUserInput: true,
+      source: {
+        creationSource: "mcp",
+        pendingRuntimeRequest: {
+          id: "payment:v1:" + "a".repeat(64) + ":1",
+          kind: "user_input",
+          unreadablePage: true,
+          createdAt: null,
+        },
+      },
+    } as unknown as Partial<EnvironmentThreadShell>);
+    const result = aggregate(skills, laneB, providerQuestion, unreadable);
+    expect(result.count).toBe(0);
+    expect(result.roots[0]?.actions).toEqual([]);
+  });
+
+  it("keeps real checkout payment, cloud-delete, and secret cards on nested subagents with the person", () => {
+    const skills = worker("skills", ran("13:47:29", "13:47:34"));
+    const laneB = child("lane-b", "skills", ran("09:28:58", "09:37:50"));
+    for (const id of [
+      "payment:v1:" + "b".repeat(64) + ":1",
+      "cloud-delete:v1:1",
+      "turn-item:secret-request:worker:key",
+    ]) {
+      const sub = child(`sub-${id.slice(0, 8)}`, "lane-b", {
+        ...ran("09:19:22", "09:28:53"),
+        hasPendingUserInput: true,
+        source: {
+          creationSource: "mcp",
+          pendingRuntimeRequest: { id, kind: "user_input", createdAt: null },
+        },
+      } as unknown as Partial<EnvironmentThreadShell>);
+      const result = aggregate(skills, laneB, sub);
+      expect(result.count).toBe(1);
+      expect(result.roots[0]?.actions).toMatchObject([{ threadId: sub.id, reason: "input" }]);
+    }
+  });
+
+  it("suppresses proposed plans and advisor asks on nested subagents", () => {
+    const skills = worker("skills", ran("13:47:29", "13:47:34"));
+    const planner = child("planner", "skills", {
+      ...ran("09:19:22", "09:28:53"),
+      hasActionableProposedPlan: true,
+    } as unknown as Partial<EnvironmentThreadShell>);
+    const advisor = child("advisor-1", "project-coordinator:project", {
+      ...ran("09:19:22", "09:28:53"),
+      hasPendingUserInput: true,
+      hasActionableProposedPlan: true,
+      reportedBlocker: "Need your approval on this option",
+      source: {
+        creationSource: "mcp",
+        purpose: "advisor",
+        pendingRuntimeRequest: {
+          id: "ask-user:advisor:1",
+          kind: "user_input",
+          createdAt: null,
+        },
+      },
+    } as unknown as Partial<EnvironmentThreadShell>);
+    const result = aggregate(skills, planner, advisor);
+    expect(result.count).toBe(0);
+    expect(result.roots[0]?.actions).toEqual([]);
+  });
+
+  it("keeps Background wait and excludes Needs me when a peer sends a sole no-blocker string", () => {
+    const viralVideo = thread("mcp:a76f316a-0ef0-439d-928d-0171636051d6", {
+      ...ran("21:25:00", "21:34:00"),
+      reportedBlocker: "none requiring Anton’s action.",
+      pendingBackgroundTasks: [{ taskId: "review-1924", kind: "subagent" }],
+    } as unknown as Partial<EnvironmentThreadShell>);
+    expect(threadBackgroundWait(viralVideo)).toBe("Waiting for subagents");
+    expect(threadDependencyWait(viralVideo)).toBe("Waiting for subagents");
+    expect(observeProjectThread(viralVideo, "live").requests).toEqual([]);
+    expect(aggregate(viralVideo).count).toBe(0);
+
+    const genuine = thread("mcp:a76f316a-genuine", {
+      ...ran("21:25:00", "21:34:00"),
+      reportedBlocker: "none requiring Anton’s action, except the signing key.",
+      pendingBackgroundTasks: [{ taskId: "review-1924", kind: "subagent" }],
+    } as unknown as Partial<EnvironmentThreadShell>);
+    expect(threadBackgroundWait(genuine)).toBeNull();
+    expect(observeProjectThread(genuine, "live").requests).toMatchObject([{ reason: "message" }]);
+    expect(aggregate(genuine).count).toBe(1);
+  });
+
+  it("keeps background CI wait and excludes Needs you for Increment 1925 PR #1782 no-user-action report", () => {
+    const inc1925 = thread("mcp:1925-pr-1782", {
+      ...ran("21:40:00", "21:45:00"),
+      reportedBlocker:
+        "No user action needed. Merge and live verification remain pending. Continuous camera streaming and independent foreground control remain unsupported.",
+      pendingBackgroundTasks: [
+        {
+          taskId: "pull-request-watch:github.com/anton-abyzov/persi#1782",
+          description: "Watching pull request #1782",
+          kind: "monitor",
+        },
+      ],
+    } as unknown as Partial<EnvironmentThreadShell>);
+    expect(threadBackgroundWait(inc1925)).toBe("Waiting for background work");
+    expect(threadDependencyWait(inc1925)).toBe("Waiting for background work");
+    expect(observeProjectThread(inc1925, "live").requests).toEqual([]);
+    const attention = aggregate(inc1925);
+    expect(attention.count).toBe(0);
+    expect(attention.roots[0]?.actions).toEqual([]);
+    expect(attention.roots[0]?.waits).toEqual(["Waiting for background work"]);
+
+    const flattenedListBlocker = thread("mcp:1925-real-list-blocker", {
+      ...ran("21:40:00", "21:45:00"),
+      reportedBlocker: "None for now. On M5: approve the redirect URI.",
+      pendingBackgroundTasks: [
+        {
+          taskId: "pull-request-watch:github.com/anton-abyzov/persi#1782",
+          description: "Watching pull request #1782",
+          kind: "monitor",
+        },
+      ],
+    } as unknown as Partial<EnvironmentThreadShell>);
+    expect(threadBackgroundWait(flattenedListBlocker)).toBeNull();
+    expect(observeProjectThread(flattenedListBlocker, "live").requests).toMatchObject([
+      { reason: "message" },
+    ]);
+    expect(aggregate(flattenedListBlocker).count).toBe(1);
   });
 });

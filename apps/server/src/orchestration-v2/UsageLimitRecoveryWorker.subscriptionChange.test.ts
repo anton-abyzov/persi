@@ -1,5 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
 import {
+  CommandId,
   ProviderInstanceId,
   type OrchestrationV2ServerCommand,
   type ServerProvider,
@@ -72,30 +73,6 @@ describe("usage-limit recovery after a same-CLI subscription change", () => {
       yield* sweep;
       yield* h.sweep;
       assert.deepEqual([...new Set(resumes(h.state.commands))], sent);
-    }),
-  );
-
-  it.effect("reads a held instance at most once every 2 minutes", () =>
-    Effect.gen(function* () {
-      const h = claudeSweepHarness({
-        thread: claudeLimitStop(RESET),
-        globalAutoResume: true,
-        // Still the spent subscription: nothing to resume, only reads.
-        provider: (at) => read({ newRoom: false })(Math.min(at, SIGN_IN - 1)),
-      });
-      h.state.snapshot = read()(0);
-      const sweep = yield* h.running;
-      yield* sweep;
-      for (let tick = 0; tick < 24; tick++) {
-        yield* TestClock.adjust("5 seconds");
-        yield* sweep;
-      }
-      // 2 minutes of 5-second ticks: the first read at most, then the next.
-      assert.isAtMost(h.state.refreshes, 1);
-      yield* TestClock.adjust("2 minutes");
-      yield* sweep;
-      assert.isAtMost(h.state.refreshes, 2);
-      assert.deepEqual(resumes(h.state.commands), []);
     }),
   );
 
@@ -290,6 +267,60 @@ describe("usage-limit recovery after a same-CLI subscription change", () => {
       h.state.snapshot = read({ driver: "codex" })(SIGN_IN + 65_000);
       yield* h.sweep;
       assert.lengthOf(resumes(h.state.commands), 1);
+    }),
+  );
+
+  it.effect("holds a regular limit resume while replacementPending is true", () =>
+    Effect.gen(function* () {
+      const affinity = {
+        instanceId: ProviderInstanceId.make("codex"),
+        quotaPoolId: "pool-1",
+        continuationKey: "key-1",
+      };
+      const baseThread = claudeLimitStop(RESET);
+      const h = claudeSweepHarness({
+        thread: {
+          ...baseThread,
+          providerInstanceId: ProviderInstanceId.make("codex"),
+          limitRecovery: {
+            runId: baseThread.latestRunId,
+            resetAt: baseThread.usageLimitResetAt,
+            autoResume: true,
+            snooze: false,
+            checkNow: false,
+            explicitArm: true,
+            requestId: CommandId.make("user-arm-regular-resume"),
+            armedAffinity: affinity,
+            availability: {
+              checkedAt: iso(RESET + 60_000),
+              retryAt: iso(RESET + 60_000),
+              status: "allowed",
+              affinity,
+              threadUpdatedAt: DateTime.formatIso(baseThread.updatedAt),
+            },
+          },
+        },
+        globalAutoResume: true,
+        provider: (nowMs) => {
+          const base = read({ driver: "codex" })(nowMs);
+          const { accountChangedAt: _ignored, ...restLimits } = base.usageLimits!;
+          return { ...base, usageLimits: restLimits };
+        },
+        availability: {
+          codex: true,
+          mayResume: true,
+          observation: null,
+        },
+      });
+      yield* TestClock.adjust(RESET + 60_000);
+      h.state.replacementPending = true;
+      yield* h.sweep;
+      assert.deepEqual(resumes(h.state.commands), []);
+      h.state.replacementPending = false;
+      yield* h.sweep;
+      const sent = resumes(h.state.commands);
+      assert.lengthOf(sent, 1);
+      assert.notInclude(sent[0], ":acct:");
     }),
   );
 

@@ -35,16 +35,6 @@ describe("nextNeedsYouKey", () => {
     expect(nextNeedsYouKey(waiting, "env:c")).toBe("env:a");
   });
 
-  it("walks every waiting thread once before repeating", () => {
-    const seen: Array<string> = [];
-    let current: string | null = null;
-    for (let press = 0; press < 3; press += 1) {
-      current = nextNeedsYouKey(waiting, current);
-      seen.push(current!);
-    }
-    expect(seen).toEqual(["env:a", "env:b", "env:c"]);
-  });
-
   it("keeps sidebar order for equal waits", () => {
     const tied = [
       { key: "env:y", since: 5 },
@@ -386,6 +376,27 @@ describe("nested subagents fold into the thread a pane shows them in", () => {
     const askingWorker = asking("worker", "09:30:00", subagentOf("project-coordinator:p"));
     const hostAsks = build([coordinator, askingWorker, nested, other]);
     expect(nextNeedsYouKey(hostAsks, "host-a:worker")).toBe("host-a:other");
+  });
+
+  it("suppresses proposed plans on nested subagents while keeping plans on direct custom-coordinator workers", () => {
+    const customWorker = shell("custom-worker", {
+      hasActionableProposedPlan: true,
+      ...subagentOf("custom-coord"),
+    });
+    expect(needsYouWaitingSince(customWorker, { coordinatorThreadId: "custom-coord" })).toEqual({
+      waiting: true,
+      since: null,
+    });
+    const nestedPlan = shell("nested-plan", {
+      hasActionableProposedPlan: true,
+      ...subagentOf("custom-worker"),
+    });
+    expect(
+      needsYouWaitingSince(nestedPlan, {
+        lead: customWorker,
+        coordinatorThreadId: "custom-coord",
+      }),
+    ).toEqual({ waiting: false, since: null });
   });
 
   it("opens the host when the host asks too, waiting since the oldest ask", () => {

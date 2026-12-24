@@ -1,13 +1,19 @@
-import { observeNotificationEpisode } from "../notificationEpisodes";
+import {
+  endNotificationEpisodesBatch,
+  hasTrackedNotificationEpisodes,
+  observeNotificationEpisode,
+} from "../notificationEpisodes";
 import {
   attentionLeadThreadId,
   attentionOwnerMachine,
   observeProjectThread,
+  reportsToParentAgent,
   subagentQuestionWait,
 } from "@specweave-studio/client-runtime/state/projectAttention";
 import {
   classifyProjectActions,
   projectActionIsCurrent,
+  runtimeRequestFamilyId,
   type ProjectAction,
 } from "@specweave-studio/shared/projectAttention";
 import { presentThreadShell, threadRunHealth } from "@specweave-studio/client-runtime/state/models";
@@ -53,7 +59,20 @@ import {
   setNotificationBadge,
   unlockNotificationAudio,
 } from "../threadNotifications";
-import { useActiveNotificationThread } from "../hooks/useActiveNotificationThread";
+import {
+  useActiveNotificationThread,
+  useOnScreenProjects,
+} from "../hooks/useActiveNotificationThread";
+import {
+  alertQuestion,
+  alertSourceLabel,
+  alertSourceRelation,
+  alertThreadLabel,
+  alertThreadName,
+} from "./threadAlertText";
+import { isPeekedSubagent, useSubagentPeekStore } from "../studio/subagentPeekStore";
+import { isProjectCoordinatorThread } from "../studio/projectCoordinatorThreads";
+import { subagentHostThread } from "../studio/threadSubagents";
 import { resolveThreadAlertStatus } from "./Sidebar.logic";
 import { notificationsConnected, useNotificationsConnected } from "../notificationConnection";
 import { deliverNotificationOnce } from "../notificationHistory";
@@ -76,6 +95,7 @@ import { CoordinatorStepNotifications } from "./CoordinatorStepNotifications";
 import { isAccessWait } from "../studio/accessWait";
 import { paneWords } from "../studio/assistantTerms";
 import { isPersonalAssistantProject } from "@specweave-studio/shared/personalAssistant";
+import { projectDisplayTitle } from "@specweave-studio/contracts";
 import { currentRemoteWorkerLaunchers } from "../studio/remoteWorkerLaunchers";
 import { useMachineIdentities } from "../studio/machineIdentity";
 import { ActionMachineName, actionMachineAt, onMachineText } from "../studio/actionMachine";
@@ -126,6 +146,33 @@ function questionGoesToLeadIn(
       coordinatorThreadId,
     ) !== null
   );
+}
+
+/**
+ * The top-level host thread that owns a nested subagent's alert slot, or the
+ * thread itself when it is already a host thread or its ancestor chain is not
+ * loaded. Grouping alerts by host thread prevents duplicate toasts/OS alerts
+ * across a host and its nested subagents.
+ */
+function resolveAlertHostThreadId(
+  environmentId: EnvironmentId,
+  thread: ReturnType<typeof presentThreadShell>,
+  threadById: (id: string) => OrchestrationV2ThreadShell | undefined,
+  coordinatorThreadId: string | null,
+): ThreadId {
+  const coordinators = new Set(coordinatorThreadId ? [coordinatorThreadId] : []);
+  const host = subagentHostThread(
+    thread,
+    (id) => {
+      const candidate = threadById(id);
+      if (!candidate || candidate.archivedAt !== null || candidate.deletedAt != null) {
+        return undefined;
+      }
+      return presentThreadShell(environmentId, candidate);
+    },
+    coordinators,
+  );
+  return host?.id ?? thread.id;
 }
 
 export function ThreadNotificationCoordinator() {
@@ -253,7 +300,9 @@ export function ThreadNotificationCoordinator() {
 }
 
 interface NotificationState {
+  readonly observedMinute: number;
   readonly raw: OrchestrationV2ThreadShell;
+  readonly alertTag: string;
   readonly attention: string | null;
   readonly actions: readonly { action: ProjectAction; deliveryKey: string | null }[];
   readonly completion: number | null;
@@ -309,6 +358,8 @@ function EnvironmentNotifications({
   const assistantIds = useRef(new Set<ProjectId>());
   // A coordinator under a custom id still has workers that ask the person.
   const coordinatorIds = useRef(new Map<ProjectId, string>());
+  // Alerts name a project, and a coordinator, by its current display name.
+  const projectTitles = useRef(new Map<ProjectId, string>());
   useLayoutEffect(() => {
     const here = projects.filter((project) => project.environmentId === environmentId);
     coordinatorIds.current = new Map(
@@ -323,6 +374,9 @@ function EnvironmentNotifications({
     );
     assistantIds.current = new Set(
       here.filter((project) => isPersonalAssistantProject(project)).map((project) => project.id),
+    );
+    projectTitles.current = new Map(
+      here.map((project) => [project.id, projectDisplayTitle(project)]),
     );
   }, [projects, environmentId]);
   const latest = useRef({ threads, mode, inAppNotificationsEnabled, inputNeededAlertsEnabled });
@@ -344,12 +398,40 @@ function EnvironmentNotifications({
   useLayoutEffect(() => {
     latestActiveThread.current = activeThread;
   }, [activeThread]);
-  // The person is looking at the thread now, so its question needs no card.
-  useEffect(() => {
-    if (activeEnvironmentId === environmentId && activeThreadId)
-      alertToasts.withdraw(`${environmentId}:${activeThreadId}`);
-  }, [activeEnvironmentId, activeThreadId, alertToasts, environmentId]);
+  const onScreenProjects = useOnScreenProjects();
+  const latestOnScreenProjects = useRef(onScreenProjects);
+  useLayoutEffect(() => {
+    latestOnScreenProjects.current = onScreenProjects;
+  }, [onScreenProjects]);
+  // A subagent open in its host's peek is on screen too. Its toast shares the
+  // host's tag, so only its own requests' toasts are withdrawn.
+  const openPeek = useSubagentPeekStore((store) => store.peek);
+  const latestPeek = useRef(openPeek);
+  useLayoutEffect(() => {
+    latestPeek.current = openPeek;
+  }, [openPeek]);
+  const peekedSubagentId =
+    openPeek?.environmentId === environmentId ? openPeek.subagentThreadId : null;
   const previous = useRef(new Map<ThreadId, NotificationState>());
+  // The person is looking at the thread (or its host) now, so its question needs no card.
+  // A host's pane lists its waiting subagents, so their toasts close with it.
+  useEffect(() => {
+    if (activeEnvironmentId !== environmentId || !activeThreadId) return;
+    const directTag = `${environmentId}:${activeThreadId}`;
+    alertToasts.withdraw(directTag);
+    const cachedTag = previous.current.get(activeThreadId as ThreadId)?.alertTag;
+    if (cachedTag && cachedTag !== directTag) {
+      alertToasts.withdraw(cachedTag);
+    }
+  }, [activeEnvironmentId, activeThreadId, alertToasts, environmentId]);
+  // Opening a subagent's peek withdraws its own requests' toasts.
+  useEffect(() => {
+    const peeked = peekedSubagentId ? previous.current.get(peekedSubagentId as ThreadId) : null;
+    if (!peeked) return;
+    for (const { deliveryKey } of peeked.actions) {
+      if (deliveryKey !== null) alertToasts.withdraw(peeked.alertTag, deliveryKey);
+    }
+  }, [alertToasts, peekedSubagentId]);
   const previousConnection = useRef(connected);
   const nativeRefusals = useRef(new Map<string, number>());
   // Stalls come from time passing, not from a thread changing.
@@ -377,6 +459,8 @@ function EnvironmentNotifications({
     const threadById = new Map<string, (typeof threads)[number]>(
       threads.map((rawThread) => [rawThread.id, rawThread]),
     );
+    const trackBaselineAbsence = hasTrackedNotificationEpisodes();
+    const endedEpisodes: Array<{ readonly scope: string; readonly revision: string }> = [];
     for (const rawThread of threads) {
       // A provider's own subagents are part of their parent's turn. A worker a
       // coordinator delegated is its own thread: its status and this alert
@@ -386,7 +470,30 @@ function EnvironmentNotifications({
       // of the next state, its earlier entries are withdrawn below.
       if (isStaleExecutionCopy(rawThread, environmentId)) continue;
       const prior = previous.current.get(rawThread.id);
+      // Navigation may retry a request suppressed while its thread was on screen.
+      // Quiet, unchanged shells have no actions to retry. Recheck on the minute
+      // for stalls, and always reconsider a question when its lead may have changed.
+      if (
+        prior?.raw === rawThread &&
+        prior.observedMinute === nowMinute &&
+        prior.actions.length === 0 &&
+        rawThread.pendingRuntimeRequest === null
+      ) {
+        next.set(rawThread.id, prior);
+        continue;
+      }
       const thread = presentThreadShell(environmentId, rawThread);
+      const coordinatorThreadId = coordinatorIds.current.get(thread.projectId) ?? null;
+      const isNestedSubagent = reportsToParentAgent(thread, coordinatorThreadId);
+      const hostThreadId = isNestedSubagent
+        ? resolveAlertHostThreadId(
+            environmentId,
+            thread,
+            (id) => threadById.get(id),
+            coordinatorThreadId,
+          )
+        : thread.id;
+      const alertTag = `${environmentId}:${hostThreadId}`;
       let status = resolveThreadAlertStatus(thread);
       if (status === "ready" && thread.latestRun?.status === "failed") status = "failed";
       const observation = observeProjectThread(
@@ -396,8 +503,9 @@ function EnvironmentNotifications({
           environmentId,
           thread,
           (id) => threadById.get(id),
-          coordinatorIds.current.get(thread.projectId) ?? null,
+          coordinatorThreadId,
         ),
+        coordinatorThreadId,
       );
       // A limit stop already alerts through the run's own "Usage limit reached"
       // notice below, so its attention item raises no second one.
@@ -405,19 +513,21 @@ function EnvironmentNotifications({
         (action) => action.reason !== "limit",
       );
       // Baseline absence must end persisted episodes too, including after every client restarted.
-      for (const reason of ["plan", "held"] as const) {
-        if (
-          (!prior || prior.raw !== rawThread) &&
-          !observedActions.some((action) => action.reason === reason)
-        ) {
-          const scope = JSON.stringify([
-            environmentId,
-            thread.projectId,
-            thread.id,
-            observation.generation,
-            reason,
-          ]);
-          void observeNotificationEpisode(scope, false, observation.revision, false);
+      if (trackBaselineAbsence) {
+        for (const reason of ["plan", "held"] as const) {
+          if (
+            (!prior || prior.raw !== rawThread) &&
+            !observedActions.some((action) => action.reason === reason)
+          ) {
+            const scope = JSON.stringify([
+              environmentId,
+              thread.projectId,
+              thread.id,
+              observation.generation,
+              reason,
+            ]);
+            endedEpisodes.push({ scope, revision: observation.revision });
+          }
         }
       }
       const episodeIds = new Map<string, Promise<string | null>>();
@@ -444,34 +554,45 @@ function EnvironmentNotifications({
         );
         return { action, deliveryKey: existing ? existing.deliveryKey : prior ? scope : null };
       });
+      // Nested subagents report operational status, completions, and stalls to their parent agent.
       const attention =
-        status === "failed" || status === "limited"
+        !isNestedSubagent && (status === "failed" || status === "limited")
           ? `${thread.latestRun?.runId ?? ""}:${status}`
           : null;
       const completedAt = Date.parse(thread.latestRun?.completedAt ?? "");
       // Commands left running (a dev server) read as ready; subagents and monitors wait.
       const completion =
+        !isNestedSubagent &&
         status === "ready" &&
         thread.latestRun?.status === "completed" &&
         Number.isFinite(completedAt)
           ? completedAt
           : (prior?.completion ?? null);
       const health = threadRunHealth(thread, nowMs);
-      const stalled =
-        health?.state === "stalled"
+      const stalled = !isNestedSubagent
+        ? health?.state === "stalled"
           ? (thread.latestRun?.runId ?? thread.id)
           : prior?.stalled === (thread.latestRun?.runId ?? thread.id)
             ? prior.stalled
-            : null;
-      next.set(thread.id, { raw: rawThread, attention, actions, completion, stalled });
-      if (prior?.attention && prior.attention !== attention)
-        onWithdraw(`${environmentId}:${thread.id}`, null);
+            : null
+        : null;
+      next.set(thread.id, {
+        raw: rawThread,
+        observedMinute: nowMinute,
+        alertTag,
+        attention,
+        actions,
+        completion,
+        stalled,
+      });
+      if (prior?.attention && prior.attention !== attention) onWithdraw(prior.alertTag, null);
+      const priorAlertTag = prior?.alertTag ?? alertTag;
       for (const previousAction of prior?.actions ?? []) {
         if (
           previousAction.deliveryKey !== null &&
           !actions.some((candidate) => candidate.deliveryKey === previousAction.deliveryKey)
         )
-          onWithdraw(`${environmentId}:${thread.id}`, previousAction.deliveryKey);
+          onWithdraw(priorAlertTag, previousAction.deliveryKey);
         if (
           (previousAction.action.reason === "plan" || previousAction.action.reason === "held") &&
           !actions.some(
@@ -487,7 +608,7 @@ function EnvironmentNotifications({
             previousAction.action.generation,
             previousAction.action.reason,
           ]);
-          void observeNotificationEpisode(scope, false, thread.updatedAt, false);
+          endedEpisodes.push({ scope, revision: thread.updatedAt });
         }
       }
       if (thread.archivedAt !== null || thread.deletedAt != null) continue;
@@ -520,13 +641,15 @@ function EnvironmentNotifications({
       // The project's notification level: a request (kind "action") reaches the
       // person at every level but "none"; news from a delegated worker only at "all".
       const allowedByLevel = (kind: (typeof candidates)[number]["kind"]) =>
-        projectAlertAllowed(
-          levels.current.get(thread.projectId) ?? projectNotificationLevel(null),
-          {
-            delegated: isDelegatedThread(rawThread),
-            needsYou: kind === "action",
-          },
-        );
+        isNestedSubagent && kind !== "action"
+          ? false
+          : projectAlertAllowed(
+              levels.current.get(thread.projectId) ?? projectNotificationLevel(null),
+              {
+                delegated: isDelegatedThread(rawThread),
+                needsYou: kind === "action",
+              },
+            );
       for (const { kind, action, identity, soundChanged } of candidates) {
         if (!allowedByLevel(kind)) continue;
         const dispatch = async () => {
@@ -534,12 +657,21 @@ function EnvironmentNotifications({
             ? await episodeIds.get(String(identity))
             : identity;
           if (deliveryIdentity == null) return;
+          const dedupeIdentity =
+            kind === "action" &&
+            action !== undefined &&
+            action.requestId !== undefined &&
+            (action.reason === "input" ||
+              action.reason === "approval" ||
+              action.reason === "signin")
+              ? `${action.reason}:${runtimeRequestFamilyId(action.requestId)}`
+              : deliveryIdentity;
           const eventKey = JSON.stringify([
             environmentId,
             thread.projectId,
-            thread.id,
+            hostThreadId,
             kind,
-            deliveryIdentity,
+            dedupeIdentity,
           ]);
           await deliverNotificationOnce(eventKey, async () => {
             // Web Locks may wait behind a native delivery. Never send using stale preferences or requests.
@@ -571,6 +703,8 @@ function EnvironmentNotifications({
               )
                 return null;
               // The lead may have taken the question over since it was seen.
+              const currentCoordinatorThreadId =
+                coordinatorIds.current.get(currentThread.projectId) ?? null;
               if (
                 action &&
                 !projectActionIsCurrent(
@@ -582,8 +716,9 @@ function EnvironmentNotifications({
                       environmentId,
                       currentThread,
                       (id) => latest.current.threads?.find((candidate) => candidate.id === id),
-                      coordinatorIds.current.get(currentThread.projectId) ?? null,
+                      currentCoordinatorThreadId,
                     ),
+                    currentCoordinatorThreadId,
                   ),
                 )
               )
@@ -621,6 +756,57 @@ function EnvironmentNotifications({
                       id === environmentId ? identityOfRef.current.environmentLabel : undefined,
                   });
             const onActionMachine = (text: string) => onMachineText(text, actionMachine?.name);
+            // Which thread asks, by its current name, with its project when the
+            // person is looking at another one, and what it asks (1772).
+            const projectTitle =
+              thread.projectId == null
+                ? null
+                : (projectTitles.current.get(thread.projectId) ?? null);
+            const threadName = alertThreadName({
+              isCoordinator:
+                thread.projectId != null &&
+                isProjectCoordinatorThread(thread.id, {
+                  projectId: thread.projectId,
+                  coordinatorThreadId: coordinatorIds.current.get(thread.projectId) ?? null,
+                }),
+              title: thread.title,
+              projectTitle,
+            });
+            const onScreen = latestOnScreenProjects.current;
+            const activeNow = latestActiveThread.current;
+            const projectOnScreen =
+              onScreen !== null
+                ? onScreen.has(`${environmentId}:${thread.projectId}`)
+                : activeNow?.environmentId === environmentId &&
+                  latest.current.threads?.find((candidate) => candidate.id === activeNow.threadId)
+                    ?.projectId === thread.projectId;
+            // In the app it also says whose it is, against the thread on screen (1936).
+            const threadLabel = alertSourceLabel({
+              threadLabel: alertThreadLabel({ threadName, projectTitle, projectOnScreen }),
+              relation: alertSourceRelation({
+                environmentId,
+                threadId: thread.id,
+                hostThreadId,
+                active: activeNow,
+                peek: latestPeek.current,
+              }),
+              hostTitle:
+                latest.current.threads?.find((candidate) => candidate.id === hostThreadId)?.title ??
+                null,
+            });
+            // Only a question or a report's decision is quoted: a plan, a sign-in or
+            // an approval says what it needs in the title.
+            const question =
+              action?.reason === "input" || action?.reason === "message"
+                ? alertQuestion(currentRaw)
+                : null;
+            // The system notification posts while the window is not in front,
+            // so whatever it shows is not on screen: it always names the project.
+            const systemLabel = alertThreadLabel({
+              threadName,
+              projectTitle,
+              projectOnScreen: false,
+            });
             const baseTitle = say(
               kind === "stalled"
                 ? "No activity in thread"
@@ -709,7 +895,7 @@ function EnvironmentNotifications({
                   notificationsConnected() &&
                   (hasDesktopNotifications(latest.current.mode) || needsUser)
                 )
-                  onNotification(`${environmentId}:${thread.id}`, {
+                  onNotification(alertTag, {
                     environmentId,
                     actionKey: action ? String(identity) : null,
                     close: () => undefined,
@@ -733,7 +919,8 @@ function EnvironmentNotifications({
               (inAppNotificationsEnabled || needsUser) &&
               inApp &&
               (latestActiveThread.current?.environmentId !== environmentId ||
-                latestActiveThread.current?.threadId !== thread.id)
+                latestActiveThread.current?.threadId !== thread.id) &&
+              !isPeekedSubagent(latestPeek.current, environmentId, thread.id)
             ) {
               const toastId = toastManager.add({
                 type:
@@ -743,7 +930,15 @@ function EnvironmentNotifications({
                       ? "error"
                       : "warning",
                 title: toastTitle,
-                description: thread.title,
+                description:
+                  question === null ? (
+                    threadLabel
+                  ) : (
+                    <>
+                      <span className="block">{threadLabel}</span>
+                      <span className="block text-muted-foreground">{question}</span>
+                    </>
+                  ),
                 // A question stays on screen until it is answered, opened or
                 // dismissed: the thread is blocked until then (1552).
                 ...(kind === "action" ? { timeout: 0 } : {}),
@@ -778,7 +973,7 @@ function EnvironmentNotifications({
                 },
               });
               if (kind === "action")
-                alertToasts.remember(`${environmentId}:${thread.id}`, String(identity), toastId);
+                alertToasts.remember(alertTag, String(identity), toastId, String(dedupeIdentity));
               return true;
             }
             if (
@@ -787,15 +982,14 @@ function EnvironmentNotifications({
               inApp
             )
               return false;
-            const tag = `${environmentId}:${thread.id}`;
+            const tag = alertTag;
             // Like other macOS apps: the thread's name on top, what happened below.
-            const threadName = thread.title.trim();
             const systemTitle =
-              threadName.length === 0
+              systemLabel.length === 0
                 ? title
-                : threadName.length > SYSTEM_TITLE_MAX_LENGTH
-                  ? `${threadName.slice(0, SYSTEM_TITLE_MAX_LENGTH - 1).replace(/[\uD800-\uDBFF]$/, "")}…`
-                  : threadName;
+                : systemLabel.length > SYSTEM_TITLE_MAX_LENGTH
+                  ? `${systemLabel.slice(0, SYSTEM_TITLE_MAX_LENGTH - 1).replace(/[\uD800-\uDBFF]$/, "")}…`
+                  : systemLabel;
             const systemBody = onActionMachine(
               kind === "stalled" && health !== null
                 ? `No activity for ${Math.floor(health.idleMs / 60_000)} min. Stop or continue it.`
@@ -813,7 +1007,7 @@ function EnvironmentNotifications({
                             ? "Usage limit reached"
                             : status === "failed"
                               ? "Stopped with an error"
-                              : "Waiting for your answer",
+                              : (question ?? "Waiting for your answer"),
             );
             const bridge = window.desktopBridge;
             if (bridge?.showThreadNotification) {
@@ -881,8 +1075,20 @@ function EnvironmentNotifications({
         void dispatch();
       }
     }
-    for (const id of previous.current.keys()) {
-      if (!next.has(id)) onWithdraw(`${environmentId}:${id}`);
+    if (endedEpisodes.length > 0) {
+      void endNotificationEpisodesBatch(endedEpisodes);
+    }
+    for (const [id, priorState] of previous.current) {
+      if (next.has(id)) continue;
+      if (priorState.alertTag === `${environmentId}:${id}`) {
+        onWithdraw(priorState.alertTag);
+      } else {
+        for (const previousAction of priorState.actions) {
+          if (previousAction.deliveryKey !== null) {
+            onWithdraw(priorState.alertTag, previousAction.deliveryKey);
+          }
+        }
+      }
     }
     previous.current = next;
     // From here on this window knows what is new, so the desktop shell may
@@ -901,6 +1107,7 @@ function EnvironmentNotifications({
     onNotification,
     onWithdraw,
     openChat,
+    peekedSubagentId,
     threads,
   ]);
 

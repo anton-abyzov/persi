@@ -1,3 +1,4 @@
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "@effect/vitest";
 import { EnvironmentId, ProjectId, ThreadId } from "@specweave-studio/contracts";
@@ -7,7 +8,7 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 
 import type { CoordinatorStandbyShadowWorker } from "../project/CoordinatorStandbyStore.ts";
-import * as ServerSettings from "../serverSettings.ts";
+import type { FleetConfig } from "../studioFleet.ts";
 
 import type { FakeToolHandler } from "./fakeStudioMcp.testkit.ts";
 import * as RemoteStudioMcpClient from "./RemoteStudioMcpClient.ts";
@@ -437,29 +438,142 @@ describe("RemoteWorkerFollower", () => {
     }).pipe(Effect.provide(layer));
   });
 
-  it.live("names the worker's machine the way the owner named it", () => {
-    const { world, layer } = setup(
-      { studio_thread_wait: (args) => machineDown(args) },
-      { lostContactMs: 30 },
-    );
-    const named = Layer.mock(ServerSettings.ServerSettingsService)({
-      getSettings: Effect.succeed({
-        machineNicknames: { "env-m1": { name: "studio", updatedAt: "2026-11-11T00:00:00.000Z" } },
-      } as never),
-    });
-    return Effect.gen(function* () {
-      yield* allow();
-      const workers = yield* RemoteWorkers.RemoteWorkers;
-      yield* workers.launch(launchInput());
-      yield* eventually(
-        Effect.sync(() => world.wakes.length),
-        (count) => count === 1,
+  it.live(
+    "settles paused_auth rows for removed machines and lets dismissWorker stop paused_auth only",
+    () => {
+      const { layer } = setup({
+        studio_thread_wait: () => stillRunning("b-run-1"),
+      });
+      return Effect.gen(function* () {
+        const store = yield* RemoteWorkerStore.RemoteWorkerStore;
+        const follower = yield* RemoteWorkerFollower.RemoteWorkerFollower;
+        const workers = yield* RemoteWorkers.RemoteWorkers;
+
+        const nowIso = DateTime.formatIso(DateTime.makeUnsafe(yield* Clock.currentTimeMillis));
+        const baseRow = (
+          id: string,
+          machineId: string,
+          state: RemoteWorkerStore.RemoteWorkerRecord["state"],
+        ) => ({
+          id,
+          callerThreadId: "coordinator",
+          projectId: "project-1",
+          machineId,
+          environmentId: "env-" + machineId,
+          remoteProjectId: "remote-project",
+          remoteThreadId: "b-thread-1",
+          title: "Watch battery fix",
+          launchStartedAt: nowIso,
+          followedRunId: "b-run-1",
+          reportBack: true,
+          state,
+          lastStatus: null,
+          deliveredRunIds: [],
+          lostContactNotified: false,
+          lastError: state === "paused_auth" ? "revoked" : null,
+          updatedAt: nowIso,
+        });
+
+        yield* store.modify("rwt:removed-machine", () =>
+          baseRow("rwt:removed-machine", "gone-machine", "paused_auth"),
+        );
+        yield* store.modify("rwt:known-paused", () =>
+          baseRow("rwt:known-paused", "m1", "paused_auth"),
+        );
+        yield* store.modify("rwt:known-following", () =>
+          baseRow("rwt:known-following", "m1", "following"),
+        );
+
+        yield* follower.recheckAuth;
+        const afterRecheck = yield* store.list;
+        expect(afterRecheck.find((row) => row.id === "rwt:removed-machine")).toMatchObject({
+          state: "stopped",
+          lastError: "This machine is no longer configured.",
+        });
+        // Known machine with revoked/not_allowed grant stays paused_auth until allowed or dismissed.
+        expect(afterRecheck.find((row) => row.id === "rwt:known-paused")?.state).toBe(
+          "paused_auth",
+        );
+
+        // dismissWorker transitions paused_auth -> stopped and refuses non-paused_auth rows.
+        expect(yield* workers.dismissWorker!("rwt:known-paused")).toBe(true);
+        expect(yield* workers.dismissWorker!("rwt:known-paused")).toBe(false);
+        expect(yield* workers.dismissWorker!("rwt:known-following")).toBe(false);
+        const afterDismiss = yield* store.list;
+        expect(afterDismiss.find((row) => row.id === "rwt:known-paused")).toMatchObject({
+          state: "stopped",
+          lastError: "Stopped following.",
+        });
+        expect(afterDismiss.find((row) => row.id === "rwt:known-following")?.state).toBe(
+          "following",
+        );
+      }).pipe(Effect.provide(layer));
+    },
+  );
+
+  it.live(
+    "preserves paused_auth rows when studio-fleet.json is absent or has invalidEntries",
+    () => {
+      let configOverride: FleetConfig | null = null;
+      const { layer } = setup(
+        { studio_thread_wait: () => stillRunning("b-run-1") },
+        {},
+        { fleetConfig: () => configOverride },
       );
-      expect(world.notices[0]?.summary).toBe(
-        "Lost contact with [Fix the flaky test](studio://thread/env-m1/b-thread-1) on studio.",
-      );
-    }).pipe(Effect.provide(layer.pipe(Layer.provide(named))));
-  });
+      return Effect.gen(function* () {
+        const store = yield* RemoteWorkerStore.RemoteWorkerStore;
+        const follower = yield* RemoteWorkerFollower.RemoteWorkerFollower;
+        const nowIso = DateTime.formatIso(DateTime.makeUnsafe(yield* Clock.currentTimeMillis));
+        yield* store.modify("rwt:paused-missing-config", () => ({
+          id: "rwt:paused-missing-config",
+          callerThreadId: "coordinator",
+          projectId: "project-1",
+          machineId: "m1",
+          environmentId: "env-m1",
+          remoteProjectId: "remote-project",
+          remoteThreadId: "b-thread-1",
+          title: "Watch battery fix",
+          launchStartedAt: nowIso,
+          followedRunId: "b-run-1",
+          reportBack: true,
+          state: "paused_auth" as const,
+          lastStatus: null,
+          deliveredRunIds: [],
+          lostContactNotified: false,
+          lastError: "revoked",
+          updatedAt: nowIso,
+        }));
+
+        // Absent studio-fleet.json (null) must not settle paused_auth rows to stopped.
+        configOverride = null;
+        yield* follower.recheckAuth;
+        expect(
+          (yield* store.list).find((row) => row.id === "rwt:paused-missing-config")?.state,
+        ).toBe("paused_auth");
+
+        // Tolerant parse with invalidEntries must not settle paused_auth rows either.
+        configOverride = {
+          version: 1,
+          machines: [],
+          invalidEntries: [{ index: 0, reason: "corrupt machine line" }],
+        };
+        yield* follower.recheckAuth;
+        expect(
+          (yield* store.list).find((row) => row.id === "rwt:paused-missing-config")?.state,
+        ).toBe("paused_auth");
+
+        // Clean empty config (all machines removed) settles the row to stopped.
+        configOverride = { version: 1, machines: [] };
+        yield* follower.recheckAuth;
+        expect(
+          (yield* store.list).find((row) => row.id === "rwt:paused-missing-config"),
+        ).toMatchObject({
+          state: "stopped",
+          lastError: "This machine is no longer configured.",
+        });
+      }).pipe(Effect.provide(layer));
+    },
+  );
 
   it.live("tells the caller once per outage that its worker's machine is gone", () => {
     let down = true;
@@ -776,7 +890,7 @@ describe("adopting the replaced coordinator's workers", () => {
         expect(row).toMatchObject({ state: "stopped", readOnly: true });
         expect(row.lastError).toBe("M1 did not let this machine take over its workers.");
       }
-      // An older SpecWithCode there has no claim at all.
+      // An older Persi there has no claim at all.
       delete world.tools.studio_coordinator_claim_epoch;
       // No claim there yet, so a later round asks again.
       expect((yield* adoption.adopt(input)).unclaimed).toEqual(["env-m1"]);
@@ -874,4 +988,19 @@ it("retains the remote source when its worker waits for the user", () => {
   expect(result.notification.replySources).toEqual([
     { kind: "thread", environmentId: "env-remote", threadId: "worker", title: "Remote task" },
   ]);
+  // The notification still points the person at the worker (1863).
+  expect(result.notification.summary).toContain("on Remote Mac needs you.");
+});
+
+it("does not ask the caller to pass on a waiting worker's ask (1863)", () => {
+  const { text } = RemoteWorkerFollower.remoteWorkerWaitingOnYou({
+    environmentId: "env-remote",
+    remoteThreadId: "worker",
+    title: "Remote task",
+    threadRef: "studio://thread/env-remote/worker",
+    machineLabel: "Remote Mac",
+  });
+  expect(text).not.toContain("Tell the user");
+  expect(text).toContain("never write Blockers for it");
+  expect(text).toContain("End this turn without a reply");
 });

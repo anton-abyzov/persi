@@ -1,5 +1,6 @@
 import { STATIC_KEYBINDING_COMMANDS, type KeybindingCommand } from "@specweave-studio/contracts";
 import { DEFAULT_KEYBINDINGS } from "@specweave-studio/shared/keybindings";
+import { LIVE_AGENT_SETTINGS_LABEL } from "@specweave-studio/shared/liveAgent/names";
 import { DESIGN_FEATURES } from "~/components/design/designFeatures";
 import { commandLabel } from "./KeybindingsSettings.logic";
 import type { SettingsSearchItem } from "./settingsSearch";
@@ -104,6 +105,15 @@ export const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
+    id: "storage-reclaim",
+    title: "Reclaim space",
+    to: "/settings/storage",
+    scope: "environment-defaults",
+    searchTerms: [
+      "disk storage free space reclaim app folder warning size large finished worktrees dependency installs node_modules database copies backups before updates scratch folders remove",
+    ],
+  },
+  {
     id: "storage-cleanup-plan",
     title: "What cleanup would remove",
     to: "/settings/storage",
@@ -153,7 +163,7 @@ export const SETTINGS_SEARCH_ITEMS = [
   {
     id: "default-model",
     title: "Default model",
-    to: "/settings/agents",
+    to: "/settings/model-defaults",
     scope: "project-defaults",
     searchTerms: ["new thread project provider reasoning effort"],
   },
@@ -197,6 +207,12 @@ export const SETTINGS_SEARCH_ITEMS = [
     title: "Contrast",
     to: "/settings/appearance",
     searchTerms: ["colors borders interface"],
+  },
+  {
+    id: "ambient-glow",
+    title: "Ambient glow",
+    to: "/settings/appearance",
+    searchTerms: ["desktop light background subtle rich transparency"],
   },
   {
     // Prefixed because the slider control already owns the `glass-opacity` id.
@@ -349,6 +365,14 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: ["notification toast popup completion input approval failure"],
   },
   {
+    id: "open-at-login",
+    title: "Open Persi when you sign in",
+    to: "/settings/updates",
+    searchTerms: ["login startup autostart auto start boot restart reboot launch mac"],
+    desktopOnly: true,
+    macOnly: true,
+  },
+  {
     id: "keep-awake",
     title: "Keep awake while sessions work",
     to: "/settings/updates",
@@ -389,6 +413,15 @@ export const SETTINGS_SEARCH_ITEMS = [
     title: "Live voice with OpenAI",
     to: "/settings/percy",
     searchTerms: ["Persi GPT-Live realtime speech OpenAI API key BYOK budget monthly spend limit"],
+    desktopOnly: true,
+  },
+  {
+    id: "locked-phone-voice",
+    title: "Talk while your iPhone is locked",
+    to: "/settings/percy",
+    searchTerms: [
+      "Persi lock screen locked iPhone Apple Watch voice talk without unlocking GPT-Live",
+    ],
     desktopOnly: true,
   },
   {
@@ -590,7 +623,7 @@ export const SETTINGS_SEARCH_ITEMS = [
   {
     id: "text-generation-model",
     title: "Text generation model",
-    to: "/settings/agents",
+    to: "/settings/model-defaults",
     scope: "project-defaults",
     searchTerms: ["generated thread titles source control content default provider"],
   },
@@ -609,6 +642,15 @@ export const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/updates",
     searchTerms: [
       "force update busy machine interrupt running turns wait quiet service update install automatically pause work",
+    ],
+    desktopOnly: true,
+  },
+  {
+    id: "include-prereleases",
+    title: "Include pre-releases",
+    to: "/settings/updates",
+    searchTerms: [
+      "pre-release prerelease beta release candidate rc early builds unpromoted latest updates",
     ],
     desktopOnly: true,
   },
@@ -641,6 +683,14 @@ export const SETTINGS_SEARCH_ITEMS = [
     title: "Diagnostics",
     to: "/settings/updates",
     searchTerms: ["logs traces processes resource history failures spans cpu memory"],
+  },
+  {
+    id: "live-processes",
+    title: "Live Processes",
+    to: "/settings/updates",
+    searchTerms: [
+      "processes cpu memory ram child process tree resource monitor resource history activity monitor kill",
+    ],
   },
   {
     id: "open-source-licenses",
@@ -789,7 +839,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     id: "cursor-keychain-usage",
     title: "Cursor account usage",
     to: "/settings/providers",
-    searchTerms: ["cursor sign-in login keychain usage tokens cost limits permission terms"],
+    searchTerms: ["cursor sign-in login keychain usage tokens cost limits permission terms ban"],
     providerSettingsOnly: true,
   },
   {
@@ -810,6 +860,28 @@ export const SETTINGS_SEARCH_ITEMS = [
       "review finished features automatically second opinion critique other model family reviewer order depth frontier",
     ],
     providerSettingsOnly: true,
+  },
+  {
+    id: "live-agent",
+    desktopOnly: true,
+    macOnly: true,
+    title: LIVE_AGENT_SETTINGS_LABEL,
+    to: "/settings/jarvis",
+    searchTerms: [
+      "voice screen agent talk speak microphone see screen point click type mac global shortcut spend cap openai key compatible server chatgpt plan codex consent recipients jarvis ask persi hands action risk check safety check",
+      "record screen recording recordings demo video screen sharing share capture show overlay pill labels",
+      "text window reply window transcript font family font size large text read from distance captions",
+    ],
+  },
+  {
+    id: "live-agent-speech",
+    desktopOnly: true,
+    macOnly: true,
+    title: "Speech to text",
+    to: "/settings/jarvis",
+    searchTerms: [
+      "transcription gpt-live-transcribe gpt live transcribe openai microphone apple speech recognition on this mac audio",
+    ],
   },
   {
     id: "provider-model-tiers",
@@ -946,12 +1018,43 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: ["agent opens browser device simulator pop into view hide"],
   },
   {
+    id: "sharing",
+    title: "Sharing",
+    to: "/settings/integrations",
+    searchTerms: ["share bundles import export zip received files sender key"],
+  },
+  {
+    id: "slack",
+    title: "Slack",
+    to: "/settings/integrations",
+    searchTerms: [
+      "slack workspace channels threads messages search read send team chat oauth sign in client id app manifest",
+    ],
+  },
+  {
+    id: "slack-project-access",
+    title: "Slack project access",
+    to: "/settings/integrations",
+    // The project switches show only once a workspace is connected.
+    targetId: "slack",
+    searchTerms: ["slack projects agents search read send approval switches"],
+  },
+  {
     id: "automatic-pull",
     title: "Refresh upstreams at startup",
     to: "/settings/source-control",
     scope: "project-defaults",
     searchTerms: [
       "auto pull automatic pull automatically pull fetch startup refresh default branch current checkout upstream",
+    ],
+  },
+  {
+    id: "keep-checkouts-current",
+    title: "Keep checkouts up to date",
+    to: "/settings/source-control",
+    scope: "project-defaults",
+    searchTerms: [
+      "keep up current fast-forward fetch every 15 minutes default branch main behind origin checkout background sync",
     ],
   },
   {
@@ -1058,7 +1161,7 @@ export const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "chrome-browser-extension",
-    title: "SpecWithCode Browser extension",
+    title: "Persi browser extension",
     to: "/settings/chrome",
     targetId: "chrome-browser-extension",
     searchTerms: [
@@ -1126,11 +1229,11 @@ export const SETTINGS_SEARCH_ITEMS = [
   {
     id: "studio-connect",
     localEnvironmentOnly: true,
-    title: "SpecWithCode Connect",
+    title: "Persi remote access",
     to: "/settings/machines",
     targetId: "connections-environment",
     searchTerms: [
-      "managed tunnel cloud other devices remote",
+      "connect managed tunnel cloud other devices remote",
       "remote access tunnel without tailscale phone browser reach from anywhere",
     ],
     cloudOnly: true,
@@ -1140,7 +1243,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     title: "Add a machine",
     to: "/settings/machines",
     searchTerms: [
-      "fleet invite add machine worker tailscale connect another computer mac linux vps network",
+      "fleet invite link add machine worker tailscale connect another computer mac linux vps network",
       "vps linux server rent hetzner",
     ],
   },
@@ -1237,10 +1340,24 @@ export const SETTINGS_SEARCH_ITEMS = [
     title: "Machines",
     to: "/settings/machines",
     targetId: "machines",
-    primaryTerms: ["sharing", "share", "remote login", "ssh", "file transfer"],
+    primaryTerms: [
+      "sharing",
+      "share",
+      "remote login",
+      "ssh",
+      "file transfer",
+      "copy files",
+      "move files",
+      "move files to another machine",
+      "external drive",
+      "transfer folder",
+      "big file",
+      "large file",
+    ],
     searchTerms: [
-      "machines fleet see connect both ways pairing link workers allowed shared projects coordinator runs workers folder accounts also on",
+      "machines fleet see connect both ways pairing workers allowed shared projects coordinator runs workers folder accounts also on",
       "file transfer send move share files between machines sharing remote login ssh scp rsync sftp airdrop",
+      "copy files move files to another machine external drive volume transfer folder big file large files resume",
     ],
   },
   {
@@ -1296,6 +1413,21 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [
       "gmail calendar drive google email persi percy aide assistant personal agent briefing proactive morning oauth sign in projects access",
     ],
+  },
+  {
+    id: "writing-style",
+    title: "Writing style",
+    to: "/settings/writing-style",
+    searchTerms: [
+      "writing style voice sound like me tone draft in my voice reference my writing style email slack drafts learn",
+    ],
+  },
+  {
+    id: "writing-style-learn",
+    title: "Learn my writing style",
+    to: "/settings/writing-style",
+    secondary: true,
+    searchTerms: ["learn now gmail sent mail slack messages style guide examples delete profile"],
   },
   ...(DESIGN_FEATURES.designSystems
     ? [

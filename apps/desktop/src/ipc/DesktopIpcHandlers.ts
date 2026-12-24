@@ -1,3 +1,4 @@
+import { installShareDownloads, pickSaveFile } from "./methods/shareBundleDialogs.ts";
 import * as Effect from "effect/Effect";
 
 import { receiveProviderAuthCallback, cancelProviderAuthCallback } from "./methods/providerAuth.ts";
@@ -6,6 +7,7 @@ import { installNotificationBadge } from "./methods/notificationBadge.ts";
 import { installThreadNotifications } from "./methods/threadNotifications.ts";
 import { installKeepAwake } from "./methods/keepAwake.ts";
 import { commandLineTool } from "./methods/commandLineTool.ts";
+import { openAtLogin } from "./methods/openAtLogin.ts";
 import { installComputerUse } from "./methods/computerUse.ts";
 import { installScreenShare } from "./methods/screenShare.ts";
 import { installServiceUpdates } from "./methods/serviceUpdates.ts";
@@ -101,6 +103,7 @@ import {
   takeLegacyLocalStorage,
 } from "./methods/legacyLocalStorage.ts";
 import { startFileDrag } from "./methods/fileDrag.ts";
+import { takeOpenRequests } from "./methods/openFile.ts";
 import { printDocumentPdf } from "./methods/documentPdf.ts";
 import { openProjectWindow } from "./methods/projectWindow.ts";
 import {
@@ -111,15 +114,18 @@ import {
   listArtifactApps,
   uninstallArtifactApp,
 } from "./methods/artifactApps.ts";
+import { installAccounts } from "./methods/accounts.ts";
 import { installVoice } from "./methods/voice.ts";
 import { getWslState, setWslBackendEnabled, setWslDistro, setWslOnly } from "./methods/wsl.ts";
 
 export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers")(function* () {
   const ipc = yield* DesktopIpc.DesktopIpc;
+  yield* installAccounts();
   yield* installNotificationBadge();
   yield* installThreadNotifications();
   yield* installKeepAwake();
   yield* ipc.handle(commandLineTool);
+  yield* ipc.handle(openAtLogin);
   yield* installComputerUse();
   yield* installScreenShare();
   yield* installVoice();
@@ -187,6 +193,8 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
   yield* ipc.handle(setWslDistro);
   yield* ipc.handle(setWslOnly);
 
+  yield* ipc.handle(pickSaveFile);
+  yield* installShareDownloads();
   yield* ipc.handle(pickFolder);
   yield* ipc.handle(pickProjectFavicon);
   yield* ipc.handle(pickThemeFiles);
@@ -210,6 +218,7 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
   yield* ipc.handle(artifactAppPermissions);
   yield* ipc.handle(artifactAppPower);
   yield* ipc.handle(startFileDrag);
+  yield* ipc.handle(takeOpenRequests);
   yield* ipc.handle(printDocumentPdf);
   yield* ipc.handle(probeRemoteEditors);
   yield* ipc.handle(getUpdateState);

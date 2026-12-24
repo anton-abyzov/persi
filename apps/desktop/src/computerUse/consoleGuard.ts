@@ -56,7 +56,12 @@ export const makeConsoleGuard = () => {
   Electron.powerMonitor.on("unlock-screen", lock.onUnlock);
   return {
     check: async (action: ComputerUseAction): Promise<string | null> => {
-      if (action.kind === "status" || action.kind === "appInfo" || action.kind === "appAt")
+      if (
+        action.kind === "status" ||
+        action.kind === "appInfo" ||
+        action.kind === "appAt" ||
+        action.kind === "appWindow"
+      )
         return null;
       const state = await readConsoleState();
       const app =

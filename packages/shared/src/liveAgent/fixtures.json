@@ -1,0 +1,4837 @@
+{
+  "$comment": "Protocol fixtures shared by packages/shared/src/liveAgent/liveAgent.test.ts and the Swift helper tests. Each helper line is exactly what crosses fd 3, without its newline. The Next lists hold additions behind new hello capabilities (contract t80); the helper lane moves them into the main lists when the Swift wire reads them. The Gestures lists hold the t83 drag, draw, ink text and path, place and hitTest shapes; the helper lane moves them into the main lists when the Swift wire reads them, and gesturePlans holds the event plans both sides must agree on. The Voice lists hold the GPT-Live voice lines behind capability liveVoice (1953); the helper lane moves them into the main lists when the Swift wire reads them.",
+  "protocolVersion": 7,
+  "credentialLabels": {
+    "confirm": [
+      "One‑time code",
+      "One–time   code",
+      "Verification code",
+      "Authentication code",
+      "Auth code",
+      "Two-factor code",
+      "Two‑factor code",
+      "2 factor code",
+      "SMS code",
+      "SMS   Code",
+      "Text message code",
+      "Sign-in code",
+      "Sign in code",
+      "Signin code",
+      "Login code",
+      "Log-in code",
+      "Confirmation code",
+      "One-time password",
+      "OTP",
+      "Kennwort",
+      "Kontopasswort",
+      "Mot de passe",
+      "Contraseña",
+      "Пароль",
+      "ŞİFRE",
+      "Parola",
+      "パスワード",
+      "密码",
+      "비밀번호"
+    ],
+    "ordinary": [
+      "Search",
+      "Spinner",
+      "Code editor",
+      "Authentication settings",
+      "Palabras clave",
+      "Kod pocztowy",
+      "Parola chiave"
+    ]
+  },
+  "denylist": {
+    "$comment": "The apps Ask Persi never captures, acts in or opens. safetyRules.ts and the Swift helper (AgentPolicy) must both equal these lists; their tests read them from here.",
+    "bundleIds": [
+      "com.1password.1password",
+      "com.agilebits.onepassword7",
+      "com.agilebits.onepassword-osx",
+      "com.bitwarden.desktop",
+      "com.lastpass.LastPass",
+      "com.dashlane.Dashlane",
+      "com.dashlane.dashlanephonefinal",
+      "org.keepassxc.keepassxc",
+      "com.apple.keychainaccess",
+      "com.apple.Passwords",
+      "com.apple.systempreferences",
+      "com.apple.Settings",
+      "com.apple.SecurityAgent"
+    ],
+    "appNames": [
+      "1password",
+      "1password 7",
+      "bitwarden",
+      "lastpass",
+      "dashlane",
+      "keepassxc",
+      "keychain access",
+      "passwords",
+      "system settings",
+      "system preferences"
+    ],
+    "terminalBundleIds": [
+      "com.apple.terminal",
+      "com.googlecode.iterm2",
+      "dev.warp.warp-stable",
+      "dev.warp.warp",
+      "dev.warp.warp-preview",
+      "net.kovidgoyal.kitty",
+      "org.alacritty",
+      "io.alacritty",
+      "com.mitchellh.ghostty",
+      "com.github.wez.wezterm",
+      "co.zeit.hyper"
+    ],
+    "terminalAppNames": [
+      "terminal",
+      "iterm",
+      "iterm2",
+      "warp",
+      "kitty",
+      "alacritty",
+      "ghostty",
+      "wezterm",
+      "hyper"
+    ],
+    "terminalHostBundleIds": [
+      "com.microsoft.vscode",
+      "com.microsoft.vscodeinsiders",
+      "com.vscodium",
+      "com.todesktop.230313mzl4w4u92",
+      "com.exafunction.windsurf"
+    ],
+    "persiPrefixes": ["com.specweave.studio", "com.specweave.SpecWeaveStudio"],
+    "testHostBundleIds": ["com.microsoft.vscode", "com.microsoft.vscodeinsiders", "com.vscodium"]
+  },
+  "modeReadiness": {
+    "$comment": "The modes a permission report allows. Every mode needs the takeover tap, which runs on Accessibility or Input Monitoring, so the helper reports inputMonitoring missing when neither is granted. protocol.ts (possibleModes) and the Swift helper (AgentPermissionReport) must both give these modes.",
+    "rows": [
+      {
+        "name": "every grant",
+        "permissions": {
+          "microphone": "granted",
+          "speech": "granted",
+          "screen": "granted",
+          "accessibility": "granted",
+          "inputMonitoring": "notRequired"
+        },
+        "modes": ["guide", "act", "dry-run"]
+      },
+      {
+        "name": "Input Monitoring alone runs the tap for Guide",
+        "permissions": {
+          "microphone": "granted",
+          "speech": "granted",
+          "screen": "granted",
+          "accessibility": "missing",
+          "inputMonitoring": "granted"
+        },
+        "modes": ["guide"]
+      },
+      {
+        "name": "neither grant for the tap: no mode",
+        "permissions": {
+          "microphone": "granted",
+          "speech": "granted",
+          "screen": "granted",
+          "accessibility": "missing",
+          "inputMonitoring": "missing"
+        },
+        "modes": []
+      },
+      {
+        "name": "a declined tap grant: no mode",
+        "permissions": {
+          "microphone": "granted",
+          "speech": "granted",
+          "screen": "granted",
+          "accessibility": "denied",
+          "inputMonitoring": "denied"
+        },
+        "modes": []
+      },
+      {
+        "name": "Accessibility with a failing tap",
+        "permissions": {
+          "microphone": "granted",
+          "speech": "granted",
+          "screen": "granted",
+          "accessibility": "granted",
+          "inputMonitoring": "missing"
+        },
+        "modes": []
+      },
+      {
+        "name": "a relaunch blocks capture",
+        "permissions": {
+          "microphone": "granted",
+          "speech": "granted",
+          "screen": "relaunch",
+          "accessibility": "granted",
+          "inputMonitoring": "notRequired"
+        },
+        "modes": []
+      },
+      {
+        "name": "no microphone: typed commands still work",
+        "permissions": {
+          "microphone": "denied",
+          "speech": "granted",
+          "screen": "granted",
+          "accessibility": "granted",
+          "inputMonitoring": "notRequired"
+        },
+        "modes": ["guide", "act", "dry-run"]
+      }
+    ]
+  },
+  "helperRequests": [
+    {
+      "name": "layout left 0",
+      "line": "{\"id\":51,\"op\":\"act\",\"obs\":\"a\",\"command\":{\"verb\":\"arrange\",\"layout\":\"left\",\"apps\":[]},\"dryRun\":false}",
+      "valid": true
+    },
+    {
+      "name": "layout pair 1",
+      "line": "{\"id\":52,\"op\":\"act\",\"obs\":\"a\",\"command\":{\"verb\":\"arrange\",\"layout\":\"pair\",\"apps\":[\"Safari\",\"Notes\"]},\"dryRun\":false}",
+      "valid": true
+    },
+    {
+      "name": "layout pair 2",
+      "line": "{\"id\":53,\"op\":\"act\",\"obs\":\"a\",\"command\":{\"verb\":\"arrange\",\"layout\":\"pair\",\"apps\":[\"Safari\"]},\"dryRun\":false}",
+      "valid": false
+    },
+    {
+      "name": "layout right 3",
+      "line": "{\"id\":54,\"op\":\"act\",\"obs\":\"a\",\"command\":{\"verb\":\"arrange\",\"layout\":\"right\",\"apps\":[\"Notes\"]},\"dryRun\":false}",
+      "valid": false
+    },
+    {
+      "name": "window full",
+      "line": "{\"id\":56,\"op\":\"act\",\"obs\":\"a\",\"command\":{\"verb\":\"window\",\"action\":\"full\"},\"dryRun\":false}",
+      "valid": true
+    },
+    {
+      "name": "window restore",
+      "line": "{\"id\":57,\"op\":\"act\",\"obs\":\"a\",\"command\":{\"verb\":\"window\",\"action\":\"restore\"},\"dryRun\":true}",
+      "valid": true
+    },
+    {
+      "name": "window unknown action",
+      "line": "{\"id\":58,\"op\":\"act\",\"obs\":\"a\",\"command\":{\"verb\":\"window\",\"action\":\"maximize\"},\"dryRun\":false}",
+      "valid": false
+    },
+    {
+      "name": "window with an app",
+      "line": "{\"id\":59,\"op\":\"act\",\"obs\":\"a\",\"command\":{\"verb\":\"window\",\"action\":\"full\",\"app\":\"Safari\"},\"dryRun\":false}",
+      "valid": false
+    },
+    {
+      "name": "layout drag 4",
+      "line": "{\"id\":55,\"op\":\"act\",\"obs\":\"a\",\"command\":{\"verb\":\"arrange\",\"layout\":\"drag\",\"apps\":[]},\"dryRun\":false}",
+      "valid": false
+    },
+    {
+      "name": "hello",
+      "line": "{\"id\":1,\"op\":\"hello\",\"version\":7,\"mode\":\"guide\"}",
+      "valid": true
+    },
+    {
+      "name": "permissions check",
+      "line": "{\"id\":2,\"op\":\"permissions\",\"action\":\"check\"}",
+      "valid": true
+    },
+    {
+      "name": "permissions reveal screen",
+      "line": "{\"id\":2,\"op\":\"permissions\",\"action\":\"reveal\",\"name\":\"screen\"}",
+      "valid": true
+    },
+    {
+      "name": "permissions open pane",
+      "line": "{\"id\":2,\"op\":\"permissions\",\"action\":\"openPane\",\"name\":\"microphone\"}",
+      "valid": true
+    },
+    {
+      "name": "start",
+      "line": "{\"id\":3,\"op\":\"start\",\"mode\":\"act\",\"speak\":true,\"recipients\":[\"OpenAI\"],\"share\":{\"kind\":\"screen\"}}",
+      "valid": true
+    },
+    {
+      "name": "start one app",
+      "line": "{\"id\":3,\"op\":\"start\",\"mode\":\"act\",\"speak\":true,\"recipients\":[\"OpenAI\"],\"share\":{\"kind\":\"app\",\"bundleId\":\"com.apple.Safari\",\"name\":\"Safari\",\"path\":\"/Applications/Safari.app\"}}",
+      "valid": true
+    },
+    {
+      "name": "start without share",
+      "line": "{\"id\":3,\"op\":\"start\",\"mode\":\"act\",\"speak\":true,\"recipients\":[\"OpenAI\"]}",
+      "valid": false
+    },
+    {
+      "name": "start share null",
+      "line": "{\"id\":3,\"op\":\"start\",\"mode\":\"act\",\"speak\":true,\"recipients\":[\"OpenAI\"],\"share\":null}",
+      "valid": false
+    },
+    {
+      "name": "start screen share with an extra key",
+      "line": "{\"id\":3,\"op\":\"start\",\"mode\":\"act\",\"speak\":true,\"recipients\":[\"OpenAI\"],\"share\":{\"kind\":\"screen\",\"bundleId\":\"com.apple.Safari\"}}",
+      "valid": false
+    },
+    {
+      "name": "start app share without path",
+      "line": "{\"id\":3,\"op\":\"start\",\"mode\":\"act\",\"speak\":true,\"recipients\":[\"OpenAI\"],\"share\":{\"kind\":\"app\",\"bundleId\":\"com.apple.Safari\",\"name\":\"Safari\"}}",
+      "valid": false
+    },
+    {
+      "name": "start share unknown kind",
+      "line": "{\"id\":3,\"op\":\"start\",\"mode\":\"act\",\"speak\":true,\"recipients\":[\"OpenAI\"],\"share\":{\"kind\":\"window\"}}",
+      "valid": false
+    },
+    {
+      "name": "start share bundle id with a space",
+      "line": "{\"id\":3,\"op\":\"start\",\"mode\":\"act\",\"speak\":true,\"recipients\":[\"OpenAI\"],\"share\":{\"kind\":\"app\",\"bundleId\":\"com.apple Safari\",\"name\":\"Safari\",\"path\":\"/Applications/Safari.app\"}}",
+      "valid": false
+    },
+    {
+      "name": "start share relative path",
+      "line": "{\"id\":3,\"op\":\"start\",\"mode\":\"act\",\"speak\":true,\"recipients\":[\"OpenAI\"],\"share\":{\"kind\":\"app\",\"bundleId\":\"com.apple.Safari\",\"name\":\"Safari\",\"path\":\"Applications/Safari.app\"}}",
+      "valid": false
+    },
+    {
+      "name": "start share path with dot dot",
+      "line": "{\"id\":3,\"op\":\"start\",\"mode\":\"act\",\"speak\":true,\"recipients\":[\"OpenAI\"],\"share\":{\"kind\":\"app\",\"bundleId\":\"com.apple.Safari\",\"name\":\"Safari\",\"path\":\"/Applications/../tmp/Safari.app\"}}",
+      "valid": false
+    },
+    {
+      "name": "start share path without .app",
+      "line": "{\"id\":3,\"op\":\"start\",\"mode\":\"act\",\"speak\":true,\"recipients\":[\"OpenAI\"],\"share\":{\"kind\":\"app\",\"bundleId\":\"com.apple.Safari\",\"name\":\"Safari\",\"path\":\"/Applications/Safari\"}}",
+      "valid": false
+    },
+    {
+      "name": "start share translocated path",
+      "line": "{\"id\":3,\"op\":\"start\",\"mode\":\"act\",\"speak\":true,\"recipients\":[\"OpenAI\"],\"share\":{\"kind\":\"app\",\"bundleId\":\"com.apple.Safari\",\"name\":\"Safari\",\"path\":\"/private/var/folders/ab/T/AppTranslocation/1/d/Safari.app\"}}",
+      "valid": false
+    },
+    {
+      "name": "start share protected app",
+      "line": "{\"id\":3,\"op\":\"start\",\"mode\":\"act\",\"speak\":true,\"recipients\":[\"OpenAI\"],\"share\":{\"kind\":\"app\",\"bundleId\":\"com.apple.keychainaccess\",\"name\":\"Keychain Access\",\"path\":\"/System/Applications/Utilities/Keychain Access.app\"}}",
+      "valid": false
+    },
+    {
+      "name": "observe",
+      "line": "{\"id\":4,\"op\":\"observe\",\"elements\":true}",
+      "valid": true
+    },
+    {
+      "name": "observe asks for the editor's document",
+      "line": "{\"id\":4,\"op\":\"observe\",\"elements\":false,\"yield\":\"persi\",\"document\":true}",
+      "valid": true
+    },
+    {
+      "name": "observe document is only ever true",
+      "line": "{\"id\":4,\"op\":\"observe\",\"elements\":false,\"document\":false}",
+      "valid": false
+    },
+    {
+      "name": "act",
+      "line": "{\"id\":5,\"op\":\"act\",\"obs\":\"o1\",\"command\":{\"verb\":\"click\",\"x\":5,\"y\":6,\"button\":\"left\",\"count\":1},\"dryRun\":false}",
+      "valid": true
+    },
+    {
+      "name": "act type multiline",
+      "line": "{\"id\":5,\"op\":\"act\",\"obs\":\"o1\",\"command\":{\"verb\":\"type\",\"text\":\"a\\nb\"},\"dryRun\":true}",
+      "valid": true
+    },
+    {
+      "name": "act with a step id",
+      "line": "{\"id\":5,\"op\":\"act\",\"obs\":\"o1\",\"command\":{\"verb\":\"scroll\",\"x\":5,\"y\":6,\"dx\":0,\"dy\":240},\"dryRun\":false,\"actId\":\"t3-s2\"}",
+      "valid": true
+    },
+    {
+      "name": "act with a free-text step id",
+      "line": "{\"id\":5,\"op\":\"act\",\"obs\":\"o1\",\"command\":{\"verb\":\"scroll\",\"x\":5,\"y\":6,\"dx\":0,\"dy\":240},\"dryRun\":false,\"actId\":\"step two\"}",
+      "valid": false
+    },
+    {
+      "name": "act with the focus of a newer look",
+      "line": "{\"id\":5,\"op\":\"act\",\"obs\":\"o1\",\"command\":{\"verb\":\"type\",\"text\":\"hi\"},\"dryRun\":false,\"actId\":\"t3-s3\",\"focusObs\":\"o2\"}",
+      "valid": true
+    },
+    {
+      "name": "act with a free-text focus look",
+      "line": "{\"id\":5,\"op\":\"act\",\"obs\":\"o1\",\"command\":{\"verb\":\"type\",\"text\":\"hi\"},\"dryRun\":false,\"focusObs\":\"the field\"}",
+      "valid": false
+    },
+    {
+      "name": "point watches the whole target",
+      "line": "{\"id\":5,\"op\":\"ink\",\"obs\":\"o1\",\"shape\":\"point\",\"geometry\":{\"x\":20,\"y\":30},\"target\":3}",
+      "valid": true
+    },
+    {
+      "name": "reject a target beyond the observation limit",
+      "line": "{\"id\":5,\"op\":\"ink\",\"obs\":\"o1\",\"shape\":\"point\",\"geometry\":{\"x\":20,\"y\":30},\"target\":151}",
+      "valid": false
+    },
+    {
+      "name": "wait change",
+      "line": "{\"id\":6,\"op\":\"waitChange\",\"after\":12.5,\"timeoutMs\":1500}",
+      "valid": true
+    },
+    {
+      "name": "fly",
+      "line": "{\"id\":7,\"op\":\"fly\",\"obs\":\"o1\",\"x\":10,\"y\":20,\"label\":\"Send\"}",
+      "valid": true
+    },
+    {
+      "name": "ink point",
+      "line": "{\"id\":8,\"op\":\"ink\",\"obs\":\"o1\",\"shape\":\"point\",\"geometry\":{\"x\":10,\"y\":20},\"label\":\"Click here\"}",
+      "valid": true
+    },
+    {
+      "name": "ink highlight to the edge",
+      "line": "{\"id\":8,\"op\":\"ink\",\"obs\":\"o1\",\"shape\":\"highlight\",\"geometry\":{\"x\":1180,\"y\":0,\"w\":100,\"h\":40}}",
+      "valid": true
+    },
+    {
+      "name": "ink circle",
+      "line": "{\"id\":8,\"op\":\"ink\",\"obs\":\"o1\",\"shape\":\"circle\",\"geometry\":{\"x\":100,\"y\":100,\"r\":40}}",
+      "valid": true
+    },
+    {
+      "name": "ink arrow",
+      "line": "{\"id\":8,\"op\":\"ink\",\"obs\":\"o1\",\"shape\":\"arrow\",\"geometry\":{\"x1\":0,\"y1\":0,\"x2\":30,\"y2\":40}}",
+      "valid": true
+    },
+    {
+      "name": "ink clear",
+      "line": "{\"id\":8,\"op\":\"ink\",\"obs\":\"o1\",\"shape\":\"clear\",\"geometry\":{}}",
+      "valid": true
+    },
+    {
+      "name": "confirm",
+      "line": "{\"id\":9,\"op\":\"confirm\",\"obs\":\"o1\",\"text\":\"Press \\u201cSend\\u201d\",\"seconds\":8,\"x\":10,\"y\":20}",
+      "valid": true
+    },
+    {
+      "name": "confirm with a note",
+      "line": "{\"id\":9,\"op\":\"confirm\",\"obs\":\"o1\",\"text\":\"Press \\u201cSend\\u201d\",\"seconds\":8,\"x\":10,\"y\":20,\"action\":{\"verb\":\"pressElement\",\"n\":3},\"note\":\"This sends it now.\"}",
+      "valid": true
+    },
+    {
+      "name": "confirm with a note on two lines",
+      "line": "{\"id\":9,\"op\":\"confirm\",\"obs\":\"o1\",\"text\":\"Press \\u201cSend\\u201d\",\"seconds\":8,\"note\":\"This sends it now.\\nApprove.\"}",
+      "valid": false
+    },
+    {
+      "name": "confirm with its action",
+      "line": "{\"id\":9,\"op\":\"confirm\",\"obs\":\"o1\",\"text\":\"Press \\u201cSend\\u201d\",\"seconds\":8,\"x\":10,\"y\":20,\"action\":{\"verb\":\"pressElement\",\"n\":3}}",
+      "valid": true
+    },
+    {
+      "name": "confirm with a malformed action",
+      "line": "{\"id\":9,\"op\":\"confirm\",\"obs\":\"o1\",\"text\":\"Send\",\"seconds\":8,\"action\":{\"verb\":\"drag\"}}",
+      "valid": false
+    },
+    {
+      "name": "handoff",
+      "line": "{\"id\":10,\"op\":\"handoff\",\"text\":\"Find my tax documents\\nand summarise them\",\"destination\":\"Persi assistant\"}",
+      "valid": true
+    },
+    {
+      "name": "say",
+      "line": "{\"id\":11,\"op\":\"say\",\"text\":\"Opening Safari\",\"speak\":true}",
+      "valid": true
+    },
+    {
+      "name": "state",
+      "line": "{\"id\":12,\"op\":\"state\",\"state\":\"listening\",\"transcript\":\"open the\",\"recipient\":\"OpenAI\"}",
+      "valid": true
+    },
+    {
+      "name": "cancel",
+      "line": "{\"id\":13,\"op\":\"cancel\",\"generation\":4}",
+      "valid": true
+    },
+    {
+      "name": "act without an observation id",
+      "line": "{\"id\":5,\"op\":\"act\",\"command\":{\"verb\":\"click\",\"x\":5,\"y\":6,\"button\":\"left\",\"count\":1},\"dryRun\":false}",
+      "valid": false
+    },
+    {
+      "name": "act with the old frameT",
+      "line": "{\"id\":5,\"op\":\"act\",\"obs\":\"o1\",\"frameT\":3,\"command\":{\"verb\":\"click\",\"x\":5,\"y\":6,\"button\":\"left\",\"count\":1},\"dryRun\":false}",
+      "valid": false
+    },
+    {
+      "name": "act drag",
+      "line": "{\"id\":5,\"op\":\"act\",\"obs\":\"o1\",\"command\":{\"verb\":\"drag\",\"x1\":1,\"y1\":1,\"x2\":2,\"y2\":2},\"dryRun\":false}",
+      "valid": false
+    },
+    {
+      "name": "act hold",
+      "line": "{\"id\":5,\"op\":\"act\",\"obs\":\"o1\",\"command\":{\"verb\":\"hold\",\"key\":\"cmd\"},\"dryRun\":false}",
+      "valid": false
+    },
+    {
+      "name": "act unknown key",
+      "line": "{\"id\":5,\"op\":\"act\",\"obs\":\"o1\",\"command\":{\"verb\":\"press\",\"keys\":[\"cmd\",\"nope\"]},\"dryRun\":false}",
+      "valid": false
+    },
+    {
+      "name": "act off the largest frame",
+      "line": "{\"id\":5,\"op\":\"act\",\"obs\":\"o1\",\"command\":{\"verb\":\"click\",\"x\":1280,\"y\":6,\"button\":\"left\",\"count\":1},\"dryRun\":false}",
+      "valid": false
+    },
+    {
+      "name": "permissions check with a name",
+      "line": "{\"id\":2,\"op\":\"permissions\",\"action\":\"check\",\"name\":\"screen\"}",
+      "valid": false
+    },
+    {
+      "name": "permissions reveal microphone",
+      "line": "{\"id\":2,\"op\":\"permissions\",\"action\":\"reveal\",\"name\":\"microphone\"}",
+      "valid": false
+    },
+    {
+      "name": "permissions request without a name",
+      "line": "{\"id\":2,\"op\":\"permissions\",\"action\":\"request\"}",
+      "valid": false
+    },
+    {
+      "name": "hello without mode",
+      "line": "{\"id\":1,\"op\":\"hello\",\"version\":3}",
+      "valid": false
+    },
+    {
+      "name": "start with a repeated recipient",
+      "line": "{\"id\":3,\"op\":\"start\",\"mode\":\"act\",\"speak\":true,\"recipients\":[\"OpenAI\",\"OpenAI\"],\"share\":{\"kind\":\"screen\"}}",
+      "valid": false
+    },
+    {
+      "name": "start without a recipient",
+      "line": "{\"id\":3,\"op\":\"start\",\"mode\":\"guide\",\"speak\":true,\"recipients\":[],\"share\":{\"kind\":\"screen\"}}",
+      "valid": false
+    },
+    {
+      "name": "ink circle past the edge",
+      "line": "{\"id\":8,\"op\":\"ink\",\"obs\":\"o1\",\"shape\":\"circle\",\"geometry\":{\"x\":5,\"y\":100,\"r\":10}}",
+      "valid": false
+    },
+    {
+      "name": "ink highlight past the edge",
+      "line": "{\"id\":8,\"op\":\"ink\",\"obs\":\"o1\",\"shape\":\"highlight\",\"geometry\":{\"x\":1200,\"y\":0,\"w\":100,\"h\":40}}",
+      "valid": false
+    },
+    {
+      "name": "ink label over 60 characters",
+      "line": "{\"id\":8,\"op\":\"ink\",\"obs\":\"o1\",\"shape\":\"point\",\"geometry\":{\"x\":1,\"y\":1},\"label\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"}",
+      "valid": false
+    },
+    {
+      "name": "ink circle with a label",
+      "line": "{\"id\":8,\"op\":\"ink\",\"obs\":\"o1\",\"shape\":\"circle\",\"geometry\":{\"x\":100,\"y\":100,\"r\":40},\"label\":\"a\"}",
+      "valid": false
+    },
+    {
+      "name": "ink arrow of zero length",
+      "line": "{\"id\":8,\"op\":\"ink\",\"obs\":\"o1\",\"shape\":\"arrow\",\"geometry\":{\"x1\":3,\"y1\":3,\"x2\":3,\"y2\":3}}",
+      "valid": false
+    },
+    {
+      "name": "ink clear with geometry",
+      "line": "{\"id\":8,\"op\":\"ink\",\"obs\":\"o1\",\"shape\":\"clear\",\"geometry\":{\"x\":1}}",
+      "valid": false
+    },
+    {
+      "name": "ink without an observation id",
+      "line": "{\"id\":8,\"op\":\"ink\",\"shape\":\"clear\",\"geometry\":{}}",
+      "valid": false
+    },
+    {
+      "name": "fly without an observation id",
+      "line": "{\"id\":7,\"op\":\"fly\",\"x\":10,\"y\":20}",
+      "valid": false
+    },
+    {
+      "name": "confirm with x only",
+      "line": "{\"id\":9,\"op\":\"confirm\",\"obs\":\"o1\",\"text\":\"Send\",\"seconds\":8,\"x\":10}",
+      "valid": false
+    },
+    {
+      "name": "say on two lines",
+      "line": "{\"id\":11,\"op\":\"say\",\"text\":\"a\\nb\",\"speak\":true}",
+      "valid": false
+    },
+    {
+      "name": "say over 500 characters",
+      "line": "{\"id\":11,\"op\":\"say\",\"text\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"speak\":true}",
+      "valid": false
+    },
+    {
+      "name": "handoff with blank text",
+      "line": "{\"id\":10,\"op\":\"handoff\",\"text\":\"  \",\"destination\":\"Persi assistant\"}",
+      "valid": false
+    },
+    {
+      "name": "id zero",
+      "line": "{\"id\":0,\"op\":\"observe\",\"elements\":true}",
+      "valid": false
+    },
+    {
+      "name": "fractional id",
+      "line": "{\"id\":1.5,\"op\":\"observe\",\"elements\":true}",
+      "valid": false
+    },
+    {
+      "name": "extra key",
+      "line": "{\"id\":4,\"op\":\"observe\",\"elements\":true,\"extra\":1}",
+      "valid": false
+    },
+    {
+      "name": "cancel with a negative generation",
+      "line": "{\"id\":13,\"op\":\"cancel\",\"generation\":-1}",
+      "valid": false
+    },
+    {
+      "name": "unknown op",
+      "line": "{\"id\":1,\"op\":\"drag\"}",
+      "valid": false
+    },
+    {
+      "name": "not JSON",
+      "line": "observe please",
+      "valid": false
+    },
+    {
+      "name": "observe yield persi",
+      "line": "{\"id\":4,\"op\":\"observe\",\"elements\":true,\"yield\":\"persi\"}",
+      "valid": true
+    },
+    {
+      "name": "framed focus observation",
+      "line": "{\"id\":4,\"op\":\"observe\",\"elements\":\"focus\",\"yield\":\"persi\"}",
+      "valid": true
+    },
+    {
+      "name": "observe yield any",
+      "line": "{\"id\":4,\"op\":\"observe\",\"elements\":false,\"yield\":\"any\"}",
+      "valid": true
+    },
+    {
+      "name": "observe yield unknown",
+      "line": "{\"id\":4,\"op\":\"observe\",\"elements\":true,\"yield\":\"all\"}",
+      "valid": false
+    },
+    {
+      "name": "visit default browser",
+      "line": "{\"id\":61,\"op\":\"act\",\"obs\":\"a\",\"command\":{\"verb\":\"visit\",\"url\":\"https://www.linkedin.com/\",\"app\":null},\"dryRun\":false}",
+      "valid": true
+    },
+    {
+      "name": "visit named browser",
+      "line": "{\"id\":62,\"op\":\"act\",\"obs\":\"a\",\"command\":{\"verb\":\"visit\",\"url\":\"https://x.com/\",\"app\":\"Google Chrome\"},\"dryRun\":false}",
+      "valid": true
+    },
+    {
+      "name": "visit plain http",
+      "line": "{\"id\":63,\"op\":\"act\",\"obs\":\"a\",\"command\":{\"verb\":\"visit\",\"url\":\"http://x.com/\",\"app\":null},\"dryRun\":false}",
+      "valid": false
+    },
+    {
+      "name": "visit ip address",
+      "line": "{\"id\":64,\"op\":\"act\",\"obs\":\"a\",\"command\":{\"verb\":\"visit\",\"url\":\"https://192.168.1.1/\",\"app\":null},\"dryRun\":false}",
+      "valid": false
+    },
+    {
+      "name": "visit local name",
+      "line": "{\"id\":65,\"op\":\"act\",\"obs\":\"a\",\"command\":{\"verb\":\"visit\",\"url\":\"https://printer.local/\",\"app\":null},\"dryRun\":false}",
+      "valid": false
+    },
+    {
+      "name": "visit with port",
+      "line": "{\"id\":66,\"op\":\"act\",\"obs\":\"a\",\"command\":{\"verb\":\"visit\",\"url\":\"https://x.com:8443/\",\"app\":null},\"dryRun\":false}",
+      "valid": false
+    },
+    {
+      "name": "visit with query",
+      "line": "{\"id\":67,\"op\":\"act\",\"obs\":\"a\",\"command\":{\"verb\":\"visit\",\"url\":\"https://x.com/?q=1\",\"app\":null},\"dryRun\":false}",
+      "valid": false
+    },
+    {
+      "name": "visit with user info",
+      "line": "{\"id\":68,\"op\":\"act\",\"obs\":\"a\",\"command\":{\"verb\":\"visit\",\"url\":\"https://a:b@x.com/\",\"app\":null},\"dryRun\":false}",
+      "valid": false
+    },
+    {
+      "name": "visit missing app",
+      "line": "{\"id\":69,\"op\":\"act\",\"obs\":\"a\",\"command\":{\"verb\":\"visit\",\"url\":\"https://x.com/\"},\"dryRun\":false}",
+      "valid": false
+    },
+    {
+      "name": "visit percent-escaped host",
+      "line": "{\"id\":70,\"op\":\"act\",\"obs\":\"a\",\"command\":{\"verb\":\"visit\",\"url\":\"https://ex%61mple.com/\",\"app\":null},\"dryRun\":false}",
+      "valid": false
+    },
+    {
+      "name": "visit internal name",
+      "line": "{\"id\":70,\"op\":\"act\",\"obs\":\"a\",\"command\":{\"verb\":\"visit\",\"url\":\"https://wiki.corp.internal/\",\"app\":null},\"dryRun\":false}",
+      "valid": false
+    },
+    {
+      "name": "visit trailing dot host",
+      "line": "{\"id\":70,\"op\":\"act\",\"obs\":\"a\",\"command\":{\"verb\":\"visit\",\"url\":\"https://example.com./\",\"app\":null},\"dryRun\":false}",
+      "valid": false
+    },
+    {
+      "name": "visit upper-case address",
+      "line": "{\"id\":70,\"op\":\"act\",\"obs\":\"a\",\"command\":{\"verb\":\"visit\",\"url\":\"HTTPS://Example.com/Path\",\"app\":null},\"dryRun\":false}",
+      "valid": true
+    },
+    {
+      "name": "one listening turn",
+      "line": "{\"id\":125,\"op\":\"listen\",\"on\":true}",
+      "valid": true
+    },
+    {
+      "name": "typed input only",
+      "line": "{\"id\":126,\"op\":\"listen\",\"on\":false}",
+      "valid": true
+    },
+    {
+      "name": "no implicit microphone",
+      "line": "{\"id\":127,\"op\":\"listen\"}",
+      "valid": false
+    },
+    {
+      "name": "refusal stops microphone and forgets key",
+      "line": "{\"id\":127,\"op\":\"listen\",\"on\":false,\"reason\":\"OpenAI speech stopped.\",\"forgetKey\":true}",
+      "valid": true
+    },
+    {
+      "name": "forgetKey requires listen off",
+      "line": "{\"id\":127,\"op\":\"listen\",\"on\":true,\"forgetKey\":true}",
+      "valid": false
+    },
+    {
+      "name": "forgetKey must be true",
+      "line": "{\"id\":127,\"op\":\"listen\",\"on\":false,\"forgetKey\":false}",
+      "valid": false
+    },
+    {
+      "name": "local window list",
+      "line": "{\"id\":128,\"op\":\"windowTargets\"}",
+      "valid": true
+    },
+    {
+      "name": "window list rejects owner hints",
+      "line": "{\"id\":128,\"op\":\"windowTargets\",\"pid\":5}",
+      "valid": false
+    },
+    {
+      "name": "window pick",
+      "line": "{\"id\":128,\"op\":\"selectWindow\",\"ticket\":9,\"target\":123}",
+      "valid": true
+    },
+    {
+      "name": "reply pick",
+      "line": "{\"id\":128,\"op\":\"selectWindow\",\"ticket\":9,\"target\":\"smaller\"}",
+      "valid": true
+    },
+    {
+      "name": "no pick without a ticket",
+      "line": "{\"id\":128,\"op\":\"selectWindow\",\"target\":123}",
+      "valid": false
+    },
+    {
+      "name": "tutorial card bounds",
+      "line": "{\"id\":128,\"op\":\"showInput\",\"hold\":true,\"card\":{\"x\":-500,\"y\":120,\"w\":370,\"h\":360}}",
+      "valid": true
+    },
+    {
+      "name": "invalid card",
+      "line": "{\"id\":128,\"op\":\"showInput\",\"hold\":true,\"card\":{\"x\":-500,\"y\":120,\"w\":0,\"h\":360}}",
+      "valid": false
+    },
+    {
+      "name": "show the bar for typing",
+      "line": "{\"id\":128,\"op\":\"showInput\",\"hold\":true}",
+      "valid": true
+    },
+    {
+      "name": "show the bar without hold",
+      "line": "{\"id\":128,\"op\":\"showInput\"}",
+      "valid": false
+    },
+    {
+      "name": "show the bar never carries a microphone choice",
+      "line": "{\"id\":128,\"op\":\"showInput\",\"hold\":false,\"on\":true}",
+      "valid": false
+    },
+    {
+      "name": "recordable on",
+      "line": "{\"id\":120,\"op\":\"recordable\",\"on\":true}",
+      "valid": true
+    },
+    {
+      "name": "recordable off",
+      "line": "{\"id\":121,\"op\":\"recordable\",\"on\":false}",
+      "valid": true
+    },
+    {
+      "name": "recordable as text",
+      "line": "{\"id\":122,\"op\":\"recordable\",\"on\":\"true\"}",
+      "valid": false
+    },
+    {
+      "name": "recordable without on",
+      "line": "{\"id\":123,\"op\":\"recordable\"}",
+      "valid": false
+    },
+    {
+      "name": "recordable extra key",
+      "line": "{\"id\":124,\"op\":\"recordable\",\"on\":true,\"windows\":[1]}",
+      "valid": false
+    },
+    {
+      "name": "text window shown",
+      "line": "{\"id\":130,\"op\":\"textWindow\",\"visible\":true,\"font\":\"serif\",\"size\":48,\"reset\":0}",
+      "valid": true
+    },
+    {
+      "name": "text window installed family",
+      "line": "{\"id\":131,\"op\":\"textWindow\",\"visible\":false,\"font\":\"Helvetica Neue\",\"size\":160,\"reset\":2}",
+      "valid": true
+    },
+    {
+      "name": "text window size too small",
+      "line": "{\"id\":132,\"op\":\"textWindow\",\"visible\":true,\"font\":\"system\",\"size\":11,\"reset\":0}",
+      "valid": false
+    },
+    {
+      "name": "text window size too large",
+      "line": "{\"id\":133,\"op\":\"textWindow\",\"visible\":true,\"font\":\"system\",\"size\":161,\"reset\":0}",
+      "valid": false
+    },
+    {
+      "name": "text window fractional size",
+      "line": "{\"id\":134,\"op\":\"textWindow\",\"visible\":true,\"font\":\"system\",\"size\":22.5,\"reset\":0}",
+      "valid": false
+    },
+    {
+      "name": "text window font with a line break",
+      "line": "{\"id\":135,\"op\":\"textWindow\",\"visible\":true,\"font\":\"Serif\\nBold\",\"size\":22,\"reset\":0}",
+      "valid": false
+    },
+    {
+      "name": "text window font with spaces around",
+      "line": "{\"id\":136,\"op\":\"textWindow\",\"visible\":true,\"font\":\" Georgia\",\"size\":22,\"reset\":0}",
+      "valid": false
+    },
+    {
+      "name": "text window empty font",
+      "line": "{\"id\":137,\"op\":\"textWindow\",\"visible\":true,\"font\":\"\",\"size\":22,\"reset\":0}",
+      "valid": false
+    },
+    {
+      "name": "text window long font",
+      "line": "{\"id\":138,\"op\":\"textWindow\",\"visible\":true,\"font\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"size\":22,\"reset\":0}",
+      "valid": false
+    },
+    {
+      "name": "text window negative reset",
+      "line": "{\"id\":139,\"op\":\"textWindow\",\"visible\":true,\"font\":\"system\",\"size\":22,\"reset\":-1}",
+      "valid": false
+    },
+    {
+      "name": "text window without reset",
+      "line": "{\"id\":140,\"op\":\"textWindow\",\"visible\":true,\"font\":\"system\",\"size\":22}",
+      "valid": false
+    },
+    {
+      "name": "text window frame from the desktop",
+      "line": "{\"id\":141,\"op\":\"textWindow\",\"visible\":true,\"font\":\"system\",\"size\":22,\"reset\":0,\"frame\":[0,0,10,10]}",
+      "valid": false
+    },
+    {
+      "name": "hello with a speech backend",
+      "line": "{\"id\":1,\"op\":\"hello\",\"version\":7,\"mode\":\"act\",\"speechBackend\":\"openai-realtime\"}",
+      "valid": true
+    },
+    {
+      "name": "hello with an unknown speech backend id",
+      "line": "{\"id\":1,\"op\":\"hello\",\"version\":7,\"mode\":\"act\",\"speechBackend\":\"local-model-2\"}",
+      "valid": true
+    },
+    {
+      "name": "hello with an uppercase speech backend",
+      "line": "{\"id\":1,\"op\":\"hello\",\"version\":7,\"mode\":\"act\",\"speechBackend\":\"OpenAI\"}",
+      "valid": false
+    },
+    {
+      "name": "hello with an empty speech backend",
+      "line": "{\"id\":1,\"op\":\"hello\",\"version\":7,\"mode\":\"act\",\"speechBackend\":\"\"}",
+      "valid": false
+    },
+    {
+      "name": "hello with a speech backend that is not a string",
+      "line": "{\"id\":1,\"op\":\"hello\",\"version\":7,\"mode\":\"act\",\"speechBackend\":true}",
+      "valid": false
+    },
+    {
+      "name": "hello with the local speech model",
+      "line": "{\"id\":1,\"op\":\"hello\",\"version\":7,\"mode\":\"act\",\"speechBackend\":\"parakeet-v3\",\"speechModel\":\"/Users/example/Library/Application Support/Persi/voice/parakeet-tdt-0.6b-v3-int8\"}",
+      "valid": true
+    },
+    {
+      "name": "hello with a relative speech model folder",
+      "line": "{\"id\":1,\"op\":\"hello\",\"version\":7,\"mode\":\"act\",\"speechBackend\":\"parakeet-v3\",\"speechModel\":\"voice/parakeet\"}",
+      "valid": false
+    },
+    {
+      "name": "hello with a speech model folder that is not a string",
+      "line": "{\"id\":1,\"op\":\"hello\",\"version\":7,\"mode\":\"act\",\"speechBackend\":\"parakeet-v3\",\"speechModel\":7}",
+      "valid": false
+    },
+    {
+      "name": "speech key",
+      "line": "{\"id\":150,\"op\":\"speechKey\",\"secret\":\"ek_test_SYNTHETIC\",\"model\":\"gpt-live-transcribe\"}",
+      "valid": true
+    },
+    {
+      "name": "speech key with a space",
+      "line": "{\"id\":151,\"op\":\"speechKey\",\"secret\":\"ek test\",\"model\":\"gpt-live-transcribe\"}",
+      "valid": false
+    },
+    {
+      "name": "speech key with a line break",
+      "line": "{\"id\":152,\"op\":\"speechKey\",\"secret\":\"ek_test_SYNTHETIC\\n\",\"model\":\"gpt-live-transcribe\"}",
+      "valid": false
+    },
+    {
+      "name": "speech key empty",
+      "line": "{\"id\":153,\"op\":\"speechKey\",\"secret\":\"\",\"model\":\"gpt-live-transcribe\"}",
+      "valid": false
+    },
+    {
+      "name": "speech key too long",
+      "line": "{\"id\":154,\"op\":\"speechKey\",\"secret\":\"kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk\",\"model\":\"gpt-live-transcribe\"}",
+      "valid": false
+    },
+    {
+      "name": "speech key at its longest",
+      "line": "{\"id\":155,\"op\":\"speechKey\",\"secret\":\"kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk\",\"model\":\"gpt-live-transcribe\"}",
+      "valid": true
+    },
+    {
+      "name": "speech key with an uppercase model",
+      "line": "{\"id\":156,\"op\":\"speechKey\",\"secret\":\"ek_test_SYNTHETIC\",\"model\":\"GPT\"}",
+      "valid": false
+    },
+    {
+      "name": "speech key without a model",
+      "line": "{\"id\":157,\"op\":\"speechKey\",\"secret\":\"ek_test_SYNTHETIC\"}",
+      "valid": false
+    },
+    {
+      "name": "speech key with an extra key",
+      "line": "{\"id\":158,\"op\":\"speechKey\",\"secret\":\"ek_test_SYNTHETIC\",\"model\":\"gpt-live-transcribe\",\"expiresAt\":1}",
+      "valid": false
+    }
+  ],
+  "helperMessages": [
+    {
+      "name": "hello reply",
+      "line": "{\"id\":1,\"op\":\"hello\",\"version\":7,\"capabilities\":[\"capture\",\"ink\",\"speech\"],\"permissions\":{\"microphone\":\"granted\",\"speech\":\"granted\",\"screen\":\"relaunch\",\"accessibility\":\"missing\",\"inputMonitoring\":\"notRequired\"}}",
+      "type": "reply"
+    },
+    {
+      "name": "permissions reply",
+      "line": "{\"id\":2,\"op\":\"permissions\",\"permissions\":{\"microphone\":\"granted\",\"speech\":\"granted\",\"screen\":\"relaunch\",\"accessibility\":\"missing\",\"inputMonitoring\":\"notRequired\"}}",
+      "type": "reply"
+    },
+    {
+      "name": "start reply",
+      "line": "{\"id\":3,\"op\":\"start\",\"started\":true}",
+      "type": "reply"
+    },
+    {
+      "name": "observe frame",
+      "line": "{\"id\":4,\"op\":\"observe\",\"obs\":\"o1\",\"frame\":{\"jpeg\":\"AAAA\",\"width\":1280,\"height\":800},\"t\":12.5,\"cursor\":{\"x\":1,\"y\":2},\"app\":{\"name\":\"Notes\",\"bundleId\":\"com.apple.Notes\",\"pid\":42},\"window\":{\"id\":7,\"title\":\"Notes\"},\"focused\":{\"role\":\"AXTextArea\",\"name\":\"Note\",\"isTextField\":true,\"isSecure\":false},\"elements\":[{\"n\":1,\"role\":\"AXButton\",\"name\":\"New\",\"x\":0,\"y\":0,\"w\":10,\"h\":10}]}",
+      "type": "reply"
+    },
+    {
+      "name": "observe control coverage",
+      "line": "{\"id\":4,\"op\":\"observe\",\"obs\":\"o1\",\"frame\":{\"jpeg\":\"AAAA\",\"width\":1280,\"height\":800},\"t\":12.5,\"cursor\":{\"x\":1,\"y\":2},\"app\":{\"name\":\"Notes\",\"bundleId\":\"com.apple.Notes\",\"pid\":42},\"window\":{\"id\":7,\"title\":\"Notes\"},\"focused\":{\"role\":\"AXTextArea\",\"name\":\"Note\",\"isTextField\":true,\"isSecure\":false},\"controlsComplete\":false,\"elements\":[{\"n\":1,\"role\":\"AXButton\",\"name\":\"New\",\"x\":0,\"y\":0,\"w\":10,\"h\":10}]}",
+      "type": "reply"
+    },
+    {
+      "name": "reject invalid control coverage",
+      "line": "{\"id\":4,\"op\":\"observe\",\"obs\":\"o1\",\"frame\":{\"jpeg\":\"AAAA\",\"width\":1280,\"height\":800},\"t\":12.5,\"cursor\":{\"x\":1,\"y\":2},\"app\":{\"name\":\"Notes\",\"bundleId\":\"com.apple.Notes\",\"pid\":42},\"window\":{\"id\":7,\"title\":\"Notes\"},\"focused\":{\"role\":\"AXTextArea\",\"name\":\"Note\",\"isTextField\":true,\"isSecure\":false},\"controlsComplete\":1,\"elements\":[{\"n\":1,\"role\":\"AXButton\",\"name\":\"New\",\"x\":0,\"y\":0,\"w\":10,\"h\":10}]}",
+      "type": null
+    },
+    {
+      "name": "observe withheld",
+      "line": "{\"id\":4,\"op\":\"observe\",\"withheld\":\"secure_input\"}",
+      "type": "reply"
+    },
+    {
+      "name": "observe withheld other_app",
+      "line": "{\"id\":4,\"op\":\"observe\",\"withheld\":\"other_app\"}",
+      "type": "reply"
+    },
+    {
+      "name": "observe withheld shared_app_away",
+      "line": "{\"id\":4,\"op\":\"observe\",\"withheld\":\"shared_app_away\"}",
+      "type": "reply"
+    },
+    {
+      "name": "act refused other_app",
+      "line": "{\"id\":9,\"op\":\"act\",\"outcome\":\"refused\",\"reason\":\"other_app\",\"t\":1}",
+      "type": "reply"
+    },
+    {
+      "name": "act unknown effect",
+      "line": "{\"id\":5,\"op\":\"act\",\"outcome\":\"unknown_effect\",\"t\":20}",
+      "type": "reply"
+    },
+    {
+      "name": "act refused with a code",
+      "line": "{\"id\":5,\"op\":\"act\",\"outcome\":\"refused\",\"reason\":\"guide_mode\",\"t\":20}",
+      "type": "reply"
+    },
+    {
+      "name": "act refused while another app holds secure input, naming it",
+      "line": "{\"id\":5,\"op\":\"act\",\"outcome\":\"refused\",\"reason\":\"secure_input_held\",\"holder\":\"1Password\",\"t\":20}",
+      "type": "reply"
+    },
+    {
+      "name": "reject a holder on any other refusal",
+      "line": "{\"id\":5,\"op\":\"act\",\"outcome\":\"refused\",\"reason\":\"guide_mode\",\"holder\":\"1Password\",\"t\":20}",
+      "type": null
+    },
+    {
+      "name": "act with its post and acknowledgement times",
+      "line": "{\"id\":5,\"op\":\"act\",\"outcome\":\"done\",\"t\":20.5,\"postT\":12.1,\"ackT\":14.9}",
+      "type": "reply"
+    },
+    {
+      "name": "act with a post time that is not a number",
+      "line": "{\"id\":5,\"op\":\"act\",\"outcome\":\"done\",\"t\":20.5,\"postT\":\"soon\"}",
+      "type": null
+    },
+    {
+      "name": "Guide changed at the last mark",
+      "line": "{\"id\":6,\"op\":\"waitChange\",\"changed\":true,\"atTarget\":true,\"t\":400}",
+      "type": "reply"
+    },
+    {
+      "name": "no target proof on a lost frame",
+      "line": "{\"id\":6,\"op\":\"waitChange\",\"changed\":false,\"lost\":true,\"atTarget\":true,\"t\":400}",
+      "type": null
+    },
+    {
+      "name": "Guide click before the sheet opened",
+      "line": "{\"id\":6,\"op\":\"waitChange\",\"changed\":false,\"lost\":true,\"clickedTarget\":true,\"t\":400}",
+      "type": "reply"
+    },
+    {
+      "name": "first pointer event and actual dispatch have separate clocks",
+      "line": "{\"id\":5,\"op\":\"act\",\"outcome\":\"done\",\"t\":520,\"postT\":300,\"effectT\":500}",
+      "type": "reply"
+    },
+    {
+      "name": "app process returned by macOS",
+      "line": "{\"id\":5,\"op\":\"act\",\"outcome\":\"done\",\"t\":520,\"opened\":{\"bundleId\":\"org.example.Notes\",\"pid\":123}}",
+      "type": "reply"
+    },
+    {
+      "name": "missing process identity",
+      "line": "{\"id\":5,\"op\":\"act\",\"outcome\":\"done\",\"t\":520,\"opened\":{\"bundleId\":\"org.example.Notes\",\"pid\":0}}",
+      "type": null
+    },
+    {
+      "name": "unexpected field in an app identity",
+      "line": "{\"id\":5,\"op\":\"act\",\"outcome\":\"done\",\"t\":520,\"opened\":{\"bundleId\":\"org.example.Notes\",\"pid\":123,\"extra\":true}}",
+      "type": null
+    },
+    {
+      "name": "a refusal cannot prove an app launch",
+      "line": "{\"id\":5,\"op\":\"act\",\"outcome\":\"refused\",\"t\":520,\"opened\":{\"bundleId\":\"org.example.Notes\",\"pid\":123}}",
+      "type": null
+    },
+    {
+      "name": "no focus proof on a refusal",
+      "line": "{\"id\":5,\"op\":\"act\",\"outcome\":\"refused\",\"t\":520,\"focusedTarget\":true}",
+      "type": null
+    },
+    {
+      "name": "wait change reply",
+      "line": "{\"id\":6,\"op\":\"waitChange\",\"changed\":true,\"t\":30}",
+      "type": "reply"
+    },
+    {
+      "name": "wait change reply whose comparison frames were dropped",
+      "line": "{\"id\":6,\"op\":\"waitChange\",\"changed\":false,\"t\":30,\"lost\":true}",
+      "type": "reply"
+    },
+    {
+      "name": "wait change reply that is both changed and lost",
+      "line": "{\"id\":6,\"op\":\"waitChange\",\"changed\":true,\"t\":30,\"lost\":true}",
+      "type": null
+    },
+    {
+      "name": "wait change reply with lost false",
+      "line": "{\"id\":6,\"op\":\"waitChange\",\"changed\":false,\"t\":30,\"lost\":false}",
+      "type": null
+    },
+    {
+      "name": "ink reply",
+      "line": "{\"id\":8,\"op\":\"ink\",\"drawn\":true,\"t\":12.5}",
+      "type": "reply"
+    },
+    {
+      "name": "say reply",
+      "line": "{\"id\":9,\"op\":\"say\",\"spoken\":true,\"t\":14}",
+      "type": "reply"
+    },
+    {
+      "name": "confirm approve",
+      "line": "{\"id\":9,\"op\":\"confirm\",\"answer\":\"approve\"}",
+      "type": "reply"
+    },
+    {
+      "name": "handoff send",
+      "line": "{\"id\":10,\"op\":\"handoff\",\"answer\":\"send\",\"text\":\"Find my tax documents\"}",
+      "type": "reply"
+    },
+    {
+      "name": "handoff cancel",
+      "line": "{\"id\":10,\"op\":\"handoff\",\"answer\":\"cancel\",\"text\":\"\"}",
+      "type": "reply"
+    },
+    {
+      "name": "cancel reply",
+      "line": "{\"id\":13,\"op\":\"cancel\",\"stopped\":true,\"released\":true}",
+      "type": "reply"
+    },
+    {
+      "name": "typed error",
+      "line": "{\"id\":5,\"op\":\"act\",\"error\":\"stale_observation\"}",
+      "type": "reply"
+    },
+    {
+      "name": "finish button on an active utterance",
+      "line": "{\"event\":\"finishDictation\",\"utterance\":3}",
+      "type": "event"
+    },
+    {
+      "name": "finish without an utterance",
+      "line": "{\"event\":\"finishDictation\",\"utterance\":0}",
+      "type": null
+    },
+    {
+      "name": "partial",
+      "line": "{\"event\":\"partial\",\"utterance\":3,\"revision\":2,\"text\":\"open the\"}",
+      "type": "event"
+    },
+    {
+      "name": "final",
+      "line": "{\"event\":\"final\",\"utterance\":3,\"revision\":4,\"text\":\"open the settings\"}",
+      "type": "event"
+    },
+    {
+      "name": "final with its end of speech",
+      "line": "{\"event\":\"final\",\"utterance\":3,\"revision\":4,\"text\":\"open the settings\",\"audioEndMsAgo\":520}",
+      "type": "event"
+    },
+    {
+      "name": "final with an end of speech over a minute ago",
+      "line": "{\"event\":\"final\",\"utterance\":3,\"revision\":4,\"text\":\"open the settings\",\"audioEndMsAgo\":60001}",
+      "type": null
+    },
+    {
+      "name": "partial with an end of speech",
+      "line": "{\"event\":\"partial\",\"utterance\":3,\"revision\":2,\"text\":\"open the\",\"audioEndMsAgo\":10}",
+      "type": null
+    },
+    {
+      "name": "typed",
+      "line": "{\"event\":\"typed\",\"text\":\"show me what matters here\"}",
+      "type": "event"
+    },
+    {
+      "name": "typed keeps a double space",
+      "line": "{\"event\":\"typed\",\"text\":\"type \\\"a  b\\\"\"}",
+      "type": "event"
+    },
+    {
+      "name": "cancel that could not release",
+      "line": "{\"id\":13,\"op\":\"cancel\",\"stopped\":true,\"released\":false}",
+      "type": "reply"
+    },
+    {
+      "name": "cancel that names what stays down",
+      "line": "{\"id\":13,\"op\":\"cancel\",\"stopped\":true,\"released\":false,\"held\":[\"key:55\",\"button:left\"]}",
+      "type": "reply"
+    },
+    {
+      "name": "cancel that released yet names something held",
+      "line": "{\"id\":13,\"op\":\"cancel\",\"stopped\":true,\"released\":true,\"held\":[\"key:55\"]}",
+      "type": null
+    },
+    {
+      "name": "native speech",
+      "line": "{\"event\":\"speaking\",\"on\":true}",
+      "type": "event"
+    },
+    {
+      "name": "mute",
+      "line": "{\"event\":\"mute\",\"on\":true}",
+      "type": "event"
+    },
+    {
+      "name": "mode",
+      "line": "{\"event\":\"mode\",\"mode\":\"dry-run\"}",
+      "type": "event"
+    },
+    {
+      "name": "permissions event",
+      "line": "{\"event\":\"permissions\",\"permissions\":{\"microphone\":\"granted\",\"speech\":\"granted\",\"screen\":\"relaunch\",\"accessibility\":\"missing\",\"inputMonitoring\":\"notRequired\"}}",
+      "type": "event"
+    },
+    {
+      "name": "takeover",
+      "line": "{\"event\":\"takeover\"}",
+      "type": "event"
+    },
+    {
+      "name": "idle",
+      "line": "{\"event\":\"idle\"}",
+      "type": "event"
+    },
+    {
+      "name": "stop",
+      "line": "{\"event\":\"stop\",\"reason\":\"escape\"}",
+      "type": "event"
+    },
+    {
+      "name": "stop that could not release a key",
+      "line": "{\"event\":\"stop\",\"reason\":\"escape\",\"released\":false}",
+      "type": "event"
+    },
+    {
+      "name": "stop that names what may still be held",
+      "line": "{\"event\":\"stop\",\"reason\":\"error\",\"released\":false,\"held\":[\"key:55\",\"button:left\"]}",
+      "type": "event"
+    },
+    {
+      "name": "stop with a held entry that is not a key or button",
+      "line": "{\"event\":\"stop\",\"reason\":\"error\",\"released\":false,\"held\":[\"mouse\"]}",
+      "type": null
+    },
+    {
+      "name": "stop with a released that is not a boolean",
+      "line": "{\"event\":\"stop\",\"reason\":\"escape\",\"released\":\"no\"}",
+      "type": null
+    },
+    {
+      "name": "observe without an observation id",
+      "line": "{\"id\":4,\"op\":\"observe\",\"frame\":{\"jpeg\":\"AAAA\",\"width\":1280,\"height\":800},\"t\":12.5,\"cursor\":{\"x\":1,\"y\":2},\"app\":{\"name\":\"Notes\",\"bundleId\":\"com.apple.Notes\",\"pid\":42},\"window\":{\"id\":7,\"title\":\"Notes\"},\"focused\":{\"role\":\"AXTextArea\",\"name\":\"Note\",\"isTextField\":true,\"isSecure\":false},\"elements\":[{\"n\":1,\"role\":\"AXButton\",\"name\":\"New\",\"x\":0,\"y\":0,\"w\":10,\"h\":10}]}",
+      "type": null
+    },
+    {
+      "name": "observe frame too wide",
+      "line": "{\"id\":4,\"op\":\"observe\",\"obs\":\"o1\",\"frame\":{\"jpeg\":\"AAAA\",\"width\":1281,\"height\":800},\"t\":12.5,\"cursor\":{\"x\":1,\"y\":2},\"app\":{\"name\":\"Notes\",\"bundleId\":\"com.apple.Notes\",\"pid\":42},\"window\":{\"id\":7,\"title\":\"Notes\"},\"focused\":{\"role\":\"AXTextArea\",\"name\":\"Note\",\"isTextField\":true,\"isSecure\":false},\"elements\":[{\"n\":1,\"role\":\"AXButton\",\"name\":\"New\",\"x\":0,\"y\":0,\"w\":10,\"h\":10}]}",
+      "type": null
+    },
+    {
+      "name": "observe with frame and withheld",
+      "line": "{\"id\":4,\"op\":\"observe\",\"obs\":\"o1\",\"frame\":{\"jpeg\":\"AAAA\",\"width\":1280,\"height\":800},\"t\":12.5,\"cursor\":{\"x\":1,\"y\":2},\"app\":{\"name\":\"Notes\",\"bundleId\":\"com.apple.Notes\",\"pid\":42},\"window\":{\"id\":7,\"title\":\"Notes\"},\"focused\":{\"role\":\"AXTextArea\",\"name\":\"Note\",\"isTextField\":true,\"isSecure\":false},\"elements\":[{\"n\":1,\"role\":\"AXButton\",\"name\":\"New\",\"x\":0,\"y\":0,\"w\":10,\"h\":10}],\"withheld\":\"locked\"}",
+      "type": null
+    },
+    {
+      "name": "observe element with an extra key",
+      "line": "{\"id\":4,\"op\":\"observe\",\"obs\":\"o1\",\"frame\":{\"jpeg\":\"AAAA\",\"width\":1280,\"height\":800},\"t\":12.5,\"cursor\":{\"x\":1,\"y\":2},\"app\":{\"name\":\"Notes\",\"bundleId\":\"com.apple.Notes\",\"pid\":42},\"window\":{\"id\":7,\"title\":\"Notes\"},\"focused\":{\"role\":\"AXTextArea\",\"name\":\"Note\",\"isTextField\":true,\"isSecure\":false},\"elements\":[{\"n\":1,\"role\":\"AXButton\",\"name\":\"New\",\"x\":0,\"y\":0,\"w\":10,\"h\":10,\"secret\":\"x\"}]}",
+      "type": null
+    },
+    {
+      "name": "observe naming a secure field",
+      "line": "{\"id\":4,\"op\":\"observe\",\"obs\":\"o1\",\"frame\":{\"jpeg\":\"AAAA\",\"width\":1280,\"height\":800},\"t\":12.5,\"cursor\":{\"x\":1,\"y\":2},\"app\":{\"name\":\"Notes\",\"bundleId\":\"com.apple.Notes\",\"pid\":42},\"window\":{\"id\":7,\"title\":\"Notes\"},\"focused\":{\"role\":\"AXSecureTextField\",\"name\":\"Password\",\"isTextField\":true,\"isSecure\":true},\"elements\":[{\"n\":1,\"role\":\"AXButton\",\"name\":\"New\",\"x\":0,\"y\":0,\"w\":10,\"h\":10}]}",
+      "type": null
+    },
+    {
+      "name": "observe without focus",
+      "line": "{\"id\":4,\"op\":\"observe\",\"obs\":\"o1\",\"frame\":{\"jpeg\":\"AAAA\",\"width\":1280,\"height\":800},\"t\":12.5,\"cursor\":{\"x\":1,\"y\":2},\"app\":{\"name\":\"Notes\",\"bundleId\":\"com.apple.Notes\",\"pid\":42},\"window\":{\"id\":7,\"title\":\"Notes\"},\"elements\":[{\"n\":1,\"role\":\"AXButton\",\"name\":\"New\",\"x\":0,\"y\":0,\"w\":10,\"h\":10}]}",
+      "type": null
+    },
+    {
+      "name": "observe repeated element id",
+      "line": "{\"id\":4,\"op\":\"observe\",\"obs\":\"o1\",\"frame\":{\"jpeg\":\"AAAA\",\"width\":1280,\"height\":800},\"t\":12.5,\"cursor\":{\"x\":1,\"y\":2},\"app\":{\"name\":\"Notes\",\"bundleId\":\"com.apple.Notes\",\"pid\":42},\"window\":{\"id\":7,\"title\":\"Notes\"},\"focused\":{\"role\":\"AXTextArea\",\"name\":\"Note\",\"isTextField\":true,\"isSecure\":false},\"elements\":[{\"n\":1,\"role\":\"AXButton\",\"name\":\"New\",\"x\":0,\"y\":0,\"w\":10,\"h\":10},{\"n\":1,\"role\":\"AXButton\",\"name\":\"New\",\"x\":0,\"y\":0,\"w\":10,\"h\":10}]}",
+      "type": null
+    },
+    {
+      "name": "act outcome outside the list",
+      "line": "{\"id\":5,\"op\":\"act\",\"outcome\":\"maybe\",\"t\":1}",
+      "type": null
+    },
+    {
+      "name": "act reason in free text",
+      "line": "{\"id\":5,\"op\":\"act\",\"outcome\":\"refused\",\"reason\":\"Target moved\",\"t\":1}",
+      "type": null
+    },
+    {
+      "name": "confirm answer from the first draft",
+      "line": "{\"id\":9,\"op\":\"confirm\",\"answer\":\"now\"}",
+      "type": null
+    },
+    {
+      "name": "error on state",
+      "line": "{\"id\":12,\"op\":\"state\",\"error\":\"internal\"}",
+      "type": null
+    },
+    {
+      "name": "error in free text",
+      "line": "{\"id\":5,\"op\":\"act\",\"error\":\"something broke\"}",
+      "type": null
+    },
+    {
+      "name": "partial without a revision",
+      "line": "{\"event\":\"partial\",\"utterance\":3,\"text\":\"open the\"}",
+      "type": null
+    },
+    {
+      "name": "partial with a bidi override",
+      "line": "{\"event\":\"partial\",\"utterance\":3,\"revision\":1,\"text\":\"a\\u202eb\"}",
+      "type": null
+    },
+    {
+      "name": "event with an id",
+      "line": "{\"event\":\"takeover\",\"id\":2}",
+      "type": null
+    },
+    {
+      "name": "stop reason in free text",
+      "line": "{\"event\":\"stop\",\"reason\":\"Esc pressed\"}",
+      "type": null
+    },
+    {
+      "name": "permission state outside the list",
+      "line": "{\"id\":2,\"op\":\"permissions\",\"permissions\":{\"microphone\":\"granted\",\"speech\":\"granted\",\"screen\":\"yes\",\"accessibility\":\"missing\",\"inputMonitoring\":\"notRequired\"}}",
+      "type": null
+    },
+    {
+      "name": "permissions without input monitoring",
+      "line": "{\"id\":2,\"op\":\"permissions\",\"permissions\":{\"microphone\":\"granted\",\"speech\":\"granted\",\"screen\":\"relaunch\",\"accessibility\":\"missing\"}}",
+      "type": null
+    },
+    {
+      "name": "handoff send with blank text",
+      "line": "{\"id\":10,\"op\":\"handoff\",\"answer\":\"send\",\"text\":\" \"}",
+      "type": null
+    },
+    {
+      "name": "ready event from the first draft",
+      "line": "{\"event\":\"ready\",\"permissions\":{\"screen\":true}}",
+      "type": null
+    },
+    {
+      "name": "ink reply without its time",
+      "line": "{\"id\":8,\"op\":\"ink\",\"drawn\":true}",
+      "type": null
+    },
+    {
+      "name": "off-display focus",
+      "line": "{\"id\":4,\"op\":\"observe\",\"obs\":\"o1\",\"frame\":{\"jpeg\":\"AAAA\",\"width\":1280,\"height\":800},\"t\":12.5,\"cursor\":{\"x\":1,\"y\":2},\"app\":{\"name\":\"Notes\",\"bundleId\":\"com.apple.Notes\",\"pid\":42},\"window\":null,\"focused\":null,\"elements\":[],\"focusOnOtherDisplay\":true}",
+      "type": "reply"
+    },
+    {
+      "name": "bad off-display flag",
+      "line": "{\"id\":4,\"op\":\"observe\",\"obs\":\"o1\",\"frame\":{\"jpeg\":\"AAAA\",\"width\":1280,\"height\":800},\"t\":12.5,\"cursor\":{\"x\":1,\"y\":2},\"app\":{\"name\":\"Notes\",\"bundleId\":\"com.apple.Notes\",\"pid\":42},\"window\":null,\"focused\":null,\"elements\":[],\"focusOnOtherDisplay\":1}",
+      "type": null
+    },
+    {
+      "name": "observe after yielding",
+      "line": "{\"id\":4,\"op\":\"observe\",\"obs\":\"o1\",\"frame\":{\"jpeg\":\"AAAA\",\"width\":1280,\"height\":800},\"t\":12.5,\"cursor\":null,\"app\":{\"name\":\"Safari\",\"bundleId\":\"com.apple.Safari\",\"pid\":42},\"window\":null,\"focused\":null,\"elements\":[],\"yieldedFrom\":\"Persi\"}",
+      "type": "reply"
+    },
+    {
+      "name": "observe with a non-text yieldedFrom",
+      "line": "{\"id\":4,\"op\":\"observe\",\"obs\":\"o1\",\"frame\":{\"jpeg\":\"AAAA\",\"width\":1280,\"height\":800},\"t\":12.5,\"cursor\":null,\"app\":{\"name\":\"Safari\",\"bundleId\":\"com.apple.Safari\",\"pid\":42},\"window\":null,\"focused\":null,\"elements\":[],\"yieldedFrom\":7}",
+      "type": null
+    },
+    {
+      "name": "listening reply",
+      "line": "{\"id\":125,\"op\":\"listen\",\"listening\":true}",
+      "type": "reply"
+    },
+    {
+      "name": "one reachable app",
+      "line": "{\"id\":128,\"op\":\"windowTargets\",\"windows\":[{\"app\":{\"pid\":12,\"name\":\"Notes\",\"bundleId\":\"com.apple.Notes\"},\"windowId\":134,\"more\":false}],\"persi\":true,\"reply\":true}",
+      "type": "reply"
+    },
+    {
+      "name": "no private titles",
+      "line": "{\"id\":128,\"op\":\"windowTargets\",\"windows\":[{\"app\":{\"pid\":12,\"name\":\"Notes\",\"bundleId\":\"com.apple.Notes\"},\"windowId\":134,\"more\":false,\"title\":\"Title\"}],\"persi\":true,\"reply\":true}",
+      "type": null
+    },
+    {
+      "name": "protected before listing",
+      "line": "{\"id\":128,\"op\":\"windowTargets\",\"withheld\":\"denied_app\"}",
+      "type": "reply"
+    },
+    {
+      "name": "window not selected",
+      "line": "{\"id\":128,\"op\":\"selectWindow\",\"selected\":false}",
+      "type": "reply"
+    },
+    {
+      "name": "show the bar reply",
+      "line": "{\"id\":128,\"op\":\"showInput\",\"shown\":true}",
+      "type": "reply"
+    },
+    {
+      "name": "show the bar reply as text",
+      "line": "{\"id\":128,\"op\":\"showInput\",\"shown\":\"yes\"}",
+      "type": null
+    },
+    {
+      "name": "timed final",
+      "line": "{\"event\":\"final\",\"utterance\":1,\"revision\":2,\"text\":\"open Calendar\",\"turnStartMsAgo\":1750,\"firstSoundMsAgo\":1300,\"audioEndMsAgo\":525}",
+      "type": "event"
+    },
+    {
+      "name": "recordable reply",
+      "line": "{\"id\":120,\"op\":\"recordable\",\"on\":true}",
+      "type": "reply"
+    },
+    {
+      "name": "recordable reply as number",
+      "line": "{\"id\":120,\"op\":\"recordable\",\"on\":1}",
+      "type": null
+    },
+    {
+      "name": "recordable refused",
+      "line": "{\"id\":120,\"op\":\"recordable\",\"error\":\"bad_request\"}",
+      "type": "reply"
+    },
+    {
+      "name": "hello with recordable",
+      "line": "{\"id\":1,\"op\":\"hello\",\"version\":7,\"capabilities\":[\"capture\",\"recordable\"],\"permissions\":{\"microphone\":\"granted\",\"speech\":\"granted\",\"screen\":\"granted\",\"accessibility\":\"granted\",\"inputMonitoring\":\"notRequired\"}}",
+      "type": "reply"
+    },
+    {
+      "name": "text window reply",
+      "line": "{\"id\":130,\"op\":\"textWindow\",\"visible\":true}",
+      "type": "reply"
+    },
+    {
+      "name": "text window reply as text",
+      "line": "{\"id\":130,\"op\":\"textWindow\",\"visible\":\"true\"}",
+      "type": null
+    },
+    {
+      "name": "text window refused",
+      "line": "{\"id\":130,\"op\":\"textWindow\",\"error\":\"bad_request\"}",
+      "type": "reply"
+    },
+    {
+      "name": "text window hidden by the person",
+      "line": "{\"event\":\"textWindow\",\"visible\":false}",
+      "type": "event"
+    },
+    {
+      "name": "text window event with a frame",
+      "line": "{\"event\":\"textWindow\",\"visible\":true,\"frame\":[0,0,1,1]}",
+      "type": null
+    },
+    {
+      "name": "hello with text window",
+      "line": "{\"id\":1,\"op\":\"hello\",\"version\":5,\"capabilities\":[\"capture\",\"recordable\",\"textWindow\"],\"permissions\":{\"microphone\":\"granted\",\"speech\":\"granted\",\"screen\":\"granted\",\"accessibility\":\"granted\",\"inputMonitoring\":\"notRequired\"}}",
+      "type": "reply"
+    },
+    {
+      "name": "hello with cloud speech",
+      "line": "{\"id\":1,\"op\":\"hello\",\"version\":7,\"capabilities\":[\"capture\",\"speech\",\"textWindow\",\"cloudSpeech\"],\"permissions\":{\"microphone\":\"granted\",\"speech\":\"granted\",\"screen\":\"granted\",\"accessibility\":\"granted\",\"inputMonitoring\":\"notRequired\"}}",
+      "type": "reply"
+    },
+    {
+      "name": "hello with the local speech model built in",
+      "line": "{\"id\":1,\"op\":\"hello\",\"version\":7,\"capabilities\":[\"capture\",\"speech\",\"textWindow\",\"localSpeech\"],\"permissions\":{\"microphone\":\"granted\",\"speech\":\"notRequired\",\"screen\":\"granted\",\"accessibility\":\"granted\",\"inputMonitoring\":\"notRequired\"}}",
+      "type": "reply"
+    },
+    {
+      "name": "speech key reply",
+      "line": "{\"id\":150,\"op\":\"speechKey\",\"ok\":true}",
+      "type": "reply"
+    },
+    {
+      "name": "speech key reply not ok",
+      "line": "{\"id\":150,\"op\":\"speechKey\",\"ok\":false}",
+      "type": null
+    },
+    {
+      "name": "speech key reply with a number for ok",
+      "line": "{\"id\":150,\"op\":\"speechKey\",\"ok\":1}",
+      "type": null
+    },
+    {
+      "name": "speech key reply echoing the secret",
+      "line": "{\"id\":150,\"op\":\"speechKey\",\"ok\":true,\"secret\":\"ek_test_SYNTHETIC\"}",
+      "type": null
+    },
+    {
+      "name": "speech key refused",
+      "line": "{\"id\":150,\"op\":\"speechKey\",\"error\":\"bad_request\"}",
+      "type": "reply"
+    },
+    {
+      "name": "speech fallback",
+      "line": "{\"event\":\"speechFallback\",\"from\":\"openai-realtime\",\"reason\":\"timeout\"}",
+      "type": "event"
+    },
+    {
+      "name": "speech fallback without a key",
+      "line": "{\"event\":\"speechFallback\",\"from\":\"openai-realtime\",\"reason\":\"no_key\"}",
+      "type": "event"
+    },
+    {
+      "name": "speech fallback with the words lost",
+      "line": "{\"event\":\"speechFallback\",\"from\":\"openai-realtime\",\"reason\":\"lost\"}",
+      "type": "event"
+    },
+    {
+      "name": "speech fallback from a local model that is missing",
+      "line": "{\"event\":\"speechFallback\",\"from\":\"parakeet-v3\",\"reason\":\"model_missing\"}",
+      "type": "event"
+    },
+    {
+      "name": "speech fallback from a local model that failed",
+      "line": "{\"event\":\"speechFallback\",\"from\":\"parakeet-v3\",\"reason\":\"model_failed\"}",
+      "type": "event"
+    },
+    {
+      "name": "speech fallback from a backend this helper lacks",
+      "line": "{\"event\":\"speechFallback\",\"from\":\"openai-realtime\",\"reason\":\"not_built\"}",
+      "type": "event"
+    },
+    {
+      "name": "speech fallback with an unknown reason",
+      "line": "{\"event\":\"speechFallback\",\"from\":\"openai-realtime\",\"reason\":\"offline\"}",
+      "type": null
+    },
+    {
+      "name": "speech fallback with words",
+      "line": "{\"event\":\"speechFallback\",\"from\":\"openai-realtime\",\"reason\":\"timeout\",\"text\":\"open zoom\"}",
+      "type": null
+    },
+    {
+      "name": "speech fallback from a bad id",
+      "line": "{\"event\":\"speechFallback\",\"from\":\"Open AI\",\"reason\":\"timeout\"}",
+      "type": null
+    },
+    {
+      "name": "speech key expired",
+      "line": "{\"event\":\"speechKeyLost\",\"reason\":\"expired\"}",
+      "type": "event"
+    },
+    {
+      "name": "speech key missing",
+      "line": "{\"event\":\"speechKeyLost\",\"reason\":\"no_key\"}",
+      "type": "event"
+    },
+    {
+      "name": "speech key lost with a fallback reason",
+      "line": "{\"event\":\"speechKeyLost\",\"reason\":\"timeout\"}",
+      "type": null
+    },
+    {
+      "name": "speech key lost with no reason",
+      "line": "{\"event\":\"speechKeyLost\"}",
+      "type": null
+    },
+    {
+      "name": "speech key lost carrying the secret",
+      "line": "{\"event\":\"speechKeyLost\",\"reason\":\"expired\",\"secret\":\"ek_test_SYNTHETIC\"}",
+      "type": null
+    },
+    {
+      "name": "final with its speech trace",
+      "line": "{\"event\":\"final\",\"utterance\":3,\"revision\":4,\"text\":\"open the settings\",\"firstSentMsAgo\":1400,\"firstPartialMsAgo\":1100,\"speech\":\"openai-realtime\"}",
+      "type": "event"
+    },
+    {
+      "name": "final from the recognizer on this Mac",
+      "line": "{\"event\":\"final\",\"utterance\":3,\"revision\":4,\"text\":\"open the settings\",\"firstPartialMsAgo\":900,\"speech\":\"apple\"}",
+      "type": "event"
+    },
+    {
+      "name": "final with a first send over two minutes ago",
+      "line": "{\"event\":\"final\",\"utterance\":3,\"revision\":4,\"text\":\"open the settings\",\"firstSentMsAgo\":120001}",
+      "type": null
+    },
+    {
+      "name": "final with a negative first partial",
+      "line": "{\"event\":\"final\",\"utterance\":3,\"revision\":4,\"text\":\"open the settings\",\"firstPartialMsAgo\":-1}",
+      "type": null
+    },
+    {
+      "name": "final with a bad speech id",
+      "line": "{\"event\":\"final\",\"utterance\":3,\"revision\":4,\"text\":\"open the settings\",\"speech\":\"Apple\"}",
+      "type": null
+    },
+    {
+      "name": "partial with a speech trace",
+      "line": "{\"event\":\"partial\",\"utterance\":3,\"revision\":4,\"text\":\"open the\",\"speech\":\"apple\"}",
+      "type": null
+    }
+  ],
+  "commandLines": [
+    {
+      "line": "click 10 20",
+      "expect": "click 10 20"
+    },
+    {
+      "line": "- click(10, 20);",
+      "expect": "click 10 20"
+    },
+    {
+      "line": "2. `double 5.6 7.4`",
+      "expect": "double 6 7"
+    },
+    {
+      "line": "click -0.4 10",
+      "expect": "reject"
+    },
+    {
+      "line": "click 1279.6 10",
+      "expect": "reject"
+    },
+    {
+      "line": "wait -0.2",
+      "expect": "reject"
+    },
+    {
+      "line": "type \"a   b  \"",
+      "expect": "type \"a   b  \""
+    },
+    {
+      "line": "say \"one\\ntwo\"",
+      "expect": "reject"
+    },
+    {
+      "line": "mousedown 1 2",
+      "expect": "reject"
+    },
+    {
+      "line": "drag 1 2 300 400",
+      "expect": "drag 1 2 300 400 left hold 120"
+    },
+    {
+      "line": "hold cmd",
+      "expect": "reject"
+    },
+    {
+      "line": "mouse_down 10 20",
+      "expect": "reject"
+    },
+    {
+      "line": "keyup shift",
+      "expect": "reject"
+    },
+    {
+      "line": "Drag the file to the bin",
+      "expect": "prose"
+    },
+    {
+      "line": "point 10 20 \"Send\"",
+      "expect": "point 10 20 \"Send\""
+    },
+    {
+      "line": "point #3 \"Search\"",
+      "expect": "point #3 \"Search\"",
+      "elements": [3]
+    },
+    {
+      "line": "point #3",
+      "expect": "reject"
+    },
+    {
+      "line": "highlight 0 0 1280 800",
+      "expect": "highlight 0 0 1280 800"
+    },
+    {
+      "line": "highlight 10 10 1280 10",
+      "expect": "reject"
+    },
+    {
+      "line": "circle 100 100 40",
+      "expect": "circle 100 100 40"
+    },
+    {
+      "line": "circle 10 100 40",
+      "expect": "reject"
+    },
+    {
+      "line": "arrow 1 1 50 60",
+      "expect": "arrow 1 1 50 60"
+    },
+    {
+      "line": "arrow 5 5 5 5",
+      "expect": "reject"
+    },
+    {
+      "line": "clear",
+      "expect": "clear"
+    },
+    {
+      "line": "point 1 1 \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"",
+      "expect": "reject"
+    },
+    {
+      "line": "point 500 1000",
+      "expect": "point 640 799",
+      "grid": true
+    },
+    {
+      "line": "ask persi \"Compare my last three invoices\"",
+      "expect": "handoff"
+    },
+    {
+      "line": "Ask Persi to look into it",
+      "expect": "prose"
+    }
+  ],
+  "routes": {
+    "config": [
+      {
+        "name": "redacted config",
+        "body": {
+          "share": { "kind": "screen" },
+          "version": 3,
+          "enabled": true,
+          "provider": "openai-compatible",
+          "model": "llama3.2:8b",
+          "baseUrl": "http://127.0.0.1:11434/v1",
+          "hasKey": false,
+          "prices": null,
+          "decider": "jev",
+          "mode": "guide",
+          "speak": true,
+          "capUsd": 2,
+          "confirmSeconds": 8,
+          "shortcut": "Control+Alt+H",
+          "consent": {
+            "recipients": ["Local server"],
+            "version": 1
+          }
+        },
+        "valid": true
+      },
+      {
+        "name": "config carrying a key",
+        "body": {
+          "share": { "kind": "screen" },
+          "version": 3,
+          "enabled": true,
+          "provider": "openai-compatible",
+          "model": "llama3.2:8b",
+          "baseUrl": "http://127.0.0.1:11434/v1",
+          "hasKey": false,
+          "prices": null,
+          "decider": "jev",
+          "mode": "guide",
+          "speak": true,
+          "capUsd": 2,
+          "confirmSeconds": 8,
+          "shortcut": "Control+Alt+H",
+          "consent": {
+            "recipients": ["Local server"],
+            "version": 1
+          },
+          "apiKey": "sk-test"
+        },
+        "valid": false
+      },
+      {
+        "name": "config without hasKey",
+        "body": {
+          "share": { "kind": "screen" },
+          "version": 3,
+          "enabled": true,
+          "provider": "openai-compatible",
+          "model": "llama3.2:8b",
+          "baseUrl": "http://127.0.0.1:11434/v1",
+          "prices": null,
+          "decider": "jev",
+          "mode": "guide",
+          "speak": true,
+          "capUsd": 2,
+          "confirmSeconds": 8,
+          "shortcut": "Control+Alt+H",
+          "consent": {
+            "recipients": ["Local server"],
+            "version": 1
+          }
+        },
+        "valid": false
+      },
+      {
+        "name": "config with early action",
+        "body": {
+          "share": { "kind": "screen" },
+          "version": 3,
+          "enabled": true,
+          "provider": "openai-compatible",
+          "model": "llama3.2:8b",
+          "baseUrl": "http://127.0.0.1:11434/v1",
+          "hasKey": false,
+          "prices": null,
+          "decider": "jev",
+          "mode": "guide",
+          "speak": true,
+          "capUsd": 2,
+          "confirmSeconds": 8,
+          "shortcut": "Control+Alt+H",
+          "consent": {
+            "recipients": ["Local server"],
+            "version": 1
+          },
+          "earlyAction": true
+        },
+        "valid": false
+      }
+    ],
+    "configPatch": [
+      {
+        "name": "key and model",
+        "body": {
+          "apiKey": "sk-test-123",
+          "model": "gpt-test"
+        },
+        "valid": true
+      },
+      {
+        "name": "clear the key",
+        "body": {
+          "apiKey": ""
+        },
+        "valid": true
+      },
+      {
+        "name": "loopback http endpoint",
+        "body": {
+          "baseUrl": "http://127.0.0.1:11434/v1"
+        },
+        "valid": true
+      },
+      {
+        "name": "consent",
+        "body": {
+          "consent": {
+            "recipients": ["OpenAI"],
+            "version": 1
+          }
+        },
+        "valid": true
+      },
+      {
+        "name": "prices",
+        "body": {
+          "prices": {
+            "inputPerM": 1.25,
+            "outputPerM": 10
+          }
+        },
+        "valid": true
+      },
+      {
+        "name": "empty patch",
+        "body": {},
+        "valid": false
+      },
+      {
+        "name": "server-owned field",
+        "body": {
+          "hasKey": true
+        },
+        "valid": false
+      },
+      {
+        "name": "plain http to another host",
+        "body": {
+          "baseUrl": "http://example.com/v1"
+        },
+        "valid": false
+      },
+      {
+        "name": "credentials in the URL",
+        "body": {
+          "baseUrl": "https://user:pw@example.com/v1"
+        },
+        "valid": false
+      },
+      {
+        "name": "secret in the query",
+        "body": {
+          "baseUrl": "https://example.com/v1?key=x"
+        },
+        "valid": false
+      },
+      {
+        "name": "cap below the floor",
+        "body": {
+          "capUsd": 0.05
+        },
+        "valid": false
+      },
+      {
+        "name": "fractional countdown",
+        "body": {
+          "confirmSeconds": 8.5
+        },
+        "valid": false
+      },
+      {
+        "name": "unknown mode",
+        "body": {
+          "mode": "drive"
+        },
+        "valid": false
+      },
+      {
+        "name": "key with a space",
+        "body": {
+          "apiKey": "sk test"
+        },
+        "valid": false
+      },
+      {
+        "name": "early action",
+        "body": {
+          "earlyAction": true
+        },
+        "valid": false
+      },
+      {
+        "name": "consent with no recipient",
+        "body": {
+          "consent": {
+            "recipients": [],
+            "version": 1
+          }
+        },
+        "valid": false
+      },
+      {
+        "name": "show in recordings",
+        "body": {
+          "showInRecordings": true
+        },
+        "valid": true
+      },
+      {
+        "name": "show in recordings as text",
+        "body": {
+          "showInRecordings": "yes"
+        },
+        "valid": false
+      },
+      {
+        "name": "text window settings",
+        "body": {
+          "textWindow": true,
+          "textFont": "rounded",
+          "textSize": 96,
+          "textReset": 3
+        },
+        "valid": true
+      },
+      {
+        "name": "text window installed family",
+        "body": {
+          "textFont": "Georgia"
+        },
+        "valid": true
+      },
+      {
+        "name": "text window size too large",
+        "body": {
+          "textSize": 500
+        },
+        "valid": false
+      },
+      {
+        "name": "text window font with a tab",
+        "body": {
+          "textFont": "Geor\tgia"
+        },
+        "valid": false
+      },
+      {
+        "name": "text window negative reset",
+        "body": {
+          "textReset": -1
+        },
+        "valid": false
+      },
+      {
+        "name": "text window as text",
+        "body": {
+          "textWindow": "on"
+        },
+        "valid": false
+      }
+    ],
+    "sessionRequest": [
+      {
+        "name": "start",
+        "body": {
+          "action": "start",
+          "mode": "act"
+        },
+        "valid": true
+      },
+      {
+        "name": "end",
+        "body": {
+          "action": "end",
+          "session": "session-1234"
+        },
+        "valid": true
+      },
+      {
+        "name": "start replacing a grant of the same panel",
+        "body": {
+          "action": "start",
+          "mode": "guide",
+          "previous": "session-1234"
+        },
+        "valid": true
+      },
+      {
+        "name": "start replacing a malformed session",
+        "body": {
+          "action": "start",
+          "mode": "guide",
+          "previous": "no"
+        },
+        "valid": false
+      },
+      {
+        "name": "start naming a session",
+        "body": {
+          "action": "start",
+          "mode": "act",
+          "session": "session-1234"
+        },
+        "valid": false
+      },
+      {
+        "name": "unknown action",
+        "body": {
+          "action": "renew",
+          "session": "session-1234"
+        },
+        "valid": false
+      }
+    ],
+    "grant": [
+      {
+        "name": "grant",
+        "body": {
+          "share": { "kind": "screen" },
+          "session": "session-1234",
+          "expiresAtMs": 1765800000000,
+          "configVersion": 3,
+          "provider": "openai",
+          "model": "gpt-test",
+          "mode": "act",
+          "decider": "planner",
+          "recipients": ["OpenAI"],
+          "grid": false,
+          "capUsd": 2
+        },
+        "valid": true
+      },
+      {
+        "name": "grant with an empty model",
+        "body": {
+          "share": { "kind": "screen" },
+          "session": "session-1234",
+          "expiresAtMs": 1765800000000,
+          "configVersion": 3,
+          "provider": "openai",
+          "model": "",
+          "mode": "act",
+          "decider": "planner",
+          "recipients": ["OpenAI"],
+          "grid": false,
+          "capUsd": 2
+        },
+        "valid": false
+      },
+      {
+        "name": "grant with no recipient",
+        "body": {
+          "share": { "kind": "screen" },
+          "session": "session-1234",
+          "expiresAtMs": 1765800000000,
+          "configVersion": 3,
+          "provider": "openai",
+          "model": "gpt-test",
+          "mode": "act",
+          "decider": "planner",
+          "recipients": [],
+          "grid": false,
+          "capUsd": 2
+        },
+        "valid": false
+      },
+      {
+        "name": "grant without a mode",
+        "body": {
+          "share": { "kind": "screen" },
+          "session": "session-1234",
+          "expiresAtMs": 1765800000000,
+          "configVersion": 3,
+          "provider": "openai",
+          "model": "gpt-test",
+          "decider": "planner",
+          "recipients": ["OpenAI"],
+          "grid": false,
+          "capUsd": 2
+        },
+        "valid": false
+      }
+    ],
+    "turn": [
+      {
+        "name": "turn",
+        "body": {
+          "session": "session-1234",
+          "turn": 1,
+          "of": 6,
+          "mode": "guide",
+          "task": "show me what matters here",
+          "transcripts": ["show me what matters here"],
+          "speculative": false,
+          "frame": {
+            "jpeg": "AAAA",
+            "width": 1280,
+            "height": 800,
+            "ageMs": 40
+          },
+          "cursor": null,
+          "app": {
+            "name": "Safari"
+          },
+          "elements": [],
+          "history": [
+            {
+              "line": "type [12 characters]",
+              "outcome": "ok"
+            }
+          ]
+        },
+        "valid": true
+      },
+      {
+        "name": "turn without a mode",
+        "body": {
+          "session": "session-1234",
+          "turn": 1,
+          "of": 6,
+          "task": "show me what matters here",
+          "transcripts": ["show me what matters here"],
+          "speculative": false,
+          "frame": {
+            "jpeg": "AAAA",
+            "width": 1280,
+            "height": 800,
+            "ageMs": 40
+          },
+          "cursor": null,
+          "app": {
+            "name": "Safari"
+          },
+          "elements": [],
+          "history": [
+            {
+              "line": "type [12 characters]",
+              "outcome": "ok"
+            }
+          ]
+        },
+        "valid": false
+      },
+      {
+        "name": "turn carrying an observation id",
+        "body": {
+          "session": "session-1234",
+          "turn": 1,
+          "of": 6,
+          "mode": "guide",
+          "task": "show me what matters here",
+          "transcripts": ["show me what matters here"],
+          "speculative": false,
+          "frame": {
+            "jpeg": "AAAA",
+            "width": 1280,
+            "height": 800,
+            "ageMs": 40
+          },
+          "cursor": null,
+          "app": {
+            "name": "Safari"
+          },
+          "elements": [],
+          "history": [
+            {
+              "line": "type [12 characters]",
+              "outcome": "ok"
+            }
+          ],
+          "obs": "o1"
+        },
+        "valid": false
+      },
+      {
+        "name": "turn over the budget",
+        "body": {
+          "session": "session-1234",
+          "turn": 7,
+          "of": 6,
+          "mode": "guide",
+          "task": "show me what matters here",
+          "transcripts": ["show me what matters here"],
+          "speculative": false,
+          "frame": {
+            "jpeg": "AAAA",
+            "width": 1280,
+            "height": 800,
+            "ageMs": 40
+          },
+          "cursor": null,
+          "app": {
+            "name": "Safari"
+          },
+          "elements": [],
+          "history": [
+            {
+              "line": "type [12 characters]",
+              "outcome": "ok"
+            }
+          ]
+        },
+        "valid": false
+      },
+      {
+        "name": "history over the cap",
+        "body": {
+          "session": "session-1234",
+          "turn": 1,
+          "of": 6,
+          "mode": "guide",
+          "task": "show me what matters here",
+          "transcripts": ["show me what matters here"],
+          "speculative": false,
+          "frame": {
+            "jpeg": "AAAA",
+            "width": 1280,
+            "height": 800,
+            "ageMs": 40
+          },
+          "cursor": null,
+          "app": {
+            "name": "Safari"
+          },
+          "elements": [],
+          "history": [
+            {
+              "line": "type [12 characters]",
+              "outcome": "ok"
+            },
+            {
+              "line": "type [12 characters]",
+              "outcome": "ok"
+            },
+            {
+              "line": "type [12 characters]",
+              "outcome": "ok"
+            },
+            {
+              "line": "type [12 characters]",
+              "outcome": "ok"
+            },
+            {
+              "line": "type [12 characters]",
+              "outcome": "ok"
+            },
+            {
+              "line": "type [12 characters]",
+              "outcome": "ok"
+            },
+            {
+              "line": "type [12 characters]",
+              "outcome": "ok"
+            },
+            {
+              "line": "type [12 characters]",
+              "outcome": "ok"
+            },
+            {
+              "line": "type [12 characters]",
+              "outcome": "ok"
+            },
+            {
+              "line": "type [12 characters]",
+              "outcome": "ok"
+            },
+            {
+              "line": "type [12 characters]",
+              "outcome": "ok"
+            },
+            {
+              "line": "type [12 characters]",
+              "outcome": "ok"
+            },
+            {
+              "line": "type [12 characters]",
+              "outcome": "ok"
+            }
+          ]
+        },
+        "valid": false
+      },
+      {
+        "name": "history line over 600 characters",
+        "body": {
+          "session": "session-1234",
+          "turn": 1,
+          "of": 6,
+          "mode": "guide",
+          "task": "show me what matters here",
+          "transcripts": ["show me what matters here"],
+          "speculative": false,
+          "frame": {
+            "jpeg": "AAAA",
+            "width": 1280,
+            "height": 800,
+            "ageMs": 40
+          },
+          "cursor": null,
+          "app": {
+            "name": "Safari"
+          },
+          "elements": [],
+          "history": [
+            {
+              "line": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+              "outcome": "ok"
+            }
+          ]
+        },
+        "valid": false
+      },
+      {
+        "name": "turn carrying a key",
+        "body": {
+          "session": "session-1234",
+          "turn": 1,
+          "of": 6,
+          "mode": "guide",
+          "task": "show me what matters here",
+          "transcripts": ["show me what matters here"],
+          "speculative": false,
+          "frame": {
+            "jpeg": "AAAA",
+            "width": 1280,
+            "height": 800,
+            "ageMs": 40
+          },
+          "cursor": null,
+          "app": {
+            "name": "Safari"
+          },
+          "elements": [],
+          "history": [
+            {
+              "line": "type [12 characters]",
+              "outcome": "ok"
+            }
+          ],
+          "apiKey": "sk-x"
+        },
+        "valid": false
+      }
+    ],
+    "streamChunk": [
+      {
+        "name": "text",
+        "body": "{\"t\":\"text\",\"v\":\"click 10 20\\n\"}",
+        "valid": true
+      },
+      {
+        "name": "end stop",
+        "body": "{\"t\":\"end\",\"reason\":\"stop\"}",
+        "valid": true
+      },
+      {
+        "name": "end cancelled",
+        "body": "{\"t\":\"end\",\"reason\":\"cancelled\"}",
+        "valid": true
+      },
+      {
+        "name": "end error with a code",
+        "body": "{\"t\":\"end\",\"reason\":\"error\",\"code\":\"provider_timeout\"}",
+        "valid": true
+      },
+      {
+        "name": "end error with an unknown code",
+        "body": "{\"t\":\"end\",\"reason\":\"error\",\"code\":\"boom\"}",
+        "valid": false
+      },
+      {
+        "name": "end stop with a code",
+        "body": "{\"t\":\"end\",\"reason\":\"stop\",\"code\":\"internal\"}",
+        "valid": false
+      },
+      {
+        "name": "end with a provider message",
+        "body": "{\"t\":\"end\",\"reason\":\"error\",\"message\":\"upstream said 500\"}",
+        "valid": false
+      },
+      {
+        "name": "unknown reason",
+        "body": "{\"t\":\"end\",\"reason\":\"crash\"}",
+        "valid": false
+      }
+    ],
+    "decide": [
+      {
+        "name": "decide",
+        "body": {
+          "session": "session-1234",
+          "command": "press #3",
+          "target": {
+            "role": "AXButton",
+            "name": "Send"
+          },
+          "app": "Mail",
+          "task": "reply to Anna"
+        },
+        "valid": true
+      },
+      {
+        "name": "decide without a target",
+        "body": {
+          "session": "session-1234",
+          "command": "click 10 20",
+          "target": null,
+          "app": "Mail",
+          "task": "reply to Anna"
+        },
+        "valid": true
+      },
+      {
+        "name": "decide on a scroll",
+        "body": {
+          "session": "session-1234",
+          "command": "scroll 1 1 0 120",
+          "target": {
+            "role": "AXButton",
+            "name": "Send"
+          },
+          "app": "Mail",
+          "task": "reply to Anna"
+        },
+        "valid": false
+      },
+      {
+        "name": "decide the old intent question",
+        "body": {
+          "session": "session-1234",
+          "question": "intent_complete",
+          "text": "find flights"
+        },
+        "valid": false
+      },
+      {
+        "name": "target with an extra key",
+        "body": {
+          "session": "session-1234",
+          "command": "press #3",
+          "target": {
+            "role": "AXButton",
+            "name": "Send",
+            "id": 3
+          },
+          "app": "Mail",
+          "task": "reply to Anna"
+        },
+        "valid": false
+      }
+    ],
+    "decideResponse": [
+      {
+        "name": "score",
+        "body": {
+          "command": "press #3",
+          "score": 0.6
+        },
+        "valid": true
+      },
+      {
+        "name": "no judgment",
+        "body": {
+          "command": "press #3",
+          "score": null
+        },
+        "valid": true
+      },
+      {
+        "name": "score without the command",
+        "body": {
+          "score": 0.6
+        },
+        "valid": false
+      },
+      {
+        "name": "score above one",
+        "body": {
+          "command": "press #3",
+          "score": 1.2
+        },
+        "valid": false
+      },
+      {
+        "name": "echo of a command that is never scored",
+        "body": {
+          "command": "scroll 1 1 0 120",
+          "score": 0.1
+        },
+        "valid": false
+      },
+      {
+        "name": "old field name",
+        "body": {
+          "command": "press #3",
+          "p": 0.9
+        },
+        "valid": false
+      }
+    ],
+    "handoff": [
+      {
+        "name": "handoff",
+        "body": {
+          "session": "session-1234",
+          "requestId": "req-00000001",
+          "text": "Compare my last three invoices"
+        },
+        "valid": true
+      },
+      {
+        "name": "short request id",
+        "body": {
+          "session": "session-1234",
+          "requestId": "r1",
+          "text": "Compare"
+        },
+        "valid": false
+      },
+      {
+        "name": "blank text",
+        "body": {
+          "session": "session-1234",
+          "requestId": "req-00000001",
+          "text": "   "
+        },
+        "valid": false
+      }
+    ],
+    "handoffStatus": [
+      {
+        "name": "queued",
+        "body": {
+          "state": "queued"
+        },
+        "valid": true
+      },
+      {
+        "name": "done with an answer",
+        "body": {
+          "state": "done",
+          "answer": "The March invoice is the largest."
+        },
+        "valid": true
+      },
+      {
+        "name": "answer before done",
+        "body": {
+          "state": "working",
+          "answer": "x"
+        },
+        "valid": false
+      },
+      {
+        "name": "answer on two lines",
+        "body": {
+          "state": "done",
+          "answer": "The March invoice\nis the largest."
+        },
+        "valid": false
+      },
+      {
+        "name": "answer over 500 characters",
+        "body": {
+          "state": "done",
+          "answer": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+        },
+        "valid": false
+      },
+      {
+        "name": "unknown state",
+        "body": {
+          "state": "sent"
+        },
+        "valid": false
+      }
+    ],
+    "status": [
+      {
+        "name": "ready",
+        "body": {
+          "enabled": true,
+          "ready": true,
+          "provider": "openai",
+          "model": "gpt-test",
+          "mode": "guide",
+          "decider": "off",
+          "recipients": ["OpenAI"],
+          "spentUsd": 0.12,
+          "capUsd": 2,
+          "session": null
+        },
+        "valid": true
+      },
+      {
+        "name": "not ready",
+        "body": {
+          "enabled": true,
+          "ready": false,
+          "provider": "openai",
+          "model": "gpt-test",
+          "mode": "guide",
+          "decider": "off",
+          "recipients": ["OpenAI"],
+          "spentUsd": 0.12,
+          "capUsd": 2,
+          "session": null,
+          "reason": "consent_required"
+        },
+        "valid": true
+      },
+      {
+        "name": "ready with a reason",
+        "body": {
+          "enabled": true,
+          "ready": true,
+          "provider": "openai",
+          "model": "gpt-test",
+          "mode": "guide",
+          "decider": "off",
+          "recipients": ["OpenAI"],
+          "spentUsd": 0.12,
+          "capUsd": 2,
+          "session": null,
+          "reason": "no_key"
+        },
+        "valid": false
+      },
+      {
+        "name": "not ready without a reason",
+        "body": {
+          "enabled": true,
+          "ready": false,
+          "provider": "openai",
+          "model": "gpt-test",
+          "mode": "guide",
+          "decider": "off",
+          "recipients": ["OpenAI"],
+          "spentUsd": 0.12,
+          "capUsd": 2,
+          "session": null
+        },
+        "valid": false
+      },
+      {
+        "name": "plan available",
+        "body": {
+          "enabled": true,
+          "ready": true,
+          "provider": "openai",
+          "model": "gpt-test",
+          "mode": "guide",
+          "decider": "off",
+          "recipients": ["OpenAI"],
+          "spentUsd": 0.12,
+          "capUsd": 2,
+          "session": null,
+          "planAvailable": true
+        },
+        "valid": true
+      },
+      {
+        "name": "plan not available",
+        "body": {
+          "enabled": true,
+          "ready": true,
+          "provider": "openai",
+          "model": "gpt-test",
+          "mode": "guide",
+          "decider": "off",
+          "recipients": ["OpenAI"],
+          "spentUsd": 0.12,
+          "capUsd": 2,
+          "session": null,
+          "planAvailable": false
+        },
+        "valid": true
+      },
+      {
+        "name": "plan availability not a boolean",
+        "body": {
+          "enabled": true,
+          "ready": true,
+          "provider": "openai",
+          "model": "gpt-test",
+          "mode": "guide",
+          "decider": "off",
+          "recipients": ["OpenAI"],
+          "spentUsd": 0.12,
+          "capUsd": 2,
+          "session": null,
+          "planAvailable": "yes"
+        },
+        "valid": false
+      }
+    ],
+    "routeError": [
+      {
+        "name": "budget",
+        "body": {
+          "error": "budget"
+        },
+        "valid": true
+      },
+      {
+        "name": "provider text",
+        "body": {
+          "error": "OpenAI said no"
+        },
+        "valid": false
+      }
+    ]
+  },
+  "typingBudget": {
+    "$comment": "Worst-case typing time in ms for a type command. packages/shared limits.ts (typingBudgetMs) and the Swift helper (AgentTyping.budgetMs of AgentTyping.plan) must both give ms; refused: the worst case passes LIVE_AGENT_MAX_TYPING_MS, so nothing is posted. A row has text, or repeat and times.",
+    "rows": [
+      {
+        "name": "short",
+        "text": "hi",
+        "ms": 908,
+        "refused": false
+      },
+      {
+        "name": "one full run",
+        "repeat": "a",
+        "times": 16,
+        "ms": 908,
+        "refused": false
+      },
+      {
+        "name": "a second run",
+        "repeat": "a",
+        "times": 17,
+        "ms": 1876,
+        "refused": false
+      },
+      {
+        "name": "line break",
+        "text": "first line\nsecond line",
+        "ms": 3556,
+        "refused": false
+      },
+      {
+        "name": "tab",
+        "text": "tab\tseparated",
+        "ms": 3556,
+        "refused": false
+      },
+      {
+        "name": "combining accents",
+        "repeat": "á́́́́́́́",
+        "times": 3,
+        "ms": 2844,
+        "refused": false
+      },
+      {
+        "name": "emoji with skin tone",
+        "text": "👋🏽 hello",
+        "ms": 908,
+        "refused": false
+      },
+      {
+        "name": "past the bound",
+        "repeat": "a",
+        "times": 1100,
+        "ms": 66732,
+        "refused": true
+      }
+    ]
+  },
+  "helperRequestsNext": [
+    {
+      "name": "apps index",
+      "line": "{\"id\":90,\"op\":\"apps\"}",
+      "valid": true
+    },
+    {
+      "name": "apps since",
+      "line": "{\"id\":91,\"op\":\"apps\",\"since\":3}",
+      "valid": true
+    },
+    {
+      "name": "apps negative since",
+      "line": "{\"id\":92,\"op\":\"apps\",\"since\":-1}",
+      "valid": false
+    },
+    {
+      "name": "folders query",
+      "line": "{\"id\":93,\"op\":\"folders\",\"query\":\"billing\",\"limit\":10}",
+      "valid": true
+    },
+    {
+      "name": "folders blank query",
+      "line": "{\"id\":94,\"op\":\"folders\",\"query\":\"  \",\"limit\":10}",
+      "valid": false
+    },
+    {
+      "name": "folders over limit",
+      "line": "{\"id\":95,\"op\":\"folders\",\"query\":\"billing\",\"limit\":21}",
+      "valid": false
+    },
+    {
+      "name": "folders control char",
+      "line": "{\"id\":96,\"op\":\"folders\",\"query\":\"bill\\u0007ing\",\"limit\":5}",
+      "valid": false
+    },
+    {
+      "name": "open folder in editor",
+      "line": "{\"id\":97,\"op\":\"act\",\"obs\":\"a\",\"command\":{\"verb\":\"openFolder\",\"path\":\"/Users/someone/work/billing\",\"app\":\"com.microsoft.VSCode\"},\"dryRun\":false}",
+      "valid": true
+    },
+    {
+      "name": "open folder in Finder",
+      "line": "{\"id\":98,\"op\":\"act\",\"obs\":\"a\",\"command\":{\"verb\":\"openFolder\",\"path\":\"/Users/someone/work/billing\",\"app\":null},\"dryRun\":false}",
+      "valid": true
+    },
+    {
+      "name": "open folder hidden",
+      "line": "{\"id\":99,\"op\":\"act\",\"obs\":\"a\",\"command\":{\"verb\":\"openFolder\",\"path\":\"/Users/someone/.ssh\",\"app\":\"com.microsoft.VSCode\"},\"dryRun\":false}",
+      "valid": false
+    },
+    {
+      "name": "open folder in app bundle",
+      "line": "{\"id\":100,\"op\":\"act\",\"obs\":\"a\",\"command\":{\"verb\":\"openFolder\",\"path\":\"/Applications/Slack.app/Contents\",\"app\":\"com.microsoft.VSCode\"},\"dryRun\":false}",
+      "valid": false
+    },
+    {
+      "name": "open folder parent step",
+      "line": "{\"id\":101,\"op\":\"act\",\"obs\":\"a\",\"command\":{\"verb\":\"openFolder\",\"path\":\"/Users/someone/work/../x\",\"app\":\"com.microsoft.VSCode\"},\"dryRun\":false}",
+      "valid": false
+    },
+    {
+      "name": "open folder app by name",
+      "line": "{\"id\":102,\"op\":\"act\",\"obs\":\"a\",\"command\":{\"verb\":\"openFolder\",\"path\":\"/Users/someone/work/billing\",\"app\":\"Visual Studio Code\"},\"dryRun\":false}",
+      "valid": false
+    },
+    {
+      "name": "open file in editor",
+      "line": "{\"id\":159,\"op\":\"act\",\"obs\":\"a\",\"command\":{\"verb\":\"openFile\",\"path\":\"/Users/someone/work/billing/main.py\",\"app\":\"com.microsoft.VSCode\"},\"dryRun\":false}",
+      "valid": true
+    },
+    {
+      "name": "open file in its default editor",
+      "line": "{\"id\":160,\"op\":\"act\",\"obs\":\"a\",\"command\":{\"verb\":\"openFile\",\"path\":\"/Users/someone/work/billing/src/index.ts\",\"app\":null},\"dryRun\":false}",
+      "valid": true
+    },
+    {
+      "name": "open file hidden",
+      "line": "{\"id\":161,\"op\":\"act\",\"obs\":\"a\",\"command\":{\"verb\":\"openFile\",\"path\":\"/Users/someone/.config/tool/main.py\",\"app\":\"com.microsoft.VSCode\"},\"dryRun\":false}",
+      "valid": false
+    },
+    {
+      "name": "open file script",
+      "line": "{\"id\":162,\"op\":\"act\",\"obs\":\"a\",\"command\":{\"verb\":\"openFile\",\"path\":\"/Users/someone/work/billing/run.sh\",\"app\":\"com.microsoft.VSCode\"},\"dryRun\":false}",
+      "valid": false
+    },
+    {
+      "name": "open file that is a folder",
+      "line": "{\"id\":163,\"op\":\"act\",\"obs\":\"a\",\"command\":{\"verb\":\"openFile\",\"path\":\"/Users/someone/work/billing\",\"app\":\"com.microsoft.VSCode\"},\"dryRun\":false}",
+      "valid": false
+    },
+    {
+      "name": "open file parent step",
+      "line": "{\"id\":164,\"op\":\"act\",\"obs\":\"a\",\"command\":{\"verb\":\"openFile\",\"path\":\"/Users/someone/work/../main.py\",\"app\":\"com.microsoft.VSCode\"},\"dryRun\":false}",
+      "valid": false
+    },
+    {
+      "name": "open file under node_modules in another case",
+      "line": "{\"id\":166,\"op\":\"act\",\"obs\":\"a\",\"command\":{\"verb\":\"openFile\",\"path\":\"/Users/someone/work/billing/NODE_MODULES/pkg/index.js\",\"app\":\"com.microsoft.VSCode\"},\"dryRun\":false}",
+      "valid": false
+    },
+    {
+      "name": "open file under library in lower case",
+      "line": "{\"id\":167,\"op\":\"act\",\"obs\":\"a\",\"command\":{\"verb\":\"openFile\",\"path\":\"/Users/someone/library/main.py\",\"app\":\"com.microsoft.VSCode\"},\"dryRun\":false}",
+      "valid": false
+    },
+    {
+      "name": "open file under a system root in another case",
+      "line": "{\"id\":168,\"op\":\"act\",\"obs\":\"a\",\"command\":{\"verb\":\"openFile\",\"path\":\"/TMP/main.py\",\"app\":\"com.microsoft.VSCode\"},\"dryRun\":false}",
+      "valid": false
+    },
+    {
+      "name": "open folder under library in upper case",
+      "line": "{\"id\":169,\"op\":\"act\",\"obs\":\"a\",\"command\":{\"verb\":\"openFolder\",\"path\":\"/Users/someone/LIBRARY/Mail\",\"app\":null},\"dryRun\":false}",
+      "valid": false
+    },
+    {
+      "name": "open file app by name",
+      "line": "{\"id\":165,\"op\":\"act\",\"obs\":\"a\",\"command\":{\"verb\":\"openFile\",\"path\":\"/Users/someone/work/billing/main.py\",\"app\":\"Visual Studio Code\"},\"dryRun\":false}",
+      "valid": false
+    },
+    {
+      "name": "one bundle can be opened without a screenshot",
+      "line": "{\"id\":103,\"op\":\"facts\",\"openBundle\":\"com.apple.iCal\"}",
+      "valid": true
+    },
+    {
+      "name": "foreground identity only",
+      "line": "{\"id\":103,\"op\":\"facts\",\"frontOnly\":true}",
+      "valid": true
+    },
+    {
+      "name": "a launch context never takes a path",
+      "line": "{\"id\":103,\"op\":\"facts\",\"openBundle\":\"/Applications/Test.app\"}",
+      "valid": false
+    },
+    {
+      "name": "a proof cannot also prepare a launch",
+      "line": "{\"id\":103,\"op\":\"facts\",\"frontOnly\":true,\"openBundle\":\"com.apple.iCal\"}",
+      "valid": false
+    },
+    {
+      "name": "observe facts",
+      "line": "{\"id\":103,\"op\":\"facts\"}",
+      "valid": true
+    },
+    {
+      "name": "facts with elements",
+      "line": "{\"id\":104,\"op\":\"facts\",\"elements\":false}",
+      "valid": false
+    },
+    {
+      "name": "facts with yield",
+      "line": "{\"id\":105,\"op\":\"facts\",\"yield\":\"persi\"}",
+      "valid": false
+    },
+    {
+      "name": "wait change at target",
+      "line": "{\"id\":106,\"op\":\"waitChange\",\"after\":10,\"timeoutMs\":1500,\"obs\":\"a\",\"region\":{\"x\":10,\"y\":20,\"w\":100,\"h\":30},\"element\":4}",
+      "valid": true
+    },
+    {
+      "name": "wait change region without look",
+      "line": "{\"id\":107,\"op\":\"waitChange\",\"after\":10,\"timeoutMs\":1500,\"region\":{\"x\":10,\"y\":20,\"w\":100,\"h\":30}}",
+      "valid": false
+    },
+    {
+      "name": "wait change region off frame",
+      "line": "{\"id\":108,\"op\":\"waitChange\",\"after\":10,\"timeoutMs\":1500,\"obs\":\"a\",\"region\":{\"x\":1200,\"y\":20,\"w\":100,\"h\":30}}",
+      "valid": false
+    },
+    {
+      "name": "labels for a test run",
+      "line": "{\"id\":109,\"op\":\"labels\",\"marks\":[\"workbench.parts.editor\",\"tabs-container\",\"monaco-breadcrumbs\",\"workbench.panel.testResults\",\"codicon-test-view-icon\",\"workbench.view.extension.test\",\"notifications-toasts\"],\"flags\":[\"active\",\"dirty\",\"monaco-list-row\",\"codicon-testing-passed-icon\",\"codicon-testing-failed-icon\",\"codicon-testing-error-icon\",\"codicon-testing-skipped-icon\",\"codicon-testing-queued-icon\",\"codicon-testing-unset-icon\",\"codicon-loading\"]}",
+      "valid": true
+    },
+    {
+      "name": "labels with marks only",
+      "line": "{\"id\":110,\"op\":\"labels\",\"marks\":[\"tabs-container\"],\"flags\":[]}",
+      "valid": true
+    },
+    {
+      "name": "labels end",
+      "line": "{\"id\":111,\"op\":\"labels\",\"end\":true}",
+      "valid": true
+    },
+    {
+      "name": "labels with no marks",
+      "line": "{\"id\":112,\"op\":\"labels\",\"marks\":[],\"flags\":[\"active\"]}",
+      "valid": false
+    },
+    {
+      "name": "labels with 13 marks",
+      "line": "{\"id\":113,\"op\":\"labels\",\"marks\":[\"m0\",\"m1\",\"m2\",\"m3\",\"m4\",\"m5\",\"m6\",\"m7\",\"m8\",\"m9\",\"m10\",\"m11\",\"m12\"],\"flags\":[]}",
+      "valid": false
+    },
+    {
+      "name": "labels with 17 flags",
+      "line": "{\"id\":114,\"op\":\"labels\",\"marks\":[\"tabs-container\"],\"flags\":[\"f0\",\"f1\",\"f2\",\"f3\",\"f4\",\"f5\",\"f6\",\"f7\",\"f8\",\"f9\",\"f10\",\"f11\",\"f12\",\"f13\",\"f14\",\"f15\",\"f16\"]}",
+      "valid": false
+    },
+    {
+      "name": "labels token with a space",
+      "line": "{\"id\":115,\"op\":\"labels\",\"marks\":[\"tabs container\"],\"flags\":[]}",
+      "valid": false
+    },
+    {
+      "name": "labels token over 64",
+      "line": "{\"id\":116,\"op\":\"labels\",\"marks\":[\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"],\"flags\":[]}",
+      "valid": false
+    },
+    {
+      "name": "labels without flags",
+      "line": "{\"id\":117,\"op\":\"labels\",\"marks\":[\"tabs-container\"]}",
+      "valid": false
+    },
+    {
+      "name": "labels end false",
+      "line": "{\"id\":118,\"op\":\"labels\",\"end\":false}",
+      "valid": false
+    },
+    {
+      "name": "labels end with marks",
+      "line": "{\"id\":119,\"op\":\"labels\",\"end\":true,\"marks\":[\"tabs-container\"],\"flags\":[]}",
+      "valid": false
+    },
+    {
+      "name": "press with a second stroke",
+      "line": "{\"id\":120,\"op\":\"act\",\"obs\":\"a\",\"command\":{\"verb\":\"press\",\"keys\":[\"cmd\",\";\"],\"then\":{\"keys\":[\"c\"],\"pending\":\"Waiting for second key of chord\"}},\"dryRun\":false}",
+      "valid": true
+    },
+    {
+      "name": "press second stroke of 4 keys",
+      "line": "{\"id\":121,\"op\":\"act\",\"obs\":\"a\",\"command\":{\"verb\":\"press\",\"keys\":[\"cmd\",\";\"],\"then\":{\"keys\":[\"cmd\",\"shift\",\"alt\",\"c\"],\"pending\":\"Waiting for second key of chord\"}},\"dryRun\":false}",
+      "valid": false
+    },
+    {
+      "name": "press second stroke empty pending",
+      "line": "{\"id\":122,\"op\":\"act\",\"obs\":\"a\",\"command\":{\"verb\":\"press\",\"keys\":[\"cmd\",\";\"],\"then\":{\"keys\":[\"c\"],\"pending\":\"\"}},\"dryRun\":false}",
+      "valid": false
+    },
+    {
+      "name": "press second stroke pending over 80",
+      "line": "{\"id\":123,\"op\":\"act\",\"obs\":\"a\",\"command\":{\"verb\":\"press\",\"keys\":[\"cmd\",\";\"],\"then\":{\"keys\":[\"c\"],\"pending\":\"wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\"}},\"dryRun\":false}",
+      "valid": false
+    },
+    {
+      "name": "press second stroke extra key",
+      "line": "{\"id\":124,\"op\":\"act\",\"obs\":\"a\",\"command\":{\"verb\":\"press\",\"keys\":[\"cmd\",\";\"],\"then\":{\"keys\":[\"c\"],\"pending\":\"Waiting for second key of chord\",\"ms\":100}},\"dryRun\":false}",
+      "valid": false
+    },
+    {
+      "name": "press second stroke unknown key",
+      "line": "{\"id\":125,\"op\":\"act\",\"obs\":\"a\",\"command\":{\"verb\":\"press\",\"keys\":[\"cmd\",\";\"],\"then\":{\"keys\":[\"Cmd\"],\"pending\":\"Waiting for second key of chord\"}},\"dryRun\":false}",
+      "valid": false
+    },
+    {
+      "name": "press second stroke without pending",
+      "line": "{\"id\":126,\"op\":\"act\",\"obs\":\"a\",\"command\":{\"verb\":\"press\",\"keys\":[\"cmd\",\";\"],\"then\":{\"keys\":[\"c\"]}},\"dryRun\":false}",
+      "valid": false
+    },
+    {
+      "name": "labels with skips",
+      "line": "{\"id\":127,\"op\":\"labels\",\"marks\":[\"workbench.parts.editor\",\"tabs-container\",\"monaco-breadcrumbs\",\"workbench.panel.testResults\",\"codicon-test-view-icon\",\"workbench.view.extension.test\",\"notifications-toasts\"],\"flags\":[\"active\",\"dirty\"],\"skips\":[\"test-explorer-tree\",\"xterm\"]}",
+      "valid": true
+    },
+    {
+      "name": "labels with 9 skips",
+      "line": "{\"id\":128,\"op\":\"labels\",\"marks\":[\"tabs-container\"],\"flags\":[],\"skips\":[\"s0\",\"s1\",\"s2\",\"s3\",\"s4\",\"s5\",\"s6\",\"s7\",\"s8\"]}",
+      "valid": false
+    },
+    {
+      "name": "labels with empty skips",
+      "line": "{\"id\":129,\"op\":\"labels\",\"marks\":[\"tabs-container\"],\"flags\":[],\"skips\":[]}",
+      "valid": false
+    },
+    {
+      "name": "labels skip token with a space",
+      "line": "{\"id\":130,\"op\":\"labels\",\"marks\":[\"tabs-container\"],\"flags\":[],\"skips\":[\"test explorer\"]}",
+      "valid": false
+    },
+    {
+      "name": "labels end with skips",
+      "line": "{\"id\":131,\"op\":\"labels\",\"end\":true,\"skips\":[\"xterm\"]}",
+      "valid": false
+    },
+    {
+      "name": "press second stroke within the status bar",
+      "line": "{\"id\":132,\"op\":\"act\",\"obs\":\"a\",\"command\":{\"verb\":\"press\",\"keys\":[\"cmd\",\";\"],\"then\":{\"keys\":[\"c\"],\"pending\":\"Waiting for second key of chord\",\"within\":\"workbench.parts.statusbar\"}},\"dryRun\":false}",
+      "valid": true
+    },
+    {
+      "name": "press second stroke within with a space",
+      "line": "{\"id\":133,\"op\":\"act\",\"obs\":\"a\",\"command\":{\"verb\":\"press\",\"keys\":[\"cmd\",\";\"],\"then\":{\"keys\":[\"c\"],\"pending\":\"Waiting for second key of chord\",\"within\":\"workbench parts\"}},\"dryRun\":false}",
+      "valid": false
+    },
+    {
+      "name": "press second stroke within empty",
+      "line": "{\"id\":134,\"op\":\"act\",\"obs\":\"a\",\"command\":{\"verb\":\"press\",\"keys\":[\"cmd\",\";\"],\"then\":{\"keys\":[\"c\"],\"pending\":\"Waiting for second key of chord\",\"within\":\"\"}},\"dryRun\":false}",
+      "valid": false
+    },
+    {
+      "name": "press second stroke within over 64",
+      "line": "{\"id\":135,\"op\":\"act\",\"obs\":\"a\",\"command\":{\"verb\":\"press\",\"keys\":[\"cmd\",\";\"],\"then\":{\"keys\":[\"c\"],\"pending\":\"Waiting for second key of chord\",\"within\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}},\"dryRun\":false}",
+      "valid": false
+    },
+    {
+      "name": "labels with every skip of the test routine",
+      "line": "{\"id\":136,\"op\":\"labels\",\"marks\":[\"workbench.parts.editor\",\"tabs-container\",\"monaco-breadcrumbs\",\"workbench.panel.testResults\",\"codicon-test-view-icon\",\"workbench.view.extension.test\",\"notifications-toasts\"],\"flags\":[\"active\",\"dirty\",\"monaco-list-row\",\"codicon-testing-passed-icon\",\"codicon-testing-failed-icon\",\"codicon-testing-error-icon\",\"codicon-testing-skipped-icon\",\"codicon-testing-queued-icon\",\"codicon-testing-unset-icon\",\"codicon-loading\"],\"skips\":[\"test-explorer-tree\",\"xterm\",\"tab-actions\",\"editor-actions\",\"workbench.panel.chat\",\"workbench.parts.statusbar\"]}",
+      "valid": true
+    }
+  ],
+  "helperMessagesNext": [
+    {
+      "name": "apps reply",
+      "line": "{\"id\":90,\"op\":\"apps\",\"generation\":3,\"apps\":[{\"bundleId\":\"com.microsoft.VSCode\",\"names\":[\"Visual Studio Code\",\"Code\"],\"running\":true},{\"bundleId\":\"us.zoom.xos\",\"names\":[\"zoom.us\"],\"running\":false}]}",
+      "type": "reply"
+    },
+    {
+      "name": "apps unchanged",
+      "line": "{\"id\":91,\"op\":\"apps\",\"generation\":3,\"unchanged\":true}",
+      "type": "reply"
+    },
+    {
+      "name": "apps without names",
+      "line": "{\"id\":90,\"op\":\"apps\",\"generation\":3,\"apps\":[{\"bundleId\":\"us.zoom.xos\",\"names\":[],\"running\":false}]}",
+      "type": null
+    },
+    {
+      "name": "apps with a path",
+      "line": "{\"id\":90,\"op\":\"apps\",\"generation\":3,\"apps\":[{\"bundleId\":\"us.zoom.xos\",\"names\":[\"zoom.us\"],\"running\":false,\"path\":\"/Applications/zoom.us.app\"}]}",
+      "type": null
+    },
+    {
+      "name": "folders reply",
+      "line": "{\"id\":93,\"op\":\"folders\",\"folders\":[{\"name\":\"billing\",\"path\":\"/Users/someone/work/billing\"}],\"complete\":true}",
+      "type": "reply"
+    },
+    {
+      "name": "folders reply hidden path",
+      "line": "{\"id\":93,\"op\":\"folders\",\"folders\":[{\"name\":\"x\",\"path\":\"/Users/someone/.config/x\"}],\"complete\":true}",
+      "type": null
+    },
+    {
+      "name": "facts reply",
+      "line": "{\"id\":5,\"op\":\"facts\",\"obs\":\"o2\",\"t\":12,\"cursor\":{\"x\":1,\"y\":2},\"app\":{\"name\":\"Notes\",\"bundleId\":\"com.apple.Notes\",\"pid\":42},\"window\":{\"id\":7,\"title\":\"Notes\"},\"focused\":null}",
+      "type": "reply"
+    },
+    {
+      "name": "facts reply with frame",
+      "line": "{\"id\":5,\"op\":\"facts\",\"obs\":\"o2\",\"t\":12,\"cursor\":{\"x\":1,\"y\":2},\"app\":{\"name\":\"Notes\",\"bundleId\":\"com.apple.Notes\",\"pid\":42},\"window\":{\"id\":7,\"title\":\"Notes\"},\"focused\":null,\"frame\":{\"jpeg\":\"AAAA\",\"width\":10,\"height\":10}}",
+      "type": null
+    },
+    {
+      "name": "wait change by region",
+      "line": "{\"id\":106,\"op\":\"waitChange\",\"changed\":true,\"t\":20,\"by\":\"region\"}",
+      "type": "reply"
+    },
+    {
+      "name": "wait change by without change",
+      "line": "{\"id\":106,\"op\":\"waitChange\",\"changed\":false,\"t\":20,\"by\":\"region\"}",
+      "type": null
+    },
+    {
+      "name": "quiet event",
+      "line": "{\"event\":\"quiet\",\"utterance\":2,\"revision\":5}",
+      "type": "event"
+    },
+    {
+      "name": "mic silent",
+      "line": "{\"event\":\"mic\",\"state\":\"silent\"}",
+      "type": "event"
+    },
+    {
+      "name": "mic flowing",
+      "line": "{\"event\":\"mic\",\"state\":\"flowing\"}",
+      "type": "event"
+    },
+    {
+      "name": "mic unknown",
+      "line": "{\"event\":\"mic\",\"state\":\"loud\"}",
+      "type": null
+    },
+    {
+      "name": "final ended by noise",
+      "line": "{\"event\":\"final\",\"utterance\":2,\"revision\":6,\"text\":\"open zoom\",\"end\":\"noise\"}",
+      "type": "event"
+    },
+    {
+      "name": "partial with end",
+      "line": "{\"event\":\"partial\",\"utterance\":2,\"revision\":6,\"text\":\"open zoom\",\"end\":\"noise\"}",
+      "type": null
+    },
+    {
+      "name": "facts withheld",
+      "line": "{\"id\":5,\"op\":\"facts\",\"withheld\":\"secure_input\"}",
+      "type": "reply"
+    },
+    {
+      "name": "labels reply",
+      "line": "{\"id\":109,\"op\":\"labels\",\"t\":12,\"app\":{\"name\":\"Code\",\"bundleId\":\"com.microsoft.VSCode\",\"pid\":4242},\"window\":{\"id\":9,\"title\":\"test_calc.py — scratch-tests\"},\"windows\":1,\"document\":\"file:///tmp/scratch-tests/test_calc.py\",\"edited\":false,\"focused\":{\"role\":\"AXTextArea\",\"name\":\"\",\"isTextField\":true,\"isSecure\":false},\"focusMark\":0,\"ready\":true,\"complete\":true,\"items\":[{\"mark\":1,\"role\":\"AXRadioButton\",\"name\":\"test_calc.py\",\"flags\":[0]},{\"mark\":3,\"role\":\"AXRow\",\"name\":\"test_adds_two_numbers\",\"flags\":[2]},{\"mark\":3,\"role\":\"AXGroup\",\"name\":\"\",\"flags\":[3]},{\"mark\":3,\"role\":\"AXStaticText\",\"name\":\"TestAdd ‹ test_calc.py ‹ scratch-tests\",\"flags\":[]}]}",
+      "type": "reply"
+    },
+    {
+      "name": "labels not ready",
+      "line": "{\"id\":109,\"op\":\"labels\",\"t\":12,\"app\":{\"name\":\"Code\",\"bundleId\":\"com.microsoft.VSCode\",\"pid\":4242},\"window\":null,\"windows\":1,\"document\":\"\",\"edited\":null,\"focused\":null,\"focusMark\":-1,\"ready\":false,\"complete\":true,\"items\":[]}",
+      "type": "reply"
+    },
+    {
+      "name": "labels not ready with items",
+      "line": "{\"id\":109,\"op\":\"labels\",\"t\":12,\"app\":{\"name\":\"Code\",\"bundleId\":\"com.microsoft.VSCode\",\"pid\":4242},\"window\":{\"id\":9,\"title\":\"test_calc.py — scratch-tests\"},\"windows\":1,\"document\":\"file:///tmp/scratch-tests/test_calc.py\",\"edited\":false,\"focused\":{\"role\":\"AXTextArea\",\"name\":\"\",\"isTextField\":true,\"isSecure\":false},\"focusMark\":0,\"ready\":false,\"complete\":true,\"items\":[{\"mark\":1,\"role\":\"AXRadioButton\",\"name\":\"test_calc.py\",\"flags\":[0]},{\"mark\":3,\"role\":\"AXRow\",\"name\":\"test_adds_two_numbers\",\"flags\":[2]},{\"mark\":3,\"role\":\"AXGroup\",\"name\":\"\",\"flags\":[3]},{\"mark\":3,\"role\":\"AXStaticText\",\"name\":\"TestAdd ‹ test_calc.py ‹ scratch-tests\",\"flags\":[]}]}",
+      "type": null
+    },
+    {
+      "name": "labels withheld",
+      "line": "{\"id\":109,\"op\":\"labels\",\"withheld\":\"secure_input\"}",
+      "type": "reply"
+    },
+    {
+      "name": "labels ended",
+      "line": "{\"id\":111,\"op\":\"labels\",\"ended\":true}",
+      "type": "reply"
+    },
+    {
+      "name": "labels unsupported",
+      "line": "{\"id\":109,\"op\":\"labels\",\"error\":\"unsupported\"}",
+      "type": "reply"
+    },
+    {
+      "name": "labels ended false",
+      "line": "{\"id\":111,\"op\":\"labels\",\"ended\":false}",
+      "type": null
+    },
+    {
+      "name": "labels item extra key",
+      "line": "{\"id\":109,\"op\":\"labels\",\"t\":12,\"app\":{\"name\":\"Code\",\"bundleId\":\"com.microsoft.VSCode\",\"pid\":4242},\"window\":{\"id\":9,\"title\":\"test_calc.py — scratch-tests\"},\"windows\":1,\"document\":\"file:///tmp/scratch-tests/test_calc.py\",\"edited\":false,\"focused\":{\"role\":\"AXTextArea\",\"name\":\"\",\"isTextField\":true,\"isSecure\":false},\"focusMark\":0,\"ready\":true,\"complete\":true,\"items\":[{\"mark\":1,\"role\":\"AXRadioButton\",\"name\":\"a\",\"flags\":[],\"x\":1}]}",
+      "type": null
+    },
+    {
+      "name": "labels item flag 16",
+      "line": "{\"id\":109,\"op\":\"labels\",\"t\":12,\"app\":{\"name\":\"Code\",\"bundleId\":\"com.microsoft.VSCode\",\"pid\":4242},\"window\":{\"id\":9,\"title\":\"test_calc.py — scratch-tests\"},\"windows\":1,\"document\":\"file:///tmp/scratch-tests/test_calc.py\",\"edited\":false,\"focused\":{\"role\":\"AXTextArea\",\"name\":\"\",\"isTextField\":true,\"isSecure\":false},\"focusMark\":0,\"ready\":true,\"complete\":true,\"items\":[{\"mark\":1,\"role\":\"AXRadioButton\",\"name\":\"a\",\"flags\":[16]}]}",
+      "type": null
+    },
+    {
+      "name": "labels item mark 12",
+      "line": "{\"id\":109,\"op\":\"labels\",\"t\":12,\"app\":{\"name\":\"Code\",\"bundleId\":\"com.microsoft.VSCode\",\"pid\":4242},\"window\":{\"id\":9,\"title\":\"test_calc.py — scratch-tests\"},\"windows\":1,\"document\":\"file:///tmp/scratch-tests/test_calc.py\",\"edited\":false,\"focused\":{\"role\":\"AXTextArea\",\"name\":\"\",\"isTextField\":true,\"isSecure\":false},\"focusMark\":0,\"ready\":true,\"complete\":true,\"items\":[{\"mark\":12,\"role\":\"AXRadioButton\",\"name\":\"a\",\"flags\":[]}]}",
+      "type": null
+    },
+    {
+      "name": "labels item name over 300",
+      "line": "{\"id\":109,\"op\":\"labels\",\"t\":12,\"app\":{\"name\":\"Code\",\"bundleId\":\"com.microsoft.VSCode\",\"pid\":4242},\"window\":{\"id\":9,\"title\":\"test_calc.py — scratch-tests\"},\"windows\":1,\"document\":\"file:///tmp/scratch-tests/test_calc.py\",\"edited\":false,\"focused\":{\"role\":\"AXTextArea\",\"name\":\"\",\"isTextField\":true,\"isSecure\":false},\"focusMark\":0,\"ready\":true,\"complete\":true,\"items\":[{\"mark\":1,\"role\":\"AXStaticText\",\"name\":\"nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\",\"flags\":[]}]}",
+      "type": null
+    },
+    {
+      "name": "labels focus mark -2",
+      "line": "{\"id\":109,\"op\":\"labels\",\"t\":12,\"app\":{\"name\":\"Code\",\"bundleId\":\"com.microsoft.VSCode\",\"pid\":4242},\"window\":{\"id\":9,\"title\":\"test_calc.py — scratch-tests\"},\"windows\":1,\"document\":\"file:///tmp/scratch-tests/test_calc.py\",\"edited\":false,\"focused\":{\"role\":\"AXTextArea\",\"name\":\"\",\"isTextField\":true,\"isSecure\":false},\"focusMark\":-2,\"ready\":true,\"complete\":true,\"items\":[{\"mark\":1,\"role\":\"AXRadioButton\",\"name\":\"test_calc.py\",\"flags\":[0]},{\"mark\":3,\"role\":\"AXRow\",\"name\":\"test_adds_two_numbers\",\"flags\":[2]},{\"mark\":3,\"role\":\"AXGroup\",\"name\":\"\",\"flags\":[3]},{\"mark\":3,\"role\":\"AXStaticText\",\"name\":\"TestAdd ‹ test_calc.py ‹ scratch-tests\",\"flags\":[]}]}",
+      "type": null
+    },
+    {
+      "name": "labels edited missing",
+      "line": "{\"id\":109,\"op\":\"labels\",\"t\":12,\"app\":{\"name\":\"Code\",\"bundleId\":\"com.microsoft.VSCode\",\"pid\":4242},\"window\":{\"id\":9,\"title\":\"test_calc.py — scratch-tests\"},\"windows\":1,\"document\":\"file:///tmp/scratch-tests/test_calc.py\",\"focused\":{\"role\":\"AXTextArea\",\"name\":\"\",\"isTextField\":true,\"isSecure\":false},\"focusMark\":0,\"ready\":true,\"complete\":true,\"items\":[{\"mark\":1,\"role\":\"AXRadioButton\",\"name\":\"test_calc.py\",\"flags\":[0]},{\"mark\":3,\"role\":\"AXRow\",\"name\":\"test_adds_two_numbers\",\"flags\":[2]},{\"mark\":3,\"role\":\"AXGroup\",\"name\":\"\",\"flags\":[3]},{\"mark\":3,\"role\":\"AXStaticText\",\"name\":\"TestAdd ‹ test_calc.py ‹ scratch-tests\",\"flags\":[]}]}",
+      "type": null
+    },
+    {
+      "name": "hello with labels and chords",
+      "line": "{\"id\":1,\"op\":\"hello\",\"version\":6,\"capabilities\":[\"capture\",\"input\",\"labels\",\"chords\"],\"permissions\":{\"microphone\":\"granted\",\"speech\":\"granted\",\"screen\":\"granted\",\"accessibility\":\"granted\",\"inputMonitoring\":\"notRequired\"}}",
+      "type": "reply"
+    },
+    {
+      "name": "chord not pending",
+      "line": "{\"id\":120,\"op\":\"act\",\"outcome\":\"unknown_effect\",\"reason\":\"chord_not_pending\",\"t\":30}",
+      "type": "reply"
+    },
+    {
+      "name": "chord pending",
+      "line": "{\"id\":120,\"op\":\"act\",\"outcome\":\"refused\",\"reason\":\"chord_pending\",\"t\":30}",
+      "type": "reply"
+    },
+    {
+      "name": "chord unknown",
+      "line": "{\"id\":120,\"op\":\"act\",\"outcome\":\"refused\",\"reason\":\"chord_unknown\",\"t\":30}",
+      "type": "reply"
+    },
+    {
+      "name": "observe frame with the editor's document",
+      "line": "{\"id\":170,\"op\":\"observe\",\"obs\":\"o1\",\"frame\":{\"jpeg\":\"AAAA\",\"width\":1280,\"height\":800},\"t\":12.5,\"cursor\":{\"x\":1,\"y\":2},\"app\":{\"name\":\"Code\",\"bundleId\":\"com.microsoft.VSCode\",\"pid\":42},\"window\":{\"id\":7,\"title\":\"main.py — billing\",\"document\":\"/Users/someone/work/billing/main.py\"},\"focused\":{\"role\":\"AXTextArea\",\"name\":\"Note\",\"isTextField\":true,\"isSecure\":false},\"elements\":[{\"n\":1,\"role\":\"AXButton\",\"name\":\"New\",\"x\":0,\"y\":0,\"w\":10,\"h\":10}]}",
+      "type": "reply"
+    },
+    {
+      "name": "observe frame with a hidden document",
+      "line": "{\"id\":171,\"op\":\"observe\",\"obs\":\"o1\",\"frame\":{\"jpeg\":\"AAAA\",\"width\":1280,\"height\":800},\"t\":12.5,\"cursor\":{\"x\":1,\"y\":2},\"app\":{\"name\":\"Code\",\"bundleId\":\"com.microsoft.VSCode\",\"pid\":42},\"window\":{\"id\":7,\"title\":\"main.py — billing\",\"document\":\"/Users/someone/.config/main.py\"},\"focused\":{\"role\":\"AXTextArea\",\"name\":\"Note\",\"isTextField\":true,\"isSecure\":false},\"elements\":[{\"n\":1,\"role\":\"AXButton\",\"name\":\"New\",\"x\":0,\"y\":0,\"w\":10,\"h\":10}]}",
+      "type": null
+    }
+  ],
+  "helperRequestsGestures": [
+    {
+      "name": "act drag",
+      "line": "{\"id\":201,\"op\":\"act\",\"obs\":\"o1\",\"command\":{\"verb\":\"drag\",\"x1\":100,\"y1\":100,\"x2\":600,\"y2\":400,\"via\":[],\"button\":\"left\",\"holdMs\":120,\"ms\":null,\"mods\":[]},\"dryRun\":false}",
+      "valid": true
+    },
+    {
+      "name": "act drag through points with shift and an expected drop",
+      "line": "{\"id\":202,\"op\":\"act\",\"obs\":\"o1\",\"command\":{\"verb\":\"drag\",\"x1\":100,\"y1\":100,\"x2\":600,\"y2\":400,\"via\":[{\"x\":300,\"y\":50}],\"button\":\"left\",\"holdMs\":120,\"ms\":900,\"mods\":[\"shift\"],\"expect\":{\"bundleId\":\"com.apple.finder\",\"role\":\"AXImage\",\"name\":\"Archive\"}},\"dryRun\":false}",
+      "valid": true
+    },
+    {
+      "name": "act drag right button held longer",
+      "line": "{\"id\":203,\"op\":\"act\",\"obs\":\"o1\",\"command\":{\"verb\":\"drag\",\"x1\":100,\"y1\":100,\"x2\":600,\"y2\":400,\"via\":[],\"button\":\"right\",\"holdMs\":3000,\"ms\":null,\"mods\":[]},\"dryRun\":false}",
+      "valid": true
+    },
+    {
+      "name": "act drag to the same point",
+      "line": "{\"id\":204,\"op\":\"act\",\"obs\":\"o1\",\"command\":{\"verb\":\"drag\",\"x1\":100,\"y1\":100,\"x2\":100,\"y2\":100,\"via\":[],\"button\":\"left\",\"holdMs\":120,\"ms\":null,\"mods\":[]},\"dryRun\":false}",
+      "valid": false
+    },
+    {
+      "name": "act drag through 17 points",
+      "line": "{\"id\":205,\"op\":\"act\",\"obs\":\"o1\",\"command\":{\"verb\":\"drag\",\"x1\":100,\"y1\":100,\"x2\":600,\"y2\":400,\"via\":[{\"x\":10,\"y\":10},{\"x\":11,\"y\":10},{\"x\":12,\"y\":10},{\"x\":13,\"y\":10},{\"x\":14,\"y\":10},{\"x\":15,\"y\":10},{\"x\":16,\"y\":10},{\"x\":17,\"y\":10},{\"x\":18,\"y\":10},{\"x\":19,\"y\":10},{\"x\":20,\"y\":10},{\"x\":21,\"y\":10},{\"x\":22,\"y\":10},{\"x\":23,\"y\":10},{\"x\":24,\"y\":10},{\"x\":25,\"y\":10},{\"x\":26,\"y\":10}],\"button\":\"left\",\"holdMs\":120,\"ms\":null,\"mods\":[]},\"dryRun\":false}",
+      "valid": false
+    },
+    {
+      "name": "act drag with cmd",
+      "line": "{\"id\":206,\"op\":\"act\",\"obs\":\"o1\",\"command\":{\"verb\":\"drag\",\"x1\":100,\"y1\":100,\"x2\":600,\"y2\":400,\"via\":[],\"button\":\"left\",\"holdMs\":120,\"ms\":null,\"mods\":[\"cmd\"]},\"dryRun\":false}",
+      "valid": false
+    },
+    {
+      "name": "act drag hold over 3 s",
+      "line": "{\"id\":207,\"op\":\"act\",\"obs\":\"o1\",\"command\":{\"verb\":\"drag\",\"x1\":100,\"y1\":100,\"x2\":600,\"y2\":400,\"via\":[],\"button\":\"left\",\"holdMs\":3001,\"ms\":null,\"mods\":[]},\"dryRun\":false}",
+      "valid": false
+    },
+    {
+      "name": "act drag move under 100 ms",
+      "line": "{\"id\":208,\"op\":\"act\",\"obs\":\"o1\",\"command\":{\"verb\":\"drag\",\"x1\":100,\"y1\":100,\"x2\":600,\"y2\":400,\"via\":[],\"button\":\"left\",\"holdMs\":120,\"ms\":50,\"mods\":[]},\"dryRun\":false}",
+      "valid": false
+    },
+    {
+      "name": "act drag over 20 s",
+      "line": "{\"id\":209,\"op\":\"act\",\"obs\":\"o1\",\"command\":{\"verb\":\"drag\",\"x1\":5,\"y1\":5,\"x2\":1270,\"y2\":795,\"via\":[{\"x\":1270,\"y\":795},{\"x\":5,\"y\":5},{\"x\":1270,\"y\":795},{\"x\":5,\"y\":5},{\"x\":1270,\"y\":795},{\"x\":5,\"y\":5},{\"x\":1270,\"y\":795},{\"x\":5,\"y\":5},{\"x\":1270,\"y\":795},{\"x\":5,\"y\":5},{\"x\":1270,\"y\":795},{\"x\":5,\"y\":5},{\"x\":1270,\"y\":795},{\"x\":5,\"y\":5},{\"x\":1270,\"y\":795},{\"x\":5,\"y\":5}],\"button\":\"left\",\"holdMs\":120,\"ms\":null,\"mods\":[]},\"dryRun\":false}",
+      "valid": false
+    },
+    {
+      "name": "act drag off frame",
+      "line": "{\"id\":210,\"op\":\"act\",\"obs\":\"o1\",\"command\":{\"verb\":\"drag\",\"x1\":100,\"y1\":100,\"x2\":1280,\"y2\":400,\"via\":[],\"button\":\"left\",\"holdMs\":120,\"ms\":null,\"mods\":[]},\"dryRun\":false}",
+      "valid": false
+    },
+    {
+      "name": "act drag missing mods",
+      "line": "{\"id\":211,\"op\":\"act\",\"obs\":\"o1\",\"command\":{\"verb\":\"drag\",\"x1\":100,\"y1\":100,\"x2\":600,\"y2\":400,\"via\":[],\"button\":\"left\",\"holdMs\":120,\"ms\":null},\"dryRun\":false}",
+      "valid": false
+    },
+    {
+      "name": "act draw",
+      "line": "{\"id\":212,\"op\":\"act\",\"obs\":\"o1\",\"command\":{\"verb\":\"draw\",\"strokes\":[[{\"x\":100,\"y\":100},{\"x\":300,\"y\":100}]],\"speed\":700,\"source\":\"path\"},\"dryRun\":false}",
+      "valid": true
+    },
+    {
+      "name": "act draw by hand",
+      "line": "{\"id\":213,\"op\":\"act\",\"obs\":\"o1\",\"command\":{\"verb\":\"draw\",\"strokes\":[[{\"x\":192,\"y\":102},{\"x\":177,\"y\":213}],[{\"x\":261,\"y\":102},{\"x\":245,\"y\":213}],[{\"x\":184,\"y\":158},{\"x\":253,\"y\":158}],[{\"x\":307,\"y\":105},{\"x\":292,\"y\":214}]],\"speed\":700,\"source\":\"handwrite\",\"chars\":2},\"dryRun\":false}",
+      "valid": true
+    },
+    {
+      "name": "act draw stroke under 8 px",
+      "line": "{\"id\":214,\"op\":\"act\",\"obs\":\"o1\",\"command\":{\"verb\":\"draw\",\"strokes\":[[{\"x\":10,\"y\":10},{\"x\":14,\"y\":10}]],\"speed\":700,\"source\":\"path\"},\"dryRun\":false}",
+      "valid": false
+    },
+    {
+      "name": "act draw one point",
+      "line": "{\"id\":215,\"op\":\"act\",\"obs\":\"o1\",\"command\":{\"verb\":\"draw\",\"strokes\":[[{\"x\":10,\"y\":10}]],\"speed\":700,\"source\":\"path\"},\"dryRun\":false}",
+      "valid": false
+    },
+    {
+      "name": "act draw 65 strokes",
+      "line": "{\"id\":216,\"op\":\"act\",\"obs\":\"o1\",\"command\":{\"verb\":\"draw\",\"strokes\":[[{\"x\":10,\"y\":10},{\"x\":10,\"y\":30}],[{\"x\":11,\"y\":10},{\"x\":11,\"y\":30}],[{\"x\":12,\"y\":10},{\"x\":12,\"y\":30}],[{\"x\":13,\"y\":10},{\"x\":13,\"y\":30}],[{\"x\":14,\"y\":10},{\"x\":14,\"y\":30}],[{\"x\":15,\"y\":10},{\"x\":15,\"y\":30}],[{\"x\":16,\"y\":10},{\"x\":16,\"y\":30}],[{\"x\":17,\"y\":10},{\"x\":17,\"y\":30}],[{\"x\":18,\"y\":10},{\"x\":18,\"y\":30}],[{\"x\":19,\"y\":10},{\"x\":19,\"y\":30}],[{\"x\":20,\"y\":10},{\"x\":20,\"y\":30}],[{\"x\":21,\"y\":10},{\"x\":21,\"y\":30}],[{\"x\":22,\"y\":10},{\"x\":22,\"y\":30}],[{\"x\":23,\"y\":10},{\"x\":23,\"y\":30}],[{\"x\":24,\"y\":10},{\"x\":24,\"y\":30}],[{\"x\":25,\"y\":10},{\"x\":25,\"y\":30}],[{\"x\":26,\"y\":10},{\"x\":26,\"y\":30}],[{\"x\":27,\"y\":10},{\"x\":27,\"y\":30}],[{\"x\":28,\"y\":10},{\"x\":28,\"y\":30}],[{\"x\":29,\"y\":10},{\"x\":29,\"y\":30}],[{\"x\":30,\"y\":10},{\"x\":30,\"y\":30}],[{\"x\":31,\"y\":10},{\"x\":31,\"y\":30}],[{\"x\":32,\"y\":10},{\"x\":32,\"y\":30}],[{\"x\":33,\"y\":10},{\"x\":33,\"y\":30}],[{\"x\":34,\"y\":10},{\"x\":34,\"y\":30}],[{\"x\":35,\"y\":10},{\"x\":35,\"y\":30}],[{\"x\":36,\"y\":10},{\"x\":36,\"y\":30}],[{\"x\":37,\"y\":10},{\"x\":37,\"y\":30}],[{\"x\":38,\"y\":10},{\"x\":38,\"y\":30}],[{\"x\":39,\"y\":10},{\"x\":39,\"y\":30}],[{\"x\":40,\"y\":10},{\"x\":40,\"y\":30}],[{\"x\":41,\"y\":10},{\"x\":41,\"y\":30}],[{\"x\":42,\"y\":10},{\"x\":42,\"y\":30}],[{\"x\":43,\"y\":10},{\"x\":43,\"y\":30}],[{\"x\":44,\"y\":10},{\"x\":44,\"y\":30}],[{\"x\":45,\"y\":10},{\"x\":45,\"y\":30}],[{\"x\":46,\"y\":10},{\"x\":46,\"y\":30}],[{\"x\":47,\"y\":10},{\"x\":47,\"y\":30}],[{\"x\":48,\"y\":10},{\"x\":48,\"y\":30}],[{\"x\":49,\"y\":10},{\"x\":49,\"y\":30}],[{\"x\":50,\"y\":10},{\"x\":50,\"y\":30}],[{\"x\":51,\"y\":10},{\"x\":51,\"y\":30}],[{\"x\":52,\"y\":10},{\"x\":52,\"y\":30}],[{\"x\":53,\"y\":10},{\"x\":53,\"y\":30}],[{\"x\":54,\"y\":10},{\"x\":54,\"y\":30}],[{\"x\":55,\"y\":10},{\"x\":55,\"y\":30}],[{\"x\":56,\"y\":10},{\"x\":56,\"y\":30}],[{\"x\":57,\"y\":10},{\"x\":57,\"y\":30}],[{\"x\":58,\"y\":10},{\"x\":58,\"y\":30}],[{\"x\":59,\"y\":10},{\"x\":59,\"y\":30}],[{\"x\":60,\"y\":10},{\"x\":60,\"y\":30}],[{\"x\":61,\"y\":10},{\"x\":61,\"y\":30}],[{\"x\":62,\"y\":10},{\"x\":62,\"y\":30}],[{\"x\":63,\"y\":10},{\"x\":63,\"y\":30}],[{\"x\":64,\"y\":10},{\"x\":64,\"y\":30}],[{\"x\":65,\"y\":10},{\"x\":65,\"y\":30}],[{\"x\":66,\"y\":10},{\"x\":66,\"y\":30}],[{\"x\":67,\"y\":10},{\"x\":67,\"y\":30}],[{\"x\":68,\"y\":10},{\"x\":68,\"y\":30}],[{\"x\":69,\"y\":10},{\"x\":69,\"y\":30}],[{\"x\":70,\"y\":10},{\"x\":70,\"y\":30}],[{\"x\":71,\"y\":10},{\"x\":71,\"y\":30}],[{\"x\":72,\"y\":10},{\"x\":72,\"y\":30}],[{\"x\":73,\"y\":10},{\"x\":73,\"y\":30}],[{\"x\":74,\"y\":10},{\"x\":74,\"y\":30}]],\"speed\":700,\"source\":\"path\"},\"dryRun\":false}",
+      "valid": false
+    },
+    {
+      "name": "act draw speed 50",
+      "line": "{\"id\":217,\"op\":\"act\",\"obs\":\"o1\",\"command\":{\"verb\":\"draw\",\"strokes\":[[{\"x\":100,\"y\":100},{\"x\":300,\"y\":100}]],\"speed\":50,\"source\":\"path\"},\"dryRun\":false}",
+      "valid": false
+    },
+    {
+      "name": "act draw by hand without length",
+      "line": "{\"id\":218,\"op\":\"act\",\"obs\":\"o1\",\"command\":{\"verb\":\"draw\",\"strokes\":[[{\"x\":192,\"y\":102},{\"x\":177,\"y\":213}],[{\"x\":261,\"y\":102},{\"x\":245,\"y\":213}],[{\"x\":184,\"y\":158},{\"x\":253,\"y\":158}],[{\"x\":307,\"y\":105},{\"x\":292,\"y\":214}]],\"speed\":700,\"source\":\"handwrite\"},\"dryRun\":false}",
+      "valid": false
+    },
+    {
+      "name": "act draw path with length",
+      "line": "{\"id\":219,\"op\":\"act\",\"obs\":\"o1\",\"command\":{\"verb\":\"draw\",\"strokes\":[[{\"x\":100,\"y\":100},{\"x\":300,\"y\":100}]],\"speed\":700,\"source\":\"path\",\"chars\":2},\"dryRun\":false}",
+      "valid": false
+    },
+    {
+      "name": "act place two windows",
+      "line": "{\"id\":220,\"op\":\"act\",\"obs\":\"o1\",\"command\":{\"verb\":\"place\",\"targets\":[{\"bundleId\":\"com.google.Chrome\",\"title\":null,\"slot\":\"left-third\",\"display\":\"same\"},{\"bundleId\":\"com.apple.Notes\",\"title\":null,\"slot\":\"right-two-thirds\",\"display\":\"same\"}]},\"dryRun\":false}",
+      "valid": true
+    },
+    {
+      "name": "act place two windows of one app by title",
+      "line": "{\"id\":221,\"op\":\"act\",\"obs\":\"o1\",\"command\":{\"verb\":\"place\",\"targets\":[{\"bundleId\":\"com.google.Chrome\",\"title\":\"Chess\",\"slot\":\"top-left\",\"display\":\"main\"},{\"bundleId\":\"com.google.Chrome\",\"title\":\"Runner\",\"slot\":\"bottom-left\",\"display\":\"main\"}]},\"dryRun\":false}",
+      "valid": true
+    },
+    {
+      "name": "act place percentages on display 2",
+      "line": "{\"id\":222,\"op\":\"act\",\"obs\":\"o1\",\"command\":{\"verb\":\"place\",\"targets\":[{\"bundleId\":\"com.apple.Notes\",\"title\":null,\"slot\":{\"x\":25,\"y\":0,\"w\":50,\"h\":100},\"display\":2}]},\"dryRun\":false}",
+      "valid": true
+    },
+    {
+      "name": "act place on other keeping its place",
+      "line": "{\"id\":223,\"op\":\"act\",\"obs\":\"o1\",\"command\":{\"verb\":\"place\",\"targets\":[{\"bundleId\":\"com.apple.Notes\",\"title\":null,\"slot\":\"same\",\"display\":\"other\"}]},\"dryRun\":false}",
+      "valid": true
+    },
+    {
+      "name": "act place overlapping",
+      "line": "{\"id\":224,\"op\":\"act\",\"obs\":\"o1\",\"command\":{\"verb\":\"place\",\"targets\":[{\"bundleId\":\"com.google.Chrome\",\"title\":null,\"slot\":\"left\",\"display\":\"same\"},{\"bundleId\":\"com.apple.Notes\",\"title\":null,\"slot\":\"top-left\",\"display\":\"same\"}]},\"dryRun\":false}",
+      "valid": false
+    },
+    {
+      "name": "act place one app twice",
+      "line": "{\"id\":225,\"op\":\"act\",\"obs\":\"o1\",\"command\":{\"verb\":\"place\",\"targets\":[{\"bundleId\":\"com.google.Chrome\",\"title\":null,\"slot\":\"left\",\"display\":\"same\"},{\"bundleId\":\"com.google.Chrome\",\"title\":null,\"slot\":\"right\",\"display\":\"same\"}]},\"dryRun\":false}",
+      "valid": false
+    },
+    {
+      "name": "act place under 10 percent",
+      "line": "{\"id\":226,\"op\":\"act\",\"obs\":\"o1\",\"command\":{\"verb\":\"place\",\"targets\":[{\"bundleId\":\"com.apple.Notes\",\"title\":null,\"slot\":{\"x\":0,\"y\":0,\"w\":5,\"h\":100},\"display\":\"same\"}]},\"dryRun\":false}",
+      "valid": false
+    },
+    {
+      "name": "act place same on the same display",
+      "line": "{\"id\":227,\"op\":\"act\",\"obs\":\"o1\",\"command\":{\"verb\":\"place\",\"targets\":[{\"bundleId\":\"com.apple.Notes\",\"title\":null,\"slot\":\"same\",\"display\":\"same\"}]},\"dryRun\":false}",
+      "valid": false
+    },
+    {
+      "name": "act place five windows",
+      "line": "{\"id\":228,\"op\":\"act\",\"obs\":\"o1\",\"command\":{\"verb\":\"place\",\"targets\":[{\"bundleId\":\"com.example.a\",\"title\":null,\"slot\":{\"x\":0,\"y\":0,\"w\":20,\"h\":100},\"display\":\"same\"},{\"bundleId\":\"com.example.b\",\"title\":null,\"slot\":{\"x\":20,\"y\":0,\"w\":20,\"h\":100},\"display\":\"same\"},{\"bundleId\":\"com.example.c\",\"title\":null,\"slot\":{\"x\":40,\"y\":0,\"w\":20,\"h\":100},\"display\":\"same\"},{\"bundleId\":\"com.example.d\",\"title\":null,\"slot\":{\"x\":60,\"y\":0,\"w\":20,\"h\":100},\"display\":\"same\"},{\"bundleId\":\"com.example.e\",\"title\":null,\"slot\":{\"x\":80,\"y\":0,\"w\":20,\"h\":100},\"display\":\"same\"}]},\"dryRun\":false}",
+      "valid": false
+    },
+    {
+      "name": "act place display 0",
+      "line": "{\"id\":229,\"op\":\"act\",\"obs\":\"o1\",\"command\":{\"verb\":\"place\",\"targets\":[{\"bundleId\":\"com.apple.Notes\",\"title\":null,\"slot\":\"left\",\"display\":0}]},\"dryRun\":false}",
+      "valid": false
+    },
+    {
+      "name": "ink text",
+      "line": "{\"id\":230,\"op\":\"ink\",\"obs\":\"o1\",\"shape\":\"text\",\"geometry\":{\"x\":40,\"y\":50,\"size\":24},\"text\":\"Click Submit\",\"colour\":\"red\",\"hand\":false,\"stay\":false}",
+      "valid": true
+    },
+    {
+      "name": "ink text by hand that stays",
+      "line": "{\"id\":231,\"op\":\"ink\",\"obs\":\"o1\",\"shape\":\"text\",\"geometry\":{\"x\":40,\"y\":50,\"size\":30},\"text\":\"HI\",\"colour\":\"blue\",\"hand\":true,\"stay\":true,\"strokes\":[[{\"x\":44,\"y\":49},{\"x\":40,\"y\":80}],[{\"x\":63,\"y\":49},{\"x\":59,\"y\":80}],[{\"x\":42,\"y\":64},{\"x\":61,\"y\":64}],[{\"x\":76,\"y\":50},{\"x\":72,\"y\":80}]]}",
+      "valid": true
+    },
+    {
+      "name": "ink text by hand without strokes",
+      "line": "{\"id\":232,\"op\":\"ink\",\"obs\":\"o1\",\"shape\":\"text\",\"geometry\":{\"x\":40,\"y\":50,\"size\":30},\"text\":\"HI\",\"colour\":\"blue\",\"hand\":true,\"stay\":false}",
+      "valid": false
+    },
+    {
+      "name": "ink text in the system font with strokes",
+      "line": "{\"id\":233,\"op\":\"ink\",\"obs\":\"o1\",\"shape\":\"text\",\"geometry\":{\"x\":40,\"y\":50,\"size\":30},\"text\":\"HI\",\"colour\":\"blue\",\"hand\":false,\"stay\":false,\"strokes\":[[{\"x\":100,\"y\":100},{\"x\":300,\"y\":100}]]}",
+      "valid": false
+    },
+    {
+      "name": "ink text size 7",
+      "line": "{\"id\":234,\"op\":\"ink\",\"obs\":\"o1\",\"shape\":\"text\",\"geometry\":{\"x\":40,\"y\":50,\"size\":7},\"text\":\"HI\",\"colour\":\"red\",\"hand\":false,\"stay\":false}",
+      "valid": false
+    },
+    {
+      "name": "ink text four lines",
+      "line": "{\"id\":235,\"op\":\"ink\",\"obs\":\"o1\",\"shape\":\"text\",\"geometry\":{\"x\":40,\"y\":50,\"size\":20},\"text\":\"a\\nb\\nc\\nd\",\"colour\":\"red\",\"hand\":false,\"stay\":false}",
+      "valid": false
+    },
+    {
+      "name": "ink path",
+      "line": "{\"id\":236,\"op\":\"ink\",\"obs\":\"o1\",\"shape\":\"path\",\"geometry\":{\"strokes\":[[{\"x\":100,\"y\":100},{\"x\":300,\"y\":100}]]},\"colour\":\"green\",\"width\":4,\"stay\":false}",
+      "valid": true
+    },
+    {
+      "name": "ink path width 25",
+      "line": "{\"id\":237,\"op\":\"ink\",\"obs\":\"o1\",\"shape\":\"path\",\"geometry\":{\"strokes\":[[{\"x\":100,\"y\":100},{\"x\":300,\"y\":100}]]},\"colour\":\"green\",\"width\":25,\"stay\":false}",
+      "valid": false
+    },
+    {
+      "name": "ink circle in blue",
+      "line": "{\"id\":238,\"op\":\"ink\",\"obs\":\"o1\",\"shape\":\"circle\",\"geometry\":{\"x\":100,\"y\":100,\"r\":20},\"colour\":\"blue\"}",
+      "valid": true
+    },
+    {
+      "name": "ink circle in teal",
+      "line": "{\"id\":239,\"op\":\"ink\",\"obs\":\"o1\",\"shape\":\"circle\",\"geometry\":{\"x\":100,\"y\":100,\"r\":20},\"colour\":\"teal\"}",
+      "valid": false
+    },
+    {
+      "name": "hit test",
+      "line": "{\"id\":240,\"op\":\"hitTest\",\"obs\":\"o1\",\"x\":10,\"y\":20}",
+      "valid": true
+    },
+    {
+      "name": "hit test off frame",
+      "line": "{\"id\":241,\"op\":\"hitTest\",\"obs\":\"o1\",\"x\":1280,\"y\":20}",
+      "valid": false
+    }
+  ],
+  "helperMessagesGestures": [
+    {
+      "name": "hello with gesture capabilities",
+      "line": "{\"id\":1,\"op\":\"hello\",\"version\":7,\"capabilities\":[\"capture\",\"ink\",\"input\",\"drag\",\"draw\",\"inkText\",\"inkPath\",\"inkStay\",\"place\",\"hitTest\",\"windowFrame\"],\"permissions\":{\"microphone\":\"granted\",\"speech\":\"granted\",\"screen\":\"granted\",\"accessibility\":\"granted\",\"inputMonitoring\":\"granted\"}}",
+      "type": "reply"
+    },
+    {
+      "name": "hit test reply",
+      "line": "{\"id\":240,\"op\":\"hitTest\",\"bundleId\":\"com.apple.finder\",\"role\":\"AXImage\",\"name\":\"Archive\",\"inWindow\":false}",
+      "type": "reply"
+    },
+    {
+      "name": "hit test withheld",
+      "line": "{\"id\":240,\"op\":\"hitTest\",\"withheld\":\"secure_input\"}",
+      "type": "reply"
+    },
+    {
+      "name": "hit test with a point",
+      "line": "{\"id\":240,\"op\":\"hitTest\",\"bundleId\":\"com.apple.finder\",\"role\":\"AXImage\",\"name\":\"Archive\",\"inWindow\":false,\"x\":1}",
+      "type": null
+    },
+    {
+      "name": "hit test error",
+      "line": "{\"id\":240,\"op\":\"hitTest\",\"error\":\"unsupported\"}",
+      "type": "reply"
+    },
+    {
+      "name": "observe with the window frame",
+      "line": "{\"id\":4,\"op\":\"observe\",\"obs\":\"o1\",\"frame\":{\"jpeg\":\"AAAA\",\"width\":1280,\"height\":800},\"t\":1,\"cursor\":null,\"app\":{\"name\":\"Notes\",\"bundleId\":\"com.apple.Notes\",\"pid\":42},\"window\":{\"id\":7,\"title\":\"Notes\",\"frame\":{\"x\":0,\"y\":30,\"w\":1280,\"h\":770}},\"focused\":null,\"elements\":[]}",
+      "type": "reply"
+    },
+    {
+      "name": "observe with a window frame off the frame",
+      "line": "{\"id\":4,\"op\":\"observe\",\"obs\":\"o1\",\"frame\":{\"jpeg\":\"AAAA\",\"width\":1280,\"height\":800},\"t\":1,\"cursor\":null,\"app\":{\"name\":\"Notes\",\"bundleId\":\"com.apple.Notes\",\"pid\":42},\"window\":{\"id\":7,\"title\":\"Notes\",\"frame\":{\"x\":100,\"y\":30,\"w\":1280,\"h\":770}},\"focused\":null,\"elements\":[]}",
+      "type": null
+    },
+    {
+      "name": "draw refused on a control",
+      "line": "{\"id\":212,\"op\":\"act\",\"outcome\":\"refused\",\"reason\":\"draw_on_control\",\"t\":3}",
+      "type": "reply"
+    },
+    {
+      "name": "drag stopped mid way",
+      "line": "{\"id\":201,\"op\":\"act\",\"outcome\":\"unknown_effect\",\"reason\":\"released_mid_drag\",\"t\":3}",
+      "type": "reply"
+    },
+    {
+      "name": "stop with the left button held",
+      "line": "{\"id\":13,\"op\":\"cancel\",\"stopped\":true,\"released\":false,\"held\":[\"button:left\"]}",
+      "type": "reply"
+    }
+  ],
+  "gesturePlans": {
+    "$comment": "Event plans of strokes.ts (dragPlan, drawPlan): the helper's plan must give the same time, event count and downs for each command.",
+    "rows": [
+      {
+        "name": "drag",
+        "command": {
+          "verb": "drag",
+          "x1": 100,
+          "y1": 100,
+          "x2": 600,
+          "y2": 400,
+          "via": [],
+          "button": "left",
+          "holdMs": 120,
+          "ms": null,
+          "mods": []
+        },
+        "ms": 806,
+        "events": 86,
+        "downs": 1
+      },
+      {
+        "name": "drag through points in 900 ms",
+        "command": {
+          "verb": "drag",
+          "x1": 100,
+          "y1": 100,
+          "x2": 600,
+          "y2": 400,
+          "via": [
+            {
+              "x": 300,
+              "y": 50
+            }
+          ],
+          "button": "left",
+          "holdMs": 120,
+          "ms": 900,
+          "mods": []
+        },
+        "ms": 1222,
+        "events": 138,
+        "downs": 1
+      },
+      {
+        "name": "drag held 0 ms",
+        "command": {
+          "verb": "drag",
+          "x1": 100,
+          "y1": 100,
+          "x2": 600,
+          "y2": 400,
+          "via": [],
+          "button": "left",
+          "holdMs": 0,
+          "ms": null,
+          "mods": []
+        },
+        "ms": 686,
+        "events": 86,
+        "downs": 1
+      },
+      {
+        "name": "draw one line",
+        "command": {
+          "verb": "draw",
+          "strokes": [
+            [
+              {
+                "x": 100,
+                "y": 100
+              },
+              {
+                "x": 300,
+                "y": 100
+              }
+            ]
+          ],
+          "speed": 700,
+          "source": "path"
+        },
+        "ms": 394,
+        "events": 46,
+        "downs": 1
+      },
+      {
+        "name": "draw two lines at 1400 px/s",
+        "command": {
+          "verb": "draw",
+          "strokes": [
+            [
+              {
+                "x": 100,
+                "y": 100
+              },
+              {
+                "x": 300,
+                "y": 100
+              }
+            ],
+            [
+              {
+                "x": 100,
+                "y": 200
+              },
+              {
+                "x": 600,
+                "y": 200
+              }
+            ]
+          ],
+          "speed": 1400,
+          "source": "path"
+        },
+        "ms": 812,
+        "events": 94,
+        "downs": 2
+      },
+      {
+        "name": "handwrite HI",
+        "command": {
+          "verb": "draw",
+          "strokes": [
+            [
+              {
+                "x": 192,
+                "y": 102
+              },
+              {
+                "x": 177,
+                "y": 213
+              }
+            ],
+            [
+              {
+                "x": 261,
+                "y": 102
+              },
+              {
+                "x": 245,
+                "y": 213
+              }
+            ],
+            [
+              {
+                "x": 184,
+                "y": 158
+              },
+              {
+                "x": 253,
+                "y": 158
+              }
+            ],
+            [
+              {
+                "x": 307,
+                "y": 105
+              },
+              {
+                "x": 292,
+                "y": 214
+              }
+            ]
+          ],
+          "speed": 700,
+          "source": "handwrite",
+          "chars": 2
+        },
+        "ms": 1136,
+        "events": 126,
+        "downs": 4
+      }
+    ]
+  },
+  "helperRequestsVoice": [
+    {
+      "name": "hello GPT-Live voice",
+      "line": "{\"id\":160,\"op\":\"hello\",\"version\":7,\"mode\":\"act\",\"speechBackend\":\"openai-live\"}",
+      "valid": true
+    },
+    {
+      "name": "voicePlay chunk",
+      "line": "{\"id\":161,\"op\":\"voicePlay\",\"seq\":1,\"pcm\":\"AAAAAAAAAAA=\"}",
+      "valid": true
+    },
+    {
+      "name": "voicePlay odd byte count",
+      "line": "{\"id\":162,\"op\":\"voicePlay\",\"seq\":2,\"pcm\":\"AAAA\"}",
+      "valid": false
+    },
+    {
+      "name": "voicePlay seq zero",
+      "line": "{\"id\":164,\"op\":\"voicePlay\",\"seq\":0,\"pcm\":\"AAAAAAAAAAA=\"}",
+      "valid": false
+    },
+    {
+      "name": "voiceStop",
+      "line": "{\"id\":165,\"op\":\"voiceStop\"}",
+      "valid": true
+    },
+    {
+      "name": "voiceStop to fallback",
+      "line": "{\"id\":166,\"op\":\"voiceStop\",\"fallback\":true}",
+      "valid": true
+    },
+    {
+      "name": "voiceStop fallback false",
+      "line": "{\"id\":167,\"op\":\"voiceStop\",\"fallback\":false}",
+      "valid": false
+    },
+    {
+      "name": "heard off",
+      "line": "{\"id\":168,\"op\":\"heard\",\"visible\":false}",
+      "valid": true
+    },
+    {
+      "name": "heard without visible",
+      "line": "{\"id\":169,\"op\":\"heard\"}",
+      "valid": false
+    }
+  ],
+  "helperMessagesVoice": [
+    {
+      "name": "hello with liveVoice",
+      "line": "{\"id\":160,\"op\":\"hello\",\"version\":7,\"capabilities\":[\"capture\",\"cloudSpeech\",\"liveVoice\"],\"permissions\":{\"microphone\":\"granted\",\"speech\":\"granted\",\"screen\":\"relaunch\",\"accessibility\":\"missing\",\"inputMonitoring\":\"notRequired\"}}",
+      "type": "reply"
+    },
+    {
+      "name": "voicePlay queued",
+      "line": "{\"id\":161,\"op\":\"voicePlay\",\"ok\":true}",
+      "type": "reply"
+    },
+    {
+      "name": "voiceStop done",
+      "line": "{\"id\":165,\"op\":\"voiceStop\",\"ok\":true}",
+      "type": "reply"
+    },
+    {
+      "name": "voiceStop refused shape",
+      "line": "{\"id\":165,\"op\":\"voiceStop\",\"ok\":false}",
+      "type": null
+    },
+    {
+      "name": "voiceIn frame",
+      "line": "{\"event\":\"voiceIn\",\"seq\":1,\"pcm\":\"AAAAAAAAAAA=\"}",
+      "type": "event"
+    },
+    {
+      "name": "voiceIn not base64",
+      "line": "{\"event\":\"voiceIn\",\"seq\":1,\"pcm\":\"not audio!\"}",
+      "type": null
+    },
+    {
+      "name": "voiceIn with text",
+      "line": "{\"event\":\"voiceIn\",\"seq\":1,\"pcm\":\"AAAAAAAAAAA=\",\"text\":\"open zoom\"}",
+      "type": null
+    },
+    {
+      "name": "voicePlaying on",
+      "line": "{\"event\":\"voicePlaying\",\"on\":true}",
+      "type": "event"
+    },
+    {
+      "name": "voicePlaying off",
+      "line": "{\"event\":\"voicePlaying\",\"on\":false}",
+      "type": "event"
+    },
+    {
+      "name": "speechFallback from GPT-Live",
+      "line": "{\"event\":\"speechFallback\",\"from\":\"openai-live\",\"reason\":\"connect_failed\"}",
+      "type": "event"
+    },
+    {
+      "name": "heard applied",
+      "line": "{\"id\":168,\"op\":\"heard\",\"visible\":false}",
+      "type": "reply"
+    }
+  ],
+  "oneAppChords": {
+    "$comment": "Key chords a one-app session refuses: they leave the shared app or reach system UI (another Space, the Dock, the menu bar, Show Desktop, VoiceOver). AgentShare.leavesApp in Swift and chordLeavesSharedApp in TypeScript read the same rows.",
+    "rows": [
+      { "keys": ["fn", "f"], "leaves": true },
+      { "keys": ["ctrl", "left"], "leaves": true },
+      { "keys": ["ctrl", "space"], "leaves": true },
+      { "keys": ["cmd", "v"], "leaves": true },
+      { "keys": ["cmd", "tab"], "leaves": true },
+      { "keys": ["cmd", "space"], "leaves": true },
+      { "keys": ["cmd", "q"], "leaves": true },
+      { "keys": ["cmd", "h"], "leaves": true },
+      { "keys": ["cmd", "alt", "escape"], "leaves": true },
+      { "keys": ["cmd", "alt", "d"], "leaves": true },
+      { "keys": ["cmd", "shift", "3"], "leaves": true },
+      { "keys": ["cmd", "shift", "5"], "leaves": true },
+      { "keys": ["ctrl", "f2"], "leaves": true },
+      { "keys": ["ctrl", "f3"], "leaves": true },
+      { "keys": ["ctrl", "f4"], "leaves": true },
+      { "keys": ["ctrl", "f8"], "leaves": true },
+      { "keys": ["ctrl", "shift", "f2"], "leaves": true },
+      { "keys": ["ctrl", "1"], "leaves": true },
+      { "keys": ["ctrl", "2"], "leaves": true },
+      { "keys": ["ctrl", "3"], "leaves": true },
+      { "keys": ["ctrl", "4"], "leaves": true },
+      { "keys": ["ctrl", "5"], "leaves": true },
+      { "keys": ["ctrl", "6"], "leaves": true },
+      { "keys": ["ctrl", "7"], "leaves": true },
+      { "keys": ["ctrl", "8"], "leaves": true },
+      { "keys": ["ctrl", "9"], "leaves": true },
+      { "keys": ["cmd", "f3"], "leaves": true },
+      { "keys": ["f11"], "leaves": true },
+      { "keys": ["cmd", "f11"], "leaves": true },
+      { "keys": ["cmd", "f5"], "leaves": true },
+      { "keys": ["cmd", "alt", "f5"], "leaves": true },
+      { "keys": ["ctrl", "up"], "leaves": true },
+      { "keys": ["ctrl", "down"], "leaves": true },
+      { "keys": ["ctrl", "right"], "leaves": true },
+      { "keys": ["cmd", "shift", "4"], "leaves": true },
+      { "keys": ["cmd", "shift", "6"], "leaves": true },
+      { "keys": ["cmd", "ctrl", "q"], "leaves": true },
+      { "keys": ["cmd", "shift", "tab"], "leaves": true },
+      { "keys": ["cmd", "alt", "space"], "leaves": true },
+      { "keys": ["ctrl", "alt", "space"], "leaves": true },
+      { "keys": ["cmd", "#"], "leaves": true },
+      { "keys": ["cmd", "$"], "leaves": true },
+      { "keys": ["cmd", "%"], "leaves": true },
+      { "keys": ["cmd", "^"], "leaves": true },
+      { "keys": ["cmd", "shift", "#"], "leaves": true },
+      { "keys": ["cmd", "ctrl", "#"], "leaves": true },
+      { "keys": ["cmd", "c"], "leaves": false },
+      { "keys": ["cmd", "`"], "leaves": false },
+      { "keys": ["cmd", "m"], "leaves": false },
+      { "keys": ["cmd", "w"], "leaves": false },
+      { "keys": ["cmd", "shift", "t"], "leaves": false },
+      { "keys": ["cmd", "1"], "leaves": false },
+      { "keys": ["ctrl", "0"], "leaves": false },
+      { "keys": ["ctrl", "a"], "leaves": false },
+      { "keys": ["ctrl", "f5"], "leaves": false },
+      { "keys": ["f3"], "leaves": false },
+      { "keys": ["f5"], "leaves": false },
+      { "keys": ["f12"], "leaves": false },
+      { "keys": ["alt", "f5"], "leaves": false }
+    ]
+  },
+  "helperRequestsWindows": {
+    "$comment": "Request lines both readers see. `valid` is the Windows reader (protocol.ts with platform windows, and native/live-control-windows); `macValid` is the default reader, which must stay as it was.",
+    "rows": [
+      {
+        "name": "hello",
+        "line": "{\"id\":1,\"op\":\"hello\",\"version\":7,\"mode\":\"act\"}",
+        "valid": true,
+        "macValid": true
+      },
+      {
+        "name": "hello with a Windows model folder",
+        "line": "{\"id\":1,\"op\":\"hello\",\"version\":7,\"mode\":\"act\",\"speechBackend\":\"parakeet-v3\",\"speechModel\":\"C:\\\\Users\\\\Ada\\\\.specwithcode\\\\voice\\\\parakeet-tdt-0.6b-v3-int8\"}",
+        "valid": true,
+        "macValid": false
+      },
+      {
+        "name": "hello with a macOS model folder on Windows",
+        "line": "{\"id\":1,\"op\":\"hello\",\"version\":7,\"mode\":\"act\",\"speechBackend\":\"parakeet-v3\",\"speechModel\":\"/Users/ada/.specwithcode/voice/parakeet-tdt-0.6b-v3-int8\"}",
+        "valid": false,
+        "macValid": true
+      },
+      {
+        "name": "hello with a model folder that climbs",
+        "line": "{\"id\":1,\"op\":\"hello\",\"version\":7,\"mode\":\"act\",\"speechModel\":\"C:\\\\Users\\\\Ada\\\\..\\\\voice\"}",
+        "valid": false,
+        "macValid": false
+      },
+      {
+        "name": "hello with a Windows model folder under AppData",
+        "line": "{\"id\":1,\"op\":\"hello\",\"version\":7,\"mode\":\"act\",\"speechBackend\":\"parakeet-v3\",\"speechModel\":\"C:\\\\Users\\\\alice\\\\AppData\\\\Roaming\\\\Persi\\\\voice\\\\parakeet-tdt-0.6b-v3-int8\"}",
+        "valid": true,
+        "macValid": false
+      },
+      {
+        "name": "hello with a model folder that climbs past a slash",
+        "line": "{\"id\":1,\"op\":\"hello\",\"version\":7,\"mode\":\"act\",\"speechBackend\":\"parakeet-v3\",\"speechModel\":\"C:\\\\Users\\\\alice/../../Windows\"}",
+        "valid": false,
+        "macValid": false
+      },
+      {
+        "name": "hello with a model folder that ends in a slash",
+        "line": "{\"id\":1,\"op\":\"hello\",\"version\":7,\"mode\":\"act\",\"speechBackend\":\"parakeet-v3\",\"speechModel\":\"C:\\\\Users\\\\alice\\\\voice/\"}",
+        "valid": false,
+        "macValid": false
+      },
+      {
+        "name": "hello with a model folder that ends in a backslash",
+        "line": "{\"id\":1,\"op\":\"hello\",\"version\":7,\"mode\":\"act\",\"speechBackend\":\"parakeet-v3\",\"speechModel\":\"C:\\\\Users\\\\alice\\\\voice\\\\\"}",
+        "valid": false,
+        "macValid": false
+      },
+      {
+        "name": "hello with a model folder written with slashes",
+        "line": "{\"id\":1,\"op\":\"hello\",\"version\":7,\"mode\":\"act\",\"speechBackend\":\"parakeet-v3\",\"speechModel\":\"C:/Users/alice/voice\"}",
+        "valid": false,
+        "macValid": false
+      },
+      {
+        "name": "hello with a model folder that holds a dot part",
+        "line": "{\"id\":1,\"op\":\"hello\",\"version\":7,\"mode\":\"act\",\"speechBackend\":\"parakeet-v3\",\"speechModel\":\"C:\\\\Users\\\\alice\\\\.\\\\voice\"}",
+        "valid": false,
+        "macValid": false
+      },
+      {
+        "name": "hello with a model folder part Windows trims",
+        "line": "{\"id\":1,\"op\":\"hello\",\"version\":7,\"mode\":\"act\",\"speechBackend\":\"parakeet-v3\",\"speechModel\":\"C:\\\\Users\\\\alice\\\\voice.\\\\parakeet\"}",
+        "valid": false,
+        "macValid": false
+      },
+      {
+        "name": "hello with a model folder on a network share",
+        "line": "{\"id\":1,\"op\":\"hello\",\"version\":7,\"mode\":\"act\",\"speechBackend\":\"parakeet-v3\",\"speechModel\":\"\\\\\\\\server\\\\share\\\\voice\"}",
+        "valid": false,
+        "macValid": false
+      },
+      {
+        "name": "hello with a model folder behind a device prefix",
+        "line": "{\"id\":1,\"op\":\"hello\",\"version\":7,\"mode\":\"act\",\"speechBackend\":\"parakeet-v3\",\"speechModel\":\"\\\\\\\\?\\\\C:\\\\Users\\\\alice\\\\voice\"}",
+        "valid": false,
+        "macValid": false
+      },
+      {
+        "name": "hello with a drive-relative model folder",
+        "line": "{\"id\":1,\"op\":\"hello\",\"version\":7,\"mode\":\"act\",\"speechBackend\":\"parakeet-v3\",\"speechModel\":\"C:voice\\\\parakeet\"}",
+        "valid": false,
+        "macValid": false
+      },
+      {
+        "name": "start one Windows app",
+        "line": "{\"id\":2,\"op\":\"start\",\"mode\":\"act\",\"speak\":false,\"recipients\":[\"OpenAI\"],\"share\":{\"kind\":\"app\",\"bundleId\":\"code.exe\",\"name\":\"Visual Studio Code\",\"path\":\"C:\\\\Users\\\\Ada\\\\AppData\\\\Local\\\\Programs\\\\Microsoft VS Code\\\\Code.exe\"}}",
+        "valid": true,
+        "macValid": false
+      },
+      {
+        "name": "start the whole screen",
+        "line": "{\"id\":3,\"op\":\"start\",\"mode\":\"act\",\"speak\":false,\"recipients\":[\"OpenAI\"],\"share\":{\"kind\":\"screen\"}}",
+        "valid": true,
+        "macValid": true
+      },
+      {
+        "name": "start a macOS app share on Windows",
+        "line": "{\"id\":4,\"op\":\"start\",\"mode\":\"act\",\"speak\":false,\"recipients\":[\"OpenAI\"],\"share\":{\"kind\":\"app\",\"bundleId\":\"com.microsoft.VSCode\",\"name\":\"Visual Studio Code\",\"path\":\"/Applications/Visual Studio Code.app\"}}",
+        "valid": false,
+        "macValid": true
+      },
+      {
+        "name": "start an app under C:\\Windows",
+        "line": "{\"id\":5,\"op\":\"start\",\"mode\":\"act\",\"speak\":false,\"recipients\":[\"OpenAI\"],\"share\":{\"kind\":\"app\",\"bundleId\":\"notepad.exe\",\"name\":\"Notepad\",\"path\":\"C:\\\\Windows\\\\System32\\\\notepad.exe\"}}",
+        "valid": false,
+        "macValid": false
+      },
+      {
+        "name": "start a password manager",
+        "line": "{\"id\":6,\"op\":\"start\",\"mode\":\"act\",\"speak\":false,\"recipients\":[\"OpenAI\"],\"share\":{\"kind\":\"app\",\"bundleId\":\"1password.exe\",\"name\":\"1Password\",\"path\":\"C:\\\\Program Files\\\\1Password\\\\app\\\\8\\\\1Password.exe\"}}",
+        "valid": false,
+        "macValid": false
+      },
+      {
+        "name": "start Persi itself",
+        "line": "{\"id\":7,\"op\":\"start\",\"mode\":\"act\",\"speak\":false,\"recipients\":[\"OpenAI\"],\"share\":{\"kind\":\"app\",\"bundleId\":\"specwithcode.exe\",\"name\":\"Persi\",\"path\":\"C:\\\\Users\\\\Ada\\\\AppData\\\\Local\\\\Programs\\\\SpecWithCode\\\\SpecWithCode.exe\"}}",
+        "valid": false,
+        "macValid": false
+      },
+      {
+        "name": "start an app whose id is not its file",
+        "line": "{\"id\":8,\"op\":\"start\",\"mode\":\"act\",\"speak\":false,\"recipients\":[\"OpenAI\"],\"share\":{\"kind\":\"app\",\"bundleId\":\"code.exe\",\"name\":\"Cursor\",\"path\":\"C:\\\\Users\\\\Ada\\\\AppData\\\\Local\\\\Programs\\\\cursor\\\\Cursor.exe\"}}",
+        "valid": false,
+        "macValid": false
+      },
+      {
+        "name": "start an app with a relative part",
+        "line": "{\"id\":9,\"op\":\"start\",\"mode\":\"act\",\"speak\":false,\"recipients\":[\"OpenAI\"],\"share\":{\"kind\":\"app\",\"bundleId\":\"code.exe\",\"name\":\"Code\",\"path\":\"C:\\\\Users\\\\Ada\\\\..\\\\Bob\\\\Code.exe\"}}",
+        "valid": false,
+        "macValid": false
+      },
+      {
+        "name": "start an app that is not an exe",
+        "line": "{\"id\":10,\"op\":\"start\",\"mode\":\"act\",\"speak\":false,\"recipients\":[\"OpenAI\"],\"share\":{\"kind\":\"app\",\"bundleId\":\"code.exe\",\"name\":\"Code\",\"path\":\"C:\\\\Users\\\\Ada\\\\Code.exe.lnk\"}}",
+        "valid": false,
+        "macValid": false
+      },
+      {
+        "name": "open a Windows project folder",
+        "line": "{\"id\":11,\"op\":\"act\",\"obs\":\"w1\",\"command\":{\"verb\":\"openFolder\",\"path\":\"C:\\\\Users\\\\Ada\\\\code\\\\persi\",\"app\":null},\"dryRun\":false}",
+        "valid": true,
+        "macValid": false
+      },
+      {
+        "name": "open a folder in an editor",
+        "line": "{\"id\":12,\"op\":\"act\",\"obs\":\"w1\",\"command\":{\"verb\":\"openFolder\",\"path\":\"D:\\\\work\\\\persi\",\"app\":\"code.exe\"},\"dryRun\":false}",
+        "valid": true,
+        "macValid": false
+      },
+      {
+        "name": "open C:\\Windows\\System32",
+        "line": "{\"id\":13,\"op\":\"act\",\"obs\":\"w1\",\"command\":{\"verb\":\"openFolder\",\"path\":\"C:\\\\Windows\\\\System32\",\"app\":null},\"dryRun\":false}",
+        "valid": false,
+        "macValid": false
+      },
+      {
+        "name": "open Program Files",
+        "line": "{\"id\":14,\"op\":\"act\",\"obs\":\"w1\",\"command\":{\"verb\":\"openFolder\",\"path\":\"C:\\\\Program Files\\\\Git\",\"app\":null},\"dryRun\":false}",
+        "valid": false,
+        "macValid": false
+      },
+      {
+        "name": "open AppData",
+        "line": "{\"id\":15,\"op\":\"act\",\"obs\":\"w1\",\"command\":{\"verb\":\"openFolder\",\"path\":\"C:\\\\Users\\\\Ada\\\\AppData\\\\Roaming\",\"app\":null},\"dryRun\":false}",
+        "valid": false,
+        "macValid": false
+      },
+      {
+        "name": "open a hidden folder",
+        "line": "{\"id\":16,\"op\":\"act\",\"obs\":\"w1\",\"command\":{\"verb\":\"openFolder\",\"path\":\"C:\\\\Users\\\\Ada\\\\.ssh\",\"app\":null},\"dryRun\":false}",
+        "valid": false,
+        "macValid": false
+      },
+      {
+        "name": "open node_modules",
+        "line": "{\"id\":17,\"op\":\"act\",\"obs\":\"w1\",\"command\":{\"verb\":\"openFolder\",\"path\":\"C:\\\\Users\\\\Ada\\\\code\\\\persi\\\\node_modules\",\"app\":null},\"dryRun\":false}",
+        "valid": false,
+        "macValid": false
+      },
+      {
+        "name": "open a network share",
+        "line": "{\"id\":18,\"op\":\"act\",\"obs\":\"w1\",\"command\":{\"verb\":\"openFolder\",\"path\":\"\\\\\\\\server\\\\share\\\\persi\",\"app\":null},\"dryRun\":false}",
+        "valid": false,
+        "macValid": false
+      },
+      {
+        "name": "open a path with forward slashes",
+        "line": "{\"id\":19,\"op\":\"act\",\"obs\":\"w1\",\"command\":{\"verb\":\"openFolder\",\"path\":\"C:/Users/Ada/code\",\"app\":null},\"dryRun\":false}",
+        "valid": false,
+        "macValid": false
+      },
+      {
+        "name": "open a trailing separator",
+        "line": "{\"id\":20,\"op\":\"act\",\"obs\":\"w1\",\"command\":{\"verb\":\"openFolder\",\"path\":\"C:\\\\Users\\\\Ada\\\\code\\\\\",\"app\":null},\"dryRun\":false}",
+        "valid": false,
+        "macValid": false
+      },
+      {
+        "name": "open a device name",
+        "line": "{\"id\":21,\"op\":\"act\",\"obs\":\"w1\",\"command\":{\"verb\":\"openFolder\",\"path\":\"C:\\\\Users\\\\Ada\\\\con\",\"app\":null},\"dryRun\":false}",
+        "valid": false,
+        "macValid": false
+      },
+      {
+        "name": "open a drive root",
+        "line": "{\"id\":22,\"op\":\"act\",\"obs\":\"w1\",\"command\":{\"verb\":\"openFolder\",\"path\":\"C:\\\\\",\"app\":null},\"dryRun\":false}",
+        "valid": false,
+        "macValid": false
+      },
+      {
+        "name": "open a macOS folder on Windows",
+        "line": "{\"id\":23,\"op\":\"act\",\"obs\":\"w1\",\"command\":{\"verb\":\"openFolder\",\"path\":\"/Users/ada/code\",\"app\":null},\"dryRun\":false}",
+        "valid": false,
+        "macValid": true
+      },
+      {
+        "name": "open a Windows source file",
+        "line": "{\"id\":24,\"op\":\"act\",\"obs\":\"w1\",\"command\":{\"verb\":\"openFile\",\"path\":\"C:\\\\Users\\\\Ada\\\\code\\\\persi\\\\src\\\\main.ts\",\"app\":\"code.exe\"},\"dryRun\":false}",
+        "valid": true,
+        "macValid": false
+      },
+      {
+        "name": "open a batch file",
+        "line": "{\"id\":25,\"op\":\"act\",\"obs\":\"w1\",\"command\":{\"verb\":\"openFile\",\"path\":\"C:\\\\Users\\\\Ada\\\\code\\\\run.bat\",\"app\":null},\"dryRun\":false}",
+        "valid": false,
+        "macValid": false
+      },
+      {
+        "name": "press alt+tab reads, the helper refuses it in one-app sharing",
+        "line": "{\"id\":26,\"op\":\"act\",\"obs\":\"w1\",\"command\":{\"verb\":\"press\",\"keys\":[\"alt\",\"tab\"]},\"dryRun\":false}",
+        "valid": true,
+        "macValid": true
+      },
+      {
+        "name": "open an app by its Windows id",
+        "line": "{\"id\":27,\"op\":\"facts\",\"openBundle\":\"code.exe\"}",
+        "valid": true,
+        "macValid": true
+      },
+      {
+        "name": "confirm a Windows folder",
+        "line": "{\"id\":28,\"op\":\"confirm\",\"obs\":\"w1\",\"text\":\"Open the persi folder\",\"seconds\":8,\"action\":{\"verb\":\"openFolder\",\"path\":\"C:\\\\Users\\\\Ada\\\\code\\\\persi\",\"app\":null}}",
+        "valid": true,
+        "macValid": false
+      }
+    ]
+  },
+  "helperMessagesWindows": {
+    "$comment": "Helper lines. `type` is the Windows reader, `macType` the default reader; null means rejected.",
+    "rows": [
+      {
+        "name": "hello reply from the Windows helper",
+        "line": "{\"id\":1,\"op\":\"hello\",\"version\":7,\"platform\":\"windows\",\"capabilities\":[\"capture\",\"input\",\"takeover\"],\"permissions\":{\"microphone\":\"missing\",\"speech\":\"notRequired\",\"screen\":\"granted\",\"accessibility\":\"granted\",\"inputMonitoring\":\"granted\"}}",
+        "type": "reply",
+        "macType": null
+      },
+      {
+        "name": "hello reply that serves nothing yet",
+        "line": "{\"id\":1,\"op\":\"hello\",\"version\":7,\"platform\":\"windows\",\"capabilities\":[],\"permissions\":{\"microphone\":\"missing\",\"speech\":\"notRequired\",\"screen\":\"granted\",\"accessibility\":\"granted\",\"inputMonitoring\":\"granted\"}}",
+        "type": "reply",
+        "macType": null
+      },
+      {
+        "name": "hello reply without a platform",
+        "line": "{\"id\":1,\"op\":\"hello\",\"version\":7,\"capabilities\":[\"capture\",\"input\",\"takeover\"],\"permissions\":{\"microphone\":\"missing\",\"speech\":\"notRequired\",\"screen\":\"granted\",\"accessibility\":\"granted\",\"inputMonitoring\":\"granted\"}}",
+        "type": null,
+        "macType": "reply"
+      },
+      {
+        "name": "hello reply naming macos",
+        "line": "{\"id\":1,\"op\":\"hello\",\"version\":7,\"platform\":\"macos\",\"capabilities\":[],\"permissions\":{\"microphone\":\"missing\",\"speech\":\"notRequired\",\"screen\":\"granted\",\"accessibility\":\"granted\",\"inputMonitoring\":\"granted\"}}",
+        "type": null,
+        "macType": null
+      },
+      {
+        "name": "hello reply from Windows offering recordable",
+        "line": "{\"id\":1,\"op\":\"hello\",\"version\":7,\"platform\":\"windows\",\"capabilities\":[\"capture\",\"recordable\"],\"permissions\":{\"microphone\":\"missing\",\"speech\":\"notRequired\",\"screen\":\"granted\",\"accessibility\":\"granted\",\"inputMonitoring\":\"granted\"}}",
+        "type": null,
+        "macType": null
+      },
+      {
+        "name": "observe withheld for an administrator window",
+        "line": "{\"id\":2,\"op\":\"observe\",\"withheld\":\"elevated_front\"}",
+        "type": "reply",
+        "macType": null
+      },
+      {
+        "name": "observe withheld on the secure desktop",
+        "line": "{\"id\":3,\"op\":\"observe\",\"withheld\":\"secure_desktop\"}",
+        "type": "reply",
+        "macType": null
+      },
+      {
+        "name": "facts withheld for an administrator window",
+        "line": "{\"id\":4,\"op\":\"facts\",\"withheld\":\"elevated_front\"}",
+        "type": "reply",
+        "macType": null
+      },
+      {
+        "name": "hitTest withheld on the secure desktop",
+        "line": "{\"id\":5,\"op\":\"hitTest\",\"withheld\":\"secure_desktop\"}",
+        "type": "reply",
+        "macType": null
+      },
+      {
+        "name": "labels withheld for an administrator window",
+        "line": "{\"id\":6,\"op\":\"labels\",\"withheld\":\"elevated_front\"}",
+        "type": "reply",
+        "macType": null
+      },
+      {
+        "name": "windowTargets withheld on the secure desktop",
+        "line": "{\"id\":7,\"op\":\"windowTargets\",\"withheld\":\"secure_desktop\"}",
+        "type": "reply",
+        "macType": null
+      },
+      {
+        "name": "observe withheld while locked",
+        "line": "{\"id\":8,\"op\":\"observe\",\"withheld\":\"locked\"}",
+        "type": "reply",
+        "macType": "reply"
+      },
+      {
+        "name": "observe withheld for an unknown reason",
+        "line": "{\"id\":9,\"op\":\"observe\",\"withheld\":\"elevated\"}",
+        "type": null,
+        "macType": null
+      },
+      {
+        "name": "act refused for an administrator window",
+        "line": "{\"id\":10,\"op\":\"act\",\"outcome\":\"refused\",\"reason\":\"elevated_target\",\"t\":12.5}",
+        "type": "reply",
+        "macType": "reply"
+      },
+      {
+        "name": "act refused for a cmd chord",
+        "line": "{\"id\":11,\"op\":\"act\",\"outcome\":\"refused\",\"reason\":\"no_cmd_key\",\"t\":13}",
+        "type": "reply",
+        "macType": "reply"
+      },
+      {
+        "name": "act opened a Windows app",
+        "line": "{\"id\":12,\"op\":\"act\",\"outcome\":\"done\",\"t\":14,\"opened\":{\"bundleId\":\"code.exe\",\"pid\":4242}}",
+        "type": "reply",
+        "macType": "reply"
+      },
+      {
+        "name": "folders with a Windows path",
+        "line": "{\"id\":13,\"op\":\"folders\",\"folders\":[{\"name\":\"persi\",\"path\":\"C:\\\\Users\\\\Ada\\\\code\\\\persi\"}],\"complete\":true}",
+        "type": "reply",
+        "macType": null
+      },
+      {
+        "name": "folders with a macOS path on Windows",
+        "line": "{\"id\":14,\"op\":\"folders\",\"folders\":[{\"name\":\"persi\",\"path\":\"/Users/ada/code/persi\"}],\"complete\":true}",
+        "type": null,
+        "macType": "reply"
+      },
+      {
+        "name": "folders with a Windows system path",
+        "line": "{\"id\":15,\"op\":\"folders\",\"folders\":[{\"name\":\"System32\",\"path\":\"C:\\\\Windows\\\\System32\"}],\"complete\":true}",
+        "type": null,
+        "macType": null
+      },
+      {
+        "name": "apps with Windows ids",
+        "line": "{\"id\":16,\"op\":\"apps\",\"generation\":1,\"apps\":[{\"bundleId\":\"code.exe\",\"names\":[\"Visual Studio Code\",\"Code\"],\"running\":true},{\"bundleId\":\"msedge.exe\",\"names\":[\"Microsoft Edge\"],\"running\":false}]}",
+        "type": "reply",
+        "macType": "reply"
+      },
+      {
+        "name": "unsupported until a module serves it",
+        "line": "{\"id\":17,\"op\":\"observe\",\"error\":\"unsupported\"}",
+        "type": "reply",
+        "macType": "reply"
+      },
+      {
+        "name": "stop when stdin ends",
+        "line": "{\"event\":\"stop\",\"reason\":\"pipe_closed\",\"released\":true}",
+        "type": "event",
+        "macType": "event"
+      },
+      {
+        "name": "permissions event",
+        "line": "{\"event\":\"permissions\",\"permissions\":{\"microphone\":\"missing\",\"speech\":\"notRequired\",\"screen\":\"granted\",\"accessibility\":\"granted\",\"inputMonitoring\":\"granted\"}}",
+        "type": "event",
+        "macType": "event"
+      }
+    ]
+  },
+  "denylistWindows": {
+    "$comment": "protectedApps.ts WINDOWS_* lists, as windowsAppId names them, and safetyRules.ts WINDOWS_DENIED_APP_NAMES as `appNames`. Persi Jarvis never captures, shares or drives `appIds` and `persiAppIds`, never types in `terminalAppIds`, and never opens, offers or arranges an app by any of `appNames`. The Windows helper's lists equal these. `patterns` holds the rules beyond the exact lists: versioned WSL launchers by id (`isWindowsShellApp`, protocol.rs `is_windows_terminal_app`) and shell names (`isDeniedWindowsAppName`, apps.rs `is_denied_app_name`).",
+    "appIds": [
+      "1password.exe",
+      "bitwarden.exe",
+      "keepass.exe",
+      "keepassxc.exe",
+      "dashlane.exe",
+      "lastpass.exe",
+      "credentialuibroker.exe",
+      "consent.exe",
+      "lockapp.exe",
+      "logonui.exe",
+      "systemsettings.exe"
+    ],
+    "persiAppIds": [
+      "persi.exe",
+      "persi--nightly-.exe",
+      "specwithcode.exe",
+      "specwithcode--nightly-.exe",
+      "persi-live-control.exe"
+    ],
+    "terminalAppIds": [
+      "windowsterminal.exe",
+      "wt.exe",
+      "openconsole.exe",
+      "conhost.exe",
+      "cmd.exe",
+      "powershell.exe",
+      "pwsh.exe",
+      "wsl.exe",
+      "bash.exe",
+      "git-bash.exe",
+      "git-cmd.exe",
+      "mintty.exe",
+      "sh.exe",
+      "zsh.exe",
+      "fish.exe",
+      "nu.exe",
+      "powershell-ise.exe",
+      "alacritty.exe",
+      "wezterm.exe",
+      "wezterm-gui.exe",
+      "kitty.exe",
+      "warp.exe",
+      "hyper.exe",
+      "ghostty.exe",
+      "tabby.exe",
+      "rio.exe",
+      "cmder.exe",
+      "conemu.exe",
+      "conemu64.exe",
+      "mobaxterm.exe",
+      "putty.exe",
+      "termius.exe",
+      "msys2.exe",
+      "mingw32.exe",
+      "mingw64.exe",
+      "ucrt64.exe",
+      "clang64.exe",
+      "ubuntu.exe",
+      "ubuntu1804.exe",
+      "ubuntu2004.exe",
+      "ubuntu2204.exe",
+      "ubuntu2404.exe",
+      "debian.exe",
+      "kali.exe",
+      "opensuse-tumbleweed.exe",
+      "opensuse-leap-15.6.exe",
+      "sles-15-sp6.exe",
+      "alpine.exe",
+      "arch.exe",
+      "fedoraremix.exe",
+      "pengwin.exe",
+      "oraclelinux-9-1.exe",
+      "almalinux9.exe",
+      "xonsh.exe",
+      "elvish.exe",
+      "tcsh.exe",
+      "ksh.exe",
+      "dash.exe",
+      "busybox.exe",
+      "xshell.exe",
+      "securecrt.exe",
+      "fluentterminal.app.exe",
+      "mremoteng.exe",
+      "bvterm.exe",
+      "kitty-portable.exe"
+    ],
+    "appNames": [
+      "command prompt",
+      "windows powershell",
+      "windows powershell (x86)",
+      "windows powershell ise",
+      "windows powershell ise (x86)",
+      "powershell ise",
+      "powershell 7",
+      "windows terminal",
+      "windows terminal preview",
+      "git bash",
+      "git cmd",
+      "credential manager",
+      "settings",
+      "windows settings"
+    ],
+    "patterns": {
+      "terminalIds": [
+        "ubuntu2604.exe",
+        "ubuntu-lts.exe",
+        "Ubuntu2404LTS.exe",
+        "opensuse-leap-15.5.exe",
+        "opensuse-leap-16.0.exe",
+        "sles-12.exe",
+        "sles-16-sp1.exe",
+        "oraclelinux.exe",
+        "oraclelinux-8-7.exe",
+        "OracleLinux_9_1.exe",
+        "almalinux8.exe",
+        "AlmaLinux-10.exe",
+        "powershell_ise.exe",
+        "Git-Bash.EXE"
+      ],
+      "otherIds": [
+        "ubuntunotes.exe",
+        "ubuntu-notes.exe",
+        "opensuse.exe",
+        "sles.exe",
+        "archive.exe",
+        "almalinu.exe",
+        "oracle.exe",
+        "notepad.exe",
+        "code.exe"
+      ],
+      "shellNames": [
+        "Developer Command Prompt for VS 2022",
+        "Developer PowerShell for VS 2022",
+        "PowerShell 7 (x64)",
+        "Ubuntu",
+        "Ubuntu 22.04 LTS",
+        "Debian",
+        "Kali Linux",
+        "openSUSE Leap 15.6",
+        "SUSE Linux Enterprise 15 SP6",
+        "SLES 15",
+        "Oracle Linux 9.1",
+        "OracleLinux 8",
+        "AlmaLinux 9",
+        "Fedora Remix for WSL",
+        "FedoraRemix",
+        "Pengwin",
+        "Alpine WSL",
+        "Arch WSL",
+        "ArchWSL",
+        "Cygwin Terminal",
+        "Cygwin64 Terminal",
+        "MSYS2",
+        "MSYS2 UCRT64",
+        "MinGW64",
+        "mingw32 shell",
+        "UCRT64",
+        "CLANG64"
+      ],
+      "otherNames": [
+        "Notepad",
+        "Visual Studio Code",
+        "Windows Media Player",
+        "Archive Utility",
+        "Ubuntero",
+        "Kalimba",
+        "Alpine Notes",
+        "Fedora Media Writer",
+        "Mingwave",
+        "PowerShellGet Docs",
+        "Commander One"
+      ]
+    }
+  },
+  "oneAppChordsWindows": {
+    "$comment": "chordLeavesSharedApp with platform windows, and the Windows helper: true when the chord leaves the shared app or reaches the shell.",
+    "rows": [
+      {
+        "keys": ["alt", "tab"],
+        "leaves": true
+      },
+      {
+        "keys": ["alt", "shift", "tab"],
+        "leaves": true
+      },
+      {
+        "keys": ["alt", "escape"],
+        "leaves": true
+      },
+      {
+        "keys": ["alt", "f4"],
+        "leaves": true
+      },
+      {
+        "keys": ["alt", "space"],
+        "leaves": true
+      },
+      {
+        "keys": ["ctrl", "escape"],
+        "leaves": true
+      },
+      {
+        "keys": ["ctrl", "shift", "escape"],
+        "leaves": true
+      },
+      {
+        "keys": ["ctrl", "alt", "delete"],
+        "leaves": true
+      },
+      {
+        "keys": ["ctrl", "alt", "tab"],
+        "leaves": true
+      },
+      {
+        "keys": ["ctrl", "v"],
+        "leaves": true
+      },
+      {
+        "keys": ["ctrl", "shift", "v"],
+        "leaves": true
+      },
+      {
+        "keys": ["cmd"],
+        "leaves": true
+      },
+      {
+        "keys": ["cmd", "d"],
+        "leaves": true
+      },
+      {
+        "keys": ["cmd", "l"],
+        "leaves": true
+      },
+      {
+        "keys": ["fn", "f1"],
+        "leaves": true
+      },
+      {
+        "keys": ["ctrl", "c"],
+        "leaves": false
+      },
+      {
+        "keys": ["ctrl", "s"],
+        "leaves": false
+      },
+      {
+        "keys": ["ctrl", "t"],
+        "leaves": false
+      },
+      {
+        "keys": ["ctrl", "w"],
+        "leaves": false
+      },
+      {
+        "keys": ["ctrl", "tab"],
+        "leaves": false
+      },
+      {
+        "keys": ["ctrl", "shift", "t"],
+        "leaves": false
+      },
+      {
+        "keys": ["ctrl", "1"],
+        "leaves": false
+      },
+      {
+        "keys": ["ctrl", "z"],
+        "leaves": false
+      },
+      {
+        "keys": ["ctrl", "a"],
+        "leaves": false
+      },
+      {
+        "keys": ["alt", "f"],
+        "leaves": false
+      },
+      {
+        "keys": ["shift", "tab"],
+        "leaves": false
+      },
+      {
+        "keys": ["f5"],
+        "leaves": false
+      },
+      {
+        "keys": ["f11"],
+        "leaves": false
+      },
+      {
+        "keys": ["escape"],
+        "leaves": false
+      },
+      {
+        "keys": ["return"],
+        "leaves": false
+      }
+    ]
+  },
+  "windowsShares": {
+    "$comment": "isLiveAgentShare with platform windows (`valid`) and the default reader (`macValid`).",
+    "rows": [
+      {
+        "name": "start one Windows app",
+        "share": {
+          "kind": "app",
+          "bundleId": "code.exe",
+          "name": "Visual Studio Code",
+          "path": "C:\\Users\\Ada\\AppData\\Local\\Programs\\Microsoft VS Code\\Code.exe"
+        },
+        "valid": true,
+        "macValid": false
+      },
+      {
+        "name": "start the whole screen",
+        "share": {
+          "kind": "screen"
+        },
+        "valid": true,
+        "macValid": true
+      },
+      {
+        "name": "start a macOS app share on Windows",
+        "share": {
+          "kind": "app",
+          "bundleId": "com.microsoft.VSCode",
+          "name": "Visual Studio Code",
+          "path": "/Applications/Visual Studio Code.app"
+        },
+        "valid": false,
+        "macValid": true
+      },
+      {
+        "name": "start an app under C:\\Windows",
+        "share": {
+          "kind": "app",
+          "bundleId": "notepad.exe",
+          "name": "Notepad",
+          "path": "C:\\Windows\\System32\\notepad.exe"
+        },
+        "valid": false,
+        "macValid": false
+      },
+      {
+        "name": "start a password manager",
+        "share": {
+          "kind": "app",
+          "bundleId": "1password.exe",
+          "name": "1Password",
+          "path": "C:\\Program Files\\1Password\\app\\8\\1Password.exe"
+        },
+        "valid": false,
+        "macValid": false
+      },
+      {
+        "name": "start Persi itself",
+        "share": {
+          "kind": "app",
+          "bundleId": "specwithcode.exe",
+          "name": "Persi",
+          "path": "C:\\Users\\Ada\\AppData\\Local\\Programs\\SpecWithCode\\SpecWithCode.exe"
+        },
+        "valid": false,
+        "macValid": false
+      },
+      {
+        "name": "start an app whose id is not its file",
+        "share": {
+          "kind": "app",
+          "bundleId": "code.exe",
+          "name": "Cursor",
+          "path": "C:\\Users\\Ada\\AppData\\Local\\Programs\\cursor\\Cursor.exe"
+        },
+        "valid": false,
+        "macValid": false
+      },
+      {
+        "name": "start an app with a relative part",
+        "share": {
+          "kind": "app",
+          "bundleId": "code.exe",
+          "name": "Code",
+          "path": "C:\\Users\\Ada\\..\\Bob\\Code.exe"
+        },
+        "valid": false,
+        "macValid": false
+      },
+      {
+        "name": "start an app that is not an exe",
+        "share": {
+          "kind": "app",
+          "bundleId": "code.exe",
+          "name": "Code",
+          "path": "C:\\Users\\Ada\\Code.exe.lnk"
+        },
+        "valid": false,
+        "macValid": false
+      }
+    ]
+  },
+  "windowsFolders": {
+    "$comment": "isFolderPath and isFilePath with platform windows.",
+    "rows": [
+      {
+        "path": "C:\\Users\\Ada\\code\\persi",
+        "folder": true,
+        "file": false
+      },
+      {
+        "path": "C:\\Users\\Ada\\code\\persi\\src\\main.ts",
+        "folder": true,
+        "file": true
+      },
+      {
+        "path": "D:\\work\\Persi\\README.md",
+        "folder": true,
+        "file": true
+      },
+      {
+        "path": "c:\\users\\ada\\notes",
+        "folder": true,
+        "file": false
+      },
+      {
+        "path": "C:\\Users\\Ada\\code\\persi\\run.ps1",
+        "folder": true,
+        "file": false
+      },
+      {
+        "path": "C:\\",
+        "folder": false,
+        "file": false
+      },
+      {
+        "path": "C:",
+        "folder": false,
+        "file": false
+      },
+      {
+        "path": "C:\\Windows",
+        "folder": false,
+        "file": false
+      },
+      {
+        "path": "c:\\windows\\system32",
+        "folder": false,
+        "file": false
+      },
+      {
+        "path": "C:\\Program Files\\Git",
+        "folder": false,
+        "file": false
+      },
+      {
+        "path": "C:\\Program Files (x86)\\Steam",
+        "folder": false,
+        "file": false
+      },
+      {
+        "path": "C:\\ProgramData\\x",
+        "folder": false,
+        "file": false
+      },
+      {
+        "path": "C:\\Users\\Ada\\AppData\\Local\\Temp",
+        "folder": false,
+        "file": false
+      },
+      {
+        "path": "C:\\Users\\Ada\\.config",
+        "folder": false,
+        "file": false
+      },
+      {
+        "path": "C:\\Users\\Ada\\code\\persi\\node_modules\\x",
+        "folder": false,
+        "file": false
+      },
+      {
+        "path": "C:\\Users\\Ada\\a\\..\\b",
+        "folder": false,
+        "file": false
+      },
+      {
+        "path": "C:\\Users\\Ada\\a\\.\\b",
+        "folder": false,
+        "file": false
+      },
+      {
+        "path": "C:\\Users\\Ada\\a b\\c",
+        "folder": true,
+        "file": false
+      },
+      {
+        "path": "C:\\Users\\Ada\\trail.",
+        "folder": false,
+        "file": false
+      },
+      {
+        "path": "C:\\Users\\Ada\\trail ",
+        "folder": false,
+        "file": false
+      },
+      {
+        "path": "C:\\Users\\Ada\\a*b",
+        "folder": false,
+        "file": false
+      },
+      {
+        "path": "C:\\Users\\Ada\\a:b",
+        "folder": false,
+        "file": false
+      },
+      {
+        "path": "C:\\Users\\Ada\\aux.txt",
+        "folder": false,
+        "file": false
+      },
+      {
+        "path": "C:\\Users\\Ada\\code\\\\persi",
+        "folder": false,
+        "file": false
+      },
+      {
+        "path": "\\\\server\\share",
+        "folder": false,
+        "file": false
+      },
+      {
+        "path": "C:/Users/Ada",
+        "folder": false,
+        "file": false
+      },
+      {
+        "path": "/Users/ada/code",
+        "folder": false,
+        "file": false
+      },
+      {
+        "path": "C:\\Users\\Ada\\line break",
+        "folder": false,
+        "file": false
+      }
+    ]
+  },
+  "terminalHostsWindows": {
+    "$comment": "safetyRules.ts WINDOWS_TERMINAL_HOST_APP_IDS, as windowsAppId names them: editors with an integrated terminal, where Persi Jarvis types only while focus is known and is not the terminal. The Windows form of denylist.terminalHostBundleIds.",
+    "appIds": ["code.exe", "code---insiders.exe", "vscodium.exe", "cursor.exe", "windsurf.exe"]
+  }
+}

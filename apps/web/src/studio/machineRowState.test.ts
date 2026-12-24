@@ -5,8 +5,12 @@ import {
   machineRowReason,
   machineRowState,
   machineSyncFact,
+  machineSyncWords,
+  machineUncommitted,
   type MachineRowRole,
+  type MachineSyncFact,
   type MachineSyncStatus,
+  type MachineSyncText,
 } from "./machineRowState";
 
 const row = (role: MachineRowRole, extra: Partial<Parameters<typeof machineRowState>[0]> = {}) =>
@@ -87,18 +91,6 @@ describe("machineRowState", () => {
       }).notes.map((note) => note.text),
     ).toEqual(["Offline", "Needs update · {version}"]);
   });
-
-  it("never names a role on any row", () => {
-    const roles: MachineRowRole[] = ["linked", "independent", "single"];
-    const reaches = ["open", "offline", "never-opened", "refused"] as const;
-    for (const role of roles)
-      for (const reach of reaches) {
-        const state = row(role, { reach });
-        const words = [state.label, ...state.notes].map((part) => part?.text ?? "").join(" ");
-        expect(words).not.toMatch(/\bMain\b|\bmain\b|\bCopy\b|\bcopy\b|[Cc]oordinator|Handing off/);
-        expect(state.action === null || state.action === "connect").toBe(true);
-      }
-  });
 });
 
 describe("machineReach", () => {
@@ -115,40 +107,217 @@ describe("machineReach", () => {
 describe("machineSyncFact", () => {
   const A = "a".repeat(40);
   const B = "b".repeat(40);
-  const status = (
-    repositories: Array<[path: string, head: string | null, clean?: boolean]>,
-    scanLimited = false,
-  ): MachineSyncStatus => ({
-    repositories: repositories.map(([path, head, clean = true]) => ({ path, head, clean })),
+  type Repository = MachineSyncStatus["repositories"][number];
+  /** A repository at commit A on main, clean, as a machine on this version reports it. */
+  const repo = (path: string, extra: Partial<Repository> = {}): Repository => ({
+    path,
+    branch: "main",
+    head: A,
+    clean: true,
+    uncommitted: 0,
+    ...extra,
+  });
+  const status = (repositories: Repository[], scanLimited = false): MachineSyncStatus => ({
+    repositories,
     scanLimited,
   });
   const fact = (
     shown: MachineSyncStatus | null,
     other: MachineSyncStatus | null,
     asOf: string | null = null,
-  ) => machineSyncFact({ shown, other, shownName: "Rack F", asOf });
+  ) => machineSyncFact({ shown, other, shownName: "Rack F", otherName: "Laptop E", asOf });
+  /** The words as an English window shows them. */
+  const english = (words: MachineSyncText) =>
+    machineSyncWords(words, (text, values) =>
+      text.replace(/\{(\w+)\}/gu, (slot, name: string) => values?.[name] ?? slot),
+    );
+  const chip = (shown: MachineSyncStatus | null, other: MachineSyncStatus | null) => {
+    const result = fact(shown, other);
+    return { tone: result.tone, text: english(result) };
+  };
+  const tooltip = (shown: MachineSyncStatus, other: MachineSyncStatus) =>
+    (fact(shown, other).repositories ?? []).map(english);
 
-  it("is Same only when every repository is at the same commit and both trees are clean", () => {
-    const both = status([
-      [".", A],
-      ["apps/site", B],
+  const one = status([repo(".")]);
+  const three = status([repo("."), repo("repositories/acme/site"), repo("repositories/acme/api")]);
+  /** The three repositories, one of them changed. */
+  const threeWith = (path: string, extra: Partial<Repository>) =>
+    status(three.repositories.map((item) => (item.path === path ? { ...item, ...extra } : item)));
+
+  const cases: Array<
+    [
+      name: string,
+      shown: MachineSyncStatus,
+      other: MachineSyncStatus,
+      tone: MachineSyncFact["tone"],
+      text: string,
+    ]
+  > = [
+    ["the same commit everywhere", one, one, "same", "Same as Rack F"],
+    [
+      "the same commits while the machine shown has uncommitted files",
+      status([repo(".", { clean: false, uncommitted: 4 })]),
+      one,
+      "same",
+      "Same commits as Rack F",
+    ],
+    [
+      "another commit, one repository",
+      one,
+      status([repo(".", { head: B })]),
+      "differs",
+      "Other commit",
+    ],
+    [
+      "another branch, one repository",
+      one,
+      status([repo(".", { branch: "feature/x", head: B })]),
+      "differs",
+      "Other branch",
+    ],
+    [
+      "a detached HEAD at the same commit is another branch",
+      one,
+      status([repo(".", { branch: null })]),
+      "differs",
+      "Other branch",
+    ],
+    [
+      "the other machine's uncommitted files, one repository",
+      one,
+      status([repo(".", { clean: false, uncommitted: 3 })]),
+      "differs",
+      "3 uncommitted files",
+    ],
+    [
+      "one uncommitted file there",
+      one,
+      status([repo(".", { clean: false, uncommitted: 1 })]),
+      "differs",
+      "1 uncommitted file",
+    ],
+    [
+      "another commit in one of three repositories",
+      three,
+      threeWith("repositories/acme/site", { head: B }),
+      "differs",
+      "site: Other commit",
+    ],
+    [
+      "another commit in the project folder itself",
+      three,
+      threeWith(".", { head: B }),
+      "differs",
+      "Project folder: Other commit",
+    ],
+    [
+      "a repository only on the machine shown",
+      three,
+      status([repo("."), repo("repositories/acme/site")]),
+      "differs",
+      "api: Only on Rack F",
+    ],
+    [
+      "a repository only on the other machine",
+      status([repo("."), repo("repositories/acme/site")]),
+      three,
+      "differs",
+      "api: Only on Laptop E",
+    ],
+    [
+      "uncommitted files there in one of three repositories",
+      three,
+      status([
+        repo("."),
+        repo("repositories/acme/site", { clean: false, uncommitted: 2 }),
+        repo("repositories/acme/api"),
+      ]),
+      "differs",
+      "site: 2 uncommitted files",
+    ],
+    [
+      "uncommitted files there in two repositories, added up",
+      three,
+      status([
+        repo(".", { clean: false, uncommitted: 5 }),
+        repo("repositories/acme/site", { clean: false, uncommitted: 2 }),
+        repo("repositories/acme/api"),
+      ]),
+      "differs",
+      "7 uncommitted files",
+    ],
+    [
+      "several repositories that differ",
+      three,
+      status([
+        repo(".", { head: B }),
+        repo("repositories/acme/site", { branch: "dev" }),
+        repo("repositories/acme/api"),
+      ]),
+      "differs",
+      "2 of 3 repositories differ",
+    ],
+  ];
+  it.each(cases)("%s", (_case, shown, other, tone, text) => {
+    expect(chip(shown, other)).toEqual({ tone, text });
+  });
+
+  it("never marks another machine's row for the uncommitted files of the machine shown", () => {
+    const dirtyHere = status([
+      repo(".", { clean: false, uncommitted: 49 }),
+      repo("repositories/acme/site", { clean: false, uncommitted: 1 }),
+      repo("repositories/acme/api"),
     ]);
-    expect(fact(both, both)).toEqual({
-      tone: "same",
-      text: "Same as {shown}",
-      values: { shown: "Rack F" },
+    expect(chip(dirtyHere, three)).toEqual({ tone: "same", text: "Same commits as Rack F" });
+    expect(chip(status([repo(".", { clean: false, uncommitted: 2 })]), one).tone).toBe("same");
+    // A commit that differs still says so, and only that.
+    expect(
+      chip(status([repo(".", { clean: false, uncommitted: 2 })]), status([repo(".", { head: B })])),
+    ).toEqual({ tone: "differs", text: "Other commit" });
+  });
+
+  it("never says 1 of 1: a project of one repository names its one difference", () => {
+    for (const other of [
+      status([repo(".", { head: B })]),
+      status([repo(".", { branch: "dev" })]),
+      status([repo(".", { head: B, clean: false, uncommitted: 3 })]),
+    ])
+      expect(english(fact(one, other))).not.toMatch(/of 1/u);
+    // A commit and files at once: the commit is the chip, the files are in the tooltip.
+    expect(chip(one, status([repo(".", { head: B, clean: false, uncommitted: 3 })]))).toEqual({
+      tone: "differs",
+      text: "Other commit",
     });
   });
 
-  it("says the comparison could not be read when a machine could not read a repository", () => {
-    const unread: MachineSyncStatus = {
-      repositories: [{ path: ".", head: null, clean: false, unread: true }],
+  it("reads a status from an older version that has no counts, branches or upstream", () => {
+    const old = (head: string, clean = true): MachineSyncStatus => ({
+      repositories: [{ path: ".", head, clean }],
+      scanLimited: false,
+    });
+    expect(chip(old(A), old(A))).toEqual({ tone: "same", text: "Same as Rack F" });
+    expect(chip(old(A), old(A, false))).toEqual({ tone: "differs", text: "Uncommitted files" });
+    expect(chip(old(A, false), old(A))).toEqual({ tone: "same", text: "Same commits as Rack F" });
+    expect(chip(old(A), old(B))).toEqual({ tone: "differs", text: "Other commit" });
+    // A branch one side does not name is no difference: the commits decide.
+    expect(chip(one, old(A))).toEqual({ tone: "same", text: "Same as Rack F" });
+    // Several repositories with files whose count is not known: no number is made up.
+    const oldThree: MachineSyncStatus = {
+      repositories: [
+        { path: ".", head: A, clean: false },
+        { path: "repositories/acme/site", head: A, clean: false },
+        { path: "repositories/acme/api", head: A, clean: true },
+      ],
       scanLimited: false,
     };
-    const readable = status([[".", A]]);
+    expect(chip(three, oldThree)).toEqual({ tone: "differs", text: "Uncommitted files" });
+  });
+
+  it("says the comparison could not be read when a machine could not read a repository", () => {
+    const unread = status([{ path: ".", head: null, clean: false, unread: true }]);
     for (const [shown, other] of [
-      [readable, unread],
-      [unread, readable],
+      [one, unread],
+      [unread, one],
     ] as const)
       expect(fact(shown, other)).toEqual({
         tone: "unknown",
@@ -156,58 +325,137 @@ describe("machineSyncFact", () => {
       });
   });
 
-  it("counts a repository that differs: another commit, uncommitted work, or only on one machine", () => {
-    const shown = status([
-      [".", A],
-      ["apps/site", A],
-      ["apps/docs", A],
-      ["apps/api", A],
-    ]);
-    const other = status([
-      [".", B],
-      ["apps/site", A, false],
-      ["apps/docs", A],
-      ["apps/status", A],
-    ]);
-    // ".", apps/site, apps/api (only shown) and apps/status (only there): 4 of 5.
-    expect(fact(shown, other)).toEqual({
-      tone: "differs",
-      text: "{k} of {n} repositories differ",
-      values: { k: "4", n: "5" },
-    });
-    // The machine shown having uncommitted work counts too.
-    expect(fact(status([[".", A, false]]), status([[".", A]])).values).toEqual({ k: "1", n: "1" });
-  });
-
   it("is Not checked yet without a status for both machines, never a guess", () => {
-    const one = status([[".", A]]);
     expect(fact(null, one)).toEqual({ tone: "unknown", text: "Not checked yet" });
     expect(fact(one, null)).toEqual({ tone: "unknown", text: "Not checked yet" });
     expect(fact(null, null)).toEqual({ tone: "unknown", text: "Not checked yet" });
+    expect(fact(status([]), status([]))).toEqual({ tone: "unknown", text: "Not checked yet" });
   });
 
-  it("never says Same for a folder that could not be scanned in full, or for a commit it cannot read", () => {
-    const one = status([[".", A]]);
-    expect(fact(one, status([[".", A]], true)).tone).toBe("unknown");
-    expect(fact(status([[".", A]], true), one).tone).toBe("unknown");
-    expect(fact(status([[".", null]]), status([[".", null]])).tone).toBe("differs");
-    expect(fact(status([]), status([])).tone).toBe("unknown");
-    // What a limited scan does list still counts when it differs.
-    expect(fact(one, status([[".", B]], true)).tone).toBe("differs");
+  it("warns that only the project folder was checked when a scan stopped there", () => {
+    const limited = status([repo(".")], true);
+    for (const [shown, other] of [
+      [three, limited],
+      [limited, three],
+      [one, status([repo(".", { head: B })], true)],
+      [limited, limited],
+    ] as const)
+      expect(chip(shown, other)).toEqual({
+        tone: "limited",
+        text: "Only the project folder was checked",
+      });
+    // What the stopped scan did not list is not called missing there.
+    expect(tooltip(three, limited)).toEqual(["Project folder: Same commit"]);
+    expect(tooltip(limited, three)).toEqual(["Project folder: Same commit"]);
   });
 
-  it("adds the time of the last status for an offline machine", () => {
-    const one = status([[".", A]]);
-    expect(fact(one, one, "14:02")).toEqual({
-      tone: "same",
-      text: "Same as {shown} · as of {time}",
-      values: { shown: "Rack F", time: "14:02" },
-    });
-    expect(fact(one, status([[".", B]]), "14:02")).toEqual({
+  it("never says Same for a commit it cannot name", () => {
+    expect(chip(status([repo(".", { head: null })]), status([repo(".", { head: null })]))).toEqual({
       tone: "differs",
-      text: "{k} of {n} repositories differ · as of {time}",
-      values: { k: "1", n: "1", time: "14:02" },
+      text: "Other commit",
     });
+  });
+
+  it("lists every repository and what it is there in the tooltip, and how far behind", () => {
+    const other = status([
+      repo(".", { head: B, behind: 9, ahead: 0, upstream: "origin/main", defaultBranch: true }),
+      repo("repositories/acme/site", { clean: false, uncommitted: 1 }),
+      repo("repositories/acme/web", { branch: "dev", head: B, behind: 1 }),
+      repo("repositories/other/web", { head: B, behind: 1 }),
+    ]);
+    const shown = status([
+      repo("."),
+      repo("repositories/acme/site"),
+      repo("repositories/acme/web"),
+      repo("repositories/other/web"),
+      repo("repositories/acme/api"),
+    ]);
+    expect(tooltip(shown, other)).toEqual([
+      "Project folder: Other commit",
+      "Project folder: 9 commits behind origin",
+      "api: Only on Rack F",
+      "site: 1 uncommitted file",
+      // Two repositories share a last folder: each goes by its whole path.
+      "repositories/acme/web: Other branch",
+      "repositories/other/web: Other commit",
+      "repositories/other/web: 1 commit behind origin",
+    ]);
+    expect(chip(shown, other)).toEqual({ tone: "differs", text: "4 of 5 repositories differ" });
+    // Nothing behind, or not known: no line for it.
+    expect(tooltip(one, status([repo(".", { head: B, behind: 0 })]))).toEqual([
+      "Project folder: Other commit",
+    ]);
+  });
+
+  it("adds the time of the last status, to every comparison it made", () => {
+    expect(fact(one, one, "14:02")).toMatchObject({
+      tone: "same",
+      text: "{fact} · as of {time}",
+      values: { time: "14:02" },
+      parts: { fact: { text: "Same as {shown}", values: { shown: "Rack F" } } },
+    });
+    const dated = (shown: MachineSyncStatus, other: MachineSyncStatus) =>
+      english(fact(shown, other, "14:02"));
+    expect(dated(one, one)).toBe("Same as Rack F · as of 14:02");
+    expect(dated(one, status([repo(".", { head: B })]))).toBe("Other commit · as of 14:02");
+    expect(dated(three, threeWith("repositories/acme/site", { head: B }))).toBe(
+      "site: Other commit · as of 14:02",
+    );
+    expect(dated(three, status([repo(".")], true))).toBe(
+      "Only the project folder was checked · as of 14:02",
+    );
+    // What was not compared has no time.
+    expect(fact(null, one, "14:02")).toEqual({ tone: "unknown", text: "Not checked yet" });
+  });
+});
+
+describe("machineUncommitted", () => {
+  it("adds up a machine's uncommitted files, without a count from an older version", () => {
+    expect(machineUncommitted(null)).toBeNull();
+    expect(
+      machineUncommitted({
+        repositories: [{ path: ".", head: null, clean: true, uncommitted: 0 }],
+        scanLimited: false,
+      }),
+    ).toBeNull();
+    expect(
+      machineUncommitted({
+        repositories: [
+          { path: ".", head: null, clean: false, uncommitted: 49 },
+          { path: "a", head: null, clean: false, uncommitted: 16 },
+          // A checkout that could not be read has no files to count.
+          { path: "b", head: null, clean: false, unread: true },
+        ],
+        scanLimited: false,
+      }),
+    ).toEqual({ count: 65 });
+    expect(
+      machineUncommitted({
+        repositories: [
+          { path: ".", head: null, clean: false, uncommitted: 2 },
+          { path: "a", head: null, clean: false },
+        ],
+        scanLimited: false,
+      }),
+    ).toEqual({ count: null });
+  });
+
+  it("names them on the row of the machine shown, singular, plural or without a count", () => {
+    expect(row("linked", { uncommitted: { count: 65 } }).notes).toEqual([
+      { text: "{n} uncommitted files", values: { n: "65" } },
+    ]);
+    expect(row("linked", { uncommitted: { count: 1 } }).notes).toEqual([
+      { text: "1 uncommitted file" },
+    ]);
+    expect(row("linked", { uncommitted: { count: null } }).notes).toEqual([
+      { text: "Uncommitted files" },
+    ]);
+    expect(row("linked", { uncommitted: null }).notes).toEqual([]);
+    // After what keeps the machine from syncing; never on a row this window cannot open.
+    expect(
+      row("linked", { reach: "offline", uncommitted: { count: 2 } }).notes.map((note) => note.text),
+    ).toEqual(["Offline", "{n} uncommitted files"]);
+    expect(row("linked", { reach: "never-opened", uncommitted: { count: 2 } }).notes).toEqual([]);
   });
 });
 

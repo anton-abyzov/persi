@@ -48,8 +48,8 @@ const canReadList = (session: {
 const refused = new EnvironmentHttpForbiddenError({
   message:
     "Only this machine's owner or a device it approved can change who uses it. " +
-    "On a machine without the app, run specwithcode service restart and open the new " +
-    "Pairing URL from the service log within 5 minutes, or use an approved device.",
+    "On a machine without the app, run `specwithcode pair --owner` as the service's OS user " +
+    "and open the link it prints within 5 minutes, or use an approved device.",
 });
 
 const storageFailure = (error: ConnectDeviceTrust.DeviceTrustError) =>
@@ -70,6 +70,15 @@ export const layer = HttpApiBuilder.group(
         session,
         approver: yield* deviceApprover(session, trust.isApproved, auth.startupLinkCounts),
       };
+    });
+    /** Approving alone also accepts the managing machine's fleet key on a headless machine. */
+    const requireCodeApprover = Effect.gen(function* () {
+      yield* noStore;
+      const session = yield* EnvironmentAuthenticatedPrincipal;
+      const caller = yield* deviceApprover(session, trust.isApproved, auth.startupLinkCounts, {
+        toApprove: true,
+      });
+      return caller === null ? yield* refused : caller;
     });
     const requireApprover = approver.pipe(
       Effect.flatMap(({ approver }) =>
@@ -140,7 +149,7 @@ export const layer = HttpApiBuilder.group(
       )
       .handle("approve", ({ payload }) =>
         Effect.gen(function* () {
-          const caller = yield* requireApprover;
+          const caller = yield* requireCodeApprover;
           const outcome = yield* trust
             .approve({ code: payload.code, approvedBy: caller.name, approverKey: caller.key })
             .pipe(Effect.mapError(storageFailure));

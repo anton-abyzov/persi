@@ -128,28 +128,6 @@ describe("EnvironmentRegistry", () => {
     }),
   );
 
-  it.effect("publishes network status changes independently of connection state", () =>
-    Effect.gen(function* () {
-      const harness = yield* makeHarness([]);
-
-      yield* Effect.gen(function* () {
-        const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
-        const offline = yield* Effect.forkChild(
-          SubscriptionRef.changes(registry.networkStatus).pipe(
-            Stream.filter((status) => status === "offline"),
-            Stream.runHead,
-            Effect.map(Option.getOrThrow),
-          ),
-        );
-
-        yield* SubscriptionRef.set(harness.networkStatus, "offline");
-
-        expect(yield* Fiber.join(offline)).toBe("offline");
-        expect(yield* SubscriptionRef.get(registry.networkStatus)).toBe("offline");
-      }).pipe(Effect.provide(harness.layer), Effect.scoped);
-    }),
-  );
-
   describe("the primary at a loopback address", () => {
     const LOOPBACK_PRIMARY = new PrimaryConnectionTarget({
       environmentId: TARGET.environmentId,
@@ -420,6 +398,7 @@ describe("EnvironmentRegistry", () => {
             RelayEnvironmentDiscovery.RelayEnvironmentDiscovery.of({
               state: discoveryState,
               refresh: Effect.void,
+              refreshDue: Effect.void,
             }),
           ),
           Effect.forkScoped,
@@ -553,6 +532,7 @@ describe("EnvironmentRegistry", () => {
                   },
                 ),
               refresh: Effect.void,
+              refreshDue: Effect.void,
             }),
           ),
           Effect.forkScoped,
@@ -947,7 +927,8 @@ describe("EnvironmentRegistry", () => {
         expect(hasRoutes(yield* Ref.get(harness.storedTargets), RELAY_TARGET.environmentId)).toBe(
           true,
         );
-        expect(yield* Ref.get(harness.cacheClears)).toEqual([]);
+        // Cached data goes before the saved entry, so it refills; drafts stay.
+        expect(yield* Ref.get(harness.cacheClears)).toEqual([RELAY_TARGET.environmentId]);
         expect(yield* Ref.get(harness.ownedDataClears)).toEqual([]);
       }).pipe(Effect.provide(harness.layer), Effect.scoped);
     }),

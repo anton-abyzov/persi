@@ -5,6 +5,7 @@ import {
   teamRulesTurnRefusal,
 } from "@specweave-studio/shared/teamRules";
 import { currentTeamRules, teamRulesForFolder } from "../teamRules/TeamRules.ts";
+import { isAutomatedProject } from "@specweave-studio/shared/projectOrigin";
 import { resolveProjectSettings } from "@specweave-studio/shared/projectSettings";
 import {
   advisorGuidance,
@@ -38,8 +39,14 @@ import {
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ServerConfig from "../config.ts";
 import { ensureProjectRuntimeRoot } from "../project/ProjectRuntimeRoot.ts";
-import { conversationIsNarrow, threadIsConversation } from "../project/assistantNarrowMode.ts";
+import {
+  conversationIsNarrow,
+  projectKeepsConversationsNarrow,
+  threadIsConversation,
+} from "../project/assistantNarrowMode.ts";
+import { isScratchWorkspaceRoot } from "../project/scratchProject.ts";
 import { providerEnforcesNoShell } from "@specweave-studio/contracts";
+import { makeProviderGitHubCredential } from "../sourceControl/providerGitHubCredential.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { projectUsesWorktrees } from "../mcp/toolkits/project/launchWorkspace.ts";
 
@@ -124,6 +131,7 @@ export const layerFromProjectStore: Layer.Layer<
     const projects = yield* ProjectStore.ProjectStoreV2;
     const providerInstances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
     const serverSettings = yield* ServerSettings.ServerSettingsService;
+    const resolveLogin = yield* makeProviderGitHubCredential;
     // Provider snapshots, for which Claude model may advise a Claude thread.
     // Optional so layers built without the registry (most tests) keep working:
     // without it no Claude pair is found and a thread whose advisor is on
@@ -323,12 +331,40 @@ export const layerFromProjectStore: Layer.Layer<
               thread: input.thread,
               driver,
             });
+        // Folder trust can start local programs. Exclude conversations the
+        // owner restricted even when the selected provider cannot enforce no-shell.
+        const mayTrustProjectRoot =
+          driver === "acpRegistry" &&
+          !advisorChild &&
+          !threadFolderProjectRead.failed &&
+          coordinatorProject?.workspaceRoot === cwd &&
+          !isAutomatedProject(coordinatorProject) &&
+          !(
+            threadIsConversation(input.thread) &&
+            projectKeepsConversationsNarrow(coordinatorProject)
+          ) &&
+          !(Option.isSome(serverConfig) && isScratchWorkspaceRoot(serverConfig.value.baseDir, cwd));
+        const repositoryGitHub =
+          narrow || advisorChild
+            ? undefined
+            : yield* resolveLogin(cwd, settings.github.hosts).pipe(
+                Effect.mapError(
+                  (cause) =>
+                    new RuntimePolicyResolveError({
+                      projectId: input.thread.projectId,
+                      providerInstanceId: input.modelSelection.instanceId,
+                      cause,
+                    }),
+                ),
+              );
         return ProviderAdapterV2RuntimePolicy.make({
+          ...(repositoryGitHub === undefined ? {} : { repositoryGitHub }),
           runtimeMode: providerRuntimeMode(input.thread.runtimeMode, supportedRuntimeModes),
           interactionMode: input.thread.interactionMode,
           isCoordinator:
             coordinatorProject?.workspaceSettings?.coordinatorThreadId === input.thread.id,
           cwd,
+          ...(mayTrustProjectRoot ? { userProjectRoot: cwd } : {}),
           // An advisor only reads: the provider's read-only sandbox where it
           // has one, and nothing to approve because nothing may be written.
           ...(advisorChild
@@ -386,7 +422,9 @@ export function layerWithOverride(
             Effect.map((policy) =>
               ProviderAdapterV2RuntimePolicy.make({
                 ...policy,
-                ...(override.cwd === undefined ? {} : { cwd: override.cwd }),
+                ...(override.cwd === undefined || override.cwd === policy.cwd
+                  ? {}
+                  : { cwd: override.cwd, repositoryGitHub: undefined }),
                 ...(override.approvalPolicy === undefined
                   ? {}
                   : { approvalPolicy: override.approvalPolicy }),

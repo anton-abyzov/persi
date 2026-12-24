@@ -3,7 +3,9 @@ package com.specwithcode.sync
 import com.specwithcode.wire.AccessRequestCopy
 import com.specwithcode.wire.ModelOption
 import com.specwithcode.wire.ModelSelection
+import java.text.BreakIterator
 import java.time.Instant
+import java.util.Locale
 
 // The UI contract. Compose screens read `AppModel` and `ChatSession` only; they never see
 // wire types, sockets or reducers. An `AppEngine` fills the model: `LiveEngine` will talk to
@@ -60,13 +62,13 @@ data class MachineSummary(
     val tokenDaysLeft: Int? = null,
     /** Online, but the machine's projects and threads are not live right now. */
     val isStale: Boolean = false,
-    /** Reached through SpecWithCode Connect, the signed-in account. */
+    /** Reached through Persi Connect, the signed-in account. */
     val viaConnect: Boolean = false,
-    /** The live connection goes through SpecWithCode Connect, even if the computer also has a direct pairing. */
+    /** The live connection goes through Persi Connect, even if the computer also has a direct pairing. */
     val connectedViaConnect: Boolean = false,
     /** The account signed out; signing in again reconnects it. */
     val needsSignIn: Boolean = false,
-    /** When SpecWithCode Connect last checked an offline computer. */
+    /** When Persi Connect last checked an offline computer. */
     val checkedAt: Instant? = null,
     /** The user's nickname for it, else its short name: what rows and notices show. */
     val displayName: String = MachineNickname.shortName(label),
@@ -117,8 +119,10 @@ data class ProjectSummary(
     val archived: Boolean = false,
     /** Made by a check or agent for itself; listed under "Automated". */
     val isAutomated: Boolean = false,
-    /** Threads of this project that are working right now. */
+    /** Threads of this project whose canonical state is Working ([ThreadActivityCounts]). */
     val workingCount: Int = 0,
+    /** Threads of this project whose canonical state is Waiting: not idle and not working. */
+    val waitingCount: Int = 0,
     val hasUnread: Boolean = false,
     /** Each machine's copy of a project linked across machines, coordinator first. Empty for one machine. */
     val members: List<ProjectMember> = emptyList(),
@@ -149,27 +153,19 @@ data class ProjectMember(
 
 // MARK: - Threads
 
-enum class ThreadActivity {
-    /** Waiting for an approval or an answer from you. */
-    NeedsYou,
-    Working,
-    Failed,
-    Idle,
-}
-
 data class ThreadSummary(
     val ref: ThreadRef,
     val projectRef: ProjectRef? = null,
     val projectTitle: String? = null,
     val title: String,
-    val activity: ThreadActivity,
+    /** What the thread is doing, in the desktop's canonical words; its group follows from it. */
+    val state: CanonicalState,
     /** Latest status line or message preview. */
     val preview: String? = null,
     val updatedAt: Instant,
     /** When the current run started, for "2m" style elapsed labels. */
     val workStartedAt: Instant? = null,
     val isPinned: Boolean = false,
-    val isResolved: Boolean = false,
     val isUnread: Boolean = false,
     val machineLabel: String,
     val machineOnline: Boolean,
@@ -178,10 +174,7 @@ data class ThreadSummary(
     val placement: ThreadPlacement = ThreadPlacement(owner = MachineNickname.shortName(machineLabel)),
     val activityAt: Instant = updatedAt,
     val identity: ThreadIdentity = ThreadIdentity.Unknown,
-    val waitsOnUser: Boolean = false,
-    /** Its last run finished, as opposed to a thread nothing has run in yet. */
-    val isDone: Boolean = false,
-    /** What it waits on other than the person ("Waiting for CI"); it counts as working. */
+    /** What it waits on other than the person ("Waiting for CI"), as detail under its state. */
     val waitReason: String? = null,
     /** It waits for the person to allow access to apps, devices, machines or folders. */
     val asksForAccess: Boolean = false,
@@ -191,14 +184,57 @@ data class ThreadSummary(
     val runtimeMode: RuntimeModeChoice? = null,
     /** When its latest run started, so a model sent from the phone knows when the thread has caught up. */
     val latestRunStartedAt: Instant? = null,
+    /**
+     * When a failed thread failed: its latest run's end, never earlier than [activityAt]. Null
+     * when that is unknown or the thread has not failed; such a failure is never folded as old.
+     */
+    val failedAt: Instant? = null,
 ) {
     val id: ThreadRef get() = ref
+
+    /** The section of a project's thread list it sits in. */
+    val group: CanonicalGroup get() = state.group
+
+    /** Waiting on the person. Counts, badges and Home's Needs you list read only this. */
+    val needsAttention: Boolean get() = state == CanonicalState.NeedsYou
+
+    /**
+     * Resolved exactly when the canonical state is. A settled time alone is "Finished, not
+     * resolved", and a thread that asks after Resolve is Needs you, so neither is hidden, nor
+     * offered Reopen. Hiding, grouping, counting and Resolve or Reopen all read only this.
+     */
+    val isResolved: Boolean get() = state == CanonicalState.Resolved
+
+    /** The drawer leaves it out of its project's rows: resolved by its canonical state and not pinned. */
+    val hiddenInDrawer: Boolean get() = isResolved && !isPinned
+
+    /** What the row's Resolve or Reopen action does: Reopen only for a resolved thread. */
+    val resolveAction: ThreadAction get() = if (isResolved) ThreadAction.Unresolve else ThreadAction.Resolve
 
     /** Its machine is unreachable, so its activity is the last known one. */
     val isUnknown: Boolean get() = placement.unknown != null
 }
 
 data class PlanProgress(val completed: Int, val total: Int)
+
+/**
+ * How many threads work and how many wait, by canonical state: the one count every project row
+ * and the drawer read. A waiting thread counts as waiting, never as working or idle.
+ */
+data class ThreadActivityCounts(val working: Int, val waiting: Int) {
+    companion object {
+        fun of(threads: List<ThreadSummary>): ThreadActivityCounts = ThreadActivityCounts(
+            working = threads.count { it.state == CanonicalState.Working },
+            waiting = threads.count { it.state == CanonicalState.Waiting },
+        )
+    }
+}
+
+/**
+ * How many of [threads] need the person: exactly the rows a project's Needs you group shows for
+ * the same threads. A failed run or a held queue adds nothing; a question or approval adds one.
+ */
+fun needsYouCount(threads: List<ThreadSummary>): Int = threads.count { it.group == CanonicalGroup.NeedsYou }
 
 sealed interface ThreadAction {
     data object Pin : ThreadAction
@@ -237,7 +273,16 @@ enum class UserMessageState {
     Held,
 }
 
-data class TranscriptRow(val id: String, val kind: Kind) {
+data class TranscriptRow(
+    val id: String,
+    val kind: Kind,
+    /** Preserve the wire provenance of server messages without changing Everything. */
+    val receipt: String? = null,
+    val receiptFailure: String? = null,
+    val agentAttention: String? = null,
+    val workerMessage: Boolean = false,
+    val routedWords: String? = null,
+) {
     sealed interface Kind {
         data class User(
             val text: String,
@@ -470,6 +515,17 @@ data class ProjectReplyStyle(
 data class MachineSettings(val defaultRuntimeMode: RuntimeModeChoice?, val defaultModel: String?)
 
 // MARK: - New threads
+
+/** Preserve the existing 60 UTF-16 unit budget without cutting through a character. */
+internal fun initialThreadTitle(text: String): String {
+    val line = text.lineSequence().first().trim()
+    val limit = 60
+    if (line.length <= limit) return line
+    val characters = BreakIterator.getCharacterInstance(Locale.ROOT)
+    characters.setText(line)
+    val end = characters.preceding(limit + 1)
+    return line.substring(0, end).trimEnd() + "…"
+}
 
 /** What the new thread screen sends: the project, the first message and how the thread runs. */
 data class NewThreadRequest(

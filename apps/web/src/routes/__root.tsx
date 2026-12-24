@@ -13,7 +13,18 @@ import {
   useRouterState,
 } from "@tanstack/react-router";
 import { Check, Copy } from "lucide";
-import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
+import {
+  type ReactNode,
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 
 import { APP_BASE_NAME, APP_DISPLAY_NAME, APP_STAGE_LABEL, APP_VERSION } from "../branding";
 import { resolveServerBackedAppDisplayName } from "../branding.logic";
@@ -21,6 +32,7 @@ import { AppSidebarLayout } from "../components/AppSidebarLayout";
 import { CommandPalette } from "../components/CommandPalette";
 import { GuidedTourHost } from "../components/studio/guidedTour/GuidedTour";
 import { ConversationFindBar } from "../components/find/ConversationFindBar";
+import { installConversationSelection } from "../lib/conversationSelection";
 import { ModsHost } from "../mods/ModsHost";
 import { CustomSnoozeDialogHost } from "../components/CustomSnoozeDialog";
 import { ThreadMoveDialogHost } from "../components/ThreadMoveDialog";
@@ -28,6 +40,7 @@ import { ChatSettingsDialogHost } from "../components/chat/ChatSettingsDialog";
 import { UsageSheetHost } from "../components/usage/UsageSheet";
 import { HandoffDesktopBridge } from "../components/handoff/HandoffDesktopBridge";
 import { HandOffMachineDialogHost } from "../components/handoff/HandOffMachineDialog";
+import { PersonalContinuationDialogHost } from "../components/chat/PersonalContinuationDialog";
 import { HandOffThreadDialogHost } from "../components/handoff/HandOffThreadDialog";
 import { AwayDialogHost } from "../components/away/AwayDialog";
 import { MachineToolInstallDialogHost } from "../components/machineTools/MachineToolInstallDialog";
@@ -46,6 +59,8 @@ import { RelayClientInstallDialog } from "../components/cloud/RelayClientInstall
 import { SshPasswordPromptDialog } from "../components/desktop/SshPasswordPromptDialog";
 import { SnapShotCoordinator } from "../components/desktop/SnapShotCoordinator";
 import { DesktopAppActivationCoordinator } from "../components/desktop/DesktopAppActivationCoordinator";
+import { LinkReceipts } from "../components/shareBundles/LinkGrantDialog";
+import { DesktopOpenFileCoordinator } from "../components/desktop/DesktopOpenFileCoordinator";
 import { RunningThreadKeepAlive } from "../components/desktop/RunningThreadKeepAlive";
 import { KeepAwakeWhileWorking } from "../components/desktop/KeepAwakeWhileWorking";
 import { ComputerUseHost } from "../components/desktop/ComputerUseHost";
@@ -73,7 +88,11 @@ import { Button } from "../components/ui/button";
 import { MorphIcon } from "~/components/MorphIcon";
 import { StandalonePage, StandalonePageHeader } from "../components/ui/standalone-page";
 import { isArtifactAppWindow, isQuickAskWindow, isScreenViewerWindow } from "../lib/projectWindow";
-import { QuickAskLayout } from "../components/quickAsk/QuickAskLayout";
+const QuickAskLayout = lazy(() =>
+  import("../components/quickAsk/QuickAskLayout").then((module) => ({
+    default: module.QuickAskLayout,
+  })),
+);
 import { SidebarProvider } from "../components/ui/sidebar";
 import { UnreachableHostsProvider } from "../studio/unreachableHosts";
 import {
@@ -193,6 +212,7 @@ function RootRouteNotFoundView() {
 }
 
 function RootRouteView() {
+  useEffect(() => installConversationSelection(document), []);
   useEffect(() => installDesktopPasteAsText(window.desktopBridge, window), []);
   const pathname = useLocation({ select: (location) => location.pathname });
   const { authGateState } = Route.useRouteContext();
@@ -223,7 +243,7 @@ function RootRouteView() {
         <StandalonePageHeader
           eyebrow={APP_DISPLAY_NAME}
           title="This window shows one installed page"
-          description="Open SpecWithCode to use the rest of the app."
+          description="Open Persi to use the rest of the app."
         />
       </StandalonePage>
     );
@@ -236,7 +256,7 @@ function RootRouteView() {
         <StandalonePageHeader
           eyebrow={APP_DISPLAY_NAME}
           title="This window shows one machine's screen"
-          description="Open SpecWithCode to use the rest of the app."
+          description="Open Persi to use the rest of the app."
         />
       </StandalonePage>
     );
@@ -245,7 +265,11 @@ function RootRouteView() {
   // The quick pop-up: one conversation under a slim bar. It reads the same machines and
   // threads as the main window and has none of that window's duties.
   if (isQuickAskWindow()) {
-    return <QuickAskWindowLayout authenticated={primaryEnvironmentAuthenticated} />;
+    return (
+      <QuickAskWindowLayout authenticated={primaryEnvironmentAuthenticated}>
+        <QuickAskWindowShell />
+      </QuickAskWindowLayout>
+    );
   }
 
   if (pathname.startsWith(SCREEN_VIEWER_PATH_PREFIX)) {
@@ -293,6 +317,7 @@ function RootRouteView() {
           <ThreadMoveDialogHost />
           <ChatSettingsDialogHost />
           <HandOffThreadDialogHost />
+          <PersonalContinuationDialogHost />
           <HandOffMachineDialogHost />
           <AwayDialogHost />
           {/* Setup can start Restart to update, which asks before stopping running work. */}
@@ -338,7 +363,7 @@ function RootRouteView() {
   // whose welcome payload navigates into a thread — until the first-run
   // decision is known, so a fresh install renders nothing (not the shell,
   // not a flash of threads) before landing on the welcome wizard.
-  return (
+  const authenticatedShell = (
     <ToastProvider>
       <AnchoredToastProvider>
         <DocumentTitleSync />
@@ -358,6 +383,7 @@ function RootRouteView() {
         >
           {primaryEnvironmentAuthenticated ? <AuthenticatedTracingBootstrap /> : null}
           {primaryEnvironmentAuthenticated ? <DesktopAppActivationCoordinator /> : null}
+          {primaryEnvironmentAuthenticated ? <DesktopOpenFileCoordinator /> : null}
           {primaryEnvironmentAuthenticated ? <AutoConnectPrivateMachines /> : null}
           {primaryEnvironmentAuthenticated ? <CoordinatorSync /> : null}
           {primaryEnvironmentAuthenticated ? <LinkedMemorySync /> : null}
@@ -384,6 +410,7 @@ function RootRouteView() {
           <ThreadMoveDialogHost />
           <ChatSettingsDialogHost />
           <HandOffThreadDialogHost />
+          <PersonalContinuationDialogHost />
           <HandOffMachineDialogHost />
           <AwayDialogHost />
           <MachineToolInstallDialogHost />
@@ -408,6 +435,22 @@ function RootRouteView() {
       </AnchoredToastProvider>
     </ToastProvider>
   );
+  // Page switches can unmount the dialog before a one-time passcode is copied.
+  return (
+    <AuthenticatedLinkReceipts status={authGateState.status}>
+      {authenticatedShell}
+    </AuthenticatedLinkReceipts>
+  );
+}
+
+export function AuthenticatedLinkReceipts({
+  status,
+  children,
+}: {
+  status: "authenticated" | "hosted-static";
+  children: ReactNode;
+}) {
+  return <LinkReceipts hostedStatic={status === "hosted-static"}>{children}</LinkReceipts>;
 }
 
 /**
@@ -422,8 +465,8 @@ function ArtifactAppLayout({ authenticated }: { readonly authenticated: boolean 
       <StandalonePage tone="brand">
         <StandalonePageHeader
           eyebrow={APP_DISPLAY_NAME}
-          title="This app needs SpecWithCode"
-          description="Open SpecWithCode and finish signing in, then open this app again."
+          title="This app needs Persi"
+          description="Open Persi and finish signing in, then open this app again."
         />
       </StandalonePage>
     );
@@ -448,18 +491,28 @@ function ArtifactAppLayout({ authenticated }: { readonly authenticated: boolean 
  * the server's welcome. No sidebar, palette, onboarding, captures, notifications or
  * keep-awake: those belong to the main window, which is running beside it.
  */
-function QuickAskWindowLayout({ authenticated }: { readonly authenticated: boolean }) {
+export function QuickAskWindowLayout({
+  authenticated,
+  children,
+}: {
+  readonly authenticated: boolean;
+  readonly children: ReactNode;
+}) {
   if (!authenticated) {
     return (
       <StandalonePage tone="brand">
         <StandalonePageHeader
           eyebrow={APP_DISPLAY_NAME}
-          title="Quick ask needs SpecWithCode"
-          description="Open SpecWithCode and finish signing in, then press the shortcut again."
+          title="Quick ask needs Persi"
+          description="Open Persi and finish signing in, then press the shortcut again."
         />
       </StandalonePage>
     );
   }
+  return <LinkReceipts>{children}</LinkReceipts>;
+}
+
+function QuickAskWindowShell() {
   return (
     <ToastProvider>
       <AnchoredToastProvider>
@@ -475,9 +528,11 @@ function QuickAskWindowLayout({ authenticated }: { readonly authenticated: boole
         <EventRouter skipInitialBootstrapNavigation />
         <UnreachableHostsProvider>
           <SidebarProvider defaultOpen={false}>
-            <QuickAskLayout>
-              <Outlet />
-            </QuickAskLayout>
+            <Suspense fallback={null}>
+              <QuickAskLayout>
+                <Outlet />
+              </QuickAskLayout>
+            </Suspense>
           </SidebarProvider>
         </UnreachableHostsProvider>
       </AnchoredToastProvider>
@@ -514,7 +569,21 @@ function ContrastAppearanceSync() {
 }
 
 function GlassAppearanceSync() {
+  const ambientGlow = useClientSettings((settings) => settings.ambientGlow);
   const glassOpacity = useClientSettings((settings) => settings.glassOpacity);
+
+  const contrast = useClientSettings((settings) => settings.appearanceContrast);
+  useLayoutEffect(() => {
+    const root = document.documentElement;
+    if (!ambientGlow || ambientGlow === "off" || glassOpacity === 100 || contrast > 100) {
+      delete root.dataset.ambientGlow;
+    } else {
+      root.dataset.ambientGlow = ambientGlow;
+    }
+    return () => {
+      delete root.dataset.ambientGlow;
+    };
+  }, [ambientGlow, glassOpacity, contrast]);
 
   useEffect(() => {
     const style = document.documentElement.style;

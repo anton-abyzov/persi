@@ -2,11 +2,18 @@
 import * as NodeFSP from "node:fs/promises";
 
 import type { Settings as ClaudeSdkSettings } from "@anthropic-ai/claude-agent-sdk";
+import {
+  ACCOUNT_HOMES_DIRECTORY,
+  MAIN_ACCOUNT_ID,
+  accountOfHome,
+  isAccountHomeId,
+} from "@specweave-studio/shared/accountHomes";
 import { HostProcessPlatform } from "@specweave-studio/shared/hostProcess";
 import * as Effect from "effect/Effect";
 import type * as FileSystem from "effect/FileSystem";
 import type * as Path from "effect/Path";
 
+import { serviceAppRoot, serviceHomesIn } from "../accountHome.ts";
 import type * as ServerConfig from "../config.ts";
 import { FLEET_CONFIG_FILE } from "../studioFleet.ts";
 
@@ -16,7 +23,7 @@ import { FLEET_CONFIG_FILE } from "../studioFleet.ts";
  * them out. A folder covers everything inside it; a file covers that exact file.
  *
  * Covered: Claude Code's own file tools (deny rules), ACP client file requests,
- * the `preview_upload` MCP tool and local-image inlining in `html_preview` /
+ * the `preview_upload` and `chrome_upload` MCP tools and local-image inlining in `html_preview` /
  * `html_render`. Not covered: shell commands (Claude's Bash rules only catch a
  * command that spells a path out; Claude's sandbox, when the user enables it,
  * is what stops the rest), Codex turns, and work delegated to other providers
@@ -39,28 +46,92 @@ export type AgentPathOps = Pick<
 export interface AgentProtectedPaths {
   readonly directories: ReadonlyArray<string>;
   readonly files: ReadonlyArray<string>;
+  /**
+   * `<root>/accounts` (2005): every extra Persi account home found there when a path is checked
+   * gets the same entries as this server's own, plus its Electron profile.
+   */
+  readonly accountHomes?: string | undefined;
 }
 
-/** The credential stores of this server, from its real configured paths. */
+/** The credential stores of one home with state folder `stateDir`. */
+const homeCredentialStores = (
+  path: AgentPathOps,
+  home: { readonly baseDir: string; readonly stateDir: string; readonly secretsDir: string },
+): AgentProtectedPaths => ({
+  directories: [
+    // BYO provider keys, Codex/GitHub tokens, the signing key, fleet grants,
+    // cloud and MCP credentials.
+    home.secretsDir,
+    // Cookies and saved sign-ins of the server-side browser.
+    path.join(home.stateDir, "server-browser", "profiles"),
+    // Per-instance Antigravity GEMINI_HOME folders with Google OAuth tokens
+    // (antigravityAuthSupport.ts).
+    path.join(home.stateDir, "providers", "antigravity"),
+  ],
+  // Management tokens for the owner's other machines.
+  files: [path.join(home.baseDir, FLEET_CONFIG_FILE)],
+});
+
+/** An extra account home's stores and its Electron profile (the desktop's accountProfilePath). */
+const accountHomeStores = (path: AgentPathOps, baseDir: string): AgentProtectedPaths => {
+  const stateDir = path.join(baseDir, "userdata");
+  const stores = homeCredentialStores(path, {
+    baseDir,
+    stateDir,
+    secretsDir: path.join(stateDir, "secrets"),
+  });
+  return { ...stores, directories: [...stores.directories, path.join(baseDir, "electron")] };
+};
+
+/**
+ * The credential stores of this server, from its real configured paths, and of the other Persi
+ * accounts' homes on this computer: an extra account's server also guards its root home.
+ */
 export function agentProtectedPathsForConfig(
   config: Pick<ServerConfig.ServerConfig["Service"], "baseDir" | "stateDir" | "secretsDir">,
   path: AgentPathOps,
 ): AgentProtectedPaths {
+  const own = homeCredentialStores(path, config);
+  const { id, root } = accountOfHome(config.baseDir);
+  const accountHomes = path.join(serviceAppRoot(config.baseDir) ?? root, ACCOUNT_HOMES_DIRECTORY);
+  if (id === MAIN_ACCOUNT_ID) return { ...own, accountHomes };
+  // The main account's server runs in the root or in an installed service's home inside it.
+  const main = [root, ...serviceHomesIn(root)].map((baseDir) => {
+    const stateDir = path.join(baseDir, "userdata");
+    return homeCredentialStores(path, {
+      baseDir,
+      stateDir,
+      secretsDir: path.join(stateDir, "secrets"),
+    });
+  });
   return {
-    directories: [
-      // BYO provider keys, Codex/GitHub tokens, the signing key, fleet grants,
-      // cloud and MCP credentials.
-      config.secretsDir,
-      // Cookies and saved sign-ins of the server-side browser.
-      path.join(config.stateDir, "server-browser", "profiles"),
-      // Per-instance Antigravity GEMINI_HOME folders with Google OAuth tokens
-      // (antigravityAuthSupport.ts).
-      path.join(config.stateDir, "providers", "antigravity"),
-    ],
-    // Management tokens for the owner's other machines.
-    files: [path.join(config.baseDir, FLEET_CONFIG_FILE)],
+    directories: [...own.directories, ...main.flatMap((home) => home.directories)],
+    files: [...own.files, ...main.flatMap((home) => home.files)],
+    accountHomes,
   };
 }
+
+/** `paths` with the stores of the account homes that exist now. */
+const withAccountHomes = Effect.fnUntraced(function* (
+  fileSystem: FileSystem.FileSystem,
+  path: AgentPathOps,
+  paths: AgentProtectedPaths,
+) {
+  if (paths.accountHomes === undefined) return paths;
+  const names = yield* fileSystem
+    .readDirectory(paths.accountHomes)
+    .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
+  const homes = names
+    .filter(isAccountHomeId)
+    .toSorted()
+    .map((name) => accountHomeStores(path, path.join(paths.accountHomes!, name)));
+  if (homes.length === 0) return paths;
+  return {
+    directories: [...paths.directories, ...homes.flatMap((home) => home.directories)],
+    files: [...paths.files, ...homes.flatMap((home) => home.files)],
+    accountHomes: paths.accountHomes,
+  } satisfies AgentProtectedPaths;
+});
 
 const MAX_LINK_HOPS = 40;
 
@@ -140,6 +211,7 @@ export const expandAgentProtectedPaths = Effect.fn("AgentProtectedPaths.expand")
   return {
     directories: yield* expand(paths.directories),
     files: yield* expand(paths.files),
+    accountHomes: paths.accountHomes,
   } satisfies AgentProtectedPaths;
 });
 
@@ -175,18 +247,16 @@ export function makeAgentPathGuard(
   path: AgentPathOps,
   paths: AgentProtectedPaths,
 ): AgentPathGuard {
-  let expandedCache: AgentProtectedPaths | undefined;
-  const expanded = Effect.suspend(() =>
-    expandedCache === undefined
-      ? expandAgentProtectedPaths(fileSystem, path, paths).pipe(
-          Effect.tap((value) =>
-            Effect.sync(() => {
-              expandedCache = value;
-            }),
-          ),
-        )
-      : Effect.succeed(expandedCache),
-  );
+  // Keyed by the account homes that exist, so a home added later is guarded at once.
+  let expandedCache: { readonly key: string; readonly value: AgentProtectedPaths } | undefined;
+  const current = Effect.gen(function* () {
+    const all = yield* withAccountHomes(fileSystem, path, paths);
+    const key = all.directories.join("\0");
+    if (expandedCache?.key !== key) {
+      expandedCache = { key, value: yield* expandAgentProtectedPaths(fileSystem, path, all) };
+    }
+    return { paths: all, entries: expandedCache.value };
+  });
   // macOS and Windows volumes are case-insensitive by default. Lower case is
   // only the fast path; file identity below is the authoritative check.
   const folder = Effect.map(
@@ -223,14 +293,14 @@ export function makeAgentPathGuard(
     cwd?: string | null,
   ) {
     const fold = yield* folder;
-    const entries = yield* expanded;
+    const { paths: all, entries } = yield* current;
     const candidates = yield* candidatesFor(target, cwd);
     for (const candidate of candidates) {
       if (entries.directories.some((root) => isInside(path, fold, root, candidate))) return true;
       if (entries.files.some((file) => fold(file) === fold(candidate))) return true;
     }
-    const protectedDirectories = yield* identities(paths.directories);
-    const protectedFiles = yield* identities(paths.files);
+    const protectedDirectories = yield* identities(all.directories);
+    const protectedFiles = yield* identities(all.files);
     for (const candidate of candidates) {
       for (const { identity, self } of yield* lineage(candidate)) {
         if (protectedDirectories.some((entry) => sameFile(entry, identity))) return true;
@@ -243,7 +313,7 @@ export function makeAgentPathGuard(
   /** Whether a folder holds a protected entry, so uploading it whole would expose one. */
   const containsProtected = Effect.fnUntraced(function* (target: string) {
     const fold = yield* folder;
-    const entries = yield* expanded;
+    const { paths: listed, entries } = yield* current;
     const candidates = yield* candidatesFor(target);
     const all = [...entries.directories, ...entries.files];
     for (const candidate of candidates) {
@@ -251,7 +321,7 @@ export function makeAgentPathGuard(
     }
     const targetIdentities = yield* identities([...candidates]);
     if (targetIdentities.length === 0) return false;
-    for (const entry of [...paths.directories, ...paths.files]) {
+    for (const entry of [...listed.directories, ...listed.files]) {
       for (const { identity } of yield* lineage(entry)) {
         if (targetIdentities.some((candidate) => sameFile(candidate, identity))) return true;
       }
@@ -318,11 +388,16 @@ export function claudeAgentSecretDenyRules(
   homeDir: string | undefined,
 ): ReadonlyArray<string> {
   const rules: Array<string> = [];
-  for (const directory of paths.directories) {
+  // Account homes added after this is computed: `*` stands for any account id.
+  const later =
+    paths.accountHomes === undefined
+      ? undefined
+      : accountHomeStores(path, path.join(paths.accountHomes, "*"));
+  for (const directory of [...paths.directories, ...(later?.directories ?? [])]) {
     const rulePath = claudeRulePath(directory);
     rules.push(`Read(${rulePath})`, `Read(${rulePath}/**)`, `Edit(${rulePath}/**)`);
   }
-  for (const file of paths.files) {
+  for (const file of [...paths.files, ...(later?.files ?? [])]) {
     const rulePath = claudeRulePath(file);
     rules.push(`Read(${rulePath})`, `Edit(${rulePath})`);
   }
@@ -330,13 +405,13 @@ export function claudeAgentSecretDenyRules(
   // at the end of the text or followed by `/`, so a sibling such as
   // `secrets-backup` is not refused; a file is matched as a substring, so
   // `studio-fleet.json.bak` is refused too.
-  for (const directory of paths.directories) {
+  for (const directory of [...paths.directories, ...(later?.directories ?? [])]) {
     for (const spelling of shellSpellings(path, directory, homeDir)) {
       rules.push(`Bash(*${spelling}/*)`, `Bash(*${spelling})`);
       if (spelling.includes("\\")) rules.push(`Bash(*${spelling}\\*)`);
     }
   }
-  for (const file of paths.files) {
+  for (const file of [...paths.files, ...(later?.files ?? [])]) {
     for (const spelling of shellSpellings(path, file, homeDir)) {
       rules.push(`Bash(*${spelling}*)`);
     }
@@ -406,7 +481,11 @@ export const claudeAgentSecretDenyForConfig = Effect.fn("AgentProtectedPaths.cla
     const paths = yield* expandAgentProtectedPaths(
       input.fileSystem,
       input.path,
-      agentProtectedPathsForConfig(input.config, input.path),
+      yield* withAccountHomes(
+        input.fileSystem,
+        input.path,
+        agentProtectedPathsForConfig(input.config, input.path),
+      ),
     );
     return makeClaudeAgentSecretDeny(input.path, paths, input.homeDir);
   },

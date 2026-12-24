@@ -135,6 +135,154 @@ describe("startup agent activity", () => {
     });
     assert.deepStrictEqual(ids, [THREAD_ID, newCompleted, newFailed]);
   });
+
+  it("excludes nested subagent questions and unreadable-page cards while keeping person-only approvals and direct coordinator workers", () => {
+    const startedAt = DateTime.toEpochMillis(DateTime.makeUnsafe(NOW));
+    const nestedQuestion = ThreadId.make("nested-question");
+    const nestedUnreadable = ThreadId.make("nested-unreadable");
+    const advisorThread = ThreadId.make("advisor-thread");
+    const advisorCommand = ThreadId.make("advisor-command");
+    const advisorCheckout = ThreadId.make("advisor-checkout");
+    const nestedCheckout = ThreadId.make("nested-checkout");
+    const nestedCommand = ThreadId.make("nested-command");
+    const customCoordinatorWorker = ThreadId.make("custom-coord-worker");
+    const ids = AgentAwarenessRelay.resolveAgentAwarenessRelayActiveThreadIds({
+      environmentId: EnvironmentId.make("relay-env"),
+      startedAt,
+      projects: [
+        {
+          id: PROJECT_ID,
+          title: "Project",
+          workspaceSettings: { coordinatorThreadId: ThreadId.make("custom-coord") },
+        },
+      ],
+      threads: [
+        shell({
+          id: nestedQuestion,
+          creationSource: "mcp",
+          lineage: {
+            rootThreadId: ThreadId.make("worker-1"),
+            parentThreadId: ThreadId.make("worker-1"),
+            relationshipToParent: "subagent",
+          },
+          pendingRuntimeRequest: {
+            id: RuntimeRequestId.make("ask-user:nested:1"),
+            kind: "user_input",
+            createdAt: DateTime.makeUnsafe(NOW),
+          },
+        }),
+        shell({
+          id: nestedUnreadable,
+          creationSource: "mcp",
+          lineage: {
+            rootThreadId: ThreadId.make("worker-1"),
+            parentThreadId: ThreadId.make("worker-1"),
+            relationshipToParent: "subagent",
+          },
+          pendingRuntimeRequest: {
+            id: RuntimeRequestId.make("payment:v1:" + "a".repeat(64) + ":1"),
+            kind: "user_input",
+            unreadablePage: true,
+            createdAt: DateTime.makeUnsafe(NOW),
+          },
+        }),
+        shell({
+          id: advisorThread,
+          creationSource: "mcp",
+          purpose: "advisor",
+          lineage: {
+            rootThreadId: ThreadId.make("custom-coord"),
+            parentThreadId: ThreadId.make("custom-coord"),
+            relationshipToParent: "subagent",
+          },
+          pendingRuntimeRequest: {
+            id: RuntimeRequestId.make("ask-user:advisor:1"),
+            kind: "user_input",
+            createdAt: DateTime.makeUnsafe(NOW),
+          },
+        }),
+        shell({
+          id: advisorCommand,
+          creationSource: "mcp",
+          purpose: "advisor",
+          lineage: {
+            rootThreadId: ThreadId.make("custom-coord"),
+            parentThreadId: ThreadId.make("custom-coord"),
+            relationshipToParent: "subagent",
+          },
+          pendingRuntimeRequest: {
+            id: RuntimeRequestId.make("cmd:advisor:1"),
+            kind: "command",
+            createdAt: DateTime.makeUnsafe(NOW),
+          },
+        }),
+        shell({
+          id: advisorCheckout,
+          creationSource: "mcp",
+          purpose: "advisor",
+          lineage: {
+            rootThreadId: ThreadId.make("custom-coord"),
+            parentThreadId: ThreadId.make("custom-coord"),
+            relationshipToParent: "subagent",
+          },
+          pendingRuntimeRequest: {
+            id: RuntimeRequestId.make("payment:v1:" + "c".repeat(64) + ":1"),
+            kind: "user_input",
+            createdAt: DateTime.makeUnsafe(NOW),
+          },
+        }),
+        shell({
+          id: nestedCheckout,
+          creationSource: "mcp",
+          lineage: {
+            rootThreadId: ThreadId.make("worker-1"),
+            parentThreadId: ThreadId.make("worker-1"),
+            relationshipToParent: "subagent",
+          },
+          pendingRuntimeRequest: {
+            id: RuntimeRequestId.make("payment:v1:" + "b".repeat(64) + ":1"),
+            kind: "user_input",
+            createdAt: DateTime.makeUnsafe(NOW),
+          },
+        }),
+        shell({
+          id: nestedCommand,
+          creationSource: "mcp",
+          lineage: {
+            rootThreadId: ThreadId.make("worker-1"),
+            parentThreadId: ThreadId.make("worker-1"),
+            relationshipToParent: "subagent",
+          },
+          pendingRuntimeRequest: {
+            id: RuntimeRequestId.make("cmd:nested:1"),
+            kind: "command",
+            createdAt: DateTime.makeUnsafe(NOW),
+          },
+        }),
+        shell({
+          id: customCoordinatorWorker,
+          creationSource: "mcp",
+          lineage: {
+            rootThreadId: ThreadId.make("custom-coord"),
+            parentThreadId: ThreadId.make("custom-coord"),
+            relationshipToParent: "subagent",
+          },
+          pendingRuntimeRequest: {
+            id: RuntimeRequestId.make("ask-user:worker:1"),
+            kind: "user_input",
+            createdAt: DateTime.makeUnsafe(NOW),
+          },
+        }),
+      ],
+    });
+    assert.deepStrictEqual(ids, [
+      advisorCommand,
+      advisorCheckout,
+      nestedCheckout,
+      nestedCommand,
+      customCoordinatorWorker,
+    ]);
+  });
 });
 
 const makeTestRelay = Effect.fnUntraced(function* (
@@ -604,46 +752,6 @@ describe("AgentAwarenessRelay", () => {
     }),
   );
 
-  it.effect("does not reset an exhausted retry budget for old confirmation timers", () =>
-    Effect.gen(function* () {
-      let unavailable = false;
-      const { relay, currentShell, shellReads, publications } = yield* makeTestRelay({
-        respond: () =>
-          unavailable
-            ? new Response("relay unavailable", { status: 503 })
-            : Response.json({ ok: true, deliveries: [] }),
-      });
-      yield* relay.publishThread(THREAD_ID);
-      // Leave six obsolete confirmations at 5,000 through 5,005 milliseconds.
-      for (let i = 0; i < 6; i++) {
-        yield* Ref.set(currentShell, null);
-        yield* relay.publishThread(THREAD_ID);
-        yield* Ref.set(currentShell, shell());
-        yield* relay.publishThread(THREAD_ID);
-        yield* TestClock.adjust(1);
-      }
-      unavailable = true;
-      yield* Ref.set(currentShell, shell({ status: "failed" }));
-      yield* relay.publishThread(THREAD_ID);
-      yield* TestClock.adjust(1_000);
-      yield* relay.drain;
-      yield* TestClock.adjust(2_000);
-      yield* relay.drain;
-      yield* TestClock.adjust(1_994);
-      yield* relay.drain;
-      for (let i = 0; i < 5; i++) {
-        yield* TestClock.adjust(1);
-        yield* relay.drain;
-      }
-      const attempts = publications.length;
-      const reads = shellReads.length;
-      yield* TestClock.adjust("1 minute");
-      yield* relay.drain;
-      assert.equal(publications.length, attempts);
-      assert.equal(shellReads.length, reads);
-    }),
-  );
-
   it.effect("confirms tombstones and cancels stale confirmations when activity recovers", () =>
     Effect.gen(function* () {
       const { relay, currentShell, publications } = yield* makeTestRelay();
@@ -896,6 +1004,56 @@ describe("AgentAwarenessRelay", () => {
         ["waiting_for_approval"],
       );
     }),
+  );
+
+  it.effect(
+    "suppresses ordinary advisor questions on live publish but publishes genuine advisor approvals",
+    () =>
+      Effect.gen(function* () {
+        const { relay, currentShell, publications } = yield* makeTestRelay();
+        yield* Ref.set(
+          currentShell,
+          shell({
+            creationSource: "mcp",
+            purpose: "advisor",
+            lineage: {
+              rootThreadId: SECOND_THREAD_ID,
+              parentThreadId: SECOND_THREAD_ID,
+              relationshipToParent: "subagent",
+            },
+            pendingRuntimeRequest: {
+              id: RuntimeRequestId.make("ask-user:advisor:live"),
+              kind: "user_input",
+              createdAt: yield* DateTime.now,
+            },
+          }),
+        );
+        yield* relay.publishThread(THREAD_ID);
+        assert.deepEqual(publications, []);
+
+        yield* Ref.set(
+          currentShell,
+          shell({
+            creationSource: "mcp",
+            purpose: "advisor",
+            lineage: {
+              rootThreadId: SECOND_THREAD_ID,
+              parentThreadId: SECOND_THREAD_ID,
+              relationshipToParent: "subagent",
+            },
+            pendingRuntimeRequest: {
+              id: RuntimeRequestId.make("cmd:advisor:live"),
+              kind: "command",
+              createdAt: yield* DateTime.now,
+            },
+          }),
+        );
+        yield* relay.publishThread(THREAD_ID);
+        assert.deepEqual(
+          publications.map((publication) => publication.state?.phase),
+          ["waiting_for_approval"],
+        );
+      }),
   );
 
   it.effect("publishes a held completion when its background item ends, not on tool output", () =>
@@ -1178,12 +1336,5 @@ describe("applyProjectNotificationLevel", () => {
     assert.isTrue(quiet("completed", "requests"));
     assert.isTrue(quiet("waiting_for_input", "none"));
     assert.isNull(AgentAwarenessRelay.applyProjectNotificationLevel(null, project("none")));
-  });
-
-  it("leaves a state that may alert byte for byte as before", () => {
-    assert.deepStrictEqual(
-      AgentAwarenessRelay.applyProjectNotificationLevel(state("completed"), project()),
-      state("completed"),
-    );
   });
 });

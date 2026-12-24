@@ -4,18 +4,20 @@
  * one registry answers who holds a chord, refuses a second owner, and lets a shortcut
  * recorder hear a chord the app itself holds by releasing every app chord while it records.
  */
+import { LIVE_AGENT_NAME } from "@specweave-studio/shared/liveAgent/names";
+
 export interface GlobalShortcutBackend {
   readonly register: (accelerator: string, onPress: () => void) => boolean;
   readonly unregister: (accelerator: string) => void;
 }
 
-/** Capture, the quick pop-up, or one installed page (`page:<install id>`). */
-export type GlobalShortcutOwner = "snap-shot" | "quick-ask" | `page:${string}`;
+/** Capture, the quick pop-up, Ask Persi, or one installed page (`page:<install id>`). */
+export type GlobalShortcutOwner = "snap-shot" | "quick-ask" | "live-agent" | `page:${string}`;
 
 export type GlobalShortcutClaim =
   | { readonly ok: true }
   | { readonly ok: false; readonly reason: "owned"; readonly owner: GlobalShortcutOwner }
-  | { readonly ok: false; readonly reason: "reserved" | "menu" | "system" | "invalid" };
+  | { readonly ok: false; readonly reason: "reserved" | "menu" | "system" | "invalid" | "account" };
 
 const MODIFIER_ORDER = ["Command", "Control", "Alt", "Shift", "Super"] as const;
 type Modifier = (typeof MODIFIER_ORDER)[number];
@@ -154,6 +156,7 @@ export function isReservedAccelerator(canonical: string, platform: NodeJS.Platfo
 export function globalShortcutOwnerLabel(owner: GlobalShortcutOwner): string {
   if (owner === "snap-shot") return "Capture";
   if (owner === "quick-ask") return "Quick ask";
+  if (owner === "live-agent") return LIVE_AGENT_NAME;
   return "An installed page";
 }
 
@@ -166,9 +169,11 @@ export function globalShortcutClaimMessage(claim: GlobalShortcutClaim): string |
     case "reserved":
       return "The system keeps this shortcut for itself.";
     case "menu":
-      return "SpecWithCode's menu already uses this shortcut.";
+      return "Persi's menu already uses this shortcut.";
     case "invalid":
       return "This is not a shortcut the system can register.";
+    case "account":
+      return "Shortcuts for the whole computer work in the first account you added to Persi.";
     case "system":
       return "This shortcut is already used by the system or another app.";
   }
@@ -212,6 +217,8 @@ export interface GlobalShortcutRegistry {
 export interface GlobalShortcutRegistryOptions {
   /** The app menu's accelerators now, in any spelling. A global chord would take them from the menu. */
   readonly appAccelerators?: () => ReadonlyArray<string>;
+  /** An extra account: the main account's process holds every chord. */
+  readonly extraAccount?: boolean;
 }
 
 export function makeGlobalShortcutRegistry(
@@ -251,6 +258,7 @@ export function makeGlobalShortcutRegistry(
     canonical: string | null,
   ): GlobalShortcutClaim | undefined => {
     if (canonical === null) return { ok: false, reason: "invalid" };
+    if (options.extraAccount === true) return { ok: false, reason: "account" };
     if (isReservedAccelerator(canonical, platform)) return { ok: false, reason: "reserved" };
     if (usedByMenu(canonical)) return { ok: false, reason: "menu" };
     const held = entries.get(canonical);

@@ -7,6 +7,7 @@ Run: python3 -B scripts/release/test-release-plan.py
 """
 import contextlib
 import io
+import json
 import os
 import pathlib
 import re
@@ -29,6 +30,44 @@ TAGS = ['1.0.9', '1.0.26', '1.0.99', '1.0.100', '1.0.259', '1.0.260']
 def decide(requested='', resume=False, tags=TAGS, main_tree='main', latest_tree='tag', merged=True,
            conflict=0):
     return release_plan.decide(requested, resume, tags, main_tree, latest_tree, merged, conflict)
+
+
+class MinorRequest(unittest.TestCase):
+    request = json.dumps({'from': '1.1.82', 'board_sha': 'a' * 40})
+
+    def choose(self, raw=request, status='ahead', refs='', latest='1.1.82'):
+        run = mock.Mock(side_effect=[raw, status, refs])
+        result = release_plan.automatic_plan(decide(tags=[latest]), 'o/r', 'main', 'b' * 40, run)
+        self.assertIn('?ref=' + 'b' * 40, run.call_args_list[0].args[-1])
+        return result
+
+    def test_empty_configuration_keeps_patch_cadence(self):
+        self.assertEqual(self.choose('{}')['version'], '1.1.83')
+
+    def test_retry_same_minor_then_patch_after_tag_or_intervening_patch(self):
+        for status in ('ahead', 'identical'):
+            result = self.choose(status=status)
+            self.assertEqual((result['version'], result['mode']), ('1.2.0', 'minor'))
+        self.assertEqual(self.choose(latest='1.2.0')['version'], '1.2.1')
+        self.assertEqual(self.choose(latest='1.1.83')['version'], '1.1.84')
+
+    def test_missing_approval_or_unreadable_state_refuses(self):
+        for raw in ('[', 'null', '{"version":"1.2.0"}', self.request.replace('1.1.82', '1.1.84'),
+                    self.request.replace('a' * 40, 'main'), RuntimeError('offline')):
+            self.assertEqual(self.choose(raw)['action'], 'refuse')
+        for status in ('behind', 'diverged', '', RuntimeError('offline')):
+            self.assertEqual(self.choose(status=status)['action'], 'refuse')
+
+    def test_patch_branch_has_priority(self):
+        self.assertEqual(self.choose(refs='refs/heads/release/1.1.83')['version'], '1.1.83')
+        self.assertEqual(self.choose(refs='refs/heads/release/1.1.830')['version'], '1.2.0')
+
+    def test_preserve_precedence_without_consulting_config(self):
+        run = mock.Mock()
+        for result in (decide(merged=False), decide(merged=False, conflict=3),
+                       decide(main_tree='tag'), decide('1.0.261'), decide('1.0.261', resume=True)):
+            self.assertIs(release_plan.automatic_plan(result, 'o/r', 'main', 'sha', run), result)
+        run.assert_not_called()
 
 
 class Request(unittest.TestCase):
@@ -136,6 +175,8 @@ def fake_gh(tags, trees, compare='behind', prs='', branch=True, mergeable=()):
 
     def run(*args):
         calls.append(args)
+        if args[-1].endswith('/contents/scripts/release/minor-request.json?ref=sha-main'):
+            return '{}'
         path = args[-3] if args[0] == 'api' else ''
         if 'matching-refs/tags' in path:
             return ''.join(f'refs/tags/v{tag}\n' for tag in tags) + 'refs/tags/v1.0.5-rc1\n'
@@ -238,7 +279,7 @@ class Attempt(unittest.TestCase):
         self.trees.mkdir()
         subprocess.run([*GIT, 'clone', '-q', str(self.origin), str(self.build)], check=True, env=GIT_ENV)
         git(self.build, 'checkout', '-q', '-b', f'release/{VERSION}')
-        self.commit(self.build, f'Prepare SpecWithCode {VERSION} release')
+        self.commit(self.build, f'Prepare Persi {VERSION} release')
         self.stage = self.staging / VERSION
         self.stage.mkdir(parents=True)
         (self.stage / 'release.json').write_text('{}')
@@ -252,6 +293,13 @@ class Attempt(unittest.TestCase):
 
     def retired(self):
         return [path.name for path in self.staging.iterdir() if path.name.startswith('.retired-')]
+
+    def test_minor_preserves_unpushed_patch_on_release_mac(self):
+        result = release_plan.attempt('1.1.0', False, self.staging, self.trees,
+                                      str(self.origin), minor_base='1.0.260')
+        self.assertEqual(result[0], 'refuse')
+        self.assertEqual((self.stage / 'release.json').read_text(), '{}')
+        self.assertEqual(self.retired(), [])
 
     def test_no_earlier_attempt_starts_fresh(self):
         self.assertEqual(self.attempt(version='1.0.262')[0], 'fresh')
@@ -275,6 +323,12 @@ class Attempt(unittest.TestCase):
         import staging_retention
         self.assertEqual(len(self.retired()), 1)
         self.assertTrue(staging_retention.RETIRED.fullmatch(self.retired()[0]))
+
+    def test_main_moving_also_retires_a_bump_from_before_the_rename(self):
+        git(self.build, 'commit', '--amend', '--allow-empty', '-q', '-m', f'Prepare SpecWithCode {VERSION} release')
+        self.commit(self.origin, 'the fix, merged to main')
+        self.assertEqual(self.attempt()[0], 'fresh')
+        self.assertEqual(len(self.retired()), 1)
 
     def test_a_fix_committed_to_the_release_branch_is_kept_and_continued(self):
         self.commit(self.build, 'Fix the startup check')

@@ -1,3 +1,4 @@
+import { maskedAccountText } from "@specweave-studio/shared/accountIdentity";
 import type { RecentLimitAccount } from "@specweave-studio/shared/usageLimitForecast";
 import {
   formatDuration,
@@ -107,8 +108,9 @@ function LimitRing({
       aria-label={`${label}: ${leftPercent}% left${caption ? `, ${caption}` : ""}`}
       data-limit-ring=""
     >
-      <div className="relative" style={{ width: size, height: size }}>
-        <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} aria-hidden>
+      {/* Sized in rem so the percent inside still fits when the text is made larger. */}
+      <div className="relative" style={{ width: `${size / 16}rem`, height: `${size / 16}rem` }}>
+        <svg width="100%" height="100%" viewBox={`0 0 ${size} ${size}`} aria-hidden>
           <circle
             cx={size / 2}
             cy={size / 2}
@@ -143,10 +145,16 @@ function LimitRing({
           {leftPercent}%
         </span>
       </div>
-      <span aria-hidden className="max-w-full truncate text-2xs font-medium text-foreground">
+      <span
+        aria-hidden
+        className="max-w-full text-center text-2xs font-medium text-foreground [overflow-wrap:anywhere]"
+      >
         {label}
       </span>
-      <span aria-hidden className="max-w-full truncate text-2xs text-muted-foreground tabular-nums">
+      <span
+        aria-hidden
+        className="max-w-full text-center text-2xs text-muted-foreground tabular-nums [overflow-wrap:anywhere]"
+      >
         {caption ?? " "}
       </span>
     </div>
@@ -186,7 +194,7 @@ function MachineChips({ account, now }: { readonly account: LimitAccount; readon
       {machines.map((machine) => (
         <span
           key={machine}
-          className="inline-flex min-w-0 items-center gap-1.5 rounded-full border border-border/70 bg-muted/40 px-2 py-0.5 text-2xs text-foreground"
+          className="inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-full border border-border/70 bg-muted/40 px-2 py-0.5 text-2xs text-foreground"
         >
           <span
             aria-hidden
@@ -195,7 +203,7 @@ function MachineChips({ account, now }: { readonly account: LimitAccount; readon
               account.offline ? "bg-muted-foreground/50" : "bg-success",
             )}
           />
-          <span className="truncate">{machine}</span>
+          <span className="min-w-0 [overflow-wrap:break-word]">{machine}</span>
           {account.offline ? (
             <span className="shrink-0 text-muted-foreground">
               offline
@@ -234,11 +242,14 @@ function AccountCard({
       className="flex min-w-0 flex-col gap-3 rounded-xl border border-border/70 bg-card p-4 shadow-xs/5 motion-safe:animate-[usage-card-in_420ms_ease-out_both]"
       style={{ animationDelay: `${Math.min(index, 6) * 50}ms` } as CSSProperties}
     >
-      <header className="flex min-w-0 items-center gap-2.5">
-        <div className="min-w-0 flex-1 select-text">
+      <header className="flex min-w-0 flex-wrap items-start gap-2.5">
+        <div className="min-w-0 flex-[1_1_12rem] select-text">
           <AccountHeader
+            layout="stack"
             driver={account.driver}
-            label={instanceLabel(account)}
+            openModelPreset={account.openModelPreset ?? null}
+            label={account.displayName ?? instanceLabel(account)}
+            maskNumber={account.maskNumber}
             plan={account.plan}
             email={account.email}
             subscription={account.plan !== undefined || account.email !== undefined}
@@ -258,7 +269,9 @@ function AccountCard({
       <MachineChips account={account} now={now} />
       <div
         className="grid gap-2"
-        style={{ gridTemplateColumns: `repeat(${Math.max(1, windows.length)}, minmax(0, 1fr))` }}
+        style={{
+          gridTemplateColumns: `repeat(auto-fit, minmax(min(100%, 4.5rem), 1fr))`,
+        }}
       >
         {windows.map((window) => {
           const at = resetAt(window);
@@ -306,14 +319,14 @@ function UnreportedCard({ entry }: { readonly entry: UnreportedLimitAccount }) {
           <Icon className="size-3.5" aria-hidden />
         </span>
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <span className="truncate text-sm font-medium text-foreground">{copy.title}</span>
-          <span className="truncate text-xs text-muted-foreground">
-            {[entry.email, entry.plan].filter(Boolean).join(" · ")}
+          <span className="text-sm font-medium text-foreground">{copy.title}</span>
+          <span className="text-xs text-muted-foreground [overflow-wrap:anywhere]">
+            {[maskedAccountText(entry.email), entry.plan].filter(Boolean).join(" · ")}
           </span>
         </div>
       </header>
       <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-        <span className="inline-flex min-w-0 items-center gap-1.5 rounded-full border border-border/70 bg-muted/40 px-2 py-0.5 text-2xs text-foreground">
+        <span className="inline-flex max-w-full min-w-0 flex-wrap items-center gap-x-1.5 rounded-xl border border-border/70 bg-muted/40 px-2 py-0.5 text-2xs text-foreground">
           <span
             aria-hidden
             className={cn(
@@ -321,7 +334,7 @@ function UnreportedCard({ entry }: { readonly entry: UnreportedLimitAccount }) {
               entry.offline ? "bg-muted-foreground/50" : "bg-warning",
             )}
           />
-          <span className="truncate">{entry.environmentLabel}</span>
+          <span className="min-w-0 [overflow-wrap:break-word]">{entry.environmentLabel}</span>
           {entry.offline ? <span className="text-muted-foreground">offline</span> : null}
         </span>
       </div>
@@ -340,15 +353,15 @@ function RecentCard({ entry, now }: { readonly entry: RecentLimitAccount; readon
   );
   return (
     <article
-      aria-label={`${entry.email}: not reported now`}
+      aria-label={`${maskedAccountText(entry.email) ?? "An account"}: not reported now`}
       data-limit-recent=""
       className="flex min-w-0 flex-col gap-3 rounded-xl border border-dashed border-border p-4 opacity-90 motion-safe:animate-[usage-card-in_420ms_ease-out_both]"
     >
       <header className="flex min-w-0 items-start gap-2.5">
         <AccountChip email={entry.email} className="mt-0.5 size-6 text-2xs opacity-70" />
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <span className="truncate text-sm font-medium text-foreground select-text">
-            {entry.email}
+          <span className="text-sm font-medium text-foreground select-text [overflow-wrap:anywhere]">
+            {maskedAccountText(entry.email)}
           </span>
           <span className="inline-flex min-w-0 items-start gap-1 text-xs text-muted-foreground">
             <HistoryIcon className="mt-0.5 size-3 shrink-0" aria-hidden />
@@ -359,7 +372,7 @@ function RecentCard({ entry, now }: { readonly entry: RecentLimitAccount; readon
       {windows.length > 0 ? (
         <div
           className="grid gap-2"
-          style={{ gridTemplateColumns: `repeat(${windows.length}, minmax(0, 1fr))` }}
+          style={{ gridTemplateColumns: `repeat(auto-fit, minmax(min(100%, 4.5rem), 1fr))` }}
         >
           {windows.map((window) => {
             const passed = window.resetsAt !== null && window.resetsAt <= now;
@@ -407,7 +420,10 @@ export function AccountCards({
   const accounts = pool?.accounts ?? [];
   if (accounts.length + unreported.length + recent.length === 0) return null;
   return (
-    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3" data-limit-accounts="">
+    <div
+      className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,18rem),1fr))] gap-3"
+      data-limit-accounts=""
+    >
       {accounts.map((account, index) => (
         <AccountCard key={account.key} account={account} color={color} now={now} index={index} />
       ))}

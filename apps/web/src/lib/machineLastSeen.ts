@@ -9,8 +9,9 @@
  */
 import type { EnvironmentConnectionPhase } from "@specweave-studio/client-runtime/connection";
 import { useSyncExternalStore } from "react";
+import { accountScopedName } from "../connection/accountNamespace";
 
-const STORAGE_KEY = "specwithcode:machine-last-seen";
+const STORAGE_KEY = accountScopedName("specwithcode:machine-last-seen");
 /** A connected machine's time is refreshed at most this often, to keep writes rare. */
 const REFRESH_MS = 60_000;
 

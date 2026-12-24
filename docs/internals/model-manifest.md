@@ -16,14 +16,18 @@ capabilities from its native SDK initialization, without generating a response.
 Codex discovers models through its native account and app-server catalogs. New
 models become available through provider health refreshes (every five minutes
 with the default background settings while provider status is in use), without
-a SpecWithCode release or a manifest update. Discovery is scoped to each configured
+a Persi release or a manifest update. Discovery is scoped to each configured
 provider instance.
 
 Claude's native aliases and default resolve to the current canonical model IDs.
 The same instance catalog drives the picker, chat execution and text generation,
 including effort, thinking and fast-mode options. New models receive only options
 the native provider reports; existing manifest entries supply known detailed
-runtime mappings and the offline fallback. Explicit model IDs in saved chats
+runtime mappings and the offline fallback. Claude Code leaves
+`supportsFastMode` out for a model without fast mode, so once any row reports it a
+missing one means no; only a CLI that never sends it falls back to the manifest.
+`FAST_MODE_REMOVED` in `ClaudeNativeModels.ts` names models Anthropic took fast mode
+from while the CLI still reports it. Explicit model IDs in saved chats
 remain unchanged. A failed Claude probe preserves the last usable catalog; a
 successful initialization with no model data returns to the manifest fallback.
 For native Codex instances, a failed model-list request can reuse the last good
@@ -32,7 +36,7 @@ empty response clears it. Authentication failures and account changes invalidate
 the retained Codex list.
 
 A public model directory such as OpenRouter is not an entitlement source for a
-native Claude or Codex subscription. Native discovery controls what SpecWithCode
+native Claude or Codex subscription. Native discovery controls what Persi
 offers for those accounts; a router requires its own configured provider.
 
 `currentModels.claudeAgent` is the current-model classification overlay for

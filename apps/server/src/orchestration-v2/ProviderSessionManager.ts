@@ -251,7 +251,10 @@ export interface ProviderSessionManagerV2Shape {
    * (`replaceWhenIdle`) but cannot be yet, because a turn or background work
    * still runs on it. A new turn opened now would still run on it.
    */
-  readonly replacementPending?: (instanceId: ProviderInstanceId) => Effect.Effect<boolean>;
+  readonly replacementPending?: (
+    instanceId: ProviderInstanceId,
+    threadId?: ThreadId,
+  ) => Effect.Effect<boolean>;
   readonly releaseIdle: (input: {
     readonly detail: string;
     readonly includeBusy?: boolean;
@@ -277,6 +280,7 @@ export class ProviderSessionManagerV2 extends Context.Service<
 >()("specweave-studio/orchestration-v2/ProviderSessionManager/ProviderSessionManagerV2") {}
 
 interface LiveSessionEntry {
+  readonly repositoryFingerprint: string | undefined;
   readonly runtimeMode: ProviderAdapterV2RuntimePolicy["runtimeMode"];
   readonly attachedThreadIds: ReadonlySet<ThreadId>;
   /**
@@ -702,7 +706,7 @@ export const layerWithOptions = (
                 }
                 // Revoking every instance here 401ed a provider the thread had
                 // switched away from while its background agents still worked,
-                // and their MCP client then dropped SpecWithCode's tools.
+                // and their MCP client then dropped Persi's tools.
                 yield* mcpSessionRegistry.revokeThreadInstance(threadId, providerInstanceId);
                 const credential = yield* mcpSessionRegistry.issue({
                   threadId,
@@ -1342,6 +1346,9 @@ export const layerWithOptions = (
           // Capture runtime identity before yielding: a replacement session
           // can reuse the same providerSessionId while this fiber is parked.
           const probedRuntime = entry.runtime;
+          if (probedRuntime.reconcileBackgroundWork !== undefined) {
+            yield* probedRuntime.reconcileBackgroundWork.pipe(Effect.catchCause(() => Effect.void));
+          }
           const hasPendingWork =
             probedRuntime.hasPendingBackgroundWork === undefined
               ? false
@@ -2345,13 +2352,28 @@ export const layerWithOptions = (
       const entryBusy = (entry: LiveSessionEntry) =>
         entry.busyTurns.size > 0
           ? Effect.succeed(true)
-          : (entry.runtime.hasPendingBackgroundWork ?? Effect.succeed(false));
-      const replacementPending = (instanceId: ProviderInstanceId) =>
+          : (entry.runtime.reconcileBackgroundWork ?? Effect.void).pipe(
+              Effect.catchCause(() => Effect.void),
+              Effect.andThen(entry.runtime.hasPendingBackgroundWork ?? Effect.succeed(false)),
+            );
+      const replacementPending = (instanceId: ProviderInstanceId, threadId?: ThreadId) =>
         Effect.gen(function* () {
           for (const entry of (yield* Ref.get(sessions)).values()) {
-            if (entry.runtime.instanceId !== instanceId || !entry.runtime.replaceWhenIdle) continue;
-            if ((yield* entry.runtime.replaceWhenIdle) !== null && (yield* entryBusy(entry)))
-              return true;
+            if (entry.runtime.instanceId !== instanceId) continue;
+            if (
+              threadId !== undefined &&
+              !entry.supportsMultipleProviderThreads &&
+              !entry.attachedThreadIds.has(threadId)
+            )
+              continue;
+            const needsRestart =
+              entry.runtime.restartRequired !== undefined &&
+              (yield* entry.runtime.restartRequired) !== null;
+            const needsReplace =
+              !needsRestart &&
+              entry.runtime.replaceWhenIdle !== undefined &&
+              (yield* entry.runtime.replaceWhenIdle) !== null;
+            if ((needsRestart || needsReplace) && (yield* entryBusy(entry))) return true;
           }
           return false;
         });
@@ -2458,15 +2480,20 @@ export const layerWithOptions = (
               // A process that can serve no more turns (Codex after a sign-in
               // to another account outside it) starts none; it is replaced
               // once nothing runs on it, so other threads' work is not cut.
-              const restartReason =
-                existing?.runtime.restartRequired === undefined
+              // Process-backed sessions keep their launch environment until restart.
+              // Shared daemons never receive a thread’s repository token at launch.
+              const repositoryFingerprint = input.runtimePolicy.repositoryGitHub?.fingerprint;
+              const accountChanged =
+                existing &&
+                !existing.supportsMultipleProviderThreads &&
+                existing.repositoryFingerprint !== repositoryFingerprint;
+              const restartReason = accountChanged
+                ? "The repository GitHub login changed."
+                : existing?.runtime.restartRequired === undefined
                   ? null
                   : yield* existing.runtime.restartRequired;
               if (existing && restartReason !== null) {
-                const busy =
-                  existing.busyTurns.size > 0 ||
-                  (existing.runtime.hasPendingBackgroundWork !== undefined &&
-                    (yield* existing.runtime.hasPendingBackgroundWork));
+                const busy = yield* entryBusy(existing);
                 if (!busy)
                   yield* releaseEntry({
                     providerSessionId: input.providerSessionId,
@@ -2480,7 +2507,7 @@ export const layerWithOptions = (
                   return yield* new ProviderSessionOpenError({
                     instanceId: input.modelSelection.instanceId,
                     providerSessionId: input.providerSessionId,
-                    cause: `${restartReason} SpecWithCode restarts it when the turns and background work still running on it finish. Send this message again then.`,
+                    cause: `${restartReason} Persi restarts it when the turns and background work still running on it finish. Send this message again then.`,
                   });
               }
               // A process still serving the previous subscription is replaced
@@ -2671,6 +2698,7 @@ export const layerWithOptions = (
               const exposedRuntime = decorateRuntime(runtime, eventSubscribers);
               const now = yield* Clock.currentTimeMillis;
               const entry: LiveSessionEntry = {
+                repositoryFingerprint,
                 runtimeMode: input.runtimePolicy.runtimeMode,
                 attachedThreadIds: new Set([input.threadId]),
                 loadedProviderThreadKeyByThread: new Map(),

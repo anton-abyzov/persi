@@ -4,6 +4,10 @@
   "license": "MIT",
   "type": "module",
   "exports": {
+    "./state/share-bundles": {
+      "types": "./src/state/shareBundles.ts",
+      "default": "./src/state/shareBundles.ts"
+    },
     "./state/project-picker": {
       "types": "./src/state/projectPicker.ts",
       "default": "./src/state/projectPicker.ts"
@@ -336,6 +340,10 @@
       "types": "./src/state/threadSubagents.ts",
       "default": "./src/state/threadSubagents.ts"
     },
+    "./state/thread-delegation": {
+      "types": "./src/state/threadDelegation.ts",
+      "default": "./src/state/threadDelegation.ts"
+    },
     "./state/thread-settled": {
       "types": "./src/state/threadSettled.ts",
       "default": "./src/state/threadSettled.ts"
@@ -435,6 +443,10 @@
     "./state/projectAttention": {
       "types": "./src/state/projectAttention.ts",
       "default": "./src/state/projectAttention.ts"
+    },
+    "./state/thread-status-engine": {
+      "types": "./src/state/threadStatusEngine.ts",
+      "default": "./src/state/threadStatusEngine.ts"
     }
   },
   "scripts": {

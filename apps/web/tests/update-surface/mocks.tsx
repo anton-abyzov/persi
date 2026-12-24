@@ -1,207 +1,210 @@
-/* Synthetic update state only. No desktop bridge, update agent, server or install is real. */
-import type { ReactNode } from "react";
+// Stand-ins for the server state, the desktop update state, the router and the settings layout
+// (1730). The update cards, their pause and pre-release rows and the desktop switches are the
+// app's own; only what they read and save is faked. Fictional machines and versions.
 import { Atom } from "effect/reactivity";
-import * as AsyncResult from "effect/reactivity/AsyncResult";
-import { DEFAULT_SERVER_SETTINGS } from "@specweave-studio/contracts";
+import type { ReactNode } from "react";
 
-const scene = new URLSearchParams(location.search).get("scene") ?? "restart";
+export interface FixtureMachine {
+  readonly environmentId: string;
+  readonly label: string;
+  readonly os: "darwin" | "linux";
+  readonly includePrereleases: boolean;
+  /** False for a machine whose Persi predates the setting. */
+  readonly prereleaseSetting: boolean;
+  readonly serviceVersion: string;
+}
 
-export const receipts = {
-  prepareCalls: [] as unknown[],
-  installCalls: [] as unknown[],
-  updateServerCalls: [] as unknown[],
+export const LOCAL_MACHINE: FixtureMachine = {
+  environmentId: "this-mac",
+  label: "This Mac",
+  os: "darwin",
+  includePrereleases: true,
+  prereleaseSetting: true,
+  serviceVersion: "1.2.6",
 };
-(window as unknown as { __updateSurfaceReceipts: typeof receipts }).__updateSurfaceReceipts =
-  receipts;
+export const OTHER_MACHINES: ReadonlyArray<FixtureMachine> = [
+  {
+    environmentId: "office-mac",
+    label: "Office Mac",
+    os: "darwin",
+    includePrereleases: false,
+    prereleaseSetting: true,
+    serviceVersion: "1.2.4",
+  },
+  {
+    environmentId: "build-box",
+    label: "Build box",
+    os: "linux",
+    includePrereleases: true,
+    prereleaseSetting: true,
+    serviceVersion: "1.2.6",
+  },
+  {
+    environmentId: "old-linux",
+    label: "Old Linux box",
+    os: "linux",
+    includePrereleases: false,
+    prereleaseSetting: false,
+    serviceVersion: "1.2.1",
+  },
+];
+const machines = new Map(
+  [LOCAL_MACHINE, ...OTHER_MACHINES].map((machine) => [machine.environmentId, machine]),
+);
 
-// env
-export const isElectron = true;
-
-// Desktop update: 1.0.25 has downloaded and only waits for a restart.
-const desktopState = {
+// This app runs 1.2.6, which GitHub still lists as a pre-release.
+export const DESKTOP_UPDATE_STATE = {
   enabled: true,
-  status: "downloaded",
+  status: "up-to-date",
   channel: "latest",
-  currentVersion: "1.0.24",
+  currentVersion: "1.2.6",
   hostArch: "arm64",
   appArch: "arm64",
   runningUnderArm64Translation: false,
-  availableVersion: "1.0.25",
-  downloadedVersion: "1.0.25",
-  releaseNotes: [
-    {
-      version: "1.0.25",
-      items: [
-        "Warns before an update restart cuts off running jobs",
-        "Resumes threads stopped for a server update",
-        "Bulk Stop all / Continue all",
-      ],
-      totalItems: 5,
-    },
-  ],
+  availableVersion: null,
+  downloadedVersion: null,
+  releaseNotes: [],
   omittedReleaseCount: 0,
-  downloadPercent: 100,
-  checkedAt: "2026-10-15T12:00:00Z",
+  downloadPercent: null,
+  checkedAt: "2026-12-17T16:50:00.000Z",
+  includePrereleases: true,
+  prereleaseVersions: ["1.2.6"],
   message: null,
   errorContext: null,
   canRetry: false,
 };
-export const useDesktopUpdateState = () => (scene === "restart" ? desktopState : null);
-// No Studio service update waits, so the button is an app restart alone.
-export const useStudioServiceUpdateState = () => null;
 
-// A fake bridge: every call is recorded and nothing installs.
-(window as unknown as { desktopBridge: unknown }).desktopBridge = {
-  getUpdateState: async () => desktopState,
-  // A restart asks the feed for the newest release first; 1.0.25 already is.
-  checkForUpdate: async () => ({ checked: true, state: desktopState }),
-  onUpdateState: () => () => {},
-  getUpdatePreferences: async () => ({
-    automaticUpdatesAllowed: true,
-    installAutomatically: false,
-    downloadAutomatically: true,
-  }),
-  installUpdate: async (options: unknown) => {
-    receipts.installCalls.push(options ?? null);
-    return { accepted: false, failed: false };
-  },
-  openExternal: async () => true,
-};
-
-// Running work the restart would cut off.
-const blockers = [
-  {
-    kind: "run",
-    count: 3,
-    threadId: "t1",
-    threadTitle: "Fix login",
-    projectId: "p",
-    projectTitle: "EasyChamp",
-  },
-  {
-    kind: "queued",
-    count: 1,
-    threadId: "t2",
-    threadTitle: "Docs",
-    projectId: "p",
-    projectTitle: "EasyChamp",
-  },
-];
-
-// state/use-atom-command
-export const useAtomCommand = (command: string) => async (args: unknown) => {
-  if (command === "prepareServiceUpdate") {
-    receipts.prepareCalls.push(args);
-    return { _tag: "Success", value: { idle: false, held: false, stoppedThreads: 0, blockers } };
+const configAtoms = new Map<string, Atom.Writable<unknown>>();
+function configAtom(environmentId: string) {
+  let atom = configAtoms.get(environmentId);
+  if (!atom) {
+    const machine = machines.get(environmentId)!;
+    atom = Atom.make<unknown>({
+      environment: {
+        environmentId,
+        label: machine.label,
+        platform: { os: machine.os, arch: "arm64" },
+        serverVersion: machine.serviceVersion,
+        capabilities: {
+          updatePauseSetting: true,
+          ...(machine.prereleaseSetting ? { prereleaseUpdateSetting: true } : {}),
+        },
+      },
+      // An older machine's settings decode with the client's default.
+      settings: {
+        pauseWorkForUpdates: false,
+        continueThreadsAfterServerUpdate: true,
+        includePrereleases: machine.prereleaseSetting && machine.includePrereleases,
+      },
+    }).pipe(Atom.keepAlive);
+    configAtoms.set(environmentId, atom);
   }
-  if (command === "updateServer") receipts.updateServerCalls.push(args);
-  return { _tag: "Success", value: { targetVersion: "1.0.25" } };
-};
+  return atom;
+}
 
-// state/server: every server's update starts idle; the runner switches it to running or
-// failed through fixture.tsx.
-const atoms = new Map<string, Atom.Atom<unknown>>();
-const fixtureAtom = <A,>(key: string, value: A) => {
-  if (!atoms.has(key)) atoms.set(key, Atom.make(value as unknown));
-  return atoms.get(key) as Atom.Atom<A>;
-};
 export const serverEnvironment = {
-  updateStateAtom: (id: string) => fixtureAtom(`update:${id}`, { status: "idle" }),
-  prepareServiceUpdate: "prepareServiceUpdate",
-  updateServer: "updateServer",
+  configValueAtom: configAtom,
+  updateSettings: "updateSettings",
 };
-export const updateOutdatedServer = "updateOutdatedServer";
-// Project-clone atoms (via ProjectFavicon) read this lazily; nothing streams configs here.
-export const environmentServerConfigsAtom = Atom.make(new Map());
-
-// state/session: an authenticated session allowed to maintain the server.
-export const environmentSession = {
-  sessionStateAtom: (id: string) =>
-    fixtureAtom(
-      `session:${id}`,
-      AsyncResult.success({ authenticated: true, permissions: ["environment:maintain"] }),
-    ),
-};
-
-// hooks/useSettings: "Continue threads after restarts" is on only in server-continue.
-export const useEnvironmentSettings = (
-  _id: string,
-  select: (settings: typeof DEFAULT_SERVER_SETTINGS) => unknown,
-) =>
-  select({
-    ...DEFAULT_SERVER_SETTINGS,
-    continueThreadsAfterServerUpdate: scene === "server-continue",
+// A save answers with the saved settings; the switch shows it until the machine reports it.
+export const useAtomCommand =
+  () => async (command: { input?: { patch?: Record<string, unknown> } }) => ({
+    _tag: "Success" as const,
+    value: { ...command.input?.patch },
   });
-
-// state/entities: a remote server running an older version. In the desktop,
-// continue and nightly scenes a second server is not behind this app, so it
-// shows no row and the outdated one is named by its machine. In the desktop and
-// continue scenes it runs 1.0.25, this app's version. In the nightly scene this
-// app runs 1.0.67-nightly.20261021.882 (serve.mjs) and the second server 1.0.67:
-// unless both are nightly builds, the check compares only x.y.z (versionSkew.ts),
-// so 1.0.67 is not behind and 1.0.66 is.
-const serverConfig = (
-  environmentId: string,
-  label: string,
-  serverVersion: string,
-  capabilities: {
-    readonly serverSelfUpdate: string | null;
-    readonly desktopAppUpdate?: boolean;
-    readonly serverUpdateThreadContinuation?: boolean;
-  },
-) => ({
-  environment: {
-    environmentId,
-    label,
-    serverVersion,
-    capabilities: { desktopAppUpdate: false, ...capabilities },
-  },
-});
-const current = serverConfig("current", "Build box", "1.0.25", {
-  serverSelfUpdate: "boot-service",
-});
-const configs: Record<string, ReadonlyArray<ReturnType<typeof serverConfig>>> = {
-  server: [serverConfig("remote", "Build box", "1.0.20", { serverSelfUpdate: "boot-service" })],
-  "server-none": [serverConfig("remote", "Build box", "1.0.20", { serverSelfUpdate: null })],
-  "server-desktop": [
-    serverConfig("remote", "ministorm", "1.0.20", {
-      serverSelfUpdate: "desktop-managed",
-      desktopAppUpdate: true,
-    }),
-    current,
-  ],
-  "server-continue": [
-    serverConfig("remote", "Office Mac mini build box", "1.0.20", {
-      serverSelfUpdate: "respawn",
-      serverUpdateThreadContinuation: true,
-    }),
-    current,
-  ],
-  "server-nightly": [
-    serverConfig("remote", "Build box", "1.0.66", { serverSelfUpdate: "boot-service" }),
-    serverConfig("current", "ministorm", "1.0.67", { serverSelfUpdate: "boot-service" }),
-  ],
+export const useEnvironmentScope = () => true;
+export const useEnvironmentScopeAccess = () => "granted";
+export const managedUpdates = {
+  status: (request: { environmentId: string }) => request.environmentId,
+  enroll: "enroll",
+  revoke: "revoke",
+  check: "check",
 };
-export const useServerConfigs = () =>
-  new Map((configs[scene] ?? []).map((config) => [config.environment.environmentId, config]));
-// The restart dialog groups running work by project; unknown projects get a folder icon.
-export const useProjects = () => [];
-
-// state/environments
-export const usePrimaryEnvironmentId = () => "host";
-export const useEnvironments = () => ({
-  isReady: true,
-  environments: (configs[scene] ?? []).map(({ environment }) => ({
-    environmentId: environment.environmentId,
-    label: environment.label,
-  })),
-  presentationById: new Map(),
+export function useEnvironmentQuery(environmentId: string | null) {
+  const machine = environmentId === null ? undefined : machines.get(environmentId);
+  return {
+    data: machine
+      ? {
+          environmentId: machine.environmentId,
+          installationId: `${machine.environmentId}-install`,
+          support: machine.os === "darwin" ? "supported" : "unsupported",
+          localAutomation: "enabled",
+          remoteConsent: machine === LOCAL_MACHINE ? "not-enrolled" : "enrolled",
+          revision: 1,
+          operation: "up-to-date",
+          currentVersion: machine.serviceVersion,
+          availableVersion: null,
+          checkedAt: "2026-12-17T16:50:00.000Z",
+        }
+      : null,
+    error: null,
+    failure: null,
+    isPending: false,
+    refresh: () => undefined,
+  };
+}
+export const useDesktopUpdateState = () => DESKTOP_UPDATE_STATE;
+export const usePrimaryEnvironment = () => ({
+  environmentId: LOCAL_MACHINE.environmentId,
+  label: LOCAL_MACHINE.label,
+  connection: { phase: "connected" },
 });
-
-// @tanstack/react-router (toasts read route params)
-export const useParams = () => ({});
-export const useNavigate = () => () => {};
-export const useRouter = () => ({});
-export const Link = ({ children, to }: { children?: ReactNode; to?: string }) => (
-  <a href={to}>{children}</a>
+export const usePrimaryEnvironmentId = () => LOCAL_MACHINE.environmentId;
+export const usePrimarySettings = <A,>(select: (settings: Record<string, unknown>) => A) =>
+  select({ pauseWorkForUpdates: false, continueThreadsAfterServerUpdate: true });
+export const useMachineNickname = (_environmentId: string, label?: string | null) => label ?? "";
+export const ServerUpdateProgress = () => null;
+export const useServiceUpdateFlow = () => ({ starting: false, progress: null });
+export const startServiceUpdateNow = async () => undefined;
+export const requestRestartToUpdate = () => false;
+export const useNavigate = () => () => undefined;
+export const Link = (props: { readonly children?: ReactNode; readonly className?: string }) => (
+  <a href="#" className={props.className}>
+    {props.children}
+  </a>
 );
+
+/** The real row's layout without its scope, inheritance and reset machinery. */
+export function SettingsRow(props: {
+  readonly id?: string;
+  readonly title: ReactNode;
+  readonly description?: ReactNode;
+  readonly status?: ReactNode;
+  readonly control?: ReactNode;
+}) {
+  return (
+    <div
+      {...(props.id ? { id: props.id } : {})}
+      data-slot="settings-row"
+      className="@container/settings-row min-w-0 [overflow-wrap:anywhere] rounded-xl px-3 py-3 sm:px-4"
+    >
+      <div className="flex flex-col gap-3 @min-[32rem]/settings-row:grid @min-[32rem]/settings-row:grid-cols-[minmax(0,1fr)_minmax(10rem,40%)] @min-[32rem]/settings-row:items-center @min-[32rem]/settings-row:gap-8">
+        <div className="min-w-0 flex-1 space-y-1">
+          <h3 className="min-w-0 text-sm font-medium text-foreground">{props.title}</h3>
+          {props.description ? (
+            <div className="max-w-xl text-xs leading-normal text-muted-foreground">
+              {props.description}
+            </div>
+          ) : null}
+          {props.status ? (
+            <div className="pt-0.5 text-xs text-muted-foreground">{props.status}</div>
+          ) : null}
+        </div>
+        {props.control ? (
+          <div className="flex w-full min-w-0 flex-wrap items-center gap-2 @min-[32rem]/settings-row:w-auto @min-[32rem]/settings-row:justify-end">
+            {props.control}
+          </div>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+export const TeamRulesLabel = (props: { readonly children: string }) => (
+  <span className="text-xs text-muted-foreground">{props.children}</span>
+);
+// Imported by modules on the path (toasts, entities, commands) that the page never calls.
+export const useParams = () => ({});
+export const useEnvironment = () => null;
+export const environmentServerConfigsAtom = Atom.make(new Map());
+export const awaitEnvironmentScope = async () => true;
+export const readEnvironmentScope = () => true;

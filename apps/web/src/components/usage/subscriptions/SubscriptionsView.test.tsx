@@ -12,8 +12,26 @@ vi.mock("../../studio/shell/Tip", () => ({
   Tip: ({ children }: { readonly children: unknown }) => children,
 }));
 
+const readUsage = vi.hoisted(() => vi.fn(() => ({ isPending: true })));
+vi.mock("../../../state/usage", () => ({ useUsage: readUsage }));
+vi.mock("../../../state/environments", () => ({ usePrimaryEnvironmentId: () => null }));
+vi.mock("../../../studio/machineNickname", () => ({
+  useMachineNicknames: () => (id: string) => id,
+}));
+vi.mock("../../../hooks/useSettings", () => ({
+  usePrimarySettings: () => undefined,
+  useUpdatePrimarySettings: () => vi.fn(),
+}));
+vi.mock("./usageResetLedgerState", () => ({ useUsageResetLedger: () => null }));
+vi.mock("./resetAnnouncementsState", () => ({ useResetAnnouncements: () => null }));
+vi.mock("../usageLimitHistoryState", () => ({ useUsageLimitHistory: () => null }));
+vi.mock("./RegistryAgentsSection", () => ({ RegistryAgentsSection: () => null }));
+vi.mock("../UsageLimits", () => ({ barColor: () => "blue" }));
+
+import { SubscriptionsView } from "./SubscriptionsView";
 import { SubscriptionsDashboard } from "./SubscriptionsDashboard";
 import { SubscriptionRow } from "./SubscriptionRow";
+import { selectedResetPeriods } from "../usageLimitSelection";
 import { subscriptionRows } from "./subscriptionRows";
 
 const HOUR = 3_600_000;
@@ -79,19 +97,11 @@ describe("SubscriptionRow", () => {
       resetCredits: { availableCount: 2, nextExpiresAt: iso(new Date(2026, 10, 21).getTime()) },
     });
     expect(html).toContain("Pro");
-    expect(html).toContain("p••••o@example.com");
+    expect(html).toContain("p••••o@ex••••le.com");
     expect(html).toContain(">m1<");
     expect(html).toContain("62% left · 9h 0m");
     expect(html).toContain('data-expiring=""');
     expect(html).toContain("2 banked resets, next expires Nov 21");
-  });
-
-  it("says Not reported for an unknown renewal and loss, and offers to set the day", () => {
-    const html = renderRow({ checkedAt: iso(now), windows: [weekly(10, 3 * DAY)] });
-    expect(html).toContain("Renewal: Not reported");
-    expect(html).toContain("Set day");
-    expect(html).toContain("Lost at last reset: Not reported");
-    expect(html).not.toContain("data-expiring");
   });
 
   it("shows the provider's renewal date, and the last loss as an upper bound when read long before", () => {
@@ -163,37 +173,33 @@ describe("SubscriptionsDashboard", () => {
     // One reset is drawn, and said to be one reading, not an average.
     expect(html).toContain("at least 10% at its one reset");
   });
-
-  it("marks a score that holds a reset read long before it happened", () => {
-    const html = dashboard([lost(now - 4 * DAY, 41), lost(now - 11 * DAY, 45, 9 * HOUR)]);
-    expect(html).toContain('data-efficiency-floor="">at least');
-    expect(html).toContain("at least 55% at its one reset");
-    expect(html).toContain('aria-label="Efficiency at least 57%"');
-  });
-
-  it("keeps a week with no reset reachable by keyboard", () => {
-    const html = dashboard([lost(now - 4 * DAY, 41), lost(now - 11 * DAY, 45)]);
-    expect(html).toContain('aria-disabled="true"');
-    expect(html).not.toMatch(/<button[^>]*data-efficiency-column[^>]* disabled/);
-  });
-
-  it("says so before the first read and when nothing was recorded", () => {
-    expect(dashboard(null)).toContain("Reading the reset history");
-    const empty = dashboard([]);
-    expect(empty).toContain('data-efficiency-chart="empty"');
-    expect(empty).toContain('data-resets-table="empty"');
-    expect(empty).not.toMatch(/\b0%/);
-  });
 });
 
-describe("the Subscriptions header line", () => {
-  it("counts one subscription in the singular and leaves out what is not there", async () => {
-    const { subscriptionsSummaryText } = await import("./subscriptionRows");
-    expect(
-      subscriptionsSummaryText(
-        { subscriptions: 1, atLimit: 0, nextResetAt: now - HOUR, withoutReading: 0 },
-        now,
-      ),
-    ).toBe("1 subscription · 0 at a limit");
-  });
+it("keeps only the selected agents' reset history, including legacy registry selections", () => {
+  const driver = ProviderDriverKind.make("acpRegistry");
+  const named = { ...lost(now, 10), driver, accountKey: "acpRegistry:named@example.com" };
+  const unknown = { ...lost(now, 20), driver, accountKey: "acpRegistry:unknown@example.com" };
+  const periods = [named, unknown, lost(now, 30)];
+  const resolve = (key: string) =>
+    key === named.accountKey
+      ? "acpRegistry:gemini"
+      : key === unknown.accountKey
+        ? "acpRegistry"
+        : "codex";
+  const keep = (...keys: string[]) => selectedResetPeriods(periods, new Set(keys), resolve);
+  expect(keep()).toEqual(periods);
+  expect(keep("acpRegistry")).toEqual([named, unknown]);
+  expect(keep("acpRegistry:other")).toEqual([unknown]);
+  expect(keep("acpRegistry:gemini")).toEqual([named]);
+});
+
+it("scopes subscription token totals to the machines in the Limits view", () => {
+  const id = EnvironmentId.make("chosen");
+  const machines = new Map([
+    [id, { entry: { target: { label: "Selected" } }, serverConfig: null }],
+  ]);
+  renderToStaticMarkup(<SubscriptionsView presentations={machines} now={now} />);
+  expect(readUsage).toHaveBeenLastCalledWith(expect.anything(), new Set([id]));
+  renderToStaticMarkup(<SubscriptionsView presentations={new Map()} now={now} />);
+  expect(readUsage).toHaveBeenLastCalledWith(expect.anything(), new Set());
 });

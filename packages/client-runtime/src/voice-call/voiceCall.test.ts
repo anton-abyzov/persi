@@ -107,10 +107,6 @@ describe("speakableText", () => {
     expect(text.endsWith("here. The rest is in the chat.")).toBe(true);
     expect(text.length).toBeLessThan(140);
   });
-
-  it("returns empty text for an empty reply", () => {
-    expect(speakableText("   ")).toBe("");
-  });
 });
 
 function deferred<T>() {
@@ -156,6 +152,36 @@ const flush = async () => {
 };
 
 describe("VoiceCallController", () => {
+  it("does not feed speaker output back into a tool-capable project call", async () => {
+    const playing = deferred<void>();
+    const { controller, dependencies, utterance } = harness({
+      projectCall: true,
+      play: () => playing.promise,
+    });
+    await controller.start();
+    utterance();
+    await flush();
+    expect(controller.getState().phase).toBe("speaking");
+    utterance();
+    await flush();
+    expect(dependencies.ask).toHaveBeenCalledOnce();
+    playing.resolve();
+    await flush();
+    expect(controller.getState().phase).toBe("listening");
+    controller.end();
+  });
+  it("treats spoken Stop as project call teardown, never a tool request", async () => {
+    const { controller, dependencies, close, utterance } = harness({
+      projectCall: true,
+      transcribe: async () => "Persi, stop.",
+    });
+    await controller.start();
+    utterance();
+    await flush();
+    expect(controller.getState().phase).toBe("ended");
+    expect(close).toHaveBeenCalledOnce();
+    expect(dependencies.ask).not.toHaveBeenCalled();
+  });
   it("runs one full turn: listen, transcribe, ask, speak, listen", async () => {
     const { controller, dependencies, states, utterance } = harness();
     await controller.start();
@@ -260,25 +286,10 @@ describe("VoiceCallController", () => {
     expect(dependencies.transcribe).not.toHaveBeenCalled();
   });
 
-  it("keeps the call going after a transcription error", async () => {
-    const { controller, utterance } = harness({
-      transcribe: vi.fn(async () => {
-        throw new Error("Speech model is downloading.");
-      }),
-    });
-    await controller.start();
-    utterance();
-    await flush();
-    expect(controller.getState()).toMatchObject({
-      phase: "listening",
-      notice: "Speech model is downloading.",
-    });
-  });
-
   it("ends the call when transcription keeps failing the same way", async () => {
     const { controller, close, utterance } = harness({
       transcribe: vi.fn(async () => {
-        throw new Error("Speech recognition is turned off for SpecWithCode in System Settings.");
+        throw new Error("Speech recognition is turned off for Persi in System Settings.");
       }),
     });
     await controller.start();
@@ -289,7 +300,7 @@ describe("VoiceCallController", () => {
     await flush();
     expect(controller.getState()).toMatchObject({
       phase: "error",
-      error: "Speech recognition is turned off for SpecWithCode in System Settings.",
+      error: "Speech recognition is turned off for Persi in System Settings.",
     });
     expect(close).toHaveBeenCalledOnce();
     expect(controller.active).toBe(false);

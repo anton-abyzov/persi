@@ -1,4 +1,6 @@
+import { LIVE_AGENT_SETTINGS_LABEL } from "@specweave-studio/shared/liveAgent/names";
 import {
+  Fragment,
   useCallback,
   useEffect,
   useMemo,
@@ -10,10 +12,14 @@ import {
 import {
   ArchiveIcon,
   BlocksIcon,
-  BotIcon,
+  ChartColumnIcon,
+  PlugIcon,
+  ScrollTextIcon,
+  SlidersHorizontalIcon,
   createLucideIcon,
   CalendarClockIcon,
   GitBranchIcon,
+  GraduationCapIcon,
   HardDriveIcon,
   PanelsTopLeftIcon,
   KeyboardIcon,
@@ -25,12 +31,12 @@ import {
   MessageCircleIcon,
   MessagesSquareIcon,
   PaletteIcon,
+  PenLineIcon,
   PuzzleIcon,
   RefreshCwIcon,
   SearchIcon,
   Settings2Icon,
   ShieldCheckIcon,
-  SparklesIcon,
   SwatchBookIcon,
   UsersIcon,
   XIcon,
@@ -43,12 +49,17 @@ import { cn } from "~/lib/utils";
 import { readLocalApi } from "~/localApi";
 import { Button } from "../ui/button";
 import { Kbd } from "../ui/kbd";
+import { AskPersiMark } from "./AskPersiMark";
+import { PersiGlyph } from "../PersiGlyph";
 import {
   SidebarContent,
   SidebarGroup,
   SidebarMenu,
   SidebarMenuButton,
   SidebarMenuItem,
+  SidebarMenuSub,
+  SidebarMenuSubButton,
+  SidebarMenuSubItem,
   SidebarInput,
 } from "../ui/sidebar";
 import { scrollToSettingsTarget } from "./settingsLayout";
@@ -57,6 +68,7 @@ import {
   isSettingsOverviewVisible,
   settingsSearchDestination,
   SETTINGS_NAV_GROUPS,
+  SETTINGS_SECTION_LABELS,
   type SettingsPath,
   type SettingsSearchResult,
 } from "./settingsSearch";
@@ -65,7 +77,15 @@ import { validateSettingsScopeSearch } from "./settingsScope";
 import { useTx } from "../../i18n";
 import { Badge } from "../ui/badge";
 import { usePendingChromePeerCount } from "../chromePeerCount";
-import { settingsAreaEntry, settingsAreaForPath, settingsSearchablePages } from "./settingsAreas";
+import {
+  settingsAreaEntry,
+  settingsAreaForPath,
+  settingsAreaTabs,
+  settingsSearchablePages,
+  settingsTabForPath,
+  type SettingsArea,
+  type SettingsNavVisibility,
+} from "./settingsAreas";
 
 const SnapShotIcon = createLucideIcon("snap-shot", [
   [
@@ -79,24 +99,32 @@ const SnapShotIcon = createLucideIcon("snap-shot", [
   ["circle", { cx: "12", cy: "12", r: "1.5", key: "lens" }],
 ]);
 
+// Persi is a single-colour icon here so it takes the nav's icon colour like its neighbours.
+const PersiGlyphMono = (props: { className?: string }) => <PersiGlyph tone="mono" {...props} />;
+
+const JarvisIcon = (props: { className?: string }) => <AskPersiMark small {...props} />;
+
 const SETTINGS_SECTION_ICONS: Readonly<
   Record<SettingsPath, ComponentType<{ className?: string }>>
 > = {
-  "/settings/percy": SparklesIcon,
+  "/settings/percy": PersiGlyphMono,
   "/settings/threads": MessagesSquareIcon,
   "/settings/updates": RefreshCwIcon,
   "/settings/general": Settings2Icon,
   "/settings/privacy": ShieldCheckIcon,
-  "/settings/agents": BotIcon,
+  "/settings/agents": ScrollTextIcon,
   "/settings/appearance": PaletteIcon,
   "/settings/design-systems": SwatchBookIcon,
   "/settings/projects": PanelsTopLeftIcon,
-  "/settings/skills": SparklesIcon,
+  "/settings/skills": GraduationCapIcon,
   "/settings/keybindings": KeyboardIcon,
   "/settings/snap-shot": SnapShotIcon,
   "/settings/quick-ask": ZapIcon,
-  "/settings/providers": BotIcon,
+  "/settings/providers": PlugIcon,
   "/settings/models": LayersIcon,
+  "/settings/jarvis": JarvisIcon,
+  "/settings/model-defaults": SlidersHorizontalIcon,
+  "/settings/model-usage": ChartColumnIcon,
   "/settings/integrations": BlocksIcon,
   "/settings/scheduled-tasks": CalendarClockIcon,
   "/settings/source-control": GitBranchIcon,
@@ -104,6 +132,7 @@ const SETTINGS_SECTION_ICONS: Readonly<
   "/settings/mods": PuzzleIcon,
   "/settings/messaging": MessageCircleIcon,
   "/settings/google": MailIcon,
+  "/settings/writing-style": PenLineIcon,
   "/settings/connections": Link2Icon,
   "/settings/machines": LaptopIcon,
   "/settings/chrome": ChromeIcon,
@@ -112,12 +141,62 @@ const SETTINGS_SECTION_ICONS: Readonly<
 };
 
 const SETTINGS_AREA_ICONS: Readonly<Record<string, ComponentType<{ className?: string }>>> = {
-  Persi: SparklesIcon,
+  Persi: PersiGlyphMono,
   Machines: LaptopIcon,
-  Agents: BotIcon,
+  Models: LayersIcon,
+  [LIVE_AGENT_SETTINGS_LABEL]: JarvisIcon,
+  Providers: PlugIcon,
+  Instructions: ScrollTextIcon,
+  Integrations: BlocksIcon,
+  Skills: GraduationCapIcon,
+  Mods: PuzzleIcon,
   Projects: PanelsTopLeftIcon,
   App: Settings2Icon,
 };
+
+/**
+ * The open area's pages, listed under its sidebar entry on wide windows: the
+ * same pages as the tab row above the page, which shows only on narrow ones
+ * (1709).
+ */
+function SettingsAreaSideTabs(props: {
+  readonly area: SettingsArea;
+  readonly pathname: string;
+  readonly visibility: SettingsNavVisibility;
+  readonly onOpen: (to: SettingsPath) => void;
+  readonly pendingChromePeers: number;
+}) {
+  const tx = useTx();
+  const tabs = settingsAreaTabs(props.area, props.visibility);
+  if (tabs.length < 2) return null;
+  const current = settingsTabForPath(props.pathname);
+  return (
+    <SidebarMenuSub className="max-md:hidden" data-settings-area-side-tabs={props.area.label}>
+      {tabs.map((to) => (
+        <SidebarMenuSubItem key={to}>
+          <SidebarMenuSubButton
+            render={<button type="button" />}
+            isActive={to === current}
+            aria-current={to === current ? "page" : undefined}
+            data-settings-nav-item={to}
+            onClick={() => props.onOpen(to)}
+          >
+            <span>{tx(SETTINGS_SECTION_LABELS[to])}</span>
+            {to === "/settings/chrome" && props.pendingChromePeers > 0 ? (
+              <Badge
+                variant="warning"
+                className="ms-auto shrink-0"
+                aria-label={`${props.pendingChromePeers} Chrome access requests need an answer`}
+              >
+                {props.pendingChromePeers}
+              </Badge>
+            ) : null}
+          </SidebarMenuSubButton>
+        </SidebarMenuSubItem>
+      ))}
+    </SidebarMenuSub>
+  );
+}
 
 /** The clicked area wins until navigation settles, then the location decides. */
 export function isSettingsAreaActive(label: string, pathname: string, pendingArea: string | null) {
@@ -368,30 +447,60 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
             ) : (
               <nav aria-label={tx("Settings sections")} className="flex flex-col gap-1">
                 <SidebarMenu>
-                  {SETTINGS_NAV_GROUPS.map((area) => {
+                  {SETTINGS_NAV_GROUPS.map((area, index) => {
                     const Icon = SETTINGS_AREA_ICONS[area.label] ?? Settings2Icon;
                     const isActive = isSettingsAreaActive(area.label, pathname, pendingArea);
+                    const previous = SETTINGS_NAV_GROUPS[index - 1]?.heading;
+                    // A single-page area is the page itself; one with pages lists them under it.
+                    const onePage = settingsAreaTabs(area, visibility).length < 2;
                     return (
-                      <SidebarMenuItem key={area.label} data-settings-nav-group={area.label}>
-                        <SidebarMenuButton
-                          isActive={isActive}
-                          data-settings-nav-area={area.label}
-                          aria-current={isActive ? "page" : undefined}
-                          onClick={() => handleSectionClick(settingsAreaEntry(area, visibility))}
-                        >
-                          <Icon />
-                          <span className="truncate">{tx(area.label)}</span>
-                          {area.paths.includes("/settings/chrome") && pendingChromePeers > 0 ? (
-                            <Badge
-                              variant="warning"
-                              className="ms-auto shrink-0"
-                              aria-label={`${pendingChromePeers} Chrome access requests need an answer`}
-                            >
-                              {pendingChromePeers}
-                            </Badge>
+                      <Fragment key={area.label}>
+                        {area.heading !== undefined && previous !== area.heading ? (
+                          <li
+                            data-settings-nav-heading={area.heading}
+                            className="px-2 pt-3 pb-1 text-xs font-medium text-muted-foreground"
+                          >
+                            {tx(area.heading)}
+                          </li>
+                        ) : null}
+                        {area.heading === undefined && previous !== undefined ? (
+                          <li role="presentation" aria-hidden="true" className="h-2" />
+                        ) : null}
+                        <SidebarMenuItem data-settings-nav-group={area.label}>
+                          <SidebarMenuButton
+                            isActive={isActive}
+                            data-settings-nav-area={area.label}
+                            // A one-page area is that page's entry, so tour and tests find it the same way.
+                            {...(onePage
+                              ? { "data-settings-nav-item": settingsAreaEntry(area, visibility) }
+                              : {})}
+                            // With pages under it, the open page is the "page" and the area the current one.
+                            aria-current={isActive ? (onePage ? "page" : "true") : undefined}
+                            onClick={() => handleSectionClick(settingsAreaEntry(area, visibility))}
+                          >
+                            <Icon />
+                            <span className="truncate">{tx(area.label)}</span>
+                            {area.paths.includes("/settings/chrome") && pendingChromePeers > 0 ? (
+                              <Badge
+                                variant="warning"
+                                className="ms-auto shrink-0"
+                                aria-label={`${pendingChromePeers} Chrome access requests need an answer`}
+                              >
+                                {pendingChromePeers}
+                              </Badge>
+                            ) : null}
+                          </SidebarMenuButton>
+                          {isActive ? (
+                            <SettingsAreaSideTabs
+                              area={area}
+                              pathname={pathname}
+                              visibility={visibility}
+                              onOpen={handleSectionClick}
+                              pendingChromePeers={pendingChromePeers}
+                            />
                           ) : null}
-                        </SidebarMenuButton>
-                      </SidebarMenuItem>
+                        </SidebarMenuItem>
+                      </Fragment>
                     );
                   })}
                 </SidebarMenu>

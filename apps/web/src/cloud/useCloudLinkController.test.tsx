@@ -30,6 +30,12 @@ vi.mock("@clerk/react", () => ({
     userId: testState.userId,
   }),
 }));
+// This window has accepted whoever is signed in (2005, AC-05).
+vi.mock("./connectAccountClaim", () => ({
+  useClaimedConnectAccount: () => testState.userId,
+  isClaimedConnectAccount: (userId: string | null | undefined) =>
+    userId != null && userId === testState.userId,
+}));
 vi.mock("../components/ui/toast", () => ({ toastManager: { add: testState.toast } }));
 vi.mock("../state/relay", () => ({
   relayEnvironmentDiscovery: { refresh: testState.refreshDiscovery },
@@ -234,7 +240,7 @@ describe("useCloudLinkController", () => {
       expectNoMutations();
       expect(testState.toast).toHaveBeenCalledWith(
         expect.objectContaining({
-          description: expect.stringContaining("linked to another SpecWithCode Connect account"),
+          description: expect.stringContaining("linked to another Persi account"),
         }),
       );
     },

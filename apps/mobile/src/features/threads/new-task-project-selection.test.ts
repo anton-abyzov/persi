@@ -6,6 +6,7 @@ import {
 import { describe, expect, it } from "vite-plus/test";
 
 import type { EnvironmentProject } from "@specweave-studio/client-runtime/state/shell";
+import { scopedProjectKey } from "../../lib/scopedEntities";
 import type { HomeProjectScope } from "../home/homeThreadList";
 import {
   filterProjectScopes,
@@ -15,6 +16,7 @@ import {
   newTaskDestinationProjects,
   newTaskProjectUnavailableReason,
   resolveNewTaskEnvironment,
+  restoreDraftProjectContext,
   retainNewTaskProjectContext,
 } from "./new-task-project-selection";
 
@@ -172,14 +174,6 @@ describe("resolveDraftProjectSelection", () => {
     });
   });
 
-  it("selects one logical project even when it has multiple physical workspaces", () => {
-    const projects = [makeProject("studio"), makeProject("studio-2"), makeProject("studio-3")];
-    expect(resolveDraftProjectSelection(null, projects, [makeScope(projects)])).toEqual({
-      kind: "select",
-      project: projects[0],
-    });
-  });
-
   it("keeps a missing explicit project unavailable instead of adopting the sole active scope", () => {
     const billing = makeProject("billing");
     expect(
@@ -210,13 +204,6 @@ describe("filterProjectScopes", () => {
     expect(filterProjectScopes(scopes, "REMOTE-WORKSPACE")).toEqual([code]);
     expect(filterProjectScopes(scopes, "documentation")).toEqual([docs]);
     expect(filterProjectScopes(scopes, "missing-project")).toEqual([]);
-  });
-
-  it("preserves the whole logical project and preferred environment when a workspace matches", () => {
-    const matches = filterProjectScopes(scopes, "REMOTE-WORKSPACE");
-    expect(matches[0]).toBe(code);
-    expect(getProjectScopeSelectionTarget(matches[0]!, EnvironmentId.make("mac"))).toBe(mac);
-    expect(code.projects).toEqual([mac, server]);
   });
 });
 
@@ -351,5 +338,37 @@ describe("missing draft machine context", () => {
       environmentId: null,
       environmentLabel: "Environment",
     });
+  });
+});
+
+describe("restoreDraftProjectContext", () => {
+  const original = makeProject("app", "A", { title: "Original" });
+  const other = makeProject("app", "B");
+  const stamp = {
+    environmentId: original.environmentId,
+    projectId: original.id,
+    createdAt: original.createdAt,
+  };
+
+  it("reopens offline without borrowing an unrelated checkout and follows late hydration", () => {
+    const context = restoreDraftProjectContext(stamp, other);
+    expect(context).toMatchObject({ environmentId: "A", id: "app", workspaceRoot: null });
+    const key = scopedProjectKey(stamp.environmentId, stamp.projectId);
+    for (const projects of [[], [other], [other, original]]) {
+      const live = projects.find((p) => scopedProjectKey(p.environmentId, p.id) === key);
+      const selected = retainNewTaskProjectContext(key, live, context);
+      expect(selected).toBe(live ?? context);
+      const reason = newTaskProjectUnavailableReason(selected, () => undefined, !live);
+      if (live) expect(reason).toBeNull();
+      else expect(reason).toContain("no longer available");
+    }
+  });
+
+  it("keeps known metadata only for the exact identity and yields to an explicit switch", () => {
+    expect(restoreDraftProjectContext(stamp, original)).toBe(original);
+    const context = restoreDraftProjectContext(stamp, null);
+    const replacement = scopedProjectKey(other.environmentId, other.id);
+    expect(retainNewTaskProjectContext(replacement, undefined, context)).toBeNull();
+    expect(retainNewTaskProjectContext(replacement, other, context)).toBe(other);
   });
 });

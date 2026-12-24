@@ -64,10 +64,12 @@ final class WatchStore {
   @ObservationIgnored private var heardByPhone: String?
   /// The complication asked to talk before the iPhone had said to whom.
   @ObservationIgnored private var wantsTalk = false
-  /// How long a sent message may go without any sign of its run.
-  static let replyWait: Duration = .seconds(20)
-  /// How many times it looks again before leaving it to pushes (10 minutes).
-  static let replyLooks = 30
+  /// The person is looking: the app is in front and the wrist is raised.
+  /// Words already counting down to be sent wait for a tap once the wrist drops.
+  @ObservationIgnored var isInFront = true { didSet { if !isInFront { holdHeard() } } }
+  // First check still diagnoses a missing run at 20 s. Later safety
+  // checks let the phone's 25 s background window close between polls.
+  static let replyWaits: [Duration] = [.seconds(20), .seconds(40)] + Array(repeating: .seconds(60), count: 9)
 
   func findThreads(_ query: String) async -> WatchReply { await link.send(.findThreads(query)) }
 
@@ -108,7 +110,7 @@ final class WatchStore {
   }
 
   func refresh() async {
-    guard link.isReachable else { return }
+    guard WatchLiveConnection.active == nil, link.isReachable else { return }
     let revision = connectionRevision
     let reply = await link.send(.snapshot)
     guard revision == connectionRevision, link.isReachable else { return }
@@ -130,7 +132,15 @@ final class WatchStore {
     connectionRevision += 1
     isReachable = reachable
     phoneAnswered = false
+    WatchLiveConnection.active?.reachabilityChanged(reachable)
     guard reachable else { return }
+    if WatchLiveConnection.active != nil {
+      WatchLiveConnection.afterCall = { [weak self] in
+        guard let self, self.link.isReachable else { return }
+        self.reachabilityChanged(true)
+      }
+      return
+    }
     Task {
       await refresh()
       await sendPending()
@@ -247,12 +257,15 @@ final class WatchStore {
     Haptics.play(.heard)
     // Words the app respelled always wait for a tap: the person reads them first.
     guard settings.sendsAfterPause, !isStill, words == raw.trimmingCharacters(in: .whitespacesAndNewlines) else { return }
-    session.sendsAt = Date().addingTimeInterval(3)
     session.countdown = Task { [weak self, weak session] in
+      // With the wrist down nobody can read the words: they wait for a tap (1883).
+      guard await self?.comesToFront() == true, !Task.isCancelled, let shown = session, shown.state.phase == .heard else { return }
+      shown.sendsAt = Date().addingTimeInterval(3)
       try? await Task.sleep(for: Self.sendPause)
       // Only while the words are still on screen with their countdown.
       guard !Task.isCancelled, let self, let session, self.session === session,
-            session.state.phase == .heard, session.sendsAt != nil, self.settings.sendsAfterPause else { return }
+            session.state.phase == .heard, session.sendsAt != nil else { return }
+      guard self.settings.sendsAfterPause else { session.sendsAt = nil; return }
       await self.sendHeard()
     }
   }
@@ -347,8 +360,8 @@ final class WatchStore {
   private func watchForReply(in session: WatchSessionModel) {
     session.watcher?.cancel()
     session.watcher = Task { [weak self, weak session] in
-      for round in 0..<Self.replyLooks {
-        try? await Task.sleep(for: Self.replyWait)
+      for (round, delay) in Self.replyWaits.enumerated() {
+        try? await Task.sleep(for: delay)
         guard !Task.isCancelled, let self, let session, self.session === session, session.state.phase == .thinking else { return }
         let look = await self.link.send(.open(session.target))
         guard !Task.isCancelled, self.session === session else { return }
@@ -427,6 +440,12 @@ final class WatchStore {
     }
   }
 
+  private func canStartListening(_ session: WatchSessionModel, turn: Int) -> Bool {
+    self.session === session && session.listenTurn == turn
+      && session.state.phase != .listening && session.state.phase != .needsYou
+      && !session.isSending && session.state.conversation?.approval == nil
+  }
+
   private func startListening(_ session: WatchSessionModel) async {
     // One opening at a time: a second tap while the first waits for the microphone does nothing.
     guard session.state.phase != .listening, session.state.phase != .needsYou, !session.isSending, !opensMicrophone else { return }
@@ -434,16 +453,31 @@ final class WatchStore {
     defer { opensMicrophone = false }
     session.listenTurn += 1
     let turn = session.listenTurn
-    let opened = await recorder.start()
-    // Asking for the microphone took time: the chat may have closed, a request
-    // may have come, or another tap may have started over.
-    guard self.session === session, session.listenTurn == turn, session.state.conversation?.approval == nil else {
+    var refused = false
+    let opened = await recorder.start {
+      // Asked while the microphone is still closed. The permission question took
+      // time: the wrist may be down, the chat closed, or a request on screen (1883).
+      let wanted: Bool
+      if self.canStartListening(session, turn: turn) {
+        let inFront = await self.comesToFront()
+        wanted = inFront && self.canStartListening(session, turn: turn)
+      } else {
+        wanted = false
+      }
+      refused = !wanted
+      return wanted
+    }
+    if refused { return }
+    guard canStartListening(session, turn: turn) else {
       if self.session !== session || session.listenTurn == turn { recorder.cancel() }
       return
     }
     guard opened else {
       // No microphone here: the watch's own dictation takes over for this chat.
+      // When permission was refused, `wanted` did not run, so wait for the
+      // foreground before presenting Watch dictation (1907).
       recorder.cancel()
+      guard await comesToFront(), canStartListening(session, turn: turn) else { return }
       session.usesDictation = true
       session.listenRequests += 1
       return
@@ -494,7 +528,7 @@ final class WatchStore {
       session.state.stopListening()
       session.state.failed(reply.message ?? PhoneLinkCopy.noAnswer)
       // The iPhone cannot recognize speech at all: dictate on the watch from now on.
-      if [PhoneLinkCopy.noListening, PhoneLinkCopy.allowSpeech, WatchRecognition.timedOut].contains(reply.message ?? "") { session.usesDictation = true }
+      if [PhoneLinkCopy.noListening, PhoneLinkCopy.allowSpeech, PhoneLinkCopy.allowSpeechBeforePersi, WatchRecognition.timedOut].contains(reply.message ?? "") { session.usesDictation = true }
     }
   }
 
@@ -522,7 +556,7 @@ final class WatchStore {
     case let .speak(text, replyId):
       let spoken = SpokenText.forListening(text, answering: session?.state.said)
       // Nothing to read aloud (a reply that is all code): the turn is over.
-      if spoken.isEmpty { speechFinished(); return }
+      if spoken.isEmpty { speaker.stop(); speechFinished(); return }
       if let system = speaker as? SystemSpeaker, let session, let utterance = session.utteranceId,
          session.state.conversation?.replyUtteranceId == utterance, link.isReachable {
         let request = WatchReplyAudioRequest(target: session.target, replyId: replyId, utteranceId: utterance, question: session.state.said)
@@ -541,16 +575,28 @@ final class WatchStore {
   private func speechFinished() {
     guard let session else { return }
     session.state.speechFinished()
-    if settings.handsFree, session.state.phase == .ready { requestListening(session) }
+    // Background audio lets a reply finish with the wrist down; the
+    // microphone must not open there by itself (1883).
+    if settings.handsFree, isInFront, session.state.phase == .ready { requestListening(session) }
   }
 
   private func requestListening(_ session: WatchSessionModel) {
     guard listensByItself else { return }
-    if recordsVoice(session) {
-      Task { await startListening(session) }
-    } else {
-      session.listenRequests += 1
+    Task {
+      guard await comesToFront(), self.session === session, session.state.phase == .ready else { return }
+      if recordsVoice(session) {
+        await startListening(session)
+      } else {
+        session.listenRequests += 1
+      }
     }
+  }
+
+  /// Whether the person is looking. A launch or a permission question leaves
+  /// the app inactive for a moment, so this waits up to two seconds (1883).
+  private func comesToFront() async -> Bool {
+    for _ in 0..<20 where !isInFront && !Task.isCancelled { try? await Task.sleep(for: .milliseconds(100)) }
+    return isInFront
   }
 
   // MARK: Launch

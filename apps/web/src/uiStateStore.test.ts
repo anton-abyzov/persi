@@ -364,3 +364,43 @@ describe("uiStateStore persistence", () => {
     expect(persisted).not.toHaveProperty("threadPanelOpen");
   });
 });
+
+describe("a browser keeps each account's sidebar state apart (2005, AC-08)", () => {
+  afterEach(() => {
+    vi.resetModules();
+    vi.unstubAllGlobals();
+  });
+
+  async function loadAs(active: string, entries: Record<string, string> = {}) {
+    const localStorageStub = createLocalStorageStub();
+    for (const [key, value] of Object.entries(entries)) localStorageStub.setItem(key, value);
+    localStorageStub.setItem(
+      "specwithcode.accounts.v1",
+      JSON.stringify({ active, legacy: "first", accounts: [] }),
+    );
+    vi.stubGlobal("window", { localStorage: localStorageStub });
+    vi.stubGlobal("localStorage", localStorageStub);
+    vi.resetModules();
+    return { store: await import("./uiStateStore"), localStorageStub };
+  }
+
+  it("keeps the first account's state under today's name and gives another its own", async () => {
+    const firstState = JSON.stringify({ projectOrder: ["first-project"] });
+    const legacyState = JSON.stringify({ projectOrder: ["older-project"] });
+    const { store, localStorageStub } = await loadAs("second", {
+      "studio:ui-state:v1": firstState,
+      "studio:renderer-state:v8": legacyState,
+    });
+    expect(store.PERSISTED_STATE_KEY).toBe("studio:ui-state:v1:account:second");
+    // Nothing of the first account's shows here, from today's key or an older one.
+    expect(store.useUiStateStore.getState().projectOrder).toEqual([]);
+
+    store.persistState(makeUiState({ projectOrder: ["second-project"] }));
+    expect(localStorageStub.getItem("studio:ui-state:v1")).toBe(firstState);
+    expect(localStorageStub.getItem("studio:renderer-state:v8")).toBe(legacyState);
+
+    const first = await loadAs("first", { "studio:ui-state:v1": firstState });
+    expect(first.store.PERSISTED_STATE_KEY).toBe("studio:ui-state:v1");
+    expect(first.store.useUiStateStore.getState().projectOrder).toEqual(["first-project"]);
+  });
+});

@@ -12,22 +12,33 @@ import {
   type ThreadId,
   type ThreadIncrementProgress,
 } from "@specweave-studio/contracts";
+import {
+  attentionLeadThreadId,
+  type ProjectAttention,
+} from "@specweave-studio/client-runtime/state/projectAttention";
 import type { EnvironmentThreadShell } from "@specweave-studio/client-runtime/state/shell";
+import {
+  buildThreadDependencyGraph,
+  classifyCanonicalThreadStatus,
+  type CanonicalThreadState,
+} from "@specweave-studio/client-runtime/state/thread-status-engine";
 import { LaptopIcon, WifiOffIcon } from "lucide-react";
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
+import { useLifecycleNow } from "../../../hooks/useLifecycleNow";
 import { useEnvironments } from "../../../state/environments";
 import { useMachineIdentities } from "../../../studio/machineIdentity";
 import { useMachineNicknames } from "../../../studio/machineNickname";
 import { boardThreadWait, type BoardWait } from "../../../studio/boardNeedsYou";
 import { BOARD_CARD_THREADS, boardThreadOrder } from "../../../studio/projectBoardModel";
-import { projectThreadGroup, threadAttentionNote } from "../../../studio/projectWorkspaceModel";
+import { threadAttentionNote } from "../../../studio/projectWorkspaceModel";
 import {
   THREAD_TONE_LABELS,
   threadStatusWord,
   threadTone,
   type ThreadTone,
 } from "../../../studio/shellModel";
+import type { ListedDelegation } from "../../../studio/threadSubagents";
 import { threadLocation, type ThreadLocation } from "../../../studio/threadLocation";
 import {
   useHostDownNotes,
@@ -43,6 +54,10 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../../ui/tooltip";
 export interface BoardThread {
   readonly thread: EnvironmentThreadShell;
   readonly tone: ThreadTone;
+  /** Canonical status from the shared engine. */
+  readonly canonicalState?: CanonicalThreadState | undefined;
+  /** Optional recorded open-reason or failure detail for hover tooltips. */
+  readonly detail?: string | null | undefined;
   /** True when the Threads pane groups this thread in "Needs you". */
   readonly needsYou?: boolean;
   /** What it waits on the person for and how to resolve it; null when it waits for nothing. */
@@ -178,7 +193,11 @@ const BoardThreadPageLoader = memo(function BoardThreadPageLoader(props: {
 export function useBoardThreads(input: {
   readonly environmentId: EnvironmentId;
   readonly threads: ReadonlyArray<EnvironmentThreadShell>;
+  readonly allShells?: ReadonlyArray<EnvironmentThreadShell> | undefined;
   readonly machineLabels?: ReadonlyMap<string, string> | undefined;
+  readonly coordinatorIds?: ReadonlySet<string> | undefined;
+  readonly delegation?: ListedDelegation | undefined;
+  readonly attention?: ProjectAttention | undefined;
 }): {
   readonly byIncrement: ReadonlyMap<string, ReadonlyArray<BoardThread>>;
   /**
@@ -197,7 +216,8 @@ export function useBoardThreads(input: {
   readonly multiMachine: boolean;
   readonly loaders: ReactNode;
 } {
-  const { threads, machineLabels } = input;
+  const { threads, allShells, machineLabels, coordinatorIds, delegation, attention } = input;
+  const now = useLifecycleNow(allShells ?? threads);
   // The thread list is a new array on every update of any thread. A page whose
   // threads and newest change are the same keeps its object, so its loader rests.
   const held = useRef(new Map<string, BoardThreadPage>());
@@ -262,6 +282,18 @@ export function useBoardThreads(input: {
   const { environments } = useEnvironments();
   const nickname = useMachineNicknames();
   const identity = useMachineIdentities();
+  const delegationMap = useMemo(() => delegation?.(now), [delegation, now]);
+  const dependencies = useMemo(
+    () =>
+      buildThreadDependencyGraph({
+        roots: threads,
+        shells: allShells ?? threads,
+        coordinatorIds,
+        unreachable,
+        nowMs: now,
+      }),
+    [threads, allShells, coordinatorIds, unreachable, now],
+  );
   const joined = useMemo(() => {
     const labels = new Map<string, string>();
     for (const environment of environments)
@@ -275,6 +307,9 @@ export function useBoardThreads(input: {
     };
     const fullName = (id: string, fallbackLabel?: string | null) =>
       labels.get(id) ?? fallbackLabel ?? name(id);
+    const threadByKey = new Map<string, EnvironmentThreadShell>(
+      threads.map((item) => [`${item.environmentId}\u0000${item.id}`, item]),
+    );
     const grouped = new Map<string, BoardThread[]>();
     const machines = new Set<string>();
     for (const thread of threads) {
@@ -291,18 +326,44 @@ export function useBoardThreads(input: {
       if (!link) continue;
       const incrementId = link.incrementId;
       const offline = machine.state === "unknown";
+      const leadId = attentionLeadThreadId(thread);
+      const lead =
+        leadId === null ? undefined : threadByKey.get(`${thread.environmentId}\u0000${leadId}`);
+      const coordinatorThreadId = leadId !== null && coordinatorIds?.has(leadId) ? leadId : null;
+      const key = `${thread.environmentId}:${thread.id}`;
+      const attentionRoot = attention?.roots.find(
+        (root) =>
+          root.thread.id === thread.id && root.thread.environmentId === thread.environmentId,
+      );
+      const statusContext = {
+        lead,
+        coordinatorThreadId,
+        attentionRoot,
+        delegation: delegationMap?.get(key),
+        dependencies: dependencies.get(key),
+        nowMs: now,
+      };
+      const canonical = classifyCanonicalThreadStatus({
+        thread,
+        hostOffline: offline,
+        ...statusContext,
+      });
+      const needsYou = canonical.group === "Needs you";
       const held = grouped.get(incrementId) ?? [];
       held.push({
         thread,
-        tone: threadTone(thread, offline),
-        needsYou: projectThreadGroup(thread, offline) === "Needs you",
-        wait: boardThreadWait(thread, offline),
+        tone: threadTone(thread, offline, statusContext),
+        canonicalState: canonical.state,
+        detail: canonical.detail,
+        needsYou,
+        wait: needsYou ? boardThreadWait(thread, offline, { lead, coordinatorThreadId }) : null,
         status: threadStatusWord(
           thread,
           offline,
           reachStates.get(thread.environmentId),
           false,
           notes.get(thread.environmentId) ?? null,
+          statusContext,
         ),
         updatedAt: thread.updatedAt,
         machine,
@@ -319,12 +380,17 @@ export function useBoardThreads(input: {
       multiMachine: machines.size > 1 || (machineLabels?.size ?? 0) > 1,
     };
   }, [
+    attention,
+    coordinatorIds,
+    delegationMap,
+    dependencies,
     environments,
     identity,
     links,
     machineLabels,
     nickname,
     notes,
+    now,
     reachStates,
     threads,
     unreachable,
@@ -383,6 +449,36 @@ export function BoardMachineMark({
   );
 }
 
+const CANONICAL_BOARD_LABELS: Record<CanonicalThreadState, string> = {
+  needs_you: "Needs you",
+  working: "Working",
+  waiting: "Waiting",
+  failed: "Run failed",
+  stopped: "Stopped",
+  planned: "Planned",
+  paused: "Paused",
+  unknown: "Unknown",
+  finished: "Finished",
+  resolved: "Resolved",
+};
+
+/**
+ * Canonical status label for a board thread line. Uses the specific status word
+ * when available, otherwise falls back to the thread's canonical state so
+ * planned and unverified finished threads remain distinguishable and never
+ * regress to an opaque "Idle" label.
+ */
+export function boardThreadStatusLabel(
+  entry: Pick<BoardThread, "status" | "canonicalState" | "tone">,
+): string {
+  return (
+    entry.status ??
+    (entry.canonicalState
+      ? CANONICAL_BOARD_LABELS[entry.canonicalState]
+      : THREAD_TONE_LABELS[entry.tone])
+  );
+}
+
 /** A card's thread lines: each opens its thread. */
 export function BoardThreadLines({
   threads,
@@ -406,23 +502,32 @@ export function BoardThreadLines({
   return (
     <ul className="sws-board-threads" aria-label="Threads on this increment">
       {shown.map((entry) => {
+        const canonicalLabel = boardThreadStatusLabel(entry);
+        const visibleStatus =
+          entry.status ??
+          (entry.canonicalState && entry.canonicalState !== "resolved"
+            ? CANONICAL_BOARD_LABELS[entry.canonicalState]
+            : null);
         const statusDetail = (() => {
-          if (!entry.status) return THREAD_TONE_LABELS[entry.tone];
-          if (entry.status.startsWith("Answer needed")) {
+          const base = visibleStatus ?? canonicalLabel;
+          if (base.startsWith("Answer needed")) {
             const prompt = entry.thread.source?.pendingRuntimeRequest?.prompt
               ?.replace(/\s+/gu, " ")
               .trim();
-            return prompt ? `Answer needed · ${prompt}` : entry.status;
+            return prompt ? `Answer needed · ${prompt}` : base;
           }
-          if (entry.status.startsWith("Reply needed")) {
+          if (base.startsWith("Reply needed")) {
             const note = threadAttentionNote(entry.thread)?.trim();
-            return note ? `Reply needed · ${note}` : entry.status;
+            return note ? `Reply needed · ${note}` : base;
           }
-          if (entry.status.startsWith("Queue held")) {
+          if (base.startsWith("Queue held")) {
             const note = threadAttentionNote(entry.thread)?.trim();
-            return note ? `Queue held · ${note}` : entry.status;
+            return note ? `Queue held · ${note}` : base;
           }
-          return entry.status;
+          if (entry.detail && !base.includes(entry.detail)) {
+            return `${base} · ${entry.detail}`;
+          }
+          return base;
         })();
         const tooltipParts = [entry.thread.title, statusDetail];
         if (entry.boundTaskId) tooltipParts.push(`Task ${entry.boundTaskId}`);
@@ -443,7 +548,7 @@ export function BoardThreadLines({
                     type="button"
                     className="sws-board-thread"
                     data-tone={entry.tone}
-                    aria-label={`Open thread ${entry.thread.title}, ${THREAD_TONE_LABELS[entry.tone]}`}
+                    aria-label={`Open thread ${entry.thread.title}, ${canonicalLabel}`}
                     onClick={() => onOpen(entry.thread)}
                   />
                 }
@@ -462,7 +567,7 @@ export function BoardThreadLines({
                 onPickMachine={canPickMachine ? onPickMachine : undefined}
               />
             ) : null}
-            {entry.status ? (
+            {visibleStatus ? (
               <Tooltip>
                 <TooltipTrigger
                   render={
@@ -470,12 +575,12 @@ export function BoardThreadLines({
                       type="button"
                       className="sws-board-thread-status"
                       data-tone={entry.tone}
-                      aria-label={`Open thread ${entry.thread.title}: ${entry.status}`}
+                      aria-label={`Open thread ${entry.thread.title}: ${visibleStatus}`}
                       onClick={() => onOpen(entry.thread)}
                     />
                   }
                 >
-                  {entry.status}
+                  {visibleStatus}
                 </TooltipTrigger>
                 <TooltipPopup side="bottom">{tooltipText}</TooltipPopup>
               </Tooltip>

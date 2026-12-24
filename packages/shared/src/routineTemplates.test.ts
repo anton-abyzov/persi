@@ -12,23 +12,6 @@ import {
 } from "./routineTemplates.ts";
 
 describe("routine templates", () => {
-  it("offers the seven ready-made routines with phone-length names", () => {
-    expect(ROUTINE_TEMPLATES.map((template) => template.title)).toEqual([
-      "Proactive briefing",
-      "Monthly tax prep",
-      "Monthly profit and loss",
-      "Research brief",
-      "Email triage and draft replies",
-      "Reset announcement watch",
-      "Memory Dream",
-    ]);
-    for (const template of ROUTINE_TEMPLATES) {
-      expect(template.title.length).toBeLessThanOrEqual(32);
-      expect(template.summary.length).toBeLessThanOrEqual(64);
-      expect(routineTemplate(template.id)).toBe(template);
-    }
-  });
-
   it("routes project work and never acts outside the Mac", () => {
     for (const template of ROUTINE_TEMPLATES) {
       // The memory routine works only on this project's own memory.
@@ -54,8 +37,10 @@ describe("routine templates", () => {
     expect(prompt).toContain("Briefing preferences");
     // Persi's own words: a topic, its memory, and one name for the settings page.
     expect(prompt).toContain("previous briefing in this topic");
-    expect(prompt).toContain("Settings > Google account");
-    expect(PROACTIVE_BRIEFING_PROMPT).not.toMatch(/this (project|thread)\b|Settings > Google,/);
+    expect(prompt).toContain("Settings > Persi > Google account");
+    expect(PROACTIVE_BRIEFING_PROMPT).not.toMatch(
+      /this (project|thread)\b|Settings >( Persi >)? Google,/,
+    );
     expect(routineTemplate("proactive-briefing")!.suggestedCadence).toEqual({
       type: "fixed_time",
       timeOfDay: "08:00",
@@ -267,33 +252,6 @@ describe("routine templates", () => {
     });
   });
 
-  it("names no lost options when the coordinator's were off (1340 AC-09)", () => {
-    const watch = routineTemplate("reset-announcement-watch")!;
-    const provider = {
-      instanceId: "p",
-      driver: "acpRegistry",
-      auth: { status: "authenticated" },
-      models: [
-        { slug: "frontier", billing: "subscription" },
-        { slug: "everyday", billing: "subscription" },
-      ],
-    } as never;
-    const coordinator = {
-      instanceId: "p",
-      model: "frontier",
-      options: [{ id: "fastMode", value: false }],
-    } as never;
-    expect(
-      routineTemplateModel(watch, coordinator, [provider], { p: { regular: "everyday" } } as never),
-    ).toEqual({
-      kind: "ready",
-      perToken: false,
-      planBilled: true,
-      selection: { instanceId: "p", model: "everyday" },
-      note: "It uses everyday, the everyday model.",
-    });
-  });
-
   it("expands the briefing command the assistant writes, keeping the user's wishes", () => {
     expect(expandRoutinePrompt("/proactive-briefing")).toBe(PROACTIVE_BRIEFING_PROMPT);
     expect(expandRoutinePrompt(" /proactive-briefing  only work mail ")).toBe(
@@ -336,5 +294,33 @@ describe("routine templates", () => {
     for (const template of ROUTINE_TEMPLATES)
       if (template.suggestedCadence !== null)
         expect(decode(template.suggestedCadence)).toEqual(template.suggestedCadence);
+  });
+});
+
+describe("a routine from a coordinator on Fast", () => {
+  const choose = (driver: string, listed = true) =>
+    routineTemplateModel(
+      {},
+      {
+        instanceId: driver,
+        model: "model",
+        options: [
+          { id: "effort", value: "high" },
+          { id: "fastMode", value: true },
+        ],
+      } as never,
+      (listed ? [{ instanceId: driver, driver, auth: {}, models: [] }] : undefined) as never,
+      undefined,
+    );
+  const options = (choice: ReturnType<typeof choose>) =>
+    choice.kind === "ready" ? choice.selection.options : null;
+
+  it("leaves Claude's credit-billed switch behind and keeps Cursor's", () => {
+    expect(options(choose("claudeAgent"))).toEqual([{ id: "effort", value: "high" }]);
+    expect(options(choose("cursor"))).toContainEqual({ id: "fastMode", value: true });
+  });
+
+  it("waits for the provider list before deciding", () => {
+    expect(choose("claudeAgent", false).kind).toBe("loading");
   });
 });

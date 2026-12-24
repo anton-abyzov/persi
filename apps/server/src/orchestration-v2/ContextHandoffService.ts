@@ -1,6 +1,7 @@
 import {
   OrchestrationV2ContextHandoff,
   type OrchestrationV2TurnItem,
+  type OrchestrationV2AppThread,
   type OrchestrationV2Run,
   ProviderInstanceId,
   ProviderThreadId,
@@ -21,7 +22,10 @@ import {
   renderHistory,
   selectHistory,
 } from "./ContextHandoffBudget.ts";
+import { executedHistory } from "./handoffRunHistory.ts";
+import { handoffBrief } from "./handoffBrief.ts";
 import * as IdAllocator from "./IdAllocator.ts";
+import { isPersonalContinuationItem } from "./personalContinuationHistory.ts";
 
 export class ContextHandoffPrepareError extends Schema.TaggedError<ContextHandoffPrepareError>()(
   "ContextHandoffPrepareError",
@@ -43,6 +47,7 @@ export type ContextHandoffServiceV2Error = typeof ContextHandoffServiceV2Error.T
 
 export interface ContextHandoffServiceV2Shape {
   readonly prepareLegacyImport: (input: {
+    readonly continuationOrigin?: OrchestrationV2AppThread["continuationOrigin"];
     readonly threadId: ThreadId;
     readonly targetRunId: RunId;
     readonly toProviderThreadId: ProviderThreadId;
@@ -158,7 +163,7 @@ function makeLegacyImportSummary(items: ReadonlyArray<OrchestrationV2TurnItem>):
     }
   });
   const header =
-    "Imported conversation history from the previous SpecWithCode orchestrator. Use it as context; do not repeat it unless the user asks.";
+    "Imported conversation history from the previous Persi orchestrator. Use it as context; do not repeat it unless the user asks.";
   const maxChars = 32_000;
   const selected: Array<string> = [];
   let remaining = maxChars - header.length - 2;
@@ -240,6 +245,7 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
 
     const prepareLegacyImport = Effect.fn("orchestrationV2.contextHandoff.prepareLegacyImport")(
       function* (input: {
+        readonly continuationOrigin?: OrchestrationV2AppThread["continuationOrigin"];
         readonly threadId: ThreadId;
         readonly targetRunId: RunId;
         readonly toProviderThreadId: ProviderThreadId;
@@ -247,10 +253,14 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
         readonly items: ReadonlyArray<OrchestrationV2TurnItem>;
         readonly createdAt: DateTime.Utc;
       }) {
+        const personal = input.continuationOrigin === "personal_continuation";
+        const items = personal ? input.items.filter(isPersonalContinuationItem) : input.items;
         const handoffId = yield* idAllocator.allocate
           .contextHandoff({
             threadId: input.threadId,
-            fromProviderInstanceId: ProviderInstanceId.make("legacy"),
+            fromProviderInstanceId: ProviderInstanceId.make(
+              personal ? "personal-continuation" : "legacy",
+            ),
             toProviderInstanceId: input.toProviderInstanceId,
           })
           .pipe(
@@ -265,9 +275,13 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
                 }),
             ),
           );
-        const coverage = handoffCoverage({ ...input, coveredRunOrdinals: { from: 1, to: 1 } });
+        const coverage = handoffCoverage({
+          ...input,
+          items,
+          coveredRunOrdinals: { from: 1, to: 1 },
+        });
         const selected = selectHistory({
-          messages: input.items.flatMap((item) => {
+          messages: items.flatMap((item) => {
             const message = historicalMessage(item);
             return message === null ? [] : [message];
           }),
@@ -285,7 +299,9 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
           strategy: "manual_context",
           status: "ready",
           summaryMessageId: null,
-          summaryText: makeLegacyImportSummary(input.items),
+          summaryText: personal
+            ? renderHistory(selected.messages, selected.context)
+            : makeLegacyImportSummary(items),
           history: {
             messages: selected.messages,
             coverage,
@@ -452,22 +468,48 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
           ),
         );
       const runStatuses = new Map(input.runs?.map((run) => [run.id, run.status]));
-      const coverage = handoffCoverage(input);
-      const selected = selectHistory({
-        messages: input.items.flatMap((item) => {
-          const message = historicalMessage(item);
-          return message === null
-            ? []
-            : [
-                {
-                  ...message,
-                  ...(item.runId === null ? {} : { runStatus: runStatuses.get(item.runId) }),
-                },
-              ];
-        }),
-        coverage,
-        budget: tokenCap,
+      const recovery = handoffCoverage(input);
+      // User intent in the brief follows submission order. Deliver each conversation
+      // turn with its own outcome, in execution order, including queue jumps.
+      const order = new Map(
+        executedHistory(input.runs ?? [], input.targetRunId).map((run, i) => [run.id, i]),
+      );
+      const rank = (item: OrchestrationV2TurnItem) =>
+        item.runId === null ? -1 : (order.get(item.runId) ?? -1);
+      const chronological =
+        order.size > 1 ? input.items.toSorted((a, b) => rank(a) - rank(b)) : input.items;
+      const messages = chronological.flatMap((item) => {
+        const message = historicalMessage(item);
+        return message === null
+          ? []
+          : [
+              {
+                ...message,
+                ...(item.runId === null ? {} : { runStatus: runStatuses.get(item.runId) }),
+              },
+            ];
       });
+      const fit = (omitted: ReadonlySet<string>) => {
+        const brief = handoffBrief(
+          chronological,
+          input.strategy === "full_thread_summary",
+          omitted,
+        );
+        const coverage =
+          brief &&
+          Buffer.byteLength(brief) + Buffer.byteLength(recovery) < Math.min(3200, tokenCap / 2)
+            ? recovery + "\n" + brief
+            : recovery;
+        return { coverage, selected: selectHistory({ messages, coverage, budget: tokenCap }) };
+      };
+      const initial = fit(new Set());
+      // Refit only when a request was omitted. Excerpts share the same cap
+      // with the transcript and may never crowd out the recovery link.
+      const omitted = new Set(initial.selected.omittedItemIds);
+      const { coverage, selected } =
+        omitted.size > 0 && messages.some((m) => m.kind === "user_message" && omitted.has(m.itemId))
+          ? fit(omitted)
+          : initial;
       return {
         id: handoffId,
         transferId: input.transferId,

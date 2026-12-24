@@ -1,7 +1,7 @@
 import { SETTINGS_SEARCH_ITEMS, type SettingsPath } from "./settingsSearch";
 
 /**
- * Rows and sections that left Settings > General for their own areas
+ * Rows and sections that left Settings > App > General for their own areas
  * (increment 1685). A link written before the move, such as
  * `/settings/general#percy-shared`, opens the row on its new page.
  */
@@ -42,7 +42,7 @@ const MOVED_SECTIONS: Readonly<Record<string, SettingsPath>> = {
   "team-rules": "/settings/threads",
   "projects-and-threads": "/settings/threads",
   "personal-assistant": "/settings/percy",
-  "text-generation": "/settings/agents",
+  "text-generation": "/settings/model-defaults",
   "diagnostics-section": "/settings/updates",
 };
 

@@ -69,7 +69,7 @@ class LiveEngine(
     internal val http: MachineHttp = MachineHttp(),
     private val connector: WebSocketConnector = OkHttpWebSocketConnector(),
     internal val configuration: MachineConnection.Configuration = MachineConnection.Configuration(),
-    /** SpecWithCode Connect; null when the build has no Connect configuration. */
+    /** Persi; null when the build has no Connect configuration. */
     val connect: ConnectRuntime? = null,
     /** Handoffs dispatched and not confirmed; the app keeps them across restarts. */
     internal val handoffJournal: HandoffJournal = InMemoryHandoffJournal(),
@@ -483,7 +483,7 @@ class LiveEngine(
         val default = ReplyStyle.fromRaw(settings.responseStyle) ?: return null
         val capable = entry.config?.environment?.capabilities?.projectSettingsOverrideChanges == true
         val reason = when {
-            !capable -> "Update SpecWithCode on ${entry.label} to change this from the phone."
+            !capable -> "Update Persi on ${entry.label} to change this from the phone."
             !entry.online -> "${entry.label} is offline."
             !entry.settingsWritable -> "This phone's pairing with ${entry.label} can't change settings."
             else -> null
@@ -730,12 +730,34 @@ class LiveEngine(
         )
     }
 
+    /** The one pending republish for when a thread's state changes with time alone; see [scheduleStatusTimeChange]. */
+    private var statusTimeJob: Job? = null
+
+    /**
+     * Publishes again when the earliest snooze ends, receipt expires or turn can stall, so a
+     * quiet fleet's rows follow the clock as the desktop's do. Replaces any earlier wake-up;
+     * schedules nothing when no row changes with time.
+     */
+    private fun scheduleStatusTimeChange(now: Instant) {
+        statusTimeJob?.cancel()
+        statusTimeJob = null
+        val wake = summaryCache.nextWake(now) ?: return
+        val delayMs = (wake.toEpochMilli() - now.toEpochMilli()).coerceAtLeast(0)
+        statusTimeJob = scope.launch {
+            delay(delayMs)
+            statusTimeJob = null
+            publish()
+        }
+    }
+
     /** Rebuilds [AppState] from every machine. */
     internal fun publish() {
         if (!::model.isInitialized) return
         val entries = machines.values.toList()
         val aideEnabled = entries.any { (it.settings?.aideEnabled ?: it.cachedAideEnabled) == true }
         val nicknames = fleetNicknames
+        // Rows are judged by this clock, and the next wake-up is set against it.
+        val now = Instant.now()
         val output = ShellSummaries.build(
             entries.map {
                 ShellSummaries.Machine(
@@ -754,7 +776,9 @@ class LiveEngine(
             names = fleetNames,
             nicknames = nicknames,
             home = fleetHome,
+            now = now,
         )
+        scheduleStatusTimeChange(now)
         val enabled = entries.filter { it.record.enabled }
         val choices = entries.associate { it.environmentId to modelChoices(it.config) }.filterValues { it.isNotEmpty() }
         val summaries = entries.map { summary(it, nicknames) }
@@ -842,7 +866,7 @@ internal fun connectionErrorText(error: TransportException?, state: MachineConne
     return when (error) {
         is TransportException.TeamRules, is TransportException.NeedsRepair, is TransportException.AwaitingApproval -> null
         is TransportException.Unreachable ->
-            if (viaConnect) "The computer could not be reached through SpecWithCode Connect. Check that it is awake and online." else error.message
+            if (viaConnect) "The computer could not be reached through Persi. Check that it is awake and online." else error.message
         else -> error.message
     }
 }

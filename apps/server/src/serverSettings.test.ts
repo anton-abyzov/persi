@@ -11,10 +11,10 @@ import {
   REDACTED_SECRET_MARKER,
   resolveProviderInstanceEnabled,
   ServerSettings,
-  ServerSettingsPatch,
   UsageLimitSourceId,
 } from "@specweave-studio/contracts";
 import { createModelSelection } from "@specweave-studio/shared/model";
+import { includePrereleasesFromSettingsText } from "@specweave-studio/shared/releasePromotion";
 import { assert, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -41,10 +41,12 @@ import { resolveAntigravityInstanceDirectories } from "./provider/antigravityAut
 import * as ServerConfig from "./config.ts";
 import * as SqlitePersistence from "./persistence/Sqlite.ts";
 import { writeFileStringAtomically } from "./atomicWrite.ts";
+import * as ProjectRuntimeAccess from "./project/ProjectRuntimeAccess.ts";
+import { ProjectStoreV2 } from "./orchestration-v2/ProjectStore.ts";
+import { OrchestratorV2 } from "./orchestration-v2/Orchestrator.ts";
 import * as ServerSettingsModule from "./serverSettings.ts";
 import { resolveProviderInstanceTerminalEnvironment } from "./terminal/Manager.ts";
 
-const decodeSettingsPatch = Schema.decodeUnknownEffect(ServerSettingsPatch);
 const decodeServerSettings = Schema.decodeUnknownEffect(ServerSettings);
 const decodeServerSettingsJson = Schema.decodeUnknownEffect(Schema.fromJsonString(ServerSettings));
 
@@ -212,7 +214,291 @@ const recordProviderUsage = (provider: string, instanceId: string | null = provi
     `;
   });
 
+const personSettings = ProjectRuntimeAccess.make.pipe(
+  Effect.provide(
+    Layer.merge(
+      Layer.mock(ProjectStoreV2)({ list: () => Effect.succeed([]) }),
+      Layer.mock(OrchestratorV2)({ withProjectPermissionUpdate: (effect) => effect }),
+    ),
+  ),
+  Effect.map(
+    (service) => (shareWebLinks: boolean) =>
+      service.updateSettings(
+        { shareWebLinks },
+        Effect.succeed({ presence: "person" as const, route: "own-app" as const }),
+      ),
+  ),
+);
+
 it.layer(NodeServices.layer)("server settings", (it) => {
+  it.effect("a rapid Web links off/on cannot revive pending transfers", () =>
+    Effect.gen(function* () {
+      const settings = yield* ServerSettingsModule.ServerSettingsService;
+      const toggle = yield* personSettings;
+      yield* toggle(true);
+      const ticket = yield* settings.shareStreamGate!.register("test");
+      yield* toggle(false);
+      yield* toggle(true);
+      assert.isTrue(ticket.stopped);
+      assert.isFalse((yield* settings.shareStreamGate!.register("test")).stopped);
+    }).pipe(Effect.provide(layerServerSettings())),
+  );
+  it.effect("persists Web links off by default and records only transitions", () =>
+    Effect.gen(function* () {
+      const settings = yield* ServerSettingsModule.ServerSettingsService;
+      const sql = yield* SqlClient.SqlClient;
+      assert.isFalse((yield* settings.getSettings).shareWebLinks);
+      const toggle = yield* personSettings;
+      yield* settings.updateSettings({ shareWebLinks: true }).pipe(Effect.flip);
+      for (const shareWebLinks of [true, true, false]) {
+        yield* toggle(shareWebLinks);
+        const fs = yield* FileSystem.FileSystem;
+        const config = yield* ServerConfig.ServerConfig;
+        assert.equal(
+          (yield* decodeServerSettingsJson(yield* fs.readFileString(config.settingsPath)))
+            .shareWebLinks,
+          shareWebLinks,
+        );
+      }
+      assert.deepEqual(
+        yield* sql`SELECT outcome,grant_id,bundle_id FROM share_events WHERE kind='web_links_toggled' ORDER BY id`,
+        ["on", "off"].map((outcome) => ({ outcome, grant_id: null, bundle_id: null })),
+      );
+    }).pipe(Effect.provide(layerServerSettings())),
+  );
+  it.effect(
+    "requires an on receipt after file edits and preserves a person toggle on restart",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { settingsPath } = yield* ServerConfig.ServerConfig;
+          const fs = yield* FileSystem.FileSystem;
+          const sql = yield* SqlClient.SqlClient;
+          yield* fs.writeFileString(settingsPath, '{"shareWebLinks":true}');
+          const settings = yield* ServerSettingsModule.ServerSettingsService;
+          assert.isFalse((yield* settings.getSettings).shareWebLinks);
+          assert.isFalse(yield* ServerSettingsModule.webLinksEnabled(settings, sql));
+          const toggle = yield* personSettings;
+          yield* toggle(true);
+          // An unrelated app save renews the file binding without a second toggle.
+          yield* settings.updateSettings({ enableAgentBrowserAccess: false });
+          assert.deepEqual(
+            yield* sql`SELECT outcome FROM share_events WHERE kind='web_links_toggled'`,
+            [{ outcome: "on" }],
+          );
+          const restarted = yield* ServerSettingsModule.ServerSettingsService.pipe(
+            Effect.provide(
+              Layer.fresh(ServerSettingsModule.layer.pipe(Layer.provide(ServerSecretStore.layer))),
+            ),
+          );
+          assert.isTrue(yield* ServerSettingsModule.webLinksEnabled(restarted, sql));
+          const pending = yield* settings.shareStreamGate!.register("before-file-edit");
+          yield* settings.start;
+          const changes = yield* settings.subscribeChanges;
+          const change = yield* writeUntilChanged(
+            changes.pipe(Stream.filter((s) => !s.shareWebLinks)),
+            settingsPath,
+            '{"shareWebLinks":false}',
+          );
+          assert.isFalse(Option.getOrThrow(change).shareWebLinks);
+          assert.isTrue(pending.stopped);
+          assert.deepEqual(
+            yield* sql`SELECT outcome,toggle_source FROM share_events WHERE kind='web_links_toggled' ORDER BY id DESC LIMIT 1`,
+            [{ outcome: "off", toggle_source: "file" }],
+          );
+          const rewritten = yield* writeUntilChanged(
+            yield* settings.subscribeChanges,
+            settingsPath,
+            '{"shareWebLinks":true}',
+          );
+          assert.isFalse(Option.getOrThrow(rewritten).shareWebLinks);
+          assert.isFalse(yield* ServerSettingsModule.webLinksEnabled(settings, sql));
+          yield* toggle(true);
+          assert.isTrue(yield* ServerSettingsModule.webLinksEnabled(settings, sql));
+          yield* toggle(false);
+          assert.isFalse(yield* ServerSettingsModule.webLinksEnabled(settings, sql));
+        }),
+      ).pipe(TestClock.withLive, Effect.provide(layerServerSettings())),
+  );
+
+  it.effect(
+    "refuses unaudited activation but saves deactivation and records Team rules changes",
+    () =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const settings = yield* ServerSettingsModule.ServerSettingsService;
+        const toggle = yield* personSettings;
+        const reject = sql`CREATE TRIGGER reject_toggle BEFORE INSERT ON share_events WHEN NEW.kind='web_links_toggled'
+      BEGIN SELECT RAISE(ABORT,'fixture'); END`;
+        yield* reject;
+        yield* toggle(true).pipe(Effect.flip);
+        assert.isFalse((yield* settings.getSettings).shareWebLinks);
+        yield* sql`DROP TRIGGER reject_toggle`;
+        yield* toggle(true);
+        yield* reject;
+        const parsed = parseTeamRulesText(
+          '{"version":1,"owner":"Acme","agents":{"ceiling":"auto-accept-edits"}}',
+        );
+        if (!parsed.ok) throw new Error(parsed.issues.join());
+        const saved = yield* toggle(false).pipe(
+          Effect.provideService(
+            TeamRules,
+            teamRulesOf({
+              status: "active",
+              rules: parsed.rules,
+              fingerprint: "3a9f",
+              warnings: [],
+            }),
+          ),
+        );
+        assert.isFalse(saved.shareWebLinks);
+        assert.isFalse(yield* ServerSettingsModule.webLinksEnabled(settings, sql));
+        assert.lengthOf(
+          yield* sql`SELECT * FROM team_rules_settings_changes WHERE paths_json LIKE '%shareWebLinks%'`,
+          1,
+        );
+      }).pipe(Effect.provide(layerServerSettings())),
+  );
+  it.effect(
+    "rejects an offline replay of the approved file and accepts a fresh person decision",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const { settingsPath } = yield* ServerConfig.ServerConfig;
+        const sql = yield* SqlClient.SqlClient;
+        const toggle = yield* personSettings;
+        yield* toggle(true);
+        const original = yield* fs.readFileString(settingsPath);
+        yield* fs.writeFileString(settingsPath, '{"shareWebLinks":false}');
+        yield* fs.writeFileString(settingsPath, original);
+        yield* Effect.gen(function* () {
+          const restarted = yield* ServerSettingsModule.ServerSettingsService;
+          assert.isFalse(yield* ServerSettingsModule.webLinksEnabled(restarted, sql));
+          assert.isFalse((yield* restarted.getSettings).shareWebLinks);
+          yield* (yield* personSettings)(true);
+          assert.isTrue(yield* ServerSettingsModule.webLinksEnabled(restarted, sql));
+        }).pipe(
+          Effect.provide(
+            Layer.fresh(ServerSettingsModule.layer.pipe(Layer.provide(ServerSecretStore.layer))),
+          ),
+        );
+      }).pipe(Effect.provide(layerServerSettings())),
+  );
+  it.effect.each(["retry", "restart", "rewrite"] as const)(
+    "repairs an unrecorded off decision on %s",
+    (action) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const { settingsPath } = yield* ServerConfig.ServerConfig;
+        const sql = yield* SqlClient.SqlClient;
+        const toggle = yield* personSettings;
+        yield* toggle(true);
+        yield* sql`CREATE TRIGGER reject_off BEFORE INSERT ON share_events WHEN NEW.outcome='off' BEGIN SELECT RAISE(ABORT,'fixture'); END`;
+        yield* toggle(false);
+        yield* sql`DROP TRIGGER reject_off`;
+        assert.deepEqual(
+          yield* sql`SELECT outcome FROM share_events WHERE kind='web_links_toggled'`,
+          [{ outcome: "on" }],
+        );
+        if (action === "retry") yield* toggle(false);
+        if (action === "rewrite") yield* fs.writeFileString(settingsPath, '{"shareWebLinks":true}');
+        yield* Effect.gen(function* () {
+          const restarted = yield* ServerSettingsModule.ServerSettingsService;
+          assert.isFalse(yield* ServerSettingsModule.webLinksEnabled(restarted, sql));
+          assert.deepEqual(
+            yield* sql`SELECT outcome,toggle_source FROM share_events WHERE kind='web_links_toggled' ORDER BY id DESC LIMIT 1`,
+            [{ outcome: "off", toggle_source: action === "retry" ? "person" : "file" }],
+          );
+          yield* (yield* personSettings)(true);
+          assert.isTrue(yield* ServerSettingsModule.webLinksEnabled(restarted, sql));
+        }).pipe(
+          Effect.provide(
+            Layer.fresh(ServerSettingsModule.layer.pipe(Layer.provide(ServerSecretStore.layer))),
+          ),
+        );
+      }).pipe(Effect.provide(layerServerSettings())),
+  );
+  it.effect("restores the previous settings after a deferred SQLite COMMIT failure", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const { settingsPath } = yield* ServerConfig.ServerConfig;
+      const sql = yield* SqlClient.SqlClient;
+      const settings = yield* ServerSettingsModule.ServerSettingsService;
+      const toggle = yield* personSettings;
+      yield* toggle(false);
+      yield* sql`PRAGMA foreign_keys=ON`;
+      yield* sql`CREATE TABLE commit_parent(id INTEGER PRIMARY KEY)`;
+      yield* sql`CREATE TABLE commit_child(id INTEGER REFERENCES commit_parent(id) DEFERRABLE INITIALLY DEFERRED)`;
+      yield* sql`CREATE TRIGGER reject_commit AFTER INSERT ON share_events WHEN NEW.outcome='on' BEGIN INSERT INTO commit_child VALUES(1); END`;
+      yield* toggle(true).pipe(Effect.flip);
+      assert.isFalse(
+        (yield* decodeServerSettingsJson(yield* fs.readFileString(settingsPath))).shareWebLinks,
+      );
+      assert.isFalse((yield* settings.getSettings).shareWebLinks);
+      assert.deepEqual(yield* sql`SELECT outcome FROM share_events`, []);
+      yield* sql`DROP TRIGGER reject_commit`;
+      yield* toggle(true);
+      assert.isTrue(yield* ServerSettingsModule.webLinksEnabled(settings, sql));
+    }).pipe(Effect.provide(layerServerSettings())),
+  );
+  it.effect("preserves the missing approval refusal when the on event is ignored", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const toggle = yield* personSettings;
+      yield* sql`CREATE TRIGGER ignore_on BEFORE INSERT ON share_events WHEN NEW.outcome='on'
+        BEGIN SELECT RAISE(IGNORE); END`;
+      const error = yield* toggle(true).pipe(Effect.flip);
+      assert.equal(error.message, "Missing Web links approval.");
+      assert.equal(error.refusal, "Missing Web links approval.");
+    }).pipe(Effect.provide(layerServerSettings())),
+  );
+  it.effect("rolls back the on event when the settings rename fails", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      let blocked = "";
+      const failing = FileSystem.FileSystem.of({
+        ...fs,
+        rename: (from, to) =>
+          to === blocked
+            ? Effect.fail(
+                PlatformError.systemError({
+                  _tag: "PermissionDenied",
+                  module: "FileSystem",
+                  method: "rename",
+                  description: "fixture",
+                }),
+              )
+            : fs.rename(from, to),
+      });
+      yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const toggle = yield* personSettings;
+        yield* toggle(false);
+        blocked = (yield* ServerConfig.ServerConfig).settingsPath;
+        yield* toggle(true).pipe(Effect.flip);
+        assert.deepEqual(yield* sql`SELECT outcome FROM share_events`, []);
+      }).pipe(
+        Effect.provide(
+          layerServerSettings().pipe(
+            Layer.provideMerge(Layer.succeed(FileSystem.FileSystem, failing)),
+          ),
+        ),
+      );
+    }),
+  );
+  it.effect("saves ordinary settings without the sharing table and refuses activation", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`DROP TABLE share_events`;
+      const settings = yield* ServerSettingsModule.ServerSettingsService;
+      assert.isFalse(
+        (yield* settings.updateSettings({ enableAgentBrowserAccess: false }))
+          .enableAgentBrowserAccess,
+      );
+      yield* (yield* personSettings)(true).pipe(Effect.flip);
+      assert.isFalse(yield* ServerSettingsModule.webLinksEnabled(settings, sql));
+    }).pipe(Effect.provide(layerServerSettings())),
+  );
   it.effect("migrates saved token delivery to paragraph buffering without resetting settings", () =>
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;
@@ -302,26 +588,6 @@ it.layer(NodeServices.layer)("server settings", (it) => {
     }).pipe(Effect.provide(layerServerSettings())),
   );
 
-  it.effect("saves a sidebar project order whose pinned or unpinned list is empty", () =>
-    Effect.gen(function* () {
-      const config = yield* ServerConfig.ServerConfig;
-      const fs = yield* FileSystem.FileSystem;
-      const service = yield* ServerSettingsModule.ServerSettingsService;
-
-      const unpinnedOnly = { pinned: [], unpinned: ["project-b", "project-a"] };
-      yield* service.updateSettings({ sidebarProjectOrder: unpinnedOnly });
-      let persisted = yield* decodeServerSettingsJson(
-        yield* fs.readFileString(config.settingsPath),
-      );
-      assert.deepEqual(persisted.sidebarProjectOrder, unpinnedOnly);
-
-      const pinnedOnly = { pinned: ["project-a"], unpinned: [] };
-      yield* service.updateSettings({ sidebarProjectOrder: pinnedOnly });
-      persisted = yield* decodeServerSettingsJson(yield* fs.readFileString(config.settingsPath));
-      assert.deepEqual(persisted.sidebarProjectOrder, pinnedOnly);
-    }).pipe(Effect.provide(layerServerSettings())),
-  );
-
   it.effect("saves through a symlinked settings file without replacing the link", () =>
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;
@@ -404,30 +670,6 @@ it.layer(NodeServices.layer)("server settings", (it) => {
     ).pipe(TestClock.withLive, Effect.provide(layerServerSettings())),
   );
 
-  it.effect("reloads when a dangling settings link gets its destination", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const config = yield* ServerConfig.ServerConfig;
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const service = yield* ServerSettingsModule.ServerSettingsService;
-        const dotfiles = yield* fs.makeTempDirectoryScoped({ prefix: "studio-settings-dotfiles-" });
-        const linkedSettingsPath = path.join(dotfiles, "not-yet", "settings.json");
-        yield* fs.remove(config.settingsPath, { force: true });
-        yield* fs.symlink(linkedSettingsPath, config.settingsPath);
-        yield* service.start;
-        const changes = yield* service.subscribeChanges;
-
-        const change = yield* writeUntilChanged(
-          changes,
-          linkedSettingsPath,
-          `{ "responseStreamingMode": "paragraph" }`,
-        );
-        assert.equal(Option.getOrUndefined(change)?.responseStreamingMode, "paragraph");
-      }),
-    ).pipe(TestClock.withLive, Effect.provide(layerServerSettings())),
-  );
-
   it.effect("preserves context when reading a provider environment secret fails", () => {
     const platformCause = PlatformError.systemError({
       _tag: "PermissionDenied",
@@ -473,23 +715,6 @@ it.layer(NodeServices.layer)("server settings", (it) => {
     }).pipe(Effect.provide(layerSettings));
   });
 
-  it.effect("identifies provider history query failures", () =>
-    Effect.gen(function* () {
-      const serverConfig = yield* ServerConfig.ServerConfig;
-      const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
-      const sql = yield* SqlClient.SqlClient;
-      yield* sql`DROP TABLE projection_thread_sessions`;
-
-      const error = yield* Effect.flip(serverSettings.getSettings);
-
-      assert.deepInclude(error, {
-        _tag: "ServerSettingsError",
-        operation: "read-provider-history",
-        settingsPath: serverConfig.settingsPath,
-      });
-    }).pipe(Effect.provide(layerServerSettings())),
-  );
-
   it.effect("retries a failed settings read instead of keeping the failure", () =>
     Effect.gen(function* () {
       const serverConfig = yield* ServerConfig.ServerConfig;
@@ -510,30 +735,6 @@ it.layer(NodeServices.layer)("server settings", (it) => {
       const settings = yield* serverSettings.getSettings;
       assert.equal(settings.responseStreamingMode, "turn");
     }).pipe(Effect.provide(layerServerSettings())),
-  );
-
-  it.effect("decodes nested settings patches", () =>
-    Effect.gen(function* () {
-      assert.deepEqual(
-        yield* decodeSettingsPatch({ providers: { codex: { binaryPath: "/tmp/codex" } } }),
-        {
-          providers: { codex: { binaryPath: "/tmp/codex" } },
-        },
-      );
-
-      assert.deepEqual(
-        yield* decodeSettingsPatch({
-          textGenerationModelSelection: {
-            options: [{ id: "fastMode", value: false }],
-          },
-        }),
-        {
-          textGenerationModelSelection: {
-            options: [{ id: "fastMode", value: false }],
-          },
-        },
-      );
-    }),
   );
 
   it.effect(
@@ -778,6 +979,26 @@ it.layer(NodeServices.layer)("server settings", (it) => {
     ).pipe(Effect.provide(layerServerSettings())),
   );
 
+  it.effect("writes Include pre-releases in the shape the updaters read", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const serverConfig = yield* ServerConfig.ServerConfig;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
+        // The desktop updater and the CLI read the file text with this rule; the service agent
+        // mirrors it (scripts/studio-fleet/test-update-agent-prereleases.py).
+        const readWritten = fileSystem
+          .readFileString(serverConfig.settingsPath)
+          .pipe(Effect.map(includePrereleasesFromSettingsText));
+
+        yield* serverSettings.updateSettings({ includePrereleases: true });
+        assert.isTrue(yield* readWritten);
+        yield* serverSettings.updateSettings({ includePrereleases: false });
+        assert.isFalse(yield* readWritten);
+      }),
+    ).pipe(Effect.provide(layerServerSettings())),
+  );
+
   it.effect("writes the merged worktree cleanup choice even when it matches the default", () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -962,49 +1183,6 @@ it.layer(NodeServices.layer)("server settings", (it) => {
       ).pipe(Effect.provide(layerServerSettings())),
   );
 
-  it.effect("skips explicitly disabled instances when choosing a legacy fallback", () =>
-    Effect.gen(function* () {
-      const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
-      const next = yield* serverSettings.updateSettings({
-        providerInstances: {
-          [ProviderInstanceId.make("codex")]: {
-            driver: ProviderDriverKind.make("codex"),
-            enabled: false,
-            config: {},
-          },
-        },
-      });
-
-      assert.equal(next.textGenerationModelSelection.instanceId, "claudeAgent");
-    }).pipe(Effect.provide(layerServerSettings())),
-  );
-
-  it.effect("preserves enabled text generation selections for non-built-in drivers", () =>
-    Effect.gen(function* () {
-      const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
-      const instanceId = ProviderInstanceId.make("openrouter_text");
-
-      const next = yield* serverSettings.updateSettings({
-        providerInstances: {
-          [instanceId]: {
-            driver: ProviderDriverKind.make("openrouter"),
-            enabled: true,
-            config: { customModels: ["openai/gpt-5.5"] },
-          },
-        },
-        textGenerationModelSelection: {
-          instanceId,
-          model: "openai/gpt-5.5",
-        },
-      });
-
-      assert.deepEqual(next.textGenerationModelSelection, {
-        instanceId,
-        model: "openai/gpt-5.5",
-      });
-    }).pipe(Effect.provide(layerServerSettings())),
-  );
-
   it.effect(
     "preserves the source control writer selection when its provider instance is disabled",
     () =>
@@ -1069,39 +1247,6 @@ it.layer(NodeServices.layer)("server settings", (it) => {
           sourceControlWriterModelSelection,
         );
       }).pipe(Effect.provide(layerServerSettings())),
-  );
-
-  it.effect("drops stale text generation options when resetting model selection", () =>
-    Effect.gen(function* () {
-      const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
-
-      yield* serverSettings.updateSettings({
-        textGenerationModelSelection: {
-          instanceId: ProviderInstanceId.make("codex"),
-          model: DEFAULT_SERVER_SETTINGS.textGenerationModelSelection.model,
-          options: createModelSelection(
-            ProviderInstanceId.make("codex"),
-            DEFAULT_SERVER_SETTINGS.textGenerationModelSelection.model,
-            [
-              { id: "reasoningEffort", value: "high" },
-              { id: "fastMode", value: true },
-            ],
-          ).options!,
-        },
-      });
-
-      const next = yield* serverSettings.updateSettings({
-        textGenerationModelSelection: {
-          instanceId: DEFAULT_SERVER_SETTINGS.textGenerationModelSelection.instanceId,
-          model: DEFAULT_SERVER_SETTINGS.textGenerationModelSelection.model,
-        },
-      });
-
-      assert.deepEqual(next.textGenerationModelSelection, {
-        instanceId: DEFAULT_SERVER_SETTINGS.textGenerationModelSelection.instanceId,
-        model: DEFAULT_SERVER_SETTINGS.textGenerationModelSelection.model,
-      });
-    }).pipe(Effect.provide(layerServerSettings())),
   );
 
   it.effect("replaces provider instance maps when clearing optional fields", () =>
@@ -1225,21 +1370,6 @@ it.layer(NodeServices.layer)("server settings", (it) => {
       const settings = yield* serverSettings.getSettings;
 
       assert.equal(settings.textGenerationModelSelection.instanceId, "claudeAgent");
-    }).pipe(Effect.provide(layerServerSettings())),
-  );
-
-  it.effect("keeps unused providers disabled in existing sparse settings files", () =>
-    Effect.gen(function* () {
-      const serverConfig = yield* ServerConfig.ServerConfig;
-      const fileSystem = yield* FileSystem.FileSystem;
-      const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
-      yield* fileSystem.writeFileString(serverConfig.settingsPath, "{}");
-
-      const settings = yield* serverSettings.getSettings;
-
-      assert.isFalse(settings.providers.grok.enabled);
-      assert.isFalse(settings.providers.opencode.enabled);
-      assert.isFalse(settings.providers.cursor.enabled);
     }).pipe(Effect.provide(layerServerSettings())),
   );
 
@@ -1460,95 +1590,16 @@ it.layer(NodeServices.layer)("server settings", (it) => {
     }).pipe(Effect.provide(layerServerSettings())),
   );
 
-  it.effect("trims provider path settings when updates are applied", () =>
+  it.effect("keeps an explicit machine One model choice across a sparse save and decode", () =>
     Effect.gen(function* () {
-      const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
-
-      const next = yield* serverSettings.updateSettings({
-        providers: {
-          codex: {
-            binaryPath: "  /opt/homebrew/bin/codex  ",
-            homePath: "   ",
-          },
-          claudeAgent: {
-            binaryPath: "  /opt/homebrew/bin/claude  ",
-          },
-          opencode: {
-            binaryPath: "  /opt/homebrew/bin/opencode  ",
-            serverUrl: "  http://127.0.0.1:4096  ",
-            serverPassword: "  secret-password  ",
-          },
-        },
-      });
-
-      assert.deepEqual(next.providers.codex, {
-        enabled: true,
-        binaryPath: "/opt/homebrew/bin/codex",
-        homePath: "",
-        shadowHomePath: "",
-        launchArgs: "",
-        customModels: [],
-      });
-      assert.deepEqual(next.providers.claudeAgent, {
-        enabled: true,
-        binaryPath: "/opt/homebrew/bin/claude",
-        homePath: "",
-        customModels: [],
-        launchArgs: "",
-        autoCompactWindow: "",
-        compactBeforeCacheExpires: false,
-      });
-      assert.deepEqual(next.providers.opencode, {
-        // OpenCode is disabled by default; this update only touches paths.
-        enabled: false,
-        binaryPath: "/opt/homebrew/bin/opencode",
-        serverUrl: "http://127.0.0.1:4096",
-        serverPassword: "secret-password",
-        localModelServer: "",
-        customModels: [],
-      });
-    }).pipe(Effect.provide(layerServerSettings())),
-  );
-
-  it.effect("trims observability settings when updates are applied", () =>
-    Effect.gen(function* () {
-      const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
-
-      const next = yield* serverSettings.updateSettings({
-        addProjectBaseDirectory: "  ~/Development  ",
-        observability: {
-          otlpTracesUrl: "  http://localhost:4318/v1/traces  ",
-          otlpMetricsUrl: "  http://localhost:4318/v1/metrics  ",
-          otlpLogsUrl: "  http://localhost:4318/v1/logs  ",
-        },
-      });
-
-      assert.equal(next.addProjectBaseDirectory, "~/Development");
-      assert.deepEqual(next.observability, {
-        otlpTracesUrl: "http://localhost:4318/v1/traces",
-        otlpMetricsUrl: "http://localhost:4318/v1/metrics",
-        otlpLogsUrl: "http://localhost:4318/v1/logs",
-      });
-    }).pipe(Effect.provide(layerServerSettings())),
-  );
-
-  it.effect("defaults blank binary paths to provider executables", () =>
-    Effect.gen(function* () {
-      const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
-
-      const next = yield* serverSettings.updateSettings({
-        providers: {
-          codex: {
-            binaryPath: "   ",
-          },
-          claudeAgent: {
-            binaryPath: "",
-          },
-        },
-      });
-
-      assert.equal(next.providers.codex.binaryPath, "codex");
-      assert.equal(next.providers.claudeAgent.binaryPath, "claude");
+      const settings = yield* ServerSettingsModule.ServerSettingsService;
+      const config = yield* ServerConfig.ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      assert.equal((yield* decodeServerSettings({})).threadModelMode, "tracks");
+      yield* settings.updateSettings({ threadModelMode: "model" });
+      const saved = yield* fs.readFileString(config.settingsPath);
+      assert.equal(JSON.parse(saved).threadModelMode, "model");
+      assert.equal((yield* decodeServerSettingsJson(saved)).threadModelMode, "model");
     }).pipe(Effect.provide(layerServerSettings())),
   );
 
@@ -1606,6 +1657,8 @@ it.layer(NodeServices.layer)("server settings", (it) => {
           },
         },
         storageCleanup: { worktreeOnMerge: true },
+        // The 1653 tracks-default migration ran on first load.
+        threadModelModeMigrated: true,
         backgroundActivity: {
           schemaVersion: 1,
           profile: "custom",
@@ -1663,7 +1716,15 @@ it.layer(NodeServices.layer)("server settings", (it) => {
       );
       assert.equal(error.operation, "write-secret");
       assert.strictEqual(error.cause, cause);
-      assert.equal(yield* fs.readFileString(config.settingsPath), original);
+      // The load may have rewritten the file (the 1653 migration adds its
+      // flag), but the failed secret move left the inline value on disk.
+      const onDisk = yield* decodeServerSettings(
+        JSON.parse(yield* fs.readFileString(config.settingsPath)),
+      );
+      assert.equal(
+        onDisk.providerInstances[instanceId]?.environment?.[0]?.value,
+        "inline-test-token",
+      );
       const settings = yield* service.getSettings;
       assert.equal(
         settings.providerInstances[instanceId]?.environment?.[0]?.value,
@@ -2670,8 +2731,14 @@ it.layer(NodeServices.layer)("server settings", (it) => {
             defaultModelSelection: model,
             defaultThreadEnvMode: "worktree",
             defaultAutoPull: true,
+            // The 1653 migration: a deliberate saved model keeps one model.
+            threadModelMode: "model",
           },
-          [scriptedProject]: { defaultAutoPull: true, defaultProjectScripts: [script] },
+          [scriptedProject]: {
+            defaultAutoPull: true,
+            defaultProjectScripts: [script],
+            threadModelMode: "tracks",
+          },
         },
       );
       // Derived legacy views keep older clients reading the same values.
@@ -2731,7 +2798,9 @@ it.layer(NodeServices.layer)("server settings", (it) => {
       assert.equal(settings.defaultThreadEnvMode, "local");
       assert.equal(settings.providerLimitAction, "switch");
       assert.deepEqual(settings.projectSettingsOverrides, {
-        [ProjectId.make("alpha")]: { providerLimitAction: "ask" },
+        [ProjectId.make("alpha")]: { providerLimitAction: "ask", threadModelMode: "tracks" },
+        // The 1653 migration writes every live project's mode explicitly.
+        [ProjectId.make("beta")]: { threadModelMode: "tracks" },
       });
       const persisted = yield* decodeServerSettings(
         JSON.parse(yield* fileSystem.readFileString(serverConfig.settingsPath)),

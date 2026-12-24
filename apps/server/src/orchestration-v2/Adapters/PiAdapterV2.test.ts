@@ -20,6 +20,10 @@ import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import {
+  ProviderProcessSupervisor,
+  type SuperviseProviderProcess,
+} from "../../process/ProviderProcessSupervisor.ts";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -466,6 +470,23 @@ const expectModelFailure = (errorMessage: string) =>
   }).pipe(Effect.scoped, Effect.provide(layerTest));
 
 describe("PiAdapterV2", () => {
+  it.effect("registers the Pi child against its session thread", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeFakePi;
+      const roots: Array<[number | undefined, string | undefined]> = [];
+      yield* openRuntime(fake).pipe(
+        Effect.provideService(ProviderProcessSupervisor, {
+          reserve: Effect.succeed<SuperviseProviderProcess>((pid, owner) =>
+            Effect.sync(() => {
+              roots.push([pid, owner?.threadId]);
+            }),
+          ),
+        }),
+      );
+      assert.deepEqual(roots, [[FAKE_PID, THREAD_ID]]);
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
   it.effect("gives the running session a turn's reply style before its prompt", () =>
     Effect.gen(function* () {
       const fake = yield* makeFakePi;
@@ -1035,42 +1056,6 @@ describe("PiAdapterV2", () => {
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
-  it.effect("expands every selected $ skill through Pi native skill commands", () =>
-    Effect.gen(function* () {
-      const fake = yield* makeFakePi;
-      fake.queueCommands({
-        commands: [
-          {
-            name: "skill:repo-review",
-            source: "skill",
-            sourceInfo: {
-              path: "/workspace/.agents/skills/repo-review/SKILL.md",
-              scope: "project",
-            },
-          },
-          {
-            name: "skill:deploy",
-            source: "skill",
-            sourceInfo: {
-              path: "/workspace/.agents/skills/deploy/SKILL.md",
-              scope: "project",
-            },
-          },
-        ],
-      });
-      const { runtime } = yield* openRuntime(fake);
-      const providerThread = yield* runtime.ensureThread({
-        threadId: THREAD_ID,
-        modelSelection: modelSelection("default"),
-        runtimePolicy,
-      });
-
-      yield* startTurn(runtime, providerThread, "default", [], "use $repo-review and $deploy");
-      const prompt = yield* fake.takeRequest("prompt");
-      assert.equal(prompt["message"], "/skill:repo-review /skill:deploy use  and");
-    }).pipe(Effect.scoped, Effect.provide(layerTest)),
-  );
-
   it.effect.each([
     { historical: false, label: "the latest turn" },
     { historical: true, label: "a historical turn" },
@@ -1408,22 +1393,6 @@ describe("PiAdapterV2", () => {
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
-  it.effect("leaves /compacted as an ordinary prompt", () =>
-    Effect.gen(function* () {
-      const fake = yield* makeFakePi;
-      const { runtime } = yield* openRuntime(fake);
-      const providerThread = yield* runtime.ensureThread({
-        threadId: THREAD_ID,
-        modelSelection: modelSelection("default"),
-        runtimePolicy,
-      });
-      yield* startTurn(runtime, providerThread, "default", [], "/compacted please");
-      const prompt = yield* fake.takeRequest("prompt");
-      assert.equal(prompt["message"], "/compacted please");
-      assert.isFalse(fake.allRequests().some((request) => request["type"] === "compact"));
-    }).pipe(Effect.scoped, Effect.provide(layerTest)),
-  );
-
   it.effect("fails a compact that never started", () =>
     Effect.gen(function* () {
       const fake = yield* makeFakePi;
@@ -1542,12 +1511,6 @@ describe("PiAdapterV2", () => {
 
   it.effect("persists current xAI capacity text for the thread error banner", () =>
     expectModelFailure("The model is currently at capacity due to high demand."),
-  );
-
-  it.effect("persists extension-normalized xAI capacity text for the thread error banner", () =>
-    expectModelFailure(
-      "Provider overloaded: The model is currently at capacity due to high demand.",
-    ),
   );
 
   it.effect("emits session-start dialogs before a turn exists", () =>

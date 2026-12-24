@@ -21,6 +21,18 @@ enum Captured {
 @Suite struct MachineHTTPTests {
   let base = URL(string: "http://127.0.0.1:8431/")!
 
+  @Test func historyUsesOneEncodedThreadSegmentAndOpaqueCursor() async throws {
+    let fake = FakeHTTP { _ in (200, #"{"items":[],"hasMoreHistory":false}"#) }
+    let page = try await MachineHTTP(transport: fake).threadHistory(threadId: "t/a%3Ab", cursor: "abc&d=4", credential: .bearer("fixture"), at: base)
+    #expect(page.messages == nil)
+    #expect(!page.hasMoreHistory)
+    let request = try #require(fake.requests.first)
+    #expect(request.httpMethod == "GET")
+    #expect(request.url?.absoluteString == "http://127.0.0.1:8431/api/orchestration/threads/t%2Fa%253Ab/history?cursor=abc%26d%3D4")
+    #expect(request.value(forHTTPHeaderField: "x-studio-orchestration-protocol") == "2")
+    #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer fixture")
+  }
+
   @Test func fetchesDescriptorWithAFiveSecondTimeout() async throws {
     let fake = FakeHTTP { _ in (200, Captured.descriptor) }
     let descriptor = try await MachineHTTP(transport: fake).descriptor(at: base)
@@ -50,7 +62,7 @@ enum Captured {
       Issue.record("Expected appTooOld")
     } catch let TransportError.appTooOld(descriptor) {
       #expect(descriptor.protocolVersion == 3)
-      #expect(TransportError.appTooOld(descriptor).localizedDescription == "Wire Probe runs a newer SpecWithCode. Update the app to connect.")
+      #expect(TransportError.appTooOld(descriptor).localizedDescription == "Wire Probe runs a newer Persi. Update the app to connect.")
     }
   }
 
@@ -61,7 +73,7 @@ enum Captured {
       Issue.record("Expected serverTooOld")
     } catch let TransportError.serverTooOld(descriptor) {
       #expect(descriptor.protocolVersion == 1)
-      #expect(TransportError.serverTooOld(descriptor).localizedDescription == "Update SpecWithCode on Wire Probe to connect.")
+      #expect(TransportError.serverTooOld(descriptor).localizedDescription == "Update Persi on Wire Probe to connect.")
     }
   }
 
@@ -152,14 +164,14 @@ enum Captured {
   }
 
   @Test func aPhoneWaitingForItsCodeIsNotTeamRulesOrARepair() async throws {
-    let waiting = #"{"_tag":"EnvironmentAuthInvalidError","code":"auth_invalid","reason":"invalid_credential","teamRulesMessage":"Open SpecWithCode on m4 and type this code: K7QX2M","refusal":"device_not_approved","approvalCode":"K7QX2M","traceId":"t"}"#
+    let waiting = #"{"_tag":"EnvironmentAuthInvalidError","code":"auth_invalid","reason":"invalid_credential","teamRulesMessage":"Open Persi on m4 and type this code: K7QX2M","refusal":"device_not_approved","approvalCode":"K7QX2M","traceId":"t"}"#
     let fake = FakeHTTP { _ in (401, waiting) }
-    let expected = TransportError.awaitingApproval(code: "K7QX2M", message: "Open SpecWithCode on m4 and type this code: K7QX2M")
+    let expected = TransportError.awaitingApproval(code: "K7QX2M", message: "Open Persi on m4 and type this code: K7QX2M")
     await #expect(throws: expected) {
       try await MachineHTTP(transport: fake).websocketTicket(token: "tok", at: base)
     }
     #expect(!expected.isPermanent)
-    #expect(expected.localizedDescription == "Open SpecWithCode on m4 and type this code: K7QX2M")
+    #expect(expected.localizedDescription == "Open Persi on m4 and type this code: K7QX2M")
   }
 
   @Test func getsAWebSocketTicket() async throws {

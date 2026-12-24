@@ -96,9 +96,10 @@ stub_value() {
     draft-state) printf 'true\n' ;;
     tag-sha) printf '%s\n' "$SHA" ;;
     app-version) printf '%s\n' "$VERSION" ;;
+    desktop-installed | desktop-fresh) printf 'SpecWithCode.app\n' ;;  # release-desktop.sh's app names
     verify-result) printf 'passed\n' ;;
     release-draft) printf 'false\n' ;;
-    release-assets) printf 'studio-update.json\nSHA256SUMS\nSpecWithCode-%s-arm64.dmg\n' "$VERSION" ;;
+    release-assets) printf 'studio-update.json\nSHA256SUMS\nPersi-%s-arm64.dmg\n' "$VERSION" ;;
     release-merged) printf 'behind\n' ;;
     pr-required-buckets) printf 'skipping\n' ;;
     pinned-objects) printf '%s\n' "$LAZY_FETCH_PROBE" ;;
@@ -481,7 +482,7 @@ prune_superseded_candidates() {
   for dir in "$STAGE"/*; do
     name="${dir##*/}"
     if [ ! -d "$dir" ] || [ -L "$dir" ]; then continue; fi
-    [[ $name =~ ^(assets|runtime|runtime-linux-(arm64|x64)|google-verify|verify-runtime|verify-runtime-linux-(arm64|x64))-([0-9a-f]{12})$ ]] || continue
+    [[ $name =~ ^(assets|runtime|runtime-linux-(arm64|x64)|resource-monitor|google-verify|verify-runtime|verify-runtime-linux-(arm64|x64))-([0-9a-f]{12})$ ]] || continue
     [ "${BASH_REMATCH[4]}" = "$published" ] && continue
     x staging-prune -- rm -rf "$dir" || say "(could not remove $dir)"
   done

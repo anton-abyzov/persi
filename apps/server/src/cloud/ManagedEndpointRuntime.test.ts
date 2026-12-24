@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
+import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -8,6 +9,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as PlatformError from "effect/PlatformError";
 import * as Queue from "effect/Queue";
+import * as Random from "effect/Random";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
@@ -464,26 +466,71 @@ describe("CloudManagedEndpointRuntime", () => {
     }),
   );
 
-  it.effect("requests recovery while the connector never registers a connection", () =>
+  // Jitter at its maximum, so each registration recovery waits exactly its ceiling.
+  const layerJitterAtMax = Layer.succeed(Random.Random, {
+    nextDoubleUnsafe: () => 1 - Number.EPSILON,
+    nextIntUnsafe: () => 0,
+  });
+
+  // Connectors that never register: each spawn gets its own output queue.
+  const makeUnregisteredSpawner = (basePid: number) => {
+    const outputs: Array<Queue.Queue<Uint8Array>> = [];
+    const spawner = ChildProcessSpawner.make(() =>
+      Effect.gen(function* () {
+        const output = yield* Queue.unbounded<Uint8Array>();
+        const pid = basePid + outputs.length;
+        outputs.push(output);
+        const handle = makeHandle({ pid, onKill: () => {}, output: Stream.fromQueue(output) });
+        yield* Effect.addFinalizer(() => handle.kill().pipe(Effect.ignore));
+        return handle;
+      }),
+    );
+    return { spawner, outputs };
+  };
+
+  const collectRecoveryRequests = (
+    runtime: ManagedEndpointRuntime.CloudManagedEndpointRuntime["Service"],
+  ) =>
     Effect.gen(function* () {
-      const output = yield* Queue.unbounded<Uint8Array>();
-      const spawner = ChildProcessSpawner.make(() =>
-        Effect.gen(function* () {
-          const handle = makeHandle({
-            pid: 800,
-            onKill: () => {},
-            output: Stream.fromQueue(output),
-          });
-          yield* Effect.addFinalizer(() => handle.kill().pipe(Effect.ignore));
-          return handle;
-        }),
-      );
-      const runtime = yield* buildCloudManagedEndpointRuntime(spawner);
       const requests = yield* Queue.unbounded<RelayManagedEndpointRuntimeConfig>();
       yield* runtime.recoveryRequests.pipe(
         Stream.runForEach((config) => Queue.offer(requests, config)),
         Effect.forkChild,
       );
+      return requests;
+    });
+
+  // None a second before the wait ends, exactly one when it ends.
+  const expectRecoveryAfter = (
+    requests: Queue.Queue<RelayManagedEndpointRuntimeConfig>,
+    wait: Duration.Duration,
+    config: RelayManagedEndpointRuntimeConfig,
+  ) =>
+    Effect.gen(function* () {
+      yield* TestClock.adjust(Duration.subtract(wait, Duration.seconds(1)));
+      expect(yield* Queue.size(requests)).toBe(0);
+      yield* TestClock.adjust(Duration.seconds(1));
+      expect(yield* Queue.size(requests)).toBe(1);
+      expect(yield* Queue.take(requests)).toEqual(config);
+    });
+
+  it("doubles the registration recovery wait up to an hour and only shortens it by jitter", () => {
+    const minute = 60_000;
+    const waitMillis = ManagedEndpointRuntime.connectorRegistrationRetryDelayMillis;
+    const nearOne = 1 - Number.EPSILON;
+    expect([1, 2, 3, 4, 5, 6, 40].map((prompts) => waitMillis(prompts, nearOne))).toEqual(
+      [6, 12, 24, 48, 60, 60, 60].map((minutes) => minutes * minute),
+    );
+    expect(waitMillis(1, 0)).toBe(4.5 * minute);
+    expect(waitMillis(5, 0)).toBe(45 * minute);
+    expect(waitMillis(5, 0.5)).toBe(52.5 * minute);
+  });
+
+  it.effect("backs off recovery requests while the connector never registers a connection", () =>
+    Effect.gen(function* () {
+      const { spawner } = makeUnregisteredSpawner(800);
+      const runtime = yield* buildCloudManagedEndpointRuntime(spawner);
+      const requests = yield* collectRecoveryRequests(runtime);
       const config = {
         providerKind: "cloudflare_tunnel" as const,
         connectorToken: "token",
@@ -491,15 +538,165 @@ describe("CloudManagedEndpointRuntime", () => {
       };
       yield* runtime.applyConfig(config);
 
-      yield* TestClock.adjust(Duration.minutes(2));
-      expect(yield* Queue.size(requests)).toBe(0);
-      yield* TestClock.adjust(Duration.minutes(1));
-      expect(yield* Queue.take(requests)).toEqual(config);
-      // Still unconnected, so it asks again.
-      yield* TestClock.adjust(Duration.minutes(3));
-      expect(yield* Queue.take(requests)).toEqual(config);
-    }).pipe(Effect.provide(TestClock.layer())),
+      for (const minutes of [3, 6, 12, 24, 48, 60, 60]) {
+        yield* expectRecoveryAfter(requests, Duration.minutes(minutes), config);
+      }
+    }).pipe(Effect.provide(Layer.merge(TestClock.layer(), layerJitterAtMax))),
   );
+
+  it.effect("shortens each registration recovery wait by the jitter", () =>
+    Effect.gen(function* () {
+      const { spawner } = makeUnregisteredSpawner(805);
+      const runtime = yield* buildCloudManagedEndpointRuntime(spawner);
+      const requests = yield* collectRecoveryRequests(runtime);
+      const config = {
+        providerKind: "cloudflare_tunnel" as const,
+        connectorToken: "token",
+        tunnelId: "silently-deleted",
+      };
+      yield* runtime.applyConfig(config);
+
+      // The first request has no jitter; the next waits 75% of 6, then of 12 minutes.
+      yield* expectRecoveryAfter(requests, Duration.minutes(3), config);
+      yield* expectRecoveryAfter(requests, Duration.seconds(270), config);
+      yield* expectRecoveryAfter(requests, Duration.minutes(9), config);
+    }).pipe(
+      Effect.provide(
+        Layer.merge(
+          TestClock.layer(),
+          Layer.succeed(Random.Random, { nextDoubleUnsafe: () => 0, nextIntUnsafe: () => 0 }),
+        ),
+      ),
+    ),
+  );
+
+  it.effect("continues the registration recovery schedule on a new connector", () =>
+    Effect.gen(function* () {
+      const { spawner, outputs } = makeUnregisteredSpawner(810);
+      const runtime = yield* buildCloudManagedEndpointRuntime(spawner);
+      const requests = yield* collectRecoveryRequests(runtime);
+      const config = (connectorToken: string) => ({
+        providerKind: "cloudflare_tunnel" as const,
+        connectorToken,
+        tunnelId: "unreachable-edge",
+      });
+      yield* runtime.applyConfig(config("token-1"));
+      // Minute 3: the first request; the next is due at minute 9.
+      yield* expectRecoveryAfter(requests, Duration.minutes(3), config("token-1"));
+
+      // Recovery handing back the same config keeps the schedule.
+      yield* TestClock.adjust(Duration.minutes(1));
+      yield* runtime.applyConfig(config("token-1"));
+      // A reaped tunnel's new token starts a new connector at minute 5, which
+      // asks at minute 9, not 3 minutes after it started.
+      yield* TestClock.adjust(Duration.minutes(1));
+      yield* runtime.applyConfig(config("token-2"));
+      expect(outputs).toHaveLength(2);
+      yield* expectRecoveryAfter(requests, Duration.minutes(4), config("token-2"));
+
+      // Next due at minute 21. A connector started at minute 20 still waits its own 3 minutes.
+      yield* TestClock.adjust(Duration.minutes(11));
+      yield* runtime.applyConfig(config("token-3"));
+      yield* expectRecoveryAfter(requests, Duration.minutes(3), config("token-3"));
+    }).pipe(Effect.provide(Layer.merge(TestClock.layer(), layerJitterAtMax))),
+  );
+
+  it.effect(
+    "starts the registration recovery schedule over after the tunnel config is cleared",
+    () =>
+      Effect.gen(function* () {
+        const { spawner } = makeUnregisteredSpawner(820);
+        const runtime = yield* buildCloudManagedEndpointRuntime(spawner);
+        const requests = yield* collectRecoveryRequests(runtime);
+        const config = {
+          providerKind: "cloudflare_tunnel" as const,
+          connectorToken: "token",
+          tunnelId: "relinked",
+        };
+        yield* runtime.applyConfig(config);
+        yield* expectRecoveryAfter(requests, Duration.minutes(3), config);
+        yield* expectRecoveryAfter(requests, Duration.minutes(6), config);
+
+        // A relink passes null first; the next connector starts at 3, then 6 minutes.
+        yield* TestClock.adjust(Duration.minutes(1));
+        yield* runtime.applyConfig(null);
+        yield* runtime.applyConfig(config);
+        yield* expectRecoveryAfter(requests, Duration.minutes(3), config);
+        yield* expectRecoveryAfter(requests, Duration.minutes(6), config);
+      }).pipe(Effect.provide(Layer.merge(TestClock.layer(), layerJitterAtMax))),
+  );
+
+  it.effect("starts the registration recovery schedule over after a registered connection", () =>
+    Effect.gen(function* () {
+      const { spawner, outputs } = makeUnregisteredSpawner(830);
+      const runtime = yield* buildCloudManagedEndpointRuntime(spawner);
+      const requests = yield* collectRecoveryRequests(runtime);
+      const config = (connectorToken: string) => ({
+        providerKind: "cloudflare_tunnel" as const,
+        connectorToken,
+        tunnelId: "flaky-edge",
+      });
+      yield* runtime.applyConfig(config("token-1"));
+      yield* expectRecoveryAfter(requests, Duration.minutes(3), config("token-1"));
+      yield* expectRecoveryAfter(requests, Duration.minutes(6), config("token-1"));
+
+      yield* TestClock.adjust(Duration.minutes(1));
+      yield* Queue.offer(
+        outputs[0]!,
+        new TextEncoder().encode(
+          "2026-12-19T00:10:00Z INF Registered tunnel connection connIndex=0\n",
+        ),
+      );
+      yield* Stream.runHead(runtime.tunnelConnected);
+      // Without the reset the next connector would wait until minute 21.
+      yield* runtime.applyConfig(config("token-2"));
+      yield* expectRecoveryAfter(requests, Duration.minutes(3), config("token-2"));
+    }).pipe(Effect.provide(Layer.merge(TestClock.layer(), layerJitterAtMax))),
+  );
+
+  it.effect("measures the registration recovery wait on the wall clock", () => {
+    // Moves only the wall clock, as a Mac that sleeps or has its clock set does;
+    // timers keep the test clock's time.
+    const wallClockShift = { millis: 0 };
+    const layerShiftedClock = Layer.effect(
+      Clock.Clock,
+      TestClock.make().pipe(
+        Effect.map((testClock) => ({
+          ...testClock,
+          currentTimeMillisUnsafe: () =>
+            testClock.currentTimeMillisUnsafe() + wallClockShift.millis,
+          currentTimeMillis: Effect.sync(
+            () => testClock.currentTimeMillisUnsafe() + wallClockShift.millis,
+          ),
+        })),
+      ),
+    );
+    return Effect.gen(function* () {
+      const { spawner } = makeUnregisteredSpawner(840);
+      const runtime = yield* buildCloudManagedEndpointRuntime(spawner);
+      const requests = yield* collectRecoveryRequests(runtime);
+      const config = {
+        providerKind: "cloudflare_tunnel" as const,
+        connectorToken: "token",
+        tunnelId: "asleep",
+      };
+      yield* runtime.applyConfig(config);
+      yield* expectRecoveryAfter(requests, Duration.minutes(3), config);
+
+      // The wall clock passed the 6-minute wait while timers stood still: the
+      // next check asks.
+      wallClockShift.millis += Duration.toMillis(Duration.minutes(30));
+      yield* expectRecoveryAfter(requests, Duration.seconds(15), config);
+
+      // A wall clock set two hours back waits at most an hour, not three.
+      wallClockShift.millis -= Duration.toMillis(Duration.hours(2));
+      yield* expectRecoveryAfter(
+        requests,
+        Duration.sum(Duration.minutes(60), Duration.seconds(15)),
+        config,
+      );
+    }).pipe(Effect.provide(Layer.merge(layerShiftedClock, layerJitterAtMax)));
+  });
 
   it.effect("does not request recovery once the connector has connected", () =>
     Effect.gen(function* () {

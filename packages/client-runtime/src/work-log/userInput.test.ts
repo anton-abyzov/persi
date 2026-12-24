@@ -3,7 +3,7 @@ import {
   ApprovalRequestId,
   type UserInputAttachmentAnswerPayload,
 } from "@specweave-studio/contracts";
-import { getQuestionTextPreview } from "./userInput.ts";
+import { getQuestionAnswerPreview, getQuestionTextPreview } from "./userInput.ts";
 
 function answer(
   overrides: Partial<UserInputAttachmentAnswerPayload> = {},
@@ -33,8 +33,23 @@ describe("getQuestionTextPreview", () => {
       ),
     ).toBe("Which repository?");
   });
+});
 
-  it("returns an empty string without question texts", () => {
-    expect(getQuestionTextPreview(answer({ questionTextById: undefined }))).toBe("");
+describe("getQuestionAnswerPreview", () => {
+  it("names chosen options by the labels pressed when the questions are known (1883)", () => {
+    const chosen = answer({ answers: { projects: ["p-1", "p-2"], note: "my own words" } });
+    expect(getQuestionAnswerPreview(chosen)).toBe("p-1, p-2 · my own words");
+    expect(
+      getQuestionAnswerPreview(chosen, [
+        {
+          id: "projects",
+          multiSelect: true,
+          options: [
+            { label: "Alpha", value: "p-1" },
+            { label: "Beta (Recommended)", value: "p-2" },
+          ],
+        },
+      ]),
+    ).toBe("Alpha, Beta · my own words");
   });
 });

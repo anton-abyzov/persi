@@ -16,7 +16,7 @@ import { machineHandoff } from "../../studio/machineHandoff";
 import { Button } from "../ui/button";
 
 export const FULL_DISK_ACCESS_DOCS_URL =
-  "https://github.com/anton-abyzov/specwithcode/blob/main/docs/user/full-disk-access.md";
+  "https://github.com/anton-abyzov/persi/blob/main/docs/user/full-disk-access.md";
 
 /** After Open System Settings, the row rechecks this often, for this long, and on focus. */
 const WATCH_INTERVAL_MS = 2_000;
@@ -36,7 +36,7 @@ export function useCanOpenSettingsFor(environmentId: EnvironmentId | null): bool
 
 /**
  * What System Settings should offer to drag: whatever macOS holds responsible
- * for the agents. SpecWithCode itself needs no path: the window knows its own
+ * for the agents. Persi itself needs no path: the window knows its own
  * bundle and grant. A launchd executable or another app (a Terminal that
  * started the service) is named so the helper offers that instead.
  */
@@ -272,7 +272,7 @@ export function FullDiskAccessRow({
             ) : null}
             {!allowed && !local ? (
               <span className="text-xs text-muted-foreground">
-                {`${tx("Open SpecWithCode on")} ${environmentLabel} ${tx("to allow it there.")}`}
+                {`${tx("Open Persi on")} ${environmentLabel} ${tx("to allow it there.")}`}
               </span>
             ) : null}
             <Button size="xs" variant="outline" onClick={() => void refresh()}>

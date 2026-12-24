@@ -1,14 +1,14 @@
-# Install SpecWithCode
+# Install Persi
 
 Replace `<main-machine-environment-id>` with the environment ID from Settings > Machines on your main machine. This explicitly approves that machine to manage access here.
 
-SpecWithCode runs coding agents on your computer and lets you control them from its
+Persi runs coding agents on your computer and lets you control them from its
 desktop or web app. Set up the machine where the agents will work first.
 
 ## Requirements
 
 You need an installed, authenticated provider before starting a thread. You can
-launch SpecWithCode and configure providers afterwards.
+launch Persi and configure providers afterwards.
 
 ## Desktop app
 
@@ -19,25 +19,19 @@ The desktop app starts the local service for you.
 
 ### macOS
 
-Download [SpecWithCode-arm64.dmg](https://github.com/anton-abyzov/specwithcode/releases/latest/download/SpecWithCode-arm64.dmg),
-the latest release, and drag SpecWithCode to Applications. It runs on Apple
-silicon Macs with macOS 13 or later. Releases are signed with an Apple Developer ID and notarized,
-so the app opens without a security override. The desktop app starts the local service for you.
-There is no Intel Mac build.
+Download [Persi-arm64.dmg](https://persi.dev/download/Persi-arm64.dmg), open it and drag Persi to Applications. The app is signed with an Apple Developer ID and notarized. Jarvis needs macOS 14 or later.
 
-Or get it from a terminal with one line:
+You can also use Terminal.
 
-```bash
-curl -fsSL https://specwithcode.com/install.sh | bash
+```sh
+curl -fsSL https://persi.dev/install.sh | bash
 ```
 
-It downloads the same `SpecWithCode-arm64.dmg`, checks it against the release's `SHA256SUMS`, the
-Apple Developer ID signature and notarization, and opens the app, which offers to install itself into
-Applications. On a Mac that already has SpecWithCode it only opens it. Add `-s -- --dry-run` after
-`bash` to see what it would do. On Linux the same line runs the [command-line installer](#command-line)
-below, which sets up the server and not the desktop app.
+On a Mac with Persi already in Applications, the script checks the app’s signing identity and opens it. Otherwise it downloads `Persi-arm64.dmg`, verifies its SHA-256 checksum, checks the Developer ID signature and notarization, and opens the app. Choose **Install** to move it into Applications. Add `-s -- --dry-run` after `bash` to preview the steps.
 
-With [Homebrew](https://brew.sh):
+On Linux this same command installs the server and background service. It needs GnuPG to verify the signed checksum list before it runs the server installer. For a graphical app, choose a [Linux desktop package](#linux).
+
+To use [Homebrew](https://brew.sh), run this command.
 
 ```bash
 brew install --cask anton-abyzov/tap/specwithcode
@@ -50,16 +44,9 @@ unless you pass `--greedy`. Remove it with `brew uninstall --cask specwithcode`.
 
 ### Windows
 
-Download [SpecWithCode-x64.exe](https://github.com/anton-abyzov/specwithcode/releases/latest/download/SpecWithCode-x64.exe)
-(or [SpecWithCode-arm64.exe](https://github.com/anton-abyzov/specwithcode/releases/latest/download/SpecWithCode-arm64.exe)
-for Windows on Arm), the latest release, and run it. Older releases have only the versioned
-`SpecWithCode-<version>-x64.exe` on the [releases page](https://github.com/anton-abyzov/specwithcode/releases). It
-installs for your user only, so it needs no administrator, into
-`%LOCALAPPDATA%\Programs\studio`, and adds Start menu and desktop shortcuts. It runs on
-64-bit Windows 10 and 11. For a silent install, run it with `/S`.
-Until the 1.1 release train, a new release gets its Windows and Linux files about twenty minutes after
-the Mac ones; if a link answers 404 in that window, take the file from the previous release on the
-[releases page](https://github.com/anton-abyzov/specwithcode/releases).
+Download [Persi-x64.exe](https://persi.dev/download/Persi-x64.exe) or [Persi-arm64.exe](https://persi.dev/download/Persi-arm64.exe) for Windows on Arm. Run the installer. It adds Start menu and desktop shortcuts and installs in `%LOCALAPPDATA%\Programs\studio` for the current user. No administrator access is needed. It runs on 64-bit Windows 10 and 11. For a silent install, run it with `/S`.
+
+Windows and Linux builds can arrive after the Mac release. Each download link serves the newest available build for that platform.
 
 Releases are signed by **EasyChamp, Inc.** with Azure Trusted Signing: the installer's
 **Properties** > **Digital Signatures** tab names the publisher, and later updates must carry the
@@ -67,17 +54,15 @@ same one. To check a download, see [Verify a download](#verify-a-download).
 
 ### Linux
 
-Download one of these from the latest release (x64 or arm64, glibc 2.35 or newer). Each link
-always fetches the newest one; the [releases page](https://github.com/anton-abyzov/specwithcode/releases)
-also has them under their versioned names (`SpecWithCode-<version>-amd64.deb`).
+Choose a desktop package for x64 or arm64 with glibc 2.35 or newer. Each link opens the newest available build for that architecture. The [releases page](https://github.com/anton-abyzov/persi/releases) lists versioned downloads.
 
-- [SpecWithCode-amd64.deb](https://github.com/anton-abyzov/specwithcode/releases/latest/download/SpecWithCode-amd64.deb)
-  (or [SpecWithCode-arm64.deb](https://github.com/anton-abyzov/specwithcode/releases/latest/download/SpecWithCode-arm64.deb))
-  for Debian and Ubuntu: `sudo apt install ./SpecWithCode-amd64.deb`. The app goes to
+- [Persi-amd64.deb](https://persi.dev/download/Persi-amd64.deb)
+  (or [Persi-arm64.deb](https://persi.dev/download/Persi-arm64.deb))
+  for Debian and Ubuntu: `sudo apt install ./Persi-amd64.deb`. The app goes to
   `/opt/SpecWithCode` with a menu entry; the package is named `studio`, so remove it with
   `sudo apt remove studio`.
-- [SpecWithCode-x86_64.AppImage](https://github.com/anton-abyzov/specwithcode/releases/latest/download/SpecWithCode-x86_64.AppImage)
-  (or [SpecWithCode-arm64.AppImage](https://github.com/anton-abyzov/specwithcode/releases/latest/download/SpecWithCode-arm64.AppImage))
+- [Persi-x86_64.AppImage](https://persi.dev/download/Persi-x86_64.AppImage)
+  (or [Persi-arm64.AppImage](https://persi.dev/download/Persi-arm64.AppImage))
   for other distributions: `chmod +x` it and run it. AppImages need FUSE 2 (`libfuse2`, or
   `libfuse2t64` on Ubuntu 24.04).
 
@@ -96,8 +81,8 @@ file also has a build provenance attestation that ties it to the GitHub Actions 
 macOS: the app is signed with an Apple Developer ID and notarized.
 
 ```sh
-spctl -a -vv /Applications/SpecWithCode.app   # source=Notarized Developer ID
-shasum -a 256 SpecWithCode-arm64.dmg          # compare with SHA256SUMS
+spctl -a -vv /Applications/Persi.app   # source=Notarized Developer ID
+shasum -a 256 Persi-arm64.dmg         # compare with SHA256SUMS
 ```
 
 Newer releases also carry a detached signature of `SHA256SUMS`, `SHA256SUMS.asc`, made with the same
@@ -106,8 +91,8 @@ release key as the Linux files below: `gpg --verify SHA256SUMS.asc SHA256SUMS`.
 Windows (PowerShell): the status must be `Valid` and the signer `EasyChamp, Inc.`.
 
 ```powershell
-Get-AuthenticodeSignature .\SpecWithCode-x64.exe | Format-List Status, SignerCertificate
-Get-FileHash .\SpecWithCode-x64.exe   # compare with SHA256SUMS-windows-linux
+Get-AuthenticodeSignature .\Persi-x64.exe | Format-List Status, SignerCertificate
+Get-FileHash .\Persi-x64.exe   # compare with SHA256SUMS-windows-linux
 ```
 
 Linux: each AppImage and `.deb`, and `SHA256SUMS-windows-linux`, has a detached GPG signature
@@ -116,7 +101,7 @@ fingerprint is `B10C BBD0 F489 3ACD 3FF6  F256 563A 3A09 8EE4 C0D7`, then:
 
 ```sh
 gpg --import specwithcode-release-key.asc
-gpg --verify SpecWithCode-<version>-amd64.deb.asc SpecWithCode-<version>-amd64.deb
+gpg --verify Persi-<version>-amd64.deb.asc Persi-<version>-amd64.deb
 gpg --verify SHA256SUMS-windows-linux.asc SHA256SUMS-windows-linux
 sha256sum --check --ignore-missing SHA256SUMS-windows-linux
 ```
@@ -124,7 +109,7 @@ sha256sum --check --ignore-missing SHA256SUMS-windows-linux
 Any platform, with the [GitHub CLI](https://cli.github.com):
 
 ```sh
-gh attestation verify SpecWithCode-<version>-amd64.deb --repo anton-abyzov/specwithcode
+gh attestation verify Persi-<version>-amd64.deb --owner anton-abyzov
 ```
 
 ### What differs on Windows and Linux
@@ -143,7 +128,7 @@ terminal and source control work as on macOS. These do not:
   on Linux ([Running in the background](./background-service.md)). The tray keeps it running when
   you close the window.
 - Windows installs the command line with its own PowerShell one-liner:
-  `irm https://github.com/anton-abyzov/specwithcode/releases/latest/download/install.ps1 | iex`.
+  `irm https://persi.dev/download/install.ps1 | iex`.
   It installs the CLI only, not the service; see [Command line](#command-line).
 
 To use this computer as a worker for a main machine you already have, see
@@ -152,22 +137,23 @@ machines**; on 1.0.43, [one Terminal command](./add-a-machine.md#desktop-app-104
 
 ## Command line
 
-On an Apple silicon Mac, or on Linux (x64 or arm64, with glibc and systemd), install SpecWithCode
-and start it as a [background service](./background-service.md) with one line:
+Use this server installer on an Apple silicon Mac or on Linux (x64 or arm64, with glibc and systemd). It starts a [background service](./background-service.md). For the Mac desktop app, use the [macOS installer](#macos).
 
 ```bash
-curl -fsSL https://github.com/anton-abyzov/specwithcode/releases/latest/download/install.sh | bash
+curl -fsSL https://persi.dev/download/install.sh | bash
 ```
 
 It downloads the server archive and `SHA256SUMS` from the latest release, checks the archive,
 and unpacks it under `~/.specwithcode/runtime`. The archive needs Node.js 22, so a private copy
-of Node.js 22.20.0 from nodejs.org, checked against a pinned SHA-256, goes beside it; pass
-`--node /path/to/node` to use your own Node.js 22.20 or later 22.x instead. It puts `specwithcode`
-in `~/.local/bin` and tells you if that folder is not on your `PATH`. Your projects, threads and
+of Node.js 22.20.0 from nodejs.org, checked against a pinned SHA-256, goes beside it. Pass
+`--node /path/to/node` to use your own Node.js 22.20 or later 22.x instead.
+
+The installer puts `specwithcode` in `~/.local/bin` and adds `persi` when that name is available.
+It warns if the folder is missing from your `PATH`. Your projects, threads and
 settings are not touched, and it leaves a Mac alone that already runs the desktop app or a managed
 service. Run the same line again to move to a newer release. Add `-s -- --dry-run` after `bash`
 to see what it would do, or `-s -- --no-service` to skip the service. Releases up to 1.0.43 do not
-carry `install.sh`; for those use [npm](#npm) or the desktop app.
+carry `install.sh`. For those releases use the desktop app.
 
 An interrupted download is resumed once from where it stopped, and the archive is checked against
 `SHA256SUMS` afterwards. If the installer fails, it prints a "Report this failure" link that opens a
@@ -176,7 +162,7 @@ new GitHub issue with the error filled in; nothing is sent unless you submit it.
 On Windows, install the command line in PowerShell:
 
 ```powershell
-irm https://github.com/anton-abyzov/specwithcode/releases/latest/download/install.ps1 | iex
+irm https://persi.dev/download/install.ps1 | iex
 ```
 
 It reads the newest stable release, checks the archive against `SHA256SUMS-windows-linux` and puts
@@ -187,69 +173,61 @@ background service.
 
 To let your main machine start work on this one, run the installer with `--join` (1.0.44 and
 later). To only reach this machine from your other devices, run `specwithcode connect` instead;
-see [Remote access](./remote-access.md#specwithcode-connect).
+see [Remote access](./remote-access.md#remote-access-through-persi).
 
 ```bash
-curl -fsSL https://github.com/anton-abyzov/specwithcode/releases/latest/download/install.sh | bash -s -- --join --coordinator '<main-machine-environment-id>'
+curl -fsSL https://persi.dev/download/install.sh | bash -s -- --join --coordinator '<main-machine-environment-id>'
 ```
 
 1. It sets up [Tailscale](https://tailscale.com/download) first, the route this installer uses.
-   (SpecWithCode Connect alone is also enough; see [Add a machine](./add-a-machine.md) for
+   (Persi alone is also enough; see [Add a machine](./add-a-machine.md) for
    joining without Tailscale.) If Tailscale is missing, it asks
    to install it (Tailscale's signed package on macOS, Tailscale's own installer on Linux; both
    ask for your password). If Tailscale is signed out, it opens the sign-in page in your
    browser and waits. Sign in with the account your main machine uses. Add `--yes` to install
    Tailscale without the question.
-2. It installs and starts SpecWithCode as above, then runs `specwithcode fleet invite --coordinator '<main-machine-environment-id>'`, which
+2. It installs and starts Persi as above, then runs `specwithcode fleet invite --coordinator '<main-machine-environment-id>'`, which
    publishes this machine on its Tailscale name and prints one line starting with `swc-machine-`.
-   On a machine that already runs SpecWithCode, it only prints that line. Treat it like a password.
+   On a machine that already runs Persi, it only prints that line. Treat it like a password.
 3. On your main machine, run the `specwithcode fleet add <line>` it shows, or paste the line into
    **Settings > Machines > Add a machine**.
 
 Later you can print a new line with `specwithcode fleet invite --coordinator '<main-machine-environment-id>'` on its own. Every other way to
-join, including over SpecWithCode Connect, the optional Tailscale settings and troubleshooting are in
+join, including over Persi, the optional Tailscale settings and troubleshooting are in
 [Add a machine](./add-a-machine.md).
 
 ### npm
 
-With Node.js 22.16 or later (23.11+ or 24.10+) on macOS or Linux, install the server and its command from npm:
+On macOS or Linux, install the server and CLI with Node.js 22.16 or later in the 22.x series,
+23.11 or later in the 23.x series, or 24.10 and above.
 
 ```bash
-npm i -g specwithcode
+npm i -g persi
+persi --version
 ```
 
-Then start it with `specwithcode serve`, or make a line for your main machine with
-`specwithcode fleet invite --coordinator '<main-machine-environment-id>'` ([Add a machine](./add-a-machine.md#with-npm)). On a Mac that already
-runs the desktop app, do not start a second server: run only `specwithcode fleet invite --coordinator '<main-machine-environment-id>'`, which
-uses the server the app is running. To keep an npm install running after you close
-Terminal or restart, run `specwithcode service install` (1.0.46 and later): the service pins a
-copy of the installed package under `~/.specwithcode/runtime/versions/<version>` and runs it with
-the Node.js that ran the install.
+If the desktop app is already running on this Mac, use its server. Run
+`persi fleet invite --coordinator '<main-machine-environment-id>'` to
+[add the machine](./add-a-machine.md#with-npm). Otherwise, choose how to run the server.
 
-Once `specwithcode` is on your `PATH` (from the installer, npm, built from source, or the desktop
-app's **Settings > Machines > Command line > Install command-line tool**; see
-[The command line](./command-line.md)), these commands cover the basics.
-The same tool is also installed under its original name, `specweave-studio`, so older scripts keep working.
+| Task                                  | Command                                                      |
+| ------------------------------------- | ------------------------------------------------------------ |
+| Start the server and open the web app | `persi`                                                      |
+| Start the server without a browser    | `persi serve`                                                |
+| Keep it running in the background     | `persi service install` ([details](./background-service.md)) |
+| Move to a newer release               | See [Updating](./updating.md)                                |
+| Remove the npm package                | `npm uninstall -g persi`                                     |
 
-| Task                                                      | Command                                                             |
-| --------------------------------------------------------- | ------------------------------------------------------------------- |
-| Start the server and open the web app                     | `specwithcode`                                                      |
-| Start the server without a browser                        | `specwithcode serve`                                                |
-| Keep it running in the background (macOS, Windows, Linux) | `specwithcode service install` ([details](./background-service.md)) |
-| Move to a newer release                                   | Run the installer again, or see [Updating](./updating.md)           |
-| Remove it again                                           | `specwithcode uninstall`                                            |
+The [background service](./background-service.md) pins a copy of the package under
+`~/.specwithcode/runtime/versions/<version>` and uses the Node.js that ran the install.
+Run `persi service uninstall` before removing the package if you also want to stop the service.
 
-Run `specwithcode help` or `specwithcode --help` for the full reference. To start in a new working
-directory, use an explicit path such as `specwithcode ./my-project`. A bare directory name
-is accepted only if it already exists.
+Run `persi --help` for the full reference. Use an explicit path such as `persi ./my-project`
+to start in a new directory. If a server is already running, `persi` opens it in your browser.
+Use `--no-browser` to print its address or `--base-dir` for an independent server.
 
-If SpecWithCode already runs on this machine (the desktop app, the service or another terminal),
-`specwithcode` and `specwithcode start` open that server in your browser rather than starting a
-second one; with `--no-browser` they print where it runs. Versions 1.0.43 and 1.0.44 instead stop
-with "A SpecWithCode server is already running for …": open the app or run `specwithcode pair`. Use a
-different `--base-dir` for an independent server.
-
-The npm package is `specwithcode`; there is no `specweave-studio` package on npm.
+The npm package installs only the `persi` command. You can leave the legacy package installed
+while you update scripts that call `specwithcode` or `specweave-studio`.
 
 ### Build from source
 
@@ -258,8 +236,8 @@ release and pnpm 11.10.0. `package.json` pins both, and Corepack runs that pnpm.
 [AGENTS.md](../../AGENTS.md#commands) lists the build commands:
 
 ```bash
-git clone https://github.com/anton-abyzov/specwithcode
-cd specwithcode
+git clone https://github.com/anton-abyzov/persi
+cd persi
 corepack pnpm install --frozen-lockfile
 (cd apps/web && node ../../node_modules/vite-plus/bin/vp build)
 node apps/server/scripts/cli.ts build
@@ -278,13 +256,13 @@ Releases ship a server archive for Linux x64 and arm64 (`studio-<version>-linux-
 It runs on Node.js 22.20 or later 22.x and needs no compiler. For a server-only install,
 control it from the desktop app on another computer, the web app or a phone. [Linux worker](./linux-worker.md)
 walks through install, the user service and pairing it with your main computer as a fleet worker.
-To only reach it from your other devices, [SpecWithCode Connect](./remote-access.md#specwithcode-connect)
+To only reach it from your other devices, [Persi](./remote-access.md#remote-access-through-persi)
 needs no Tailscale.
 
 ## Windows Subsystem for Linux
 
 In the Windows desktop app, choose a WSL distro in **Settings → Machines** to run agents and projects
-there. Install the provider CLIs inside that distro. SpecWithCode installs its own
+there. Install the provider CLIs inside that distro. Persi installs its own
 server runtime there automatically; the first launch after an app update can
 take longer.
 
@@ -293,24 +271,23 @@ take longer.
 With the desktop app already running on the same machine:
 
 ```bash
-specwithcode app
+persi app
 ```
 
-This opens a new thread for the current directory, adding the project if needed.
-Pass a path, such as `specwithcode app ../my-project`, to open another directory. It requires
+If your install has no `persi` command, run `specwithcode app` instead. This opens
+a new thread for the current directory, adding the project if needed.
+Pass a path, such as `persi app ../my-project`, to open another directory. It requires
 the desktop app, so a standalone server or an SSH session is not enough. If the
 command cannot reach the app, start or update the desktop app and try again.
 
 ## Phone app
 
-SpecWithCode has a phone app for iPhone and Android. Open
-[specwithcode.com/get](https://specwithcode.com/get) on the phone: it opens the App Store on
-an iPhone and Google Play on an Android phone. You can also search the store for
-"SpecWithCode".
+Get Persi for [iPhone and iPad](https://apps.apple.com/app/id6824245458) or
+[Android](https://play.google.com/store/apps/details?id=com.specwithcode.android).
 
 To reach a computer from the phone:
 
-1. On the computer, sign in to SpecWithCode Connect. First-run setup in the desktop app offers this on
+1. On the computer, sign in to Persi. First-run setup in the desktop app offers this on
    its first screen, and **Settings → Machines → Your phone** shows it later. Signing in links that
    computer to your account.
 2. Get the app on the phone. **Your phone** on the Machines page shows a code to scan that
@@ -318,10 +295,10 @@ To reach a computer from the phone:
 3. Sign in on the phone with the same account. The computer shows up there by itself, and the
    phone shows up on the Machines page. There is nothing to scan or type.
 
-If you cannot use SpecWithCode Connect, pair over your own network instead: see
+If you cannot use Persi, pair over your own network instead: see
 [remote access](./remote-access.md). The phone's browser also works, through the same page.
 
-If the app crashes during launch, open Settings → Diagnostics on the next launch that
+If the app crashes during launch, open Settings → Machines → Updates → Diagnostics on the next launch that
 succeeds. It lists startup crashes from the last 7 days with the error and component stack.
 Copy the report and paste it into a GitHub issue. Error messages can quote values from the
 app, so read it over before sharing.
@@ -339,20 +316,20 @@ computer.
 | Claude      | Install [Claude Code](https://claude.com/product/claude-code), then run `claude auth login`.                                                                                                                   |
 | Grok Build  | Install [Grok Build CLI](https://x.ai/cli), then run `grok login`. With a Cursor account instead: sign in from **Settings → Providers → Grok Build (Cursor account)**, or set `CURSOR_API_KEY`; no CLI needed. |
 | OpenCode    | Install [OpenCode](https://opencode.ai), then run `opencode auth login`.                                                                                                                                       |
-| Antigravity | Install and sign in with Google from SpecWithCode's provider settings.                                                                                                                                         |
+| Antigravity | Install and sign in with Google from Persi's provider settings.                                                                                                                                                |
 | Pi          | Install [Pi](https://pi.dev), then run `pi` once to finish its login or API-key setup.                                                                                                                         |
 
 ### Signing in to an agent on macOS, Windows and Linux
 
-An agent signs in on the machine that runs it, as the user that runs SpecWithCode there. A
+An agent signs in on the machine that runs it, as the user that runs Persi there. A
 sign-in on another computer, or on your phone, does not carry over.
 
-- **Claude.** SpecWithCode uses the Claude Code command line, not the Claude desktop app.
+- **Claude.** Persi uses the Claude Code command line, not the Claude desktop app.
   Being signed in to the Claude desktop app is a separate sign-in and is not enough. Choose
   **Sign in with Claude** in first-run setup or in Settings > Providers: the app runs Claude
   Code's own sign-in and opens its page in your browser, with no terminal. **Show command**
   gives `claude auth login` for those who prefer a terminal.
-- **Codex.** If the Codex CLI on the machine is already signed in, SpecWithCode uses that
+- **Codex.** If the Codex CLI on the machine is already signed in, Persi uses that
   sign-in and asks for nothing. Otherwise **Sign in with ChatGPT** in first-run setup
   (**Continue with ChatGPT** in Settings) opens the sign-in page in your browser and returns
   to the app by itself in the desktop app.
@@ -363,9 +340,9 @@ sign-in on another computer, or on your phone, does not carry over.
   may not be on the app's `PATH`; set its **Binary path** in provider settings.
 - **Windows.** A sign-in inside WSL, or under another Windows user, does not count for an
   app that runs on Windows itself. Sign in from a Windows terminal as the same user.
-- **Linux.** Sign in as the user that runs SpecWithCode on that machine.
+- **Linux.** Sign in as the user that runs Persi on that machine.
 
-Provider CLIs must be on the server's `PATH`. If SpecWithCode cannot find one, set its
+Provider CLIs must be on the server's `PATH`. If Persi cannot find one, set its
 **Binary path** in provider settings, especially when using a version manager.
 
 A CLI you install after the app started is picked up by itself within a few seconds while
@@ -379,7 +356,7 @@ Grok Build with a Cursor account runs through the Cursor SDK as a local agent, s
 want Cursor history and limits on **Usage**. Codex connected through ChatGPT and Antigravity can use their
 managed runtimes without a `PATH` entry.
 
-SpecWithCode warns when a provider version has known compatibility problems with your
+Persi warns when a provider version has known compatibility problems with your
 release. Check **Settings → Providers** on that environment for the recommended
 version or range. When its package manager supports installing a specific version,
 you can install the recommendation there. Otherwise use the provider's installer
@@ -388,14 +365,14 @@ on the environment's machine. An unlisted version is unverified.
 When a provider CLI is behind its latest release, its provider card shows the
 available version. **Update now** runs the installer that owns the CLI
 (Homebrew, or a global npm, pnpm, Yarn, Bun, Volta, or Vite+ install), or the
-CLI's own update command when SpecWithCode cannot tell. Update a CLI installed with
-mise through mise. Cursor and Antigravity update with SpecWithCode. Homebrew installs
+CLI's own update command when Persi cannot tell. Update a CLI installed with
+mise through mise. Cursor and Antigravity update with Persi. Homebrew installs
 compare against the version Homebrew offers, which can trail the npm release by
 a few hours.
 
 Add another provider instance for a separate account or configuration. Each
 instance can have its own environment variables, such as API keys or a custom
-base URL. Mark secret values as sensitive; after saving, SpecWithCode does not display
+base URL. Mark secret values as sensitive; after saving, Persi does not display
 their original values.
 
 For provider-specific setup and accounts, see [Codex](./providers-codex.md),
@@ -410,4 +387,4 @@ For provider-specific setup and accounts, see [Codex](./providers-codex.md),
 - [Add a machine](./add-a-machine.md): let your main machine start work on your other computers.
 - [Linux worker](./linux-worker.md): run workers on a Linux machine or VPS.
 - [Running in the background](./background-service.md): keep a Windows, Linux or macOS host available.
-- [Updating SpecWithCode](./updating.md): update the app and connected servers.
+- [Updating Persi](./updating.md): update the app and connected servers.

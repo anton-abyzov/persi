@@ -22,6 +22,8 @@ import { HostProcessArchitecture, HostProcessPlatform } from "@specweave-studio/
 import type { RemoteStudioRunnerOptions } from "@specweave-studio/ssh/tunnel";
 import serverPackageJson from "../../server/package.json" with { type: "json" };
 
+import * as DesktopAccounts from "./accounts/DesktopAccounts.ts";
+import { accountRole } from "./accounts/accountRole.ts";
 import * as DesktopIpc from "./ipc/DesktopIpc.ts";
 import * as ElectronApp from "./electron/ElectronApp.ts";
 import * as ElectronDialog from "./electron/ElectronDialog.ts";
@@ -49,6 +51,10 @@ import * as DesktopNetworkInterfaces from "./backend/DesktopNetworkInterfaces.ts
 import * as DesktopEnvironment from "./app/DesktopEnvironment.ts";
 import * as DesktopLifecycle from "./app/DesktopLifecycle.ts";
 import * as DesktopLinuxUrlHandler from "./app/DesktopLinuxUrlHandler.ts";
+import * as DesktopLooseFileGrant from "./app/DesktopLooseFileGrant.ts";
+import * as DesktopLiveSelection from "./app/DesktopLiveSelection.ts";
+import * as DesktopLiveAgent from "./liveAgent/liveAgentIpc.ts";
+import * as DesktopOpenFile from "./app/DesktopOpenFile.ts";
 import * as DesktopShutdown from "./app/DesktopShutdown.ts";
 import * as DesktopObservability from "./app/DesktopObservability.ts";
 import * as DesktopServerExposure from "./backend/DesktopServerExposure.ts";
@@ -92,10 +98,24 @@ import * as ArtifactAppWindows from "./artifactApps/ArtifactAppWindows.ts";
 import { configureDesktopOffscreenTest } from "./electron/DesktopOffscreen.ts";
 import { installDesktopProcessErrorGuards } from "./electron/DesktopProcessErrorGuard.ts";
 
+// Older desktops may launch this executable as a standalone pairing CLI.
+// Fail before starting a window or attempting another local service attach.
+if (process.argv[1] === "pair" && process.argv.includes("--base-dir")) {
+  Electron.app.exit(1);
+}
+
+// Without its home and the main account's process, an extra account would open the main data.
+if (accountRole.role === "refused") {
+  NodeFS.writeSync(process.stderr.fd, `Persi did not start: ${accountRole.reason}.\n`);
+  Electron.app.exit(1);
+}
+
 configureDesktopOffscreenTest();
 installDesktopProcessErrorGuards();
 // Before anything yields: the open-url that launched the app is dropped unless someone listens.
 const earlyArtifactAppLaunches = ArtifactAppRouting.bufferEarlyArtifactAppLaunches(Electron.app);
+// The same for a board opened from Finder: macOS sends `open-file` before the app is ready.
+const earlyOpenFiles = DesktopOpenFile.bufferEarlyOpenFiles(Electron.app);
 
 if (process.argv.includes("--version")) {
   try {
@@ -308,14 +328,20 @@ const layerArtifactApps = Layer.mergeAll(
 const layerDesktopApplication = Layer.mergeAll(
   DesktopLifecycle.layer,
   layerDesktopAppActivation,
-  DesktopApplicationMenu.layer,
+  DesktopApplicationMenu.layer.pipe(Layer.provide(DesktopLiveSelection.layer)),
   DesktopLinuxUrlHandler.layer,
+  DesktopOpenFile.layer(earlyOpenFiles),
+  // Asks this machine's server for a one-file grant on a board Finder opened (1728).
+  DesktopLooseFileGrant.layer,
   DesktopShellEnvironment.layer,
   layerDesktopSsh,
   layerArtifactApps,
 ).pipe(
+  // Ask Persi on macOS: the session owner, its settings bridge and shortcut (1884).
+  Layer.provideMerge(DesktopLiveAgent.layer),
   Layer.provideMerge(layerDesktopQuickEntry),
   Layer.provideMerge(DesktopUpdates.layer),
+  Layer.provideMerge(DesktopAccounts.layer),
   Layer.provideMerge(layerDesktopWslBackend),
   Layer.provideMerge(layerDesktopLocalEnvironmentAuth),
 );

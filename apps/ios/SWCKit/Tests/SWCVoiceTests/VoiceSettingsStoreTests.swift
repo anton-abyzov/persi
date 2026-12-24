@@ -105,16 +105,89 @@ import SWCWire
     #expect(!settings.worksWhenLocked)
   }
 
+  /// 1795 AC-02: only the voice machine's own `lockedPhoneVoice: false`
+  /// turns Talk while locked off; a failed call never does.
+  @Test func aFailedStatusCallKeepsTalkWhileLockedOn() async {
+    let settings = VoiceSettings(defaults: defaults())
+    settings.apply(VoiceStatus(liveKeySaved: true, liveAvailable: true, lockedPhoneVoice: true))
+    settings.worksWhenLocked = true
+    await settings.refresh(from: FailingStatus())
+    #expect(settings.status == .unavailable, "A failed call still reads as unavailable")
+    #expect(settings.worksWhenLocked, "An error is not the Mac saying no")
+    await settings.refresh(from: nil)
+    #expect(settings.worksWhenLocked, "No route is not a no either")
+    await settings.refresh(from: FixedStatus(VoiceStatus(liveKeySaved: true, liveAvailable: true, lockedPhoneVoice: false)))
+    #expect(!settings.worksWhenLocked, "The voice machine's explicit no turns it off")
+  }
+
+  @Test func aMachineAnswerLookingLikeUnavailableStillCounts() async {
+    let settings = VoiceSettings(defaults: defaults())
+    settings.apply(VoiceStatus(liveKeySaved: true, liveAvailable: true, lockedPhoneVoice: true))
+    settings.worksWhenLocked = true
+    await settings.refresh(from: FixedStatus(.unavailable))
+    #expect(!settings.worksWhenLocked, "An explicit answer counts whatever its values")
+  }
+
+  @Test func aTapRechecksPermissionEvenWhenTheLastAnswerWasOff() async {
+    let settings = VoiceSettings(defaults: defaults())
+    let off = FixedStatus(VoiceStatus(liveKeySaved: true, liveAvailable: true, lockedPhoneVoice: false))
+    let on = FixedStatus(VoiceStatus(liveKeySaved: true, liveAvailable: true, lockedPhoneVoice: true))
+    #expect(await settings.enableLockedVoice(from: off) { true } == .needsPermission)
+    #expect(await settings.enableLockedVoice(from: on) { true } == .allowed)
+    #expect(settings.worksWhenLocked)
+    settings.worksWhenLocked = false
+    #expect(await settings.enableLockedVoice(from: FailingStatus()) { true } == .unavailable)
+    #expect(await settings.enableLockedVoice(from: nil) { true } == .unavailable)
+    #expect(await settings.enableLockedVoice(from: on) { false } == .unavailable)
+    #expect(!settings.worksWhenLocked)
+  }
+
+  @Test func offlineOrCancelledPermissionDoesNotEnableThePhone() async {
+    let settings = VoiceSettings(defaults: defaults())
+    let offline = FixedStatus(nil)
+    #expect(await settings.enableLockedVoice(from: offline) { true } == .unavailable)
+    let grant = FixedStatus(VoiceStatus(liveKeySaved: true, liveAvailable: true, lockedPhoneVoice: true))
+    let pending = Task { @MainActor in
+      await settings.enableLockedVoice(from: grant) { true }
+    }
+    pending.cancel()
+    #expect(await pending.value == .unavailable)
+    #expect(!settings.worksWhenLocked)
+    #expect(!settings.lockedPhoneReady)
+  }
+
   @Test func noSourceReadsAsUnavailable() async {
     let settings = VoiceSettings(defaults: defaults())
     settings.apply(VoiceStatus(liveKeySaved: true, liveAvailable: true, lockedPhoneVoice: true))
     await settings.refresh(from: nil)
     #expect(settings.status == .unavailable)
   }
+
+  @Test func anEngineNeverChosenBecomesLiveOnceTheComputerHasItAndAChoiceStays() {
+    let ready = VoiceStatus(liveKeySaved: true, liveAvailable: true, monthlySpentUsd: 0, monthlyCapUsd: 10, sessionLimitMinutes: 20, lockedPhoneVoice: false)
+    let fresh = VoiceSettings(defaults: UserDefaults(suiteName: "voice-unset-\(UUID().uuidString)")!)
+    #expect(!fresh.engineChosen && fresh.engine == .builtIn)
+    fresh.apply(ready)
+    #expect(fresh.engineChosen && fresh.engine == .gptLive)
+
+    let suite = "voice-kept-\(UUID().uuidString)"
+    let chosen = VoiceSettings(defaults: UserDefaults(suiteName: suite)!)
+    chosen.engine = .builtIn
+    chosen.apply(ready)
+    #expect(chosen.engine == .builtIn, "a person's Built-in choice stays")
+    #expect(VoiceSettings(defaults: UserDefaults(suiteName: suite)!).engineChosen)
+  }
 }
 
 @MainActor final class FixedStatus: VoiceStatusSource {
   let status: VoiceStatus?
-  init(_ status: VoiceStatus) { self.status = status }
+  init(_ status: VoiceStatus?) { self.status = status }
   func voiceStatus() async -> VoiceStatus? { status }
+}
+
+/// A machine whose `voice.status` call fails.
+@MainActor final class FailingStatus: VoiceStatusSource {
+  func voiceStatus() async -> VoiceStatus? { .unavailable }
+  func voiceAnswer() async -> VoiceStatusAnswer { .failed }
+
 }

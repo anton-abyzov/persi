@@ -55,7 +55,7 @@ function useRefreshWhileOpen(refresh: () => void, open: boolean, enabled: boolea
 }
 
 /**
- * SpecWithCode's macOS permissions read by this desktop app on its own Mac:
+ * Persi's macOS permissions read by this desktop app on its own Mac:
  * the fallback when the execution machine's server cannot report them.
  */
 function useLocalPermissions(local: boolean, open: boolean): ComputerUsePermissions | null {

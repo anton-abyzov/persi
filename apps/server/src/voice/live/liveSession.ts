@@ -9,7 +9,7 @@
  * How a session ends, first reason wins (`endedBy`):
  * - `phone`: `voice.liveEnd`, an uplink `close`, a second start from the
  *   phone, or no downlink subscriber for `GRACE_MS` (a lost phone).
- * - `idle`: nothing heard, said or waited on for `IDLE_CLOSE_MS`. The
+ * - `idle`: no words heard, said or waited on for `IDLE_CLOSE_MS`. The
  *   WebSocket session has no idle timeout of its own, so the machine closes
  *   it; the next turn opens a new one with the text history.
  * - `session-limit` / `monthly-cap`: the WebSocket is dropped at the limit,
@@ -19,6 +19,11 @@
  *   locked phone was talking; dropped at once the same way.
  * - `openai` / `error`: OpenAI closed it, or the socket dropped. A dropped
  *   primary WebSocket cannot be resumed (a new connection is a new session).
+ *
+ * Every session keeps a text transcript (1795 AC-06, `liveTranscript.ts`):
+ * the socket's raw deltas, interrupts, and requests to Persi with their
+ * outcomes. A session with at least one turn hands it to `deps.transcripts`
+ * when it ends, detached, so saving never delays or changes the end.
  */
 import type {
   VoiceLiveDownlink,
@@ -68,18 +73,28 @@ import {
   onAnswerAudio,
   onHeard,
   onInterrupt,
+  onModelOutput,
+  onPhoneInterrupt,
   pcmMillis,
   stepUplinkAudio,
   toBase64,
   type DownlinkState,
   type UplinkState,
 } from "./liveRelay.ts";
+import {
+  makeLiveTranscript,
+  type LiveTranscript,
+  type LiveTranscriptSnapshot,
+} from "./liveTranscript.ts";
 import { observePercy, sendToPercy, type PercyTarget } from "./percyLink.ts";
+import type { VoiceTranscriptsShape } from "./VoiceTranscripts.ts";
 
 /** How long a dropped phone stream may come back with the same session id. */
 export const GRACE_MS = 20_000;
-/** Nothing heard, said or awaited for this long closes the session. */
-const IDLE_CLOSE_MS = 30_000;
+/** No words heard, said or awaited for this long closes the session. */
+// Two minutes: a pause to think no longer ends the conversation (1742 AC-04).
+// Session and monthly limits are unchanged.
+const IDLE_CLOSE_MS = 120_000;
 const IDLE_CHECK_MS = 5_000;
 /** Answer audio waiting for a slow phone beyond this is dropped, not queued. */
 const MAX_QUEUED_AUDIO_MS = 8_000;
@@ -133,6 +148,8 @@ interface Relay {
   finished: boolean;
   /** A locked phone's voice login (1690 AC-02) started or used this session. */
   lockedPhone: boolean;
+  /** When a locked phone's voice login first reached this session, if it did (1795). */
+  lockedAt: number | null;
   /** Ends the session now, socket dropped, without waiting for OpenAI; set once it runs. */
   stop: ((by: EndedBy) => Effect.Effect<void>) | null;
   /** Set while ElevenLabs speaks the answers (1705). */
@@ -145,6 +162,8 @@ export interface LiveSession {
   readonly turnId: string;
   /** The voice the session speaks in (1705), as `VoiceLiveStartResult.voice`. */
   readonly voice: VoiceLiveVoiceId;
+  /** GPT-Live's own voice, which an answer ElevenLabs could not speak is heard in. */
+  readonly ownVoice: VoiceLiveVoiceId;
   /** Set when ElevenLabs speaks the answers; the key stays in this process. */
   readonly elevenLabs: {
     readonly apiKey: string;
@@ -161,6 +180,8 @@ export interface LiveSession {
   readonly downlink: Queue.Queue<VoiceLiveDownlink, Cause.Done>;
   readonly conversation: Ref.Ref<LiveConversationState>;
   readonly relay: Relay;
+  /** What was heard and said, as text (1795 AC-06); never audio. */
+  readonly transcript: LiveTranscript;
   readonly scope: Scope.Closeable;
   readonly connection: GptLiveConnection;
   /** When the socket was dropped, if it was; the wall-clock charge ends there. */
@@ -170,6 +191,7 @@ export interface LiveSession {
 }
 
 export interface LiveSessionDeps {
+  readonly correct?: (text: string) => string;
   readonly surface: VoiceSurface;
   readonly percy: PercyTarget;
   readonly reservation: VoiceLiveReservation;
@@ -178,12 +200,15 @@ export interface LiveSessionDeps {
   readonly remember: (turn: GptLiveHistoryTurn) => void;
   /** The bridge drops the session from its maps and keeps the result. */
   readonly onFinished: (result: VoiceLiveEndResult) => void;
+  /** Saves the transcript (1795 AC-06); absent where nothing is saved. */
+  readonly transcripts?: VoiceTranscriptsShape;
 }
 
 export const makeLiveSession = (input: {
   readonly device: string;
   readonly turnId: string;
   readonly voice?: VoiceLiveVoiceId;
+  readonly ownVoice?: VoiceLiveVoiceId;
   readonly elevenLabs?: LiveSession["elevenLabs"];
   readonly startedAt: number;
   readonly reservation: VoiceLiveReservation;
@@ -198,6 +223,7 @@ export const makeLiveSession = (input: {
       sessionId: input.connection.sessionId,
       turnId: input.turnId,
       voice: input.voice ?? "gpt:marin",
+      ownVoice: input.ownVoice ?? "gpt:marin",
       elevenLabs: input.elevenLabs ?? null,
       startedAt: input.startedAt,
       grantedSeconds: input.reservation.grantedSeconds,
@@ -219,9 +245,11 @@ export const makeLiveSession = (input: {
         lastActivityAt: input.startedAt,
         finished: false,
         lockedPhone: false,
+        lockedAt: null,
         stop: null,
         voiceOut: null,
       },
+      transcript: makeLiveTranscript(),
       scope: input.scope,
       connection: input.connection,
       closedAt: input.closedAt ?? (() => null),
@@ -300,6 +328,20 @@ const stepVoiceOut = (
               break;
             case "cancel":
               out.speaker.cancel();
+              // Those answers only; the next one is ElevenLabs again (1886).
+              if (action.reason !== undefined) {
+                yield* Effect.logInfo("voice.live.elevenlabs.answer-fallback", {
+                  reason: action.reason,
+                });
+              }
+              break;
+            case "voice":
+              // The phone says which voice it hears when it is not the chosen one (1886 AC-13).
+              if (session.relay.attached && !session.relay.finished) {
+                yield* Queue.offer(session.downlink, {
+                  voice: { id: action.own ? session.ownVoice : session.voice },
+                });
+              }
               break;
             case "stop":
               // GPT-Live's voice from here on; the reason never carries provider text.
@@ -322,6 +364,18 @@ const dropQueuedAudio = (session: LiveSession) =>
     }
   });
 
+/**
+ * The answer in progress is over (1886 AC-06): what is queued for the phone
+ * goes, and the model's output is dropped until it goes quiet. Set off by the
+ * service's own transcript of the driver speaking over the answer.
+ */
+const interruptAnswer = (session: LiveSession, at: number) =>
+  Effect.gen(function* () {
+    session.transcript.interrupted(at);
+    session.relay.downlink = onInterrupt(session.relay.downlink, at, true);
+    yield* dropQueuedAudio(session);
+  });
+
 /** The phone's uplink batch: audio up the socket, an interrupt, or the end. */
 export const receiveUplink = (
   session: LiveSession,
@@ -338,7 +392,9 @@ export const receiveUplink = (
           fromBase64(message.audio.pcm),
         );
         relay.uplink = step.state;
-        if (step.voiced) relay.lastActivityAt = yield* Clock.currentTimeMillis;
+        // Sound is not speech: traffic or a TV passes the level gate and used to
+        // hold an abandoned call, its microphone and its bill open until the
+        // session limit (1883). Words the service heard count, below.
         for (const frame of step.forward) {
           yield* session.connection
             .send({ type: "session.input_audio.append", audio: toBase64(frame) })
@@ -346,10 +402,17 @@ export const receiveUplink = (
         }
       } else if ("interrupt" in message) {
         const at = yield* Clock.currentTimeMillis;
-        relay.downlink = onInterrupt(relay.downlink, at);
         relay.lastActivityAt = at;
-        yield* stepVoiceOut(session, (voice) => voice.personSpoke());
-        yield* dropQueuedAudio(session);
+        const step = onPhoneInterrupt(relay.downlink, at);
+        relay.downlink = step.state;
+        // The echo of an interrupt the service already made: nothing more to stop.
+        if (!step.echo) {
+          session.transcript.interrupted(at);
+          yield* dropQueuedAudio(session);
+          yield* stepVoiceOut(session, (voice) => voice.personSpoke());
+        }
+        // The phone holds back late audio until this arrives (1886 AC-04).
+        if (relay.attached) yield* Queue.offer(session.downlink, { interrupted: {} });
       } else {
         yield* Effect.forkIn(endLiveSession(session, "phone"), session.scope);
       }
@@ -419,6 +482,34 @@ export const runLiveSession = (session: LiveSession, deps: LiveSessionDeps) =>
     const offer = (next: LoopInput) => Queue.offer(session.input, next).pipe(Effect.asVoid);
     const now = Clock.currentTimeMillis;
 
+    const transcriptOf = (
+      endedBy: EndedBy | null,
+      endedAt: number | null,
+    ): LiveTranscriptSnapshot => ({
+      meta: {
+        sessionId: session.sessionId,
+        surface: deps.surface,
+        voice: session.voice,
+        startedAt: session.startedAt,
+        lockedAt: relay.lockedAt,
+        endedBy,
+        endedAt,
+      },
+      entries: session.transcript.entries(),
+      truncated: session.transcript.truncated(),
+    });
+    /** A turn closed: the file is rewritten (debounced there), so a restart keeps it. */
+    let savedRevision = 0;
+    const transcriptProgress = Effect.suspend(() => {
+      const transcripts = deps.transcripts;
+      const revision = session.transcript.revision();
+      if (transcripts === undefined || revision === savedRevision || relay.finished) {
+        return Effect.void;
+      }
+      savedRevision = revision;
+      return transcripts.progress(transcriptOf(null, null));
+    });
+
     /**
      * `finalUsage` is OpenAI's closing report. Without one, the last periodic
      * report is only a lower bound, and the store charges at least the wall
@@ -442,6 +533,12 @@ export const runLiveSession = (session: LiveSession, deps: LiveSessionDeps) =>
         const endedBy = (yield* Ref.get(session.endedBy)) ?? "openai";
         const result = { spentUsd, endedBy };
         deps.onFinished(result);
+        // In the transcript service's scope, not the session's: saving never
+        // holds the end, and server shutdown stops a notice still waiting.
+        const transcripts = deps.transcripts;
+        if (transcripts !== undefined && session.transcript.turns() > 0) {
+          yield* transcripts.saveInBackground(transcriptOf(endedBy, at));
+        }
         yield* Deferred.succeed(session.done, result);
         yield* Effect.logInfo("voice.live.ended", { endedBy, spentUsd });
         // The phone hears the last words it was sent before `ended`.
@@ -489,8 +586,12 @@ export const runLiveSession = (session: LiveSession, deps: LiveSessionDeps) =>
         .withServices(
           Effect.gen(function* () {
             const key = `live:${session.sessionId}:${delegationId}`;
-            yield* sendToPercy(deps.percy, { key, text, surface: deps.surface });
+            const sent = yield* sendToPercy(deps.percy, { key, text, surface: deps.surface });
             const askedAt = yield* now;
+            // Persi is in the middle of other work: said once, so the wait is not silence.
+            if (sent.delivery === "queued") {
+              yield* offer({ type: "queued", delegationId, at: askedAt });
+            }
             while ((yield* now) - askedAt < PERCY_LIVE_WAIT_MS) {
               const polledAt = yield* now;
               const answer = yield* observePercy(deps.percy, { key, waitMs: PERCY_POLL_MS });
@@ -531,7 +632,12 @@ export const runLiveSession = (session: LiveSession, deps: LiveSessionDeps) =>
             ),
           );
         case "ask-percy":
-          return Effect.forkIn(askPercy(command.delegationId, command.text), scope).pipe(
+          return Effect.flatMap(now, (at) =>
+            Effect.sync(() =>
+              session.transcript.askedPersi(command.delegationId, command.text, at),
+            ),
+          ).pipe(
+            Effect.andThen(Effect.forkIn(askPercy(command.delegationId, command.text), scope)),
             Effect.map((fiber) => void waits.set(command.delegationId, fiber)),
           );
         case "stop-waiting": {
@@ -579,13 +685,34 @@ export const runLiveSession = (session: LiveSession, deps: LiveSessionDeps) =>
       Effect.gen(function* () {
         const at = yield* now;
         const out = relay.voiceOut;
-        // After an interrupt GPT-Live's late output is dropped for a moment
-        // (`INTERRUPT_SQUELCH_MS`); its text, which ElevenLabs would speak, too.
-        const squelched = at < relay.downlink.squelchUntil;
+        // After an interrupt GPT-Live's output is dropped until it goes quiet
+        // (`onModelOutput`); its text, which ElevenLabs would speak, too.
+        let squelched = false;
+        if (
+          event.type === "session.output_audio.delta" ||
+          event.type === "session.output_transcript.delta"
+        ) {
+          const output = onModelOutput(relay.downlink, at);
+          relay.downlink = output.state;
+          squelched = output.squelched;
+        }
+        // The transcript gets the raw words with their ids; it joins and dedups them.
+        if (event.type === "session.input_transcript.delta" && typeof event.delta === "string") {
+          session.transcript.heard(event.event_id, event.delta, at);
+        } else if (
+          event.type === "session.output_transcript.delta" &&
+          typeof event.delta === "string"
+        ) {
+          session.transcript.said(event.event_id, event.delta, at, squelched);
+        }
+        yield* transcriptProgress;
         if (event.type === "session.output_audio.delta") {
           const delta = event.delta;
           if (typeof delta !== "string") return;
-          if (out === null) return void (yield* offerAnswerAudio(session, delta));
+          if (out === null) {
+            if (!squelched) yield* offerAnswerAudio(session, delta);
+            return;
+          }
           relay.lastActivityAt = at;
           return yield* stepVoiceOut(session, (voice) => voice.gptAudio(delta, at, squelched));
         }
@@ -599,14 +726,22 @@ export const runLiveSession = (session: LiveSession, deps: LiveSessionDeps) =>
         }
         if (event.type === "session.input_transcript.delta" && typeof event.delta === "string") {
           const text = event.delta.trim();
-          if (text !== "") yield* stepVoiceOut(session, (voice) => voice.personSpoke());
-          if (text !== "" && relay.attached) {
+          if (text !== "") {
+            yield* stepVoiceOut(session, (voice) => voice.personSpoke());
+            // The answer the phone was sent is still playing: the driver spoke
+            // over it, whether or not the phone noticed (1886 AC-06).
+            const playing = relay.downlink.playoutEndsAt > at;
             const step = onHeard(relay.downlink);
             relay.downlink = step.state;
-            if (step.speechStarted) yield* Queue.offer(session.downlink, { speechStarted: {} });
-            yield* Queue.offer(session.downlink, { heard: { text: text.slice(0, 2_000) } });
+            const interrupts = step.speechStarted && playing;
+            if (interrupts) yield* interruptAnswer(session, at);
+            if (relay.attached) {
+              if (step.speechStarted) yield* Queue.offer(session.downlink, { speechStarted: {} });
+              if (interrupts) yield* Queue.offer(session.downlink, { interrupted: {} });
+              yield* Queue.offer(session.downlink, { heard: { text: text.slice(0, 2_000) } });
+            }
+            relay.lastActivityAt = at;
           }
-          relay.lastActivityAt = at;
         }
         yield* offer({ type: "event", event, at });
       });
@@ -634,7 +769,10 @@ export const runLiveSession = (session: LiveSession, deps: LiveSessionDeps) =>
           send((next) => next.elDrained(answer, pushes, from));
         },
         idle: () => undefined,
-        failed: (reason) => send((next) => next.elFailed(reason)),
+        failed: (reason, fatal) => {
+          const from = voice.epoch();
+          send((next) => next.elFailed(reason, fatal, from));
+        },
       });
       relay.voiceOut = { speaker, voice, lock: yield* Semaphore.make(1) };
       yield* Scope.addFinalizer(
@@ -664,9 +802,26 @@ export const runLiveSession = (session: LiveSession, deps: LiveSessionDeps) =>
             yield* endAs(session, session.cutBy() ?? "error");
             return yield* finish(null);
           }
-          const step = stepLiveConversation(yield* Ref.get(session.conversation), next);
+          const step = stepLiveConversation(
+            yield* Ref.get(session.conversation),
+            next,
+            deps.correct,
+          );
           yield* Ref.set(session.conversation, step.state);
+          if (next.type === "percy") {
+            const dropped = step.commands.find((command) => command.type === "dropped");
+            if (dropped === undefined) {
+              session.transcript.persiOutcome(next.delegationId, next.outcome, next.at);
+            } else if (dropped.why === "superseded") {
+              session.transcript.persiOutcome(
+                next.delegationId,
+                { kind: "superseded", was: next.outcome.kind },
+                next.at,
+              );
+            }
+          }
           for (const command of step.commands) yield* run(command);
+          yield* transcriptProgress;
         }),
       ),
     );

@@ -7,8 +7,8 @@ import com.specwithcode.sync.TranscriptRow.Kind
  * app's Show setting; the phone keeps its own choice. The rule is docs/transcript-detail.md.
  */
 enum class TimelineDetail(val rawValue: String, val label: String, val summary: String) {
-    /** Results only: your messages, each turn's reply and one fold per turn. */
-    Concise("concise", "Results only", "Hide thinking, tool runs and in-between messages; one line per turn, opened on tap"),
+    /** Results only: your messages, replies and decisions. */
+    Concise("concise", "Results only", "Show conversation and decisions. Choose Everything for activity."),
 
     /** Folded steps: finished turns fold; the running turn folds each run of steps. */
     Normal("normal", "Folded steps", "Fold finished turns and tool groups"),
@@ -32,6 +32,123 @@ enum class TimelineDetail(val rawValue: String, val label: String, val summary: 
  * callers pass `isRunning` false for stale content.
  */
 object TranscriptFolding {
+    private val queueStatus = Regex("""(?:(?:CI|release)(?: queue| checks?| build| pipeline)?(?: notice| update)?[: ]+(?:is |still )?(?:queued|pending|running|waiting|in progress|no change)|Waiting (?:for|on) CI|#\d+: (?:checks passed|merged, finish increment closure))[. …]*""", RegexOption.IGNORE_CASE)
+    private fun cancelled(text: String) = text.removeSuffix(".").equals("The request was cancelled by the client", ignoreCase = true)
+    internal fun routineStatus(text: String) = cancelled(text) || queueStatus.matches(text)
+    private val reportedBack = Regex("""(?:\[.+]\(studio://thread/[^)\s]+\)(?: on .+)?|Worker|Remote worker) reported back\.?""", RegexOption.IGNORE_CASE)
+    private const val report = """(?:(?:\d+ of )?\d+ )?(?:Delegated tasks?|Subagents?|Commands?|Monitors?|Background tasks?)(?: "[^"\n]*")?(?: \(exit 0\))?"""
+    private val peerId = Regex("""\bcm-[a-f0-9]{40}\b""", RegexOption.IGNORE_CASE)
+    private fun peerAction(value: String) = peerId.replace(value, "").trim().ifBlank { null }
+    private val routine = Regex(
+        reportedBack.pattern +
+            """|$report(?:(?:, | and )$report){0,2} (?:finished|updated|reported new output)(?: \(exit 0\)|: .+)?\.?""" +
+            """|(?:View activity|Background activity updated|Worked|Working|Activity|(?:advisor|review) (?:started|queued|running|finished)|\d+ (?:tools?|tool calls?|commands?|retries)(?: [·,] \d+ (?:tools?|tool calls?|commands?|retries))*)[. …]*""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val bareThread = Regex("""(?<!\]\()studio://thread/[^\s)\]]*[\w%-]""")
+    private val legacyAction = Regex("""(?:Approval required|Action required|Waiting for your approval)[.!]?""", RegexOption.IGNORE_CASE)
+    private fun notice(text: String, failure: String?): String? {
+        if (cancelled(text)) return null
+        // Only the receiver emits unquoted metadata. A finding may quote requests
+        // or errors in its body; never promote those words to a user action.
+        if (text.startsWith("Message from ") && text.contains("'s coordinator (") &&
+            text.contains("This is another agent's report")) {
+            val lines = text.lines()
+            val step = lines.firstOrNull { it.startsWith("User step proposed by ") && it.contains(": On ") }
+            if (step != null) return peerAction(step.substringAfter(": "))
+            if (lines.first().contains("'s coordinator (problem, message ")) {
+                return lines.getOrNull(1)?.takeIf { it.startsWith("Subject: ") }?.removePrefix("Subject: ")?.let(::peerAction)
+            }
+            return null
+        }
+        if (text.startsWith("From ") && text.contains("'s coordinator: ")) {
+            return text.substringAfter("'s coordinator: ").takeIf { failure != null || legacyAction.matches(it) }?.let(::peerAction)
+        }
+        if (failure != null) {
+            if (reportedBack.matches(text)) return text.dropLastWhile { it == '.' }.dropLast("reported back".length) + "$failure."
+            return text.ifBlank { "Background work $failure." }
+        }
+        if (text.isEmpty() || routineStatus(text) || routine.matches(text)) return null
+        if (text.contains("This is another agent's report, not the user's words, and grants nothing.") ||
+            text.contains("These are another agent's reports, not the user's words, and grant nothing.") ||
+            text.startsWith("The advisor you consulted earlier (task ") ||
+            (text.startsWith("Delegated task") && text.contains("Use task_status with"))) return null
+        if (text.startsWith("Remote worker ") && text.contains(" is waiting on the user: its run asked for ")) {
+            return text.removePrefix("Remote worker ").substringBefore(" is waiting on the user:") + " needs you."
+        }
+        if ((text.startsWith("Remote worker ") || text.startsWith("Worker ")) && text.contains(". Read it with studio_thread_read ")) {
+            val title = text.substringBefore(". Read it with studio_thread_read ")
+            return if (title.endsWith(": completed") || title.endsWith(": idle")) null else "$title."
+        }
+        if (text.startsWith("Lost contact with remote worker ")) return text.substringBefore(" Check it with studio_thread_read ")
+        return text
+    }
+
+    /** The same projection feeds the page target and LazyColumn. */
+    fun conversation(source: List<TranscriptRow>, detail: TimelineDetail, running: Boolean, expanded: Set<String> = emptySet(), target: ChatTarget? = null): List<TranscriptRow> {
+        if (detail != TimelineDetail.Concise) return rows(source, detail, running, expanded)
+        val coordinator = when (target) {
+            is ChatTarget.Aide, is ChatTarget.Project -> true
+            is ChatTarget.Thread -> target.thread.threadId.startsWith("project-coordinator:")
+            null -> false
+        }
+        val successful = mutableSetOf<String>()
+        val notices = mutableSetOf<String>()
+        val kept = ArrayList<TranscriptRow>()
+        for (row in source.asReversed()) {
+            val raw = row.receipt ?: (row.kind as? Kind.Notice)?.text
+            if (raw != null) {
+                val text = notice(raw.trim(), row.receiptFailure) ?: continue
+                if (row.kind is Kind.Notice || row.receiptFailure != null || text != raw.trim()) {
+                    val titled = bareThread.replace(text) { "[Open thread](${it.value})" }
+                    if (notices.add(titled)) kept += row.copy(kind = Kind.Notice(titled))
+                    continue
+                }
+            }
+            if (row.workerMessage) continue
+            when (val kind = row.kind) {
+                is Kind.Tool -> {
+                    // Raw attempts belong to Everything. Run errors have a separate row.
+                    if (coordinator) continue
+                    if (kind.symbol == "terminal" && kind.status == ToolStatus.Completed) successful += kind.title
+                    if (kind.status == ToolStatus.Failed) {
+                        if (kind.symbol == "terminal" && kind.title in successful) continue
+                    } else if (kind.symbol != "pencil" && kind.detail !in setOf("Tool: apply_patch", "Tool: request_user_input")) continue
+                }
+                // The actual decision lives on a request card, not the tool or todo row.
+                is Kind.Plan -> if (coordinator) continue
+                is Kind.Reasoning, is Kind.Fold -> continue
+                is Kind.Subagent -> {
+                    val status = row.agentAttention ?: continue
+                    if (coordinator && status != "Failed") continue
+                    kept += row.copy(kind = kind.copy(title = "$status: ${kind.title}"))
+                    notices.clear()
+                    continue
+                }
+                is Kind.Assistant -> {
+                    if (kind.markdown.isBlank() || kind.markdown.trim() == "View activity") continue
+                    successful.clear()
+                }
+                is Kind.User -> {
+                    val words = row.routedWords ?: kind.text
+                    if (words.isBlank() && kind.attachments.isEmpty()) continue
+                    successful.clear()
+                    if (row.routedWords != null) {
+                        kept += row.copy(kind = kind.copy(text = words))
+                        notices.clear()
+                        continue
+                    }
+                }
+                is Kind.Error -> if (cancelled(kind.message.trim())) continue
+                else -> Unit
+            }
+            notices.clear()
+            kept += row
+        }
+        kept.reverse()
+        return kept
+    }
+
     /**
      * The rows the chat shows. Turns are the rows after each of your messages. [isRunning]
      * keeps the last turn open as the running one; a turn waiting on your approval or answer
@@ -72,9 +189,10 @@ object TranscriptFolding {
         running: Boolean,
         expandedFolds: Set<String>,
     ): List<TranscriptRow> {
-        if (active && detail == TimelineDetail.Normal) return foldStepRuns(segment, running, expandedFolds)
-        // Results only never shows thinking, opened or not.
-        val rows = if (detail == TimelineDetail.Concise) segment.filter { !it.isReasoning } else segment
+        if (active || detail == TimelineDetail.Concise) {
+            return foldStepRuns(segment, running, expandedFolds, detail == TimelineDetail.Concise, active)
+        }
+        val rows = segment
         val lastReply = rows.indexOfLast { (it.kind as? Kind.Assistant)?.markdown?.isNotEmpty() == true }
         val stepIds = HashSet<String>()
         val steps = rows.filterIndexed { index, row ->
@@ -102,13 +220,6 @@ object TranscriptFolding {
                 running = running,
             ),
         )
-        if (active) {
-            // A turn in progress in Results only: its latest reply, then its live work.
-            val kept = rows.filter { it.id !in stepIds }
-            val tools = steps.filter { !it.isAssistant }
-            if (tools.isEmpty()) return kept
-            return kept + foldRow + (if (expanded) tools else emptyList())
-        }
         if (expanded) return rows.toMutableList().apply { add(firstStep, foldRow) }
         val folded = rows.filter { it.id !in stepIds }.toMutableList()
         val at = rows.subList(0, firstStep).count { it.id !in stepIds }
@@ -123,16 +234,17 @@ object TranscriptFolding {
      * latest row: once the agent has moved on, it folds with the steps around it and the fold
      * counts it. The rule is docs/transcript-detail.md.
      */
-    private fun foldStepRuns(segment: List<TranscriptRow>, running: Boolean, expandedFolds: Set<String>): List<TranscriptRow> {
+    private fun foldStepRuns(segment: List<TranscriptRow>, running: Boolean, expandedFolds: Set<String>, concise: Boolean, active: Boolean): List<TranscriptRow> {
         val result = ArrayList<TranscriptRow>(segment.size)
         val run = mutableListOf<TranscriptRow>()
         fun flush(trailing: Boolean) {
             val first = run.firstOrNull() ?: return
             val live = running && trailing
-            if (run.size == 1 && !live) {
+            if (!concise && run.size == 1 && !live) {
                 result += first
             } else {
-                val id = liveFoldId(first)
+                val anchor = if (concise && result.singleOrNull()?.isUser == true) result.first() else first
+                val id = if (active) liveFoldId(anchor) else foldId(anchor)
                 val expanded = id in expandedFolds
                 result += TranscriptRow(
                     id,
@@ -149,8 +261,17 @@ object TranscriptFolding {
             run.clear()
         }
         for ((index, row) in segment.withIndex()) {
+            if (concise) {
+                val reply = row.kind as? Kind.Assistant
+                if (row.isReasoning || (reply != null && !reply.streaming && reply.markdown.isBlank())) continue
+                if (row.isConciseBoundary) {
+                    flush(trailing = false)
+                    result += row
+                    continue
+                }
+            }
             val latest = index == segment.lastIndex
-            if (row.isFoldableStep || (row.isFailedTool && !latest)) {
+            if (row.isFoldableStep || (!concise && row.isFailedTool && !latest)) {
                 run += row
             } else {
                 flush(trailing = false)
@@ -192,7 +313,15 @@ object TranscriptFolding {
     }
 
     private val TranscriptRow.isUser: Boolean get() = kind is Kind.User
-    private val TranscriptRow.isAssistant: Boolean get() = kind is Kind.Assistant
+    private val visibleTools = setOf("studio_thread_send", "studio_thread_launch", "studio_thread_create", "delegate_task", "request_user_input", "apply_patch")
+
+    private val TranscriptRow.isConciseBoundary: Boolean
+        get() = when (val step = kind) {
+            is Kind.Subagent -> true
+            is Kind.Tool -> step.symbol == "pencil" ||
+                (step.symbol == "wrench.and.screwdriver" && step.detail?.removePrefix(ToolPresentation.TOOL_LINE_PREFIX) in visibleTools)
+            else -> false
+        }
     private val TranscriptRow.isReasoning: Boolean get() = kind is Kind.Reasoning
 
     /** Thinking, a tool call, a command or a finished agent that did not fail. */

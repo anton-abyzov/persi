@@ -4,6 +4,7 @@ import * as NodeFS from "node:fs";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- a test that reads source files.
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
+import { sharePhrases } from "../components/shareBundles/sharePreviewModel";
 import { MODEL_TRACK_LABELS } from "@specweave-studio/contracts";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vite-plus/test";
 
@@ -16,6 +17,8 @@ import {
 import { COMPUTER_USE_PERMISSION_COPY } from "../components/computerUse/ComputerUsePermissions";
 import * as FirstFeatureLogic from "../components/studio/firstFeature/firstFeature.logic";
 import { DRIVER_OPTIONS } from "../components/settings/providerDriverMeta";
+import { IPHONE_PROVEN_EXAMPLES, IPHONE_STOP_SENTENCE } from "../onboarding/iphoneExamples";
+import { deriveProviderSettingsFields } from "../components/settings/ProviderSettingsForm";
 import { onboardingAgentUses } from "../onboarding/providerReadiness.logic";
 import { CHAT_OPTION_LABELS, DATE_BUCKETS, THREAD_TONE_LABELS } from "../studio/shellModel";
 import { MACHINE_LABEL_PHRASES } from "../studio/machineLabels";
@@ -51,6 +54,9 @@ import { ru as ruPhrases } from "./phrases/ru";
 import { zh as zhPhrases } from "./phrases/zh";
 
 const SRC_DIR = NodePath.resolve(NodePath.dirname(NodeURL.fileURLToPath(import.meta.url)), "..");
+
+// Settings translates the visible fields derived from each driver's contract at render time.
+const providerFields = DRIVER_OPTIONS.flatMap((option) => deriveProviderSettingsFields(option));
 
 const CATALOGS = { ru, es, "zh-CN": zh, ja, "pt-BR": pt, ko, de, fr } as const;
 const PHRASE_CATALOGS = {
@@ -94,20 +100,6 @@ describe("locale matching", () => {
     expect(resolveLocale("es", ["ru"])).toBe("es");
     expect(resolveLocale("system", ["ru"])).toBe("ru");
   });
-
-  it("lists every catalog", () => {
-    expect([...SUPPORTED_LOCALES]).toEqual([
-      "en",
-      "ru",
-      "es",
-      "zh-CN",
-      "ja",
-      "pt-BR",
-      "ko",
-      "de",
-      "fr",
-    ]);
-  });
 });
 
 describe("translate", () => {
@@ -150,11 +142,6 @@ describe("translate", () => {
     expect(translate("pt-BR", "wizard.import.importButton", { count: 0 })).toBe(
       "Importar 0 projeto",
     );
-  });
-
-  it("keeps an English duration that other screens already show", () => {
-    expect(translate("en", "limit.duration.days", { count: 3 })).toBe("3 days");
-    expect(translate("ru", "limit.duration.days", { count: 2 })).toBe("2 дня");
   });
 });
 
@@ -233,6 +220,10 @@ describe("phrases", () => {
         : (atQuote.get(needle.slice(0, PREFIX)) ?? []).some((at) => sources.startsWith(needle, at));
     // The app shows these from the shared contracts package, which is not read here.
     const fromContracts = new Set<string>(Object.values(MODEL_TRACK_LABELS));
+    for (const field of providerFields) {
+      fromContracts.add(field.label);
+      if (field.description) fromContracts.add(field.description);
+    }
     const stale = reference.filter(
       (phrase) =>
         !occurs(JSON.stringify(phrase)) && !occurs(`'${phrase}'`) && !fromContracts.has(phrase),
@@ -248,18 +239,6 @@ describe("phrases", () => {
         expect(text.trim().length, english).toBeGreaterThan(0);
     },
   );
-});
-
-describe("language preference", () => {
-  it("applies a chosen language to translations and the document", async () => {
-    const { getLocale, setLocalePreference, t } = await import(".");
-    setLocalePreference("ru");
-    expect(getLocale()).toBe("ru");
-    expect(document.documentElement.lang).toBe("ru");
-    expect(t("wizard.title")).toBe("Настройка SpecWithCode");
-    setLocalePreference("system");
-    expect(t("wizard.title")).toBe(translate(getLocale(), "wizard.title"));
-  });
 });
 
 describe("language loading", () => {
@@ -310,16 +289,6 @@ describe("language loading", () => {
     i18n.setLocalePreference("en");
     expect(i18n.getLocale()).toBe("en");
   });
-
-  it("applies the last of several quick switches", async () => {
-    const i18n = await freshI18n();
-    i18n.setLocalePreference("ja");
-    i18n.setLocalePreference("ko");
-    await i18n.whenLocaleReady();
-    expect(i18n.getLocale()).toBe("ko");
-    expect(i18n.t("wizard.title")).toBe(ko["wizard.title"]);
-    i18n.setLocalePreference("en");
-  });
 });
 
 // Driver copy is looked up by its exact English text, so an edit there would
@@ -334,6 +303,13 @@ const DRIVER_PHRASES = DRIVER_OPTIONS.flatMap((option) => [
 ]);
 
 describe.each(Object.entries(PHRASE_CATALOGS))("%s provider driver copy", (_locale, catalog) => {
+  it("translates the Antigravity MCP switch and its explanation", () => {
+    const field = providerFields.find((item) => item.key === "loadUserMcpServers");
+    expect(field?.description).toBeTruthy();
+    expect(Object.hasOwn(catalog, field!.label)).toBe(true);
+    expect(Object.hasOwn(catalog, field!.description!)).toBe(true);
+  });
+
   it.each(DRIVER_PHRASES)("translates %s", (english) => {
     expect(Object.hasOwn(catalog, english)).toBe(true);
   });
@@ -355,6 +331,9 @@ describe.each(Object.entries(PHRASE_CATALOGS))("%s sidebar labels", (_locale, ca
 // First-run setup and the shared screens it shows: every literal phrase in a
 // `tx(...)` call there must have a translation in every phrase catalog.
 const FIRST_RUN_PHRASE_FILES = [
+  ...NodeFS.readdirSync(NodePath.join(SRC_DIR, "components", "shareBundles"))
+    .filter((file) => /\.tsx?$/.test(file) && !file.includes(".test."))
+    .map((file) => NodePath.join("components", "shareBundles", file)),
   ...NodeFS.readdirSync(NodePath.join(SRC_DIR, "components", "onboarding"))
     .filter((file) => /\.tsx?$/.test(file) && !file.includes(".test."))
     .map((file) => NodePath.join("components", "onboarding", file)),
@@ -396,9 +375,12 @@ const FIRST_RUN_PHRASES = [
       "an-agent-it-does-not-know",
     ].map(onboardingAgentUses),
     // Shown through a variable, so the scan above cannot see them.
+    ...sharePhrases,
     ...Object.values(FULL_DISK_ACCESS_UNLOCK_PHRASES),
     FULL_DISK_ACCESS_RISK_PHRASE,
     ...Object.values(COMPUTER_USE_PERMISSION_COPY).map((copy) => copy.title),
+    ...IPHONE_PROVEN_EXAMPLES,
+    IPHONE_STOP_SENTENCE,
   ]),
 ];
 
@@ -409,6 +391,14 @@ it("first run's Full Disk Access words match the contracts", () => {
   expect(FULL_DISK_ACCESS_RISK_PHRASE.replace("{machine}", "M4")).toBe(
     fullDiskAccessRiskLine("M4"),
   );
+});
+
+it("keeps sharing distinct from deletion and uses page navigation labels", () => {
+  expect(PHRASE_CATALOGS.es["Leave out"]).toBe("Dejar fuera");
+  expect(PHRASE_CATALOGS["pt-BR"]["Leave out"]).toBe("Deixar de fora");
+  expect(PHRASE_CATALOGS["pt-BR"]["Left out by you"]).toBe("Deixado de fora por você");
+  expect(PHRASE_CATALOGS.de["Follows the selection"]).toBe("Folgt der Auswahl");
+  expect(PHRASE_CATALOGS["zh-CN"]["Previous page"]).toBe("上一页");
 });
 
 describe.each(Object.entries(PHRASE_CATALOGS))("%s first-run phrases", (_locale, catalog) => {

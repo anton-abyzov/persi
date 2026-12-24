@@ -170,7 +170,9 @@ describe("second review hardening", () => {
       sanitizeErrorMessage(input, "/Users/anton", ["antons-mbp"]);
       sanitizeStack(`Error: ${input}\n    at run (${input}:1:2)`, "/Users/anton");
       parseCrashReport({ ...buildCrashReport(base), message: input, stack: input });
-      expect(performance.now() - started).toBeLessThan(1_000);
+      // Catastrophic-only: inputs are capped, so a backtracking rule would not reach the
+      // test timeout; each input takes about 10 ms on a slow runner.
+      expect(performance.now() - started).toBeLessThan(2_000);
     }
   });
 
@@ -384,6 +386,13 @@ describe("open-model vendor keys", () => {
     expect(text).not.toContain("AbCdEfGh12345678");
     expect(text).toContain("<redacted-key>");
     expect(text).toContain("by the endpoint");
+  });
+
+  it("redacts a Slack refresh token", () => {
+    const refreshToken = ["xo" + "xe", "1", "AbCdEfGh12345678"].join("-");
+    const text = redactDiagnosticText(`refresh failed for ${refreshToken} at Slack`);
+    expect(text).not.toContain("AbCdEfGh12345678");
+    expect(text).toContain("<redacted-key>");
   });
 
   it("redacts a bare DeepSeek-style sk- key", () => {

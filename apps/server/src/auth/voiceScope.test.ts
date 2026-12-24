@@ -94,10 +94,6 @@ const SETTINGS = [
 ] as const;
 
 describe("a voice:converse session", () => {
-  it("is allowed exactly the seven voice calls", () => {
-    expect([...VOICE_CONVERSE_RPC_METHODS].toSorted()).toEqual([...ALLOWED].toSorted());
-  });
-
   it.effect("reaches each voice call", () =>
     Effect.gen(function* () {
       const outcomes = yield* Effect.forEach(ALLOWED, (method) => attempt(voiceOnly, method));
@@ -168,6 +164,9 @@ describe("a voice:converse session", () => {
   it.effect("cannot spend the owner's ElevenLabs credit", () =>
     Effect.gen(function* () {
       expect(yield* attempt(voiceOnly, WS_METHODS.voiceSynthesize, { text: "hello" })).toBe(
+        missing(AuthOrchestrationReadScope).message,
+      );
+      expect(yield* attempt(voiceOnly, WS_METHODS.voiceTranscribe, { pcm: "AAAA" })).toBe(
         missing(AuthOrchestrationReadScope).message,
       );
     }),

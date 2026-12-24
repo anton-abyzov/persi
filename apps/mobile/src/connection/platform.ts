@@ -171,7 +171,7 @@ const layerCapabilities = Layer.effectContext(
           if (session === null) {
             return yield* new ConnectionBlockedError({
               reason: "authentication",
-              detail: "Sign in to SpecWithCode Connect to connect this environment.",
+              detail: "Sign in to Persi to connect this environment.",
               connectSignInRequired: true,
             });
           }
@@ -187,7 +187,7 @@ const layerCapabilities = Layer.effectContext(
           if (token === null) {
             return yield* new ConnectionBlockedError({
               reason: "authentication",
-              detail: "The SpecWithCode Connect session is unavailable.",
+              detail: "The Persi session is unavailable.",
               connectSignInRequired: true,
             });
           }

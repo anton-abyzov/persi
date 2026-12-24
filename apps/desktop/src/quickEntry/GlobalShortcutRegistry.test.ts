@@ -1,3 +1,4 @@
+import { LIVE_AGENT_DEFAULT_SHORTCUT } from "@specweave-studio/shared/liveAgent/protocol";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -63,6 +64,25 @@ describe("isReservedAccelerator", () => {
 });
 
 describe("makeGlobalShortcutRegistry", () => {
+  it("registers the Ask Persi default shortcut on every platform", () => {
+    for (const platform of ["darwin", "win32", "linux"] as const) {
+      const { backend, live } = fakeBackend();
+      const registry = makeGlobalShortcutRegistry(backend, platform, {
+        appAccelerators: () => ["CmdOrCtrl+,", "Control+Command+L", "CmdOrCtrl+Shift+V"],
+      });
+      // Quick ask's default chord is taken first, so the two defaults must differ.
+      expect(registry.register("quick-ask", "Alt+Shift+Space", () => undefined).ok).toBe(true);
+      const canonical = canonicalAccelerator(LIVE_AGENT_DEFAULT_SHORTCUT, platform);
+      expect(canonical).not.toBeNull();
+      expect(isReservedAccelerator(canonical!, platform)).toBe(false);
+      expect(registry.register("live-agent", LIVE_AGENT_DEFAULT_SHORTCUT, () => undefined)).toEqual(
+        { ok: true },
+      );
+      expect(live.has(LIVE_AGENT_DEFAULT_SHORTCUT)).toBe(true);
+      expect(registry.ownerOf(LIVE_AGENT_DEFAULT_SHORTCUT)).toBe("live-agent");
+    }
+  });
+
   it("refuses a chord another owner holds, in both directions", () => {
     const { backend } = fakeBackend();
     const registry = makeGlobalShortcutRegistry(backend, "darwin");
@@ -162,9 +182,7 @@ describe("the app menu and chords lost while recording", () => {
     });
     const claim = registry.probe("quick-ask", "Command+,");
     expect(claim).toEqual({ ok: false, reason: "menu" });
-    expect(globalShortcutClaimMessage(claim)).toBe(
-      "SpecWithCode's menu already uses this shortcut.",
-    );
+    expect(globalShortcutClaimMessage(claim)).toBe("Persi's menu already uses this shortcut.");
     expect(registry.register("snap-shot", "Cmd+,", () => undefined).ok).toBe(false);
     expect(registry.probe("quick-ask", "Alt+Shift+Space").ok).toBe(true);
   });

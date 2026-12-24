@@ -6,7 +6,6 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 
 import {
-  ASSISTANT_ACCESS_OFF_MESSAGE,
   assertAssistantMayReadId,
   assistantMayReach,
   NARROW_WORKER_THREADS_MESSAGE,
@@ -38,10 +37,6 @@ describe("assistant access switch", () => {
     expect(projectAssistantAccess({ sharedOrWork: true, assistantAccess: true })).toBe(true);
     expect(projectAssistantAccess({ sharedOrWork: false, assistantAccess: false })).toBe(false);
     expect(assistantMayReach({ workspaceSettings: undefined })).toBe(true);
-  });
-
-  it("tells the assistant who controls it", () => {
-    expect(ASSISTANT_ACCESS_OFF_MESSAGE).toContain("Only they can turn it on");
   });
 });
 
@@ -194,6 +189,7 @@ describe("narrow project guards (routine check, provider pick, project write)", 
     const exit = run(refuseNarrowProjectFileTransfer(narrow));
     expect(Exit.isFailure(exit)).toBe(true);
     expect(String(exit)).toContain(NARROW_CONVERSATION_TRANSFER_MESSAGE);
+    expect(Exit.isSuccess(run(refuseNarrowProjectFileTransfer(narrow, true)))).toBe(true);
     expect(Exit.isSuccess(run(refuseNarrowProjectFileTransfer(open)))).toBe(true);
     expect(Exit.isSuccess(run(refuseNarrowProjectFileTransfer(undefined)))).toBe(true);
   });

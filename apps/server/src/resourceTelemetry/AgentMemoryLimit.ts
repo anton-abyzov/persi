@@ -18,7 +18,12 @@ import { isUserOpenedApp } from "../process/userOpenedApps.ts";
 import { isSafeCgroupPath, parseUnifiedCgroupPath } from "../provider/acp/AcpSessionRuntime.ts";
 import { userBusCandidates, userBusEnv } from "../systemdUserBus.ts";
 import { setAgentWorkCgroup } from "./agentWorkCgroup.ts";
-import { parseMemory, parseProcessStat, type ProcessEntry } from "./MemoryGuard.ts";
+import {
+  parseMemory,
+  parseProcessStat,
+  SERVER_SIDECARS,
+  type ProcessEntry,
+} from "./MemoryGuard.ts";
 
 /**
  * On a Linux service, agent commands that exhaust memory made the whole machine
@@ -87,7 +92,8 @@ export function planAgentMemory(
   const serverReserveBytes = Math.min(2 * GIB, totalBytes / 8);
   const machineReserveBytes = Math.max(6 * GIB, totalBytes / 4);
   let ceilingBytes = Math.max(totalBytes - machineReserveBytes, totalBytes / 2);
-  if (unitMaxBytes !== null) ceilingBytes = Math.min(ceilingBytes, unitMaxBytes - serverReserveBytes);
+  if (unitMaxBytes !== null)
+    ceilingBytes = Math.min(ceilingBytes, unitMaxBytes - serverReserveBytes);
   if (ceilingBytes < MIN_CEILING_BYTES) return null;
   return {
     ceilingBytes: floorMib(ceilingBytes),
@@ -158,7 +164,7 @@ export function groupOf(
   ) {
     return "server";
   }
-  if (entry.comm === "cloudflared" && entry.ppid === ids.selfPid) return "server";
+  if (SERVER_SIDECARS.has(entry.comm) && entry.ppid === ids.selfPid) return "server";
   let at: ProcessEntry | undefined = entry;
   for (let hops = 0; at !== undefined && at.pid !== ids.selfPid && hops < 64; hops++) {
     if (isUserApp(at.pid)) return "apps";
@@ -326,7 +332,9 @@ export const makeAgentMemoryLimit = Effect.fn("makeAgentMemoryLimit")(function* 
     keepInPlace: AgentMemoryGroup | undefined,
   ) {
     const entries = yield* Effect.forEach(pids, readEntry, { concurrency: 8 });
-    const table = new Map(entries.flatMap((entry) => (entry === null ? [] : [[entry.pid, entry] as const])));
+    const table = new Map(
+      entries.flatMap((entry) => (entry === null ? [] : [[entry.pid, entry] as const])),
+    );
     for (const entry of table.values()) {
       const group = groupOf(entry, table, ids);
       if (group === keepInPlace) continue;

@@ -55,6 +55,7 @@ import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import { CurrentProviderProcessOwner } from "../../process/ProviderProcessSupervisor.ts";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
@@ -118,7 +119,7 @@ const PI_REQUEST_TIMEOUT_MS = 15_000;
 const PI_SESSION_TIMEOUT_MS = 60_000;
 const PI_SKILL_DISCOVERY_TIMEOUT_MS = 4_000;
 const PI_UNSOLICITED_ACTIVITY_ERROR =
-  "Pi started agent work outside an active SpecWithCode turn. The session was stopped to prevent invisible tool execution.";
+  "Pi started agent work outside an active Persi turn. The session was stopped to prevent invisible tool execution.";
 const SETTLE_PROBE_MAX_ATTEMPTS = 3;
 const SETTLE_PROBE_RETRY_DELAY = Duration.millis(100);
 
@@ -425,10 +426,14 @@ export function makePiAdapterV2(
       const launch = buildPiRpcLaunch({
         launchArgs: resolvedLaunchArgs.args,
         environment: withManualWorktreeGuard(
-          withSpecweaveAgentEnvironment(options.environment, {
-            threadId: input.threadId,
-            tool: "pi",
-          }),
+          withSpecweaveAgentEnvironment(
+            options.environment,
+            {
+              threadId: input.threadId,
+              tool: "pi",
+            },
+            input.runtimePolicy.repositoryGitHub?.token,
+          ),
           input.runtimePolicy.manualWorktreesBlocked,
         ),
         mcpSession,
@@ -445,6 +450,7 @@ export function makePiAdapterV2(
         cwd,
         env: launch.env,
       }).pipe(
+        Effect.provideService(CurrentProviderProcessOwner, { threadId: input.threadId }),
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, options.spawner),
         Effect.mapError(
           (cause) =>
@@ -2816,7 +2822,11 @@ export function makePiAdapterV2(
                   args: [...forkLaunch.args, "--fork", sourceFile],
                   cwd,
                   env: forkLaunch.env,
-                });
+                }).pipe(
+                  Effect.provideService(CurrentProviderProcessOwner, {
+                    threadId: forkInput.targetThreadId,
+                  }),
+                );
                 yield* Stream.fromQueue(forkConnection.events).pipe(
                   Stream.runDrain,
                   Effect.ignore,

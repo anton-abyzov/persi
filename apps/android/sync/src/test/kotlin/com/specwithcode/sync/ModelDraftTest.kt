@@ -20,7 +20,7 @@ class ModelDraftTest {
     private fun thread(selection: ModelSelection? = threadSelection, runStarted: Instant? = started) = ThreadSummary(
         ref = ThreadRef("env", "t"),
         title = "T",
-        activity = ThreadActivity.Idle,
+        state = CanonicalState.Finished,
         updatedAt = started,
         machineLabel = "Office Mac",
         machineOnline = true,

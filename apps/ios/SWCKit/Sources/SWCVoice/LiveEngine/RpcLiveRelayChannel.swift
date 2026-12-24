@@ -30,6 +30,7 @@ public final class RpcLiveRelayChannel: LiveRelayChannel {
   private var flush: Task<Void, Never>?
   private var listen: Task<Void, Never>?
   private var ended = false
+  private var closing = false
 
   public init(rpc: any VoiceRpc, timing: Timing = Timing(), sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }) {
     self.rpc = rpc
@@ -50,16 +51,48 @@ public final class RpcLiveRelayChannel: LiveRelayChannel {
     sessionId = info.sessionId
     self.onMessage = onMessage
     ended = false
+    closing = false
     listen = Task { [weak self] in await self?.follow(info.sessionId) }
     return info
   }
 
   public func send(_ message: LiveUplink) {
-    guard sessionId != nil, !ended else { return }
-    queue.append(message)
+    guard sessionId != nil, !ended, !closing else { return }
+    if case .close = message { closing = true }
+    if case .interrupt = message {
+      // Ahead of queued audio, and never behind a send in flight (1886 AC-04).
+      if sending, let id = sessionId { return sendInterrupt(id) }
+      queue.insert(message, at: 0)
+    } else {
+      queue.append(message)
+    }
     trim()
     pump()
   }
+
+  /// An interrupt on its own call while audio is in flight. One that fails
+  /// is tried again only while it is still about the same reply: a late one
+  /// would stop the answer that came after.
+  private func sendInterrupt(_ id: String) {
+    let asked = ContinuousClock.now
+    Task { [weak self, rpc] in
+      do {
+        _ = try await rpc.call(VoiceMethod.liveSend, LiveSendInput(sessionId: id, messages: [.interrupt]), as: LiveSendResult.self)
+      } catch {
+        guard let self, self.sessionId == id, !self.ended, !self.closing else { return }
+        switch error {
+        case is CancellationError: self.endAfterCancellation()
+        case let error as ServerError: self.deliver(.ended(reason: Self.cause(error).rawValue))
+        case TransportError.needsRepair: self.deliver(.ended(reason: LiveUnavailable.needsUnlock.rawValue))
+        default:
+          guard ContinuousClock.now - asked < Self.interruptRetryWindow else { return }
+          self.queue.insert(.interrupt, at: 0)
+          self.pump()
+        }
+      }
+    }
+  }
+  static let interruptRetryWindow: Duration = .seconds(1)
 
   public func cancel() {
     finish()
@@ -71,6 +104,9 @@ public final class RpcLiveRelayChannel: LiveRelayChannel {
   private func startRetrying(_ request: LiveSessionRequest) async throws -> LiveSessionInfo {
     let deadline = ContinuousClock.now + timing.grace
     while true {
+      // A start its caller gave up is not sent again: a late one reaching the
+      // machine would end the session a newer start opened (1742).
+      try Task.checkCancellation()
       do {
         return try await rpc.call(VoiceMethod.liveStart, request, as: LiveSessionInfo.self)
       } catch let error as TransportError where ContinuousClock.now < deadline && Self.isTransient(error) {
@@ -94,7 +130,10 @@ public final class RpcLiveRelayChannel: LiveRelayChannel {
           if case .ended = message { return }
         }
       } catch is CancellationError {
-        return
+        // A revoked login can cancel the stream without cancelling this
+        // task. In silence there may never be an upload to end capture.
+        guard !Task.isCancelled, !ended, sessionId == id else { return }
+        return endAfterCancellation()
       } catch let error as ServerError {
         // `not-found` and refusals are final: the session is gone for this phone.
         deliver(.ended(reason: Self.cause(error).rawValue))
@@ -168,6 +207,12 @@ public final class RpcLiveRelayChannel: LiveRelayChannel {
         if batch.contains(.close) { return finish() }
         queue.removeAll { if case let .audio(seq, _) = $0 { seq < result.nextSeq } else { false } }
         return pump()
+      } catch is CancellationError {
+        // A released voice login cannot recover. Never spend the network
+        // grace period retrying it. End any turn still capturing audio.
+        sending = false
+        guard sessionId == id else { return }
+        return endAfterCancellation()
       } catch let error as ServerError {
         sending = false
         guard sessionId == id else { return }
@@ -198,6 +243,11 @@ public final class RpcLiveRelayChannel: LiveRelayChannel {
       excess -= 1
       return true
     }
+  }
+
+  private func endAfterCancellation() {
+    if closing { return finish() }
+    deliver(.ended(reason: LiveUnavailable.unreachable.rawValue))
   }
 
   private func finish() {
@@ -238,14 +288,22 @@ public final class RpcVoiceStatusSource: VoiceStatusSource {
   public init(rpc: any VoiceRpc) { self.rpc = rpc }
 
   public func voiceStatus() async -> VoiceStatus? {
+    switch await voiceAnswer() {
+    case let .answered(status): status
+    case .failed: .unavailable
+    case .none: nil
+    }
+  }
+
+  public func voiceAnswer() async -> VoiceStatusAnswer {
     do {
-      return try await rpc.call(VoiceMethod.status, .object([:])).decode(VoiceStatus.self)
+      return .answered(try await rpc.call(VoiceMethod.status, .object([:])).decode(VoiceStatus.self))
     } catch is ServerError {
-      return .unavailable
+      return .failed
     } catch is DecodingError {
-      return .unavailable
+      return .failed
     } catch {
-      return nil
+      return .none
     }
   }
 }

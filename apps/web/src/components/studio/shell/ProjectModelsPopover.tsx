@@ -2,8 +2,9 @@
  * The project's models in one place, opened from the coordinator's model chip:
  * the coordinator's model, the model new threads start on and their effort,
  * and the machines the project runs on. It reads and writes the same project
- * settings as Project settings > General, so the two always agree; a thread's
- * own model stays in that thread's composer.
+ * settings as Project settings, so the two always agree; a thread's own model
+ * stays in that thread's composer. The chip that opens it names what runs now,
+ * so when that is another model than the saved one, the popover says so first.
  */
 import type {
   EnvironmentId,
@@ -11,6 +12,7 @@ import type {
   ProviderInstanceId,
   ServerProvider,
 } from "@specweave-studio/contracts";
+import { claudeFastOn } from "@specweave-studio/shared/claudeFastMode";
 import {
   COORDINATOR_EFFORT_CAP_LABEL,
   coordinatorEffortIsCapped,
@@ -26,6 +28,8 @@ import type { ProviderInstanceEntry } from "../../../providerInstances";
 import { useMachineIdentities } from "../../../studio/machineIdentity";
 import { modelLabel } from "../../../studio/shellModel";
 import { effortLevelLabel } from "../../chat/EffortGlyph";
+import { FallbackStatusCard } from "../../chat/FallbackStatusCard";
+import type { ModelStateHeader } from "../../chat/fallbackStatus";
 import { ProviderInstanceIcon } from "../../chat/ProviderInstanceIcon";
 import { ProviderModelPicker } from "../../chat/ProviderModelPicker";
 import type { ModelEsque } from "../../chat/providerIconUtils";
@@ -68,10 +72,15 @@ function Row(props: {
   readonly note: ReactNode;
   readonly children: ReactNode;
   readonly row: string;
+  /** The row sits under a block that draws its own bottom edge. */
+  readonly flush?: boolean;
 }) {
   return (
     <div
-      className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5 border-t border-border/70 px-3 py-2.5 first:border-t-0"
+      className={cn(
+        "flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5 border-t border-border/70 px-3 py-2.5 first:border-t-0",
+        props.flush && "border-t-0",
+      )}
       data-project-models-row={props.row}
     >
       <div className="min-w-0 flex-1 basis-32">
@@ -95,6 +104,13 @@ export function ProjectModelsPopover(props: {
   readonly modelOptionsByInstance: ReadonlyMap<ProviderInstanceId, ReadonlyArray<ModelEsque>>;
   /** The saved coordinator model, or the one it runs on while none is saved. */
   readonly coordinator: ModelSelection;
+  /**
+   * Set while the coordinator is off its saved model: what runs now, why and the
+   * way back, as the model list's header says it.
+   */
+  readonly status?: ModelStateHeader | null;
+  /** The model the chip names, when a turn runs on another one than `coordinator`. */
+  readonly runningNow?: string | null;
   /** Opens the picker titled "Coordinator model". */
   readonly onChooseCoordinator: () => void;
   readonly threads: ProjectThreadModel;
@@ -116,6 +132,8 @@ export function ProjectModelsPopover(props: {
     props.coordinator.instanceId,
     props.coordinator.model,
   );
+  const status = props.status ?? null;
+  const runningNow = props.runningNow ?? null;
   const capped = coordinatorEffortIsCapped(props.coordinator, props.providers);
   const savedEffort = modelSelectionEffortValue(props.coordinator);
   const coordinatorEffort = capped
@@ -184,17 +202,29 @@ export function ProjectModelsPopover(props: {
       data-project-models-popover=""
       data-sws-picker=""
     >
+      {status ? <FallbackStatusCard header={status} /> : null}
       <Row
         row="coordinator"
+        flush={status !== null}
         title="Coordinator"
         note={
           <>
             Plans, routes and replies to you.
+            {runningNow ? (
+              <span
+                className="block font-medium text-foreground"
+                data-coordinator-running={status ? "fallback" : "run"}
+              >
+                {status
+                  ? `Your saved pick. Running now on ${runningNow}.`
+                  : `Running now on ${runningNow}.`}
+              </span>
+            ) : null}
             {coordinatorEffort ? (
               <span className="block" data-coordinator-effort-note="">
                 {capped
                   ? `Coordinator effort is capped at ${COORDINATOR_EFFORT_CAP_LABEL}.`
-                  : `${coordinatorEffort} effort. Change it in Project settings › General › Advanced.`}
+                  : `${coordinatorEffort} effort. Change it in Project settings › Models › Advanced.`}
               </span>
             ) : null}
           </>
@@ -203,7 +233,12 @@ export function ProjectModelsPopover(props: {
         <button
           type="button"
           className="inline-flex h-8 max-w-56 min-w-0 items-center gap-1.5 rounded-lg border border-border bg-card px-2.5 text-sm font-medium outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-(--disabled-opacity)"
-          aria-label={`Coordinator model: ${coordinatorName.full}. Change`}
+          aria-label={
+            runningNow
+              ? `Coordinator model: ${coordinatorName.full}${status ? " saved" : ""}, running now on ${runningNow}. Change`
+              : `Coordinator model: ${coordinatorName.full}. Change`
+          }
+          {...(status ? { "data-coordinator-saved-pick": "" } : {})}
           disabled={props.disabled}
           onClick={props.onChooseCoordinator}
           data-project-models-choose="coordinator"
@@ -256,6 +291,9 @@ export function ProjectModelsPopover(props: {
                   ...(trackEffort ? [effortLevelLabel(trackEffort, trackEffort)] : []),
                   ...(trackEntryUltracode(track) && hasBoolean(trackEntry, track.model, "ultracode")
                     ? ["Ultracode"]
+                    : []),
+                  ...(claudeFastOn(track) && hasBoolean(trackEntry, track.model, "fastMode")
+                    ? ["Fast"]
                     : []),
                 ].join(" · ")}
               </span>
@@ -332,7 +370,18 @@ export function ProjectModelsPopover(props: {
         <Row
           row="effort"
           title="Effort for new threads"
-          note="Each thread can still change its own."
+          note={
+            effort.fast?.description ? (
+              <>
+                Each thread can still change its own.
+                <span className="block" data-project-models-fast-cost="">
+                  Fast: {effort.fast.description}
+                </span>
+              </>
+            ) : (
+              "Each thread can still change its own."
+            )
+          }
         >
           {effort.options.length > 0 ? (
             <div

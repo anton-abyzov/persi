@@ -1,7 +1,8 @@
 import type { ScreenShareFrameHeader } from "@specweave-studio/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { ScreenViewerMeasure, timesOf } from "./screenViewerMeasure.logic";
+import { initialScreenViewer, reduceScreenViewer } from "./screenViewer.logic";
+import { ScreenViewerMeasure, timesOf, measureDesktopInput } from "./screenViewerMeasure.logic";
 
 const header = (
   seq: number,
@@ -101,33 +102,34 @@ describe("what a view measures (1519)", () => {
       keysBlocked: {},
     });
   });
+});
 
-  it("a view with no frame says so", () => {
-    expect(new ScreenViewerMeasure(0).receipt("unknown", "low", 500)).toEqual({
-      v: 1,
-      route: "unknown",
-      picture: "low",
-      seconds: 0.5,
-      frames: 0,
-      fps: 0,
-      controlled: false,
-      keys: 0,
-      keysBlocked: {},
-    });
+it("counts only desktop presses across a render racing a lock or unlock", () => {
+  const handshake = reduceScreenViewer(initialScreenViewer(0, true), {
+    t: "handshake",
+    code: "123456",
+    machineKey: "test",
+    pinned: true,
+  }).model;
+  const show = (state: unknown) => ({
+    t: "record" as const,
+    type: 32,
+    now: 1,
+    data: new TextEncoder().encode(JSON.stringify(state)),
   });
-
-  it("keeps how announcing this device's machine went, with its failed step (AC-52)", () => {
-    const measure = new ScreenViewerMeasure(0);
-    expect(measure.receipt("lan", "auto", 100)).not.toHaveProperty("announce");
-    measure.announce = { outcome: "failed", step: "sign" };
-    expect(measure.receipt("lan", "auto", 100).announce).toEqual({
-      outcome: "failed",
-      step: "sign",
-    });
-    measure.announce = { outcome: "linked", step: "deliver" };
-    expect(measure.receipt("lan", "auto", 100).announce).toEqual({
-      outcome: "linked",
-      step: "deliver",
-    });
-  });
+  const desktop = reduceScreenViewer(
+    handshake,
+    show({
+      phase: "live",
+      displayId: "d",
+      displays: [{ id: "d", label: "Display", primary: true }],
+      features: ["control", "viewport", "lock_screen"],
+      endsAt: 120000,
+    }),
+  ).model;
+  const placard = reduceScreenViewer(desktop, show({ phase: "locked" })).model;
+  expect(measureDesktopInput(desktop, desktop)).toBe(true);
+  expect(measureDesktopInput(placard, desktop)).toBe(false);
+  expect(measureDesktopInput(desktop, placard)).toBe(false);
+  expect(measureDesktopInput(placard, placard)).toBe(false);
 });

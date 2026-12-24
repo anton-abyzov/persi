@@ -69,7 +69,7 @@ public struct WatchSnapshot: Codable, Hashable, Sendable {
   public var coordinators: [WatchCoordinator]
   public var needsYou: [WatchThread]
   public var recent: [WatchThread]
-  /// The iPhone app is not signed in to SpecWithCode Connect. Optional so a
+  /// The iPhone app is not signed in to Persi. Optional so a
   /// watch and a phone on different versions still read each other.
   public var signedOut: Bool?
   /// The live voices Persi can speak in, and the chosen one (1705). Nil from an
@@ -99,8 +99,8 @@ public struct WatchSnapshot: Codable, Hashable, Sendable {
   /// One line for Home when there is nothing to talk to; nil when there is.
   public var emptyReason: String? {
     if isLoading && coordinators.isEmpty { return "Loading from iPhone…" }
-    if machinesTotal == 0, signedOut == true { return "Sign in to SpecWithCode on your iPhone." }
-    if machinesTotal == 0 { return "Add a computer in SpecWithCode on your iPhone." }
+    if machinesTotal == 0, signedOut == true { return "Sign in to Persi on your iPhone." }
+    if machinesTotal == 0 { return "Add a computer in Persi on your iPhone." }
     if machinesOnline == 0 { return machinesTotal == 1 ? "Your computer is offline." : "Your computers are offline." }
     if coordinators.isEmpty { return "No project to talk to yet." }
     return nil

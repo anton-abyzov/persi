@@ -6,6 +6,7 @@ import {
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
+import { isExtraAccount } from "../../accounts/accountRole.ts";
 import * as DesktopLifecycle from "../../app/DesktopLifecycle.ts";
 import * as DesktopServerExposure from "../../backend/DesktopServerExposure.ts";
 import * as IpcChannels from "../channels.ts";
@@ -48,6 +49,8 @@ export const setTailscaleServeEnabled = DesktopIpc.makeIpcMethod({
   handler: Effect.fn("desktop.ipc.serverExposure.setTailscaleServeEnabled")(function* (input) {
     const lifecycle = yield* DesktopLifecycle.DesktopLifecycle;
     const serverExposure = yield* DesktopServerExposure.DesktopServerExposure;
+    // A Serve mapping is one per computer: only the main account sets it up or removes it.
+    if (isExtraAccount) return yield* serverExposure.getState;
     const change = yield* serverExposure.setTailscaleServeEnabled(input);
     if (change.requiresRelaunch) {
       yield* lifecycle.relaunch(

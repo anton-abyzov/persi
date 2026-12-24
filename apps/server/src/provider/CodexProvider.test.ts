@@ -22,6 +22,7 @@ import {
   checkCodexProviderStatus,
   withAccountBilling,
   type CodexAppServerProviderSnapshot,
+  codexPlanLabel,
   codexProbeFailureMessage,
   withCodexAppServerClient,
 } from "./CodexProvider.ts";
@@ -650,6 +651,9 @@ describe("supported Codex native route metadata", () => {
     { model_providers: { openai: { env_key: "CUSTOM_KEY" } } },
     { chatgpt_base_url: "http://custom.invalid" },
     { model_providers: [] },
+    { model_providers: { openai: { websocket_base_url: "wss://custom.invalid" } } },
+    { model_providers: { openai: { env_http_headers: { "X-Route": "CUSTOM_HEADER" } } } },
+    { model_providers: { openai: { experimental_bearer_token: "custom" } } },
   ];
   it.each(defaultRoutes)("accepts a default effective subscription route", (config) => {
     expect(codexNativeRouteVerified(config)).toBe(true);
@@ -912,4 +916,13 @@ describe("Codex app-server probe environment", () => {
       });
     }),
   );
+});
+
+describe("codexPlanLabel", () => {
+  it("names Pro 500 by its price and leaves an unknown slug unlabelled", () => {
+    expect(codexPlanLabel("promax")).toBe("ChatGPT Pro 500 Subscription");
+    expect(codexPlanLabel("pro")).toBe("ChatGPT Pro 20x Subscription");
+    expect(codexPlanLabel("prolite")).toBe("ChatGPT Pro 5x Subscription");
+    expect(codexPlanLabel("pro_new_tier")).toBeUndefined();
+  });
 });

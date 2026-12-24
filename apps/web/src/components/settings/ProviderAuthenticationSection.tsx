@@ -26,6 +26,12 @@ import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { noModelsReason } from "../chat/unlistedCustomModel";
+import {
+  providerAccountDetails,
+  providerSignOutOffer,
+  sharedSignOutIsOptional,
+  startsFreshSignIn,
+} from "./providerAccountDetails.logic";
 import { SettingsRow } from "./settingsLayout";
 import { RedactedSensitiveText } from "./RedactedSensitiveText";
 import { clearChatGptSignIn, noteChatGptSignInStarted } from "./chatGptWelcomeState";
@@ -58,6 +64,12 @@ const SIGN_IN_ACCOUNTS: Readonly<Record<string, string>> = {
   claudeAgent: "Claude",
 };
 
+/** Antigravity's methods that sign in with a Google account; the others use a credential. */
+const ANTIGRAVITY_GOOGLE_METHODS: ReadonlySet<string> = new Set([
+  "oauth-personal",
+  "oauth-business",
+]);
+
 /**
  * "Google" from "Log in with Google.", "Copilot CLI" from "Log in with Copilot CLI";
  * null when the method names no account ("Browser", "Sign in to continue").
@@ -65,13 +77,50 @@ const SIGN_IN_ACCOUNTS: Readonly<Record<string, string>> = {
 export function signInAccountName(
   driver: string,
   method: { readonly name: string } | undefined,
+  /** The provider's configured method (`auth.type`), when it names one. */
+  authType?: string,
 ): string | null {
+  // An Antigravity API key or Agent Platform account is not a Google sign-in.
+  if (driver === "antigravity" && authType && !ANTIGRAVITY_GOOGLE_METHODS.has(authType))
+    return null;
   if (Object.hasOwn(SIGN_IN_ACCOUNTS, driver)) return SIGN_IN_ACCOUNTS[driver]!;
   const name = method?.name.trim() ?? "";
   return (
     /\b(?:with|to)\s+(\p{Lu}[\p{L}\p{N}-]*(?:\s+\p{Lu}[\p{L}\p{N}-]*)*)[.!]?$/u.exec(name)?.[1] ??
     null
   );
+}
+
+/** "Google" from "Log in with Google", "Gemini API key" from "Use Gemini API key", else the name. */
+export function signInMethodShortName(name: string): string {
+  const trimmed = name.trim().replace(/[.!]$/u, "");
+  const short = trimmed
+    .replace(
+      /^(?:(?:log\s*in|sign\s*in|login|connect|authenticate)\s+(?:with|using|via)|use)\s+/iu,
+      "",
+    )
+    .trim();
+  return short || trimmed;
+}
+
+/**
+ * The advertised method a signed-in provider runs on: by its saved method id
+ * ("vertex-ai"), else by its credential label ("Vertex AI", "Gemini API key
+ * (saved in Gemini CLI)"); undefined unless exactly one method matches.
+ */
+export function activeSignInMethod<M extends { readonly id: string; readonly name: string }>(
+  auth: { readonly type?: string | undefined; readonly label?: string | undefined },
+  methods: ReadonlyArray<M> | undefined,
+): M | undefined {
+  if (!methods) return undefined;
+  const one = (matches: ReadonlyArray<M>) => (matches.length === 1 ? matches[0] : undefined);
+  const byId = auth.type ? one(methods.filter((method) => method.id === auth.type)) : undefined;
+  if (byId) return byId;
+  const base = signInMethodShortName(auth.label?.replace(/\s*\([^)]*\)\s*$/u, "") ?? "")
+    .trim()
+    .toLowerCase();
+  if (base.length < 3) return undefined;
+  return one(methods.filter((method) => signInMethodShortName(method.name).toLowerCase() === base));
 }
 
 /** All actions target the provider's environment, even when the browser is on another device. */
@@ -189,9 +238,20 @@ export function ProviderAuthenticationSection({
           : isDiscovering
             ? "Discovering sign-in methods…"
             : signIn.kind === "refused"
-              ? tx("Installed on {environmentLabel}. Google refused this account for Gemini CLI.", {
-                  environmentLabel,
-                })
+              ? signIn.refusal === "project_suspended"
+                ? tx(
+                    "Google Cloud refused the Vertex AI project {project} on {environmentLabel}: it is suspended.",
+                    {
+                      project: provider.auth.suspendedProject ?? tx("in use"),
+                      environmentLabel,
+                    },
+                  )
+                : tx(
+                    "Installed on {environmentLabel}. Google refused this account for Gemini CLI.",
+                    {
+                      environmentLabel,
+                    },
+                  )
               : needsExternalSetup
                 ? "No in-app sign-in advertised. Follow the provider's docs to finish setup."
                 : signIn.kind === "failed" || signIn.signedOut
@@ -202,13 +262,17 @@ export function ProviderAuthenticationSection({
   // An earlier failure says nothing once the provider verified a sign-in,
   // unless it is the failure of the account change just tried from here.
   const statusMessage =
-    signIn.failureMessage ??
-    (signedIn &&
-    auth?.phase === "failed" &&
-    accountChangeFlowId !== null &&
-    auth.flowId === accountChangeFlowId
-      ? auth.message
-      : null);
+    signIn.refusal === "personal_account_unsupported"
+      ? tx(
+          "Google accepted the sign-in, but no longer serves Gemini CLI on personal Google accounts (free, Google AI Pro or Ultra). Sign in with a Gemini API key, Vertex AI, or a Gemini Code Assist Standard or Enterprise licence.",
+        )
+      : (signIn.failureMessage ??
+        (signedIn &&
+        auth?.phase === "failed" &&
+        accountChangeFlowId !== null &&
+        auth.flowId === accountChangeFlowId
+          ? auth.message
+          : null));
   const noModels = !active && signIn.kind !== "failed" ? noModelsReason(provider) : null;
   const disabled = readOnly || pending || query.error !== null || isDiscovering;
   const hostTarget = JSON.stringify([environmentId, instanceId, signedIn]);
@@ -252,9 +316,36 @@ export function ProviderAuthenticationSection({
     auth?.phase !== "cancelled" &&
     pickedMethod?.type !== "credentials" &&
     !host;
-  const accountName = unchecked
-    ? signInAccountName(provider.driver, pickedMethod ?? auth?.methods?.[0])
-    : null;
+  // The method the signed-in credential uses, so the list and the button can name it.
+  const activeMethod = signedIn ? activeSignInMethod(provider.auth, auth?.methods) : undefined;
+  const pickedShortName = pickedMethod ? signInMethodShortName(pickedMethod.name) : null;
+  const details = providerAccountDetails({
+    provider,
+    signedIn: signedIn && !active,
+    activeMethod,
+    refusal: signIn.refusal,
+  });
+  const signOutOffer = active
+    ? ({ kind: "none" } as const)
+    : providerSignOutOffer({ provider, signedIn, refusal: signIn.refusal });
+  const fresh = startsFreshSignIn({
+    provider,
+    signedIn,
+    pickedMethodId: pickedMethod?.id,
+    activeMethodId: activeMethod?.id,
+  });
+  // A provider that cannot start a fresh choice may sign in with the credential it has.
+  const mayReuseCredential =
+    signedIn && !pickedMethod && provider.auth.signOut !== undefined && !fresh;
+  const providerName = provider.displayName ?? provider.driver;
+  // A picked method is named as picked; the driver's own account only names the default.
+  const accountName = !unchecked
+    ? null
+    : pickedMethod
+      ? /^(?:log|sign)\s*in\b/iu.test(pickedShortName ?? "")
+        ? null
+        : pickedShortName
+      : signInAccountName(provider.driver, auth?.methods?.[0], provider.auth.type);
   // The runtime can take a while to start (Antigravity on Windows took about 16 s)
   // and may sign in with no page at all, so the whole wait reads as checking.
   const checkFlowPhase =
@@ -271,6 +362,63 @@ export function ProviderAuthenticationSection({
     !signedIn &&
     query.error === null &&
     (pending || checkFlowPhase === "starting" || checkFlowPhase === "verifying");
+  const showsStartButton =
+    !active &&
+    !needsExternalSetup &&
+    // An unreadable sign-in state shows its error and Check status, not a dead Sign in.
+    query.error === null &&
+    provider.setup?.canAuthenticate !== false &&
+    !(signIn.kind === "refused" && !pickedOtherMethod);
+  // What the start button does and on which machine, whenever there is a method to choose
+  // or an account to change. It never names a project or says a sign-in worked.
+  const signInTarget =
+    !showsStartButton ||
+    checkingAccount ||
+    (!signedIn && (auth?.methods?.length ?? 0) < 2) ||
+    // Check again answers a failure only an install or update can fix, so no sign-in is promised.
+    (!signedIn && signIn.kind !== "refused" && !signIn.retryable)
+      ? null
+      : unchecked
+        ? pickedMethod
+          ? tx("Checks the {method} sign-in for {provider} on {environmentLabel}.", {
+              method: pickedMethod.name,
+              provider: providerName,
+              environmentLabel,
+            })
+          : tx("Checks whether {provider} is already signed in on {environmentLabel}.", {
+              provider: providerName,
+              environmentLabel,
+            })
+        : pickedMethod
+          ? tx("Starts {method} sign-in for {provider} on {environmentLabel}.", {
+              method: pickedMethod.name,
+              provider: providerName,
+              environmentLabel,
+            })
+          : signedIn && (auth?.methods?.length ?? 0) > 1
+            ? mayReuseCredential
+              ? tx(
+                  "Change account starts {provider}'s default sign-in on {environmentLabel}, which may use the credential it already has. Pick a method to choose another.",
+                  { provider: providerName, environmentLabel },
+                )
+              : tx(
+                  "Change account starts {provider}'s default sign-in on {environmentLabel}. Pick a method to choose another.",
+                  { provider: providerName, environmentLabel },
+                )
+            : signedIn
+              ? mayReuseCredential
+                ? tx(
+                    "Change account starts {provider}'s sign-in on {environmentLabel}, which may use the credential it already has.",
+                    { provider: providerName, environmentLabel },
+                  )
+                : tx("Change account starts {provider}'s sign-in on {environmentLabel}.", {
+                    provider: providerName,
+                    environmentLabel,
+                  })
+              : tx("Uses {provider}'s default sign-in method on {environmentLabel}.", {
+                  provider: providerName,
+                  environmentLabel,
+                });
   const draftId = `${auth?.flowId ?? ""}:${interaction?.id ?? ""}`;
   const values = draft.id === draftId ? draft.values : {};
   // A completed, cancelled or expired flow must not expose a stale sign-in link.
@@ -392,6 +540,70 @@ export function ProviderAuthenticationSection({
     }
   }
 
+  function startSignIn() {
+    noteChatGptSignInStarted(environmentId, instanceId);
+    const check = unchecked ? { account: accountName } : null;
+    setAccountCheck(check ? { flowId: null, seen: false, ...check } : null);
+    setStartedMethodId(methodId);
+    const changesAccount = signedIn;
+    setAccountChangeFlowId(null);
+    void run(async () => {
+      const result = await start({
+        environmentId,
+        input: {
+          instanceId,
+          ...(methodId && auth?.methods?.some((method) => method.id === methodId)
+            ? { methodId }
+            : {}),
+          ...(host ? { host } : {}),
+          ...(fresh ? { fresh } : {}),
+        },
+      });
+      if (result._tag === "Success") {
+        const flowId =
+          (result.value as { readonly flowId?: string | null } | undefined)?.flowId ?? null;
+        setStartedFlowId(flowId);
+        if (changesAccount) setAccountChangeFlowId(flowId);
+        if (check) setAccountCheck(flowId ? { flowId, seen: false, ...check } : null);
+      } else if (check) setAccountCheck(null);
+      return result;
+    });
+  }
+
+  async function signOut() {
+    const confirmDialog = ensureLocalApi().dialogs.confirm;
+    const warning = provider.auth.sharedCredentialWarning;
+    const optional = sharedSignOutIsOptional(provider);
+    const confirmed = await confirmDialog(
+      `Sign out of ${providerName} on ${environmentLabel}? This stops running threads that share this sign-in. Thread history is kept.${warning && !optional ? ` ${warning}` : ""}`,
+    );
+    if (!confirmed) return;
+    // Clearing a login other tools share is asked for separately, and never the default.
+    const clearShared =
+      optional && warning
+        ? await confirmDialog(`Also clear the shared sign-in? ${warning}`)
+        : false;
+    void run(() =>
+      logout({ environmentId, input: { instanceId, ...(clearShared ? { clearShared } : {}) } }),
+    );
+  }
+
+  /** Focuses this instance's Vertex AI project field, or says where it is. */
+  function switchProject() {
+    const field =
+      typeof document === "undefined"
+        ? null
+        : document.getElementById(
+            `provider-instance-${instanceId}-environment-GOOGLE_CLOUD_PROJECT`,
+          );
+    if (field) {
+      field.scrollIntoView({ block: "center" });
+      field.focus();
+      return;
+    }
+    setError("Change Vertex AI project in Settings > Providers, on this provider's card.");
+  }
+
   function updateDraft(name: string, value: string) {
     setDraft({ id: draftId, values: { ...values, [name]: value } });
   }
@@ -454,6 +666,7 @@ export function ProviderAuthenticationSection({
                             : tx("Checked: sign-in could not be verified.")}
                 {checkResult !== "failed" &&
                 checkResult.status !== "ready" &&
+                checkResult.auth.refusal !== "personal_account_unsupported" &&
                 checkResult.message &&
                 checkResult.message !== statusMessage
                   ? ` ${checkResult.message}`
@@ -473,15 +686,20 @@ export function ProviderAuthenticationSection({
             >
               <SelectTrigger size="sm" aria-label={tx("Sign-in method")} className="w-44">
                 <SelectValue>
-                  {auth?.methods?.find((method) => method.id === methodId)?.name ??
-                    tx("Provider default")}
+                  {pickedMethod
+                    ? pickedMethod.id === activeMethod?.id
+                      ? tx("{method} (current)", { method: pickedMethod.name })
+                      : pickedMethod.name
+                    : tx("Provider's default method")}
                 </SelectValue>
               </SelectTrigger>
               <SelectPopup>
-                <SelectItem value="">{tx("Provider default")}</SelectItem>
+                <SelectItem value="">{tx("Provider's default method")}</SelectItem>
                 {auth?.methods?.map((method) => (
                   <SelectItem key={method.id} value={method.id}>
-                    {method.name}
+                    {method.id === activeMethod?.id
+                      ? tx("{method} (current)", { method: method.name })
+                      : method.name}
                   </SelectItem>
                 ))}
               </SelectPopup>
@@ -557,6 +775,16 @@ export function ProviderAuthenticationSection({
               </Button>
             ) : signIn.kind === "refused" && !pickedOtherMethod ? (
               <>
+                {signIn.refusal === "project_suspended" ? (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={readOnly}
+                    onClick={() => switchProject()}
+                  >
+                    {tx("Switch project")}
+                  </Button>
+                ) : null}
                 {apiKeyMethod ? (
                   <Button
                     size="sm"
@@ -573,11 +801,7 @@ export function ProviderAuthenticationSection({
                   </Button>
                 ) : null}
               </>
-            ) : !active &&
-              !needsExternalSetup &&
-              // An unreadable sign-in state shows its error and Check status, not a dead Sign in.
-              query.error === null &&
-              provider.setup?.canAuthenticate !== false ? (
+            ) : showsStartButton ? (
               <Button
                 size="sm"
                 variant="outline"
@@ -591,47 +815,40 @@ export function ProviderAuthenticationSection({
                 }
                 aria-busy={checkingAccount || undefined}
                 onClick={() => {
-                  noteChatGptSignInStarted(environmentId, instanceId);
-                  const check = unchecked ? { account: accountName } : null;
-                  setAccountCheck(check ? { flowId: null, seen: false, ...check } : null);
-                  setStartedMethodId(methodId);
-                  const changesAccount = signedIn;
-                  setAccountChangeFlowId(null);
-                  void run(async () => {
-                    const result = await start({
-                      environmentId,
-                      input: {
-                        instanceId,
-                        ...(methodId && auth?.methods?.some((method) => method.id === methodId)
-                          ? { methodId }
-                          : {}),
-                        ...(host ? { host } : {}),
-                      },
-                    });
-                    if (result._tag === "Success") {
-                      const flowId =
-                        (result.value as { readonly flowId?: string | null } | undefined)?.flowId ??
-                        null;
-                      setStartedFlowId(flowId);
-                      if (changesAccount) setAccountChangeFlowId(flowId);
-                      if (check) setAccountCheck(flowId ? { flowId, seen: false, ...check } : null);
-                    } else if (check) setAccountCheck(null);
-                    return result;
-                  });
+                  const warning = fresh ? provider.auth.freshSignInWarning : undefined;
+                  if (warning) {
+                    void ensureLocalApi()
+                      .dialogs.confirm(`${warning} Continue?`)
+                      .then((confirmed) => {
+                        if (confirmed) startSignIn();
+                      });
+                    return;
+                  }
+                  startSignIn();
                 }}
               >
                 {checkingAccount
                   ? tx("Checking…")
                   : signedIn
-                    ? tx("Change account")
+                    ? pickedShortName
+                      ? pickedMethod?.id === activeMethod?.id
+                        ? tx("Sign in again with {method}", { method: pickedShortName })
+                        : tx("Switch to {method}", { method: pickedShortName })
+                      : tx("Change account")
                     : signIn.kind === "refused"
-                      ? tx("Sign in")
+                      ? pickedShortName
+                        ? tx("Sign in with {method}", { method: pickedShortName })
+                        : tx("Sign in")
                       : !signIn.retryable
                         ? tx("Check again")
                         : auth?.phase === "failed" || auth?.phase === "cancelled"
-                          ? tx("Retry sign-in")
+                          ? pickedShortName && methodId !== startedMethodId
+                            ? tx("Sign in with {method}", { method: pickedShortName })
+                            : tx("Retry sign-in")
                           : !unchecked
-                            ? tx("Sign in")
+                            ? pickedShortName
+                              ? tx("Sign in with {method}", { method: pickedShortName })
+                              : tx("Sign in")
                             : accountName
                               ? tx("Check {account} sign-in", { account: accountName })
                               : tx("Check sign-in")}
@@ -646,20 +863,12 @@ export function ProviderAuthenticationSection({
             >
               {checking ? tx("Checking…") : tx("Check status")}
             </Button>
-            {!active && signedIn && (provider.auth.canLogout ?? provider.setup?.canAuthenticate) ? (
+            {signOutOffer.kind === "button" ? (
               <Button
                 size="sm"
                 variant="destructive-outline"
                 disabled={disabled || !auth}
-                onClick={() => {
-                  void ensureLocalApi()
-                    .dialogs.confirm(
-                      `Sign out of ${provider.displayName ?? provider.driver} on ${environmentLabel}? This stops running threads that share this sign-in. Thread history is kept.`,
-                    )
-                    .then((confirmed) => {
-                      if (confirmed) void run(() => logout(target));
-                    });
-                }}
+                onClick={() => void signOut()}
               >
                 {tx("Sign out")}
               </Button>
@@ -668,6 +877,48 @@ export function ProviderAuthenticationSection({
         </div>
       }
     >
+      {signInTarget ? (
+        <p data-sign-in-target className="pb-2 text-xs text-muted-foreground">
+          {signInTarget}
+        </p>
+      ) : null}
+      {details.method || details.vertexTarget || details.quotaProject ? (
+        <div data-account-details className="grid gap-0.5 pb-2 text-xs text-muted-foreground">
+          {details.method ? <p>{tx("Method: {method}", { method: details.method })}</p> : null}
+          {details.vertexTarget ? (
+            <p data-vertex-target>
+              {details.vertexTargetFromMachine
+                ? tx("Vertex AI project / location: {target}, from this machine's environment.", {
+                    target: details.vertexTarget,
+                  })
+                : tx("Vertex AI project / location: {target}", { target: details.vertexTarget })}
+            </p>
+          ) : null}
+          {details.quotaProject ? (
+            <p data-quota-project>
+              {tx(
+                "Quota project of the shared Google sign-in: {quotaProject}. Requests are billed to the Vertex AI project above.",
+                { quotaProject: details.quotaProject },
+              )}
+            </p>
+          ) : null}
+        </div>
+      ) : null}
+      {signOutOffer.kind === "external" ? (
+        <p data-sign-out-note className="pb-2 text-xs text-muted-foreground">
+          {tx(
+            "{provider} keeps this sign-in outside the app. Sign out with {provider}'s own command on {environmentLabel}.",
+            { provider: providerName, environmentLabel },
+          )}
+        </p>
+      ) : signOutOffer.kind === "unsupported" ? (
+        <p data-sign-out-note className="pb-2 text-xs text-muted-foreground">
+          {tx(
+            "{provider} has no sign-out the app can run. Remove its credential on {environmentLabel} to sign out.",
+            { provider: providerName, environmentLabel },
+          )}
+        </p>
+      ) : null}
       {interaction?.type === "terminal" ||
       interaction?.type === "credentials" ||
       interaction?.type === "deviceCode" ||

@@ -19,12 +19,15 @@ import { MACHINE_TOOLS_RPC_METHODS } from "./machineTools.ts";
 import { CLOUD_ENVIRONMENT_RPC_METHODS } from "./cloudEnvironment.ts";
 import { PROJECT_CREDENTIALS_RPC_METHODS } from "./projectCredentials.ts";
 import { PROJECT_SYNC_RPC_METHODS } from "./projectSync.ts";
+import { SLACK_RPC_METHODS } from "./slack.ts";
 import { DOCUMENT_SESSION_RPC_METHODS } from "./documentSession.ts";
 import { VOICE_CONVERSE_RPC_METHODS, VOICE_RPC_SCOPES } from "./voiceMethods.ts";
 
 /** Incremental client enforcement; the server still authorizes every request. */
 export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.voiceSynthesize]: AuthOrchestrationOperateScope,
+  // Spends the owner's ElevenLabs credit, like a spoken reply.
+  [WS_METHODS.voiceTranscribe]: AuthOrchestrationOperateScope,
   [WS_METHODS.projectsEnvironmentImport]: AuthOrchestrationOperateScope,
   [WS_METHODS.projectsThreadsDelete]: AuthOrchestrationOperateScope,
   [WS_METHODS.projectsFolderStop]: AuthOrchestrationOperateScope,
@@ -51,6 +54,9 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.browserSignInInput]: AuthTerminalOperateScope,
   [WS_METHODS.browserSignInEnd]: AuthTerminalOperateScope,
   [WS_METHODS.nativeConnectionApply]: AuthFilesystemWriteScope,
+  // A board outside every project, by the desktop app's one-file grant (1728).
+  [WS_METHODS.projectsReadLooseFile]: AuthFilesystemWriteScope,
+  [WS_METHODS.projectsWriteLooseFile]: AuthFilesystemWriteScope,
   // Skills control center. Writes widen per action kind in `projectSkillsActionScopes`.
   [WS_METHODS.projectsSkillsVersions]: AuthOrchestrationReadScope,
   [WS_METHODS.projectsSkillsAction]: AuthFilesystemWriteScope,
@@ -58,6 +64,11 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   // Installs on other machines, like a fleet update.
   [WS_METHODS.projectsSkillsFleetPush]: AuthEnvironmentMaintainScope,
   [WS_METHODS.projectsSkillAuthoring]: AuthFilesystemWriteScope,
+  // Skill evals (1928). Save and draft widen below; a run spends model calls.
+  [WS_METHODS.projectsSkillEvalsSaveCases]: AuthFilesystemWriteScope,
+  [WS_METHODS.projectsSkillEvalsDraftCases]: AuthOrchestrationOperateScope,
+  [WS_METHODS.projectsSkillEvalsStart]: AuthOrchestrationOperateScope,
+  [WS_METHODS.projectsSkillEvalsCancel]: AuthOrchestrationOperateScope,
   [WS_METHODS.projectsSkillsStudioLink]: AuthOrchestrationOperateScope,
   // Skill repos, search and updates on this machine. Each widens per operation below.
   [WS_METHODS.projectsSkillRepos]: AuthOrchestrationReadScope,
@@ -69,6 +80,8 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.managedUpdatesEnroll]: AuthAccessWriteScope,
   [WS_METHODS.managedUpdatesRevoke]: AuthAccessWriteScope,
   [WS_METHODS.managedUpdatesCheck]: AuthEnvironmentMaintainScope,
+  // Closes, pauses or stops work Persi started on that machine (1904); owner-only on the server.
+  [WS_METHODS.serverRunMachineResourceAction]: AuthEnvironmentMaintainScope,
   [WS_METHODS.machineHandoffPrepare]: AuthOrchestrationOperateScope,
   [WS_METHODS.machineHandoffReceive]: AuthSourceControlWriteScope,
   // Provisioning reads the machine like Check readiness and installs like a server update.
@@ -113,6 +126,9 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   // The cleanup list names folders and chats; running it removes folders, like the settings that switch it on.
   [WS_METHODS.serverGetStorageCleanupPlan]: AuthSettingsWriteScope,
   [WS_METHODS.serverRunStorageCleanup]: AuthSettingsWriteScope,
+  // Reclaim names the same folders and runs the same removals.
+  [WS_METHODS.serverGetStorageReclaim]: AuthSettingsWriteScope,
+  [WS_METHODS.serverRunStorageReclaim]: AuthSettingsWriteScope,
   // Reading a folder's repositories and a copy's notes before linking.
   [WS_METHODS.projectsFingerprint]: AuthFilesystemReadScope,
   [WS_METHODS.projectsBoardMove]: AuthFilesystemWriteScope,
@@ -285,6 +301,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   // Listing the account's connectors makes Claude Code contact every server it has there
   // and start the local ones, so it takes the check's scope and not a read scope.
   [WS_METHODS.mcpAccountConnectors]: AuthSettingsWriteScope,
+  [WS_METHODS.clearCopilotSignInFailure]: AuthSettingsWriteScope,
   [WS_METHODS.mcpSignInCheck]: AuthSettingsWriteScope,
   [WS_METHODS.mcpSignInStart]: AuthSettingsWriteScope,
   [WS_METHODS.mcpSignInStatus]: AuthSettingsWriteScope,
@@ -325,6 +342,31 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.scheduledTasksRunNow]: AuthOrchestrationOperateScope,
   [WS_METHODS.scheduledTasksRotateWebhookToken]: AuthOrchestrationOperateScope,
 
+  // Artifact snapshots (1747 AC-03): a copy of a page kept outside the project, and one written into it.
+  [WS_METHODS.artifactSnapshotsList]: AuthFilesystemReadScope,
+  [WS_METHODS.artifactSnapshotsRead]: AuthFilesystemReadScope,
+  [WS_METHODS.artifactSnapshotsOpen]: AuthFilesystemReadScope,
+  [WS_METHODS.artifactSnapshotsCreate]: AuthFilesystemWriteScope,
+  [WS_METHODS.artifactSnapshotsDelete]: AuthFilesystemWriteScope,
+  [WS_METHODS.artifactSnapshotsCopyToProject]: AuthFilesystemWriteScope,
+
+  // Share bundles (1930 AC-18): a preview reads the picked files; a freeze keeps a copy of them.
+  [WS_METHODS.shareBundlesPreview]: AuthFilesystemReadScope,
+  [WS_METHODS.shareBundlesList]: AuthFilesystemReadScope,
+  [WS_METHODS.shareBundlesGrant]: AuthSettingsWriteScope,
+  [WS_METHODS.shareBundlesRevoke]: AuthSettingsWriteScope,
+  [WS_METHODS.shareBundlesMoveGrant]: AuthSettingsWriteScope,
+  [WS_METHODS.shareBundlesGrants]: AuthFilesystemReadScope,
+  [WS_METHODS.shareBundlesEvents]: AuthFilesystemReadScope,
+  [WS_METHODS.shareBundlesGet]: AuthFilesystemReadScope,
+  [WS_METHODS.shareBundlesOpen]: AuthFilesystemReadScope,
+  [WS_METHODS.shareBundlesFreeze]: AuthFilesystemWriteScope,
+  [WS_METHODS.shareBundlesExportZip]: AuthFilesystemWriteScope,
+  [WS_METHODS.shareBundlesImportZip]: AuthFilesystemWriteScope,
+  [WS_METHODS.shareBundlesReceiveLink]: AuthFilesystemWriteScope,
+  [WS_METHODS.shareBundlesAddToProject]: AuthFilesystemWriteScope,
+  [WS_METHODS.shareBundlesDelete]: AuthFilesystemWriteScope,
+
   // Approving a mod lets its code run in every client of this host.
   [WS_METHODS.modsApprove]: AuthSettingsWriteScope,
   [WS_METHODS.modsDisable]: AuthSettingsWriteScope,
@@ -344,9 +386,31 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.googleAccountRemove]: AuthSettingsWriteScope,
   [WS_METHODS.googleAccountSetLabel]: AuthSettingsWriteScope,
   [WS_METHODS.googleAccountDrivePicker]: AuthSettingsWriteScope,
+  // Slack (1769): every change to the sign-in or a project's access; status is a read.
+  [SLACK_RPC_METHODS.slackConfigureClient]: AuthSettingsWriteScope,
+  [SLACK_RPC_METHODS.slackStartSignIn]: AuthSettingsWriteScope,
+  [SLACK_RPC_METHODS.slackCompleteSignIn]: AuthSettingsWriteScope,
+  [SLACK_RPC_METHODS.slackSetProjectAccess]: AuthSettingsWriteScope,
+  [SLACK_RPC_METHODS.slackDisconnect]: AuthSettingsWriteScope,
+  [SLACK_RPC_METHODS.slackRemove]: AuthSettingsWriteScope,
+  // Writing style (1903): the profile is derived from the owner's mail and Slack.
+  [WS_METHODS.writingStyleStatus]: AuthSettingsWriteScope,
+  [WS_METHODS.writingStyleLearn]: AuthSettingsWriteScope,
+  [WS_METHODS.writingStyleUpdate]: AuthSettingsWriteScope,
+  [WS_METHODS.writingStyleDelete]: AuthSettingsWriteScope,
+  // Persi Jarvis's local speech model (1923): status reads the machine (a folder path) like
+  // Check readiness; download, cancel, verify and remove change it like a machine tool install.
+  [WS_METHODS.speechModelStatus]: AuthFilesystemReadScope,
+  [WS_METHODS.speechModelDownload]: AuthEnvironmentMaintainScope,
+  [WS_METHODS.speechModelCancel]: AuthEnvironmentMaintainScope,
+  [WS_METHODS.speechModelVerify]: AuthEnvironmentMaintainScope,
+  [WS_METHODS.speechModelRemove]: AuthEnvironmentMaintainScope,
   // "Use my Persi on this machine" (1448 D-12): the switch, what it shows and its undo.
   [WS_METHODS.personalLinkSetShared]: AuthSettingsWriteScope,
   [WS_METHODS.personalLinkShareStatus]: AuthSettingsWriteScope,
+  [WS_METHODS.personalLinkPreviewContinuation]: AuthOrchestrationOperateScope,
+  [WS_METHODS.personalLinkPrepareContinuation]: AuthOrchestrationOperateScope,
+  [WS_METHODS.personalLinkSendContinuation]: AuthOrchestrationOperateScope,
   [WS_METHODS.personalLinkUndo]: AuthSettingsWriteScope,
 } as const;
 export type ClientGuardedRpcTag = keyof typeof CLIENT_GUARDED_RPC_SCOPES;
@@ -524,6 +588,17 @@ export function clientRpcRequiredScopes(
       return [AuthFilesystemWriteScope, AuthTerminalOperateScope];
     return [AuthFilesystemWriteScope];
   }
+  // A preview reads the skill folder; a confirmed save writes it.
+  if (method === WS_METHODS.projectsSkillEvalsSaveCases)
+    return (input as { confirm?: unknown } | null | undefined)?.confirm === true
+      ? [AuthFilesystemReadScope, AuthFilesystemWriteScope]
+      : [AuthFilesystemReadScope];
+  // Drafting and running read the skill and spend model calls.
+  if (
+    method === WS_METHODS.projectsSkillEvalsDraftCases ||
+    method === WS_METHODS.projectsSkillEvalsStart
+  )
+    return [AuthFilesystemReadScope, AuthOrchestrationOperateScope];
   if (method === WS_METHODS.projectsSkillCopies) {
     const operation = (input as { operation?: unknown } | undefined)?.operation;
     return operation === "read" || operation === "preview"

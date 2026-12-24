@@ -134,7 +134,7 @@ export function codexPlanLabel(planType: string | null | undefined): string | un
     case "prolite":
       return "ChatGPT Pro 5x Subscription";
     case "promax":
-      return "ChatGPT Pro Max Subscription";
+      return "ChatGPT Pro 500 Subscription";
     case "team":
       return "ChatGPT Team Subscription";
     case "self_serve_business_prolite":
@@ -752,7 +752,7 @@ const makePendingCodexProvider = (
           version: null,
           status: "warning",
           auth: { status: "unknown" },
-          message: "Codex is disabled in SpecWithCode settings.",
+          message: "Codex is disabled in Persi settings.",
         },
       });
     }
@@ -876,7 +876,7 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
         version: null,
         status: "warning",
         auth: { status: "unknown" },
-        message: "Codex is disabled in SpecWithCode settings.",
+        message: "Codex is disabled in Persi settings.",
       },
     });
   }

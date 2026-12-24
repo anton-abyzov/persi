@@ -1,3 +1,5 @@
+import { compareSemverVersions, parseSemver } from "@specweave-studio/shared/semver";
+import { teamRulesCarriedRefusal, workerPickerCeiling } from "@specweave-studio/shared/teamRules";
 import {
   applyClaudePromptEffortPrefix,
   resolvePromptInjectedEffort,
@@ -16,6 +18,8 @@ import {
   ProjectId,
   type MessageId,
   type ModelSelection,
+  type OrchestrationV2ThreadOrigin,
+  type RuntimeMode,
   type OrchestrationV2ProjectedTurnItem,
   type PreviewAnnotationPayload,
   type ProviderInteractionMode,
@@ -59,6 +63,7 @@ import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentThreadShells, environmentThreadDetails } from "../state/threads";
 import { waitForAtomValue } from "../state/waitForAtomValue";
 import { filterTerminalContextsWithText, type TerminalContextDraft } from "../lib/terminalContext";
+import { evictWhileHidden } from "../lib/hiddenEviction";
 import { stripInlineContextReferences } from "~/lib/composerContextReferences";
 import type { DraftThreadEnvMode } from "../composerDraftStore";
 import { collapseExpandedComposerCursor, type ComposerSubmissionIntent } from "../composer-logic";
@@ -319,6 +324,27 @@ export function resolveDraftHeroState(input: {
   );
 }
 
+export type LimitNextTurn = {
+  readonly from: { readonly instanceId: string; readonly model: string };
+  readonly label: string;
+};
+const internedLimitNextTurns = new Map<string, LimitNextTurn>();
+
+/**
+ * The same object for the same "next on <model>" value, so a value worked out
+ * again on every render (it reads the clock) keeps the memoized composer from
+ * rendering again.
+ */
+export function internLimitNextTurn(value: LimitNextTurn | null): LimitNextTurn | null {
+  if (value === null) return null;
+  const key = JSON.stringify([value.from.instanceId, value.from.model, value.label]);
+  const interned = internedLimitNextTurns.get(key);
+  if (interned !== undefined) return interned;
+  if (internedLimitNextTurns.size >= 32) internedLimitNextTurns.clear();
+  internedLimitNextTurns.set(key, value);
+  return value;
+}
+
 /**
  * Restore only the destination thread's cached timeline while it loads.
  * The environment-scoped thread key is the isolation boundary: a shared host
@@ -336,28 +362,62 @@ export type HeldThreadTimeline<T extends readonly unknown[]> = {
   workspaceRoot?: string | null;
 };
 
-const MAX_REMEMBERED_THREAD_TIMELINES = 16;
+// Up to this many threads paint at once on return, while their entries fit
+// the budget below. Entries reference the thread's detail objects; a timeline
+// comes from a server window of at most 500 items and 1 MiB encoded, so a full
+// budget pins at most a few windows' worth of detail the retention cache
+// already let go (about 3 MiB of heap each).
+const MAX_REMEMBERED_THREAD_TIMELINES = 8;
+const REMEMBERED_TIMELINE_ENTRY_BUDGET = 2_000;
+/** What a window hidden for long keeps: the last two threads, as before. */
+const REMEMBERED_TIMELINES_KEPT_WHILE_HIDDEN = 2;
 
 let rememberedThreadTimelines = new Map<string, HeldThreadTimeline<readonly unknown[]>>();
 let rememberedThreadTimelineOrder: string[] = [];
+let rememberedEntryCount = 0;
 let lastReadyThreadKey: string | null = null;
+
+function forgetRememberedTimeline(threadKey: string): void {
+  const held = rememberedThreadTimelines.get(threadKey);
+  if (held === undefined) return;
+  rememberedEntryCount -= held.entries.length;
+  rememberedThreadTimelines.delete(threadKey);
+}
+
+function trimRememberedTimelines(maxThreads: number): void {
+  while (
+    rememberedThreadTimelineOrder.length > maxThreads ||
+    (rememberedThreadTimelineOrder.length > 1 &&
+      rememberedEntryCount > REMEMBERED_TIMELINE_ENTRY_BUDGET)
+  ) {
+    const evicted = rememberedThreadTimelineOrder.shift();
+    if (evicted === undefined) break;
+    forgetRememberedTimeline(evicted);
+    if (evicted === lastReadyThreadKey) lastReadyThreadKey = null;
+  }
+}
+
+// A covered window counts as hidden on macOS, so a covered window keeps its
+// timelines unless memory is tight or it stays hidden for half an hour.
+evictWhileHidden({
+  evict: () => trimRememberedTimelines(REMEMBERED_TIMELINES_KEPT_WHILE_HIDDEN),
+});
 
 function rememberThreadTimelineEntries(held: HeldThreadTimeline<readonly unknown[]>): void {
   if (held.threadKey === null) {
     return;
   }
+  forgetRememberedTimeline(held.threadKey);
   rememberedThreadTimelines.set(held.threadKey, held);
-  rememberedThreadTimelineOrder = [
-    ...rememberedThreadTimelineOrder.filter((key) => key !== held.threadKey),
-    held.threadKey,
-  ];
-  while (rememberedThreadTimelineOrder.length > MAX_REMEMBERED_THREAD_TIMELINES) {
-    const evicted = rememberedThreadTimelineOrder.shift();
-    if (evicted !== undefined) {
-      rememberedThreadTimelines.delete(evicted);
-    }
+  rememberedEntryCount += held.entries.length;
+  if (rememberedThreadTimelineOrder.at(-1) !== held.threadKey) {
+    rememberedThreadTimelineOrder = [
+      ...rememberedThreadTimelineOrder.filter((key) => key !== held.threadKey),
+      held.threadKey,
+    ];
   }
   lastReadyThreadKey = held.threadKey;
+  trimRememberedTimelines(MAX_REMEMBERED_THREAD_TIMELINES);
 }
 
 export function rememberReadyThreadTimeline<T extends readonly unknown[]>(
@@ -394,6 +454,7 @@ export function peekHeldThreadTimeline<
 export function resetHeldThreadTimeline(): void {
   rememberedThreadTimelines = new Map();
   rememberedThreadTimelineOrder = [];
+  rememberedEntryCount = 0;
   lastReadyThreadKey = null;
 }
 
@@ -1484,4 +1545,50 @@ export async function saveThreadModel(
   return result._tag === "Failure" && !isAtomCommandInterrupted(result)
     ? { ok: false, error: squashAtomCommandFailure(result) }
     : { ok: true };
+}
+
+/** A policy denial won't change on retry. Avoid surfacing raw transport errors. */
+export function accessChangeFailureMessage(
+  error: unknown,
+  remote?: {
+    name: string;
+    parentThreadId: string | null;
+    personOnlyMachine: string | null;
+    version: string | null | undefined;
+    origin: OrchestrationV2ThreadOrigin | undefined;
+    mode: RuntimeMode;
+  },
+): string {
+  const fallback = "The chat keeps its current access. Try again.";
+  const blocked = remote?.personOnlyMachine;
+  const routeHint = () => `Choose access over Persi or in ${blocked}'s own app.`;
+  if (blocked && remote?.mode === "full-access") return routeHint();
+  if (!(error instanceof Error) || !("_tag" in error)) return fallback;
+  if (error._tag === "EnvironmentAuthorizationError") return error.message.trim() || fallback;
+  // Only detail is intended for display. The RPC message can be an internal fallback.
+  if (
+    error._tag !== "OrchestrationV2DispatchCommandError" ||
+    !("detail" in error) ||
+    typeof error.detail !== "string" ||
+    !error.detail.trim()
+  )
+    return fallback;
+  if (
+    remote &&
+    teamRulesCarriedRefusal(remote.origin?.carried, remote.mode)?.message === error.detail &&
+    teamRulesCarriedRefusal(
+      workerPickerCeiling(remote.origin, remote.parentThreadId),
+      remote.mode,
+    ) === null
+  ) {
+    if (blocked) return routeHint();
+    if (
+      remote.version &&
+      parseSemver(remote.version) &&
+      compareSemverVersions(remote.version, "1.1.86") < 0
+    ) {
+      return `On ${remote.name}, update Persi from ${remote.version} to 1.1.86 or later when idle. Then change access in this chat.`;
+    }
+  }
+  return error.detail;
 }

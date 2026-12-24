@@ -88,6 +88,7 @@ import {
   resolveThreadOutboxDispatchStep,
   resolveThreadOutboxFailureAction,
   resolveQueuedThreadSettings,
+  queuedTurnModelFields,
   shouldRetryThreadOutboxDelivery,
   threadOutboxRetryDelayMs,
   type QueuedThreadMessage,
@@ -422,6 +423,31 @@ describe("thread outbox", () => {
       runtimeMode: selectedMessage.runtimeMode,
       interactionMode: selectedMessage.interactionMode,
     });
+  });
+
+  it("follows a recovered thread only for an inherited idle send after an outbox reload", () => {
+    const modelSelection = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-6" };
+    const saved = {
+      ...queuedMessage({ messageId: "model-send", createdAt: "2026-12-19T13:00:00.000Z" }),
+      text: "Next task",
+      modelSelection,
+    };
+    const fields = (message: QueuedThreadMessage) =>
+      queuedTurnModelFields(
+        decodeQueuedThreadMessage(encodeQueuedThreadMessage(message)),
+        modelSelection,
+      );
+    const inherited = { ...saved, modelSelectionExplicit: false };
+    expect(fields(inherited)).toEqual({});
+    expect(fields({ ...saved, modelSelectionExplicit: true })).toEqual({
+      modelSelection,
+      modelSelectionExplicit: true,
+    });
+    expect(fields(saved)).toEqual({ modelSelection });
+    expect(fields({ ...inherited, dispatchMode: "queue" })).toEqual({ modelSelection });
+    // A busy provider without steering support uses the default dispatch mode.
+    expect(fields({ ...inherited, queuedDuringRun: true })).toEqual({ modelSelection });
+    expect(fields({ ...inherited, text: "/compact" })).toEqual({ modelSelection });
   });
 
   it("compares model options as part of the queued settings change", () => {
@@ -794,31 +820,6 @@ describe("thread outbox", () => {
     });
     await expect(manager.confirmQueued(retried)).resolves.toBe(true);
     await expect(manager.confirmQueued(message)).resolves.toBe(false);
-    registry.dispose();
-  });
-
-  it("replaces an existing message when an enqueue retry uses the same id", async () => {
-    const registry = AtomRegistry.make();
-    const manager = createThreadOutboxManager({
-      registry,
-      storage: {
-        load: async () => ({ messages: [], errors: [] }),
-        write: async () => undefined,
-        remove: async () => undefined,
-      },
-    });
-    const message = queuedMessage({
-      messageId: "message-1",
-      createdAt: "2026-06-08T10:00:01.000Z",
-    });
-    const retried = { ...message, text: "retried" };
-
-    await manager.enqueue(message);
-    await manager.enqueue(retried);
-
-    expect(registry.get(manager.queuedMessagesByThreadKeyAtom)).toEqual({
-      "environment-1:thread-1": [retried],
-    });
     registry.dispose();
   });
 

@@ -29,6 +29,12 @@ export interface UpdatesHarnessOptions {
     void,
     ElectronUpdater.ElectronUpdaterCheckForUpdatesError
   >;
+  /** Answers each check from the feed it was given last (replaces `checkForUpdates`). */
+  readonly checkForFeed?: (
+    feed: ElectronUpdater.ElectronUpdaterFeedUrl | undefined,
+  ) => Effect.Effect<void, ElectronUpdater.ElectronUpdaterCheckForUpdatesError>;
+  /** The sign-in and feed source, so a check never runs `gh` or reaches GitHub. */
+  readonly feedSource?: DesktopUpdates.UpdateFeedSourceShape;
   readonly beforeSetUpdateChannel?: Effect.Effect<void>;
   /** The running build's version; a `-nightly` one is a developer build. Defaults to 1.2.3. */
   readonly appVersion?: string;
@@ -69,6 +75,8 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
   // The latest update-downloaded version, and the one Squirrel staged.
   let downloadedVersion: string | null = null;
   let stagedVersion: string | null = null;
+  // What MacUpdater handed Squirrel: a download that finished with install-on-quit set.
+  let handedVersion: string | null = null;
   const squirrelStaged = () => downloadedVersion !== null && stagedVersion === downloadedVersion;
   let quitCount = 0;
   // Every value the updater was given for install-on-quit, in order.
@@ -78,6 +86,9 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
   // Every value the updater was given, so a test can show none was ever true.
   const allowDowngradeValues: boolean[] = [];
   const allowPrereleaseValues: boolean[] = [];
+  // Every "Include pre-releases" value the updater was given, and each download it was told to drop.
+  const includePrereleaseValues: boolean[] = [];
+  const discardedDownloads: string[] = [];
   let fullChangelog = false;
   const feedUrls: ElectronUpdater.ElectronUpdaterFeedUrl[] = [];
   const listeners = new Map<string, Set<(...args: readonly unknown[]) => void>>();
@@ -137,9 +148,24 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
           Effect.sync(() => {
             disableDifferentialValues.push(value);
           }).pipe(Effect.andThen(options.setDisableDifferentialDownload ?? Effect.void)),
+        setIncludePrereleases: (value) =>
+          Effect.sync(() => {
+            includePrereleaseValues.push(value);
+          }),
+        discardDownload: (version) =>
+          Effect.sync(() => {
+            discardedDownloads.push(version);
+          }),
         checkForUpdates: Effect.sync(() => {
           checkCount += 1;
-        }).pipe(Effect.andThen(options.checkForUpdates ?? Effect.void)),
+        }).pipe(
+          Effect.andThen(
+            Effect.suspend(
+              () =>
+                options.checkForFeed?.(feedUrls.at(-1)) ?? options.checkForUpdates ?? Effect.void,
+            ),
+          ),
+        ),
         downloadUpdate: Effect.sync(() => {
           downloadCount += 1;
         }).pipe(
@@ -154,6 +180,12 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
               : Effect.sleep(options.squirrelUnpack).pipe(Effect.andThen(stage), Effect.forkDetach);
           }),
         ),
+        // MacUpdater hands Squirrel the download when it finishes with install-on-quit set.
+        installsOnAnyQuit: (version) =>
+          Effect.sync(
+            () =>
+              options.squirrel === true && (stagedVersion === version || handedVersion === version),
+          ),
         installReady: Effect.sync(() => !options.squirrel || squirrelStaged()),
         silentInstallReady: Effect.sync(() => options.silentDebInstall === true),
         quitAndInstall: () =>
@@ -297,6 +329,7 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
           setWslBackendEnabled: () => Effect.die("unexpected WSL backend toggle"),
           setWslDistro: () => Effect.die("unexpected WSL distro change"),
           setLocalEnvironmentEnabled: () => Effect.die("unexpected local environment toggle"),
+          setOpenAtLogin: () => Effect.die("unexpected open at sign-in change"),
           setWslOnly: () => Effect.die("unexpected WSL-only toggle"),
           applyWslWindowsFallback: Effect.die("unexpected WSL Windows fallback"),
           applyWslWindowsFallbackInMemory: Effect.die("unexpected WSL Windows fallback"),
@@ -354,8 +387,13 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
     }),
   });
 
+  const layerFeedSource = options.feedSource
+    ? Layer.succeed(DesktopUpdates.UpdateFeedSource, options.feedSource)
+    : Layer.empty;
+
   const layer = DesktopUpdates.layer.pipe(
     Layer.provide(layerFileSystem),
+    Layer.provide(layerFeedSource),
     Layer.provide(layerDesktopWindow),
     Layer.provide(layerNotifier),
     Layer.provideMerge(layerUpdater),
@@ -393,6 +431,8 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
     fullChangelog: () => fullChangelog,
     allowDowngradeValues,
     allowPrereleaseValues,
+    includePrereleaseValues,
+    discardedDownloads,
     listenerCount: () =>
       Array.from(listeners.values()).reduce(
         (total, eventListeners) => total + eventListeners.size,
@@ -404,6 +444,7 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
       if (eventName === "update-downloaded") {
         const version = (payload as { version?: unknown } | undefined)?.version;
         downloadedVersion = typeof version === "string" ? version : null;
+        if (installOnQuitValues.at(-1) === true) handedVersion = downloadedVersion;
       }
       for (const listener of listeners.get(eventName) ?? []) {
         listener(payload);

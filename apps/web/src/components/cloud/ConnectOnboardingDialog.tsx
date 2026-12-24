@@ -22,11 +22,20 @@ import {
   replaceUnreadableConnectChoices,
   withConnectChoice,
 } from "~/cloud/connectOnboarding";
+import {
+  isLinkedToAnotherAccount,
+  LINKED_TO_ANOTHER_ACCOUNT_CHOICES,
+  LINKED_TO_ANOTHER_ACCOUNT_LEAD,
+  LINKED_TO_ANOTHER_ACCOUNT_TITLE,
+  SHARE_A_COMPUTER_GUIDE_LABEL,
+} from "~/cloud/cloudLinkAccount";
+import { useClaimedConnectAccount } from "~/cloud/connectAccountClaim";
 import { signInDialogFollowsUp, takeConnectSignInStartedNote } from "~/cloud/connectSignInStarted";
 import { hasCloudPublicConfig } from "~/cloud/publicConfig";
 import { useCloudLinkController } from "~/cloud/useCloudLinkController";
 import { useConnectOnAtSignIn } from "~/cloud/useConnectOnAtSignIn";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
+import { useTx } from "~/i18n";
 import {
   useEnvironments,
   usePrimaryEnvironment,
@@ -36,6 +45,7 @@ import { environmentSession, readEnvironmentScope, useEnvironmentScope } from "~
 import { teamRulesReachLock } from "~/teamRules/teamRulesView";
 import { useTeamRules } from "~/teamRules/useTeamRules";
 import { PHONE_CONNECT_PENDING_KEY } from "../settings/PhoneConnect.logic";
+import { AnotherAccountActions } from "../account/AnotherAccountActions";
 import { CloudEnvironmentConnectRows } from "./CloudEnvironmentConnectList";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
@@ -66,7 +76,7 @@ type OnboardingStep = "publish" | "devices";
 
 /** Said in the wizard and its toast once a sign-in turned Connect on by itself. */
 const TURNED_ON_NOTICE =
-  "This machine is now reachable from your other devices on this account. Turn it off here or any time in Settings > Machines > SpecWithCode Connect.";
+  "This machine is now reachable from your other devices on this account. Turn it off here or any time in Settings > Machines > Persi remote access.";
 
 function phoneCardPending(): boolean {
   try {
@@ -82,6 +92,7 @@ function ConfiguredConnectOnboardingDialog() {
   // Mirrors ManagedRelayAuthProvider: a pending Clerk session must not read as
   // signed-out, or its later activation would look like a fresh sign-in.
   const { isLoaded, isSignedIn, userId } = useAuth(CONNECT_ACCOUNT_AUTH);
+  const claimed = useClaimedConnectAccount();
   const [optOutState, setOptOutState] = useLocalStorage(
     CONNECT_ONBOARDING_OPT_OUT_STORAGE_KEY,
     EMPTY_CONNECT_ONBOARDING_OPT_OUT_STATE,
@@ -114,10 +125,18 @@ function ConfiguredConnectOnboardingDialog() {
     primaryEnvironmentId === null ? environmentsReady : primarySessionState._tag !== "Initial";
 
   const controller = useCloudLinkController();
-  const showPublishStep = canManageRelay && controller.linkState.target !== null;
-  const steps: ReadonlyArray<OnboardingStep> = showPublishStep
-    ? ["publish", "devices"]
-    : ["devices"];
+  // A machine linked to another account: this window can change nothing, so the
+  // wizard stays on a notice that says what to do instead and never moves on (1736).
+  const otherAccount = isLinkedToAnotherAccount(
+    controller.linkState.data,
+    isSignedIn ? userId : null,
+  );
+  const showPublishStep = (canManageRelay || otherAccount) && controller.linkState.target !== null;
+  const steps: ReadonlyArray<OnboardingStep> = otherAccount
+    ? ["publish"]
+    : showPublishStep
+      ? ["publish", "devices"]
+      : ["devices"];
 
   const [requestedAccount, setRequestedAccount] = useState<string | null>(null);
   const [openForAccount, setOpenForAccount] = useState<string | null>(null);
@@ -135,7 +154,9 @@ function ConfiguredConnectOnboardingDialog() {
     if (step === "publish" && sessionScopesKnown && !showPublishStep && !isApplying) {
       setStep("devices");
     }
-  }, [isApplying, sessionScopesKnown, showPublishStep, step]);
+    // The link may be read only after the wizard opened.
+    if (step !== "publish" && otherAccount) setStep("publish");
+  }, [isApplying, otherAccount, sessionScopesKnown, showPublishStep, step]);
 
   const optOutAccounts = optOutState.optOutAccounts;
   const turnedOffAccounts = turnedOffState.accounts;
@@ -173,7 +194,7 @@ function ConfiguredConnectOnboardingDialog() {
       setPublishAgentActivity(true);
       toastManager.add({
         type: "success",
-        title: "SpecWithCode Connect is on",
+        title: "Persi remote access is on",
         description: TURNED_ON_NOTICE,
       });
     },
@@ -191,6 +212,8 @@ function ConfiguredConnectOnboardingDialog() {
     // must not be recorded as signed-out — the next render would then look
     // like a fresh sign-in on a cold load.
     if (isSignedIn && !userId) return;
+    // Nor before this window accepted the account (2005, AC-05).
+    if (isSignedIn && claimed !== userId) return;
     const previousAccount = observedAccountRef.current;
     const nextAccount = isSignedIn && userId ? userId : null;
     observedAccountRef.current = nextAccount;
@@ -217,7 +240,7 @@ function ConfiguredConnectOnboardingDialog() {
       setRequestedAccount(nextAccount);
       autoConnect.request(nextAccount);
     }
-  }, [isLoaded, isSignedIn, userId]);
+  }, [claimed, isLoaded, isSignedIn, userId]);
 
   // Open once the session scopes resolve so the step set is stable. Accounts
   // that chose "Don't show this again" are skipped.
@@ -237,11 +260,12 @@ function ConfiguredConnectOnboardingDialog() {
     );
     setPublishAgentActivity(true);
     setDontShowAgain(false);
-    setStep(canManageRelay && controller.linkState.target !== null ? "publish" : "devices");
+    setStep(showPublishStep ? "publish" : "devices");
     setOpenForAccount(requestedAccount);
   }, [
     canManageRelay,
     controller.linkState.target,
+    showPublishStep,
     openForAccount,
     optOutAccounts,
     publishStepDecided,
@@ -294,7 +318,7 @@ function ConfiguredConnectOnboardingDialog() {
   };
 
   const applyPublishSelection = async () => {
-    if (applying) return;
+    if (applying || otherAccount) return;
     if (
       primaryEnvironmentId === null ||
       !readEnvironmentScope(primaryEnvironmentId, AuthRelayReadScope) ||
@@ -336,16 +360,16 @@ function ConfiguredConnectOnboardingDialog() {
       exposeEnvironment || publishAgentActivity
         ? {
             type: "success",
-            title: "SpecWithCode Connect enabled",
+            title: "Persi remote access enabled",
             description: exposeEnvironment
-              ? "This environment is available to your other devices through SpecWithCode Connect."
+              ? "This environment is available to your other devices through Persi."
               : "This environment publishes agent activity to your mobile clients.",
           }
         : {
             type: "success",
-            title: "SpecWithCode Connect turned off",
+            title: "Persi remote access turned off",
             description:
-              "This machine is no longer reachable through SpecWithCode Connect. Turn it on in Settings > Machines > SpecWithCode Connect.",
+              "This machine is no longer reachable through Persi. Turn it on in Settings > Machines > Persi remote access.",
           },
     );
     setStep("devices");
@@ -362,7 +386,7 @@ function ConfiguredConnectOnboardingDialog() {
     >
       <WizardPopup>
         <WizardHeader
-          title="Set up SpecWithCode Connect"
+          title="Set up Persi remote access"
           description={
             <>
               Mesh your devices together — publish this environment and connect the rest, all in one
@@ -377,6 +401,7 @@ function ConfiguredConnectOnboardingDialog() {
               isStepDisabled={() => applying}
               onStepChange={(index) => {
                 const next = steps[index];
+                if (otherAccount) return;
                 if (
                   next === "publish" &&
                   (primaryEnvironmentId === null ||
@@ -394,7 +419,9 @@ function ConfiguredConnectOnboardingDialog() {
             <PublishStep
               exposeEnvironment={exposeEnvironment}
               publishAgentActivity={publishAgentActivity}
-              disabled={applying || !canManageRelay || linkStateData === null}
+              disabled={applying || !canManageRelay || linkStateData === null || otherAccount}
+              otherAccount={otherAccount}
+              linkedUserId={controller.linkState.data?.cloudUserId ?? null}
               notice={
                 turnedOnForAccount !== null && turnedOnForAccount === openForAccount
                   ? TURNED_ON_NOTICE
@@ -433,7 +460,11 @@ function ConfiguredConnectOnboardingDialog() {
             </label>
           }
         >
-          {step === "publish" ? (
+          {step === "publish" && otherAccount ? (
+            <Button disabled={applying} onClick={complete}>
+              Close
+            </Button>
+          ) : step === "publish" ? (
             <>
               {turnedOnForAccount !== null && turnedOnForAccount === openForAccount ? null : (
                 <Button
@@ -475,6 +506,8 @@ function PublishStep({
   exposeEnvironment,
   publishAgentActivity,
   disabled,
+  otherAccount,
+  linkedUserId,
   notice,
   operationError,
   onExposeEnvironmentChange,
@@ -483,6 +516,9 @@ function PublishStep({
   readonly exposeEnvironment: boolean;
   readonly publishAgentActivity: boolean;
   readonly disabled: boolean;
+  /** Linked to another account: a notice of what to do instead replaces the error line. */
+  readonly otherAccount: boolean;
+  readonly linkedUserId: string | null;
   /** Says what the sign-in already turned on and where to turn it off. */
   readonly notice: string | null;
   readonly operationError: string | null;
@@ -499,7 +535,7 @@ function PublishStep({
       <div className="rounded-lg border">
         <OnboardingToggleRow
           title="Publish this environment"
-          description="Make this environment available to your other devices through SpecWithCode Connect."
+          description="Make this environment available to your other devices through Persi."
           checked={exposeEnvironment}
           disabled={disabled}
           onCheckedChange={onExposeEnvironmentChange}
@@ -512,10 +548,53 @@ function PublishStep({
           onCheckedChange={onPublishAgentActivityChange}
         />
       </div>
-      {operationError ? (
+      {otherAccount ? (
+        <AnotherAccountNotice linkedUserId={linkedUserId} />
+      ) : operationError ? (
         <p className="text-xs text-destructive-foreground">{operationError}</p>
       ) : null}
     </div>
+  );
+}
+
+/** Names no email address or account id (1736 D-02). */
+function AnotherAccountNotice({ linkedUserId }: { readonly linkedUserId: string | null }) {
+  const tx = useTx();
+  return (
+    <section
+      aria-labelledby="connect-another-account-title"
+      data-connect-another-account
+      className="space-y-2 rounded-lg border px-4 py-3 text-xs"
+    >
+      <h3 id="connect-another-account-title" className="text-sm font-medium">
+        {tx(LINKED_TO_ANOTHER_ACCOUNT_TITLE)}
+      </h3>
+      <p className="text-muted-foreground">{tx(LINKED_TO_ANOTHER_ACCOUNT_LEAD)}</p>
+      <ul className="space-y-2">
+        {LINKED_TO_ANOTHER_ACCOUNT_CHOICES.map((choice) => (
+          <li key={choice.key} data-connect-another-account-choice={choice.key}>
+            <p className="font-medium">{tx(choice.title)}</p>
+            <p className="text-muted-foreground">
+              {tx(choice.description)}
+              {choice.href ? (
+                <>
+                  {" "}
+                  <a
+                    className="underline underline-offset-2"
+                    href={choice.href}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    {tx(SHARE_A_COMPUTER_GUIDE_LABEL)}
+                  </a>
+                </>
+              ) : null}
+            </p>
+          </li>
+        ))}
+      </ul>
+      <AnotherAccountActions linkedUserId={linkedUserId} />
+    </section>
   );
 }
 

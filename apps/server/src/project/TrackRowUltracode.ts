@@ -5,7 +5,9 @@ import {
   type TaskClass,
   OrchestratorMcpFailure,
 } from "@specweave-studio/contracts";
+import { withClaudeFast } from "@specweave-studio/shared/claudeFastMode";
 import {
+  fitModelSpeed,
   requestedCodexSpeed,
   requestedCodexSpeedUnavailable,
 } from "@specweave-studio/shared/codexSpeed";
@@ -24,14 +26,18 @@ import { withProjectTrackRowOptions } from "./ProjectDelegation.ts";
  * speed above Standard that this machine's catalog does not confirm for the
  * model, including when the providers cannot be read (1570 AC-03). Any other
  * launch is kept as named when settings or providers are missing or unreadable.
+ * With `fitSpeed` (a speed another machine inherited or picked, 1907 AC-06)
+ * the speed is fitted with `fitModelSpeed` instead, and dropped when the model
+ * list cannot be read.
  */
 export const namedLaunchOnTrackRow = Effect.fn("project.namedLaunchOnTrackRow")(function* (input: {
   readonly project: Pick<Project, "id" | "defaultModelSelection"> | undefined;
   readonly selection: ModelSelection | undefined;
   readonly taskClass?: TaskClass | undefined;
+  readonly fitSpeed?: boolean | undefined;
 }) {
-  const { project, selection } = input;
-  if (selection === undefined) return selection;
+  const { project } = input;
+  if (input.selection === undefined) return input.selection;
   const settingsService = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
   const registry = yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry);
   const providers = Option.isNone(registry)
@@ -39,8 +45,16 @@ export const namedLaunchOnTrackRow = Effect.fn("project.namedLaunchOnTrackRow")(
     : yield* registry.value.getProviders.pipe(
         Effect.orElseSucceed((): ReadonlyArray<ServerProvider> => []),
       );
+  const selection =
+    input.fitSpeed === true ? fitModelSpeed(input.selection, providers) : input.selection;
   if (providers.length === 0) {
     const tier = requestedCodexSpeed(selection.options);
+    if (input.fitSpeed === true) {
+      if (tier === undefined) return withClaudeFast(selection, false);
+      const { options, ...rest } = selection;
+      const remaining = options?.filter(({ id }) => id !== "serviceTier" && id !== "fastMode");
+      return (remaining?.length ? { ...rest, options: remaining } : rest) as ModelSelection;
+    }
     if (tier === undefined) return selection;
     return yield* new OrchestratorMcpFailure({
       code: "invalid_request",

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- checks the database file exists before the read-only open, as scratch prune does.
+// @effect-diagnostics nodeBuiltinImport:off globalDate:off -- checks the database file exists before the read-only open, as scratch prune does; the synchronous apply guard reads the time.
 /**
  * `specweave-studio clones sweep`: list, and with `--apply` remove, review
  * and scratch clones of registered projects' repositories whose work is
@@ -32,6 +32,7 @@ import {
   WORKTREE_OWNER_THREADS_SQL,
   type WorktreeOwnerRows,
 } from "../git/worktreeOwnership.ts";
+import { livePathsOrFail, readOtherHomesLivePaths } from "../accountLivePaths.ts";
 import { listProcessCwds } from "../homeUsage/processCwds.ts";
 import {
   CLONE_SWEEP_PROJECTS_SQL,
@@ -269,7 +270,7 @@ const sweepCommand = Command.make("sweep", {
   ),
   root: Flag.String("root").pipe(
     Flag.withDescription(
-      "Look only under this folder instead of the app's scratch and worktrees folders, the system temp folders, each project's scratch and .artifacts, and idle verify/ copies.",
+      "Look only under this folder. By default, scan the app's scratch and worktrees folders, each project's scratch and .artifacts, and idle verify/ copies. Specify a temporary folder here to scan it.",
     ),
     Flag.optional,
   ),
@@ -285,7 +286,7 @@ const sweepCommand = Command.make("sweep", {
   ),
 }).pipe(
   Command.withDescription(
-    "List clones of registered projects' repositories in scratch and temp folders whose work is merged, and with --apply remove them. A clone goes only when it is clean, has nothing unpushed and no stash, is not used by a project, thread, agent session or process, and has been idle for the grace period. Prints a dry run unless --apply is given.",
+    "List merged clones of registered repositories in scratch, worktrees and artifact folders, and remove them with --apply. Use --root to scan a temporary or other folder. A clone must be clean, fully pushed, unused for the grace period, and hold no stash or ignored user files. Prints a dry run unless --apply is given.",
   ),
   Command.withHandler(
     Effect.fn("cli.clones.sweep")(
@@ -314,7 +315,9 @@ const sweepCommand = Command.make("sweep", {
           if (!sibling.ok)
             return `cannot check for sibling app instances, so nothing is removed: ${sibling.reason}`;
           if (sibling.otherDb !== null)
-            return `another SpecWithCode instance keeps a database at ${sibling.otherDb}, so nothing is removed.`;
+            return `another Persi instance keeps a database at ${sibling.otherDb}, so nothing is removed.`;
+          const others = readOtherHomesLivePaths(home, Date.now());
+          if (!others.ok) return `${others.reason}, so nothing is removed.`;
           return null;
         };
         if (flags.apply) {
@@ -330,12 +333,21 @@ const sweepCommand = Command.make("sweep", {
           paths.worktreesDir,
           path,
         ).filter((root) => isSafeManagedWorktreeRoot(root, home, foldCase));
+        // Other accounts on this computer keep their own folders in a shared project (2005).
+        // A dry run lists what it can; an apply stops once they turn unreadable.
+        const othersLivePaths = (nowMs: number) => {
+          const others = readOtherHomesLivePaths(home, nowMs);
+          return !others.ok && !flags.apply ? Effect.succeed([]) : livePathsOrFail(others);
+        };
         const readContext = Effect.gen(function* () {
           const bindings = yield* decodeWorktreeBindings(yield* readStore(paths.dbPath));
           return {
             registeredRemotes: registered.remotes,
             sourceTreeNames: registered.sourceTreeNames,
-            livePaths: cloneSweepLivePaths(bindings, registered.checkouts),
+            livePaths: [
+              ...cloneSweepLivePaths(bindings, registered.checkouts),
+              ...(yield* othersLivePaths(yield* Clock.currentTimeMillis)),
+            ],
             processCwds: yield* listProcessCwds(platform),
             now: yield* Clock.currentTimeMillis,
             graceMs,

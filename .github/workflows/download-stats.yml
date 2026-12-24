@@ -1,7 +1,7 @@
 name: Download stats
 
 # Daily snapshot of release download counts for the public repository
-# anton-abyzov/specwithcode. The snapshot, daily.csv and latest.json are committed to
+# anton-abyzov/persi. The snapshot, daily.csv and latest.json are committed to
 # the orphan data branch `download-stats` of this repository (created on the first run).
 # A second run on the same UTC day overwrites that day's snapshot.
 # Read it locally with: node scripts/download-stats/today.mjs [--live] [--json]
@@ -71,7 +71,7 @@ jobs:
       - name: Take the snapshot
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: node scripts/download-stats/snapshot.mjs --out "$RUNNER_TEMP/download-stats" --repo anton-abyzov/specwithcode
+        run: node scripts/download-stats/snapshot.mjs --out "$RUNNER_TEMP/download-stats" --repo "$GITHUB_REPOSITORY"
 
       - name: Commit and push the data branch
         shell: bash

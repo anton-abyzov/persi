@@ -20,7 +20,6 @@ import {
   buildMachineRows,
   canAllowBack,
   copyRole,
-  connectBothWaysInstruction,
   pairingLinkBaseUrl,
   rejoinedMachineOf,
   replacedMachineRecords,
@@ -263,7 +262,7 @@ describe("machine rows", () => {
       hostBlocks: [],
     });
     expect(rows.slice(1).map((row) => [row.label, row.seen.state, row.seen.text])).toEqual([
-      ["m1", "reachable", "Reachable via SpecWithCode Connect · not open in this window"],
+      ["m1", "reachable", "Reachable via Persi · not open in this window"],
       ["m3", "reachable", "Reachable via Tailscale · not open in this window"],
       ["Laptop", "not-connected", "Unreachable"],
       ["Moved", "not-connected", "Address needs attention"],
@@ -483,12 +482,6 @@ describe("connect both ways", () => {
     ).toBeNull();
   });
 
-  it("names the exact place to paste the link", () => {
-    expect(connectBothWaysInstruction("MacBook Pro")).toBe(
-      "On MacBook Pro, open Settings > Machines > Advanced > Saved connections > Add connection > Remote link and paste this link.",
-    );
-  });
-
   it("leaves every row as it was with no rules anywhere", () => {
     const rows = buildMachineRows({
       environments: [env(m4, "M4MAX"), env(m3, "MacBook Pro")],
@@ -647,11 +640,6 @@ describe("buildMachineRows project lists", () => {
     expect(otherRow?.projects.own[0]?.roleValues).toEqual({ machine: "M4MAX" });
   });
 
-  it("puts shared copies ahead of the ones only this machine has", () => {
-    const [row] = rowsFor([project("a-solo"), easyChamp(m4, "p-m4", "/Users/a/easychamp")]);
-    expect(row?.projects.own.map((entry) => entry.title)).toEqual(["EasyChamp", "a-solo"]);
-  });
-
   it("offers Add for agents only for a machine this app sees and the server does not list", () => {
     const unlisted = rowsFor([]);
     expect(unlisted.map((row) => row.canAddForAgents)).toEqual([false, true]);
@@ -807,7 +795,7 @@ describe("withAccountConnectState", () => {
   it("says it is connecting while it is saved, and the reason once it failed", () => {
     const row = connectOnlyRow();
     const connecting = withAccountConnectState(row, { phase: "connecting" }, true, false);
-    expect(connecting.seen.text).toBe("Connecting over SpecWithCode Connect…");
+    expect(connecting.seen.text).toBe("Connecting over Persi…");
     expect(connecting.connect).toEqual({ enabled: false, label: "Connecting…" });
     const failed = withAccountConnectState(
       row,

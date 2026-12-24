@@ -36,6 +36,12 @@ import { quoteGitPatchPath } from "@specweave-studio/shared/gitPatchPath";
 import { decodeJsonResult } from "@specweave-studio/shared/schemaJson";
 
 import { dedupeChecks } from "./pullRequestChecks.ts";
+import {
+  checkSuitesSelection,
+  RawCheckSuitesSchema,
+  toWorkflowSuites,
+  type GitHubWorkflowSuite,
+} from "./gitHubWorkflowSuites.ts";
 
 /**
  * Enum-ish GitHub CLI fields are decoded as plain strings and normalized here: a `gh`
@@ -118,7 +124,7 @@ const RawListItemSchema = Schema.Struct({
   labels: Schema.optional(Schema.Array(RawLabelSchema)),
   /**
    * Every check of the head commit, which is the only rollup `gh pr list --json` can give: there
-   * is no field for the one-word verdict. Measured against `anton-abyzov/specwithcode`, asking for it costs
+   * is no field for the one-word verdict. Measured against `anton-abyzov/persi`, asking for it costs
    * 0.6s -> 7.9s at a hundred rows and 0.9s -> 2.1s at thirty, for 425 KB of checks a listing
    * reduces to one word. The listing pays it because the alternative is a request per row; the
    * cross-repository search below asks GitHub for the verdict itself instead.
@@ -748,6 +754,7 @@ const RawCoreSchema = Schema.Struct({
                     }),
                   }),
                 ),
+                checkSuites: Schema.optional(Schema.NullOr(RawCheckSuitesSchema)),
               }),
             }),
           ),
@@ -841,7 +848,7 @@ export const pullRequestCoreGraphQlQuery = (host: string) => {
         nodes { commit { statusCheckRollup { contexts(first: 100) {
           ${checkContextNodesSelection(host)}
           pageInfo { hasNextPage }
-        } } } }
+        } }${checkSuitesSelection(host)} } }
       }
     }
   }
@@ -2290,6 +2297,8 @@ export interface GitHubPullRequestCore extends GitHubPullRequestDetail {
   readonly viewerAccess: GitHubViewerAccess & GitHubRepositoryAccess;
   readonly comparison: GitHubBaseComparison | null;
   readonly checksTruncated: boolean;
+  /** Actions runs on the head, which the provider turns into pending checks while they run. */
+  readonly workflowSuites?: ReadonlyArray<GitHubWorkflowSuite>;
 }
 
 export function decodePullRequestCoreJson(
@@ -2327,6 +2336,7 @@ export function decodePullRequestCoreJson(
             viewerCanUpdate: pr.viewerCanUpdateBranch,
           },
     checksTruncated: contexts?.pageInfo.hasNextPage === true,
+    workflowSuites: toWorkflowSuites(pr.commits.nodes[0]?.commit.checkSuites),
   });
 }
 

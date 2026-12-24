@@ -1,6 +1,6 @@
-# SpecWithCode Connect
+# Remote access through Persi
 
-SpecWithCode Connect uses Clerk for cloud identity. The relay manages environment links,
+Persi uses Clerk for cloud identity. The relay manages environment links,
 credentials for reaching environments, and managed tunnel allocations. After
 bootstrap, clients send application traffic through the environment's tunnel
 hostname; the relay Worker does not proxy their HTTP or WebSocket sessions.

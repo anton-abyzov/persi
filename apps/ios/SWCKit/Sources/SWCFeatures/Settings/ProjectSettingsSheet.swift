@@ -60,7 +60,7 @@ struct ProjectSettingsSheet: View {
         ModelPickerSheet(models: draft.coordinatorChoices, selectedId: draft.selectedChoice?.id, machine: model.machine(project.environmentId)?.displayName) { draft.pickCoordinatorModel($0) }
       }
       .sheet(isPresented: $pickingIcon) {
-        ProjectIconPicker(title: draft.title, current: shownIcon) { draft.icon = $0 }
+        ProjectIconPicker(title: draft.title, current: shownIcon, personal: summary?.kind == .personal) { draft.icon = $0 }
           .presentationDetents([.medium, .large])
           // Hidden, as on the settings sheet it opens from.
           .presentationDragIndicator(.hidden)
@@ -69,7 +69,7 @@ struct ProjectSettingsSheet: View {
         Button("Archive project", role: .destructive) { archive() }
         Button("Cancel", role: .cancel) {}
       } message: {
-        Text("It leaves the drawer and its coordinator stops. You can restore it in SpecWithCode on \(summary?.machineLabel ?? "your computer").")
+        Text("It leaves the drawer and its coordinator stops. You can restore it in Persi on \(summary?.machineLabel ?? "your computer").")
       }
       .alert("Discard changes?", isPresented: $confirmDiscard) {
         Button("Discard changes", role: .destructive) { dismiss() }
@@ -115,7 +115,7 @@ struct ProjectSettingsSheet: View {
         }
         WeaveTextField("Project name", text: $draft.title, label: "Name") {
           Button { pickingIcon = true } label: {
-            ProjectAvatar(icon: shownIcon.avatarIcon, title: draft.title, size: 31)
+            ProjectAvatar(icon: shownIcon.avatarIcon(personal: summary?.kind == .personal), title: draft.title, size: 31)
               .overlay(alignment: .bottomTrailing) {
                 Image(systemName: "pencil.circle.fill")
                   .font(.system(size: 13))
@@ -135,6 +135,11 @@ struct ProjectSettingsSheet: View {
         GroupedCard {
           WeaveRow("Coordinator model", symbol: "cpu", trailingText: draft.selectedChoice?.name ?? draft.coordinatorModel ?? "Default", showsChevron: !draft.coordinatorChoices.isEmpty) { pickingModel = true }
             .disabled(draft.coordinatorChoices.isEmpty)
+          if !draft.coordinatorControls.isEmpty {
+            CoordinatorOptions(settings: draft) { id, value in draft.setCoordinatorOption(id, to: value) }
+              .padding(.horizontal, WeaveSpacing.s4)
+              .frame(minHeight: WeaveSize.minTap)
+          }
           WeaveToggleRow("Paused", subtitle: "The coordinator starts no new work", symbol: "pause.circle", isOn: $draft.paused)
         }
         if let summary, summary.isLinkedAide {

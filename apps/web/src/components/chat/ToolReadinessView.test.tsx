@@ -58,7 +58,7 @@ afterEach(() => {
 it("opens the missing pane on this Mac and links Chrome pairing for that machine", async () => {
   const renderer = await render(BASE);
   const text = JSON.stringify(renderer.toJSON());
-  expect(text).toContain("SpecWithCode needs Screen Recording on ");
+  expect(text).toContain("Persi needs Screen Recording on ");
   expect(text).toContain("Office Mac");
   const button = renderer.root.findByProps({ "data-system-settings-pane": "screen-recording" });
   expect(button.type).toBe("button");

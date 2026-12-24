@@ -5,7 +5,12 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 vi.mock("../../ChatView", () => ({ default: () => null }));
-vi.mock("../../../state/entities", () => ({ useThreadProjection: () => null }));
+const mockProjection = vi.hoisted(() => ({
+  current: null as unknown,
+}));
+vi.mock("../../../state/entities", () => ({
+  useThreadProjection: () => mockProjection.current,
+}));
 vi.mock("./ModelBadge", () => ({
   ModelBadge: (props: { model: string }) => <span className="sws-model">{props.model}</span>,
   useProviderEntriesByEnvironment: () => new Map(),
@@ -41,6 +46,7 @@ const thread = {
 let container: HTMLDivElement;
 let root: Root;
 beforeEach(() => {
+  mockProjection.current = null;
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   container = document.createElement("div");
   document.body.append(container);
@@ -85,6 +91,28 @@ describe("a subagent blocked on the person", () => {
     expect(document.body.textContent).toContain("1 working");
   });
 
+  it("marks the closed chip with a still waiting dot, which outranks the working pulse", async () => {
+    const renderChip = (entries: SubagentEntry[]) =>
+      act(() =>
+        root.render(<SubagentsChip environmentId="host" entries={entries} onPeek={vi.fn()} />),
+      );
+    await renderChip([entry("approve", { status: "waiting", awaitingPerson: "approval" })]);
+    const trigger = () => container.querySelector<HTMLButtonElement>(".sws-subagents-chip")!;
+    expect(trigger().getAttribute("data-awaiting")).toBe("true");
+    const dots = () => [...trigger().querySelectorAll<HTMLElement>(".sws-dot")];
+    expect(dots().map((dot) => dot.dataset.tone)).toEqual(["waiting"]);
+    expect(dots()[0]!.style.animation).toBe("none");
+    await renderChip([
+      entry("approve", { status: "waiting", awaitingPerson: "answer" }),
+      entry("busy"),
+    ]);
+    expect(trigger().getAttribute("data-running")).toBe("true");
+    expect(dots().map((dot) => dot.dataset.tone)).toEqual(["waiting"]);
+    await renderChip([entry("busy")]);
+    expect(trigger().hasAttribute("data-awaiting")).toBe(false);
+    expect(dots().map((dot) => dot.dataset.tone)).toEqual(["working"]);
+  });
+
   it("names what it waits on in the peek header", async () => {
     await act(() =>
       root.render(
@@ -99,6 +127,93 @@ describe("a subagent blocked on the person", () => {
     const status = container.querySelector(".sws-subagent-status")!;
     expect(status.textContent).toBe("Approval requested");
     expect(status.getAttribute("data-tone")).toBe("waiting");
+  });
+
+  it("renders a historical subagent peek even when its shell was omitted in compact mode", async () => {
+    await act(() =>
+      root.render(
+        <SubagentPeek
+          thread={null}
+          environmentId={"host" as never}
+          threadId={"historical-child" as never}
+          projectId={"project-1" as never}
+          entry={entry("historical-child", {
+            title: "Completed audit",
+            status: "completed",
+            model: "gpt-5.4",
+            shellLoaded: false,
+          })}
+          parentTitle="Worker"
+          onClose={vi.fn()}
+        />,
+      ),
+    );
+    expect(container.querySelector("[data-subagent-peek='historical-child']")).not.toBeNull();
+    expect(container.textContent).toContain("Completed audit");
+    expect(container.textContent).toContain("Done");
+    expect(container.textContent).toContain("gpt-5.4");
+  });
+
+  it("lazily lists nested historical child subagents inside SubagentPeek from its hydrated projection", async () => {
+    const onPeekSubagent = vi.fn();
+    mockProjection.current = {
+      projection: {
+        thread: {
+          id: "historical-middle",
+          title: "Middle audit",
+          projectId: "project-1",
+          modelSelection: { instanceId: "codex", model: "gpt-5.4" },
+          routing: null,
+        },
+        subagents: [
+          {
+            id: "sub-leaf",
+            threadId: "historical-middle",
+            childThreadId: "historical-leaf",
+            title: "Leaf verification",
+            prompt: "Verify leaf",
+            status: "completed",
+            origin: "provider_native",
+            providerInstanceId: "codex",
+            model: "gpt-5.4",
+            result: "Verified",
+            startedAt: null,
+            completedAt: null,
+          },
+        ],
+        turnItems: [],
+        providerThreads: [],
+      },
+    };
+    await act(() =>
+      root.render(
+        <SubagentPeek
+          thread={null}
+          environmentId={"host" as never}
+          threadId={"historical-middle" as never}
+          projectId={"project-1" as never}
+          entry={entry("historical-middle", {
+            title: "Middle audit",
+            status: "completed",
+            shellLoaded: false,
+          })}
+          shells={[]}
+          onPeekSubagent={onPeekSubagent}
+          parentTitle="Worker"
+          onClose={vi.fn()}
+        />,
+      ),
+    );
+    const chip = container.querySelector<HTMLButtonElement>(".sws-subagents-chip")!;
+    expect(chip).not.toBeNull();
+    expect(chip.getAttribute("aria-label")).toContain("1 subagent");
+    await act(async () => chip.click());
+    const history = document.querySelector<HTMLDetailsElement>("[data-subagent-history]")!;
+    expect(history).not.toBeNull();
+    expect(history.textContent).toContain("Leaf verification");
+    const rowButton = history.querySelector<HTMLButtonElement>("button.sws-subagent-row")!;
+    await act(async () => rowButton.click());
+    expect(onPeekSubagent).toHaveBeenCalledWith("historical-leaf");
   });
 });
 
@@ -156,29 +271,4 @@ it("preserves ancestry around active children and resets history visibility when
   expect(document.body.textContent).toContain("new-thread-only");
   expect(document.body.textContent).not.toContain("parentDone");
   expect(document.querySelector("[data-subagent-history]")).toBeNull();
-});
-
-it("starts the next thread with completed history collapsed", async () => {
-  const renderScope = (scope: string) =>
-    act(() =>
-      root.render(
-        <SubagentsChip
-          key={scope}
-          environmentId="host"
-          entries={[entry(`${scope}-old`, { status: "completed" })]}
-          onPeek={vi.fn()}
-        />,
-      ),
-    );
-  await renderScope("first");
-  await act(async () => container.querySelector<HTMLButtonElement>(".sws-subagents-chip")!.click());
-  await act(
-    async () =>
-      (document.querySelector<HTMLDetailsElement>("[data-subagent-history]")!.open = true),
-  );
-  await renderScope("second");
-  await act(async () => container.querySelector<HTMLButtonElement>(".sws-subagents-chip")!.click());
-  expect(document.querySelector<HTMLDetailsElement>("[data-subagent-history]")!.open).toBe(false);
-  expect(document.body.textContent).toContain("second-old");
-  expect(document.body.textContent).not.toContain("first-old");
 });

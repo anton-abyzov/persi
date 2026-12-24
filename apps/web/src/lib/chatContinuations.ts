@@ -8,8 +8,9 @@
  * @module chatContinuations
  */
 import { useSyncExternalStore } from "react";
+import { accountScopedName } from "../connection/accountNamespace";
 
-const STORAGE_KEY = "specwithcode:chat-continuations";
+const STORAGE_KEY = accountScopedName("specwithcode:chat-continuations");
 /** Enough for months of use; the oldest links go first. */
 const MAX_LINKS = 200;
 

@@ -30,18 +30,4 @@ describe("mixedSwitchWords", () => {
     expect(words?.hint).toContain("Switching sets it on for every machine.");
     expect(words?.hintValues).toEqual({ onNames: "M4", offNames: "M5, linux-mini" });
   });
-
-  it("speaks of copies on a project page and names each machine once", () => {
-    const words = mixedSwitchWords(
-      [
-        { label: "M4", on: true },
-        { label: "M4", on: true },
-        { label: "M5", on: false },
-      ],
-      "copies",
-    );
-    expect(words?.label).toBe("On for {on} of {total} copies");
-    expect(words?.hint).toContain("every copy");
-    expect(words?.hintValues.onNames).toBe("M4");
-  });
 });

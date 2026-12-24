@@ -98,6 +98,7 @@ export const PROJECT_BOARD_CARD_REVIEWS = 10;
  * `reports/reviews/*.md`), as `specweave review` writes its record line.
  */
 export const ProjectBoardCardReview = Schema.Struct({
+  repo: Schema.optional(Schema.String),
   /** The reviewer model, such as `muse-wonder-full-1.0`; null when the record names none. */
   model: Schema.NullOr(Schema.String),
   /** The reviewer's family, canonical (`claude`, `openai`, `meta`, ...); `unknown` when unnamed. */
@@ -111,9 +112,35 @@ export const ProjectBoardCardReview = Schema.Struct({
 export type ProjectBoardCardReview = typeof ProjectBoardCardReview.Type;
 
 /** Where a card sits when it is off the sprint columns (specweaveIncrement.ts `incrementShelf`). */
-export const PROJECT_BOARD_SHELVES = ["needsFix", "parked"] as const;
+export const PROJECT_BOARD_SHELVES = ["needsFix", "parked", "scheduled"] as const;
 export const ProjectBoardShelf = Schema.Literals(PROJECT_BOARD_SHELVES);
 export type ProjectBoardShelf = typeof ProjectBoardShelf.Type;
+
+/** Explicit wait reason for a planned or waiting card. */
+export const PROJECT_BOARD_WAIT_STATES = [
+  "ready",
+  "queued",
+  "proposal",
+  "plan-only",
+  "stopped",
+  "scheduled",
+  "approval",
+  "blocked",
+  "incomplete-spec",
+  "unconfirmed",
+] as const;
+export const ProjectBoardWaitState = Schema.Literals(PROJECT_BOARD_WAIT_STATES);
+export type ProjectBoardWaitState = typeof ProjectBoardWaitState.Type;
+
+/** Publish lifecycle for social/marketing drafts waiting on owner confirmation. */
+export const PROJECT_BOARD_PUBLISH_STATES = [
+  "draft",
+  "ready-to-post",
+  "approved",
+  "published",
+] as const;
+export const ProjectBoardPublishState = Schema.Literals(PROJECT_BOARD_PUBLISH_STATES);
+export type ProjectBoardPublishState = typeof ProjectBoardPublishState.Type;
 
 /** High-level workstream kind for filtering the Board. */
 export const PROJECT_BOARD_CARD_KINDS = ["engineering", "marketing"] as const;
@@ -125,6 +152,9 @@ export const ProjectBoardCard = Schema.Struct({
   title: Schema.NullOr(Schema.String),
   /** Workstream kind (`engineering` or `marketing`); absent from older servers. */
   kind: Schema.optional(ProjectBoardCardKind),
+  workKind: Schema.optional(
+    Schema.Literals(["feature", "fix", "release", "marketing", "social-post", "owner-task"]),
+  ),
   /** `metadata.json` status, lower case; `unknown` when it has none. */
   status: Schema.String,
   column: ProjectBoardColumn,
@@ -151,11 +181,26 @@ export const ProjectBoardCard = Schema.Struct({
   ),
   /**
    * Set when the card is off the sprint columns: `parked` for backlog and for
-   * a pause that is not fix-first, `needsFix` for a fix-first pause. Its
-   * `column` stays `planned`, where a client that does not know shelves lists
-   * it. Absent for every other card, and from older servers.
+   * a pause that is not fix-first, `needsFix` for a fix-first pause, `scheduled`
+   * for future-scheduled planned items. Its `column` stays `planned`, where a
+   * client that does not know shelves lists it. Absent for every other card,
+   * and from older servers.
    */
   shelf: Schema.optional(ProjectBoardShelf),
+  /** Explicit wait reason for planned/waiting increments; absent from older servers. */
+  waitState: Schema.optional(ProjectBoardWaitState),
+  /** Short 1-line explanation matching `waitState`; absent or null when not waiting. */
+  waitReason: Schema.optional(Schema.NullOr(Schema.String)),
+  /** ISO timestamp when a future-scheduled increment becomes due; absent otherwise. */
+  scheduledFor: Schema.optional(Schema.NullOr(Schema.String)),
+  /** True when a completed social/marketing draft awaits owner confirmation to post. */
+  readyToPost: Schema.optional(Schema.Boolean),
+  /** Publish lifecycle state for social/marketing drafts; absent otherwise. */
+  publishState: Schema.optional(ProjectBoardPublishState),
+  /** True when metadata explicitly authorizes automatic execution. */
+  authorized: Schema.optional(Schema.Boolean),
+  /** True when `column === "active"` but zero tasks have been started and no task lease is active. */
+  staleActive: Schema.optional(Schema.Boolean),
   columnReason: Schema.optional(ProjectBoardColumnReason),
   /** The last change SpecWeave recorded, as an ISO time. */
   updatedAt: Schema.NullOr(Schema.String),
@@ -171,6 +216,7 @@ export const ProjectBoardCard = Schema.Struct({
    * The increment's recorded reviews, newest first, up to
    * PROJECT_BOARD_CARD_REVIEWS. Absent when it has none, and from older servers.
    */
+  reviewComplete: Schema.optional(Schema.Boolean),
   reviews: Schema.optional(
     Schema.Array(ProjectBoardCardReview).check(Schema.isMaxLength(PROJECT_BOARD_CARD_REVIEWS)),
   ),
@@ -196,6 +242,10 @@ export const ProjectBoardResult = Schema.Struct({
     parked: Schema.optional(Schema.Int),
     /** Of `planned`, the cards on the Needs fix shelf. */
     needsFix: Schema.optional(Schema.Int),
+    /** Of `planned`, the cards on the Scheduled shelf. */
+    scheduled: Schema.optional(Schema.Int),
+    /** Non-done cards waiting for owner publish approval (`readyToPost === true`). */
+    readyToPost: Schema.optional(Schema.Int),
   }),
   /** The server answers `projects.boardIncrement`; absent from older servers. */
   detail: Schema.optional(Schema.Boolean),

@@ -64,6 +64,7 @@ export const memoryKeys = (
   let value = initial;
   return {
     get: Effect.sync(() => (value === null ? null : Redacted.make(value))),
+    lookup: Effect.sync(() => (value === null ? null : Redacted.make(value))),
     set: (key) => Effect.sync(() => void (value = key)),
     clear: Effect.sync(() => void (value = null)),
     value: () => value,
@@ -104,6 +105,7 @@ export const makeHarness = (options: {
       readonly mode: string;
       readonly createdBy: string;
       readonly creationSource: string;
+      readonly spoken?: { readonly surface: string; readonly reply: string };
     }> = [];
     const messages: Array<OrchestrationV2ConversationMessage> = [];
     const runs: Array<OrchestrationV2Run> = [];
@@ -231,6 +233,7 @@ export const makeHarness = (options: {
         mode: string;
         createdBy: string;
         creationSource: string;
+        spoken?: { surface: string; reply: string };
       }) =>
         Effect.sync(() => {
           sent.push(input);

@@ -1,7 +1,7 @@
 /**
  * Headless check of the unpacked extension's pairing page in a throwaway profile, against a stub
  * relay on loopback and a synthetic code. Never touches a real Chrome profile.
- *   node apps/chrome-extension/scripts/pair-page-check.mjs <repo root> <evidence dir>
+ *   node apps/chrome-extension/scripts/pair-page-check.mjs <repo root> <evidence dir> [extracted zip directory]
  * Set CHROMIUM_PATH to a Chromium (Chrome for Testing) build; branded Chrome ignores --load-extension.
  */
 import { createRequire } from "node:module";
@@ -12,7 +12,7 @@ const [, , repo, out] = process.argv;
 const require = createRequire(path.join(repo, "package.json"));
 const { chromium } = require(path.join(repo, "node_modules/.pnpm/node_modules/playwright-core"));
 const { WebSocketServer } = require(path.join(repo, "node_modules/.pnpm/node_modules/ws"));
-const ext = path.join(repo, "apps/chrome-extension");
+const ext = process.argv[4] ?? path.join(repo, "apps/chrome-extension");
 fs.mkdirSync(out, { recursive: true });
 const results = [];
 const check = (name, ok, detail = "") => {
@@ -80,6 +80,14 @@ const context = await chromium.launchPersistentContext(profile, {
 try {
   let [worker] = context.serviceWorkers();
   if (!worker) worker = await context.waitForEvent("serviceworker", { timeout: 15000 });
+  const manifest = await worker.evaluate(() => chrome.runtime.getManifest());
+  check(
+    "Chrome loads the Persi name and toolbar title",
+    [manifest.name, manifest.short_name, manifest.action.default_title].every(
+      (title) => title === "Persi",
+    ),
+    manifest.version,
+  );
   const id = new URL(worker.url()).host;
   const pairUrl = `chrome-extension://${id}/src/pair.html`;
   const deadline = Date.now() + 10000;
@@ -96,7 +104,7 @@ try {
   const where = await page.locator(".where").textContent();
   check(
     "page says where to copy the code",
-    where.trim() === "Copy the code from SpecWithCode: first-run setup, or Settings > Chrome.",
+    where.trim() === "Copy the code from Persi: first-run setup, or Settings > Machines > Chrome.",
     where.trim(),
   );
   check("name field starts empty", (await page.locator("#label").inputValue()) === "");
@@ -169,6 +177,13 @@ try {
     "popup label prefilled with the chosen name",
     (await popup.locator("#label").inputValue()) === "Agents",
   );
+  const renameForm = popup.locator("#rename-form");
+  check("a named profile starts with the rename form hidden", await renameForm.isHidden());
+  await popup.locator("#rename-toggle").click();
+  check("Rename opens the form", await renameForm.isVisible());
+  await popup.locator("#rename-cancel").click();
+  await renameForm.waitFor({ state: "hidden", timeout: 3000 });
+  check("Cancel closes the rename form", await renameForm.isHidden());
   await popup.setViewportSize({ width: 372, height: 640 });
   await popup.screenshot({ path: path.join(out, "popup-paired.png") });
 
@@ -225,10 +240,10 @@ try {
       }, agentTabId)
     : { groupId: -1, title: null, color: null };
   check(
-    "agent tab is placed in a SpecWithCode blue tab group",
+    "agent tab is placed in a Persi blue tab group",
     groupBeforeDrop.groupId > 0 &&
       typeof groupBeforeDrop.title === "string" &&
-      groupBeforeDrop.title.startsWith("SpecWithCode") &&
+      groupBeforeDrop.title.startsWith("Persi") &&
       groupBeforeDrop.color === "blue",
     JSON.stringify(groupBeforeDrop),
   );
@@ -258,7 +273,7 @@ try {
 
   // MV3 service worker restart: stop the worker via CDP ServiceWorker.stopWorker
   // (preserving chrome.storage.session), wake a fresh worker via a popup message, and confirm
-  // sessionId, agentTabs and the SpecWithCode tab group survive across the restart.
+  // sessionId, agentTabs and the Persi tab group survive across the restart.
   const hellosBeforeWorkerRestart = hellos.length;
   const cdp = await context.newCDPSession(popup);
   let swVersionId = null;

@@ -1,6 +1,6 @@
 // @effect-diagnostics globalDate:off globalTimers:off -- plain TypeScript with no Effect services; see the header.
 /**
- * The SpecWithCode side of the SpecWithCode Browser extension: every paired
+ * The Persi side of the Persi browser extension: every paired
  * Chrome profile keeps one WebSocket open to this hub, proves itself with the
  * machine's pairing token, and then answers allow-listed chrome.* calls (see
  * apps/chrome-extension/src/relayConnection.js). Threads share a profile:
@@ -12,6 +12,8 @@
  * extension and the route, the RPCs and the MCP tools share one instance.
  */
 import type { BrowserExtensionAction, BrowserExtensionProfile } from "@specweave-studio/contracts";
+
+import type { UploadPathCheck } from "./uploadPaths.ts";
 
 export const RELAY_PROTOCOL_VERSION = 1;
 /** Close codes the extension understands. */
@@ -43,6 +45,7 @@ export type BrowserRelayErrorCode =
   | "tab_in_use"
   | "needs_approval"
   | "tab_not_found"
+  | "not_foreground"
   | "element_not_found"
   | "page_error"
   | "timeout"
@@ -68,6 +71,7 @@ export interface RelaySocket {
 }
 
 export interface RelayHello {
+  readonly jarvisGuide: boolean;
   readonly protocol: number;
   readonly token: string;
   readonly label: string;
@@ -77,7 +81,7 @@ export interface RelayHello {
   readonly instanceId: string;
   /** Random nonce from chrome.storage.session (1.0.8+); changes when Chrome restarts. */
   readonly sessionId: string;
-  /** Agent tab ids the extension still holds in its SpecWithCode group (1.0.8+). */
+  /** Agent tab ids the extension still holds in its Persi group (1.0.8+). */
   readonly agentTabs: ReadonlyArray<number> | null;
   readonly userAgent: string;
 }
@@ -100,7 +104,11 @@ interface PendingCall {
  */
 export function callTabIds(method: string, params: ReadonlyArray<unknown>): number[] | null {
   const first = params[0];
-  if (method.startsWith("chrome.debugger.")) {
+  if (
+    method.startsWith("chrome.debugger.") ||
+    method === "persi.guideAttach" ||
+    method === "persi.guideFocus"
+  ) {
     const tabId = (first as { tabId?: unknown } | undefined)?.tabId;
     return typeof tabId === "number" ? [tabId] : [];
   }
@@ -144,6 +152,8 @@ export interface RelayThreadUse {
 }
 
 export interface RelayProfile {
+  /** Advertised by the connected extension. Older builds omit it. */
+  readonly jarvisGuide: boolean;
   readonly id: string;
   label: string;
   readonly extensionVersion: string;
@@ -295,6 +305,8 @@ export interface BrowserRelayHubOptions {
   readonly onUnpaired?: () => void;
   /** Structured lifecycle hook for logging connect, reconnect, replace, reject, rename and disconnect. */
   readonly onLifecycleEvent?: (event: RelayLifecycleEvent) => void;
+  /** Checks the host files `chrome_upload` reads; without it every upload is refused. */
+  readonly uploadPathCheck?: UploadPathCheck;
 }
 
 /** "Chrome 141" from a user agent; Edge and Brave report their own names. */
@@ -331,6 +343,7 @@ export function parseHello(text: string): RelayHello | null {
     // Extensions from 1.0.7 never pair without a name; this only covers a missing one.
     label: str(p.label, 60) || UNNAMED_PROFILE,
     extensionVersion: str(p.extensionVersion, 20) || "unknown",
+    jarvisGuide: p.jarvisGuide === true,
     extensionId: str(p.extensionId, 64),
     instanceId: str(p.instanceId, 64),
     sessionId: str(p.sessionId, 64),
@@ -372,6 +385,11 @@ export class BrowserRelayHub {
   constructor(options: BrowserRelayHubOptions) {
     this.options = options;
     this.now = options.now ?? Date.now;
+  }
+
+  /** The credential-store check for upload paths, from the server's config. */
+  get uploadPathCheck(): UploadPathCheck | undefined {
+    return this.options.uploadPathCheck;
   }
 
   /** A new socket from an extension. It must say hello with the right token first. */
@@ -553,6 +571,7 @@ export class BrowserRelayHub {
         id: `p${++this.profileSeq}`,
         label: this.uniqueLabel(hello.label),
         extensionVersion: hello.extensionVersion,
+        jarvisGuide: hello.jarvisGuide,
         extensionId,
         instanceId: hello.instanceId,
         sessionId: hello.sessionId || null,
@@ -866,7 +885,7 @@ export class BrowserRelayHub {
     return this.options.machineName();
   }
 
-  /** Tells Settings › Chrome to refresh. */
+  /** Tells Settings › Machines › Chrome to refresh. */
   changed() {
     this.options.onProfilesChanged?.();
     for (const wake of this.waiters) wake();
@@ -898,7 +917,7 @@ export class BrowserRelayHub {
 
   /**
    * Threads on other machines have no record here, so the title and machine
-   * their machine sent are kept for Settings › Chrome.
+   * their machine sent are kept for Settings › Machines › Chrome.
    */
   nameThread(threadId: string, name: RemoteThreadName) {
     this.threadNames.delete(threadId);
@@ -993,7 +1012,7 @@ export class BrowserRelayHub {
     if (profiles.length === 0)
       throw new BrowserRelayError(
         "not_connected",
-        `The SpecWithCode Browser extension is not connected on this machine. Ask the user to open Chrome, then pair the extension in Settings › Chrome (it shows a Connect Chrome card in this thread). ${OTHER_BROWSERS_LAST}`,
+        `The Persi browser extension is not connected on this machine. Ask the user to open Chrome, then pair the extension in Settings › Machines › Chrome (it shows a Connect Chrome card in this thread). ${OTHER_BROWSERS_LAST}`,
       );
     const wanted = name?.trim().toLowerCase();
     if (wanted) {
@@ -1112,7 +1131,7 @@ export class BrowserRelayHub {
     if (owner && owner.threadId !== threadId && this.ownerLive(owner))
       throw new BrowserRelayError(
         "tab_in_use",
-        `Tab ${tabId} in the Chrome profile "${profile.label}" belongs to another SpecWithCode thread. Open your own tab with chrome_open; threads share the profile, each in its own tabs.`,
+        `Tab ${tabId} in the Chrome profile "${profile.label}" belongs to another Persi thread. Open your own tab with chrome_open; threads share the profile, each in its own tabs.`,
       );
     if (owner && owner.threadId === threadId) owner.lastActionAt = now;
     else profile.tabOwners.set(tabId, { threadId, since: now, lastActionAt: now });
@@ -1158,7 +1177,7 @@ export class BrowserRelayHub {
   }
 
   /**
-   * Settings › Chrome › Stop: let go of the tabs one thread drives, or with no
+   * Settings › Machines › Chrome › Stop: let go of the tabs one thread drives, or with no
    * thread, of every tab in the profile. The tabs stay open for the user.
    */
   async stop(profileId: string, threadId?: string) {

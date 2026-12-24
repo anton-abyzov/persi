@@ -16,6 +16,7 @@ import * as OpenCodeServerOwner from "../provider/OpenCodeServerOwner.ts";
 
 const OpenCodeTextGenerationOperation = Schema.Literals([
   "generateSkill",
+  "generateEvalCases",
   "generateCommitMessage",
   "generatePrContent",
   "generateHandoffNote",
@@ -195,7 +196,7 @@ export const makeOpenCodeTextGeneration = Effect.fn("makeOpenCodeTextGeneration"
         const session = yield* Effect.tryPromise({
           try: () =>
             client.session.create({
-              title: `SpecWithCode ${input.operation}`,
+              title: `Persi ${input.operation}`,
               permission: [{ permission: "*", pattern: "*", action: "deny" }],
             }),
           catch: (cause) =>

@@ -1,4 +1,15 @@
-import type { EnvironmentId, QuotaBoost, ServerProvider } from "@specweave-studio/contracts";
+import {
+  type EnvironmentId,
+  type ModelSelection,
+  type QuotaBoost,
+  type ServerProvider,
+  savedProviderDisplayName,
+} from "@specweave-studio/contracts";
+import {
+  type AccountIdentity,
+  accountIdentity,
+  ownAccountName,
+} from "@specweave-studio/shared/accountIdentity";
 import { tierModelFor } from "@specweave-studio/shared/modelTiers";
 import {
   isGeminiSpendProvider,
@@ -11,8 +22,14 @@ import {
   type QuotaAlertExpectedReset,
   describeQuotaAlert,
   driftedQuotaAlertPeriods,
+  dropSupersededSpentAlerts,
+  groupQuotaAlertsBySubscription,
+  mergeSameAccountAlerts,
   quotaAlertAccountKey,
+  quotaAlertAccountKeys,
+  quotaAlertDismissals,
   quotaAlertId,
+  quotaAlertSubject,
   quotaAlerts,
   trackAccountPriorities,
   visibleQuotaAlerts,
@@ -24,6 +41,8 @@ import { useAtomValue } from "@effect/atom-react";
 import { useNavigate } from "@tanstack/react-router";
 import { TimerIcon, XIcon, ZapIcon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+
+import { Tip } from "../../studio/shell/Tip";
 
 import {
   usePrimarySettings,
@@ -49,8 +68,8 @@ const MINUTE = 60_000;
 const LEDGER_REFRESH_MS = 5 * MINUTE;
 /** A confirmed announcement is news for this long. */
 const ANNOUNCEMENT_NEWS_MS = 48 * 60 * MINUTE;
-/** The banner names this many alerts and counts the rest. */
-const SHOWN = 2;
+/** The banner shows this many subscriptions, one card each, and counts the rest. */
+const SHOWN = 3;
 const LIMITS_VIEW_KEY = "specwithcode:usage-limits-view";
 
 /**
@@ -64,23 +83,89 @@ export function planLabel(provider: string, plan: string | undefined): string {
   if (named === "" || /^(subscription|account)$/i.test(named)) return provider;
   if (named.toLowerCase().startsWith(provider.toLowerCase())) return named;
   const own = new Set(provider.toLowerCase().split(/\s+/));
-  return named
-    .toLowerCase()
-    .split(/\s+/)
-    .every((word) => own.has(word))
-    ? provider
-    : `${provider} ${named}`;
+  if (
+    named
+      .toLowerCase()
+      .split(/\s+/)
+      .every((word) => own.has(word))
+  ) {
+    return provider;
+  }
+  // "Claude Agent" on "Claude Ultra" is "Claude Ultra", not "Claude Agent Claude Ultra".
+  const head = (text: string) => text.toLowerCase().split(/\s+/)[0];
+  return head(named) === head(provider) ? named : `${provider} ${named}`;
 }
 
+/** The agent an alert's account runs on: a registry account reads as its agent, never "ACP Registry" (1571). */
+function alertAgent(account: LimitAccount | undefined, alert: QuotaAlert): string {
+  return providerDisplayLabel(account ?? { driver: alert.driver as LimitAccount["driver"] });
+}
+
+/**
+ * The provider an account belongs to whatever driver read it: "claude" for Claude and
+ * Claude Agent. A label's own qualifier keeps two providers apart: "Grok Build (Cursor
+ * account)" is "grok (cursor account)", never the Grok Build subscription.
+ */
+export function alertFamily(account: LimitAccount | undefined, alert: QuotaAlert): string {
+  const label = alertAgent(account, alert).toLowerCase();
+  const head = label.split(/\s+/)[0] ?? String(alert.driver);
+  const qualifier = /\(([^)]*)\)/.exec(label)?.[1]?.trim();
+  return qualifier ? `${head} (${qualifier})` : head;
+}
+
+/**
+ * "Claude Ultra": the agent and plan. The person's own name for the instance is part of
+ * the account's identity ("Work · an••••ov@gmail.com"), not of the plan, so "Claude Work"
+ * on Claude Ultra no longer reads "Claude Work Claude Ultra".
+ */
 export function alertLabel(account: LimitAccount | undefined, alert: QuotaAlert): string {
-  // A registry account reads as its agent (GitHub Copilot, Gemini CLI), never "ACP Registry" (1571).
-  const agent = providerDisplayLabel(account ?? { driver: alert.driver as LimitAccount["driver"] });
-  // The instance's own name when it only adds to the agent's ("GitHub Copilot Enterprise"),
-  // so two instances of one agent can be told apart.
-  const own = account?.displayName?.trim();
-  const provider =
-    own !== undefined && own.toLowerCase().startsWith(agent.toLowerCase()) ? own : agent;
-  return planLabel(provider, account?.limits.planLabel?.trim() || account?.plan?.trim());
+  return planLabel(
+    alertAgent(account, alert),
+    account?.limits.planLabel?.trim() || account?.plan?.trim(),
+  );
+}
+
+/**
+ * Which account the line means, masked (1713): the person's name for it, the email, the
+ * login, the credential's short id, or the machine. Never the full address in text.
+ */
+export function alertIdentity(
+  account: LimitAccount | undefined,
+  alert: QuotaAlert,
+): AccountIdentity {
+  const agent = alertAgent(account, alert);
+  const own = ownAccountName(
+    account?.displayName == null
+      ? null
+      : (savedProviderDisplayName(String(account.driver), account.displayName) ?? null),
+    agent,
+  );
+  // A name the plan already says ("Enterprise" on GitHub Copilot Enterprise) adds nothing.
+  const plan = new Set(alertLabel(account, alert).toLowerCase().split(/\s+/));
+  const name =
+    own !== null &&
+    own
+      .toLowerCase()
+      .split(/\s+/)
+      .every((word) => plan.has(word))
+      ? null
+      : own;
+  return accountIdentity({
+    name: name?.includes("@") ? account?.displayName : name,
+    maskNumber: account?.maskNumber,
+    email: account?.email ?? null,
+    login: account?.login ?? null,
+    credentialFingerprint: account?.limits.credentialFingerprint ?? null,
+    machines: alert.machines,
+  });
+}
+
+export function identityTip(identity: AccountIdentity, machines: readonly string[]): string | null {
+  const who = identity.text;
+  if (who === null) return null;
+  return machines.length > 0 && identity.kind !== "machine"
+    ? `${who}, signed in on ${machines.join(", ")}`
+    : who;
 }
 
 const KIND_TITLE: Record<string, string> = {
@@ -102,6 +187,8 @@ function earlyWindowTitle(
 export interface QuotaBoostProject {
   readonly name: string;
   readonly ids: readonly string[];
+  /** The model saved on the project row, for pinned-band ranking (1653). */
+  readonly modelSelection?: ModelSelection | null;
 }
 
 /** "6:40 AM", with the weekday when that is not today. */
@@ -187,15 +274,87 @@ function BoostProjects({
 }
 
 /**
- * Quota about to be lost, above the project list: the soonest loss first, the
- * way to use it (new worker threads start on that subscription until it
- * resets), a way to the Subscriptions view, and a dismissal of the lines it
- * shows that holds until the next period. A running boost is named with its
- * end and "End now". Renders nothing when there is nothing to say.
+ * One line: the subject (plan, account, machines) then what happened. The account is its
+ * own span that breaks anywhere, so a long address wraps in a narrow sidebar instead of
+ * pushing the banner wide, and it carries the tooltip.
+ */
+function AlertLine({
+  alert,
+  label,
+  identity,
+  now,
+}: {
+  readonly alert: QuotaAlert;
+  readonly label: string;
+  readonly identity: AccountIdentity | null;
+  readonly now: number;
+}) {
+  // "9 h" and "4 days" stay on one line in a narrow sidebar.
+  const keepUnits = (text: string) => text.replace(/(\d+) (h|min|days)\b/g, "$1\u00a0$2");
+  const sentence = describeQuotaAlert(alert, label, now, identity);
+  const tip = identity === null ? null : identityTip(identity, alert.machines);
+  if (identity?.text == null || tip === null) return <>{keepUnits(sentence)}</>;
+  const subject = quotaAlertSubject(
+    alert.kind === "expectedReset" ? { machines: [] } : alert,
+    label,
+    identity,
+  );
+  const lead = `${label} · `;
+  if (!sentence.startsWith(subject) || !subject.startsWith(lead)) {
+    return <>{keepUnits(sentence)}</>;
+  }
+  // An address breaks only at its "@" or after the person's name, never inside the mask.
+  const text = identity.text;
+  const at = text.lastIndexOf("@");
+  const nameEnd = at > 0 ? text.lastIndexOf(" · ", at) : -1;
+  const localStart = nameEnd >= 0 ? nameEnd + 3 : 0;
+  const account = (
+    <span
+      className="rounded-sm font-medium [overflow-wrap:anywhere] outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- focus opens the account's tooltip
+      tabIndex={0}
+      data-quota-alert-account={identity.kind}
+    >
+      {at > 0 ? (
+        <>
+          {text.slice(0, localStart)}
+          <span className="whitespace-nowrap">{text.slice(localStart, at)}</span>
+          <wbr />
+          {text.slice(at)}
+        </>
+      ) : (
+        text
+      )}
+    </span>
+  );
+  return (
+    <>
+      {label} · {/* Without a window (a server render) there is nothing to hover. */}
+      {typeof window === "undefined" ? (
+        account
+      ) : (
+        <Tip label={tip} side="bottom">
+          {account}
+        </Tip>
+      )}
+      {keepUnits(sentence.slice(lead.length + text.length))}
+    </>
+  );
+}
+
+/**
+ * Quota about to be lost, above the project list, one card per subscription
+ * (1755): the soonest loss first, the way to use it (new worker threads start
+ * on that subscription until it resets), a way to the Subscriptions view, and
+ * a dismissal of that subscription's lines that holds until its state changes
+ * (a new period, a moved reset or a new kind of line). A running boost is
+ * named with its end and "End now". Renders nothing when there is nothing to say.
  */
 export function QuotaAlertBanner({
   alerts,
   labelOf,
+  identityOf,
+  subscriptionOf,
   now,
   onOpen,
   onDismiss,
@@ -207,6 +366,10 @@ export function QuotaAlertBanner({
 }: {
   readonly alerts: readonly QuotaAlert[];
   readonly labelOf: (alert: QuotaAlert) => string;
+  /** Which account each line means, masked; absent, a line names the plan only. */
+  readonly identityOf?: (alert: QuotaAlert) => AccountIdentity | null;
+  /** Which subscription a line is about; absent or null, its account key decides. */
+  readonly subscriptionOf?: (alert: QuotaAlert) => string | null;
   readonly now: number;
   readonly onOpen: () => void;
   readonly onDismiss: (alerts: readonly QuotaAlert[]) => void;
@@ -221,8 +384,11 @@ export function QuotaAlertBanner({
   const [picking, setPicking] = useState<string | null>(null);
   // Closing the picker puts focus back on the button that opened it. After Start that
   // button gives way to the new boost's "End now", which takes the focus once it is there.
-  const actions = useRef<HTMLElement>(null);
-  const refocus = useRef<{ readonly started: string | null; readonly at: number } | null>(null);
+  const actions = useRef<HTMLDivElement>(null);
+  const refocus = useRef<{
+    readonly started: readonly string[] | null;
+    readonly at: number;
+  } | null>(null);
   useEffect(() => {
     const wanted = refocus.current;
     if (picking !== null || wanted === null) return;
@@ -242,7 +408,7 @@ export function QuotaAlertBanner({
       return;
     }
     const end = [...(root?.querySelectorAll<HTMLElement>("[data-quota-boost-end]") ?? [])].find(
-      (button) => button.dataset.quotaBoostEnd === wanted.started,
+      (button) => wanted.started?.includes(button.dataset.quotaBoostEnd ?? "") === true,
     );
     if (end !== undefined) {
       refocus.current = null;
@@ -251,127 +417,171 @@ export function QuotaAlertBanner({
       start?.focus();
     }
   });
-  const close = (started: string | null) => {
+  const close = (started: readonly string[] | null) => {
     refocus.current = { started, at: Date.now() };
     setPicking(null);
   };
   if (alerts.length === 0 && boosts.length === 0) return null;
-  const shown = alerts.slice(0, SHOWN);
-  const more = alerts.length - shown.length;
-  // The soonest loss a boost can still use: one already running needs no second start.
+  const groups = groupQuotaAlertsBySubscription(alerts, subscriptionOf ?? (() => null));
+  const shown = groups.slice(0, SHOWN);
+  const more = groups.length - shown.length;
+  // The soonest loss a boost can still use, one per banner: one already running needs no second start.
   const boostable =
     onBoost === undefined
       ? undefined
-      : shown.find(
-          (alert) =>
-            canBoost?.(alert) === true &&
-            !boosts.some((boost) => boost.accountKey === alert.accountKey),
-        );
+      : shown
+          .flatMap((group) => group.alerts)
+          .find(
+            (alert) =>
+              canBoost?.(alert) === true &&
+              !boosts.some((boost) => quotaAlertAccountKeys(alert).includes(boost.accountKey)),
+          );
+  const card =
+    "flex flex-col gap-1.5 rounded-lg border border-warning/40 bg-warning/8 p-2.5 text-xs";
   return (
-    <section
+    <div
       ref={actions}
-      className="mx-2 mb-2 flex flex-col gap-1.5 rounded-lg border border-warning/40 bg-warning/8 p-2.5 text-xs"
+      className="mx-2 mb-2 flex flex-col gap-1.5"
       role="status"
       aria-label="Subscription limits"
       data-quota-alert-banner=""
     >
-      {boosts.map((boost) => (
-        <div key={boost.accountKey} className="flex items-start gap-2" data-quota-boost="">
-          <ZapIcon className="mt-0.5 size-3.5 shrink-0 text-warning-foreground" aria-hidden />
-          <span className="min-w-0 flex-1 text-foreground">
-            New worker threads use {boost.label} until {untilLabel(boost.until, now)}
-          </span>
-          {onEndBoost ? (
-            <button
-              type="button"
-              className={LINK}
-              data-quota-boost-end={boost.accountKey}
-              onClick={() => onEndBoost(boost.accountKey)}
-            >
-              End now
-            </button>
+      {boosts.length > 0 ? (
+        <div className={card}>
+          {boosts.map((boost) => (
+            <div key={boost.accountKey} className="flex items-start gap-2" data-quota-boost="">
+              <ZapIcon className="mt-0.5 size-3.5 shrink-0 text-warning-foreground" aria-hidden />
+              <span className="min-w-0 flex-1 text-foreground">
+                New worker threads use {boost.label} until {untilLabel(boost.until, now)}
+              </span>
+              {onEndBoost ? (
+                <button
+                  type="button"
+                  className={LINK}
+                  data-quota-boost-end={boost.accountKey}
+                  onClick={() => onEndBoost(boost.accountKey)}
+                >
+                  End now
+                </button>
+              ) : null}
+            </div>
+          ))}
+          {shown.length === 0 ? (
+            <div className="flex flex-wrap gap-x-3 gap-y-1 pl-5.5">
+              <button type="button" className={LINK} onClick={onOpen}>
+                See subscriptions
+              </button>
+            </div>
           ) : null}
-        </div>
-      ))}
-      {shown.length > 0 ? (
-        <div className="flex items-start gap-2">
-          <TimerIcon className="mt-0.5 size-3.5 shrink-0 text-warning-foreground" aria-hidden />
-          <ul className="flex min-w-0 flex-1 flex-col gap-1">
-            {shown.map((alert) => (
-              <li
-                key={quotaAlertId(alert)}
-                className="text-foreground"
-                data-quota-alert={alert.kind}
-              >
-                {describeQuotaAlert(alert, labelOf(alert), now)}
-                {alert.sourceUrl !== undefined ? (
-                  <>
-                    {" "}
-                    <a
-                      className="underline underline-offset-2 outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                      href={alert.sourceUrl}
-                      target="_blank"
-                      rel="noreferrer noopener"
-                    >
-                      Source
-                    </a>
-                  </>
-                ) : null}
-              </li>
-            ))}
-            {more > 0 ? (
-              <li className="text-muted-foreground">
-                and {more} more {more === 1 ? "subscription" : "subscriptions"}
-              </li>
-            ) : null}
-          </ul>
-          <button
-            type="button"
-            className="-m-1.5 shrink-0 rounded-sm p-1.5 text-muted-foreground outline-none hover:bg-warning/16 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
-            aria-label="Hide until these reset"
-            title="Hide until these reset"
-            data-quota-alert-dismiss=""
-            // Every line, the counted ones too: one click clears the banner. Each line comes
-            // back only with its next period, so nothing is hidden for good.
-            onClick={() => onDismiss(alerts)}
-          >
-            <XIcon className="size-3.5" aria-hidden />
-          </button>
         </div>
       ) : null}
-      {boostable !== undefined && picking === quotaAlertId(boostable) ? (
-        <BoostProjects
-          projects={projects}
-          onStart={(projectIds) => {
-            close(boostable.accountKey);
-            onBoost?.(boostable, projectIds);
-          }}
-          onCancel={() => close(null)}
-        />
-      ) : (
-        <div className="flex flex-wrap gap-x-3 gap-y-1 pl-5.5">
-          {boostable !== undefined ? (
-            <button
-              type="button"
-              className={LINK}
-              data-quota-boost-start=""
-              title={`New worker threads start on ${labelOf(boostable)} until ${untilLabel(
-                boostable.kind === "expectedReset"
-                  ? (boostable.expectedUntil ?? boostable.periodEnd)
-                  : (boostable.windowResetsAt ?? boostable.periodEnd),
-                now,
-              )}. Open threads and the coordinator keep their model.`}
-              onClick={() => setPicking(quotaAlertId(boostable))}
-            >
-              Use it for new worker threads until it resets
-            </button>
-          ) : null}
-          <button type="button" className={LINK} onClick={onOpen}>
-            See subscriptions
-          </button>
-        </div>
-      )}
-    </section>
+      {shown.map((group) => {
+        const lead = group.alerts[0]!;
+        const subject = quotaAlertSubject({ machines: [] }, labelOf(lead), identityOf?.(lead));
+        const boostHere =
+          boostable !== undefined && group.alerts.includes(boostable) ? boostable : undefined;
+        return (
+          <section
+            key={group.key}
+            className={card}
+            aria-label={subject}
+            data-quota-alert-subscription={group.key}
+          >
+            <div className="flex items-start gap-2">
+              <TimerIcon className="mt-0.5 size-3.5 shrink-0 text-warning-foreground" aria-hidden />
+              <ul className="flex min-w-0 flex-1 flex-col gap-1">
+                {group.alerts.map((alert) => (
+                  <li
+                    key={quotaAlertId(alert)}
+                    className="text-foreground"
+                    data-quota-alert={alert.kind}
+                  >
+                    <AlertLine
+                      alert={alert}
+                      label={labelOf(alert)}
+                      identity={identityOf?.(alert) ?? null}
+                      now={now}
+                    />
+                    {alert.sourceUrl !== undefined ? (
+                      <>
+                        {" "}
+                        <a
+                          className="underline underline-offset-2 outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                          href={alert.sourceUrl}
+                          target="_blank"
+                          rel="noreferrer noopener"
+                        >
+                          Source
+                        </a>
+                      </>
+                    ) : null}
+                  </li>
+                ))}
+              </ul>
+              <button
+                type="button"
+                className="-m-1.5 shrink-0 rounded-sm p-1.5 text-muted-foreground outline-none hover:bg-warning/16 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                aria-label={`Hide ${subject} until it changes`}
+                title="Hide until this subscription changes"
+                data-quota-alert-dismiss=""
+                // This subscription's lines only. Each comes back with its next period, a
+                // moved reset or a new kind of line, so nothing is hidden for good.
+                onClick={() => onDismiss(group.alerts)}
+              >
+                <XIcon className="size-3.5" aria-hidden />
+              </button>
+            </div>
+            {boostHere !== undefined && picking === quotaAlertId(boostHere) ? (
+              <BoostProjects
+                projects={projects}
+                onStart={(projectIds) => {
+                  // The boost may start on a folded reading's account: any of them ends it.
+                  close(quotaAlertAccountKeys(boostHere));
+                  onBoost?.(boostHere, projectIds);
+                }}
+                onCancel={() => close(null)}
+              />
+            ) : (
+              <div className="flex flex-wrap gap-x-3 gap-y-1 pl-5.5">
+                {boostHere !== undefined ? (
+                  <button
+                    type="button"
+                    className={LINK}
+                    data-quota-boost-start=""
+                    title={`New worker threads start on ${quotaAlertSubject(
+                      { machines: [] },
+                      labelOf(boostHere),
+                      identityOf?.(boostHere),
+                    )} until ${untilLabel(
+                      boostHere.kind === "expectedReset"
+                        ? (boostHere.expectedUntil ?? boostHere.periodEnd)
+                        : (boostHere.windowResetsAt ?? boostHere.periodEnd),
+                      now,
+                    )}. Open threads and the coordinator keep their model.`}
+                    onClick={() => setPicking(quotaAlertId(boostHere))}
+                  >
+                    Use it for new worker threads until it resets
+                  </button>
+                ) : null}
+                <button type="button" className={LINK} onClick={onOpen}>
+                  See subscriptions
+                </button>
+              </div>
+            )}
+          </section>
+        );
+      })}
+      {more > 0 ? (
+        <button
+          type="button"
+          className={`${LINK} self-start px-2.5 text-muted-foreground`}
+          onClick={onOpen}
+          data-quota-alert-more=""
+        >
+          and {more} more {more === 1 ? "subscription" : "subscriptions"}
+        </button>
+      ) : null}
+    </div>
   );
 }
 
@@ -420,6 +630,7 @@ function LiveQuotaAlerts({
   const defaultModelProviders = usePrimarySettings((settings) => settings.defaultModelProviders);
   const threadModelMode = usePrimarySettings((settings) => settings.threadModelMode);
   const defaultModelSelection = usePrimarySettings((settings) => settings.defaultModelSelection);
+  const projectOverrides = usePrimarySettings((settings) => settings.projectSettingsOverrides);
   const subscriptionTargets = usePrimarySettings((settings) => settings.subscriptionTargets);
   const updateSettings = useUpdatePrimarySettings();
   const here = usePrimaryEnvironmentId();
@@ -551,12 +762,70 @@ function LiveQuotaAlerts({
     sourceOrder: defaultModelProviders,
     threadModelMode,
     defaultModelSelection,
+    // Projects pinned to one model while the machine runs on tracks: their
+    // accounts still rank in the pinned band (1653 AC-07). The pin lives in the
+    // override or on the project row itself.
+    pinnedModelSelections: Object.entries(projectOverrides ?? {}).flatMap(([projectId, entry]) => {
+      const mode = entry.threadModelMode ?? threadModelMode;
+      if (mode !== "model") return [];
+      const row = (projects ?? []).find((project) =>
+        project.ids.includes(projectId),
+      )?.modelSelection;
+      const selection = entry.defaultModelSelection ?? row ?? defaultModelSelection;
+      return selection != null ? [selection] : [];
+    }),
     now,
   });
-  const allAlerts = quotaAlerts(rows, early, now, expected, {
-    trackPriorities,
-    targets: subscriptionTargets,
-  });
+  // A folded line names the account by the reading that says most: one with a plan or the
+  // person's own name for it beats a registry agent's bare reading.
+  const accountOf = (alert: QuotaAlert): LimitAccount | undefined => {
+    const found = quotaAlertAccountKeys(alert).flatMap((key) => {
+      const account = byKey.get(key);
+      return account === undefined ? [] : [account];
+    });
+    const says = (account: LimitAccount) =>
+      Number(Boolean(account.limits.planLabel?.trim() || account.plan?.trim())) * 2 +
+      Number(Boolean(account.displayName?.trim()));
+    return found.toSorted((left, right) => says(right) - says(left))[0];
+  };
+  const labelOf = (alert: QuotaAlert) => alertLabel(accountOf(alert), alert);
+  const identityOf = (alert: QuotaAlert) => alertIdentity(accountOf(alert), alert);
+  // The login a line is about, by provider family, not plan: the Claude driver says "Claude
+  // Ultra", the registry's Claude agent "Claude Agent", and only one of two readings may
+  // report a plan.
+  const loginOf = (alert: QuotaAlert) => {
+    const match = identityOf(alert).matchKey;
+    return match === null ? null : `${alertFamily(byKey.get(alert.accountKey), alert)}|${match}`;
+  };
+  // The login behind an account key, for readings that raised no line of their own.
+  const loginOfKey = (accountKey: string) => {
+    const account = byKey.get(accountKey);
+    if (account === undefined) return null;
+    const stand: QuotaAlert = {
+      key: accountKey,
+      periodEnd: 0,
+      kind: "spent",
+      accountKey,
+      driver: String(account.driver),
+      machines: [],
+    };
+    const match = alertIdentity(account, stand).matchKey;
+    return match === null ? null : `${alertFamily(account, stand)}|${match}`;
+  };
+  // A machine still republishing an old "used up" no longer speaks over a newer reading of
+  // the same login that shows room (1755). One login read through two drivers is one
+  // account: its lines fold into one (1713).
+  const allAlerts = mergeSameAccountAlerts(
+    dropSupersededSpentAlerts(
+      quotaAlerts(rows, early, now, expected, {
+        trackPriorities,
+        targets: subscriptionTargets,
+      }),
+      rows,
+      loginOfKey,
+    ),
+    loginOf,
+  );
   const alerts = warn ? visibleQuotaAlerts(allAlerts, dismissed ?? {}) : [];
   // A dismissed period whose end a re-read moved a little: the dismissal follows it.
   const driftedKey = JSON.stringify(driftedQuotaAlertPeriods(allAlerts, dismissed ?? {}));
@@ -565,7 +834,9 @@ function LiveQuotaAlerts({
       updateSettings({ quotaAlertDismissals: JSON.parse(driftedKey) as Record<string, number> });
     }
   }, [driftedKey, updateSettings]);
-  const labelOf = (alert: QuotaAlert) => alertLabel(byKey.get(alert.accountKey), alert);
+  // The masked subject a notification or a boost names: "Claude Ultra · an••••ov@gmail.com".
+  const subjectOf = (alert: QuotaAlert) =>
+    quotaAlertSubject({ machines: [] }, labelOf(alert), identityOf(alert));
 
   // A boost runs on the main machine, where the setting lives and its threads launch, so
   // the subscription has to be signed in there, on a plan, with a regular model that the
@@ -591,9 +862,10 @@ function LiveQuotaAlerts({
     for (const provider of mainProviders) {
       if (!usable(provider)) continue;
       const key = quotaAlertAccountKey(provider.driver, provider.auth.email, provider.usageLimits);
-      if (key !== alert.accountKey) continue;
+      // A folded line speaks for every reading of the account: the one signed in here boosts.
+      if (key === null || !quotaAlertAccountKeys(alert).includes(key)) continue;
       const model = modelOn(provider);
-      if (model !== null) return { instanceId: provider.instanceId, model };
+      if (model !== null) return { accountKey: key, instanceId: provider.instanceId, model };
     }
     return null;
   };
@@ -659,8 +931,9 @@ function LiveQuotaAlerts({
   // connected machine it is signed in on, so two desktops on one account notify once and
   // a sleeping machine never holds the turn. An account no connected machine runs (one a
   // usage source reports) is spoken for by the first connected machine.
-  const speaksFor = (accountKey: string) => {
-    const holders = (byKey.get(accountKey)?.environments ?? [])
+  const speaksFor = (accountKeys: readonly string[]) => {
+    const holders = accountKeys
+      .flatMap((accountKey) => byKey.get(accountKey)?.environments ?? [])
       .map((environment) => String(environment.environmentId))
       .filter((environmentId) => connected.some((id) => String(id) === environmentId))
       .toSorted();
@@ -668,23 +941,30 @@ function LiveQuotaAlerts({
   };
   const warnings = warn ? resetExpiryAccounts(presentations, now) : [];
   // A spent limit is shown, never notified: there is nothing to act on until it is back.
-  const pending = alerts
+  const pending: Array<{
+    readonly key: string;
+    readonly periodEnd: number;
+    readonly also?: ReadonlyArray<{ readonly key: string; readonly periodEnd: number }>;
+    readonly title: string;
+    readonly body: string;
+  }> = alerts
     .filter(
       (alert) =>
         alert.kind !== "spent" &&
-        speaksFor(alert.accountKey) &&
+        speaksFor(quotaAlertAccountKeys(alert)) &&
         !replacesBankedNotice(alert, warnings),
     )
     .map((alert) => ({
       key: alert.key,
       periodEnd: alert.periodEnd,
+      also: (alert.mergedKeys ?? []).map(({ key, periodEnd }) => ({ key, periodEnd })),
       title:
         alert.kind === "earlyReset"
           ? "A limit reset early"
           : alert.kind === "expectedReset"
             ? "A limits reset is expected today"
             : "Quota is about to reset unused",
-      body: describeQuotaAlert(alert, labelOf(alert), now),
+      body: describeQuotaAlert(alert, labelOf(alert), now, identityOf(alert)),
     }));
   // A confirmed post (limits reset, a banked reset granted, a limit changed) notifies once,
   // on the main machine, for a provider the person has an account on in their active tracks,
@@ -720,7 +1000,7 @@ function LiveQuotaAlerts({
     }
   }
   for (const account of warnings) {
-    if (speaksFor(account.key)) {
+    if (speaksFor([account.key])) {
       pending.push(...resetExpiryNotices(account, (key) => quotaAlertNotified(key, 0)));
     }
   }
@@ -738,6 +1018,8 @@ function LiveQuotaAlerts({
     <QuotaAlertBanner
       alerts={alerts}
       labelOf={labelOf}
+      identityOf={identityOf}
+      subscriptionOf={loginOf}
       now={now}
       onOpen={openSubscriptions}
       boosts={boosts}
@@ -748,11 +1030,10 @@ function LiveQuotaAlerts({
         if (target === null) return;
         updateSettings({
           quotaBoosts: {
-            [alert.accountKey]: {
-              accountKey: alert.accountKey,
+            [target.accountKey]: {
               ...target,
               projectIds: [...projectIds],
-              label: labelOf(alert),
+              label: subjectOf(alert),
               ...(alert.windowId !== undefined ? { windowId: alert.windowId } : {}),
               // The window's own reset: a renewal's time may sit hours from it. An expected
               // reset ends a day after its post, or sooner when the window starts over.
@@ -769,13 +1050,7 @@ function LiveQuotaAlerts({
         });
       }}
       onEndBoost={(accountKey) => updateSettings({ quotaBoosts: { [accountKey]: null } })}
-      onDismiss={(all) =>
-        updateSettings({
-          quotaAlertDismissals: Object.fromEntries(
-            all.map((alert) => [alert.key, alert.periodEnd]),
-          ),
-        })
-      }
+      onDismiss={(all) => updateSettings({ quotaAlertDismissals: quotaAlertDismissals(all) })}
     />
   );
 }

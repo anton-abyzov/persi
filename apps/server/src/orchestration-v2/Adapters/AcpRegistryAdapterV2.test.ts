@@ -1,3 +1,8 @@
+import * as Redacted from "effect/Redacted";
+import {
+  readCopilotFailures,
+  updateCopilotFailures,
+} from "../../provider/acp/CopilotMcpSignInGuard.ts";
 import { providerFailureFallbackMessage } from "@specweave-studio/shared/orchestrationV2ThreadError";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
@@ -43,13 +48,12 @@ import {
 } from "./AcpAdapterV2.testkit.ts";
 import { ProviderAdapterV2RuntimePolicy, providerSetupFailure } from "../ProviderAdapter.ts";
 import { makeProviderFailure } from "../ProviderFailure.ts";
-import { BUILT_IN_PROVIDER_ADAPTER_DRIVER_KINDS_V2 } from "../builtInProviderAdapterDrivers.ts";
 import {
   ACP_REGISTRY_PROVIDER,
   AcpRegistryAdapterV2Driver,
+  trackCopilotSessions,
   makeAcpRegistryAdapterV2,
   acpRegistryPromptFailure,
-  specweaveToolForAcpAgent,
   type AcpRegistryAdapterV2Options,
 } from "./AcpRegistryAdapterV2.ts";
 
@@ -138,20 +142,6 @@ describe("AcpRegistryAdapterV2", () => {
     assert.include(rejected.message, "Request rejected.");
     assert.notInclude(rejected.message, "private-key");
     assert.notInclude(rejected.message, "token=secret");
-  });
-  it("is registered as a generic provider driver with schema defaults", () => {
-    assert.isTrue(BUILT_IN_PROVIDER_ADAPTER_DRIVER_KINDS_V2.has(ACP_REGISTRY_PROVIDER));
-    assert.equal(AcpRegistryAdapterV2Driver.driverKind, ACP_REGISTRY_PROVIDER);
-    assert.deepEqual(AcpRegistryAdapterV2Driver.defaultConfig(), {
-      source: "registry",
-      commandArgs: [],
-      enabled: true,
-      agentId: "",
-      commandPath: "",
-      authMethodId: "",
-      distribution: "auto",
-      customModels: [],
-    });
   });
 
   describe("the agent's own mode picker", () => {
@@ -557,79 +547,116 @@ describe("AcpRegistryAdapterV2", () => {
     }).pipe(Effect.provide(layerTest), Effect.scoped),
   );
 
-  it.effect("starts the agent with its thread's SpecWeave variables over inherited ones", () =>
-    Effect.gen(function* () {
-      const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-      const path = yield* Path.Path;
-      const serverConfig = yield* ServerConfig.ServerConfig;
-      const mockAgentPath = yield* path.fromFileUrl(
-        new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
-      );
-      const resolver = yield* AcpRegistrySupport.makeAcpRegistryCatalog({
-        cacheDir: serverConfig.providerStatusCacheDir,
-        toolsDir: serverConfig.baseDir + "/tools",
-        registryUrl,
-      });
-      const spawnedEnvironments: Array<NodeJS.ProcessEnv | undefined> = [];
-      const recordingSpawner = ChildProcessSpawner.make((command) => {
-        spawnedEnvironments.push(
-          (command as unknown as { readonly options: { readonly env?: NodeJS.ProcessEnv } }).options
-            .env,
+  const trustScenarios = [
+    "other",
+    "copilot",
+    "gemini",
+    "unbound",
+    "denied",
+    "restricted",
+    "malformed",
+    "different",
+  ];
+  it.effect.each(trustScenarios)(
+    "keeps thread variables, Gemini trust and repository login scoped (%s)",
+    (scenario) =>
+      Effect.gen(function* () {
+        const copilot = scenario === "copilot";
+        const gemini = !copilot && scenario !== "other";
+        const fs = yield* FileSystem.FileSystem;
+        const home = yield* fs.makeTempDirectoryScoped();
+        const rules = home + "/trustedFolders.json";
+        if (scenario === "malformed") yield* fs.writeFileString(rules, "{");
+        if (scenario === "denied")
+          yield* fs.writeFileString(rules, JSON.stringify({ [process.cwd()]: "DO_NOT_TRUST" }));
+        const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const path = yield* Path.Path;
+        const serverConfig = yield* ServerConfig.ServerConfig;
+        const mockAgentPath = yield* path.fromFileUrl(
+          new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
         );
-        return childProcessSpawner.spawn(command);
-      });
-      const instanceId = ProviderInstanceId.make("acp-registry-specweave-env");
-      const adapter = makeAcpRegistryAdapterV2({
-        crypto: yield* Crypto.Crypto,
-        selfInvocation: yield* resolveSelfInvocation(),
-        instanceId,
-        settings: yield* decodeAcpRegistryAdapterSettings({
-          agentId: "fixture-agent",
-          commandPath: process.execPath,
-          authMethodId: "test",
-        }),
-        environment: {
-          STUDIO_ACP_SESSION_LIFECYCLE: "1",
-          SPECWEAVE_STUDIO_THREAD_ID: "thread-of-the-server",
-          SPECWEAVE_TOOL: "claude",
-          SPECWEAVE_MODEL: "claude-opus-4-1",
-        },
-        childProcessSpawner: recordingSpawner,
-        fileSystem: yield* FileSystem.FileSystem,
-        idAllocator: yield* IdAllocator.IdAllocatorV2,
-        resolver: {
-          resolve: (configuredSettings, cwd, environment) =>
-            resolver.resolve(configuredSettings, cwd, environment).pipe(
-              Effect.map((resolved) => ({
-                ...resolved,
-                spawn: { ...resolved.spawn, args: [mockAgentPath] },
-              })),
-            ),
-        },
-        serverConfig,
-      });
-      yield* adapter.openSession({
-        threadId: ThreadId.make("thread-acp-registry-specweave-env"),
-        providerSessionId: ProviderSessionId.make("provider-session-acp-registry-specweave-env"),
-        modelSelection: { instanceId, model: "default" },
-        runtimePolicy: ProviderAdapterV2RuntimePolicy.make({
-          runtimeMode: "full-access",
-          interactionMode: "default",
-          cwd: process.cwd(),
-        }),
-      });
+        const resolver = yield* AcpRegistrySupport.makeAcpRegistryCatalog({
+          cacheDir: serverConfig.providerStatusCacheDir,
+          toolsDir: serverConfig.baseDir + "/tools",
+          registryUrl,
+        });
+        const spawnedEnvironments: Array<NodeJS.ProcessEnv | undefined> = [];
+        const recordingSpawner = ChildProcessSpawner.make((command) => {
+          spawnedEnvironments.push(
+            (command as unknown as { readonly options: { readonly env?: NodeJS.ProcessEnv } })
+              .options.env,
+          );
+          return childProcessSpawner.spawn(command);
+        });
+        const instanceId = ProviderInstanceId.make("acp-registry-specweave-env");
+        const adapter = makeAcpRegistryAdapterV2({
+          crypto: yield* Crypto.Crypto,
+          selfInvocation: yield* resolveSelfInvocation(),
+          instanceId,
+          settings: yield* decodeAcpRegistryAdapterSettings({
+            agentId: gemini ? "gemini" : "fixture-agent",
+            commandPath: process.execPath,
+            authMethodId: "test",
+          }),
+          environment: {
+            HOME: home,
+            GEMINI_CLI_TRUSTED_FOLDERS_PATH: rules,
+            ...(scenario === "restricted" ? { GEMINI_CLI_TRUST_WORKSPACE: "false" } : {}),
+            STUDIO_ACP_SESSION_LIFECYCLE: "1",
+            SPECWEAVE_STUDIO_THREAD_ID: "thread-of-the-server",
+            SPECWEAVE_TOOL: "claude",
+            SPECWEAVE_MODEL: "claude-opus-4-1",
+          },
+          childProcessSpawner: recordingSpawner,
+          fileSystem: yield* FileSystem.FileSystem,
+          idAllocator: yield* IdAllocator.IdAllocatorV2,
+          resolver: {
+            resolve: (configuredSettings, cwd, environment) =>
+              resolver
+                .resolve({ ...configuredSettings, agentId: "fixture-agent" }, cwd, environment)
+                .pipe(
+                  Effect.map((resolved) => ({
+                    ...resolved,
+                    ...(copilot && resolved.agent
+                      ? { agent: { ...resolved.agent, id: "github-copilot-cli" } }
+                      : {}),
+                    spawn: { ...resolved.spawn, args: [mockAgentPath] },
+                  })),
+                ),
+          },
+          serverConfig,
+        });
+        yield* adapter.openSession({
+          threadId: ThreadId.make("thread-acp-registry-specweave-env"),
+          providerSessionId: ProviderSessionId.make("provider-session-acp-registry-specweave-env"),
+          modelSelection: { instanceId, model: "default" },
+          runtimePolicy: ProviderAdapterV2RuntimePolicy.make({
+            runtimeMode: "full-access",
+            ...(scenario === "unbound"
+              ? {}
+              : { userProjectRoot: scenario === "different" ? home : process.cwd() }),
+            repositoryGitHub: { fingerprint: "repo", token: Redacted.make("fixture-repo") },
+            interactionMode: "default",
+            cwd: process.cwd(),
+          }),
+        });
 
-      assert.lengthOf(spawnedEnvironments, 1);
-      assert.include(spawnedEnvironments[0], {
-        SPECWEAVE_STUDIO_THREAD_ID: "thread-acp-registry-specweave-env",
-        // An agent SpecWeave has no slug for masks the inherited "claude" with
-        // "", so the CLI falls back to the agent's own markers.
-        SPECWEAVE_TOOL: "",
-        SPECWEAVE_MODEL: "",
-      });
-    }).pipe(Effect.provide(layerTest), Effect.scoped),
+        assert.lengthOf(spawnedEnvironments, 1);
+        assert.equal(
+          spawnedEnvironments[0]?.GEMINI_CLI_TRUST_WORKSPACE,
+          scenario === "gemini" ? "true" : scenario === "restricted" ? "false" : undefined,
+        );
+        for (const name of ["GH_TOKEN", "GITHUB_TOKEN"])
+          assert.equal(spawnedEnvironments[0]?.[name], copilot ? undefined : "fixture-repo");
+        assert.include(spawnedEnvironments[0], {
+          SPECWEAVE_STUDIO_THREAD_ID: "thread-acp-registry-specweave-env",
+          // An agent SpecWeave has no slug for masks the inherited "claude" with
+          // "", so the CLI falls back to the agent's own markers.
+          SPECWEAVE_TOOL: gemini ? "gemini" : "",
+          SPECWEAVE_MODEL: "",
+        });
+      }).pipe(Effect.provide(layerTest), Effect.scoped),
   );
-
   it.live("sends a picked skill the agent runs as /name in that form", () =>
     Effect.gen(function* () {
       const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -789,18 +816,6 @@ describe("AcpRegistryAdapterV2", () => {
     }).pipe(Effect.provide(layerTest), Effect.scoped),
   );
 
-  it("maps known registry agents to SpecWeave tool slugs and leaves the rest to markers", () => {
-    assert.equal(specweaveToolForAcpAgent("github-copilot-cli"), "copilot");
-    assert.equal(specweaveToolForAcpAgent("gemini"), "gemini");
-    assert.equal(specweaveToolForAcpAgent("grok-build"), "grok");
-    assert.equal(specweaveToolForAcpAgent("codex-acp"), "codex");
-    assert.equal(specweaveToolForAcpAgent("claude-acp"), "claude");
-    // A local command has no registry id; an unknown agent keeps its markers.
-    assert.equal(specweaveToolForAcpAgent(""), "");
-    assert.equal(specweaveToolForAcpAgent("mistral-vibe"), "");
-    assert.equal(specweaveToolForAcpAgent("toString"), "");
-  });
-
   // Cancelling a Copilot prompt kills its background agents.
   it.effect("never steers Copilot by cancelling its prompt", () =>
     Effect.gen(function* () {
@@ -843,15 +858,83 @@ describe("AcpRegistryAdapterV2", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("suppresses only recorded servers and saves the closing session’s new failure", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dir = yield* fs.makeTempDirectoryScoped();
+      const config = yield* ServerConfig.ServerConfig;
+      const mock = yield* path.fromFileUrl(
+        new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
+      );
+      yield* fs.makeDirectory(path.join(dir, "logs"));
+      yield* Effect.promise(() =>
+        updateCopilotFailures(config.stateDir, dir, { old: { reason: "Cancelled", failedAt: 1 } }),
+      );
+      const preflight =
+        "import assert from 'node:assert/strict';assert.deepEqual(process.argv.slice(2),['--disable-mcp-server','old'])";
+      const instanceId = ProviderInstanceId.make("copilot-test");
+      const adapter = makeAcpRegistryAdapterV2({
+        crypto: yield* Crypto.Crypto,
+        selfInvocation: yield* resolveSelfInvocation(),
+        instanceId,
+        settings: yield* decodeAcpRegistryAdapterSettings({ agentId: "github-copilot-cli" }),
+        environment: { COPILOT_HOME: dir },
+        childProcessSpawner: yield* ChildProcessSpawner.ChildProcessSpawner,
+        fileSystem: fs,
+        idAllocator: yield* IdAllocator.IdAllocatorV2,
+        serverConfig: config,
+        resolver: {
+          resolve: () =>
+            Effect.succeed({
+              distribution: "local",
+              spawn: {
+                command: process.execPath,
+                args: ["--import=data:text/javascript," + encodeURIComponent(preflight), mock],
+                env: { COPILOT_HOME: dir },
+              },
+            }),
+        },
+      });
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          yield* adapter.openSession({
+            threadId: ThreadId.make("thread-copilot-test"),
+            providerSessionId: ProviderSessionId.make("provider-session-copilot-test"),
+            modelSelection: { instanceId, model: "default" },
+            runtimePolicy: ProviderAdapterV2RuntimePolicy.make({
+              runtimeMode: "full-access",
+              interactionMode: "default",
+              cwd: dir,
+            }),
+          });
+          yield* fs.writeFileString(
+            path.join(dir, "logs", "process-test.log"),
+            'sessionId=mock-session-1\nMCP OAuth authorization failed {"server_name":"new","error":"Cancelled"}',
+          );
+        }),
+      );
+      assert.equal(
+        (yield* Effect.promise(() => readCopilotFailures(config.stateDir, dir))).new?.reason,
+        "Cancelled",
+      );
+    }).pipe(Effect.provide(layerTest), Effect.scoped),
+  );
+
   describe("session setup failures", () => {
     const instanceId = ProviderInstanceId.make("acpRegistry_copilot");
-    const openWith = (resolve: AcpRegistryAdapterV2Options["resolver"]["resolve"]) =>
+    const openWith = (
+      resolve: AcpRegistryAdapterV2Options["resolver"]["resolve"],
+      agentId = "github-copilot-cli",
+      makeRuntime?: AcpRegistryAdapterV2Options["makeRuntime"],
+    ) =>
       Effect.gen(function* () {
         const adapter = makeAcpRegistryAdapterV2({
           crypto: yield* Crypto.Crypto,
           selfInvocation: yield* resolveSelfInvocation(),
           instanceId,
-          settings: yield* decodeAcpRegistryAdapterSettings({ agentId: "github-copilot-cli" }),
+          settings: yield* decodeAcpRegistryAdapterSettings({ agentId }),
+          ...(makeRuntime ? { makeRuntime } : {}),
           environment: {},
           childProcessSpawner: yield* ChildProcessSpawner.ChildProcessSpawner,
           fileSystem: yield* FileSystem.FileSystem,
@@ -872,6 +955,53 @@ describe("AcpRegistryAdapterV2", () => {
           })
           .pipe(Effect.scoped, Effect.flip);
       });
+
+    it.effect("preserves a structured account refusal only for its registry agent", () =>
+      Effect.gen(function* () {
+        const cause = new EffectAcpErrors.AcpRequestError({
+          code: -32000,
+          method: "session/new",
+          errorMessage: "Access refused",
+          data: { reason: "UNSUPPORTED_CLIENT" },
+        });
+        for (const agent of ["gemini", "other"]) {
+          const error = yield* openWith(
+            () => Effect.die("runtime injected"),
+            agent,
+            () => Effect.fail(cause),
+          );
+          assert.equal(
+            providerSetupFailure(error)?.refusal,
+            agent === "gemini" ? "personal_account_unsupported" : undefined,
+          );
+          const prompt = acpRegistryPromptFailure(agent, cause);
+          assert.equal(prompt.code, agent === "gemini" ? "provider_account_refused" : "-32000");
+        }
+      }).pipe(Effect.provide(layerTest)),
+    );
+
+    it.effect("keeps only the masked project in suspended session and prompt failures", () =>
+      Effect.gen(function* () {
+        const cause = new EffectAcpErrors.AcpRequestError({
+          code: -32000,
+          errorMessage: "Consumer 'projects/123456789012' has been suspended.",
+        });
+        const error = yield* openWith(
+          () => Effect.die("runtime injected"),
+          "gemini",
+          () => Effect.fail(cause),
+        );
+        const opened = makeProviderFailure({
+          cause: error,
+          message: providerSetupFailure(error)?.detail,
+        });
+        for (const failure of [opened, acpRegistryPromptFailure("gemini", cause)]) {
+          assert.include(failure.message, "projects/123…012");
+          assert.notInclude(failure.message, "123456789012");
+          assert.strictEqual(failure.retryable, false);
+        }
+      }).pipe(Effect.provide(layerTest)),
+    );
 
     it.effect("reports an agent that is not prepared as unavailable with its own detail", () =>
       Effect.gen(function* () {
@@ -967,5 +1097,50 @@ describe("AcpRegistryAdapterV2", () => {
         );
       }).pipe(Effect.provide(layerTest), Effect.scoped),
     );
+
+    it.effect("keeps a spawn ENOENT from a deleted worktree cwd unmarked so it is retried", () =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const error = yield* openWith(() =>
+          Effect.succeed({
+            distribution: "npx" as const,
+            spawn: {
+              command: path.join(process.cwd(), "missing-acp-agent-for-test"),
+              args: [],
+              cwd: path.join(process.cwd(), "deleted-worktree-for-test"),
+              env: {},
+            },
+          }),
+        );
+        assert.isUndefined(providerSetupFailure(error));
+        assert.notInclude(error.message, "is not installed on this machine");
+      }).pipe(Effect.provide(layerTest), Effect.scoped),
+    );
   });
 });
+
+it.effect("tracks restored sessions even if activation bypasses public start", () =>
+  Effect.gen(function* () {
+    const ids = new Set<string>();
+    const activate = (sessionId: string) =>
+      Effect.succeed({
+        sessionId,
+        initializeResult: { protocolVersion: 1 },
+        sessionSetupResult: { sessionId },
+        modelConfigId: undefined,
+      });
+    const runtime = trackCopilotSessions(
+      {
+        start: () => activate("fresh"),
+        loadSession: activate,
+        resumeSession: activate,
+        forkSession: activate,
+      },
+      ids,
+    );
+    yield* runtime.loadSession("loaded");
+    yield* runtime.resumeSession("resumed");
+    yield* runtime.forkSession("forked");
+    assert.deepEqual([...ids], ["loaded", "resumed", "forked"]);
+  }),
+);

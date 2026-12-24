@@ -294,6 +294,7 @@ it.effect("keeps coordinator usage fallback inside the project's approved folder
     });
     f.setSettings({
       ...DEFAULT_SERVER_SETTINGS,
+      threadModelMode: "model",
       providerLimitAction: "switch",
       providerLimitSwitchAtPercent: 95,
     });
@@ -328,6 +329,55 @@ it.effect("keeps coordinator usage fallback inside the project's approved folder
       expect(f.project.workspaceSettings?.coordinatorModelSelection).toEqual(model);
     }).pipe(Effect.provide(Coordinator.layer), Effect.provide(f.dependencies));
   }),
+);
+
+it.effect(
+  "accepts an explicit switch to Antigravity on a full-access personal coordinator only",
+  () =>
+    Effect.gen(function* () {
+      const f = fixture();
+      const threadId = ThreadId.make("existing-coordinator");
+      const codex = readyWithUsage("codex", "codex", 10);
+      const target = readyWithUsage("antigravity", "antigravity", 10);
+      const saved = { instanceId: target.instanceId, model: "antigravity-model" };
+      const shell = {
+        ...liveThreadShell(threadId),
+        projectId: id,
+        modelSelection: { instanceId: codex.instanceId, model: "codex-model" },
+        interactionMode: "default" as const,
+      };
+      f.setProviders([codex, target]);
+      f.setProject({
+        workspaceSettings: {
+          ...DEFAULT_PROJECT_WORKSPACE_SETTINGS,
+          kind: "personal",
+          narrowConversations: true,
+          reach: "all",
+          coordinatorThreadId: threadId,
+          coordinatorModelSelection: saved,
+          environment: { additionalFolders: ["/approved"], repositories: [] },
+        },
+      });
+      yield* Effect.gen(function* () {
+        const service = yield* Coordinator.ProjectCoordinatorService;
+        f.shells.set(threadId, { ...shell, runtimeMode: "full-access" });
+        yield* service.send({ projectId: id, commandId, prompt: "Next" });
+        expect(f.sends.at(-1)?.modelSelection).toEqual(saved);
+        f.shells.set(threadId, { ...shell, runtimeMode: "approval-required" });
+        const error = yield* service
+          .send({
+            projectId: id,
+            commandId: CommandId.make("request:restricted"),
+            prompt: "Next",
+          })
+          .pipe(Effect.flip);
+        expect(error.code).toBe("unsupported_provider");
+        expect(error.message).toContain("Supervised");
+        expect(f.sends).toHaveLength(1);
+        expect(f.project.workspaceSettings?.coordinatorModelSelection).toEqual(saved);
+        expect(f.updates).toHaveLength(0);
+      }).pipe(Effect.provide(Coordinator.layer.pipe(Layer.provide(f.dependencies))));
+    }),
 );
 
 it.effect("rejects incompatible saved or active ACP after coordinator selection recovery", () =>
@@ -1071,6 +1121,22 @@ it.effect("sends through a ready provider that never reports its sign-in", () =>
       const service = yield* Coordinator.ProjectCoordinatorService;
       yield* service.send({ projectId: id, commandId, prompt: "Hello" });
       expect(f.sends).toHaveLength(1);
+    }).pipe(Effect.provide(Coordinator.layer.pipe(Layer.provideMerge(f.dependencies))));
+  }),
+);
+
+// Increment 1886: words said aloud are stored alone; the turn adds the instruction.
+it.effect("keeps a spoken message's words alone and passes on that they were said", () =>
+  Effect.gen(function* () {
+    const f = fixture();
+    yield* Effect.gen(function* () {
+      const service = yield* Coordinator.ProjectCoordinatorService;
+      const spoken = { surface: "watch", locale: "en-US", reply: "short" } as const;
+      yield* service.send({ projectId: id, commandId, prompt: "Is it green?", spoken });
+      expect(f.sends.at(-1)).toMatchObject({ text: "Is it green?", spoken, mode: "queue" });
+      // Typed words carry nothing extra.
+      yield* service.send({ projectId: id, commandId: CommandId.make("typed"), prompt: "Hi" });
+      expect(f.sends.at(-1)?.spoken).toBeUndefined();
     }).pipe(Effect.provide(Coordinator.layer.pipe(Layer.provideMerge(f.dependencies))));
   }),
 );

@@ -1,9 +1,17 @@
-import { Activity, type ReactElement, useLayoutEffect, useRef, useState } from "react";
+import { Activity, type ReactElement, useEffect, useLayoutEffect, useRef, useState } from "react";
 
+import { HIDDEN_EVICT_MS, evictWhileHidden } from "../../lib/hiddenEviction";
+import { PageReaders, usePageReaders } from "../../state/pageRetention";
+import { PageHiddenContext } from "../../state/shownPage";
 import { createPagePopups, type PagePopups, PagePopupsContext } from "../ui/pagePopups";
 
 /** Recently visited project pages stay mounted, hidden, so switching back only shows them. */
-export const KEPT_PROJECT_PAGES = 3;
+export const KEPT_PROJECT_PAGES = 2;
+/**
+ * Drop hidden project pages only after a sustained hide so quick window switches stay warm:
+ * half an hour, or sooner once the heap nears its limit (evictWhileHidden).
+ */
+export const KEPT_PROJECT_PAGES_HIDDEN_EVICT_MS = HIDDEN_EVICT_MS;
 type KeptPage = { key: string; page: ReactElement };
 
 /**
@@ -11,7 +19,8 @@ type KeptPage = { key: string; page: ReactElement };
  * left stays mounted under a hidden Activity: its effects and subscriptions stop,
  * its DOM and state stay, so coming back shows it without rendering its
  * conversation again. The conversation puts its reader back itself
- * (useConversationFollow).
+ * (useConversationFollow). A hidden page is told so (PageHiddenContext): a
+ * context change still re-renders it, and it must not read thread details then.
  */
 export function KeptProjectPages({
   pageKey,
@@ -64,6 +73,17 @@ export function KeptProjectPages({
   useLayoutEffect(() => {
     lastShown.current = shown;
   });
+  // Drop hidden project pages after a sustained window hide so long-backgrounded
+  // windows release detached DOM/fiber trees without slowing quick window switches.
+  // A window another app covers counts as hidden on macOS, so this waits for
+  // memory pressure or half an hour, not two minutes.
+  useEffect(
+    () =>
+      evictWhileHidden({
+        evict: () => setKept((current) => (current.length <= 1 ? current : current.slice(0, 1))),
+      }),
+    [],
+  );
   const hidden = kept.filter((entry) => entry.key !== shown.key && isLive(entry.key));
   const popupsOf = (key: string) => {
     let popups = pagePopups.get(key);
@@ -74,8 +94,29 @@ export function KeptProjectPages({
   // hidden. The shown page comes first, so lookups by ID such as the composer's
   // `#project-prompt` find it before a hidden page's copy.
   return [shown, ...hidden].map((entry) => (
-    <Activity key={entry.key} mode={entry === shown ? "visible" : "hidden"}>
-      <PagePopupsContext value={popupsOf(entry.key)}>{entry.page}</PagePopupsContext>
-    </Activity>
+    <ProjectPage key={entry.key} hidden={entry !== shown} popups={popupsOf(entry.key)}>
+      {entry.page}
+    </ProjectPage>
   ));
+}
+
+function ProjectPage({
+  hidden,
+  popups,
+  children,
+}: {
+  hidden: boolean;
+  popups: PagePopups;
+  children: ReactElement;
+}) {
+  const readers = usePageReaders(hidden);
+  return (
+    <PageReaders value={readers}>
+      <Activity mode={hidden ? "hidden" : "visible"}>
+        <PageHiddenContext value={hidden}>
+          <PagePopupsContext value={popups}>{children}</PagePopupsContext>
+        </PageHiddenContext>
+      </Activity>
+    </PageReaders>
+  );
 }

@@ -117,7 +117,7 @@ export interface DestinationRecord {
   readonly operationId: string;
   /** The source's remaining address: its Tailscale one when both are offered (the fallback), or its only address. */
   readonly sourceUrl: string;
-  /** The source's SpecWithCode Connect address, pulled from first when present. */
+  /** The source's Persi address, pulled from first when present. */
   readonly sourceConnectUrl?: string;
   readonly token: string;
   readonly sourceEnvironmentId: string;
@@ -416,7 +416,7 @@ export class DestinationCopies {
     once?: { readonly timeoutMs: number },
     connectOnly = false,
   ) {
-    // SpecWithCode Connect is the primary route; the tailnet is the fallback.
+    // Persi is the primary route; the tailnet is the fallback.
     const options: SourceClientOptions = {
       baseUrl: record.sourceConnectUrl ?? record.sourceUrl,
       ...(record.sourceConnectUrl !== undefined
@@ -1331,13 +1331,7 @@ export class DestinationCopies {
     await privateDirectory(paths.staging);
     const client = this.client(record, signal);
     const needs = pullRequirements(plan);
-    let last = 0;
-    const onProgress = (progress: PullProgress) => {
-      const now = Date.now();
-      if (now - last < 1_000 && progress.filesDone < progress.filesTotal) return;
-      last = now;
-      void this.update(op, { progress: { phase: "files", ...progress } }).catch(() => undefined);
-    };
+    const onProgress = this.progressWriter(op, "files");
     const batchSize = batchChunksFor(this.hooks.maxBatchChunks ?? record.sourceBatchChunks);
     const pulled = await pullFiles({
       client,
@@ -1358,6 +1352,7 @@ export class DestinationCopies {
         .filter((action) => action.entry?.type === "symlink" && action.entry.target !== undefined)
         .map((action) => ({ path: action.path, target: action.entry!.target! })),
       signal,
+      onProgress: this.progressWriter(op, "verify"),
     });
     // Refreshed files carry new hashes; Apply checks replayed writes against them.
     const refreshed = new Map([...pulled.refreshed, ...final.refreshed]);
@@ -1384,6 +1379,17 @@ export class DestinationCopies {
     await this.apply(next, signal);
   }
 
+  /** Writes a step's counts at most once a second, and always its last one. */
+  private progressWriter(op: string, phase: "files" | "verify" | "apply") {
+    let last = 0;
+    return (progress: PullProgress) => {
+      const now = Date.now();
+      if (now - last < 1_000 && progress.filesDone < progress.filesTotal) return;
+      last = now;
+      void this.update(op, { progress: { phase, ...progress } }).catch(() => undefined);
+    };
+  }
+
   private async apply(record: DestinationRecord, _signal: AbortSignal) {
     const op = record.operationId;
     const paths = this.paths(op);
@@ -1402,6 +1408,7 @@ export class DestinationCopies {
       leftBehind: leftBehind(manifest, unstable),
       unstable,
       ...(record.targetApproved ? { approved: record.targetApproved } : {}),
+      onProgress: this.progressWriter(op, "apply"),
     });
     // Apply's lines first: they name any folder it refused, and the list is cut.
     const warnings = [...result.warnings, ...record.warnings].slice(0, 200);
@@ -1743,7 +1750,7 @@ export function toCopyError(cause: unknown, record?: DestinationRecord): CopyErr
       unsupported_url: "The source address is not a private tailnet address.",
       unreachable: "The source machine stopped answering.",
       outdated_source:
-        "The source machine runs an older SpecWithCode without folder copy. Update it first.",
+        "The source machine runs an older Persi without folder copy. Update it first.",
       unauthorized: "The source no longer accepts this copy. Start it again.",
       wrong_machine: "The source address answered for a different machine.",
       refused: cause.message,

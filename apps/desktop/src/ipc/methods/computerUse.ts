@@ -12,6 +12,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Random from "effect/Random";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 
 import * as DesktopEnvironment from "../../app/DesktopEnvironment.ts";
 import * as DesktopLifecycle from "../../app/DesktopLifecycle.ts";
@@ -36,6 +37,7 @@ import {
   TAKE_FIRST_RUN_RESUME_CHANNEL,
 } from "../channels.ts";
 import * as DesktopIpc from "../DesktopIpc.ts";
+import { liveControlGate } from "../../window/liveControlGate.ts";
 import { screenControlled } from "../../screenShare/screenControl.logic.ts";
 import { screenViewing } from "../../screenShare/screenViewing.logic.ts";
 import { SCREEN_SHARE_CONTROLLED_REFUSAL, SCREEN_SHARE_VIEWING_REFUSAL } from "./screenShare.ts";
@@ -164,6 +166,15 @@ export const makeIphoneMirroringMethods = (
   }),
 });
 
+// Renderer hosts can disconnect while a native operation is still running.
+// Keep the permit in the main process until the native promise settles.
+export const makeDesktopActionGate = () => {
+  const turn = Semaphore.makeUnsafe(1);
+  return <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+    turn.withPermits(1)(Effect.uninterruptible(effect));
+};
+const desktopActionGate = makeDesktopActionGate();
+
 /**
  * Runs agents' computer-use actions in the app's main process: macOS grants
  * Screen Recording and Accessibility to the app, so its child processes may
@@ -210,17 +221,18 @@ export const installComputerUse = Effect.fn("desktop.ipc.installComputerUse")(fu
           // A person controls this machine from another device (1519): the pointer is theirs.
           try: () =>
             action.kind === "status"
-              ? runComputerUseAction(action, showHelper)
+              ? guarded(action)
               : screenControlled.active
                 ? Promise.reject(new Error(SCREEN_SHARE_CONTROLLED_REFUSAL))
                 : screenViewing.active()
                   ? Promise.reject(new Error(SCREEN_SHARE_VIEWING_REFUSAL))
-                  : guarded(action),
+                  : liveControlGate.withAgent(() => guarded(action)),
           catch: (error) =>
             new ComputerUseRunFailed({
               reason: error instanceof Error ? error.message : String(error),
             }),
         }).pipe(
+          desktopActionGate,
           Effect.map((result) => ({ ok: true as const, result })),
           Effect.catch((error) =>
             Effect.gen(function* () {

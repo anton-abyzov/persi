@@ -54,7 +54,7 @@ export const FEEDS: Record<
 };
 
 /** The app's own release feed; reachability only. */
-export const RELEASE_FEED_URL = "https://github.com/anton-abyzov/specwithcode/releases.atom";
+export const RELEASE_FEED_URL = "https://github.com/anton-abyzov/persi/releases.atom";
 
 export type ProviderKind = "claude" | "codex" | "copilot" | "gemini" | "grok";
 
@@ -143,7 +143,7 @@ export type TailscaleState =
   | { readonly state: "unavailable" };
 
 /**
- * SpecWithCode Connect on this Mac. `managed` runs a tunnel for phone and
+ * Persi on this Mac. `managed` runs a tunnel for phone and
  * browser access; `publish_only` only publishes agent activity. `tunnel` is
  * the connector's runtime state, `unknown` when this process cannot see it.
  */
@@ -421,7 +421,7 @@ export function buildStatusServices(input: StatusInputs): ReadonlyArray<BuiltSer
     level: levelOf(localComponents),
     detail: detailOf(
       localComponents,
-      `SpecWithCode ${input.serverVersion} · up ${formatDuration(input.now - input.startedAt)}`,
+      `Persi ${input.serverVersion} · up ${formatDuration(input.now - input.startedAt)}`,
     ),
     source: "This machine",
     sourceUrl: null,
@@ -483,7 +483,7 @@ export function buildStatusServices(input: StatusInputs): ReadonlyArray<BuiltSer
       input.releaseFeedReachable === null
         ? "Not checked yet."
         : input.releaseFeedReachable
-          ? "github.com/anton-abyzov/specwithcode"
+          ? "github.com/anton-abyzov/persi"
           : "Could not reach the release feed.",
     ),
     githubApi
@@ -497,7 +497,7 @@ export function buildStatusServices(input: StatusInputs): ReadonlyArray<BuiltSer
     level: levelOf(updateComponents),
     detail: detailOf(updateComponents, "Release feed reachable."),
     source: "github.com",
-    sourceUrl: "https://github.com/anton-abyzov/specwithcode/releases",
+    sourceUrl: "https://github.com/anton-abyzov/persi/releases",
     dependents: ["App updates", "Service updates on paired machines"],
     components: updateComponents,
     tracksIncidents: true,
@@ -518,7 +518,7 @@ export function buildStatusServices(input: StatusInputs): ReadonlyArray<BuiltSer
           ? "degraded"
           : "major_outage";
     const detail = dormant
-      ? `Offline for ${formatDuration(input.now - offlineSince)}; not counted in the overall status. Remove it in Settings, Machines, if it is gone for good.`
+      ? `Offline for ${formatDuration(input.now - offlineSince)}; not counted in the overall status. Remove it in Settings > Machines if it is gone for good.`
       : machine.status === "reachable"
         ? `Reachable at ${machine.url}`
         : machine.status === "identity-mismatch"
@@ -611,7 +611,7 @@ export function buildStatusServices(input: StatusInputs): ReadonlyArray<BuiltSer
     services.push({
       id: "connect",
       group: "machines",
-      name: "SpecWithCode Connect",
+      name: "Persi",
       level: levelOf(connectComponents),
       detail: detailOf(connectComponents, linkDetail),
       source: "This machine",

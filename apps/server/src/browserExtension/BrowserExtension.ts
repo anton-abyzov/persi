@@ -1,8 +1,8 @@
 // @effect-diagnostics nodeBuiltinImport:off globalDate:off globalTimers:off -- the pairing file and the relay are plain Node, shared with tests.
 /**
- * The SpecWithCode Browser extension on this machine: the pairing code, the
+ * The Persi browser extension on this machine: the pairing code, the
  * loopback WebSocket route every paired Chrome profile keeps open, the
- * Settings › Chrome RPCs, and the hub the `chrome_*` MCP tools drive.
+ * Settings › Machines › Chrome RPCs, and the hub the `chrome_*` MCP tools drive.
  */
 import { teamRulesToolOff, teamRulesToolRefusal } from "@specweave-studio/shared/teamRules";
 import { HostProcessPlatform } from "@specweave-studio/shared/hostProcess";
@@ -23,6 +23,7 @@ import {
 } from "@specweave-studio/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
@@ -47,6 +48,8 @@ import {
   type RelaySocket,
 } from "./relayHub.ts";
 import { SignInRequests } from "./signInRequests.ts";
+import { makeUploadPathCheck, type UploadPathCheck } from "./uploadPaths.ts";
+import { agentProtectedPathsForConfig } from "../provider/AgentProtectedPaths.ts";
 import {
   BROWSER_EXTENSION_DIR,
   PAIRING_FILE,
@@ -89,7 +92,7 @@ export function relayOriginExtensionId(origin: string | undefined): string | nul
  * open the relay: a loopback peer, exactly the store's origin, and no proxy in
  * between (a tunnel or `tailscale serve` also arrives from loopback but adds
  * forwarding headers). `allowHandLoaded` (the developer switch in Settings ›
- * Chrome) also admits a copy loaded by hand under any extension id.
+ * Machines › Chrome) also admits a copy loaded by hand under any extension id.
  *
  * This is a gate for browsers, not proof of who is calling: a local program
  * can send any `Origin`. The pairing token the hub checks in the first frame
@@ -267,7 +270,7 @@ export interface BrowserExtensionShape {
   readonly check: () => Promise<BrowserExtensionCheck>;
   /**
    * Whether another machine's grant may use this Chrome. The first request
-   * is recorded as pending for the owner to answer in Settings › Chrome.
+   * is recorded as pending for the owner to answer in Settings › Machines › Chrome.
    */
   readonly peerAccess: (input: {
     readonly id: string;
@@ -297,6 +300,8 @@ export function makeBrowserExtension(options: {
   readonly chromeInstalled?: () => boolean | undefined;
   /** Structured lifecycle hook for relay connection diagnostics. */
   readonly onLifecycleEvent?: (event: RelayLifecycleEvent) => void;
+  /** The credential-store check `chrome_upload` runs; without it uploads are refused. */
+  readonly uploadPathCheck?: UploadPathCheck;
 }): BrowserExtensionShape {
   const readChromeInstalled = options.chromeInstalled ?? (() => undefined);
   const dir = NodePath.join(options.stateDir, BROWSER_EXTENSION_DIR);
@@ -323,6 +328,7 @@ export function makeBrowserExtension(options: {
     ...(options.onLifecycleEvent === undefined
       ? {}
       : { onLifecycleEvent: options.onLifecycleEvent }),
+    ...(options.uploadPathCheck === undefined ? {} : { uploadPathCheck: options.uploadPathCheck }),
     ...(options.allowHandLoaded === undefined
       ? {}
       : {
@@ -339,7 +345,7 @@ export function makeBrowserExtension(options: {
         state: "not_connected",
         profiles: [],
         message:
-          "No Chrome profile is paired and connected. Open Chrome, click the SpecWithCode icon and paste the pairing code.",
+          "No Chrome profile is paired and connected. Open Chrome, click the Persi icon and paste the pairing code.",
         checkedAt,
       };
     const results = await Promise.all(
@@ -458,10 +464,18 @@ export const layer = Layer.effect(
         runLogSync(Effect.logInfo("browser relay lifecycle", event));
       }
     };
+    // chrome_upload hands host files to a page, so the app's credential stores
+    // are refused there as in preview_upload.
+    const uploadPathCheck = makeUploadPathCheck(
+      yield* FileSystem.FileSystem,
+      agentProtectedPathsForConfig(config, NodePath),
+      Effect.runPromiseWith(yield* Effect.context<never>()),
+    );
     const extension = makeBrowserExtension({
       stateDir: config.stateDir,
       port: config.port,
       machineName: label,
+      uploadPathCheck,
       allowHandLoaded: () => allowHandLoaded,
       chromeInstalled: () =>
         platform === "darwin" ? chromeInstalled(NodeOS.homedir()) : undefined,
@@ -594,7 +608,7 @@ export const routeLayer = HttpRouter.use((router) =>
   }),
 );
 
-// ── Settings › Chrome RPCs ──────────────────────────────────────────────────
+// ── Settings › Machines › Chrome RPCs ──────────────────────────────────────────────────
 
 /** The sign-in view's answers; its errors never carry what the person typed. */
 export const signInError = (error: unknown): BrowserSignInError => {

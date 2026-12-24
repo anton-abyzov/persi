@@ -189,7 +189,7 @@ function missedPauseMessage(message: string | null | undefined): string | null {
 }
 
 const PAUSE_DETAIL =
-  "The update has waited for running work to finish. Then SpecWithCode pauses the running turns, installs and restarts its background service, and the paused turns continue where they left off. Install now does it right away; Later waits another hour.";
+  "The update has waited for running work to finish. Then Persi pauses the running turns, installs and restarts its background service, and the paused turns continue where they left off. Install now does it right away; Later waits another hour.";
 
 /**
  * What an automatic install that waits says, under Update now: a short hint
@@ -258,7 +258,7 @@ export const RUN_NO_PROGRESS_LINE = "No progress for 2 min, still installing.";
 export const RUN_SERVICE_BACK_LINE = "Service is back, finishing checks.";
 export const RUN_ROLLBACK_LINE = "The install did not pass its checks; restoring.";
 export const RUN_NOT_APPLIED_LINE =
-  "The install did not apply; SpecWithCode stays on the running version.";
+  "The install did not apply; Persi stays on the running version.";
 
 /** The helper's rollback phase (install_progress.py ROLLBACK). */
 const ROLLBACK_STEP = "rollback";
@@ -284,7 +284,7 @@ export function estimateInstall(
   elapsedMs: number,
   nowMs: number,
   appHalf: boolean,
-): { readonly leftMs: number; readonly progress: number; readonly long: boolean } | null {
+): { readonly leftMs: number | null; readonly progress: number; readonly long: boolean } | null {
   const started = step.phaseStartedAt ? Date.parse(step.phaseStartedAt) : Number.NaN;
   if (
     step.phaseExpectedMs === undefined ||
@@ -300,7 +300,7 @@ export function estimateInstall(
     (appHalf ? APP_HALF_MS : 0);
   const done = Math.max(0, elapsedMs);
   return {
-    leftMs,
+    leftMs: inPhaseMs >= step.phaseExpectedMs ? null : leftMs,
     progress: Math.min(MAX_PROGRESS, done + leftMs > 0 ? done / (done + leftMs) : 0),
     long: inPhaseMs > Math.max(LONG_PHASE_MIN_MS, step.phaseExpectedMs * 1.5),
   };
@@ -407,10 +407,10 @@ export function describeServiceUpdateRun(
       ]);
     }
     case "downloading":
-      return live(`Downloading SpecWithCode ${version}`, "Downloading update…");
+      return live(`Downloading Persi ${version}`, "Downloading update…");
     case "waiting": {
       const running = describeRunningThreads(blockers);
-      return live(`Waiting to install SpecWithCode ${version}`, "Waiting to update…", [
+      return live(`Waiting to install Persi ${version}`, "Waiting to update…", [
         describeQuestionWait(blockers) ??
           (running === null ? "Waiting for running work to stop." : `Waiting for ${running}.`),
       ]);
@@ -418,7 +418,7 @@ export function describeServiceUpdateRun(
     case "installing": {
       const step = run.step;
       if (step === null) {
-        return live(`Installing SpecWithCode ${version}`, "Installing update…", [
+        return live(`Installing Persi ${version}`, "Installing update…", [
           elapsed ? `${elapsed} elapsed.` : null,
         ]);
       }
@@ -429,8 +429,8 @@ export function describeServiceUpdateRun(
         const restoring = result === null;
         return live(
           restoring
-            ? "Putting SpecWithCode back to the running version"
-            : `SpecWithCode ${version} was not installed`,
+            ? "Putting Persi back to the running version"
+            : `Persi ${version} was not installed`,
           restoring ? "Restoring…" : "Finishing…",
           [
             restoring ? RUN_ROLLBACK_LINE : RUN_NOT_APPLIED_LINE,
@@ -445,16 +445,18 @@ export function describeServiceUpdateRun(
       const installing = Number.isFinite(elapsedMs) ? formatRunDuration(elapsedMs) : null;
       const estimate = estimateInstall(step, elapsedMs, nowMs, run.appTargetVersion !== null);
       const left =
-        estimate === null
+        estimate?.leftMs == null
           ? null
           : estimate.leftMs >= 5_000
             ? `about ${formatRunDuration(estimate.leftMs)} left`
             : "almost done";
       return live(
-        `Installing SpecWithCode ${version}`,
-        estimate !== null && estimate.leftMs >= 5_000
+        `Installing Persi ${version}`,
+        estimate?.leftMs != null && estimate.leftMs >= 5_000
           ? `Installing, ${formatRunDuration(estimate.leftMs)} left…`
-          : "Installing update…",
+          : estimate?.leftMs === null && step.label === "readiness"
+            ? "Verifying update…"
+            : "Installing update…",
         [
           step.serviceBack ? RUN_SERVICE_BACK_LINE : null,
           installing ? `${installing} elapsed${left ? `, ${left}` : ""}.` : null,
@@ -471,11 +473,11 @@ export function describeServiceUpdateRun(
       // Verified, with the app still to install.
       const appVersion = run.appTargetVersion ?? version;
       if (run.app?.phase === "relaunching") {
-        return live(`Restarting SpecWithCode into ${appVersion}`, "Restarting…", [
+        return live(`Restarting Persi into ${appVersion}`, "Restarting…", [
           `The service runs ${version}.`,
         ]);
       }
-      return live(`Installing the SpecWithCode app ${appVersion}`, "Installing app update…", [
+      return live(`Installing the Persi app ${appVersion}`, "Installing app update…", [
         `The service runs ${version}.`,
         run.app?.message ?? null,
       ]);

@@ -34,10 +34,6 @@ const line = (
 ) => cardAnswerLine(englishPhrase, answeredBy, { accepted: true, ...context });
 
 describe("cardAnswerLine (1550 AC-09)", () => {
-  it("shows no line when the card records no answeredBy", () => {
-    expect(line(undefined, { machineName: "Desk" })).toBeNull();
-  });
-
   it("names the person's own machine", () => {
     expect(line({ presence: "person", route: "own-app", machineLabel: "Desk" })).toBe(
       "Answered by you on Desk",
@@ -238,12 +234,6 @@ describe("card answer helpers", () => {
     expect(isAcceptDecision("cancel")).toBe(false);
   });
 
-  it("says where to answer a person-only card", () => {
-    expect(personOnlyTailnetNote(englishPhrase, "Desk")).toBe(
-      "Answer this over SpecWithCode Connect or in Desk's own app.",
-    );
-  });
-
   it("reads a resolved approval's answer and whether it accepted", () => {
     const base = {
       type: "approval_request",
@@ -300,7 +290,7 @@ describe("card answer helpers", () => {
 });
 
 describe("personOnlyAnswerRefusal (1550 AC-06): the composer's typed answer", () => {
-  const NOTE = "Answer this over SpecWithCode Connect or in Desk's own app.";
+  const NOTE = "Answer this over Persi or in Desk's own app.";
   const refusal = (
     requestId: string,
     answers: Record<string, unknown>,

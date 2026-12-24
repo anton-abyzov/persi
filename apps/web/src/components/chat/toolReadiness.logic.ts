@@ -33,7 +33,7 @@ export interface ToolReadinessInput {
   /** The viewer may change that machine's access (owner). Only owners get pane steps. */
   readonly owner: boolean;
   readonly computer: {
-    /** Settings > Agent computer access on that machine; undefined until known. */
+    /** Settings > Integrations > Agent access on that machine; undefined until known. */
     readonly enabled: boolean | undefined;
     readonly teamRulesLocked: boolean;
     /**
@@ -52,7 +52,7 @@ export interface ToolReadinessInput {
   };
   readonly chrome: {
     readonly kind: ChromeRowStateKind;
-    /** Connected SpecWithCode Browser profiles on that machine. */
+    /** Connected Persi Browser profiles on that machine. */
     readonly profiles: readonly string[];
     /**
      * Other machines this window reads whose Chrome has answered a request
@@ -82,7 +82,7 @@ export interface ToolReadinessItem {
   readonly summary: string;
   /** What to do about it, with `{machine}`; null when nothing is needed. */
   readonly detail: string | null;
-  /** macOS panes the owner allows SpecWithCode in. Empty for everyone else. */
+  /** macOS panes the owner allows Persi in. Empty for everyone else. */
   readonly panes: readonly ToolReadinessPaneStep[];
   /** Where in Settings this is fixed; null when Settings cannot help. */
   readonly settings: "computer-access" | "chrome" | null;
@@ -142,7 +142,7 @@ function computerItem(input: ToolReadinessInput, fullAccess: boolean): ToolReadi
       ...base,
       level: "restricted",
       summary: "Agent computer access is off on {machine}.",
-      detail: input.owner ? "Turn it on in Settings > Agent access." : null,
+      detail: input.owner ? "Turn it on in Settings > Integrations > Agent access." : null,
       settings: input.owner ? "computer-access" : null,
     };
   }
@@ -167,8 +167,8 @@ function computerItem(input: ToolReadinessInput, fullAccess: boolean): ToolReadi
         ...base,
         level: "restricted",
         summary:
-          "The SpecWithCode app is not open on {machine}, so there is no desktop to control.",
-        detail: "On {machine}: open the SpecWithCode app.",
+          "The Persi app is not open on {machine}, so there is no desktop to control.",
+        detail: "On {machine}: open the Persi app.",
       };
     }
   }
@@ -199,7 +199,7 @@ function computerItem(input: ToolReadinessInput, fullAccess: boolean): ToolReadi
         ...base,
         level: "unknown",
         summary: "{machine} did not report its computer use status.",
-        detail: "If SpecWithCode on {machine} is older than this window, update it there.",
+        detail: "If Persi on {machine} is older than this window, update it there.",
       };
     }
     if (reading?.state === "busy") {
@@ -213,7 +213,7 @@ function computerItem(input: ToolReadinessInput, fullAccess: boolean): ToolReadi
       return {
         ...base,
         level: "unknown",
-        summary: "The SpecWithCode app on {machine} did not answer the status check.",
+        summary: "The Persi app on {machine} did not answer the status check.",
       };
     }
     return { ...base, level: "unknown", summary: "Checking macOS permissions on {machine}." };
@@ -223,12 +223,12 @@ function computerItem(input: ToolReadinessInput, fullAccess: boolean): ToolReadi
     return {
       ...base,
       level: "restricted",
-      summary: `SpecWithCode needs ${missing.map((entry) => entry.title).join(" and ")} on {machine}.`,
+      summary: `Persi needs ${missing.map((entry) => entry.title).join(" and ")} on {machine}.`,
       detail: !input.owner
         ? NOT_OWNER_PANE_NOTE
         : input.computer.local
-          ? "Turn SpecWithCode on in the list System Settings opens."
-          : "On {machine}: turn SpecWithCode on in System Settings > Privacy & Security.",
+          ? "Turn Persi on in the list System Settings opens."
+          : "On {machine}: turn Persi on in System Settings > Privacy & Security.",
       panes: ownerPanes(
         missing.map((entry) => entry.pane),
         input.computer.local,
@@ -245,7 +245,7 @@ function computerItem(input: ToolReadinessInput, fullAccess: boolean): ToolReadi
 }
 
 export const CHROME_PAIRING_STEPS =
-  "On {machine}: add SpecWithCode Browser to the Chrome profile agents should use, copy the pairing code from Settings > Chrome and paste it into the extension's popup.";
+  "On {machine}: add Persi Browser to the Chrome profile agents should use, copy the pairing code from Settings > Machines > Chrome and paste it into the extension's popup.";
 
 function chromeItem(input: ToolReadinessInput): ToolReadinessItem {
   const local = chromeLocalItem(input);
@@ -276,7 +276,7 @@ function chromeThroughPeer(
     return {
       ...local,
       detail:
-        `Chrome on ${pending.machine} is waiting for its owner to allow {machine}: choose Allow in Settings > Chrome on ${pending.machine}. Or pair a profile here. ${local.detail ?? ""}`.trim(),
+        `Chrome on ${pending.machine} is waiting for its owner to allow {machine}: choose Allow in Settings > Machines > Chrome on ${pending.machine}. Or pair a profile here. ${local.detail ?? ""}`.trim(),
     };
   }
   const declined = peers.find((peer) => peer.state === "declined");
@@ -323,7 +323,7 @@ function chromeLocalItem(input: ToolReadinessInput): ToolReadinessItem {
         ...base,
         level: "restricted",
         summary: "Another machine is asking to use Chrome on {machine}.",
-        detail: "Answer it in Settings > Chrome.",
+        detail: "Answer it in Settings > Machines > Chrome.",
         settings: "chrome",
       };
     case "not-answering":

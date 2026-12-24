@@ -18,8 +18,10 @@
  *
  * @module modelLanes
  */
-import { fitCodexSpeed, withTrackEntryCodexSpeed } from "./codexSpeed.ts";
+import { withoutRowClaudeFast } from "./claudeFastMode.ts";
+import { fitModelSpeed, withTrackEntrySpeed } from "./codexSpeed.ts";
 import {
+  isComplexTrackEmpty,
   type LearnedModelPreference,
   type ModelLane,
   type ModelLanes,
@@ -45,7 +47,7 @@ import {
   type TaskClassification,
 } from "./taskRouting.ts";
 import { followNewestReleases, MODEL_TIER_LABELS } from "./modelTiers.ts";
-import { withRunnableTrackUltracode, withTrackEntryUltracode } from "./modelTracks.ts";
+import { movedTrackUltracode, withTrackEntryUltracode } from "./modelTracks.ts";
 import { isOpenModelRoute } from "./openModelPresets.ts";
 
 /** The lanes as the person ranks them: model tiers (see `modelTiers`). */
@@ -90,6 +92,14 @@ const COMPLEX_SIGNALS: ReadonlyArray<readonly [RegExp, string]> = [
   [
     /\b(?:multi-?(?:repo|service|step)|across (?:the )?(?:codebase|repos|services)|cross-cutting)\b/i,
     "broad change",
+  ],
+  [
+    /\b(?:motion[\s-]guides?|animatics?|gr[ae]y[\s-]?box (?:animat(?:ion|ic)s?|motion(?:[\s-]guides?)?|guides?|videos?|trailers?|blocking|pre-?viz|cuts?|renders?|scenes?)|3d (?:render(?:ing|er)?|scenes?|models?|model(?:ing|ling)|engines?|pipelines?|blocking|pre-?viz|animat(?:ion|ic)s?)|(?:blender|three\.?js|unity|unreal)\s+(?:3d|scenes?|render(?:er|ing)?|shaders?|pipelines?|mesh(?:es)?|rigs?|models?|cameras?|lighting|materials?|animat(?:ion|ic)s?|physics|simulations?|scripts?|guides?)|(?:render|animate|sculpt|rig|model)\s+(?:in|with|using)\s+(?:blender|three\.?js|unity|unreal))\b/i,
+    "3D or motion guide",
+  ],
+  [
+    /\b(?:(?:vertex|fragment|pixel|compute|geometry|surface|custom|metal|wgsl|glsl|hlsl|webgl2?|webgpu|gpu)\s+shaders?|(?:write|build|create|author|compile|debug|optimize)\s+(?:a\s+|an\s+|the\s+)?(?:custom\s+)?shaders?|metal\s+(?:shader|renderer|compute|pipeline|backend|gpu)|hlsl|glsl|wgsl|webgpu|webgl2?|opengl|direct(?:3d|x)|d3d1[12]|vulkan|ray[\s-]?trac(?:er|ing)|physics simulations?|custom (?:3d )?renderers?)\b/i,
+    "GPU or shaders",
   ],
 ];
 
@@ -288,8 +298,15 @@ export interface ResolveLaneRoutingInput {
   readonly policy: Pick<TaskRoutingSettings, "excludedProviders" | "escalate"> &
     Partial<Pick<TaskRoutingSettings, "minimumTier" | "paidApi" | "mode" | "spendExpiringQuota">>;
   readonly switchAtPercent?: number | null | undefined;
+  readonly heldSelections?: ReadonlySet<string> | undefined;
   readonly limitedInstanceIds?: ReadonlySet<string> | undefined;
   readonly runnableInstanceIds?: ReadonlySet<string> | undefined;
+  /**
+   * Complex work with no Complex entry to try is a miss, not "nothing to say":
+   * the result is `found: false` with `emptyLane`, so the caller learns the
+   * lane and can start it on Daily or refuse it (1934). Off by default.
+   */
+  readonly emptyComplexDecides?: boolean | undefined;
 }
 
 const selectionKey = (selection: Pick<ModelSelection, "instanceId" | "model">) =>
@@ -308,6 +325,26 @@ export function laneEntryLabel(
   return `${providerLabel(provider, selection.instanceId)} · ${findModel(provider, selection.model)?.name ?? selection.model}`;
 }
 
+/**
+ * Why a configured lane model is absent from `provider.models`: when the local
+ * CLI is behind latest, say so instead of blaming account entitlements.
+ */
+export function unlistedModelReason(
+  provider: Pick<ServerProvider, "version" | "versionAdvisory">,
+): string {
+  if (provider.versionAdvisory?.status === "behind_latest") {
+    const current = (provider.version ?? provider.versionAdvisory.currentVersion)
+      ?.replace(/^v/i, "")
+      .trim();
+    const latest = provider.versionAdvisory.latestVersion?.replace(/^v/i, "").trim();
+    if (current && latest) {
+      return `not listed by installed CLI v${current} (update to v${latest})`;
+    }
+    return "not listed by installed CLI (update available)";
+  }
+  return "not offered by this account";
+}
+
 /** Why a lane entry cannot take a new worker now, or null when it can. */
 export function laneEntryUnavailable(
   selection: ModelSelection,
@@ -317,6 +354,7 @@ export function laneEntryUnavailable(
     | "nowMs"
     | "policy"
     | "switchAtPercent"
+    | "heldSelections"
     | "limitedInstanceIds"
     | "runnableInstanceIds"
   >,
@@ -324,7 +362,7 @@ export function laneEntryUnavailable(
   const provider = input.providers.find((entry) => entry.instanceId === selection.instanceId);
   if (provider === undefined) return "not on this machine";
   const model = findModel(provider, selection.model);
-  if (model === undefined) return "not offered by this account";
+  if (model === undefined) return unlistedModelReason(provider);
   const floor = input.policy.minimumTier;
   const tier = modelTier(model);
   if (floor != null && (tier === null || tierRank(tier) < tierRank(floor)))
@@ -333,6 +371,11 @@ export function laneEntryUnavailable(
   if (input.runnableInstanceIds && !input.runnableInstanceIds.has(provider.instanceId))
     return "cannot run workers here";
   if (isGeminiSpendProvider(provider)) return "Gemini and Vertex are never picked automatically";
+  if (
+    input.heldSelections?.has(selectionKey(selection)) ||
+    input.heldSelections?.has(selectionKey({ instanceId: provider.instanceId, model: model.slug }))
+  )
+    return "model at its usage limit";
   if (input.limitedInstanceIds?.has(provider.instanceId)) return "at its usage limit";
   if (!canTakeTurn(provider))
     return provider.auth.status === "unauthenticated" ? "signed out" : "not ready";
@@ -390,11 +433,28 @@ export function learnedPreferenceBillingBlock(
  * baseline stays and the decision says why.
  */
 export interface LaneRoutingResult {
+  /** First otherwise eligible row passed over for a limit, before any runnable one. */
+  readonly capacityFallbackFrom?: ModelSelection;
   readonly decision: TaskRoutingDecision;
   /** Whether a lane entry can take the worker; false keeps the baseline. */
   readonly found: boolean;
   /** A prohibited baseline must never be used as an implicit fallback. */
   readonly baselineUnavailable: string | null;
+  /**
+   * The lane had no entry to try: without `emptyComplexDecides` the result
+   * would have been null. Only set on a miss.
+   */
+  readonly emptyLane?: true | undefined;
+  /** Why no entry could take the worker, in words; only set on a miss. */
+  readonly missReason?: string | undefined;
+}
+
+/** Why an empty lane has no entry: emptied by choice, or nothing here lists a built-in model. */
+export function emptyLaneReason(lane: ModelLane, lanes: ModelLanes): string {
+  if (lane === "complex" && isComplexTrackEmpty(lanes)) return "the Complex track has no models";
+  return lane === "complex"
+    ? "no Complex model is installed here"
+    : "no Daily model is installed here";
 }
 
 /**
@@ -464,7 +524,11 @@ export function resolveLaneRouting(input: ResolveLaneRoutingInput): LaneRoutingR
         preference.action.kind === "avoid" ? [selectionKey(preference.action.model)] : [],
       ),
   );
-  const preferredModel = preferred?.action.kind === "prefer" ? preferred.action.model : undefined;
+  // A learned preference picks a model, never Claude's credit-billed Fast mode (2006).
+  const preferredModel =
+    preferred?.action.kind === "prefer"
+      ? withoutRowClaudeFast(preferred.action.model, input.providers)
+      : undefined;
   const ordered: ModelSelection[] = [];
   const seen = new Set<string>();
   for (const selection of [
@@ -476,7 +540,8 @@ export function resolveLaneRouting(input: ResolveLaneRoutingInput): LaneRoutingR
     seen.add(key);
     ordered.push(selection);
   }
-  if (ordered.length === 0 && avoided.size === 0) return null;
+  const emptyLane = ordered.length === 0 && avoided.size === 0;
+  if (emptyLane && !(input.emptyComplexDecides === true && lane.lane === "complex")) return null;
 
   const decidedAt = DateTime.formatIso(DateTime.makeUnsafe(input.nowMs));
   const skipped: string[] = [
@@ -487,6 +552,7 @@ export function resolveLaneRouting(input: ResolveLaneRoutingInput): LaneRoutingR
       ]),
     ).values(),
   ];
+  let capacityFallbackFrom: ModelSelection | undefined;
   const eligible: ModelSelection[] = [];
   for (const selection of ordered) {
     const label = laneEntryLabel(input.providers, selection);
@@ -498,6 +564,21 @@ export function resolveLaneRouting(input: ResolveLaneRoutingInput): LaneRoutingR
     }
     const why = laneEntryUnavailable(selection, input);
     if (why !== null) {
+      if (!capacityFallbackFrom && eligible.length === 0) {
+        const source = input.providers.find((p) => p.instanceId === selection.instanceId);
+        // Re-run the same eligibility checks without quota. Exclusions, missing
+        // models, tier floors and sign-in failures are never a way back.
+        if (
+          source &&
+          laneEntryUnavailable(selection, {
+            ...input,
+            heldSelections: undefined,
+            limitedInstanceIds: undefined,
+            providers: [{ ...source, usageLimits: undefined }],
+          }) === null
+        )
+          capacityFallbackFrom = selection;
+      }
       if (noted) skipped.push(`${label}: ${why}`);
       continue;
     }
@@ -540,6 +621,12 @@ export function resolveLaneRouting(input: ResolveLaneRoutingInput): LaneRoutingR
       baselineProvider,
       findModel(baselineProvider, input.baseline.model),
     );
+    const missReason =
+      skipped.length > 0
+        ? skipped.slice(0, 3).join("; ")
+        : ordered.length === 0
+          ? emptyLaneReason(lane.lane, input.lanes)
+          : "nothing to try";
     const decision: TaskRoutingDecision = {
       ...common,
       moved: false,
@@ -548,12 +635,19 @@ export function resolveLaneRouting(input: ResolveLaneRoutingInput): LaneRoutingR
       escalation: null,
       billing: taskRoutingBilling(baselineDetail),
       modelBilling: baselineDetail,
-      reason: `No ${laneLabel} model can run now (${skipped.slice(0, 3).join("; ")}): kept ${laneEntryLabel(input.providers, input.baseline)}.`,
+      reason: `No ${laneLabel} model can run now (${missReason}): kept ${laneEntryLabel(input.providers, input.baseline)}.`,
     };
     const baselineUnavailable = avoided.has(selectionKey(input.baseline))
       ? "avoided for tasks like this"
       : laneEntryUnavailable(input.baseline, input);
-    return { decision, found: false, baselineUnavailable };
+    return {
+      decision,
+      found: false,
+      ...(capacityFallbackFrom ? { capacityFallbackFrom } : {}),
+      baselineUnavailable,
+      ...(emptyLane ? { emptyLane: true as const } : {}),
+      missReason,
+    };
   }
   const provider = input.providers.find((entry) => entry.instanceId === chosen.instanceId);
   const model = findModel(provider, chosen.model);
@@ -576,11 +670,11 @@ export function resolveLaneRouting(input: ResolveLaneRoutingInput): LaneRoutingR
     ...common,
     moved,
     tier: model ? modelTier(model) : modelTier({ slug: chosen.model }),
-    // A moved launch uses the row's options. An unchanged model keeps its own
+    // A move keeps the launch's Ultracode on a compatible row. An unchanged model keeps its own
     // settings and takes saved speed and Ultracode where neither was selected.
     selection: moved
-      ? withRunnableTrackUltracode(
-          fitCodexSpeed(
+      ? movedTrackUltracode(
+          fitModelSpeed(
             {
               instanceId: chosen.instanceId,
               model: model?.slug ?? chosen.model,
@@ -588,11 +682,12 @@ export function resolveLaneRouting(input: ResolveLaneRoutingInput): LaneRoutingR
             },
             input.providers,
           ),
+          input.baseline,
           input.providers,
         )
-      : withTrackEntryCodexSpeed(
+      : withTrackEntrySpeed(
           withTrackEntryUltracode(
-            fitCodexSpeed(input.baseline, input.providers),
+            fitModelSpeed(input.baseline, input.providers),
             chosen,
             input.providers,
           ),
@@ -604,24 +699,15 @@ export function resolveLaneRouting(input: ResolveLaneRoutingInput): LaneRoutingR
     modelBilling: detail,
     reason: `${laneLabel} (${why}): ${laneEntryLabel(input.providers, chosen)}${via}${spending}${passed}.`,
   };
-  return { decision, found: true, baselineUnavailable: null };
+  return {
+    decision,
+    found: true,
+    baselineUnavailable: null,
+    ...(capacityFallbackFrom ? { capacityFallbackFrom } : {}),
+  };
 }
 
 // ── Recording preferences ────────────────────────────────────────────
-
-/** Short topic words from a task title, for a preference's keywords. */
-export function suggestPreferenceKeywords(title: string, max = 3): ReadonlyArray<string> {
-  const STOP = new Set(
-    "a an the and or of for to in on with from into at by is are be this that these those it its my our your new add make fix update run use".split(
-      " ",
-    ),
-  );
-  const words = title
-    .toLowerCase()
-    .split(/[^\p{L}\p{N}-]+/u)
-    .filter((word) => word.length >= 4 && !STOP.has(word));
-  return [...new Set(words)].slice(0, max);
-}
 
 /**
  * The project's preference list with `next` added: a rule for the same

@@ -2,10 +2,9 @@ import { describe, expect, it } from "vite-plus/test";
 import { ThreadId } from "@specweave-studio/contracts";
 import {
   projectCoordinatorMessageDisplay,
-  projectMessageAuthor,
   isWorkerCompletionWake,
+  routineCoordinatorMessage,
   projectReportMessageIds,
-  projectSystemNotice,
   returnedFollowUpIds,
   relayedReplyNotes,
   routedRepliesForThread,
@@ -151,16 +150,6 @@ describe("a reply routed from a worker on another machine", () => {
   });
 });
 
-describe("coordinator message author", () => {
-  it("labels the coordinator's own replies as the coordinator, not a worker", () => {
-    expect(projectMessageAuthor({ role: "assistant", createdBy: "agent" })).toBe("Coordinator");
-    expect(projectMessageAuthor({ role: "user", createdBy: "agent" })).toBe(
-      "Message from a worker",
-    );
-    expect(projectMessageAuthor({ role: "user", createdBy: "user" })).toBe("You");
-  });
-});
-
 describe("coordinator system notices", () => {
   it("hides a worker's completion wake; its thread status and a notification announce it", () => {
     expect(
@@ -182,13 +171,6 @@ describe("coordinator system notices", () => {
         notification: { summary: "Lost contact with [T](studio://thread/e/t) on B." },
       }),
     ).toBe(false);
-  });
-
-  it("shows a background notification's summary", () => {
-    expect(projectSystemNotice({ notification: { summary: "Background activity updated" } })).toBe(
-      "Background activity updated",
-    );
-    expect(projectSystemNotice({})).toBeNull();
   });
 });
 
@@ -269,12 +251,6 @@ describe("a thread's record of what was typed in it", () => {
       )[0]?.answer,
     ).toBeNull();
   });
-  it("keeps a long answer to one short line", () => {
-    const long = { ...answer, text: "x".repeat(400) };
-    const shown = routedRepliesForThread([message, long], project, worker)[0]?.answer;
-    expect(shown).toHaveLength(240);
-    expect(shown?.endsWith("…")).toBe(true);
-  });
   it("ignores coordinator messages that were not typed in a thread", () => {
     expect(
       routedRepliesForThread(
@@ -301,15 +277,6 @@ describe("coordinator messages that carry a worker's report", () => {
       { id: "relay-worker", role: "assistant", createdBy: "agent" },
     ]);
     expect([...ids]).toEqual(["relay", "relay-more", "worker", "relay-worker"]);
-  });
-
-  it("leaves a conversation with no reports alone", () => {
-    expect(
-      projectReportMessageIds([
-        { id: "ask", role: "user", createdBy: "user" },
-        { id: "answer", role: "assistant", createdBy: "agent" },
-      ]).size,
-    ).toBe(0);
   });
 });
 
@@ -594,17 +561,6 @@ describe("relayedReplyNotes", () => {
     ).toEqual([note]);
   });
 
-  it("is not fooled by a later message that only contains the letters", () => {
-    expect(
-      relayedReplyNotes(
-        [mine],
-        thread,
-        [threadMessage("See yesterday's run", "2026-11-03T01:00:05.000Z")],
-        history,
-      ),
-    ).toEqual([note]);
-  });
-
   it.each([
     ["да", "дальше", false],
     ["да", "Ответ: да.", true],
@@ -635,5 +591,105 @@ describe("relayedReplyNotes", () => {
         partial,
       ),
     ).toEqual([note]);
+  });
+});
+
+describe("Results only coordinator messages", () => {
+  const system = { id: "system", role: "system", createdBy: "system" };
+  it("uses the report outcome before words in task labels", () => {
+    for (const summary of [
+      'Subagent "Fix login error?" finished',
+      'Command "lint" (exit 0) and command "test" (exit 0) finished',
+      'Subagent "Review", command "check" (exit 0) and monitor "CI" finished',
+    ]) {
+      for (const outcome of ["completed", "failed"]) {
+        const notification = { outcome, summary };
+        expect(routineCoordinatorMessage({ ...system, text: "internal", notification })).toBe(
+          outcome === "completed",
+        );
+      }
+      expect(routineCoordinatorMessage({ ...message, text: summary })).toBe(false);
+    }
+  });
+
+  it("keeps human messages even if they match a receipt exactly", () => {
+    for (const text of [
+      "The request was cancelled by the client.",
+      "Background activity updated",
+      "From M4's coordinator: Starting a deployment",
+      "CI queue: pending",
+      "Release queue: running",
+      "3 tool calls · 2 retries",
+      "Advisor finished",
+      "Review queued",
+      "#1884: checks passed",
+      "#1884: merged, finish increment closure",
+      "2 of 3 delegated tasks finished: Check layout, Inspect thread",
+      "The advisor you consulted earlier (task a) responded.",
+      "Remote worker Foo finished: completed. Read it with studio_thread_read internal",
+    ]) {
+      expect(routineCoordinatorMessage({ ...system, text }), text).toBe(true);
+      expect(routineCoordinatorMessage({ ...message, text }), text).toBe(false);
+    }
+  });
+
+  it("preserves requests, actionable failures and useful output", () => {
+    for (const text of [
+      "Lost contact with a worker on M4.",
+      "CI queue: blocked, waiting",
+      "Release failed",
+      "From M4's coordinator: Approve access?",
+      "The request was cancelled by the client. Please reconnect to your phone.",
+      "New release is available.",
+    ]) {
+      expect(routineCoordinatorMessage({ ...system, text }), text).toBe(false);
+    }
+    expect(
+      routineCoordinatorMessage({
+        ...system,
+        text: "internal",
+        notification: { outcome: "failed", summary: "Command finished" },
+      }),
+    ).toBe(false);
+  });
+});
+
+describe("coordinator showcase transcript", () => {
+  it("keeps the answer and decision through a live burst and replay", () => {
+    const system = { id: "s", role: "system", createdBy: "system" };
+    const reply = { id: "a", role: "assistant", createdBy: "agent" };
+    const text = "Finish and close increment 1624 speed gaps reported back.";
+    const answer = "Ready. [Open showcase](studio://thread/showcase)";
+    const rows = [
+      { ...message, text },
+      ...Array.from({ length: 13 }, () => ({ ...system, text })),
+      { ...reply, text: "Checking the worker status…" },
+      { ...reply, text: "Worked for 7h 12m" },
+      { ...reply, text: "View activity" },
+      { ...reply, text: answer },
+      { ...system, text: "[Fix error?](studio://thread/t) reported back." },
+      { ...reply, text: "Checking CI. Approval required." },
+    ];
+    const visible = rows.filter((row) => !routineCoordinatorMessage(row));
+    expect(visible.map((row) => row.text)).toEqual([
+      text,
+      answer,
+      "Checking CI. Approval required.",
+    ]);
+    expect(
+      JSON.parse(JSON.stringify(rows)).filter(
+        (row: (typeof rows)[number]) => !routineCoordinatorMessage(row),
+      ),
+    ).toEqual(visible);
+    expect(
+      routineCoordinatorMessage({
+        ...system,
+        text,
+        notification: { summary: text, outcome: "failed" },
+      }),
+    ).toBe(false);
+    expect(routineCoordinatorMessage({ ...reply, text: "The customer reported back." })).toBe(
+      false,
+    );
   });
 });

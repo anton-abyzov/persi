@@ -1,10 +1,12 @@
 import { assert, it } from "@effect/vitest";
 import {
   MessageId,
+  type ModelSelection,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2Run,
   type OrchestrationV2ThreadShell,
   ProjectId,
+  ProviderInstanceId,
   RunId,
   ThreadId,
 } from "@specweave-studio/contracts";
@@ -17,6 +19,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as LaunchedWorkerWake from "./LaunchedWorkerWake.ts";
+import * as ProjectCoordinatorService from "./ProjectCoordinatorService.ts";
 import * as ProjectService from "./ProjectService.ts";
 
 const projectId = ProjectId.make("project-greet");
@@ -81,6 +84,8 @@ interface Setup {
   readonly messages?: ReadonlyArray<OrchestrationV2ConversationMessage>;
   readonly paused?: boolean;
   readonly runs?: ReadonlyArray<OrchestrationV2Run>;
+  /** What the coordinator's next turn runs on, asked for the launcher. */
+  readonly nextTurnModel?: (threadId: ThreadId | null) => ModelSelection | undefined;
 }
 
 const harness = (setup: Setup = {}) => {
@@ -96,6 +101,11 @@ const harness = (setup: Setup = {}) => {
       ],
     ]);
   const layer = Layer.mergeAll(
+    setup.nextTurnModel === undefined
+      ? Layer.empty
+      : Layer.mock(ProjectCoordinatorService.ProjectCoordinatorService)({
+          nextTurnModel: (_projectId, threadId) => Effect.succeed(setup.nextTurnModel!(threadId)),
+        }),
     Layer.mock(ThreadManagement.ThreadManagementService)({
       getThreadShell: (id) => Effect.succeed(shells().get(id) ?? null),
       getThreadRecords: ((_id: ThreadId) =>
@@ -166,6 +176,30 @@ it.effect("wakes the coordinator that launched a local worker when its run compl
     assert.deepEqual(wake?.notification?.replySources, [
       { kind: "thread", threadId: workerId, title: "Demo: French" },
     ]);
+  }),
+);
+
+it.effect("a coordinator's wake runs on the model its next turn would pick (1997)", () =>
+  Effect.gen(function* () {
+    const daily: ModelSelection = {
+      instanceId: ProviderInstanceId.make("claudeAgent"),
+      model: "claude-opus-5-5",
+    };
+    const asked: Array<ThreadId | null> = [];
+    const test = harness({
+      nextTurnModel: (threadId) => {
+        asked.push(threadId);
+        return daily;
+      },
+    });
+    yield* test.observe(run("completed"));
+    assert.deepEqual(asked, [coordinatorId]);
+    assert.deepEqual(test.sent[0]?.modelSelection, daily);
+    // Any other launcher keeps its own model: nothing is named for it.
+    const other = harness({ nextTurnModel: () => undefined });
+    yield* other.observe(run("completed"));
+    assert.equal(other.sent.length, 1);
+    assert.isFalse("modelSelection" in other.sent[0]!);
   }),
 );
 

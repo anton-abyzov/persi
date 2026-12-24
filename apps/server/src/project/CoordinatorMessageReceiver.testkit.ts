@@ -3,6 +3,7 @@ import {
   COORDINATOR_MESSAGE_CAPABILITY,
   type CoordinatorMessageBody,
   EnvironmentId,
+  type ModelSelection,
   type Project,
   ProjectId,
   ThreadId,
@@ -30,6 +31,7 @@ import * as CoordinatorMessageReceiver from "./CoordinatorMessageReceiver.ts";
 import * as CoordinatorMessageStore from "./CoordinatorMessageStore.ts";
 import { membershipOf } from "./CoordinatorMessageFrame.ts";
 import * as TeamRules from "../teamRules/TeamRules.ts";
+import * as ProjectCoordinatorService from "./ProjectCoordinatorService.ts";
 import * as ProjectService from "./ProjectService.ts";
 
 // M5 receives; linux-mini and build-host are the other members; studio-host is outside the project.
@@ -228,6 +230,8 @@ export interface Harness {
   readonly grantCalls: Array<string>;
   /** Whether M5's coordinator is in a turn. */
   busy: boolean;
+  /** What the coordinator's next turn runs on, asked per thread; unset names none (1997). */
+  nextTurnModel: ((threadId: ThreadId | null) => ModelSelection | undefined) | undefined;
 }
 
 export type StartOutcome = "taken" | "starting" | "not-started";
@@ -287,6 +291,7 @@ export const setup = (initial: CoordinatorMessageStore.CoordinatorMessageRecord[
     threadCalls: [],
     grantCalls: [],
     busy: false,
+    nextTurnModel: undefined,
   };
   const threads = recording<ThreadManagementService.ThreadManagementService["Service"]>(
     {
@@ -429,6 +434,10 @@ export const setup = (initial: CoordinatorMessageStore.CoordinatorMessageRecord[
         Layer.succeed(RemoteWorkers.RemoteWorkers, {
           machineLabels: Effect.succeed(labels),
         } as unknown as RemoteWorkers.RemoteWorkersShape),
+        Layer.mock(ProjectCoordinatorService.ProjectCoordinatorService)({
+          nextTurnModel: (_projectId, threadId) =>
+            Effect.sync(() => harness.nextTurnModel?.(threadId)),
+        }),
       ),
     ),
   );

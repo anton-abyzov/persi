@@ -138,7 +138,7 @@ function listedDecisions(status: FolderCopyStatus, clicked: boolean): Record<str
 
 /**
  * A re-compared plan "Replace all" can approve: no open choice, room on the destination,
- * and (when the click recorded its basis) the same choices, listed decisions and destination
+ * and the same choices, listed decisions and destination
  * contents the click asked for. Anything listed now must have been listed then; what went away since is fine.
  */
 export function replaceAllReady(status: FolderCopyStatus, basis?: string): boolean {
@@ -149,18 +149,18 @@ export function replaceAllReady(status: FolderCopyStatus, basis?: string): boole
     status.disk
   )
     return false;
-  if (basis === undefined) return true;
+  // Older saved clicks and destinations need a fresh review with the choices intact.
+  if (!basis || !status.destinationRevision) return false;
   let asked: { choices?: unknown; decisions?: Record<string, unknown>; destination?: unknown };
   try {
     asked = JSON.parse(basis) as typeof asked;
   } catch {
     return false;
   }
-  const seen = asked.decisions;
-  if (asked.choices !== choicesOf(status) || !seen) return false;
+  const seen = asked?.decisions;
+  if (!seen || asked.choices !== choicesOf(status)) return false;
   // A click that saw the destination's contents approves only those contents.
-  if (asked.destination !== undefined && asked.destination !== status.destinationRevision)
-    return false;
+  if (asked.destination !== status.destinationRevision) return false;
   const now = listedDecisions(status, false);
   // A row or listed conflict the click never saw is no part of what it approved, even
   // when it took the place of one that went away; one settled away since is fine.
@@ -318,7 +318,7 @@ export type SecretsSender = "here" | "source-only" | "unconfirmed";
 
 /**
  * "3 secret-like files (.env and similar) stayed on M4. …" with the action that sends them:
- * from this window only when it can, otherwise from SpecWithCode on the source, which
+ * from this window only when it can, otherwise from Persi on the source, which
  * always can. No action is named (a null sender) when a fresh copy would carry none of
  * them. Null when none stayed.
  */
@@ -332,8 +332,8 @@ export function secretsLeftText(
   if (sender === null) return stayed;
   if (sender === "here") return `${stayed} To send them, copy again with Secrets ticked.`;
   return sender === "source-only"
-    ? `${stayed} This window can't send them: only SpecWithCode on ${sourceLabel} can. Start the copy again there with Secrets ticked.`
-    : `${stayed} To send them, start the copy again in SpecWithCode on ${sourceLabel} with Secrets ticked.`;
+    ? `${stayed} This window can't send them: only Persi on ${sourceLabel} can. Start the copy again there with Secrets ticked.`
+    : `${stayed} To send them, start the copy again in Persi on ${sourceLabel} with Secrets ticked.`;
 }
 
 /** The left-behind secret files a fresh copy could carry: those among the ones that can travel. */
@@ -395,7 +395,7 @@ export function replaceAllPointer(saved: PendingCopy, status: FolderCopyStatus):
   return {
     ...saved,
     replaceAll: true,
-    replaceAllOutcome: replaceAllOutcome(status.rows),
+    replaceAllOutcome: status.destinationRevision ? replaceAllOutcome(status.rows) : "ask",
     replaceAllBasis: replaceAllBasis(status),
   };
 }

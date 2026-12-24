@@ -127,6 +127,7 @@ export class FleetWorkerGrants extends Context.Service<
     >;
     readonly credential: (
       machineId: string,
+      options?: { readonly currentOnly: boolean },
     ) => Effect.Effect<WorkerCredential, FleetWorkerGrantError>;
     /** The other machine answered 401 to this token: it was revoked there. Never re-minted. */
     readonly reportRejected: (machineId: string, accessToken: string) => Effect.Effect<void>;
@@ -414,7 +415,7 @@ const make = Effect.gen(function* () {
     });
 
   /**
-   * An unbound (bearer) grant cannot cross SpecWithCode Connect. When the
+   * An unbound (bearer) grant cannot cross Persi Connect. When the
    * machine's tailnet address no longer answers but it has a Connect address,
    * and this server's management token there is bound to its fleet key, the
    * grant is minted again bound to that key, with the same access and only
@@ -509,15 +510,17 @@ const make = Effect.gen(function* () {
       );
     });
 
-  const credential: FleetWorkerGrants["Service"]["credential"] = (machineId) =>
+  const credential: FleetWorkerGrants["Service"]["credential"] = (machineId, options) =>
     Effect.gen(function* () {
       const target = yield* findTarget(machineId);
       return yield* lock.withLock(
         target.id,
         Effect.gen(function* () {
-          yield* carryToNewAddress(target);
-          yield* renewIfDue(target, yield* readGrant(target));
-          yield* upgradeBinding(target, yield* readGrant(target));
+          if (!options?.currentOnly) {
+            yield* carryToNewAddress(target);
+            yield* renewIfDue(target, yield* readGrant(target));
+            yield* upgradeBinding(target, yield* readGrant(target));
+          }
           const grant = yield* readGrant(target);
           if (grant === undefined)
             return yield* new FleetWorkerGrantError({ reason: "not_allowed" });

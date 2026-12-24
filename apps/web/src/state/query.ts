@@ -14,6 +14,7 @@ export interface EnvironmentQueryView<A, E = unknown> {
   readonly error: string | null;
   readonly failure: E | null;
   readonly isPending: boolean;
+  readonly isFailure: boolean;
   readonly isSuccess: boolean;
   readonly refresh: () => void;
 }
@@ -37,7 +38,7 @@ export function formatEnvironmentQueryError(cause: Cause.Cause<unknown>): string
 
 /** A reply this build could not decode: a version difference or a server bug, never the person's doing. */
 export const UNREADABLE_ANSWER =
-  "SpecWithCode could not read the machine's answer. Try again; if it repeats, update SpecWithCode on that machine.";
+  "Persi could not read the machine's answer. Try again; if it repeats, update Persi on that machine.";
 /** Said only when a failure carries no text at all. */
 export const UNEXPLAINED_FAILURE = "The machine refused the request without saying why. Try again.";
 
@@ -79,6 +80,7 @@ export function useEnvironmentQuery<A, E>(
     failure:
       result._tag === "Failure" ? Option.getOrNull(Cause.findErrorOption(result.cause)) : null,
     isPending: atom !== null && result.waiting,
+    isFailure: result._tag === "Failure",
     isSuccess: result._tag === "Success",
     refresh,
   };

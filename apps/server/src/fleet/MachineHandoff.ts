@@ -422,11 +422,14 @@ const make = Effect.gen(function* () {
           coordinatorThread?.origin?.carried,
           originEnvironmentId,
         );
+        const sourceResolved = resolveProjectSettings(
+          yield* serverSettings.getSettings,
+          id,
+          current,
+        ).settings;
         // Lowered here too, so a destination too old to hold the ceiling still starts inside it.
         const runtimeMode = teamRulesClampToCarried(
-          coordinatorThread?.runtimeMode ??
-            resolveProjectSettings(yield* serverSettings.getSettings, id, current).settings
-              .defaultRuntimeMode,
+          coordinatorThread?.runtimeMode ?? sourceResolved.defaultRuntimeMode,
           carried,
         );
         // A chat carries its own conversation, never what Scratch holds for every chat.
@@ -438,6 +441,8 @@ const make = Effect.gen(function* () {
           goal,
           instructions,
           runtimeMode,
+          // The destination pins the project to the mode it ran in here.
+          threadModelMode: sourceResolved.threadModelMode,
           ...(carried === undefined ? {} : { carried }),
           notes,
         };
@@ -574,7 +579,7 @@ const make = Effect.gen(function* () {
     Effect.repeat(Schedule.spaced("1 hour")),
     Effect.forkScoped,
   );
-  // Both addresses of this machine; destinations pull over SpecWithCode Connect first, the tailnet as fallback.
+  // Both addresses of this machine; destinations pull over Persi Connect first, the tailnet as fallback.
   const sourceAddressesNow = Effect.gen(function* () {
     const endpoints = Option.isSome(directEndpoints) ? yield* directEndpoints.value.resolve() : [];
     const connectOrigin = Option.isSome(secretStore)
@@ -1593,17 +1598,22 @@ const make = Effect.gen(function* () {
               receivedBy,
             );
             const patch = {
-              projectSettingsOverrides: {
-                [projectId]: destinationModelPolicy(
-                  resolved,
-                  settings.projectSettingsOverrides[projectId],
-                  // An older bundle carries no mode, and the write must still fit the rules.
-                  carriedMode ??
-                    teamRulesClampMode(
-                      yield* teamRulesForFolder(current.workspaceRoot),
-                      resolved.defaultRuntimeMode,
-                    ),
-                ),
+              // Per-key changes, never a whole-entry write: a copy moving back
+              // keeps the mode, lanes and limit policy it already chose here.
+              projectSettingsOverrideChanges: {
+                [projectId]: {
+                  set: destinationModelPolicy(
+                    resolved,
+                    settings.projectSettingsOverrides[projectId],
+                    // An older bundle carries no mode, and the write must still fit the rules.
+                    carriedMode ??
+                      teamRulesClampMode(
+                        yield* teamRulesForFolder(current.workspaceRoot),
+                        resolved.defaultRuntimeMode,
+                      ),
+                    input.bundle.context.threadModelMode,
+                  ),
+                },
               },
             };
             // A carried mode is a project access save: an already configured project's

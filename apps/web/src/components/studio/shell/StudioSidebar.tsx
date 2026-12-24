@@ -7,6 +7,7 @@ import {
 } from "../../../studio/useProjectAttention";
 import { usePublishRemoteWorkerLaunchers } from "../../../studio/remoteWorkerLaunchers";
 import { useAttentionRaise } from "../../../studio/attentionRaise";
+import { firstNeedsYouTarget } from "../../../studio/firstNeedsYouTarget";
 /**
  * The default sidebar: the personal assistant under Overview, then projects, then a
  * separate Chats section. A project
@@ -36,6 +37,7 @@ import { scopedThreadKey, scopeThreadRef } from "@specweave-studio/client-runtim
 import {
   AuthOrchestrationOperateScope,
   type EnvironmentId,
+  type ThreadId,
   type ProjectOrigin,
   type SidebarProjectOrder,
   PERSONAL_ASSISTANT_LABEL,
@@ -45,8 +47,8 @@ import * as Schema from "effect/Schema";
 import {
   ChevronRightIcon,
   LaptopIcon,
+  CpuIcon,
   LayoutGridIcon,
-  PaletteIcon,
   PlusIcon,
   SearchIcon,
   SquarePenIcon,
@@ -61,7 +63,7 @@ import { useComposerDraftStore } from "../../../composerDraftStore";
 import { useScratchProject } from "../../../hooks/useScratchProject";
 import { requestChatSettings } from "../../../studio/chatSettingsRequest";
 import { useLocalStorage } from "../../../hooks/useLocalStorage";
-import { useNowMinute } from "../../../hooks/useNowMinute";
+import { useLifecycleNow } from "../../../hooks/useLifecycleNow";
 import { useOpenChat } from "../../../hooks/useOpenChat";
 import { useAideEnabled, useClientSettings } from "../../../hooks/useSettings";
 import { useThreadActions } from "../../../hooks/useThreadActions";
@@ -165,7 +167,6 @@ import {
   compactAge,
   DEFAULT_CHAT_LIST_OPTIONS,
   modelLabel,
-  nowFromMinute,
   parseChatListOptions,
   runFailureReason,
   THREAD_TONE_LABELS,
@@ -187,6 +188,7 @@ import { canRenameChat, checkChatTitle } from "../../../studio/threadTitles";
 import { ModelBadgeMark, useProviderEntriesByEnvironment } from "./ModelBadge";
 import { fallbackReason } from "../../chat/ModelStateTag";
 import { QuotaAlerts } from "../../usage/alerts/QuotaAlertBanner";
+import { TracksMigrationPrompt } from "../../settings/TracksMigrationPrompt";
 import { SidebarChatRow } from "./SidebarChatRow";
 import {
   designsProjectId,
@@ -217,7 +219,7 @@ export default function StudioSidebar() {
   const tx = useTx();
   const allProjectGroups = useSettingsProjectGroups();
   const allThreads = useThreadShells();
-  // While the personal assistant is off (Settings → General), it and its chats are
+  // While the personal assistant is off (Settings → Persi), it and its chats are
   // left out of every list here. Nothing is deleted; turning it back on shows them.
   const aideEnabled = useAideEnabled();
   const projectGroups = useMemo(
@@ -253,11 +255,10 @@ export default function StudioSidebar() {
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const { startNewChat } = useScratchProject();
   const actions = useThreadActions();
-  const now = nowFromMinute(useNowMinute());
+  const now = useLifecycleNow(allThreads);
   const onOverview = useLocation({ select: (location) => location.pathname === "/" });
-  const onDesign = useLocation({
-    select: (location) =>
-      location.pathname === "/design" || location.pathname.startsWith("/design/"),
+  const onLiveProcesses = useLocation({
+    select: (location) => location.pathname === "/processes",
   });
   const activeProjectKey = useParams({
     strict: false,
@@ -451,6 +452,29 @@ export default function StudioSidebar() {
   const waitingByProject = useMemo(
     () => new Map([...attentionByProject].map(([key, attention]) => [key, attention.count])),
     [attentionByProject],
+  );
+  // A row's needs-you count opens the worker that asks, not the project page: an ask
+  // counts only on the thread that holds it. Absent when only the coordinator asks,
+  // or the asking thread is not loaded here, so the count opens the project as before.
+  const openNeedsYouByProject = useMemo(
+    () =>
+      new Map(
+        [...attentionByProject].flatMap(([key, attention]) => {
+          const target = firstNeedsYouTarget(attention.roots, attention.remoteAsks);
+          if (!target) return [];
+          const thread = threadByKey.get(`${target.environmentId}:${target.threadId}`);
+          // A worker on another machine may not be loaded here: it opens by its ids.
+          const open = thread
+            ? () => navigateToChat(thread)
+            : () =>
+                void openChatTarget({
+                  environmentId: target.environmentId as EnvironmentId,
+                  threadId: target.threadId as ThreadId,
+                });
+          return [[key, open] as const];
+        }),
+      ),
+    [attentionByProject, threadByKey, navigateToChat, openChatTarget],
   );
   // The machines' "No project" folders are not projects. Archived projects are listed
   // only under Archived, even while open, and never carry a waiting count: the
@@ -923,6 +947,7 @@ export default function StudioSidebar() {
   const boostProjects = codeProjects.map((group) => ({
     name: displayNameOf(group, displayedCheckouts.get(group.projectKey)),
     ids: [...new Set([group.id, ...(group.memberProjectRefs ?? []).map((ref) => ref.projectId)])],
+    modelSelection: group.defaultModelSelection ?? null,
   }));
   // A row with no copy here names its machine in a colored chip; its hint does not repeat it.
   const nameHints = sameNameHints(
@@ -1018,6 +1043,15 @@ export default function StudioSidebar() {
               <LayoutGridIcon aria-hidden />
               <span className="sws-side-row-label">{tx("Overview")}</span>
             </Link>
+            <Link
+              to="/processes"
+              className="sws-side-row"
+              aria-current={onLiveProcesses ? "page" : undefined}
+              onClick={closeMobile}
+            >
+              <CpuIcon aria-hidden />
+              <span className="sws-side-row-label">{tx("Live Processes")}</span>
+            </Link>
             {aideEnabled ? (
               <AssistantOfferRow
                 assistants={personalSeats}
@@ -1043,6 +1077,7 @@ export default function StudioSidebar() {
                     }
                     attentionLabel={attentionByProject.get(group.projectKey)?.label}
                     attentionComplete={attentionByProject.get(group.projectKey)?.complete}
+                    onOpenNeedsYou={openNeedsYouByProject.get(group.projectKey)}
                     current={group.projectKey === activeProjectKey}
                     hint={assistantHint(group)}
                     label={assistantLabel(group)}
@@ -1056,18 +1091,10 @@ export default function StudioSidebar() {
                 ))}
               </ul>
             ) : null}
-            <Link
-              to="/design"
-              className="sws-side-row"
-              aria-current={onDesign ? "page" : undefined}
-              onClick={closeMobile}
-            >
-              <PaletteIcon aria-hidden />
-              <span className="sws-side-row-label">{tx("Design")}</span>
-            </Link>
           </div>
 
           <QuotaAlerts onOpen={closeMobile} projects={boostProjects} />
+          <TracksMigrationPrompt projects={boostProjects} />
 
           <div className="sws-side-section" role="group" aria-labelledby="sws-side-projects">
             <div className="sws-side-heading">
@@ -1095,7 +1122,7 @@ export default function StudioSidebar() {
                     data-set-aside-link=""
                     render={<Link to="/settings/archived" onClick={closeMobile} />}
                   >
-                    {tx("Your projects are archived. Open them in Settings > Archive.")}
+                    {tx("Your projects are archived. Open them in Settings > Projects > Archive.")}
                   </InlineButton>
                 ) : (
                   tx("No projects yet. Create one or open a folder.")
@@ -1114,6 +1141,7 @@ export default function StudioSidebar() {
                   waiting: waitingByProject.get(group.projectKey) ?? 0,
                   attentionLabel: attentionByProject.get(group.projectKey)?.label,
                   attentionComplete: attentionByProject.get(group.projectKey)?.complete,
+                  onOpenNeedsYou: openNeedsYouByProject.get(group.projectKey),
                   current: group.projectKey === activeProjectKey,
                   hint: nameHints.get(group.projectKey),
                   linkSuggestion: linkSuggestions.suggestionFor(group),
@@ -1158,7 +1186,7 @@ export default function StudioSidebar() {
                   : tx("Show {count} more", { count: hiddenProjects })}
               </button>
             ) : null}
-            {/* Archived and automated projects live in Settings > Archive. The one open
+            {/* Archived and automated projects live in Settings > Projects > Archive. The one open
                 now stays here, so the page's project is never missing from the list. */}
             {setAsideRows.length > 0 ? (
               <ul className="sws-side-list" aria-label={tx("Open or waiting projects")}>
@@ -1175,6 +1203,9 @@ export default function StudioSidebar() {
                     }
                     attentionComplete={
                       archived ? undefined : attentionByProject.get(group.projectKey)?.complete
+                    }
+                    onOpenNeedsYou={
+                      archived ? undefined : openNeedsYouByProject.get(group.projectKey)
                     }
                     current={group.projectKey === activeProjectKey}
                     onOpen={closeMobile}

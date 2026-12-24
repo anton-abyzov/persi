@@ -6,7 +6,7 @@ import {
 } from "./settingsSearch";
 
 /**
- * Settings has five areas, one sidebar entry each; an area's pages are its
+ * Settings has areas, one sidebar entry each; an area's pages are its
  * tabs. Pages keep their own addresses, so links and search results written
  * for a page still open it, now as a tab of its area.
  */
@@ -62,7 +62,7 @@ export interface SettingsNavVisibility {
 /**
  * Whether a page has a tab. Advanced connections opens from Machines. Skills
  * also has a machine-wide view, so it shows without a project; the Project
- * page does not. An owner-only page shows only once SpecWithCode Connect
+ * page does not. An owner-only page shows only once Persi Connect
  * confirmed that this account is an owner.
  */
 export function isSettingsNavItemShown(to: SettingsPath, state: SettingsNavVisibility) {

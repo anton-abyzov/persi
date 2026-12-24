@@ -93,11 +93,6 @@
     gap: 6px;
   }
   @media (max-width: 760px) {
-    & button span {
-      display: none;
-    }
-  }
-  @media (max-width: 760px) {
     & select {
       display: none;
     }
@@ -311,7 +306,8 @@
     padding: 12px;
     color: var(--desk-ink);
   }
-  & > div {
+  /* A flex item would size the question panel to its longest one-line option. */
+  & > div:where(:not([data-coordinator-question])) {
     display: flex;
     align-items: center;
     justify-content: space-between;

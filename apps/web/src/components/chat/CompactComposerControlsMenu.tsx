@@ -15,7 +15,6 @@ import {
   MenuTrigger,
 } from "../ui/menu";
 import { cn } from "~/lib/utils";
-import { TEAM_RULES_ABOVE_LIMIT } from "~/teamRules/teamRulesView";
 import { ComposerControl, ComposerControlIcon } from "./ComposerControl";
 import { ComposerToolReadinessSection } from "./ComposerToolReadiness";
 import { useComposerMenuProps } from "./composerEventScope";
@@ -25,7 +24,7 @@ export const CompactComposerControlsMenu = memo(function CompactComposerControls
   interactionMode: ProviderInteractionMode;
   runtimeMode: RuntimeMode;
   runtimeModeOptions: ReadonlyArray<{
-    readonly aboveTeamLimit?: boolean;
+    readonly limitLabel?: string | undefined;
     readonly mode: RuntimeMode;
     readonly label: string;
   }>;
@@ -106,10 +105,10 @@ export const CompactComposerControlsMenu = memo(function CompactComposerControls
             <MenuRadioItem
               key={option.mode}
               value={option.mode}
-              disabled={option.aboveTeamLimit === true}
+              disabled={option.limitLabel !== undefined}
             >
-              {option.aboveTeamLimit === true
-                ? `${option.label}: ${TEAM_RULES_ABOVE_LIMIT}`
+              {option.limitLabel !== undefined
+                ? `${option.label}: ${option.limitLabel}`
                 : option.label}
             </MenuRadioItem>
           ))}

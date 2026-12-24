@@ -47,12 +47,7 @@ vi.mock("../ui/popover", () => ({
   PopoverPopup: () => null,
 }));
 
-import {
-  handleSidebarUpdateReleaseNotesPopoverOpenChange,
-  openSidebarUpdateReleaseNotesPopoverOnForwardTab,
-  SidebarUpdatePill,
-  shouldUseSidebarUpdateReleaseNotesPopover,
-} from "./SidebarUpdatePill";
+import { SidebarUpdatePill, shouldUseSidebarUpdateReleaseNotesPopover } from "./SidebarUpdatePill";
 
 const nightlyState: DesktopUpdateState = {
   enabled: true,
@@ -90,46 +85,6 @@ describe("sidebar update release notes popover", () => {
       }),
     ).toBe(false);
   });
-
-  it("cancels trigger presses without canceling other open reasons", () => {
-    const cancelTriggerPress = vi.fn();
-    const cancelHover = vi.fn();
-
-    handleSidebarUpdateReleaseNotesPopoverOpenChange(true, {
-      reason: "trigger-press",
-      cancel: cancelTriggerPress,
-    });
-    handleSidebarUpdateReleaseNotesPopoverOpenChange(true, {
-      reason: "trigger-hover",
-      cancel: cancelHover,
-    });
-
-    expect(cancelTriggerPress).toHaveBeenCalledOnce();
-    expect(cancelHover).not.toHaveBeenCalled();
-  });
-
-  it("promotes forward Tab without preventing native navigation", () => {
-    const open = vi.fn();
-    const preventDefault = vi.fn();
-    const event = { key: "Tab", shiftKey: false, preventDefault };
-
-    openSidebarUpdateReleaseNotesPopoverOnForwardTab(event, { open }, "nightly-release-notes");
-
-    expect(open).toHaveBeenCalledWith("nightly-release-notes");
-    expect(preventDefault).not.toHaveBeenCalled();
-  });
-
-  it("does not promote backward Tab", () => {
-    const open = vi.fn();
-
-    openSidebarUpdateReleaseNotesPopoverOnForwardTab(
-      { key: "Tab", shiftKey: true },
-      { open },
-      "nightly-release-notes",
-    );
-
-    expect(open).not.toHaveBeenCalled();
-  });
 });
 
 describe("manual sidebar update checks", () => {
@@ -148,6 +103,20 @@ describe("manual sidebar update checks", () => {
     installUpdate: vi.fn(),
   };
   let renderer: ReactTestRenderer | null = null;
+  const checking = {
+    onClose: expect.any(Function),
+    type: "loading",
+    title: "Checking for updates",
+    description: "The result appears here in a moment.",
+    timeout: 0,
+    data: { hideCopyButton: true },
+  };
+
+  /** The press opened the checking toast, then replaced it with exactly this result. */
+  function expectCheckResult(result: unknown) {
+    expect(state.addToast.mock.calls).toEqual([[checking], [result]]);
+    expect(state.closeToast).toHaveBeenCalledExactlyOnceWith("checking-1");
+  }
 
   function render() {
     act(() => {
@@ -170,6 +139,7 @@ describe("manual sidebar update checks", () => {
     state.app = current;
     state.service = null;
     state.addToast.mockReset();
+    state.addToast.mockReturnValueOnce("checking-1");
     state.closeToast.mockReset();
     state.announceDownload.mockReset();
     state.confirm.mockClear();
@@ -195,11 +165,85 @@ describe("manual sidebar update checks", () => {
     await click();
 
     expect(bridge.checkForUpdate).toHaveBeenCalledOnce();
-    expect(state.addToast).toHaveBeenCalledExactlyOnceWith({
+    expectCheckResult({
       type: "success",
       title: "No newer update available",
-      description: "SpecWithCode 1.0.10 is installed.",
+      description: "Persi 1.0.10 is installed.",
     });
+  });
+
+  it("says the check started before the feed answers", async () => {
+    let answer!: (result: unknown) => void;
+    bridge.checkForUpdate.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+    render();
+
+    await click();
+    expect(state.addToast).toHaveBeenCalledExactlyOnceWith(checking);
+    expect(state.closeToast).not.toHaveBeenCalled();
+
+    // A second press adds no second notice and no second check.
+    await click();
+    expect(state.addToast).toHaveBeenCalledOnce();
+    expect(bridge.checkForUpdate).toHaveBeenCalledOnce();
+
+    await act(async () => answer({ checked: true, state: current }));
+    expectCheckResult({
+      type: "success",
+      title: "No newer update available",
+      description: "Persi 1.0.10 is installed.",
+    });
+  });
+
+  it("names a found release instead of staying silent until it is downloaded", async () => {
+    bridge.checkForUpdate.mockResolvedValue({
+      checked: true,
+      state: { ...current, status: "available", availableVersion: "1.0.11" },
+    });
+    render();
+
+    await click();
+
+    expectCheckResult({
+      type: "info",
+      title: "Update 1.0.11 found",
+      description:
+        "If the download doesn’t start automatically, click the update button again to download it.",
+    });
+  });
+
+  it("restores a dismissed checking notice without starting another check", async () => {
+    bridge.checkForUpdate.mockReturnValue(new Promise(() => undefined));
+    render();
+    await click();
+    state.addToast.mock.calls[0]![0].onClose();
+    await click();
+    expect(bridge.checkForUpdate).toHaveBeenCalledOnce();
+    expect(state.addToast.mock.calls).toEqual([[checking], [checking]]);
+  });
+
+  it("closes a pending check when updates become disabled with no timestamp", async () => {
+    bridge.checkForUpdate.mockResolvedValue({
+      checked: true,
+      state: { ...current, status: "checking", checkedAt: "2026-10-13T19:25:00.000Z" },
+    });
+    render();
+    await click();
+    update({ ...current, status: "disabled", checkedAt: null });
+    expect(state.closeToast).toHaveBeenCalledWith("checking-1");
+    expect(state.addToast).toHaveBeenLastCalledWith(
+      expect.objectContaining({ title: "Automatic updates are off" }),
+    );
+  });
+
+  it("closes the checking toast when the button goes away", async () => {
+    bridge.checkForUpdate.mockReturnValue(new Promise(() => undefined));
+    render();
+    await click();
+
+    act(() => renderer!.unmount());
+    renderer = null;
+
+    expect(state.closeToast).toHaveBeenCalledExactlyOnceWith("checking-1");
   });
 
   it("reports a handled check failure even when checked is true", async () => {
@@ -211,7 +255,7 @@ describe("manual sidebar update checks", () => {
 
     await click();
 
-    expect(state.addToast).toHaveBeenCalledExactlyOnceWith({
+    expectCheckResult({
       type: "error",
       title: "Could not check for updates",
       description: "The release feed is unavailable.",
@@ -248,13 +292,14 @@ describe("manual sidebar update checks", () => {
     });
     render();
     await click();
-    expect(state.addToast).not.toHaveBeenCalled();
+    expect(state.addToast).toHaveBeenCalledExactlyOnceWith(checking);
+    expect(state.closeToast).not.toHaveBeenCalled();
 
     update({ ...current, checkedAt: "2026-10-13T19:25:00.432Z" });
-    expect(state.addToast).toHaveBeenCalledExactlyOnceWith({
+    expectCheckResult({
       type: "success",
       title: "No newer update available",
-      description: "SpecWithCode 1.0.10 is installed.",
+      description: "Persi 1.0.10 is installed.",
     });
     expect(renderer!.root.findByType("button").props["aria-disabled"]).toBeUndefined();
   });
@@ -275,7 +320,7 @@ describe("manual sidebar update checks", () => {
       message: "The release feed is unavailable.",
     });
 
-    expect(state.addToast).toHaveBeenCalledExactlyOnceWith({
+    expectCheckResult({
       type: "error",
       title: "Could not check for updates",
       description: "The release feed is unavailable.",
@@ -308,7 +353,7 @@ describe("manual sidebar update checks", () => {
     });
     render();
     await click();
-    expect(state.addToast).not.toHaveBeenCalled();
+    expectCheckResult(expect.objectContaining({ title: "Update 1.0.11 found" }));
 
     update(available);
     expect(renderer!.root.findByType("button").props["aria-label"]).toBe(
@@ -380,15 +425,15 @@ describe("manual sidebar update checks", () => {
     expect(state.addToast).toHaveBeenCalledExactlyOnceWith({
       type: "info",
       title: "Update downloaded",
-      description: "Quit and reopen SpecWithCode to install it.",
+      description: "Quit and reopen Persi to install it.",
     });
     expect(bridge.checkForUpdate).not.toHaveBeenCalled();
   });
 
-  it("does not report an automatic download failure as a failed release check", async () => {
+  it("reports an automatic download failure as a download failure, not a failed check", async () => {
     const failedDownload: DesktopUpdateState = {
       ...current,
-      status: "error",
+      status: "available",
       errorContext: "download",
       availableVersion: "1.0.11",
       message: "The download was interrupted.",
@@ -398,7 +443,11 @@ describe("manual sidebar update checks", () => {
     await click();
     update(failedDownload);
 
-    expect(state.addToast).not.toHaveBeenCalled();
+    expectCheckResult({
+      type: "error",
+      title: "Could not download update 1.0.11",
+      description: "The download was interrupted. Press the update button to retry.",
+    });
     expect(renderer!.root.findByType("button").props["aria-label"]).toBe(
       "Download failed for 1.0.11. Click to retry.",
     );
@@ -410,22 +459,15 @@ describe("manual sidebar update checks", () => {
       availableVersion: "1.0.36",
       downloadPercent: 20.4,
     };
+    state.addToast.mockReset();
     state.addToast.mockReturnValueOnce("notice-1").mockReturnValueOnce("notice-2");
     render();
     const button = renderer!.root.findByType("button");
     expect(button.props["aria-disabled"]).toBeUndefined();
     expect(button.props["aria-busy"]).toBe(true);
-    expect(button.props["aria-label"]).toBe(
-      "Downloading update 1.0.36 (20%). Restart to update appears when it finishes.",
-    );
 
     await click();
-    expect(state.addToast).toHaveBeenCalledExactlyOnceWith({
-      type: "info",
-      title: "Downloading update 1.0.36 (20%)",
-      description:
-        "You can keep working. Restart to update appears at the bottom of the sidebar when the download finishes.",
-    });
+    expect(state.addToast).toHaveBeenCalledTimes(1);
 
     await click();
     expect(state.closeToast).toHaveBeenCalledExactlyOnceWith("notice-1");

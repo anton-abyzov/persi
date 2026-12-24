@@ -66,7 +66,7 @@ const otherToolFiles: Record<NativeOtherTool, string> = {
   cursor: "~/.cursor/mcp.json",
   opencode: "opencode.json",
   windsurf: "mcp_config.json",
-  antigravity: "~/.gemini/antigravity/mcp_config.json",
+  antigravity: "~/.gemini/config/mcp_config.json",
 };
 const toolName = (provider: Provider) => (provider === "codex" ? "Codex" : "Claude Code");
 const sourceName = (id: string) => sourceNames[id] ?? "Native configuration";
@@ -228,7 +228,7 @@ export function ConnectionMatrix({
   snapshot: NativeConnectionsSnapshot;
   project?: boolean;
   /**
-   * Shown in a `computer-use` row's details: agents use SpecWithCode's own computer
+   * Shown in a `computer-use` row's details: agents use Persi's own computer
    * use whatever Codex or Claude Code declare, so the note says what it needs.
    */
   computerUseNote?: ReactNode;
@@ -420,7 +420,7 @@ export function ConnectionMatrix({
       glyph: found.state,
       title: `${stateName[found.state]} in ${tool}`,
       text: glyphLabel[found.state],
-      where: `${found.parked ? "Kept aside by SpecWithCode" : "User"} · ${found.transport}`,
+      where: `${found.parked ? "Kept aside by Persi" : "User"} · ${found.transport}`,
       offer: null,
       selectId: found.id,
     };
@@ -563,15 +563,19 @@ export function ConnectionMatrix({
   }
   const locationOf = (c: NativeConnection) => {
     const file = sourceFiles[c.sourceId];
-    // A kept-aside entry lives in SpecWithCode's own state, not in the tool's file.
+    // A kept-aside entry lives in Persi's own state, not in the tool's file.
     if (!file || c.plugin !== undefined || c.parked) return null;
     if (c.provider === "codex") return `${file} [mcp_servers.${c.name}]`;
     if (c.project !== undefined) return `${file} projects.<${c.project}>.mcpServers.${c.name}`;
     if (c.sourceId === "claude-local") return `${file} projects.<this folder>.mcpServers.${c.name}`;
     return `${file} mcpServers.${c.name}`;
   };
-  const otherLocation = (tool: NativeOtherTool, name: string) =>
-    `${otherToolFiles[tool]} ${tool === "opencode" ? "mcp" : "mcpServers"}.${name}`;
+  const otherFile = (tool: NativeOtherTool, id: string) =>
+    id.startsWith("antigravity-legacy:")
+      ? "~/.gemini/antigravity/mcp_config.json"
+      : otherToolFiles[tool];
+  const otherLocation = (tool: NativeOtherTool, name: string, id: string) =>
+    `${otherFile(tool, id)} ${tool === "opencode" ? "mcp" : "mcpServers"}.${name}`;
   /** Edits for one declaration in a user file: off or on, remove, copy to every tool. */
   function manageActions(entry: {
     readonly id: string;
@@ -724,8 +728,8 @@ export function ConnectionMatrix({
         ) : selectedOther ? (
           <p className="text-sm">
             {selectedOther.parked
-              ? `Turned off: SpecWithCode keeps the entry until you turn it on again.`
-              : `Declared in ${otherToolFiles[selectedOther.tool]}.`}
+              ? `Turned off: Persi keeps the entry until you turn it on again.`
+              : `Declared in ${otherFile(selectedOther.tool, selectedOther.id)}.`}
           </p>
         ) : (
           <p className="text-sm">
@@ -742,7 +746,10 @@ export function ConnectionMatrix({
                 ? pluginButton(selectedPlugin)
                 : null
             : selectedOther
-              ? manageActions({ ...selectedOther, native: selectedOther.tool === "opencode" })
+              ? manageActions({
+                  ...selectedOther,
+                  native: selectedOther.tool === "opencode" || selectedOther.tool === "antigravity",
+                })
               : null}
           {selected && !manage && selected.state === "disabled"
             ? enableButton(enableOffer(selected))
@@ -754,7 +761,7 @@ export function ConnectionMatrix({
                   selectedOther.id,
                   selectedOther.parked
                     ? null
-                    : otherLocation(selectedOther.tool, selectedOther.name),
+                    : otherLocation(selectedOther.tool, selectedOther.name, selectedOther.id),
                 )
               : null}
         </div>
@@ -763,7 +770,7 @@ export function ConnectionMatrix({
         ) : null}
         <p className="text-xs text-muted-foreground">
           {tx(
-            "Project trust, account permissions and runtime policy may prevent use. SpecWithCode project grants apply only to SpecWithCode-managed calls.",
+            "Project trust, account permissions and runtime policy may prevent use. Persi project grants apply only to Persi-managed calls.",
           )}
         </p>
       </div>
@@ -829,6 +836,7 @@ export function ConnectionMatrix({
           {tx("Connection limit reached. Results are incomplete.")}
         </p>
       )}
+      {signInBar}
       {names.length === 0 ? (
         <p role="status">
           {issues.length || otherIssues.length || snapshot.truncated
@@ -908,7 +916,6 @@ export function ConnectionMatrix({
               ))}
             </div>
           </div>
-          {signInBar}
           {shownRows.length === 0 ? (
             <div role="status" className="connection-empty">
               {renderRich(tx("No connections match these filters.{button}"), {
@@ -1019,7 +1026,7 @@ export function ConnectionMatrix({
                                     {name === COMPUTER_USE_CONNECTION && computerUseNote ? (
                                       <Hint
                                         inline={false}
-                                        text="Agents in SpecWithCode use the app's own computer use. Open for the permissions it needs."
+                                        text="Agents in Persi use the app's own computer use. Open for the permissions it needs."
                                       />
                                     ) : null}
                                   </th>

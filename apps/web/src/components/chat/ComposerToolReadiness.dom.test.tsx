@@ -110,7 +110,7 @@ it("shows the execution machine's own permissions and lock state from its server
   });
   expect(row("computer-use").getAttribute("data-level")).toBe("restricted");
   expect(row("computer-use").textContent).toContain(
-    "SpecWithCode needs Accessibility on Office Mac",
+    "Persi needs Accessibility on Office Mac",
   );
   // Another Mac than this window: the pane is named, not opened.
   expect(
@@ -176,7 +176,7 @@ it("finds Chrome another connected machine allowed for the execution machine", a
     );
   });
   expect(row("computer-use").textContent).toContain(
-    "The SpecWithCode app is not open on Office Mac",
+    "The Persi app is not open on Office Mac",
   );
   expect(row("chrome").textContent).toContain("Chrome on Desk Mac (Work) has allowed Office Mac");
   expect(row("chrome").getAttribute("data-level")).toBe("unknown");

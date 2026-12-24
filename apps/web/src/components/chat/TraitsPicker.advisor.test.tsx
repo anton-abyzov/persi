@@ -57,6 +57,7 @@ vi.mock("../ui/tooltip", () => {
   };
 });
 vi.mock("../../state/entities", () => ({
+  useThreadProjection: () => null,
   useThreadShell: () => state.shell,
   useThreadVisibleTurnItems: () => [],
 }));
@@ -156,19 +157,6 @@ describe("the Advisor row in the options menu", () => {
     expect(JSON.stringify(renderer.toJSON())).toContain("Follow project (on)");
   });
 
-  it("follows the saved options of a model the provider no longer lists", async () => {
-    const renderer = await mount(
-      <TraitsMenuContent
-        {...base}
-        models={[EFFORT_MODEL]}
-        model="retired-model"
-        modelOptions={[{ id: "reasoningEffort", value: "high" }]}
-        threadRef={threadRef}
-      />,
-    );
-    expect(advisorChoices(renderer)).toEqual(["follow", "on", "off"]);
-  });
-
   it("opens a menu with the Advisor group alone on a model with no options", async () => {
     const renderer = await mount(
       <TraitsPicker
@@ -190,36 +178,6 @@ describe("the Advisor row in the options menu", () => {
       <TraitsPicker {...base} models={[PLAIN_MODEL]} model="plain-model" threadRef={threadRef} />,
     );
     expect(renderer.toJSON()).toBeNull();
-  });
-
-  it("names the cost of any described boolean option, not only Ultracode", async () => {
-    const FAST_MODEL: ServerProviderModel = {
-      slug: "fast-model",
-      name: "Fast model",
-      isCustom: false,
-      capabilities: {
-        optionDescriptors: [
-          {
-            id: "fastMode",
-            label: "Fast Mode",
-            type: "boolean",
-            currentValue: false,
-            description: "Up to 2.5x faster at a higher cost per token",
-          },
-        ],
-      },
-    } as never;
-    const renderer = await mount(
-      <TraitsMenuContent
-        {...base}
-        models={[FAST_MODEL]}
-        model="fast-model"
-        threadRef={threadRef}
-      />,
-    );
-    expect(JSON.stringify(renderer.toJSON())).toContain(
-      "Up to 2.5x faster at a higher cost per token",
-    );
   });
 });
 

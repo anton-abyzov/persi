@@ -12,6 +12,7 @@ import {
 } from "./chat/threadContextDrag";
 import { discardComposerDraft } from "../lib/discardComposerDraft";
 import { requestCustomSnooze } from "./CustomSnoozeDialog";
+import { requestPersonalContinuation } from "./chat/PersonalContinuationDialog";
 import { requestThreadMove } from "./ThreadMoveDialog";
 import {
   readHandoffModeSnapshot,
@@ -160,8 +161,10 @@ import { legacySidebarAssistantLinks, withoutAssistants } from "./LegacySidebar.
 import { LegacySidebarAssistantLinks } from "./LegacySidebarAssistantLinks";
 import { useCopyToClipboard } from "../hooks/useCopyToClipboard";
 import { useLocalStorage } from "../hooks/useLocalStorage";
-import { useNowMinute } from "../hooks/useNowMinute";
+import { useLifecycleNow } from "../hooks/useLifecycleNow";
+import { useUnreachableHosts } from "../studio/unreachableHosts";
 import { threadRunHealth } from "@specweave-studio/client-runtime/state/models";
+import { activeDelegatedParentKeys } from "@specweave-studio/client-runtime/state/thread-status-engine";
 import {
   useEnvironmentIdentities,
   useConnectedEnvironmentIds,
@@ -292,6 +295,8 @@ import { requestChatSettings } from "../studio/chatSettingsRequest";
 import { isScratchProject } from "@specweave-studio/client-runtime/state/projects";
 import {
   deriveProviderEntriesByEnvironment,
+  isProviderInstanceAmbiguous,
+  providerInstanceAccountLabel,
   shouldShowInstanceBadge,
   type ProviderInstanceEntry,
 } from "../providerInstances";
@@ -417,6 +422,21 @@ function WorkingDuration(props: { startedAt: string | null }) {
 
 function terminalProcessLabel(count: number): string {
   return `${count} terminal ${count === 1 ? "process" : "processes"} running`;
+}
+
+/**
+ * The row's provider icon hides from screen readers, so when it carries the
+ * account badge the row's own name says which harness and account it is (1798).
+ */
+function sidebarRowAccountLabel(
+  thread: SidebarThreadSummary,
+  providerEntryByInstanceId: ReadonlyMap<string, ProviderInstanceEntry>,
+): string | null {
+  const stack = resolveThreadProviderStack(thread);
+  const entry = providerEntryByInstanceId.get(stack[stack.length - 1]!) ?? null;
+  return entry !== null && shouldShowInstanceBadge(entry, providerEntryByInstanceId.values())
+    ? providerInstanceAccountLabel(entry)
+    : null;
 }
 
 function SidebarProviderStack(props: {
@@ -560,8 +580,9 @@ function SidebarThreadTooltip({
               iconClassName="size-3 shrink-0 grayscale opacity-60"
             />
             <div className="min-w-0 truncate text-foreground/75">
-              {showInstanceBadge && providerEntry
-                ? `${modelLabel} · ${providerEntry.displayName}`
+              {providerEntry &&
+              isProviderInstanceAmbiguous(providerEntry, providerEntryByInstanceId.values())
+                ? `${modelLabel} · ${providerInstanceAccountLabel(providerEntry)}`
                 : modelLabel}
             </div>
           </div>
@@ -1145,6 +1166,7 @@ const dropVerbBadge: Record<SidebarDropVerb, ReactNode> = {
 
 const SidebarThreadRow = memo(function SidebarThreadRow(props: {
   thread: SidebarThreadSummary;
+  hasActiveDelegatedWork?: boolean;
   variant: "card" | "slim";
   // Settled rows un-settle, snoozed rows wake, and cards settle.
   variantAction: SidebarSweepAction;
@@ -1304,13 +1326,14 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: {
   // Same semantics as the legacy sidebar (never-visited counts as read):
   // switching sidebars must not light up every historical thread as unread.
   const isUnread = hasUnseenCompletion({ ...thread, lastVisitedAt });
-  const status = resolveSidebarThreadStatus(thread);
-  const nowMinute = useNowMinute();
+  const nowMs = useLifecycleNow(thread);
+  const status = resolveSidebarThreadStatus(thread, {
+    hasActiveDelegatedWork: props.hasActiveDelegatedWork,
+    nowMs,
+  });
   // A turn that has gone quiet for longer than its work explains: shown so a
   // stuck thread does not read "Working" for hours.
-  const runStalled =
-    status === "working" &&
-    threadRunHealth(thread, Date.parse(`${nowMinute}:00Z`))?.state === "stalled";
+  const runStalled = status === "working" && threadRunHealth(thread, nowMs)?.state === "stalled";
   const isInFlight =
     status === "working" || status === "waiting" || status === "approval" || status === "input";
   // A woken thread reappears at its original position (the sort is
@@ -1387,19 +1410,31 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: {
                     icon: "failed" as const,
                     className: "text-error-foreground",
                   }
-                : isWoke
+                : status === "stopped"
                   ? {
-                      label: "Woke",
-                      icon: "woke" as const,
-                      className: "text-warning-foreground",
+                      label: "Stopped",
+                      icon: null,
+                      className: "text-muted-foreground",
                     }
-                  : isUnread
+                  : status === "unknown"
                     ? {
-                        label: "Done",
-                        icon: "done" as const,
-                        className: "text-success-foreground",
+                        label: "Unknown",
+                        icon: null,
+                        className: "text-warning-foreground",
                       }
-                    : null;
+                    : isWoke
+                      ? {
+                          label: "Woke",
+                          icon: "woke" as const,
+                          className: "text-warning-foreground",
+                        }
+                      : isUnread
+                        ? {
+                            label: "Done",
+                            icon: "done" as const,
+                            className: "text-success-foreground",
+                          }
+                        : null;
   const isWokeStatus = topStatus?.icon === "woke";
 
   const branchMismatch = resolveLocalCheckoutBranchMismatch({
@@ -1700,6 +1735,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: {
     statusLabel: topStatus?.label ?? null,
     projectDisplayName: props.projectDisplayName,
     isActive: props.isActive,
+    accountLabel: sidebarRowAccountLabel(thread, props.providerEntryByInstanceId),
   });
 
   const title =
@@ -2288,6 +2324,7 @@ const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props: {
     statusLabel: null,
     projectDisplayName: props.projectDisplayName,
     isActive: props.isRouteActive,
+    accountLabel: sidebarRowAccountLabel(thread, props.providerEntryByInstanceId),
   });
   const threadRef = useMemo(
     () => scopeThreadRef(thread.environmentId, thread.id),
@@ -2424,7 +2461,7 @@ const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props: {
 export default function Sidebar() {
   const catalogProjects = useProjects();
   const allProjects = useSidebarProjects(catalogProjects);
-  // A hidden personal assistant (Settings → General) and its chats are left out
+  // A hidden personal assistant (Settings → Persi) and its chats are left out
   // of the lists, including the unscoped inbox.
   const aideEnabled = useAideEnabled();
   const projects = useMemo(
@@ -2432,7 +2469,26 @@ export default function Sidebar() {
     [allProjects, aideEnabled],
   );
   const projectOrder = useUiStateStore((store) => store.projectOrder);
+  const unreachableHosts = useUnreachableHosts();
+  const coordinatorIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const project of catalogProjects) {
+      const id = project.workspaceSettings?.coordinatorThreadId;
+      if (id) ids.add(id);
+    }
+    return ids;
+  }, [catalogProjects]);
   const allThreads = useThreadShells();
+  const nowMs = useLifecycleNow(allThreads);
+  const activeDelegatedParents = useMemo(
+    () =>
+      activeDelegatedParentKeys(allThreads, {
+        coordinatorIds,
+        unreachable: unreachableHosts,
+        nowMs: Number.isFinite(nowMs) ? nowMs : undefined,
+      }),
+    [allThreads, coordinatorIds, unreachableHosts, nowMs],
+  );
   const threads = useMemo(
     () => threadsVisibleWithAide(allThreads, catalogProjects, aideEnabled),
     [allThreads, catalogProjects, aideEnabled],
@@ -2642,7 +2698,6 @@ export default function Sidebar() {
     [projectGroups],
   );
 
-  const nowMinute = useNowMinute();
   const changeRequestSnapshotByKey = useAtomValue(threadChangeRequestSnapshotsAtom);
   // Snooze wake times are second-precise, so classifying with the quantized
   // minute would hold a woken thread on the shelf for up to a minute. The
@@ -2886,6 +2941,7 @@ export default function Sidebar() {
     // the shelf for the rest of the minute. snoozeWakeTick re-runs this
     // memo exactly at the next wake boundary.
     void snoozeWakeTick;
+    void nowMs;
     const preciseNow = new Date().toISOString();
     // Subagent child threads live in the parent's Agents surface, not the
     // sidebar roster (v2 models them as real threads with lineage).
@@ -2990,7 +3046,7 @@ export default function Sidebar() {
       snoozeNow: preciseNow,
     };
   }, [
-    nowMinute,
+    nowMs,
     optimisticDrop,
     scopedProjectKeys,
     serverConfigs,
@@ -5014,6 +5070,9 @@ export default function Sidebar() {
               });
             return;
           }
+          case "continue-personal":
+            requestPersonalContinuation(threadRef);
+            return;
           case "hand-off":
             requestHandOffThread(threadRef);
             return;
@@ -5602,6 +5661,7 @@ export default function Sidebar() {
                             // sortable wrapper keeps its identity during a drag.
                             key={`${threadKey}:${rowVariant}`}
                             thread={thread}
+                            hasActiveDelegatedWork={activeDelegatedParents.has(threadKey)}
                             plan={sidebarPlans.get(threadKey) ?? null}
                             variant={rowVariant}
                             // Snoozed rows wake, settled rows un-settle, and cards settle.

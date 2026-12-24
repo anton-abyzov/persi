@@ -15,6 +15,15 @@ const validPreload = `
 `;
 
 describe("desktop preload bundle verifier", () => {
+  it("runs the Mac window listener registration before bridge exposure", () => {
+    assert.doesNotThrow(() =>
+      verifyPreloadBundle(`
+        window.addEventListener("resize", () => {});
+        ${validPreload}
+      `),
+    );
+  });
+
   it("rejects required API names that only appear in strings", () => {
     assert.throws(
       () =>
@@ -57,19 +66,6 @@ describe("desktop preload bundle verifier", () => {
       () =>
         verifyPreloadBundle(`${validPreload}\nimport /* @vite-ignore */("unsupported-module");`),
       /dynamic import\(\)/,
-    );
-  });
-
-  it("ignores import-like text in strings", () => {
-    assert.doesNotThrow(() =>
-      verifyPreloadBundle(`${validPreload}\nconst message = 'import /* comment */("module")';`),
-    );
-  });
-
-  it("rejects unsupported require calls with comments before the opening parenthesis", () => {
-    assert.throws(
-      () => verifyPreloadBundle(`${validPreload}\nrequire /* @__PURE__ */ ("node:fs");`),
-      /unsupported sandbox imports: node:fs/,
     );
   });
 

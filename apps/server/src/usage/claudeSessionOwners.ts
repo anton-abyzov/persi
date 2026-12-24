@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
  * Claude Code (2.1.322 and later) opens every session file with a line
  * `{"type":"session-owner","accountUuid":…,"sessionId":…}`. That names the
  * account of every record in the session at any age, where sign-in spans and
- * limit readings only reach back to when SpecWithCode started watching.
+ * limit readings only reach back to when Persi started watching.
  *
  * The owner is an opaque account id. Which account key it is gets learned two
  * ways: from the `oauthAccount` of the signed-in home (`.claude.json`), when
@@ -155,6 +155,17 @@ export function signedInOwnerOf(raw: string): { owner: string; email: string } |
   if (typeof accountUuid !== "string" || accountUuid.trim() === "") return null;
   if (typeof emailAddress !== "string" || emailAddress.trim() === "") return null;
   return { owner: ownerHash(accountUuid), email: emailAddress.trim().toLowerCase() };
+}
+
+/** A stale home during a sign-in switch must not bind the new account to the old owner. */
+export function observeSignedInOwner(
+  state: SessionOwnerState,
+  account: ReturnType<typeof signedInOwnerOf>,
+  email: string | undefined,
+  accountKey: string,
+): boolean {
+  if (account === null || account.email !== email?.trim().toLowerCase()) return false;
+  return learnSignedInOwner(state, account.owner, accountKey);
 }
 
 const FILE_VERSION = 1;

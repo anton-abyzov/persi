@@ -69,6 +69,10 @@ import {
 import * as ProjectService from "./ProjectService.ts";
 import { CHAT_FOLDER_REFUSAL, isScratchWorkspaceRoot } from "./scratchProject.ts";
 import * as ServerConfig from "../config.ts";
+import * as GitWorkflow from "../git/GitWorkflowService.ts";
+import { recordStayingWorktreeOrigins } from "./ProjectFolderOwnerRecords.ts";
+import * as Settings from "../serverSettings.ts";
+import { managedWorktreesDirectories } from "../worktreesDirectory.ts";
 import * as RepositoryIdentityResolver from "./RepositoryIdentityResolver.ts";
 
 export interface ProjectFolderChangeInput {
@@ -97,6 +101,7 @@ export class ProjectFolderService extends Context.Service<
     readonly check: (input: {
       readonly projectId: ProjectId;
       readonly workspaceRoot: string;
+      readonly healthOnly?: boolean;
       readonly approvalRequestId?: RuntimeRequestId;
     }) => Effect.Effect<ProjectFolderCheck, ProjectFolderCheckError>;
     /** Stops the listed threads that still keep the folder from changing. */
@@ -119,6 +124,12 @@ export class ProjectFolderService extends Context.Service<
       readonly commandId: CommandId;
       readonly projectId: ProjectId;
     }) => Effect.Effect<Project, ProjectService.ProjectServiceError>;
+    /**
+     * After the app moved a folderless project's workspace to `~/Persi` (1729): copies
+     * its threads' Claude transcripts to the new folder and releases agent processes
+     * still in the old one. Safe to repeat; returns the transcripts copied.
+     */
+    readonly relocateManagedThreads: (projectId: ProjectId) => Effect.Effect<number>;
   }
 >()("specweave-studio/project/ProjectFolderService") {}
 
@@ -282,6 +293,22 @@ export const make = Effect.gen(function* () {
       : Option.none<ProjectStore.ProjectStoreV2["Service"]>();
 
   const serverConfig = yield* Effect.serviceOption(ServerConfig.ServerConfig);
+  // Checks a branch in the old folder for owner records; without it that case is skipped.
+  const gitWorkflow = yield* Effect.serviceOption(GitWorkflow.GitWorkflowService);
+  // Where Persi keeps threads' own worktrees; owner records go only there.
+  const serverSettings = yield* Effect.serviceOption(Settings.ServerSettingsService);
+  const managedWorktreeRoots = Effect.gen(function* () {
+    const worktreesDir = Option.isNone(serverConfig) ? undefined : serverConfig.value.worktreesDir;
+    if (typeof worktreesDir !== "string") return [] as ReadonlyArray<string>;
+    const settings = Option.isNone(serverSettings)
+      ? null
+      : yield* serverSettings.value.getSettings.pipe(Effect.orElseSucceed(() => null));
+    return managedWorktreesDirectories(
+      settings ?? { worktreesDirectory: "", previousWorktreesDirectories: [] },
+      worktreesDir,
+      path,
+    );
+  });
 
   const checkFailure = (message: string) => new ProjectFolderCheckError({ message });
 
@@ -598,7 +625,10 @@ export const make = Effect.gen(function* () {
         refusal = { reason: "folder_protected", detail: CHAT_FOLDER_REFUSAL };
       // Only a folder the project may use is read further.
       const usable = normalized.exists && refusal === undefined;
-      const shells = yield* projectThreads(project.id);
+      // A routine page read needs only the current folder's health and layout.
+      // A stale client naming a different root still gets the full move checks.
+      const healthOnly = unchanged && input.healthOnly === true;
+      const shells = healthOnly ? [] : yield* projectThreads(project.id);
       const owner =
         unchanged || !usable
           ? Option.none<Project>()
@@ -611,8 +641,12 @@ export const make = Effect.gen(function* () {
         conflictingProject === null ? 0 : (yield* projectThreads(conflictingProject.id)).length;
       const [current, target] = yield* Effect.all([
         // The app folder is not a repository, and may not exist yet.
-        noFolder ? Effect.succeed({ key: null, error: null }) : repositoryOf(currentRoot),
-        usable ? repositoryOf(normalized.root) : Effect.succeed({ key: null, error: null }),
+        noFolder || healthOnly
+          ? Effect.succeed({ key: null, error: null })
+          : repositoryOf(currentRoot),
+        usable && !healthOnly
+          ? repositoryOf(normalized.root)
+          : Effect.succeed({ key: null, error: null }),
       ]);
       const currentRepository = current.key;
       const targetRepository = target.key;
@@ -950,6 +984,22 @@ export const make = Effect.gen(function* () {
             }),
           ),
         );
+    // Restore can no longer find the old folder through the project: a thread
+    // left in its own worktree records the repository the folder came from.
+    yield* recordStayingWorktreeOrigins({
+      threads: latest.filter((thread) => !moves(thread)),
+      previousRoot,
+      managedRoots: yield* managedWorktreeRoots,
+      hasBranch: Option.isNone(gitWorkflow)
+        ? null
+        : (repository, branch) =>
+            gitWorkflow.value
+              .hasCommit({ cwd: repository, refName: `refs/heads/${branch}` })
+              .pipe(Effect.orElseSucceed(() => false)),
+    }).pipe(
+      Effect.provideService(FileSystem.FileSystem, fs),
+      Effect.provideService(Path.Path, path),
+    );
     const relocatedSessions = yield* relocateSessions(
       shells.flatMap((thread) => {
         if (keptIds.has(thread.id)) return [];
@@ -1149,7 +1199,7 @@ export const make = Effect.gen(function* () {
           failed.push({
             id: thread.id,
             title: thread.title,
-            message: `"${thread.title}" may still have processes running that Stop could not end. Press Stop again to retry; if it keeps failing, restart SpecWithCode on that machine.`,
+            message: `"${thread.title}" may still have processes running that Stop could not end. Press Stop again to retry; if it keeps failing, restart Persi on that machine.`,
           });
         } else if (stopTeardownPending(thread.id)) {
           // An earlier Stop is still ending its processes: not stopped until it confirms.
@@ -1238,7 +1288,24 @@ export const make = Effect.gen(function* () {
     return detached;
   });
 
-  return ProjectFolderService.of({ check, stop, change, detach });
+  const relocateManagedThreads: ProjectFolderService["Service"]["relocateManagedThreads"] = (
+    projectId,
+  ) =>
+    Effect.gen(function* () {
+      if (Option.isNone(serverConfig)) return 0;
+      const project = yield* projects.getById(projectId).pipe(Effect.map(Option.getOrNull));
+      // Only a project that still has no folder runs in its managed workspace.
+      if (project === null || project.workspaceRoot !== null) return 0;
+      const cwd = managedProjectWorkspace(serverConfig.value.baseDir, projectId);
+      const threads = yield* projectThreads(projectId);
+      return yield* relocateSessions(
+        threads
+          .filter((thread) => thread.worktreePath === null)
+          .map((thread) => ({ threadId: thread.id, cwd })),
+      );
+    }).pipe(Effect.orElseSucceed(() => 0));
+
+  return ProjectFolderService.of({ check, stop, change, detach, relocateManagedThreads });
 });
 
 export const layer = Layer.effect(ProjectFolderService, make);

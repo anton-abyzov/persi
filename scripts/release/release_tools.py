@@ -34,10 +34,15 @@ import sys
 import tempfile
 
 SEMVER = re.compile(r'(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)')
+BUMP_SUBJECT = re.compile(r'Prepare (?:Persi|SpecWithCode) %s release' % SEMVER.pattern)
 GOOGLE_KEYS = ('STUDIO_GOOGLE_OAUTH_CLIENT_ID', 'STUDIO_GOOGLE_OAUTH_CLIENT_SECRET')
 # One repository, developed and released in public, as release.sh: RELEASE_PRIVATE_REPO and
 # RELEASE_PUBLIC_REPO set apart bring back the mirror's name mapping in the public notes.
-PUBLIC_REPO = os.environ.get('RELEASE_PUBLIC_REPO') or 'anton-abyzov/specwithcode'
+# A workflow run uses the name it runs under, before and after the rename to anton-abyzov/persi.
+PRODUCT_REPOS = ('anton-abyzov/persi', 'anton-abyzov/specwithcode')
+PRODUCT_REPO = (os.environ.get('GITHUB_REPOSITORY')
+                if os.environ.get('GITHUB_REPOSITORY') in PRODUCT_REPOS else PRODUCT_REPOS[0])
+PUBLIC_REPO = os.environ.get('RELEASE_PUBLIC_REPO') or PRODUCT_REPO
 PRIVATE_REPO = os.environ.get('RELEASE_PRIVATE_REPO') or PUBLIC_REPO
 # The shapes scripts/public-mirror/publish.mjs refuses (BUILT_IN_DENY), written generally so
 # this file can itself be mirrored: home folders, private LAN addresses, Mac host names and
@@ -252,7 +257,7 @@ def google_copy(source, target):
 # ---------------------------------------------------------------- release notes
 
 def notes(repo, to, release, base=None):
-    lines = ['## SpecWithCode %s' % release, '']
+    lines = ['## Persi %s' % release, '']
     if base:
         log = subprocess.run(['git', '-C', str(repo), 'log', '--no-merges', '--format=%s', '%s..%s' % (base, to)],
                              capture_output=True, text=True, env=dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull))
@@ -262,7 +267,7 @@ def notes(repo, to, release, base=None):
     else:
         subjects = []
     for subject in subjects:
-        if subject.startswith('Prepare SpecWithCode ') or not subject.strip():
+        if not subject.strip() or BUMP_SUBJECT.fullmatch(subject):
             continue
         # A subject the public notes check would refuse stays out of the draft: a release cut by a
         # workflow has nobody to edit notes.md, and the commit keeps its own subject in the log.
@@ -277,12 +282,12 @@ def notes(repo, to, release, base=None):
 VERIFY_NOTES = [
     '### Verify your download',
     '',
-    '- macOS: signed with an Apple Developer ID and notarized (`spctl -a -vv /Applications/SpecWithCode.app`).',
-    '- Windows: signed by EasyChamp, Inc. with Azure Trusted Signing (`Get-AuthenticodeSignature .\\SpecWithCode-<version>-x64.exe`).',
+    '- macOS: signed with an Apple Developer ID and notarized (`spctl -a -vv /Applications/Persi.app`).',
+    '- Windows: signed by EasyChamp, Inc. with Azure Trusted Signing (`Get-AuthenticodeSignature .\\Persi-<version>-x64.exe`).',
     '- Linux: each AppImage and .deb has a GPG signature (`.asc`) by `specwithcode-release-key.asc`.',
-    '- Every file: SHA-256 in `SHA256SUMS` (macOS, CLI) and `SHA256SUMS-windows-linux` (signed, `.asc`), and a build provenance attestation (`gh attestation verify <file> --repo anton-abyzov/specwithcode`).',
+    '- Every file: SHA-256 in `SHA256SUMS` (macOS, CLI) and `SHA256SUMS-windows-linux` (signed, `.asc`), and a build provenance attestation (`gh attestation verify <file> --owner anton-abyzov`).',
     '',
-    'Steps: https://github.com/anton-abyzov/specwithcode/blob/main/docs/user/install.md#verify-a-download',
+    'Steps: https://github.com/anton-abyzov/persi/blob/main/docs/user/install.md#verify-a-download',
 ]
 
 

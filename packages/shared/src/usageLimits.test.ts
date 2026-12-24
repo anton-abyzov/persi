@@ -18,11 +18,10 @@ import {
   collectLimitNotices,
   collectLimitPools,
   collectUnreportedLimitAccounts,
+  reportedSubscriptionKeys,
   describeLimitAccount,
   displayLimitWindows,
   elapsedShare,
-  formatResetsIn,
-  limitsNotice,
   paceOf,
   providersWithLimits,
   remainingPercent,
@@ -63,40 +62,6 @@ describe("pace", () => {
     expect(paceOf(window, now)).toBe("under");
     expect(paceOf({ ...window, usedPercent: 62 }, now)).toBe("on");
     expect(paceOf({ ...window, usedPercent: 80 }, now)).toBe("ahead");
-  });
-
-  it("has no pace without a reset or a duration", () => {
-    expect(paceOf({ ...window, resetsAt: undefined }, now)).toBeNull();
-    expect(paceOf({ ...window, windowDurationMins: undefined }, now)).toBeNull();
-    expect(formatResetsIn({ ...window, resetsAt: undefined }, now)).toBeNull();
-  });
-
-  it("phrases the reset as a countdown", () => {
-    expect(formatResetsIn(window, now)).toBe("resets in 2h 0m");
-    expect(formatResetsIn({ ...window, resetsAt: "2026-09-06T15:30:00.000Z" }, now)).toBe(
-      "resets in 3d 3h",
-    );
-    expect(formatResetsIn({ ...window, resetsAt: "2026-09-03T11:00:00.000Z" }, now)).toBe(
-      "resets now",
-    );
-  });
-});
-
-describe("limitsNotice", () => {
-  it("explains empty bars and passes provider messages through", () => {
-    const checkedAt = "2026-09-03T11:00:00.000Z";
-    expect(limitsNotice({ checkedAt, windows: [window] })).toBeNull();
-    expect(limitsNotice({ checkedAt, windows: [] })).toBe("No limits reported.");
-    expect(limitsNotice({ checkedAt, windows: [], unavailable: { reason: "unsupported" } })).toBe(
-      "This account has no subscription limits.",
-    );
-    expect(
-      limitsNotice({
-        checkedAt,
-        windows: [],
-        unavailable: { reason: "probeFailed", message: "Codex timed out." },
-      }),
-    ).toBe("Codex timed out.");
   });
 });
 
@@ -586,6 +551,31 @@ describe("pools", () => {
     expect(accounts[0]?.displayName).toBe("claude-team-seat");
   });
 
+  it.each(["127.0.0.1-8317", "localhost", "127.0.0.1", "1", "1-8317"])(
+    "keeps anonymous seats on separate loopback hubs distinct (%s)",
+    (slug) => {
+      const hub = {
+        ...source,
+        id: UsageLimitSourceId.make("cliproxy-" + slug),
+        accounts: [
+          { id: "account.json", driver: claude, usageLimits: { checkedAt, windows: [window] } },
+        ],
+      };
+      const accounts = collectLimitAccounts(
+        new Map(
+          ["a", "b"].map(
+            (id) =>
+              [
+                EnvironmentId.make(id),
+                { ...laptop, serverConfig: { usageLimitSources: [hub] } },
+              ] as const,
+          ),
+        ),
+      );
+      expect(new Set(accounts.map((account) => account.key)).size).toBe(2);
+    },
+  );
+
   it("pools windows by id across accounts and orders resets by when they land", () => {
     const input = new Map([
       [
@@ -1070,6 +1060,39 @@ describe("collectUnreportedLimitAccounts", () => {
       },
     ],
   ]);
+
+  it("keeps API billing visible alongside a subscription using the same email", () => {
+    const accounts = collectLimitAccounts(presentations).map((account) => ({
+      ...account,
+      email: console.auth.email,
+    }));
+    const { usageLimits: _limits, ...withoutReading } = console;
+    for (const api of [
+      console,
+      withoutReading,
+      {
+        ...console,
+        usageLimits: { checkedAt, windows: [], unavailable: { reason: "probeFailed" as const } },
+      },
+    ]) {
+      const input = new Map([
+        [
+          EnvironmentId.make("desk"),
+          { entry: { target: { label: "Desk" } }, serverConfig: { providers: [api] } },
+        ],
+      ]);
+      for (const drivers of ["subscription", "all"] as const) {
+        const rows = collectUnreportedLimitAccounts(input, accounts, { drivers });
+        expect(rows).toContainEqual(
+          expect.objectContaining({ reason: "apiBilling", email: console.auth.email }),
+        );
+        expect(reportedSubscriptionKeys([], rows).size).toBe(0);
+        expect(
+          reportedSubscriptionKeys(accounts, rows).has("claudeAgent:console@example.com"),
+        ).toBe(true);
+      }
+    }
+  });
 
   it("keeps every subscription agent that cannot pool, with where it is and why", () => {
     const accounts = collectLimitAccounts(presentations);

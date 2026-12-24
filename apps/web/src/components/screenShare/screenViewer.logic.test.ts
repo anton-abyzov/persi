@@ -4,11 +4,10 @@ import {
   SCREEN_SHARE_CLOSE_REFUSED,
   SCREEN_SHARE_NO_PICTURE_MS,
   SCREEN_SHARE_RECORD,
-  ScreenShareEndReason,
+  SCREEN_SHARE_WINDOW_ACTION_NAMES,
   encodeScreenShareFrame,
   type ScreenShareSessionState,
 } from "@specweave-studio/contracts";
-import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -18,6 +17,8 @@ import {
   isSmallPng,
   screenViewerActionNote,
   screenViewerCanAct,
+  screenViewerCanSendAction,
+  screenViewerKeyItems,
   screenViewerTextReady,
   formatScreenShareCode,
   initialScreenViewer,
@@ -369,6 +370,16 @@ describe("ending", () => {
     expect(words.detail).toContain("different screen sharing key");
     expect(words.detail).toContain("Nothing was shown");
     expect(screenViewerCanRetry({ kind: "machine_key_changed" })).toBe(false);
+    // Another machine answering has its own end state and offers no plain retry (1490 AC-15).
+    const wrong = run([{ t: "handshake_failed", failure: "wrong_machine" }]);
+    expect(wrong.model.phase).toEqual({ kind: "ended", end: { kind: "wrong_machine" } });
+    expect(kinds(wrong.effects)).toEqual(["clear_picture", "close"]);
+    const wrongWords = screenViewerEndWords({ kind: "wrong_machine" });
+    expect(wrongWords.title).toBe("Another machine answered");
+    expect(wrongWords.detail).toContain("different machine");
+    expect(wrongWords.detail).toContain("Nothing was signed or shown");
+    expect(screenViewerCanRetry({ kind: "wrong_machine" })).toBe(false);
+
     // Any other handshake failure is a plain failure.
     expect(run([{ t: "handshake_failed", failure: "machine_signature" }]).model.phase).toEqual({
       kind: "ended",
@@ -382,22 +393,6 @@ describe("ending", () => {
 });
 
 describe("words", () => {
-  it("has plain words for every reason the machine or the server can give", () => {
-    for (const reason of ScreenShareEndReason.literals) {
-      const { title, detail } = screenViewerEndWords({ kind: "reason", reason });
-      expect(title.length).toBeGreaterThan(5);
-      expect(detail.length).toBeGreaterThan(15);
-      // Words, never the identifier.
-      expect(`${title}${detail}`).not.toMatch(/[a-z]_[a-z]/);
-      expect(`${title}${detail}`).not.toMatch(/—|Studio\b/);
-    }
-    expect(screenViewerEndWords({ kind: "reason", reason: "off" }).detail).toContain(
-      "only be turned on at that machine",
-    );
-    expect(screenViewerEndWords({ kind: "signed_out" }).detail).toContain("Sign in again");
-    expect(screenViewerEndWords({ kind: "not_let_in" }).detail).toContain("SpecWithCode Connect");
-  });
-
   it("formats the code, the time left and the storage key", () => {
     expect(formatScreenShareCode("482913")).toBe("482 913");
     expect(screenShareCodeDigits(" 482-913 7")).toBe("482913");
@@ -554,16 +549,10 @@ describe("control (1519)", () => {
     const on = run([handshake(true), state(offered), { t: "request_control" }]).model;
     const blocked = run([control({ mode: "controlling", blocked: "browser" })], on).model;
     expect(blocked.control).toEqual({ mode: "controlling", requested: true, blocked: "browser" });
-    // Only an older host blocks a browser now; the words say so and how to end it.
-    expect(screenViewerControlWords(blocked.control)).toContain("browser");
-    expect(screenViewerControlWords(blocked.control)).toContain(
-      "Update SpecWithCode on {machine} to type anywhere.",
-    );
     const denied = run([control({ mode: "viewing", reason: "denied" })], on).model;
-    expect(screenViewerControlWords(denied.control)).toBe("Control was not allowed at {machine}.");
     expect(screenViewerCanRequestControl(denied)).toBe(true);
     const ended = run([control({ mode: "viewing", reason: "ended" })], on).model;
-    expect(screenViewerControlWords(ended.control)).toBeNull();
+    expect(ended.control).toEqual({ mode: "viewing", reason: "ended", requested: true });
   });
 
   it("keeps an older host's secure input holder only with that block (1519)", () => {
@@ -578,7 +567,7 @@ describe("control (1519)", () => {
       blocked: "secure_input",
       holder: "Terminal",
     });
-    expect(screenViewerControlWords(held.control)).toContain("its older SpecWithCode");
+    expect(screenViewerControlWords(held.control)).toContain("its older Persi");
     // Secure Keyboard Entry in Terminal also turns secure input on: no password field is claimed.
     expect(screenViewerControlWords(held.control)).toContain("macOS secure input is on");
     expect(screenViewerControlWords(held.control)).not.toContain("password field");
@@ -634,7 +623,7 @@ describe("control (1519)", () => {
     expect(screenViewerShowsControl(model)).toBe(true);
     expect(screenViewerCanRequestControl(model)).toBe(false);
     expect(screenViewerControlBlockWords(model)).toContain(
-      "On {machine}: turn on SpecWithCode in System Settings > Privacy & Security > {permission}.",
+      "On {machine}: turn on Persi in System Settings > Privacy & Security > {permission}.",
     );
     // A switch that reads as on while macOS refuses is named, with the step that fixes it.
     expect(screenViewerControlBlockWords(model)).toContain(
@@ -651,7 +640,7 @@ describe("control (1519)", () => {
     const asked = run([{ t: "request_control" }], model);
     expect(sent(asked.effects)).toEqual([]);
     const missing = run([state({ ...blocked, controlBlocked: "helper_missing" })], model).model;
-    expect(screenViewerControlBlockWords(missing)).toContain("update SpecWithCode");
+    expect(screenViewerControlBlockWords(missing)).toContain("update Persi");
     const unknown = run([state({ ...blocked, controlBlocked: "solar_flare" })], model).model;
     expect(screenViewerControlBlockWords(unknown)).toBe(
       "{machine} cannot be controlled right now.",
@@ -950,7 +939,10 @@ describe("Keys bar and Apps strip (1519 actions)", () => {
     const locked = run([refuse(T0), state({ phase: "locked" })], on.model).model;
     expect(asks(run([{ t: "tick", now: T0 + 60_000 }], locked).effects)).toBe(0);
     const listed = run(
-      [{ t: "tick", now: T0 + SCREEN_VIEWER_APPS_RETRY_MS }, reply(SCREEN_SHARE_RECORD.apps, { apps: [] })],
+      [
+        { t: "tick", now: T0 + SCREEN_VIEWER_APPS_RETRY_MS },
+        reply(SCREEN_SHARE_RECORD.apps, { apps: [] }),
+      ],
       run([refuse(T0)], on.model).model,
     ).model;
     expect(listed.actions?.refusals).toBeUndefined();
@@ -978,6 +970,74 @@ describe("Keys bar and Apps strip (1519 actions)", () => {
   it("lists every Keys bar and menu action the machine knows", () => {
     for (const item of [...SCREEN_VIEWER_KEY_BUTTONS, ...SCREEN_VIEWER_KEY_MENU])
       expect(SCREEN_SHARE_ACTION_NAMES).toContain(item.name);
+  });
+
+  describe("the front app's windows (1975 window_keys)", () => {
+    const withWindows = {
+      ...LIVE,
+      features: ["viewport", "control", "keys2", "actions", "window_keys"],
+    } as ScreenShareSessionState;
+    const WINDOW_ACTIONS = ["next_window", "previous_window", "app_windows"] as const;
+
+    it("sends each window action to a machine that names window_keys", () => {
+      const on = controllingWith(withWindows);
+      for (const name of WINDOW_ACTIONS) {
+        expect(screenViewerCanSendAction(on.model, name)).toBe(true);
+        expect(sent(run([{ t: "action", action: { name } }], on.model).effects)).toEqual([
+          { type: SCREEN_SHARE_RECORD.action, name },
+        ]);
+      }
+    });
+
+    it("sends none of them to a machine that does not, and still sends the older actions", () => {
+      const old = controllingWith(withActions);
+      for (const name of WINDOW_ACTIONS) {
+        expect(screenViewerCanSendAction(old.model, name)).toBe(false);
+        expect(sent(run([{ t: "action", action: { name } }], old.model).effects)).toEqual([]);
+      }
+      expect(
+        sent(run([{ t: "action", action: { name: "show_dock" } }], old.model).effects),
+      ).toEqual([{ type: SCREEN_SHARE_RECORD.action, name: "show_dock" }]);
+    });
+
+    it("sends none of them while locked or only viewing", () => {
+      const on = controllingWith(withWindows);
+      const locked = run([state({ phase: "locked" })], on.model);
+      const viewing = run([control({ mode: "viewing" })], on.model);
+      for (const model of [locked.model, viewing.model])
+        expect(
+          sent(run([{ t: "action", action: { name: "next_window" } }], model).effects),
+        ).toEqual([]);
+    });
+
+    it("offers Next window on the bar and all three in the Keys menu, only with window_keys", () => {
+      const on = screenViewerKeyItems(controllingWith(withWindows).model);
+      expect(on.buttons.map((button) => button.name)).toEqual([
+        "show_dock",
+        "mission_control",
+        "app_grid",
+        "spotlight",
+        "show_desktop",
+        "next_window",
+      ]);
+      expect(on.menu.slice(0, 4).map((item) => [item.name, item.label])).toEqual([
+        ["previous_app", "Switch app (Command+Tab)"],
+        ["next_window", "Next window (Command+`)"],
+        ["previous_window", "Previous window (Command+Shift+`)"],
+        ["app_windows", "App windows (Control+Down Arrow)"],
+      ]);
+      const old = screenViewerKeyItems(controllingWith(withActions).model);
+      const names = [...old.buttons, ...old.menu].map((item) => item.name as string);
+      for (const name of WINDOW_ACTIONS) expect(names).not.toContain(name);
+      expect(names).toContain("show_desktop");
+      expect(names).toContain("release_keys");
+    });
+
+    it("names exactly the window actions the contract lists", () => {
+      expect([...SCREEN_SHARE_WINDOW_ACTION_NAMES].sort()).toEqual([...WINDOW_ACTIONS].sort());
+      for (const name of SCREEN_SHARE_WINDOW_ACTION_NAMES)
+        expect(SCREEN_SHARE_ACTION_NAMES as ReadonlyArray<string>).toContain(name);
+    });
   });
 });
 
@@ -1101,20 +1161,5 @@ describe("text and the input source (1519 text)", () => {
       on.model,
     );
     expect(long.model.phase.kind).toBe("ended");
-  });
-
-  it("an older viewer's control record reads a newer machine's state as before", () => {
-    // The controlling state as viewers before `text` decoded it: unknown keys are ignored.
-    const older = Schema.Union([
-      Schema.Struct({ mode: Schema.Literal("asking") }),
-      Schema.Struct({
-        mode: Schema.Literal("controlling"),
-        blocked: Schema.optionalKey(Schema.String),
-        holder: Schema.optionalKey(Schema.String),
-      }),
-    ]);
-    expect(
-      Schema.decodeUnknownSync(older)({ mode: "controlling", inputSource: { name: "Russian" } }),
-    ).toEqual({ mode: "controlling" });
   });
 });

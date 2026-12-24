@@ -71,26 +71,6 @@ describe("settings scope notice projects", () => {
     expect(archived).toEqual([]);
   });
 
-  it("lists Persi first, as itself", () => {
-    const aide = group(
-      "aide",
-      "Persi",
-      [member("aide", "/assistants/aide", laptop, { kind: "personal" })],
-      { kind: "personal" },
-    );
-    const { listed } = settingsScopeNoticeProjects([...groups, aide], scratchRootFor, undefined);
-    expect(listed.map((entry) => entry.label)).toEqual(["Persi", "App", "Check"]);
-    expect(listed[0]?.detail).toBe("Personal assistant");
-  });
-
-  it("does not count a No project member as a checkout", () => {
-    const mixed = group("mixed", "Mixed", [
-      member("m", "/work/mixed"),
-      member("s3", "/srv/.studio/scratch", server),
-    ]);
-    const { listed } = settingsScopeNoticeProjects([mixed], scratchRootFor, undefined);
-    expect(listed.map((entry) => entry.detail)).toEqual(["/work/mixed"]);
-  });
 });
 
 describe("settings scope notice checkouts", () => {
@@ -107,15 +87,6 @@ describe("settings scope notice checkouts", () => {
       machine: server,
       checkout: "server:app-s",
     });
-  });
-
-  it("drops a No project member grouped with a real checkout", () => {
-    const mixed = group("mixed", "Mixed", [
-      member("m", "/work/mixed"),
-      member("s3", "/srv/.studio/scratch", server),
-    ]);
-    const { listed } = settingsScopeNoticeCheckouts([mixed], scratchRootFor, undefined);
-    expect(listed.map((entry) => entry.label)).toEqual(["Mixed · Laptop"]);
   });
 
   it("offers only the selected project's checkouts, even when it is archived", () => {

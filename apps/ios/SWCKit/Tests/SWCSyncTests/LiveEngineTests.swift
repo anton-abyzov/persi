@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import SWCWatchCore
 import SWCTransport
 import SWCWire
 @testable import SWCSync
@@ -140,6 +141,35 @@ import SWCWire
     #expect(await until { h.machine.payloads("orchestration.subscribeThread").last?["threadId"] == .string("thr_coord") })
   }
 
+  /// 1886: words said aloud go alone only where the machine says it adds the
+  /// short-reply instruction itself; an older machine and a thread get the note.
+  @Test func spokenWordsGoAloneOnlyToAMachineThatKnowsThem() async throws {
+    let spoken = SpokenSend.phone("What is running?")
+    let ref = ProjectRef(environmentId: env, projectId: "proj_1")
+    let thread = ChatTarget.thread(ThreadRef(environmentId: env, threadId: "thr_1"))
+
+    let knows = try await harness(config: FakeMachine.config.replacingOccurrences(of: #""capabilities":{}"#, with: #""capabilities":{"spokenCoordinatorSend":true}"#))
+    #expect(await loaded(knows))
+    try await knows.engine.send("  What is running?  ", utterance: UUID().uuidString, spoken: spoken, to: .project(ref))
+    let sent = try #require(knows.machine.payloads("projects.coordinatorSend").last)
+    #expect(sent["prompt"] == .string("What is running?"))
+    #expect(sent["spoken"] == .object(["surface": .string("phone"), "locale": .string("en"), "reply": .string("short")]))
+    // A thread has no such field: the note stays in the text.
+    try await knows.engine.send("What is running?", utterance: nil, spoken: spoken, to: thread)
+    let dispatch = try #require(knows.machine.payloads("orchestration.dispatchCommand").last)
+    #expect(dispatch["text"] == .string("What is running?\n\n" + PhoneVoiceNote.english))
+
+    let older = try await harness()
+    #expect(await loaded(older))
+    try await older.engine.send("What is running?", utterance: nil, spoken: spoken, to: .project(ref))
+    let legacy = try #require(older.machine.payloads("projects.coordinatorSend").last)
+    #expect(legacy["prompt"] == .string("What is running?\n\n" + PhoneVoiceNote.english))
+    #expect(legacy["spoken"] == nil)
+    // Asked for the full answer: no note anywhere.
+    try await older.engine.send("Tell me more", utterance: nil, spoken: .phone("Tell me more"), to: .project(ref))
+    #expect(older.machine.payloads("projects.coordinatorSend").last?["prompt"] == .string("Tell me more"))
+  }
+
   @Test func renamesShowWithoutReconnecting() async throws {
     let h = try await harness()
     #expect(await loaded(h))
@@ -166,6 +196,23 @@ import SWCWire
     h.engine.open(session)
     #expect(await until { session.isLoaded })
     #expect(session.teamRulesNotice == nil)
+  }
+
+  @Test func coordinatorModelsFollowProvidersWithoutARulesChangeAndCanReload() async throws {
+    let h = try await harness()
+    #expect(await loaded(h))
+    let ref = ProjectRef(environmentId: env, projectId: "proj_1")
+    #expect(await until { h.machine.requests("subscribeServerConfig").count == 1 && h.engine.coordinatorSettings(ref) != nil })
+    let streamId = try #require(h.machine.requests("subscribeServerConfig").last?["id"]?.intValue)
+    let socket = try #require(h.connector.connections.values.last)
+    let providers = #"[{"instanceId":"a","driver":"codex","enabled":true,"installed":true,"status":"ready","models":[{"slug":"test","name":"Test"}]}]"#
+    socket.push(FakeMachine.chunk(streamId, #"{"version":1,"type":"providerStatuses","payload":{"providers":\#(providers)}}"#))
+    #expect(await until { h.engine.coordinatorSettings(ref)?.coordinatorChoices.first?.id == "a/test" })
+    socket.push(FakeMachine.chunk(streamId, #"{"version":1,"type":"providerStatuses","payload":{"providers":[]}}"#))
+    #expect(await until { h.engine.coordinatorSettings(ref)?.coordinatorChoices.isEmpty == true })
+    h.machine.answer("server.getConfig", with: FakeMachine.config.replacingOccurrences(of: #""providers":[]"#, with: #""providers":\#(providers)"#))
+    let refreshed = try await h.engine.reloadCoordinatorSettings(ref)
+    #expect(refreshed.coordinatorChoices.first?.id == "a/test")
   }
 
   @Test func rulesFollowProviderStatuses() async throws {
@@ -330,6 +377,102 @@ import SWCWire
       #expect(latest?.revision == 3)
       #expect(error.localizedDescription.hasPrefix("Someone else changed this project."))
     }
+  }
+
+  @Test func inheritedCoordinatorModelFollowsTheThreadBeforeTheProjectDefault() async throws {
+    let h = try await harness()
+    defer { h.engine.setActive(false) }
+    #expect(await loaded(h))
+    let entry = try #require(h.engine.machines[env])
+    let ref = ProjectRef(environmentId: env, projectId: "proj_1")
+    var project = try TestData.project()
+    let fallback = ModelSelection(instanceId: "provider", model: "fallback")
+    project.defaultModelSelection = fallback
+    entry.snapshot = ShellSnapshot(projects: [project])
+    #expect(entry.inheritedCoordinatorModel(for: project) == fallback)
+    let thread = try TestData.thread(id: project.coordinatorThreadId)
+    entry.snapshot = ShellSnapshot(threads: [thread], projects: [project])
+    #expect(entry.inheritedCoordinatorModel(for: project) == thread.modelSelection)
+    project.workspaceSettings?.coordinatorModelSelection = fallback
+    entry.snapshot = ShellSnapshot(threads: [thread], projects: [project])
+    let draft = try #require(h.engine.coordinatorSettings(ref))
+    #expect(draft.coordinatorSelection == fallback)
+    #expect(draft.pickedCoordinatorSelection == nil)
+  }
+
+  @Test func savingAnotherProjectCannotRetireAnEditBeforeItsShellUpdate() async throws {
+    let h = try await harness()
+    defer { h.engine.setActive(false) }
+    try #require(await loaded(h))
+    let entry = try #require(h.engine.machines[env])
+    let first = ProjectRef(environmentId: env, projectId: "proj_1")
+    let second = ProjectRef(environmentId: env, projectId: "second")
+
+    // The initial synchronized marker can republish the one-project snapshot
+    // during the first save. Add the second project to the stream itself.
+    let shellId = try #require(h.machine.requests("orchestration.subscribeShell").last?["id"]?.intValue)
+    let socket = try #require(h.connector.connections.values.last)
+    let project = FixtureJSON.project.replacingOccurrences(of: first.projectId, with: second.projectId)
+    let sequence = try #require(entry.snapshot?.snapshotSequence) + 1
+    socket.push(FakeMachine.chunk(shellId, #"{"kind":"project.updated","sequence":\#(sequence),"project":\#(project)}"#))
+    try #require(await until { entry.project(second.projectId) != nil })
+    let before = try #require(entry.snapshot)
+
+    for ref in [first, second] {
+      var draft = try #require(h.engine.coordinatorSettings(ref))
+      draft.pickedCoordinatorSelection = ModelSelection(instanceId: "provider", model: ref.projectId)
+      h.machine.answer("projects.mutate", with: #"{"id":"\#(ref.projectId)","workspaceSettings":{"revision":100,"coordinatorModelSelection":{"instanceId":"provider","model":"\#(ref.projectId)"}}}"#)
+      try await h.engine.saveCoordinatorModel(draft, for: ref)
+    }
+    let confirmed = entry.snapshot
+    entry.snapshot = before
+    entry.reconcileConfirmedSettings()
+    for ref in [first, second] {
+      #expect(h.engine.coordinatorSettings(ref)?.savedCoordinatorSelection?.model == ref.projectId)
+    }
+    entry.snapshot = confirmed
+    entry.reconcileConfirmedSettings()
+    #expect(entry.confirmedSettings.isEmpty)
+  }
+
+  @Test func coordinatorEditOnlySendsTheRevisionAndSelectionAndRequiresOperate() async throws {
+    let h = try await harness()
+    #expect(await loaded(h))
+    let ref = ProjectRef(environmentId: env, projectId: "proj_1")
+    var draft = try await h.engine.loadProjectSettings(ref)
+    let selection = ModelSelection(instanceId: "provider", model: "model", options: [.init(id: "effort", value: .string("high"))])
+    draft.pickedCoordinatorSelection = selection
+    let entry = try #require(h.engine.machines[env])
+    let before = try #require(entry.snapshot)
+    h.machine.answer("projects.mutate", with: #"{"id":"proj_1","workspaceSettings":{"revision":100,"coordinatorModelSelection":{"instanceId":"provider","model":"model","options":[{"id":"effort","value":"high"}]}}}"#)
+    try await h.engine.saveCoordinatorModel(draft, for: ref)
+    #expect(h.engine.coordinatorSettings(ref)?.revision == 100)
+    entry.snapshot = before
+    entry.reconcileConfirmedSettings()
+    #expect(h.engine.coordinatorSettings(ref)?.savedCoordinatorSelection == selection)
+    entry.reconcileConfirmedSettings()
+    #expect(entry.confirmedSettings.isEmpty)
+    let sent = try #require(h.machine.payloads("projects.mutate").last)
+    let patch = WorkspacePatch(expectedRevision: draft.revision, coordinatorModelSelection: .value(selection))
+    let expected = try JSONValue.from(patch)
+    #expect(sent["workspaceSettings"] == expected)
+    #expect(sent["projectId"] == .string(ref.projectId))
+    #expect(sent["title"] == nil && sent["defaultModelSelection"] == nil)
+    h.machine.fail("projects.mutate", with: #"{"_tag":"ProjectMutationError","commandId":"c","message":"Project settings changed elsewhere. Reload before saving."}"#)
+    do {
+      try await h.engine.saveCoordinatorModel(draft, for: ref)
+      Issue.record("Expected a conflict without overwriting a concurrent edit")
+    } catch let error as SyncError {
+      guard case .projectConflict = error else { throw error }
+      #expect(draft.pickedCoordinatorSelection == selection)
+      #expect(h.machine.payloads("projects.mutate").count == 2)
+    }
+    let readOnly = try await harness(permissions: ["orchestration:read"])
+    #expect(await loaded(readOnly))
+    await #expect(throws: SyncError.sendBlocked(LiveEngine.readOnlyReason)) {
+      try await readOnly.engine.saveCoordinatorModel(draft, for: ref)
+    }
+    #expect(readOnly.machine.payloads("projects.mutate").isEmpty)
   }
 
   @Test func machineSettingsAndAide() async throws {

@@ -6,6 +6,7 @@ import { Button } from "../ui/button";
 import { AideSetting } from "./AideSetting";
 import { PercySharedSetting } from "./PercySharedSetting";
 import { LiveVoiceKeySetting } from "./LiveVoiceKeySetting";
+import { LockedPhoneVoiceSetting } from "./LockedPhoneVoiceSetting";
 import { PercyVoiceRows } from "./PercyVoiceRows";
 import {
   SettingsCompactDescriptions,
@@ -54,14 +55,7 @@ export function PercySettingsPanel() {
           <PercyVoiceRows />
           {canHostVoiceCall() ? <DictationShortcutLink /> : null}
           <LiveVoiceKeySetting />
-        </SettingsSection>
-
-        <SettingsSection id="percy-photos" title="Photos">
-          {/* Room for the photo-approval setting (decision_percy_front_door). */}
-          <SettingsRow
-            title="Photo approval"
-            description="Whether photos you send Persi need your approval will be set here."
-          />
+          <LockedPhoneVoiceSetting />
         </SettingsSection>
       </SettingsPageContainer>
     </SettingsCompactDescriptions>

@@ -31,7 +31,10 @@ import { resolveSpawnCommand } from "@specweave-studio/shared/shell";
 import { HostProcessEnvironment, HostProcessPlatform } from "@specweave-studio/shared/hostProcess";
 
 import { signalProcessGroup } from "../../process/processGroup.ts";
-import { ProviderProcessSupervisor } from "../../process/ProviderProcessSupervisor.ts";
+import {
+  CurrentProviderProcessOwner,
+  ProviderProcessSupervisor,
+} from "../../process/ProviderProcessSupervisor.ts";
 import { agentWorkCgroup } from "../../resourceTelemetry/agentWorkCgroup.ts";
 import { appendAcpStderrTail, sanitizeAcpStderrExcerpt } from "./AcpStderr.ts";
 import { normalizeAcpTerminalAuthMethod } from "./AcpTerminalAuthentication.ts";
@@ -158,6 +161,8 @@ export interface AcpSessionRuntimeOptions {
    * account vs API key) from the method, so the session must not open first.
    */
   readonly authenticateEagerly?: boolean;
+  /** Chat-only declarations independent of the per-thread bridge transport. */
+  readonly userMcpServers?: ReadonlyArray<EffectAcpSchema.McpServer>;
   readonly mcpServers?: ReadonlyArray<EffectAcpSchema.McpServer>;
   /** Extra workspace roots the agent may read and write besides `cwd`. */
   readonly additionalDirectories?: ReadonlyArray<string>;
@@ -945,7 +950,7 @@ export function capturePosixOwnershipLedger(input: {
 
 export function terminatePosixOwnedProcessTree(input: {
   readonly controller: AcpPosixProcessTreeController;
-  /** This SpecWithCode process: never signalled, nor its group or session. Defaults to `process.pid`. */
+  /** This Persi process: never signalled, nor its group or session. Defaults to `process.pid`. */
   readonly currentPid?: number;
   readonly discoveryPasses?: number;
   readonly grace?: Duration.Input;
@@ -981,7 +986,7 @@ export function terminatePosixOwnedProcessTree(input: {
     discover(table);
     const byPid = new Map(table.map((entry) => [entry.pid, entry]));
     const current = input.controller.identity(currentPid);
-    if (current === undefined) throw fail("Cannot identify the current SpecWithCode process group");
+    if (current === undefined) throw fail("Cannot identify the current Persi process group");
     const ledgerByPid = new Map(
       [...ledger.values()].map((process) => [process.pid, process] as const),
     );
@@ -1091,7 +1096,7 @@ export function terminatePosixOwnedProcessTree(input: {
   }).pipe(withWallClock);
 }
 
-export function windowsTaskkillResultIsSuccess(exitCode: number, _output?: string): boolean {
+function windowsTaskkillResultIsSuccess(exitCode: number, _output?: string): boolean {
   return exitCode === 0;
 }
 
@@ -1167,6 +1172,7 @@ export interface AcpSessionActivationOptions {
   readonly mcpServers?: ReadonlyArray<EffectAcpSchema.McpServer>;
   readonly acpMcpServers?: ReadonlyArray<EffectAcpSchema.McpServer>;
   readonly httpMcpServers?: ReadonlyArray<EffectAcpSchema.McpServer>;
+  readonly additionalDirectories?: ReadonlyArray<string>;
 }
 
 /**
@@ -1695,7 +1701,7 @@ export const make = (
         ),
       );
 
-    yield* superviseProviderProcess(Number(child.pid));
+    yield* superviseProviderProcess(Number(child.pid), yield* CurrentProviderProcessOwner);
 
     const posixOwnershipLedger = new Map<string, AcpOwnedPosixProcess>();
     const posixOwnershipFrontier = new Map<number, AcpOwnedPosixProcess>();
@@ -2318,7 +2324,14 @@ export const make = (
       return yield* effect;
     });
 
-    const sessionMcpServers = (
+    const sessionFolders = (activation?: AcpSessionActivationOptions) => {
+      if (activation?.additionalDirectories !== undefined)
+        return { additionalDirectories: activation.additionalDirectories };
+      const dirs = options.additionalDirectories;
+      return dirs?.length ? { additionalDirectories: dirs } : {};
+    };
+
+    const bridgeServers = (
       initializeResult: EffectAcpSchema.InitializeResponse,
       activationOptions?: AcpSessionActivationOptions,
     ): ReadonlyArray<EffectAcpSchema.McpServer> => {
@@ -2335,6 +2348,11 @@ export const make = (
       }
       return activationOptions?.mcpServers ?? options.mcpServers ?? [];
     };
+
+    const sessionMcpServers = (...args: Parameters<typeof bridgeServers>) => [
+      ...bridgeServers(...args),
+      ...(options.userMcpServers ?? []),
+    ];
 
     const startOnce = Effect.gen(function* () {
       const initializeResult = yield* initialize;
@@ -2390,9 +2408,7 @@ export const make = (
           | EffectAcpSchema.LoadSessionResponse
           | EffectAcpSchema.NewSessionResponse
           | EffectAcpSchema.ResumeSessionResponse;
-        const additionalDirectories = options.additionalDirectories?.length
-          ? { additionalDirectories: options.additionalDirectories }
-          : {};
+        const additionalDirectories = sessionFolders();
         if (options.resumeSessionId) {
           sessionId = options.resumeSessionId;
           if (
@@ -2643,6 +2659,7 @@ export const make = (
             const requestPayload = {
               sessionId,
               cwd: options.cwd,
+              ...sessionFolders(activationOptions),
               mcpServers: sessionMcpServers(started.initializeResult, activationOptions),
             } satisfies EffectAcpSchema.LoadSessionRequest;
             return runLoadSessionWithReplayIdle(requestPayload, started.initializeResult);
@@ -2655,6 +2672,7 @@ export const make = (
             const requestPayload = {
               sessionId,
               cwd: options.cwd,
+              ...sessionFolders(activationOptions),
               mcpServers: sessionMcpServers(started.initializeResult, activationOptions),
             } satisfies EffectAcpSchema.ResumeSessionRequest;
             return runLoggedRequest(
@@ -2671,6 +2689,7 @@ export const make = (
             const requestPayload = {
               sessionId,
               cwd: options.cwd,
+              ...sessionFolders(activationOptions),
               mcpServers: sessionMcpServers(started.initializeResult, activationOptions),
             } satisfies EffectAcpSchema.ForkSessionRequest;
             return runLoggedRequest(

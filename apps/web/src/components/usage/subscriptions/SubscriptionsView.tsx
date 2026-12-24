@@ -1,3 +1,4 @@
+import { maskedAccountText } from "@specweave-studio/shared/accountIdentity";
 import type {
   EnvironmentId,
   UsageProviderKind,
@@ -27,6 +28,7 @@ import {
   providerDisplayLabel,
   providerGroupOf,
 } from "./providerGroups";
+import { selectedResetPeriods } from "../usageLimitSelection";
 import { accountProviderKeyResolver } from "../usageProviderFilter";
 import { resetReport, resetReportMarkdown, tokensLostAtReset } from "./resetReportModel";
 import { NoReadingRow } from "./NoReadingRow";
@@ -62,7 +64,10 @@ export function subscriptionLabel(account: LimitAccount): string {
     group.driver === REGISTRY_DRIVER ? (account.displayName ?? group.label) : group.label;
   const plan = account.limits.planLabel?.trim() || account.plan?.trim();
   const machines = account.environments.map((environment) => environment.label).join(", ");
-  return [plan ? `${provider} ${plan}` : provider, machines || account.sourceLabel]
+  return [
+    plan ? `${maskedAccountText(provider) ?? "Account"} ${plan}` : maskedAccountText(provider),
+    machines || account.sourceLabel,
+  ]
     .filter(Boolean)
     .join(" · ");
 }
@@ -70,12 +75,17 @@ export function subscriptionLabel(account: LimitAccount): string {
 // A registry agent reads as itself (GitHub Copilot, Gemini CLI), never "ACP Registry" (1571).
 const driverLabel = (
   driver: LimitAccount["driver"],
-  provider?: { readonly displayName?: string | undefined; readonly iconUrl?: string | undefined },
+  provider?: {
+    readonly displayName?: string | undefined;
+    readonly iconUrl?: string | undefined;
+    readonly openModelPreset?: string | undefined;
+  },
 ) =>
   providerDisplayLabel({
     driver,
     displayName: provider?.displayName ?? null,
     iconUrl: provider?.iconUrl ?? null,
+    openModelPreset: provider?.openModelPreset ?? null,
   });
 
 /**
@@ -110,7 +120,9 @@ export function SubscriptionsView({
   now,
   providerFilter = [],
   drivers = ALL_DRIVERS,
+  resolveAccount,
 }: {
+  readonly resolveAccount?: ReturnType<typeof accountProviderKeyResolver>;
   readonly presentations: Parameters<typeof collectLimitAccounts>[0];
   readonly now: number;
   /** Provider names the page's filter keeps, for the copied report's header. */
@@ -135,18 +147,20 @@ export function SubscriptionsView({
   const prices = usePrimarySettings((settings) => settings.subscriptionPrices);
   const updateSettings = useUpdatePrimarySettings();
   const [usageWindow] = useState(() => makeWindow(USAGE_DAYS, undefined, "day"));
-  const usage = useUsage(usageWindow, null);
+  // The reset ledger and token estimate must describe the same selected machines.
+  const tokenMachines = useMemo(() => new Set(presentations.keys()), [presentations]);
+  const usage = useUsage(usageWindow, tokenMachines);
 
   // The page's provider filter narrows the resets too, not only the rows.
   // Keyed by provider, so a registry agent's resets never count under another agent (1571).
-  const providerKeyOfAccount = accountProviderKeyResolver(
-    [...presentations.values()].flatMap(
-      (presentation) => presentation.serverConfig?.providers ?? [],
-    ),
-  );
-  const periods: readonly UsageResetPeriod[] = (ledger?.periods ?? []).filter(
-    (period) => drivers.size === 0 || drivers.has(providerKeyOfAccount(period.accountKey)),
-  );
+  const providerKeyOfAccount =
+    resolveAccount ??
+    accountProviderKeyResolver(
+      [...presentations.values()].flatMap(
+        (presentation) => presentation.serverConfig?.providers ?? [],
+      ),
+    );
+  const periods = selectedResetPeriods(ledger?.periods ?? [], drivers, providerKeyOfAccount);
   const nameOf = (environmentId: string) => nickname(environmentId);
   const sourcesText =
     ledger === null
@@ -177,6 +191,8 @@ export function SubscriptionsView({
   const byKey = useMemo(() => {
     const map = new Map<string, LimitAccount>();
     for (const account of accounts) {
+      // An open model bills per token: it has no subscription key to share.
+      if (account.openModelPreset) continue;
       const key = limitAccountKey(account.driver, account.email, account.limits);
       if (key !== null) map.set(key, account);
     }
@@ -212,6 +228,8 @@ export function SubscriptionsView({
   const running = (driver: string, key: string, lastReadAt: number) =>
     span(driver, key, lastClosed.get(key) ?? Number.NEGATIVE_INFINITY, lastReadAt);
   for (const account of accounts) {
+    // An open model bills per token: its use never shares a subscription's token counts.
+    if (account.openModelPreset) continue;
     running(
       account.driver,
       limitAccountKey(account.driver, account.email, account.limits) ?? account.key,
@@ -253,11 +271,20 @@ export function SubscriptionsView({
     tokensLostAtReset(period, (from, to) => tokensSpent(period, from, to));
   const labelOf = (accountKey: string) => {
     const account = byKey.get(accountKey);
-    return account ? subscriptionLabel(account) : accountKey.replace(/^[^:]+:/, "");
+    return account
+      ? subscriptionLabel(account)
+      : (maskedAccountText(accountKey.replace(/^[^:]+:/, "")) ?? "Account");
   };
   const colorOf = (accountKey: string) => {
     const account = byKey.get(accountKey);
     return account?.accentColor ?? (account ? barColor(account.driver) : "var(--foreground)");
+  };
+  // A row without a subscription key (an open model) still draws its own colour.
+  const rowColorOf = (row: (typeof rows)[number]) => {
+    const account =
+      (row.accountKey === null ? undefined : byKey.get(row.accountKey)) ??
+      accounts.find((candidate) => candidate.key === row.key);
+    return account?.accentColor ?? barColor(row.driver, row.openModelPreset);
   };
   // Settings patches merge, so one entry is enough and the others stay.
   // Saved under the row's renewal key: the account key, else the subscription Copilot names.
@@ -337,7 +364,7 @@ export function SubscriptionsView({
               <SubscriptionRow
                 key={row.key}
                 row={row}
-                color={colorOf(row.accountKey ?? "") ?? barColor(row.driver)}
+                color={rowColorOf(row)}
                 now={now}
                 onSetDay={setDay}
               />

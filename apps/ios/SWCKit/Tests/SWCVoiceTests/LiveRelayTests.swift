@@ -9,9 +9,14 @@ import Testing
   var deliver: (@MainActor (LiveDownlink) -> Void)?
   var nextSeq = 0
   var cancels = 0
+  /// Holds `open` until `releaseOpen()`, like a computer still connecting.
+  var holdOpen = false
+  private var waiting: CheckedContinuation<Void, Never>?
+  func releaseOpen() { holdOpen = false; waiting?.resume(); waiting = nil }
 
   func open(_ request: LiveSessionRequest, onMessage: @escaping @MainActor (LiveDownlink) -> Void) async throws -> LiveSessionInfo {
     requests.append(request)
+    if holdOpen { await withCheckedContinuation { waiting = $0 } }
     if let failure { throw failure }
     deliver = onMessage
     return LiveSessionInfo(sessionId: "live-1", secondsLeft: 900, nextSeq: nextSeq)
@@ -140,6 +145,26 @@ struct NetworkDown: Error {}
     let mic = FakeMicrophone()
     let playback = FakePlayback()
     return (channel, transport, mic, playback, LiveTurn(transport: transport, microphone: mic, playback: playback))
+  }
+
+  @Test func quietMinutePreservesOnsetHangoverAndDropsPreGapSamples() async throws {
+    let (channel, _, mic, _, turn) = parts()
+    _ = try await turn.start(LiveSessionRequest(turnId: "quiet", locale: "en-US"))
+    let quiet = Array(repeating: Int16(0), count: 480)
+    let voice = Array(repeating: Int16(500), count: 480)
+    for _ in 0..<3000 { mic.feed?(quiet) }
+    #expect(channel.sent.count == 75)
+    mic.feed?(voice)
+    #expect(channel.sent.count == 91)
+    #expect(channel.sent.last == .audio(seq: 90, pcm: PCMFramer.data(voice)))
+    for _ in 0..<100 { mic.feed?(quiet) }
+    #expect(channel.sent.count == 166)
+    turn.pauseForLink()
+    try turn.resumeAfterLink()
+    mic.feed?(voice)
+    #expect(channel.sent.count == 167)
+    #expect(channel.sent.last == .audio(seq: 166, pcm: PCMFramer.data(voice)))
+    turn.stop()
   }
 
   @Test func microphoneFramesReachTheComputerAndTheAnswerPlays() async throws {

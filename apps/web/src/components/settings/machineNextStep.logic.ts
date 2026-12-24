@@ -1,14 +1,21 @@
 /**
  * What Settings > Machines says about this machine before anything else: its
- * link to SpecWithCode Connect, its role, its version, three facts, and the one
+ * link to Persi, its role, its version, three facts, and the one
  * step to take next. Pure, so the page, the phone card and their tests agree.
  */
 
-import { isLinkedToAnotherAccount } from "../../cloud/cloudLinkAccount";
+import type { RelayPhoneRecord } from "@specweave-studio/contracts/relay";
 
-/** This machine's link to SpecWithCode Connect. */
+import {
+  isLinkedToAnotherAccount,
+  LINKED_TO_ANOTHER_ACCOUNT_CHOICES,
+  type LinkedToAnotherAccountChoice,
+} from "../../cloud/cloudLinkAccount";
+import { countPhones } from "./PhoneDevices.logic";
+
+/** This machine's link to Persi. */
 export type MachineConnect =
-  /** A build without SpecWithCode Connect. */
+  /** A build without Persi. */
   | { readonly kind: "unavailable" }
   | { readonly kind: "loading" }
   /** The link could not be read, so the page does not guess. */
@@ -22,7 +29,7 @@ export type MachineConnect =
   | { readonly kind: "on"; readonly account: string | null; readonly otherAccount?: true };
 
 export function machineConnect(input: {
-  /** SpecWithCode Connect is configured in this build. */
+  /** Persi is configured in this build. */
   readonly configured: boolean;
   readonly authLoaded: boolean;
   readonly signedIn: boolean;
@@ -65,10 +72,20 @@ export function machineConnect(input: {
   return { kind: "off", account, ...deregistered };
 }
 
+/**
+ * What to do instead when the machine is linked to another account, shown under
+ * "Connect: linked to another account"; null otherwise (1736).
+ */
+export function machineAnotherAccountChoices(
+  connect: MachineConnect,
+): ReadonlyArray<LinkedToAnotherAccountChoice> | null {
+  return connect.kind === "on" && connect.otherAccount ? LINKED_TO_ANOTHER_ACCOUNT_CHOICES : null;
+}
+
 /** Why the machine is off Connect, when someone took it off from another device; null otherwise. */
 export function machineDeregisteredNote(connect: MachineConnect): string | null {
   return (connect.kind === "off" || connect.kind === "signed-out") && connect.deregistered
-    ? "This machine was deregistered from another device, so it is off SpecWithCode Connect."
+    ? "This machine was deregistered from another device, so it is off Persi."
     : null;
 }
 
@@ -87,14 +104,14 @@ export type MachineNextStep =
   | { readonly kind: "done" };
 
 /**
- * The one step the page highlights, in this order: sign in to SpecWithCode
+ * The one step the page highlights, in this order: sign in to Persi
  * Connect, turn it on for this machine, add your phone, none.
  */
 export function machineNextStep(input: {
   readonly connect: MachineConnect;
   /** This window may sign in and switch Connect for this machine. */
   readonly canChangeConnect: boolean;
-  /** Team rules keep this machine off SpecWithCode Connect. */
+  /** Team rules keep this machine off Persi. */
   readonly connectLocked: boolean;
   /** Team rules keep phones off this machine. */
   readonly phonesLocked: boolean;
@@ -126,9 +143,9 @@ export function machineNextStep(input: {
 export function machineNextStepTitle(step: MachineNextStep): string | null {
   switch (step.kind) {
     case "sign-in":
-      return "Sign in to SpecWithCode Connect";
+      return "Sign in to Persi";
     case "turn-on":
-      return "Turn on SpecWithCode Connect for this machine";
+      return "Turn on Persi remote access for this machine";
     case "add-phone":
       return "Add your phone";
     case "done":
@@ -206,14 +223,22 @@ export type MachineVersionState =
 export function machineVersionState(input: {
   /** The version the machine reports; null until its settings are read. */
   readonly serverVersion: string | null;
-  /** Set when the machine runs an older version than this window. */
-  readonly mismatch: { readonly serverVersion: string; readonly clientVersion: string } | null;
+  /**
+   * Set when the machine runs an older version than this window. The update
+   * goes to `targetVersion` when it is given (a promoted release for a machine
+   * that takes no pre-release), else to this window's version.
+   */
+  readonly mismatch: {
+    readonly serverVersion: string;
+    readonly clientVersion: string;
+    readonly targetVersion?: string;
+  } | null;
 }): MachineVersionState {
   if (input.mismatch) {
     return {
       kind: "update",
       version: input.mismatch.serverVersion,
-      to: input.mismatch.clientVersion,
+      to: input.mismatch.targetVersion ?? input.mismatch.clientVersion,
     };
   }
   return input.serverVersion === null
@@ -334,11 +359,12 @@ export function withPhoneStepDismissed(
 export function machinePhones(input: {
   /** The signed-in account's relay id; null when this window is not signed in. */
   readonly accountId: string | null;
-  readonly phones: ReadonlyArray<unknown> | null;
+  readonly phones: ReadonlyArray<RelayPhoneRecord> | null;
   readonly pending: boolean;
 }): MachinePhones {
   if (input.accountId === null) return null;
-  if (input.phones !== null) return input.phones.length;
+  // Installs on one phone count once, so Persi and Persi Dev read "Phone: 1 linked".
+  if (input.phones !== null) return countPhones(input.phones);
   // A failed read leaves the count unknown, not zero.
   return input.pending ? "loading" : null;
 }

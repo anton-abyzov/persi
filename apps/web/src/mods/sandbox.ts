@@ -148,6 +148,7 @@ const RUNTIME = String.raw`(() => {
         send({ type: "ui.status", text: value ?? null });
         handlers.delete(STATUS_HANDLERS);
       },
+      scene: (name) => send({ type: "ui.scene", scene: name ?? null }),
       open: ({ id, title }) => { openPanes.add(id); send({ type: "ui.open", id, title }); return draw(id); },
       close: (id) => { openPanes.delete(id); handlers.delete(id); send({ type: "ui.close", id }); },
       redraw: (id) => (id === undefined ? Promise.all([...openPanes].map(draw)) : draw(id)),
@@ -226,11 +227,11 @@ const BRIDGE = String.raw`(() => {
     worker = new Worker(url, { name: "studio-mod" });
     setTimeout(() => URL.revokeObjectURL(url), 10000);
   } catch (error) {
-    fail("SpecWithCode could not start the mod: " + ((error && error.message) || error));
+    fail("Persi could not start the mod: " + ((error && error.message) || error));
     return;
   }
   worker.addEventListener("message", (event) => host.postMessage(event.data, "*"));
-  worker.addEventListener("messageerror", () => fail("The mod sent a message SpecWithCode cannot read."));
+  worker.addEventListener("messageerror", () => fail("The mod sent a message Persi cannot read."));
   worker.addEventListener("error", (event) => { event.preventDefault(); fail(event.message || "The mod failed to load."); });
   window.addEventListener("message", (event) => {
     if (event.source !== host) return;

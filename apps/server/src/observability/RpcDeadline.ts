@@ -1,6 +1,10 @@
 import {
+  AssetWorkspaceResolutionError,
+  ProjectReadFileError,
   ProjectWorkspaceError,
   PullRequestOperationError,
+  SkillEvalsError,
+  ThreadSkillUsesError,
   WS_METHODS,
   type WsRpcGroup,
 } from "@specweave-studio/contracts";
@@ -38,7 +42,35 @@ const projectReadFailed = (payload: { readonly projectId: ProjectWorkspaceError[
  * it.
  */
 const RPC_DEADLINES: { readonly [Tag in WsRpcMethod]?: DeadlineAnswer<Tag> } = {
+  [WS_METHODS.assetsCreateUrl]: (payload) =>
+    Effect.fail(
+      new AssetWorkspaceResolutionError({
+        resource: payload.resource,
+        cause: new Error("Creating the asset URL took too long. Try again."),
+      }),
+    ),
+  [WS_METHODS.projectsReadFile]: (payload) =>
+    Effect.fail(
+      new ProjectReadFileError({
+        cwd: payload.cwd,
+        relativePath: payload.relativePath,
+        failure: "operation_failed",
+        operation: "read",
+        cause: new Error("Reading the file took too long. Try again."),
+      }),
+    ),
   [WS_METHODS.projectsThreadIncrementProgressRead]: projectReadFailed,
+  [WS_METHODS.projectsThreadSkillUsesRead]: () =>
+    Effect.fail(
+      new ThreadSkillUsesError({ detail: "Reading the skills used took too long. Try again." }),
+    ),
+  [WS_METHODS.projectsSkillEvalsRead]: () =>
+    Effect.fail(
+      new SkillEvalsError({
+        reason: "read_failed",
+        detail: "Reading the eval cases took too long. Try again.",
+      }),
+    ),
   [WS_METHODS.projectsWorkspaceRead]: projectReadFailed,
   [WS_METHODS.pullRequestsLinkedThreads]: () =>
     Effect.fail(

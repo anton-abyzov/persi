@@ -2,16 +2,18 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
-import { assert, describe, it } from "vite-plus/test";
+import * as NodeVM from "node:vm";
+import { assert, describe, it, vi } from "vite-plus/test";
 
 import {
+  macBundleExecutable,
+  previewEnvironment,
+  retireMacPreview,
+  takePreviewRestart,
+  watchPreviewRestarts,
+  writePreviewEntry,
   makeDevelopmentEnvironmentScript,
-  makeDevelopmentLauncherScript,
-  resolveElectronBinaryPath,
   resolveMacBundleInfoPlistStrings,
-  resolveMacCodeSignArguments,
-  resolveMacLauncherIconPaths,
-  resolveMacLauncherPaths,
   writeDevelopmentLauncherScript,
 } from "./electron-launcher.mjs";
 
@@ -19,6 +21,15 @@ import {
 const hostPlatform = process.platform;
 
 describe("electron development launcher", () => {
+  it("names the microphone and speech recognition in the development app (1884 M-08)", () => {
+    const strings = resolveMacBundleInfoPlistStrings("Persi Dev");
+    // macOS ends a process that asks for either without its usage string.
+    assert.match(strings.NSMicrophoneUsageDescription ?? "", /Persi Jarvis/);
+    assert.match(strings.NSScreenCaptureUsageDescription ?? "", /Persi Jarvis/);
+    for (const text of Object.values(strings)) assert.notMatch(String(text), /Ask Persi/);
+    assert.match(strings.NSSpeechRecognitionUsageDescription ?? "", /on this Mac/);
+  });
+
   it("uses captured values only as fallbacks for a live runner environment", () => {
     const environmentScript = makeDevelopmentEnvironmentScript({
       VITE_DEV_SERVER_URL: "http://127.0.0.1:8526",
@@ -38,98 +49,6 @@ describe("electron development launcher", () => {
     assert.notInclude(environmentScript, "\nexport VITE_DEV_SERVER_URL=");
   });
 
-  it("keeps the launcher script free of volatile environment values", () => {
-    const script = makeDevelopmentLauncherScript({
-      electronBinaryPath: "/repo/node_modules/electron/Electron",
-      mainEntryPath: "/repo/apps/desktop/dist-electron/main.cjs",
-      desktopRoot: "/repo/apps/desktop",
-      environmentFilePath: "/repo/apps/desktop/.electron-runtime/dev-environment.sh",
-    });
-
-    assert.include(
-      script,
-      "if [ -f '/repo/apps/desktop/.electron-runtime/dev-environment.sh' ]; then . '/repo/apps/desktop/.electron-runtime/dev-environment.sh'; fi",
-    );
-    assert.notInclude(script, "VITE_DEV_SERVER_URL");
-    assert.include(
-      script,
-      "exec '/repo/node_modules/electron/Electron' --studio-dev-root='/repo/apps/desktop' '/repo/apps/desktop/dist-electron/main.cjs' \"$@\"",
-    );
-  });
-
-  it("repairs Electron before loading the package entrypoint", () => {
-    const calls = [];
-    const electronPath = resolveElectronBinaryPath({
-      ensureRuntime: () => {
-        calls.push("ensure");
-      },
-      createRequire: () => (specifier) => {
-        calls.push(`require:${specifier}`);
-        return "/repo/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron";
-      },
-      moduleUrl: import.meta.url,
-    });
-
-    assert.equal(
-      electronPath,
-      "/repo/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron",
-    );
-    assert.deepEqual(calls, ["ensure", "require:electron"]);
-  });
-
-  it("keeps the native Electron executable name inside the branded macOS bundle", () => {
-    const paths = resolveMacLauncherPaths(
-      "/repo/apps/desktop/.electron-runtime/SpecWeave Studio (Dev).app",
-      "SpecWeave Studio (Dev)",
-    );
-
-    assert.equal(paths.launcherExecutableName, "SpecWeave Studio (Dev) Launcher");
-    assert.equal(
-      paths.launcherBinaryPath,
-      "/repo/apps/desktop/.electron-runtime/SpecWeave Studio (Dev).app/Contents/MacOS/SpecWeave Studio (Dev) Launcher",
-    );
-    assert.equal(
-      paths.runtimeElectronBinaryPath,
-      "/repo/apps/desktop/.electron-runtime/SpecWeave Studio (Dev).app/Contents/MacOS/Electron",
-    );
-
-    const script = makeDevelopmentLauncherScript({
-      electronBinaryPath: paths.runtimeElectronBinaryPath,
-      mainEntryPath: "/repo/apps/desktop/dist-electron/main.cjs",
-      desktopRoot: "/repo/apps/desktop",
-      environmentFilePath: "/repo/apps/desktop/.electron-runtime/dev-environment.sh",
-    });
-    assert.include(
-      script,
-      "exec '/repo/apps/desktop/.electron-runtime/SpecWeave Studio (Dev).app/Contents/MacOS/Electron'",
-    );
-    assert.notInclude(script, "node_modules/electron");
-  });
-
-  it("declares why the macOS app needs protected access", () => {
-    const values = resolveMacBundleInfoPlistStrings("SpecWeave Studio (Dev) Launcher");
-
-    assert.equal(
-      values.NSScreenCaptureUsageDescription,
-      "SpecWithCode captures the active window when you use the snapshot shortcut.",
-    );
-    assert.equal(
-      values.NSDocumentsFolderUsageDescription,
-      "SpecWithCode reads project files you open in the desktop app.",
-    );
-  });
-
-  it("ad-hoc signs the complete development app bundle", () => {
-    assert.deepEqual(resolveMacCodeSignArguments("/runtime/SpecWeave Studio (Dev).app"), [
-      "--force",
-      "--deep",
-      "--sign",
-      "-",
-      "--timestamp=none",
-      "/runtime/SpecWeave Studio (Dev).app",
-    ]);
-  });
-
   // The launcher is a macOS shell script; Windows has no execute mode bits.
   it.skipIf(hostPlatform === "win32")(
     "restores execute permissions on an unchanged launcher",
@@ -147,15 +66,146 @@ describe("electron development launcher", () => {
       }
     },
   );
+});
 
-  it("derives launcher icons from canonical development and production assets", () => {
-    const development = resolveMacLauncherIconPaths("/runtime", true);
-    const production = resolveMacLauncherIconPaths("/runtime", false);
+it("binds preview permissions to the native host and preserves the ordinary protocol launcher", () => {
+  assert.equal(macBundleExecutable("Launcher", true, true), "Electron");
+  assert.equal(macBundleExecutable("Launcher", true, false), "Launcher");
+  assert.equal(macBundleExecutable("Launcher", false, false), "Electron");
+});
 
-    // The source icons are real repo paths, joined for the host.
-    assert.match(development.sourceIconPath, /assets[\\/]dev[\\/]blueprint-macos-1024\.png$/);
-    assert.equal(development.generatedIconPath, "/runtime/icon-dev.icns");
-    assert.match(production.sourceIconPath, /assets[\\/]prod[\\/]black-macos-1024\.png$/);
-    assert.equal(production.generatedIconPath, "/runtime/icon-prod.icns");
-  });
+it("restarts a preview reopened by macOS once and retires only that launch", async () => {
+  const env = {
+    STUDIO_HOME: NodeOS.tmpdir(),
+    VITE_DEV_SERVER_URL: "http://127.0.0.1:7013",
+    STUDIO_PORT: "5099",
+    UNRELATED: "do not copy",
+  };
+  const environment = previewEnvironment(env);
+  assert.equal(environment.STUDIO_HOME, env.STUDIO_HOME);
+  assert.notProperty(environment, "UNRELATED");
+  assert.throws(() => previewEnvironment({ ...env, STUDIO_HOME: "" }));
+  assert.throws(() => previewEnvironment({ ...env, VITE_DEV_SERVER_URL: "https://example.org/" }));
+  const tmp = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "hands-entry-"));
+  try {
+    const envPath = NodePath.join(tmp, "preview.json");
+    writePreviewEntry(tmp, tmp, envPath);
+    const files = NodePath.join(tmp, "Contents", "Resources", "app");
+    const { main } = JSON.parse(NodeFS.readFileSync(NodePath.join(files, "package.json"), "utf8"));
+    const entry = NodeFS.readFileSync(NodePath.join(files, main), "utf8");
+    assert.include(entry, JSON.stringify(envPath));
+    assert.include(entry, "dist-electron/main.cjs");
+    assert.notInclude(entry, "do not copy");
+
+    // No open -W child survives a system reopen. Run the actual bootstrap
+    // with a fake Electron app, then request the in-app restart.
+    const quit = vi.fn();
+    let onQuit, checkOwner;
+    const app = {
+      exit: vi.fn(),
+      setAppPath: vi.fn(),
+      quit,
+      on(event, callback) {
+        if (event === "quit") onQuit = callback;
+      },
+    };
+    const save = (launch) =>
+      NodeFS.writeFileSync(envPath, JSON.stringify({ runner: 42, launch, environment }));
+    save("first");
+    const sandbox = {
+      require(name) {
+        if (name === "node:fs") return NodeFS;
+        if (name === "electron") return { app };
+        assert.equal(name, tmp + "/dist-electron/main.cjs");
+      },
+      process: { kill: vi.fn(), chdir: vi.fn(), env: {} },
+      setInterval(callback) {
+        checkOwner = callback;
+        return { unref() {} };
+      },
+      clearInterval: vi.fn(),
+    };
+    NodeVM.runInNewContext(entry, sandbox);
+    assert.equal(sandbox.process.env.STUDIO_HOME, env.STUDIO_HOME);
+    checkOwner();
+    assert.equal(quit.mock.calls.length, 0);
+    const restart = vi.fn();
+    // The marker can exist before the watcher takes its initial stat, and
+    // open -W can detach after the write without any further file changes.
+    onQuit({}, 75);
+    let detached = false;
+    vi.useFakeTimers();
+    const watcher = watchPreviewRestarts(() => detached, restart, envPath, "first");
+    try {
+      await vi.advanceTimersByTimeAsync(500);
+      assert.equal(restart.mock.calls.length, 0);
+      detached = true;
+      await vi.advanceTimersByTimeAsync(750);
+      assert.equal(restart.mock.calls.length, 1);
+      assert.isFalse(takePreviewRestart(envPath, "first"));
+      // A stale preview cannot consume the current runner's restart or
+      // keep running after the runner hands off to the next launch.
+      NodeVM.runInNewContext(entry, { ...sandbox });
+      save("second");
+      checkOwner();
+      assert.equal(quit.mock.calls.length, 1);
+      onQuit({}, 75);
+      assert.isFalse(NodeFS.existsSync(envPath + ".restart"));
+      NodeFS.writeFileSync(envPath + ".restart", "second");
+      assert.isFalse(takePreviewRestart(envPath, "first"));
+      assert.isTrue(takePreviewRestart(envPath, "second"));
+      // LaunchServices may reopen the app during the gap between builds.
+      NodeFS.writeFileSync(envPath, "{}");
+      const loads = app.setAppPath.mock.calls.length;
+      NodeVM.runInNewContext(entry, { ...sandbox });
+      NodeFS.writeFileSync(envPath, "null");
+      NodeVM.runInNewContext(entry, { ...sandbox });
+      assert.deepEqual(app.exit.mock.calls, [[0], [0]]);
+      assert.equal(app.setAppPath.mock.calls.length, loads);
+    } finally {
+      watcher.close();
+      vi.useRealTimers();
+    }
+  } finally {
+    NodeFS.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+it("revokes the previous preview before waiting for both the app and its backend", async () => {
+  const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "preview-exit-"));
+  try {
+    const envPath = NodePath.join(root, "preview.json");
+    const executable = NodePath.join(root, "Persi (Dev).app/Contents/MacOS/Electron");
+    // A live owner of the preview keeps its launch. Use the test process
+    // parent for the read-only liveness check, never a made-up PID.
+    const active = JSON.stringify({ launch: "owned", runner: process.ppid });
+    NodeFS.writeFileSync(envPath, active);
+    assert.isFalse(
+      await retireMacPreview({ envPath, executable, list: () => "other", timeoutMs: 0 }),
+    );
+    assert.equal(NodeFS.readFileSync(envPath, "utf8"), active);
+    NodeFS.writeFileSync(envPath, JSON.stringify({ launch: "old", runner: process.pid }));
+    const processes = [executable + "\n" + executable, executable, executable + " Helper"];
+    const list = vi.fn(() => {
+      assert.isUndefined(JSON.parse(NodeFS.readFileSync(envPath, "utf8")).launch);
+      return processes.shift();
+    });
+    assert.isTrue(await retireMacPreview({ envPath, executable, list, pause: async () => {} }));
+    assert.equal(list.mock.calls.length, 3);
+    assert.isFalse(
+      await retireMacPreview({ envPath, executable, list: () => executable, timeoutMs: 0 }),
+    );
+    assert.isFalse(
+      await retireMacPreview({
+        envPath,
+        executable,
+        list: () => {
+          throw new Error("unavailable");
+        },
+        timeoutMs: 0,
+      }),
+    );
+  } finally {
+    NodeFS.rmSync(root, { recursive: true, force: true });
+  }
 });

@@ -1,8 +1,10 @@
 import { makeIdleAppUpdate, type IdleUpdateSession } from "../updates/idleAppUpdate.ts";
 import { prepareIdleAppUpdate } from "../updates/idleAppUpdateRpc.ts";
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
@@ -19,6 +21,7 @@ import * as ElectronProtocol from "../electron/ElectronProtocol.ts";
 import * as ElectronSafeStorage from "../electron/ElectronSafeStorage.ts";
 import { installDesktopIpcHandlers } from "../ipc/DesktopIpcHandlers.ts";
 import { repairCommandLineToolAtLaunch } from "../ipc/methods/commandLineTool.ts";
+import { reconcileOpenAtLoginAtLaunch } from "./openAtLogin.ts";
 import * as DesktopAppActivation from "./DesktopAppActivation.ts";
 import * as DesktopAppIdentity from "./DesktopAppIdentity.ts";
 import * as DesktopClerk from "./DesktopClerk.ts";
@@ -50,12 +53,20 @@ import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopShellEnvironment from "../shell/DesktopShellEnvironment.ts";
 import * as DesktopState from "./DesktopState.ts";
 import * as DesktopRemoteUpdates from "../updates/DesktopRemoteUpdates.ts";
+import { isExtraAccount, markOwnQuit } from "../accounts/accountRole.ts";
+import { DesktopAccounts } from "../accounts/DesktopAccounts.ts";
+import { makeAccountIdleHold } from "../accounts/accountIdleHold.ts";
 import * as DesktopUpdates from "../updates/DesktopUpdates.ts";
+import { updaterSettingsPath } from "../updates/prereleaseSetting.ts";
 import * as MacBundleName from "../updates/macBundleName.ts";
+import { repairLaunchAgentsAfterRename } from "../updates/macRenameLaunchAgents.ts";
+import { repairDockTilesAfterRename } from "../updates/macRenameDockTiles.ts";
+import { repairPinnedLaunchersAfterRename } from "../updates/macRenamePinnedLaunchers.ts";
 import { refreshMacIconAfterUpdate } from "../updates/macIconRefresh.ts";
 import { isDesktopOffscreenTest } from "../electron/DesktopOffscreen.ts";
 import { runElectronSelfInstall } from "../install/electronSelfInstall.ts";
 import type { SelfInstallOutcome } from "../install/macSelfInstall.ts";
+import { macHandsOverAfterInstall, macInstanceLockTiming } from "./macInstanceLock.ts";
 import * as DesktopSnapShot from "../snapShot/DesktopSnapShot.ts";
 import * as QuickEntry from "../quickEntry/QuickEntryWindow.ts";
 import * as DesktopWslBackend from "../wsl/DesktopWslBackend.ts";
@@ -94,10 +105,10 @@ export class DesktopLocalServiceUnresponsiveError extends Schema.TaggedError<Des
   },
 ) {
   override get message(): string {
-    const unresponsive = `Another SpecWithCode process (pid ${this.pid}) owns ${this.stateDir} but does not answer at ${this.origin}.`;
+    const unresponsive = `Another Persi process (pid ${this.pid}) owns ${this.stateDir} but does not answer at ${this.origin}.`;
     if (this.lowDisk !== undefined) {
       const machine = this.lowDisk.onMac ? "This Mac" : "This computer";
-      return `${machine} is almost out of disk space (${formatStorageFreeSpace(this.lowDisk.freeBytes)} free), which is the likely reason SpecWithCode does not respond. ${unresponsive} Free some space, then open the app again. Starting a second server on the same data could damage it.`;
+      return `${machine} is almost out of disk space (${formatStorageFreeSpace(this.lowDisk.freeBytes)} free), which is the likely reason Persi does not respond. ${unresponsive} Free some space, then open the app again. Starting a second server on the same data could damage it.`;
     }
     return `${unresponsive} Wait for it to finish starting or stop it, then open the app again. Starting a second server on the same data could damage it.`;
   }
@@ -112,7 +123,7 @@ export class DesktopInstalledServiceNotStartedError extends Schema.TaggedError<D
   },
 ) {
   override get message(): string {
-    const holds = `The SpecWithCode service that holds your projects (${this.stateDir})`;
+    const holds = `The Persi service that holds your projects (${this.stateDir})`;
     const fix = `The app did not open an empty store in its place. Check it with \`specweave-studio triage\` or restart the service, then retry.`;
     if (this.reason === "not-running") {
       return `${holds} keeps stopping right after launchd starts it. ${fix}`;
@@ -129,7 +140,7 @@ export class DesktopEmbeddedBackendRefusedError extends Schema.TaggedError<Deskt
   { reason: Schema.String },
 ) {
   override get message(): string {
-    return `SpecWithCode did not start its own server: ${this.reason}. Start the installed service (\`specweave-studio triage\`), then open the app again.`;
+    return `Persi did not start its own server: ${this.reason}. Start the installed service (\`specweave-studio triage\`), then open the app again.`;
   }
 }
 
@@ -214,11 +225,13 @@ const handleFatalStartupError = Effect.fn("desktop.startup.handleFatalStartupErr
   const wasQuitting = yield* Ref.getAndSet(state.quitting, true);
   if (!wasQuitting) {
     yield* electronDialog.showErrorBox(
-      "SpecWithCode failed to start",
+      "Persi failed to start",
       `Stage: ${stage}\n${message}${detail}`,
     );
   }
   yield* shutdown.request;
+  // In an extra account the failed start ends that account, not the others.
+  markOwnQuit();
   yield* electronApp.quit;
 });
 
@@ -262,8 +275,8 @@ const askToRetryLocalService = Effect.fn("desktop.bootstrap.askToRetryLocalServi
   const choice = yield* electronDialog
     .showMessageBox({
       type: "warning",
-      title: "SpecWithCode service",
-      message: "The SpecWithCode service is not responding",
+      title: "Persi service",
+      message: "The Persi service is not responding",
       detail,
       buttons: ["Retry", "Quit"],
       defaultId: 0,
@@ -377,6 +390,8 @@ const bootstrap = Effect.gen(function* () {
       if (answer === "quit") {
         yield* Ref.set(state.quitting, true);
         yield* (yield* DesktopShutdown.DesktopShutdown).request;
+        // The person's Quit, as from the menu: in an extra account it quits Persi. Ending this
+        // account alone would bring it back, and this dialog with it, when the hub restarts it.
         yield* (yield* ElectronApp.ElectronApp).quit;
         return;
       }
@@ -543,72 +558,17 @@ const bootstrap = Effect.gen(function* () {
     // Bring up the WSL backend if the user previously enabled it. The
     // primary is already starting; reconcile fires off the WSL register
     // in parallel rather than blocking primary readiness on a possibly
-    // slow first wsl.exe spawn.
-    yield* Effect.forkScoped(wslBackend.reconcile);
+    // slow first wsl.exe spawn. The distro's home is one per computer: the main account's.
+    if (!isExtraAccount) yield* Effect.forkScoped(wslBackend.reconcile);
   }
 }).pipe(Effect.withSpan("desktop.bootstrap"));
 
-const startup = Effect.gen(function* () {
-  const appIdentity = yield* DesktopAppIdentity.DesktopAppIdentity;
-  const applicationMenu = yield* DesktopApplicationMenu.DesktopApplicationMenu;
-  const electronApp = yield* ElectronApp.ElectronApp;
-  const lifecycle = yield* DesktopLifecycle.DesktopLifecycle;
-  const linuxUrlHandler = yield* DesktopLinuxUrlHandler.DesktopLinuxUrlHandler;
-  const clerk = yield* DesktopClerk.DesktopClerk;
-  const shellEnvironment = yield* DesktopShellEnvironment.DesktopShellEnvironment;
-  const desktopSettings = yield* DesktopAppSettings.DesktopAppSettings;
-  const preReadyElectronOptions = yield* DesktopPreReadyPlatform.DesktopPreReadyElectronOptions;
-  const safeStorage = yield* ElectronSafeStorage.ElectronSafeStorage;
-  const updates = yield* DesktopUpdates.DesktopUpdates;
+/** Installs, renames and repairs around the app bundle, before anything runs from it. */
+const settleInstallation = Effect.fn("desktop.startup.settleInstallation")(function* (
+  userDataPath: string,
+) {
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
-
-  // On macOS this applies the last probe's values and refreshes them in the
-  // background; bootstrap awaits the refresh before it spawns a backend.
-  yield* shellEnvironment.installIntoProcess;
-  const hasCommandLinePasswordStore =
-    preReadyElectronOptions.linuxPasswordStoreCommandLine !== null;
-  const linuxElectronOptions =
-    environment.platform === "linux" && !hasCommandLinePasswordStore
-      ? DesktopPreReadyPlatform.resolveEarlyLinuxElectronOptionsFromProcess()
-      : preReadyElectronOptions.linux;
-  if (linuxElectronOptions !== null && !hasCommandLinePasswordStore) {
-    if (
-      linuxElectronOptions.passwordStore !== null ||
-      preReadyElectronOptions.linux?.passwordStore !== null
-    ) {
-      yield* electronApp.removeCommandLineSwitch("password-store");
-    }
-    if (linuxElectronOptions.passwordStore !== null) {
-      yield* electronApp.appendCommandLineSwitch(
-        "password-store",
-        linuxElectronOptions.passwordStore,
-      );
-    }
-  }
-  const userDataPath = yield* appIdentity.resolveUserDataPath;
-  yield* electronApp.setPath("userData", userDataPath);
-  yield* logStartupInfo("runtime logging configured", { logDir: environment.logDir });
-  yield* desktopSettings.load;
-
-  if (linuxElectronOptions !== null) {
-    yield* logStartupInfo("linux password store configured", {
-      passwordStore: hasCommandLinePasswordStore
-        ? "command-line"
-        : (linuxElectronOptions.passwordStore ?? "electron-default"),
-      xdgCurrentDesktop: process.env.XDG_CURRENT_DESKTOP ?? null,
-      xdgSessionDesktop: process.env.XDG_SESSION_DESKTOP ?? null,
-    });
-  }
-
-  yield* appIdentity.configureBeforeReady;
-  yield* lifecycle.register;
-  yield* clerk.configure;
-
-  yield* electronApp.whenReady.pipe(
-    Effect.withSpan("desktop.electron.whenReady"),
-    Effect.catchCause((cause) => fatalStartupCause("whenReady", cause)),
-  );
-  yield* logStartupInfo("app ready");
+  const electronApp = yield* ElectronApp.ElectronApp;
   // Opened from the disk image (or a translocated copy): offer to install into
   // Applications before anything records this path, starts the backend or
   // checks for updates. Installing relaunches from Applications.
@@ -631,6 +591,23 @@ const startup = Effect.gen(function* () {
   );
   if (selfInstall.kind === "exit") {
     yield* logStartupInfo("quitting for the installed app", { reason: selfInstall.reason });
+    yield* electronApp.exit(0);
+    return yield* Effect.never;
+  }
+  // A disk-image copy kept running ("Not now") takes the lock only now, after
+  // its install dialogs: with a Persi already open on this profile, that one
+  // comes forward and this copy quits, so the Dock shows one Persi.
+  if (
+    macHandsOverAfterInstall(
+      macInstanceLockTiming({
+        platform: environment.platform,
+        isPackaged: environment.isPackaged,
+        execPath: process.execPath,
+      }),
+      Electron.app,
+    )
+  ) {
+    yield* logStartupInfo("another Persi is open with this profile; handing over to it");
     yield* electronApp.exit(0);
     return yield* Effect.never;
   }
@@ -662,6 +639,69 @@ const startup = Effect.gen(function* () {
     yield* electronApp.exit(0);
     return yield* Effect.never;
   }
+  // After that rename, background jobs that ran from the old bundle path run from this one.
+  const repairAgentsAfterRename = Effect.sync(() =>
+    repairLaunchAgentsAfterRename({
+      platform: environment.platform,
+      isPackaged: environment.isPackaged,
+      execPath: process.execPath,
+    }),
+  ).pipe(
+    Effect.flatMap((result) =>
+      result.rewritten.length > 0
+        ? logStartupInfo("pointed launch agents at the renamed app", { ...result })
+        : Effect.void,
+    ),
+    Effect.catchCause((cause) =>
+      logStartupError("could not update launch agents after the rename", {
+        cause: Cause.pretty(cause),
+      }),
+    ),
+  );
+  // A service installed from the bundled command starts through a launcher that names the old executable.
+  const repairLaunchersAfterRename = Effect.sync(() =>
+    repairPinnedLaunchersAfterRename({
+      platform: environment.platform,
+      isPackaged: environment.isPackaged,
+      execPath: process.execPath,
+      baseDir: environment.baseDir,
+    }),
+  ).pipe(
+    Effect.flatMap((rewritten) =>
+      rewritten.length > 0
+        ? logStartupInfo("pointed service launchers at the renamed app", { rewritten })
+        : Effect.void,
+    ),
+    Effect.catchCause((cause) =>
+      logStartupError("could not update service launchers after the rename", {
+        cause: Cause.pretty(cause),
+      }),
+    ),
+  );
+  // Launchers first: an agent reloaded below may start the service through one.
+  yield* repairLaunchersAfterRename;
+  yield* repairAgentsAfterRename;
+  // An update that renamed the bundle left Dock tiles on the deleted old bundle.
+  yield* Effect.forkScoped(
+    Effect.promise(() =>
+      repairDockTilesAfterRename({
+        platform: environment.platform,
+        isPackaged: environment.isPackaged,
+        execPath: process.execPath,
+      }),
+    ).pipe(
+      Effect.flatMap((repaired) =>
+        repaired.length > 0
+          ? logStartupInfo("pointed Dock tiles at the renamed app", { repaired })
+          : Effect.void,
+      ),
+      Effect.catchCause((cause) =>
+        logStartupError("could not update Dock tiles after the rename", {
+          cause: Cause.pretty(cause),
+        }),
+      ),
+    ),
+  );
   // The first launch of each version re-registers the bundle so macOS draws its current icon.
   const iconRefreshContext = yield* Effect.context<never>();
   yield* Effect.forkScoped(
@@ -714,7 +754,15 @@ const startup = Effect.gen(function* () {
       Effect.catchCause((cause) =>
         logStartupError("could not remove an earlier app copy", { cause: Cause.pretty(cause) }),
       ),
-      // Again once the earlier copies are gone, for a command that pointed into one of them.
+      // macOS looks the login item up by bundle, so the earlier copies are gone first.
+      Effect.andThen(reconcileOpenAtLoginAtLaunch),
+      Effect.catchCause((cause) =>
+        logStartupError("could not set Persi to open at sign-in", { cause: Cause.pretty(cause) }),
+      ),
+      // Again once the earlier copies are gone, for a command, a launcher or a background job
+      // that pointed into one of them.
+      Effect.andThen(repairLaunchersAfterRename),
+      Effect.andThen(repairAgentsAfterRename),
       Effect.andThen(repairCommandLineToolAtLaunch()),
       Effect.catchCause((cause) =>
         logStartupError("could not repair the specwithcode command", {
@@ -734,6 +782,72 @@ const startup = Effect.gen(function* () {
       ),
     ),
   );
+});
+
+const startup = Effect.gen(function* () {
+  const appIdentity = yield* DesktopAppIdentity.DesktopAppIdentity;
+  const applicationMenu = yield* DesktopApplicationMenu.DesktopApplicationMenu;
+  const electronApp = yield* ElectronApp.ElectronApp;
+  const lifecycle = yield* DesktopLifecycle.DesktopLifecycle;
+  const linuxUrlHandler = yield* DesktopLinuxUrlHandler.DesktopLinuxUrlHandler;
+  const clerk = yield* DesktopClerk.DesktopClerk;
+  const shellEnvironment = yield* DesktopShellEnvironment.DesktopShellEnvironment;
+  const desktopSettings = yield* DesktopAppSettings.DesktopAppSettings;
+  const preReadyElectronOptions = yield* DesktopPreReadyPlatform.DesktopPreReadyElectronOptions;
+  const safeStorage = yield* ElectronSafeStorage.ElectronSafeStorage;
+  const updates = yield* DesktopUpdates.DesktopUpdates;
+  const accounts = yield* DesktopAccounts;
+  const environment = yield* DesktopEnvironment.DesktopEnvironment;
+
+  // On macOS this applies the last probe's values and refreshes them in the
+  // background; bootstrap awaits the refresh before it spawns a backend.
+  yield* shellEnvironment.installIntoProcess;
+  const hasCommandLinePasswordStore =
+    preReadyElectronOptions.linuxPasswordStoreCommandLine !== null;
+  const linuxElectronOptions =
+    environment.platform === "linux" && !hasCommandLinePasswordStore
+      ? DesktopPreReadyPlatform.resolveEarlyLinuxElectronOptionsFromProcess()
+      : preReadyElectronOptions.linux;
+  if (linuxElectronOptions !== null && !hasCommandLinePasswordStore) {
+    if (
+      linuxElectronOptions.passwordStore !== null ||
+      preReadyElectronOptions.linux?.passwordStore !== null
+    ) {
+      yield* electronApp.removeCommandLineSwitch("password-store");
+    }
+    if (linuxElectronOptions.passwordStore !== null) {
+      yield* electronApp.appendCommandLineSwitch(
+        "password-store",
+        linuxElectronOptions.passwordStore,
+      );
+    }
+  }
+  const userDataPath = yield* appIdentity.resolveUserDataPath;
+  yield* electronApp.setPath("userData", userDataPath);
+  yield* logStartupInfo("runtime logging configured", { logDir: environment.logDir });
+  yield* desktopSettings.load;
+
+  if (linuxElectronOptions !== null) {
+    yield* logStartupInfo("linux password store configured", {
+      passwordStore: hasCommandLinePasswordStore
+        ? "command-line"
+        : (linuxElectronOptions.passwordStore ?? "electron-default"),
+      xdgCurrentDesktop: process.env.XDG_CURRENT_DESKTOP ?? null,
+      xdgSessionDesktop: process.env.XDG_SESSION_DESKTOP ?? null,
+    });
+  }
+
+  yield* appIdentity.configureBeforeReady;
+  yield* lifecycle.register;
+  yield* clerk.configure;
+
+  yield* electronApp.whenReady.pipe(
+    Effect.withSpan("desktop.electron.whenReady"),
+    Effect.catchCause((cause) => fatalStartupCause("whenReady", cause)),
+  );
+  yield* logStartupInfo("app ready");
+  // The main account's process looks after the installed app for every account.
+  if (!isExtraAccount) yield* settleInstallation(userDataPath);
   if (environment.platform === "linux") {
     const selectedBackend = yield* safeStorage.selectedStorageBackend;
     yield* logStartupInfo("safe storage ready", {
@@ -742,14 +856,43 @@ const startup = Effect.gen(function* () {
   }
   yield* appIdentity.configure;
   yield* applicationMenu.configure;
+  // "Include pre-releases" is the attached service's setting when there is one: the windows show
+  // and change that service's settings, not the app's own. Registered before configure, whose
+  // first check may run before bootstrap has found the service; until then nothing is taken or
+  // dropped on the app's own file.
+  const settingsLocalService = yield* DesktopLocalService.DesktopLocalService;
+  yield* updates.registerServerSettingsPath(
+    Effect.gen(function* () {
+      const attached = yield* settingsLocalService.attached;
+      return updaterSettingsPath(
+        {
+          attached: Option.getOrNull(attached),
+          ownsBundledService: yield* settingsLocalService.ownsBundledService,
+          localEnvironmentEnabled: (yield* desktopSettings.get).localEnvironmentEnabled,
+        },
+        environment.path.join,
+      );
+    }),
+  );
   yield* updates.configure;
   // A Mac that slept through the hourly poll checks again on wake, unlock or
   // when a Studio window comes forward, so a downloaded update is usually
   // waiting behind "Restart to update" by the time someone sits down.
   const powerMonitor = yield* ElectronPowerMonitor.ElectronPowerMonitor;
   const updateContext = yield* Effect.context<never>();
+  const FOCUS_STALE_CHECK_MIN_INTERVAL_MS = 60_000;
+  let lastFocusStaleCheckAt = 0;
   const checkIfStale = (reason: string) => () => {
-    void Effect.runPromiseWith(updateContext)(updates.checkIfStale(reason));
+    void Effect.runPromiseWith(updateContext)(
+      Effect.gen(function* () {
+        if (reason === "focus") {
+          const now = yield* Clock.currentTimeMillis;
+          if (now - lastFocusStaleCheckAt < FOCUS_STALE_CHECK_MIN_INTERVAL_MS) return;
+          lastFocusStaleCheckAt = now;
+        }
+        yield* updates.checkIfStale(reason);
+      }),
+    );
   };
   // Waking also has every window check its connections now: sockets to other
   // machines rarely survive a sleep, and a window in the background would
@@ -790,6 +933,26 @@ const startup = Effect.gen(function* () {
   });
   const idleSettings = yield* DesktopAppSettings.DesktopAppSettings;
   const idleConfig = yield* DesktopConfig.DesktopConfig;
+  const idleSession = Effect.gen(function* () {
+    // Every backend the updater stops needs an idle lease. Secondary/WSL
+    // backends currently have separate auth, so defer rather than stop them.
+    if ((yield* sleepPool.list).length > 1) return null;
+    const target = yield* localServer;
+    return {
+      prepare: (input: Parameters<IdleUpdateSession["prepare"]>[0]) =>
+        prepareIdleAppUpdate(target, input).pipe(
+          Effect.provideService(HttpClient.HttpClient, sleepHttpClient),
+        ),
+      current: Effect.gen(function* () {
+        if ((yield* sleepPool.list).length > 1) return false;
+        const current = yield* localServer;
+        return (
+          current.httpBaseUrl.href === target.httpBaseUrl.href &&
+          current.bearerToken === target.bearerToken
+        );
+      }).pipe(Effect.catchCause(() => Effect.succeed(false))),
+    };
+  }).pipe(Effect.catchCause(() => Effect.succeed(null)));
   const idleUpdater = makeIdleAppUpdate({
     preferences: idleSettings.get.pipe(
       Effect.map((value) => ({
@@ -799,34 +962,37 @@ const startup = Effect.gen(function* () {
     ),
     state: updates.getState,
     idleSeconds: powerMonitor.getSystemIdleTime,
-    session: Effect.gen(function* () {
-      // Every backend the updater stops needs an idle lease. Secondary/WSL
-      // backends currently have separate auth, so defer rather than stop them.
-      if ((yield* sleepPool.list).length > 1) return null;
-      const target = yield* localServer;
-      return {
-        prepare: (input: Parameters<IdleUpdateSession["prepare"]>[0]) =>
-          prepareIdleAppUpdate(target, input).pipe(
-            Effect.provideService(HttpClient.HttpClient, sleepHttpClient),
-          ),
-        current: Effect.gen(function* () {
-          if ((yield* sleepPool.list).length > 1) return false;
-          const current = yield* localServer;
-          return (
-            current.httpBaseUrl.href === target.httpBaseUrl.href &&
-            current.bearerToken === target.bearerToken
-          );
-        }).pipe(Effect.catchCause(() => Effect.succeed(false))),
-      };
-    }).pipe(Effect.catchCause(() => Effect.succeed(null))),
+    session: idleSession,
     install: (version, beforeQuit, afterFailure) =>
-      updates.installPrepared(version, { beforeQuit, afterFailure }),
+      updates
+        .installPrepared(version, {
+          // The other accounts first: their answers take time, and nothing may wait after ours.
+          beforeQuit: accounts.holdOthersIdle.pipe(
+            Effect.flatMap((idle) => (idle ? beforeQuit : Effect.succeed(false))),
+            Effect.tap((ready) => (ready ? Effect.void : accounts.releaseOthersIdle)),
+          ),
+          afterFailure: Effect.ensuring(afterFailure, accounts.releaseOthersIdle),
+        })
+        .pipe(
+          // Refused after the others agreed (a lost fence, a screen share): their holds end here.
+          Effect.onExit((exit) =>
+            Exit.isSuccess(exit) && exit.value.accepted && !exit.value.failed
+              ? Effect.void
+              : accounts.releaseOthersIdle,
+          ),
+        ),
   });
-  yield* idleUpdater.tick.pipe(
-    Effect.andThen(Effect.sleep(Duration.seconds(30))),
-    Effect.forever,
-    Effect.forkScoped,
-  );
+  // An extra account never updates the app; it holds its own work when the hub asks.
+  if (isExtraAccount) {
+    accounts.registerIdleHold(
+      makeAccountIdleHold(idleSession, Effect.runPromiseWith(yield* Effect.context<never>())),
+    );
+  } else
+    yield* idleUpdater.tick.pipe(
+      Effect.andThen(Effect.sleep(Duration.seconds(30))),
+      Effect.forever,
+      Effect.forkScoped,
+    );
   // A sleep is only told to this Mac's server, so coordinator standbys never read it
   // as silence; it moves nothing (1390 AC-36). On wake or unlock (macOS) the server
   // settles a lid close an earlier release sent, and the wake card shows if work moved.
@@ -850,9 +1016,16 @@ const startup = Effect.gen(function* () {
     );
   }
   yield* electronApp.on("browser-window-focus", checkIfStale("focus"));
-  yield* DesktopRemoteUpdates.listen;
-  yield* linuxUrlHandler.register;
-  yield* bootstrap.pipe(Effect.catchCause((cause) => fatalStartupCause("bootstrap", cause)));
+  if (!isExtraAccount) {
+    yield* DesktopRemoteUpdates.listen;
+    yield* linuxUrlHandler.register;
+  }
+  yield* Effect.forkScoped(accounts.start);
+  // Attached to a server, started one, or none: the other accounts may check which.
+  yield* bootstrap.pipe(
+    Effect.ensuring(accounts.localServerKnown),
+    Effect.catchCause((cause) => fatalStartupCause("bootstrap", cause)),
+  );
 }).pipe(Effect.withSpan("desktop.startup"));
 
 const scopedProgram = Effect.scoped(

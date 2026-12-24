@@ -5,6 +5,7 @@ import {
   ProjectKind,
   ProjectOrigin,
   ProjectEnvironmentSettings,
+  projectFolderAccessErrorMessage,
   DEFAULT_PROJECT_ENVIRONMENT,
 } from "./projectEnvironment.ts";
 import {
@@ -24,6 +25,7 @@ import {
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
 } from "./chatAttachment.ts";
 import { ModelSelection } from "./modelSelection.ts";
+import { SpokenMessageOrigin } from "./voice.ts";
 import { SpecweaveState } from "./threadIncrementProgress.ts";
 import { SpecweaveSetupRequest } from "./specweaveSetupRequest.ts";
 import {
@@ -196,7 +198,7 @@ export const ProjectWorkspaceSettings = Schema.Struct({
    */
   notifications: Schema.optionalKey(Schema.String),
   /**
-   * Settings > Project > Secret files: extra files a folder copy treats as secrets.
+   * Settings > Projects > Project > Secret files: extra files a folder copy treats as secrets.
    * A pattern like a `.gitignore` line inside the folder (`config/*.local.json`), or
    * a `~/` path in the home folder (`~/.config/acme/token.json`). Absent: none.
    */
@@ -551,6 +553,8 @@ export const ProjectCoordinatorSendInput = Schema.Struct({
   prompt: Schema.String.check(Schema.isMaxLength(32_000)),
   attachments: Schema.optional(Schema.Array(ChatAttachment)),
   sourceThreadId: Schema.optional(ThreadId),
+  /** The words were said aloud; `prompt` holds them without any note (1886). */
+  spoken: Schema.optional(SpokenMessageOrigin),
   /**
    * A retry: read the coordinator's providers afresh (sign-in and usage)
    * before choosing where the turn runs, past any cached limit or sign-out.
@@ -631,8 +635,7 @@ export class ProjectWorkspaceError extends Schema.TaggedError<ProjectWorkspaceEr
         "The coordinator provider is unavailable. Enable it, install its CLI and sign in under Settings > Providers, or choose another coordinator model.",
       coordinator_tools_required:
         "This model cannot call tools to coordinate work. Choose a coordinator model with tool support.",
-      unsupported_provider:
-        "This provider cannot use additional project folders under the current permissions. Use Codex, Claude or Muse Code, or an ACP provider already running with Full access and no restrictive sandbox or approval override.",
+      unsupported_provider: this.detail ?? projectFolderAccessErrorMessage(),
       busy: "Finish or stop active project work before deleting the project.",
       transferred:
         "This coordinator handed off ownership. Open its successor; an uncertain transfer must be retried with the same handoff.",

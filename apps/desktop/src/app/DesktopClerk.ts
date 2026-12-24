@@ -27,10 +27,14 @@ import {
   clerkOAuthRedirectUrl,
   connectBrowserReturnUrl,
   installClerkOAuthTransport,
+  isClerkOAuthCallbackUrl,
 } from "./DesktopClerkOAuthTransport.ts";
 import { clerkTokenFilePath, withOwnerOnlyTokenFile } from "./DesktopClerkTokenStorage.ts";
+import { DesktopAccounts } from "../accounts/DesktopAccounts.ts";
+import { markOwnQuit } from "../accounts/accountRole.ts";
 import * as DesktopUserData from "./DesktopUserData.ts";
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
+import { macInstanceLockTiming, macPrimaryBeforeReady } from "./macInstanceLock.ts";
 
 declare const __STUDIO_BUILD_CLERK_PUBLISHABLE_KEY__: string | undefined;
 
@@ -112,7 +116,8 @@ export const make = Effect.gen(function* () {
   const electronApp = yield* ElectronApp.ElectronApp;
   const shell = yield* ElectronShell.ElectronShell;
 
-  // The SDK bridge acquires Electron's profile-scoped single-instance lock.
+  // The SDK bridge acquires Electron's profile-scoped single-instance lock off
+  // macOS; an installed Mac app takes it here (macInstanceLock.ts).
   // Must not yield: the bridge registers a scheme Electron rejects once ready.
   const userDataPath = yield* DesktopUserData.resolveUserDataPath(environment);
   yield* electronApp.setPath("userData", userDataPath);
@@ -138,11 +143,25 @@ export const make = Effect.gen(function* () {
           }),
       }).pipe(Effect.orDie),
   );
+  // After userData is set: Electron keys the lock on the profile folder.
+  const macLock = macInstanceLockTiming({
+    platform: environment.platform,
+    isPackaged: environment.isPackaged,
+    execPath: process.execPath,
+  });
+  const isPrimaryInstance =
+    bridge.isPrimaryInstance && macPrimaryBeforeReady(macLock, Electron.app);
+  if (!isPrimaryInstance && macLock === "early") {
+    // Leave now, before the runtime layers, startup I/O or ready can run
+    // beside the running Persi; it already got second-instance and comes forward.
+    Electron.app.exit(0);
+  }
   // Chromium opens its GPU caches at the first event-loop turn, before ready, so
   // this runs here, synchronously. Only the instance holding the profile lock
-  // may touch them; outside Electron (tests) there is no version to key on.
+  // may touch them (a disk-image copy takes it only after its install step);
+  // outside Electron (tests) there is no version to key on.
   const electronVersion: string | undefined = process.versions.electron;
-  if (bridge.isPrimaryInstance && electronVersion !== undefined) {
+  if (isPrimaryInstance && macLock !== "after-install" && electronVersion !== undefined) {
     yield* DesktopUserData.clearStaleGpuCaches({ userDataPath, electronVersion });
   }
 
@@ -153,13 +172,19 @@ export const make = Effect.gen(function* () {
       const desktopWindow = yield* DesktopWindow.DesktopWindow;
       const context = yield* Effect.context<ElectronWindow.ElectronWindow>();
       const runPromise = Effect.runPromiseWith(context);
+      const accounts = Option.getOrNull(yield* Effect.serviceOption(DesktopAccounts));
+      const oauthRedirectUrl = clerkOAuthRedirectUrl(
+        desktopClerkRenderer(environment.isDevelopment),
+      );
 
       // The SDK bridge holds Electron's single-instance lock (acquired at
       // bridge creation) so OAuth deep-link callbacks on Windows/Linux are
-      // forwarded to the running app. In a secondary instance the bridge has
-      // already begun quitting the app; app.quit() is asynchronous, so stop
-      // bootstrap here before whenReady can fire.
-      if (!bridge.isPrimaryInstance) {
+      // forwarded to the running app; an installed Mac app took it above, so
+      // a second launch gives one Dock icon, not two. A secondary instance
+      // quits (the first one's second-instance handler shows its window);
+      // app.quit() is asynchronous, so stop bootstrap before whenReady fires.
+      if (!isPrimaryInstance) {
+        markOwnQuit();
         yield* electronApp.quit;
         return yield* Effect.interrupt;
       }
@@ -199,12 +224,14 @@ export const make = Effect.gen(function* () {
                 ),
               );
             },
-            redirectUrl: clerkOAuthRedirectUrl(desktopClerkRenderer(environment.isDevelopment)),
+            redirectUrl: oauthRedirectUrl,
             browserRedirectUrl: connectBrowserReturnUrl({
               isDevelopment: environment.isDevelopment,
               frontendApiHostname: desktopClerkFrontendApiHostname,
             }),
             stateChannel: CONNECT_SIGN_IN_STATE_CHANNEL,
+            routeElsewhere: (url) => accounts?.routeLink(url, "sign-in") === true,
+            onWaiting: (waiting) => accounts?.setWaitingForLink(waiting),
             log: ({ event, ...fields }) => {
               void runPromise(
                 Effect.logInfo(`Connect sign-in: ${event}`).pipe(Effect.annotateLogs(fields)),
@@ -245,6 +272,7 @@ export const make = Effect.gen(function* () {
         const destination = providerAuthReturnUrl(value);
         const expectedOrigin = `${ElectronProtocol.getDesktopScheme(environment.isDevelopment)}://app`;
         if (!destination?.startsWith(`${expectedOrigin}/`)) return false;
+        if (value !== undefined && accounts?.routeLink(value, "other") === true) return true;
         void runPromise(
           Effect.gen(function* () {
             const mainWindow = yield* electronWindow.currentMainOrFirst;
@@ -275,8 +303,12 @@ export const make = Effect.gen(function* () {
           ) !== null
         )
           return;
+        // A sign-in coming back (Windows, Linux): the OAuth transport hands it to the window
+        // that waits for it, in whichever account, and brings that window forward.
+        if (argv?.some((value) => isClerkOAuthCallbackUrl(value, oauthRedirectUrl))) return;
         void runPromise(
           Effect.gen(function* () {
+            if (accounts !== null && (yield* accounts.revealOther)) return;
             const mainWindow = yield* electronWindow.currentMainOrFirst;
             if (Option.isSome(mainWindow)) {
               yield* electronWindow.reveal(mainWindow.value);

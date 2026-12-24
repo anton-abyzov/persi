@@ -1,7 +1,6 @@
 # Screen sharing
 
-See the screen of one of your own machines from another of your own devices, through SpecWithCode
-Connect. The machine being viewed must be a Mac. A device that views it can also ask to control it
+See the screen of one of your own machines from another of your own devices, through Persi. The machine being viewed must be a Mac. A device that views it can also ask to control it
 (pointer, scroll and keys), which a person at the Mac allows separately. Windows and Linux machines
 and the phone viewer come in later versions.
 
@@ -12,7 +11,7 @@ Screen sharing is off on every machine until a person turns it on at that machin
 1. At the Mac you want to view, open Settings > Machines and find this Mac's card.
 2. Turn on "Screen sharing". macOS asks for Touch ID or your account password. That is the app
    checking that a person is at the machine; a click alone never turns it on.
-3. The first time, macOS also asks for Screen Recording for SpecWithCode
+3. The first time, macOS also asks for Screen Recording for Persi
    (System Settings > Privacy & Security > Screen & System Audio Recording). Without it there is
    nothing to show, and the card says so.
 
@@ -29,7 +28,7 @@ what is missing and ask that person, nothing more.
   control needs Device Control and Data Access on Mac Studio". Below it are the steps in the order
   they are done, each starting "On Mac Studio: ...". The line reads again every 30 seconds while the
   page is visible and when the window comes back to the front. A Mac whose app is older than this
-  reads "Update SpecWithCode on Mac Studio to see what screen sharing needs there".
+  reads "Update Persi on Mac Studio to see what screen sharing needs there".
 - **Ask Mac Studio to set up** puts one quiet notification on that Mac: "Work laptop wants to view
   or control this Mac". Clicking it opens Settings > Machines > Screen sharing there. The ask turns
   nothing on, grants nothing and starts no session. One device can ask a Mac at most once every 10
@@ -40,13 +39,13 @@ what is missing and ask that person, nothing more.
   opens the pane. For Screen Recording the app cannot read whether macOS has asked yet, so it asks
   once (its own first capture attempt, which calls `CGRequestScreenCaptureAccess`), remembers that in a `screen-recording-asked` file in its
   user data folder, and opens the pane on every later press; Reset clears the file. A Mac whose list
-  already held SpecWithCode before this change gets no prompt on the first press: press again for
+  already held Persi before this change gets no prompt on the first press: press again for
   the pane. Screen Recording also has **Quit and reopen**, because macOS applies a new grant
   only after the app restarts. The rows read again every 5 seconds and at once when you come back to
   the window.
-- **A switch that reads as on but does not work.** First turn SpecWithCode off and on again in the
-  list. For control, if it is still refused, use **Reset and ask again** or remove SpecWithCode with
-  the minus button and add it again. Do not remove SpecWithCode from Screen & System Audio Recording:
+- **A switch that reads as on but does not work.** First turn Persi off and on again in the
+  list. For control, if it is still refused, use **Reset and ask again** or remove Persi with
+  the minus button and add it again. Do not remove Persi from Screen & System Audio Recording:
   macOS may not ask again until the Mac restarts. Turn it off and on, then quit and reopen.
 - **After an update**, if control worked on the earlier version and macOS refuses it now, the Mac
   shows one notification for that version ("Screen control needs you again"), only while sharing is
@@ -59,7 +58,7 @@ else: no names, paths, devices or history. Only a person's approved device can r
 
 ## View a machine
 
-On another of your devices that is signed in to SpecWithCode Connect and on that machine's approved
+On another of your devices that is signed in to Persi and on that machine's approved
 list, open Settings > Machines and press "View screen" on the machine's card.
 
 In the desktop app the screen opens in a window of its own, titled "Screen of <machine>". Each
@@ -94,10 +93,64 @@ A session ends after 2 hours, when you press Stop or End, when the viewing devic
 2 minutes, when the device is removed from the approved list, when its sign-in ends, when sharing
 is turned off, or when the app quits. One device views at a time.
 
-While the Mac is locked the viewer shows "This Mac is locked" and no picture. Unlocking it is done
-at the machine. A running screen saver counts as locked too, even one without a password, so it is
-woken at the machine as well. The Mac's input helper counts the saver as running while macOS's
-screen saver app is open, whatever app reads as front.
+## Unlock your Mac from another Mac
+
+Use the installed Persi desktop app on a device linked to one of your machines.
+Browser tabs and phones cannot unlock a Mac. Both Macs need a version that supports
+remote unlock. Other viewers continue to see “This Mac is locked” without a picture.
+
+### Before you leave the Mac
+
+1. In System Settings > Privacy & Security, allow Persi in **Screen & System Audio Recording**
+   for viewing and **Accessibility** for control. These permissions apply to this Mac.
+2. Allow the device to view and control the Mac. Choose **Always allow** for viewing if you
+   want to start a session while nobody is there to approve it.
+3. Check **Can unlock this Mac** in the control prompt. It starts checked. For an existing
+   control grant, open Settings > Machines > Screen sharing on the Mac being viewed and
+   turn on **Can unlock** for that device. Confirm with Touch ID or the Mac's password.
+   Existing grants keep their earlier limits until you turn this on.
+
+Grant access only to a device you trust. The login password can also open the keychain and
+FileVault. **Can unlock adds no protection beyond that password.** Someone already controlling
+your desktop who knows the password can type it in the system prompt that enables this option.
+Turning the option off needs no password. Removing control or the device also removes this
+permission. It expires after 30 days without use.
+
+### When the screen is locked
+
+Open the view and select **Request control**. Your saved control permission works while the
+screen is locked. In the **Locked** panel, enter the Mac's login password and select **Unlock**.
+Persi clears the field on submission. The installed app sends a padded, sealed record to the Mac,
+where macOS checks the password. The limit is 200 UTF-8 bytes. Persi never saves the password
+or puts it on the clipboard. If the active session or password screen changes during entry,
+the helper stops.
+
+You can also choose **Send keys directly**. Keys can wake the display or dismiss a screen saver
+even if the picture is unavailable. Clicks require a visible lock-screen picture. Actions and
+**Type text** stay off. Return counts as a failed attempt if the Mac is still locked after
+5 seconds. Unlock accepts one submission every 10 seconds. After 3 consecutive failures,
+Persi pauses both methods for this device for 15 minutes. macOS can impose its own limits.
+
+This works only for your current signed-in session. It cannot wake a sleeping Mac, unlock
+FileVault before startup, sign you in for the first time or access another user's session.
+
+### When control ends
+
+After an unlock, the banner on the Mac names the device that unlocked it. If the banner
+cannot appear within 2 seconds, Persi ends the session and tries to lock the Mac immediately.
+A successful Unlock or the Mac becoming unlocked while remote lock-screen input was enabled
+counts as an unlock for this session, even if someone at the Mac entered the password.
+
+**End**, **Stop control**, a disconnection, silence or the session time limit starts a 45-second
+reconnect window. The Mac locks again unless the same approved device reconnects. Choose
+**End and leave unlocked** to keep it open. **Stop** on the Mac also leaves it unlocked.
+Revoking access, turning sharing off, losing the banner or quitting the app triggers an
+immediate lock. The helper also locks on unexpected exit after an unlock. Persi checks
+the result after 2 seconds. Check the session list for a failed re-lock and lock the Mac
+yourself if needed.
+
+The session list records grant changes, attempts and outcomes. Viewer receipts omit key
+counts and input timings for lock-screen input.
 
 ## What the viewer gets
 
@@ -157,8 +210,8 @@ While a device controls the Mac:
 - Computer use on the Mac pauses, so an agent and a person never move the same pointer.
 - Every key and click reaches the Mac: browsers, password fields on web pages and in apps, macOS
   secure input and system prompts included (the owner's decision of November 30, 2026, which
-  replaced 1490 D-04). Nothing is sent while the Mac is locked, and the viewer then says so; the
-  lock screen is never shown (D-02). A Mac on an app from before that decision still stops typing
+  replaced 1490 D-04). The [lock-screen rules](#unlock-your-mac-from-another-mac) apply separately
+  under D-19. A Mac on an app from before D-17 still stops typing
   in browsers, password fields and system prompts, and the viewer says to update it.
 - Every key and button held is let go when control ends, the view ends, the viewer leaves or goes
   quiet for 5 seconds, the picture moves to another display, or the window loses focus.
@@ -173,12 +226,12 @@ While a device controls the Mac:
   the viewer stops telling about is ended on the Mac after half a second, and with every let-go.
   A Mac older than this sends and reads pixels only.
 
-Control needs SpecWithCode turned on in the Mac's list of apps that may control it (System
-Settings > Privacy & Security > Device Control and Data Access on macOS 27; Accessibility on
+Control needs Persi turned on in the Mac's list of apps that may control it
+(System Settings > Privacy & Security > Device Control and Data Access on macOS 27; Accessibility on
 older macOS) and the input helper in the app. The Mac says which name its macOS uses, so the viewer
 names the list as that Mac shows it; a Mac older than this gets both names. While a view is live
 the Mac checks every 3 seconds whether control could work, and tells the viewer why not:
-**Request control** shows disabled with "On Mac Studio: turn on SpecWithCode in System Settings >
+**Request control** shows disabled with "On Mac Studio: turn on Persi in System Settings >
 Privacy & Security > Device Control and Data Access", or asks to update the app there, and turns on
 by itself once it can (within about 15 seconds: a grant this app does not see yet is checked in a
 new process at most every 10 seconds). Asking while it is blocked answers at once; nobody at the
@@ -187,7 +240,7 @@ Mac is asked.
 macOS ties the switch to the build of the app that first asked. A switch made for another build (a
 local development build, an older copy signed another way) can read as on while this app is still
 refused, so the viewer and Settings both say so and give the fix: turn it off and on again, then, if
-control is still refused, remove SpecWithCode from the list with the minus button and add it again
+control is still refused, remove Persi from the list with the minus button and add it again
 with the plus button. Settings > Machines > Screen sharing
 on the Mac has **Open System Settings** and **Reset and ask again**, which clears the app's own
 entry and asks macOS again. Keys are sent as physical keys
@@ -254,15 +307,15 @@ is never answered as typed. A refusal says how many of the record's events were 
 (`posted`), so the viewer reports the characters the Mac confirmed; when it does not say, the
 viewer says that part of the last few may have been typed. At most 10,000 code units are typed at once.
 
-Text is gated like a key press. The Mac refuses it while locked, reading the lock for each posted
-event (D-02), and drops it when it waited over a second. A `text` event holds 1 to 20 UTF-16 code
+The Mac checks every event and drops text that waited over a second. **Type text** always
+stops on lock. Individual characters sent as direct keys follow the lock-screen rules. A `text` event holds 1 to 20 UTF-16 code
 units (`SCREEN_SHARE_TEXT_MAX`; macOS takes at most 20 in one key event), well formed, with no
 control character. Anything else ends the session, as any malformed record does. A viewer sends
 text only to a Mac that announced `text` and whose controlling state says `text`, which the Mac
 sets only while the helper running there said in its ready line that it posts text. It drops text
 from a record for any other: an older Mac ends the session on an event it does not know, and a
 helper built before `text` (a mixed development build) would lose it. Against an older Mac both menu items are disabled
-and the menu says to update SpecWithCode there. An older viewer never sends text and ignores the
+and the menu says to update Persi there. An older viewer never sends text and ignores the
 newer fields.
 
 The Mac's helper tells its input source when control starts and whenever it changes: the name its
@@ -339,14 +392,31 @@ Command+Tab and Command+Space typed on a viewing Mac act on that Mac: macOS hand
 window sees them. To reach the controlled Mac's switcher, hold Option and press Tab there (Option+Tab
 is sent as Command+Tab, Shift+Tab goes back, letting go of Option sends the Command-up that picks the
 app, and a Command still held then goes down there again), or use the Keys bar.
+
+Command+` ("Move focus to next window", which switches between the windows of the front app, for
+example Chrome profile windows) is a macOS shortcut too. Typed on a viewing Mac it reaches the
+controlled Mac only while the desktop app's Mac shortcut capture is armed: the viewing Mac has
+allowed Persi in Accessibility, the switch is on and the picture has focus. The chip under the
+header says which of these is missing. Without the capture it moves between the viewing Mac's own
+windows; there is no Option chord for it, since Option+` is the grave dead key. Use **Next window**
+on the Keys bar then.
 While controlling a Mac that announces `actions`, the bar under the header has Dock, Mission Control,
 Apps, Spotlight and Desktop, a **Keys** menu (switch app, Force Quit, Screenshot, the menu bar,
 Control+Option+Escape, Lock screen, let go of all keys), and the Mac's open apps as icons, the front
-one marked. Each sends one named action, refused on a locked Mac (each press reads the lock): the Mac presses its own shortcut (Control+F3 for the Dock,
+one marked. A Mac that also announces `window_keys` (the app from December 19, 2026) adds **Next
+window** to the bar and **Next window (Command+`)**, **Previous window (Command+Shift+`)** and **App
+windows (Control+Down Arrow)** to the menu: the Mac presses its default shortcut for each, on virtual
+key 50 for the grave key whatever its layout, so a Mac whose shortcut was changed or turned off in
+System Settings does nothing. Both Macs need that version; against an older Mac the three are not
+shown and never sent. A click on the bar or a pick in the menu leaves the keyboard on the picture,
+so the capture stays armed and the next typed shortcut still goes to the Mac. Each sends one named action, refused on a locked Mac (each press reads the lock): the Mac presses its own shortcut (Control+F3 for the Dock,
 Control+F2 for the menu bar) or opens Mission Control or Apps; nothing changes a setting there. A
-click on an app brings it forward, and the bar says so when it did not come forward. Moving the
-pointer below the picture pushes past the Mac's bottom edge, so an auto-hidden Dock shows. When a
-display is added or removed on the Mac, the viewer's display list follows within a second.
+click on an app brings it forward, and the bar says so when it did not come forward.
+
+To reveal an auto-hidden Dock at the bottom of the Mac's display, move the pointer to the bottom
+edge of the picture. This also works when the picture fills the window. Move up to point at an icon.
+
+When a display is added or removed on the Mac, the viewer's display list follows within a second.
 
 ## How it is protected
 
@@ -378,18 +448,16 @@ display is added or removed on the Mac, the viewer's display list follows within
   general limit of 100 MB; a message over screen sharing's own limits then ends the session.
 - **Control is a second permission.** It is asked for inside a live, sealed view, only from a
   machine that offers it, with its own prompt and its own grant. The banner says "is controlling"
-  and the session list records it before the first event is posted. The input helper
-  (`native/screen-control/main.swift`) runs only during control, takes commands only over the pipe
-  the app started it with, checks whether the Mac is locked before each key, click, scroll and
-  drag, and blocks unless it reads an unlocked desktop: the session readable, not locked, on the
-  console and logged in, and a front app that is read and is not the login window or a screen
-  saver (`native/screen-control/Gate.swift`). It reads that for each command, the session last,
-  and refuses input from a host older than the one it ships with. Every pointer move reads the lock
-  fresh, and when it first reads the Mac locked it lets go of any held button where the pointer
-  already is, so a drag never ends at a position sent after the lock. A system prompt never stands in for that. Input that waited more than a second
-  is dropped, except what lets go of a key or button, and at most 256 lines wait at once. It exits
-  when the pipe closes or after 2 minutes without a command, and the app kills it 2 seconds after
-  the session ends at the latest.
+  and the session list records it before the first desktop event. A locked start defers the
+  banner until unlock. The helper in `native/screen-control/main.swift` accepts commands only
+  over the pipe from the app. It checks the console session before each press, move and gesture.
+  An unreadable session, a different console user or an incomplete login blocks all presses.
+  Gate 2 blocks at every lock. Gate 3 requires explicit permission from the host to accept
+  lock-screen input, and a separate signal that the viewer has drawn the picture before clicks.
+  The helper releases held buttons when that signal goes away. Stale presses are dropped after
+  a second. Releases still go through. The queue holds up to 256 lines.
+  During reconnect grace the helper stays alive with input disabled. After an unlock it tries to
+  lock on a closed pipe, termination signal or 2 minutes without a command, unless disarmed.
 - **Computer use on the viewing machine pauses** while the app shows another machine's screen, so
   that screen does not end up in a thread's screenshots. Every view is counted on its own, and a
   screen's own window counts from the moment it opens until it closes, so closing one of two views

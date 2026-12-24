@@ -149,7 +149,8 @@ const renderText = (renderer: ReactTestRenderer): string => {
     }
     return "";
   };
-  return walk(renderer.toJSON());
+  // The banner keeps "9 h" on one line with a no-break space.
+  return walk(renderer.toJSON()).replaceAll("\u00a0", " ");
 };
 
 describe("LiveQuotaAlerts wiring", () => {
@@ -251,6 +252,9 @@ describe("LiveQuotaAlerts wiring", () => {
     expect(codexIdx).toBeGreaterThanOrEqual(0);
     expect(claudeIdx).toBeLessThan(codexIdx);
 
+    const notificationBodies = state.notify.mock.calls.map(([notice]) => notice.body);
+    expect(notificationBodies.join(" ")).toContain("m••••@ex••••le.com");
+    expect(notificationBodies.join(" ")).not.toContain("example.com");
     const notifiedKeys = state.notify.mock.calls.map((call) => (call[0] as { key: string }).key);
     expect(notifiedKeys).toContain("announcement|https://x.com/claudeai/status/2");
     expect(notifiedKeys).not.toContain("announcement|https://x.com/xai/status/1");
@@ -290,7 +294,7 @@ describe("LiveQuotaAlerts wiring", () => {
     };
     const text = mount([copilot]);
     expect(text).toContain(
-      "GitHub Copilot Enterprise on m4: premium requests used up, back in 25 days; included models still run",
+      "GitHub Copilot · Enterprise · example-user on m4: premium requests used up, back in 25 days; included models still run",
     );
     expect(state.notify).not.toHaveBeenCalled();
     act(() => renderer!.unmount());

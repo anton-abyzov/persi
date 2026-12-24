@@ -25,11 +25,13 @@ import {
 import * as ElectronShell from "../electron/ElectronShell.ts";
 import * as ExternalBrowsers from "../preview/ExternalBrowsers.ts";
 import * as ElectronTheme from "../electron/ElectronTheme.ts";
+import { accountWindowsShown, reportMainWindowReady } from "../accounts/accountRole.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import { isDesktopOffscreenTest } from "../electron/DesktopOffscreen.ts";
 import * as WindowPlacement from "./windowPlacement.ts";
 import {
   BACKEND_READY_CHANNEL,
+  FRAME_ESCAPE_CHANNEL,
   MENU_ACTION_CHANNEL,
   QUIT_SHORTCUT_CHANNEL,
   SNAP_SHOT_EVENT_CHANNEL,
@@ -37,6 +39,7 @@ import {
   WINDOW_FULLSCREEN_STATE_CHANNEL,
 } from "../ipc/channels.ts";
 import * as PreviewManager from "../preview/Manager.ts";
+import { isPlainEscapeDown } from "./frameEscape.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopClientSettings from "../settings/DesktopClientSettings.ts";
 import * as ElectronApp from "../electron/ElectronApp.ts";
@@ -198,7 +201,9 @@ export class DesktopWindow extends Context.Service<
     // embedded preview WebContentsView (or DevTools) focused they zoom the
     // guest page instead of the app UI. The menu routes here to always target
     // the main window.
-    readonly zoomMain: (direction: MainWindowZoomDirection) => Effect.Effect<void>;
+    readonly zoomMain: (
+      direction: MainWindowZoomDirection,
+    ) => Effect.Effect<{ readonly zoomLevel: number; readonly zoomPercent: number } | null>;
     readonly syncAppearance: Effect.Effect<void>;
   }
 >()("@specweave-studio/desktop/window/DesktopWindow") {}
@@ -250,8 +255,8 @@ function windowBoundsEqual(
 }
 
 const CONNECTING_TO_WSL_LABEL = "Connecting to WSL…";
-const WAITING_FOR_SERVICE_UPDATE_LABEL = "Waiting for the SpecWithCode service update…";
-const WAITING_FOR_SERVICE_START_LABEL = "Waiting for the SpecWithCode service to start…";
+const WAITING_FOR_SERVICE_UPDATE_LABEL = "Waiting for the Persi service update…";
+const WAITING_FOR_SERVICE_START_LABEL = "Waiting for the Persi service to start…";
 
 // A self-contained splash, shown immediately in wsl-only mode while the WSL
 // backend (which serves the renderer) cold-boots, or while the installed
@@ -1129,6 +1134,8 @@ export const make = Effect.gen(function* () {
       // machine's, so nothing here quits or closes (the menu shortcuts stand aside too).
       if (viewerMenuShortcuts.keysAway(window.webContents.id)) return;
       quitShortcutHandler(event, input);
+      // A viewer's PDF keeps Escape from the page; the page closes the viewer if focus is there.
+      if (isPlainEscapeDown(input)) window.webContents.send(FRAME_ESCAPE_CHANNEL);
       if (input.type !== "keyDown" || !input.isAutoRepeat) return;
       const modifier = environment.platform === "darwin" ? input.meta : input.control;
       if (modifier && !input.alt && !input.shift && input.key.toLowerCase() === "w") {
@@ -1400,6 +1407,10 @@ export const make = Effect.gen(function* () {
       if (!isDesktopOffscreenTest() && !window.isDestroyed()) {
         window.webContents.setBackgroundThrottling(true);
       }
+      if (spec.role === "main") reportMainWindowReady();
+      // Another account is on screen. A switch places and shows this window; until then
+      // even a maximize would put it there.
+      if (!accountWindowsShown()) return;
       // Reveal the real window, then close the connecting splash (if any) so the
       // two don't overlap and there's no blank gap between them.
       if (maximizeOnReveal) {
@@ -1434,7 +1445,12 @@ export const make = Effect.gen(function* () {
     });
 
     loadApplication();
-    if (!isDesktopOffscreenTest() && environment.isDevelopment && spec.role === "main") {
+    if (
+      !isDesktopOffscreenTest() &&
+      environment.isDevelopment &&
+      process.env.PERSI_HANDS_PREVIEW !== "1" &&
+      spec.role === "main"
+    ) {
       window.webContents.openDevTools({ mode: "detach" });
     }
 
@@ -1628,7 +1644,7 @@ export const make = Effect.gen(function* () {
       });
       splash.once("ready-to-show", () => {
         if (!splash.isDestroyed()) {
-          splash.show();
+          if (accountWindowsShown()) splash.show();
         }
       });
       void splash.loadURL(buildConnectingSplashDataUrl(shouldUseDarkColors, label));
@@ -1816,13 +1832,15 @@ export const make = Effect.gen(function* () {
       yield* Effect.annotateCurrentSpan({ direction });
       const window = yield* focusedMainWindow;
       if (Option.isNone(window) || window.value.isDestroyed()) {
-        return;
+        return null;
       }
       const webContents = window.value.webContents;
       // Same step size as the Electron zoomIn/zoomOut menu roles.
       webContents.setZoomLevel(
         direction === "reset" ? 0 : webContents.getZoomLevel() + (direction === "in" ? 0.5 : -0.5),
       );
+      const zoomLevel = webContents.getZoomLevel();
+      const zoomPercent = Math.round(Math.pow(1.2, zoomLevel) * 100);
       if (environment.platform === "darwin") {
         // Zoom is shared by every window on the app origin, so each app
         // window's traffic lights move with it, not only the focused one's.
@@ -1841,6 +1859,7 @@ export const make = Effect.gen(function* () {
       // the previewed page along with the app UI. The preview browser keeps its
       // own zoom, so put each guest back where the preview left it.
       yield* previewManager.reapplyZoom();
+      return { zoomLevel, zoomPercent };
     }),
     syncAppearance: Effect.gen(function* () {
       const shouldUseDarkColors = yield* electronTheme.shouldUseDarkColors;

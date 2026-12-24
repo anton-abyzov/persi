@@ -93,7 +93,7 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         testInstrumentationRunnerArguments["clearPackageData"] = "true"
 
-        // SpecWithCode Connect. Empty values use the hosted service (ConnectConfig.hosted);
+        // Persi Connect. Empty values use the hosted service (ConnectConfig.hosted);
         // override with -PconnectPublishableKey=pk_... -PconnectRelayUrl=https://... for staging.
         buildConfigField("String", "CONNECT_PUBLISHABLE_KEY", "\"${providers.gradleProperty("connectPublishableKey").getOrElse("")}\"")
         buildConfigField("String", "CONNECT_RELAY_URL", "\"${providers.gradleProperty("connectRelayUrl").getOrElse("")}\"")
@@ -233,7 +233,14 @@ dependencies {
     androidTestImplementation(platform(libs.compose.bom))
     androidTestImplementation(libs.compose.ui.test.junit4)
     androidTestImplementation(libs.androidx.test.runner)
+    // Espresso 3.5 (from compose ui-test) calls InputManager.getInstance, removed in Android 16.
+    androidTestImplementation(libs.androidx.test.espresso.core)
     androidTestImplementation(libs.androidx.test.ext.junit)
     androidTestImplementation(libs.okhttp.mockwebserver)
     androidTestUtil(libs.androidx.test.orchestrator)
+}
+
+// HomeParityTest reads the desktop's status cases from disk: a changed case must rerun the unit tests.
+tasks.withType<Test>().configureEach {
+    inputs.dir(rootProject.file("../../packages/shared/src/threadStatusCases")).withPropertyName("threadStatusCases")
 }

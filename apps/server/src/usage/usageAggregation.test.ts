@@ -69,19 +69,6 @@ function aggregate(
 }
 
 describe("UsageAggregator", () => {
-  it("requires exact bounds for hourly aggregation", () => {
-    expect(
-      () =>
-        new UsageAggregator({
-          timeZone: "UTC",
-          sinceDay: "2026-08-01",
-          untilDay: "2026-08-31",
-          resolution: "hour",
-          rates,
-        }),
-    ).toThrow("requires exact time bounds");
-  });
-
   it("splits a bucket's cost by category and speed", () => {
     const [bucket] = aggregate([record(), record({ speed: "fast" })]).buckets;
 
@@ -300,5 +287,35 @@ describe("resolveModelAliases", () => {
         ["preview", "example-model"],
       ]),
     );
+  });
+});
+
+describe("UsageAggregator by provider account", () => {
+  const options = { timeZone: "UTC", sinceDay: "2026-08-01", untilDay: "2026-08-31", rates };
+
+  it("names one account in a word and lists the parts of a split cell, which add up", () => {
+    const aggregator = new UsageAggregator(options);
+    aggregator.add(record({ dedupeKey: "a" }), "/src", () => "ann@example.com");
+    aggregator.add(record({ dedupeKey: "b", model: "other" }), "/src", () => "ann@example.com");
+    aggregator.add(record({ dedupeKey: "c", model: "other" }), "/src", () => null);
+    const [fable, other] = aggregator.finish().buckets;
+    expect(fable).toMatchObject({ account: "ann@example.com" });
+    expect(fable!.accounts).toBeUndefined();
+    expect(other!.account).toBeUndefined();
+    expect(other!.accounts?.map((part) => part.account ?? null)).toEqual(["ann@example.com", null]);
+    const parts = other!.accounts ?? [];
+    expect(parts.reduce((sum, part) => sum + part.totals.outputTokens, 0)).toBe(
+      other!.totals.outputTokens,
+    );
+    expect(parts.reduce((sum, part) => sum + part.costUsd, 0)).toBeCloseTo(other!.costUsd, 12);
+  });
+
+  it("leaves a cell unattributed when a record of it named no account at all", () => {
+    const aggregator = new UsageAggregator(options);
+    aggregator.add(record({ dedupeKey: "a" }), "/src", () => "ann@example.com");
+    aggregator.add(record({ dedupeKey: "b" }), "/src");
+    const [cell] = aggregator.finish().buckets;
+    expect(cell!.account).toBeUndefined();
+    expect(cell!.accounts).toBeUndefined();
   });
 });

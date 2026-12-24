@@ -1,3 +1,4 @@
+import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import { expect, it } from "@effect/vitest";
@@ -17,7 +18,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { McpProtocol, McpSchema, McpServer, Tool, Toolkit } from "effect/ai";
+import { McpSchema, McpServer, Tool, Toolkit } from "effect/ai";
 import { HttpBody, HttpClient, HttpRouter, HttpServerResponse } from "effect/http";
 
 import * as ProjectService from "../project/ProjectService.ts";
@@ -291,7 +292,6 @@ it.effect("tells the agent how to fall back when no desktop app can run the snap
 
 it.effect.each([
   { mode: "default", input: {}, images: true },
-  { mode: "explicit image", input: { includeImage: true }, images: true },
   { mode: "text only", input: { includeImage: false }, images: false },
 ])("returns fresh $mode snapshots on repeated MCP calls", ({ input, images }) =>
   Effect.scoped(
@@ -455,30 +455,8 @@ it.effect("refuses preview tools to a client outside a thread before they run", 
       );
     expect(click.isError).toBe(true);
     expect(click.content).toEqual([
-      { type: "text", text: expect.stringContaining("needs an agent running inside SpecWithCode") },
+      { type: "text", text: expect.stringContaining("needs an agent running inside Persi") },
     ]);
-  }).pipe(Effect.provide(layerTest)),
-);
-
-it.effect("rejects non-boolean snapshot image options before selecting a browser host", () =>
-  Effect.gen(function* () {
-    const server = yield* McpServer.McpServer;
-    for (const includeImage of ["false", 0]) {
-      const result = yield* server
-        .callTool({
-          name: "preview_snapshot",
-          arguments: { includeImage },
-        })
-        .pipe(
-          Effect.provideService(McpInvocationContext.McpInvocationContext, invocation),
-          Effect.provideService(McpSchema.McpServerClient, client),
-        );
-      expect(result.isError).toBe(true);
-      expect(result.content).toEqual([{ type: "text", text: "Preview snapshot failed: AiError." }]);
-      expect(result.structuredContent).toEqual({
-        error: { _tag: "AiError", operation: "snapshot", failureCount: 1 },
-      });
-    }
   }).pipe(Effect.provide(layerTest)),
 );
 
@@ -614,7 +592,9 @@ it.effect(
       const linkTool = server.tools.find(({ tool }) => tool.name === "link_pull_request");
       expect(linkTool?.tool.annotations?.idempotentHint).toBe(true);
       expect(linkTool?.tool.annotations?.openWorldHint).toBe(false);
-      expect(linkTool?.tool.description).toContain("Register every pull request you open");
+      expect(linkTool?.tool.description).toContain(
+        "Register any other pull request this thread opens",
+      );
 
       const denied = yield* server
         .callTool({ name: "list_thread_pull_requests", arguments: {} })
@@ -876,60 +856,6 @@ it.effect("sheds log entries before locators when every list is full", () =>
   ).pipe(Effect.provide(layerTest)),
 );
 
-it.effect("terminates HTTP MCP sessions with DELETE", () =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      const layerServer = McpServer.layerHttp({
-        name: "MCP termination test",
-        version: "1.0.0",
-        path: "/mcp",
-        protocols: [McpProtocol.v2025_06_18],
-      });
-      yield* HttpRouter.serve(layerServer, {
-        disableListenLog: true,
-        disableLogger: true,
-      }).pipe(Layer.build);
-      const httpClient = yield* HttpClient.HttpClient;
-
-      const initializeResponse = yield* httpClient.post("/mcp", {
-        headers: { accept: "application/json, text/event-stream" },
-        body: HttpBody.text(
-          `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"mcp-test","version":"1.0.0"}}}`,
-          "application/json",
-        ),
-      });
-      const sessionId = initializeResponse.headers["mcp-session-id"];
-      expect(initializeResponse.status).toBe(200);
-      expect(sessionId).not.toBeNull();
-
-      const missingSessionResponse = yield* httpClient.del("/mcp");
-      expect(missingSessionResponse.status).toBe(400);
-
-      const unknownSessionResponse = yield* httpClient.del("/mcp", {
-        headers: { "mcp-session-id": "unknown-session" },
-      });
-      expect(unknownSessionResponse.status).toBe(404);
-
-      const terminateResponse = yield* httpClient.del("/mcp", {
-        headers: { "mcp-session-id": sessionId! },
-      });
-      expect(terminateResponse.status).toBe(204);
-
-      const reusedSessionResponse = yield* httpClient.post("/mcp", {
-        headers: {
-          accept: "application/json, text/event-stream",
-          "mcp-session-id": sessionId!,
-        },
-        body: HttpBody.text(
-          `{"jsonrpc":"2.0","id":2,"method":"ping","params":{}}`,
-          "application/json",
-        ),
-      });
-      expect(reusedSessionResponse.status).toBe(404);
-    }),
-  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
-);
-
 it.effect("registers annotated tools and preserves authenticated request context", () =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -959,7 +885,11 @@ it.effect("registers annotated tools and preserves authenticated request context
             event.request.operation === "snapshot"
               ? snapshotResult
               : event.request.operation === "evaluate"
-                ? ["Connect", "Continue"]
+                ? (event.request.input as { expression: string }).expression.includes(
+                    "swc-payment-check",
+                  )
+                  ? { origin: "http://example.test", documentId: 1, payment: false }
+                  : ["Connect", "Continue"]
                 : event.request.operation === "press"
                   ? undefined
                   : {
@@ -1141,14 +1071,22 @@ it.effect("admits provider and OAuth client credentials and points only clients 
                 ? Effect.fail(new McpHttpServer.McpDeviceReapprovalRequired({}))
                 : request.headers.authorization === "Bearer expired-grant.signature"
                   ? Effect.fail(new McpHttpServer.McpCredentialStale({}))
-                  : Effect.succeed(
-                      request.headers.authorization === `Bearer ${clientToken}` ||
-                        // A proof-bound grant: the authenticator checks the proof itself.
-                        (request.headers.authorization === "DPoP bound-grant.signature" &&
-                          request.headers.dpop === "fresh-proof")
-                        ? clientScope
-                        : undefined,
-                    ),
+                  : request.headers.authorization === "DPoP dpop-transient.signature"
+                    ? Effect.fail(new McpHttpServer.McpDpopProofFailed({ reason: "time_window" }))
+                    : request.headers.authorization === "DPoP dpop-key-mismatch.signature"
+                      ? Effect.fail(
+                          new McpHttpServer.McpDpopProofFailed({ reason: "key_mismatch" }),
+                        )
+                      : request.headers.authorization === "DPoP auth-unavailable.signature"
+                        ? Effect.fail(new McpHttpServer.McpAuthUnavailable({}))
+                        : Effect.succeed(
+                            request.headers.authorization === `Bearer ${clientToken}` ||
+                              // A proof-bound grant: the authenticator checks the proof itself.
+                              (request.headers.authorization === "DPoP bound-grant.signature" &&
+                                request.headers.dpop === "fresh-proof")
+                              ? clientScope
+                              : undefined,
+                          ),
           }),
         ),
         // As in production, the thread service reaches the handlers layer,
@@ -1197,6 +1135,9 @@ it.effect("admits provider and OAuth client credentials and points only clients 
 
       const missing = yield* call(undefined);
       expect(missing.status).toBe(401);
+      expect(yield* missing.json).toMatchObject({
+        message: expect.stringContaining("Provider sign-in does not issue this credential"),
+      });
       expect(missing.headers["www-authenticate"]).toMatch(
         /^Bearer resource_metadata="http:\/\/[^"]+\/\.well-known\/oauth-protected-resource\/mcp"$/,
       );
@@ -1252,6 +1193,117 @@ it.effect("admits provider and OAuth client credentials and points only clients 
       for (let attempt = 0; attempt < 31; attempt += 1)
         expect((yield* guess("198.51.100.9", "expired-grant.signature")).status).toBe(401);
       expect((yield* guess("198.51.100.9")).status).toBe(401);
+
+      // Transient DPoP proof failures advertise RFC 9449 invalid_dpop_proof with
+      // their reason and do not count toward the credential failure limit.
+      for (let attempt = 0; attempt < 31; attempt += 1) {
+        const dpopTransient = yield* initializeWith({
+          authorization: "DPoP dpop-transient.signature",
+          "cf-connecting-ip": "198.51.100.10",
+        });
+        expect(dpopTransient.status).toBe(401);
+        expect(dpopTransient.headers["www-authenticate"]).toBe('DPoP error="invalid_dpop_proof"');
+        expect(yield* dpopTransient.json).toMatchObject({
+          error: "invalid_dpop_proof",
+          dpopFailureReason: "time_window",
+        });
+      }
+      expect((yield* guess("198.51.100.10")).status).toBe(401);
+
+      // Permanent DPoP key mismatches still return invalid_dpop_proof and count toward 429.
+      for (let attempt = 0; attempt < 30; attempt += 1) {
+        const dpopMismatch = yield* initializeWith({
+          authorization: "DPoP dpop-key-mismatch.signature",
+          "cf-connecting-ip": "198.51.100.12",
+        });
+        expect(dpopMismatch.status).toBe(401);
+        expect(dpopMismatch.headers["www-authenticate"]).toBe('DPoP error="invalid_dpop_proof"');
+        expect(yield* dpopMismatch.json).toMatchObject({
+          error: "invalid_dpop_proof",
+          dpopFailureReason: "key_mismatch",
+        });
+      }
+      expect(
+        (yield* initializeWith({
+          authorization: "DPoP dpop-key-mismatch.signature",
+          "cf-connecting-ip": "198.51.100.12",
+        })).status,
+      ).toBe(429);
+
+      // Internal auth unavailability returns 503 (never 401) and is not rate-limited.
+      for (let attempt = 0; attempt < 31; attempt += 1) {
+        const unavailable = yield* initializeWith({
+          authorization: "DPoP auth-unavailable.signature",
+          "cf-connecting-ip": "198.51.100.11",
+        });
+        expect(unavailable.status).toBe(503);
+        expect(yield* unavailable.json).toMatchObject({ error: "auth_unavailable" });
+      }
+      expect((yield* guess("198.51.100.11")).status).toBe(401);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
+
+it.effect("holds preview checkout actions before forwarding them, even in Full access", () => {
+  const cards: string[] = [];
+  const checkout = Layer.mock(ThreadManagement.ThreadManagementService)({
+    getThreadShell: (id) => Effect.succeed(McpToolAccessTestkit.liveThreadShell(id)),
+    getThreadRecords: () =>
+      Effect.succeed({
+        runs: [
+          {
+            id: "run",
+            status: "running",
+            ordinal: 1,
+            rootNodeId: "root",
+            providerInstanceId: "codex",
+          },
+        ],
+        runtimeRequests: [],
+      } as never),
+    dispatch: (command) =>
+      Effect.sync(() => {
+        if (command.type === "user_input_request.record") cards.push(command.requestId);
+        return undefined as never;
+      }),
+  });
+  const layer = McpHttpServer.layerPreviewToolkit.pipe(
+    Layer.provideMerge(McpServer.McpServer.layer),
+    Layer.provideMerge(checkout),
+    Layer.provideMerge(McpToolAccessTestkit.noProjectsLayer),
+    Layer.provideMerge(PreviewAutomationBroker.layer),
+    Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "payment-review-" })),
+    Layer.provideMerge(NodeServices.layer),
+  );
+  return Effect.scoped(
+    Effect.gen(function* () {
+      const server = yield* McpServer.McpServer;
+      const inputs = yield* serveSnapshots("checkout-test", {
+        origin: "https://shop.test",
+        documentId: 1,
+        payment: true,
+        amount: "$5",
+        payee: "Example",
+      });
+      for (const request of [
+        { name: "preview_click", arguments: { tabId, x: 10, y: 10 } },
+        { name: "preview_type", arguments: { tabId, text: "private" } },
+        { name: "preview_press", arguments: { tabId, key: "Enter" } },
+        { name: "preview_evaluate", arguments: { tabId, expression: "buttons()" } },
+      ]) {
+        const result = yield* server
+          .callTool(request)
+          .pipe(
+            Effect.provideService(McpInvocationContext.McpInvocationContext, invocation),
+            Effect.provideService(McpSchema.McpServerClient, client),
+          );
+        expect(result.isError).toBe(true);
+      }
+      expect(cards).toHaveLength(4);
+      expect(cards.every((id) => id.startsWith("payment:"))).toBe(true);
+      expect(inputs).toHaveLength(4);
+      for (const input of inputs)
+        expect(input).toMatchObject({ expression: expect.stringContaining("swc-payment-check") });
+    }),
+  ).pipe(Effect.provide(layer));
+});

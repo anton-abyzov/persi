@@ -1,5 +1,6 @@
 import Foundation
 import os
+import SWCWire
 
 /// Keeps one machine connected: picks a route, gets a ticket, opens the
 /// socket, and reconnects with backoff when it drops.
@@ -73,7 +74,7 @@ public actor MachineConnection {
 
     public init(
       probeStagger: Duration = .milliseconds(300),
-      backoff: Backoff = Backoff(),
+      backoff: Backoff = Backoff(maximum: .seconds(300)),
       approvalRetry: Duration = .seconds(4),
       stableConnection: Duration = .seconds(10),
       socket: RpcSocket.Configuration = RpcSocket.Configuration(),
@@ -287,10 +288,26 @@ public actor MachineConnection {
     return .needsRepair
   }
 
-  /// Posts bytes to a signed URL this machine issued, on the route in use.
-  public func uploadSigned(_ body: Data, contentType: String, relativeURL: String) async throws {
+  /// Use the connected route, just as for the stream that issued this cursor.
+  public func threadHistory(threadId: String, cursor: String) async throws -> ThreadHistoryPage {
     guard status.state == .connected, let route = status.route else { throw TransportError.unreachable("Offline") }
-    try await http.uploadSigned(body, contentType: contentType, relativeURL: relativeURL, at: route.httpBase)
+    let auth: ConnectDevicesCredential
+    if route.issuer == ConnectAuthorizer.issuer {
+      guard let authorizer else { throw TransportError.needsRepair }
+      let (credential, key) = try await authorizer.credential(for: environmentId, at: route, refresh: false)
+      auth = .dpop(token: credential.token, key: key)
+    } else {
+      guard let credential = try credentials.credential(for: route, of: environmentId) else { throw TransportError.needsRepair }
+      auth = .bearer(credential.token)
+    }
+    return try await http.threadHistory(threadId: threadId, cursor: cursor, credential: auth, at: route.httpBase)
+  }
+
+  /// Posts bytes to a signed URL this machine issued, on the route in use.
+  @discardableResult
+  public func uploadSigned(_ body: Data, contentType: String, relativeURL: String) async throws -> Data {
+    guard status.state == .connected, let route = status.route else { throw TransportError.unreachable("Offline") }
+    return try await http.uploadSigned(body, contentType: contentType, relativeURL: relativeURL, at: route.httpBase)
   }
 
   /// A fresh ticket for the device hub, bought on the route in use with that
@@ -481,7 +498,7 @@ public actor MachineConnection {
     return .unreachable(error.redactedDescription)
   }
 
-  /// SpecWithCode Connect is primary. Independently paired direct routes
+  /// Persi Connect is primary. Independently paired direct routes
   /// remain a fallback when Connect cannot reach the machine.
   private func establish(_ gen: Int) async throws -> (RpcSocket, MachineRoute, EnvironmentDescriptorLite, MachineCredential) {
     guard let authorizer, let connectRoute = record.connectRoute else {

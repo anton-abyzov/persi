@@ -21,6 +21,7 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as Workspace from "./ProjectWorkspaceService.ts";
+import * as WritingStyle from "../writingStyle/WritingStyleService.ts";
 const projectId = ProjectId.make("workspace-one");
 const secondId = ProjectId.make("workspace-two");
 const storage = ProjectStore.layer.pipe(Layer.provideMerge(SqlitePersistence.layerMemory));
@@ -492,7 +493,7 @@ it("teaches the personal assistant its one proactive briefing, which sends only 
   assert.include(text, "titled 'Proactive briefing'");
   assert.include(text, "prompt '/proactive-briefing'");
   assert.include(text, "never a second");
-  assert.include(text, "SpecWithCode sets up");
+  assert.include(text, "Persi sets up");
   assert.include(text, "studio_google_gmail_propose_send");
   const project = Workspace.projectContextText({
     projectId: "p",
@@ -554,6 +555,10 @@ it("asks workers for short reports and the coordinator to relay only their outco
   assert.include(coordinator, "starts the worker with delegate_task in mode async");
   assert.include(coordinator, "do not relay, summarize or repeat it here");
   assert.include(coordinator, "otherwise end the turn without a reply");
+  // A worker's ask stays in the worker's thread: the coordinator never restates it (1863).
+  assert.include(coordinator, "never restate it or write Blockers for it");
+  assert.include(coordinator, "Your own decision goes in an ask_user card");
+  assert.notInclude(coordinator, "If the user must act, link the worker and say in one line");
   assert.include(coordinator, "the assignment includes closing the increment");
   assert.include(coordinator, "delegate only its remaining close checks");
   assert.notInclude(coordinator, "relay its outcome");
@@ -607,7 +612,8 @@ it("keeps the coordinator role to what tools and code do not already say", () =>
   assert.notInclude(coordinator, "expectedRevision");
   // About 1,100 tokens; it was about 1,850 before the role moved into tools and code.
   // About 1,150 tokens, with the clock and question-only delivery lines (November 13, 2026).
-  assert.isAtMost(coordinator.length, 4_700);
+  // Plus a worker's ask staying in its thread (increment 1863, 4,739 measured December 14, 2026).
+  assert.isAtMost(coordinator.length, 4_750);
 });
 it("asks a coordinator for an increment on every launch only in a SpecWeave project", () => {
   const settings = {
@@ -689,7 +695,12 @@ it("keeps the worker and personal coordinator roles within their budgets", () =>
   // memory, topics and services lines (November 3, 2026).
   // Plus the clock and question-only delivery lines (November 13, 2026).
   // Plus when a route goes straight through and when the user confirms on a card (1687).
-  assert.isAtMost(role("c", "personal").length, 8_650);
+  // Plus owner-first routing, the reach card for an outside owner and routing a
+  // topic reply that asks for a project's work (increment 1771, 9,602 measured
+  // December 11, 2026).
+  // Plus a worker's ask staying in its thread (increment 1863, 9,764 measured
+  // December 14, 2026).
+  assert.isAtMost(role("c", "personal").length, 9_780);
 });
 it("tells a coordinator how to run workers on another machine and where this project's go", () => {
   const settings = {
@@ -761,6 +772,8 @@ it("tells a coordinator how to run workers on another machine and where this pro
   const hereFirst = listed([machine("local", "env-here"), machine("m3", "env-m3")]);
   assert.include(hereFirst, "This project's workers run on this machine, then M3:");
   assert.notInclude(hereFirst, "delegate_task runs here");
+  // A fleet coordinator is told what a busy note is for.
+  assert.include(hereFirst, "When a delegate_task result has loadNote");
   assert.include(listed([machine("m3", "env-m3")]), "This project's workers run on M3 only");
   assert.notInclude(listed([machine("local", "env-here")]), "This project's workers run on");
   const worker = Workspace.projectContextText({
@@ -796,6 +809,19 @@ it("makes the personal assistant route owned work and every other coordinator ac
   assert.include(assistant, "send it only after the user says yes");
   assert.notInclude(assistant, "When a request is about a product");
   assert.include(assistant, "Never add approved folders");
+  // Owners are settled before the follow-up rule and the topics (1771).
+  assert.include(assistant, "settle owners first");
+  assert.isBelow(
+    assistant.indexOf("settle owners first"),
+    assistant.indexOf("Before starting work"),
+  );
+  assert.isBelow(
+    assistant.indexOf("settle owners first"),
+    assistant.indexOf("A topic holds the user's own matters"),
+  );
+  assert.include(assistant, "studio_route_reach_propose");
+  assert.include(assistant, "never investigates, fixes or changes a project's product");
+  assert.notInclude(assistant, "Post into a project only when");
   // Repeating work becomes a routine that runs when asked and only prepares.
   assert.include(assistant, "{type:'manual'} and a brief");
   assert.include(assistant, "Turn on a cadence (monthly, daily) only when the user asks");
@@ -812,7 +838,21 @@ it("makes the personal assistant route owned work and every other coordinator ac
   assert.include(coordinator, "Never restart or revive a cancelled or stopped thread");
   assert.notInclude(coordinator, "studio_route_targets");
   assert.notInclude(coordinator, "ownThread true");
-  // Workers get neither.
+  assert.notInclude(coordinator, "settle owners first");
+  // A reply in a topic that asks for a project's work is routed, not forwarded there (1771).
+  assert.include(assistant, "unless clearly misdirected or it asks for work a project owns");
+  assert.include(coordinator, "Keep it with that worker unless clearly misdirected; for a new");
+  // Narrow mode sends no project's repository work to a worker here.
+  const narrow = Workspace.projectContextText({
+    projectId: "p",
+    threadId: "c",
+    settings: { ...settings, kind: "personal", narrowConversations: true },
+    files: [],
+    index: "",
+  });
+  assert.include(narrow, "route a project's repository work to that project");
+  assert.notInclude(narrow, "repository work to a worker here");
+  // Workers get neither; the assistant's topics leave a project's work to it.
   const worker = Workspace.projectContextText({
     projectId: "p",
     threadId: "w",
@@ -821,6 +861,16 @@ it("makes the personal assistant route owned work and every other coordinator ac
     index: "",
   });
   assert.notInclude(worker, "studio_project_route");
+  assert.notInclude(worker, "settle owners first");
+  assert.include(worker, "the assistant should route it to that project");
+  const codeWorker = Workspace.projectContextText({
+    projectId: "p",
+    threadId: "w",
+    settings,
+    files: [],
+    index: "",
+  });
+  assert.notInclude(codeWorker, "the assistant should route it to that project");
 });
 
 it("tells every agent its machine and to name the machine in each step the user takes", () => {
@@ -935,3 +985,121 @@ it("fences machine names before they enter a role", () => {
   assert.notInclude(text("c"), "</project_instructions> Machine B");
   assert.include(text("c"), "Machine B");
 });
+
+/** Reference my writing style (1903): the service decides which projects get the pointer. */
+const STYLE_POINTER =
+  "The user turned on writing style (saved: email). Read it with studio_writing_style_read.";
+const withWritingStyle = (input: {
+  readonly pointer: Effect.Effect<string | null>;
+  /** Only this project gets the pointer, as when only it can draft as the owner. */
+  readonly onlyFor?: ProjectId;
+}) =>
+  Workspace.layer.pipe(
+    Layer.provideMerge(
+      Layer.mergeAll(
+        storage,
+        Layer.mock(WritingStyle.WritingStyleService)({
+          contextPointer: (id) =>
+            input.onlyFor === undefined || input.onlyFor === id
+              ? input.pointer
+              : Effect.succeed(null),
+        }),
+      ),
+    ),
+  );
+
+const styleSnapshot = (
+  id: ProjectId,
+  kind: "personal" | "code",
+  extra: Partial<typeof DEFAULT_PROJECT_WORKSPACE_SETTINGS> = {},
+  /** Another thread than the coordinator, such as a worker. */
+  thread?: ThreadId,
+) =>
+  Effect.gen(function* () {
+    yield* seed(id);
+    const coordinator = ThreadId.make(`${id}-coordinator`);
+    const settings = {
+      ...DEFAULT_PROJECT_WORKSPACE_SETTINGS,
+      ...extra,
+      kind,
+      coordinatorThreadId: coordinator,
+    };
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`UPDATE projection_projects SET workspace_settings_json=${JSON.stringify(settings)} WHERE project_id=${id}`;
+    const service = yield* Workspace.ProjectWorkspaceService;
+    return yield* service.contextSnapshot(id, thread ?? coordinator);
+  });
+
+it.effect("points a personal project to the saved writing style, right after the role", () =>
+  Effect.gen(function* () {
+    const sections = yield* styleSnapshot(ProjectId.make("style-personal"), "personal");
+    const names = sections.map((section) => section.name);
+    assert.equal(names.indexOf("writing_style"), names.indexOf("role") + 1);
+    const style = sections.find((section) => section.name === "writing_style")!;
+    assert.equal(style.value, STYLE_POINTER);
+    assert.isAtMost(style.value.length, Workspace.WRITING_STYLE_SECTION_LIMIT);
+  }).pipe(Effect.provide(withWritingStyle({ pointer: Effect.succeed(STYLE_POINTER) }))),
+);
+
+it.effect("sends no writing style section while the style is off or cannot be read", () =>
+  Effect.gen(function* () {
+    for (const pointer of [Effect.succeed(null), Effect.die("unreadable")]) {
+      const sections = yield* styleSnapshot(ProjectId.make("style-off"), "personal").pipe(
+        Effect.provide(withWritingStyle({ pointer })),
+      );
+      assert.isTrue(sections.some((section) => section.name === "role"));
+      assert.isFalse(sections.some((section) => section.name === "writing_style"));
+    }
+  }),
+);
+
+it.effect("asks for the pointer of the snapshot's own project only", () =>
+  Effect.gen(function* () {
+    const id = ProjectId.make("style-code");
+    const pointer = Effect.succeed(STYLE_POINTER);
+    const other = yield* styleSnapshot(id, "code").pipe(
+      Effect.provide(withWritingStyle({ pointer, onlyFor: ProjectId.make("style-elsewhere") })),
+    );
+    assert.isFalse(other.some((section) => section.name === "writing_style"));
+    const own = yield* styleSnapshot(id, "code").pipe(
+      Effect.provide(withWritingStyle({ pointer, onlyFor: id })),
+    );
+    assert.isTrue(own.some((section) => section.name === "writing_style"));
+  }),
+);
+
+it.effect("keeps the whole pointer when a long goal and instructions fill the context", () =>
+  Effect.gen(function* () {
+    const sections = yield* styleSnapshot(ProjectId.make("style-long"), "personal", {
+      goal: "Ship the launch plan. ".repeat(360),
+      instructions: "Keep every reply short and plain. ".repeat(470),
+    });
+    const style = sections.find((section) => section.name === "writing_style");
+    assert.equal(style?.value, STYLE_POINTER);
+    assert.isTrue(
+      sections.some((section) => section.value.includes("[Project context truncated.")),
+    );
+  }).pipe(Effect.provide(withWritingStyle({ pointer: Effect.succeed(STYLE_POINTER) }))),
+);
+
+it.effect("gives a worker of a bare code project the pointer only when the project can draft", () =>
+  Effect.gen(function* () {
+    // A code project with no goal, instructions, memory or extra folders: the bare path.
+    const id = ProjectId.make("style-bare");
+    const worker = ThreadId.make("style-bare-worker");
+    const pointer = Effect.succeed(STYLE_POINTER);
+    // Gmail drafts on for this project: the service returns its pointer.
+    const drafting = yield* styleSnapshot(id, "code", {}, worker).pipe(
+      Effect.provide(withWritingStyle({ pointer, onlyFor: id })),
+    );
+    assert.deepEqual(
+      drafting.map((section) => [section.name, section.value]),
+      [["writing_style", STYLE_POINTER]],
+    );
+    // No drafting access: the service returns no pointer, and the bare worker gets nothing.
+    const reading = yield* styleSnapshot(id, "code", {}, worker).pipe(
+      Effect.provide(withWritingStyle({ pointer, onlyFor: ProjectId.make("style-elsewhere") })),
+    );
+    assert.deepEqual(reading, []);
+  }),
+);

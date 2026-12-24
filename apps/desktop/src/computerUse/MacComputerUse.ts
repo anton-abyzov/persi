@@ -19,10 +19,10 @@ import * as Electron from "electron";
 
 import { currentPermissions } from "../permissions/currentPermissions.ts";
 import { MAC_PERMISSION_SETTINGS_URLS, type MacPermission } from "../permissions/MacPermission.ts";
+import * as BundleIds from "./computerUseBundleIds.ts";
 import {
   actionSteps,
-  applicationAtPoint,
-  applicationName,
+  applicationNames,
   canAttemptBackgroundAxClick,
   canSafelyFallbackHidClick,
   canSafelyFallbackHidType,
@@ -32,7 +32,6 @@ import {
   type DisplayPoint,
   dragStepsAtPoints,
   findWindowAtPointForApplication,
-  findWindowForApplication,
   type InputStep,
   IPHONE_MIRRORING_BUNDLE_ID,
   isWindowCaptureFresh,
@@ -53,6 +52,14 @@ import {
   toScreenshotPoint,
   toWindowDisplayPoint,
 } from "./computerUseSteps.ts";
+import {
+  MIRRORING_SUGGESTION_CLOSED,
+  MIRRORING_SUGGESTION_IN_THE_WAY,
+  MIRRORING_TARGET_LOST,
+  type MirroringCorrectionDeps,
+  mirroringEscapeReplay,
+  runPastMirroringCorrection,
+} from "./mirroringCorrection.ts";
 import { isResettableBundleId, TCC_SERVICE, waitForPermission } from "./permissionWait.ts";
 import { askThroughCapture, makeScreenRecordingRequester } from "./screenRecordingRequest.ts";
 
@@ -204,8 +211,8 @@ export async function resetPermission(
 
 // Each reason opens with the contract's phrase, which threads use to show the permission card.
 const PERMISSION_REASON: Record<ComputerUsePermission, string> = {
-  "screen-recording": `${COMPUTER_USE_PERMISSION_ERROR_PHRASES["screen-recording"]} to see the screen, and macOS still refused it after two minutes. SpecWithCode shows a card in this thread with live status. If the user already turned SpecWithCode on in the list, macOS may need the app reopened (Quit & Reopen on the card), or it is holding that switch for another build of SpecWithCode: Reset on the card clears it so the user can turn it on again. Tell the user which step the card shows, then try again when they say it is done.`,
-  accessibility: `${COMPUTER_USE_PERMISSION_ERROR_PHRASES.accessibility} to click and type, and macOS still refused it after two minutes. SpecWithCode shows a card in this thread with live status. If the user already turned SpecWithCode on in the list, macOS is holding that switch for another build of SpecWithCode: Reset on the card clears it so the user can turn it on again. Tell the user, then try again when they say it is done.`,
+  "screen-recording": `${COMPUTER_USE_PERMISSION_ERROR_PHRASES["screen-recording"]} to see the screen, and macOS still refused it after two minutes. Persi shows a card in this thread with live status. If the user already turned Persi on in the list, macOS may need the app reopened (Quit & Reopen on the card), or it is holding that switch for another build of Persi: Reset on the card clears it so the user can turn it on again. Tell the user which step the card shows, then try again when they say it is done.`,
+  accessibility: `${COMPUTER_USE_PERMISSION_ERROR_PHRASES.accessibility} to click and type, and macOS still refused it after two minutes. Persi shows a card in this thread with live status. If the user already turned Persi on in the list, macOS is holding that switch for another build of Persi: Reset on the card clears it so the user can turn it on again. Tell the user, then try again when they say it is done.`,
 };
 
 async function captureScreen(display: DisplayGeometry) {
@@ -230,6 +237,9 @@ async function captureScreen(display: DisplayGeometry) {
   }
 }
 
+/** The real WindowServer's pid; the scripts pin the Dock and MenuBarAgent by executable path. */
+const readSystemPids = BundleIds.systemPidReader(execFile);
+
 async function readWindowsScene(): Promise<ScreenScene | undefined> {
   try {
     const output = await execFile(
@@ -238,7 +248,8 @@ async function readWindowsScene(): Promise<ScreenScene | undefined> {
       5_000,
     );
     const scene = JSON.parse(output.trim()) as ScreenScene;
-    return Array.isArray(scene.windows) ? scene : undefined;
+    if (!Array.isArray(scene.windows)) return undefined;
+    return { ...scene, ...(await readSystemPids()) };
   } catch {
     return undefined;
   }
@@ -320,16 +331,15 @@ const setBounded = <T>(map: Map<string, T>, key: string, value: T) => {
 
 const sameAppName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 
-async function captureWindow(application: string, sessionKey: string) {
-  const scene = await readWindowsScene();
-  const win = scene === undefined ? undefined : findWindowForApplication(scene, application);
+async function captureWindow(application: string, sessionKey: string, bundleId?: string) {
+  const win = BundleIds.windowForCapture(await readWindowsScene(), application, bundleId);
   if (win === undefined || win.windowId === undefined || win.pid === undefined) {
     throw new ComputerUseInputError(
       `Could not find an on-screen window for "${application}". Open it with computer_open first.`,
     );
   }
   if (win.pid === process.pid) {
-    throw new ComputerUseInputError("Cannot target SpecWithCode itself.");
+    throw new ComputerUseInputError("Cannot target Persi itself.");
   }
   const bounds: ScreenArea = {
     x: Math.round(win.x),
@@ -371,6 +381,7 @@ async function captureWindow(application: string, sessionKey: string) {
       },
       windowId: win.windowId,
       bounds,
+      application: BundleIds.windowApplication(win, application),
     };
   } finally {
     await NodeFSP.rm(directory, { recursive: true, force: true });
@@ -414,44 +425,26 @@ async function runAxAction(request: {
   }
 }
 
-async function replay(
+async function replayFront(
   steps: ReadonlyArray<InputStep>,
   options?: ReplayOptions,
-): Promise<string | undefined> {
-  const payload = JSON.stringify({
-    steps,
-    ...(options === undefined ? {} : { options }),
-  });
+): Promise<BundleIds.FrontmostIdentity> {
+  const payload = JSON.stringify({ steps, options: { ...options, ...(await readSystemPids()) } });
   const output = await execFile(
     "/usr/bin/osascript",
     ["-l", "JavaScript", "-e", JXA_INPUT_SCRIPT],
     30_000,
     payload,
   );
-  try {
-    const parsed = JSON.parse(output.trim()) as { frontmostApplication?: string | null };
-    return parsed.frontmostApplication ?? undefined;
-  } catch {
-    return undefined;
-  }
+  return BundleIds.parseFrontmost(output);
 }
 
-async function frontmostApplication(): Promise<string | undefined> {
-  return replay([]).catch(() => undefined);
+async function replay(steps: ReadonlyArray<InputStep>, options?: ReplayOptions) {
+  return (await replayFront(steps, options)).name;
 }
 
-/**
- * The app owning the topmost window under a screenshot point, scaled to
- * display points exactly as a click there is. Undefined when it cannot tell.
- */
-async function applicationAt(
-  display: DisplayGeometry,
-  x: number,
-  y: number,
-): Promise<string | undefined> {
-  const scene = await readWindowsScene();
-  if (scene === undefined) return undefined;
-  return applicationAtPoint(scene, toDisplayPoint(display, x, y));
+async function frontmostApplication(): Promise<BundleIds.FrontmostIdentity> {
+  return replayFront([]).catch(() => ({}));
 }
 
 /** iPhone Mirroring's process name, for a cheap check before reading any window. */
@@ -489,7 +482,8 @@ async function readMirroringScene(): Promise<MirroringScene | undefined> {
       MIRRORING_SCENE_TIMEOUT_MS,
     );
     const scene = JSON.parse(output.trim()) as MirroringScene;
-    return Array.isArray(scene.windows) ? scene : undefined;
+    if (!Array.isArray(scene.windows)) return undefined;
+    return { ...scene, ...(await readSystemPids()) };
   } catch {
     return undefined;
   }
@@ -497,6 +491,17 @@ async function readMirroringScene(): Promise<MirroringScene | undefined> {
 
 /** The last display point an action used on the iPhone Mirroring window. */
 let lastMirroringPoint: DisplayPoint | undefined;
+
+/** How macOS's spelling correction bubble over the phone is read and closed (`mirroringCorrection.ts`). */
+const mirroringCorrection: MirroringCorrectionDeps = {
+  readScene: readMirroringScene,
+  postEscape: (bubble) => {
+    const { steps, options } = mirroringEscapeReplay(bubble, process.pid);
+    return replay(steps, options);
+  },
+  sleep,
+  now: () => performance.now(),
+};
 
 /**
  * Runs an action on the iPhone Mirroring window when it lands there, and
@@ -506,6 +511,9 @@ let lastMirroringPoint: DisplayPoint | undefined;
  * click, scroll or drag takes its usual steps, while typing and keys are
  * refused, because pasted text and unguarded keys go wrong on the phone.
  * The app comes forward through Launch Services, as `computer_open` does.
+ * A pending spelling correction bubble is closed before the action, and one
+ * that shows after typing is closed before the result is reported. A click,
+ * scroll or drag aimed at the bubble itself is refused once it closed.
  */
 async function runOnMirroring(
   action: ComputerUseAction,
@@ -513,7 +521,7 @@ async function runOnMirroring(
   displayPoint?: DisplayPoint,
   displayToPoint?: DisplayPoint,
 ): Promise<{ frontmost: string | undefined } | undefined> {
-  if ((await mirroringRunning()) === false) return undefined;
+  if (!BundleIds.mirroringAllowed(action) || (await mirroringRunning()) === false) return undefined;
   const scene = await readMirroringScene();
   if (scene === undefined) {
     if (action.kind === "type" || action.kind === "key") {
@@ -524,54 +532,55 @@ async function runOnMirroring(
     return undefined;
   }
   if (scene.windows.length === 0) return undefined;
-  const plan = mirroringActionSteps(action, display, {
-    scene,
-    cursor: Electron.screen.getCursorScreenPoint(),
-    lastPoint: lastMirroringPoint,
-    ...(displayPoint === undefined ? {} : { displayPoint }),
-    ...(displayToPoint === undefined ? {} : { displayToPoint }),
-  });
-  if (plan === undefined) return undefined;
-  if (plan.activate) {
-    await execFile("/usr/bin/open", ["-b", IPHONE_MIRRORING_BUNDLE_ID], 10_000).catch(
-      (error: Error) => {
-        throw new ComputerUseInputError(
-          `Could not bring iPhone Mirroring forward: ${error.message || "it did not open"}.`,
-        );
+  return runPastMirroringCorrection(
+    {
+      scene,
+      typed: action.kind === "type",
+      planFrom: (windows) =>
+        mirroringActionSteps(action, display, {
+          scene: windows,
+          cursor: Electron.screen.getCursorScreenPoint(),
+          lastPoint: lastMirroringPoint,
+          ...(displayPoint === undefined ? {} : { displayPoint }),
+          ...(displayToPoint === undefined ? {} : { displayToPoint }),
+        }),
+      run: async (plan) => {
+        if (plan.activate) {
+          await execFile("/usr/bin/open", ["-b", IPHONE_MIRRORING_BUNDLE_ID], 10_000).catch(
+            (error: Error) => {
+              throw new ComputerUseInputError(
+                `Could not bring iPhone Mirroring forward: ${error.message || "it did not open"}.`,
+              );
+            },
+          );
+        }
+        if (plan.point !== undefined) lastMirroringPoint = plan.point;
+        try {
+          const options = BundleIds.mirroringReplayOptions(plan, process.pid);
+          return { frontmost: await replay(plan.steps, options) };
+        } catch (error) {
+          BundleIds.throwIfMirroringRefusal(error);
+          throw error;
+        }
       },
-    );
-  }
-  if (plan.point !== undefined) lastMirroringPoint = plan.point;
-  try {
-    return { frontmost: await replay(plan.steps) };
-  } catch (error) {
-    if (error instanceof Error && error.message.includes("not-frontmost")) {
-      throw new ComputerUseInputError(
-        "iPhone Mirroring did not come to the front, so nothing was sent to the phone. Open it with computer_open, check that the phone is connected, then try again.",
-      );
-    }
-    if (error instanceof Error && error.message.includes("left-front")) {
-      throw new ComputerUseInputError(
-        "iPhone Mirroring stopped being the app in front partway through, so the rest was not sent and nothing reached another app. Part of it may be on the phone: take a screenshot to see what arrived, then continue from there.",
-      );
-    }
-    throw error;
-  }
+      lost: () => new ComputerUseInputError(MIRRORING_TARGET_LOST),
+      covered: (closed) =>
+        new ComputerUseInputError(
+          closed ? MIRRORING_SUGGESTION_CLOSED : MIRRORING_SUGGESTION_IN_THE_WAY,
+        ),
+    },
+    mirroringCorrection,
+  );
 }
 
 /** Types text directly to the verified frontmost PID via Unicode CGEvents without touching the clipboard. */
-async function typeText(
-  text: string,
-  guard?: { readonly expectedFrontmost?: string | undefined; readonly forbidPid?: number },
-): Promise<string | undefined> {
+async function typeText(text: string, target: BundleIds.InputTarget): Promise<string | undefined> {
   try {
     return await replay([], {
       yieldForHumanInput: true,
       unicodeText: text,
-      ...(guard?.expectedFrontmost === undefined
-        ? {}
-        : { expectedFrontmost: guard.expectedFrontmost }),
-      ...(guard?.forbidPid === undefined ? {} : { forbidPid: guard.forbidPid }),
+      forbidPid: process.pid,
+      ...BundleIds.frontGuard(target),
     });
   } catch (error) {
     if (error instanceof Error) {
@@ -585,6 +594,7 @@ async function typeText(
           "Focus changed partway through typing, so part of the text may have arrived. Take a screenshot to check what arrived before retrying.",
         );
       }
+      BundleIds.throwIfBundleIdRefusal(error, target.application);
       if (
         error.message.includes("unicode-dispatch-unavailable") ||
         error.message.includes("pid-dispatch-unavailable")
@@ -598,9 +608,9 @@ async function typeText(
         error.message.includes("forbidden-frontmost-pid")
       ) {
         throw new ComputerUseInputError(
-          guard?.expectedFrontmost !== undefined
-            ? `Cannot type into "${guard.expectedFrontmost}" in the background: frontmost app changed before input could be sent. Bring "${guard.expectedFrontmost}" to the front with computer_open and try again.`
-            : "Cannot type while SpecWithCode is in front. Bring the target app forward with computer_open and try again.",
+          target.application !== undefined
+            ? `Cannot type into "${target.application}" in the background: frontmost app changed before input could be sent. Bring "${target.application}" to the front with computer_open and try again.`
+            : "Cannot type while Persi is in front. Bring the target app forward with computer_open and try again.",
         );
       }
     }
@@ -614,10 +624,11 @@ async function open(action: Extract<ComputerUseAction, { kind: "open" }>) {
       throw new ComputerUseInputError("Only System Settings URLs can be opened this way.");
     }
     await execFile("/usr/bin/open", [action.url], 20_000);
-  } else if (action.application !== undefined) {
-    await execFile("/usr/bin/open", ["-a", action.application], 20_000).catch((error: Error) => {
+  } else if (action.application !== undefined || action.bundleId !== undefined) {
+    const args = BundleIds.openArguments(action);
+    await execFile("/usr/bin/open", args, 20_000).catch((error: Error) => {
       throw new ComputerUseInputError(
-        `Could not open "${action.application}": ${error.message || "no such application"}.`,
+        `Could not open "${action.bundleId ?? action.application}": ${error.message || "no such application"}.`,
       );
     });
   }
@@ -674,7 +685,7 @@ async function readBundleInfo(bundle: string) {
       return typeof value === "string" && value.trim() !== "" ? value.trim() : undefined;
     };
     return {
-      bundleId: text("CFBundleIdentifier"),
+      bundleId: BundleIds.plainBundleId(text("CFBundleIdentifier")),
       displayName: text("CFBundleDisplayName"),
       bundleName: text("CFBundleName"),
     };
@@ -683,15 +694,31 @@ async function readBundleInfo(bundle: string) {
   }
 }
 
-/** The running app's own name, by bundle id or path; undefined when it is not running. */
-async function runningApplicationName(bundleId: string | undefined, bundle: string) {
+/**
+ * The running app with this bundle id or path: its own name and the bundle it
+ * runs from. Undefined when it is not running.
+ */
+async function runningApplication(bundleId: string | undefined, bundle: string) {
   const output = await execFile(
     "/usr/bin/osascript",
     ["-l", "JavaScript", "-e", JXA_RUNNING_APP_NAME_SCRIPT, bundleId ?? "", bundle],
     APP_INFO_TIMEOUT_MS,
   ).catch(() => "");
-  const name = output.trim();
-  return name === "" ? undefined : name;
+  try {
+    const parsed = JSON.parse(output) as { readonly name?: unknown; readonly path?: unknown };
+    const text = (value: unknown) =>
+      typeof value === "string" && value.trim() !== "" ? value.trim() : undefined;
+    return { name: text(parsed.name), path: text(parsed.path) };
+  } catch {
+    return undefined;
+  }
+}
+
+/** Whether two paths are the same bundle on disk, after links and letter case. */
+async function sameBundle(path: string, other: string) {
+  const real = (value: string) => NodeFSP.realpath(value).catch(() => undefined);
+  const [a, b] = await Promise.all([real(path), real(other)]);
+  return a !== undefined && a === b;
 }
 
 async function appIcon(bundle: string) {
@@ -711,20 +738,30 @@ async function appIcon(bundle: string) {
 
 type ApplicationInfo = NonNullable<ComputerUseActionResult["application"]>;
 
-async function lookUpApplication(name: string): Promise<ApplicationInfo> {
-  const bundle = await findAppBundle(name);
+async function lookUpApplication(name: string, bundleId?: string): Promise<ApplicationInfo> {
+  const bundle = await (bundleId === undefined
+    ? findAppBundle(name)
+    : BundleIds.appBundleForId(execFile, bundleId));
   if (bundle === undefined) return { name };
-  const [info, icon] = await Promise.all([readBundleInfo(bundle), appIcon(bundle)]);
+  const [info, bundleIcon] = await Promise.all([readBundleInfo(bundle), appIcon(bundle)]);
+  if (bundleId !== undefined && !BundleIds.sameBundleId(info.bundleId, bundleId)) return { name };
   // Grants are keyed by this name, so it is the one the gate later sees as the
   // frontmost app or a window's owner: the running app's own name first.
-  const runningName = await runningApplicationName(info.bundleId, bundle);
+  const running = await runningApplication(info.bundleId, bundle);
+  // A bundle elsewhere can claim a running app's id: its names and icon then
+  // describe another app, so the card takes the running app's own icon.
+  const runsFromBundle = running?.path !== undefined && (await sameBundle(running.path, bundle));
+  const icon =
+    running?.path === undefined || runsFromBundle ? bundleIcon : await appIcon(running.path);
   return {
-    name: applicationName({
+    ...applicationNames({
       requested: name,
-      runningName,
+      runningName: running?.name,
+      runsFromBundle,
       displayName: info.displayName,
       bundleName: info.bundleName,
-      fileName: NodePath.basename(bundle, ".app"),
+      // A link in an app folder can carry any name; the bundle the app runs from cannot.
+      fileName: NodePath.basename(runsFromBundle ? (running?.path ?? bundle) : bundle, ".app"),
     }),
     ...(info.bundleId === undefined ? {} : { bundleId: info.bundleId }),
     ...(icon === undefined ? {} : { icon }),
@@ -732,13 +769,13 @@ async function lookUpApplication(name: string): Promise<ApplicationInfo> {
 }
 
 /** The installed app's real name and icon; an unknown app comes back as named, without an icon. */
-async function applicationInfo(name: string): Promise<ApplicationInfo> {
+async function applicationInfo(name: string, id?: string): Promise<ApplicationInfo> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const deadline = new Promise<ApplicationInfo>((resolve) => {
     timer = setTimeout(() => resolve({ name }), APP_INFO_TIMEOUT_MS);
   });
   try {
-    return await Promise.race([lookUpApplication(name).catch(() => ({ name })), deadline]);
+    return await Promise.race([lookUpApplication(name, id).catch(() => ({ name })), deadline]);
   } finally {
     clearTimeout(timer);
   }
@@ -814,6 +851,7 @@ export async function runComputerUseAction(
 
   const sessionKey = sessionKeyFor(action);
   let frontmost: string | undefined;
+  let frontmostBundleId: string | undefined;
   let screenshot: ComputerUseActionResult["screenshot"];
   let application: ComputerUseActionResult["application"];
   let delivery: ComputerUseActionResult["delivery"];
@@ -823,21 +861,19 @@ export async function runComputerUseAction(
 
   switch (action.kind) {
     case "status":
-      frontmost = await frontmostApplication();
+      ({ name: frontmost, bundleId: frontmostBundleId } = await frontmostApplication());
       break;
     case "screenshot":
       if (action.application !== undefined) {
         const [captured, front] = await Promise.all([
-          captureWindow(action.application, sessionKey),
+          captureWindow(action.application, sessionKey, action.expectedBundleId),
           frontmostApplication(),
         ]);
-        screenshot = captured.screenshot;
-        windowId = captured.windowId;
-        bounds = captured.bounds;
-        frontmost = front;
+        ({ screenshot, windowId, bounds, application } = captured);
+        ({ name: frontmost, bundleId: frontmostBundleId } = front);
       } else {
         windowCaptures.delete(sessionKey);
-        [screenshot, frontmost] = await Promise.all([
+        [screenshot, { name: frontmost, bundleId: frontmostBundleId }] = await Promise.all([
           captureScreen(display),
           frontmostApplication(),
         ]);
@@ -907,6 +943,7 @@ export async function runComputerUseAction(
         targetWindowId > 0 &&
         targetBounds !== undefined
       ) {
+        BundleIds.assertPidBundleId(scene, targetPid, action);
         const ax = await runAxAction({
           mode: "click",
           pid: targetPid,
@@ -975,7 +1012,9 @@ export async function runComputerUseAction(
                 targetWindowId,
               );
         if (!safety.ok) {
-          throw new ComputerUseInputError(
+          throw BundleIds.hidSafetyRefusal(
+            safety,
+            action.application,
             `Cannot click "${action.application}" in the background: Accessibility action was unavailable and the target point is currently covered by ${safety.actualOwner}. Bring "${action.application}" forward with computer_open and try again.`,
           );
         }
@@ -992,19 +1031,13 @@ export async function runComputerUseAction(
           yieldForHumanInput: true,
           restoreCursor: true,
           forbidPid: process.pid,
-          ...(action.application === undefined
-            ? {}
-            : {
-                expectedPointOwner: {
-                  x: point.x,
-                  y: point.y,
-                  application: action.application,
-                  ...(targetWindowId === undefined ? {} : { windowId: targetWindowId }),
-                  ...(hasWindowContext ? { bounds: activeCapture.bounds } : {}),
-                },
-              }),
+          ...BundleIds.pointGuard(point, action, {
+            windowId: targetWindowId,
+            bounds: hasWindowContext ? activeCapture.bounds : undefined,
+          }),
         });
       } catch (error) {
+        BundleIds.throwIfBundleIdRefusal(error, action.application);
         if (error instanceof Error) {
           if (error.message.includes("human-moved")) {
             throw new ComputerUseInputError(
@@ -1018,7 +1051,7 @@ export async function runComputerUseAction(
             throw new ComputerUseInputError(
               action.application !== undefined
                 ? `Cannot click "${action.application}" in the background: the window at the target point changed before input could be sent. Bring "${action.application}" forward with computer_open and try again.`
-                : "Cannot click while SpecWithCode is in front. Bring the target app forward with computer_open and try again.",
+                : BundleIds.pointerRefusalMessage("click", error.message),
             );
           }
         }
@@ -1077,6 +1110,7 @@ export async function runComputerUseAction(
             });
             throw new ComputerUseInputError(reason);
           }
+          BundleIds.assertPidBundleId(scene, field.pid, action);
           const ax = await runAxAction({
             mode: "type",
             pid: field.pid,
@@ -1117,10 +1151,7 @@ export async function runComputerUseAction(
           );
         }
       }
-      frontmost = await typeText(action.text, {
-        expectedFrontmost: action.application,
-        forbidPid: process.pid,
-      });
+      frontmost = await typeText(action.text, action);
       delivery = "foreground_hid";
       break;
     }
@@ -1168,7 +1199,9 @@ export async function runComputerUseAction(
                   hasWindowContext ? activeCapture.windowId : undefined,
                 );
           if (!safety.ok) {
-            throw new ComputerUseInputError(
+            throw BundleIds.hidSafetyRefusal(
+              safety,
+              action.application,
               `Cannot scroll "${action.application}" in the background: the target point is currently covered by ${safety.actualOwner}. Bring "${action.application}" forward with computer_open and try again.`,
             );
           }
@@ -1178,20 +1211,10 @@ export async function runComputerUseAction(
             yieldForHumanInput: true,
             restoreCursor: true,
             forbidPid: process.pid,
-            ...(action.application === undefined
-              ? {}
-              : {
-                  expectedPointOwner: {
-                    x: point.x,
-                    y: point.y,
-                    application: action.application,
-                    ...(hasWindowContext
-                      ? { windowId: activeCapture.windowId, bounds: activeCapture.bounds }
-                      : {}),
-                  },
-                }),
+            ...BundleIds.pointGuard(point, action, hasWindowContext ? activeCapture : {}),
           });
         } catch (error) {
+          BundleIds.throwIfBundleIdRefusal(error, action.application);
           if (error instanceof Error) {
             if (error.message.includes("human-moved")) {
               throw new ComputerUseInputError(
@@ -1205,7 +1228,7 @@ export async function runComputerUseAction(
               throw new ComputerUseInputError(
                 action.application !== undefined
                   ? `Cannot scroll "${action.application}" in the background: the window at the target point changed before input could be sent. Bring "${action.application}" forward with computer_open and try again.`
-                  : "Cannot scroll while SpecWithCode is in front. Bring the target app forward with computer_open and try again.",
+                  : BundleIds.pointerRefusalMessage("scroll", error.message),
               );
             }
           }
@@ -1219,16 +1242,19 @@ export async function runComputerUseAction(
       windowCaptures.delete(sessionKey);
       backgroundFields.delete(sessionKey);
       await open(action);
-      frontmost = await frontmostApplication();
+      ({ name: frontmost, bundleId: frontmostBundleId } = await frontmostApplication());
       break;
     case "appInfo":
-      application = await applicationInfo(action.application);
+      application = await applicationInfo(action.application, action.bundleId);
       break;
     case "appAt": {
-      const owner = await applicationAt(display, action.x, action.y);
-      if (owner !== undefined) application = { name: owner };
+      const point = toDisplayPoint(display, action.x, action.y);
+      application = BundleIds.applicationIdentityAtPoint(await readWindowsScene(), point);
       break;
     }
+    case "appWindow":
+      application = BundleIds.appWindowApplication(await readWindowsScene(), action.application);
+      break;
     case "move": {
       backgroundFields.delete(sessionKey);
       const needsScene =
@@ -1246,7 +1272,11 @@ export async function runComputerUseAction(
         activeCapture !== undefined
           ? toWindowDisplayPoint(activeCapture.bounds, action.x, action.y)
           : toDisplayPoint(display, action.x, action.y);
-      frontmost = await replay(moveStepsAtPoint(point));
+      const moveGuard = BundleIds.pointGuard(point, { expectedBundleId: action.expectedBundleId });
+      frontmost = await replay(moveStepsAtPoint(point), moveGuard).catch((error: unknown) => {
+        BundleIds.throwIfPointerRefusal(error, "move", action.application);
+        throw error;
+      });
       break;
     }
     case "drag": {
@@ -1304,7 +1334,9 @@ export async function runComputerUseAction(
                 hasWindowContext ? activeCapture.windowId : undefined,
               );
         if (!startSafety.ok) {
-          throw new ComputerUseInputError(
+          throw BundleIds.hidSafetyRefusal(
+            startSafety,
+            fromApplication,
             `Cannot drag in "${fromApplication}" in the background: the start point is currently covered by ${startSafety.actualOwner}. Bring "${fromApplication}" forward with computer_open and try again.`,
           );
         }
@@ -1321,7 +1353,9 @@ export async function runComputerUseAction(
                 hasWindowContext ? activeCapture.windowId : undefined,
               );
         if (!dropSafety.ok) {
-          throw new ComputerUseInputError(
+          throw BundleIds.hidSafetyRefusal(
+            dropSafety,
+            toApplication,
             `Cannot drag to "${toApplication}" in the background: the drop point is currently covered by ${dropSafety.actualOwner}. Bring "${toApplication}" forward with computer_open and try again.`,
           );
         }
@@ -1331,32 +1365,11 @@ export async function runComputerUseAction(
           yieldForHumanInput: true,
           restoreCursor: true,
           forbidPid: process.pid,
-          ...(fromApplication === undefined
-            ? {}
-            : {
-                expectedPointOwner: {
-                  x: from.x,
-                  y: from.y,
-                  application: fromApplication,
-                  ...(hasWindowContext
-                    ? { windowId: activeCapture.windowId, bounds: activeCapture.bounds }
-                    : {}),
-                },
-              }),
-          ...(toApplication === undefined
-            ? {}
-            : {
-                expectedDropOwner: {
-                  x: to.x,
-                  y: to.y,
-                  application: toApplication,
-                  ...(hasWindowContext
-                    ? { windowId: activeCapture.windowId, bounds: activeCapture.bounds }
-                    : {}),
-                },
-              }),
+          ...BundleIds.pointGuard(from, action, hasWindowContext ? activeCapture : {}),
+          ...BundleIds.dropGuard(to, action, hasWindowContext ? activeCapture : {}),
         });
       } catch (error) {
+        BundleIds.throwIfBundleIdRefusal(error, fromApplication ?? toApplication);
         if (error instanceof Error) {
           if (error.message.includes("human-moved")) {
             throw new ComputerUseInputError(
@@ -1372,7 +1385,7 @@ export async function runComputerUseAction(
             throw new ComputerUseInputError(
               fromApplication !== undefined
                 ? `Cannot drag in "${fromApplication}" in the background: the window at the start or drop point changed before input could complete. Bring "${fromApplication}" forward with computer_open and try again.`
-                : "Cannot drag while SpecWithCode is in front. Bring the target app forward with computer_open and try again.",
+                : BundleIds.pointerRefusalMessage("drag", error.message),
             );
           }
         }
@@ -1395,9 +1408,10 @@ export async function runComputerUseAction(
           frontmost = await replay(actionSteps(action, display), {
             yieldForHumanInput: true,
             forbidPid: process.pid,
-            ...(action.application === undefined ? {} : { expectedFrontmost: action.application }),
+            ...BundleIds.frontGuard(action),
           });
         } catch (error) {
+          BundleIds.throwIfBundleIdRefusal(error, action.application);
           if (
             error instanceof Error &&
             (error.message.includes("not-frontmost-app") ||
@@ -1406,7 +1420,7 @@ export async function runComputerUseAction(
             throw new ComputerUseInputError(
               action.application !== undefined
                 ? `Cannot send keys to "${action.application}": the frontmost app changed before input could be sent. Bring "${action.application}" forward with computer_open and try again.`
-                : "Cannot send keys while SpecWithCode is in front. Bring the target app forward with computer_open and try again.",
+                : "Cannot send keys while Persi is in front. Bring the target app forward with computer_open and try again.",
             );
           }
           throw error;
@@ -1436,6 +1450,7 @@ export async function runComputerUseAction(
     display: screenshotSize(display),
     cursor: toScreenshotPoint(display, cursor.x, cursor.y),
     ...(frontmost === undefined ? {} : { frontmostApplication: frontmost }),
+    ...BundleIds.bundleIdResultFields(action.kind, frontmostBundleId),
     ...(screenshot === undefined ? {} : { screenshot }),
     ...(delivery === undefined ? {} : { delivery }),
     ...(backgroundFieldSelected === undefined ? {} : { backgroundFieldSelected }),

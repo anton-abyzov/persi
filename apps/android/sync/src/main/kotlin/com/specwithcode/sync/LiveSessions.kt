@@ -287,8 +287,9 @@ internal class SessionHub(private val engine: LiveEngine) {
             } catch (e: Exception) {
                 syncLog.log(Level.INFO, "History page failed for $threadId: ${e.message}")
                 controller.sync.failHistoryPage(threadId, request, "Earlier messages did not load. ${SyncError.wrap(e).message}".trim())
+            } finally {
+                if (controllers[session.id] === controller) render(controller)
             }
-            render(controller)
         }
     }
 
@@ -409,6 +410,9 @@ internal class SessionHub(private val engine: LiveEngine) {
                 sendBlockedReason = blockedReason(controller.target),
                 loadError = if (projection != null) null else controller.loadError,
                 hasMoreHistory = projection != null && history.canLoadEarlier,
+                historyGeneration = history.generation,
+                historyCursor = history.historyCursor,
+                historyPin = projection?.visibleTurnItems?.firstOrNull()?.takeIf { ThreadHistory.key(it) == history.windowTurnStartKey }?.id,
                 loadingEarlier = history.loading,
                 earlierError = history.error,
                 coordinatorModel = coordinatorModel,
@@ -472,7 +476,7 @@ internal class SessionHub(private val engine: LiveEngine) {
         if (!entry.record.enabled) return "Turn on the connection to ${MachineNickname.shortName(entry.label)} to send messages."
         return when (entry.status.state) {
             MachineConnection.State.NEEDS_REPAIR -> "Pair ${MachineNickname.shortName(entry.label)} again to send messages."
-            MachineConnection.State.UNSUPPORTED -> "Update SpecWithCode to send messages to ${MachineNickname.shortName(entry.label)}."
+            MachineConnection.State.UNSUPPORTED -> "Update Persi to send messages to ${MachineNickname.shortName(entry.label)}."
             else -> null
         }
     }
@@ -702,7 +706,7 @@ internal class SessionHub(private val engine: LiveEngine) {
                 ?: entry.settings?.defaultModelSelection
                 ?: throw SyncError.SendBlocked("Choose a model for the new thread.")
         }
-        val title = text.lineSequence().first().trim().let { if (it.length > 60) it.take(60).trim() + "…" else it }
+        val title = initialThreadTitle(text)
         val input = ThreadLaunchInput(
             commandId = engine.newId(),
             projectId = request.project.projectId,

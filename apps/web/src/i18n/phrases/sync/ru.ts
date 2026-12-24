@@ -2,12 +2,12 @@ import type { PhraseCatalog } from "../../phrases";
 
 /** Sync between machines: the Sync dialog, its results and the sync fact on machine rows. */
 export const syncRu: PhraseCatalog = {
-  'Update SpecWithCode on {machine} to sync with Git. "Compare all files…" works now.':
-    "Обновите SpecWithCode на {machine}, чтобы синхронизировать через Git. «Сравнить все файлы…» работает уже сейчас.",
+  'Update Persi on {machine} to sync with Git. "Compare all files…" works now.':
+    "Обновите Persi на {machine}, чтобы синхронизировать через Git. «Сравнить все файлы…» работает уже сейчас.",
   "{machine} is offline. Sync needs both machines connected.":
     "{machine} не в сети. Для синхронизации обе машины должны быть подключены.",
-  "This window can only read {machine}, so it cannot sync it. Open SpecWithCode on {machine}, or connect to it with full access.":
-    "Это окно может только читать {machine}, поэтому не может его синхронизировать. Откройте SpecWithCode на {machine} или подключитесь к нему с полным доступом.",
+  "This window can only read {machine}, so it cannot sync it. Open Persi on {machine}, or connect to it with full access.":
+    "Это окно может только читать {machine}, поэтому не может его синхронизировать. Откройте Persi на {machine} или подключитесь к нему с полным доступом.",
   "{machine} does not have this project.": "На {machine} нет этого проекта.",
   "A personal project is not synced between machines.":
     "Личный проект не синхронизируется между машинами.",
@@ -95,8 +95,8 @@ export const syncRu: PhraseCatalog = {
     "Остаётся на {source}: {reason}. «Сравнить все файлы…» может это перенести.",
   'Stays on {source}: it is over a size limit. "Compare all files…" can bring it.':
     "Остаётся на {source}: превышен лимит размера. «Сравнить все файлы…» может это перенести.",
-  "Stays on {source}: update SpecWithCode on {target} first.":
-    "Остаётся на {source}: сначала обновите SpecWithCode на {target}.",
+  "Stays on {source}: update Persi on {target} first.":
+    "Остаётся на {source}: сначала обновите Persi на {target}.",
   "Stays on {source}: {reason}.": "Остаётся на {source}: {reason}.",
   "Stays on {source}: it could not be sent.": "Остаётся на {source}: не удалось отправить.",
   "Needs update · {version}": "Нужно обновление · {version}",
@@ -137,10 +137,18 @@ export const syncRu: PhraseCatalog = {
   "Syncing…": "Синхронизация…",
   Sync: "Синхронизировать",
   "Same as {shown}": "Совпадает с {shown}",
-  "Same as {shown} · as of {time}": "Совпадает с {shown} · по состоянию на {time}",
   "{k} of {n} repositories differ": "Различаются {k} из {n} репозиториев",
-  "{k} of {n} repositories differ · as of {time}":
-    "Различаются {k} из {n} репозиториев · по состоянию на {time}",
+  "Same commits as {shown}": "Коммиты совпадают с {shown}",
+  "{fact} · as of {time}": "{fact} · по состоянию на {time}",
+  "{repository}: {difference}": "{repository}: {difference}",
+  "Project folder": "Папка проекта",
+  "Other commit": "Другой коммит",
+  "Other branch": "Другая ветка",
+  "Same commit": "Тот же коммит",
+  "Uncommitted files": "Есть незакоммиченные файлы",
+  "1 commit behind origin": "Отстаёт от origin на 1 коммит",
+  "{n} commits behind origin": "Отстаёт от origin, коммитов: {n}",
+  "Only the project folder was checked": "Проверена только папка проекта",
   "Not checked yet": "Ещё не проверено",
   "Sync…": "Синхронизировать…",
   "1 uncommitted file stays on {source}: Git carries commits only. Commit them, or choose Copy the whole folder under Details.":
@@ -208,8 +216,8 @@ export const syncRu: PhraseCatalog = {
     "Синхронизация завершена, но не всё продвинуто или отправлено. Причина указана у каждого репозитория.",
   'No answer came for this repository, and it may have moved. "Check again" shows where it stands':
     "По этому репозиторию ответ не пришёл, и он мог продвинуться. «Проверить снова» покажет, в каком он состоянии",
-  "{machine} answered in a way this version does not read. Update SpecWithCode on this machine, then check again.":
-    "{machine} ответила так, что эта версия не может прочитать ответ. Обновите SpecWithCode на этой машине и проверьте снова.",
+  "{machine} answered in a way this version does not read. Update Persi on this machine, then check again.":
+    "{machine} ответила так, что эта версия не может прочитать ответ. Обновите Persi на этой машине и проверьте снова.",
   "Nothing was moved or sent.": "Ничего не продвинуто и не отправлено.",
   "The rest of the extras from {machine} were not sent.":
     "Остальные дополнения с {machine} не отправлены.",
@@ -310,9 +318,9 @@ export const syncRu: PhraseCatalog = {
   "Could not compare: a repository could not be read":
     "Не удалось сравнить: репозиторий не удалось прочитать",
   "Over your local network": "По локальной сети",
-  "Over SpecWithCode Connect": "Через SpecWithCode Connect",
-  "Partly over your local network, the rest over SpecWithCode Connect":
-    "Частично по локальной сети, остальное через SpecWithCode Connect",
+  "Over Persi": "Через Persi",
+  "Partly over your local network, the rest over Persi":
+    "Частично по локальной сети, остальное через Persi",
   "{machine}: fetching…": "{machine}: получение…",
   "{machine}: still fetching after {seconds} s…":
     "{machine}: всё ещё получает, прошло {seconds} с…",

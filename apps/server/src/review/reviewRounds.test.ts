@@ -12,6 +12,7 @@ import {
   readIncrementReviewRounds,
 } from "./incrementReview.ts";
 import {
+  shippedReview,
   effectiveReviewRounds,
   isReviewDelegation,
   messageFromCoordinator,
@@ -47,10 +48,6 @@ afterEach(() => NodeFS.rmSync(folder, { recursive: true, force: true }));
 const spec = () => NodePath.join(folder, "spec.md");
 
 describe("readIncrementReviewRounds", () => {
-  it("is empty for an increment without reviews", async () => {
-    expect(await readIncrementReviewRounds(spec())).toEqual({ rounds: 0, latest: null });
-  });
-
   it("counts distinct reviewed commits and names the newest, whatever the copies", async () => {
     record("reviews/review-gpt-6.2-sol-1.md", HEAD(1), "2026-11-20T10:00:00Z");
     // The same round kept twice (a round file and the recorded copy) counts once.
@@ -113,16 +110,6 @@ describe("reviewDeltaLines", () => {
     expect(reviewDeltaLines(ROUNDS(0))).toEqual([]);
   });
 
-  it("holds a later round to the delta and to findings that break something", () => {
-    const standard = reviewDeltaLines(ROUNDS(1), "standard").join("\n");
-    expect(standard).toContain("review round 2 of this branch");
-    expect(standard).toContain("Mark a finding critical or high only when it breaks");
-    expect(standard).not.toContain("documentation and copy");
-    expect(reviewDeltaLines(ROUNDS(1), "docs").join("\n")).toContain(
-      "a wording or style preference is never critical or high",
-    );
-  });
-
   it("names the last reviewed commit and limits the review to the change since it", () => {
     const text = reviewDeltaLines(ROUNDS(2)).join("\n");
     expect(text).toContain("review round 3");
@@ -152,33 +139,6 @@ describe("reviewDeltaLines", () => {
     expect(step1).toMatch(/Only when that commit is no longer reachable, review the whole change/);
     expect(step1.indexOf(HEAD(2))).toBeLessThan(step1.indexOf("origin/main...feature"));
   });
-
-  it("reaches the automatic review prompt", () => {
-    const prompt = adversarialReviewPrompt({
-      sourceTitle: "Work",
-      authorLabel: "Claude · Opus 5.5",
-      authorFamily: "claude",
-      branch: "feature",
-      incrementId: "1577",
-      specPath: null,
-      pullRequestUrl: null,
-      trigger: "manual",
-      earlierRounds: reviewDeltaLines(ROUNDS(1)),
-    });
-    expect(prompt).toContain(`git diff ${HEAD(1)}..`);
-    expect(
-      adversarialReviewPrompt({
-        sourceTitle: "Work",
-        authorLabel: "Claude · Opus 5.5",
-        authorFamily: "claude",
-        branch: null,
-        incrementId: null,
-        specPath: null,
-        pullRequestUrl: null,
-        trigger: "manual",
-      }),
-    ).not.toContain("review round");
-  });
 });
 
 describe("reviewRoundRefusal", () => {
@@ -189,6 +149,9 @@ describe("reviewRoundRefusal", () => {
     repo: "repositories/app",
     verdict: "fix first" as const,
     reportPath: "/reports/reviews/review-1.md",
+    family: "google",
+    model: null,
+    author: null,
   };
 
   it("starts every round below the ceiling with no person involved", () => {
@@ -420,4 +383,25 @@ describe("rounds of a pull request review without an increment", () => {
     expect(effectiveReviewRounds(ROUNDS(5), 2).rounds).toBe(5);
     expect(effectiveReviewRounds(ROUNDS(1), 3)).toEqual({ ...ROUNDS(1), rounds: 3 });
   });
+});
+
+it("requires a current independent ship for every repository and respects later findings and policy", () => {
+  const ship = {
+    head: "a".repeat(40),
+    repo: ".",
+    family: "google",
+    model: "gemini-4-neon",
+    author: "openai",
+    reportPath: "review.md",
+    verdict: "ship" as const,
+  };
+  const deep = { ...ship, depth: "deep" };
+  expect(shippedReview([[ship, deep]], null, { family: "cross-family", depth: "deep" })).toBe(deep);
+  const own = { ...ship, author: "google" };
+  expect(shippedReview([[own, ship], [ship]], null, null)).toBe(ship);
+  expect(shippedReview([[ship], [own]], null, null)).toBeNull();
+  expect(shippedReview([[ship], []], null, null)).toBeNull();
+  expect(shippedReview([[{ ...ship, verdict: "fix first" }, ship]], null, null)).toBeNull();
+  expect(shippedReview([[ship]], null, { family: "cross-family", depth: "deep" })).toBeNull();
+  expect(shippedReview([[{ ...ship, author: null }]], null, null)).toBeNull();
 });

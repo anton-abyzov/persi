@@ -123,6 +123,10 @@ export const project = {
   title: "Atlas Studio",
   workspaceRoot: "/scratch/atlas",
   defaultModelSelection: legacy !== null ? null : { instanceId: "codex", model: "Codex worker" },
+  // The project record says it is the assistant too, as a thread's own menu reads it.
+  ...(new URLSearchParams(window.location.search).has("personal")
+    ? { workspaceSettings: { kind: "personal" } }
+    : {}),
 };
 export const settings = {
   revision: 7,
@@ -143,11 +147,13 @@ export const settings = {
   coordinatorModelSelection:
     recovery === "incompatible" || recovery === "full-access"
       ? { instanceId: "github-copilot-cli", model: "claude-opus-5.5" }
-      : recovery
-        ? { instanceId: "codex", model: "gpt-6" }
-        : legacy !== null
-          ? null
-          : { instanceId: "claude", model: "Claude coordinator" },
+      : recovery === "limit" || recovery === "alone"
+        ? { instanceId: "claudeAgent", model: "claude-opus-5-5" }
+        : recovery
+          ? { instanceId: "codex", model: "gpt-6" }
+          : legacy !== null
+            ? null
+            : { instanceId: "claude", model: "Claude coordinator" },
   paused: false,
   archived: false,
   autoResume: true,
@@ -237,7 +243,7 @@ export const ANSWER_TEXT = [
   "",
   "I checked it by rotating the key by hand with all three machines connected. None of them dropped, and the Threads pane stayed responsive the whole time. I also unplugged M3 from the network while the pane was open: it turned grey within five seconds and the rest of the list kept working, and plugging it back in brought it back without a restart.",
   "",
-  "Nothing needs you right now. If a machine still shows as offline after the next rotation tonight, restarting its SpecWithCode service will pick up a fresh token, and I would like to hear about it because it would mean the grace window is too short for that machine's heartbeat interval. The fix ships in the next build; until you update, the old behavior can come back after a rotation, and reconnecting the machine from Settings clears it the same way it did today.",
+  "Nothing needs you right now. If a machine still shows as offline after the next rotation tonight, restarting its Persi service will pick up a fresh token, and I would like to hear about it because it would mean the grace window is too short for that machine's heartbeat interval. The fix ships in the next build; until you update, the old behavior can come back after a rotation, and reconnecting the machine from Settings clears it the same way it did today.",
 ].join("\n");
 export const RELAY_TEXT = [
   "The review worker finished cycle 2 of 0973. Here is what it found:",
@@ -875,7 +881,19 @@ export const baseThreadProjection = () => ({
             ],
           },
         ],
-        runs: [],
+        runs:
+          recovery === "limit" || recovery === "alone"
+            ? [
+                {
+                  id: recoveryFailureId,
+                  status: "failed",
+                  ordinal: 1,
+                  requestedAt: minutesAgo(1),
+                  providerInstanceId: "claudeAgent",
+                  modelSelection: { instanceId: "claudeAgent", model: "claude-opus-5-5" },
+                },
+              ]
+            : [],
         turnItems: [],
       }
     : reportFixture
@@ -977,6 +995,27 @@ export function applySubagentScenario(current) {
         runtime: { status: "running" },
       }),
     );
+  }
+
+  // `?failed-fold`: one run failed yesterday and three failed weeks ago, so the Threads
+  // pane shows Failed under Needs you with its "3 older" line.
+  if (new URLSearchParams(location.search).has("failed-fold")) {
+    const failedDaysAgo = (id, title, days) => {
+      const completedAt = new Date(Date.now() - days * 86_400_000).toISOString();
+      return shell(id, title, {
+        runtime: { status: "failed", activeRunId: null, lastError: "The run ended with an error." },
+        latestRun: { status: "failed", requestedAt: completedAt, completedAt },
+        createdAt: completedAt,
+        updatedAt: completedAt,
+      });
+    };
+    shells = [
+      ...shells,
+      failedDaysAgo("failed-new", "Fix the export crash", 1),
+      failedDaysAgo("failed-old-1", "Migrate the icon set", 9),
+      failedDaysAgo("failed-old-2", "Try the nightly build", 16),
+      failedDaysAgo("failed-old-3", "Benchmark the cold start", 41),
+    ];
   }
 
   return shells;

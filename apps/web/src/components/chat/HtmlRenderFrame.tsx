@@ -18,9 +18,11 @@ import { useRightPanelStore } from "~/rightPanelStore";
 import { useFilesystemReadAccess } from "~/state/filesystem";
 import { useViewerOverlay, useViewerOverlayStore } from "~/viewerOverlayStore";
 
+import { SharePageButton } from "../shareBundles/ShareDialog";
 import { InstallAsAppButton } from "../artifactApps/InstallAsAppButton";
 import { HtmlRenderDocument, type HtmlRenderFileTarget } from "../files/BrowserDocumentFrame";
 import { Button } from "../ui/button";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 
 // A frame may load its URL a little after mounting.
 const MIN_URL_LIFE_MS = 5 * 60_000;
@@ -128,6 +130,18 @@ function PinPageButton(props: { threadRef: ScopedThreadRef; htmlRender: HtmlRend
   );
 }
 
+/** The card's title: two lines at most, with the whole title in a tooltip. */
+function CardTitle(props: { title: string }) {
+  return (
+    <Tooltip>
+      <TooltipTrigger render={<h3 className="html-report-card-title" />}>
+        {props.title}
+      </TooltipTrigger>
+      <TooltipPopup side="top">{props.title}</TooltipPopup>
+    </Tooltip>
+  );
+}
+
 interface HtmlRenderFrameProps {
   readonly environmentId: EnvironmentId;
   readonly htmlRender: HtmlRenderReference;
@@ -177,23 +191,28 @@ function HtmlStageFrame(props: HtmlRenderFrameProps) {
   return (
     <section className="html-report-card" aria-label={title} data-html-render-stage="true">
       <header className="html-report-card-head">
-        <PlayIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
-        <div className="min-w-0 flex-1">
-          <h3 className="html-report-card-title">{title}</h3>
-          <p className="html-report-card-kind">
-            {props.replaced
-              ? tx("Earlier version. The newest is further down.")
-              : tx("Motion presentation")}
-          </p>
+        <div className="html-report-card-main">
+          <PlayIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+          <div className="html-report-card-text">
+            <CardTitle title={title} />
+            <p className="html-report-card-kind">
+              {props.replaced
+                ? tx("Earlier version. The newest is further down.")
+                : tx("Motion presentation")}
+            </p>
+          </div>
         </div>
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="html-report-card-actions">
           {threadRef && !props.replaced ? (
-            <InstallAsAppButton
-              environmentId={threadRef.environmentId}
-              threadId={threadRef.threadId}
-              attachmentId={attachmentId}
-              title={title}
-            />
+            <>
+              <SharePageButton threadRef={threadRef} attachmentId={attachmentId} title={title} />
+              <InstallAsAppButton
+                environmentId={threadRef.environmentId}
+                threadId={threadRef.threadId}
+                attachmentId={attachmentId}
+                title={title}
+              />
+            </>
           ) : null}
           <Button ref={triggerRef} size="sm" onClick={open} disabled={src === null}>
             <PlayIcon aria-hidden className="size-4" /> {tx("Play")}
@@ -386,22 +405,27 @@ function HtmlReportFrame(props: HtmlRenderFrameProps) {
   return (
     <section className="html-report-card" aria-label={title}>
       <header className="html-report-card-head">
-        <FileTextIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
-        <div className="min-w-0 flex-1">
-          <h3 className="html-report-card-title">{title}</h3>
-          <p className="html-report-card-kind">
-            {props.replaced ? tx("Earlier version. The newest is further down.") : tx("Report")}
-          </p>
+        <div className="html-report-card-main">
+          <FileTextIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+          <div className="html-report-card-text">
+            <CardTitle title={title} />
+            <p className="html-report-card-kind">
+              {props.replaced ? tx("Earlier version. The newest is further down.") : tx("Report")}
+            </p>
+          </div>
         </div>
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="html-report-card-actions">
           {/* An installed page follows this thread, so it needs the thread to follow. */}
           {threadRef && !props.replaced ? (
-            <InstallAsAppButton
-              environmentId={threadRef.environmentId}
-              threadId={threadRef.threadId}
-              attachmentId={attachmentId}
-              title={title}
-            />
+            <>
+              <SharePageButton threadRef={threadRef} attachmentId={attachmentId} title={title} />
+              <InstallAsAppButton
+                environmentId={threadRef.environmentId}
+                threadId={threadRef.threadId}
+                attachmentId={attachmentId}
+                title={title}
+              />
+            </>
           ) : null}
           {threadRef && !props.replaced ? (
             <PinPageButton threadRef={threadRef} htmlRender={props.htmlRender} />

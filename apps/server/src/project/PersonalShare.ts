@@ -1,6 +1,6 @@
 /**
  * "Use my Persi on this machine" (1448 D-12): the owner's switch that lets
- * this machine join the one personal assistant of its SpecWithCode Connect
+ * this machine join the one personal assistant of its Persi
  * account, what the machine knows about that link, and undo.
  *
  * The switch is the server setting `personalAssistantShared`. Only this
@@ -32,6 +32,7 @@ import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Layer from "effect/Layer";
 
 import * as CloudLink from "../cloud/CloudLink.ts";
@@ -43,11 +44,12 @@ import * as ManagedProjectFolders from "./ManagedProjectFolders.ts";
 import { personalLinkIdForAccount } from "./personalLinkId.ts";
 import * as PersonalLinkService from "./PersonalLinkService.ts";
 import * as PersonalRestorePoint from "./personalRestorePoint.ts";
+import { PersonalContinuation, type OwnerCheck } from "./personalContinuationAccess.ts";
 import * as ProjectService from "./ProjectService.ts";
 
 /** Said when the switch is turned on on a machine that is not linked to Connect. */
 export const PERSONAL_SHARE_NOT_CONNECTED_MESSAGE =
-  "This machine is not linked to SpecWithCode Connect, so it cannot use your Persi. Link it in Settings > Machines > SpecWithCode Connect (or run `specwithcode connect` in a terminal), then turn Persi on.";
+  "This machine is not linked to Persi, so it cannot use your Persi. Link it in Settings > Machines > Persi remote access (or run `specwithcode connect` in a terminal), then turn Persi on.";
 
 /** Said when the switch is turned on while Settings keeps the assistant off. */
 export const PERSONAL_SHARE_ASSISTANT_OFF_MESSAGE =
@@ -418,13 +420,32 @@ const make = Effect.gen(function* () {
 
 export const layer = Layer.effect(PersonalShare, make);
 
-export const layerRpcHandlers = WsPersonalShareRpcGroup.middleware(RpcInstrumentation).toLayer(
-  Effect.gen(function* () {
-    const service = yield* PersonalShare;
-    return {
-      [WS_METHODS.personalLinkSetShared]: (input) => service.setShared(input),
-      [WS_METHODS.personalLinkShareStatus]: () => service.status,
-      [WS_METHODS.personalLinkUndo]: (input) => service.undo(input),
-    };
-  }),
-);
+export const layerRpcHandlers = (owner: OwnerCheck) =>
+  WsPersonalShareRpcGroup.middleware(RpcInstrumentation).toLayer(
+    Effect.gen(function* () {
+      const service = yield* PersonalShare;
+      // Servers exposing just the switch and status still answer those calls.
+      // A missing continuation service cannot grant permission or start a copy.
+      const available = yield* Effect.serviceOption(PersonalContinuation);
+      const unavailable = () =>
+        Effect.fail(
+          new PersonalLinkError({
+            code: "version_skew",
+            message: "Update Persi on both machines to continue this conversation.",
+          }),
+        );
+      const continuation = Option.getOrElse(available, () => ({
+        preview: unavailable,
+        prepare: unavailable,
+        send: unavailable,
+      }));
+      return {
+        [WS_METHODS.personalLinkPreviewContinuation]: (input) => continuation.preview(input, owner),
+        [WS_METHODS.personalLinkPrepareContinuation]: (input) => continuation.prepare(input, owner),
+        [WS_METHODS.personalLinkSendContinuation]: (input) => continuation.send(input, owner),
+        [WS_METHODS.personalLinkSetShared]: (input) => service.setShared(input),
+        [WS_METHODS.personalLinkShareStatus]: () => service.status,
+        [WS_METHODS.personalLinkUndo]: (input) => service.undo(input),
+      };
+    }),
+  );

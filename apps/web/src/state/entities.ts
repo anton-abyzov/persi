@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { threadKey } from "@specweave-studio/client-runtime/state/entities";
 import type {
   EnvironmentProject,
   EnvironmentThread,
@@ -8,6 +9,7 @@ import {
   EMPTY_THREAD_HISTORY_META,
   type EnvironmentThreadStatus,
   type ThreadHistoryMeta,
+  type ThreadLineageShell,
   type ThreadLinkTarget,
 } from "@specweave-studio/client-runtime/state/threads";
 import type { ScopedProjectRef, ScopedThreadRef, ServerConfig } from "@specweave-studio/contracts";
@@ -16,6 +18,7 @@ import { Atom } from "effect/reactivity";
 import { useContext } from "react";
 import { SelectedThreadShell, resolveSelectedThreadShell } from "./selectedThreadShell";
 import { appAtomRegistry } from "../rpc/atomRegistry";
+import { useProjectionReader } from "./pageRetention";
 import { environmentProjects } from "./projects";
 import { environmentServerConfigsAtom } from "./server";
 import {
@@ -25,6 +28,7 @@ import {
   environmentShellReportsAtom,
   type EnvironmentShellReport,
 } from "./shell";
+import { useAtomValueWhileShown } from "./shownPage";
 import { environmentThreadDetails, environmentThreadShells } from "./threads";
 import { waitForAtomValue } from "./waitForAtomValue";
 
@@ -105,6 +109,11 @@ export function useThreadShells(enabled = true): ReadonlyArray<EnvironmentThread
   );
 }
 
+/** Every thread for ancestry walks; a streamed status or activity update leaves it as it was. */
+export function useThreadLineageShells(): ReadonlyArray<ThreadLineageShell> {
+  return useAtomValue(environmentThreadShells.threadLineageShellsAtom);
+}
+
 export function useAllEnvironmentShellsBootstrapped(): boolean {
   return useAtomValue(allEnvironmentShellsBootstrappedAtom);
 }
@@ -164,27 +173,37 @@ export function useThreadShell(ref: ScopedThreadRef | null): EnvironmentThreadSh
 }
 
 export function useThreadProjection(ref: ScopedThreadRef | null): EnvironmentThread | null {
-  return useAtomValue(
+  const thread = useAtomValueWhileShown(
     ref === null ? EMPTY_THREAD_PROJECTION_ATOM : environmentThreadDetails.threadAtom(ref),
+    null,
   );
+  useProjectionReader(
+    thread === null
+      ? null
+      : threadKey({ environmentId: thread.environmentId, threadId: thread.projection.thread.id }),
+  );
+  return thread;
 }
 
 export function useThreadStatus(ref: ScopedThreadRef | null): EnvironmentThreadStatus {
-  return useAtomValue(
+  return useAtomValueWhileShown(
     ref === null ? EMPTY_THREAD_STATUS_ATOM : environmentThreadDetails.statusAtom(ref),
+    "empty",
   );
 }
 
 /** The thread's last synchronization error, or `null` while it syncs normally. */
 export function useThreadError(ref: ScopedThreadRef | null): string | null {
-  return useAtomValue(
+  return useAtomValueWhileShown(
     ref === null ? EMPTY_THREAD_ERROR_ATOM : environmentThreadDetails.errorAtom(ref),
+    null,
   );
 }
 
 export function useThreadHistory(ref: ScopedThreadRef | null): ThreadHistoryMeta {
-  return useAtomValue(
+  return useAtomValueWhileShown(
     ref === null ? EMPTY_THREAD_HISTORY_ATOM : environmentThreadDetails.historyAtom(ref),
+    EMPTY_THREAD_HISTORY_META,
   );
 }
 
@@ -201,10 +220,11 @@ export function resolveThreadDetailRef(
 export function useThreadVisibleTurnItems(
   ref: ScopedThreadRef | null,
 ): ReadonlyArray<OrchestrationV2ProjectedTurnItem> {
-  return useAtomValue(
+  return useAtomValueWhileShown(
     ref === null
       ? EMPTY_VISIBLE_TURN_ITEMS_ATOM
       : environmentThreadDetails.visibleTurnItemsAtom(ref),
+    EMPTY_VISIBLE_TURN_ITEMS,
   );
 }
 

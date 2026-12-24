@@ -37,6 +37,7 @@ import {
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { KEEP_AWAKE_BATTERY_OPTIONS, keepAwakeBatteryOption } from "../desktop/keepAwake.logic";
 import { Switch } from "../ui/switch";
+import { OpenAtLoginRow } from "./OpenAtLoginRow";
 import { UpdatePreferencesSection } from "./UpdatePreferencesSection";
 import { ScopedSwitch } from "./ScopedSwitch";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
@@ -503,6 +504,7 @@ export function UpdatesSettingsPanel() {
         </SettingsSection>
 
         <SettingsSection id="power" title="Power and background work">
+          {isElectron && onThisMachine ? <OpenAtLoginRow /> : null}
           {isElectron && onThisMachine ? (
             <SettingsRow
               {...searchableSetting("keep-awake")}
@@ -689,7 +691,7 @@ export function UpdatesSettingsPanel() {
               serverScoped
               settingKeys={["terminalCommands"]}
               {...searchableSetting("terminal-commands")}
-              description="Lets a new Terminal window run claude, codex, specweave and the tools SpecWithCode installed, through one marked block in your shell startup file. Your own installs stay first. Off removes the block. macOS and Linux."
+              description="Lets a new Terminal window run claude, codex, specweave and the tools Persi installed, through one marked block in your shell startup file. Your own installs stay first. Off removes the block. macOS and Linux."
               resetAction={
                 settings.terminalCommands !== DEFAULT_UNIFIED_SETTINGS.terminalCommands ? (
                   <SettingResetButton
@@ -733,6 +735,21 @@ export function UpdatesSettingsPanel() {
                 variant="outline"
               >
                 {tx("View diagnostics")}
+              </Button>
+            }
+          />
+          <SettingsRow
+            {...searchableSetting("live-processes")}
+            description={tx(
+              "CPU, memory, child processes and resource history, on their own screen.",
+            )}
+            control={
+              <Button
+                render={<Link to="/processes" search={{ machine: environmentId ?? undefined }} />}
+                size="sm"
+                variant="outline"
+              >
+                {tx("Open Live Processes")}
               </Button>
             }
           />

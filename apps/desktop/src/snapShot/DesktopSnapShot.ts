@@ -81,6 +81,8 @@ import * as MacPermissions from "../permissions/MacPermissions.ts";
 import { MAC_PERMISSION_SETTINGS_URLS } from "../permissions/MacPermission.ts";
 import { showWindowsCaptureOverlay } from "./WindowsCaptureFeedback.ts";
 import { appGlobalShortcuts } from "../quickEntry/appGlobalShortcuts.ts";
+import { ShortcutSuppression, type SuppressionOwner } from "./shortcutSuppression.ts";
+import { isExtraAccount } from "../accounts/accountRole.ts";
 import { globalShortcutClaimMessage } from "../quickEntry/GlobalShortcutRegistry.ts";
 
 import {
@@ -103,11 +105,11 @@ const FLASH_FRAME_INTERVAL_MS = 16;
 const FLASH_PEAK_OPACITY = 0.08;
 const MAC_SCREEN_CAPTURE_SETTINGS_URL = MAC_PERMISSION_SETTINGS_URLS["screen-recording"];
 const MAC_SCREEN_CAPTURE_PERMISSION_MESSAGE =
-  "Allow Screen Recording in System Settings, then restart SpecWithCode.";
+  "Allow Screen Recording in System Settings, then restart Persi.";
 const MAC_ACCESSIBILITY_PERMISSION_MESSAGE =
-  "Allow Accessibility in System Settings, then restart SpecWithCode.";
+  "Allow Accessibility in System Settings, then restart Persi.";
 const MAC_BOTH_PERMISSIONS_MESSAGE =
-  "Allow Accessibility and Screen Recording in System Settings, then restart SpecWithCode.";
+  "Allow Accessibility and Screen Recording in System Settings, then restart Persi.";
 const MAC_PERMISSION_MESSAGES = new Set([
   MAC_SCREEN_CAPTURE_PERMISSION_MESSAGE,
   MAC_ACCESSIBILITY_PERMISSION_MESSAGE,
@@ -188,8 +190,15 @@ export class DesktopSnapShot extends Context.Service<
     readonly checkShortcut: (
       shortcut: SnapShotShortcut,
     ) => Effect.Effect<DesktopSnapShotShortcutAvailability>;
-    readonly setShortcutSuppressed: (suppressed: boolean) => Effect.Effect<void>;
-    /** Capture the foreground window in place, including SpecWithCode itself. */
+    /**
+     * `owner` is the window asking: its claim ends when it closes, reloads, navigates, crashes or
+     * hides, so one lost window never leaves the shortcuts off.
+     */
+    readonly setShortcutSuppressed: (
+      suppressed: boolean,
+      owner?: SuppressionOwner | null,
+    ) => Effect.Effect<void>;
+    /** Capture the foreground window in place, including Persi itself. */
     readonly capture: Effect.Effect<void, DesktopSnapShotError>;
     readonly listPending: Effect.Effect<
       ReadonlyArray<DesktopPendingSnapShot>,
@@ -248,6 +257,8 @@ type SnapShotSystemAnimationSettings = Pick<
 >;
 
 function captureMode(platform: NodeJS.Platform): DesktopSnapShotState["mode"] {
+  // One process on the computer holds the capture shortcut: the main account's.
+  if (isExtraAccount) return "unavailable";
   if (platform === "linux")
     return isWaylandSession(platform, process.env) ? "portal" : "unavailable";
   return platform === "darwin" || platform === "win32" ? "direct" : "unavailable";
@@ -275,7 +286,7 @@ export function snapShotIconDataUrl(
   return icon.resize({ width: 64, height: 64, quality: "best" }).toDataURL({ scaleFactor: 2 });
 }
 
-async function appFileIcon(
+export async function appFileIcon(
   path: string,
   platform: NodeJS.Platform,
 ): Promise<Electron.NativeImage | undefined> {
@@ -440,12 +451,13 @@ async function captureSource({
 
     let source: MacSnapShotSource | RegionSnapShotSource | Electron.DesktopCapturerSource;
     let png: Buffer;
+    let imageSize: Electron.Size | undefined;
     let imageTempReady = false;
     if (platform === "darwin") {
       if (!active) {
         throw new DesktopSnapShotError({ operation: "window-unavailable", captureId });
       }
-      ({ source, png } = await captureMacWindowSnapshot(active, imageTempPath));
+      ({ source, png, imageSize } = await captureMacWindowSnapshot(active, imageTempPath));
       imageTempReady = true;
     } else if (mode === "direct") {
       if (!active) {
@@ -511,7 +523,8 @@ async function captureSource({
             active: accessibleIdentity,
             platform,
             sourceTitle: source.name,
-            imageSize: snapShotImageSize(png, active?.bounds ?? accessibleIdentity.bounds),
+            imageSize:
+              imageSize ?? snapShotImageSize(png, active?.bounds ?? accessibleIdentity.bounds),
           })
         : undefined;
     if (accessibilityRead) {
@@ -892,7 +905,7 @@ export const make = Effect.gen(function* () {
       const capturedAt = yield* DateTime.now.pipe(Effect.map(DateTime.formatIso));
       if (snapshot.linuxActivationFailure) {
         yield* Effect.logWarning(
-          "The compositor could not activate SpecWithCode after the snapshot",
+          "The compositor could not activate Persi after the snapshot",
           snapshot.linuxActivationFailure.cause,
         );
       }
@@ -1012,7 +1025,7 @@ export const make = Effect.gen(function* () {
     if (mode === "portal" && niriSocketPath()) {
       return {
         available: false,
-        message: "Configure the capture shortcut in your Niri config, not in SpecWithCode.",
+        message: "Configure the capture shortcut in your Niri config, not in Persi.",
       };
     }
     if (mode === "portal" && isHyprlandCaptureSession()) {
@@ -1162,7 +1175,7 @@ export const make = Effect.gen(function* () {
         const { startNiriCaptureShortcut } = await import("./NiriCaptureShortcut.ts");
         return startNiriCaptureShortcut(linuxAppId, onCurrentShortcut, () => {
           void runPromise(
-            setShortcutFailure("The Niri capture endpoint disconnected. Restart SpecWithCode."),
+            setShortcutFailure("The Niri capture endpoint disconnected. Restart Persi."),
           ).catch(() => undefined);
         });
       }).pipe(
@@ -1184,7 +1197,7 @@ export const make = Effect.gen(function* () {
         shortcutActionRegistered: registered,
         shortcutMessage: registered
           ? "Set up the shortcut to add it to your Niri config."
-          : "Could not start the Niri capture endpoint. Another SpecWithCode instance may be using it.",
+          : "Could not start the Niri capture endpoint. Another Persi instance may be using it.",
         message: null,
       });
       return;
@@ -1294,11 +1307,13 @@ export const make = Effect.gen(function* () {
 
   // A shortcut recorder is listening. Chords the app holds are released so the recorder
   // hears them; the flag still covers the modifier pair, which is observed, not registered.
-  const setShortcutSuppressed = (suppressed: boolean) =>
-    Effect.sync(() => {
-      shortcutSuppressed = suppressed;
-      appGlobalShortcuts().setRecordingSuppressed(suppressed);
-    });
+  // Tracked per window, so a window that goes away gives the shortcuts back.
+  const suppression = new ShortcutSuppression((suppressed) => {
+    shortcutSuppressed = suppressed;
+    appGlobalShortcuts().setRecordingSuppressed(suppressed);
+  });
+  const setShortcutSuppressed = (suppressed: boolean, owner: SuppressionOwner | null = null) =>
+    Effect.sync(() => suppression.set(owner, suppressed));
 
   const configure = Effect.fn("desktop.snapShot.configure")(function* (settings: ClientSettings) {
     yield* configurationMutex.withPermits(1)(applySettings(settings, null));

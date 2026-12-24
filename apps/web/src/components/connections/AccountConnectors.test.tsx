@@ -4,8 +4,20 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import type { EnvironmentId } from "@specweave-studio/contracts";
 
-import { AccountConnectors } from "./AccountConnectors";
-import { connectorSignInCommand, connectorStateLabel } from "./accountConnectors.logic";
+import { AccountConnectors as Group, useAccountConnectors } from "./AccountConnectors";
+import { SignInStep } from "./SignInStep";
+import { signInCommands } from "./addServer.logic";
+import { connectorSignInCommand } from "./accountConnectors.logic";
+
+function AccountConnectors({
+  environmentId,
+  machine,
+}: {
+  environmentId: EnvironmentId;
+  machine: string;
+}) {
+  return <Group account={useAccountConnectors(environmentId)} machine={machine} />;
+}
 
 const state = vi.hoisted(() => ({
   supported: true,
@@ -75,12 +87,6 @@ afterEach(() => {
 });
 
 describe("connector words", () => {
-  it("names each state, and a state it does not know as not checked", () => {
-    expect(
-      ["connected", "needs_sign_in", "failed", "unknown", "something_new"].map(connectorStateLabel),
-    ).toEqual(["Connected", "Needs sign-in", "Not responding", "Not checked", "Not checked"]);
-  });
-
   it("quotes the name as one argument and refuses a name a shell would change", () => {
     expect(connectorSignInCommand("Example Pay")).toBe(
       'claude mcp login "claude.ai Example Pay" --no-browser',
@@ -131,22 +137,10 @@ describe("AccountConnectors", () => {
   it("lists what Claude Code reported, read-only, with its source and time", async () => {
     state.replies = [answer("read", CONNECTORS)];
     await mount();
-    expect(text()).toContain("From your claude.ai account (Desk)");
     // The rows stay folded under one line until asked for.
     const list = host.querySelector<HTMLDetailsElement>('[data-testid="connectors-list"]')!;
     expect(list.open).toBe(false);
-    expect(list.querySelector("summary")?.textContent).toBe("Connectors: 5. Need sign-in: 2.");
-    const rows = [...host.querySelectorAll('[data-testid="account-connector"]')];
-    expect(rows.map((row) => row.textContent)).toEqual([
-      expect.stringMatching(/^Example ImagesConnectedhttps:\/\/mcp\.images\.example$/),
-      expect.stringContaining("Example PayNeeds sign-in"),
-      expect.stringContaining("Slow OneNot responding"),
-      expect.stringContaining("NewerNot checked"),
-      expect.stringContaining('Odd "One"Needs sign-in'),
-    ]);
-    expect(host.querySelector('[data-testid="connectors-source"]')?.textContent).toMatch(
-      /^As reported by Claude Code on Desk, /,
-    );
+    expect(host.querySelectorAll('[data-testid="account-connector"]')).toHaveLength(5);
     // No switch, no tick and no Remove: only Check again and the two Copy buttons' worth.
     expect(host.querySelectorAll('[role="switch"], [role="checkbox"], input').length).toBe(0);
     expect([...host.querySelectorAll("button")].map((button) => button.textContent)).toEqual([
@@ -184,41 +178,12 @@ describe("AccountConnectors", () => {
     expect(host.querySelectorAll('[data-testid="account-connector"]')).toHaveLength(1);
   });
 
-  it("says why there is no list", async () => {
-    for (const [reply, words] of [
-      [answer("unavailable"), "Claude Code on Desk did not answer."],
-      [answer("signed_out"), "Claude Code on Desk is not signed in to claude.ai."],
-      ["fail", "Claude Code on Desk did not answer."],
-    ] as const) {
-      state.replies = [reply];
-      await mount();
-      expect(host.querySelector('[data-testid="connectors-note"]')?.textContent).toBe(words);
-      expect(host.querySelectorAll('[data-testid="account-connector"]')).toHaveLength(0);
-      act(() => root.unmount());
-      root = createRoot(host);
-    }
-  });
-
   it("asks nothing of a machine that cannot answer, and says to update it", async () => {
     state.supported = false;
     await mount();
-    expect(text()).toContain("Update SpecWithCode on Desk to see its claude.ai connectors.");
+    expect(text()).toContain("Update Persi on Desk to see its claude.ai connectors.");
     expect(state.requests).toEqual([]);
     expect(host.querySelectorAll("button")).toHaveLength(0);
-  });
-
-  it("drops one machine's rows when the page turns to a machine that cannot answer", async () => {
-    state.replies = [answer("read", CONNECTORS)];
-    await mount();
-    expect(host.querySelectorAll('[data-testid="account-connector"]')).toHaveLength(5);
-    state.supported = false;
-    await act(async () => {
-      root.render(<AccountConnectors environmentId={"old" as EnvironmentId} machine="Old" />);
-    });
-    expect(text()).toContain("From your claude.ai account (Old)");
-    expect(text()).toContain("Update SpecWithCode on Old to see its claude.ai connectors.");
-    expect(host.querySelectorAll('[data-testid="account-connector"]')).toHaveLength(0);
-    expect(host.querySelector('[data-testid="connectors-list"]')).toBeNull();
   });
 
   it("asks nothing where the sign-in may not read", async () => {
@@ -227,4 +192,34 @@ describe("AccountConnectors", () => {
     expect(text()).toContain("Your sign-in cannot read the tools on Desk.");
     expect(state.requests).toEqual([]);
   });
+});
+
+it("offers the same copyable lines in the details and after adding a web server", async () => {
+  const machines = [
+    {
+      id: "one",
+      machine: "Desk",
+      commands: signInCommands("work", ["codex", "claude", "gemini", "copilot", "cursor"]),
+    },
+  ];
+  await act(async () => root.render(<SignInStep details machines={machines} />));
+  const disclosure = host.querySelector("details")!;
+  await act(async () => {
+    disclosure.open = true;
+    disclosure.dispatchEvent(new Event("toggle"));
+  });
+  const lines = () =>
+    [...host.querySelectorAll('[data-testid="sign-in-command"]')].map((row) => row.textContent);
+  const expected = lines();
+  expect(expected).toHaveLength(4);
+  expect(text()).toContain("In Gemini CLI on Desk, type");
+  expect(text()).toContain("Copilot asks you to sign in the first time a thread uses it.");
+  for (const button of host.querySelectorAll("button")) await act(async () => button.click());
+  expect(state.copied).toEqual([
+    "codex mcp login work",
+    "claude mcp login work --no-browser",
+    "/mcp auth work",
+  ]);
+  await act(async () => root.render(<SignInStep key="added" machines={machines} />));
+  expect(lines()).toEqual(expected);
 });

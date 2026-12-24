@@ -12,6 +12,10 @@ import type {
 import { threadRuntimeIsActive } from "@specweave-studio/client-runtime/state/shell";
 import { threadRunHealth } from "@specweave-studio/client-runtime/state/models";
 import {
+  buildThreadDependencyGraph,
+  classifyCanonicalThreadStatus,
+} from "@specweave-studio/client-runtime/state/thread-status-engine";
+import {
   activeWorkPhrase,
   type RunHealth,
 } from "@specweave-studio/shared/orchestrationV2PendingBackgroundWork";
@@ -170,10 +174,33 @@ export function deriveSessions(
 ): SessionView[] {
   const projectByKey = new Map(projects.map((p) => [`${p.environmentId}:${p.id}`, p]));
   const threadByKey = new Map(threads.map((t) => [`${t.environmentId}:${t.id}`, t]));
-  return threads
-    .filter((thread) => thread.deletedAt === null && thread.archivedAt === null)
+  const openThreads = threads.filter(
+    (thread) => thread.deletedAt === null && thread.archivedAt === null,
+  );
+  const coordinatorIds = new Set<string>();
+  for (const project of projects) {
+    const cid = project.workspaceSettings?.coordinatorThreadId;
+    if (cid) coordinatorIds.add(cid);
+  }
+  const unreachable = new Set<string>();
+  for (const thread of threads) {
+    if (!connectedEnvironmentIds.has(thread.environmentId)) {
+      unreachable.add(thread.environmentId);
+    }
+  }
+  const dependencyGraph = buildThreadDependencyGraph({
+    roots: openThreads,
+    shells: threads,
+    coordinatorIds,
+    unreachable,
+    nowMs,
+  });
+  return openThreads
     .map((thread): SessionView => {
-      const status = resolveSidebarThreadStatus(thread);
+      const dependencies = dependencyGraph.get(`${thread.environmentId}:${thread.id}`);
+      const hasActiveDelegatedWork =
+        dependencies?.activeNodes.some((node) => node.kind === "subagent") === true;
+      const status = resolveSidebarThreadStatus(thread, { hasActiveDelegatedWork, nowMs });
       const observedWorking = threadRuntimeIsActive(thread.runtime);
       // Disconnected shells cannot prove activity, so they cannot prove a stall.
       const health = connectedEnvironmentIds.has(thread.environmentId)
@@ -182,13 +209,19 @@ export function deriveSessions(
       const stall = needsYouStall(health);
       // A subagent's question its lead settles is not the person's, as in Needs you.
       const leadId = attentionLeadThreadId(thread);
-      const questionGoesToLead =
-        subagentQuestionWait(
-          thread,
-          leadId === null ? undefined : threadByKey.get(`${thread.environmentId}:${leadId}`),
-          projectByKey.get(`${thread.environmentId}:${thread.projectId}`)?.workspaceSettings
-            ?.coordinatorThreadId ?? null,
-        ) !== null;
+      const lead =
+        leadId === null ? undefined : threadByKey.get(`${thread.environmentId}:${leadId}`);
+      const coordinatorThreadId =
+        projectByKey.get(`${thread.environmentId}:${thread.projectId}`)?.workspaceSettings
+          ?.coordinatorThreadId ?? null;
+      const questionGoesToLead = subagentQuestionWait(thread, lead, coordinatorThreadId) !== null;
+      const canonical = classifyCanonicalThreadStatus({
+        thread,
+        lead,
+        coordinatorThreadId,
+        dependencies,
+        nowMs,
+      });
       const observedReason =
         classifyProjectActions(observeProjectThread(thread, "live", questionGoesToLead))[0]
           ?.reason ?? null;
@@ -211,18 +244,35 @@ export function deriveSessions(
               [`${heldQueueCountLabel(thread.heldQueuedCount ?? 0)} · Resume or discard`, null]
             : observedAttention
               ? [sessionAttentionLabel(observedAttention, thread), null]
-              : status === "waiting"
-                ? ["Waiting for background work", null]
-                : waitingOnStep !== null && stepPhrase !== null
-                  ? [
-                      `${stepPhrase} · ${formatMinutes(waitingOnStep.waitingMs)}`,
-                      waitingOnStep.label,
-                    ]
-                  : observedWorking
-                    ? ["Working", null]
-                    : settled
-                      ? [THREAD_LIFECYCLE_LABELS.resolved, null]
-                      : ["Ready", null];
+              : canonical.group === "Needs you"
+                ? [canonical.label, canonical.detail]
+                : canonical.group === "Waiting" || status === "waiting"
+                  ? waitingOnStep !== null && stepPhrase !== null
+                    ? [
+                        `${dependencies?.summaryLabel ?? stepPhrase} · ${formatMinutes(waitingOnStep.waitingMs)}`,
+                        waitingOnStep.label,
+                      ]
+                    : [canonical.waitLabel ?? "Waiting for background work", canonical.detail]
+                  : waitingOnStep !== null && stepPhrase !== null
+                    ? [
+                        `${stepPhrase} · ${formatMinutes(waitingOnStep.waitingMs)}`,
+                        waitingOnStep.label,
+                      ]
+                    : observedWorking
+                      ? ["Working", null]
+                      : settled
+                        ? [THREAD_LIFECYCLE_LABELS.resolved, null]
+                        : canonical.group === "Failed" ||
+                            canonical.group === "Stopped" ||
+                            canonical.group === "Unknown" ||
+                            canonical.group === "Planned"
+                          ? [
+                              canonical.idleReason?.label ?? canonical.label,
+                              canonical.idleReason?.detail ?? canonical.detail,
+                            ]
+                          : canonical.readyToResolve
+                            ? [canonical.label, canonical.detail]
+                            : ["Ready", null];
       // Disconnected shells retain navigation and history, but cannot prove current activity.
       const connected = connectedEnvironmentIds.has(thread.environmentId);
       return {

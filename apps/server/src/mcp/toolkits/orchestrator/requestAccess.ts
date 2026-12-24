@@ -44,7 +44,7 @@ export function fullDiskAccessSubject(access: PrivacyAccess): AccessRequestSubje
     label: "Full Disk Access",
     detail:
       host === null || host.kind === "app"
-        ? `Read ${FULL_DISK_ACCESS_UNLOCKS.join(", ")}. Turn on ${host?.name ?? "SpecWithCode"} in System Settings.`
+        ? `Read ${FULL_DISK_ACCESS_UNLOCKS.join(", ")}. Turn on ${host?.name ?? "Persi"} in System Settings.`
         : `Read ${FULL_DISK_ACCESS_UNLOCKS.join(", ")}. Add ${host.path} in System Settings.`,
   };
 }
@@ -128,13 +128,23 @@ export const requestAccess = (
       invalid(
         `${name} cannot be granted: ${AccessGate.SELF_CONTROL_REFUSAL} Leave it out of apps; computer_open and computer_screenshot work on it without access.`,
       );
-    const named = apps.find(AccessGate.isSpecWithCodeApp);
+    const named = apps.find((app) => AccessGate.isSpecWithCodeApp(app));
     if (named !== undefined) return yield* selfApp(named);
     const subjects: Array<AccessRequestSubject> = [];
-    for (const app of apps) {
-      const subject = yield* AccessGate.appSubject(app);
+    // Reported back by the name the computer tools take, not the card's label.
+    const names: Array<string> = [];
+    for (const wanted of apps) {
+      // Granted by bundle id: the running app's, read from its process, or for
+      // a closed app the installed bundle's. Never by name alone (1973).
+      const app = yield* AccessGate.resolveApp(wanted).pipe(
+        Effect.mapError((error) => invalid(error.reason)),
+      );
+      // Persi by its bundle id under any name, or by a name it goes by.
+      if (AccessGate.isSpecWithCodeApp(app)) return yield* selfApp(app.name);
+      const { subject, name } = yield* AccessGate.appTarget(app);
       if (AccessGate.isSpecWithCodeApp(subject.label)) return yield* selfApp(subject.label);
       subjects.push(subject);
+      names.push(name);
     }
     if (wantedDevices.length > 0) {
       const devices = yield* DeviceService.DeviceService;
@@ -146,7 +156,9 @@ export const requestAccess = (
             `No device ${wanted.deviceId}${wanted.hostId === undefined ? "" : ` on host ${wanted.hostId}`}. Call device_list for current ids and names.`,
           );
         }
-        subjects.push(AccessGate.deviceSubject(device));
+        const subject = AccessGate.deviceSubject(device);
+        subjects.push(subject);
+        names.push(subject.label);
       }
     }
     const result = yield* AccessGate.ensureAccess({
@@ -156,11 +168,10 @@ export const requestAccess = (
       timeoutMs: input.timeoutMs,
       clientRequestId: input.clientRequestId,
     });
-    const labels = subjects.map((subject) => subject.label);
     return {
       status: result.status,
       ...(result.status === "allowed" && result.scope !== undefined ? { scope: result.scope } : {}),
-      allowed: result.status === "allowed" ? labels : [],
+      allowed: result.status === "allowed" ? names : [],
       ...(result.status === "allowed" && !result.asked
         ? {
             note:

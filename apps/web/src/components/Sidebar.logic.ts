@@ -1,5 +1,12 @@
 import { resolveThreadWorkingStartedAt } from "@specweave-studio/client-runtime/state/models";
 import { threadBackgroundWait } from "@specweave-studio/client-runtime/state/projectAttention";
+import {
+  activeWatchedPullRequests,
+  evaluateLifecycleSummary,
+  hasReportedDependencyWait,
+  isThreadStopped,
+  isThreadWaitingOnPeerTool,
+} from "@specweave-studio/client-runtime/state/thread-status-engine";
 import { backgroundWorkHoldsCompletion } from "@specweave-studio/shared/orchestrationV2PendingBackgroundWork";
 import { threadPullRequestSearchTerms } from "@specweave-studio/shared/threadPullRequests";
 import * as React from "react";
@@ -64,22 +71,27 @@ export function resolveSidebarRowAccessibility(input: {
   readonly statusLabel: string | null;
   readonly projectDisplayName: string | null;
   readonly isActive: boolean;
+  /** "Claude Code · account: Claude Work" when the row's provider icon carries the badge (1798). */
+  readonly accountLabel?: string | null;
 }): { readonly label: string; readonly current: "page" | undefined } {
   return {
     // The title is the row's identity and must lead when users scan tasks.
     // Only static context belongs here; nested action labels remain separate controls.
-    label: [input.title, input.statusLabel, input.projectDisplayName].filter(Boolean).join(", "),
+    label: [input.title, input.statusLabel, input.accountLabel, input.projectDisplayName]
+      .filter(Boolean)
+      .join(", "),
     current: input.isActive ? "page" : undefined,
   };
 }
 
-// Visible sidebar rows are prewarmed into the thread-detail cache so opening a
-// nearby thread usually reuses an already-hot subscription. Each prewarmed
-// thread holds a live, fully hydrated detail subscription (all messages and
-// activities, growing as agents work) for as long as the row stays visible,
-// so this limit is a direct renderer-heap and server-load multiplier — keep
-// it small; cold opens still render instantly from the cached snapshot.
-const SIDEBAR_THREAD_PREWARM_LIMIT = 3;
+// Sidebar rows are not prewarmed (1748). The first rows used to hold a full
+// thread-detail subscription each. With many sessions working the list
+// reorders several times a second, so those subscriptions were dropped and
+// rebuilt hundreds of times an hour, and every rebuild read the thread's
+// cached snapshot (tens of megabytes for a coordinator) back from disk and
+// subscribed again. On a busy machine that filled the window's memory until
+// it crashed and reloaded. A cold open still renders from the cached snapshot.
+export const SIDEBAR_THREAD_PREWARM_LIMIT = 0;
 // A small buffer keeps the next few rows warm without leasing every row that
 // content-visibility leaves mounted below the scroll viewport.
 const SIDEBAR_ROW_SUBSCRIPTION_OVERSCAN_PX = 160;
@@ -677,6 +689,14 @@ type ThreadStatusInput = Pick<
   lastVisitedAt?: string | null | undefined;
   pendingBackgroundTasks?: SidebarThreadSummary["pendingBackgroundTasks"] | undefined;
   source?: SidebarThreadSummary["source"] | undefined;
+  activeWork?: SidebarThreadSummary["activeWork"] | undefined;
+  reportedWait?: SidebarThreadSummary["reportedWait"] | undefined;
+  reportedBlocker?: SidebarThreadSummary["reportedBlocker"] | undefined;
+  pullRequests?: SidebarThreadSummary["pullRequests"] | undefined;
+  archivedAt?: SidebarThreadSummary["archivedAt"] | undefined;
+  deletedAt?: SidebarThreadSummary["deletedAt"] | undefined;
+  settledOverride?: SidebarThreadSummary["settledOverride"] | undefined;
+  heldQueuedCount?: SidebarThreadSummary["heldQueuedCount"] | undefined;
 };
 
 export interface ThreadJumpHintVisibilityController {
@@ -977,6 +997,8 @@ export type SidebarThreadStatus =
   | "waiting"
   | "failed"
   | "limited"
+  | "stopped"
+  | "unknown"
   | "ready";
 
 export function shouldRecedeSidebarThread(input: {
@@ -998,7 +1020,61 @@ type SidebarThreadStatusInput = Pick<
   SidebarThreadSummary,
   "hasPendingApprovals" | "hasPendingUserInput" | "runtime"
 > &
-  Parameters<typeof threadBackgroundWait>[0];
+  Parameters<typeof threadBackgroundWait>[0] & {
+    readonly activeWork?: SidebarThreadSummary["activeWork"] | undefined;
+    readonly source?: SidebarThreadSummary["source"] | undefined;
+    readonly lineage?: SidebarThreadSummary["lineage"] | undefined;
+    readonly pullRequests?: SidebarThreadSummary["pullRequests"] | undefined;
+    readonly archivedAt?: SidebarThreadSummary["archivedAt"] | undefined;
+    readonly deletedAt?: SidebarThreadSummary["deletedAt"] | undefined;
+    readonly latestRun?: SidebarThreadSummary["latestRun"] | undefined;
+    readonly reportedWait?: SidebarThreadSummary["reportedWait"] | undefined;
+    readonly lifecycleSummary?: SidebarThreadSummary["lifecycleSummary"] | undefined;
+    readonly hasActiveDelegatedWork?: boolean | undefined;
+  };
+
+function hasSidebarDependencyWait(
+  thread: SidebarThreadStatusInput,
+  options?: { readonly hasActiveDelegatedWork?: boolean | undefined },
+): boolean {
+  if (
+    thread.archivedAt != null ||
+    thread.deletedAt != null ||
+    thread.settledOverride === "settled" ||
+    (thread.heldQueuedCount ?? 0) > 0 ||
+    thread.hasActionableProposedPlan === true
+  ) {
+    return false;
+  }
+  if (isThreadStopped({ runtime: thread.runtime, latestRun: thread.latestRun ?? null })) {
+    return false;
+  }
+  if (options?.hasActiveDelegatedWork === true || thread.hasActiveDelegatedWork === true) {
+    return true;
+  }
+  if (
+    hasReportedDependencyWait({
+      reportedWait: thread.reportedWait,
+      reportedBlocker: thread.reportedBlocker,
+      lineage: thread.lineage,
+      source: thread.source,
+      runtime: thread.runtime,
+      latestRun: thread.latestRun ?? null,
+    })
+  ) {
+    return true;
+  }
+  return (
+    activeWatchedPullRequests({
+      pullRequests: thread.pullRequests ?? [],
+      archivedAt: thread.archivedAt ?? null,
+      deletedAt: thread.deletedAt ?? null,
+      settledOverride: thread.settledOverride ?? null,
+      runtime: thread.runtime,
+      latestRun: thread.latestRun ?? null,
+    }).length > 0
+  );
+}
 
 /**
  * The status completion alerts follow: a command left running, such as a dev
@@ -1013,26 +1089,70 @@ export function resolveThreadAlertStatus(thread: SidebarThreadStatusInput): Side
   });
 }
 
-export function resolveSidebarThreadStatus(thread: SidebarThreadStatusInput): SidebarThreadStatus {
+export function resolveSidebarThreadStatus(
+  thread: SidebarThreadStatusInput,
+  options?: {
+    readonly hasActiveDelegatedWork?: boolean | undefined;
+    readonly nowMs?: number | undefined;
+  },
+): SidebarThreadStatus {
   if (thread.hasPendingApprovals) {
     return "approval";
   }
   if (thread.hasPendingUserInput) {
     return "input";
   }
+  if (isThreadWaitingOnPeerTool(thread)) {
+    return "waiting";
+  }
   if (
     thread.runtime !== null &&
-    ["preparing", "queued", "starting", "running", "waiting"].includes(thread.runtime.status)
+    ["preparing", "queued", "starting", "running"].includes(thread.runtime.status)
   ) {
     return "working";
   }
-  if (thread.runtime?.status === "idle") {
+  if (thread.runtime?.status === "waiting" || thread.runtime?.status === "idle") {
     return "waiting";
   }
   if (thread.runtime?.status === "failed") {
     return thread.runtime.lastErrorClass === "usage_limit" ? "limited" : "failed";
   }
-  return threadBackgroundWait(thread) ? "waiting" : "ready";
+  const isOpen =
+    thread.archivedAt == null && thread.deletedAt == null && thread.settledOverride !== "settled";
+  const hasBackgroundWait = threadBackgroundWait(thread) !== null;
+  if (isOpen) {
+    const stoppedRun =
+      (thread.heldQueuedCount ?? 0) > 0 ||
+      isThreadStopped({ runtime: thread.runtime, latestRun: thread.latestRun ?? null });
+    if (stoppedRun) {
+      return hasBackgroundWait ? "waiting" : "stopped";
+    }
+    const lifecycleEval = evaluateLifecycleSummary(
+      {
+        latestRun: thread.latestRun ?? null,
+        lifecycleSummary: thread.lifecycleSummary ?? null,
+        source: thread.source ?? undefined,
+      },
+      options?.nowMs ?? Date.now(),
+    );
+    if (lifecycleEval?.kind === "stopped") {
+      return hasBackgroundWait ? "waiting" : "stopped";
+    }
+    if (lifecycleEval?.kind === "needs_you") {
+      return "input";
+    }
+    if (lifecycleEval?.kind === "waiting_obligation" || lifecycleEval?.kind === "waiting_gate") {
+      return "waiting";
+    }
+    if (
+      lifecycleEval?.kind === "unknown" ||
+      lifecycleEval?.kind === "expired" ||
+      lifecycleEval?.kind === "superseded"
+    ) {
+      return "unknown";
+    }
+  }
+  return hasBackgroundWait || hasSidebarDependencyWait(thread, options) ? "waiting" : "ready";
 }
 
 export type SidebarV2TopStatusKind =
@@ -1041,6 +1161,8 @@ export type SidebarV2TopStatusKind =
   | "failed"
   | "limited"
   | "input"
+  | "stopped"
+  | "unknown"
   | "waiting"
   | "woke"
   | "working";
@@ -1062,7 +1184,12 @@ export function resolveSidebarV2TopStatus(input: {
   if (input.status === "input") {
     return "input";
   }
-  if (input.status === "failed" || input.status === "limited") {
+  if (
+    input.status === "failed" ||
+    input.status === "limited" ||
+    input.status === "stopped" ||
+    input.status === "unknown"
+  ) {
     return input.status;
   }
   if (input.isWoke) {
@@ -1272,7 +1399,16 @@ export function resolveThreadStatusPill(input: {
     };
   }
 
-  if (thread.runtime?.status === "running" || thread.runtime?.status === "waiting") {
+  if (thread.runtime?.status === "waiting") {
+    return {
+      label: "Waiting",
+      colorClass: "text-sidebar-muted-foreground",
+      dotClass: "bg-sidebar-muted-foreground",
+      pulse: false,
+    };
+  }
+
+  if (thread.runtime?.status === "running") {
     return {
       label: "Working",
       colorClass: "text-info-foreground",
@@ -1296,7 +1432,8 @@ export function resolveThreadStatusPill(input: {
 
   if (
     backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? []) ||
-    threadBackgroundWait(thread)
+    threadBackgroundWait(thread) ||
+    hasSidebarDependencyWait(thread)
   ) {
     return {
       label: "Waiting",

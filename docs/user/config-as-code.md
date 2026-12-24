@@ -1,6 +1,6 @@
 # Config as code
 
-A machine's SpecWithCode setup can live in one checked-in file, `.specwithcode/workspace.yaml`: its projects, model tracks, routines, connections and skills. Three commands work on it:
+A machine's Persi setup can live in one checked-in file, `.specwithcode/workspace.yaml`: its projects, model tracks, routines, connections and skills. Three commands work on it:
 
 | Command               | What it does                                                              |
 | --------------------- | ------------------------------------------------------------------------- |
@@ -8,7 +8,7 @@ A machine's SpecWithCode setup can live in one checked-in file, `.specwithcode/w
 | `specwithcode plan`   | Shows what differs between the file and this machine, and changes nothing |
 | `specwithcode apply`  | Makes this machine match the file                                         |
 
-The file is written in SpecWithCode's own terms and names models as `<provider>/<model>`, so one file can put Claude, Codex, Gemini and any other provider you have signed in side by side. Nothing in it belongs to one vendor.
+The file is written in Persi's own terms and names models as `<provider>/<model>`, so one file can put Claude, Codex, Gemini and any other provider you have signed in side by side. Nothing in it belongs to one vendor.
 
 The commands talk to the app running on this machine. They add nothing to the app: every change goes through a route, tool or call the app already offers, so the app's own checks, limits and Team rules apply to a change made from the file exactly as they do in Settings.
 
@@ -99,6 +99,8 @@ projects:
 | `projects[].skills`      | Skills the project needs. A missing skill with a `repo` is installed from that connected skill repository; without one, `plan` reports it         |
 | `projects[].routines`    | Routines that run in a thread of their own. One trigger each: `every`, `at` (with `weekdays` or `monthly`), `once`, `manual: true` or `webhook`   |
 | `deletionProtection`     | On a project or a routine. See [deleting](#deleting-takes-two-applies)                                                                            |
+
+In `tracks`, `complex: []` is always the built-in order. A manifest cannot write a Complex track that is empty by choice or the **Use Daily when Complex has no model** switch; set both in **Settings > Models > Tracks**. A Complex track emptied there shows in `plan` as `complex: []`, and applying the manifest leaves it empty and keeps the switch. A manifest that sets Complex models ends the empty state.
 
 A model row is `<provider>/<model>` as text, or a mapping with `model`, `ultracode` and `options` when it carries options. The provider is the name the app shows for a provider instance; `plan` lists the ones this machine has when a row names one it lacks.
 

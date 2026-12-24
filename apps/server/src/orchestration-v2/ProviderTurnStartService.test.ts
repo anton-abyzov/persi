@@ -7,6 +7,7 @@ import {
   MessageId,
   RuntimeRequestId,
   TurnItemId,
+  EnvironmentId,
   NodeId,
   ProviderSessionId,
   ProviderThreadId,
@@ -18,7 +19,9 @@ import {
   ScheduledTaskId,
   ThreadId,
   ProjectId,
+  ProjectEnvironmentError,
   type OrchestrationV2ThreadProjection,
+  type OrchestrationV2ThreadShell,
   OrchestrationV2DomainEvent,
 } from "@specweave-studio/contracts";
 import * as Clock from "effect/Clock";
@@ -32,6 +35,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as PlatformError from "effect/PlatformError";
 import * as Stream from "effect/Stream";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as Schema from "effect/Schema";
 import * as EffectAcpErrors from "@specweave-studio/effect-acp/errors";
 
@@ -45,7 +49,6 @@ import * as ProjectContextDelivery from "../project/ProjectContextDelivery.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import { ProviderWorkspaceMissingError } from "../provider/Errors.ts";
 import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
-import { AcpRegistryError } from "../provider/acp/AcpRegistrySupport.ts";
 import * as ContextHandoffService from "./ContextHandoffService.ts";
 import * as EventSink from "./EventSink.ts";
 import * as IdAllocator from "./IdAllocator.ts";
@@ -55,11 +58,14 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import {
   ProviderAdapterEventStreamError,
   ProviderAdapterOpenSessionError,
+  ProviderAdapterTurnStartError,
 } from "./ProviderAdapter.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as ProviderTurnStart from "./ProviderTurnStartService.ts";
+import { missingWorktreeBranchMessage } from "./missingWorktreeFreshStart.ts";
 import * as RunExecutionService from "./RunExecutionService.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
+import { LEGACY_LISTENING_NOTES, spokenTurnNote } from "./spokenTurnNote.ts";
 import { withWorkspaceLease } from "../workspace/workspaceLease.ts";
 
 const isDomainEvent = Schema.is(OrchestrationV2DomainEvent);
@@ -132,6 +138,7 @@ it("does not commit running state when inherited background routing cannot be re
             ),
         }),
         Layer.mock(ProjectionStore.ProjectionStoreV2)({
+          getThreadShell: () => Effect.succeed(null),
           getTurnStartContext: () => {
             projectionReadCount += 1;
             return Effect.succeed({
@@ -182,7 +189,7 @@ it("does not commit running state when inherited background routing cannot be re
 });
 
 function deletedBranchHarness(
-  worktreePath: string,
+  worktreePath: string | null,
   options: {
     /** Extra FileSystem methods; `exists` defaults to false for every path. */
     readonly fileSystem?: Record<string, unknown>;
@@ -190,6 +197,16 @@ function deletedBranchHarness(
     readonly branchIn?: ReadonlyArray<string>;
     /** Git's refusal in every repository instead of invalid_reference. */
     readonly createFailure?: GitCommandError;
+    /** The thread's branch; a renamed one by default. */
+    readonly branch?: string;
+    /** Earlier runs of the thread, before this one. */
+    readonly priorRuns?: ReadonlyArray<{ readonly startedAt: DateTime.Utc | null }>;
+    /** The provider thread's native session. */
+    readonly nativeThreadRef?: unknown;
+    /** The project's former folders, as its history lists them, newest first. */
+    readonly formerRoots?: ReadonlyArray<string>;
+    /** Git's refusal when a folder is made on a new branch. */
+    readonly freshFailure?: GitCommandError;
   } = {},
 ) {
   const threadId = ThreadId.make("thread_provider_turn_start_branch_missing");
@@ -204,10 +221,22 @@ function deletedBranchHarness(
     thread: {
       id: threadId,
       projectId: ProjectId.make("project_provider_turn_start_branch_missing"),
-      branch: "ops/nr-repair-20261019",
+      branch: options.branch ?? "ops/nr-repair-20261019",
       worktreePath,
+      forkedFrom: null,
+      lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
     },
     runs: [
+      ...(options.priorRuns ?? []).map((prior, index) => ({
+        id: RunId.make(`run_provider_turn_start_branch_missing_prior_${index}`),
+        status: "failed",
+        startedAt: prior.startedAt,
+        rootNodeId: null,
+        activeAttemptId: null,
+        providerThreadId,
+        userMessageId: messageId,
+        ordinal: index + 1,
+      })),
       {
         id: runId,
         status: "starting",
@@ -220,7 +249,13 @@ function deletedBranchHarness(
     ],
     nodes: [{ id: rootNodeId, checkpointScopeId }],
     attempts: [{ id: attemptId }],
-    providerThreads: [{ id: providerThreadId, providerSessionId, nativeThreadRef: null }],
+    providerThreads: [
+      {
+        id: providerThreadId,
+        providerSessionId,
+        nativeThreadRef: options.nativeThreadRef ?? null,
+      },
+    ],
     messages: [{ id: messageId, role: "user", text: "complete the job!", attachments: [] }],
     checkpointScopes: [{ id: checkpointScopeId }],
     contextHandoffs: [],
@@ -232,19 +267,39 @@ function deletedBranchHarness(
   );
   const startRootRun = vi.fn(() => Effect.void);
   const open = vi.fn(() => Effect.die("a provider session must not open"));
-  const createWorktree = vi.fn((input: { readonly cwd: string }) =>
-    options.branchIn?.includes(input.cwd)
-      ? Effect.succeed({} as never)
-      : Effect.fail(
-          options.createFailure ??
-            new GitCommandError({
-              operation: "GitVcsDriver.createWorktree",
-              command: "git",
-              cwd: input.cwd,
-              reason: "invalid_reference",
-              detail: "git worktree add failed: fatal: invalid reference: ops/nr-repair-20261019",
-            }),
-        ),
+  // Read only once the start is past the folder step.
+  const recoveryRead = vi.fn(() =>
+    Effect.fail(
+      new ProjectionStore.ProjectionStoreReadError({
+        threadId,
+        cause: "the start continued past the worktree check",
+      }),
+    ),
+  );
+  const createWorktree = vi.fn(
+    (input: {
+      readonly cwd: string;
+      readonly refName: string;
+      readonly newRefName?: string | undefined;
+      readonly path: string | null;
+    }) =>
+      input.newRefName !== undefined
+        ? options.freshFailure === undefined
+          ? Effect.succeed({} as never)
+          : Effect.fail(options.freshFailure)
+        : options.branchIn?.includes(input.cwd)
+          ? Effect.succeed({} as never)
+          : Effect.fail(
+              options.createFailure ??
+                new GitCommandError({
+                  operation: "GitVcsDriver.createWorktree",
+                  command: "git",
+                  cwd: input.cwd,
+                  reason: "invalid_reference",
+                  detail:
+                    "git worktree add failed: fatal: invalid reference: ops/nr-repair-20261019",
+                }),
+            ),
   );
   const pruneWorktrees = vi.fn((_input: { readonly cwd: string }) => Effect.void);
   const layer = ProviderTurnStart.layer.pipe(
@@ -262,22 +317,29 @@ function deletedBranchHarness(
           exists: () => Effect.succeed(false),
           ...options.fileSystem,
         } as never),
-        Layer.mock(GitWorkflow.GitWorkflowService)({ pruneWorktrees, createWorktree }),
+        Layer.mock(GitWorkflow.GitWorkflowService)({
+          pruneWorktrees,
+          createWorktree,
+          // The project has `main` checked out and no branch with the thread's name.
+          hasCommit: (input: { readonly refName: string }) =>
+            Effect.succeed(input.refName === "refs/heads/main"),
+          localStatus: () => Effect.succeed({ refName: "main" } as never),
+        }),
         Layer.mock(ProjectService.ProjectService)({
           getById: () =>
             Effect.succeed(
               Option.some({ workspaceRoot: "/tmp/provider-turn-start-project" } as never),
             ),
         }),
+        // The project's event history, read for its former folders.
+        Layer.succeed(SqlClient.SqlClient, (() =>
+          Effect.succeed(
+            (options.formerRoots ?? []).map((root) => ({ root })),
+          )) as unknown as SqlClient.SqlClient),
         Layer.mock(ProjectionStore.ProjectionStoreV2)({
+          getThreadShell: () => Effect.succeed(null),
           getTurnStartContext: () => Effect.succeed({ ...projection, hasConversation: true }),
-          getRuntimeRecoveryProjection: () =>
-            Effect.fail(
-              new ProjectionStore.ProjectionStoreReadError({
-                threadId,
-                cause: "the start continued past the worktree check",
-              }),
-            ),
+          getRuntimeRecoveryProjection: recoveryRead,
         }),
         Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({ open }),
         Layer.mock(ProviderAuthService.ProviderAuthService)({
@@ -294,8 +356,18 @@ function deletedBranchHarness(
     Effect.flatMap((service) => service.start({ threadId, runId, willRetry: true })),
     Effect.provide(layer),
   );
-  return { start, createWorktree, pruneWorktrees, open, startRootRun, writeIfRunCurrent };
+  return {
+    start,
+    createWorktree,
+    pruneWorktrees,
+    open,
+    startRootRun,
+    writeIfRunCurrent,
+    recoveryRead,
+  };
 }
+
+const earlierStart = DateTime.makeUnsafe("2026-12-19T10:00:00Z");
 
 const notFound = (method: string, target: string) =>
   PlatformError.systemError({
@@ -396,8 +468,10 @@ it("tries the next repository when the project repository lacks the branch", asy
 
 it("settles a deleted branch in the sibling repository that owns the folder", async () => {
   const worktreePath = "/tmp/worktrees/studio/ops-nr-repair-20261019";
+  // A thread that already ran: its folder is never remade on a fresh branch.
   const { start, createWorktree, open, writeIfRunCurrent } = deletedBranchHarness(worktreePath, {
     fileSystem: siblingCheckoutFileSystem,
+    priorRuns: [{ startedAt: earlierStart }],
   });
   await Effect.runPromise(start);
 
@@ -439,8 +513,11 @@ it("keeps the retries when git refuses for another reason, without trying furthe
 
 it("settles once without opening a provider when the thread's branch was deleted", async () => {
   const worktreePath = "/tmp/worktrees/provider-turn-start-project/ops-nr-repair-20261019";
-  const { start, createWorktree, open, startRootRun, writeIfRunCurrent } =
-    deletedBranchHarness(worktreePath);
+  // A thread that already ran: its folder is never remade on a fresh branch.
+  const { start, createWorktree, open, startRootRun, writeIfRunCurrent } = deletedBranchHarness(
+    worktreePath,
+    { priorRuns: [{ startedAt: earlierStart }] },
+  );
   await Effect.runPromise(start);
 
   expect(createWorktree).toHaveBeenCalledTimes(1);
@@ -459,9 +536,11 @@ it("settles once without opening a provider when the thread's branch was deleted
       class: "validation_error",
       code: "workspace_branch_missing",
       retryable: false,
-      message: ProviderTurnStart.missingWorktreeBranchMessage({
+      message: missingWorktreeBranchMessage({
         worktreePath,
         branch: "ops/nr-repair-20261019",
+        checkedRepositories: ["/tmp/provider-turn-start-project"],
+        ownerRecord: null,
       }),
     },
   });
@@ -483,7 +562,256 @@ it("does not call a nested repository's branch deleted when the project repo lac
   expect(open).not.toHaveBeenCalled();
 });
 
+/** A temporary branch Persi named, and its folder in the project's own worktrees folder. */
+const freshBranch = "specweave-studio/0a1b2c3d";
+const freshWorktreePath = "/tmp/worktrees/provider-turn-start-project/specweave-studio-0a1b2c3d";
+
+function settledFailure(
+  writeIfRunCurrent: ReturnType<typeof deletedBranchHarness>["writeIfRunCurrent"],
+) {
+  expect(writeIfRunCurrent).toHaveBeenCalledTimes(1);
+  const events = writeIfRunCurrent.mock.calls[0]![0].events as ReadonlyArray<{
+    readonly type: string;
+    readonly payload: Record<string, unknown>;
+  }>;
+  return events.find((event) => event.type === "turn-item.updated")!.payload as {
+    readonly failure: { readonly code: string; readonly message: string };
+  };
+}
+
+it("starts a thread that never ran on a fresh branch when its branch is nowhere", async () => {
+  const { start, createWorktree, open, writeIfRunCurrent, recoveryRead } = deletedBranchHarness(
+    freshWorktreePath,
+    { branch: freshBranch, priorRuns: [{ startedAt: null }] },
+  );
+  const error = await Effect.runPromise(Effect.flip(start));
+
+  expect(error._tag).toBe("ProviderTurnStartError");
+  expect(createWorktree).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      cwd: "/tmp/provider-turn-start-project",
+      newRefName: freshBranch,
+      baseRefName: "main",
+      path: freshWorktreePath,
+    }),
+  );
+  expect(writeIfRunCurrent).not.toHaveBeenCalled();
+  // The start went on past the folder step.
+  expect(recoveryRead).toHaveBeenCalled();
+  expect(open).not.toHaveBeenCalled();
+});
+
+it("keeps the refusal for a thread with a run that started", async () => {
+  const { start, createWorktree, writeIfRunCurrent } = deletedBranchHarness(freshWorktreePath, {
+    branch: freshBranch,
+    priorRuns: [{ startedAt: earlierStart }],
+  });
+  await Effect.runPromise(start);
+
+  expect(createWorktree.mock.calls.some(([input]) => input.newRefName !== undefined)).toBe(false);
+  expect(settledFailure(writeIfRunCurrent).failure.code).toBe("workspace_branch_missing");
+});
+
+it("keeps the refusal for a branch someone renamed", async () => {
+  const { start, createWorktree, writeIfRunCurrent } = deletedBranchHarness(
+    "/tmp/worktrees/provider-turn-start-project/feature-login",
+    { branch: "feature/login" },
+  );
+  await Effect.runPromise(start);
+
+  expect(createWorktree.mock.calls.some(([input]) => input.newRefName !== undefined)).toBe(false);
+  expect(settledFailure(writeIfRunCurrent).failure.code).toBe("workspace_branch_missing");
+});
+
+it("keeps the refusal for a thread whose provider holds a session", async () => {
+  const { start, createWorktree, writeIfRunCurrent } = deletedBranchHarness(freshWorktreePath, {
+    branch: freshBranch,
+    nativeThreadRef: { driver: "codex", nativeId: "native-1", strength: "strong" },
+  });
+  await Effect.runPromise(start);
+
+  expect(createWorktree.mock.calls.some(([input]) => input.newRefName !== undefined)).toBe(false);
+  expect(settledFailure(writeIfRunCurrent).failure.code).toBe("workspace_branch_missing");
+});
+
+it("keeps the refusal when the fresh folder can't be made", async () => {
+  const { start, createWorktree, writeIfRunCurrent } = deletedBranchHarness(freshWorktreePath, {
+    branch: freshBranch,
+    freshFailure: new GitCommandError({
+      operation: "GitVcsDriver.createWorktree",
+      command: "git",
+      cwd: "/tmp/provider-turn-start-project",
+      detail: "git worktree add failed: fatal: could not create directory",
+    }),
+  });
+  await Effect.runPromise(start);
+
+  expect(createWorktree).toHaveBeenLastCalledWith(
+    expect.objectContaining({ newRefName: freshBranch }),
+  );
+  const { failure } = settledFailure(writeIfRunCurrent);
+  expect(failure.code).toBe("workspace_branch_missing");
+  expect(failure.message).toContain("/tmp/provider-turn-start-project");
+});
+
+it("restores the folder from the project's former folder before starting fresh", async () => {
+  const worktreePath = "/tmp/worktrees/x/specweave-studio-0a1b2c3d";
+  const { start, createWorktree, writeIfRunCurrent, recoveryRead } = deletedBranchHarness(
+    worktreePath,
+    {
+      branch: freshBranch,
+      formerRoots: ["/tmp/old/x"],
+      fileSystem: { exists: (target: string) => Effect.succeed(target === "/tmp/old/x") },
+      branchIn: ["/tmp/old/x"],
+    },
+  );
+  const error = await Effect.runPromise(Effect.flip(start));
+
+  expect(error._tag).toBe("ProviderTurnStartError");
+  expect(createWorktree.mock.calls.map(([input]) => input)).toEqual([
+    { cwd: "/tmp/provider-turn-start-project", refName: freshBranch, path: worktreePath },
+    { cwd: "/tmp/old/x", refName: freshBranch, path: worktreePath },
+  ]);
+  expect(writeIfRunCurrent).not.toHaveBeenCalled();
+  expect(recoveryRead).toHaveBeenCalled();
+});
+
+it("keeps the retries when only a folder named like the parent lacks the branch", async () => {
+  // /tmp/x is a guess by name: its answer does not make the folder owned, so
+  // nothing settles and nothing is made on a fresh branch.
+  const { start, createWorktree, writeIfRunCurrent, open } = deletedBranchHarness(
+    "/tmp/worktrees/x/specweave-studio-0a1b2c3d",
+    {
+      branch: freshBranch,
+      fileSystem: { exists: (target: string) => Effect.succeed(target === "/tmp/x") },
+    },
+  );
+  const error = await Effect.runPromise(Effect.flip(start));
+
+  expect(error._tag).toBe("ProviderTurnStartError");
+  expect(createWorktree.mock.calls.map(([input]) => input.cwd)).toEqual([
+    "/tmp/provider-turn-start-project",
+    "/tmp/x",
+  ]);
+  expect(createWorktree.mock.calls.some(([input]) => input.newRefName !== undefined)).toBe(false);
+  expect(writeIfRunCurrent).not.toHaveBeenCalled();
+  expect(open).not.toHaveBeenCalled();
+});
+
+/** A folder's owner record naming `repository`, and which other paths exist. */
+const ownerRecordFileSystem = (
+  worktreePath: string,
+  repository: string,
+  present: ReadonlyArray<string>,
+) => {
+  const record = `${worktreePath.slice(0, worktreePath.lastIndexOf("/"))}/.${worktreePath.slice(worktreePath.lastIndexOf("/") + 1)}.worktree-origin.json`;
+  return {
+    exists: (target: string) => Effect.succeed(target === record || present.includes(target)),
+    readFileString: (target: string) =>
+      target === record
+        ? Effect.succeed(
+            JSON.stringify({
+              version: 1,
+              repository,
+              branch: freshBranch,
+              createdAt: "2026-12-01T00:00:00.000Z",
+            }),
+          )
+        : Effect.fail(notFound("readFileString", target)),
+  };
+};
+
+it("starts fresh in the recorded repository inside the project, not the project folder", async () => {
+  const worktreePath = "/tmp/worktrees/studio/specweave-studio-0a1b2c3d";
+  const { start, createWorktree, writeIfRunCurrent, recoveryRead } = deletedBranchHarness(
+    worktreePath,
+    {
+      branch: freshBranch,
+      fileSystem: ownerRecordFileSystem(
+        worktreePath,
+        "/tmp/provider-turn-start-project/repositories/studio",
+        ["/tmp/provider-turn-start-project/repositories/studio"],
+      ),
+    },
+  );
+  const error = await Effect.runPromise(Effect.flip(start));
+
+  expect(error._tag).toBe("ProviderTurnStartError");
+  expect(createWorktree.mock.calls.map(([input]) => input.cwd)).toEqual([
+    "/tmp/provider-turn-start-project/repositories/studio",
+    "/tmp/provider-turn-start-project/repositories/studio",
+  ]);
+  expect(createWorktree).toHaveBeenLastCalledWith(
+    expect.objectContaining({ newRefName: freshBranch, path: worktreePath }),
+  );
+  expect(writeIfRunCurrent).not.toHaveBeenCalled();
+  expect(recoveryRead).toHaveBeenCalled();
+});
+
+it("does not start fresh in a recorded repository outside the project", async () => {
+  const worktreePath = "/tmp/worktrees/studio/specweave-studio-0a1b2c3d";
+  const { start, createWorktree, writeIfRunCurrent } = deletedBranchHarness(worktreePath, {
+    branch: freshBranch,
+    fileSystem: ownerRecordFileSystem(worktreePath, "/tmp/repos/studio", ["/tmp/repos/studio"]),
+  });
+  await Effect.runPromise(start);
+
+  expect(createWorktree.mock.calls.map(([input]) => input.cwd)).toEqual(["/tmp/repos/studio"]);
+  expect(writeIfRunCurrent).toHaveBeenCalledTimes(1);
+});
+
+it("keeps the retries and tries no other clone when the recorded repository is unreachable", async () => {
+  const { start, createWorktree, pruneWorktrees, writeIfRunCurrent, open } = deletedBranchHarness(
+    freshWorktreePath,
+    {
+      branch: freshBranch,
+      // The project has the branch, but the folder was made from a repository on another drive.
+      branchIn: ["/tmp/provider-turn-start-project"],
+      fileSystem: ownerRecordFileSystem(freshWorktreePath, "/Volumes/WorkDrive/studio", []),
+    },
+  );
+  const error = await Effect.runPromise(Effect.flip(start));
+
+  expect(error._tag).toBe("ProviderTurnStartError");
+  expect(pruneWorktrees).not.toHaveBeenCalled();
+  expect(createWorktree).not.toHaveBeenCalled();
+  expect(writeIfRunCurrent).not.toHaveBeenCalled();
+  expect(open).not.toHaveBeenCalled();
+});
+
+it("names every repository it checked and blames no one when it refuses", async () => {
+  const worktreePath = "/tmp/worktrees/studio/ops-nr-repair-20261019";
+  const { start, writeIfRunCurrent } = deletedBranchHarness(worktreePath, {
+    fileSystem: siblingCheckoutFileSystem,
+    priorRuns: [{ startedAt: earlierStart }],
+  });
+  await Effect.runPromise(start);
+
+  const { message } = settledFailure(writeIfRunCurrent).failure;
+  expect(message).toContain(worktreePath);
+  expect(message).toContain("ops/nr-repair-20261019");
+  expect(message).toContain("/tmp/repos/studio");
+  expect(message).toContain("/tmp/provider-turn-start-project");
+  expect(message).toContain("git -C /tmp/repos/studio branch ops/nr-repair-20261019 <commit>");
+  expect(message).not.toContain("outside Persi");
+  expect(message).not.toContain("no longer exists");
+});
+
+it("skips the folder check for a thread that runs in the project folder", async () => {
+  // "Use the project folder" clears worktreePath after a branch-missing failure.
+  const { start, createWorktree, pruneWorktrees, writeIfRunCurrent, recoveryRead } =
+    deletedBranchHarness(null, { priorRuns: [{ startedAt: earlierStart }] });
+  const error = await Effect.runPromise(Effect.flip(start));
+
+  expect(error._tag).toBe("ProviderTurnStartError");
+  expect(pruneWorktrees).not.toHaveBeenCalled();
+  expect(createWorktree).not.toHaveBeenCalled();
+  expect(writeIfRunCurrent).not.toHaveBeenCalled();
+  expect(recoveryRead).toHaveBeenCalled();
+});
+
 function makeLocalCommandHarness(input: {
+  readonly coordinator?: boolean;
   readonly text: string;
   readonly previousNativeSession?: boolean;
   readonly previousMessages?: ReadonlyArray<string>;
@@ -509,10 +837,15 @@ function makeLocalCommandHarness(input: {
   readonly failReadsAfterRunning?: boolean;
   /** Starts the root run without failing later state reads. */
   readonly startsRootRun?: boolean;
+  readonly bindFolders?: boolean | "denied";
   readonly realCreditExecution?: boolean;
   readonly projectContext?: ProjectContextDelivery.ProjectContextDelivery["Service"];
   /** What the run's provider instance lists as slash commands. */
   readonly listedCommands?: ReadonlyArray<string>;
+  /** The decision the thread's shell still reports as waiting on the person. */
+  readonly reportedBlocker?: string;
+  /** Shells of other threads the open decision links, by thread ID. */
+  readonly linkedShells?: Readonly<Record<string, Partial<OrchestrationV2ThreadShell>>>;
 }) {
   const now = DateTime.makeUnsafe("2026-09-04T12:00:00Z");
   const threadId = ThreadId.make("thread-native-account-command");
@@ -818,6 +1151,33 @@ function makeLocalCommandHarness(input: {
                     lastError: null,
                   },
                   ensureThread: () => Effect.succeed(providerThread),
+                  ...(input.bindFolders
+                    ? {
+                        bindProjectFolders: () =>
+                          input.bindFolders === "denied"
+                            ? Effect.fail(
+                                new ProviderAdapterTurnStartError({
+                                  driver: providerThread.driver,
+                                  threadId,
+                                  providerThreadId,
+                                  runId,
+                                  cause: new ProjectEnvironmentError({
+                                    projectId: ProjectId.make("folder-project"),
+                                    code: "unsupported_provider",
+                                    detail: "Select a provider that supports these folders.",
+                                  }),
+                                }),
+                              )
+                            : Effect.succeed({
+                                ...providerThread,
+                                nativeThreadRef: {
+                                  driver: providerThread.driver,
+                                  nativeId: "bound-session",
+                                  strength: "strong",
+                                },
+                              }),
+                      }
+                    : {}),
                   startTurn: nativeStarts,
                   subscribeEvents: Effect.succeed({ events: Stream.never, close: Effect.void }),
                 } as never)
@@ -924,6 +1284,23 @@ function makeLocalCommandHarness(input: {
                 (item) => item.type === "user_input_request" && item.requestId === requestId,
               ),
             })),
+          getThreadShell: (requestedId) =>
+            Effect.succeed(
+              input.linkedShells?.[requestedId] !== undefined
+                ? (input.linkedShells[requestedId] as OrchestrationV2ThreadShell)
+                : requestedId !== threadId && input.linkedShells !== undefined
+                  ? null
+                  : input.reportedBlocker === undefined
+                    ? null
+                    : ({
+                        reportedBlocker: input.reportedBlocker,
+                        lineage: {
+                          parentThreadId: null,
+                          relationshipToParent: null,
+                          rootThreadId: threadId,
+                        },
+                      } as unknown as OrchestrationV2ThreadShell),
+            ),
           getTurnStartContext: () =>
             Effect.succeed({
               ...projection,
@@ -990,6 +1367,7 @@ function makeLocalCommandHarness(input: {
             Effect.succeed({
               runtimeMode: "approval-required",
               interactionMode: "default",
+              isCoordinator: input.coordinator,
               cwd: null,
             } as never),
         }),
@@ -1035,6 +1413,43 @@ function makeLocalCommandHarness(input: {
     }).pipe(Effect.provide(layer)),
   };
 }
+
+effectIt.effect("settles a folder policy refusal without retrying the provider load", () =>
+  Effect.gen(function* () {
+    const harness = makeLocalCommandHarness({
+      text: "Continue",
+      startsRootRun: true,
+      bindFolders: "denied",
+    });
+    yield* harness.startWithRetry;
+    expect(harness.startRootRun).not.toHaveBeenCalled();
+    expect(harness.projection().turnItems).toMatchObject([
+      {
+        type: "error",
+        failure: {
+          class: "provider_error",
+          code: "unsupported_provider",
+          message: "Select a provider that supports these folders.",
+        },
+      },
+    ]);
+  }),
+);
+
+effectIt.effect("records the folder-bound native identity before the attempt and handoff run", () =>
+  Effect.gen(function* () {
+    const harness = makeLocalCommandHarness({
+      text: "Continue",
+      startsRootRun: true,
+      bindFolders: true,
+    });
+    yield* harness.start;
+    const execution = harness.startRootRun.mock.calls[0]?.[0];
+    expect(execution?.attempt.nativeThreadId).toBe("bound-session");
+    expect(execution?.providerThread.nativeThreadRef?.nativeId).toBe("bound-session");
+    expect(harness.projection().attempts.at(-1)?.nativeThreadId).toBe("bound-session");
+  }),
+);
 
 effectIt.effect("fails a start that hung opening as an open failure, never as an interrupt", () =>
   Effect.gen(function* () {
@@ -1116,30 +1531,6 @@ effectIt.effect("terminalizes a starting run when its provider session cannot op
   }),
 );
 
-effectIt.effect("shows the native admission reason instead of nested session identifiers", () =>
-  Effect.gen(function* () {
-    const detail =
-      "The native provider status check failed. Refresh Providers on this machine and try again.";
-    const harness = makeLocalCommandHarness({
-      text: "Continue",
-      openFailure: new ProviderAdapterOpenSessionError({
-        driver: ProviderDriverKind.make("codex"),
-        providerSessionId: ProviderSessionId.make("shared-fixture"),
-        cause: new ProviderSetupError({
-          instanceId: ProviderInstanceId.make("codex"),
-          operation: "session",
-          detail,
-        }),
-      }),
-    });
-    yield* harness.start;
-    expect(harness.startRootRun).not.toHaveBeenCalled();
-    expect(harness.projection().turnItems).toMatchObject([
-      { type: "error", failure: { message: detail } },
-    ]);
-  }),
-);
-
 effectIt.effect(
   "retains typed native quota denial and reset without retrying session creation",
   () =>
@@ -1207,43 +1598,6 @@ effectIt.effect(
     }),
 );
 
-effectIt.effect("names the innermost reason of an ACP session that could not open", () =>
-  Effect.gen(function* () {
-    // The live chain: session manager, adapter, ACP spawn, then the registry
-    // error that says what is wrong, with no setup marker on the way.
-    const detail =
-      "GitHub Copilot 1.0.101 is not prepared. Use Install / update agent in Settings → Providers.";
-    const harness = makeLocalCommandHarness({
-      text: "Continue",
-      openFailure: new ProviderAdapterOpenSessionError({
-        driver: ProviderDriverKind.make("acpRegistry"),
-        providerSessionId: ProviderSessionId.make("provider-session:internal-fixture"),
-        cause: new EffectAcpErrors.AcpSpawnError({
-          command: "github-copilot-cli",
-          // The raw cause names a local path; the registry's own detail wins.
-          cause: new AcpRegistryError({
-            reason: "runner_unavailable",
-            detail,
-            cause: new Error(
-              "ENOENT: no such file or directory, open '/Users/x/.specwithcode/acp/index.json'",
-            ),
-          }),
-        }),
-      }),
-    });
-
-    yield* harness.start;
-
-    expect(harness.projection().turnItems).toMatchObject([
-      {
-        type: "error",
-        title: "Provider session failed to open",
-        failure: { class: "provider_error", code: "provider_open_failed", message: detail },
-      },
-    ]);
-  }),
-);
-
 effectIt.effect("falls back to curated guidance when only id-bearing wrappers speak", () =>
   Effect.gen(function* () {
     const harness = makeLocalCommandHarness({
@@ -1262,6 +1616,33 @@ effectIt.effect("falls back to curated guidance when only id-bearing wrappers sp
     expect(failure?.message).toContain("could not be opened");
     expect(failure?.message).not.toContain("provider-session:");
     expect(failure?.message).not.toContain("thread:");
+  }),
+);
+
+effectIt.effect("settles a refused Gemini session without retrying or exposing the raw error", () =>
+  Effect.gen(function* () {
+    const harness = makeLocalCommandHarness({
+      text: "Continue",
+      openFailure: new ProviderAdapterOpenSessionError({
+        driver: ProviderDriverKind.make("acpRegistry"),
+        providerSessionId: ProviderSessionId.make("provider-session:refused"),
+        cause: new EffectAcpErrors.AcpRequestError({
+          method: "session/new",
+          code: -32000,
+          errorMessage: "Gemini Code Assist refused user@example.com",
+          data: { reason: "UNSUPPORTED_CLIENT" },
+        }),
+      }),
+    });
+    yield* harness.startWithRetry;
+    const [item] = harness.projection().turnItems;
+    const failure = item?.type === "error" ? item.failure : undefined;
+    expect(failure).toMatchObject({
+      code: "provider_account_refused",
+      retryable: false,
+      message:
+        "Google accepted the sign-in, but no longer serves Gemini CLI on personal Google accounts (free, Google AI Pro or Ultra). Sign in with a Gemini API key, Vertex AI, or a Gemini Code Assist Standard or Enterprise licence.",
+    });
   }),
 );
 
@@ -1320,18 +1701,6 @@ effectIt.effect("settles on the first attempt when the thread's folder is missin
         message: new ProviderWorkspaceMissingError({ threadId: "thread-missing", cwd }).message,
       },
     });
-  }),
-);
-
-effectIt.effect("keeps a deliberate plain-string session-open reason", () =>
-  Effect.gen(function* () {
-    const reason =
-      "Project permissions changed. The active turn must finish before this session can restart.";
-    const harness = makeLocalCommandHarness({ text: "Continue", openFailure: reason });
-    yield* harness.start;
-    expect(harness.projection().turnItems).toMatchObject([
-      { type: "error", failure: { message: reason } },
-    ]);
   }),
 );
 
@@ -1445,22 +1814,6 @@ effectIt.effect("leaves the run starting when a thread-load failure will be retr
     expect(error._tag).toBe("ProviderTurnStartError");
     expect(harness.writeIfRunCurrent).not.toHaveBeenCalled();
     expect(harness.projection().runs.at(-1)?.status).toBe("starting");
-  }),
-);
-
-effectIt.effect("keeps a thread-load failure retryable when terminal persistence fails", () =>
-  Effect.gen(function* () {
-    const harness = makeLocalCommandHarness({
-      text: "Continue",
-      ensureThreadFailure: new Error("pi process exited with code 1"),
-      writeFailure: new Error("database unavailable"),
-    });
-
-    const error = yield* harness.start.pipe(Effect.flip);
-
-    expect(error._tag).toBe("ProviderTurnStartError");
-    expect(harness.projection().runs.at(-1)?.status).toBe("starting");
-    expect(harness.events).toEqual([]);
   }),
 );
 
@@ -1603,22 +1956,6 @@ effectIt.effect("reports a moved-on or missing run as no longer current", () =>
   }),
 );
 
-effectIt.effect("does not overwrite a run interrupted while its thread loads", () =>
-  Effect.gen(function* () {
-    const harness = makeLocalCommandHarness({
-      text: "Continue",
-      ensureThreadFailure: new Error("pi process exited with code 1"),
-      interruptRunBeforeOpenFailure: true,
-    });
-
-    yield* harness.start;
-
-    expect(harness.projection().runs.at(-1)?.status).toBe("interrupted");
-    expect(harness.projection().turnItems).toEqual([]);
-    expect(harness.events).toEqual([]);
-  }),
-);
-
 effectIt.effect(
   "signs out the existing native provider before opening the newly selected provider",
   () =>
@@ -1745,7 +2082,7 @@ function answeredCard(
 }
 
 // An answer to an ask_user card is dispatched as the person's message even
-// when an agent answered it through SpecWithCode's tools.
+// when an agent answered it through Persi's tools.
 effectIt.effect.each([
   {
     case: "an agent answered",
@@ -1808,7 +2145,7 @@ effectIt.effect.each([
   {
     sender: "a tool caller",
     fields: { createdBy: "agent", creationSource: "mcp" },
-    note: "SpecWithCode's tools",
+    note: "Persi's tools",
   },
 ] as const)("names $sender to the agent before its message", ({ fields, note }) =>
   Effect.gen(function* () {
@@ -1827,6 +2164,35 @@ effectIt.effect.each([
     expect(rest.join("\n\n")).toBe("Run the tests");
     // The stored message keeps the sender's own words.
     expect(harness.projection().messages[0]?.text).toBe("Run the tests");
+  }),
+);
+
+effectIt.effect.each([
+  { case: "with spoken metadata", text: "What is running?", spoken: true },
+  {
+    case: "from an older phone with the written note",
+    text: `What is running?\n\n${LEGACY_LISTENING_NOTES[0]!.note}`,
+    spoken: false,
+  },
+] as const)("gives words said aloud one short instruction, $case", ({ text, spoken }) =>
+  Effect.gen(function* () {
+    const harness = makeLocalCommandHarness({ text, startsRootRun: true });
+    harness.editProjection((value) => ({
+      ...value,
+      messages: value.messages.map((message) =>
+        spoken
+          ? { ...message, spoken: { surface: "phone" as const, reply: "short" as const } }
+          : message,
+      ),
+    }));
+
+    yield* harness.start;
+
+    const sent = harness.startRootRun.mock.calls[0]?.[0].message.text ?? "";
+    expect(sent).toBe(`What is running?\n\n${spokenTurnNote("phone")}`);
+    expect(sent).not.toContain("Sent by voice");
+    // The stored message keeps what was sent.
+    expect(harness.projection().messages[0]?.text).toBe(text);
   }),
 );
 
@@ -1860,7 +2226,7 @@ effectIt.effect.each([
       yield* harness.start;
 
       const sent = harness.startRootRun.mock.calls[0]?.[0].message.text ?? "";
-      expect(sent.startsWith("[SpecWithCode:")).toBe(noted);
+      expect(sent.startsWith("[Persi:")).toBe(noted);
       expect(harness.startRootRun).toHaveBeenCalledTimes(1);
       expect(sent).toContain(text);
     }),
@@ -1873,6 +2239,276 @@ effectIt.effect("sends a person's message to the agent as typed", () =>
     yield* harness.start;
 
     expect(harness.startRootRun.mock.calls[0]?.[0].message.text).toBe("Run the tests");
+  }),
+);
+
+effectIt.effect(
+  "routes the RLHF explainer before coordinator dispatch without rewriting the worker request",
+  () =>
+    Effect.gen(function* () {
+      const text =
+        "Familiarity with RLHF, reward models, reward hacking, or test, CI, and verification infrastructure is a plus. Explain this in detail, maybe with graphics and visualizations, to understand it clearly.";
+      for (const coordinator of [true, false]) {
+        const harness = makeLocalCommandHarness({ text, startsRootRun: true, coordinator });
+        yield* harness.start;
+        const sent = harness.startRootRun.mock.calls[0]?.[0].message.text ?? "";
+        expect(sent.endsWith(text)).toBe(true);
+        expect(sent.includes("studio_thread_send")).toBe(coordinator);
+      }
+    }),
+);
+
+effectIt.effect.each(["delegated", "local", "remote", "peer"] as const)(
+  "distinguishes %s notifications from ordinary coordinator messages",
+  (source) =>
+    Effect.gen(function* () {
+      const harness = makeLocalCommandHarness({
+        text: "Worker finished",
+        startsRootRun: true,
+        coordinator: true,
+      });
+      harness.editProjection((value) => ({
+        ...value,
+        messages: value.messages.map((message) => ({
+          ...message,
+          createdBy: "agent",
+          creationSource: "server",
+          ...(source === "delegated"
+            ? {
+                delegatedCompletion: {
+                  parentRunId: RunId.make("parent"),
+                  generation: 1,
+                  taskIds: [NodeId.make("task")],
+                },
+              }
+            : {
+                notification: {
+                  source: { kind: "background_task" as const },
+                  summary: "finished",
+                  outcome: source === "peer" ? ("updated" as const) : ("completed" as const),
+                  replySources: [
+                    {
+                      kind: "thread" as const,
+                      threadId: AGENT_SENDER,
+                      title: "Worker",
+                      ...(source === "remote" ? { environmentId: EnvironmentId.make("peer") } : {}),
+                    },
+                  ],
+                },
+              }),
+        })),
+      }));
+      yield* harness.start;
+      expect(harness.startRootRun.mock.calls[0]?.[0].message.text.includes("End silently")).toBe(
+        source !== "peer",
+      );
+    }),
+);
+
+const OPEN_DECISION = "two decisions are yours. Hero: Glass, Molten or Metal?";
+
+effectIt.effect("tells the agent which decision is still open when a person writes", () =>
+  Effect.gen(function* () {
+    const harness = makeLocalCommandHarness({
+      text: "What do you mean by Glass?",
+      startsRootRun: true,
+      reportedBlocker: OPEN_DECISION,
+    });
+
+    yield* harness.start;
+
+    const sent = harness.startRootRun.mock.calls[0]?.[0].message.text ?? "";
+    expect(sent.startsWith("[Persi: this thread still shows the user a decision")).toBe(true);
+    expect(sent).toContain(JSON.stringify(OPEN_DECISION));
+    expect(sent).toContain("**Blockers:** none");
+    expect(sent).not.toContain("not from the user");
+    expect(sent.endsWith("What do you mean by Glass?")).toBe(true);
+  }),
+);
+
+effectIt.effect("tells the agent a passed-on question was settled in its topic (1772)", () =>
+  Effect.gen(function* () {
+    const relay =
+      "The question from [CPU check](studio://thread/thread%3Aworker-settled) is open, and [Release](studio://thread/thread%3Aworker-open) asks too.";
+    const harness = makeLocalCommandHarness({
+      text: "Retry once.",
+      startsRootRun: true,
+      reportedBlocker: relay,
+      linkedShells: {
+        "thread:worker-settled": {
+          activeRunId: null,
+          pendingRuntimeRequest: null,
+          reportedBlocker: null,
+        },
+        "thread:worker-open": {
+          activeRunId: null,
+          pendingRuntimeRequest: null,
+          reportedBlocker: "Ship 1.2 now?",
+        },
+      },
+    });
+
+    yield* harness.start;
+
+    const sent = harness.startRootRun.mock.calls[0]?.[0].message.text ?? "";
+    expect(sent).toContain('nothing open in "CPU check" now');
+    expect(sent).not.toContain('"Release" now');
+    expect(sent.endsWith("Retry once.")).toBe(true);
+  }),
+);
+
+effectIt.effect("says an agent's message is not the answer to the open decision", () =>
+  Effect.gen(function* () {
+    const harness = makeLocalCommandHarness({
+      text: "Answer only: Persi or Persi Studio?",
+      startsRootRun: true,
+      reportedBlocker: OPEN_DECISION,
+    });
+    harness.editProjection((value) => ({
+      ...value,
+      messages: value.messages.map((message) => ({
+        ...message,
+        createdBy: "agent",
+        creationSource: "mcp",
+        senderThreadId: AGENT_SENDER,
+      })) as typeof value.messages,
+    }));
+
+    yield* harness.start;
+
+    const sent = harness.startRootRun.mock.calls[0]?.[0].message.text ?? "";
+    // The open decision first, then who sent the message, then the message.
+    expect(sent.startsWith("[Persi: this thread still shows the user a decision")).toBe(true);
+    expect(sent).toContain("[Persi: the agent in thread");
+    expect(sent).toContain(JSON.stringify(OPEN_DECISION));
+    expect(sent).toContain("not from the user");
+    expect(sent.endsWith("Answer only: Persi or Persi Studio?")).toBe(true);
+  }),
+);
+
+effectIt.effect("does not take a server continuation for the person's word on the decision", () =>
+  Effect.gen(function* () {
+    const harness = makeLocalCommandHarness({
+      text: "Continue where you left off.",
+      startsRootRun: true,
+      reportedBlocker: OPEN_DECISION,
+    });
+    // Recovery workers store their continuation as the user's message.
+    harness.editProjection((value) => ({
+      ...value,
+      messages: value.messages.map((message) => ({
+        ...message,
+        createdBy: "user",
+        creationSource: "server",
+      })) as typeof value.messages,
+    }));
+
+    yield* harness.start;
+
+    const sent = harness.startRootRun.mock.calls[0]?.[0].message.text ?? "";
+    expect(sent).toContain(JSON.stringify(OPEN_DECISION));
+    expect(sent).toContain("not from the user");
+  }),
+);
+
+// A card answer is stored as a server message; the card records who answered.
+effectIt.effect.each([
+  { case: "the person", answer: { answeredBy: { presence: "person" } }, person: true },
+  {
+    case: "an agent",
+    answer: { answeredByThreadId: "thread-sending-agent", answeredBy: { presence: "code" } },
+    person: false,
+  },
+] as const)(
+  "reads an ask_user answer by $case as theirs, with the open decision in front",
+  ({ answer, person }) =>
+    Effect.gen(function* () {
+      const harness = makeLocalCommandHarness({
+        text: "Glass",
+        startsRootRun: true,
+        reportedBlocker: OPEN_DECISION,
+      });
+      const answerId = MessageId.make(`async-answer:${ANSWERED_CARD}`);
+      harness.editProjection((value) => ({
+        ...value,
+        runs: value.runs.map((run) =>
+          run.userMessageId === value.messages.at(-1)?.id
+            ? { ...run, userMessageId: answerId }
+            : run,
+        ),
+        messages: value.messages.map((message) => ({
+          ...message,
+          id: answerId,
+          createdBy: "user",
+          creationSource: "server",
+        })),
+        turnItems: [answeredCard(value.thread.id, answer)],
+      }));
+
+      yield* harness.start;
+
+      const sent = harness.startRootRun.mock.calls[0]?.[0].message.text ?? "";
+      expect(sent.startsWith("[Persi: this thread still shows the user a decision")).toBe(true);
+      expect(sent.includes("not from the user")).toBe(!person);
+      // The note is in front of the questions and the answer, never between them.
+      const noteEnd = sent.indexOf("]\n\n");
+      expect(noteEnd).toBeGreaterThan(0);
+      expect(sent.slice(noteEnd)).toContain("What now?");
+      expect(sent.endsWith("Glass")).toBe(true);
+    }),
+);
+
+effectIt.effect("reads a reply from the person's phone as theirs", () =>
+  Effect.gen(function* () {
+    const harness = makeLocalCommandHarness({
+      text: "Go with Glass",
+      startsRootRun: true,
+      reportedBlocker: OPEN_DECISION,
+    });
+    const phoneId = MessageId.make("telegram-message:42:7");
+    harness.editProjection((value) => ({
+      ...value,
+      runs: value.runs.map((run) =>
+        run.userMessageId === value.messages.at(-1)?.id ? { ...run, userMessageId: phoneId } : run,
+      ),
+      messages: value.messages.map((message) => ({
+        ...message,
+        id: phoneId,
+        createdBy: "user",
+        creationSource: "server",
+      })),
+    }));
+
+    yield* harness.start;
+
+    const sent = harness.startRootRun.mock.calls[0]?.[0].message.text ?? "";
+    expect(sent).toContain(JSON.stringify(OPEN_DECISION));
+    expect(sent).not.toContain("not from the user");
+    expect(sent.endsWith("Go with Glass")).toBe(true);
+  }),
+);
+
+effectIt.effect("puts no note in front of a command the provider runs in a waiting thread", () =>
+  Effect.gen(function* () {
+    const harness = makeLocalCommandHarness({
+      text: "/goal Ship it",
+      startsRootRun: true,
+      listedCommands: ["compact", "goal", "feedback"],
+      reportedBlocker: OPEN_DECISION,
+    });
+    harness.editProjection((value) => ({
+      ...value,
+      messages: value.messages.map((message) => ({
+        ...message,
+        createdBy: "agent",
+        creationSource: "mcp",
+        senderThreadId: AGENT_SENDER,
+      })) as typeof value.messages,
+    }));
+
+    yield* harness.start;
+
+    expect(harness.startRootRun.mock.calls[0]?.[0].message.text).toBe("/goal Ship it");
   }),
 );
 

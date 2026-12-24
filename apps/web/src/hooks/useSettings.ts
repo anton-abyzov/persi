@@ -17,8 +17,8 @@ import {
   requiredScopesForServerSettingsPatch,
   type EnvironmentId,
   type ProviderInstanceMutation,
-  ServerSettings,
-  type ServerSettingsPatch,
+  type ServerSettings,
+  ServerSettingsPatch,
   sessionGrantsScope,
 } from "@specweave-studio/contracts";
 import {
@@ -342,6 +342,21 @@ export async function readStoredClientSetting<K extends keyof ClientSettings>(
 }
 
 /**
+ * Read one client setting directly from persistence without falling back to
+ * this window's optimistic snapshot. Returns null when storage is unreadable
+ * or omits `key`.
+ */
+export async function readPersistedClientSetting<K extends keyof ClientSettings>(
+  key: K,
+): Promise<ClientSettings[K] | null> {
+  const stored = await ensureLocalApi()
+    .persistence.getClientSettings()
+    .catch(() => null);
+  if (stored === null || stored[key] === undefined) return null;
+  return stored[key] as ClientSettings[K];
+}
+
+/**
  * Change one client setting from its value as stored, not this window's copy,
  * and write it into the settings as stored: desktop windows and browser tabs
  * share one store, so a change another one saved a moment ago is never
@@ -377,7 +392,9 @@ export function updateStoredClientSetting<K extends keyof ClientSettings>(
 
 // ── Key sets for routing patches ─────────────────────────────────────
 
-const SERVER_SETTINGS_KEYS = new Set<string>(Struct.keys(ServerSettings.fields));
+// The write schema includes operations such as projectSettingsOverrideChanges
+// that never appear in a settings snapshot.
+const SERVER_SETTINGS_KEYS = new Set<string>(Struct.keys(ServerSettingsPatch.fields));
 
 function splitPatch(patch: UnifiedSettingsPatch): {
   serverPatch: ServerSettingsPatch;
@@ -511,7 +528,7 @@ export function useEnvironmentIdentificationMode(): EnvironmentIdentificationMod
 }
 
 /**
- * Whether the legacy sidebar (Settings → General → Legacy features) replaces
+ * Whether the legacy sidebar (Settings → App → General → Legacy features) replaces
  * the default one.
  *
  * Held at the default sidebar until client settings hydrate: the pre-hydration
@@ -533,7 +550,7 @@ export function useInboxSidebarEnabled(): boolean {
 }
 
 /**
- * Whether the personal assistant (Persi) is shown (Settings → General → Personal
+ * Whether the personal assistant (Persi) is shown (Settings → Persi → Personal
  * assistant). Saved per machine on the primary server and on by default; while
  * off, its sidebar rows, setup offers and pages are hidden, and nothing is deleted.
  * Stays off until the primary's saved value arrives, and where primary settings

@@ -35,7 +35,10 @@ import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import { signalProcessGroup } from "../process/processGroup.ts";
-import { ProviderProcessSupervisor } from "../process/ProviderProcessSupervisor.ts";
+import {
+  CurrentProviderProcessOwner,
+  ProviderProcessSupervisor,
+} from "../process/ProviderProcessSupervisor.ts";
 import { isWindowsCommandNotFound } from "../processRunner.ts";
 import * as OpenCodeServerLedger from "./OpenCodeServerLedger.ts";
 import { withHeadlessBrowserEnvironment } from "./RuntimeInstructions.ts";
@@ -84,6 +87,40 @@ export function resolveOpenCodeServerPassword(
   return input.environment === undefined
     ? inheritedEnvironment.OPENCODE_SERVER_PASSWORD
     : input.environment.OPENCODE_SERVER_PASSWORD;
+}
+
+/**
+ * A fresh password for a 1.x server this app spawns. Without one, `opencode
+ * serve` answers any local user on its loopback port, and on a shared computer
+ * another OS user could drive it. The 2.x path always supplies its own too.
+ */
+export function generateOpenCodeServerPassword(): string {
+  return Buffer.from(globalThis.crypto.getRandomValues(new Uint8Array(32))).toString("base64url");
+}
+
+/**
+ * The password a server this app spawns runs with: the configured or inherited
+ * one, else a fresh one. A 2.x caller already sets `OPENCODE_PASSWORD`, which
+ * OpenCode 2 prefers, so nothing is added for it.
+ */
+export function spawnedOpenCodeServerPassword(
+  input: {
+    readonly serverPassword?: string;
+    readonly environment?: Readonly<Record<string, string | undefined>>;
+  },
+  inheritedEnvironment: Readonly<Record<string, string | undefined>> = process.env,
+): string | undefined {
+  const configured = resolveOpenCodeServerPassword(
+    {
+      external: false,
+      ...(input.serverPassword !== undefined ? { serverPassword: input.serverPassword } : {}),
+      ...(input.environment !== undefined ? { environment: input.environment } : {}),
+    },
+    inheritedEnvironment,
+  );
+  if (configured) return configured;
+  if (input.environment?.OPENCODE_PASSWORD) return undefined;
+  return generateOpenCodeServerPassword();
 }
 
 const DEFAULT_OPENCODE_SERVER_TIMEOUT_MS = 30_000;
@@ -165,7 +202,7 @@ export const verifyOpenCodeServerVersion = Effect.fn("verifyOpenCodeServerVersio
       (cause) =>
         new OpenCodeRuntimeError({
           operation: "global.health",
-          detail: `OpenCode server returned an invalid health response. SpecWithCode requires OpenCode v${MINIMUM_OPENCODE_VERSION} or newer.`,
+          detail: `OpenCode server returned an invalid health response. Persi requires OpenCode v${MINIMUM_OPENCODE_VERSION} or newer.`,
           cause,
         }),
     ),
@@ -173,7 +210,7 @@ export const verifyOpenCodeServerVersion = Effect.fn("verifyOpenCodeServerVersio
   if (parseSemver(health.version) === null) {
     return yield* new OpenCodeRuntimeError({
       operation: "global.health",
-      detail: `OpenCode server returned an invalid version. SpecWithCode requires OpenCode v${MINIMUM_OPENCODE_VERSION} or newer.`,
+      detail: `OpenCode server returned an invalid version. Persi requires OpenCode v${MINIMUM_OPENCODE_VERSION} or newer.`,
     });
   }
   if (compareSemverVersions(health.version, MINIMUM_OPENCODE_VERSION) < 0) {
@@ -696,11 +733,7 @@ const makeOpenCodeRuntime = Effect.gen(function* () {
       const timeoutMs = input.timeoutMs ?? DEFAULT_OPENCODE_SERVER_TIMEOUT_MS;
       const args = ["serve", `--hostname=${hostname}`, `--port=${port}`];
       const spawnCommand = yield* resolveCommand(input.binaryPath, args, input.environment);
-      const serverPassword = resolveOpenCodeServerPassword({
-        external: false,
-        ...(input.serverPassword !== undefined ? { serverPassword: input.serverPassword } : {}),
-        ...(input.environment !== undefined ? { environment: input.environment } : {}),
-      });
+      const serverPassword = spawnedOpenCodeServerPassword(input);
 
       // Scopes close in reverse order. Forking this before the group kill is
       // registered forgets the ledger entry only once the group is stopped.
@@ -757,7 +790,7 @@ const makeOpenCodeRuntime = Effect.gen(function* () {
         Effect.andThen(killOpenCodeProcessGroup("SIGKILL")),
         Effect.ignore,
       );
-      yield* superviseProviderProcess(Number(child.pid));
+      yield* superviseProviderProcess(Number(child.pid), yield* CurrentProviderProcessOwner);
       // Registered before recording, so an interrupt while the ledger writes
       // still stops the group.
       yield* Scope.addFinalizer(runtimeScope, terminateChild);

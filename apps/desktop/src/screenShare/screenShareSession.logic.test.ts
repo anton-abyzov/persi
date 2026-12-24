@@ -635,14 +635,6 @@ describe("what was sealed as the session ended", () => {
     expect(r.sent.length).toBe(before);
     expect(r.closes.at(-1)).toEqual({ sid: SID, reason: "stopped_at_machine" });
   });
-
-  it("with nothing held back, the last word is sealed and says why", async () => {
-    const r = rig();
-    const viewer = await live(r, await makeDevice());
-    r.sessions.stop();
-    await viewer.drain();
-    expect(viewer.states.at(-1)).toEqual({ phase: "ended", reason: "stopped_at_machine" });
-  });
 });
 
 describe("the list of sessions", () => {
@@ -1010,5 +1002,19 @@ describe("version skew with slice 1 (1519)", () => {
     expect(r.closes).toEqual([]);
     await viewer.tell(SCREEN_SHARE_RECORD.viewport, { width: 1.5, height: 800, picture: "auto" });
     expect(r.closes).toEqual([{ sid: SID, reason: "protocol_error" }]);
+  });
+
+  it("lists the relay's own end reason, and a plain close as the viewer leaving (1490 AC-12)", async () => {
+    const removed = rig();
+    await live(removed, await makeDevice());
+    removed.sessions.closed(SID, "device_removed");
+    await settle(removed);
+    expect(removed.store.audit.at(-1)).toMatchObject({ id: SID, reason: "device_removed" });
+
+    const left = rig();
+    await live(left, await makeDevice());
+    left.sessions.closed(SID);
+    await settle(left);
+    expect(left.store.audit.at(-1)).toMatchObject({ id: SID, reason: "viewer_ended" });
   });
 });

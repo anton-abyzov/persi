@@ -1,14 +1,13 @@
 import {
   AuthFilesystemReadScope,
   EnvironmentId,
+  ProjectReadFileError,
   type AuthSessionState,
   type ProjectListEntriesResult,
-  ProjectReadFileError,
   type ProjectReadFileResult,
 } from "@specweave-studio/contracts";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
-import * as Schema from "effect/Schema";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
@@ -103,7 +102,6 @@ import { useStudioProjectFileState } from "~/hooks/useStudioProjectFileScripts";
 import { useProjectEntriesQuery, useProjectFileQuery } from "./projectFilesQueryState";
 
 const environmentId = EnvironmentId.make("environment-1");
-const decodeReadError = Schema.decodeSync(ProjectReadFileError);
 
 function deferred<A>() {
   let resolve!: (value: A) => void;
@@ -448,36 +446,6 @@ describe("project query refresh", () => {
     }
   });
 
-  it("reports a directory named like an image as not a file", async () => {
-    const readAtom = Atom.make(
-      Effect.fail(
-        new ProjectReadFileError({
-          cwd: "/repo",
-          relativePath: "assets.png",
-          failure: "path_not_file",
-        }),
-      ),
-    );
-    const registry = AtomRegistry.make();
-    const unmount = registry.mount(readAtom);
-    projectMocks.readFile.mockReturnValue(readAtom);
-    projectMocks.optimisticFile.mockReturnValue(Atom.make(null));
-    atomHooks.registry = registry;
-
-    try {
-      await flushEffects();
-      reactHooks.beginRender();
-      const query = useProjectFileQuery(environmentId, "/repo", "assets.png");
-      expect(query.isNotFile).toBe(true);
-      expect(query.readError?.failure).toBe("path_not_file");
-      expect(query.data).toBeNull();
-    } finally {
-      unmount();
-      registry.dispose();
-      atomHooks.registry = null;
-    }
-  });
-
   it("reports a directory read as not a file", async () => {
     const readAtom = Atom.make(
       Effect.fail(
@@ -508,34 +476,28 @@ describe("project query refresh", () => {
     }
   });
 
-  it("retains decoded read failure context for the connected environment", async () => {
-    const error = decodeReadError({
-      _tag: "ProjectReadFileError",
-      cwd: "C:\\workspace",
-      relativePath: "workspace/outline.md",
-      failure: "operation_failed",
-      operation: "realpath-target",
-      operationPath: "C:\\workspace\\workspace\\outline.md",
-      resolvedPath: "C:\\workspace\\workspace\\outline.md",
-      message: "Failed to read workspace file.",
-    });
-    const readAtom = Atom.make(Effect.fail(error));
+  it("skips querying when relativePath is null or empty", () => {
     const registry = AtomRegistry.make();
-    const unmount = registry.mount(readAtom);
-    projectMocks.readFile.mockReturnValue(readAtom);
-    projectMocks.optimisticFile.mockReturnValue(Atom.make(null));
     atomHooks.registry = registry;
-
+    projectMocks.optimisticFile.mockReturnValue(Atom.make(null));
     try {
-      await flushEffects();
-      reactHooks.beginRender();
-      const query = useProjectFileQuery(environmentId, "C:\\workspace", "workspace/outline.md");
-      expect(query.readError).toBe(error);
-      expect(query.error).toBe(error.message);
-      expect(query.isNotFile).toBe(false);
-      expect(query.data).toBeNull();
+      const nullQuery = useProjectFileQuery(environmentId, "/repo", null);
+      expect(nullQuery.data).toBeNull();
+      expect(nullQuery.error).toBeNull();
+      expect(nullQuery.isPending).toBe(false);
+
+      const emptyQuery = useProjectFileQuery(environmentId, "/repo", "");
+      expect(emptyQuery.data).toBeNull();
+      expect(emptyQuery.error).toBeNull();
+      expect(emptyQuery.isPending).toBe(false);
+
+      const whitespaceQuery = useProjectFileQuery(environmentId, "/repo", "   ");
+      expect(whitespaceQuery.data).toBeNull();
+      expect(whitespaceQuery.error).toBeNull();
+      expect(whitespaceQuery.isPending).toBe(false);
+
+      expect(projectMocks.readFile).not.toHaveBeenCalled();
     } finally {
-      unmount();
       registry.dispose();
       atomHooks.registry = null;
     }

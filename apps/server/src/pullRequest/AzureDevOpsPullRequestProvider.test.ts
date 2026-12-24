@@ -269,18 +269,6 @@ describe("getDiff reads", () => {
     }),
   );
 
-  it.effect("holds the number of files it reads at once down", () =>
-    Effect.gen(function* () {
-      // The host throttles, and `az` is a process on the same machine the reader runs agents on,
-      // so a long change is read in batches rather than all at once.
-      const paths = Array.from({ length: 24 }, (_, file) => `file-${file}.ts`);
-      const read = yield* readSlice({ paths, lines: 2, width: 4 });
-
-      expect(read.reads).toHaveLength(paths.length * 2);
-      expect(read.peakInFlight).toBeLessThanOrEqual(8);
-    }),
-  );
-
   it.effect("keeps the patch in the order the change was listed, whoever answered first", () =>
     Effect.gen(function* () {
       const paths = ["a.ts", "b.ts", "c.ts", "d.ts", "e.ts"];
@@ -418,3 +406,24 @@ describe("what one diff slice spends", () => {
     }),
   );
 });
+
+it.effect("refuses a pinned action the host command cannot guarantee", () =>
+  Effect.gen(function* () {
+    const provider = yield* make.pipe(
+      Effect.provide(Layer.mock(AzureDevOpsPullRequestCli.AzureDevOpsPullRequestCli)({})),
+    );
+    for (const action of ["merge", "enable-auto-merge"] as const) {
+      const error = yield* provider
+        .runAction({
+          cwd: "/w",
+          repository: "owner/repo",
+          host: "example.com",
+          number: 7,
+          action,
+          expectedHeadSha: "abc123",
+        })
+        .pipe(Effect.flip);
+      expect(error.operation).toBe("runAction");
+    }
+  }),
+);

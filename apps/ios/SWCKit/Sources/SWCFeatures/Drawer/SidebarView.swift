@@ -39,7 +39,8 @@ struct SidebarView: View {
   private static let collapsedProjectCount = 8
   private static let recentCount = 12
 
-  private enum StatusFilter { case all, needsYou, working, offline }
+  /// All threads, or one of the desktop's groups.
+  private enum StatusFilter: Equatable { case all, group(CanonicalThreadGroup) }
 
   var body: some View {
     @Bindable var router = router
@@ -179,9 +180,7 @@ struct SidebarView: View {
     let groups = ThreadGroups(scopedThreads)
     return switch statusFilter {
     case .all: false
-    case .needsYou: groups.needsYou.isEmpty
-    case .working: groups.working.isEmpty
-    case .offline: groups.offline.isEmpty
+    case .group(let group): groups.threads(in: group).isEmpty
     }
   }
 
@@ -211,7 +210,7 @@ struct SidebarView: View {
       let badge = model.sharedProjectBadge(project)
       Section {
         SidebarRow(title: project.title, subtitle: "Coordinator") {
-          ProjectAvatar(icon: project.icon.avatarIcon, title: project.title, size: 24, style: .plain)
+          ProjectAvatar(icon: project.avatarIcon, title: project.title, size: 24, style: .plain)
         } trailing: {
           HStack(spacing: WeaveSpacing.s2) {
             if let badge { SharedProjectGlyph(badge: badge) }
@@ -229,9 +228,7 @@ struct SidebarView: View {
     let filter = statusFilterIsEmpty ? StatusFilter.all : statusFilter
     let shown: [ThreadSummary] = switch filter {
     case .all: threads
-    case .needsYou: threads.filter { groups.needsYou.map(\.ref).contains($0.ref) }
-    case .working: threads.filter { groups.working.map(\.ref).contains($0.ref) }
-    case .offline: threads.filter { groups.offline.map(\.ref).contains($0.ref) }
+    case .group(let group): groups.threads(in: group)
     }
     let machines = Set(allThreads.map(\.ref.environmentId))
     // A linked Persi tags every chat with its machine, even while only one seat has any.
@@ -241,13 +238,15 @@ struct SidebarView: View {
         ThreadMachineFilter(machines: threadMachines, selection: Binding(get: { activeThreadMachine(allThreads) }, set: { threadMachine = $0 }))
           .sidebarRowStyle(selected: false)
       }
-      if !groups.needsYou.isEmpty || !groups.working.isEmpty || !groups.offline.isEmpty {
+      // One chip per group that holds threads, in the desktop's order; a
+      // single group needs no filter.
+      if groups.groups.count > 1 {
         ScrollView(.horizontal, showsIndicators: false) {
           HStack(spacing: WeaveSpacing.s1) {
             statusChip("All", count: threads.count, value: .all, current: filter)
-            if !groups.needsYou.isEmpty { statusChip("Needs you", count: groups.needsYou.count, value: .needsYou, current: filter) }
-            if !groups.working.isEmpty { statusChip("Working", count: groups.working.count, value: .working, current: filter) }
-            if !groups.offline.isEmpty { statusChip("Offline", count: groups.offline.count, value: .offline, current: filter) }
+            ForEach(groups.groups) { group in
+              statusChip(group.heading, count: group.threads.count, value: .group(group.group), current: filter)
+            }
           }
         }
         .sidebarRowStyle(selected: false)
@@ -282,10 +281,10 @@ struct SidebarView: View {
     }
   }
 
-  /// Needs you, Working, Offline, then Idle, each under its header and in the
-  /// list's steady order, folded to a screenful across the groups.
+  /// The desktop's groups in its order, each under its heading, pinned
+  /// threads first, folded to a screenful across the groups.
   @ViewBuilder private func groupedRows(_ groups: ThreadGroups, details: @escaping (ThreadSummary) -> (String?, String?)) -> some View {
-    let all = [("Needs you", groups.needsYou), ("Working", groups.working), ("Offline", groups.offline), ("Idle", groups.idle)]
+    let all = groups.groups.map { ($0.heading, $0.threads) }
     let total = all.reduce(0) { $0 + $1.1.count }
     ForEach(Self.fold(all, to: showAllRecents ? total : Self.recentCount), id: \.title) { group in
       SectionHeader(group.title, count: group.count)
@@ -355,7 +354,7 @@ struct SidebarView: View {
           } ?? false
           Button { router.select(.chat(.aide(seat.ref))) } label: {
             SidebarRow(title: seat.aideRowTitle, subtitle: seat.aideRowSubtitle) {
-              ProjectAvatar(icon: seat.icon.avatarIcon, title: seat.title, size: 24, style: .plain)
+              ProjectAvatar(icon: seat.avatarIcon, title: seat.title, size: 24, style: .plain)
             } trailing: {
               ProjectStatusGlyphs(project: seat)
             }
@@ -371,7 +370,7 @@ struct SidebarView: View {
       Section {
         Button(action: setUpAide) {
           SidebarRow(title: "Set up Persi", subtitle: "Your personal assistant") {
-            ProjectAvatar(icon: .lucide(name: "concierge-bell", tint: "violet"), title: "Persi", size: 24, style: .plain)
+            ProjectAvatar(icon: .mark(.lavender), title: "Persi", size: 24, style: .plain)
           } trailing: {
             if settingUpAide { ProgressView().controlSize(.small) }
           }
@@ -436,7 +435,7 @@ struct SidebarView: View {
   /// One project: what needs you and what is running, then the way in.
   private func projectRow(_ project: ProjectSummary, shared: Set<String>) -> some View {
     let selected = router.followedProject(in: model) == project.ref
-    let waiting = ThreadGroups(model.threads(in: project.ref).filter { !$0.isResolved }).needsYou.count
+    let waiting = model.threads(in: project.ref).filter(\.needsAttention).count
     // With more than one machine, every row says which ones it is on.
     let machines = model.machines.count > 1 ? model.machines(of: project) : []
     // A linked project says so even with one machine paired.
@@ -445,7 +444,7 @@ struct SidebarView: View {
       withAnimation(.snappy) { router.showProject(project.ref, in: model) }
     } label: {
       SidebarRow(title: project.title, subtitle: machines.isEmpty && shared.contains(project.title.lowercased()) ? project.machineLabel : nil, machines: machines) {
-        ProjectAvatar(icon: project.icon.avatarIcon, title: project.title, size: 24, style: .plain)
+        ProjectAvatar(icon: project.avatarIcon, title: project.title, size: 24, style: .plain)
       } trailing: {
         HStack(spacing: WeaveSpacing.s2) {
           if waiting > 0 {
@@ -552,7 +551,7 @@ extension View {
       .listRowSeparator(.hidden)
       .listRowBackground(
         RoundedRectangle(cornerRadius: WeaveRadius.lg, style: .continuous)
-          .fill(selected ? Color.weave.iris.opacity(0.14) : Color.clear)
+          .fill(selected ? Color.weave.goldTint : Color.clear)
           .padding(.horizontal, WeaveSpacing.s2)
       )
   }

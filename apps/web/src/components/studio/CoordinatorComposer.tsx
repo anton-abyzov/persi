@@ -10,6 +10,7 @@ import type { ClientSettings } from "@specweave-studio/contracts/settings";
 import { ArrowUpIcon, PlusIcon } from "lucide-react";
 import { useRef, useSyncExternalStore, type ReactNode } from "react";
 
+import { WinterComposerTrim } from "../../mods/scenes/WinterScene";
 import { composerSendButtonLabel, composerSubmissionIntentForKey } from "../../composer-logic";
 import { parseAwayAppCommand, parseComposerAppCommand } from "../../studio/composerAppCommands";
 import { openComposerAppDialog } from "../../studio/useComposerAppCommands";
@@ -406,6 +407,7 @@ function CoordinatorComposerForm(props: {
             <span className="sr-only">{sending || preparing ? "Sending…" : "Send"}</span>
           </button>
         </Tip>
+        <WinterComposerTrim />
       </div>
       <div className="sws-composer-foot" data-model-fallback={props.modelFallback ? "" : undefined}>
         <span className="sws-composer-meta">

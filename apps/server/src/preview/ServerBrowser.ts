@@ -37,7 +37,6 @@ import {
   type PreviewAppearancePreference,
 } from "@specweave-studio/contracts";
 import { HostProcessEnvironment } from "@specweave-studio/shared/hostProcess";
-import { normalizePreviewUrl } from "@specweave-studio/shared/preview";
 import {
   hasProjectSettingsOverrides,
   resolveProjectSettings,
@@ -84,8 +83,10 @@ import * as DesktopBrowserChannel from "./DesktopBrowserChannel.ts";
 import * as PreviewManager from "./Manager.ts";
 import * as ServerBrowserPage from "./ServerBrowserPage.ts";
 import * as PreviewBrowser from "./PreviewBrowser.ts";
+import * as PreviewProcessOwners from "./PreviewProcessOwners.ts";
 import * as PreviewBrowserHost from "./PreviewBrowserHost.ts";
 import { ServerBrowserContexts } from "./ServerBrowserContexts.ts";
+import { checkedPreviewUrl, makePreviewEgressProxy } from "./previewEgressProxy.ts";
 import { BrowserControlInterrupted, SessionControl } from "./SessionControl.ts";
 import { isMainFrameNavigation } from "./mainFrameNavigation.ts";
 
@@ -550,11 +551,20 @@ const make = Effect.gen(function* () {
           sandboxOff,
         }),
       ),
+    // Refuses link-local and cloud metadata destinations at connection time.
+    egressProxy: makePreviewEgressProxy(),
     onContextClose: (context) => {
       for (const tab of tabs.values()) {
         if (tab.page.context() === context) dropTab(tab, true);
       }
     },
+  });
+
+  /** Which threads each preview browser serves, and the tab Pause (1904). */
+  const processOwners = new PreviewProcessOwners.PreviewProcessRegistry({
+    tabs: () => tabs.values(),
+    browsers: () => contexts.liveBrowsers(),
+    rootPidOf: PreviewProcessOwners.playwrightRootPid,
   });
 
   const dialogStatus = (tab: ServerTab) =>
@@ -623,6 +633,7 @@ const make = Effect.gen(function* () {
     const title = (await tab.page.title().catch(() => "")).slice(0, 512);
     // A navigation that started while reading the title owns the status now.
     if (tab.loading || tab.page.url() !== url) return;
+    processOwners.noteTitle(tab, title);
     report(tab, { _tag: "Success", url: url.slice(0, 2048), title });
   };
 
@@ -725,6 +736,7 @@ const make = Effect.gen(function* () {
     const key = tabKey(tab.threadId, tab.tabId);
     if (tabs.get(key) !== tab) return;
     tabs.delete(key);
+    processOwners.forget(tab);
     tab.closing = true;
     // A desktop page outlives the connection unless its session closed with it.
     const end = tab.desktop && !closeSession && sessionOpen(tab) ? "reconnect" : "gone";
@@ -856,7 +868,10 @@ const make = Effect.gen(function* () {
     });
     page.on("framenavigated", (frame) => {
       // Same-document navigations (SPA routes) fire no load event.
-      if (frame === page.mainFrame() && !tab.loading) void reportLoaded(tab);
+      if (frame !== page.mainFrame()) return;
+      // A new document starts running, so a paused tab is paused no longer.
+      void processOwners.resumeTab(tab);
+      if (!tab.loading) void reportLoaded(tab);
     });
     page.on("requestfailed", (request) => {
       const errorText = request.failure()?.errorText ?? "";
@@ -1242,13 +1257,17 @@ const make = Effect.gen(function* () {
       })),
     };
     if (status.url === null || tab.dialog) return status;
-    return { ...status, title: (await tab.page.title().catch(() => "")) || null };
+    // Status is passive, including for a tab controlled by another session.
+    const title = processOwners.isPaused(tab)
+      ? processOwners.cachedTitle(tab)
+      : await tab.page.title().catch(() => "");
+    return { ...status, title: title || null };
   };
 
   const resolveNavigationUrl = (input: PreviewAutomationNavigateInput) => {
-    if (input.url !== undefined) return normalizePreviewUrl(input.url);
+    if (input.url !== undefined) return checkedPreviewUrl(input.url);
     const target = input.target!;
-    if (target.kind === "url") return normalizePreviewUrl(target.url);
+    if (target.kind === "url") return checkedPreviewUrl(target.url);
     // The browser runs inside the environment, so its ports are loopback.
     const path = target.path ?? "";
     return `${target.protocol ?? "http"}://localhost:${target.port}${path.startsWith("/") || path === "" ? path : `/${path}`}`;
@@ -1562,7 +1581,7 @@ const make = Effect.gen(function* () {
             "The agent session is missing. Reconnect the provider.",
           );
         const open = input as PreviewAutomationOpenInput;
-        const url = open.url === undefined ? undefined : normalizePreviewUrl(open.url);
+        const url = open.url === undefined ? undefined : checkedPreviewUrl(open.url);
         const reuse = open.reuseExistingTab ?? true;
         if (
           reuse &&
@@ -1621,6 +1640,7 @@ const make = Effect.gen(function* () {
               "dialogPending",
             );
           if (existing) {
+            await processOwners.resumeTab(tab);
             if (url) await navigate(tab, url, "load", navigationTimeout);
           } else {
             // Await the original navigation failure even though background creation keeps the tab.
@@ -1674,7 +1694,10 @@ const make = Effect.gen(function* () {
             "No recording is active for this thread.",
           );
         }
-        return tab.control.agent(request.agentSessionId ?? "", () => stopRecording(tab));
+        return tab.control.agent(request.agentSessionId ?? "", async () => {
+          await processOwners.resumeTab(tab);
+          return stopRecording(tab);
+        });
       }
     }
     const tab = await requireTab(request);
@@ -1692,6 +1715,7 @@ const make = Effect.gen(function* () {
     if (request.operation === "dialog") {
       if (tab.control.controller !== null)
         throw new BrowserControlInterrupted("A human controls this tab.", "humanControl");
+      await processOwners.resumeTab(tab);
       await resolveDialog(tab, input as PreviewAutomationDialogInput);
       return statusWithTitle(tab, request.agentSessionId);
     }
@@ -1703,6 +1727,7 @@ const make = Effect.gen(function* () {
         );
       const generation = tab.control.generation;
       try {
+        await processOwners.resumeTab(tab);
         return await executeTabOperation(tab, request);
       } finally {
         if (generation !== tab.control.generation) ServerBrowserPage.invalidateRefs(tab.page);
@@ -1841,6 +1866,8 @@ const make = Effect.gen(function* () {
       }
       // Any client or agent may change these; the page follows what was published.
       if (event.type === "resized") {
+        // A person changed the tab from the panel; a paused page would not follow.
+        await processOwners.resumeTab(tab);
         await tab.control
           .system(async () => {
             if (
@@ -1976,7 +2003,7 @@ const make = Effect.gen(function* () {
       }
       case "navigate":
         if (typeof message.url === "string") {
-          const url = normalizePreviewUrl(message.url);
+          const url = checkedPreviewUrl(message.url);
           await tab.page.goto(url, VIEWER_NAVIGATION_OPTIONS);
         }
         return;
@@ -2009,6 +2036,8 @@ const make = Effect.gen(function* () {
   const attachViewer: ServerBrowser["Service"]["attachViewer"] = (input) =>
     Effect.gen(function* () {
       const tab = yield* findTab(input.threadId, input.tabId);
+      // Someone looking at a paused tab sees it run again.
+      yield* Effect.promise(() => processOwners.resumeTab(tab));
       const output = yield* Queue.make<ServerBrowserViewerOutput>({
         capacity: VIEWER_OUTPUT_LIMIT,
         strategy: "dropping",
@@ -2178,6 +2207,7 @@ const make = Effect.gen(function* () {
             if (!viewer.canOperate) return;
             const message = asRecord(raw);
             if (!message) return;
+            await processOwners.resumeTab(tab);
             try {
               if (message.type === "takeControl") {
                 const taking = tab.control.take(viewer.id);
@@ -2221,7 +2251,7 @@ const make = Effect.gen(function* () {
     (yield* PreviewBrowserHost.sandboxBlocked)
   ) {
     yield* Effect.logWarning(
-      `This host blocks the sandbox SpecWithCode's browser runs in, so browser tabs and HTML previews will not start. Run \`${setupCommand}\` once to allow it.`,
+      `This host blocks the sandbox Persi's browser runs in, so browser tabs and HTML previews will not start. Run \`${setupCommand}\` once to allow it.`,
     );
   }
   // The desktop took its page back (closed, swapped, crashed, or devtools opened).
@@ -2286,12 +2316,21 @@ const make = Effect.gen(function* () {
       catch: (cause) => new PreviewClearProfileError({ profileId, cause }),
     });
 
-  return ServerBrowser.of({
-    attachViewer,
-    clearProfile,
-    openDownload,
-    answerFileChooser,
-  });
+  return Context.make(
+    ServerBrowser,
+    ServerBrowser.of({
+      attachViewer,
+      clearProfile,
+      openDownload,
+      answerFileChooser,
+    }),
+  ).pipe(
+    Context.add(
+      PreviewProcessOwners.PreviewProcessOwners,
+      PreviewProcessOwners.fromRegistry(processOwners),
+    ),
+  );
 });
 
-export const layer = Layer.effect(ServerBrowser, make);
+/** Provides the browser and the owners of its processes, which share its tabs. */
+export const layer = Layer.effectContext(make);

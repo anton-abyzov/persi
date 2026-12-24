@@ -1,3 +1,6 @@
+import { vi } from "vite-plus/test";
+import { BrowserRelayError } from "../../../browserExtension/relayHub.ts";
+import * as TestClock from "effect/testing/TestClock";
 // @effect-diagnostics globalDate:off -- drives the chrome_* handlers with a fake extension and a fake fleet.
 import { TeamRules, teamRulesOf } from "../../../teamRules/TeamRules.ts";
 import {
@@ -7,6 +10,7 @@ import {
   type ExecutionEnvironmentDescriptor,
   type OrchestratorMcpMachineRef,
   OrchestratorMcpFailure,
+  PAYMENT_DECLINE,
   ProviderInstanceId,
   ThreadId,
 } from "@specweave-studio/contracts";
@@ -19,10 +23,11 @@ import { describe, expect, it } from "@effect/vitest";
 import * as BrowserExtension from "../../../browserExtension/BrowserExtension.ts";
 import { ChromeTools } from "../../../browserExtension/chromeTools.ts";
 import { connectFake, setup } from "../../../browserExtension/fakeChrome.testkit.ts";
-import { OTHER_BROWSERS_LAST } from "../../../browserExtension/relayHub.ts";
 import * as ServerEnvironment from "../../../environment/ServerEnvironment.ts";
 import * as RemoteWorkers from "../../../fleet/RemoteWorkers.ts";
+import * as WorkGrants from "../../../fleet/WorkGrants.ts";
 import { workerClientName } from "../../../fleet/workerGrantMint.ts";
+import { prepareGuide } from "../../../orchestration-v2/jarvisHandoff.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import {
@@ -88,7 +93,7 @@ const threads = Layer.succeed(ThreadManagementService.ThreadManagementService, {
  * Machine B: its own Chrome, reached only through chrome_peer as B's MCP
  * server runs it for A's worker grant.
  */
-/** The owner of B allows A's grant (session "grant") in Settings › Chrome. */
+/** The owner of B allows A's grant (session "grant") in Settings › Machines › Chrome. */
 const allowGrant = (extension: BrowserExtension.BrowserExtensionShape) => {
   extension.peerAccess({ id: "grant", machine: "Studio A", label: "x", environmentId: "env-a" });
   return extension.answerPeer("grant", true);
@@ -181,7 +186,14 @@ function cardThreads() {
     answers?: Record<string, string>;
   };
   const cards: Array<Card> = [];
-  const recorded: Array<{ requestId: string; questions: ReadonlyArray<{ question: string }> }> = [];
+  const recorded: Array<{
+    requestId: string;
+    questions: ReadonlyArray<{
+      header: string;
+      question: string;
+      options: ReadonlyArray<{ label: string; value?: string }>;
+    }>;
+  }> = [];
   let live = true;
   const layer = Layer.succeed(ThreadManagementService.ThreadManagementService, {
     getThreadShell: (threadId: ThreadId) =>
@@ -201,11 +213,7 @@ function cardThreads() {
           : [],
         runtimeRequests: cards,
       }),
-    dispatch: (command: {
-      type: string;
-      requestId: string;
-      questions: ReadonlyArray<{ question: string }>;
-    }) =>
+    dispatch: (command: { type: string } & (typeof recorded)[number]) =>
       Effect.sync(() => {
         recorded.push(command);
         cards.push({
@@ -385,6 +393,406 @@ describe("a click that deletes or shuts down a cloud project (1679)", () => {
       expect(clicksOf(b.chrome)).toBe(1);
     }),
   );
+
+  it.effect(
+    "holds chrome_press and chrome_evaluate with the same person-only card, locally and on another machine",
+    () =>
+      Effect.gen(function* () {
+        const keysOf = (chrome: {
+          readonly calls: ReadonlyArray<{ method: string; params: unknown[] }>;
+        }) =>
+          chrome.calls.filter(
+            (call) =>
+              call.method === "chrome.debugger.sendCommand" &&
+              call.params[1] === "Input.dispatchKeyEvent",
+          ).length;
+
+        // Local Chrome: press and evaluate both raise the person-only card and run after Allow.
+        const localCards = cardThreads();
+        const local = machineA(null, true, localCards.layer);
+        const localChrome = local.chrome!;
+        yield* local.call("t1", "chrome_open", { url: "https://console.cloud.google.com/" });
+        localChrome.focused = {
+          url: SHUT_DOWN.url,
+          items: [{ label: SHUT_DOWN.label, context: SHUT_DOWN.context }],
+        };
+        const heldPress = yield* local.exit("t1", "chrome_press", { key: "Enter" });
+        expect(JSON.stringify(heldPress)).toContain(
+          quoted(PENDING_MESSAGE({ ...HELD, via: "key" })),
+        );
+        expect(localCards.recorded).toHaveLength(1);
+        expect(keysOf(localChrome)).toBe(0);
+
+        localChrome.scriptClick = SHUT_DOWN;
+        const heldEval = yield* local.exit("t1", "chrome_evaluate", {
+          expression: "document.querySelector('button').click()",
+        });
+        expect(JSON.stringify(heldEval)).toContain(
+          quoted(PENDING_MESSAGE({ ...HELD, via: "script" })),
+        );
+        // Same card covers the same host and resource kind.
+        expect(localCards.recorded).toHaveLength(1);
+
+        localCards.answer(ALLOW_LABEL);
+        yield* local.call("t1", "chrome_press", { key: "Enter" });
+        expect(keysOf(localChrome)).toBeGreaterThan(0);
+        yield* local.call("t1", "chrome_evaluate", {
+          expression: "document.querySelector('button').click()",
+        });
+
+        // Remote Chrome: press and evaluate hold on B, show the card on A, and succeed after Allow.
+        const remoteCards = cardThreads();
+        const b = machineB();
+        const a = machineA(b, false, remoteCards.layer);
+        yield* a.call("t1", "chrome_open", { url: "https://console.cloud.google.com/" });
+        b.chrome.focused = {
+          url: SHUT_DOWN.url,
+          items: [{ label: SHUT_DOWN.label, context: SHUT_DOWN.context }],
+        };
+        const remotePress = yield* a.exit("t1", "chrome_press", { key: "Enter" });
+        expect(JSON.stringify(remotePress)).toContain(
+          quoted(PENDING_MESSAGE({ ...HELD, via: "key" })),
+        );
+        expect(remoteCards.recorded).toHaveLength(1);
+        expect(remoteCards.recorded[0]!.questions[0]!.question).toContain("Chrome on Studio B");
+        expect(keysOf(b.chrome)).toBe(0);
+
+        b.chrome.scriptClick = SHUT_DOWN;
+        const remoteEval = yield* a.exit("t1", "chrome_evaluate", {
+          expression: "document.querySelector('button').click()",
+        });
+        expect(JSON.stringify(remoteEval)).toContain(
+          quoted(PENDING_MESSAGE({ ...HELD, via: "script" })),
+        );
+
+        // Multi-key approval loop: a script hitting two distinct guarded resources
+        // settles a card for each and carries both approved keys on retry (locally and over chrome_peer).
+        const CLOSE_BILLING = {
+          url: "https://console.cloud.google.com/billing",
+          label: "Close billing account",
+          context: "Billing",
+        };
+        const multiCards = cardThreads();
+        const multiHost = machineA(null, true, multiCards.layer);
+        const multiChrome = multiHost.chrome!;
+        yield* multiHost.call("t-multi", "chrome_open", {
+          url: "https://console.cloud.google.com/",
+        });
+        multiChrome.scriptClicks = [SHUT_DOWN, CLOSE_BILLING];
+        const firstHold = yield* multiHost.exit("t-multi", "chrome_evaluate", {
+          expression: "a.click(); b.click()",
+        });
+        expect(Exit.isFailure(firstHold)).toBe(true);
+        expect(multiCards.recorded).toHaveLength(1);
+        multiCards.answer(ALLOW_LABEL);
+        // After approving the first key, retrying hits the second key and raises its own card.
+        const secondHold = yield* multiHost.exit("t-multi", "chrome_evaluate", {
+          expression: "a.click(); b.click()",
+        });
+        expect(Exit.isFailure(secondHold)).toBe(true);
+        expect(multiCards.recorded).toHaveLength(2);
+        multiCards.answer(ALLOW_LABEL);
+        // With both cards approved, the script runs cleanly.
+        const multiDone = yield* multiHost.call("t-multi", "chrome_evaluate", {
+          expression: "a.click(); b.click()",
+        });
+        expect(multiDone.tabId).toBeGreaterThan(0);
+
+        // Same multi-key sequence over chrome_peer.
+        const peerMultiCards = cardThreads();
+        const bMulti = machineB();
+        const aMulti = machineA(bMulti, false, peerMultiCards.layer);
+        yield* aMulti.call("t-peer-multi", "chrome_open", {
+          url: "https://console.cloud.google.com/",
+        });
+        bMulti.chrome.scriptClicks = [SHUT_DOWN, CLOSE_BILLING];
+        const peerFirstHold = yield* aMulti.exit("t-peer-multi", "chrome_evaluate", {
+          expression: "a.click(); b.click()",
+        });
+        expect(Exit.isFailure(peerFirstHold)).toBe(true);
+        expect(peerMultiCards.recorded).toHaveLength(1);
+        peerMultiCards.answer(ALLOW_LABEL);
+        const peerSecondHold = yield* aMulti.exit("t-peer-multi", "chrome_evaluate", {
+          expression: "a.click(); b.click()",
+        });
+        expect(Exit.isFailure(peerSecondHold)).toBe(true);
+        expect(peerMultiCards.recorded).toHaveLength(2);
+        peerMultiCards.answer(ALLOW_LABEL);
+        const peerMultiDone = yield* aMulti.call("t-peer-multi", "chrome_evaluate", {
+          expression: "a.click(); b.click()",
+        });
+        expect(peerMultiDone.tabId).toBeGreaterThan(0);
+
+        remoteCards.answer(ALLOW_LABEL);
+        yield* a.call("t1", "chrome_press", { key: "Enter" });
+        expect(b.calls.at(-1)!.arguments).toMatchObject({ approvedCloudAction: HELD.key });
+        expect(keysOf(b.chrome)).toBeGreaterThan(0);
+        yield* a.call("t1", "chrome_evaluate", {
+          expression: "document.querySelector('button').click()",
+        });
+        expect(b.calls.at(-1)!.arguments).toMatchObject({ approvedCloudAction: HELD.key });
+      }),
+  );
+});
+
+describe("Jarvis on another machine", () => {
+  function session(threadId: string) {
+    const request = {
+      id: "request",
+      role: "user",
+      createdBy: "user",
+      creationSource: "web",
+      text: "Where exactly, and what to enter? Just show me.",
+    };
+    const active = {
+      id: "current",
+      threadId,
+      status: "running",
+      ordinal: 2,
+      providerInstanceId: "codex",
+      providerThreadId: "provider",
+      userMessageId: request.id,
+    };
+    const runs = [{ id: "earlier", status: "completed", ordinal: 1 }, active];
+    const read = (_: unknown, __: unknown, filter?: { messageRunIds?: string[] }) =>
+      Effect.succeed({
+        runs,
+        providerThreads: [{ id: "provider", providerSessionId: "session" }],
+        messages:
+          filter?.messageRunIds?.[0] === "earlier"
+            ? [
+                {
+                  role: "assistant",
+                  text: "On the Work profile, enter Site name in the Chrome tab.",
+                },
+              ]
+            : [request],
+      });
+    const layer = Layer.succeed(ThreadManagementService.ThreadManagementService, {
+      getThreadShell: () => Effect.succeed({ id: threadId, title: "Guide", deletedAt: null }),
+      getThreadRecords: read,
+    } as unknown as ThreadManagementService.ThreadManagementService["Service"]);
+    const start = () =>
+      prepareGuide(
+        ...([{ ...request, threadId }, active, runs, read] as unknown as Parameters<
+          typeof prepareGuide
+        >),
+      );
+    return { layer, request, active, start, runs };
+  }
+
+  it.effect(
+    "requires a person's current step, pins the remote tab, and spends the step only once",
+    () =>
+      Effect.gen(function* () {
+        const id = "guide-worker";
+        const { layer, request, active, start } = session(id);
+        const b = machineB();
+        const a = machineA(b, true, layer);
+        const { tabs } = yield* a.call(id, "chrome_tabs", { machine: "b", profile: "Work" });
+        const input = {
+          machine: "b",
+          profile: "Work",
+          tabId: 1,
+          guideTarget: tabs[0]!.guideTarget,
+          control: "Site name",
+        };
+        const show = () => a.exit(id, "chrome_jarvis_show", input);
+        request.createdBy = "agent";
+        expect(yield* start()).toBeNull();
+        expect(Exit.isFailure(yield* show())).toBe(true);
+        request.createdBy = "user";
+        expect(yield* start()).toBe("first");
+        expect(
+          Exit.isFailure(yield* a.exit(id, "chrome_click", { machine: "b", tabId: 1, ref: "e1" })),
+        ).toBe(true);
+        expect(
+          Exit.isFailure(yield* a.exit(id, "chrome_snapshot", { machine: "b", tabId: 1 })),
+        ).toBe(true);
+        active.status = "interrupted";
+        expect(Exit.isFailure(yield* show())).toBe(true);
+        active.status = "running";
+        expect(b.calls).toHaveLength(1);
+        const original = b.extension.hub.call.bind(b.extension.hub);
+        const spy = vi
+          .spyOn(b.extension.hub, "call")
+          .mockImplementation((profile, method, params, ...rest) => {
+            if (method === "chrome.debugger.sendCommand" && params[1] === "Runtime.evaluate") {
+              const { expression, contextId, userGesture } = params[2] as {
+                expression: string;
+                contextId: number;
+                userGesture: boolean;
+              };
+              expect(contextId).toBe(7);
+              expect(userGesture).toBe(false);
+              if (expression.endsWith(',"Outdated name")'))
+                return Promise.resolve({ result: { value: null } });
+              return Promise.resolve({
+                result: {
+                  value: expression.startsWith("globalThis.persiDraw(")
+                    ? true
+                    : { x: 10, y: 10, w: 160, h: 48, width: 900, height: 600, entry: true },
+                },
+              });
+            }
+            return original(profile, method, params, ...rest);
+          });
+        try {
+          expect(
+            Exit.isFailure(yield* a.exit(id, "chrome_jarvis_show", { ...input, profile: "Wrok" })),
+          ).toBe(true);
+          expect(
+            Exit.isFailure(
+              yield* a.exit(id, "chrome_jarvis_show", { ...input, control: "Outdated name" }),
+            ),
+          ).toBe(true);
+          expect(b.chrome.calls.some((c) => c.params[1] === "Page.bringToFront")).toBe(false);
+          expect(yield* a.call(id, "chrome_jarvis_show", input)).toEqual({
+            profile: "Work",
+            tabId: 1,
+            shown: true,
+          });
+          expect(Exit.isFailure(yield* show())).toBe(true);
+          expect(b.calls).toHaveLength(4);
+          expect(b.chrome.calls.filter((c) => c.params[1] === "Page.bringToFront")).toHaveLength(1);
+          expect(b.chrome.calls.filter((c) => c.method === "persi.guideFocus")).toHaveLength(1);
+          expect(a.chrome!.calls).toHaveLength(0);
+          expect(b.extension.hub.profiles()[0]!.tabOwners.size).toBe(0);
+        } finally {
+          spy.mockRestore();
+        }
+      }),
+  );
+
+  it.effect("a failed focus cannot replay until the person asks to show the same step again", () =>
+    Effect.gen(function* () {
+      const id = "guide-focus";
+      const { layer, request, active, start, runs } = session(id);
+      const b = machineB();
+      const a = machineA(b, true, layer);
+      const target = { machine: "b", profile: "Work" };
+      const { tabs } = yield* a.call(id, "chrome_tabs", target);
+      const input = {
+        ...target,
+        tabId: 1,
+        guideTarget: tabs[0]!.guideTarget,
+        control: "Site name",
+      };
+      const show = () => a.exit(id, "chrome_jarvis_show", input);
+      expect(yield* start()).toBe("first");
+      const original = b.extension.hub.call.bind(b.extension.hub);
+      let inFront = false;
+      let focusRequests = 0;
+      const spy = vi
+        .spyOn(b.extension.hub, "call")
+        .mockImplementation((profile, method, params, ...rest) => {
+          if (method === "persi.guideFocus") {
+            focusRequests++;
+            return Promise.resolve({ focused: inFront });
+          }
+          if (method === "chrome.debugger.sendCommand" && params[1] === "Runtime.evaluate") {
+            const { expression } = params[2] as { expression: string };
+            return Promise.resolve({
+              result: {
+                value: expression.startsWith("globalThis.persiDraw(")
+                  ? true
+                  : { x: 10, y: 10, w: 160, h: 48, width: 900, height: 600, entry: true },
+              },
+            });
+          }
+          return original(profile, method, params, ...rest);
+        });
+      try {
+        const refused = yield* show();
+        expect(Exit.isFailure(refused)).toBe(true);
+        if (Exit.isFailure(refused)) expect(String(refused.cause)).toContain("in front");
+        inFront = true;
+        expect(Exit.isFailure(yield* show())).toBe(true);
+        expect(focusRequests).toBe(1);
+        runs.splice(1, 0, { ...active, status: "completed" });
+        request.text = "Show me";
+        request.id = "retry";
+        Object.assign(active, { id: "retry-run", ordinal: 3, userMessageId: request.id });
+        expect(yield* start()).toBe("first");
+        expect(Exit.isSuccess(yield* show())).toBe(true);
+        expect(focusRequests).toBe(2);
+      } finally {
+        spy.mockRestore();
+      }
+    }),
+  );
+
+  it.effect("never attaches to a changed, duplicate, private or other worker's tab", () =>
+    Effect.gen(function* () {
+      const b = machineB();
+      const stale = session("stale");
+      expect(yield* stale.start()).toBe("first");
+      const a = machineA(b, true, stale.layer);
+      const base = { machine: "b", profile: "Work", tabId: 1, control: "Site name" };
+      const profile = b.extension.hub.profiles()[0]!;
+      const apply = (id: string) =>
+        Effect.gen(function* () {
+          const state = session(id);
+          expect(yield* state.start()).toBe("first");
+          const worker = machineA(b, true, state.layer);
+          const listed = yield* worker.call(id, "chrome_tabs", { machine: "b", profile: "Work" });
+          const guideTarget = listed.tabs[0]!.guideTarget;
+          if (id === "foreign") b.extension.hub.claimTab(profile, "other", 1);
+          if (id === "private") b.extension.hub.holdForPerson(profile, 1, "owner");
+          return yield* worker.exit(id, "chrome_jarvis_show", { ...base, guideTarget });
+        });
+      const { tabs } = yield* a.call("stale", "chrome_tabs", { machine: "b", profile: "Work" });
+      const tab = b.chrome.tabs.get(1)!;
+      tab.url = "https://different.example.test/";
+      expect(
+        Exit.isFailure(
+          yield* a.exit("stale", "chrome_jarvis_show", {
+            ...base,
+            guideTarget: tabs[0]!.guideTarget,
+          }),
+        ),
+      ).toBe(true);
+      b.chrome.tabs.set(2, { ...tab, id: 2 });
+      expect(Exit.isFailure(yield* apply("duplicate"))).toBe(true);
+      b.chrome.tabs.delete(2);
+      expect(Exit.isFailure(yield* apply("foreign"))).toBe(true);
+      expect(b.extension.hub.tabOwner(profile, 1)).toBe("other");
+      b.extension.hub.releaseTab(profile, 1);
+      expect(Exit.isFailure(yield* apply("private"))).toBe(true);
+      expect(
+        b.chrome.calls.some(
+          (c) => c.method === "persi.guideAttach" || c.method === "chrome.debugger.attach",
+        ),
+      ).toBe(false);
+    }),
+  );
+
+  it.effect("does not replay an uncertain relay error, or keep a later run locked", () =>
+    Effect.gen(function* () {
+      const id = "guide-uncertain";
+      const { layer, active, start } = session(id);
+      const b = machineB();
+      const a = machineA(b, true, layer);
+      const base = { machine: "b", profile: "Work" };
+      expect(yield* start()).toBe("first");
+      const { tabs } = yield* a.call(id, "chrome_tabs", base);
+      const show = () =>
+        a.exit(id, "chrome_jarvis_show", {
+          ...base,
+          tabId: 1,
+          guideTarget: tabs[0]!.guideTarget,
+          control: "Site name",
+        });
+      b.chrome.failNext.set("Runtime.evaluate", "Relay timeout");
+      expect(Exit.isFailure(yield* show())).toBe(true);
+      expect(Exit.isFailure(yield* show())).toBe(true);
+      expect(b.chrome.calls.filter((c) => c.method === "persi.guideAttach")).toHaveLength(1);
+      expect(Exit.isFailure(yield* a.exit(id, "chrome_tabs", { machine: "b" }))).toBe(true);
+      active.id = "distinct-continuation";
+      expect(Exit.isSuccess(yield* a.exit(id, "chrome_tabs", { machine: "b" }))).toBe(true);
+      expect(Exit.isFailure(yield* show())).toBe(true);
+    }),
+  );
 });
 
 describe("Chrome on another machine", () => {
@@ -398,6 +806,7 @@ describe("Chrome on another machine", () => {
 
       const opened = yield* a.call("t1", "chrome_open", { url: "https://example.com/" });
       expect(opened.profile).toBe("Work");
+      expect(opened.linkCheck).toBe("Requested link form checked. No threat list was consulted.");
       // The call carried the thread and its title, never the machine parameter.
       const sent = b.calls.at(-1)!.arguments as { input: object; caller: object };
       expect(sent.input).toEqual({ url: "https://example.com/" });
@@ -408,7 +817,7 @@ describe("Chrome on another machine", () => {
         title: "Title of t1",
       });
 
-      // B's Settings › Chrome shows the thread by title and machine.
+      // B's Settings › Machines › Chrome shows the thread by title and machine.
       const [profile] = b.extension.status().profiles;
       expect(profile!.threads).toEqual([
         expect.objectContaining({ title: "Title of t1", machine: "Studio A", tabs: 1 }),
@@ -418,6 +827,11 @@ describe("Chrome on another machine", () => {
         title: "Title of t1",
         machine: "Studio A",
       });
+      const navigated = yield* a.call("t1", "chrome_navigate", {
+        tabId: opened.tabId,
+        url: "http://example.com/",
+      });
+      expect(navigated.linkCheck).toContain("does not use HTTPS");
     }),
   );
 
@@ -429,7 +843,7 @@ describe("Chrome on another machine", () => {
       yield* a.call("t2", "chrome_open", { url: "https://b.example/" });
       const stolen = yield* a.exit("t2", "chrome_snapshot", { tabId: first.tabId });
       expect(Exit.isFailure(stolen)).toBe(true);
-      expect(JSON.stringify(stolen)).toContain("belongs to another SpecWithCode thread");
+      expect(JSON.stringify(stolen)).toContain("belongs to another Persi thread");
       // A thread on B with the same id is still another thread.
       const tabs = yield* a.call("t1", "chrome_tabs");
       expect(tabs.tabs.find((tab) => tab.tabId === first.tabId)?.thisThread).toBe(true);
@@ -462,18 +876,33 @@ describe("Chrome on another machine", () => {
     }),
   );
 
-  it.effect("leads to pairing when no profile answers, here or on a named machine", () =>
+  it.effect("never forwards a single-hop worker's Chrome call to another machine", () =>
     Effect.gen(function* () {
-      const here = yield* machineA(null).call("t1", "chrome_profiles");
-      expect(here.hint).toContain("ask the user to pair");
-      expect(here.hint).toContain(OTHER_BROWSERS_LAST);
-
+      // The tool layer already refuses Chrome to a single-hop worker (McpToolAccess); this is
+      // the handler's own second line, called here without that layer.
       const b = machineB();
-      b.extension.pairing(true);
-      const there = yield* machineA(b).call("t-named", "chrome_profiles", { machine: "b" });
-      expect(there.profiles).toEqual([]);
-      expect(there.hint).toContain("Settings › Chrome on Studio B");
-      expect(there.hint).toContain(OTHER_BROWSERS_LAST);
+      const a = machineA(b, true);
+      // The thread is a worker another machine's assistant started here.
+      const singleHop = Layer.succeed(WorkGrants.WorkGrants, {
+        ...WorkGrants.WorkGrants.defaultValue(),
+        enabled: true,
+        originOf: () =>
+          Effect.succeed({
+            coordinatorEnvironmentId: EnvironmentId.make("env-origin"),
+            path: [EnvironmentId.make("env-origin")],
+            hops: 1,
+            singleHop: true as const,
+          }),
+      });
+      const here = yield* a
+        .call("t1", "chrome_open", { url: "https://example.com/" })
+        .pipe(Effect.provide(singleHop));
+      expect(here.profile).toBe("Home");
+      const there = yield* a
+        .exit("t1", "chrome_open", { url: "https://example.com/", machine: "b" })
+        .pipe(Effect.provide(singleHop));
+      expect(String(there)).toContain("cannot use Chrome on");
+      expect(b.calls).toHaveLength(0);
     }),
   );
 
@@ -567,7 +996,7 @@ describe("chrome_peer", () => {
         yield* call(peerScope(workerClientName(ENV_A)), "env-c"),
       ]) {
         expect(Exit.isFailure(exit)).toBe(true);
-        expect(JSON.stringify(exit)).toContain("chrome_peer is for other SpecWithCode machines");
+        expect(JSON.stringify(exit)).toContain("chrome_peer is for other Persi machines");
       }
     }),
   );
@@ -579,7 +1008,7 @@ describe("chrome_peer", () => {
       // A thread id no other test used, so no machine is remembered for it.
       const first = yield* a.exit("t-approval", "chrome_open", { url: "https://example.com/" });
       expect(JSON.stringify(first)).toContain("Waiting for approval");
-      expect(JSON.stringify(first)).toContain("Settings › Chrome");
+      expect(JSON.stringify(first)).toContain("Settings › Machines › Chrome");
       expect(b.extension.status().peers).toEqual([
         expect.objectContaining({ id: "grant", machine: "Studio A", state: "pending" }),
       ]);
@@ -599,15 +1028,6 @@ describe("chrome_peer", () => {
       expect([...profile.lastTabByThread.keys()]).toEqual([]);
       const declined = yield* a.exit("t-approval", "chrome_tabs");
       expect(JSON.stringify(declined)).toContain("declined");
-    }),
-  );
-
-  it.effect("tells the agent to ask for Allow when the only machine with Chrome waits for it", () =>
-    Effect.gen(function* () {
-      const a = machineA(machineB(false));
-      const listed = yield* a.call("t-ask-profiles", "chrome_profiles");
-      expect(listed.profiles).toEqual([]);
-      expect(listed.hint).toContain("Waiting for approval");
     }),
   );
 
@@ -646,3 +1066,140 @@ describe("chrome_peer", () => {
     }),
   );
 });
+
+describe("payment actions", () => {
+  it.effect("starts the retry window at the answer and preserves it across a cloud hold", () =>
+    Effect.gen(function* () {
+      const cards = cardThreads();
+      const a = machineA(null, true, cards.layer);
+      yield* a.call("dual", "chrome_open", { url: "https://console.cloud.google.com/" });
+      a.chrome!.target = SHUT_DOWN;
+      a.chrome!.paymentProbe = {
+        origin: "https://console.cloud.google.com",
+        payment: true,
+        amount: "$42",
+        payee: "Merchant",
+        documentId: 1,
+      };
+      const click = () => a.exit("dual", "chrome_click", { ref: "e1" });
+      expect(Exit.isFailure(yield* click())).toBe(true);
+      yield* TestClock.adjust("3 minutes");
+      cards.answer("Allow once", 180000);
+      expect(Exit.isFailure(yield* click())).toBe(true);
+      expect(cards.recorded[1]!.requestId).toMatch(/^cloud-delete:/);
+      expect(clicksOf(a.chrome!)).toBe(0);
+      cards.answer(ALLOW_LABEL, 180000);
+      expect(Exit.isSuccess(yield* click())).toBe(true);
+      expect(cards.recorded).toHaveLength(2);
+      expect(clicksOf(a.chrome!)).toBe(1);
+      expect(Exit.isFailure(yield* click())).toBe(true);
+      expect(clicksOf(a.chrome!)).toBe(1);
+    }),
+  );
+  it.effect("surfaces a missing tab without asking for payment", () =>
+    Effect.gen(function* () {
+      const cards = cardThreads();
+      const a = machineA(null, true, cards.layer);
+      const result = yield* a.exit("no-tab", "chrome_click", { ref: "e1" });
+      expect(JSON.stringify(result)).toContain("tab_not_found");
+      expect(cards.recorded).toHaveLength(0);
+    }),
+  );
+
+  it.effect("binds one confirmation to the checkout and one retry", () =>
+    Effect.gen(function* () {
+      const cards = cardThreads();
+      const a = machineA(null, true, cards.layer);
+      yield* a.call("payment", "chrome_open", { url: "https://shop.test/" });
+      const page = {
+        origin: "https://shop.test",
+        payment: true,
+        amount: "$42",
+        payee: "Merchant",
+        documentId: 1,
+      };
+      a.chrome!.paymentProbe = page;
+      const click = () => a.exit("payment", "chrome_click", { ref: "e1" });
+      expect(Exit.isFailure(yield* click())).toBe(true);
+      expect(Exit.isFailure(yield* click())).toBe(true);
+      expect(cards.recorded).toHaveLength(1);
+      expect(cards.recorded[0]!.questions[0]!.question).toContain("$42");
+      expect(cards.recorded[0]!.questions[0]!.options[0]!.label).toBe(PAYMENT_DECLINE);
+      cards.answer("Allow once");
+      a.chrome!.paymentProbe = { ...page, amount: "$43" };
+      expect(Exit.isFailure(yield* click())).toBe(true);
+      expect(clicksOf(a.chrome!)).toBe(0);
+      cards.answer("Allow once");
+      expect(Exit.isSuccess(yield* click())).toBe(true);
+      expect(Exit.isFailure(yield* click())).toBe(true);
+      expect(clicksOf(a.chrome!)).toBe(1);
+    }),
+  );
+  it.effect("holds an unreadable remote checkout and never records the typed text", () =>
+    Effect.gen(function* () {
+      const cards = cardThreads();
+      const b = machineB();
+      const a = machineA(b, false, cards.layer);
+      yield* a.call("payment2", "chrome_open", { url: "https://shop.test/" });
+      b.chrome.paymentProbe = null;
+      const result = yield* a.exit("payment2", "chrome_type", {
+        ref: "e1",
+        text: "sensitive-text",
+      });
+      expect(Exit.isFailure(result)).toBe(true);
+      expect(cards.recorded).toHaveLength(1);
+      expect(JSON.stringify(cards.recorded)).not.toMatch(/sensitive-text|Allow once/);
+    }),
+  );
+});
+
+it.effect(
+  "holds remote page failures before fleet error mapping and preserves tab and access errors",
+  () =>
+    Effect.gen(function* () {
+      for (const code of [
+        "page_error",
+        "timeout",
+        "tab_not_found",
+        "not_connected",
+        "needs_approval",
+      ] as const) {
+        const cards = cardThreads();
+        const b = machineB();
+        const a = machineA(b, false, cards.layer);
+        yield* a.call(code, "chrome_open", { url: "https://shop.test/" });
+        const probe = vi
+          .spyOn(ChromeTools.prototype, "evaluateExpression")
+          .mockRejectedValueOnce(new BrowserRelayError(code, "fixture failure"));
+        try {
+          const result = yield* a.exit(code, "chrome_click", { ref: "e1" });
+          expect(Exit.isFailure(result)).toBe(true);
+          expect(probe).toHaveBeenCalledOnce();
+          expect(clicksOf(b.chrome)).toBe(0);
+          expect(b.calls.at(-1)!.arguments.action).toBe("chrome_evaluate");
+          if (code === "page_error" || code === "timeout") {
+            expect(cards.recorded).toHaveLength(1);
+            expect(cards.recorded[0]!.requestId).toMatch(/^payment:/);
+            const question = cards.recorded[0]!.questions[0]!;
+            expect(question.header).toBe("Page unavailable");
+            expect(question.options.map((option) => option.label)).toEqual([
+              "Stop this action",
+              "I'll take over",
+            ]);
+            expect(question.options[0]!.value).toBe(PAYMENT_DECLINE);
+            const shown = [
+              question.header,
+              question.question,
+              ...question.options.map((option) => option.label),
+            ];
+            expect(shown.join("\n")).not.toMatch(/payment|card details|Amount/i);
+          } else {
+            expect(cards.recorded).toHaveLength(0);
+            expect(JSON.stringify(result)).toContain("fixture failure");
+          }
+        } finally {
+          probe.mockRestore();
+        }
+      }
+    }),
+);

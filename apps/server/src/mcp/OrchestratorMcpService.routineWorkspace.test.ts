@@ -6,9 +6,9 @@ import {
   ProviderInstanceId,
   ScheduledTaskId,
   type ScheduledTaskUpsertInput,
+  type ServerProvider,
   type ServerSettings as ServerSettingsValue,
 } from "@specweave-studio/contracts";
-import { resolveProjectSettings } from "@specweave-studio/shared/projectSettings";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -28,8 +28,9 @@ import type * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
 
 /**
- * Routines an agent makes over MCP that are not bound to its thread follow the
- * project's "Use worktrees" switch: the project folder unless it is on.
+ * Routines an agent makes over MCP start in the project folder, even with the
+ * project's "Use worktrees" switch on: they are upkeep, not building work
+ * (increment 1731). A routine saved earlier keeps its strategy.
  */
 const projectId = ProjectId.make("project");
 const codex = ProviderInstanceId.make("codex");
@@ -49,45 +50,8 @@ const withProjectMode = (
 });
 
 describe("scheduledTaskWorkspaceStrategy", () => {
-  const strategy = (settings: ServerSettingsValue | null, boundToThread = false) =>
-    OrchestratorMcpService.scheduledTaskWorkspaceStrategy({
-      boundToThread,
-      resolved: settings === null ? null : resolveProjectSettings(settings, projectId),
-      separateClones: false,
-    });
-
-  it("keeps the project folder unless the project's Use worktrees is on", () => {
-    expect(strategy(withProjectMode(null))).toEqual({ type: "root" });
-    expect(strategy(withProjectMode("local"))).toEqual({ type: "root" });
-    expect(strategy(null)).toEqual({ type: "root" });
-    // An environment-wide worktree default is not the project's own choice.
-    expect(strategy({ ...withProjectMode(null), defaultThreadEnvMode: "worktree" })).toEqual({
-      type: "root",
-    });
-  });
-
-  it("gives each run a worktree off main when Use worktrees is on", () => {
-    expect(strategy(withProjectMode("worktree"))).toEqual({
-      type: "worktree",
-      baseRef: "main",
-      startFromOrigin: true,
-    });
-    expect(strategy(withProjectMode("worktree", { newWorktreesStartFromOrigin: false }))).toEqual({
-      type: "worktree",
-      baseRef: "main",
-      startFromOrigin: false,
-    });
-  });
-
-  it("keeps the folder for a bound routine and for an umbrella folder", () => {
-    expect(strategy(withProjectMode("worktree"), true)).toEqual({ type: "root" });
-    expect(
-      OrchestratorMcpService.scheduledTaskWorkspaceStrategy({
-        boundToThread: false,
-        resolved: resolveProjectSettings(withProjectMode("worktree"), projectId),
-        separateClones: true,
-      }),
-    ).toEqual({ type: "root" });
+  it("starts every MCP-made routine in the project folder", () => {
+    expect(OrchestratorMcpService.scheduledTaskWorkspaceStrategy()).toEqual({ type: "root" });
   });
 });
 
@@ -105,7 +69,13 @@ const local: McpInvocationContext.McpInvocationScope = {
   capabilities: new Set(["orchestration"]),
 };
 
-const world = (settings: ServerSettingsValue) => {
+const world = (
+  settings: ServerSettingsValue,
+  over: {
+    readonly project?: typeof project;
+    readonly providers?: ReadonlyArray<ServerProvider>;
+  } = {},
+) => {
   const saved: Array<ScheduledTaskUpsertInput> = [];
   const existing = {
     id: ScheduledTaskId.make("task-1"),
@@ -125,9 +95,12 @@ const world = (settings: ServerSettingsValue) => {
         Layer.mock(ThreadManagementService.ThreadManagementService)({
           listProjectThreads: () => Effect.succeed([]),
         } satisfies Partial<ThreadManagementService.ThreadManagementService["Service"]>),
-        Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
+        Layer.mock(ProviderRegistry.ProviderRegistry)({
+          getProviders: Effect.succeed(over.providers ?? []),
+        }),
         Layer.mock(ProjectService.ProjectService)({
-          getById: (id) => Effect.succeed(id === projectId ? Option.some(project) : Option.none()),
+          getById: (id) =>
+            Effect.succeed(id === projectId ? Option.some(over.project ?? project) : Option.none()),
         }),
         Layer.mock(SecretRequests.SecretRequests)({}),
         Layer.mock(ServerSettings.ServerSettingsService)({
@@ -170,26 +143,44 @@ const world = (settings: ServerSettingsValue) => {
 const schedule = { type: "interval", everyMs: 3_600_000 } as const;
 
 describe("routines scheduled over MCP", () => {
-  it("start in the project folder when Use worktrees is off", async () => {
-    const { run, saved } = world(withProjectMode(null));
-    await run((service) => service.scheduleTask(local, { projectId, prompt: "Check", schedule }));
-    expect(saved[0]?.workspaceStrategy).toEqual({ type: "root" });
-  });
-
-  it("get a worktree per run when Use worktrees is on", async () => {
+  it("start in the project folder even when Use worktrees is on", async () => {
     const { run, saved } = world(
       withProjectMode("worktree", { newWorktreesStartFromOrigin: false }),
     );
-    await run((service) => service.scheduleTask(local, { projectId, prompt: "Check", schedule }));
-    expect(saved[0]?.workspaceStrategy).toEqual({
-      type: "worktree",
-      baseRef: "main",
-      startFromOrigin: false,
+    await run((service) =>
+      service.scheduleTask(local, {
+        projectId,
+        prompt: "Check",
+        schedule,
+        modelTrack: "lightweight",
+      }),
+    );
+    expect(saved[0]).toMatchObject({
+      workspaceStrategy: { type: "root" },
+      modelTrack: "lightweight",
+      modelPinned: false,
     });
   });
 
-  it("keep a stored strategy on an update that does not rebind, and follow the switch on unbind", async () => {
-    const { run, saved } = world(withProjectMode(null));
+  it("leave an inherited Claude Fast behind and keep one the caller named", async () => {
+    const opus = {
+      instanceId: ProviderInstanceId.make("claudeAgent"),
+      model: "claude-opus-5-5",
+      options: [{ id: "fastMode", value: true }],
+    };
+    const { run, saved } = world(withProjectMode(null), {
+      project: projectFixture(projectId, { defaultModelSelection: opus as never }),
+      providers: [{ instanceId: "claudeAgent", driver: "claudeAgent", models: [] } as never],
+    });
+    const input = { projectId, prompt: "Check", schedule };
+    await run((service) => service.scheduleTask(local, input));
+    expect(saved[0]?.modelSelection).toEqual({ instanceId: opus.instanceId, model: opus.model });
+    await run((service) => service.scheduleTask(local, { ...input, modelSelection: opus }));
+    expect(saved[1]?.modelSelection).toEqual(opus);
+  });
+
+  it("keep a stored strategy on an update that does not rebind, and start in the folder on unbind", async () => {
+    const { run, saved } = world(withProjectMode("worktree"));
     const id = ScheduledTaskId.make("task-1");
     await run((service) =>
       service.updateScheduledTask(local, { scheduledTaskId: id, prompt: "x" }),
@@ -203,5 +194,121 @@ describe("routines scheduled over MCP", () => {
       service.updateScheduledTask(local, { scheduledTaskId: id, bindToCurrentThread: false }),
     );
     expect(saved[1]?.workspaceStrategy).toEqual({ type: "root" });
+  });
+
+  it("refuses updating or unbinding a user routine whose project default exceeds the caller", async () => {
+    const narrowClient: McpInvocationContext.McpInvocationScope = {
+      ...local,
+      client: { ...local.client!, access: "auto-accept-edits" },
+    };
+    const settings: ServerSettingsValue = {
+      ...withProjectMode(null),
+      projectSettingsOverrides: { [projectId]: { defaultRuntimeMode: "full-access" } },
+    };
+    const makeHarness = (threadId: string | null) => {
+      const saved: Array<ScheduledTaskUpsertInput> = [];
+      const existing = {
+        id: ScheduledTaskId.make("task-user"),
+        projectId,
+        prompt: "Check",
+        schedule,
+        threadId,
+        workspaceStrategy: { type: "root" as const },
+        runtimeMode: "auto-accept-edits" as const,
+        interactionMode: "default" as const,
+        createdBy: "user" as const,
+        creationSource: "web" as const,
+        nextRunAt: null,
+        lastRunStatus: "never",
+      };
+      const layer = OrchestratorMcpService.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            Layer.mock(ThreadManagementService.ThreadManagementService)({
+              listProjectThreads: () => Effect.succeed([]),
+              getThreadShell: () =>
+                Effect.succeed(
+                  threadId === null
+                    ? null
+                    : ({
+                        id: threadId,
+                        projectId,
+                        runtimeMode: "auto-accept-edits",
+                        interactionMode: "default",
+                        deletedAt: null,
+                      } as never),
+                ),
+            } satisfies Partial<ThreadManagementService.ThreadManagementService["Service"]>),
+            Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
+            Layer.mock(ProjectService.ProjectService)({
+              getById: (id) =>
+                Effect.succeed(id === projectId ? Option.some(project) : Option.none()),
+            }),
+            Layer.mock(SecretRequests.SecretRequests)({}),
+            Layer.mock(ServerSettings.ServerSettingsService)({
+              getSettings: Effect.succeed(settings),
+            }),
+            Layer.mock(ScheduledTaskService.ScheduledTaskService)({
+              list: () => Effect.succeed({ tasks: [existing] } as never),
+              upsert: (input) =>
+                Effect.sync(() => {
+                  saved.push(input);
+                  return { task: { ...existing, ...input } } as never;
+                }),
+            } satisfies Partial<ScheduledTaskService.ScheduledTaskService["Service"]>),
+            Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({
+              list: () => Effect.succeed([]),
+            } satisfies Partial<ProviderAdapterRegistry.ProviderAdapterRegistryV2["Service"]>),
+            NodeCrypto.layer,
+          ),
+        ),
+      );
+      const runExit = <A, E>(
+        use: (
+          service: OrchestratorMcpService.OrchestratorMcpService["Service"],
+        ) => Effect.Effect<A, E>,
+      ) =>
+        OrchestratorMcpService.OrchestratorMcpService.pipe(
+          Effect.flatMap(use),
+          Effect.exit,
+          Effect.provide(layer),
+          Effect.provideService(
+            WorkGrants.WorkGrants,
+            WorkGrants.WorkGrants.defaultValue() as WorkGrants.WorkGrantsShape,
+          ),
+          Effect.provideService(
+            RemoteWorkers.RemoteWorkers,
+            RemoteWorkers.RemoteWorkers.defaultValue() as RemoteWorkers.RemoteWorkersShape,
+          ),
+          Effect.runPromise,
+        );
+      return { runExit, saved };
+    };
+
+    const unbound = makeHarness(null);
+    const unboundExit = await unbound.runExit((service) =>
+      service.updateScheduledTask(narrowClient, {
+        scheduledTaskId: ScheduledTaskId.make("task-user"),
+        prompt: "Updated",
+      }),
+    );
+    expect(unboundExit._tag).toBe("Failure");
+    expect(String(unboundExit)).toContain(
+      "Child runtime mode full-access is broader than parent mode auto-accept-edits.",
+    );
+    expect(unbound.saved).toHaveLength(0);
+
+    const bound = makeHarness("thread-bound");
+    const unbindExit = await bound.runExit((service) =>
+      service.updateScheduledTask(narrowClient, {
+        scheduledTaskId: ScheduledTaskId.make("task-user"),
+        bindToCurrentThread: false,
+      }),
+    );
+    expect(unbindExit._tag).toBe("Failure");
+    expect(String(unbindExit)).toContain(
+      "Child runtime mode full-access is broader than parent mode auto-accept-edits.",
+    );
+    expect(bound.saved).toHaveLength(0);
   });
 });

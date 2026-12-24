@@ -109,7 +109,7 @@ const parentPrompt = "Keep this parent turn active while orchestration tools are
 const delegatedPrompt = "Inspect the delegated API boundary and return the result.";
 const delegatedResult = "Delegated API boundary inspected.";
 // A delegated child's provider text opens with a line naming the parent agent.
-const providerTaskText = (text: string) => text.replace(/^\[SpecWithCode: [^\]]*\]\n\n/u, "");
+const providerTaskText = (text: string) => text.replace(/^\[Persi: [^\]]*\]\n\n/u, "");
 const cancellationPrompt = "Remain active until the parent cancels this delegated task.";
 const createdThreadPrompt = "Complete the newly created ordinary thread.";
 const queuedFollowupPrompt = "Complete the queued follow-up and return the final result.";
@@ -1886,7 +1886,18 @@ describe("orchestrator MCP toolkit", () => {
             expect(threadShellFromProjection(accessAsked).pendingRuntimeRequest).toMatchObject({
               kind: "permission",
             });
+            // An agent cannot answer the card; studio_thread_read still counts it as pending.
+            const respondToAccess = yield* invoke("studio_pending_request_respond", {
+              threadId: parentThreadId,
+              requestId: accessCardId,
+              answers: { allow: "machine" },
+            });
+            expect(declaredFailure(respondToAccess)).toMatchObject({ code: "invalid_request" });
+            const pending = (count: number) => ({ thread: { pendingRequestCount: count } });
+            const readParent = () => invoke("studio_thread_read", { threadId: parentThreadId });
+            expect((yield* readParent()).structuredContent).toMatchObject(pending(1));
             yield* recordAccess("allowed", "allowed");
+            expect((yield* readParent()).structuredContent).toMatchObject(pending(0));
             // A late close or a replayed ask leaves the answer as it was.
             yield* recordAccess("cancelled", "cancelled");
             yield* recordAccess("pending", "replay");
@@ -2066,7 +2077,7 @@ describe("orchestrator MCP toolkit", () => {
                 instanceId: claudeInstanceId,
                 threadId: delegated.childThreadId,
                 // The child reads that its task came from the parent's agent.
-                text: `[SpecWithCode: the agent in thread "${parentThreadId}" sent this message, not the person using this chat.]\n\n${delegatedPrompt}`,
+                text: `[Persi: the agent in thread "${parentThreadId}" sent this message, not the person using this chat.]\n\n${delegatedPrompt}`,
               },
             ]);
             expect(

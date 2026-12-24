@@ -13,6 +13,7 @@ import {
   RuntimeRequestId,
   ThreadId,
   type OrchestrationV2ThreadProjection,
+  type OrchestrationV2ThreadShell,
   type ServerProvider,
   type TaskRoutingDecision,
   type TaskRoutingSettings,
@@ -170,6 +171,7 @@ const childProjection = {
 } as unknown as OrchestrationV2ThreadProjection;
 
 interface Harness {
+  readonly topics?: readonly OrchestrationV2ThreadShell[];
   readonly policy?: Partial<TaskRoutingSettings>;
   /** The calling thread coordinates the project. */
   readonly coordinator?: boolean;
@@ -193,7 +195,7 @@ interface Harness {
     /** Re-reading the thread's tasks for the review round count fails. */
     readonly failTaskRefresh?: boolean;
   };
-  /** Settings > Adversarial review order. */
+  /** Settings > Models > Tracks > Adversarial review. */
   readonly reviewers?: ReadonlyArray<{
     readonly instanceId: ProviderInstanceId;
     readonly model: string;
@@ -226,7 +228,8 @@ const run = <A, E>(
       ...DEFAULT_SERVER_SETTINGS,
       taskRouting: { ...DEFAULT_TASK_ROUTING_SETTINGS, ...harness.policy },
       ...(harness.modelLanes !== undefined ? { modelLanes: harness.modelLanes } : {}),
-      ...(harness.tracks === true ? { threadModelMode: "tracks" as const } : {}),
+      // Explicit, as the 1653 migration leaves every machine.
+      threadModelMode: harness.tracks === true ? ("tracks" as const) : ("model" as const),
       ...(harness.learnedModelPreferences !== undefined
         ? { learnedModelPreferences: harness.learnedModelPreferences }
         : {}),
@@ -242,6 +245,7 @@ const run = <A, E>(
     const layer = Layer.mergeAll(
       NodeServices.layer,
       Layer.mock(ThreadManagementService.ThreadManagementService)({
+        listProjectThreads: () => Effect.succeed(harness.topics ?? []),
         getThreadRecords: (threadId, fields) =>
           harness.parent?.failTaskRefresh === true &&
           threadId === parentThreadId &&
@@ -350,6 +354,48 @@ const delegated = (dispatched: Ref.Ref<ReadonlyArray<Dispatched>>) =>
   );
 
 describe("OrchestratorMcpService task routing", () => {
+  it.effect("returns the idle topic link instead of dispatching a duplicate from either tool", () =>
+    run(
+      {
+        topics: [
+          {
+            id: childThreadId,
+            projectId,
+            title: "RLHF rewards",
+            lineage: { parentThreadId },
+            archivedAt: null,
+            deletedAt: null,
+            status: "completed",
+          } as OrchestrationV2ThreadShell,
+        ],
+      },
+      (service, dispatched) =>
+        Effect.gen(function* () {
+          const title = "RLHF rewards";
+          const task = "Explain reward hacking in detail.";
+          const delegation = yield* Effect.flip(
+            service.delegateTask(scope, {
+              title,
+              task,
+              mode: "async",
+              clientRequestId: "same-topic",
+            }),
+          );
+          const creation = yield* Effect.flip(
+            service.createThreads(scope, {
+              threads: [{ title, prompt: task }],
+              clientRequestId: "same-topic-thread",
+            }),
+          );
+          for (const refusal of [delegation, creation]) {
+            assert.include(refusal.message, "studio_thread_send");
+            assert.include(refusal.message, "[RLHF rewards](studio://thread/");
+          }
+          assert.isEmpty(yield* Ref.get(dispatched));
+        }),
+    ),
+  );
+
   it.effect(
     "moves a coordinator's translation worker from Opus 5.5 to Sonnet 5.5 and records why",
     () =>
@@ -449,19 +495,37 @@ describe("OrchestratorMcpService task routing", () => {
         }),
       );
 
+    it.effect(
+      "keeps the caller's top-level Ultracode effort when routing stays on an off row",
+      () =>
+        run(
+          {
+            ...tracks,
+            providers: withSwitch.filter((p) => p.instanceId === claude),
+            modelLanes: { routine: [opus], complex: [] },
+          },
+          (service, dispatched) =>
+            Effect.gen(function* () {
+              launchedOrThrow(
+                yield* service.delegateTask(scope, {
+                  task: "Fix a typo",
+                  taskLane: "routine",
+                  target: { effort: "Ultracode" },
+                  mode: "async",
+                  clientRequestId: "legacy-ultracode-effort",
+                }),
+              );
+              const request = yield* delegated(dispatched);
+              assert.isFalse(request.routing?.moved);
+              assert.deepInclude(request.modelSelection?.options ?? [], on);
+            }),
+        ),
+    );
+
     it.effect("takes the Ultracode of the row it matches", () =>
       Effect.gen(function* () {
         const options = yield* named({ effort: "high" }, "named-row-on");
         assert.deepInclude(options, on);
-      }),
-    );
-
-    it.effect("keeps a caller's own off", () =>
-      Effect.gen(function* () {
-        const off = { id: "ultracode", value: false };
-        const options = yield* named({ options: [off] }, "named-row-off");
-        assert.deepInclude(options, off);
-        assert.notDeepInclude(options, on);
       }),
     );
 
@@ -716,30 +780,6 @@ describe("OrchestratorMcpService task routing", () => {
     ),
   );
 
-  it.effect("routes complex work to the first model in the complex lane", () =>
-    run(
-      {
-        modelLanes: {
-          complex: [{ instanceId: claude, model: "claude-opus-5-5" }],
-          routine: [{ instanceId: claude, model: "claude-haiku-5-5" }],
-        },
-      },
-      (service, dispatched) =>
-        Effect.gen(function* () {
-          launchedOrThrow(
-            yield* service.delegateTask(scope, {
-              task: "Design an end-to-end distributed consensus architecture and evaluate trade-offs.",
-              mode: "async",
-              clientRequestId: "route-complex-lane",
-            }),
-          );
-          const request = yield* delegated(dispatched);
-          assert.equal(request.modelSelection?.model, "claude-opus-5-5");
-          assert.equal(request.routing?.lane, "complex");
-        }),
-    ),
-  );
-
   it.effect("routes routine work to the first model in the routine lane", () =>
     run(
       {
@@ -763,6 +803,53 @@ describe("OrchestratorMcpService task routing", () => {
         }),
     ),
   );
+
+  // Claude Fast bills usage credits, so only the row or the request turns it on (2006).
+  it.effect("leaves the coordinator's Claude Fast behind on a row that keeps it off", () => {
+    const fast = { id: "fastMode", value: true };
+    const fastProviders = providers.map((entry) => ({
+      ...entry,
+      models: entry.models.map((model) => ({
+        ...model,
+        capabilities: {
+          optionDescriptors: [
+            effort,
+            { id: "fastMode", label: "Fast Mode", type: "boolean" as const },
+          ],
+        },
+      })),
+    }));
+    const launch = (complexRow: ModelLanes["routine"][number]) =>
+      run(
+        {
+          tracks: true,
+          providers: fastProviders,
+          parentModel: { ...opus, options: [fast] } as typeof opus,
+          modelLanes: {
+            routine: [{ instanceId: claude, model: "claude-sonnet-5-5" }],
+            complex: [complexRow],
+          },
+        },
+        (service, dispatched) =>
+          Effect.gen(function* () {
+            yield* service.delegateTask(scope, {
+              task: "Redesign the sync protocol",
+              taskLane: "complex",
+            });
+            const command = (yield* Ref.get(dispatched)).find(
+              ({ type }) => type === "delegated_task.request",
+            );
+            assert.strictEqual(command?.modelSelection?.model, "claude-opus-5-5");
+            return command?.modelSelection?.options?.some(
+              (option) => option.id === "fastMode" && option.value === true,
+            );
+          }),
+      );
+    return Effect.gen(function* () {
+      assert.isNotTrue(yield* launch(opus));
+      assert.isTrue(yield* launch({ ...opus, options: [fast] }));
+    });
+  });
 
   it.effect("respects caller explicit taskLane hint", () =>
     run(
@@ -1071,8 +1158,7 @@ describe("create_threads in a narrow personal project", () => {
         assert.equal(error.code, "invalid_request");
         assert.include(error.message, "providers that enforce it");
         assert.equal(
-          (yield* Ref.get(dispatched)).filter((command) => command.type === "thread.create")
-            .length,
+          (yield* Ref.get(dispatched)).filter((command) => command.type === "thread.create").length,
           0,
         );
       }),

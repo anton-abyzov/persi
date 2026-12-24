@@ -14,7 +14,7 @@ import type { DesktopBridge } from "@specweave-studio/contracts";
 import { useClientSettings, useUpdateClientSettings } from "../../hooks/useSettings";
 import { openCallMicrophone } from "../../studio/voiceCallAudio";
 import { canHostVoiceCall } from "../../studio/voiceCallSupport";
-import { COORDINATOR_PROMPT_ID } from "./CoordinatorQuestionCard";
+import { COORDINATOR_PROMPT_ID } from "./coordinatorPromptId";
 import { isVoiceCallLive, stopOtherDictation } from "./dictationShortcut";
 import { Tip } from "./shell/Tip";
 import { useVoiceSetupPercent, VoiceConsentDialog } from "./VoiceCall";
@@ -239,7 +239,7 @@ export function useVoiceDictation(
     if (!status?.supported || status.microphone !== "granted") {
       fail(
         status?.reason ??
-          "Microphone access is off for SpecWithCode. Turn it on in System Settings, then try again.",
+          "Microphone access is off for Persi. Turn it on in System Settings, then try again.",
       );
       return;
     }

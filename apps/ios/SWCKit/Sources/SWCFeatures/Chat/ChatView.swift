@@ -53,9 +53,11 @@ private struct ChatScreen: View {
   @State private var openingLink: Task<Void, Never>?
   @State private var confirmDelete = false
   @State private var showingHandoff = false
+  @State private var showingPersonalContinuation = false
   @State private var showingIncrement = false
   @State private var savingModel = false
   @State private var showingModelPicker = false
+  @State private var destination: CoordinatorDestination?
   @State private var deviceViewer: DeviceViewerRoute?
   /// A file a reply linked to, open in the viewer.
   @State private var hostFile: HostFileRoute?
@@ -66,11 +68,15 @@ private struct ChatScreen: View {
   /// How many of the newest transcript rows are laid out; "Show earlier"
   /// adds more.
   @State private var rowLimit = TranscriptWindow.step
+  @State private var earlier: EarlierRequest?
+  @State private var startedLoad: EarlierLoad?
+  @State private var readerMoved = false
   /// The composer's mic; words land in the draft unsent.
   @State private var dictation = SpeechDictation()
   @State private var composerSelection: TextSelection?
   @AppStorage(AppDefaults.dictationLanguage) private var dictationLanguage = ""
   @State private var choosingAttachment = false
+  @State private var showingMemo = false
   /// Turn folds the person opened, by fold row id.
   @State private var expandedFolds: Set<String> = []
 
@@ -115,15 +121,23 @@ private struct ChatScreen: View {
       // Whole points only, so a sub-point change never starts another pass.
       .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.trailing.rounded() } action: { railWidth = $0 }
       .onGeometryChange(for: CGFloat.self) { max(0, $0.size.height - $0.safeAreaInsets.top - $0.safeAreaInsets.bottom).rounded() } action: { availableHeight = $0 }
+      .sheet(isPresented: $showingPersonalContinuation) {
+        PersonalContinuationSheet(target: target, session: session) { next in nav.push(.chat(.thread(next))) }
+      }
       .sheet(isPresented: $showingHandoff) {
         if let thread = target.threadRef {
           HandoffSheet(thread: thread) { next in nav.push(.chat(.thread(next))) }
         }
       }
       .sheet(isPresented: $showingIncrement) { IncrementSheet(target: target) }
-      .sheet(isPresented: $showingModelPicker) {
+      .sheet(isPresented: $showingModelPicker, onDismiss: {
+        if let destination, let project = target.projectRef {
+          self.destination = nil
+          destination.open(from: project, beside: isBesideCoordinator, router: router, model: model)
+        }
+      }) {
         if let project = target.projectRef {
-          CoordinatorPicker(project: project, saving: $savingModel, session: session)
+          CoordinatorSheet(project: project, session: session, saving: $savingModel, destination: $destination)
         } else {
           ModelPickerSheet(
             models: threadSummary?.modelChoices ?? [],
@@ -186,7 +200,7 @@ private struct ChatScreen: View {
         Button("Archive thread") { if let thread = target.threadRef { perform(.archive, on: thread) } }
         Button("Cancel", role: .cancel) {}
       } message: {
-        Text("It leaves your lists. You can find it again in SpecWithCode on \(session.machineLabel).")
+        Text("It leaves your lists. You can find it again in Persi on \(session.machineLabel).")
       }
       .alert("Delete this thread?", isPresented: $confirmDelete) {
         Button("Delete thread", role: .destructive) { if let thread = target.threadRef { perform(.delete, on: thread) } }
@@ -199,20 +213,24 @@ private struct ChatScreen: View {
   /// Beside a thread, another machine's coordinator replaces only this column.
   private func showOrchestrator(_ ref: ProjectRef) {
     router.carryDraft(from: target, to: .project(ref))
-    router.chooseCoordinator(ref, besideThread: isBesideCoordinator, in: model)
+    router.viewCoordinator(ref, besideThread: isBesideCoordinator)
   }
 
   // MARK: Transcript
 
-  /// The rows at this chat's Show level (its thread's own, else the phone's
-  /// default): Results only and Folded steps fold each turn's steps behind one
-  /// row; Everything shows them all. A transcript cached mid-run shows settled.
+  /// Filter before the history window counts rows. Both project and personal
+  /// coordinators use the same Results only rules.
   private var visibleRows: [TranscriptRow] {
-    TranscriptFolding.rows(session.rows, detail: model.timelineDetail(for: target), isRunning: session.showsRunning, expandedFolds: expandedFolds)
+    TranscriptFolding.conversation(session.rows, detail: model.timelineDetail(for: target), isRunning: session.showsRunning, expandedFolds: expandedFolds, target: target)
   }
 
   private var transcript: some View {
-    ScrollView {
+    // Capture the task key at render time. A retiring task must not consume
+    // the next snapshot’s initial scan when readiness changes on appearance.
+    let load = EarlierLoad(session: session, request: earlier, detail: model.timelineDetail(for: target))
+    let rows = visibleRows
+    let typing = showsTyping(in: rows)
+    return ScrollView {
       LazyVStack(alignment: .leading, spacing: WeaveSpacing.s4) {
         if case let .project(project) = target {
           LinkedCoordinatorBanner(project: project, coveredMachine: connectionNotice?.coveredMachine)
@@ -227,27 +245,21 @@ private struct ChatScreen: View {
               .accessibilityLabel("Loading messages")
             recoveryButton
           }
-        } else if session.rows.isEmpty {
+        } else if rows.isEmpty && session.historyCursor == nil {
           if let error = session.loadError {
             loadFailedTranscript(error)
           } else {
             emptyTranscript
           }
         }
-        let window = TranscriptWindow.shown(visibleRows, limit: rowLimit)
-        if window.hidden > 0 {
-          Button("Show earlier messages") {
-            var change = Transaction()
-            change.disablesAnimations = true
-            withTransaction(change) { rowLimit += TranscriptWindow.step }
+        let window = TranscriptWindow.shown(rows, limit: rowLimit)
+        if window.hidden > 0 || session.historyCursor != nil {
+          EarlierMessagesButton(session: session, hidden: window.hidden) {
+            readerMoved = false
+            isNearBottom = false
+            earlier = EarlierRequest(generation: session.historyGeneration, detail: model.timelineDetail(for: target), hidden: window.hidden)
+            rowLimit += TranscriptWindow.step
           }
-          .font(.weave(.callout))
-          .foregroundStyle(Color.weave.muted)
-          .buttonStyle(.plain)
-          .frame(maxWidth: .infinity, minHeight: WeaveSize.minTap)
-          .contentShape(Rectangle())
-          .accessibilityHint("\(window.hidden) earlier messages")
-          .accessibilityIdentifier("chat.showEarlier")
         }
         ForEach(window.rows) { row in
           TranscriptRowView(
@@ -267,7 +279,7 @@ private struct ChatScreen: View {
           )
           .id(row.id)
         }
-        if showsTyping {
+        if typing {
           TypingIndicator()
             .padding(.leading, WeaveSpacing.contentInset - WeaveSpacing.gutter)
             .id(Self.typingId)
@@ -283,7 +295,23 @@ private struct ChatScreen: View {
       .padding(.bottom, WeaveSpacing.s4)
     }
     .scrollPosition($position)
-    .defaultScrollAnchor(session.rows.isEmpty ? .top : .bottom)
+    .onScrollPhaseChange { _, phase in
+      if phase == .interacting { readerMoved = true }
+    }
+    .onChange(of: model.timelineDetail(for: target)) {
+      earlier = nil
+      rowLimit = TranscriptWindow.step
+    }
+    .task(id: load) {
+      guard load.shouldStart(after: startedLoad) else { return }
+      startedLoad = load
+      await load.run(session: session, engine: model.engine, rows: { visibleRows }) { id in
+        guard !Task.isCancelled, !readerMoved else { return }
+        rowLimit = TranscriptWindow.limit(revealing: id, in: visibleRows, current: rowLimit)
+        position.scrollTo(id: id, anchor: .top)
+      }
+    }
+    .defaultScrollAnchor(rows.isEmpty ? .top : .bottom)
     .scrollDismissesKeyboard(.interactively)
     // A tap on the conversation puts the keyboard away, even when there is
     // too little to scroll.
@@ -303,9 +331,9 @@ private struct ChatScreen: View {
       // The thread's model changed: a sent model is now either applied or overruled.
       router.sentModels[target] = nil
     }
-    .onChange(of: tailSignature) {
+    .onChange(of: TranscriptTail.signature(rows, showsTyping: typing)) {
       guard isNearBottom else { return }
-      withAnimation(.easeOut(duration: 0.2)) { position.scrollTo(edge: .bottom) }
+      withTransaction(TranscriptTail.follow) { position.scrollTo(edge: .bottom) }
     }
   }
 
@@ -391,7 +419,7 @@ private struct ChatScreen: View {
         transcriptPlaceholder(
           title: machine.recoveryTitle,
           message: target.projectRef != nil && machine.canRetryConnection && !machine.needsSignIn && machine.teamRulesRefusal == nil && !machine.isRefusingSignIns ? asleepMessage : machine.recoveryMessage,
-          actionTitle: model.connect != nil && (!machine.viaConnect || machine.needsSignIn) ? "SpecWithCode Connect" : machine.canRetryConnection ? "Reconnect" : nil,
+          actionTitle: model.connect != nil && (!machine.viaConnect || machine.needsSignIn) ? "Persi" : machine.canRetryConnection ? "Reconnect" : nil,
           action: model.connect != nil && (!machine.viaConnect || machine.needsSignIn)
             ? { router.sheet = .globalSettings }
             : machine.canRetryConnection ? { model.engine.reconnect(machineId: machineId) } : nil
@@ -488,7 +516,7 @@ private struct ChatScreen: View {
     .padding(.top, WeaveSpacing.s2)
   }
 
-  /// "Open SpecWithCode on m1 and type this code:" over the code, which copies on tap.
+  /// "Open Persi on m1 and type this code:" over the code, which copies on tap.
   private func approvalRow(_ machine: MachineSummary, code: String) -> some View {
     VStack(spacing: WeaveSpacing.s1) {
       Text(machine.approvalInstruction)
@@ -580,24 +608,10 @@ private struct ChatScreen: View {
 
   /// Typing dots while a run is active and no reply is streaming yet; never
   /// over a transcript cached mid-run.
-  private var showsTyping: Bool {
+  private func showsTyping(in rows: [TranscriptRow]) -> Bool {
     guard session.showsRunning else { return false }
-    if case let .assistant(_, streaming) = session.rows.last?.kind, streaming { return false }
+    if case let .assistant(_, streaming) = rows.last?.kind, streaming { return false }
     return true
-  }
-
-  /// Changes whenever the bottom of the transcript changes.
-  private var tailSignature: String {
-    var length = 0
-    if let last = session.rows.last {
-      switch last.kind {
-      case let .assistant(markdown, _): length = markdown.count
-      case let .reasoning(text, _, _): length = text.count
-      case let .plan(steps): length = steps.filter { $0.status == .completed }.count
-      default: length = 0
-      }
-    }
-    return "\(session.rows.count)-\(session.rows.last?.id ?? "")-\(length)-\(showsTyping)"
   }
 
   // MARK: Header
@@ -607,10 +621,6 @@ private struct ChatScreen: View {
       ColumnHeader {
         ColumnActions()
       } modeTrailing: {
-        if case let .project(project) = target, OrchestratorSwitcher.choices(model.project(project)?.members ?? [], current: project).count > 1 {
-          OrchestratorSwitcher(current: project)
-            .weaveGlass(in: Capsule(), interactive: true)
-        }
         if session.showsMachineOffline {
           WeaveIconButton("laptopcomputer", label: "Connection options") {
             nav.push(.machine(target.environmentId))
@@ -619,7 +629,7 @@ private struct ChatScreen: View {
         }
         switch target {
         case let .aide(ref), let .project(ref):
-          ChatShowMenuButton(target: target)
+          ChatShowMenuButton(target: target) { showingPersonalContinuation = true }
             .weaveGlass(in: Capsule(), interactive: true)
           WeaveIconButton("gearshape", label: "Project settings") { router.sheet = .projectSettings(LinkedProjectState.settingsTarget(ref, in: model)) }
             .accessibilityIdentifier("column.project-settings")
@@ -654,7 +664,7 @@ private struct ChatScreen: View {
       } else if !isBesideCoordinator, target.threadRef != nil, let coordinator = router.besideCoordinator(in: model) {
         // The coordinator stays in the column; this returns the screen to its threads.
         Button {
-          withAnimation(.snappy) { router.open(coordinator) }
+          withAnimation(.snappy) { router.openExact(coordinator) }
         } label: {
           Label("Threads", systemImage: "chevron.left")
             .font(.weave(.callout, weight: .semibold))
@@ -673,7 +683,7 @@ private struct ChatScreen: View {
     } trailing: {
       if session.showsMachineOffline && target.threadRef == nil {
         HStack(spacing: WeaveSpacing.s2) {
-          ChatShowMenuButton(target: target)
+          ChatShowMenuButton(target: target) { showingPersonalContinuation = true }
             .weaveGlass(in: Capsule(), interactive: true)
           WeaveIconButton("laptopcomputer", label: "Connection options") {
             nav.push(.machine(target.environmentId))
@@ -686,25 +696,8 @@ private struct ChatScreen: View {
           let needsYou = model.threads(in: project).contains { $0.needsAttention }
           // The personal assistant says topics; a project says threads.
           let listName = model.project(project)?.kind == .personal ? "Topics" : "Threads"
-          // One glass capsule: the machine this coordinator runs on, a
-          // hairline, the project's threads, which the list beside it
-          // already shows on a wide screen, then Show, since a coordinator
-          // has no thread menu to hold it.
-          let switches: Bool = {
-            guard case .project = target else { return false }
-            return OrchestratorSwitcher.choices(model.project(project)?.members ?? [], current: project).count > 1
-          }()
           let showsThreads = !threadsOnScreen(project)
           HStack(spacing: 0) {
-            if switches {
-              OrchestratorSwitcher(current: project)
-              if showsThreads {
-                Rectangle()
-                  .fill(Color.weave.line)
-                  .frame(width: WeaveSize.hairline, height: 20)
-                  .accessibilityHidden(true)
-              }
-            }
             if showsThreads {
               Button {
                 showThreads(of: project)
@@ -721,13 +714,13 @@ private struct ChatScreen: View {
               .accessibilityLabel(listName)
               .accessibilityIdentifier("chat.threads")
             }
-            if switches || showsThreads {
+            if showsThreads {
               Rectangle()
                 .fill(Color.weave.line)
                 .frame(width: WeaveSize.hairline, height: 20)
                 .accessibilityHidden(true)
             }
-            ChatShowMenuButton(target: target)
+            ChatShowMenuButton(target: target) { showingPersonalContinuation = true }
           }
           .weaveGlass(in: Capsule(), interactive: true)
         case let .thread(thread):
@@ -803,7 +796,7 @@ private struct ChatScreen: View {
         hint: "Opens project settings",
         action: { router.sheet = .projectSettings(LinkedProjectState.settingsTarget(ref, in: model)) }
       ) {
-        ProjectAvatar(icon: project?.icon.avatarIcon ?? .none, title: project?.title ?? session.title, size: WeaveSize.titleTile)
+        ProjectAvatar(icon: project?.avatarIcon ?? .none, title: project?.title ?? session.title, size: WeaveSize.titleTile)
       }
     case let .thread(ref):
       let coordinator = router.coordinator(returningFrom: ref, in: model)
@@ -840,38 +833,16 @@ private struct ChatScreen: View {
 
   @ViewBuilder private func threadControlButtons(_ ref: ThreadRef) -> some View {
     let summary = model.thread(ref)
-    let machine = model.machine(ref.environmentId)
-    let status = machine?.status.weaveStatus ?? (session.machineOnline ? .online : .offline)
-    let name = machine?.displayName ?? session.machineLabel
+    let personal = summary?.projectRef.flatMap({ model.project($0) })?.kind == .personal
     deviceButton(ref)
-    Button {
-      nav.push(.machine(ref.environmentId))
-    } label: {
-      // The name says which machine runs the thread; the glyph joins it only where the header
-      // has room. In the narrow status rail the name shrinks to fit the rail's width.
-      MachineBadge(
-        status: status,
-        label: name.isEmpty ? nil : name,
-        size: 17,
-        showsIcon: !usesRail && layoutClass >= .large,
-        lineLimit: 1
-      )
-      .minimumScaleFactor(usesRail ? 0.6 : 1)
-      .frame(maxWidth: usesRail ? WeaveSize.minTap - 4 : WeaveSize.machineNameMaxWidth)
-      .padding(.horizontal, usesRail || name.isEmpty ? 0 : WeaveSpacing.s2)
-      .frame(minWidth: WeaveSize.minTap, minHeight: WeaveSize.minTap)
-      .contentShape(Rectangle())
+    ThreadMachineControl(ref: ref, session: session, usesRail: usesRail, personal: personal) {
+      showingPersonalContinuation = true
     }
-    .buttonStyle(PressableStyle())
-    .accessibilityLabel(session.machineOnline ? "\(session.machineLabel), \(status.label)" : "Connection options")
-    .accessibilityHint("Shows the machine")
-    .accessibilityIdentifier(session.machineOnline ? "chat.machine" : "chat.connection-options")
-
     ThreadActionsMenu(
       thread: ref,
       isPinned: summary?.isPinned ?? false,
       isResolved: summary?.isResolved ?? false,
-      offersHandoff: summary?.projectRef.flatMap({ model.project($0) })?.kind != .personal
+      offersHandoff: !personal
     ) { threadMenuAction($0, on: ref) }
     .equatable()
   }
@@ -912,6 +883,7 @@ private struct ChatScreen: View {
   private func threadMenuAction(_ action: ThreadMenuAction, on ref: ThreadRef) {
     switch action {
     case .handoff: showingHandoff = true
+    case .continuePersonal: showingPersonalContinuation = true
     case .copyId:
       WeaveClipboard.copy(ref.threadId)
       router.toast = WeaveToastMessage("Copied", kind: .pass, systemImage: "doc.on.doc")
@@ -934,7 +906,8 @@ private struct ChatScreen: View {
   private var workingAgents: Int {
     switch target {
     case let .aide(project), let .project(project):
-      return model.threads(in: project).count { $0.activity == .working }
+      // "N agents working" tells working from not only: waiting counts.
+      return model.threads(in: project).count(where: \.countsAsWorking)
     case .thread:
       return session.rows.count(where: \.isRunningSubagent)
     }
@@ -978,20 +951,22 @@ private struct ChatScreen: View {
       }
       // Only a worker thread with a bound SpecWeave increment shows it; a
       // coordinator or Persi chat never does.
-      if !(isShort && composerFocused), increment != nil || session.plan != nil || showsModelOptions {
+      if target.projectRef != nil || (!(isShort && composerFocused) && (increment != nil || session.plan != nil || showsModelOptions)) {
         HStack {
           if let increment {
             TaskProgressPill(settled: increment.settledCount, total: increment.tasks.count) { showingIncrement = true }
               .accessibilityIdentifier("chat.increment")
               .transition(.opacity.combined(with: .scale(scale: 0.9)))
           }
-          if showsModelOptions {
+          if target.projectRef != nil {
+            CoordinatorButton(session: session) { showingModelPicker = true }
+          } else if showsModelOptions {
             ModelOptionsMenu(
-              model: session.coordinatorModel ?? chosenModelName ?? "Model",
+              model: chosenModelName ?? "Model",
               brand: chosenBrand,
               traits: chosenTraits,
               runtimeMode: threadSummary?.runtimeMode,
-              canChooseModel: session.canEditCoordinatorModel || canChooseModel,
+              canChooseModel: canChooseModel,
               hasPendingChanges: !(router.optionDrafts[target] ?? []).isEmpty || router.modelDrafts[target] != nil,
               hasPendingModel: router.modelDrafts[target] != nil,
               onSet: setOption,
@@ -1052,15 +1027,24 @@ private struct ChatScreen: View {
         onMic: { dictation.toggle(language: dictationLanguage, draft: draft, cursor: DictationText.cursor(composerSelection, in: draft.wrappedValue)) },
         isDictating: dictation.isActive,
         onAcceptSuggestion: { draft.wrappedValue = $0 }
-      )
+      ).talkControl(isTalking: VoiceTalk.shared.isRunning, action: model.aideEnabled ? { dictation.stop(); Task { await VoiceTalk.shared.talk(model: model) } } : nil)
       .attachmentControl {
         WeaveIconButton("plus", label: "Attach", style: .sunken, size: WeaveSize.innerControl) {
           choosingAttachment = true
         }
-        .attachmentPickers(isChoosing: $choosingAttachment, onLoading: { loading in
+        .attachmentPickers(isChoosing: $choosingAttachment, memo: memoAction, onLoading: { loading in
           if loading { router.beginPhotoBatch(for: target) }
           else { router.finishPhotoBatch(for: target) }
         }) { addPhotos($0, failed: $1) }
+        #if os(iOS)
+        .sheet(isPresented: $showingMemo) {
+          if let engine = model.engine as? LiveEngine {
+            RecordedMemo(engine: engine, target: target) { words in
+              draft.wrappedValue += (draft.wrappedValue.isEmpty ? "" : "\n") + words
+            }
+          }
+        }
+        #endif
       }
     }
     .frame(maxWidth: WeaveSize.readableColumn)
@@ -1146,7 +1130,16 @@ private struct ChatScreen: View {
     if session.isStale {
       return ConnectionNotice(message: "Showing saved messages. Live updates resume when \(label) reconnects.", kind: .info, action: nil)
     }
+    return router.aideStandInLine(for: target, in: model).map { ConnectionNotice(message: $0, kind: .info, action: nil) }
+  }
+
+  private var memoAction: (() -> Void)? {
+    #if os(iOS)
+    guard model.engine is LiveEngine else { return nil }
+    return { dictation.stop(); showingMemo = true }
+    #else
     return nil
+    #endif
   }
 
   private var draft: Binding<String> {
@@ -1176,7 +1169,7 @@ private struct ChatScreen: View {
   private func openThreadLink(_ url: URL, in row: TranscriptRow) {
     let markdown: String? = switch row.kind {
     case let .user(text, _, _): text
-    case let .assistant(text, _): text
+    case let .assistant(text, _), let .notice(text): text
     default: nil
     }
     openThreadLink(url, markdown: markdown)
@@ -1248,7 +1241,6 @@ private struct ChatScreen: View {
   }
 
   private var showsModelOptions: Bool {
-    if target.projectRef != nil { return session.machineOnline && session.canEditCoordinatorModel && !savingModel }
     guard let thread = threadSummary, session.sendBlockedReason == nil else { return false }
     return thread.traits?.isEmpty == false || thread.runtimeMode != nil || canChooseModel
   }
@@ -1376,6 +1368,7 @@ private struct ChatScreen: View {
     let text = original.trimmingCharacters(in: .whitespacesAndNewlines)
     let images = pendingImages
     guard !text.isEmpty || !images.isEmpty else { return }
+    router.beginSend(target)
     router.drafts[target] = ""
     router.attachmentDrafts[target] = nil
     let chosen = router.optionDrafts[target] ?? []
@@ -1400,9 +1393,10 @@ private struct ChatScreen: View {
     let sendId = UUID()
     router.lastSendIds[target] = sendId
     session.lastError = nil
-    isNearBottom = true
+    isNearBottom = TranscriptTail.followsSend(nearBottom: isNearBottom, composerFocused: composerFocused)
     let target = target
     Task {
+      defer { router.endSend(target) }
       do {
         try await model.engine.send(text, images: images, modelSelection: selection, to: target)
       } catch {

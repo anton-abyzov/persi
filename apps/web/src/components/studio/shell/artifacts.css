@@ -61,16 +61,13 @@
   background: var(--border);
 }
 
-/* The header button drops its word where the Overview toggle drops its own. */
-@container sws-topbar (max-width: 480px) {
-  .sws-top-actions .sws-artifacts-button > span:not(.sws-count) {
-    display: none;
-  }
+/* The coordinator's top bar measures its row (CoordinatorTopBar.tsx): from its second fold
+   level this is the icon alone, and the tooltip and accessible name keep the count. */
+.sws-top-actions .sws-artifacts-button > span {
+  display: inline-flex;
 }
-@media (max-width: 760px) {
-  .sws-top-actions .sws-artifacts-button > span:not(.sws-count) {
-    display: none;
-  }
+.sws-topbar[data-fold~="2"] .sws-artifacts-button > span {
+  display: none;
 }
 
 /* One colour per type, shared by the tiles, the chips, the cards and the viewer's badge, so a
@@ -399,6 +396,15 @@
 .sws-artifact-foot {
   align-items: center;
   gap: 6px;
+}
+/* A card's owning project shrinks before its title does. */
+.sws-artifact-foot .sws-artifact-project {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 40%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .sws-artifact-open .sws-artifact-thumb {
   transition:

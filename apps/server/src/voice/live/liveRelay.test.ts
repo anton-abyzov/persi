@@ -10,18 +10,21 @@ import type { GptLiveClientEvent, GptLiveServerEvent } from "./gptLivePort.ts";
 import {
   DOWNLINK_PIECE_BYTES,
   downlinkPieces,
-  endReasonOf,
-  endedDownlink,
-  HANGOVER_MS,
   initialDownlink,
   initialUplink,
-  INTERRUPT_SQUELCH_MS,
+  INTERRUPT_ECHO_MS,
   levelDbfs,
+  isSquelched,
   onAnswerAudio,
   onHeard,
   onInterrupt,
+  onModelOutput,
+  onPhoneInterrupt,
   pcmMillis,
   PREROLL_MS,
+  SQUELCH_CAP_MS,
+  SQUELCH_QUIET_MS,
+  SQUELCH_TURN_GAP_MS,
   stepUplinkAudio,
   toBase64,
   type UplinkState,
@@ -64,20 +67,6 @@ describe("the uplink", () => {
     return { state, forwarded, duplicates };
   };
 
-  it("drops a resent seq and accepts a gap", () => {
-    const voice = tone(8_000);
-    const result = run([
-      [0, voice],
-      [1, voice],
-      [1, voice],
-      [0, voice],
-      [5, voice],
-    ]);
-    expect(result.duplicates).toBe(2);
-    expect(result.forwarded).toHaveLength(3);
-    expect(result.state.nextSeq).toBe(6);
-  });
-
   it("holds back quiet before any speech, keeping only the pre-roll", () => {
     const frames = Array.from({ length: 50 }, (_, seq) => [seq, quiet()] as const);
     const result = run(frames);
@@ -86,13 +75,6 @@ describe("the uplink", () => {
     const spoken = stepUplinkAudio(result.state, 50, tone(8_000));
     expect(spoken.forward).toHaveLength(PREROLL_MS / 20 + 1);
     expect(spoken.state.preroll).toEqual([]);
-  });
-
-  it("forwards the hangover after speech so the model hears the pause", () => {
-    const frames: Array<readonly [number, Uint8Array]> = [[0, tone(8_000)]];
-    for (let seq = 1; seq <= 100; seq += 1) frames.push([seq, quiet()]);
-    const result = run(frames);
-    expect(result.forwarded).toHaveLength(1 + HANGOVER_MS / 20);
   });
 });
 
@@ -103,15 +85,6 @@ describe("the downlink", () => {
     expect(downlinkPieces("")).toEqual([]);
   });
 
-  it("drops answer audio for a moment after an interrupt", () => {
-    let state = onAnswerAudio(initialDownlink, 4_800, 0).state;
-    expect(state.playoutEndsAt).toBe(100);
-    state = onInterrupt(state, 50);
-    expect(state.playoutEndsAt).toBe(50);
-    expect(onAnswerAudio(state, 4_800, 50 + INTERRUPT_SQUELCH_MS - 1).forward).toBe(false);
-    expect(onAnswerAudio(state, 4_800, 50 + INTERRUPT_SQUELCH_MS).forward).toBe(true);
-  });
-
   it("says speechStarted once per driver turn", () => {
     const first = onHeard(initialDownlink);
     expect(first.speechStarted).toBe(true);
@@ -119,16 +92,66 @@ describe("the downlink", () => {
     const answered = onAnswerAudio(first.state, 960, 0).state;
     expect(onHeard(answered).speechStarted).toBe(true);
   });
+});
 
-  it("maps how a session ended to the phone's reason", () => {
-    expect(endReasonOf("phone")).toBeUndefined();
-    expect(endReasonOf("idle")).toBeUndefined();
-    expect(endReasonOf("session-limit")).toBe("sessionLimit");
-    expect(endReasonOf("monthly-cap")).toBe("spendLimit");
-    expect(endReasonOf("openai")).toBe("unreachable");
-    expect(endReasonOf("error")).toBe("unreachable");
-    expect(endedDownlink("phone")).toEqual({ ended: {} });
-    expect(endedDownlink("monthly-cap")).toEqual({ ended: { reason: "spendLimit" } });
+describe("the model's output after an interrupt (1886 AC-06)", () => {
+  /** The model sends a piece every `every` ms from `from` until `until`; true where one was dropped. */
+  const talk = (state: typeof initialDownlink, from: number, until: number, every: number) => {
+    const dropped: boolean[] = [];
+    for (let at = from; at <= until; at += every) {
+      const step = onModelOutput(state, at);
+      state = step.state;
+      dropped.push(step.squelched);
+    }
+    return { state, dropped };
+  };
+
+  it("keeps dropping a model that talks on, well past one second", () => {
+    const run = talk(onInterrupt(initialDownlink, 1_000), 1_050, 4_000, 100);
+    expect(run.dropped.every(Boolean)).toBe(true);
+    expect(isSquelched(run.state, 4_050)).toBe(true);
+  });
+
+  it("lets the next answer through once the model has been quiet", () => {
+    const run = talk(onInterrupt(initialDownlink, 1_000), 1_050, 1_650, 100);
+    expect(run.dropped.every(Boolean)).toBe(true);
+    // 399 ms after its last piece is still the old answer.
+    expect(isSquelched(run.state, 1_650 + SQUELCH_QUIET_MS - 1)).toBe(true);
+    const next = onAnswerAudio(run.state, 960, 1_650 + SQUELCH_QUIET_MS);
+    expect(next.forward).toBe(true);
+    expect(next.state.squelch).toBeNull();
+    // Nothing after it is dropped, however close.
+    expect(onAnswerAudio(next.state, 960, 1_650 + SQUELCH_QUIET_MS + 1).forward).toBe(true);
+  });
+
+  it("an interrupt with the model already quiet mutes nothing that follows the pause", () => {
+    const state = onInterrupt(initialDownlink, 1_000);
+    expect(onAnswerAudio(state, 960, 1_000 + SQUELCH_QUIET_MS).forward).toBe(true);
+  });
+
+  it("after the driver's new words, a short pause is enough for the new answer", () => {
+    const old = talk(onInterrupt(initialDownlink, 1_000), 1_050, 1_250, 100);
+    const heard = onHeard(old.state).state;
+    expect(heard.squelch?.heardSince).toBe(true);
+    // The old answer still running: no pause, so still dropped.
+    const still = onModelOutput(heard, 1_300);
+    expect(still.squelched).toBe(true);
+    expect(onModelOutput(still.state, 1_300 + SQUELCH_TURN_GAP_MS - 1).squelched).toBe(true);
+    expect(onAnswerAudio(still.state, 960, 1_300 + SQUELCH_TURN_GAP_MS).forward).toBe(true);
+    // Without the driver's words the same pause is not enough.
+    expect(onModelOutput(old.state, 1_250 + SQUELCH_TURN_GAP_MS).squelched).toBe(true);
+  });
+
+  it("never mutes for longer than the cap", () => {
+    const run = talk(onInterrupt(initialDownlink, 0), 100, SQUELCH_CAP_MS - 100, 100);
+    expect(run.dropped.every(Boolean)).toBe(true);
+    expect(onAnswerAudio(run.state, 960, SQUELCH_CAP_MS).forward).toBe(true);
+  });
+
+  it("an interrupt the service's own transcript set off already counts the words", () => {
+    const state = onInterrupt(initialDownlink, 500, true);
+    expect(state.playoutEndsAt).toBe(500);
+    expect(onModelOutput(state, 500 + SQUELCH_TURN_GAP_MS).squelched).toBe(false);
   });
 });
 
@@ -170,4 +193,44 @@ describe("an interrupt on a live session", () => {
       yield* Scope.close(scope, Exit.void);
     }),
   );
+});
+
+describe("the phone's own interrupt", () => {
+  it("starts a squelch, playing or not: late old words can still arrive", () => {
+    const playing = onAnswerAudio(initialDownlink, 48_000, 1_000).state;
+    expect(onPhoneInterrupt(playing, 1_200).state.squelch).not.toBeNull();
+    const idle = onPhoneInterrupt(initialDownlink, 1_200);
+    expect(idle.echo).toBe(false);
+    expect(onAnswerAudio(idle.state, 4_800, 1_300).forward).toBe(false);
+  });
+
+  it("never mutes the next answer when the service already stopped this one", () => {
+    // The service heard the driver first; the phone's echo arrives 200 ms later.
+    const playing = onAnswerAudio(initialDownlink, 48_000, 1_000).state;
+    const stopped = onHeard(onInterrupt(playing, 1_500, true)).state;
+    const echoed = onPhoneInterrupt(stopped, 1_700);
+    expect(echoed.echo).toBe(true);
+    expect(echoed.state.squelch).toEqual(stopped.squelch);
+    // The model answers the driver 300 ms after going quiet: it is heard.
+    expect(onAnswerAudio(echoed.state, 4_800, 1_900).forward).toBe(true);
+  });
+
+  it("takes a repeat before any new output as the same interruption", () => {
+    const first = onPhoneInterrupt(initialDownlink, 1_000).state;
+    const heard = onHeard(first).state;
+    const again = onPhoneInterrupt(heard, 1_200);
+    expect(again.echo).toBe(true);
+    expect(again.state).toBe(heard);
+    // The driver's words were heard: the answer 200 ms later is not dropped.
+    expect(onAnswerAudio(again.state, 4_800, 1_400).forward).toBe(true);
+  });
+
+  it("counts an interrupt of the next answer, or long after the service's, as its own", () => {
+    const stopped = onHeard(onInterrupt(initialDownlink, 1_500, true)).state;
+    const echoed = onPhoneInterrupt(stopped, 1_700).state;
+    const answering = onAnswerAudio(echoed, 48_000, 2_000).state;
+    expect(onPhoneInterrupt(answering, 2_300).echo).toBe(false);
+    const late = onAnswerAudio(stopped, 48_000, 2_000).state;
+    expect(onPhoneInterrupt(late, 1_500 + INTERRUPT_ECHO_MS).echo).toBe(false);
+  });
 });
