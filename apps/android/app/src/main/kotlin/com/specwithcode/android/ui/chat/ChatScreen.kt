@@ -42,6 +42,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.automirrored.outlined.Chat
+import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MoreVert
@@ -434,6 +436,8 @@ fun ChatScreen(
                         avatar = if (viewModel.target is ChatTarget.Thread) null else ({ ChatTitleAvatar(avatarProject, chat.title) }),
                         title = chat.title,
                         line = kindLine?.text ?: chat.subtitle,
+                        shortLine = kindLine?.shortText,
+                        lineKind = kindLine?.kind,
                         isThread = viewModel.target is ChatTarget.Thread,
                         onTitle = if (viewModel.target is ChatTarget.Thread) {
                             if (thread != null) ({ sheet = ChatSheet.Info }) else null
@@ -699,18 +703,20 @@ private fun ChatTitle(
     avatar: (@Composable () -> Unit)?,
     title: String,
     line: String,
+    shortLine: String?,
+    lineKind: ChatKindLine.Kind?,
     isThread: Boolean,
     onTitle: (() -> Unit)?,
     lineHint: String?,
     onLine: (() -> Unit)?,
 ) {
     if (avatar == null) {
-        ChatTitleText(title, line, isThread, onTitle, lineHint, onLine)
+        ChatTitleText(title, line, shortLine, lineKind, isThread, onTitle, lineHint, onLine)
         return
     }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(WeaveSpacing.s2)) {
         avatar()
-        ChatTitleText(title, line, isThread, onTitle, lineHint, onLine)
+        ChatTitleText(title, line, shortLine, lineKind, isThread, onTitle, lineHint, onLine)
     }
 }
 
@@ -725,6 +731,8 @@ private fun ChatTitleAvatar(project: ProjectSummary?, title: String) {
 private fun ChatTitleText(
     title: String,
     line: String,
+    shortLine: String?,
+    lineKind: ChatKindLine.Kind?,
     isThread: Boolean,
     onTitle: (() -> Unit)?,
     lineHint: String?,
@@ -745,16 +753,39 @@ private fun ChatTitleText(
                 .testTag("chat.title"),
         )
         if (line.isNotEmpty()) {
-            Text(
-                line,
-                style = MaterialTheme.typography.bodySmall,
-                color = if (onLine != null) Weave.colors.iris else Weave.colors.muted,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+            val tint = if (onLine != null) Weave.colors.iris else Weave.colors.muted
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
                 modifier = Modifier
                     .then(if (onLine != null) Modifier.clickable(role = Role.Button, onClickLabel = lineHint, onClick = onLine) else Modifier)
+                    .semantics(mergeDescendants = true) {}
                     .testTag("chat.kind"),
-            )
+            ) {
+                // The kind's glyph, as the iPhone's title capsule draws it; the words say the same.
+                if (lineKind != null) {
+                    Icon(
+                        if (lineKind == ChatKindLine.Kind.Coordinator) Icons.Filled.Hub else Icons.AutoMirrored.Outlined.Chat,
+                        contentDescription = null,
+                        tint = tint,
+                        modifier = Modifier.size(12.dp).testTag("chat.kind.glyph"),
+                    )
+                }
+                // The full line when it fits, else the short one, which truncates last.
+                val style = MaterialTheme.typography.bodySmall
+                androidx.compose.foundation.layout.BoxWithConstraints {
+                    val measurer = androidx.compose.ui.text.rememberTextMeasurer()
+                    val fits = shortLine == null || shortLine == line ||
+                        measurer.measure(line, style, maxLines = 1, softWrap = false).size.width <= constraints.maxWidth
+                    Text(
+                        if (fits) line else shortLine.orEmpty(),
+                        style = style,
+                        color = tint,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
         }
     }
 }

@@ -326,6 +326,14 @@ fun AppNavHost(app: AppViewModel, versionName: String, versionCode: Int, onPushP
                         // thread stays. With no thread open the column holds the root chat, so
                         // the pick replaces it, as on the iPhone.
                         links = chatLinks(target, beside = navPlace.current is ChatTarget.Thread),
+                        // The title opens the project's settings, and "Connection options" the machine, as in the main chat.
+                        onOpenProjectSettings = ((target as? ChatTarget.Project)?.project ?: (target as? ChatTarget.Aide)?.project)?.let { project ->
+                            {
+                                val opened = LinkedProjectState.settingsTarget(project, model.engine, state)
+                                nav.navigate(ProjectSettingsRoute(opened.environmentId, opened.projectId))
+                            }
+                        },
+                        onConnectionOptions = { nav.navigate(MachineRoute(target.environmentId)) },
                         inColumn = true,
                         threadBeside = navPlace.current is ChatTarget.Thread,
                     )

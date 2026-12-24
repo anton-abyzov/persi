@@ -149,6 +149,23 @@ class ChatComposerRulesTest {
         assertNull(ChatKindLine.make(ChatTarget.Aide(project), "M4", null, null, null))
     }
 
+    /** As the iPhone's `ChatKindLine`: a glyph by kind, and a short form that leads with the project. */
+    @Test fun theKindLineHasAGlyphAndAShortForm() {
+        val project = ProjectRef(studio, "specweave")
+        val coordinator = ChatKindLine.make(ChatTarget.Project(project), "M4", null, null, null)!!
+        assertEquals(ChatKindLine.Kind.Coordinator, coordinator.kind)
+        assertEquals("Coordinator · M4", coordinator.shortText)
+        val code = ChatKindLine.make(ChatTarget.Thread(release), "M4", "specweave", project, ProjectKind.Code)!!
+        assertEquals(ChatKindLine.Kind.Thread, code.kind)
+        assertEquals("Thread in specweave", code.text)
+        assertEquals("In specweave", code.shortText)
+        val personal = ChatKindLine.make(ChatTarget.Thread(release), "M4", "Persi", project, ProjectKind.Personal)!!
+        assertEquals("In Persi · M4", personal.shortText)
+        val orphan = ChatKindLine.make(ChatTarget.Thread(release), "M4", null, null, null)!!
+        assertEquals(ChatKindLine.Kind.Thread, orphan.kind)
+        assertEquals("Thread", orphan.shortText)
+    }
+
     private class FakeSpeech : SpeechEngine {
         var stopped = false
         override suspend fun start(language: String, onEvent: (SpeechEvent) -> Unit) = Unit
