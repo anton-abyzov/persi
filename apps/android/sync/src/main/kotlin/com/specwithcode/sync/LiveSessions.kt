@@ -437,6 +437,12 @@ internal class SessionHub(private val engine: LiveEngine) {
         controller.sync.begin(threadId, awaitsMarker = marker)
         render(controller)
         if (!held) seedThread(controller, entry, threadId)
+        // The config may have landed while the snapshot loaded.
+        val latest = entry.config?.threadResumeCompletionMarker == true
+        if (latest != marker) {
+            marker = latest
+            if (!marker) controller.sync.begin(threadId, awaitsMarker = false)
+        }
         var failures = 0
         // Streams that ended without a typed failure; reset only once a stream synchronizes, so a
         // server that keeps ending it at once backs off, as on iPhone.
