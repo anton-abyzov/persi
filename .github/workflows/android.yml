@@ -224,8 +224,33 @@ jobs:
       - name: TEMP diagnostics sampler
         working-directory: .
         run: |
-          mkdir -p "$RUNNER_TEMP/diag"
-          nohup bash -c 'while true; do echo "=== $(date -u +%T.%N)"; cat /proc/loadavg; free -m; ps -eo pid,rss,vsz,pcpu,comm --sort=-rss | head -8; df -h / | tail -1; sleep 1; done' > "$RUNNER_TEMP/diag/host-samples.txt" 2>&1 &
+          D="$RUNNER_TEMP/diag"; mkdir -p "$D"
+          (sudo apt-get install -y -qq gdb elfutils >/dev/null 2>&1; echo "gdb: $(command -v gdb)" > "$D/tools.txt") &
+          cat > "$D/watch.sh" <<'SH'
+          #!/usr/bin/env bash
+          D=$1; ADB=/usr/local/lib/android/sdk/platform-tools/adb
+          seen=0; bad=0; dumped=0; lc=0
+          while true; do
+            pid=$(pgrep -f qemu-system-x86_64 | head -1)
+            { echo "=== $(date -u +%T.%N) pid=$pid"; cat /proc/loadavg; free -m | sed -n 2p
+              [ -n "$pid" ] && top -H -b -n 1 -d 0.5 -p "$pid" | sed -n '7,22p'; } >> "$D/host-samples.txt" 2>&1
+            st=$($ADB -s emulator-5554 get-state 2>&1)
+            echo "$(date -u +%T) adb=$st" >> "$D/adb-state.txt"
+            if [ "$st" = device ]; then
+              seen=1; bad=0
+              if [ $lc = 0 ]; then nohup $ADB -s emulator-5554 logcat -v threadtime -b main,system,crash,events > "$D/logcat-all.txt" 2>&1 & lc=1; fi
+            elif [ $seen = 1 ] && [ -n "$pid" ]; then bad=$((bad+1)); fi
+            if [ $bad -ge 3 ] && [ $dumped = 0 ] && [ -n "$pid" ]; then
+              dumped=1
+              { for t in /proc/$pid/task/*; do echo "--- $(basename $t) $(cat $t/comm) state=$(awk '{print $3}' $t/stat) wchan=$(cat $t/wchan)"; sudo cat $t/stack; done; } > "$D/qemu-threads.txt" 2>&1
+              sudo gdb -p "$pid" -batch -ex "set pagination off" -ex "thread apply all bt 25" > "$D/qemu-gdb.txt" 2>&1
+              sudo eu-stack -p "$pid" > "$D/qemu-eustack.txt" 2>&1
+              echo "dumped at $(date -u +%T)" >> "$D/adb-state.txt"
+            fi
+            sleep 1
+          done
+          SH
+          nohup bash "$D/watch.sh" "$D" > "$D/watch.out" 2>&1 &
           echo started
 
       - name: Run smoke test
@@ -252,7 +277,10 @@ jobs:
         run: |
           D=apps/android/app/build/outputs/androidTest-results/diag
           mkdir -p "$D"
-          cp "$RUNNER_TEMP/diag/host-samples.txt" "$D/" || true
+          sleep 20
+          cp "$RUNNER_TEMP"/diag/*.txt "$RUNNER_TEMP"/diag/watch.out "$D/" || true
+          sudo tar czf "$D/emu-crash.tgz" /tmp/android-runner/emu-crash-* 2>/dev/null || true
+          sudo chmod -R a+r "$D" || true
           sudo dmesg -T | tail -300 > "$D/dmesg.txt" || true
           ls -la /tmp/android-runner/ > "$D/runner-tmp.txt" 2>&1 || true
           ls -laR ~/.android/ 2>/dev/null | head -200 > "$D/android-home.txt" || true
