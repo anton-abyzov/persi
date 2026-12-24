@@ -175,9 +175,7 @@ export function parseAntigravityUsageJson(
       // Two buckets of a group with one name stay two windows: the later one
       // adds its own id, so a spent 5-hour bucket is never overwritten.
       const own = usageText(bucket.id, 120) ?? usageText(bucket.window, 40) ?? String(windows.size);
-      const id = windows.has(named)
-        ? `${named}/${encodeURIComponent(own.toWellFormed())}`
-        : named;
+      const id = windows.has(named) ? `${named}/${encodeURIComponent(own.toWellFormed())}` : named;
       const short = name.replace(/\s+limit remaining$/iu, "").trim() || name;
       windows.set(id, {
         id,
