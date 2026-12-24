@@ -856,8 +856,8 @@ export function buildCodexTurnStartParams(input: {
               device: input.deviceToolsAvailable ?? false,
             },
           )
-        : input.runtimePolicy.responseStyle === undefined &&
-            !takesRecommendedOptions(input.runtimePolicy)
+        : // RuntimePolicy.resolve always sets a style, so a live turn never skips this.
+          input.runtimePolicy.responseStyle === undefined
           ? undefined
           : {
               studio_code_runtime: {

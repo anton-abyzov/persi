@@ -524,7 +524,7 @@ describe("CodexAdapterV2 runtime policy", () => {
           CodexAdapterV2.buildCodexTurnStartParams({
             nativeThreadId: "native-full-access-decisions",
             codexInput: [{ type: "text", text: "fix the bug" }],
-            runtimePolicy: { runtimeMode, interactionMode, cwd: null },
+            runtimePolicy: { runtimeMode, interactionMode, cwd: null, responseStyle: "concise" },
             modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
             hasStudioMcp,
           }).pipe(
