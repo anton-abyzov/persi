@@ -35,14 +35,26 @@ const CONTROLS = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F]/u;
 const PADDED_SCHEME = /\b(Bearer|Basic|token)[ \t]{2,}/giu;
 const CONTROLS_HIDDEN = "[line with terminal control codes hidden]";
 
+const QUOTE_HIDDEN = "[line with an unclosed quote hidden]";
+const VALUE_HIDDEN = "[line after a field name hidden]";
+const PROBE_VALUE = "probevalue1234567";
+
+/** What one stream's lines so far mean for the next one. */
+interface RedactState {
+  /** The last line ended in a field name the redactor hides the value of. */
+  afterFieldName: boolean;
+}
+
 /**
  * Redacts whole lines only, each in a call of its own: the redactor reads a field name and
  * its value across a line end, so a line that ends in "token:" would take the next line's
- * name for its value and leave that line's value in. A line longer than one call reads
- * cannot be redacted whole, and cut in two it could show a token or a home path: it is
- * replaced.
+ * name for its value and leave that line's value in. Instead, the line after such a name is
+ * hidden whole (the redactor itself is asked whether it would hide a value there). Also
+ * hidden whole: a line longer than one call reads, which cut in two could show a token or a
+ * home path, and a line with an unclosed double quote, whose quoted value would be redacted
+ * as one word and the rest of it shown.
  */
-const redact = (input: string, homeDir: string | null): string => {
+const redact = (input: string, homeDir: string | null, state: RedactState): string => {
   // A Windows line end is not a redraw.
   const text = input.replace(/\r+\n/gu, "\n");
   let out = "";
@@ -52,16 +64,28 @@ const redact = (input: string, homeDir: string | null): string => {
     const end = lineEnd === -1 ? text.length : lineEnd + 1;
     const newline = lineEnd === -1 ? "" : "\n";
     const line = text.slice(start, end - newline.length);
-    if (end - start > REDACT_CHUNK) {
-      out += `[line of ${end - start} characters hidden]\n`;
-    } else if (CONTROLS.test(line)) {
-      out += `${CONTROLS_HIDDEN}${newline}`;
-    } else if (line !== "") {
-      out += `${redactDiagnosticText(line.replace(PADDED_SCHEME, "$1 "), homeDir)}${newline}`;
-    } else {
-      out += newline;
-    }
     start = end;
+    if (line.trim() === "") {
+      out += newline;
+      continue;
+    }
+    const valueOfName = state.afterFieldName;
+    state.afterFieldName = false;
+    if (line.length >= REDACT_CHUNK) {
+      out += `[line of ${line.length} characters hidden]\n`;
+      continue;
+    }
+    if (CONTROLS.test(line)) {
+      out += `${CONTROLS_HIDDEN}${newline}`;
+      continue;
+    }
+    const prepared = line.replace(PADDED_SCHEME, "$1 ");
+    state.afterFieldName = !redactDiagnosticText(`${prepared}\n${PROBE_VALUE}`, homeDir).includes(
+      PROBE_VALUE,
+    );
+    if (valueOfName) out += `${VALUE_HIDDEN}${newline}`;
+    else if ((line.match(/"/gu)?.length ?? 0) % 2 === 1) out += `${QUOTE_HIDDEN}${newline}`;
+    else out += `${redactDiagnosticText(prepared, homeDir)}${newline}`;
   }
   return out;
 };
@@ -98,6 +122,7 @@ export function makeAccountProcessOutput(input: {
   const limits = { ...ACCOUNT_OUTPUT_LIMITS, ...input.limits };
   const now = input.now ?? (() => new Date());
   let sink: RotatingFileSink | null = null;
+  const writeChars = Math.max(1, Math.min(16_384, Math.floor(limits.maxBytes / 4)));
   const append = (text: string) => {
     try {
       sink ??= new RotatingFileSink({
@@ -105,7 +130,11 @@ export function makeAccountProcessOutput(input: {
         maxBytes: limits.maxBytes,
         maxFiles: limits.maxFiles,
       });
-      sink.write(text);
+      // In pieces: the sink makes room before a write but never splits one, and markers
+      // can make the text several times what was read.
+      for (let at = 0; at < text.length; at += writeChars) {
+        sink.write(text.slice(at, at + writeChars));
+      }
     } catch {
       // No log folder: the output is dropped, the process goes on.
     }
@@ -120,6 +149,7 @@ export function makeAccountProcessOutput(input: {
     let recent = "";
     let timer: ReturnType<typeof setTimeout> | null = null;
     let closed = false;
+    const redactState: RedactState = { afterFieldName: false };
     // The rest of a line whose start was written as a cut fragment or dropped: it is hidden
     // up to its newline, because redacting it apart from its start could miss a token.
     let hideLine = false;
@@ -156,7 +186,7 @@ export function makeAccountProcessOutput(input: {
           fragment = "";
         }
       }
-      let text = redact(raw, input.homeDir);
+      let text = redact(raw, input.homeDir, redactState);
       if (fragment !== "") {
         // Nothing of a cut line is written: a quoted value cut before its closing quote
         // would be redacted as one word and the rest of it shown.

@@ -136,7 +136,7 @@ describe("an account process's error output", () => {
         expect(written).not.toContain("sk-");
         expect(written).not.toContain("someone");
       }
-      expect(text).toContain("before\n[line of 8215 characters hidden]\n");
+      expect(text).toContain("before\n[line of 8214 characters hidden]\n");
     } finally {
       vi.useRealTimers();
     }
@@ -366,6 +366,50 @@ describe("an account process's error output", () => {
       expect(written).not.toContain("firstword");
       expect(written).not.toContain("LEAKED_TAIL_12345");
       expect(written).not.toContain("bbbb");
+    }
+  });
+  it("hides an unfinished quoted value at exit and a value on the line after its name", () => {
+    const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "account-output-"));
+    dirs.push(dir);
+    const filePath = NodePath.join(dir, "account-n15.stderr.log");
+    const output = makeAccountProcessOutput({ filePath, homeDir: null });
+    const first = output.started(1);
+    first.write('Caused by:\n    at start (main.js:1:1)\n{"api_key":\n');
+    // The value arrives in a later write than its name.
+    first.flush();
+    first.write('  "synthetic_value_99"}\nstill shown\n');
+    // The process ends inside a quoted value.
+    first.write('{"password":"firstword secondsecret999');
+    first.close();
+    const tail = first.tail();
+    const text = NodeFS.readFileSync(filePath, "utf8");
+    for (const written of [text, tail]) {
+      expect(written).toContain("Caused by:\n    at start (main.js:1:1)\n");
+      expect(written).toContain("[line after a field name hidden]\nstill shown\n");
+      expect(written).toContain("still shown\n[line with an unclosed quote hidden]");
+      expect(written).not.toContain("synthetic_value_99");
+      expect(written).not.toContain("firstword");
+      expect(written).not.toContain("secondsecret999");
+    }
+  });
+
+  it("keeps the files within their size when markers outgrow what was read", () => {
+    const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "account-output-"));
+    dirs.push(dir);
+    const filePath = NodePath.join(dir, "account-n16.stderr.log");
+    const maxBytes = 64 * 1024;
+    const output = makeAccountProcessOutput({
+      filePath,
+      homeDir: null,
+      limits: { maxBytes, flushMs: 60_000 },
+    });
+    // Three bytes a line in, a marker of 42 a line out.
+    for (let batch = 0; batch < 8; batch += 1) output.write("\u001BX\n".repeat(8_192));
+    output.flush();
+    const files = NodeFS.readdirSync(dir);
+    expect(files.length).toBeGreaterThan(1);
+    for (const file of files) {
+      expect(NodeFS.statSync(NodePath.join(dir, file)).size).toBeLessThanOrEqual(maxBytes);
     }
   });
 });
