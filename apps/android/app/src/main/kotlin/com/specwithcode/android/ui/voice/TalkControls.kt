@@ -265,18 +265,20 @@ fun PersiVoiceMenu(tag: String, modifier: Modifier = Modifier) {
 }
 
 /**
- * The composer's "Talk live with Persi" in every chat while Persi is on. It stops dictation first;
- * while a turn runs it reads "End live talk" and the same tap rules apply.
+ * The composer's "Talk live with Persi" in every chat while Persi is on. It stops dictation first.
+ * While a turn runs it reads "End live talk" and ends the turn, whatever phase it is in
+ * ([TalkTaps.composer]).
  */
 @Composable
 fun ComposerTalkButton(onBeforeTalk: () -> Unit, modifier: Modifier = Modifier) {
+    val host = LocalTalk.current ?: return
     val ui = rememberTalkUi() ?: return
     if (!ui.available) return
     val start = rememberTalkStarter() ?: return
     IconButton(
         onClick = {
             onBeforeTalk()
-            start(TalkRequest.Talk)
+            TalkTaps.composer(ui.isRunning, stop = host::stop) { start(TalkRequest.Talk) }
         },
         modifier = modifier
             .padding(bottom = 4.dp)
@@ -367,7 +369,8 @@ fun LiveTalkPanel(modifier: Modifier = Modifier) {
                 }
             }
             if (live == LivePhase.Speaking) {
-                TextButton(onClick = { host.talk() }, modifier = Modifier.heightIn(min = WeaveSize.minTap).testTag("live.interrupt")) {
+                // Barge-in, and only that: the reply stops and the session keeps listening.
+                TextButton(onClick = { host.interruptReply() }, modifier = Modifier.heightIn(min = WeaveSize.minTap).testTag("live.interrupt")) {
                     Text(TalkLabels.STOP_REPLY)
                 }
             }
@@ -375,6 +378,17 @@ fun LiveTalkPanel(modifier: Modifier = Modifier) {
                 Text(TalkLabels.END, color = Weave.colors.fail)
             }
         }
+    }
+}
+
+/**
+ * What the Talk controls do when tapped. A control that says End or Stop ends the turn through
+ * Stop in every phase; only "Stop reply" in the live panel interrupts and keeps listening.
+ */
+object TalkTaps {
+    /** The composer's control: "End live talk" while a turn runs ends it; otherwise it starts one. */
+    fun composer(isRunning: Boolean, stop: () -> Unit, start: () -> Unit) {
+        if (isRunning) stop() else start()
     }
 }
 
