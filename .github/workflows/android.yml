@@ -227,6 +227,11 @@ jobs:
           D="$RUNNER_TEMP/diag"; mkdir -p "$D"
           command -v gdb || { sudo apt-get update -qq >/dev/null 2>&1; sudo apt-get install -y -qq gdb >/dev/null 2>&1; }
           echo "gdb: $(command -v gdb)" | tee "$D/tools.txt"
+          cat /proc/sys/kernel/core_pattern | tee "$D/core-pattern-orig.txt"
+          sudo mkdir -p /mnt/cores && sudo chmod 777 /mnt/cores
+          printf '#!/bin/sh\ncat > /mnt/cores/core.$1.$2\n' | sudo tee /usr/local/bin/coresave >/dev/null
+          sudo chmod 755 /usr/local/bin/coresave
+          echo '|/usr/local/bin/coresave %p %I' | sudo tee /proc/sys/kernel/core_pattern
           cat > "$D/watch.sh" <<'SH'
           #!/usr/bin/env bash
           D=$1; ADB=/usr/local/lib/android/sdk/platform-tools/adb
@@ -246,6 +251,7 @@ jobs:
               { echo "##### dump $dumped $(date -u +%T.%N)"; for t in /proc/$pid/task/*; do echo "--- $(basename $t) $(cat $t/comm) $(awk '{print "state="$3" utime="$14" stime="$15}' $t/stat) wchan=$(cat $t/wchan)"; sudo cat $t/stack; done; } >> "$D/qemu-threads.txt" 2>&1
               { echo "##### dump $dumped $(date -u +%T.%N)"; sudo timeout 60 gdb -p "$pid" -batch -ex "set pagination off" -ex "info threads" -ex "thread apply all bt 30"; } >> "$D/qemu-gdb.txt" 2>&1
               sudo cat /proc/$pid/smaps_rollup >> "$D/qemu-threads.txt" 2>&1
+              sudo cat /proc/$pid/maps > "$D/qemu-maps-$dumped.txt" 2>&1
               echo "dumped $dumped at $(date -u +%T)" >> "$D/adb-state.txt"
             fi
             sleep 1
@@ -283,6 +289,14 @@ jobs:
           sudo tar czf "$D/emu-crash.tgz" /tmp/android-runner/emu-crash-* 2>/dev/null || true
           sudo chmod -R a+r "$D" || true
           sudo dmesg -T | tail -300 > "$D/dmesg.txt" || true
+          for i in $(seq 1 30); do pgrep -f coresave >/dev/null || break; sleep 5; done
+          ls -la /mnt/cores > "$D/cores.txt" 2>&1
+          Q=/usr/local/lib/android/sdk/emulator/qemu/linux-x86_64/qemu-system-x86_64
+          for c in /mnt/cores/core.*; do
+            [ -f "$c" ] || continue
+            sudo timeout 600 gdb -batch -ex "set pagination off" -ex "info threads" -ex "bt 60" -ex "info registers" -ex "x/8i \$pc-16" -ex "info sharedlibrary" -ex "thread apply all bt 12" "$Q" "$c" > "$D/core-bt.txt" 2>&1
+          done
+          sudo chmod -R a+r "$D" || true
           ls -la /tmp/android-runner/ > "$D/runner-tmp.txt" 2>&1 || true
           ls -laR ~/.android/ 2>/dev/null | head -200 > "$D/android-home.txt" || true
           tail -60 "$D/host-samples.txt" || true
