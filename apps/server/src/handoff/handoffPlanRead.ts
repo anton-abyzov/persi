@@ -37,7 +37,7 @@ import * as Effect from "effect/Effect";
 import { handoffActivity } from "../away/AwayPlanner.ts";
 import { gitText } from "../fleet/folderTransfer/git.ts";
 import { limitHandoffTrackState, MAX_FINGERPRINTS } from "../orchestration-v2/limitHandoffTrack.ts";
-import { providerUsageSummary } from "../usage/providerUsageSummary.ts";
+import { providerUsageSummary, spentAccountKeys } from "../usage/providerUsageSummary.ts";
 import { originOf, repositoryPathFor } from "./bundleGit.ts";
 import {
   buildHandoffPlan,
@@ -268,15 +268,20 @@ export const makeHandoffPlanRead =
       }
 
       // 2. The source's own accounts per thread, and its track when the project is on tracks.
-      const fingerprintsOf = (driver: string) =>
-        [
-          ...new Set(
-            providers
-              .filter((provider) => provider.driver === driver)
-              .map((provider) => providerUsageSummary(provider, nowMs).accountFingerprint)
-              .filter((value): value is string => value !== null),
-          ),
-        ].slice(0, MAX_FINGERPRINTS);
+      const keysOf = (driver: string) => {
+        const keys = spentAccountKeys(
+          providers.filter((provider) => provider.driver === driver),
+          nowMs,
+        );
+        return {
+          // Older machines read this list alone, so it holds only what they compare.
+          accountFingerprints: keys.legacyFingerprints.slice(0, MAX_FINGERPRINTS),
+          accountKeys: {
+            fingerprints: keys.fingerprints.slice(0, MAX_FINGERPRINTS),
+            unnamedDrivers: keys.unnamedDrivers.map((name) => name.slice(0, 64)),
+          },
+        };
+      };
       const trackOf = (candidate: Candidate) => {
         if (settings === null || candidate.project === null)
           return { track: null, ambiguous: false };
@@ -320,7 +325,7 @@ export const makeHandoffPlanRead =
             modelSelection: candidate.shell.modelSelection,
             track: track.track,
             driverKind: driver.slice(0, 64),
-            accountFingerprints: fingerprintsOf(driver),
+            ...keysOf(driver),
             ...("allowDailyFallback" in track && track.allowDailyFallback
               ? { allowDailyFallback: true }
               : {}),

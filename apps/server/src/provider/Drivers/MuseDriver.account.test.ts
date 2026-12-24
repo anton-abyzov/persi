@@ -127,6 +127,13 @@ it.layer(layerTest)("MuseDriver account", (it) => {
       const path = yield* Path.Path;
       const config = yield* ServerConfig.ServerConfig;
       yield* muse.signIn;
+      // The login file `muse login` leaves names the account; no token is in it.
+      const files = yield* FileSystem.FileSystem;
+      yield* files.makeDirectory(path.join(muse.dir, "config", "muse"), { recursive: true });
+      yield* files.writeFileString(
+        path.join(muse.dir, "config", "muse", "auth.json"),
+        JSON.stringify({ providers: { meta: { mechanism: "oauth", user_email: "Person@x.dev" } } }),
+      );
       const instance = yield* MuseDriver.create({
         instanceId: ProviderInstanceId.make("muse"),
         displayName: undefined,
@@ -137,6 +144,7 @@ it.layer(layerTest)("MuseDriver account", (it) => {
 
       // The host lists nothing; the account answers; the list is downloaded once.
       const first = yield* instance.snapshot.refresh;
+      expect(first.auth.email).toBe("Person@x.dev");
       expect(first).toMatchObject({
         installed: true,
         status: "ready",

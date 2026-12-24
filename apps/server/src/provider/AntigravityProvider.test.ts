@@ -125,6 +125,8 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
     readonly safe?: boolean;
     /** Apply the bundled model manifest while stamping, as the driver does. */
     readonly manifest?: boolean;
+    /** What Google answers when asked for the signed-in account's email. */
+    readonly accountEmail?: Effect.Effect<string | undefined>;
   } = {},
 ) {
   const initialProbe = yield* Deferred.make<EffectAcpSchema.InitializeResponse, ProbeError>();
@@ -153,6 +155,7 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
         Effect.andThen(Ref.get(safety)),
         Effect.flatten,
       ),
+      ...(options.accountEmail ? { accountEmail: options.accountEmail } : {}),
     },
   );
   const initialUpdate = yield* Stream.toPull(
@@ -610,6 +613,89 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         const changed = yield* h.provider.snapshot.refresh;
         expect(changed.usageLimits?.windows).toEqual([]);
         expect(changed.usageLimits?.unavailable?.reason).toBe("probeFailed");
+      }),
+    ),
+  );
+
+  it.effect("names the signed-in account once Google answers, and keeps it across sessions", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const harness = yield* makeHarness({ accountEmail: Effect.succeed("person@example.com") });
+        yield* harness.initialize;
+        // Nobody is signed in yet, so there is no account to name.
+        yield* harness.provider.refreshAccountEmail;
+        expect((yield* harness.provider.snapshot.getSnapshot).auth.email).toBeUndefined();
+
+        yield* harness.provider.onSessionStarted(started);
+        expect((yield* harness.provider.snapshot.getSnapshot).auth.email).toBeUndefined();
+        yield* harness.provider.refreshAccountEmail;
+        expect((yield* harness.provider.snapshot.getSnapshot).auth).toMatchObject({
+          status: "authenticated",
+          email: "person@example.com",
+        });
+        yield* harness.provider.onSessionStarted(started);
+        expect((yield* harness.provider.snapshot.refresh).auth.email).toBe("person@example.com");
+      }),
+    ),
+  );
+
+  it.effect("forgets the email with the account and drops an answer for the previous one", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const answer = yield* Ref.make<Effect.Effect<string | undefined>>(
+          Effect.succeed("previous@example.com"),
+        );
+        const harness = yield* makeHarness({ accountEmail: Ref.get(answer).pipe(Effect.flatten) });
+        yield* harness.initialize;
+        const email = harness.provider.snapshot.getSnapshot.pipe(
+          Effect.map((snapshot) => snapshot.auth.email),
+        );
+        for (const change of [
+          harness.provider.onSignedOut,
+          harness.provider.onAuthRequired,
+          harness.provider.forgetAccountUsage,
+        ]) {
+          yield* Ref.set(answer, Effect.succeed("previous@example.com"));
+          yield* harness.provider.onSessionStarted(started);
+          yield* harness.provider.refreshAccountEmail;
+          expect(yield* email).toBe("previous@example.com");
+          yield* change;
+          expect(yield* email).toBeUndefined();
+
+          // An answer still on its way when the account changes is the old account's.
+          yield* harness.provider.onSessionStarted(started);
+          const asked = yield* Deferred.make<void>();
+          const late = yield* Deferred.make<string | undefined>();
+          yield* Ref.set(
+            answer,
+            Deferred.succeed(asked, undefined).pipe(Effect.andThen(Deferred.await(late))),
+          );
+          const reading = yield* harness.provider.refreshAccountEmail.pipe(Effect.forkChild);
+          yield* Deferred.await(asked);
+          yield* change;
+          yield* harness.provider.onSessionStarted(started);
+          yield* Deferred.succeed(late, "previous@example.com");
+          yield* Fiber.join(reading);
+          expect(yield* email).toBeUndefined();
+          yield* change;
+        }
+      }),
+    ),
+  );
+
+  it.effect("stops naming the account when its email is no longer known", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const answer = yield* Ref.make<string | undefined>("person@example.com");
+        const harness = yield* makeHarness({ accountEmail: Ref.get(answer) });
+        yield* harness.initialize;
+        yield* harness.provider.onSessionStarted(started);
+        yield* harness.provider.refreshAccountEmail;
+        yield* Ref.set(answer, undefined);
+        yield* harness.provider.refreshAccountEmail;
+        const snapshot = yield* harness.provider.snapshot.getSnapshot;
+        expect(snapshot.auth.status).toBe("authenticated");
+        expect(snapshot.auth.email).toBeUndefined();
       }),
     ),
   );

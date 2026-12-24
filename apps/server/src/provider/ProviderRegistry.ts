@@ -379,7 +379,12 @@ const carrySavedAntigravityAccount = (
   // keep their own status; only a passed health check reads as ready.
   const status =
     nextProvider.installed && nextProvider.status === "warning" ? "ready" : nextProvider.status;
-  return { auth: previousProvider.auth, status };
+  // The app's own Google sign-in and the CLI's are different sign-ins of one
+  // method: the email of one does not name the other's account.
+  const { email: _email, ...unnamed } = previousProvider.auth;
+  const auth =
+    nextProvider.auth.signOut === previousProvider.auth.signOut ? previousProvider.auth : unnamed;
+  return { auth, status };
 };
 
 /**
