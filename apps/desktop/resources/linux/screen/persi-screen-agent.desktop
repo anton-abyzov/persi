@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Persi shared desktop
+Comment=Shows who is watching this screen
+Exec=/usr/lib/specwithcode/persi-screen-broker agent "@APP_DIR@/@APP_EXECUTABLE@"
+TryExec=/usr/lib/specwithcode/persi-screen-broker
+NoDisplay=true
+X-GNOME-AutoRestart=true

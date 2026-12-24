@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+  "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<!-- Never "_keep": an earlier answer must not approve another device. -->
+<policyconfig>
+  <vendor>Persi</vendor>
+  <vendor_url>https://persi.dev</vendor_url>
+  <action id="dev.persi.screen.view">
+    <description>See this screen from another device</description>
+    <message>Allow a device to see this screen through Persi?</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+  </action>
+  <action id="dev.persi.screen.control">
+    <description>Use this computer from another device</description>
+    <message>Allow a device to see and use this computer through Persi?</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+  </action>
+  <action id="dev.persi.screen.unlock">
+    <description>Unlock this computer from another device</description>
+    <message>Allow a device to unlock this computer through Persi?</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+  </action>
+  <action id="dev.persi.screen.login">
+    <description>Use the login screen from another device</description>
+    <message>Allow a device to use this computer&#39;s login screen through Persi?</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+  </action>
+  <action id="dev.persi.screen.enable">
+    <description>Turn on screen sharing for this computer</description>
+    <message>Turn on screen sharing for this computer in Persi?</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/specwithcode/persi-screen-broker</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">enable</annotate>
+  </action>
+  <action id="dev.persi.screen.disable">
+    <description>Turn off screen sharing for this computer</description>
+    <message>Turn off screen sharing for this computer in Persi?</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>yes</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/specwithcode/persi-screen-broker</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">disable</annotate>
+  </action>
+</policyconfig>
