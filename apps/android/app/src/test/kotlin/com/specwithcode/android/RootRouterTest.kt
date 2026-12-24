@@ -234,6 +234,16 @@ class RootRouterTest {
         assertFalse(router.focusIsFresh(target))
     }
 
+    /** As the iPhone's `besideTheColumnTheCoordinatorComesBackInPlace`: the line only asks. */
+    @Test fun aThreadLineAsksTheCoordinatorForFocus() = runTest {
+        val router = RootRouter(MemoryPhonePreferences(), live = true)
+        val coordinator = ChatTarget.Project(ProjectRef("m", "p"))
+        router.coordinatorLineOpened(coordinator)
+        assertTrue(router.focuses(coordinator))
+        assertEquals(com.specwithcode.android.ui.chat.ComposerFocusReason.ThreadLine, router.focusReason(coordinator))
+        assertNull(router.focusReason(ChatTarget.Aide(ProjectRef("m", "p"))))
+    }
+
     @Test fun aNewChatGoesToTheSeatThePhoneTalksTo() = runTest {
         val (model, _) = fixture()
         val router = RootRouter(MemoryPhonePreferences(), live = true)

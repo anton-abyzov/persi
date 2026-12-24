@@ -173,6 +173,11 @@ fun ChatScreen(
     focusComposer: Boolean = false,
     onComposerFocused: () -> Unit = {},
     focusIsFresh: () -> Boolean = { true },
+    /** Why the composer is asked to take focus, for [ComposerFocusPolicy.grants]. */
+    focusReason: ComposerFocusReason = ComposerFocusReason.NewChat,
+    /** The wide layout's column holds this chat; with a hardware keyboard it focuses on open only while no thread is beside it. */
+    inColumn: Boolean = false,
+    threadBeside: Boolean = false,
     /** The app's state, for the coordinator sheet, Persi's machines and the copies of a project. */
     state: AppState = AppState(),
     /** Where the chat's buttons lead outside it. */
@@ -558,7 +563,8 @@ fun ChatScreen(
                     onFocusTaken = onComposerFocused,
                     wide = wideScreen,
                     hardwareKeyboard = hardwareKeyboard,
-                    grantsFocus = { isEmpty -> focusIsFresh() && ComposerFocusPolicy.grantsNewChat(isEmpty, wideScreen, hardwareKeyboard) },
+                    grantsFocus = { isEmpty -> focusIsFresh() && ComposerFocusPolicy.grants(focusReason, isEmpty, wideScreen, hardwareKeyboard) },
+                    focusesOnOpen = ComposerFocusPolicy.focusesOnOpen(hardwareKeyboard, inColumn, threadBeside),
                     ui = ui,
                     onDraft = { text, edit -> viewModel.setDraft(text, edit) },
                     onSend = {
@@ -1025,6 +1031,8 @@ fun Composer(
     wide: Boolean = false,
     /** One is attached, so focusing the field raises no software keyboard. */
     hardwareKeyboard: Boolean = false,
+    /** A hardware keyboard focuses the field as the chat comes on screen ([ComposerFocusPolicy.focusesOnOpen]). */
+    focusesOnOpen: Boolean = false,
     /** Whether the request is granted, once it is known whether the conversation is empty (null: not known). */
     grantsFocus: (isEmpty: Boolean?) -> Boolean = { true },
 ) {
@@ -1049,6 +1057,20 @@ fun Composer(
         val granted = latestGrants(latestUi.chat.isEmptyConversation)
         onFocusTaken()
         if (granted) runCatching { focus.requestFocus() }
+    }
+    // Only a hardware keyboard focuses a chat as it opens: it raises no keyboard over the chat.
+    val latestFocusesOnOpen by rememberUpdatedState(focusesOnOpen)
+    LaunchedEffect(Unit) {
+        if (!latestFocusesOnOpen) return@LaunchedEffect
+        if (!wide) kotlinx.coroutines.delay(ComposerFocusPolicy.DRAWER_WAIT_MILLIS)
+        if (latestFocusesOnOpen) runCatching { focus.requestFocus() }
+    }
+    // Unplugging the keyboard would raise the software one over a chat that was only being read.
+    val hadHardwareKeyboard = remember { booleanArrayOf(hardwareKeyboard) }
+    LaunchedEffect(hardwareKeyboard) {
+        val disconnected = hadHardwareKeyboard[0] && !hardwareKeyboard
+        hadHardwareKeyboard[0] = hardwareKeyboard
+        if (disconnected && focused && ComposerFocusPolicy.resignsOnDisconnect(latestUi.hasDraft)) focusManager.clearFocus()
     }
     // The field's own value, for the cursor dictation writes at. Replaced only when the draft
     // changes from elsewhere (dictation, a failed send), so typing keeps its IME composition. The

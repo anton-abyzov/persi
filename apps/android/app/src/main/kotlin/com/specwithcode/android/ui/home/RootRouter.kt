@@ -96,10 +96,14 @@ class RootRouter(
     var landingPending by mutableStateOf(live)
         private set
 
-    /** A request for one chat's composer to take focus, after "New chat", and when it was made. */
-    data class FocusRequest(val target: ChatTarget, val madeAtMillis: Long)
+    /** A request for one chat's composer to take focus, why ("New chat", a thread's "Thread in …" line), and when it was made. */
+    data class FocusRequest(
+        val target: ChatTarget,
+        val madeAtMillis: Long,
+        val reason: com.specwithcode.android.ui.chat.ComposerFocusReason = com.specwithcode.android.ui.chat.ComposerFocusReason.NewChat,
+    )
 
-    /** The chat whose composer may take focus once, after "New chat". Never set by a plain open. */
+    /** The chat whose composer may take focus once, after "New chat" or a thread's line. Never set by a plain open. */
     var pendingFocus by mutableStateOf<FocusRequest?>(null)
         private set
 
@@ -233,6 +237,18 @@ class RootRouter(
     fun focusIsFresh(target: ChatTarget): Boolean {
         val request = pendingFocus?.takeIf { it.target == target } ?: return false
         return com.specwithcode.android.ui.chat.ComposerFocusPolicy.isFresh(request.madeAtMillis, clock())
+    }
+
+    /** Why [target]'s composer is asked to take focus; null when it is not. */
+    fun focusReason(target: ChatTarget): com.specwithcode.android.ui.chat.ComposerFocusReason? =
+        pendingFocus?.takeIf { it.target == target }?.reason
+
+    /**
+     * A thread's "Thread in …" line went back to its [coordinator]. Its composer is only asked:
+     * without a hardware keyboard the chat declines, as on the iPhone.
+     */
+    fun coordinatorLineOpened(coordinator: ChatTarget) {
+        pendingFocus = FocusRequest(coordinator, clock(), com.specwithcode.android.ui.chat.ComposerFocusReason.ThreadLine)
     }
 
     fun focusTaken(target: ChatTarget) {

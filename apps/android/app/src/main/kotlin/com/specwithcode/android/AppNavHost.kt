@@ -192,6 +192,13 @@ fun AppNavHost(app: AppViewModel, versionName: String, versionCode: Int, onPushP
         val host = remember(model) { RowActionHost(model.engine, app.viewModelScope) }
         val entry by nav.currentBackStackEntryAsState()
         val destination = entry?.destination
+        // Navigation is for reading: going to another screen puts every software keyboard away, also
+        // one the coordinator in the column holds, as the iPhone's `dismissKeyboards`.
+        val navFocus = androidx.compose.ui.platform.LocalFocusManager.current
+        val navHardwareKeyboard = com.specwithcode.android.ui.chat.hardwareKeyboardAttached()
+        androidx.compose.runtime.LaunchedEffect(entry?.id) {
+            if (com.specwithcode.android.ui.chat.ComposerFocusPolicy.resignsOnNavigation(navHardwareKeyboard)) navFocus.clearFocus()
+        }
         val showsSidebar = destination != null && !destination.hasRoute<WelcomeRoute>() && !destination.hasRoute<PairRoute>() && !destination.hasRoute<DeviceViewerRoute>()
         // A sidebar tap replaces what the detail shows, on top of Home.
         // The sidebar replaces the screen beside it. A new thread's unsent words are kept by
@@ -319,6 +326,8 @@ fun AppNavHost(app: AppViewModel, versionName: String, versionCode: Int, onPushP
                         // thread stays. With no thread open the column holds the root chat, so
                         // the pick replaces it, as on the iPhone.
                         links = chatLinks(target, beside = navPlace.current is ChatTarget.Thread),
+                        inColumn = true,
+                        threadBeside = navPlace.current is ChatTarget.Thread,
                     )
                 },
             )
@@ -509,6 +518,7 @@ fun AppNavHost(app: AppViewModel, versionName: String, versionCode: Int, onPushP
                         onOpenCoordinator = { coordinator ->
                             val route = ChatRoute.of(coordinator)
                             if (!nav.popBackStack(route, inclusive = false)) nav.navigate(route)
+                            root.coordinatorLineOpened(coordinator)
                         },
                         onOpenProjectSettings = chatProject?.let { project ->
                             {
@@ -518,6 +528,7 @@ fun AppNavHost(app: AppViewModel, versionName: String, versionCode: Int, onPushP
                         },
                         onConnectionOptions = { nav.navigate(MachineRoute(target.environmentId)) },
                         focusComposer = root.focuses(target),
+                        focusReason = root.focusReason(target) ?: com.specwithcode.android.ui.chat.ComposerFocusReason.NewChat,
                         onComposerFocused = { root.focusTaken(target) },
                         focusIsFresh = { root.focusIsFresh(target) },
                         state = state,

@@ -2,6 +2,7 @@ package com.specwithcode.android
 
 import android.content.res.Configuration
 import com.specwithcode.android.ui.chat.ComposerFocusPolicy
+import com.specwithcode.android.ui.chat.ComposerFocusReason
 import com.specwithcode.android.ui.chat.ComposerKey
 import com.specwithcode.android.ui.chat.ComposerKeyAction
 import com.specwithcode.android.ui.chat.ComposerRules
@@ -70,5 +71,38 @@ class ComposerIntentTest {
         assertFalse(ComposerFocusPolicy.resignsOnReturn(awayMillis = 5_000, hasDraft = false, hardwareKeyboard = false))
         assertFalse(ComposerFocusPolicy.resignsOnReturn(awayMillis = 600_000, hasDraft = true, hardwareKeyboard = false))
         assertFalse(ComposerFocusPolicy.resignsOnReturn(awayMillis = 600_000, hasDraft = false, hardwareKeyboard = true))
+    }
+
+    /** As the iPhone's `aRequestIsGrantedOnlyOnIntent`, row for row. */
+    @Test fun aRequestIsGrantedOnlyOnIntent() {
+        data class Row(val reason: ComposerFocusReason, val isEmpty: Boolean?, val wide: Boolean, val hardware: Boolean, val granted: Boolean)
+        val rows = listOf(
+            Row(ComposerFocusReason.NewChat, true, false, false, true),
+            Row(ComposerFocusReason.NewChat, false, false, false, false), // Persi with history
+            Row(ComposerFocusReason.NewChat, null, false, false, false), // history not known yet
+            Row(ComposerFocusReason.NewChat, true, true, false, false), // a wide screen
+            Row(ComposerFocusReason.NewChat, false, true, true, true),
+            Row(ComposerFocusReason.ThreadLine, true, true, false, false),
+            Row(ComposerFocusReason.ThreadLine, false, true, true, true),
+        )
+        for (row in rows) {
+            assertEquals(row.granted, ComposerFocusPolicy.grants(row.reason, row.isEmpty, row.wide, row.hardware), row.toString())
+        }
+    }
+
+    /** As the iPhone's `aHardwareKeyboardFocusesTheOpenedPaneOnly`. */
+    @Test fun aHardwareKeyboardFocusesTheOpenedPaneOnly() {
+        assertFalse(ComposerFocusPolicy.focusesOnOpen(hardwareKeyboard = false, inColumn = false, threadBeside = false))
+        assertTrue(ComposerFocusPolicy.focusesOnOpen(hardwareKeyboard = true, inColumn = false, threadBeside = true))
+        assertTrue(ComposerFocusPolicy.focusesOnOpen(hardwareKeyboard = true, inColumn = true, threadBeside = false))
+        assertFalse(ComposerFocusPolicy.focusesOnOpen(hardwareKeyboard = true, inColumn = true, threadBeside = true))
+    }
+
+    /** Navigation puts the software keyboard away; unplugging a keyboard drops focus unless a draft waits. */
+    @Test fun navigationAndUnpluggingPutTheKeyboardAway() {
+        assertTrue(ComposerFocusPolicy.resignsOnNavigation(hardwareKeyboard = false))
+        assertFalse(ComposerFocusPolicy.resignsOnNavigation(hardwareKeyboard = true))
+        assertTrue(ComposerFocusPolicy.resignsOnDisconnect(hasDraft = false))
+        assertFalse(ComposerFocusPolicy.resignsOnDisconnect(hasDraft = true))
     }
 }
