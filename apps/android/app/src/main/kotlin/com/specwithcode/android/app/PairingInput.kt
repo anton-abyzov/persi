@@ -135,6 +135,12 @@ sealed interface DeepLink {
     /** Asks for one typed question and reads Persi's answer: the "Ask a question" shortcut. */
     data object AskQuestion : DeepLink
 
+    /**
+     * A Talk link from anywhere but the app's own launcher shortcut: Persi opens with Talk ready
+     * and the turn starts only from a tap in the app. Never parsed from a link ([arrival] makes it).
+     */
+    data object TalkReady : DeepLink
+
     companion object {
         /**
          * `specwithcode://thread/<env>/<id>` opens a thread and `specwithcode://home` the home
@@ -179,8 +185,9 @@ sealed interface DeepLink {
          * read aloud without a tap in the app, so:
          * - reopened from Recents with the old link ([fromHistory]), neither runs again;
          * - "What needs me" runs only from the app's own launcher shortcut ([fromShortcut]);
-         * - Talk runs from the shortcut or another app, never from a web page ([fromBrowser]), which
-         *   on the iPhone Safari asks about first;
+         * - Talk may come from the shortcut or another app, never from a web page ([fromBrowser]),
+         *   which on the iPhone Safari asks about first; from another app it only gets Talk ready
+         *   ([arrival]);
          * - "Ask a question" only opens a prompt the person fills in, under the same rule as Talk.
          * Every other link runs from anywhere.
          */
@@ -188,6 +195,17 @@ sealed interface DeepLink {
             Talk, AskQuestion -> !fromHistory && (fromShortcut || !fromBrowser)
             WhatNeedsMe -> !fromHistory && fromShortcut
             else -> true
+        }
+
+        /**
+         * What a link does where it came from, or null when it may not run there ([allowed]).
+         * Only the app's own launcher shortcut starts a Talk turn by itself: it opens the alias
+         * [SHORTCUT_ACTIVITY], which is not exported, so no other app or page can claim to be it.
+         * Talk from any other app becomes [TalkReady] and waits for a tap.
+         */
+        fun arrival(link: DeepLink, fromShortcut: Boolean, fromBrowser: Boolean, fromHistory: Boolean): DeepLink? {
+            if (!allowed(link, fromShortcut, fromBrowser, fromHistory)) return null
+            return if (link == Talk && !fromShortcut) TalkReady else link
         }
 
         /** The launcher shortcuts' entry, an alias of the main activity that no other app can start. */

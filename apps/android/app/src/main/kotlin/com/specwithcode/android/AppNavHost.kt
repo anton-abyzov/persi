@@ -165,10 +165,22 @@ fun AppNavHost(app: AppViewModel, versionName: String, versionCode: Int, onPushP
         if (askingQuestion && talkHost != null) {
             com.specwithcode.android.ui.voice.AskQuestionDialog(onAsk = talkHost::askQuestion, onDismiss = { askingQuestion = false })
         }
+        // A Talk link from another app: Talk is ready over whatever screen is open, and only a tap starts it.
+        var talkReady by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+        if (talkReady && talk != null) {
+            com.specwithcode.android.ui.voice.TalkReadyDialog(
+                onTalk = {
+                    talkReady = false
+                    talk(com.specwithcode.android.ui.voice.TalkRequest.Talk)
+                },
+                onDismiss = { talkReady = false },
+            )
+        }
         LaunchedEffect(deepLink) {
             when (val link = deepLink) {
-                // Talk runs over whatever screen is open, as the iPhone's link does.
+                // The launcher shortcut's Talk runs over whatever screen is open.
                 DeepLink.Talk -> talk?.invoke(com.specwithcode.android.ui.voice.TalkRequest.Talk)
+                DeepLink.TalkReady -> talkReady = true
                 DeepLink.WhatNeedsMe -> talk?.invoke(com.specwithcode.android.ui.voice.TalkRequest.WhatNeedsMe)
                 DeepLink.AskQuestion -> askingQuestion = true
                 is DeepLink.Pair -> nav.navigate(PairRoute(link = link.link)) { launchSingleTop = true }

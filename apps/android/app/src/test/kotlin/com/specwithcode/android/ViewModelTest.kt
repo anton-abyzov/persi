@@ -436,4 +436,19 @@ class ViewModelTest {
         app.consumeDeepLink()
         assertNull(app.pendingDeepLink.value)
     }
+
+    /** A Talk link reaches navigation as a turn to start only from the launcher shortcut; from another app it waits for a tap. */
+    @Test fun aTalkLinkStartsATurnOnlyFromTheLauncherShortcut() = runTest(dispatcher) {
+        val settings = InMemorySettingsStore()
+        val holder = AppSessionHolder(settings, scopeFactory = { kotlinx.coroutines.CoroutineScope(dispatcher) }, fixtureDelays = false)
+        val app = make(AppViewModel::class) { AppViewModel(holder, settings, ConnectSignInUnavailable(), io = dispatcher) }
+        app.handleDeepLink("specwithcode://talk")
+        assertEquals(com.specwithcode.android.app.DeepLink.TalkReady, app.pendingDeepLink.value)
+        app.consumeDeepLink()
+        app.handleDeepLink("specwithcode://talk", fromShortcut = true)
+        assertEquals(com.specwithcode.android.app.DeepLink.Talk, app.pendingDeepLink.value)
+        app.consumeDeepLink()
+        app.handleDeepLink("specwithcode://talk", fromBrowser = true)
+        assertNull(app.pendingDeepLink.value)
+    }
 }

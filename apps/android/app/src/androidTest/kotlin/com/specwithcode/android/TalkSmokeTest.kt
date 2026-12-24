@@ -130,9 +130,23 @@ class TalkSmokeTest {
         }
     }
 
+    /** The launcher shortcut's Talk starts a turn by itself. */
     @Test fun theTalkLinkStartsATurn() {
-        launch("specwithcode://talk").use {
+        launch("specwithcode://talk", shortcut = true).use {
             compose.waitUntil(timeoutMillis = 20_000) { PersiVoiceController.FIXTURE_WORDS in spokenSends() }
+        }
+    }
+
+    /** The same link from another app opens Talk ready: nothing listens until the person taps Talk. */
+    @Test fun aTalkLinkFromAnotherAppWaitsForATap() {
+        launch("specwithcode://talk").use {
+            compose.waitUntilExactlyOneExists(hasTestTag("talk.ready"), timeoutMillis = 15_000)
+            val talked = runCatching { compose.waitUntil(timeoutMillis = 4_000) { spokenSends().isNotEmpty() } }.isSuccess
+            check(!talked) { "another app's link started Talk without a tap" }
+            check(phase("home.percy.talk").isNullOrEmpty()) { "no turn runs before the tap" }
+            compose.onNodeWithTag("talk.ready.talk").performClick()
+            compose.waitUntil(timeoutMillis = 20_000) { PersiVoiceController.FIXTURE_WORDS in spokenSends() }
+            compose.onNodeWithTag("talk.ready").assertDoesNotExist()
         }
     }
 

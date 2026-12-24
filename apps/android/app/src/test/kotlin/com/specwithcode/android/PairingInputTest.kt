@@ -175,4 +175,23 @@ class PairingInputTest {
         assertTrue(allowed(DeepLink.Home, browser = true, history = true))
         assertTrue(allowed(DeepLink.Pair("studio://pair?x=1"), browser = true))
     }
+
+    /**
+     * Only the app's own launcher shortcut starts a Talk turn by itself. The same link from any
+     * other app opens Persi with Talk ready and waits for a tap; a web page and Recents still do
+     * nothing.
+     */
+    @Test fun onlyTheLauncherShortcutStartsTalkWithoutATap() {
+        fun arrival(link: DeepLink, shortcut: Boolean = false, browser: Boolean = false, history: Boolean = false) =
+            DeepLink.arrival(link, shortcut, browser, history)
+        assertEquals(DeepLink.Talk, arrival(DeepLink.Talk, shortcut = true))
+        assertEquals(DeepLink.TalkReady, arrival(DeepLink.Talk), "another app's link waits for a tap")
+        assertNull(arrival(DeepLink.Talk, browser = true))
+        assertNull(arrival(DeepLink.Talk, shortcut = true, history = true))
+        assertEquals(DeepLink.WhatNeedsMe, arrival(DeepLink.WhatNeedsMe, shortcut = true))
+        assertNull(arrival(DeepLink.WhatNeedsMe))
+        assertEquals(DeepLink.AskQuestion, arrival(DeepLink.AskQuestion), "a prompt the person fills in, then taps Ask")
+        assertEquals(DeepLink.Home, arrival(DeepLink.Home, browser = true))
+        assertNull(DeepLink.parse("specwithcode://talk/ready"), "no link names the ready state")
+    }
 }
