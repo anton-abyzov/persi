@@ -157,7 +157,7 @@ fun AppNavHost(app: AppViewModel, versionName: String, versionCode: Int, onPushP
         // Landing, the last chat after a cold start, coordinator defaults and Persi's seat.
         val root = com.specwithcode.android.ui.home.rememberRootRouter(session, session.isSample, if (session.isSample) session.samplePreferences else app.phonePreferences)
         val navPlace = com.specwithcode.android.ui.home.rememberNavPlace(nav)
-        com.specwithcode.android.ui.home.RootEffects(nav, root, model, state, navPlace, app.composerDrafts, deepLinkWaiting = deepLink != null)
+        com.specwithcode.android.ui.home.RootEffects(nav, root, model, state, navPlace, app.composerDrafts, app.sendsInFlight, deepLinkWaiting = deepLink != null)
         LaunchedEffect(deepLink) {
             when (val link = deepLink) {
                 is DeepLink.Pair -> nav.navigate(PairRoute(link = link.link)) { launchSingleTop = true }
@@ -303,7 +303,7 @@ fun AppNavHost(app: AppViewModel, versionName: String, versionCode: Int, onPushP
                 root, state, threadCoordinator, besideCoordinator,
                 sidebar = { ProjectSidebar(state, sidebar, sidebarActions, host, selected = drawerSelected, machineChips = true) },
                 coordinator = { target ->
-                    val vm = viewModel { ChatViewModel(model, target, app.timelineDetail, app.recentModels, speech = { AndroidSpeechEngine(appContext) }, dictationLanguage = { app.phone.value.dictationLanguage }, drafts = app.composerDrafts, coordinatorPicks = root.picks) }
+                    val vm = viewModel { ChatViewModel(model, target, app.timelineDetail, app.recentModels, speech = { AndroidSpeechEngine(appContext) }, dictationLanguage = { app.phone.value.dictationLanguage }, drafts = app.composerDrafts, coordinatorPicks = root.picks, sendsInFlight = app.sendsInFlight) }
                     ChatScreen(
                         viewModel = vm,
                         thread = null,
@@ -463,7 +463,7 @@ fun AppNavHost(app: AppViewModel, versionName: String, versionCode: Int, onPushP
                         // A chat leaving after the next one opened must not clear the next one's thread.
                         onDispose { ForegroundThread.hide(shown) }
                     }
-                    val vm = viewModel { ChatViewModel(model, target, app.timelineDetail, app.recentModels, speech = { AndroidSpeechEngine(appContext) }, dictationLanguage = { app.phone.value.dictationLanguage }, drafts = app.composerDrafts, coordinatorPicks = root.picks) }
+                    val vm = viewModel { ChatViewModel(model, target, app.timelineDetail, app.recentModels, speech = { AndroidSpeechEngine(appContext) }, dictationLanguage = { app.phone.value.dictationLanguage }, drafts = app.composerDrafts, coordinatorPicks = root.picks, sendsInFlight = app.sendsInFlight) }
                     val chatProject = (target as? ChatTarget.Project)?.project ?: (target as? ChatTarget.Aide)?.project
                     // Directly over Home, after the cold start landed, this chat is the iPhone's root
                     // chat: Back leaves the app and the menu opens the drawer (see RootRouter.isRootChat).

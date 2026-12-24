@@ -81,6 +81,8 @@ fun RootEffects(
     state: AppState,
     place: NavPlace,
     drafts: ComposerDrafts,
+    /** Sends still going out of each chat, the ones covered by another screen too. */
+    sends: com.specwithcode.android.app.SendsInFlight,
     /** A link the app was opened with is still to be handled: it wins over the landing. */
     deepLinkWaiting: Boolean,
 ) {
@@ -119,6 +121,7 @@ fun RootEffects(
     val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
     val active = lifecycle.isAtLeast(Lifecycle.State.RESUMED)
     val draftMap by drafts.state.collectAsStateWithLifecycle()
+    val sendMap by sends.state.collectAsStateWithLifecycle()
     val shownSession = (place.current as? ChatTarget.Aide)?.let { model.cachedSession(it) }
     val shown by (shownSession?.state ?: flowOf(null)).collectAsStateWithLifecycle(null)
     val sending = shown?.rows?.count { (it.kind as? TranscriptRow.Kind.User)?.state == UserMessageState.Sending } ?: 0
@@ -138,7 +141,8 @@ fun RootEffects(
         val target = ChatTarget.Aide(seat)
         val draft = draftMap[target] ?: ChatDraft()
         val chat = model.cachedSession(target)?.value
-        val inFlight = if (target == place.current) sending + (if (settling) 1 else 0) else 0
+        // Sends counted by the chats themselves, which keep going while another screen covers them.
+        val inFlight = (sendMap[target] ?: 0) + if (target == place.current) sending + (if (settling) 1 else 0) else 0
         // The chat on screen knows more (photos still being prepared): its own report holds too.
         if (router.chatHolds(target)) return true
         return PersiRouting.SeatHold(

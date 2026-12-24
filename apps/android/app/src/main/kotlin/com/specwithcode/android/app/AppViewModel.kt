@@ -90,6 +90,9 @@ class AppViewModel(
     /** Every chat's unsent composer. Text is saved for real machines, never for sample data. */
     val composerDrafts = ComposerDrafts(draftStore, viewModelScope, io)
 
+    /** Sends still going out of each chat, for Persi's seat watcher. */
+    val sendsInFlight = SendsInFlight()
+
     private val mutableSignIn = MutableStateFlow(SignInState(known = false))
     val signIn: StateFlow<SignInState> = mutableSignIn.asStateFlow()
 

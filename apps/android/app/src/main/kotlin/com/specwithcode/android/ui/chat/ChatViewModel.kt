@@ -293,6 +293,8 @@ class ChatViewModel(
     private val drafts: ComposerDrafts = ComposerDrafts(),
     /** Each project's "Default on this phone" coordinator; the app passes the one it keeps. */
     private val coordinatorPicks: CoordinatorPickStore = CoordinatorPickStore(),
+    /** Every chat's sends still going out; the app passes the one its Persi seat watcher reads. */
+    private val sendsInFlight: com.specwithcode.android.app.SendsInFlight = com.specwithcode.android.app.SendsInFlight(),
 ) : ViewModel() {
     private val session: ChatSession = model.session(target)
     private val local = MutableStateFlow(Local())
@@ -636,6 +638,7 @@ class ChatViewModel(
         val outgoing = current.composer?.sending(sendId)
         updateDraft { it.copy(text = "", photos = emptyList(), modelDraft = outgoing?.draft ?: it.modelDraft) }
         local.update { it.copy(sending = true, error = null, sendsInFlight = it.sendsInFlight + 1) }
+        sendsInFlight.begin(target)
         session.update { it.copy(lastError = null) }
         viewModelScope.launch {
             // The send holds a linked Persi's seat until a moment after it went out, so its reply can start there.
@@ -646,6 +649,7 @@ class ChatViewModel(
                     kotlinx.coroutines.delay(PersiRouting.SEND_SETTLE_MILLIS)
                 } finally {
                     local.update { it.copy(sendsInFlight = (it.sendsInFlight - 1).coerceAtLeast(0)) }
+                    sendsInFlight.end(target)
                 }
             }
         }

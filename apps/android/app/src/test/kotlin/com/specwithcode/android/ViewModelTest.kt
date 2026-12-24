@@ -38,6 +38,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
@@ -96,6 +97,27 @@ class ViewModelTest {
         assertIs<Kind.Assistant>(rows.last().kind)
         assertFalse(vm.ui.value.chat.isRunning)
         assertNull(vm.ui.value.error)
+    }
+
+    /**
+     * As the iPhone router's `sendsInFlight`: a send is counted by the app, not the screen, so it
+     * still holds a Persi seat while another screen covers its chat, until a moment after it went out.
+     */
+    @Test fun aSendIsCountedByTheAppUntilAMomentAfterItWentOut() = runTest(dispatcher) {
+        val model = fixtureModel()
+        val sends = com.specwithcode.android.app.SendsInFlight()
+        val target = ChatTarget.Thread(release)
+        val vm = make(ChatViewModel::class) { ChatViewModel(model, target, sendsInFlight = sends) }
+        advanceUntilIdle()
+        vm.setDraft("Ship it")
+        advanceUntilIdle()
+        vm.send()
+        dispatcher.scheduler.runCurrent()
+        assertEquals(1, sends.state.value[target])
+        advanceTimeBy(com.specwithcode.sync.PersiRouting.SEND_SETTLE_MILLIS / 2)
+        assertEquals(1, sends.state.value[target], "the send still holds while its reply can start")
+        advanceUntilIdle()
+        assertNull(sends.state.value[target])
     }
 
     @Test fun approvingResolvesTheCard() = runTest(dispatcher) {
