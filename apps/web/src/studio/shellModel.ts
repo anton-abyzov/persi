@@ -56,6 +56,44 @@ export type ProviderNameSource = {
   readonly models?: ReadonlyArray<{ readonly slug: string; readonly name?: string | undefined }>;
 };
 
+/**
+ * True when every label these providers give reads the same: a check time, a
+ * quota or a status renames nothing. Compares each field ProviderNameSource has.
+ */
+export function sameProviderLabels(
+  kept: ReadonlyMap<string, ProviderNameSource>,
+  next: ReadonlyMap<string, ProviderNameSource>,
+): boolean {
+  if (kept.size !== next.size) return false;
+  for (const [instanceId, entry] of next) {
+    const before = kept.get(instanceId);
+    if (before === entry) continue;
+    if (
+      before === undefined ||
+      before.driverKind !== entry.driverKind ||
+      before.displayName !== entry.displayName ||
+      before.acpRegistryAgentId !== entry.acpRegistryAgentId ||
+      before.openModelPreset !== entry.openModelPreset ||
+      !sameModelNames(before.models, entry.models)
+    )
+      return false;
+  }
+  return true;
+}
+
+function sameModelNames(
+  kept: ProviderNameSource["models"],
+  next: ProviderNameSource["models"],
+): boolean {
+  if (kept === next) return true;
+  return (
+    kept?.length === next?.length &&
+    (kept ?? []).every(
+      (model, index) => model.slug === next?.[index]?.slug && model.name === next[index].name,
+    )
+  );
+}
+
 const BRAND_BY_HINT: ReadonlyArray<readonly [RegExp, string]> = [
   [/copilot/i, "Copilot"],
   [/claude/i, "Claude"],

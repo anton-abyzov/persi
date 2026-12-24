@@ -1521,6 +1521,16 @@ export const usePrimaryEnvironmentId = () => (fallbackFixture ? "this-mac" : "ho
 const FIXTURE_ENVIRONMENT_IDS = ["host"];
 export const useEnvironmentIds = () => FIXTURE_ENVIRONMENT_IDS;
 export const useEnvironmentIdentities = () => useEnvironments().environments;
+const FIXTURE_MACHINE_PLACES = Object.entries(machineLabels).map(([environmentId, label]) => ({
+  environmentId,
+  label: memberProjects.length > 1 ? label : "Development Mac",
+  desktopLocal: false,
+  wsl: false,
+}));
+export const useMachinePlaces = () => FIXTURE_MACHINE_PLACES;
+const CONNECTED_FIXTURE_MACHINES =
+  reachFixture && reachConnection().phase !== "connected" ? ["host"] : Object.keys(machineLabels);
+export const useConnectedEnvironmentIds = () => CONNECTED_FIXTURE_MACHINES;
 export const usePrimaryEnvironment = () => ({ environmentId: "host" });
 export const useServerConfigs = () => new Map();
 export const environmentProjects = fixtureAnything("environmentProjects");

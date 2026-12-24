@@ -366,6 +366,18 @@ vi.mock("../../state/environments", () => ({
     })),
     { environmentId: "host", label: "Test host" },
   ],
+  useMachinePlaces: () =>
+    [...state.recoveryHosts, ...state.pairedHosts, "host"].map((environmentId) => ({
+      environmentId,
+      label: environmentId === "host" ? "Test host" : environmentId,
+      desktopLocal: false,
+      wsl: false,
+    })),
+  useConnectedEnvironmentIds: () => [
+    ...state.recoveryHosts,
+    ...state.pairedHosts.filter((environmentId) => !state.offlineHosts.includes(environmentId)),
+    ...(state.connected && !state.offlineHosts.includes("host") ? ["host"] : []),
+  ],
   usePrimaryEnvironmentId: () => (state.primaryRegistered ? "primary" : null),
   usePrimaryEnvironment: () =>
     state.primaryRegistered

@@ -4284,6 +4284,36 @@ const CHAT_MARKDOWN_COMPONENTS = {
   },
 } satisfies Components;
 
+/**
+ * A plugin that gives react-markdown the tree already parsed for `text`, once;
+ * later parses run as usual. It stays outside the component: the React Compiler
+ * skips a component that uses `this`, and then every render parses again.
+ */
+function reuseParsedDocument(
+  text: string,
+  parsed: Root,
+  prepare: (tree: Root, parser: Pick<Processor, "parse">) => unknown,
+) {
+  let tree: Root | undefined = parsed;
+  return function reuseDocument(this: Processor) {
+    const parse = this.parser!;
+    this.parser = (source, file) => {
+      if (source !== text) return parse(source, file);
+      if (tree) {
+        const document = tree;
+        tree = undefined;
+        return document;
+      }
+      const document = parse(source, file) as Root;
+      prepare(document, this);
+      return document;
+    };
+  };
+}
+
+/** Parses again only for new text or plugins; the rest reaches its elements through context. */
+const MarkdownTree = memo(ReactMarkdown);
+
 function ChatMarkdown({
   text,
   className,
@@ -4325,27 +4355,12 @@ function ChatMarkdown({
       normalize(tree as Parameters<typeof normalize>[0], { value: text });
       return markdownFileReferences(text, tree);
     };
-    let tree: Root | undefined = processor.parse(text);
-    const references = prepare(tree, processor);
-    function reuseDocument(this: Processor) {
-      const parse = this.parser!;
-      this.parser = (source, file) => {
-        if (source !== text) return parse(source, file);
-        if (tree) {
-          const document = tree;
-          tree = undefined;
-          return document;
-        }
-        const document = parse(source, file) as Root;
-        prepare(document, this);
-        return document;
-      };
-    }
+    const tree = processor.parse(text);
     return {
-      references,
+      references: prepare(tree, processor),
       remarkPlugins: [
         ...pluginsForMessage.filter((plugin) => plugin !== remarkNormalizeListItemIndentation),
-        reuseDocument,
+        reuseParsedDocument(text, tree, prepare),
       ],
     };
   }, [text, pluginsForMessage]);
@@ -4390,7 +4405,7 @@ function ChatMarkdown({
       onCopy={handleCopy}
     >
       <ChatMarkdownRendererContext value={componentState}>
-        <ReactMarkdown
+        <MarkdownTree
           remarkPlugins={remarkPlugins}
           rehypePlugins={parseRawHtml ? CHAT_MARKDOWN_REHYPE_PLUGINS : undefined}
           skipHtml={false}
@@ -4398,7 +4413,7 @@ function ChatMarkdown({
           urlTransform={markdownUrlTransform}
         >
           {text}
-        </ReactMarkdown>
+        </MarkdownTree>
       </ChatMarkdownRendererContext>
       {fallbackMedia && props.threadRef ? (
         <ChatMarkdownMediaFallback
