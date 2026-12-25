@@ -266,16 +266,16 @@ describe("thread state", () => {
 
 describe("reading a thread's state", () => {
   type Threads = Parameters<typeof readThreadState>[0];
-  const noShell = (records: Effect.Effect<unknown, string>) =>
+  const noShell = (record: Effect.Effect<unknown, string>) =>
     ({
       getThreadShell: () => Effect.succeed(null),
-      getThreadRecords: () => records,
+      getThread: () => record,
     }) as unknown as Threads;
 
   it.effect("tells a deleted thread from one this copy never had", () =>
     Effect.gen(function* () {
       const record = (deletedAt: DateTime.Utc | null) =>
-        noShell(Effect.succeed({ thread: { deletedAt } }));
+        noShell(Effect.succeed({ deletedAt }));
       const deleted = record(DateTime.makeUnsafe(0));
       assert.equal(yield* readThreadState(deleted, THREAD), "finished");
       assert.equal(yield* readThreadState(record(null), THREAD), "unknown");
@@ -428,8 +428,8 @@ describe("two copies with separate data on one computer", () => {
           Effect.promise(async () => {
             // As at server start: a copy opened from the other's agent shell inherits its owner.
             const env: NodeJS.ProcessEnv = { ...process.env, [PROCESS_OWNER_ENV]: "inherited" };
-            if (stateDir === null) delete env[PROCESS_OWNER_ENV];
-            else applyProcessOwner(stateDir, env);
+            delete env.PERSI_KEEP_PROCESS;
+            applyProcessOwner(stateDir ?? copyA, env);
             const agent = specweaveAgentEnvironment({ threadId, tool: "claude" });
             const child = NodeChildProcess.spawn(
               process.execPath,

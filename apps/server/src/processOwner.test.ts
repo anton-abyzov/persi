@@ -33,12 +33,16 @@ describe("process owner", () => {
     expect(processOwnerId(NodePath.join(root, "link"))).toBe(one);
   });
 
-  it("marks every agent with this server's id over an inherited one", () => {
-    const env: NodeJS.ProcessEnv = { [PROCESS_OWNER_ENV]: "another-copy" };
+  it("marks every agent with this server's id and nothing else the server starts", () => {
+    const env: NodeJS.ProcessEnv = {
+      [PROCESS_OWNER_ENV]: "another-copy",
+      SPECWEAVE_STUDIO_THREAD_ID: "thread-of-the-shell",
+      PATH: "/bin",
+    };
     applyProcessOwner(NodePath.join(root, "one"), env);
     const own = processOwnerId(NodePath.join(root, "one"));
     expect(ownProcessOwnerId()).toBe(own);
-    expect(env[PROCESS_OWNER_ENV]).toBe(own);
+    expect(env).toEqual({ PATH: "/bin" });
     const identity = { threadId: "thread-1", tool: "codex" };
     expect(
       withSpecweaveAgentEnvironment({ [PROCESS_OWNER_ENV]: "another-copy" }, identity)[

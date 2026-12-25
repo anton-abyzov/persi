@@ -14,6 +14,7 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
 export const PROCESS_OWNER_ENV = "SPECWEAVE_STUDIO_PROCESS_OWNER";
+const THREAD_ID_ENV = "SPECWEAVE_STUDIO_THREAD_ID";
 
 /**
  * A digest of the data folder's real path: the same through a symlink and across restarts,
@@ -32,12 +33,14 @@ export function processOwnerId(stateDir: string): string {
 let own: string | undefined;
 
 /**
- * Called once, before the server starts any process. It replaces a value inherited from
- * another copy's agent shell, so nothing this server starts is taken for that copy's.
+ * Called once, before the server starts any process. A server opened from an agent's shell
+ * inherits that agent's thread and owner. They are dropped, so a terminal of this server is
+ * never taken for that thread's work; only agent environments carry the two, together.
  */
 export function applyProcessOwner(stateDir: string, env: NodeJS.ProcessEnv = process.env): void {
   own = processOwnerId(stateDir);
-  env[PROCESS_OWNER_ENV] = own;
+  delete env[PROCESS_OWNER_ENV];
+  delete env[THREAD_ID_ENV];
 }
 
 /** This server's owner id; undefined until applyProcessOwner ran. Never an inherited value. */

@@ -25,7 +25,7 @@ import { HostProcessPlatform } from "@specweave-studio/shared/hostProcess";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 
-import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import { ownProcessOwnerId, PROCESS_OWNER_ENV } from "../processOwner.ts";
 import { forkParked } from "../serverActivation.ts";
 
@@ -198,10 +198,7 @@ export function threadStateOf(
 
 /** The thread's state in this server's own database. */
 export const readThreadState = (
-  threads: Pick<
-    ThreadManagementService.ThreadManagementServiceShape,
-    "getThreadShell" | "getThreadRecords"
-  >,
+  threads: Pick<ProjectionStore.ProjectionStoreV2Shape, "getThreadShell" | "getThread">,
   threadId: string,
 ): Effect.Effect<ThreadState> =>
   Effect.gen(function* () {
@@ -209,7 +206,7 @@ export const readThreadState = (
     const shell = yield* threads.getThreadShell(id);
     if (shell !== null) return threadStateOf(shell, DateTime.toEpochMillis(yield* DateTime.now));
     // No shell means deleted or never known here. Only a deleted thread left a record.
-    const { thread } = yield* threads.getThreadRecords(id, []);
+    const thread = yield* threads.getThread(id);
     return thread.deletedAt === null ? "unknown" : "finished";
   }).pipe(
     // Not found, or not readable just now: nothing proves that the thread is over.
@@ -385,7 +382,7 @@ export const start = Effect.gen(function* () {
   const platform = yield* HostProcessPlatform;
   const uid = process.getuid?.();
   if ((platform !== "darwin" && platform !== "linux") || uid === undefined) return;
-  const threads = yield* ThreadManagementService.ThreadManagementService;
+  const threads = yield* ProjectionStore.ProjectionStoreV2;
   // Without its own id a server cannot prove that a process is its own.
   const ownerId = ownProcessOwnerId();
   if (ownerId === undefined) return;
