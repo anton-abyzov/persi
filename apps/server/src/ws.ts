@@ -297,7 +297,11 @@ import {
   type UnnamedLaunchModel,
 } from "./project/TracksLaunch.ts";
 import * as ManagedProjectFolders from "./project/ManagedProjectFolders.ts";
-import { createNamedProjectAs, projectMutationAs } from "./project/ProjectSessionCalls.ts";
+import {
+  createNamedProjectAs,
+  projectCallSessionFrom,
+  projectMutationAs,
+} from "./project/ProjectSessionCalls.ts";
 import { folderOwnerUntrustedHere } from "./orchestration-v2/checkoutTrustForCwd.ts";
 import * as ProjectActionRequests from "./project/ProjectActionRequests.ts";
 import { ProjectFolderService } from "./project/ProjectFolderChange.ts";
@@ -2452,6 +2456,8 @@ const layerWsRpc = (
       });
 
       const folderOwnerUntrusted = yield* folderOwnerUntrustedHere;
+      // Only the person decides checkout trust (AC-04): judged as a card answer.
+      const callSession = projectCallSessionFrom(currentSession.sessionId, answeredBy);
       const mutateProject = Effect.fn("ws.projects.mutate")(function* (mutation: ProjectMutation) {
         const result = yield* yield* projectMutationAs(
           {
@@ -2460,7 +2466,7 @@ const layerWsRpc = (
             detachFolder: projectFolders.detach,
             folderOwnerUntrusted,
           },
-          currentSession,
+          yield* callSession,
           mutation,
           (sessionId) =>
             TemporaryProjects.temporarySessionIdFor(sessionId).pipe(
@@ -3427,11 +3433,10 @@ const layerWsRpc = (
           return (
             (input.noFolder === true
               ? managedFolders.createFolderlessProject({ name: input.name })
-              : createNamedProjectAs(
-                  managedFolders,
-                  currentSession,
-                  input,
-                  folderOwnerUntrusted,
+              : callSession.pipe(
+                  Effect.flatMap((session) =>
+                    createNamedProjectAs(managedFolders, session, input, folderOwnerUntrusted),
+                  ),
                 )) as Effect.Effect<ProjectCreateNewResult, ManagedProjectFolders.NamedProjectError>
           ).pipe(
             Effect.mapError(

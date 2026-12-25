@@ -7,6 +7,7 @@ import {
   type ProjectFolderCheckError,
 } from "@specweave-studio/contracts";
 import * as Effect from "effect/Effect";
+import { HttpServerRequest } from "effect/http";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 
 import {
@@ -15,11 +16,16 @@ import {
   failEnvironmentInvalidRequest,
   requireEnvironmentScope,
 } from "../auth/http.ts";
+import { arrivedFromThisMachine } from "../auth/deviceApprover.ts";
+import { approvedNameFrom } from "../auth/personDevice.ts";
+import { resolveReusableDevAuth } from "../auth/ReusableDevAuth.ts";
+import * as ServerConfig from "../config.ts";
+import * as ConnectDeviceTrust from "../fleet/ConnectDeviceTrust.ts";
 import { traceLocalHandlerWork } from "../cloud/traceRelayRequest.ts";
 import * as ServerRuntimeStartup from "../serverRuntimeStartup.ts";
 import { ProjectFolderService } from "./ProjectFolderChange.ts";
 import * as ProjectService from "./ProjectService.ts";
-import { projectMutationAs } from "./ProjectSessionCalls.ts";
+import { projectCallSessionOf, projectMutationAs } from "./ProjectSessionCalls.ts";
 import { folderOwnerUntrustedHere } from "../orchestration-v2/checkoutTrustForCwd.ts";
 import { temporarySessionIdFor } from "./TemporaryProjects.ts";
 
@@ -86,6 +92,11 @@ export const layer = HttpApiBuilder.group(
     const folders = yield* ProjectFolderService;
     const startup = yield* ServerRuntimeStartup.ServerRuntimeStartup;
     const folderOwnerUntrusted = yield* folderOwnerUntrustedHere;
+    // Who a session is, as a card answer would say (AC-04): only the person decides trust.
+    const presenceContext = {
+      approvedDevice: approvedNameFrom(yield* ConnectDeviceTrust.ConnectDeviceTrust),
+      devMode: resolveReusableDevAuth(yield* ServerConfig.ServerConfig) !== undefined,
+    };
 
     return handlers
       .handle(
@@ -104,7 +115,13 @@ export const layer = HttpApiBuilder.group(
         Effect.fn("environment.projects.mutate")(function* (args) {
           yield* annotateEnvironmentRequest(args.endpoint.name);
           const session = yield* requireEnvironmentScope(AuthOrchestrationOperateScope);
-          // The CLI (`project add`, `workspace apply`) and agents are judged; the app is not.
+          // The CLI (`project add`, `workspace apply`), agents and every other
+          // session that is not the person are judged.
+          const callSession = yield* projectCallSessionOf(
+            session,
+            arrivedFromThisMachine(yield* HttpServerRequest.HttpServerRequest),
+            presenceContext,
+          );
           const operation = yield* projectMutationAs(
             {
               ...projects,
@@ -112,7 +129,7 @@ export const layer = HttpApiBuilder.group(
               detachFolder: folders.detach,
               folderOwnerUntrusted,
             },
-            session,
+            callSession,
             args.payload,
             temporarySessionIdFor,
           );

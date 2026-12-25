@@ -14,7 +14,6 @@ import { createdOrigin } from "./ProjectService.ts";
 import {
   isTemporaryAgentSession,
   PROJECT_CLI_SESSION_LABEL,
-  sessionJudgesClones,
   temporaryProjectsToDelete,
 } from "./TemporaryProjects.ts";
 
@@ -178,21 +177,5 @@ describe("project origin", () => {
       now,
     });
     assert.deepStrictEqual(due, []);
-  });
-});
-
-describe("sessionJudgesClones", () => {
-  it("judges the CLI, issued tokens, bots and MCP clients", () => {
-    // The credential the service publishes for this machine's CLI (`project add`, `workspace apply`).
-    assert.isTrue(sessionJudgesClones({ subject: "local-cli-credential" }));
-    assert.isTrue(sessionJudgesClones({ subject: "cli-issued-session" }));
-    assert.isTrue(sessionJudgesClones({ subject: MCP_CLIENT_SUBJECT }));
-    assert.isTrue(sessionJudgesClones({ subject: "anything", clientDeviceType: "bot" }));
-  });
-
-  it("leaves the person's own app and browser sessions unjudged", () => {
-    assert.isFalse(sessionJudgesClones({ subject: "desktop-bootstrap" }));
-    assert.isFalse(sessionJudgesClones({ subject: "one-time-token", clientDeviceType: "desktop" }));
-    assert.isFalse(sessionJudgesClones({ subject: "administrative-bootstrap" }));
   });
 });
