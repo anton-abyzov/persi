@@ -135,6 +135,7 @@ import { getProjectFaviconCacheKey } from "@specweave-studio/shared/projectFavic
 import { claudeSkillInvocation } from "@specweave-studio/shared/toolActivity";
 import { SkillUseVersionTag } from "./SkillUseVersionTag";
 import { observeVisibleAnimation } from "../../lib/visibleAnimation";
+import { sameShallow, useStableValue } from "../useStableValue";
 import {
   createContext,
   memo,
@@ -185,7 +186,7 @@ import {
 import { PREFERRED_HIGHLIGHTER } from "../../lib/syntaxHighlighting";
 import ChatMarkdown, { ChatMarkdownAssetImage } from "../ChatMarkdown";
 import { ThreadRoutineRun } from "./ThreadRoutineRun";
-import { ReasoningPreviewMarkdown } from "./reasoningPreview";
+import { ReasoningPreview, reasoningPreviewText } from "./reasoningPreview";
 import { PersiGlyph } from "../PersiGlyph";
 import { ThreadContextChip } from "../ThreadContextChip";
 import {
@@ -430,43 +431,24 @@ import {
 
 /**
  * Folders outside the workspace the thread's finished messages name files in.
- * Finished messages only, so a streaming reply does not rescan the thread. It
- * reads a ref while rendering, which the React Compiler rejects, so it lives
- * outside MessagesTimeline and the list owner still compiles.
+ * Finished messages only, so a streaming reply does not rescan the thread. The
+ * same array while its folders are the same, so memoized rows keep their props.
  */
 function useThreadFileFolders(
   rows: ReadonlyArray<TimelineRow>,
   markdownCwd: string | undefined,
 ): ReadonlyArray<string> {
-  const settledMessageTexts = useMemo(
+  const folders = useMemo(
     () =>
-      rows.flatMap((row) =>
-        row.kind === "message" && !row.message.streaming ? [row.message.text] : [],
+      threadFileFolders(
+        rows.flatMap((row) =>
+          row.kind === "message" && !row.message.streaming ? [row.message] : [],
+        ),
+        markdownCwd,
       ),
-    [rows],
+    [markdownCwd, rows],
   );
-  const settledMessageKey = settledMessageTexts.map((text) => text.length).join(",");
-  const settledMessageTextsRef = useRef(settledMessageTexts);
-  settledMessageTextsRef.current = settledMessageTexts;
-  return useStableArray(
-    useMemo(
-      () => threadFileFolders(settledMessageTextsRef.current, markdownCwd),
-      // oxlint-disable-next-line react-hooks/exhaustive-deps -- keyed on the settled texts' lengths
-      [markdownCwd, settledMessageKey],
-    ),
-  );
-}
-
-/** The same array while its items are the same, so memoized rows keep their props. */
-function useStableArray(next: ReadonlyArray<string>): ReadonlyArray<string> {
-  const ref = useRef(next);
-  if (
-    ref.current.length !== next.length ||
-    ref.current.some((item, index) => item !== next[index])
-  ) {
-    ref.current = next;
-  }
-  return ref.current;
+  return useStableValue(folders, sameShallow);
 }
 
 interface TimelineRowSharedState {
@@ -5031,13 +5013,10 @@ function LiveActivityContent({
       }
       label={
         <span
-          className={cn(
-            "block truncate",
-            highlighted && "text-foreground",
-            active && "live-tool-shine",
-          )}
+          className={cn("block truncate", highlighted && "text-foreground", active && "relative")}
         >
           {label}
+          {active ? <ActivityShimmerOverlay>{label}</ActivityShimmerOverlay> : null}
         </span>
       }
       trailing={
@@ -5062,6 +5041,12 @@ function LiveWorkEntryTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "
       liveWorkEntryLabel(row.entry, ctx.workspaceRoot, row.active),
       row.active,
     );
+  const thought = row.entry.itemType === "reasoning" ? (row.entry.detail ?? label) : null;
+  const thoughtFallback = row.active ? "Thinking" : thoughtLabel(row.entry.structuredPayload);
+  const thoughtPreview = useMemo(
+    () => (thought === null ? null : reasoningPreviewText(thought, thoughtFallback)),
+    [thought, thoughtFallback],
+  );
   const failureKind = timelineEntryFailureKind(row.entry);
   const failed = failureKind === "failed" || failureKind === "possible";
   const callCount = row.groupedEntries.filter(workLogEntryIsToolLike).length;
@@ -5126,13 +5111,8 @@ function LiveWorkEntryTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "
                 )}
               </span>
             </span>
-          ) : row.entry.itemType === "reasoning" ? (
-            <ReasoningPreviewMarkdown
-              text={row.entry.detail ?? label}
-              fallback={row.active ? "Thinking" : thoughtLabel(row.entry.structuredPayload)}
-            />
           ) : (
-            label
+            (thoughtPreview ?? label)
           )
         }
         iconName={workEntryIconName(row.entry)}
@@ -5325,7 +5305,6 @@ function WorkGroupHeader(props: {
   failed?: boolean | undefined;
   /** Over every call in the group, not only the final one. */
   failures?: ToolFailureCounts | undefined;
-  active?: boolean | undefined;
   expanded: boolean;
   toolCount: number;
   createdAt: string;
@@ -5336,7 +5315,6 @@ function WorkGroupHeader(props: {
   const failureTexts = props.failures ? failureCountTexts(props.failures) : [];
   return (
     <WorkLogButton
-      ref={props.active && !props.failed ? observeVisibleAnimation : undefined}
       aria-label={`${props.label}${props.failed ? ", tool call failed" : ""}${failureTexts.length > 0 ? `, ${failureTexts.join(", ")}` : ""}, ${action}`}
       data-tool-group-header="settled"
       aria-expanded={props.expanded}
@@ -5350,10 +5328,7 @@ function WorkGroupHeader(props: {
         />
       }
       label={
-        <span
-          className={cn("block truncate", props.active && !props.failed && "live-tool-shine")}
-          title={props.label}
-        >
+        <span className="block truncate" title={props.label}>
           {props.label}
         </span>
       }
@@ -7418,7 +7393,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
                   ) : null}
                 </>
               ) : isReasoning && !expanded ? (
-                <ReasoningPreviewMarkdown
+                <ReasoningPreview
                   text={workEntry.detail ?? previewText}
                   fallback={
                     workEntry.toolLifecycleStatus === "inProgress"

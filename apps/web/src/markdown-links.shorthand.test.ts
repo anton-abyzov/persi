@@ -117,7 +117,8 @@ describe("shorthand file links", () => {
   });
 
   it("takes folders from the files shorthand names, not the shorthand", () => {
-    expect(threadFileFolders(["See `/tmp/{a,b}/report.md`."], CWD)).toEqual(["/tmp/b", "/tmp/a"]);
+    const messages = [{ text: "See `/tmp/{a,b}/report.md`." }];
+    expect(threadFileFolders(messages, CWD)).toEqual(["/tmp/b", "/tmp/a"]);
   });
 
   it("gives the Artifacts strip the same files as the chat", () => {

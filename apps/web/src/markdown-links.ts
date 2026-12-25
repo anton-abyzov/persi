@@ -634,24 +634,53 @@ export function fileReferenceSpans(text: string): string[] {
 
 const MAX_CONTEXT_FOLDERS = 4;
 
+/** A message as the thread state holds it: the same object until its text changes. */
+export interface MessageText {
+  readonly text: string;
+}
+
+interface MessageFolders {
+  readonly cwd: string | undefined;
+  readonly folders: ReadonlyArray<string>;
+}
+
+const foldersByMessage = new WeakMap<MessageText, MessageFolders>();
+
 /**
- * Folders outside the workspace that a thread's messages name files in or
- * name outright, the latest first. A reply that lists `icon-128.png` after an
- * earlier one put files in `~/Downloads/cws/` finds it there.
+ * The folders outside the workspace one message names files in or names
+ * outright, the latest first. Kept with the message: reading its Markdown for
+ * every event of a running thread is most of what a long thread would cost.
  */
-export function threadFileFolders(texts: ReadonlyArray<string>, cwd?: string): string[] {
-  const folders: string[] = [];
-  for (const text of texts.toReversed()) {
-    // Bare names cannot introduce a new folder outside the workspace.
-    if (!/[/\\]/.test(text)) continue;
-    const spans = expandedSpans(fileReferenceSpans(text)).toReversed();
-    for (const span of spans) {
+function messageFileFolders(message: MessageText, cwd: string | undefined): ReadonlyArray<string> {
+  const known = foldersByMessage.get(message);
+  if (known && known.cwd === cwd) return known.folders;
+  const folders = new Set<string>();
+  // Bare names cannot introduce a new folder outside the workspace.
+  if (/[/\\]/.test(message.text)) {
+    for (const span of expandedSpans(fileReferenceSpans(message.text)).toReversed()) {
       const meta = resolveInlineCodeFileLinkMeta(span, cwd);
       if (!meta || meta.workspaceRelativePath !== null || !meta.filePath.startsWith("/")) continue;
       const folder = mayBeDirectory(meta)
         ? meta.filePath
         : meta.filePath.slice(0, meta.filePath.lastIndexOf("/"));
-      if (folder.length <= 1 || folder === cwd || folders.includes(folder)) continue;
+      if (folder.length > 1 && folder !== cwd) folders.add(folder);
+    }
+  }
+  const found = { cwd, folders: [...folders] };
+  foldersByMessage.set(message, found);
+  return found.folders;
+}
+
+/**
+ * Folders outside the workspace that a thread's messages name files in or
+ * name outright, the latest first. A reply that lists `icon-128.png` after an
+ * earlier one put files in `~/Downloads/cws/` finds it there.
+ */
+export function threadFileFolders(messages: ReadonlyArray<MessageText>, cwd?: string): string[] {
+  const folders: string[] = [];
+  for (const message of messages.toReversed()) {
+    for (const folder of messageFileFolders(message, cwd)) {
+      if (folders.includes(folder)) continue;
       folders.push(folder);
       if (folders.length === MAX_CONTEXT_FOLDERS) return folders;
     }
