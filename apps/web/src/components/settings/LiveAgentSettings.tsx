@@ -515,9 +515,10 @@ function LiveAgentControls({
         setClaudeDraft(null);
         if (result.value.provider === "anthropic") setChoosingClaude(false);
         if (patch.model !== undefined) setDiscovery("idle");
-        // Which permissions voice needs follows the speech choice.
+        // Which permissions voice needs follows the speech choice, also for practice while off.
         const rereads =
-          patch.enabled === true || (patch.speechBackend !== undefined && result.value.enabled);
+          patch.enabled === true ||
+          (patch.speechBackend !== undefined && (result.value.enabled || practice === "access"));
         if (rereads && !practiceOpen.current && !refreshAfterPractice.current)
           await refreshPermissions();
         await refreshStatus();
@@ -526,7 +527,7 @@ function LiveAgentControls({
         if (alive.current) setBusy(false);
       }
     },
-    [bridge, errorText, refreshStatus, refreshPermissions, platform],
+    [bridge, errorText, refreshStatus, refreshPermissions, platform, practice],
   );
 
   // No voice session starts on mount, permission grant, focus, or model selection.

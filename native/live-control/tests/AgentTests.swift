@@ -2460,6 +2460,7 @@ struct AgentTests {
   final class FakeModel: LoadedSpeechBackend {
     final class Segment: SpeechSegment {
       let queue: DispatchQueue, events: SpeechSegmentEvents, after: Double
+      var onEnded: (() -> Void)?
       init(_ queue: DispatchQueue, _ events: SpeechSegmentEvents, after: Double) {
         self.queue = queue
         self.events = events
@@ -2467,6 +2468,7 @@ struct AgentTests {
       }
       func append(_ buffer: AVAudioPCMBuffer) {}
       func endAudio() {
+        onEnded?()
         if after < 0 { queue.async { [events] in events.failed(false) }; return }
         queue.asyncAfter(deadline: .now() + after) { [events] in events.result("open notes", true) }
       }
@@ -2474,7 +2476,10 @@ struct AgentTests {
     }
     let id = "parakeet-v3"
     var ready = true
-    let finalLimit = 6.0
+    var finalLimit = 6.0, finalBound = 6.0, after = 2.3
+    var answeredAt: Double?
+    /// Speech queue: the last segment's audio ended.
+    var audioEnded = false
     /// The load fails while a segment is open, as when a model file is damaged.
     var failsLoading = false
     var onFailed: (() -> Void)?
@@ -2482,7 +2487,9 @@ struct AgentTests {
     func prepare() { prepared += 1 }
     func segment(on queue: DispatchQueue, preroll: [AVAudioPCMBuffer], events: SpeechSegmentEvents) -> SpeechSegment? {
       opened += 1
-      return Segment(queue, events, after: failsLoading ? -1 : 2.3)
+      let segment = Segment(queue, events, after: failsLoading ? -1 : after)
+      segment.onEnded = { [weak self] in self?.audioEnded = true }
+      return segment
     }
   }
 
@@ -2533,6 +2540,30 @@ struct AgentTests {
     expect(model.prepared == 1, "listening loads the model")
     until("a late final") { !finals.isEmpty }
     expect(finals == ["open notes"], "a final 2.3 s late is delivered: \(finals)")
+
+    // A final that waits behind other work: the limit counts from the last piece of work, up to the bound.
+    for (after, works, words) in [(1.6, 1, "open notes"), (1.6, 0, ""), (3.5, 9, "")] {
+      let busy = FakeModel()
+      (busy.finalLimit, busy.finalBound, busy.after) = (1, 2.5, after)
+      LiveAgentSpeech.choose(busy)
+      let queued = LiveAgentSpeech()
+      var got: [String] = []
+      queued.onFinal = { _, _, words, _ in got.append(words) }
+      queued.start()
+      until("the audio ends") { queued.queue.sync { busy.audioEnded } }
+      let ended = ProcessInfo.processInfo.systemUptime
+      var worked = 0
+      while got.isEmpty, ProcessInfo.processInfo.systemUptime < ended + 5 {
+        if worked < works, ProcessInfo.processInfo.systemUptime > ended + 0.8 * Double(worked + 1) {
+          queued.queue.sync { busy.answeredAt = ProcessInfo.processInfo.systemUptime }
+          worked += 1
+        }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+      }
+      expect(got == [words], "a final after \(after) s behind \(works) pieces of work: \(got)")
+      queued.stop()
+    }
+    LiveAgentSpeech.choose(model)
 
     // The load fails after hello: said once, and Apple's recognizer has the next utterance.
     model.onFailed?()

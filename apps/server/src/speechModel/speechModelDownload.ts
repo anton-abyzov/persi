@@ -123,12 +123,15 @@ export class SpeechModelDownloadError extends Error {
   readonly status: number | null;
   /** Free bytes the download needs, for `no_space`. */
   readonly neededBytes: number | null;
+  /** The response ended early or had no body, for `failed`. A local file error leaves it false. */
+  readonly shortBody: boolean;
 
   constructor(
     code: SpeechModelErrorCode,
     options: {
       readonly status?: number;
       readonly neededBytes?: number;
+      readonly shortBody?: boolean;
       readonly cause?: unknown;
     } = {},
   ) {
@@ -137,6 +140,7 @@ export class SpeechModelDownloadError extends Error {
     this.code = code;
     this.status = options.status ?? null;
     this.neededBytes = options.neededBytes ?? null;
+    this.shortBody = options.shortBody ?? false;
   }
 }
 
@@ -370,15 +374,15 @@ const REFUSED_STATUSES = new Set([401, 403, 429, 451]);
 
 /**
  * Whether another source may serve what this one could not: not published there, refused (401, 403,
- * 429, 451), a server error, a failed connection, a stall or a short body. Wrong bytes, a cancel or a full disk
- * end the download.
+ * 429, 451), a server error, a failed connection, a stall or a short body. Wrong bytes, a cancel, a full disk
+ * or a file this computer cannot write end the download.
  */
 const triesNextSource = (error: SpeechModelDownloadError): boolean =>
   error.code === "not_published" ||
   error.code === "offline" ||
   error.code === "stalled" ||
-  // The answer ended early or had no body; the partial file continues on the next source.
-  error.code === "failed" ||
+  // The partial file continues on the next source.
+  error.shortBody ||
   (error.code === "http" &&
     (REFUSED_STATUSES.has(error.status ?? 0) || (error.status ?? 0) >= 500));
 
@@ -621,7 +625,7 @@ async function fetchInto(
       discard(response);
       throw new SpeechModelDownloadError("http", { status: response.status });
     }
-    if (response.body === null) throw new SpeechModelDownloadError("failed");
+    if (response.body === null) throw new SpeechModelDownloadError("failed", { shortBody: true });
     await writeBody(asset, partial, response.body, options, resume, abort, watch, stopped);
   };
 
@@ -718,7 +722,7 @@ async function writeBody(
       options.report("downloading", written);
     }
     // The body ended early without an error; the partial file stays for a resume.
-    if (written < asset.bytes) throw new SpeechModelDownloadError("failed");
+    if (written < asset.bytes) throw new SpeechModelDownloadError("failed", { shortBody: true });
   } finally {
     abort.signal.removeEventListener("abort", onAbort);
     // Ends the response when this stopped early; after the whole body it does nothing.

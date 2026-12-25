@@ -17,15 +17,15 @@ import {
   type SpeechModelAsset,
 } from "./speechModelDownload.ts";
 
-// Only a handle opened for a `.partial` file can be told to fail with ENOSPC.
-const diskFull = vi.hoisted(() => ({ on: false }));
+// Only a handle opened for a `.partial` file can be told to fail, with ENOSPC unless a test says otherwise.
+const diskFull = vi.hoisted(() => ({ on: false, code: "ENOSPC" }));
 vi.mock("node:fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs/promises")>();
   const open: typeof actual.open = async (...args) => {
     const handle = await actual.open(...args);
     if (diskFull.on && String(args[0]).endsWith(".partial")) {
       handle.write = (async () => {
-        throw Object.assign(new Error("no space left on device"), { code: "ENOSPC" });
+        throw Object.assign(new Error("write failed"), { code: diskFull.code });
       }) as never;
     }
     return handle;
@@ -106,6 +106,7 @@ beforeEach(async () => {
   root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "speech-model-"));
   directory = NodePath.join(root, "voice", "model");
   diskFull.on = false;
+  diskFull.code = "ENOSPC";
 });
 afterEach(async () => {
   vi.useRealTimers();
@@ -269,6 +270,22 @@ describe("downloadSpeechModel", () => {
       "disk_full",
     );
     expect(full.second.seen).toEqual([]);
+  });
+
+  it("reports a file it cannot write, without asking another source for it", async () => {
+    const options = { directory, assets: [ASSETS[0]!], freeBytes: plenty };
+    diskFull.on = true;
+    diskFull.code = "EIO";
+    const first = twoSources(async () => new Response(chunked(ENCODER)));
+    expect((await failure(downloadSpeechModel({ ...options, fetch: first.fetch }))).code).toBe(
+      "failed",
+    );
+    expect(first.second.seen).toEqual([]);
+    // The first source's own error does not hide the disk's.
+    const second = twoSources(async () => new Response("", { status: 503 }));
+    expect((await failure(downloadSpeechModel({ ...options, fetch: second.fetch }))).code).toBe(
+      "failed",
+    );
   });
 
   it("reports the most useful error when every source fails", async () => {

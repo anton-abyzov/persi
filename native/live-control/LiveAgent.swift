@@ -3637,7 +3637,7 @@ final class AgentController {
     speech.onSpeechStart = { [weak self] in
       guard let self, self.phase == .running, self.listeningEnabled else { return }
       self.lastRequest = self.now
-      if self.turn.heard(at: self.lastRequest) { self.micSilent(false) }
+      if self.turn.heard(at: self.lastRequest, finalBound: LiveAgentSpeech.finalBound) { self.micSilent(false) }
       self.companion.showMic(self.turn)
       self.warmCapture()
     }
@@ -4854,7 +4854,7 @@ final class AgentController {
       }
     }
     owedStop = work
-    DispatchQueue.main.asyncAfter(deadline: .now() + LiveAgentSpeech.finalLimit + 1, execute: work)
+    DispatchQueue.main.asyncAfter(deadline: .now() + LiveAgentSpeech.finalBound + 1, execute: work)
   }
 
   private func endVoice(_ reason: MicStatus = .off) {
@@ -6005,7 +6005,7 @@ final class AgentController {
     let stamp = now
     if kind == "partial", !words.isEmpty {
       lastRequest = stamp
-      if turn.heard(at: stamp, words: true) { micSilent(false) }
+      if turn.heard(at: stamp, words: true, finalBound: LiveAgentSpeech.finalBound) { micSilent(false) }
       companion.showMic(turn)
     }
     // An empty transcript retires any speculation for this utterance without
