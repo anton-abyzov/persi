@@ -122,20 +122,24 @@ variables. `scopeFreeCallbacks.test.ts` renders a page 200 times and allows 5 re
 V8 tunes a page for a small heap. Once the window does little else, that shows: on a project with
 5,000 threads, collections were half of the work of a hidden window's main thread.
 [`DESKTOP_WINDOW_ENGINE_ARGUMENT`](../../apps/desktop/src/electron/ElectronProtocol.ts) gives
-Persi's windows room: 32 MB for new objects at all times, and a heap that may double before the
+Persi's windows room: V8 keeps at least 32 MB for new objects, and the heap may double before the
 next full collection.
 
 | CPU of the window process, 3 minutes of updates | V8's defaults | With the settings |
 | ----------------------------------------------- | ------------- | ----------------- |
 | Window visible                                  | 110 ms per s  | 76 ms per s       |
-| Window hidden                                   | 104 ms per s  | 50 ms per s       |
+| Window hidden, simulated                        | 104 ms per s  | 50 ms per s       |
 
 The process held 48 to 64 MB more memory in those runs.
 
 - Measure the CPU of the whole process. Helper threads do part of the marking.
-- Measure a hidden window too. Chromium ranks it as best effort, and V8 then collects earlier and
-  marks on the main thread. `--js-flags="--efficiency-mode --memory-saver-mode"` gives headless
-  Chromium the same rules.
+- Measure a hidden window too. Chromium ranks it as best effort, and V8 then collects after 30%
+  growth and marks on the main thread. `--js-flags="--efficiency-mode --memory-saver-mode"`
+  simulates both in headless Chromium, as in the table. It leaves out the collections that V8's
+  memory reducer can add when a real window goes out of sight.
+- V8 stops reading the settings at the first name it does not know. After an Electron update,
+  compare traces of a hidden window with and without them: small collections (`MinorGC`) should
+  almost disappear, 20 against none in 20 seconds on Electron 44.10.1.
 
 ## Load benchmark across versions
 
