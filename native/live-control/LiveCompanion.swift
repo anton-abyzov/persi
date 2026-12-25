@@ -1362,10 +1362,50 @@ private final class CompanionSurface: NSPanel {
   override var canBecomeKey: Bool { keyable }
   override var canBecomeMain: Bool { false }
 
+  #if PERSI_HARNESS_OFFSCREEN
+  /// Bar checks only, never in a shipped build: the panel says it is shown and has the keyboard,
+  /// but no window reaches the screen and the app in front keeps its focus.
+  static let offscreen = true
+  private var shown = false
+  private var key = false
+  override var isVisible: Bool { shown }
+  override var isKeyWindow: Bool { key }
+  override func orderFrontRegardless() { shown = true }
+  override func orderOut(_ sender: Any?) { shown = false; resignKey() }
+  override func makeKeyAndOrderFront(_ sender: Any?) {
+    shown = true
+    guard keyable, !key else { return }
+    key = true
+    delegate?.windowDidBecomeKey?(Notification(name: NSWindow.didBecomeKeyNotification, object: self))
+  }
+  /// A window that was never ordered in drops mouse events, so the press goes to what is under it.
+  /// A plain button cannot track a press there either, so its release clicks it.
+  private weak var pressed: NSView?
+  override func sendEvent(_ event: NSEvent) {
+    switch event.type {
+    case .leftMouseDown:
+      pressed = contentView?.hitTest(event.locationInWindow)
+      if pressed is NSTextView { makeFirstResponder(pressed) }
+      if !(pressed is AgentPanelButton) { pressed?.mouseDown(with: event) }
+    case .leftMouseUp:
+      if let button = pressed as? AgentPanelButton { button.performClick(nil) } else { pressed?.mouseUp(with: event) }
+      pressed = nil
+    default: super.sendEvent(event)
+    }
+  }
+  override func resignKey() {
+    guard key else { return }
+    key = false
+    delegate?.windowDidResignKey?(Notification(name: NSWindow.didResignKeyNotification, object: self))
+  }
+  #else
+  static let offscreen = false
+  #endif
+
   init(size: CGSize, keyable: Bool, clickThrough: Bool = false) {
     self.keyable = keyable
     super.init(contentRect: CGRect(origin: .zero, size: size), styleMask: [.borderless, .nonactivatingPanel],
-               backing: .buffered, defer: true)
+               backing: .buffered, defer: !Self.offscreen)
     isFloatingPanel = true
     becomesKeyOnlyIfNeeded = true
     hidesOnDeactivate = false
@@ -4085,6 +4125,129 @@ final class LiveCompanion: NSObject, NSTextFieldDelegate, NSWindowDelegate {
   }
 
 }
+
+#if PERSI_HARNESS_TYPED
+private final class HarnessObserver: @unchecked Sendable { var token: NSObjectProtocol? }
+
+/// Test builds only, never in a shipped helper: drives the bar's own controls with generated
+/// events, so a check can type, send, cancel, pick a model and open the settings without
+/// computer use. Every event goes through the panel, as a person's would. A generated click is
+/// not a physical one, so Approve and Send refuse it here exactly as they refuse any other app's.
+extension LiveCompanion {
+  /// One command: `click` (a control's name), `type` (words), `key` (return or escape) or
+  /// `choose` (a title in the model menu). `click: "model"` with `choose` opens the real menu
+  /// first. Returns what the bar shows after it, with `error` when the command found nothing.
+  func harnessBar(_ command: [String: Any]) -> [String: Any] {
+    var error: String?
+    let choice = command["choose"] as? String
+    if let name = command["click"] as? String {
+      if let control = harnessControl(name) {
+        if name == "model", let choice { harnessPick(choice) }
+        error = harnessClick(control) ? nil : "\(name) is covered or outside the bar"
+      } else { error = "\(name) is not in the bar now" }
+    } else if let choice {
+      let menu = chipMenu()
+      let index = menu.items.firstIndex { $0.title == choice && $0.isEnabled && $0.action != nil }
+      if let index { menu.performActionForItem(at: index) } else { error = "\(choice) is not in the menu" }
+    } else if let words = command["type"] as? String {
+      if barWindow.firstResponder is NSText {
+        for character in words { harnessKey(String(character), code: 0) }
+      } else { error = "no text field has the keyboard" }
+    } else if let key = command["key"] as? String {
+      switch key {
+      case "return": harnessKey("\r", code: 36)
+      case "escape": harnessKey("\u{1B}", code: 53, queued: true)
+      default: error = "\(key) is not a key this check sends"
+      }
+    }
+    var state = harnessState
+    if let error { state["error"] = error }
+    return state
+  }
+
+  private var harnessState: [String: Any] {
+    [
+      "visible": barWindow.isVisible, "keyboard": barWindow.isKeyWindow, "title": status.stringValue,
+      "detail": detail.stringValue, "next": nextLine.isHidden ? "" : nextLine.stringValue,
+      "draft": field.stringValue, "typing": !field.isHidden, "reply": bubble.isVisible ? bubbleText.stringValue : "",
+      "review": confirming ? "approval" : handingOff ? "message" : "", "hint": review?.hint.stringValue ?? "",
+      "message": messageBox?.string ?? "", "model": chip.isHidden ? "" : chip.title,
+      // Where the bar is, from the top left as a screenshot counts it.
+      "frame": [barFrame.minX, AgentDisplays.primaryHeight - barFrame.maxY, barFrame.width, barFrame.height].map { Int($0) },
+    ]
+  }
+
+  private func harnessControl(_ name: String) -> NSView? {
+    let control: NSView?
+    switch name {
+    case "mark": control = badge
+    case "words": control = textDrag
+    case "field": control = field
+    case "microphone": control = mute
+    case "model": control = chip
+    case "lastReply": control = replyToggle
+    case "stop": control = stop
+    case "message": control = messageBox
+    case "cancel": control = reviewButtons?.cancel
+    case "approve": control = confirming ? reviewButtons?.action : nil
+    case "send": control = handingOff ? reviewButtons?.action : nil
+    default: control = nil
+    }
+    guard let control, !control.isHiddenOrHasHiddenAncestor else { return nil }
+    return control
+  }
+
+  /// A press and release at the control's centre, only when that point reaches the control.
+  private func harnessClick(_ control: NSView) -> Bool {
+    let point = control.convert(CGPoint(x: control.bounds.midX, y: control.bounds.midY), to: nil)
+    guard let hit = barHit(point), hit === control || hit.isDescendant(of: control) || control.isDescendant(of: hit) else {
+      return false
+    }
+    func event(_ type: NSEvent.EventType) -> NSEvent? {
+      NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                         windowNumber: barWindow.windowNumber, context: nil, eventNumber: 1, clickCount: 1,
+                         pressure: type == .leftMouseDown ? 1 : 0)
+    }
+    guard let down = event(.leftMouseDown), let up = event(.leftMouseUp) else { return false }
+    // Buttons and fields wait for the release inside their own press, so it is queued first.
+    NSApp.postEvent(up, atStart: false)
+    barWindow.sendEvent(down)
+    // The mark, Approve and Send take the release as its own event.
+    if let left = NSApp.nextEvent(matching: .leftMouseUp, until: .distantPast, inMode: .default, dequeue: true) {
+      if left.windowNumber == up.windowNumber { barWindow.sendEvent(left) } else { NSApp.sendEvent(left) }
+    }
+    return true
+  }
+
+  private func harnessKey(_ characters: String, code: UInt16, queued: Bool = false) {
+    for type in [NSEvent.EventType.keyDown, .keyUp] {
+      guard let event = NSEvent.keyEvent(
+        with: type, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+        windowNumber: barWindow.windowNumber, context: nil, characters: characters,
+        charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code) else { continue }
+      // Escape goes through the queue: the helper's own key monitor answers it, not the field.
+      if queued { NSApp.postEvent(event, atStart: false) } else { barWindow.sendEvent(event) }
+    }
+  }
+
+  /// Picks one item once the menu the click opens is on screen, then closes it.
+  private func harnessPick(_ title: String) {
+    let once = HarnessObserver()
+    once.token = NotificationCenter.default.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil,
+                                                        queue: nil) { note in
+      guard let token = once.token, let menu = note.object as? NSMenu else { return }
+      NotificationCenter.default.removeObserver(token)
+      once.token = nil
+      RunLoop.main.perform(inModes: [.eventTracking, .common]) {
+        menu.cancelTracking()
+        if let index = menu.items.firstIndex(where: { $0.title == title && $0.isEnabled && $0.action != nil }) {
+          menu.performActionForItem(at: index)
+        }
+      }
+    }
+  }
+}
+#endif
 
 #if COMPANION_RENDER
 /// Offscreen only: lays out the real pill, pointer and ink for one state and draws them into an

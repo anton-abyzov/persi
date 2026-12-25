@@ -372,11 +372,14 @@ describe("needs-you toasts stay until answered or opened (1552)", () => {
     expect(state.close).not.toHaveBeenCalled();
   });
 
-  it("closes the card once the question is answered", async () => {
+  it.each([
+    ["the question is answered", { input: false }],
+    ["another machine runs the thread", { executionState: "fenced" }],
+  ])("closes the card once %s", async (_name, change) => {
     await render();
     state.input = true;
     await render();
-    state.input = false;
+    Object.assign(state, change);
     await render();
     expect(state.close).toHaveBeenCalledWith("toast-1");
   });
@@ -394,7 +397,6 @@ describe("needs-you toasts stay until answered or opened (1552)", () => {
   it("closes a nested subagent approval toast when its host thread opens", async () => {
     state.subagent = true;
     state.creationSource = "mcp";
-    state.approval = true;
     const host = {
       ...mockThreadShell(),
       id: "parent",
@@ -403,6 +405,10 @@ describe("needs-you toasts stay until answered or opened (1552)", () => {
       status: "running",
     };
     state.extraThreads = [host];
+    await render();
+    // A new thread takes the place where the host stood.
+    state.extraThreads = [{ ...host, id: "newer" }, host];
+    state.approval = true;
     await render();
     expect(state.add).toHaveBeenCalledTimes(1);
     expect(state.close).not.toHaveBeenCalled();

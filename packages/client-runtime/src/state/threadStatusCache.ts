@@ -12,23 +12,6 @@ import {
   type CanonicalThreadStatusInput,
 } from "./threadStatusEngine.ts";
 
-const threadKeys = new WeakMap<EnvironmentThreadShell, string>();
-/** `environmentId:threadId`, made once per shell: a kept string also keeps its hash. */
-export function threadKeyOf(thread: EnvironmentThreadShell): string {
-  let key = threadKeys.get(thread);
-  if (key === undefined) threadKeys.set(thread, (key = `${thread.environmentId}:${thread.id}`));
-  return key;
-}
-
-const parentKeys = new WeakMap<EnvironmentThreadShell, string>();
-/** The key of the thread a subagent belongs to; call it only for a shell that has a parent. */
-export function parentKeyOf(thread: EnvironmentThreadShell): string {
-  let key = parentKeys.get(thread);
-  if (key === undefined)
-    parentKeys.set(thread, (key = `${thread.environmentId}:${thread.lineage.parentThreadId}`));
-  return key;
-}
-
 const ownDependencySources = new WeakMap<EnvironmentThreadShell, boolean>();
 /**
  * Whether a thread can add nodes to its own dependency graph, its subagents
@@ -60,7 +43,7 @@ const sameThreads = (left: DelegatedThreads, right: DelegatedThreads) =>
       (entry, index) =>
         entry.threadId === right[index]!.threadId && entry.title === right[index]!.title,
     ));
-const sameDelegation = (
+export const sameDelegation = (
   left: ThreadDelegationState | undefined,
   right: ThreadDelegationState | undefined,
 ) =>

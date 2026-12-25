@@ -905,7 +905,7 @@ import {
 import { threadWaitTargetId } from "@specweave-studio/client-runtime/state/thread-status-engine";
 import {
   isNestedSubagentThread,
-  listedThreadDelegation,
+  createListedThreadDelegation,
   waitedOnBackgroundTasks,
 } from "../studio/threadSubagents";
 import { isCoordinatorNamedThread } from "../studio/threadTitles";
@@ -9543,6 +9543,7 @@ function useChatViewActions(
   );
   const delegationShells = useThreadShellsForProjectRefs(delegationProjects);
   const delegationUnreachable = useUnreachableHosts();
+  const [listedThreadDelegation] = useState(createListedThreadDelegation);
   const waitedOnTasks = useMemo(() => {
     if (activeThreadShell === null) return [];
     const waitTargetId = activeWaitTargetId;
@@ -9582,6 +9583,7 @@ function useChatViewActions(
     coordinatorThreadId,
     delegationShells,
     delegationUnreachable,
+    listedThreadDelegation,
     nowMinute,
   ]);
   const backgroundWorkBannerItem = useMemo<ComposerBannerStackItem | null>(() => {

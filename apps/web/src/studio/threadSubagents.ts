@@ -19,7 +19,11 @@ import {
   threadDelegationState,
   type ThreadDelegationState,
 } from "@specweave-studio/client-runtime/state/thread-delegation";
-import { threadKeyOf } from "@specweave-studio/client-runtime/state/thread-status-engine";
+import {
+  createThreadAnswers,
+  type ThreadsAround,
+} from "@specweave-studio/client-runtime/state/thread-answers";
+import { sameDelegation } from "@specweave-studio/client-runtime/state/thread-status-engine";
 import type {
   OrchestrationV2PendingBackgroundTask,
   OrchestrationV2Subagent,
@@ -132,22 +136,6 @@ function lineageByEnvironment<T extends LineageShell & Pick<EnvironmentThreadShe
     if (index?.children.has(shell.id)) index.parents.set(shell.id, shell);
   }
   return indexes;
-}
-
-/** A machine's subagents by parent, for a pass over a list whose neighbours mostly share a machine. */
-function childrenByMachine<T extends LineageShell & Pick<EnvironmentThreadShell, "deletedAt">>(
-  shells: readonly T[],
-  coordinatorIds: ReadonlySet<string>,
-) {
-  let machine: string | null = null;
-  let children: ReadonlyMap<string, readonly T[]> = NO_LINEAGE.children;
-  return (environmentId: string) => {
-    if (environmentId !== machine) {
-      machine = environmentId;
-      children = lineageIndex(shells, environmentId, coordinatorIds).children;
-    }
-    return children;
-  };
 }
 
 /** Every subagent below a thread, nearest first, with its depth below it. */
@@ -341,66 +329,81 @@ export function workingSubagentEntryCount(entries: readonly SubagentEntry[]): nu
   ).length;
 }
 
-/**
- * How many of a thread's subagents are still working. Same verdict as its
- * popover rows; `projected` is the parent's own records when its detail is
- * loaded, so a completed record outranks a stale running child root.
- */
-export function runningSubagentCount(
-  shells: readonly EnvironmentThreadShell[],
-  parent: Pick<EnvironmentThreadShell, "id" | "environmentId">,
-  coordinatorIds: ReadonlySet<string> = EMPTY_IDS,
-  projected: readonly ProjectedSubagent[] = [],
-  unreachable?: ReadonlySet<string>,
+/** A thread's working subagents by their shells alone, with the verdict of its popover rows. */
+function workingBelow(
+  thread: Pick<EnvironmentThreadShell, "id" | "environmentId">,
+  around: ThreadsAround,
+  unreachable: ReadonlySet<string> | undefined,
 ): number {
-  const backedProjected =
-    projected.length === 0 ? projected : projected.filter((agent) => agent.childThreadId !== null);
-  if (
-    backedProjected.length === 0 &&
-    !lineageIndex(shells, parent.environmentId, coordinatorIds).children.has(parent.id)
-  ) {
-    return 0;
-  }
-  return workingSubagentEntryCount(
-    threadSubagentEntries({
-      parent,
-      shells,
-      coordinatorIds,
-      unreachable,
-      // Records without a loaded backing thread are counted by the popover, not the list.
-      projected: backedProjected,
-    }).filter((entry) => entry.childThreadId !== null && entry.shellLoaded !== false),
-  );
+  const key = (id: string) => `${thread.environmentId}:${id}`;
+  const seen = new Set<string>([thread.id]);
+  let working = 0;
+  const walk = (id: string, parent: EnvironmentThreadShell | undefined, depth: number) => {
+    if (depth > MAX_SUBAGENT_DEPTH) return;
+    for (const child of around.childrenOf(key(id))) {
+      if (seen.has(child.id)) continue;
+      seen.add(child.id);
+      if (
+        awaitingPersonOf(child) === null &&
+        subagentExecutionStatus({ thread: child, parent, unreachable }) === "running"
+      )
+        working += 1;
+      walk(child.id, child, depth + 1);
+    }
+  };
+  if (around.childrenOf(key(thread.id)).length > 0)
+    walk(thread.id, around.parentShell(key(thread.id)), 0);
+  return working;
+}
+
+interface ListedThreads {
+  readonly threads: readonly EnvironmentThreadShell[];
+  readonly shells: readonly EnvironmentThreadShell[];
+  readonly coordinatorIds: ReadonlySet<string>;
+  readonly unreachable?: ReadonlySet<string> | undefined;
 }
 
 /**
  * "Working · N" for every listed thread. The open thread counts from its
  * popover rows; the others from their shells. Both read the parent's shell,
- * so a parent's count does not change with which thread is open.
+ * so a parent's count does not change with which thread is open. A page that
+ * asks on every update keeps one of these: it counts again only the threads
+ * whose subagents the update replaced.
  */
-export function listedRunningSubagents(input: {
-  readonly threads: readonly Pick<EnvironmentThreadShell, "id" | "environmentId">[];
-  readonly shells: readonly EnvironmentThreadShell[];
-  readonly coordinatorIds: ReadonlySet<string>;
-  readonly unreachable?: ReadonlySet<string> | undefined;
-  readonly selected: Pick<EnvironmentThreadShell, "id" | "environmentId"> | null;
-  readonly selectedEntries: readonly SubagentEntry[];
-}): Map<string, number> {
-  const counts = new Map<string, number>();
-  const childrenOn = childrenByMachine(input.shells, input.coordinatorIds);
-  for (const thread of input.threads) {
-    const selected =
-      input.selected !== null &&
-      thread.environmentId === input.selected.environmentId &&
-      thread.id === input.selected.id;
-    if (!selected && !childrenOn(thread.environmentId).has(thread.id)) continue;
-    const running = selected
-      ? workingSubagentEntryCount(input.selectedEntries)
-      : runningSubagentCount(input.shells, thread, input.coordinatorIds, [], input.unreachable);
-    if (running > 0) counts.set(`${thread.environmentId}:${thread.id}`, running);
-  }
-  return counts;
+export function createListedRunningSubagents() {
+  const counted = createThreadAnswers<number>(
+    (thread, around, { unreachable }) => workingBelow(thread, around, unreachable) || undefined,
+  );
+  return ({
+    threads,
+    shells,
+    coordinatorIds,
+    unreachable,
+    selected,
+    selectedEntries,
+  }: ListedThreads & {
+    readonly selected: Pick<EnvironmentThreadShell, "id" | "environmentId"> | null;
+    readonly selectedEntries: readonly SubagentEntry[];
+  }): ReadonlyMap<string, number> => {
+    // Nothing here reads the clock.
+    const counts = counted({ threads, shells, coordinatorIds, unreachable, nowMs: 0 });
+    const listed = threads.some(
+      (thread) => thread.id === selected?.id && thread.environmentId === selected.environmentId,
+    );
+    if (selected === null || !listed) return counts;
+    const key = `${selected.environmentId}:${selected.id}`;
+    const running = workingSubagentEntryCount(selectedEntries);
+    if ((counts.get(key) ?? 0) === running) return counts;
+    const withSelected = new Map(counts);
+    if (running > 0) withSelected.set(key, running);
+    else withSelected.delete(key);
+    return withSelected;
+  };
 }
+
+export const listedRunningSubagents = (
+  input: Parameters<ReturnType<typeof createListedRunningSubagents>>[0],
+) => createListedRunningSubagents()(input);
 
 /** Each listed thread's direct children at a given time, by `environmentId:threadId`. */
 export type ListedDelegation = (nowMs: number) => ReadonlyMap<string, ThreadDelegationState>;
@@ -408,33 +411,29 @@ export type ListedDelegation = (nowMs: number) => ReadonlyMap<string, ThreadDele
 /**
  * What each listed thread's direct children are doing: at work, stalled or
  * finished unread (see threadDelegationState). It reads shells only, so a
- * parent's state does not change with which thread is open.
+ * parent's state does not change with which thread is open. Kept like
+ * createListedRunningSubagents.
  */
-export function listedThreadDelegation(input: {
-  readonly threads: readonly EnvironmentThreadShell[];
-  readonly shells: readonly EnvironmentThreadShell[];
-  readonly coordinatorIds: ReadonlySet<string>;
-  readonly unreachable?: ReadonlySet<string> | undefined;
-  readonly nowMs: number;
-}): Map<string, ThreadDelegationState> {
-  const states = new Map<string, ThreadDelegationState>();
-  const childrenOn = childrenByMachine(input.shells, input.coordinatorIds);
-  for (const parent of input.threads) {
-    const children = childrenOn(parent.environmentId);
-    states.set(
-      threadKeyOf(parent),
-      children.has(parent.id)
-        ? threadDelegationState({
-            parent,
-            childrenOf: (id) => children.get(id) ?? [],
-            unreachable: input.unreachable,
-            nowMs: input.nowMs,
-          })
-        : NO_THREAD_DELEGATION,
-    );
-  }
-  return states;
+export function createListedThreadDelegation() {
+  const states = createThreadAnswers<ThreadDelegationState>((parent, around, input) => {
+    const childrenOf = (id: string) => around.childrenOf(`${parent.environmentId}:${id}`);
+    if (childrenOf(parent.id).length === 0) return NO_THREAD_DELEGATION;
+    const { unreachable, nowMs } = input;
+    return threadDelegationState({ parent, childrenOf, unreachable, nowMs });
+  }, sameDelegation);
+  return ({
+    threads,
+    shells,
+    coordinatorIds,
+    unreachable,
+    nowMs,
+  }: ListedThreads & { readonly nowMs: number }) =>
+    states({ threads, shells, coordinatorIds, unreachable, nowMs });
 }
+
+export const listedThreadDelegation = (
+  input: Parameters<ReturnType<typeof createListedThreadDelegation>>[0],
+) => createListedThreadDelegation()(input);
 
 /**
  * The children an idle thread waits on, as subagent rows for the open thread's

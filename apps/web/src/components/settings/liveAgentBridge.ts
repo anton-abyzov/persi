@@ -438,7 +438,7 @@ function errorSentence(error: string, tx: ReturnType<typeof useTx>, name: string
     case "remote_view":
       return tx("Close every view of this Mac's screen first.");
     case "showing_remote":
-      return tx("Close the window that shows another machine's screen first.");
+      return tx("Another machine's screen is still open here. Try again, or close that view first.");
     case "voice_check_open":
       return tx("Click Stop to finish the voice check, then start {name}.", { name });
     case "live_control_on":

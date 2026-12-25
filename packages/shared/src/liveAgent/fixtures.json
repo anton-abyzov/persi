@@ -1077,6 +1077,11 @@
       "type": null
     },
     {
+      "name": "no copy proof on a refusal",
+      "line": "{\"id\":5,\"op\":\"act\",\"outcome\":\"refused\",\"t\":520,\"copied\":true}",
+      "type": null
+    },
+    {
       "name": "no focus proof on a refusal",
       "line": "{\"id\":5,\"op\":\"act\",\"outcome\":\"refused\",\"t\":520,\"focusedTarget\":true}",
       "type": null

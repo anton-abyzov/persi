@@ -900,6 +900,8 @@ struct AgentInputTimes {
   /// Click down, first wheel event or first insertion, excluding setup.
   var effect: TimeInterval?
   var focusedTarget = false
+  /// Cmd+C was followed by a new clipboard count; its contents are never read.
+  var copied = false
   var opened: (bundleID: String, pid: pid_t)?
   var acked: TimeInterval?
 }
@@ -1178,11 +1180,26 @@ final class LiveInput {
         times = AgentInputTimes()
         return latched
       }
-      var result = blocked && !simulate ? ("refused", "uncertain_effect")
-        : run(command, observation, simulate: simulate, token: token, focus: focus, pinned: pinned, terminalHost: terminalHost,
-              approved: approved)
+      started = now
+      spareAck = Self.ackSeconds
+      let attempt = { [self] in
+        run(command, observation, simulate: simulate, token: token, focus: focus, pinned: pinned, terminalHost: terminalHost,
+            approved: approved)
+      }
+      var result = blocked && !simulate ? ("refused", "uncertain_effect") : attempt()
+      if !simulate, Self.unread(result, attempted: attempted), live(token) {
+        // Nothing went out: a busy app did not answer the checks in time. Once more, with time to
+        // answer, and then a new look; only a control that was read and not proven is a refusal.
+        patience = 3
+        LiveAccess.patience(0.25)
+        usleep(100_000)
+        result = attempt()
+        LiveAccess.patience()
+        patience = 1
+        if Self.unread(result, attempted: attempted) { result = ("stale_target", "ax_timeout") }
+      }
       if !simulate, result.0 == "done", case .focusElement(let n) = command {
-        let until = now + 0.16
+        let until = now + Self.focusSeconds
         if let target = observation.element(n) {
           let expected = AgentExpectedFocus(element: target.element, role: target.role, name: target.name,
                                             window: observation.window)
@@ -1197,7 +1214,8 @@ final class LiveInput {
             usleep(12_000)
           }
         }
-        if !locked({ times.focusedTarget }) { result = ("unknown_effect", "focus_unverified") }
+        // Focus alone changes nothing and no text went out: the desktop looks again.
+        if !locked({ times.focusedTarget }) { result = live(token) ? ("stale_target", "focus_not_target") : stopped(token) }
       }
       result = Self.settle(result, attempted: attempted, simulate: simulate)
       if result.0 != "done" && result.0 != "refused" && result.0 != "stale_target",
@@ -1212,6 +1230,34 @@ final class LiveInput {
       }
       completion(result.0, result.1, final)
     }
+  }
+
+  /// How long an app gets to move the keyboard to the field a step clicked or focused.
+  static let focusSeconds: TimeInterval = 2
+  /// How much longer than usual one whole act may wait for the helper's own tap on a loaded Mac.
+  static let ackSeconds: TimeInterval = 2.5
+  /// Within the desktop's 10 s for an act: past this, an act waits for nothing more.
+  static let actSeconds: TimeInterval = 7.5
+  /// The act in hand, on the input queue only.
+  private var started: TimeInterval = 0
+  private var spareAck: TimeInterval = 0
+  /// How much longer than usual the checks before a step may read: 1, or more on the second try.
+  private var patience: Double = 1
+
+  /// Whether a step was refused only because its checks could not be read in time.
+  static func unread(_ result: (String, String?), attempted: Bool) -> Bool {
+    !attempted && result.0 == "refused" && result.1 == "unknown_target"
+  }
+
+  /// Waits for `ready` for up to `seconds`, never past the act's own time, a stop or a takeover.
+  private func waits(_ seconds: TimeInterval, _ token: Int, _ ready: () -> Bool) -> Bool {
+    let until = min(now + seconds, started + Self.actSeconds)
+    while live(token) {
+      if ready() { return true }
+      if now >= until { return false }
+      usleep(20_000)
+    }
+    return false
   }
 
   private func live(_ token: Int) -> Bool {
@@ -1243,19 +1289,46 @@ final class LiveInput {
   /// stop latch, takeover and secure input again). After the first step was dispatched any error
   /// is uncertain: the app may already have acted.
   /// `claim` marks the step as tried only if the act is still live, atomically with a cancel.
-  static func steps(_ work: [() -> AXError], live: (Int) -> Bool, claim: () -> Bool = { true })
-    -> (outcome: String, posted: Bool) {
+  /// `handled` waits for an app that was too busy to answer in time, and is true once it has dealt
+  /// with the step: pressing Create in a cold app opens the document and answers seconds later.
+  static func steps(_ work: [() -> AXError], live: (Int) -> Bool, claim: () -> Bool = { true },
+                    handled: () -> Bool = { false }) -> (outcome: String, posted: Bool) {
     for (index, step) in work.enumerated() {
       guard live(index), claim() else { return ("stopped", index > 0) }
-      if step() != .success { return ("unknown_effect", true) }
+      let answer = step()
+      if answer == .success { continue }
+      guard answer == .cannotComplete, handled() else {
+        fputs("ax_step index=\(index) error=\(answer.rawValue)\n", stderr)
+        return ("unknown_effect", true)
+      }
     }
     return ("done", !work.isEmpty)
   }
 
-  /// Key and text facts the input queue reads again just before posting, from one AX object.
+  /// How long a key waits for an app that is still changing its own editor.
+  static let focusSettle: TimeInterval = 0.6
+  typealias KeyGate = (refusal: (String, String?)?, element: AXUIElement?, facts: AgentFocusFacts?)
+
+  /// `readKeyGate`, read again for a moment while the app changes its own editor: Numbers opens one
+  /// when a cell takes text, and until then its focus is missing, another element, or one with no
+  /// readable path to its window, which counts as secure. Nothing is posted meanwhile, and only the
+  /// focus the desktop judged lets the key through.
   private func keyGate(typing: Bool, keys: [String], _ observation: AgentObservation, focus: AgentExpectedFocus?,
-                       pinned: AgentExpectedFocus?, terminalHost: Bool, approved: Bool, _ ax: AgentAX)
-    -> (refusal: (String, String?)?, element: AXUIElement?, facts: AgentFocusFacts?) {
+                       pinned: AgentExpectedFocus?, terminalHost: Bool, approved: Bool, _ token: Int) -> KeyGate {
+    let until = now + Self.focusSettle
+    return AgentRules.settled(read: {
+      self.readKeyGate(typing: typing, keys: keys, observation, focus: focus, pinned: pinned,
+                       terminalHost: terminalHost, approved: approved, AgentAX(budget: 0.3))
+    }, unsettled: { focus != nil && AgentRules.focusUnsettled($0.refusal) }, wait: {
+      guard self.now < until, self.live(token) else { return false }
+      usleep(30_000)
+      return true
+    })
+  }
+
+  /// Key and text facts the input queue reads again just before posting, from one AX object.
+  private func readKeyGate(typing: Bool, keys: [String], _ observation: AgentObservation, focus: AgentExpectedFocus?,
+                           pinned: AgentExpectedFocus?, terminalHost: Bool, approved: Bool, _ ax: AgentAX) -> KeyGate {
     // Keys under secure input can be routed to its holder: refused whoever holds it.
     switch SecureInputHold.now() {
     case .off: break
@@ -1331,9 +1404,19 @@ final class LiveInput {
   /// The focused element, the app and secure input are still as they were before this segment.
   private func stillFocused(_ element: AXUIElement?, pid: pid_t, role: String, name: String,
                             chordWindow: UInt32? = nil) -> Bool {
-    guard let element, !IsSecureEventInputEnabled() else { return false }
-    let ax = AgentAX(budget: 0.3)
-    guard let now = LiveElements.systemFocus(ax), now.facts.pid == pid, !now.facts.secure else { return false }
+    guard let element else { return false }
+    // One answer that could not be read is not a move: an app may be changing its editor.
+    var tries = 0
+    let (read, ax) = AgentRules.settled(read: { () -> ((facts: AgentFocusFacts, element: AXUIElement)?, AgentAX) in
+      let ax = AgentAX(budget: 0.3)
+      return (LiveElements.systemFocus(ax), ax)
+    }, unsettled: { $0.0?.facts.secure ?? true }, wait: {
+      tries += 1
+      guard tries < 4, !IsSecureEventInputEnabled() else { return false }
+      usleep(30_000)
+      return true
+    })
+    guard !IsSecureEventInputEnabled(), let now = read, now.facts.pid == pid, !now.facts.secure else { return false }
     if let chordWindow {
       guard LiveElements.windowID(of: now.element, ax) == chordWindow,
             NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
@@ -1393,6 +1476,7 @@ final class LiveInput {
       return ("refused", AgentRules.heldInput)
     }
     guard let hit = LiveElements.hit(at: point, ax), let pid = AgentAX.pid(hit) else { return ("stale_target", "no_hit") }
+    if AgentRules.systemMessage(pid) { return ("stale_target", "system_message") }
     if !permitsHit(pid) { return ("refused", "other_app") }
     if host(pid) { return ("refused", "persi_target") }
     if hold.holder != nil && hold.blocks(pid) { return ("refused", AgentRules.heldInput) }
@@ -1411,7 +1495,7 @@ final class LiveInput {
         return ("refused", "terminal")
       }
       if AgentRules.terminalPath(host: AgentPolicy.isTerminalHost(bundle), AgentPolicy.isTerminalHost(bundle)
-        ? LiveElements.pathLabels(hit, AgentAX(budget: 0.3)) : []) {
+        ? LiveElements.pathLabels(hit, AgentAX(budget: 0.3 * patience)) : []) {
         return ("refused", "terminal")
       }
     }
@@ -1434,11 +1518,11 @@ final class LiveInput {
       }
     }
     // The whole path to the window: the control that handles the click, and no secure field.
-    let chain = LiveElements.hitChain(hit, target: under?.element, AgentAX(budget: 0.5))
+    let chain = LiveElements.hitChain(hit, target: under?.element, AgentAX(budget: 0.5 * patience))
     if let reason = AgentRules.pointerHit(chain, click: isClick, scroll: isScroll, listed: under != nil,
                                           targetName: under?.name ?? "") {
       if reason == "secure_field" {
-        fputs("pointer secure_field causes=\(LiveElements.secureCauses(hit, AgentAX(budget: 0.3)))\n", stderr)
+        fputs("pointer secure_field causes=\(LiveElements.secureCauses(hit, AgentAX(budget: 0.3 * patience)))\n", stderr)
       }
       // Which of the rule's stale cases fired, for the timing log only; the rule is unchanged.
       guard reason == "stale_target" else { return Self.refusal(reason) }
@@ -1476,7 +1560,7 @@ final class LiveInput {
       return ("refused", "key_tap_blind")
     }
     let pointer = inputBaseline(token, keyboard: false)
-    let ax = AgentAX(budget: 0.6)
+    let ax = AgentAX(budget: 0.6 * patience)
     switch command {
     case .pressElement(let n), .focusElement(let n), .typeElement(let n, _):
       guard let element = observation.element(n) else { return ("refused", "no_element") }
@@ -1491,7 +1575,7 @@ final class LiveInput {
         return ("refused", reason)
       }
       // Round 2, H12: the element and every ancestor to its window, read to the end.
-      if reading.secure || LiveElements.insideSecure(element.element, AgentAX(budget: 0.4)) {
+      if reading.secure || LiveElements.insideSecure(element.element, AgentAX(budget: 0.4 * patience)) {
         return ("refused", "secure_field")
       }
       if host(reading.pid) { return ("refused", "persi_target") }
@@ -1500,7 +1584,7 @@ final class LiveInput {
         return ("stale_target", reading.name == element.name ? "element_changed" : "target_renamed")
       }
       // An editor's integrated terminal: the element or any ancestor to its window.
-      if AgentRules.terminalPath(host: terminalHost, terminalHost ? LiveElements.pathLabels(element.element, AgentAX(budget: 0.3)) : []) {
+      if AgentRules.terminalPath(host: terminalHost, terminalHost ? LiveElements.pathLabels(element.element, AgentAX(budget: 0.3 * patience)) : []) {
         return ("refused", "terminal")
       }
       // The middle of the part on the observed display, the point the desktop flew to.
@@ -1517,6 +1601,7 @@ final class LiveInput {
       }
       if let reason = pointHold() { return ("refused", reason) }
       guard let hit = LiveElements.hit(at: centre, ax) else { return ("stale_target", "no_hit") }
+      if AgentRules.systemMessage(AgentAX.pid(hit)) { return ("stale_target", "system_message") }
       let pressing: Bool
       if case .pressElement = command { pressing = true } else { pressing = false }
       guard LiveElements.covers(hit, target: element.element, ax, click: pressing) else {
@@ -1535,22 +1620,23 @@ final class LiveInput {
         command, role: reading.role, subrole: ax.string(element.element, kAXSubroleAttribute),
         canPress: actions?.contains(kAXPressAction) == true,
         canFocus: ax.settable(element.element, kAXFocusedAttribute),
-        canInsert: ax.settable(element.element, kAXSelectedTextAttribute))
+        canInsert: LiveElements.takesInsert(element.element, role: reading.role, ax))
       guard let raw = choice.delivery, let delivery = Delivery(rawValue: raw) else {
         return ("refused", choice.refusal ?? "bad_request")
       }
       // Round 2, C1: a click lands on the element itself, never on a control nested inside it.
       let sameTarget = { () -> Bool in
         guard AgentRules.elementHoldRefusal(SecureInputHold.now(), pid: element.pid) == nil else { return false }
-        let check = AgentAX(budget: 0.4)
+        let check = AgentAX(budget: 0.4 * self.patience)
         guard let latest = LiveElements.read(element.element, check), !check.expired else { return false }
         return LiveElements.matches(latest, role: element.role, name: element.name,
                                     frame: element.frame, pid: element.pid)
       }
       let clickCheck = { () -> (String, String?)? in
         if let reason = pointHold() { return ("refused", reason) }
-        let check = AgentAX(budget: 0.4)
+        let check = AgentAX(budget: 0.4 * self.patience)
         guard let now = LiveElements.hit(at: centre, check) else { return ("stale_target", "no_hit") }
+        if AgentRules.systemMessage(AgentAX.pid(now)) { return ("stale_target", "system_message") }
         guard self.permitsHit(AgentAX.pid(now)) else { return ("refused", "other_app") }
         let chain = LiveElements.hitChain(now, target: element.element, check)
         if let reason = AgentRules.elementClickPath(chain, targetName: element.name, directPress: delivery == .axPress) {
@@ -1587,21 +1673,40 @@ final class LiveInput {
           AXUIElementSetAttributeValue(element.element, kAXFocusedAttribute as CFString, kCFBooleanTrue)
         }])
       case (.typeElement(_, let text), .axInsert):
-        return dispatchAX(token, element.element, axLive, [
+        var wrote = false
+        let inserted = dispatchAX(token, element.element, { index in
+          index == 0 ? axLive(0) : waits(Self.focusSeconds, token) { axLive(index) }
+        }, [
           { AXUIElementSetAttributeValue(element.element, kAXFocusedAttribute as CFString, kCFBooleanTrue) },
-          { AXUIElementSetAttributeValue(element.element, kAXSelectedTextAttribute as CFString, text as CFString) },
+          {
+            wrote = true
+            return AXUIElementSetAttributeValue(element.element, kAXSelectedTextAttribute as CFString, text as CFString)
+          },
         ])
+        // Focus was asked for and never arrived, so no text went out: the desktop looks again.
+        if !wrote, inserted.0 == "unknown_effect", live(token) { return ("stale_target", "focus_not_target") }
+        return inserted
       case (.typeElement(_, let text), _):
         // Only an editable field gets here: the click focuses it, then the text goes only if it did.
         let clicked = click(centre, .left, 1, token) { clickCheck() == nil }
         let ack = outcome(clicked, pointer, changed: "target_changed")
         guard ack.0 == "done" else { return ack }
-        let after = AgentAX(budget: 0.3)
         let expected = AgentExpectedFocus(element: element.element, role: reading.role, name: element.name,
                                           window: observation.window)
-        guard let now = LiveElements.systemFocus(after), now.facts.pid == reading.pid, now.facts.editable,
-              LiveElements.textRoles.contains(now.facts.role), expected.matches(now, after, allowEditor: true)
-        else { return ("unknown_effect", "focus_not_target") }
+        // The app may take the click a moment later than the tap sees it.
+        var landed: (facts: AgentFocusFacts, element: AXUIElement)?
+        let focused = waits(Self.focusSeconds, token) {
+          let after = AgentAX(budget: 0.3)
+          guard let now = LiveElements.systemFocus(after), now.facts.pid == reading.pid, now.facts.editable,
+                LiveElements.textRoles.contains(now.facts.role), expected.matches(now, after, allowEditor: true)
+          else { return false }
+          landed = now
+          return true
+        }
+        guard focused, let now = landed else {
+          // Only a click into the judged field went out, and no text: the desktop looks again.
+          return live(token) ? ("stale_target", "focus_not_target") : stopped(token)
+        }
         if let reason = AgentRules.credentialGate(typing: true, keys: [], names: [now.facts.name], approved: approved,
                                                   unknownField: now.facts.unknownSingleLine) {
           return ("unknown_effect", reason)
@@ -1645,10 +1750,10 @@ final class LiveInput {
       }
     case .type(let text):
       let gate = keyGate(typing: true, keys: [], observation, focus: focus, pinned: pinned, terminalHost: terminalHost,
-                         approved: approved, ax)
+                         approved: approved, token)
       if let refusal = gate.refusal { return refusal }
       guard let focused = gate.element, let current = gate.facts else { return ("stale_target", nil) }
-      let insert = ax.settable(focused, kAXSelectedTextAttribute)
+      let insert = LiveElements.takesInsert(focused, role: current.role, AgentAX(budget: 0.3))
       if let reason = AgentRules.typedText(text, events: !insert) { return ("refused", reason) }
       if simulate { return ("done", insert ? "would_ax_insert" : "would_events") }
       if insert {
@@ -1674,7 +1779,7 @@ final class LiveInput {
         return ("refused", "other_app")
       }
       let gate = keyGate(typing: false, keys: keys, observation, focus: focus, pinned: pinned, terminalHost: terminalHost,
-                         approved: approved, ax)
+                         approved: approved, token)
       if let refusal = gate.refusal { return refusal }
       // A chord someone half typed is already waiting, or a search that did not finish cannot rule
       // it out: the first stroke would be read as its second key. Refused before anything posts,
@@ -1692,7 +1797,12 @@ final class LiveInput {
                      chordWindow: then == nil ? nil : observation.window)
       }
       let baseline = inputBaseline(token, keyboard: true)
+      let clipboard = then == nil && Self.copies(keys) ? NSPasteboard.general.changeCount : nil
       let first = outcome(press(stroke, token, before: still), baseline, changed: "focus_changed")
+      if first.0 == "done", let clipboard,
+         Self.sawCopy(from: clipboard, count: { NSPasteboard.general.changeCount }, wait: { usleep(20_000) }) {
+        locked { times.copied = true }
+      }
       guard first.0 == "done", let then, let next = second ?? nil else { return first }
       guard let window = observation.window else { return ("unknown_effect", "chord_not_pending") }
       return secondStroke(next, pending: then.pending, within: then.within, pid: pid, window: window, token: token)
@@ -1716,16 +1826,28 @@ final class LiveInput {
       }
       if simulate { return ("done", "would_open_app") }
       guard claim(token) else { return stopped(token) }
-      let done = DispatchSemaphore(value: 0)
       var opened: pid_t?
-      NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration()) { app, error in
-        if error == nil, let app, !app.isTerminated, app.bundleIdentifier == bundle {
-          opened = app.processIdentifier
+      let open = { () -> Bool in
+        let done = DispatchSemaphore(value: 0)
+        NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration()) { app, error in
+          if error == nil, let app, !app.isTerminated, app.bundleIdentifier == bundle {
+            opened = app.processIdentifier
+          }
+          done.signal()
         }
-        done.signal()
+        return self.waits(Self.actSeconds, token) { done.wait(timeout: .now()) == .success }
       }
-      guard done.wait(timeout: .now() + 3) == .success, let pid = opened, pid > 0,
-            AgentJSON.label(bundle, 255) != nil else { return ("unknown_effect", nil) }
+      var answered = open()
+      if answered, opened == nil, live(token) {
+        // macOS can hand back a copy that is just quitting. Opening again does no harm.
+        _ = waits(0.5, token) { false }
+        if live(token) { answered = open() }
+      }
+      guard live(token) else { return stopped(token) }
+      // A heavy app is still starting: its process is there, and the desktop waits for it in front.
+      guard let pid = answered ? opened : Self.running(bundle), pid > 0, AgentJSON.label(bundle, 255) != nil else {
+        return answered ? ("unknown_effect", nil) : ("stale_target", "still_opening")
+      }
       // An application name can be localized or differ from the .app filename.
       // The desktop still has to observe this exact process in front.
       locked { times.opened = (bundle, pid) }
@@ -1754,16 +1876,7 @@ final class LiveInput {
         if error == nil, let app, !app.isTerminated, app.bundleIdentifier == bundle { opened = app.processIdentifier }
         done.signal()
       }
-      guard done.wait(timeout: .now() + 3) == .success, let pid = opened, pid > 0,
-            AgentJSON.label(bundle, 255) != nil else { return ("unknown_effect", nil) }
-      // Done only once that browser is in front: the next look then sees the page.
-      let until = Date().addingTimeInterval(1.5)
-      while NSWorkspace.shared.frontmostApplication?.processIdentifier != pid {
-        guard Date() < until, live(token) else { return ("unknown_effect", "not_front") }
-        usleep(50_000)
-      }
-      locked { times.opened = (bundle, pid) }
-      return ("done", nil)
+      return launched(done, token) { opened }
     case .openFolder(let path, let app):
       return openFolder(path, app: app, token: token, simulate: simulate)
     case .openFile(let path, let app):
@@ -2093,16 +2206,27 @@ final class LiveInput {
          running.bundleIdentifier?.lowercased() == bundle.lowercased() { opened = running.processIdentifier }
       done.signal()
     }
-    guard done.wait(timeout: .now() + 3) == .success, let pid = opened, pid > 0,
-          let id = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier,
+    return launched(done, token) { opened }
+  }
+
+  static func running(_ bundle: String) -> pid_t? {
+    NSRunningApplication.runningApplications(withBundleIdentifier: bundle).first { !$0.isTerminated }?.processIdentifier
+  }
+
+  /// Done only once the app that got a page, a folder or a file is in front: the next look then
+  /// sees it. A launch types and clicks nothing, so one that needs longer is no uncertain input:
+  /// the desktop looks again.
+  private func launched(_ done: DispatchSemaphore, _ token: Int, _ opened: () -> pid_t?) -> (String, String?) {
+    let answered = waits(Self.actSeconds, token) { done.wait(timeout: .now()) == .success }
+    guard live(token) else { return stopped(token) }
+    guard answered else { return ("stale_target", "still_opening") }
+    guard let pid = opened(), pid > 0, let id = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier,
           AgentJSON.label(id, 255) != nil else { return ("unknown_effect", nil) }
-    // Done only once that app is in front: the next look then sees the folder.
-    let until = Date().addingTimeInterval(1.5)
-    while NSWorkspace.shared.frontmostApplication?.processIdentifier != pid {
-      guard Date() < until, live(token) else { return ("unknown_effect", "not_front") }
-      usleep(50_000)
-    }
+    // Named even when it is not in front in time: then only this app, seen later, shows it opened.
     locked { times.opened = (id, pid) }
+    guard waits(Self.actSeconds, token, { NSWorkspace.shared.frontmostApplication?.processIdentifier == pid }) else {
+      return live(token) ? ("stale_target", "still_opening") : stopped(token)
+    }
     return ("done", nil)
   }
 
@@ -2140,17 +2264,7 @@ final class LiveInput {
          running.bundleIdentifier?.lowercased() == bundle.lowercased() { opened = running.processIdentifier }
       done.signal()
     }
-    guard done.wait(timeout: .now() + 3) == .success, let pid = opened, pid > 0,
-          let id = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier,
-          AgentJSON.label(id, 255) != nil else { return ("unknown_effect", nil) }
-    // Done only once that editor is in front: the next look then sees the file.
-    let until = Date().addingTimeInterval(1.5)
-    while NSWorkspace.shared.frontmostApplication?.processIdentifier != pid {
-      guard Date() < until, live(token) else { return ("unknown_effect", "not_front") }
-      usleep(50_000)
-    }
-    locked { times.opened = (id, pid) }
-    return ("done", nil)
+    return launched(done, token) { opened }
   }
 
   /// Why a resolved path is not a file to open, or nil. Pure.
@@ -2594,12 +2708,54 @@ final class LiveInput {
 
   // MARK: Delivery
 
+  /// How long a busy app may take to deal with a step after its 1 s to answer ran out.
+  static let busySeconds: TimeInterval = 5
+
+  /// Whether the app has dealt with everything sent to it before now. An app handles these requests
+  /// one at a time in the order they arrive, so an answer to a later question proves the earlier
+  /// step was handled. A step that failed at once was never waiting in that line.
+  private func caughtUp(_ token: Int, _ target: AXUIElement, sent: TimeInterval) -> Bool {
+    guard now - sent >= 0.9, let pid = AgentAX.pid(target) else { return false }
+    let app = AXUIElementCreateApplication(pid)
+    _ = AXUIElementSetMessagingTimeout(app, 0.25)
+    let until = min(now + Self.busySeconds, started + Self.actSeconds)
+    while now < until, live(token) {
+      var role: CFTypeRef?
+      let asked = now
+      if AXUIElementCopyAttributeValue(app, kAXRoleAttribute as CFString, &role) == .success, live(token) {
+        fputs("ax_step late_ms=\(Int((now - sent) * 1000))\n", stderr)
+        return true
+      }
+      // An app that is gone fails at once; one that is busy already used up the timeout.
+      if now - asked < 0.05 { usleep(50_000) }
+    }
+    return false
+  }
+
+  /// How long the next write may wait for its answer, or nil when the act's time is over.
+  static func writeSeconds(started: TimeInterval, now: TimeInterval) -> TimeInterval? {
+    let left = started + actSeconds - now
+    return left < 0.2 ? nil : min(1, left)
+  }
+
   /// Reads stay on the short system-wide timeout; an action waits up to 1 s for the app to finish.
   private func dispatchAX(_ token: Int, _ target: AXUIElement, _ live: (Int) -> Bool,
                           _ work: [() -> AXError]) -> (String, String?) {
-    _ = AXUIElementSetMessagingTimeout(target, 1)
     defer { _ = AXUIElementSetMessagingTimeout(target, 0) }
-    let result = Self.steps(work, live: live, claim: { claim(token) })
+    var sent = now
+    var late = false
+    let result = Self.steps(work, live: live, claim: {
+      // The desktop gives up on an answer after 10 s, so no write starts or lasts past the act's
+      // own time, however many windows and steps it has.
+      guard let left = Self.writeSeconds(started: started, now: now) else {
+        late = true
+        return false
+      }
+      _ = AXUIElementSetMessagingTimeout(target, Float(left))
+      sent = now
+      return claim(token)
+    }, handled: { caughtUp(token, target, sent: sent) })
+    if late { return attempted ? ("unknown_effect", "act_deadline") : ("stale_target", "act_deadline") }
     if result.outcome == "stopped" {
       // Stopped after a step went: the app may have acted (focus moved, secure input started).
       return result.posted ? ("unknown_effect", "changed_between_steps") : stopped(token)
@@ -2695,7 +2851,10 @@ final class LiveInput {
   /// Only the tap's acknowledgement of the last stamped event proves delivery. An unrelated
   /// update to a window, focus or text field must never let an unacknowledged sequence continue.
   private func confirmed(_ baseline: InputBaseline) -> (String, String?) {
-    let deadline = now + 0.4
+    let usual = now + 0.4
+    // On a loaded Mac this helper's own tap may run late. Nothing more is posted until it answers.
+    let deadline = usual + spareAck
+    defer { spareAck -= max(0, now - usual) }
     while now < deadline {
       let seen = acknowledged()
       guard live(baseline.token) else { return stopped(baseline.token) }
@@ -2768,6 +2927,19 @@ final class LiveInput {
       usleep(12_000)
     }
     return .ok
+  }
+
+  static func copies(_ keys: [String]) -> Bool { keys.count == 2 && Set(keys) == ["cmd", "c"] }
+
+  /// Copying shows nothing on screen. macOS counts every change of the clipboard, so a count that
+  /// moves within 0.6 s of Cmd+C shows that something was copied. An app with nothing selected
+  /// leaves it as it was.
+  static func sawCopy(from before: Int, count: () -> Int, wait: () -> Void) -> Bool {
+    for _ in 0..<30 {
+      if count() != before { return true }
+      wait()
+    }
+    return count() != before
   }
 
   /// Every up is built before the first down posts; `before` runs just before the main key.

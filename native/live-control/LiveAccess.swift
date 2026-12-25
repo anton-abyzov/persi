@@ -1037,7 +1037,12 @@ final class LiveAccess {
   init() {
     // AX defaults to seconds per message. This limit applies only inside the
     // dedicated helper. Keep a slow target from holding the panel hostage.
-    bounded = AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 0.06) == .success
+    bounded = Self.patience()
+  }
+
+  /// How long one read may take, for every read of this process.
+  @discardableResult static func patience(_ seconds: Float = 0.06) -> Bool {
+    AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), seconds) == .success
   }
 
   static func windows() -> [LiveWindow] {

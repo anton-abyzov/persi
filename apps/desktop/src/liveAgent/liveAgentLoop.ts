@@ -216,7 +216,11 @@ import {
   describeAction,
   admitsSpeculative,
   assessCommand,
+  CONFIRM_NOTE_AGAIN,
   CONFIRM_NOTE_UNCHECKED,
+  keyFlow,
+  NOT_A_FIELD,
+  onSheet,
   mergeRisk,
   scoreCounts,
   stepClass,
@@ -225,6 +229,7 @@ import {
   reachableElements,
   WINDOWS_CONFIRM_KIND_IDS,
   type Assessment,
+  type KeyFlow,
   type SafetyContext,
   type SafetyDrop,
   type SafetyFocus,
@@ -370,9 +375,11 @@ export const HANDOFF_LATE_TEXT =
   "The Persi assistant is still working. The answer will be in its chat.";
 export const CONSULTING_TEXT = "Asking a stronger model.";
 /** How long after an open its app may take to come to the front, and the time between looks. */
-export const OPEN_PROOF_MS = 6_000;
+export const OPEN_PROOF_MS = 15_000;
 export const OPEN_PEEK_MS = 300;
 const FAST_OPEN_PEEK_MS = 100;
+/** How long an app that got a page, a folder or a file may still need before the next look. */
+const STILL_OPENING_MS = 5_000;
 export const HANDOFF_POLL_MS = 2_000;
 /** How long after a question from the assistant the next words are taken as its answer. */
 export const ASSISTANT_ASK_TTL_MS = 2 * 60_000;
@@ -385,6 +392,11 @@ export const HANDOFF_MAX_MS = 10 * 60_000;
 export const RECHECK_AFTER_MS = 300;
 /** An approval that arrives later than the pill's countdown plus this is treated as expired. */
 export const CONFIRM_SLACK_MS = 500;
+/** A window of macOS itself lies over the app: an alert or a permission question. */
+export const SYSTEM_MESSAGE_TEXT =
+  "A macOS message is in the way. Close it or answer it, then ask me again.";
+const SYSTEM_MESSAGE_FEEDBACK =
+  "A macOS message covers that spot. It is the person's to answer: never click on it. Go on with keys or another spot if that works. If not, tell the person in one say line to close it.";
 /** Said when a request ends without proof that its last step worked. */
 export const UNSURE_TEXT = "I could not confirm that it worked. Check the screen.";
 /** A pill that timed out before any step of the request was done. */
@@ -428,7 +440,8 @@ const taskDeadline = (task: Pick<Task, "startedAt" | "progressAt">) =>
 
 /** Every step of the request was refused or stale before it ran: nothing on the screen changed. */
 const notRun = (task: Pick<Task, "steps">) =>
-  task.steps.length > 0 && task.steps.every((step) => step === "refused" || step === "failed");
+  task.steps.length > 0 &&
+  task.steps.every((step) => step === "refused" || step === "failed" || step === "missed");
 /** How such a request ends: refused when every step was refused, failed when a target moved. */
 const notRunEnd = (task: Pick<Task, "steps">): "refused" | "failed" =>
   task.steps.every((step) => step === "refused") ? "refused" : "failed";
@@ -438,6 +451,8 @@ const OPEN_ALONE =
   /^(?:(?:please|can you|could you|hey persi,?)\s+)*(?:open|open up|launch|start|switch to|bring up|pull up|fire up)(?:\s+(?:the|my|a|an|up))?[\s.!?]*$/i;
 /** How long the loop waits before its one more look after the helper had no picture. */
 export const NO_FRAME_RETRY_MS = 300;
+/** Further looks in the middle of a request: a big app shows nothing while it starts. */
+const BUSY_APP_RETRY_MS: readonly number[] = [1_000, 2_000, 4_000];
 /**
  * States that often pass in a moment, and how long before the one more look: a password sheet
  * closing, a display waking. The others last until the person changes something.
@@ -832,6 +847,22 @@ interface Task {
   readonly testsAsk: TestsAsk | null;
   readonly history: LiveAgentHistoryLine[];
   feedback: string | undefined;
+  /** Where a sheet's cell was chosen, and how many cells the keys moved on since. */
+  cell: { readonly x: number; readonly y: number; readonly moves: number } | null;
+  /** The Blender window whose move was seen to start and runs until another step. */
+  moving: number | null;
+  /** How often a `done` was sent back for a look at what stayed unconfirmed (`#checkDone`). */
+  doneChecks: number;
+  /** The steps the next answer was asked to find on a new picture, by index. */
+  checking: readonly number[] | null;
+  /** What that done was going to tell the person, said once the new picture bears it out. */
+  answer: readonly string[];
+  /** The last look was taken and answered, with steps still unconfirmed. */
+  looked: boolean;
+  /** The step being tried again was approved, so what it leaves open stays approved. */
+  inherits: boolean;
+  /** The planner was told that this app draws its own controls. */
+  toldDrawn: boolean;
   clocks: ActionClocks | null;
   finalAt: number | null;
   readonly verbs: AgentCommand["verb"][];
@@ -853,10 +884,15 @@ interface Task {
   audioEndAt: number | null;
   /** An effect was uncertain: no more input runs for this request, only looking and speaking. */
   inputClosed: boolean;
-  /** t106: a step refused as stale was read again and tried once; a second stale one is not. */
+  /** t106: a step refused as stale was read again and tried once since the last proven step. */
   staleRetried: boolean;
   /** t98: the ways (`scrollWay`: axis and sign) a scroll of this request was seen to move. */
   scrolled: number[];
+  /** The steps still in question, by their index in `steps`. The same deed again asks first. */
+  readonly open: Map<number, OpenStep>;
+  /** The step being decided, and whether the person was asked about it. */
+  deed: Deed | null;
+  asked: boolean;
   /**
    * H10: what every step of this request came to, in order. `#verdict` reads only this to decide
    * what may be said: a refused, failed or uncertain step stays for the rest of the request, so
@@ -1193,6 +1229,9 @@ function handoffSeed(request: string): string {
 /** Roles that take typed text; focusing one by Accessibility makes it the focused field. */
 const fieldKey = (element: { role: string; name: string }) => `${element.role} ${element.name}`;
 
+/** The cell of a sheet the keyboard is on: where one was chosen, and the keys that moved on since. */
+const cellKey = (cell: Task["cell"]) => `cell ${cell?.x ?? 0},${cell?.y ?? 0}+${cell?.moves ?? 0}`;
+
 /** The field a typing step writes into: its element, or for `type` the one with focus. */
 function typedField(
   command: AgentCommand,
@@ -1204,9 +1243,8 @@ function typedField(
 }
 
 /** Keeps what was typed into each field, so a secret typed in parts is still read whole. */
-function typedInto(task: Task, command: AgentCommand, into: ReturnType<typeof typedField>): void {
-  if (!into || (command.verb !== "type" && command.verb !== "typeElement")) return;
-  const field = fieldKey(into);
+function typedInto(task: Task, command: AgentCommand, field: string | null): void {
+  if (!field || (command.verb !== "type" && command.verb !== "typeElement")) return;
   task.typedIn.set(field, ((task.typedIn.get(field) ?? "") + command.text).slice(-4_000));
 }
 
@@ -1414,7 +1452,7 @@ function expectedTransition(
     key === "cmd+n" ||
     /^(?:compose(?: mail| message)?|new(?: window| message| document| email)?)$/.test(label)
   )
-    return /^(?:untitled|new (?:message|document|window|email)|compose|no subject)(?:\b|$)/i.test(
+    return /^(?:untitled|new (?:message|document|window|email)|compose|no subject|choose a (?:project|template|theme))(?:\b|$)/i.test(
       title,
     );
   if (key === "cmd+o" || label === "open") return !title || /^open\b/.test(title);
@@ -1426,6 +1464,26 @@ function expectedTransition(
   if (key === "cmd+p" || label === "print") return !title || /^print\b/.test(title);
   return hit && target?.role === "AXLink" && linkDestination(look);
 }
+
+const DRAWS_ITSELF =
+  "This app draws its own controls: type never works here. Use its menus with clicks, and press for single keys and digits.";
+/** What the planner is told after a step that showed nothing. */
+const NOTHING_SHOWN =
+  "The last step showed no visible change. Check this screenshot: if it did not work, try another way once.";
+const NOTHING_TYPED =
+  "The typing showed no visible change. Check the field in this screenshot first: type again only if it is empty.";
+/** Changes elsewhere on screen that a late look at one step's target reads past. */
+const MAX_LATE_CHANGES = 24;
+/** How often one request may be sent back to look at what stayed unconfirmed. */
+const MAX_DONE_CHECKS = 2;
+/** Planner words the person may hear while a step is unconfirmed: told as a sight, not a success. */
+const sentence = (text: string) => (/[.!?…]$/.test(text.trim()) ? text.trim() : `${text.trim()}.`);
+export const seenText = (seen: string) =>
+  `On screen I see: ${sentence(seen)} I couldn't confirm every step.`;
+/** Why the planner gave up, while a step before it is still unconfirmed. */
+export const stoppedText = (why: string) => `I stopped before finishing: ${sentence(why)}`;
+const doneCheck = (steps: readonly string[]) =>
+  `Not confirmed on this Mac: ${steps.join("; ")}. Look at this new screenshot. Write done "what you see that proves it" only if it shows the whole request done. Otherwise do what is missing. Never guess.`;
 
 /** Helper errors that answer an act before anything was posted. */
 const NOT_POSTED_ERRORS: ReadonlySet<HelperError> = new Set([
@@ -1655,8 +1713,196 @@ function targetOf(command: AgentCommand, obs: TurnLook) {
  * What one step of a request came to (H10). Only `proven` is a success; `unproven` becomes
  * `proven` when the screen is seen to change after it. The others never change.
  */
-/** `quiet`: a step that can do no harm ran and nothing was seen to change. See `#quiet`. */
-type StepResult = "unproven" | "proven" | "refused" | "failed" | "unknown" | "quiet";
+/**
+ * `missed`: the target or the screen moved first, so nothing was posted and the planner looks again.
+ * `quiet`: a step that can do no harm showed nothing. `unseen`: any other step that ran without
+ * asking and showed nothing, so it may have worked. Only proof of that very step settles these.
+ */
+type StepResult =
+  | "unproven"
+  | "proven"
+  | "refused"
+  | "failed"
+  | "missed"
+  | "unknown"
+  | "quiet"
+  | "unseen";
+
+/** What a step does, whichever verb says it: a click on a button and a press of it are one deed. */
+interface Deed {
+  readonly app: string;
+  readonly window: number | null;
+  readonly kind: "activate" | "type" | "launch" | "app" | "other";
+  readonly what: string | null;
+  readonly at: { readonly x: number; readonly y: number } | null;
+  /** The field it chooses or types into, or the cell. */
+  readonly field: string | null;
+  /** No other field on that screen has the same role and name. */
+  readonly sole: boolean;
+  /** Nothing else on that screen has the target's role and name. */
+  readonly alone: boolean;
+  /** For the planner: the step in words, by the name it had then. */
+  readonly words: string;
+}
+
+const NO_DEED: Deed = {
+  app: "",
+  window: null,
+  kind: "other",
+  what: null,
+  at: null,
+  field: null,
+  sole: false,
+  alone: false,
+  words: "",
+};
+
+/** A step with an open question, and what a later look needs to settle it. */
+interface OpenStep {
+  readonly deed: Deed | null;
+  readonly turn: Turn;
+  /** Null for a step that never ran: no later look can prove it. */
+  readonly command: AgentCommand | null;
+  readonly after: number;
+  readonly aim: WaitAim;
+  readonly flow: KeyFlow | null;
+  /** The person was asked about it, so no answer of the planner settles it. */
+  readonly asked: boolean;
+  /** The app a launch was handed to, when the helper knows it. */
+  readonly opened?: Pick<ObserveFrame["app"], "pid" | "bundleId"> | undefined;
+}
+
+/** `field`: what a typing step writes into, by `fieldKey` or by its cell. */
+function deedOf(command: AgentCommand, obs: TurnLook, field: string | null = null): Deed {
+  const target = targetOf(command, obs);
+  const element = target?.element ?? null;
+  const what = element ? `${element.role} ${element.name}` : null;
+  const name = element?.name.trim() ? `"${ONE_LINE(element.name, 60)}"` : "a control";
+  const into = field ?? (element && TEXT_ROLE.test(element.role) ? fieldKey(element) : null);
+  const deed = (kind: Deed["kind"], of: string | null, words: string): Deed => ({
+    app: obs.op === "facts" ? "" : obs.app.bundleId,
+    window: obs.op === "facts" ? null : (obs.window?.id ?? null),
+    kind,
+    what: of,
+    at: kind === "activate" || command.verb === "typeElement" ? (target?.point ?? null) : null,
+    field: into,
+    // A field the picture does not list, or one without a name, may be any of several.
+    sole:
+      into !== null &&
+      (into.startsWith("cell ") ||
+        (/ \S/.test(into) &&
+          obs.elements.filter((other) => fieldKey(other) === into).length === 1)),
+    alone:
+      !!element?.name.trim() &&
+      obs.elements.filter((other) => other.role === element.role && other.name === element.name)
+        .length === 1,
+    words,
+  });
+  switch (command.verb) {
+    case "click":
+    case "pressElement":
+      return deed("activate", what, `press ${name}`);
+    case "type":
+    case "typeElement":
+      return deed("type", command.text, `type "${ONE_LINE(command.text, 60)}"`);
+    case "press":
+      // These press whatever has the keyboard, so they can repeat any button.
+      return deed(
+        command.keys.some((key) => key === "return" || key === "enter" || key === "space")
+          ? "activate"
+          : "other",
+        command.keys.some((key) => key === "return" || key === "enter" || key === "space")
+          ? null
+          : JSON.stringify(command),
+        `press ${command.keys.join("+")}`,
+      );
+    case "focusElement":
+      return deed("other", `focus ${what ?? command.n}`, `focus ${name}`);
+    case "visit":
+    case "openFolder":
+    case "openFile":
+      return deed("launch", JSON.stringify(command), "open it");
+    case "open":
+      return deed("app", command.name.toLowerCase(), `open "${ONE_LINE(command.name, 60)}"`);
+    default:
+      return deed("other", JSON.stringify(command), command.verb);
+  }
+}
+
+/** The app a launch names, "" when it names none, or undefined for any other step. */
+function launchedApp(command: AgentCommand): string | undefined {
+  switch (command.verb) {
+    case "open":
+      return command.name;
+    case "openFolder":
+    case "openFile":
+    case "visit":
+      return command.app ?? "";
+    default:
+      return undefined;
+  }
+}
+
+/** Looks again at a sheet that is changing its own editor, and the time between them. */
+const SHEET_LOOKS = 3;
+const SHEET_LOOK_MS = 120;
+
+/** Two points this close, in screenshot pixels, are the same button. */
+const SAME_SPOT = 24;
+/** How far a small box, such as a passenger picker, reaches from its button. */
+const NEAR_BOX = 350;
+
+/**
+ * Whether a step may repeat an earlier one: the doubt that makes the person decide. A renamed
+ * button in the same spot counts, and so does a key that presses whatever has the keyboard.
+ */
+function mayRepeat(a: Deed, b: Deed): boolean {
+  if (a.kind !== b.kind) return false;
+  // Where a page or file opens does not depend on the app that was in front when it was asked for.
+  if (a.kind === "launch") return a.what === b.what;
+  if (a.app !== b.app) return false;
+  if (a.kind === "type")
+    return a.what === b.what && (a.field === null || b.field === null || a.field === b.field);
+  if (a.kind !== "activate") return a.what === b.what;
+  if (a.at === null || b.at === null) return true;
+  return (a.what !== null && a.what === b.what) || sameSpot(a, b);
+}
+
+const sameSpot = (a: Deed, b: Deed) =>
+  a.at !== null &&
+  b.at !== null &&
+  Math.abs(a.at.x - b.at.x) <= SAME_SPOT &&
+  Math.abs(a.at.y - b.at.y) <= SAME_SPOT;
+
+/**
+ * Whether `done`, which was seen to work, is what `open` was meant to do: the same action on the
+ * same control of the same window. Unlike `mayRepeat`, any doubt is a no: a key that names no
+ * control proves nothing but itself.
+ */
+function samePurpose(open: Deed, done: Deed): boolean {
+  // An app that was seen to open is open, whatever was in front when it was asked for.
+  if (open.kind === "app") return done.kind === "app" && open.what === done.what;
+  if (open.app !== done.app || open.window !== done.window) return false;
+  // Two fields of the same name are told apart only by where they are.
+  const sameField =
+    open.field !== null &&
+    open.field === done.field &&
+    ((open.sole && done.sole) || sameSpot(open, done));
+  // Text seen in a field also shows that the field was chosen.
+  if (done.kind === "type" && open.kind !== "type") return sameField;
+  if (open.kind !== done.kind || open.what === null || open.what !== done.what) return false;
+  if (open.kind === "type") return sameField;
+  if (open.kind === "activate") return (open.alone && done.alone) || sameSpot(open, done);
+  return open.kind === "other";
+}
+
+/** Text that went into the field the step before it was on, with nothing in between. */
+const intoSame = (open: Deed, done: Deed) =>
+  done.kind === "type" &&
+  open.app === done.app &&
+  open.window === done.window &&
+  open.field !== null &&
+  open.field === done.field;
 
 /** A typed command built on this Mac, as a parsed line: no text ever parses to it. */
 function openLine(step: {
@@ -2843,6 +3089,14 @@ export class LiveAgentLoop {
           : targetTaken,
       history: [...(base?.history ?? [])],
       feedback: undefined,
+      cell: null,
+      moving: null,
+      doneChecks: 0,
+      checking: null,
+      answer: [],
+      looked: false,
+      inherits: false,
+      toldDrawn: false,
       clocks: null,
       finalAt: bound === null ? now : null,
       verbs: [],
@@ -2857,6 +3111,9 @@ export class LiveAgentLoop {
       inputClosed: false,
       staleRetried: false,
       scrolled: [],
+      open: new Map(),
+      deed: null,
+      asked: false,
       steps: [],
       inFlight: 0,
       finished: false,
@@ -4796,10 +5053,15 @@ export class LiveAgentLoop {
     task.ended = reason;
     const blocker = task.refusals.length > 0 ? task.refusals[task.refusals.length - 1]! : null;
     // t106: after a step whose effect is unknown, "Nothing changed yet" may be untrue.
-    const unsure = task.steps.includes("unknown") && task.proven.length === 0;
+    const unsure =
+      task.steps.includes("unseen") || (task.steps.includes("unknown") && task.proven.length === 0);
     this.#say(
       "exact",
-      unsure ? UNSURE_STOP_TEXT : stopText({ reason, proven: task.proven, blocker }),
+      task.refusalDetails.at(-1) === "system_message"
+        ? SYSTEM_MESSAGE_TEXT
+        : unsure
+          ? UNSURE_STOP_TEXT
+          : stopText({ reason, proven: task.proven, blocker }),
     ).catch(() => undefined);
     this.#finish(task, "budget");
   }
@@ -4888,6 +5150,15 @@ export class LiveAgentLoop {
       // is still unspent; after no picture it may have run, and is never offered twice.
       if (firstWithheld === "no_frame") offered = undefined;
       reply = await this.#look(task, gen, elements, offered, undefined, document);
+      // Part of the request is done, so an app is opening or changing windows: wait for it.
+      for (const pause of task.steps.length > 0 ? BUSY_APP_RETRY_MS : []) {
+        if (reply === "lost" || !reply || !("withheld" in reply)) break;
+        if (reply.withheld !== "no_frame" || this.#stale(gen) || task.finished) break;
+        if (this.#deps.now() + pause >= taskDeadline(task)) break;
+        await new Promise<void>((resolve) => this.#deps.after(pause, resolve));
+        if (this.#stale(gen) || task.finished) return null;
+        reply = await this.#look(task, gen, elements, undefined, undefined, document);
+      }
     }
     if (this.#stale(gen) || task.finished) return null;
     if (reply === "lost") return null;
@@ -5166,14 +5437,98 @@ export class LiveAgentLoop {
     this.#refused(task, code, word);
   }
 
+  /**
+   * A slow app may show a step's effect only after its wait. Asked again before the next plan and
+   * before the ending, by the same evidence, and only while no other step ran since.
+   */
+  async #late(task: Task, gen: number, look?: ObserveFrame): Promise<boolean> {
+    const index = task.steps.length - 1;
+    const step = task.steps[index];
+    const open = task.open.get(index);
+    if (!open?.command || (step !== "quiet" && step !== "unseen")) return false;
+    const before = open.turn.obs;
+    const launch = launchedApp(open.command);
+    if (launch !== undefined) {
+      // Any window can repaint while an app starts, and any app can come forward. Only the very
+      // app it was handed to shows that it opened: by its process, or by the exact name asked for.
+      if (!look || before.op === "facts" || look.app.pid === before.app.pid) return false;
+      const { pid, bundleId, name } = look.app;
+      const asked = launch.toLowerCase().replace(/\.app$/, "");
+      const its = open.opened
+        ? pid === open.opened.pid && bundleId === open.opened.bundleId
+        : asked !== "" && (name.toLowerCase() === asked || bundleId.toLowerCase() === asked);
+      if (!its) return false;
+      this.#settled(task, index, open);
+      return true;
+    }
+    if (!(await this.#grantOk(task, gen))) return false;
+    // A new window restarts the pictures, so there is nothing to compare. It is proof only when it
+    // is the window this very step brings: an error message is a new window too.
+    if (look && before.op === "observe" && expectedTransition(open.command, before, look)) {
+      this.#settled(task, index, open);
+      return true;
+    }
+    // By now anything may have repainted: only a change at the step's own target counts, so the
+    // pictures are followed one change at a time until one is there.
+    let after = open.after;
+    for (let changes = 0; ; changes++) {
+      const reply = await this.#deps.helper
+        .request({ op: "waitChange", after, timeoutMs: 0, ...open.aim })
+        .catch(() => null);
+      if (this.#stale(gen) || task.finished || !reply || "error" in reply) return false;
+      if (reply.lost || !reply.changed || reply.t <= after) return false;
+      if (reply.atTarget === true || (reply.by === "region" && open.aim.region)) break;
+      if (changes >= MAX_LATE_CHANGES) return false;
+      after = reply.t;
+    }
+    this.#settled(task, index, open);
+    return true;
+  }
+
+  #settled(task: Task, index: number, open: OpenStep): void {
+    task.steps[index] = "proven";
+    task.open.delete(index);
+    if (open.command) this.#proven(task, open.turn, open.command, open.deed, open.flow, index);
+  }
+
   /** A step is proven: its verb for the spoken ending, its opaque key for the progress rule. */
-  #proven(task: Task, turn: Turn, command: AgentCommand): void {
+  #proven(
+    task: Task,
+    turn: Turn,
+    command: AgentCommand,
+    deed: Deed | null,
+    flow: KeyFlow | null = null,
+    index = task.steps.length - 1,
+  ): void {
     task.proven.push(command.verb);
     task.progressAt = this.#deps.now();
+    // The next stale step gets its own second look: menus on a page close while the next click comes.
+    task.staleRetried = false;
     this.#stamp(task, "verified");
     if (turn.obs.op === "facts") return; // No planner progress key for a standalone local launch.
-    // A later step worked on a screen looked at anew, so an earlier quiet one is behind it.
-    for (const [i, step] of task.steps.entries()) if (step === "quiet") task.steps[i] = "proven";
+    if (flow === "start") task.moving = turn.obs.window?.id ?? null;
+    // What stayed open is settled only by this step doing the very same thing, seen to work. The
+    // keys that steered a move are settled by the key that ended it.
+    for (const [i, step] of task.steps.entries()) {
+      const open = task.open.get(i);
+      if (!open || !["quiet", "missed", "unseen", "failed", "refused"].includes(step)) continue;
+      if (
+        (flow === "end" && open.flow === "steer") ||
+        // Select All shows nothing by itself: text seen in that field right after it settles it.
+        // `type #n` chooses its own field, and focus may move between turns.
+        (open.flow === "choose" &&
+          i === index - 1 &&
+          command.verb === "type" &&
+          open.turn === turn &&
+          deed &&
+          open.deed &&
+          intoSame(open.deed, deed)) ||
+        (deed && open.deed && samePurpose(open.deed, deed) && !(open.asked && deed.kind === "type"))
+      ) {
+        task.steps[i] = "proven";
+        task.open.delete(i);
+      }
+    }
     const { width, height } = turn.obs.frame;
     // The controls on screen are part of the key: "Next" on the second page of a form is a new
     // step, while going back and forth between two screens adds nothing new.
@@ -5181,6 +5536,63 @@ export class LiveAgentLoop {
     task.provenKeys.push(
       stepKey(`${frontKey(turn.obs)}|${width}x${height}|${JSON.stringify(command)}|${screen}`),
     );
+  }
+
+  /** Keeps what a later look needs to settle a delivered step that showed nothing. */
+  #open(
+    task: Task,
+    turn: Turn,
+    command: AgentCommand,
+    index: number,
+    step: "quiet" | "unseen",
+    flow: KeyFlow | null = null,
+    opened?: OpenStep["opened"],
+  ): void {
+    task.steps[index] = step;
+    task.open.set(index, {
+      deed: task.deed,
+      turn,
+      command,
+      after: turn.lastT,
+      aim: turn.obs.op === "facts" ? {} : this.#aim(command, turn.obs, flow),
+      flow,
+      asked: task.asked,
+      opened,
+    });
+  }
+
+  /** The steps nothing showed on this Mac, or null when one failed, was refused or was approved. */
+  #doubts(task: Task): number[] | null {
+    const doubts: number[] = [];
+    for (const [i, step] of task.steps.entries()) {
+      if (step === "proven") continue;
+      const open = task.open.get(i);
+      if (!["quiet", "missed", "unseen"].includes(step) || !open?.deed || open.asked) return null;
+      doubts.push(i);
+    }
+    return doubts;
+  }
+
+  /**
+   * The planner calls the request done while some steps stayed unconfirmed. Then it gets a new
+   * picture and their names, and must say what it sees there. Its words prove nothing: the steps
+   * stay open and the request ends unverified. But the person hears what is on the screen, told as
+   * that (`seenText`), when no step was refused, failed or approved. A bare `done` says nothing.
+   */
+  #checkDone(task: Task, turn: Turn, checking: readonly number[] | null): boolean {
+    if (!turn.planned || turn.summary.trim() === "") return false;
+    const doubts = this.#doubts(task);
+    if (!doubts || doubts.length === 0) return false;
+    if (checking && !turn.acted && doubts.every((i) => checking.includes(i))) {
+      task.looked = true;
+      return false;
+    }
+    if (task.doneChecks >= MAX_DONE_CHECKS || task.turns >= LIVE_AGENT_HARD_TURNS) return false;
+    task.doneChecks++;
+    task.checking = doubts;
+    const words = new Set(doubts.map((i) => task.open.get(i)!.deed!.words));
+    this.#feedback(task, doneCheck([...words].slice(-6)));
+    return true;
   }
 
   /**
@@ -5191,12 +5603,7 @@ export class LiveAgentLoop {
    */
   #quiet(task: Task, turn: Turn, command: AgentCommand): void {
     const typed = command.verb === "type" || command.verb === "typeElement";
-    this.#feedback(
-      task,
-      typed
-        ? "The typing showed no visible change. Check the field in this screenshot first: type again only if it is empty."
-        : "The last step showed no visible change. Check this screenshot: if it did not work, try another way once.",
-    );
+    this.#feedback(task, typed ? NOTHING_TYPED : NOTHING_SHOWN);
     turn.halted = true;
     if (!turn.open) turn.abort.abort();
   }
@@ -5446,6 +5853,10 @@ export class LiveAgentLoop {
   ): Promise<"next" | "end" | ObserveFrame> {
     const obs = first ?? (await this.#observe(task, gen));
     if (!obs || this.#stale(gen)) return "end";
+    if ((await this.#late(task, gen, obs)) && task.feedback)
+      task.feedback =
+        task.feedback.replace(NOTHING_SHOWN, "").replace(NOTHING_TYPED, "").trim() || undefined;
+    if (this.#stale(gen) || task.finished) return "end";
     const grant = this.#deps.grants.grant;
     if (!grant || !this.#inScope(obs.app.bundleId)) {
       this.#finish(task, "stopped");
@@ -5476,6 +5887,7 @@ export class LiveAgentLoop {
     task.turns++;
     task.turnOutcomes = [];
     task.front = frontKey(obs);
+    const checking = task.checking;
     const turn = this.#newTurn(obs);
     turn.open =
       grant.provider === "codex-plan" &&
@@ -5483,6 +5895,14 @@ export class LiveAgentLoop {
       !task.speculative &&
       this.#platform !== "windows";
     this.#turnAbort = turn.abort;
+    if (
+      !task.toldDrawn &&
+      obs.focused?.role === "AXWindow" &&
+      obs.app.bundleId === "org.blenderfoundation.blender"
+    ) {
+      task.toldDrawn = true;
+      this.#feedback(task, DRAWS_ITSELF);
+    }
     // Fix 7: the first rejected line ends the reply. Lines before it still run in order.
     const parser = new LineParser(obs.frame, {
       grid: grant.grid,
@@ -5744,10 +6164,22 @@ export class LiveAgentLoop {
     }
     if (turn.done) {
       if (this.#stale(gen) || task.finished) return "end";
+      if (this.#verdict(task) !== "done") {
+        await this.#late(task, gen);
+        if (this.#stale(gen) || task.finished) return "end";
+        if (this.#checkDone(task, turn, checking)) {
+          // The answer to "tell me the price" is in this turn; the next one only says what proves
+          // the work. Anything done after it may change the answer, so only the last one is kept.
+          const told = this.#told(turn);
+          if (told || turn.acted) task.answer = told ? [told] : [];
+          return "next";
+        }
+      }
       await this.#conclude(task, turn, gen, turn.summary);
       return "end";
     }
     if (turn.acted) {
+      task.answer = [];
       await this.#sayHeld(task, turn, gen);
       if (turn.drewInApp && !this.#stale(gen) && !task.finished) {
         // The next look shows the drawing: it is compared with the request once, and corrected
@@ -5764,7 +6196,14 @@ export class LiveAgentLoop {
     }
     if (this.#mode !== "guide" && this.#verdict(task) !== "done") {
       // The request ends with a step that did not happen as planned: say so, never leave it
-      // silent, and never with the planner's words.
+      // silent, and never as a success. A reason it gave for stopping is told as just that.
+      const why = this.#told(turn);
+      if (why && this.#doubts(task)) {
+        turn.held = [];
+        await this.#say("exact", stoppedText(why), gen).catch(() => null);
+        if (!this.#stale(gen) && !task.finished) this.#finish(task, "asked");
+        return "end";
+      }
       await this.#conclude(task, turn, gen, "");
       return "end";
     }
@@ -5803,6 +6242,14 @@ export class LiveAgentLoop {
     return task.steps.every((step) => step === "proven") ? "done" : "unverified";
   }
 
+  /** What this turn's held `say` lines tell the person; "OK." or "Let me check." tells nothing. */
+  #told(turn: Turn): string | null {
+    const told = turn.held
+      .map((text) => toSayText(text))
+      .filter((text) => text !== "" && !ACK_ONLY.test(text) && !STALLING.test(text));
+    return told.length > 0 ? told.join(" ") : null;
+  }
+
   /** Planner `say` lines held after input are spoken only on a `done` verdict (H10). */
   async #sayHeld(task: Task, turn: Turn, gen: number): Promise<void> {
     if (this.#verdict(task) !== "done" || task.recoveredScroll) return;
@@ -5816,6 +6263,8 @@ export class LiveAgentLoop {
    * and the summary. Anything else: only the doubt, and the task ends unverified.
    */
   async #conclude(task: Task, turn: Turn, gen: number, summary: string): Promise<void> {
+    await this.#late(task, gen);
+    if (this.#stale(gen) || task.finished) return;
     const outcome = this.#verdict(task);
     // Every step was refused before it ran, so nothing happened: say why, not a doubt about an
     // effect ("open System Settings" is refused, never "I could not confirm that it worked").
@@ -5832,12 +6281,10 @@ export class LiveAgentLoop {
     if (outcome === "done") {
       // A turn that only talked has already given its answer in a say line: the summary would
       // say it twice. "OK." or "Let me check." is no answer, so the summary is spoken after it.
-      const answered =
-        task.steps.length === 0 &&
-        turn.held.some((text) => {
-          const t = toSayText(text);
-          return t !== "" && !ACK_ONLY.test(t) && !STALLING.test(t);
-        });
+      const answered = task.steps.length === 0 && this.#told(turn) !== null;
+      // The last look settled the steps and only closed the request: the answer came before it.
+      if (!turn.acted && task.answer.length > 0 && this.#told(turn) === null)
+        turn.held = [...task.answer];
       await this.#sayHeld(task, turn, gen);
       if (!answered && !task.recoveredScroll)
         await this.#say("result", summary, gen).catch(() => null);
@@ -5853,9 +6300,14 @@ export class LiveAgentLoop {
           ? deniedText()
           : stopText({ reason: "stalled", proven: [], blocker });
       await this.#say("exact", text, gen).catch(() => null);
+    } else if (task.refusalDetails.at(-1) === "system_message") {
+      await this.#say("exact", SYSTEM_MESSAGE_TEXT, gen).catch(() => null);
     } else if (nothingRan) {
       await this.#say("exact", notDoneText(blocker ?? "stale_target"), gen).catch(() => null);
-    } else await this.#say("exact", UNSURE_TEXT, gen).catch(() => null);
+    } else {
+      const seen = task.looked ? (this.#told(turn) ?? (task.answer.join(" ") || summary)) : "";
+      await this.#say("exact", seen.trim() ? seenText(seen) : UNSURE_TEXT, gen).catch(() => null);
+    }
     if (!this.#stale(gen) && !task.finished)
       this.#finish(task, refusedOnly ? "refused" : nothingRan ? notRunEnd(task) : outcome);
   }
@@ -5889,10 +6341,11 @@ export class LiveAgentLoop {
     gen: number,
     timeoutMs: number,
     aim: WaitAim = {},
+    after = turn.lastT,
   ): Promise<number | null> {
     if (!(await this.#grantOk(task, gen))) return null;
     const reply = await this.#deps.helper
-      .request({ op: "waitChange", after: turn.lastT, timeoutMs, ...aim })
+      .request({ op: "waitChange", after, timeoutMs, ...aim })
       .catch(() => null);
     if (this.#stale(gen) || !reply || "error" in reply) return null;
     turn.lostFrames = reply.lost === true;
@@ -5900,7 +6353,7 @@ export class LiveAgentLoop {
     turn.atTarget =
       reply.atTarget === true &&
       (reply.by !== "element" || (aim.obs !== undefined && aim.element !== undefined));
-    return !turn.lostFrames && reply.changed && reply.t > turn.lastT ? reply.t : null;
+    return !turn.lostFrames && reply.changed && reply.t > after ? reply.t : null;
   }
 
   /**
@@ -5935,8 +6388,10 @@ export class LiveAgentLoop {
    * Fix 1: where the change after an act should show, for a helper that reads it (`waitTarget`):
    * the look the act was planned on, the acted element, or a patch around the acted point.
    */
-  #aim(command: AgentCommand, obs: ObserveFrame): WaitAim {
+  #aim(command: AgentCommand, obs: ObserveFrame, flow: KeyFlow | null = null): WaitAim {
     if (!this.#can("waitTarget")) return {};
+    // The helper itself watches the strip along the bottom of Blender's window for these.
+    if (flow === "start" || flow === "end") return { obs: obs.obs };
     const target = targetOf(command, obs);
     if (!target) return { obs: obs.obs };
     // A drawing shows in its own box; a drag at its start, along the way and at its drop.
@@ -5973,13 +6428,34 @@ export class LiveAgentLoop {
     helperPost: number,
     dispatch: number,
     focused: boolean,
+    copied: boolean,
     opened: Pick<ObserveFrame["app"], "pid" | "bundleId"> | undefined,
+    unasked: boolean,
     harmless: boolean,
+    flow: KeyFlow | null,
   ): Promise<void> {
     const index = task.steps.push("unproven") - 1;
     turn.lastT = dispatch;
     turn.lostFrames = false;
     turn.atTarget = false;
+    const deed = task.deed;
+    if (command.verb === "click") task.cell = { x: command.x, y: command.y, moves: 0 };
+    let forget: (() => void) | null = null;
+    if (flow === "cell") {
+      // Until the move is seen, what is typed next may join the text of the cell before it, so the
+      // rules read both as one.
+      const left = task.typedIn.get(cellKey(task.cell)) ?? "";
+      task.cell = { ...(task.cell ?? { x: 0, y: 0 }), moves: (task.cell?.moves ?? 0) + 1 };
+      const next = cellKey(task.cell);
+      const had = task.typedIn.get(next);
+      if (left) task.typedIn.set(next, left + (had ?? ""));
+      forget = () => {
+        if (had === undefined) task.typedIn.delete(next);
+        else task.typedIn.set(next, had);
+      };
+    }
+    // Anything but a key that steers it ends a move in Blender, or leaves it in doubt.
+    if (flow !== "steer") task.moving = null;
     if (
       command.verb === "arrange" ||
       command.verb === "place" ||
@@ -5990,10 +6466,23 @@ export class LiveAgentLoop {
       // page, native done means the browser is frontmost. An unrelated pixel change cannot prove
       // either.
       task.steps[index] = "proven";
-      this.#proven(task, turn, command);
+      this.#proven(task, turn, command, deed, flow);
       const verifiedAt = Math.min(this.#deps.now(), postedAt + (dispatch - helperPost));
       own.markAt("changed", verifiedAt);
       task.clocks?.markAt("changed", verifiedAt);
+      return;
+    }
+    if (copied) {
+      // Copying shows nothing on screen; the clipboard's own count says it happened.
+      task.steps[index] = "proven";
+      this.#proven(task, turn, command, deed, flow);
+      return;
+    }
+    if (flow === "steer" || flow === "choose") {
+      // An axis or a digit shows little by itself: the key that ends the move settles it. Choosing
+      // a cell or text that is chosen already shows nothing: the text seen in it settles that. The
+      // app takes a click and the keys after it in the order they were sent.
+      this.#open(task, turn, command, index, "quiet", flow);
       return;
     }
     if (command.verb === "focusElement") {
@@ -6002,7 +6491,7 @@ export class LiveAgentLoop {
         return;
       }
       task.steps[index] = "proven";
-      this.#proven(task, turn, command);
+      this.#proven(task, turn, command, deed, flow);
       // An already focused field needs no visual change and gets no change time.
       return;
     }
@@ -6031,7 +6520,7 @@ export class LiveAgentLoop {
           ) {
             task.steps[index] = "proven";
             task.opened = followUpTarget(seen.app, seen.window, null, this.#platform);
-            this.#proven(task, turn, command);
+            this.#proven(task, turn, command, deed, flow);
             const changedAt = Math.min(this.#deps.now(), postedAt + (seen.t - helperPost));
             own.markAt("changed", changedAt);
             task.clocks?.markAt("changed", changedAt);
@@ -6049,15 +6538,16 @@ export class LiveAgentLoop {
     }
     const launched =
       command.verb === "open" || command.verb === "openFolder" || command.verb === "openFile";
+    const aim = this.#aim(command, turn.obs, flow);
     let at =
-      command.verb === "move"
-        ? null
-        : await this.#settle(task, turn, gen, CHANGE_WAIT_MS, this.#aim(command, turn.obs));
+      command.verb === "move" ? null : await this.#settle(task, turn, gen, CHANGE_WAIT_MS, aim);
     if (this.#stale(gen) || task.finished) return;
     // Once typing loses the comparison, a later screen or focus change cannot prove the write.
     const typing = command.verb === "type" || command.verb === "typeElement";
-    if (typing && !turn.atTarget) at = null;
-    if (launched || command.verb === "move" || (turn.lostFrames && !typing)) {
+    // A key that moves between cells, or starts or ends a move, counts only where that shows.
+    const placed = typing || flow !== null;
+    if (placed && !turn.atTarget) at = null;
+    if (launched || command.verb === "move" || (turn.lostFrames && !placed)) {
       let look = await this.#peek(task, gen);
       // t93: a cold launch shows a change (the old app stepping back) before the new app is in
       // front, so the first look can be too early. Look again, briefly, until it is or time is up.
@@ -6138,15 +6628,16 @@ export class LiveAgentLoop {
       }
     }
     if (at === null) {
-      if (harmless) {
-        task.steps[index] = "quiet";
+      if (unasked) {
+        this.#open(task, turn, command, index, harmless ? "quiet" : "unseen", flow);
         this.#quiet(task, turn, command);
       } else task.inputClosed = true;
       return;
     }
     task.steps[index] = "proven";
+    forget?.();
     turn.provenT = at;
-    this.#proven(task, turn, command);
+    this.#proven(task, turn, command, deed, flow);
     if (command.verb === "scroll") {
       const way = scrollWay(command);
       if (!task.scrolled.includes(way)) task.scrolled.push(way);
@@ -6419,7 +6910,17 @@ export class LiveAgentLoop {
       this.#history(task, line, line.kind === "reject" ? "rejected" : "refused", admission.reason);
       if (line.kind === "reject") {
         turn.rejected = true;
-        task.steps.push("refused");
+        // Nothing ran, and the planner writes it anew: open like a step whose target moved.
+        const index = task.steps.push("missed") - 1;
+        task.open.set(index, {
+          deed: { ...NO_DEED, words: "a step that could not be read" },
+          turn,
+          command: null,
+          after: 0,
+          aim: {},
+          flow: null,
+          asked: false,
+        });
         this.#feedback(task, `A line was rejected: ${ONE_LINE(admission.reason, 200)}.`);
       }
       return;
@@ -6522,7 +7023,7 @@ export class LiveAgentLoop {
       this.#shownAs.set(part, { line, part: i + 1, of: parts });
       await this.#command(task, turn, part, decision, simulated, gen);
       // A part that did not finish ends the writing: the rest would not line up.
-      if (task.inputClosed || task.steps.at(-1) === "refused" || task.steps.at(-1) === "failed")
+      if (task.inputClosed || ["refused", "failed", "missed"].includes(task.steps.at(-1) ?? ""))
         return;
     }
   }
@@ -7154,13 +7655,29 @@ export class LiveAgentLoop {
       this.#refused(task, code);
     }
     this.#feedback(task, text);
-    task.steps.push(result);
+    this.#missedStep(task, turn, result);
     turn.halted = true;
     if (!turn.open) turn.abort.abort();
   }
 
+  /** Records a step that did not run. One the person was asked about never counts as just missed. */
+  #missedStep(task: Task, turn: Turn, result: StepResult, again = result === "missed"): void {
+    const step = result === "missed" && task.asked ? "failed" : result;
+    const index = task.steps.push(step) - 1;
+    if ((result === "missed" || result === "refused") && again && task.deed)
+      task.open.set(index, {
+        deed: task.deed,
+        turn,
+        command: null,
+        after: 0,
+        aim: {},
+        flow: null,
+        asked: task.asked || result === "refused",
+      });
+  }
+
   /**
-   * t106: a press, focus or click the helper refused as stale posted nothing. Once per request
+   * t106: a press, focus or click the helper refused as stale posted nothing. Once per proven step
    * the screen is read again and, when the same app and window show exactly one control of the
    * same role and name on both looks, the same step runs on that look through the whole path again: the
    * rules, any pill, the flight and the helper's own checks. True when the retry ran, whatever it
@@ -7252,7 +7769,13 @@ export class LiveAgentLoop {
     const decision = retry.planned
       ? this.#decide(task, retry, retried, found && { role: found.role, name: found.name })
       : null;
-    await this.#process(task, retry, { line: retried, decision }, gen);
+    // That it was approved stays on the record all the same.
+    task.inherits = task.asked;
+    try {
+      await this.#process(task, retry, { line: retried, decision }, gen);
+    } finally {
+      task.inherits = false;
+    }
     if (this.#stale(gen) || task.finished) return true;
     turn.acted ||= retry.acted;
     turn.said ||= retry.said;
@@ -7346,7 +7869,7 @@ export class LiveAgentLoop {
       return null;
     }
     if (reply && "withheld" in reply && reply.withheld === "persi_front") {
-      this.#halt(task, turn, "The person went to Persi before the step.", "failed", "persi_front");
+      this.#halt(task, turn, "The person went to Persi before the step.", "missed", "persi_front");
       return null;
     }
     if (!reply || "error" in reply || "withheld" in reply) {
@@ -7354,7 +7877,7 @@ export class LiveAgentLoop {
         task,
         turn,
         "The screen could not be checked before the step. Look again.",
-        "failed",
+        "missed",
         "no_screen",
       );
       return null;
@@ -7376,7 +7899,7 @@ export class LiveAgentLoop {
         task,
         turn,
         "The front app or window changed before the step. Look again.",
-        "failed",
+        "missed",
         "app_changed",
       );
       return null;
@@ -7386,7 +7909,7 @@ export class LiveAgentLoop {
         task,
         turn,
         "The person used the mouse or keyboard. Look at the screen again before acting.",
-        "failed",
+        "missed",
         "person_input",
       );
       return null;
@@ -7582,6 +8105,8 @@ export class LiveAgentLoop {
       );
       return;
     }
+    task.deed = deedOf(command, obs);
+    task.asked = task.inherits;
     /** The observation the effect is bound to: the helper checks it again at delivery. */
     let bound = obs.obs;
     let flight: Promise<Flight> | null = null;
@@ -7603,7 +8128,23 @@ export class LiveAgentLoop {
       // assessment, and the act and its pill are bound to that read, so the helper compares
       // delivery with the focus that was judged, never an older frame's.
       const known = turn.focus;
-      const fresh = await this.#recheck(task, turn, gen, { pointer: !turn.acted, bind: true });
+      const look = () => this.#recheck(task, turn, gen, { pointer: !turn.acted, bind: true });
+      let fresh = await look();
+      // A sheet changes its own editor as a cell takes text, and for a moment names another focus
+      // or none. Nothing is sent until it is back where the step was planned.
+      for (
+        let tries = 0;
+        tries < SHEET_LOOKS &&
+        fresh &&
+        known &&
+        onSheet(obs.app.bundleId, known) &&
+        !sameFocus(fresh.focused, known);
+        tries++
+      ) {
+        await new Promise<void>((resolve) => this.#deps.after(SHEET_LOOK_MS, resolve));
+        if (this.#stale(gen) || task.finished) return;
+        fresh = await look();
+      }
       if (!fresh) return;
       // A combo may focus its own editor. The helper must also prove
       // ancestry, window and the exact editor object before posting.
@@ -7618,7 +8159,7 @@ export class LiveAgentLoop {
       if (known !== null && !sameFocus(fresh.focused, known) && !comboEditor) {
         // The frame, or an earlier line, said focus was elsewhere: what was planned on is gone.
         this.#history(task, line, "stale_target", "keyboard focus moved");
-        this.#halt(task, turn, "Keyboard focus moved before the step. Look again.");
+        this.#halt(task, turn, "Keyboard focus moved before the step. Look again.", "missed");
         return;
       }
       turn.focus = fresh.focused;
@@ -7653,6 +8194,10 @@ export class LiveAgentLoop {
     const acted: AgentCommand =
       command.verb === "drag" && expect ? { ...command, expect } : command;
     const into = typedField(command, turn, target?.element);
+    // A sheet is one field to the helper. Here each of its cells is its own.
+    const sheet = keyed && onSheet(obs.app.bundleId, turn.focus);
+    const field = sheet ? cellKey(task.cell) : into ? fieldKey(into) : null;
+    const point = target?.point;
     const context: SafetyContext = {
       task: task.text,
       app: { name: obs.app.name, bundleId: obs.app.bundleId },
@@ -7662,6 +8207,18 @@ export class LiveAgentLoop {
         : {}),
       ...(obs.window ? { windowTitle: obs.window.title } : {}),
       ...(obs.window?.frame ? { windowFrame: obs.window.frame } : {}),
+      ...(point && target.element
+        ? {
+            nearby: obs.elements
+              .filter(
+                (near) =>
+                  Math.hypot(near.x + near.w / 2 - point.x, near.y + near.h / 2 - point.y) <=
+                  NEAR_BOX,
+              )
+              .map(({ role, name }) => ({ role, name })),
+          }
+        : {}),
+      ...(task.moving !== null && task.moving === obs.window?.id ? { moving: true } : {}),
       target: target?.element
         ? { role: target.element.role, name: target.element.name }
         : keyed
@@ -7676,10 +8233,8 @@ export class LiveAgentLoop {
           : turn.lastFocus
         : null,
       typedSinceFocus: task.typedSinceFocus,
-      ...(task.typedSoFar ? { typedSoFar: task.typedSoFar } : {}),
-      ...(into && task.typedIn.has(fieldKey(into))
-        ? { typedInTarget: task.typedIn.get(fieldKey(into))! }
-        : {}),
+      ...(task.typedSoFar && !sheet ? { typedSoFar: task.typedSoFar } : {}),
+      ...(field && task.typedIn.has(field) ? { typedInTarget: task.typedIn.get(field)! } : {}),
       speculative: task.speculative,
     };
     let assessment: Assessment = assessCommand(command, context, this.#platform);
@@ -7717,7 +8272,7 @@ export class LiveAgentLoop {
         if (!fresh) return;
         if (anonymousClick && fresh.focused && !sameFocus(fresh.focused, turn.focus)) {
           this.#history(task, line, "stale_target", "keyboard focus moved");
-          this.#halt(task, turn, "Keyboard focus moved before the step. Look again.");
+          this.#halt(task, turn, "Keyboard focus moved before the step. Look again.", "missed");
           return;
         }
       } else if (!(await this.#grantOk(task, gen))) return;
@@ -7746,6 +8301,59 @@ export class LiveAgentLoop {
               riskConfirmFor(this.#deps.grants.grant?.decider),
             );
     }
+    /** The rules settle it alone: delivered with no visible change, it did no harm. */
+    const harmless = clear || command.verb === "scroll" || command.verb === "move";
+    const flow = keyFlow(command, context);
+    const deed = deedOf(
+      command,
+      obs,
+      flow !== "choose"
+        ? field
+        : command.verb === "click"
+          ? cellKey({ x: command.x, y: command.y, moves: 0 })
+          : turn.focus
+            ? fieldKey(turn.focus)
+            : null,
+    );
+    task.deed = deed;
+    // A key to the next cell that showed nothing may not have moved: then the same text goes into
+    // the same cell again.
+    const sameCell = (at: number, before: Deed) =>
+      onSheet(context.app.bundleId, context.focused) &&
+      deed.kind === "type" &&
+      before.kind === "type" &&
+      before.app === deed.app &&
+      before.what === deed.what &&
+      [...task.open].some(
+        ([i, open]) => i > at && open.flow === "cell" && task.steps[i] !== "proven",
+      );
+    if (
+      real &&
+      // Pressing a harmless control again, or opening an app that is open, changes nothing. Text
+      // and pages are added a second time.
+      (!harmless || deed.kind === "type" || deed.kind === "launch") &&
+      [...task.open].some(
+        ([i, open]) =>
+          (task.steps[i] === "unseen" || (task.steps[i] === "quiet" && deed.kind === "type")) &&
+          open.deed &&
+          (mayRepeat(open.deed, deed) || sameCell(i, open.deed)),
+      )
+    ) {
+      // The same deed ran before and showed nothing. It may have worked just now, after the
+      // picture this was planned on: then the planner looks first. Otherwise the person decides.
+      if (await this.#late(task, gen)) {
+        this.#halt(task, turn, "The last step did change the screen. Look again.", "missed");
+        return;
+      }
+      if (this.#stale(gen) || task.finished) return;
+      if (assessment.verdict === "allow")
+        assessment = {
+          verdict: "confirm",
+          reason: "may have worked already",
+          confirmText: actionPrompt(command, context),
+          note: CONFIRM_NOTE_AGAIN,
+        };
+    }
     if (flight && assessment.verdict !== "allow") {
       // The check turned the step into a refusal or a question: the early flight is spent and
       // never stands in for a landing. After a pill the pointer flies again, as before fix 2.
@@ -7762,16 +8370,27 @@ export class LiveAgentLoop {
         assessment.verdict === "deny" ? "denied" : "held",
         assessment.reason,
       );
-      this.#halt(task, turn, `A step was refused: ${ONE_LINE(assessment.reason, 200)}.`, "refused");
+      this.#halt(
+        task,
+        turn,
+        `A step was refused: ${ONE_LINE(assessment.reason, 200)}.${
+          (command.verb === "type" || command.verb === "typeElement") &&
+          turn.focus?.role === "AXWindow"
+            ? ` ${DRAWS_ITSELF}`
+            : ""
+        }`,
+        // Text with nowhere to go breaks no rule and typed nothing: another way may do it.
+        assessment.reason === NOT_A_FIELD ? "missed" : "refused",
+      );
       return;
     }
     const confirmed = assessment.verdict === "confirm";
-    /** Delivered with no visible change, this step may be looked at again and tried another way. */
-    const harmless =
-      real &&
-      turn.planned &&
-      !confirmed &&
-      (clear || command.verb === "scroll" || command.verb === "move");
+    task.asked = confirmed || task.inherits;
+    /**
+     * The rules and the risk check let it run without asking. Delivered with no visible change, it
+     * leads to another look and another way; one the person approved still ends the input.
+     */
+    const unasked = real && turn.planned && !task.asked;
     const enoughTime = () =>
       !real ||
       (command.verb !== "type" && command.verb !== "typeElement") ||
@@ -7822,7 +8441,7 @@ export class LiveAgentLoop {
       if (command.verb === "type" || command.verb === "typeElement") {
         task.typedSinceFocus = true;
         task.typedSoFar = (task.typedSoFar + command.text).slice(-4_000);
-        typedInto(task, command, into);
+        typedInto(task, command, field);
       } else if (command.verb === "press") {
         task.typedSoFar = typedAfterPress(task.typedSoFar, command.keys).slice(-4_000);
       }
@@ -7862,11 +8481,13 @@ export class LiveAgentLoop {
           late || (!!answer && !("error" in answer) && answer.answer === "timeout");
         const declined = !!answer && !("error" in answer) && answer.answer === "cancel";
         if (unanswered || (declined && task.proven.length > 0)) {
-          const text = unanswered
-            ? task.proven.length > 0
-              ? `No approval came in time. ${partialText(task.proven)}`
-              : CONFIRM_TIMEOUT_TEXT
-            : partialText(task.proven);
+          const text = task.steps.includes("unseen")
+            ? UNSURE_STOP_TEXT
+            : unanswered
+              ? task.proven.length > 0
+                ? `No approval came in time. ${partialText(task.proven)}`
+                : CONFIRM_TIMEOUT_TEXT
+              : partialText(task.proven);
           await this.#say("exact", text, gen).catch(() => null);
           if (this.#stale(gen) || task.finished) return;
         }
@@ -7922,7 +8543,7 @@ export class LiveAgentLoop {
       if (!fresh) return;
       if ((keyed || (anonymousClick && fresh.focused)) && !sameFocus(fresh.focused, turn.focus)) {
         this.#history(task, line, "stale_target", "keyboard focus moved");
-        this.#halt(task, turn, "Keyboard focus moved before the step. Look again.");
+        this.#halt(task, turn, "Keyboard focus moved before the step. Look again.", "missed");
         return;
       }
     }
@@ -7935,7 +8556,7 @@ export class LiveAgentLoop {
       flewAt = flown.flewAt;
       if (!flown.reply || "error" in flown.reply || !flown.reply.landed) {
         this.#history(task, line, "stale_target", undefined, "no_flight");
-        this.#halt(task, turn, "The pointer could not reach the target. Look again.");
+        this.#halt(task, turn, "The pointer could not reach the target. Look again.", "missed");
         return;
       }
       landedAt = flown.landedAt;
@@ -8003,6 +8624,7 @@ export class LiveAgentLoop {
         task,
         turn,
         stale ? "The screen changed before the step. Look again." : "A step failed.",
+        stale ? "missed" : "failed",
       );
       return;
     }
@@ -8083,8 +8705,11 @@ export class LiveAgentLoop {
               helperPost,
               dispatch,
               reply.focusedTarget === true,
+              reply.copied === true,
               reply.opened,
+              unasked,
               harmless,
+              unasked ? flow : null,
             );
           if (this.#stale(gen) || task.finished) return;
         } else {
@@ -8202,7 +8827,7 @@ export class LiveAgentLoop {
         if (command.verb === "type" || command.verb === "typeElement") {
           task.typedSinceFocus = true;
           task.typedSoFar = (task.typedSoFar + command.text).slice(-4_000);
-          typedInto(task, command, into);
+          typedInto(task, command, field);
         } else if (command.verb === "press") {
           // A key at a time is typing too: the shell rules see `type "rm -rf "`, `press /` whole.
           task.typedSoFar = typedAfterPress(task.typedSoFar, command.keys).slice(-4_000);
@@ -8262,9 +8887,27 @@ export class LiveAgentLoop {
         break;
       case "stale_target":
         this.#history(task, line, "stale_target", undefined, reply.reason);
+        if (real && reply.reason === "still_opening") {
+          // It was handed over and the app is still starting. Asking twice would open it twice.
+          const index = task.steps.push("unseen") - 1;
+          this.#open(task, turn, command, index, "unseen", null, reply.opened);
+          await this.#settle(task, turn, gen, STILL_OPENING_MS);
+          if (this.#stale(gen) || task.finished) return;
+          this.#feedback(
+            task,
+            "The app is still opening. Look at this screenshot and wait for it. Do not open it again.",
+          );
+          turn.halted = true;
+          if (!turn.open) turn.abort.abort();
+          return;
+        }
         // t106: nothing was posted. The same step is tried once more on a new look before the
         // turn ends; every rule and pill runs again for it.
-        if (real && (await this.#retryStale(task, turn, line, target?.element ?? null, gen)))
+        if (
+          real &&
+          reply.reason !== "system_message" &&
+          (await this.#retryStale(task, turn, line, target?.element ?? null, gen))
+        )
           return;
         if (
           command.verb === "scroll" &&
@@ -8290,7 +8933,11 @@ export class LiveAgentLoop {
           task,
           reply.reason === "outside_window" && command.verb === "scroll"
             ? "Nothing scrolled. Use a point inside the front window, over the page."
-            : "The target changed before the step. Look again.",
+            : reply.reason === "system_message"
+              ? SYSTEM_MESSAGE_FEEDBACK
+              : command.verb === "typeElement" && reply.reason === "target_not_hit"
+                ? "Something lies over that field now, often its own list. Look again. If the right field already has the keyboard, type without a number."
+                : "The target changed before the step. Look again.",
         );
         break;
       case "unknown_effect":
@@ -8356,7 +9003,20 @@ export class LiveAgentLoop {
         return this.#finish(task, "stopped");
     }
     // A refusal or a stale target did not happen as planned (H10).
-    task.steps.push(reply.outcome === "refused" ? "refused" : "failed");
+    this.#missedStep(
+      task,
+      turn,
+      reply.outcome === "refused"
+        ? "refused"
+        : // A rejected scroll is made good only by content seen to move (`recoveredScroll`).
+          command.verb !== "scroll"
+          ? "missed"
+          : "failed",
+      // The person moved the mouse, so nothing ran: the same step on a new look makes it good.
+      reply.outcome === "stale_target"
+        ? command.verb !== "scroll"
+        : reply.reason === "person_input" && command.verb !== "scroll",
+    );
     turn.halted = true;
     turn.abort.abort();
   }

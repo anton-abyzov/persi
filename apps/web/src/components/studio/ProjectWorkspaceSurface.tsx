@@ -243,7 +243,10 @@ import { useClockForReadings } from "../../hooks/useClockWhile";
 import { useLatestRef } from "../../hooks/useLatestRef";
 import { useLifecycleNow } from "../../hooks/useLifecycleNow";
 import { useStructuralValue } from "../../hooks/useStructuralValue";
-import { listedRunningSubagents, listedThreadDelegation } from "../../studio/threadSubagents";
+import {
+  createListedRunningSubagents,
+  createListedThreadDelegation,
+} from "../../studio/threadSubagents";
 import { usePublishSubagentPeek } from "../../studio/subagentPeekStore";
 import { useThreadSubagents } from "./shell/SubagentsChip";
 import { useOpenLink } from "../../browser/useOpenLink";
@@ -1969,6 +1972,7 @@ export function ProjectWorkspaceSurface({
   // Alerts treat the peeked subagent as on screen.
   usePublishSubagentPeek(selectedThread, subagentPeek);
   // Working subagents keep their thread's row busy: "Working · 2 subagents".
+  const [listedRunningSubagents] = useState(createListedRunningSubagents);
   const runningSubagents = useMemo(
     () =>
       listedRunningSubagents({
@@ -1979,9 +1983,18 @@ export function ProjectWorkspaceSurface({
         selected: selectedThread,
         selectedEntries: subagents,
       }),
-    [coordinatorIds, selectedThread, shells, subagents, unreachableHosts, workers],
+    [
+      coordinatorIds,
+      listedRunningSubagents,
+      selectedThread,
+      shells,
+      subagents,
+      unreachableHosts,
+      workers,
+    ],
   );
   // An idle thread's children, read from shells only; the list asks on its own minute tick.
+  const [listedThreadDelegation] = useState(createListedThreadDelegation);
   const delegation = useCallback(
     (nowMs: number) =>
       listedThreadDelegation({
@@ -1991,7 +2004,7 @@ export function ProjectWorkspaceSurface({
         unreachable: unreachableHosts,
         nowMs,
       }),
-    [coordinatorIds, shells, unreachableHosts, workers],
+    [coordinatorIds, listedThreadDelegation, shells, unreachableHosts, workers],
   );
   const paneBar: ProjectPaneBarProps = {
     personal: snapshot?.settings.kind === "personal",
