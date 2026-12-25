@@ -209,9 +209,13 @@ interface AntigravityProviderState {
   readonly restoredUsage?: true;
 }
 
-/** A check time that differs from the last one, so the snapshot publishes. */
-const laterThan = (updatedAt: string, previous: string): string =>
-  updatedAt === previous ? new Date(Date.parse(previous) + 1).toISOString() : updatedAt;
+/** A check time after the last one, so the snapshot publishes as newer. */
+const laterThan = (updatedAt: string, previous: string): string => {
+  const last = Date.parse(previous);
+  return Number.isFinite(last) && Date.parse(updatedAt) <= last
+    ? new Date(last + 1).toISOString()
+    : updatedAt;
+};
 
 interface AntigravityProviderOptions {
   readonly stampIdentity: (snapshot: ServerProviderDraft) => Effect.Effect<ServerProvider>;
