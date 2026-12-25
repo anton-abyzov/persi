@@ -19,7 +19,7 @@ import {
   stepDown,
   useSnowConditions,
 } from "./snowMotion";
-import { useShelteredSnow, useSnowShelter } from "./snowShelter";
+import { useShelteredSnow } from "./snowShelter";
 import "./winter.css";
 
 /** Whether a running mod asks for the winter scene and it is the season. */
@@ -168,19 +168,11 @@ export function WinterHat() {
   );
 }
 
-/**
- * Settled snow and lights on the top edge of the input; its parent is that edge's box.
- * Every composer has one, also where it is not shown: it marks what falling flakes stay off.
- */
+/** Settled snow and lights on the top edge of the input; its parent is that edge's box. */
 export function WinterComposerTrim({ className }: { readonly className?: string }) {
-  return useWinterScene() ? <ComposerTrim className={className} /> : null;
-}
-
-function ComposerTrim({ className }: { readonly className: string | undefined }) {
-  const trim = useRef<HTMLDivElement>(null);
-  useSnowShelter(trim);
+  if (!useWinterScene()) return null;
   return (
-    <div ref={trim} aria-hidden="true" data-winter-trim="" className={className}>
+    <div aria-hidden="true" data-winter-trim="" className={className}>
       <span data-winter-bank="" />
       <span data-winter-lights="a" />
       <span data-winter-lights="b" />

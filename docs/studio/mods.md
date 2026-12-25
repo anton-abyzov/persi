@@ -134,7 +134,7 @@ A mod names a glyph and never ships artwork; the host picks its color and order.
 
 `$.ui.scene("winter")` asks the app to decorate the window, and `$.ui.scene(undefined)` clears it. The app draws the scene: a mod names one and never supplies artwork, colors or styles. An unknown name draws nothing. `winter` is the only scene: a Santa hat on the logo, and settled snow with lights on the input of a coordinator chat. A scene takes no clicks, focus or layout space.
 
-Snowflakes also fall when a person turns on **Falling snowflakes** on the New Year mode card in **Settings > Mods**. It is off by default. The app keeps the choice in the browser or desktop app where it was made, and a mod can neither read nor set it. No snowflake crosses a message box (`apps/web/src/mods/scenes/snowShelter.ts`).
+Snowflakes also fall when a person turns on **Falling snowflakes** on the New Year mode card in **Settings > Mods**. It is off by default. The app keeps the choice in the browser or desktop app where it was made, and a mod can neither read nor set it. No snowflake crosses a message box, in a coordinator or an agent chat; a new kind of message box takes `ref={shelterFromSnow}` (`apps/web/src/mods/scenes/snowShelter.ts`).
 
 Snowflakes stop under reduced motion and on a machine with two cores or 2 GB of memory, and the card then says why. They are fewer on a phone or a modest machine, pause while the window is not in front, and thin out when frames run slow.
 

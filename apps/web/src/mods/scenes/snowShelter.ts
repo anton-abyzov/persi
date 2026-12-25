@@ -3,9 +3,9 @@
  *
  * A composer can float over the messages, so it has no ground of its own that would hide a flake.
  * The snow layer is cut out around each composer instead. The cut is measured when something
- * moves, never on every frame.
+ * moves and twice a second, never on every frame.
  */
-import { type RefObject, useEffect } from "react";
+import { type RefObject, useLayoutEffect } from "react";
 
 export interface ShelterBox {
   readonly left: number;
@@ -14,13 +14,13 @@ export interface ShelterBox {
   readonly bottom: number;
 }
 
-/** The composer around a trim: the project page's, or a chat's with the controls under it. */
-const COMPOSER = '.sws-composer, [data-chat-composer-stack="true"]';
 /** Unchanged frames after which a moving composer counts as settled. */
 const SETTLED_FRAMES = 12;
+/** How soon a move that no event tells about is noticed. */
+const LOOK_AGAIN_MS = 500;
 
-/** Each composer on the page, with the settled snow that stands above its edge. */
-const shelters = new Map<Element, Element>();
+/** Each composer on the page, whatever it shows: a message, a question or an approval. */
+const shelters = new Set<Element>();
 const listeners = new Set<() => void>();
 const changed = () => {
   for (const listener of listeners) listener();
@@ -60,13 +60,14 @@ export function snowClipPath(boxes: ReadonlyArray<ShelterBox>): string {
   return `path(evenodd, "M-99 -99H99999V99999H-99Z${cuts.join("")}")`;
 }
 
-const measure = (): string =>
+/** The cut for the composers as they stand now. */
+export const measureShelters = (): string =>
   snowClipPath(
-    [...shelters].map(([composer, trim]) => {
+    [...shelters].map((composer) => {
       const box = composer.getBoundingClientRect();
-      const snow = trim.getBoundingClientRect();
-      // Settled snow that is not shown measures nothing.
-      return snow.width === 0
+      // Settled snow stands above the edge. Where it is not shown it measures nothing.
+      const snow = composer.querySelector("[data-winter-trim]")?.getBoundingClientRect();
+      return snow === undefined || snow.width === 0
         ? box
         : {
             left: box.left,
@@ -77,29 +78,29 @@ const measure = (): string =>
     }),
   );
 
-/** Registers the composer around `trim` for as long as the trim is on the page. */
-export function useSnowShelter(trim: RefObject<Element | null>): void {
-  useEffect(() => {
-    const element = trim.current;
-    const composer = element?.closest(COMPOSER);
-    if (!element || !composer) return;
-    shelters.set(composer, element);
+/**
+ * The `ref` of every composer's outermost element, with the controls under it. The composer
+ * itself registers, not its settled snow, because only a coordinator's input wears that.
+ */
+export function shelterFromSnow(composer: Element | null): (() => void) | undefined {
+  if (composer === null) return undefined;
+  shelters.add(composer);
+  changed();
+  return () => {
+    shelters.delete(composer);
     changed();
-    return () => {
-      shelters.delete(composer);
-      changed();
-    };
-  }, [trim]);
+  };
 }
 
 /** Cuts the composers out of the snow layer and follows them. */
 export function useShelteredSnow(layer: RefObject<HTMLElement | null>): void {
-  useEffect(() => {
+  // Before the first paint, so no flake shows over a composer even for one frame.
+  useLayoutEffect(() => {
     let frame = 0;
     let unchanged = 0;
     let last = "";
     const cut = () => {
-      const next = measure();
+      const next = measureShelters();
       unchanged = next === last ? unchanged + 1 : 0;
       last = next;
       if (layer.current) layer.current.style.clipPath = next;
@@ -118,7 +119,7 @@ export function useShelteredSnow(layer: RefObject<HTMLElement | null>): void {
     const sizes = new ResizeObserver(remeasure);
     const observe = () => {
       sizes.disconnect();
-      for (const composer of shelters.keys()) {
+      for (const composer of shelters) {
         for (let part: Element | null = composer; part; part = part.parentElement) {
           sizes.observe(part);
         }
@@ -129,12 +130,16 @@ export function useShelteredSnow(layer: RefObject<HTMLElement | null>): void {
     const holdsComposer = (event: Event) => {
       const { target } = event;
       if (!(target instanceof Node)) return;
-      for (const composer of shelters.keys()) {
+      for (const composer of shelters) {
         if (target.contains(composer)) return remeasure();
       }
     };
     observe();
     listeners.add(observe);
+    // What stands beside a composer can push it without resizing anything around it.
+    const lookAgain = window.setInterval(() => {
+      if (measureShelters() !== last) remeasure();
+    }, LOOK_AGAIN_MS);
     const moves = ["scroll", "transitionrun", "transitionend", "animationstart", "animationend"];
     for (const move of moves) {
       document.addEventListener(move, holdsComposer, { capture: true, passive: true });
@@ -142,6 +147,7 @@ export function useShelteredSnow(layer: RefObject<HTMLElement | null>): void {
     return () => {
       listeners.delete(observe);
       sizes.disconnect();
+      window.clearInterval(lookAgain);
       window.cancelAnimationFrame(frame);
       for (const move of moves)
         document.removeEventListener(move, holdsComposer, { capture: true });

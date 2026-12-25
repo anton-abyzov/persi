@@ -10,6 +10,7 @@ import type { ClientSettings } from "@specweave-studio/contracts/settings";
 import { ArrowUpIcon, PlusIcon } from "lucide-react";
 import { useRef, useSyncExternalStore, type ReactNode } from "react";
 
+import { shelterFromSnow } from "../../mods/scenes/snowShelter";
 import { WinterComposerTrim } from "../../mods/scenes/WinterScene";
 import { composerSendButtonLabel, composerSubmissionIntentForKey } from "../../composer-logic";
 import { parseAwayAppCommand, parseComposerAppCommand } from "../../studio/composerAppCommands";
@@ -290,6 +291,7 @@ function CoordinatorComposerForm(props: {
   };
   return (
     <form
+      ref={shelterFromSnow}
       className="project-composer sws-composer"
       data-send-held={heldSend.held ? "" : undefined}
       onSubmit={(e) => {

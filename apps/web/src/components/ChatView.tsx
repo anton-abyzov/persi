@@ -593,6 +593,7 @@ import {
 import { type ReviewCommentContext } from "../reviewCommentContext";
 import { environmentCatalog } from "../connection/catalog";
 import { machineLastSeenAt, useMachineLastSeenVersion } from "../lib/machineLastSeen";
+import { shelterFromSnow } from "../mods/scenes/snowShelter";
 import {
   chatContinuation,
   dismissContinuedFrom,
@@ -17137,6 +17138,7 @@ export default function ChatView(props: ChatViewProps) {
             >
               <div ref={draftHeroTransitionGroupRef} className="chat-composer-lane w-full">
                 <div
+                  ref={shelterFromSnow}
                   data-chat-composer-stack="true"
                   data-coordinator-chat={activeIsCoordinator || undefined}
                   className="group/composer-stack pointer-events-auto relative z-10 mx-auto w-full max-w-(--chat-content-max-width)"

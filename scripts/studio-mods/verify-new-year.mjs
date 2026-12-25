@@ -137,6 +137,184 @@ const checkSheltered = async (name, selector) => {
   check(`${name}: no snowflake over the message box`, seen.over === 0 && seen.share > 0.2, seen);
 };
 
+/**
+ * Watches the cut in the snow layer on every frame while `move` runs: how long, at worst, some
+ * part of the message box stood outside it, and whether it is covered once things are still.
+ */
+const followed = async (selector, move) => {
+  await page.evaluate(
+    ([snow, box]) => {
+      const watch = { frames: 0, open: 0, worstMs: 0, since: null, moved: 0, last: "", on: true };
+      const look = () => {
+        const layer = document.querySelector(snow);
+        const part = [...document.querySelectorAll(box)].find((e) => e.getClientRects().length > 0);
+        if (layer && part) {
+          const at = part.getBoundingClientRect();
+          const holes = [
+            ...layer.style.clipPath.matchAll(/M(-?\d+) (-?\d+)H(-?\d+)V(-?\d+)H-?\d+Z/g),
+          ]
+            .map((hole) => hole.slice(1).map(Number))
+            .filter(([left]) => left !== -99);
+          const covered = holes.some(
+            ([left, top, right, bottom]) =>
+              left <= at.left + 1 &&
+              top <= at.top + 1 &&
+              right >= at.right - 1 &&
+              bottom >= at.bottom - 1,
+          );
+          const now = performance.now();
+          watch.frames++;
+          const place = [at.left, at.top, at.right, at.bottom].map(Math.round).join();
+          if (place !== watch.last) watch.moved++;
+          watch.last = place;
+          watch.covered = covered;
+          if (covered) watch.since = null;
+          else {
+            watch.open++;
+            watch.since ??= now;
+            watch.worstMs = Math.max(watch.worstMs, Math.round(now - watch.since));
+          }
+        }
+        // After the frame, so the cut made in that frame counts.
+        if (watch.on) requestAnimationFrame(() => setTimeout(look));
+      };
+      window.verifyWatch = watch;
+      look();
+    },
+    [SNOW, selector],
+  );
+  await move();
+  await page.waitForTimeout(900);
+  return page.evaluate(() => {
+    const { frames, open, worstMs, moved, covered } = window.verifyWatch;
+    window.verifyWatch.on = false;
+    return { frames, moves: moved - 1, uncoveredFrames: open, worstMs, covered };
+  });
+};
+/** The setting as another open window would change it. */
+const setSnowflakes = (on) =>
+  page.evaluate((value) => {
+    const key = "studio:new-year-snowflakes";
+    localStorage.setItem(key, value);
+    window.dispatchEvent(new StorageEvent("storage", { key, newValue: value }));
+  }, String(on));
+
+/** One message box through everything that can move it, with snow falling. */
+const checkSurface = async (name, url, selector, editor) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await setTheme("light");
+  await page.goto(url);
+  await page.locator(selector).filter({ visible: true }).first().waitFor();
+  await page.locator(SNOW).waitFor({ state: "attached" });
+  await page.waitForTimeout(1_000);
+  const follows = (what, seen, mustMove = true) =>
+    check(
+      `${name}, ${what}: the cut follows the message box`,
+      seen.covered === true && seen.worstMs <= 600 && (!mustMove || seen.moves > 0),
+      seen,
+    );
+
+  // Resize: the window dragged narrower and back, then held at each size.
+  follows(
+    "resizing",
+    await followed(selector, async () => {
+      for (const width of [1180, 1040, 900, 760, 620, 480, 390, 700, 1000, 1280])
+        await page.setViewportSize({ width, height: 900 - Math.round((1280 - width) / 8) });
+    }),
+  );
+  for (const [size, width, height] of [
+    ["desktop", 1440, 900],
+    ["tablet", 820, 1180],
+    ["phone", 390, 844],
+    ["phone on its side", 844, 390],
+  ]) {
+    await page.setViewportSize({ width, height });
+    await page.waitForTimeout(400);
+    await checkSheltered(`${name}, ${size}`, selector);
+    if (size !== "phone on its side") await shot(`surface-${name.replaceAll(" ", "-")}-${size}`);
+  }
+  await page.setViewportSize({ width: 1280, height: 700 });
+  await page.waitForTimeout(400);
+
+  // Scroll: the page's largest scroller gets something long to scroll past.
+  const scroller = await page.evaluate((box) => {
+    const part = [...document.querySelectorAll(box)].find((e) => e.getClientRects().length > 0);
+    const area = (e) => e.clientWidth * e.clientHeight;
+    const pane = [...document.querySelectorAll("body *")]
+      .filter(
+        (e) =>
+          /auto|scroll/.test(getComputedStyle(e).overflowY) &&
+          !part.contains(e) &&
+          e.closest("[data-slot^=sidebar], nav, aside") === null,
+      )
+      .sort((a, b) => area(b) - area(a))[0];
+    if (!pane) return null;
+    const long = document.createElement("div");
+    long.dataset.verifyLong = "";
+    long.style.cssText = "height:2400px;flex:none";
+    pane.append(long);
+    pane.dataset.verifyPane = "";
+    return { holdsMessageBox: pane.contains(part), scrolls: pane.scrollHeight > pane.clientHeight };
+  }, selector);
+  check(`${name}: the page scrolls`, scroller?.scrolls === true, scroller);
+  const wheel = async () => {
+    const pane = await page.locator("[data-verify-pane]").boundingBox();
+    await page.mouse.move(pane.x + pane.width / 2, pane.y + 40);
+    for (const step of [240, 240, 240, -120, -240, 360]) {
+      await page.mouse.wheel(0, step);
+      await page.waitForTimeout(90);
+    }
+  };
+  follows("scrolling", await followed(selector, wheel), scroller.holdsMessageBox);
+  const scrolled = await page.locator("[data-verify-pane]").evaluate((pane) => pane.scrollTop);
+  check(`${name}: it was scrolled`, scrolled > 0, { scrolled });
+  await page.locator("[data-verify-pane]").evaluate((pane) => {
+    pane.scrollTop = Math.min(80, pane.scrollTop);
+  });
+  await checkSheltered(`${name}, scrolled`, selector);
+  await page.evaluate(() => document.querySelector("[data-verify-long]").remove());
+
+  // Toggle: the setting off and on, then a message that makes the box grow and shrink.
+  await setSnowflakes(false);
+  await page.locator(SNOW).waitFor({ state: "detached" });
+  await page.setViewportSize({ width: 1100, height: 820 });
+  await setSnowflakes(true);
+  await page.locator(SNOW).waitFor({ state: "attached" });
+  follows("turned off and on", await followed(selector, async () => {}), false);
+  await checkSheltered(`${name}, turned off and on`, selector);
+  const input = page.locator(editor).filter({ visible: true }).first();
+  await input.click();
+  follows(
+    "a message that grows",
+    await followed(selector, async () => {
+      for (let line = 0; line < 6; line++) {
+        await page.keyboard.type(`line ${line}`);
+        await page.keyboard.press("Shift+Enter");
+      }
+    }),
+  );
+  await checkSheltered(`${name}, a long message`, selector);
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.press("Backspace");
+  follows(
+    "pushed by something beside it",
+    await followed(selector, () =>
+      page.evaluate((box) => {
+        const part = [...document.querySelectorAll(box)].find((e) => e.getClientRects().length > 0);
+        part.style.translate = "0 -90px";
+      }, selector),
+    ),
+  );
+  await checkSheltered(`${name}, pushed aside`, selector);
+  // A composer that shows only a question or an approval has no settled snow at all.
+  await page.goto(url);
+  await page.locator(selector).filter({ visible: true }).first().waitFor();
+  await page.locator(SNOW).waitFor({ state: "attached" });
+  await page.addStyleTag({ content: `${TRIM} { display: none !important; }` });
+  await page.waitForTimeout(800);
+  await checkSheltered(`${name}, without settled snow`, selector);
+};
+
 const suggestion = page.locator("[data-new-year-suggestion]");
 const composer = ".sws-composer-card";
 const chatComposer = '[data-chat-composer-main-surface="true"]';
@@ -469,6 +647,16 @@ try {
   check("an ordinary chat keeps its plain input", !(await page.locator(TRIM).first().isVisible()));
   await checkSheltered("ordinary chat", '[data-chat-composer-stack="true"]');
   await shot("ordinary-chat");
+
+  // Both kinds of message box through resizing, scrolling and toggling.
+  await checkSurface("coordinator input", origin + chat, ".sws-composer", `${composer} textarea`);
+  await checkSurface(
+    "agent chat input",
+    `${origin}/${environment.environmentId}/${ordinaryId}`,
+    '[data-chat-composer-stack="true"]',
+    `${chatComposer} [contenteditable="true"]`,
+  );
+  await page.setViewportSize({ width: 1280, height: 900 });
 
   // The classic sidebar opens a coordinator as a chat, with the chat's own input.
   const setClassic = (on) =>
