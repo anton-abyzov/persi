@@ -49,6 +49,11 @@ import {
   type SpeechModelDownloadOptions,
   type SpeechModelProgress,
 } from "./speechModelDownload.ts";
+import {
+  readSpeechModelDevice,
+  recommendSpeechModel,
+  type SpeechModelDevice,
+} from "./speechModelRecommendation.ts";
 
 export class SpeechModelService extends Context.Service<
   SpeechModelService,
@@ -77,6 +82,8 @@ export type SpeechModelServiceOptions = Pick<
    * (the Windows build switch on) for a CPU the Windows helper is built for.
    */
   readonly supportedHost?: boolean;
+  /** This Mac's memory and language; production reads them once, on the first status. */
+  readonly device?: () => Promise<SpeechModelDevice>;
   /** Deletes the model folder; production uses `removeSpeechModel`. */
   readonly removeModel?: typeof removeSpeechModel;
 };
@@ -160,6 +167,14 @@ const make = (options: SpeechModelServiceOptions) =>
       ? (options.supportedHost ??
         pcRunsSpeechModel(yield* HostProcessArchitecture, config.baseDir, directory))
       : (yield* LiveAgentLocalSpeech) && (options.supportedHost ?? isSupportedHost());
+    /** On a PC the local model is the only on-device choice, so there is nothing to recommend. */
+    const recommendation = yield* Effect.cached(
+      onPc
+        ? Effect.succeed({})
+        : Effect.promise(options.device ?? readSpeechModelDevice).pipe(
+            Effect.map((device) => ({ recommendation: recommendSpeechModel(device) })),
+          ),
+    );
     const running = yield* Ref.make<Running | null>(null);
     /** Kept until the next download, verify or remove, so a polled `failed` stays. */
     const lastError = yield* Ref.make<SpeechModelStatusError | null>(null);
@@ -227,8 +242,7 @@ const make = (options: SpeechModelServiceOptions) =>
       } satisfies SpeechModelStatus;
     });
 
-    const status: SpeechModelService["Service"]["status"] = Effect.gen(function* () {
-      if (!offered) return yield* unavailableStatus;
+    const offeredStatus = Effect.gen(function* () {
       const current = yield* Ref.get(running);
       if (current !== null) {
         const [, onDisk] = current.progress === null ? yield* fromDisk : [false, 0];
@@ -264,6 +278,13 @@ const make = (options: SpeechModelServiceOptions) =>
         error,
       } satisfies SpeechModelStatus;
     });
+
+    const status: SpeechModelService["Service"]["status"] = offered
+      ? Effect.zipWith(offeredStatus, recommendation, (current, recommended) => ({
+          ...current,
+          ...recommended,
+        }))
+      : unavailableStatus;
 
     const start = gate.withPermits(1)(
       Effect.gen(function* () {

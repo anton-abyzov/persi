@@ -135,7 +135,7 @@ describe("useMobileLifecycleNow", () => {
     expect(onArrival.statusDetail).toContain("Approve cutover");
     expect(onArrival.statusDetail).toContain("owner");
     expect(onArrival.statusDetail).toContain("Approval");
-    expect(onArrival.statusDetail).not.toContain("Delivery evidence expired");
+    expect(onArrival.statusDetail).not.toContain("has expired");
 
     // Advance past validUntil (11:00:40Z) BEFORE the next minute boundary (11:01:00Z).
     await act(async () => {
@@ -144,8 +144,11 @@ describe("useMobileLifecycleNow", () => {
     expect(observedNow).toBeGreaterThan(Date.parse("2026-12-19T11:00:40.000Z"));
 
     const afterExpiry = buildEntry(observedNow);
-    expect(afterExpiry.status).toBe("unknown");
-    expect(afterExpiry.statusDetail).toContain("Delivery evidence expired");
+    // The expired record counts as no record: the row falls through to ready.
+    expect(afterExpiry.status).toBe("ready");
+    expect(afterExpiry.statusDetail).toBe(
+      "Delivery record by coordinator has expired. It no longer applies.",
+    );
     expect(threadListV2ListItemsAreEqual(onArrival, afterExpiry)).toBe(false);
   });
 

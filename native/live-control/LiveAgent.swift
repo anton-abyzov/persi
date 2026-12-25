@@ -2787,6 +2787,13 @@ enum AgentRules {
     return [["event": "speechFallback", "from": cloud, "reason": reason], final]
   }
 
+  /// The local model may answer seconds late. Speech that ended before a request was typed is older
+  /// than that request, so its words must not replace it.
+  static func overtaken(spokeUntil: Double?, typedAt: Double?) -> Bool {
+    guard let spokeUntil, let typedAt else { return false }
+    return spokeUntil < typedAt
+  }
+
   static func audioEndMsAgo(spokeUntil: Double?, now: Double) -> Int? {
     guard let spokeUntil, spokeUntil.isFinite, now.isFinite else { return nil }
     let ms = max(0, ((now - spokeUntil) * 1000).rounded())
@@ -3241,7 +3248,7 @@ final class AgentVoiceCheck {
       self.finish()
     }
     input.onFinal = { [weak self, weak input] _, _, words, _ in
-      guard let self, let input, self.mic === input else { return }
+      guard let self, let input, self.mic === input, !self.cutByFailure(words) else { return }
       self.endMic()
       let result = Self.scene(words)
       if result != "missed" { self.onSignal?(VoiceCheckHearing.said(words)) }
@@ -3258,6 +3265,8 @@ final class AgentVoiceCheck {
 
   nonisolated static let heardReply = "Yes, I can hear you. Click Stop to finish."
   private var mic: LiveAgentSpeech?
+  /// The model failed and Apple's recognizer took over; no final has come since.
+  private var changedRecognizer = false
   private var promptID = 0
   private var done: (() -> Void)?
   private var speaking = false
@@ -3345,6 +3354,7 @@ final class AgentVoiceCheck {
     input.onFinal = { [weak self, weak input] number, _, words, _ in
       guard let self, let input, self.mic === input else { return }
       self.panel.endDictation(number, empty: words.isEmpty)
+      guard !self.cutByFailure(words) else { return }
       self.endMic()
       self.panel.setPartial(AgentText.line(words, max: 180))
       let answer = ReplyAdjustment.parse(words, hasReply: true).map { self.panel.adjustReply($0) } ?? Self.answer(words)
@@ -3361,9 +3371,26 @@ final class AgentVoiceCheck {
     input.start()
   }
 
+  /// The local model failed to load: this check goes on with Apple's recognizer too.
+  func chosenFailed() {
+    guard let mic else { return }
+    changedRecognizer = true
+    let again = now + VoiceCheckHearing.longest
+    listenUntil = inline == nil ? min(until, max(listenUntil, again)) : again
+    mic.chosenFailed()
+  }
+
+  /// The empty final of the utterance the failed model was hearing: nothing was heard yet, so the
+  /// check goes on listening. Only the first final after the change can be that one.
+  private func cutByFailure(_ words: String) -> Bool {
+    defer { changedRecognizer = false }
+    return changedRecognizer && words.isEmpty
+  }
+
   private func endMic() {
     let input = mic
     mic = nil
+    changedRecognizer = false
     input?.stop()
     if inline == nil { panel.voiceDisabled() }
   }
@@ -3457,6 +3484,8 @@ final class AgentController {
   private var confirmPid: pid_t?
   /// The last act's element and a hash of its value and title just before it (fix 1).
   private var actBaseline: AgentElementValue.Baseline?
+  /// When the last typed request was sent.
+  private var typedAt: Double?
   /// Why each ended utterance ended, until its final goes out.
   private var utteranceEnds: [Int: String] = [:]
   /// Apps the person brought forward, newest first: where `observe` yields to when Persi is in front.
@@ -3493,6 +3522,14 @@ final class AgentController {
   private var speechTraces: [Int: SpeechTrace] = [:]
   /// CloudSpeechTests points the link at a local server and supplies permission snapshots.
   var makeSpeechLink: (DispatchQueue) -> OpenAISpeechLink = { OpenAISpeechLink(queue: $0) }
+  /// The local speech model in this folder, nil when it is not built or not there. Tests hand in a fake.
+  var makeLocalSpeech: (String) -> LoadedSpeechBackend? = { model in
+    #if LIVE_LOCAL_SPEECH
+    return LocalSpeechBackend.installed(model) ? LocalSpeechBackend(directory: model) : nil
+    #else
+    return nil
+    #endif
+  }
   /// GPT-Live voice (1953): set at hello when the desktop chose it. Its player sounds the reply
   /// chunks; LiveVoiceTests hands in a silent output.
   private var voicePlayer: VoicePlayer?
@@ -4461,20 +4498,18 @@ final class AgentController {
       LiveAgentSpeech.choose(nil)
       return nil
     }
-    #if LIVE_LOCAL_SPEECH
-    if backend == LocalSpeechBackend.name, let model, model.hasPrefix("/"), LocalSpeechBackend.installed(model) {
-      let local = LocalSpeechBackend(directory: model)
+    if backend == "parakeet-v3", let model, model.hasPrefix("/"), let local = makeLocalSpeech(model) {
       // Apple's recognizer takes over at once, also in a session already listening for this model.
       local.onFailed = { [weak self, weak local] in
         guard let local, LiveAgentSpeech.chosen === local else { return }
         LiveAgentSpeech.fallBack("model_failed")
         self?.speech.chosenFailed()
+        self?.practice?.chosenFailed()
       }
+      // It loads when a session or a voice check starts: a settings probe sends only hello.
       LiveAgentSpeech.choose(local)
-      local.prepare()
       return nil
     }
-    #endif
     let reason = backend == "parakeet-v3" && Self.localSpeechBuilt ? "model_missing" : "not_built"
     LiveAgentSpeech.choose(MissingSpeechBackend(id: backend))
     LiveAgentSpeech.fallBack(reason)
@@ -4783,7 +4818,7 @@ final class AgentController {
   }
 
   /// The open utterance's audio ends now; every open utterance's final runs, then the mic turns
-  /// off with `reason`. A drain that never comes still turns it off, after the 2 s expiry.
+  /// off with `reason`. A drain that never comes still turns it off, a second after the expiry.
   private func finishThenEnd(_ reason: MicStatus) {
     turn.owe(reason)
     speech.finishOpen()
@@ -4796,7 +4831,7 @@ final class AgentController {
       }
     }
     owedStop = work
-    DispatchQueue.main.asyncAfter(deadline: .now() + 3, execute: work)
+    DispatchQueue.main.asyncAfter(deadline: .now() + LiveAgentSpeech.finalLimit + 1, execute: work)
   }
 
   private func endVoice(_ reason: MicStatus = .off) {
@@ -4973,6 +5008,7 @@ final class AgentController {
     companion.sharedAppName = selected?.name
     capture.pin(selected)
     if selected == nil { AgentAppIndex.shared.start() }
+    LiveAgentSpeech.prepareChosen()
     prepareStart(id, recipients: recipients, retries: 1)
   }
 
@@ -5875,7 +5911,9 @@ final class AgentController {
                            spokeUntil: Double?) {
     guard phase == .running, listeningEnabled else { return }
     guard LiveAgentSpeech.authorized else { checkPermissions(); return }
-    let words = AgentText.line(JarvisTerms.correct(text, final: kind == "final"), max: AgentWire.maxText)
+    let overtaken = kind == "final" && !LiveAgentSpeech.usesApple
+      && AgentRules.overtaken(spokeUntil: spokeUntil, typedAt: typedAt)
+    let words = overtaken ? "" : AgentText.line(JarvisTerms.correct(text, final: kind == "final"), max: AgentWire.maxText)
     let stamp = now
     if kind == "partial", !words.isEmpty {
       lastRequest = stamp
@@ -5897,7 +5935,7 @@ final class AgentController {
     // and an empty request keeps the last one shown.
     if !held { textWindow.setRequest(clean) }
     if kind == "partial" { companion.setPartial(words, utterance: utterance) } else {
-      companion.endDictation(utterance, empty: words.isEmpty)
+      companion.endDictation(utterance, empty: words.isEmpty && !overtaken)
       if !words.isEmpty { lastRequest = now }
       if let change { adjustReply(change, words: words) }
       if starts { newRequest() }
@@ -5983,6 +6021,7 @@ final class AgentController {
       return
     }
     newRequest()
+    typedAt = now
     textWindow.setRequest(text)
     // The keys that typed this request went to this helper's panel: no quiet interval.
     takeover.forgive()

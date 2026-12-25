@@ -13,6 +13,11 @@ import * as NodePath from "node:path";
 import { stringifyJson } from "../json.ts";
 import { boundProjectContext } from "./ProjectContextSnapshot.ts";
 import {
+  describeMissingProjectFolder,
+  type MissingProjectFolder,
+  type MissingProjectFolderFact,
+} from "./ProjectRunFolder.ts";
+import {
   availableRepositories,
   type ProjectRepositoryDiscovery,
 } from "./ProjectRepositoryDiscovery.ts";
@@ -44,6 +49,30 @@ export function worktreeSwitchLine(input: {
     : 'Use worktrees is on for this project, for building work: a new thread launched with increment "new", a feature or fix increment, or while another thread edits the project folder gets its own worktree of the project folder\'s repository. Questions, reviews, research, media, marketing, social posts and small fixes (increment "none" or no increment) work in the project folder.';
 }
 
+/**
+ * What a turn in the project's app folder is told while the project folder is missing.
+ * Sent with every message, so the turn after the folder returns says nothing.
+ */
+export const missingFolderNote = (missing: MissingProjectFolder): string =>
+  [
+    "[missing_project_folder] (true for this turn only)",
+    describeMissingProjectFolder(missing),
+    `This turn runs in the project's app folder ${missing.runFolder}: the repository files are not there, so do not recreate, clone or pretend to read them there, and create nothing at the missing path.`,
+    "If the work needs the repository, say so plainly and name the way back: reconnect the drive, or Relink the folder in the project's page.",
+    "Files you make now stay in the app folder.",
+  ].join("\n");
+
+/** The same for a thread in its own worktree, which keeps working there. */
+export const missingFolderWorktreeNote = (
+  fact: MissingProjectFolderFact,
+  worktreePath: string,
+): string =>
+  [
+    "[missing_project_folder] (true for this turn only)",
+    describeMissingProjectFolder(fact),
+    `Work in this thread's own worktree ${worktreePath}. Git commands that need the main repository may fail; create nothing at the missing path.`,
+  ].join("\n");
+
 /** The found repositories as lines: name, relative path, origin, branch, and a saved id when there is one. */
 export function repositoryContextLines(discovery: ProjectRepositoryDiscovery | null): string {
   const available = availableRepositories(discovery);
@@ -69,12 +98,17 @@ export function projectEnvironmentContext(input: {
   /** Null when the project has no folder; its threads then run in `managedWorkspaceRoot`. */
   readonly workspaceRoot: string | null;
   readonly managedWorkspaceRoot?: string | undefined;
+  /** Set while the attached folder is not there; checked by the caller, never from `discovery`. */
+  readonly missingFolder?: MissingProjectFolderFact | undefined;
   readonly environment: ProjectEnvironmentSettings;
   readonly discovery: ProjectRepositoryDiscovery | null;
   readonly usesWorktrees: boolean | null;
   /** Repositories other projects on this machine also use (1721); "" or absent for none. */
   readonly sharedRepositories?: string | undefined;
 }): string {
+  const missing = input.workspaceRoot === null ? undefined : input.missingFolder;
+  // A cached discovery can still list what was in a folder that has since gone.
+  const discovery = missing === undefined ? input.discovery : null;
   const redundant = new Set(
     (input.discovery?.redundantEntries ?? []).map((entry) => entry.repositoryId),
   );
@@ -86,6 +120,11 @@ export function projectEnvironmentContext(input: {
           noFolder: `No folder is attached. Threads run in the project's app folder ${input.managedWorkspaceRoot}, without Git, Board or worktrees; files made there stay with the project. Attach a folder or repository for code work.`,
         }
       : {}),
+    ...(missing === undefined
+      ? {}
+      : {
+          missingFolder: `${describeMissingProjectFolder(missing)} Do not use workspaceRoot until it is back.`,
+        }),
     ...input.environment,
     additionalFolders: input.environment.additionalFolders.filter(
       (folder) => input.workspaceRoot === null || !inside(input.workspaceRoot, folder),
@@ -98,8 +137,8 @@ export function projectEnvironmentContext(input: {
     locations.length <= LOCATIONS_LIMIT
       ? locations
       : `${boundProjectContext(locations, LOCATIONS_LIMIT)}\n[Location list truncated. Read project settings for the full list.]`;
-  const switchLine = worktreeSwitchLine(input);
-  const lines = repositoryContextLines(input.discovery);
+  const switchLine = worktreeSwitchLine({ discovery, usesWorktrees: input.usesWorktrees });
+  const lines = repositoryContextLines(discovery);
   return [
     bounded,
     ...(switchLine === null ? [] : [switchLine]),

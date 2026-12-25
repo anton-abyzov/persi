@@ -20,6 +20,7 @@ import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
+import { codexUnturnedNativeRequestId } from "./CodexToolApprovalQuestion.ts";
 import * as FullAccessApprovals from "./FullAccessApprovals.ts";
 import { withRuntimeModeSet } from "./FullAccessRaise.ts";
 import { ELICITATION_CARD_OPTIONS } from "../provider/ClaudeMcpElicitation.ts";
@@ -382,6 +383,34 @@ describe("FullAccessApprovals", () => {
       });
       yield* use((reactor) => reactor.sweep());
       assert.deepEqual(accepted(), [[workerId, "runtime-request:mcp-confirm"]]);
+    }),
+  );
+
+  it.effect("leaves a Codex confirm-only prompt that came without a turn id to the person", () =>
+    Effect.gen(function* () {
+      // It may have been asked before the raise (2026 review round 4).
+      const unturned = {
+        ...request("runtime-request:mcp-unturned", "mcp-elicitation"),
+        nativeRequestRef: {
+          driver: "codex",
+          nativeId: codexUnturnedNativeRequestId("mcp-elicitation:browser"),
+          strength: "strong",
+        },
+      } as unknown as OrchestrationV2RuntimeRequest;
+      const turned = request("runtime-request:mcp-turned", "mcp-elicitation");
+      const { accepted, use } = harness({
+        [workerId]: {
+          thread: thread("full-access"),
+          runtimeRequests: [unturned, turned],
+          turnItems: [
+            elicitationItem(unturned.id, ["cancel", "decline", "accept"]),
+            elicitationItem(turned.id, ["cancel", "decline", "accept"]),
+          ],
+        },
+      });
+      yield* use((reactor) => reactor.sweep());
+      assert.deepEqual(accepted(), [[workerId, "runtime-request:mcp-turned"]]);
+      assert.isFalse(FullAccessApprovals.isFullAccessPrompt(unturned));
     }),
   );
 

@@ -243,6 +243,7 @@ import {
   endsOpen,
   finishesSentence,
   lessonCommand,
+  opensWithNo,
   stopPhrase,
   VOICE_CONTINUE_MS,
   VoiceIntent,
@@ -360,6 +361,11 @@ export const MAX_WAIT_TURNS = 20;
 /** Questions one request may ask a stronger model. */
 export const MAX_CONSULTS = 2;
 export const HANDOFF_ASKS_TEXT = "The Persi assistant has a question for you in its chat.";
+/** After the person cancelled sending their words as the answer to the assistant's question. */
+export const ANSWER_KEPT_TEXT =
+  "Not sent. The question is still in the chat. Say your request again to do it here.";
+export const ANSWER_LONG_TEXT = "That answer is too long for the bar. Write it in the chat.";
+export const ANSWER_LATE_TEXT = "That question is no longer open.";
 export const HANDOFF_LATE_TEXT =
   "The Persi assistant is still working. The answer will be in its chat.";
 export const CONSULTING_TEXT = "Asking a stronger model.";
@@ -368,6 +374,8 @@ export const OPEN_PROOF_MS = 6_000;
 export const OPEN_PEEK_MS = 300;
 const FAST_OPEN_PEEK_MS = 100;
 export const HANDOFF_POLL_MS = 2_000;
+/** How long after a question from the assistant the next words are taken as its answer. */
+export const ASSISTANT_ASK_TTL_MS = 2 * 60_000;
 export const HANDOFF_MAX_MS = 10 * 60_000;
 /**
  * A frame older than this is read again before the turn's first input and before a key or text
@@ -1162,6 +1170,14 @@ export function endingNeedsText(
   return noAction !== undefined && outcome !== "done" && outcome !== "simulated";
 }
 
+/** The assistant's question the bar said, and the request it came from. */
+interface AssistantAsk {
+  readonly session: string;
+  readonly requestId: string;
+  readonly id: string;
+  readonly at: number;
+}
+
 /** The hand-off editor's first text: the person's request, within the helper's 2,000 units. */
 function handoffSeed(request: string): string {
   return request.trim().slice(0, LIVE_AGENT_MAX_HANDOFF_TEXT);
@@ -1869,6 +1885,8 @@ export class LiveAgentLoop {
   /** What an utterance's plans already used, so a revised plan never starts its budget again. */
   #spent: { utterance: number; startedAt: number; turns: number } | null = null;
   readonly #handoffs = new Set<() => void>();
+  /** The assistant's question last said: the next request of new words may answer it. */
+  #assistantAsk: AssistantAsk | null = null;
   /**
    * A plan on partial speech that could not go on (no frame, a broken answer): dropped without a
    * word, and run again from the start when its final promotes it (H-10).
@@ -2010,6 +2028,7 @@ export class LiveAgentLoop {
     this.#cancelTick?.();
     for (const cancel of this.#handoffs) cancel();
     this.#handoffs.clear();
+    this.#assistantAsk = null;
     this.#invalidate(false);
     const task = this.#task;
     if (task) this.#finish(task, "stopped");
@@ -2056,7 +2075,13 @@ export class LiveAgentLoop {
           if (event.utterance <= this.#confirmHeard) return;
         }
         const before = this.#voice.utterance;
-        const actions = this.#voice.onPartial(event.utterance, event.revision, event.text, now);
+        const actions = this.#voice.onPartial(
+          event.utterance,
+          event.revision,
+          event.text,
+          now,
+          this.#noIsAnswer(event.text),
+        );
         const open = this.#voice.utterance;
         if (open !== null && open !== before)
           this.#opened = { utterance: open, at: now, warmPending: true };
@@ -2071,6 +2096,7 @@ export class LiveAgentLoop {
           this.#opened.warmPending = false;
           if (
             !this.#windowChoice &&
+            this.#openAsk(this.#voice.heard) === null &&
             !showBar(this.#voice.heard) &&
             !windowRequest(this.#voice.heard)
           )
@@ -2136,7 +2162,15 @@ export class LiveAgentLoop {
         };
         this.#finalSpeechMs = Object.keys(speechMs).length > 0 ? speechMs : undefined;
         try {
-          this.#voiceActions(this.#voice.onFinal(event.utterance, event.revision, event.text, now));
+          this.#voiceActions(
+            this.#voice.onFinal(
+              event.utterance,
+              event.revision,
+              event.text,
+              now,
+              this.#noIsAnswer(event.text),
+            ),
+          );
         } finally {
           this.#finalAudioEnd = null;
           this.#voiceMs = undefined;
@@ -2163,11 +2197,14 @@ export class LiveAgentLoop {
           if (this.#localSpeechNoted) return;
           this.#localSpeechNoted = true;
         }
-        this.#speechNote = speechFallbackText(
+        const note = speechFallbackText(
           event.reason,
           this.#deps.appleSpeech?.() ?? true,
           this.#platform,
         );
+        // A model that failed before the first request is told at once, not with that request.
+        if (LOCAL_SPEECH_FALLBACK.has(event.reason)) return this.speechNote(note);
+        this.#speechNote = note;
         this.#speechNoteUntil = null;
         return;
       }
@@ -2177,7 +2214,7 @@ export class LiveAgentLoop {
         // t98: a typed line that opens with a stop word and goes on ("no, d4 instead") is a
         // correction. t101: it always stops the running request first, and only an explicit
         // correction shape then starts a new one; any other words after a stop only stop.
-        if (stopPhrase(event.text) !== null) {
+        if (stopPhrase(event.text) !== null && !this.#noIsAnswer(event.text)) {
           const correction = correctionAfterStop(event.text);
           this.#stopTask();
           if (correction === null) return;
@@ -2322,6 +2359,7 @@ export class LiveAgentLoop {
           // Wait for final words before spending a faster tier or interrupting a live task.
           if (
             this.#windowChoice !== null ||
+            this.#openAsk(action.text) !== null ||
             (this.#can("windowTargets") && windowRequest(action.text) !== null) ||
             this.#isLocalJarvisRequest(action.text) ||
             showBar(action.text) ||
@@ -2575,9 +2613,22 @@ export class LiveAgentLoop {
     return this.#closed || gen !== this.#generation;
   }
 
+  /** Whether "no" opens the answer to a question from the assistant: only while nothing runs. */
+  #noIsAnswer(text: string): boolean {
+    return (
+      (!this.#task || this.#task.finished) &&
+      !this.#finalCapped &&
+      !this.#confirmOpen() &&
+      opensWithNo(text) &&
+      this.#openAsk(text) !== null
+    );
+  }
+
   #stopTask(): void {
     this.#expireWindow();
     const task = this.#task;
+    // A stop closes the question too: what comes next is an ordinary request.
+    this.#assistantAsk = null;
     this.#retry = null;
     this.#parked = null;
     // "No" or "cancel" after a question about which tests to run: a later "ok" never runs them.
@@ -2663,6 +2714,8 @@ export class LiveAgentLoop {
       this.#parked = null;
       return;
     }
+    // Words said while a request runs belong to it, never to a question from the assistant.
+    const busy = previous !== null && !previous.finished;
     const gen = this.#invalidate(previous !== null || this.#deps.helper.actOpen === true);
     this.#paused = false;
     this.#retry = null;
@@ -2674,6 +2727,13 @@ export class LiveAgentLoop {
       this.#finish(previous, this.#overtaken(previous));
     } else if (previous) this.#discard(previous);
     const now = this.#deps.now();
+    const final = !bound && !carry && !this.#finalCapped;
+    // Read before the questions of this Mac are taken: the last question asked is the one answered.
+    const answers = final && !busy ? this.#openAsk(text) : null;
+    // "No" opened an answer, and its question ran out since: then it only stops.
+    if (final && !busy && !answers && this.#assistantAsk && opensWithNo(text))
+      return this.#stopTask();
+    if (answers) this.#assistantAsk = null;
     const taken = this.#takeChoice();
     const takenTests = this.#takeTestsAsk();
     const targetTaken = this.#takeTargetChoice();
@@ -2685,10 +2745,10 @@ export class LiveAgentLoop {
     // What came before: the plan this one replaces, else the request it finishes.
     const base = inherit ?? carry?.source ?? null;
     const prefix = carry?.prefix ?? "";
-    const final = !bound && !carry && !this.#finalCapped;
     const fast = final ? speedInstruction(text) : null;
     const split =
       final &&
+      !answers &&
       !projectRequest(text) &&
       this.#mode === "act" &&
       !(windowChoice && windowAnswer(text, windowChoice))
@@ -2811,6 +2871,7 @@ export class LiveAgentLoop {
       this.#deps.lost();
       return;
     }
+    if (answers) return this.#answerAssistant(task, answers, gen);
     const nativeRequest = final && !split ? projectRequest(instruction) : null;
     if (nativeRequest) {
       await this.#awaitSpeech(task, gen);
@@ -6740,7 +6801,6 @@ export class LiveAgentLoop {
   ): Promise<void> {
     // No later line of this answer runs: it was written without the advice.
     turn.halted = true;
-    turn.waited = true;
     if (!turn.open) turn.abort.abort();
     const { server, grants } = this.#deps;
     const obs = turn.obs;
@@ -6791,13 +6851,18 @@ export class LiveAgentLoop {
     gen: number,
     seed: string,
     line?: Extract<ParsedLine, { kind: "handoff" }>,
+    asked?: AssistantAsk,
   ) {
     // The pill shows the person's words and sends them on: only on a grant that still holds.
     if (!(await this.#grantOk(task, gen))) return;
     const grant = this.#deps.grants.grant;
     if (!grant) return;
     // A parallel request keeps its deadline because the foreground work is still pending.
-    if (line) task.cancelDeadline();
+    if (line || asked) task.cancelDeadline();
+    if (asked && seed.length > LIVE_AGENT_MAX_HANDOFF_TEXT) {
+      await this.#say("exact", ANSWER_LONG_TEXT, gen).catch(() => null);
+      return;
+    }
     if (!line && seed.length > LIVE_AGENT_MAX_HANDOFF_TEXT) return false;
     // Waiting, not working: moving to the panel and editing it is not a takeover.
     this.#state("waiting");
@@ -6813,6 +6878,7 @@ export class LiveAgentLoop {
     if (this.#stale(gen) || task.finished) return;
     // Only a physical Send click on the pill sends it, with the text as the person left it.
     if (!reply || "error" in reply || reply.answer !== "send" || !reply.text.trim()) {
+      if (asked) await this.#say("exact", ANSWER_KEPT_TEXT, gen).catch(() => null);
       if (line) this.#history(task, line, "cancelled");
       return;
     }
@@ -6825,8 +6891,9 @@ export class LiveAgentLoop {
     if (line) this.#history(task, line, "ok");
     const request: LiveAgentHandoffRequest = {
       session: grant.session,
-      requestId: this.#deps.requestId(),
+      requestId: asked?.requestId ?? this.#deps.requestId(),
       text: reply.text,
+      ...(asked ? { ask: asked.id } : {}),
     };
     const sent = await this.#deps.server
       .handoff(request)
@@ -6841,24 +6908,77 @@ export class LiveAgentLoop {
       this.#deps.lost();
       return;
     }
+    // Answered in the chat meanwhile, or closed.
+    if (!sent.ok && asked && sent.error === "not_found") {
+      await this.#say("exact", ANSWER_LATE_TEXT).catch(() => null);
+      return false;
+    }
     if (!sent.ok) {
+      // The question is still open: the same words can be tried again.
+      if (asked && !this.#assistantAsk) this.#assistantAsk = asked;
       await this.#say("exact", "The message could not be passed on. Try again later.").catch(
         () => undefined,
       );
       return;
     }
+    // The request the question came from is still followed: its answer comes there.
+    if (asked) return true;
     this.#follow(grant.session, request.requestId, sent.value);
     return sent.value.state !== "failed";
   }
 
+  /** The question these words may answer now; a request only this Mac handles answers none. */
+  #openAsk(text: string): AssistantAsk | null {
+    const asked = this.#assistantAsk;
+    return asked &&
+      this.#deps.now() - asked.at < ASSISTANT_ASK_TTL_MS &&
+      this.#deps.grants.grant?.session === asked.session &&
+      !this.#askedSince(asked.at) &&
+      !this.#isLocalJarvisRequest(text) &&
+      !showBar(text) &&
+      parseRunTests(text) === null &&
+      !(this.#can("windowTargets") && windowRequest(text) !== null)
+      ? asked
+      : null;
+  }
+
+  /** Whether this Mac asked something of its own since then, and it can still be answered. */
+  #askedSince(at: number): boolean {
+    const now = this.#deps.now();
+    const window = this.#windowChoice;
+    return [
+      this.#choice,
+      this.#testsAsk,
+      this.#targetChoice,
+      window && !("expiredName" in window) ? window : null,
+    ].some((own) => own !== null && own.at >= at && now - own.at <= CHOICE_TTL_MS);
+  }
+
+  /** Shows the words as the answer to the assistant's question; only a click on Send sends them. */
+  async #answerAssistant(task: Task, asked: AssistantAsk, gen: number): Promise<void> {
+    await this.#awaitSpeech(task, gen);
+    if (this.#stale(gen) || task.finished) return;
+    task.local = true;
+    task.committed = true;
+    this.#clocks(task, "instant");
+    const sent = await this.#reviewSend(task, gen, task.text, undefined, asked);
+    if (this.#closed || this.#stale(gen) || task.finished) return;
+    if (!this.#stale(gen) && !task.finished) this.#finish(task, sent ? "done" : "asked");
+  }
+
   /** Waits for the assistant's answer and says it once. The answer is never a command. */
   #follow(session: string, requestId: string, first: LiveAgentHandoffStatus): void {
-    const startedAt = this.#deps.now();
+    let startedAt = this.#deps.now();
     let cancelTimer: (() => void) | null = null;
     let over = false;
-    let asked = false;
+    /** The question said last: its id, or "" for a card that is answered in the chat. */
+    let asked: string | null = null;
+    const forget = () => {
+      if (this.#assistantAsk?.requestId === requestId) this.#assistantAsk = null;
+    };
     const cancel = () => {
       over = true;
+      forget();
       cancelTimer?.();
       this.#handoffs.delete(cancel);
     };
@@ -6877,30 +6997,44 @@ export class LiveAgentLoop {
         else this.#say("exact", HANDOFF_LATE_TEXT).catch(() => undefined);
         return;
       }
-      // Said once; the answer still comes here after.
-      if (status.state === "needs-you" && !asked) {
-        asked = true;
-        this.#say("exact", HANDOFF_ASKS_TEXT).catch(() => undefined);
+      // Each question is said once; the answer still comes here after.
+      const ask = status.ask;
+      if (status.state === "needs-you" && asked !== (ask?.id ?? "")) {
+        asked = ask?.id ?? "";
+        this.#assistantAsk = ask ? { session, requestId, id: ask.id, at: this.#deps.now() } : null;
+        this.#say("exact", ask?.text ?? HANDOFF_ASKS_TEXT).catch(() => undefined);
+      } else if (status.state !== "needs-you" && asked !== null) {
+        // Answered, here or in the chat: the work that follows has its own time.
+        asked = null;
+        startedAt = this.#deps.now();
+        forget();
       }
+      poll();
+    };
+    // A poll that got no answer says nothing about the question: it stays as it was.
+    const missed = () => {
+      if (over || this.#closed) return cancel();
+      if (this.#deps.now() - startedAt <= HANDOFF_MAX_MS) return poll();
+      cancel();
+      this.#say("exact", HANDOFF_LATE_TEXT).catch(() => undefined);
+    };
+    const poll = () => {
       cancelTimer = this.#deps.after(HANDOFF_POLL_MS, () => {
         cancelTimer = null;
         if (over || this.#closed) return cancel();
-        void this.#deps.server.handoffStatus({ session, requestId }).then(
-          (next) => {
-            if (next.ok) return settle(next.value);
-            if (next.error !== undefined && HANDOFF_GONE.has(next.error)) {
-              // A new grant (a mode change) ended the one it was sent on: stop asking.
-              cancel();
-              if (!this.#closed)
-                this.#say("exact", "The answer from the Persi assistant is in its chat.").catch(
-                  () => undefined,
-                );
-              return;
-            }
-            settle({ state: "working" });
-          },
-          () => settle({ state: "working" }),
-        );
+        void this.#deps.server.handoffStatus({ session, requestId }).then((next) => {
+          if (next.ok) return settle(next.value);
+          if (next.error !== undefined && HANDOFF_GONE.has(next.error)) {
+            // A new grant (a mode change) ended the one it was sent on: stop asking.
+            cancel();
+            if (!this.#closed)
+              this.#say("exact", "The answer from the Persi assistant is in its chat.").catch(
+                () => undefined,
+              );
+            return;
+          }
+          missed();
+        }, missed);
       });
     };
     settle(first);

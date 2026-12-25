@@ -45,7 +45,6 @@ import {
   type OrchestrationV2UserInputQuestion,
   type ProviderApprovalDecision,
   type ProviderInstanceId,
-  type ResponseStyle,
   type OrchestrationV2ProviderTurnTokenUsage,
 } from "@specweave-studio/contracts";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- one random name per process, kept in memory.
@@ -75,7 +74,10 @@ import {
   type PiCompactCommand,
 } from "../../provider/PiCommands.ts";
 import { mergeProviderInstanceEnvironment } from "../../provider/ProviderInstanceEnvironment.ts";
-import { withSpecweaveAgentEnvironment } from "../../provider/RuntimeInstructions.ts";
+import {
+  takesRecommendedOptions,
+  withSpecweaveAgentEnvironment,
+} from "../../provider/RuntimeInstructions.ts";
 import { withManualWorktreeGuard } from "../../provider/ManualWorktreeGuard.ts";
 import * as IdAllocator from "../IdAllocator.ts";
 import * as ProviderAdapter from "../ProviderAdapter.ts";
@@ -100,7 +102,10 @@ import {
   materializePiStudioMcpExtension,
   resolvePiLaunchArgs,
 } from "./piStudioMcpInjection.ts";
-import { PI_FILE_CHANGE_TOOLS } from "./piStudioMcpExtensionSource.ts";
+import {
+  PI_FILE_CHANGE_TOOLS,
+  PI_FULL_ACCESS_DECISIONS_ARGUMENT,
+} from "./piStudioMcpExtensionSource.ts";
 
 export const PI_PROVIDER = ProviderDriverKind.make("pi");
 const PI_DRIVER_KIND = PI_PROVIDER;
@@ -355,6 +360,12 @@ interface PendingPiPrompt {
   readonly turnItem: OrchestrationV2TurnItem;
 }
 
+/** The reply style and asking rule a policy asks for, as the extension command takes them. */
+function piPromptRules(policy: ProviderAdapter.ProviderAdapterV2RuntimePolicy): string {
+  const style = policy.responseStyle ?? "concise";
+  return takesRecommendedOptions(policy) ? `${style} ${PI_FULL_ACCESS_DECISIONS_ARGUMENT}` : style;
+}
+
 /**
  * The Studio bridge confirms tool calls as `Allow <tool>?`. Edits surface as
  * file-change approvals so clients render them like other providers' edits;
@@ -440,6 +451,7 @@ export function makePiAdapterV2(
         extensionPath,
         runtimeMode: input.runtimePolicy.runtimeMode,
         responseStyle: input.runtimePolicy.responseStyle,
+        fullAccessDecisions: takesRecommendedOptions(input.runtimePolicy),
         responseStyleCommand,
         advisorGuidance: input.runtimePolicy.advisorGuidance,
         isCoordinator: input.runtimePolicy.isCoordinator,
@@ -529,9 +541,8 @@ export function makePiAdapterV2(
       // explicitly.
       let baselineModel: { provider: string; modelId: string } | null = null;
       let baselineThinking: string | null = null;
-      /** The style Pi's process runs with; null while a change is unconfirmed. */
-      let appliedResponseStyle: ResponseStyle | null =
-        input.runtimePolicy.responseStyle ?? "concise";
+      /** The style and asking rule Pi's process runs with; null while a change is unconfirmed. */
+      let appliedPromptRules: string | null = piPromptRules(input.runtimePolicy);
       /** Context window of the model Pi currently runs, from get_state and set_model. */
       let contextWindow: number | null = null;
       const modelContextWindows = new Map<string, number>();
@@ -2027,8 +2038,11 @@ export function makePiAdapterV2(
        * Pi acknowledges an extension command once it has run. Unknown commands
        * would reach the model as text, so a Pi without this one refuses the turn.
        */
-      const applyResponseStyle = Effect.fnUntraced(function* (style: ResponseStyle) {
-        if (style === appliedResponseStyle) return;
+      const applyPromptRules = Effect.fnUntraced(function* (
+        policy: ProviderAdapter.ProviderAdapterV2RuntimePolicy,
+      ) {
+        const rules = piPromptRules(policy);
+        if (rules === appliedPromptRules) return;
         const available = recordField(yield* request({ type: "get_commands" }), "commands");
         if (
           !Array.isArray(available) ||
@@ -2040,12 +2054,12 @@ export function makePiAdapterV2(
         ) {
           return yield* protocolError("Pi cannot change its reply style: extension not loaded");
         }
-        appliedResponseStyle = null;
+        appliedPromptRules = null;
         yield* request({
           type: "prompt",
-          message: `/${responseStyleCommand} ${style}`,
+          message: `/${responseStyleCommand} ${rules}`,
         });
-        appliedResponseStyle = style;
+        appliedPromptRules = rules;
       });
 
       const registerThread = Effect.fnUntraced(function* (
@@ -2341,7 +2355,7 @@ export function makePiAdapterV2(
             // Future session updates must retain that authoritative identity.
             state.providerThread = turnInput.providerThread;
             yield* applySelection(turnInput.modelSelection);
-            yield* applyResponseStyle(turnInput.runtimePolicy.responseStyle ?? "concise");
+            yield* applyPromptRules(turnInput.runtimePolicy);
             // Mirror the thread title into pi's session name so the session
             // stays identifiable in pi's own /resume listing. Best-effort:
             // naming must never block a turn.

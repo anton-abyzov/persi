@@ -216,6 +216,8 @@ export type ProjectEnvironmentProblem = {
   readonly resolvedPath?: string;
   /** The saved repository entry, for a repository problem. */
   readonly repositoryId?: string;
+  /** The entry is fine as saved: it is inside the project folder, which is not there now. */
+  readonly inMissingProjectFolder?: boolean;
 };
 
 /** A path as one line of text: a folder name can hold control characters such as newlines. */
@@ -238,6 +240,8 @@ export const describeProjectEnvironmentProblem = (input: ProjectEnvironmentProbl
   };
   const what = problem.kind === "folder" ? "Approved folder" : "Repository checkout";
   const fix = "Update or remove it in the project's Environment settings.";
+  if (problem.inMissingProjectFolder)
+    return `${what} ${problem.path} is in the project folder, which is not available now. It is used again once that folder is back.`;
   switch (problem.reason) {
     case "missing":
       return `${what} ${problem.path} is missing or is not a folder. ${fix}`;
@@ -257,6 +261,26 @@ export const describeProjectEnvironmentProblem = (input: ProjectEnvironmentProbl
   }
 };
 
+/** Whether `value` is `root` or below it, by path text. */
+const isWithin = (path: PathOps, root: string, value: string) => {
+  const relative = path.relative(root, value);
+  return (
+    relative === "" ||
+    (!path.isAbsolute(relative) && relative !== ".." && !relative.startsWith(`..${path.sep}`))
+  );
+};
+
+/** The real path of `folder` when it is an existing folder given by absolute path. */
+const existingDirectory = Effect.fnUntraced(function* (folder: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  if (!path.isAbsolute(folder)) return Option.none<string>();
+  const real = yield* fs.realPath(folder).pipe(Effect.option);
+  if (Option.isNone(real)) return real;
+  const stat = yield* fs.stat(real.value).pipe(Effect.option);
+  return Option.isSome(stat) && stat.value.type === "Directory" ? real : Option.none<string>();
+});
+
 /**
  * Resolve the execution folder, every approved folder and every repository checkout.
  * Existing ancestors are resolved as well as the final component, since lexical
@@ -271,19 +295,9 @@ const inspectProjectEnvironment = Effect.fn("inspectProjectEnvironment")(functio
   environment: ProjectEnvironmentSettings,
   canonical: boolean,
 ) {
-  const fs = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
   if (!isProjectEnvironmentSettings(environment))
     return yield* new ProjectEnvironmentError({ projectId, code: "invalid" });
-  const directory = (folder: string) =>
-    Effect.gen(function* () {
-      if (!path.isAbsolute(folder)) return Option.none<string>();
-      const real = yield* fs.realPath(folder).pipe(Effect.option);
-      if (Option.isNone(real)) return real;
-      const stat = yield* fs.stat(real.value).pipe(Effect.option);
-      return Option.isSome(stat) && stat.value.type === "Directory" ? real : Option.none<string>();
-    });
-  const mainReal = yield* directory(workspaceRoot);
+  const mainReal = yield* existingDirectory(workspaceRoot);
   if (Option.isNone(mainReal))
     return yield* new ProjectEnvironmentError({
       projectId,
@@ -291,13 +305,49 @@ const inspectProjectEnvironment = Effect.fn("inspectProjectEnvironment")(functio
       detail: `The project folder ${workspaceRoot} is missing or is not a folder.`,
     });
   const main = mainReal.value;
+  const entries = yield* inspectEntries(environment, { kind: "present", real: main }, canonical);
+  return { workspaceRoot: main, ...entries };
+});
+
+/** The stored project folder that is not there, and where it points when it is a link. */
+type MissingRoot = { readonly path: string; readonly linkTarget?: string | undefined };
+
+/**
+ * The approved folders and repository checkouts of {@link inspectProjectEnvironment}.
+ * With the project folder missing nothing is allowed because of it: a checkout inside it,
+ * the app's own place for a repository included, is named as not available, and is never
+ * looked for in another folder.
+ */
+const inspectEntries = Effect.fnUntraced(function* (
+  environment: ProjectEnvironmentSettings,
+  main:
+    | { readonly kind: "present"; readonly real: string }
+    | ({ readonly kind: "missing" } & MissingRoot),
+  canonical: boolean,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
   const problems: Array<ProjectEnvironmentProblem> = [];
   const additionalFolders: Array<string> = [];
-  const roots = new Set([main]);
+  const roots = new Set<string>(main.kind === "present" ? [main.real] : []);
+  // Entries are saved by real path, so those of a linked project folder name its target.
+  const missingRoots =
+    main.kind === "present"
+      ? []
+      : [main.path, ...(main.linkTarget === undefined ? [] : [main.linkTarget])];
+  const inMissingRoot = (value: string) =>
+    path.isAbsolute(value) && missingRoots.some((root) => isWithin(path, root, value));
   for (const folder of environment.additionalFolders) {
-    const real = yield* directory(folder);
+    // Before the disk is read, as for repositories: a drive that returns mid-turn must
+    // not grant a folder on a turn told the project folder is missing.
+    const real = inMissingRoot(folder) ? Option.none<string>() : yield* existingDirectory(folder);
     if (Option.isNone(real)) {
-      problems.push({ kind: "folder", path: folder, reason: "missing" });
+      problems.push({
+        kind: "folder",
+        path: folder,
+        reason: "missing",
+        ...(inMissingRoot(folder) ? { inMissingProjectFolder: true } : {}),
+      });
       continue;
     }
     if (canonical && real.value !== folder) {
@@ -315,14 +365,7 @@ const inspectProjectEnvironment = Effect.fn("inspectProjectEnvironment")(functio
     roots.add(real.value);
     additionalFolders.push(real.value);
   }
-  const within = (value: string) =>
-    [...roots].some((root) => {
-      const relative = path.relative(root, value);
-      return (
-        relative === "" ||
-        (!path.isAbsolute(relative) && relative !== ".." && !relative.startsWith(`..${path.sep}`))
-      );
-    });
+  const within = (value: string) => [...roots].some((root) => isWithin(path, root, value));
   const resolveDestination = (requested: string) =>
     Effect.gen(function* () {
       if (!path.isAbsolute(requested)) return Option.none<string>();
@@ -340,7 +383,19 @@ const inspectProjectEnvironment = Effect.fn("inspectProjectEnvironment")(functio
   const repositories: Array<ProjectRepository & { readonly localPath: string }> = [];
   const checkouts = new Set<string>();
   for (const repo of environment.repositories) {
-    const requested = repo.localPath ?? path.join(main, ".studio-repositories", repo.id);
+    const requested =
+      repo.localPath ??
+      path.join(main.kind === "present" ? main.real : main.path, ".studio-repositories", repo.id);
+    if (inMissingRoot(requested)) {
+      problems.push({
+        kind: "repository",
+        path: requested,
+        reason: "missing",
+        repositoryId: repo.id,
+        inMissingProjectFolder: true,
+      });
+      continue;
+    }
     const localPath = yield* resolveDestination(requested);
     if (Option.isNone(localPath) || !within(localPath.value)) {
       problems.push({
@@ -366,7 +421,7 @@ const inspectProjectEnvironment = Effect.fn("inspectProjectEnvironment")(functio
     checkouts.add(localPath.value);
     repositories.push({ ...repo, localPath: localPath.value });
   }
-  return { workspaceRoot: main, additionalFolders, repositories, problems };
+  return { additionalFolders, repositories, problems };
 });
 
 const requireEveryEntry = Effect.fn("requireEveryEntry")(function* (
@@ -440,6 +495,28 @@ export const resolveProjectEnvironmentForRun = Effect.fn("resolveProjectEnvironm
     return yield* inspectProjectEnvironment(projectId, workspaceRoot, environment, true);
   },
 );
+
+/**
+ * What a run may use while the project folder `missingRoot` is not there: the approved
+ * folders saved outside it, each checked on its own as in
+ * {@link resolveProjectEnvironmentForRun}, and the repositories inside those folders.
+ * Never fails over the missing folder and grants nothing because of it.
+ */
+export const resolveProjectEnvironmentWithoutRoot = Effect.fn(
+  "resolveProjectEnvironmentWithoutRoot",
+)(function* (
+  projectId: ProjectId,
+  missingRoot: MissingRoot,
+  environment: ProjectEnvironmentSettings,
+) {
+  if (!isProjectEnvironmentSettings(environment))
+    return yield* new ProjectEnvironmentError({ projectId, code: "invalid" });
+  return yield* inspectEntries(
+    environment,
+    { kind: "missing", path: missingRoot.path, linkTarget: missingRoot.linkTarget },
+    true,
+  );
+});
 
 /**
  * Settings store canonical explicit approvals. Recheck at each native turn to reject moved symlinks.

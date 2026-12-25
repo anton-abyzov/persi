@@ -45,6 +45,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 
+import { isHashedReplayMarkerFile } from "../cloud/cloudReplayMarkers.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 
@@ -1303,7 +1304,10 @@ export function makeSensitivePathGuard(
         // outside the refused folder, so always resolve and stat all of them on read checks.
         if (entry.isSymbolicLink() || !entry.isFile()) {
           symlinkPaths.push(NodePath.join(directory, entry.name));
-        } else {
+        } else if (!isHashedReplayMarkerFile(entry.name)) {
+          // Connect leaves two replay markers per credential for a day. They hold no secret,
+          // and counting them would push the folder past MAX_REGULAR_FOLDER_SCAN_FILES, where
+          // every file on the machine is refused.
           regularNames.push(entry.name);
         }
       }

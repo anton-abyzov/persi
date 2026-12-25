@@ -164,6 +164,7 @@ export default mergeConfig(
         "./src/testUtils/agentGitGuard.setup.ts",
         "./src/testUtils/gitConfig.setup.ts",
         "./src/testUtils/githubEnv.setup.ts",
+        "./src/testUtils/serviceEnv.setup.ts",
         "./src/testUtils/crashReports.setup.ts",
       ],
       // Server integration tests exercise sqlite, git, and orchestration together.

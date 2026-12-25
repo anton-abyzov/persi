@@ -1067,6 +1067,35 @@ export const ServerConfigProviderStatusesPayload = Schema.Struct({
 });
 export type ServerConfigProviderStatusesPayload = typeof ServerConfigProviderStatusesPayload.Type;
 
+/** What holds nearly all of a provider's bytes and seldom changes: megabytes on a busy machine. */
+export const ServerProviderCatalog = Schema.Literals([
+  "models",
+  "slashCommands",
+  "skills",
+  "workspaceSnapshots",
+]);
+export type ServerProviderCatalog = typeof ServerProviderCatalog.Type;
+
+export const ServerProviderChange = Schema.Struct({
+  /** The whole provider, without the catalogs named in `kept`. */
+  provider: ServerProvider,
+  /** Catalogs that stand as last sent. */
+  kept: Schema.Array(ServerProviderCatalog),
+});
+export type ServerProviderChange = typeof ServerProviderChange.Type;
+
+/** A provider list, said as its difference from the last one sent on the same subscription. */
+export const ServerConfigProviderStatusesPatchedPayload = Schema.Struct({
+  /** Every instance, in list order. One neither unchanged nor readable in `changed` is dropped. */
+  order: Schema.Array(ProviderInstanceId),
+  unchanged: Schema.Array(ProviderInstanceId),
+  changed: ForwardCompatibleArray(ServerProviderChange),
+  /** As on the whole list: absent when no rules hold. */
+  teamRules: Schema.optionalKey(TeamRulesSummary),
+});
+export type ServerConfigProviderStatusesPatchedPayload =
+  typeof ServerConfigProviderStatusesPatchedPayload.Type;
+
 export const ServerConfigSettingsUpdatedPayload = Schema.Struct({
   settings: ServerSettings,
 });
@@ -1133,10 +1162,19 @@ export const ServerConfigStreamUsageLimitSourcesUpdatedEvent = Schema.Struct({
 export type ServerConfigStreamUsageLimitSourcesUpdatedEvent =
   typeof ServerConfigStreamUsageLimitSourcesUpdatedEvent.Type;
 
+export const ServerConfigStreamProviderStatusesPatchedEvent = Schema.Struct({
+  version: Schema.Literal(1),
+  type: Schema.Literal("providerStatusesPatched"),
+  payload: ServerConfigProviderStatusesPatchedPayload,
+});
+export type ServerConfigStreamProviderStatusesPatchedEvent =
+  typeof ServerConfigStreamProviderStatusesPatchedEvent.Type;
+
 export const ServerConfigStreamEvent = Schema.Union([
   ServerConfigStreamSnapshotEvent,
   ServerConfigStreamKeybindingsUpdatedEvent,
   ServerConfigStreamProviderStatusesEvent,
+  ServerConfigStreamProviderStatusesPatchedEvent,
   ServerConfigStreamSettingsUpdatedEvent,
   ServerConfigStreamEnvironmentThemesUpdatedEvent,
   ServerConfigStreamUsageLimitSourcesUpdatedEvent,

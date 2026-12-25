@@ -2,7 +2,9 @@ import {
   gitHubCopilotIconUrlForInstanceConfig,
   type ServerConfig,
   type ServerConfigStreamEvent,
+  type ServerProvider,
 } from "@specweave-studio/contracts";
+import { applyProviderStatusesPatch } from "@specweave-studio/shared/providerStatusPatch";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
@@ -71,11 +73,32 @@ export function withCopilotProviderIcons(config: ServerConfig): ServerConfig {
   return changed ? { ...config, providers } : config;
 }
 
-// Each status frame decodes a fresh catalog even when only a quota or
-// timestamp changed. A UI callback retaining a prior frame should not keep
-// another copy of every workspace's skills. Compare only with the last frame
-// for this machine, without a global cache or serialized copies.
-function reuseCatalogs(
+/** `next`, or `previous` when both say the same: a reader then sees that nothing moved. */
+const reuse = <A>(previous: A, next: A): A => (Equal.equals(previous, next) ? previous : next);
+
+function reuseWorkspaces(
+  previous: ServerProvider["workspaceSnapshots"],
+  incoming: ServerProvider["workspaceSnapshots"],
+): ServerProvider["workspaceSnapshots"] {
+  if (!previous || !incoming || previous === incoming) return incoming;
+  const byCwd = new Map(previous.map((entry) => [entry.cwd, entry]));
+  return incoming.map((entry) => {
+    const old = byCwd.get(entry.cwd);
+    if (!old || old === entry) return entry;
+    const skills = reuse(old.skills, entry.skills);
+    const slashCommands = reuse(old.slashCommands, entry.slashCommands);
+    return skills === entry.skills && slashCommands === entry.slashCommands
+      ? entry
+      : { ...entry, skills, slashCommands };
+  });
+}
+
+// A server that sends the whole list decodes a fresh catalog even when only a
+// quota or timestamp changed. A UI callback retaining a prior frame should not
+// keep another copy of every workspace's skills, and a provider that did not
+// change should not look changed to every list on screen. Compare only with the
+// last frame for this machine, without a global cache or serialized copies.
+function reuseProviders(
   previous: ServerConfig["providers"],
   incoming: ServerConfig["providers"],
 ): ServerConfig["providers"] {
@@ -83,32 +106,28 @@ function reuseCatalogs(
   const byId = new Map(previous.map((provider) => [provider.instanceId, provider]));
   return incoming.map((provider) => {
     const prior = byId.get(provider.instanceId);
-    if (!prior || prior.driver !== provider.driver || prior === provider) return provider;
-    const { workspaceSnapshots, skills, slashCommands, models } = provider;
-    const workspaces = new Map(prior.workspaceSnapshots?.map((entry) => [entry.cwd, entry]));
-    return {
-      ...provider,
-      ...(skills && Equal.equals(skills, prior.skills) ? { skills: prior.skills } : {}),
-      ...(models && Equal.equals(models, prior.models) ? { models: prior.models } : {}),
-      ...(slashCommands && Equal.equals(slashCommands, prior.slashCommands)
-        ? { slashCommands: prior.slashCommands }
-        : {}),
-      ...(workspaceSnapshots === undefined
-        ? {}
-        : {
-            workspaceSnapshots: workspaceSnapshots.map((entry) => {
-              const old = workspaces.get(entry.cwd);
-              if (!old || old === entry) return entry;
-              return {
-                ...entry,
-                skills: Equal.equals(entry.skills, old.skills) ? old.skills : entry.skills,
-                slashCommands: Equal.equals(entry.slashCommands, old.slashCommands)
-                  ? old.slashCommands
-                  : entry.slashCommands,
-              };
-            }),
-          }),
-    };
+    if (!prior || prior === provider) return provider;
+    if (Equal.equals(prior, provider)) return prior;
+    if (prior.driver !== provider.driver) return provider;
+    const skills = reuse(prior.skills, provider.skills);
+    const models = reuse(prior.models, provider.models);
+    const slashCommands = reuse(prior.slashCommands, provider.slashCommands);
+    const workspaceSnapshots = reuse(
+      prior.workspaceSnapshots,
+      reuseWorkspaces(prior.workspaceSnapshots, provider.workspaceSnapshots),
+    );
+    return skills === provider.skills &&
+      models === provider.models &&
+      slashCommands === provider.slashCommands &&
+      workspaceSnapshots === provider.workspaceSnapshots
+      ? provider
+      : {
+          ...provider,
+          skills,
+          models,
+          slashCommands,
+          ...(workspaceSnapshots === undefined ? {} : { workspaceSnapshots }),
+        };
   });
 }
 
@@ -185,16 +204,18 @@ function applyServerConfigEvent(
         source: "live",
       }));
     case "providerStatuses":
+    case "providerStatusesPatched":
       return Option.map(current, (projection) => {
         const { teamRules: _previous, ...config } = projection.config;
+        const { providers, teamRules } =
+          event.type === "providerStatusesPatched"
+            ? applyProviderStatusesPatch(config.providers, event.payload)
+            : {
+                providers: reuseProviders(config.providers, event.payload.providers),
+                teamRules: event.payload.teamRules,
+              };
         return {
-          config: {
-            ...config,
-            providers: reuseCatalogs(config.providers, event.payload.providers),
-            ...(event.payload.teamRules === undefined
-              ? {}
-              : { teamRules: event.payload.teamRules }),
-          },
+          config: { ...config, providers, ...(teamRules === undefined ? {} : { teamRules }) },
           latestEvent: event,
           source: "live",
         };

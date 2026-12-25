@@ -530,7 +530,7 @@ export const pt: PhraseCatalog = {
     "Manter os controles de branch e worktree abaixo do campo de mensagem depois que uma thread começa.",
   "Keep every chat's raw event log (replay detail) this many days. Older activity folds into the chat itself: messages, steps, titles and pull request links stay readable. Chats linked to another machine or still working are never folded. 7 days by default.":
     "Manter o log bruto de eventos de cada chat (detalhes para reprodução) por esta quantidade de dias. A atividade mais antiga é incorporada ao próprio chat: mensagens, passos, títulos e links de pull requests continuam legíveis. Chats ligados a outra máquina ou ainda em andamento nunca são incorporados. 7 dias por padrão.",
-  "Link Persi on the other machine": "Vincule o Persi na outra máquina",
+  "Make the other machine reachable": "Deixe a outra máquina acessível",
   "Make a join line there": "Gere uma linha de entrada lá",
   "Mark the app folder here when it passes this size, or when a part of it grows by 10 GB or more between checks. The size is checked every six hours. A notice appears only when the disk itself runs low.":
     "Marcar a pasta do app aqui quando ela passar deste tamanho, ou quando uma parte dela crescer 10 GB ou mais entre verificações. O tamanho é verificado a cada seis horas. Um aviso só aparece quando o próprio disco está com pouco espaço.",
@@ -1668,8 +1668,8 @@ export const pt: PhraseCatalog = {
     "A linha leva o endereço do Persi desta máquina, para que sua máquina principal a alcance de qualquer lugar. Ela se atualiza sozinha quando o Connect for vinculado aqui. Sua máquina principal não precisa estar logada.",
   "Persi is linked on this machine, so you can make the line now. No sign-in is needed in this window.":
     "O Persi está vinculado nesta máquina, então você já pode criar a linha. Não é preciso entrar nesta janela.",
-  "Your main machine can then start work here. The line carries this machine’s Persi address, so link Connect here first. After that, the main machine’s own keys reach this machine; no one needs to stay signed in.":
-    "Depois, sua máquina principal poderá iniciar trabalho aqui. A linha leva o endereço do Persi desta máquina, então vincule o Connect aqui primeiro. A partir daí, as próprias chaves da máquina principal chegam a esta máquina; ninguém precisa ficar logado.",
+  "Your main machine can then start work here. The line carries this machine’s Persi address, its Tailscale address, or both, so turn on Persi remote access or Tailscale here first. After that, the main machine’s own keys reach this machine; no one needs to stay signed in.":
+    "Depois, sua máquina principal poderá iniciar trabalho aqui. A linha leva o endereço do Persi desta máquina, o endereço do Tailscale ou ambos, então ative primeiro aqui o Acesso remoto do Persi ou o Tailscale. A partir daí, as próprias chaves da máquina principal chegam a esta máquina; ninguém precisa ficar logado.",
   "Search fonts…": "Pesquisar fontes…",
   "No fonts found.": "Nenhuma fonte encontrada.",
   "Hidden account": "Conta oculta",
@@ -2853,15 +2853,16 @@ export const pt: PhraseCatalog = {
   "Without its window, run this command on that machine instead:":
     "Sem a janela dela, execute este comando naquela máquina:",
   "join line command": "comando de linha de entrada",
-  "It works once, within an hour.": "Funciona uma vez, dentro de uma hora.",
+  "A line with a Persi address works once, within an hour. A Tailscale-only line stays valid longer, so treat it like a password.":
+    "Uma linha com endereço do Persi funciona uma vez, dentro de uma hora. Uma linha só com Tailscale continua válida por mais tempo, então trate-a como uma senha.",
   "Invitation from the other machine": "Convite da outra máquina",
   "swc-machine-…": "swc-machine-…",
   "Add machine": "Adicionar máquina",
   "Adding a Linux server you rent? Start with the {a}.":
     "Vai adicionar um servidor Linux alugado? Comece pelo {a}.",
   "Linux worker guide": "guia de workers Linux",
-  "Link Persi here first, then make a line to paste on your main machine.":
-    "Vincule primeiro o Persi aqui e depois gere uma linha para colar na sua máquina principal.",
+  "Make a line here to paste on your main machine. This machine needs Persi remote access or Tailscale first.":
+    "Gere aqui uma linha para colar na sua máquina principal. Esta máquina precisa antes do Acesso remoto do Persi ou do Tailscale.",
   "Make a join line": "Gerar linha de entrada",
   "Turn Auto off": "Desligar o Auto",
   "Long audio is transcribed first (speech to text), the transcript is split into chunks that fit the model's context, and the cheaper model works through the chunks. Auto never sends audio to a model that cannot hear it.":
@@ -3846,8 +3847,10 @@ export const pt: PhraseCatalog = {
   "{label} is not authenticated on this server. Sign in or configure credentials using the {tool} tool on the server host to enable change request features.":
     "{label} não está autenticado neste servidor. Entre ou configure credenciais com a ferramenta {tool} no host do servidor para ativar os recursos de solicitações de mudança.",
   "Could not verify {label}. {detail}": "Não foi possível verificar {label}. {detail}",
-  "Open Settings > Machines > Persi remote access there, or run this command. Any Connect account works. This machine does not need to be signed in.":
-    "Lá, abra Configurações > Máquinas > Acesso remoto do Persi ou execute este comando. Qualquer conta do Connect serve. Esta máquina não precisa estar conectada.",
+  "Turn on Persi remote access there under Settings > Machines, or run this command. Any Connect account works, and this machine does not need to be signed in.":
+    "Lá, ative o Acesso remoto do Persi em Configurações > Máquinas ou execute este comando. Qualquer conta do Connect serve, e esta máquina não precisa estar conectada.",
+  "Both machines on the same Tailscale network? You can skip this step: the join line uses Tailscale instead.":
+    "As duas máquinas estão na mesma rede Tailscale? Você pode pular esta etapa: a linha de entrada usa o Tailscale no lugar.",
   "There, choose Join one of your machines under Settings > Machines and enter this machine’s ID:":
     "Lá, escolha Conecte-se a uma das suas máquinas em Configurações > Máquinas e informe o ID desta máquina:",
   "Picks the model for this project's delegated workers by what the task needs: routine work such as translation, transcripts or a first animation draft can run on a cheaper model, while final code, review and design stay on a strong one. A model named for a thread always wins. Decided by rules, without a model call.":

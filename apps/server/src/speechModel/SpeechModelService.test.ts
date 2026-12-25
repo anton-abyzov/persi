@@ -18,6 +18,7 @@ import {
 } from "../liveAgent/LiveAgentHostPlatform.ts";
 import { LiveAgentLocalSpeech } from "../liveAgent/LiveAgentLocalSpeech.ts";
 import * as SpeechModelService from "./SpeechModelService.ts";
+import { firstLanguage } from "./speechModelRecommendation.ts";
 import { SPEECH_MODEL_LOAD_FAILED_MARKER, type SpeechModelAsset } from "./speechModelDownload.ts";
 
 const CHUNK = 16 * 1024;
@@ -49,6 +50,7 @@ const start = (
       readonly arch?: NodeJS.Architecture;
     };
     readonly removeModel?: SpeechModelService.SpeechModelServiceOptions["removeModel"];
+    readonly device?: { readonly memoryBytes: number; readonly language: string };
   } = {},
 ) => {
   const pc = offer.pc;
@@ -59,6 +61,7 @@ const start = (
       fetch,
       freeBytes: async () => 2 ** 40,
       ...(supportedHost === undefined ? {} : { supportedHost }),
+      device: async () => offer.device ?? { memoryBytes: 16 * 1024 ** 3, language: "en-US" },
       ...(offer.removeModel ? { removeModel: offer.removeModel } : {}),
     }).pipe(
       Layer.provideMerge(
@@ -116,6 +119,30 @@ describe("SpeechModelService", () => {
     }
   });
 
+  it("recommends the model by this Mac's memory and first language, never on a PC", async () => {
+    const GIB = 1024 ** 3;
+    for (const [device, recommendation] of [
+      [{ memoryBytes: 16 * GIB, language: "pt-BR" }, "local"],
+      [{ memoryBytes: 8 * GIB, language: "en-US" }, "low_memory"],
+      [{ memoryBytes: 64 * GIB, language: "ja-JP" }, "language"],
+    ] as const) {
+      start(served() as unknown as typeof globalThis.fetch, { device });
+      expect(await status(), device.language).toMatchObject({ state: "absent", recommendation });
+      await runtime.dispose();
+    }
+    for (const offer of [
+      { supportedHost: false },
+      { supportedHost: true, pc: { host: "win32", windows: true } },
+    ]) {
+      start(served() as unknown as typeof globalThis.fetch, offer);
+      expect(await status()).not.toHaveProperty("recommendation");
+      await runtime.dispose();
+    }
+    expect(firstLanguage('(\n    "uk-UA",\n    "en-UA"\n)\n')).toBe("uk-UA");
+    expect(firstLanguage("(\n    fr\n)\n")).toBe("fr");
+    expect(firstLanguage("")).toBeNull();
+  });
+
   it("offers the model on a PC only with the Windows build switch on, whatever the Mac switch says", async () => {
     const unavailable = { state: "failed", error: { code: "unavailable" } };
     // A PC with the switch on: the local model is its on-device default, so the Mac's local speech
@@ -171,6 +198,7 @@ describe("SpeechModelService", () => {
       totalBytes: DATA.byteLength + TOKENS.byteLength,
       directory: NodePath.join(root, "voice", "parakeet-tdt-0.6b-v3-int8"),
       error: null,
+      recommendation: "local",
     });
   });
 

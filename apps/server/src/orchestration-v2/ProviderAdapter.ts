@@ -124,6 +124,22 @@ export const ProviderAdapterV2RuntimePolicy = Schema.Struct({
    * thread's load key is unchanged.
    */
   projectSettingsUntrusted: Schema.optional(Schema.Literal(true)),
+  /**
+   * The project's attached folder is not there now (deleted, or a link onto a drive that
+   * is not connected), so this turn runs in the project's app-managed folder: `cwd` is
+   * `runFolder`. Absent when the folder is there, when the project has none, and for a
+   * thread in its own worktree. See `ProjectRunFolder.ts`.
+   */
+  missingProjectFolder: Schema.optional(
+    Schema.Struct({
+      path: Schema.String,
+      reason: Schema.Literals(["deleted", "dangling_link", "not_a_folder"]),
+      linkTarget: Schema.optional(Schema.String),
+      firstMissing: Schema.optional(Schema.String),
+      volume: Schema.optional(Schema.String),
+      runFolder: Schema.String,
+    }),
+  ),
 });
 export type ProviderAdapterV2RuntimePolicy = typeof ProviderAdapterV2RuntimePolicy.Type;
 

@@ -119,7 +119,12 @@ Content rights ("Does your app contain, show, or access third-party content?"): 
 | Marketing URL      | https://persi.dev         |
 | Privacy policy URL | https://persi.dev/privacy |
 
-Switch the listing to these only once each answers 200 with its own page (stage 2 of the persi.dev move). Until then keep `https://spec-weave.com/support`, `https://spec-weave.com` and `https://spec-weave.com/privacy`.
+Switch each field only once its URL answers 200 with its own page (stage 2 of the persi.dev move). Until then keep `https://spec-weave.com/support`, `https://spec-weave.com` and `https://spec-weave.com/privacy`. On December 24, 2026:
+
+- Marketing URL: ready. `https://persi.dev` answers 200, and the listing still shows `https://spec-weave.com`. It changes with the next version (Release, step 4).
+- Support URL and Privacy policy URL: not ready. `https://persi.dev/support` and `https://persi.dev/privacy` answer 404.
+
+App Store Connect locks Support URL and Marketing URL on a version that is Ready for Distribution. Only Promotional Text, Copyright and the App Review information have an Edit button there, so these two URLs change only on a new version, before it is submitted.
 
 Both are live on spec-weave.com since 18 October 2026: the support page and the privacy policy's "Persi for iPhone" section (anton-abyzov/specweave#2094). Every claim in that section was checked against this app's code: what it connects to, what it stores where (the machine list in `machines.json`, tokens in the Keychain on this device only, two `UserDefaults` keys), that a pairing code works once, and that removing a machine on the phone does not revoke it on the computer.
 
@@ -213,7 +218,7 @@ Every build includes Connect, so this section applies to every submission and re
 1. Raise `MARKETING_VERSION` and `CURRENT_PROJECT_VERSION` in `project.yml`. App Store Connect refuses a build number it has seen, and a version that is already on the App Store takes no new builds for review.
 2. `make testflight V=<version> B=<build> NOTES="<What to Test>"` runs `Tools/release.sh`: Xcode 27.2 archive, export with `Config/ExportOptions.plist`, `asc builds upload`, wait for processing, then the Internal TestFlight group. It needs `~/.config/skill-studio-release/release.env` and never submits for review.
 3. Install the TestFlight build on a real iPhone and launch it.
-4. Stage and submit: `asc release stage --app 6824245458 --version <version> --build <buildId> --copy-metadata-from <previous>`, then `ASC_LAUNCH_VERIFIED="<device, iOS, time>" asc review submit --app 6824245458 --version <version> --build <buildId> --confirm`. The local `asc` guard refuses the submit without `ASC_LAUNCH_VERIFIED`.
+4. Stage and submit: `asc release stage --app 6824245458 --version <version> --build <buildId> --copy-metadata-from <previous>`, then `ASC_LAUNCH_VERIFIED="<device, iOS, time>" asc review submit --app 6824245458 --version <version> --build <buildId> --confirm`. The local `asc` guard refuses the submit without `ASC_LAUNCH_VERIFIED`. Between the two commands, check the staged version's URLs against URLs above: `--copy-metadata-from` carries the previous version's values forward, so a URL that is ready to switch has to be changed on the staged version, in App Store Connect, before the submit.
 
 ## Steps that need the owner's go-ahead
 

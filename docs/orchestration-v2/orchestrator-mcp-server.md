@@ -93,8 +93,10 @@ or MCP bridge spawned before a restart keeps its tools after it:
   current credential for the thread, never another instance's.
 - Archiving or deleting a thread invalidates it: its generation advances, its
   records and credential file are removed, and the old token can never be
-  honored again. Archive and delete always queue a durable, replay-safe
-  `mcp-credential.invalidate` effect, independent of session status, so a
+  honored again. An archive by a person or an agent, and a delete, always
+  queue a durable, replay-safe `mcp-credential.invalidate` effect,
+  independent of session status (an automatic archive for inactivity queues
+  none; the startup check below retires those), so a
   credential restored after a restart (whose sessions are already `stopped`)
   is retired too. The effect fails, and is retried, until the retirement is
   stored, and a service update never cancels it. On startup the registry also
@@ -104,6 +106,13 @@ or MCP bridge spawned before a restart keeps its tools after it:
   which its bridge reads from the credential file). A revocation that could
   not be stored at all is retried in the background until a write lands. Deleting `mcp-credential-key` and `mcp-credentials` while the
   server is stopped revokes every agent credential on the install.
+- A session that is released, expires or settles drops its record and leaves
+  its credential file. A minute after activation and then hourly the registry
+  removes every `mcp-session-*` file that no record names and that was last
+  written longer ago than the liveness window, one file every 100 ms so a
+  protected-path scan of the folder still completes. The server never reads
+  these files, so this changes no access: the
+  thread's next session writes the file again with the same token.
 
 A thread can hold several provider sessions at once: a limit switch, a
 context handoff, or a run on another provider leaves the first provider's

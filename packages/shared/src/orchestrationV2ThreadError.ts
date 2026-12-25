@@ -419,6 +419,34 @@ export function isWorkspaceMissingFailureCode(code: string | null | undefined): 
   );
 }
 
+/** Stored on runs that failed before threads could run in the app folder instead (2033). */
+const LEGACY_WORKSPACE_MISSING_SENTENCE =
+  "This thread's workspace folder no longer exists or is not a directory";
+
+/** The server's own sentences about a project folder that is not there, old and new. */
+const PROJECT_FOLDER_MISSING_SENTENCE =
+  /^(?:The )?project folder \S.*? (?:is missing\b|is a link to |is not a folder\b|is on the drive )/isu;
+
+/** Whether a failure's text says its project's folder is missing, whatever its thread. */
+export function namesMissingProjectFolder(message: string): boolean {
+  return PROJECT_FOLDER_MISSING_SENTENCE.test(message.trim());
+}
+
+/**
+ * Whether a failure is a missing folder: by its code, or by its text where a surface
+ * holds no code. Another model fails the same way.
+ */
+export function isWorkspaceMissingFailure(failure: {
+  readonly code?: string | null | undefined;
+  readonly message: string;
+}): boolean {
+  return (
+    isWorkspaceMissingFailureCode(failure.code) ||
+    failure.message.includes(LEGACY_WORKSPACE_MISSING_SENTENCE) ||
+    namesMissingProjectFolder(failure.message)
+  );
+}
+
 /**
  * The provider refused its own sign-in (an expired, revoked or reused token).
  * Another model on the same sign-in fails the same way; signing in again on
@@ -433,9 +461,14 @@ export function isProviderSignInExpiredFailureCode(code: string | null | undefin
 export function providerFailureDisplayTitle(
   failure: Pick<OrchestrationV2ProviderFailure, "class" | "message"> & {
     readonly code?: string | null | undefined;
+    /** The thread runs in its project's folder, not a worktree of its own. */
+    readonly projectFolder?: boolean | undefined;
   },
 ): string {
-  if (isWorkspaceMissingFailureCode(failure.code)) return "Thread folder is missing";
+  if (isWorkspaceMissingFailureCode(failure.code))
+    return failure.projectFolder === true || namesMissingProjectFolder(failure.message)
+      ? "Project folder is missing"
+      : "Thread folder is missing";
   if (failure.code === BACKGROUND_WORK_BLOCKS_CHANGE_FAILURE_CODE)
     return "Background work is still running";
   if (isProviderSignInExpiredFailureCode(failure.code)) return "Sign-in expired";

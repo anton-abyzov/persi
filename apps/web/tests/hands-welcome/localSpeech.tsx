@@ -14,6 +14,9 @@ const base: SpeechModelStatus = {
   totalBytes: TOTAL,
   directory: "/fixture/voice/parakeet-tdt-0.6b-v3-int8",
   error: null,
+  recommendation:
+    (new URLSearchParams(location.search).get("localadvice") as "low_memory" | "language" | null) ??
+    "local",
 };
 export const LOCAL_MODEL_STATES: Record<string, SpeechModelStatus> = {
   absent: base,

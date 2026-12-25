@@ -13,6 +13,7 @@ import * as Stream from "effect/Stream";
 import * as ServerConfig from "../../../config.ts";
 import * as Threads from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as OfficeArtifactService from "../../../project/OfficeArtifactService.ts";
+import { layerPrivateHome } from "../../../workspace/privateHome.testkit.ts";
 import * as Context from "../../McpInvocationContext.ts";
 import * as Access from "../../McpToolAccess.ts";
 import { liveThreadShell } from "../../McpToolAccess.testkit.ts";
@@ -49,6 +50,7 @@ const layer = Access.HandlersLayer.layer(Document.layer).pipe(
       ServerConfig.ServerConfig.layerTest(process.cwd(), { prefix: "office-doc-mcp-config-" }),
     ),
   ),
+  Layer.provideMerge(layerPrivateHome),
   Layer.provideMerge(NodeServices.layer),
 );
 

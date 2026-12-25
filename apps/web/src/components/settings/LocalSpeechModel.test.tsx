@@ -35,7 +35,7 @@ vi.mock("../ui/radio-group", () => ({
     </div>
   ),
   Radio: ({ value, disabled }: { value: string; disabled?: boolean }) => (
-    <span data-radio={value} data-disabled={disabled === true} />
+    <span data-slot="radio" data-radio={value} data-disabled={disabled === true} />
   ),
 }));
 vi.mock("../../confirmDialog", () => ({ requestConfirmDialog: async () => true }));
@@ -73,7 +73,13 @@ vi.mock("../../state/use-atom-command", () => ({
   useAtomCommand: (command: string) => host.commands[command],
 }));
 
-import { LocalSpeechSeam, localSpeechOption, WithLocalSpeech } from "./LocalSpeechModel";
+import { JarvisSpeechSetup } from "./JarvisSpeechSetup";
+import {
+  helperRunsLocalSpeech,
+  LocalSpeechSeam,
+  localSpeechOption,
+  WithLocalSpeech,
+} from "./LocalSpeechModel";
 import { SpeechBackendChoice } from "./SpeechBackendChoice";
 
 const TOTAL = 671_000_000;
@@ -99,7 +105,11 @@ afterEach(() => {
 });
 
 /** Speech to text as Settings composes it, over an in-memory config that a save patches. */
-async function render(available: boolean, initial: Partial<LiveAgentConfig> = {}) {
+async function render(
+  available: boolean,
+  initial: Partial<LiveAgentConfig> = {},
+  report: { readonly localSpeech?: boolean } | null = { localSpeech: true },
+) {
   for (const name of ["download", "cancel", "verify", "remove"])
     host.commands[name] = vi.fn(async () => ({ _tag: "Success", value: host.status }));
   const save = vi.fn(async (_patch: LiveAgentConfigPatch) => true);
@@ -109,7 +119,7 @@ async function render(available: boolean, initial: Partial<LiveAgentConfig> = {}
       ...initial,
     });
     return (
-      <WithLocalSpeech>
+      <WithLocalSpeech helper={helperRunsLocalSpeech(report, config)}>
         {(local) => (
           <SpeechBackendChoice
             config={config}
@@ -219,6 +229,84 @@ describe("local speech model in Speech to text", () => {
     await render(true, { speechBackend: "parakeet-v3" });
     expect(text()).not.toContain(MISSING);
     expect(shown()).toBe("parakeet-v3");
+  });
+
+  it("offers the local model only when the installed app's helper can run it", async () => {
+    host.scopes.add("filesystem:read").add("environment:maintain");
+    host.status = status({ state: "ready", receivedBytes: TOTAL });
+    // An older app, or a helper built without the engine, leaves the field out.
+    for (const [saved, report, offered] of [
+      ["apple", {}, false],
+      ["apple", null, false],
+      ["parakeet-v3", {}, false],
+      // Not read yet: a saved choice is not shown as another one.
+      ["parakeet-v3", null, true],
+    ] as const) {
+      await render(true, { speechBackend: saved }, report);
+      expect(text().includes("local model"), `${saved} ${JSON.stringify(report)}`).toBe(offered);
+      act(() => renderer.unmount());
+    }
+    await render(true);
+  });
+
+  it("marks one on-device choice as the host recommends, first and with its reason", async () => {
+    host.scopes.add("filesystem:read").add("environment:maintain");
+    const radios = () =>
+      hosts((node) => typeof node.props["data-radio"] === "string").map(
+        (node) => node.props["data-radio"] as string,
+      );
+    const marked = () =>
+      hosts((node) => node.type === "label")
+        .filter((node) => node.findAllByProps({ "data-mark": "recommended" }).length > 0)
+        .map((node) => node.findByProps({ "data-slot": "radio" }).props["data-radio"] as string);
+    for (const [recommendation, order, why] of [
+      ["local", ["parakeet-v3", "apple"], "fewer word errors than Apple speech"],
+      ["low_memory", ["apple", "parakeet-v3"], "at least 16 GB of memory"],
+      ["language", ["apple", "parakeet-v3"], "does not know this Mac's language"],
+      // An older host does not say.
+      [undefined, ["apple", "parakeet-v3"], "It needs no download."],
+    ] as const) {
+      host.status = status(recommendation ? { recommendation } : {});
+      const save = await render(true);
+      expect(radios(), recommendation).toEqual(order);
+      expect(marked(), recommendation).toEqual([order[0]]);
+      expect(text()).toContain(why);
+      // A recommendation changes nothing by itself.
+      expect(save).not.toHaveBeenCalled();
+      expect(host.commands.download).not.toHaveBeenCalled();
+      act(() => renderer.unmount());
+    }
+
+    // Setup's list says the same, and a saved cloud choice stays the one in use.
+    host.status = status({ recommendation: "local" });
+    const save = vi.fn();
+    await act(async () => {
+      renderer = create(
+        <LocalSpeechSeam.Provider value={AVAILABLE}>
+          <WithLocalSpeech>
+            {(local) => (
+              <JarvisSpeechSetup
+                config={{ ...LIVE_AGENT_DEFAULT_CONFIG, speechBackend: "openai-realtime" }}
+                local={local}
+                busy={false}
+                live={false}
+                planVoice={false}
+                save={save}
+              />
+            )}
+          </WithLocalSpeech>
+        </LocalSpeechSeam.Provider>,
+      );
+    });
+    const rows = hosts((node) => typeof node.props["data-speech-model"] === "string");
+    expect(rows.map((row) => [row.props["data-speech-model"], row.props["data-state"]])).toEqual([
+      ["parakeet-v3", "available"],
+      ["apple-on-device", "ready"],
+      ["openai-realtime", "in-use"],
+    ]);
+    expect(rows[0]!.findAllByProps({ "data-mark": "recommended" })).toHaveLength(1);
+    expect(hosts((node) => node.props["data-mark"] === "recommended")).toHaveLength(1);
+    expect(save).not.toHaveBeenCalled();
   });
 
   it("adds nothing to Speech to text when local speech is not available", async () => {

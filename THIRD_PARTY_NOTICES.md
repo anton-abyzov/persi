@@ -40,7 +40,7 @@ With the user's consent, the app downloads these on first use. They are not dist
 
 ## Mac local speech
 
-When the macOS app is built with local speech, which is off by default, the Persi Jarvis helper (`persi-live-control`) on Apple silicon statically links [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) (Apache License 2.0, Copyright (c) 2023 Xiaomi Corporation) from the release `v2.0.4` static library for macOS arm64, unchanged, with its C header at tag `v2.0.4`. That library includes:
+In the macOS app, the Persi Jarvis helper (`persi-live-control`) on Apple silicon statically links [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) (Apache License 2.0, Copyright (c) 2023 Xiaomi Corporation) from the release `v2.0.4` static library for macOS arm64, unchanged, with its C header at tag `v2.0.4`. That library includes:
 
 - [ONNX Runtime](https://github.com/microsoft/onnxruntime) 1.28.2 (MIT License, Copyright (c) Microsoft Corporation), whose full third-party notices are in that repository's `ThirdPartyNotices.txt`, with these parts compiled into it at the versions its `cmake/deps.txt` pins:
   - [Protocol Buffers](https://github.com/protocolbuffers/protobuf) 21.12 (BSD-3-Clause, Copyright 2008 Google Inc.);
@@ -65,7 +65,7 @@ Each license text is in its repository's `LICENSE` or `COPYING` file; the Apache
 
 With the user's consent, the app downloads this model when the user chooses local speech. It is not distributed with Persi and keeps its own terms:
 
-- NVIDIA [Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) (`nvidia/parakeet-tdt-0.6b-v3`), by NVIDIA, under the [Creative Commons Attribution 4.0 International License](https://creativecommons.org/licenses/by/4.0/) (CC BY 4.0). The app uses a changed form: the ONNX int8 conversion published by the sherpa-onnx project, `huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8`, at revision `47ae16ffe8296c615b38407145d645adf5f9e8c0`.
+- NVIDIA [Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) (`nvidia/parakeet-tdt-0.6b-v3`), by NVIDIA, under the [Creative Commons Attribution 4.0 International License](https://creativecommons.org/licenses/by/4.0/) (CC BY 4.0). The app uses a changed form: the ONNX int8 conversion published by the sherpa-onnx project, `huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8`, at revision `47ae16ffe8296c615b38407145d645adf5f9e8c0`. The app downloads those files from our copy, the release `parakeet-tdt-0.6b-v3-int8` of [`anton-abyzov/persi-models`](https://github.com/anton-abyzov/persi-models), which is unchanged from that revision and carries the same license and attribution, and from the original when our copy cannot serve them.
 
 ## Persi Jarvis on Windows
 

@@ -134,8 +134,9 @@ object ThreadStatusEngine {
     /**
      * `classifyCanonicalThreadStatus`, in its order:
      * archived, unreachable machine, asks the person, resolved, failed run, held queue, own turn,
-     * Stop, receipt verdicts, live or recorded waits, stalled children or lost work, snooze,
-     * never run, finished.
+     * Stop, delivery record verdicts, live or recorded waits, stalled children or lost work, snooze,
+     * never run, finished. An expired or superseded delivery record counts as no record: the
+     * thread falls through to its real state and is never marked ready to resolve by it.
      */
     internal fun state(
         thread: StatusShell,
@@ -180,7 +181,6 @@ object ThreadStatusEngine {
                 LifecycleVerdict.Obligation.Kind.Unknown -> return CanonicalState.Unknown
                 LifecycleVerdict.Obligation.Kind.Waiting -> Unit
             }
-            is LifecycleVerdict.Expired, is LifecycleVerdict.Superseded -> return CanonicalState.Unknown
             else -> Unit
         }
         val hasRecordedWait = (lifecycle is LifecycleVerdict.Obligation && lifecycle.kind == LifecycleVerdict.Obligation.Kind.Waiting) ||
