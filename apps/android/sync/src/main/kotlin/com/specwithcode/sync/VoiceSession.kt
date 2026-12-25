@@ -52,22 +52,50 @@ data class VoiceConversation(
      * message, so it is not the run a turn's queued words wait for.
      */
     val hasQueued: Boolean = false,
+    /**
+     * Whether [replyId] answers the message this turn sent, found by that message's own id: the
+     * reply is the last one after that message and before the next person's message. Null when
+     * the picture does not know this turn's message, and [latestUserId] decides as before.
+     */
+    val answersOwn: Boolean? = null,
+    /**
+     * A person's message after this turn's own has started its run, so the run that answered
+     * this turn is over even while the chat still runs (the next message's run).
+     */
+    val ownRunOver: Boolean = false,
 ) {
     companion object {
         /** The longest reply a picture carries (`WatchLimits.reply`). */
         const val REPLY_LIMIT = 4_000
         private const val SUMMARY_LIMIT = 140
 
-        /** Persi's chat as a voice turn reads it. Port of `WatchBridge.conversation`. */
-        fun of(chat: ChatState, revision: Int? = null): VoiceConversation {
+        /**
+         * Persi's chat as a voice turn reads it. Port of `WatchBridge.conversation`. [ownMessageId]
+         * is the id this phone gave the message the turn sent: the reply read is then only the one
+         * that answers that message, never another device's question queued before or after it.
+         */
+        fun of(chat: ChatState, revision: Int? = null, ownMessageId: String? = null): VoiceConversation {
             var replyId: String? = null
             var reply: String? = null
             var approval: VoiceApproval? = null
             val lastUser = chat.rows.indexOfLast { it.kind is TranscriptRow.Kind.User }
             val lastReply = chat.rows.indexOfLast { it.kind is TranscriptRow.Kind.Assistant }
-            for (row in chat.rows.asReversed()) {
+            // This turn's own message, still on its way or as the machine echoed it.
+            val machineId = ownMessageId?.let { chat.sentEchoes[it] }
+            val own = if (ownMessageId == null) -1 else chat.rows.indexOfFirst { row ->
+                row.kind is TranscriptRow.Kind.User && row.messageId != null && (row.messageId == ownMessageId || row.messageId == machineId)
+            }
+            // Its answer lies between it and the next person's message.
+            val next = if (own < 0) -1 else chat.rows.withIndex().indexOfFirst { (i, row) -> i > own && row.kind is TranscriptRow.Kind.User }
+            val ownEnd = if (next < 0) chat.rows.size else next
+            val ownReply = if (own < 0) -1 else (own + 1 until ownEnd).lastOrNull { chat.rows[it].kind is TranscriptRow.Kind.Assistant } ?: -1
+            // A later message that left the queue runs now: the run that answered this one is over.
+            val ownRunOver = own >= 0 && next >= 0 && (next until chat.rows.size).any { i ->
+                (chat.rows[i].kind as? TranscriptRow.Kind.User)?.state == UserMessageState.Sent
+            }
+            for ((index, row) in chat.rows.withIndex().reversed()) {
                 when (val kind = row.kind) {
-                    is TranscriptRow.Kind.Assistant -> if (reply == null) {
+                    is TranscriptRow.Kind.Assistant -> if (reply == null && (ownMessageId == null || index == ownReply)) {
                         replyId = row.id
                         reply = VoicePlainText.cap(VoicePlainText.plain(kind.markdown), REPLY_LIMIT)
                     }
@@ -99,6 +127,8 @@ data class VoiceConversation(
                 replyAnswersLatest = lastReply > lastUser,
                 tracksMessages = true,
                 hasQueued = chat.queuedCount > 0,
+                answersOwn = ownMessageId?.let { ownReply >= 0 },
+                ownRunOver = ownRunOver,
             )
         }
 
@@ -264,7 +294,7 @@ class VoiceSessionState {
         // A reply that comes with a request waits: it is read once the request is answered.
         val id = update.replyId
         val text = update.reply
-        if (seenFirst && !update.isRunning && !awaitingRun && update.approval == null &&
+        if (seenFirst && (!update.isRunning || update.ownRunOver) && !awaitingRun && update.approval == null &&
             id != null && id != handledReplyId && id !in settledReplyIds && !text.isNullOrEmpty()
         ) {
             handledReplyId = id

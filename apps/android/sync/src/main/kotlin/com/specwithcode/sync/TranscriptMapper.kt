@@ -93,6 +93,7 @@ object TranscriptMapper {
                 internal(it.messageId, it.createdBy) || (record != null && internal(record.id, record.createdBy))
             }?.text
             TranscriptRow(row.id, withheld(placed(kind, row.visibility), row), receipt,
+                messageId = user?.messageId,
                 workerMessage = (id != null && peer(id)) || agent,
                 routedWords = (kind as? TranscriptRow.Kind.User)?.text?.takeIf { user != null && it != user.text },
                 receiptFailure = if (hiddenPeer) null else when (note?.outcome) {
@@ -135,6 +136,7 @@ object TranscriptMapper {
                 TranscriptRow(
                     "queued:${run.id}",
                     TranscriptRow.Kind.User(text ?: "Queued message", state, (message?.attachments ?: emptyList()).map(::attachment)),
+                    messageId = run.userMessageId,
                     receipt = message?.takeIf { internal(it.id, it.createdBy) }?.text,
                     workerMessage = message?.createdBy == ActorKind.Agent || peer(run.userMessageId),
                     routedWords = text?.takeIf { it != message?.text },

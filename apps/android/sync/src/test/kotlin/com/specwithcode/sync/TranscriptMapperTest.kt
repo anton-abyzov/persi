@@ -135,8 +135,8 @@ class TranscriptMapperTest {
 
         val rows = TranscriptMapper.rows(projection, "env")
         assertEquals(3, rows.size)
-        assertEquals(TranscriptRow("queued:run_3", TranscriptRow.Kind.User("Run the tests first", UserMessageState.Held)), rows[1])
-        assertEquals(TranscriptRow("queued:run_2", TranscriptRow.Kind.User("Then deploy", UserMessageState.Queued)), rows[2])
+        assertEquals(TranscriptRow("queued:run_3", TranscriptRow.Kind.User("Run the tests first", UserMessageState.Held), messageId = "msg_3"), rows[1])
+        assertEquals(TranscriptRow("queued:run_2", TranscriptRow.Kind.User("Then deploy", UserMessageState.Queued), messageId = "msg_2"), rows[2])
         // A sent message is matched while it waits, before it has a turn item.
         assertEquals(setOf("msg_1", "msg_2", "msg_3"), TranscriptMapper.receivedUserMessages(projection).map { it.messageId }.toSet())
         assertEquals(2, TranscriptMapper.queuedCount(projection))

@@ -148,4 +148,107 @@ class VoiceTalkOwnershipTest {
         assertTrue(answered.replyAnswersLatest)
         assertEquals("r2", answered.replyId)
     }
+    // S2: the reply read is the one that answers this turn's own message, found by its id. Another
+    // device's message queued on the same chat, before or after it, never changes which one.
+
+    private val earlier = listOf(
+        TranscriptRow("u1", TranscriptRow.Kind.User("A?"), messageId = "m-a"),
+        TranscriptRow("r1", TranscriptRow.Kind.Assistant("Answer A.", streaming = false)),
+    )
+
+    private fun chat(vararg rows: TranscriptRow, running: Boolean = false, queued: Int = 0, echoes: Map<String, String> = emptyMap()) =
+        ChatState(title = "Persi", subtitle = "", machineLabel = "", machineOnline = true, isLoaded = true, rows = earlier + rows,
+            isRunning = running, queuedCount = queued, sentEchoes = echoes)
+
+    private fun user(id: String, words: String, messageId: String, state: UserMessageState = UserMessageState.Sent) =
+        TranscriptRow(id, TranscriptRow.Kind.User(words, state), messageId = messageId)
+
+    private fun answer(id: String, text: String, streaming: Boolean = false) = TranscriptRow(id, TranscriptRow.Kind.Assistant(text, streaming))
+
+    /** Starts B ("And now?") on a chat that shows A answered, and returns once B's words went. */
+    private fun TestScope.askB(): OwnedTalk {
+        val parts = ownedTalk(speaker = FakeSpeaker())
+        parts.link.chat = VoiceConversation.of(chat(), revision = 1)
+        parts.recognizer.phrases += "And now?"
+        backgroundScope.launch { parts.talk.talk() }
+        runCurrent()
+        assertEquals(listOf("And now?"), parts.link.delivered)
+        return parts
+    }
+
+    /** B runs; the desktop queues C after it and C is held. B's answer is read, not passed over. */
+    @Test fun aMessageQueuedAfterThisTurnsOwnDoesNotHideItsAnswer() = runTest {
+        val parts = askB()
+        parts.link.push(VoiceConversation.of(chat(user("ub", "And now?", "m-b"), answer("rb", "Answer B", streaming = true), running = true), 2, "m-b"))
+        runCurrent()
+        val held = chat(
+            user("ub", "And now?", "m-b"), answer("rb", "Answer B.", streaming = false),
+            user("queued:run-c", "Deploy it", "m-c", UserMessageState.Held), queued = 1,
+        )
+        parts.link.push(VoiceConversation.of(held, 3, "m-b"))
+        runCurrent()
+        assertEquals(listOf("Answer B."), parts.speaker.spoken, "B's own answer was passed over")
+        parts.talk.stop()
+        settle()
+    }
+
+    /** B runs; the desktop's C starts the moment B ends. B's answer is read, and C's never is. */
+    @Test fun aMessageThatRunsRightAfterThisTurnsOwnIsNeverRead() = runTest {
+        val parts = askB()
+        parts.link.push(VoiceConversation.of(chat(user("ub", "And now?", "m-b"), answer("rb", "Answer B", streaming = true), running = true), 2, "m-b"))
+        runCurrent()
+        val next = chat(
+            user("ub", "And now?", "m-b"), answer("rb", "Answer B.", streaming = false),
+            user("uc", "Deploy it", "m-c"), answer("rc", "Deploying", streaming = true), running = true,
+        )
+        parts.link.push(VoiceConversation.of(next, 3, "m-b"))
+        runCurrent()
+        val done = chat(
+            user("ub", "And now?", "m-b"), answer("rb", "Answer B.", streaming = false),
+            user("uc", "Deploy it", "m-c"), answer("rc", "Deployed to production.", streaming = false),
+        )
+        parts.link.push(VoiceConversation.of(done, 4, "m-b"))
+        runCurrent()
+        assertEquals(listOf("Answer B."), parts.speaker.spoken, "the desktop's answer was read on the phone")
+        parts.talk.stop()
+        settle()
+    }
+
+    /**
+     * The desktop's X lands just before B's own row and is answered first, then B's row is
+     * echoed under the machine's id. X's answer is not read as B's; B's is.
+     */
+    @Test fun aMessageQueuedBeforeThisTurnsOwnIsNotReadAsItsAnswer() = runTest {
+        val parts = askB()
+        val other = chat(user("ux", "Status?", "m-x"), answer("rx", "All green.", streaming = false))
+        parts.link.push(VoiceConversation.of(other, 3, "m-b"))
+        runCurrent()
+        assertTrue(parts.speaker.spoken.isEmpty(), "another device's answer was read as B's: ${parts.speaker.spoken}")
+        val echoes = mapOf("m-b" to "machine-b")
+        parts.link.push(VoiceConversation.of(chat(user("ux", "Status?", "m-x"), answer("rx", "All green.", streaming = false),
+            user("queued:run-b", "And now?", "machine-b", UserMessageState.Queued), queued = 1, echoes = echoes), 4, "m-b"))
+        runCurrent()
+        parts.link.push(VoiceConversation.of(chat(user("ux", "Status?", "m-x"), answer("rx", "All green.", streaming = false),
+            user("ub", "And now?", "machine-b"), answer("rb", "Answer B.", streaming = false), echoes = echoes), 5, "m-b"))
+        runCurrent()
+        assertEquals(listOf("Answer B."), parts.speaker.spoken)
+        parts.talk.stop()
+        settle()
+    }
+
+    /** The picture finds the turn's own row by the id it was sent with, or by the machine's id once echoed. */
+    @Test fun aChatPictureReadsOnlyTheReplyToItsOwnMessage() {
+        val rows = chat(
+            user("ub", "B?", "machine-b"), answer("rb", "Answer B.", streaming = false),
+            user("uc", "C?", "m-c"), answer("rc", "Answer C.", streaming = false), echoes = mapOf("m-b" to "machine-b"),
+        )
+        val picture = VoiceConversation.of(rows, ownMessageId = "m-b")
+        assertEquals("rb", picture.replyId)
+        assertEquals(true, picture.answersOwn)
+        assertTrue(picture.ownRunOver)
+        val unknown = VoiceConversation.of(rows, ownMessageId = "m-z")
+        assertEquals(false, unknown.answersOwn)
+        assertEquals(null, unknown.replyId)
+        assertEquals("rc", VoiceConversation.of(rows).replyId, "without an own id the latest reply")
+    }
 }

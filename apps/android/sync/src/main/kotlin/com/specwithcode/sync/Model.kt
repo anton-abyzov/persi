@@ -332,6 +332,8 @@ data class TranscriptRow(
     val progress: Boolean = false,
     /** Why [receipt] exists, when it must always show as its notice rather than as a message. */
     val receiptSource: ReceiptSource? = null,
+    /** A person's message: its id on the machine, or this phone's id while it is still on its way. */
+    val messageId: String? = null,
 ) {
     /** A notification summary or a server wake prompt is transport, never a message bubble. */
     enum class ReceiptSource { Notification, Wake }

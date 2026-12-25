@@ -264,6 +264,12 @@ data class ChatState(
     val machineLastSeenAt: java.time.Instant? = null,
     /** A thread chat's project title. */
     val projectTitle: String? = null,
+    /**
+     * Messages sent from this phone that the machine has echoed: this phone's message id to the
+     * machine's id for the same message (a coordinator send gets a new one there). A voice turn
+     * finds its own row with it.
+     */
+    val sentEchoes: Map<String, String> = emptyMap(),
 ) {
     /** The machine is offline and not still on its first attempt. */
     val showsMachineOffline: Boolean get() = !machineOnline && !machineSettling

@@ -109,7 +109,7 @@ class PersiVoiceController(
     private val scope: CoroutineScope,
     private val audio: (VoiceAudioUse) -> Unit,
     private val hints: () -> List<String> = { HeardText.hints },
-    private val makeId: () -> String = { "voice-" + UUID.randomUUID().toString().lowercase() },
+    private val makeId: () -> String = { UUID.randomUUID().toString().lowercase() },
 ) {
     val state = VoiceSessionState()
     val phase: VoicePhase get() = state.phase
@@ -321,7 +321,7 @@ class PersiVoiceController(
      * follow the person's messages (a test link) cannot tell, and counts.
      */
     private fun answersThisTurn(chat: VoiceConversation): Boolean =
-        !chat.tracksMessages || (chat.latestUserId != askedAfter && chat.replyAnswersLatest)
+        !chat.tracksMessages || (chat.answersOwn ?: (chat.latestUserId != askedAfter && chat.replyAnswersLatest))
 
     /** A new picture of Persi's chat. */
     fun receive(chat: VoiceConversation) {

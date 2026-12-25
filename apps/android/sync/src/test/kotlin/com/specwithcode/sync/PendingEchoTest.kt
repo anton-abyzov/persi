@@ -33,4 +33,12 @@ class PendingEchoTest {
         // A metadata redraw reconciles again with the same projection: the second send still waits.
         assertEquals(listOf(second), SessionHub.unconfirmed(left, echoes, consumed))
     }
+
+    @Test
+    fun anEchoRemembersWhichMessageItConfirmed() {
+        val sent = SessionHub.PendingMessage("p1", "ok", knownAtSend = setOf("m0"))
+        val echoed = mutableMapOf<String, String>()
+        SessionHub.unconfirmed(listOf(sent), listOf(ReceivedUserMessage("i0", "m0", "ok"), ReceivedUserMessage("message:m1", "m1", "ok")), mutableSetOf(), echoed)
+        assertEquals(mapOf("p1" to "m1"), echoed)
+    }
 }
