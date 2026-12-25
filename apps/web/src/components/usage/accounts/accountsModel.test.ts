@@ -864,6 +864,155 @@ describe("readings that disagree at one address", () => {
   });
 });
 
+describe("limits a machine reached without a percentage to show", () => {
+  const row = (machines: readonly Machine[]) => {
+    const [a, b] = [machines, machines.toReversed()].map(
+      (order) => overviewOf(order).providers[0]!.rows[0]!,
+    );
+    expect(b!.attention).toEqual(a!.attention);
+    expect(b!.limits.map((entry) => entry.refusedOn)).toEqual(
+      a!.limits.map((entry) => entry.refusedOn),
+    );
+    return a!;
+  };
+  const codex = (name: string, usageLimits: object): Machine => ({
+    name,
+    providers: [
+      provider("codex", { email: A, label: "ChatGPT Business Subscription" }, { usageLimits }),
+    ],
+  });
+  const pool = { quotaPoolId: digest("codex", "a") };
+  const key = { subscriptionKey: digest("claude", "a") };
+
+  it("keeps a Codex spending block that came without windows", () => {
+    for (const id of [{}, pool]) {
+      const blocked = codex("one", {
+        checkedAt: minutesAgo(2),
+        windows: [],
+        spendControlReached: true,
+        ...id,
+      });
+      const beside = row([blocked, codex("two", reading(20, 40, pool))]);
+      expect(beside.attention).toContain("atLimit");
+      expect(beside.limits).toMatchObject([{ readOn: "two", refusedOn: ["one"] }]);
+      const alone = row([blocked]);
+      expect(alone.attention).toContain("atLimit");
+      expect(alone.noLimits?.refusedOn).toEqual(["one"]);
+    }
+    // A later reading of the same workspace lifts it.
+    const old = { checkedAt: minutesAgo(30), windows: [], spendControlReached: true, ...pool };
+    expect(row([codex("one", old), codex("two", reading(20, 4, pool))]).attention).toEqual([]);
+  });
+
+  it("keeps a spent Claude limit when the next lookup returns nothing", () => {
+    const kept = reading(100, 5, {
+      ...key,
+      ordinaryUsageAllowed: false,
+      nativeDenialObservedAt: minutesAgo(20),
+      unavailable: { reason: "unsupported", message: "Claude did not return its usage." },
+    });
+    const beside = row([
+      { name: "one", providers: [claude(A, { usageLimits: kept })] },
+      { name: "two", providers: [claude(A, { usageLimits: reading(55, 40, key) })] },
+    ]);
+    expect(beside.attention).toEqual(["atLimit", "noReading"]);
+    expect(beside.limits).toMatchObject([{ failedOn: ["one"], refusedOn: ["one"] }]);
+  });
+
+  it("drops a refusal whose own reset has passed", () => {
+    const lapsed = {
+      ...reading(40, 600, { ...key, ordinaryUsageAllowed: false }, 60),
+      nativeDenialResetsAt: minutesAgo(300),
+    };
+    expect(
+      row([{ name: "one", connected: false, providers: [claude(A, { usageLimits: lapsed })] }])
+        .attention,
+    ).toEqual(["oldReading", "outOfReach"]);
+  });
+});
+
+describe("what a sign-in's label and use do not say", () => {
+  it("reads no plan from a status message, a key's name or a way of signing in", () => {
+    const count = (driver: string, auths: readonly object[]) => {
+      const row = overviewOf(
+        auths.map((auth, index) => ({
+          name: `m${index}`,
+          providers: [
+            provider(
+              driver,
+              { email: A, ...auth },
+              index === 0 ? { usageLimits: reading(40, 5, { planLabel: "Max" }) } : {},
+            ),
+          ],
+        })),
+      ).providers[0]!.rows[0]!;
+      return [row.subscriptions, row.plans, row.signedInOn];
+    };
+    for (const type of ["subscription-auth-unverified", "status-check-failed"]) {
+      const unknown = { status: "unknown", type, label: "Subscription authorization unverified" };
+      expect(count("claudeAgent", [{ label: "Claude Max Subscription" }, unknown])).toEqual([
+        1,
+        ["Max"],
+        2,
+      ]);
+    }
+    expect(
+      count("cursor", [
+        { type: "browser", label: "Cursor account" },
+        { type: "api-key", label: "Cursor API key (laptop)" },
+        { type: "api-key", label: "Cursor API key (desktop)" },
+      ]),
+    ).toEqual([1, ["Max"], 3]);
+    expect(count("grok", [{}, { type: "cached_token", label: "Grok account" }])).toEqual([
+      1,
+      ["Max"],
+      2,
+    ]);
+  });
+
+  it("files a sign-in the provider never confirms under its instance", () => {
+    const [group] = overviewOf([
+      {
+        name: "one",
+        providers: [copilot({ status: "unknown", login: "octo" }, { instanceId: "copilot" })],
+        tokens: { "acpRegistry:instance:copilot": 500 },
+      },
+    ]).providers;
+    expect(group!.rows).toMatchObject([
+      { kind: "account", use: { tokens: 500 }, useInferred: true },
+    ]);
+  });
+
+  it("calls use a minimum, never zero, beside use that names no account", () => {
+    const account = `antigravity:${A}`;
+    const signedIn = provider("antigravity", { email: A });
+    const [group] = overviewOf([
+      { name: "one", providers: [signedIn], tokens: { "antigravity:instance:antigravity": 500 } },
+      { name: "two", providers: [signedIn], tokens: { [account]: 5 } },
+    ]).providers;
+    const [named, unnamed] = group!.rows;
+    expect(named).toMatchObject({ kind: "account", use: { tokens: 5 }, usePartial: true });
+    expect(named!.machines.find((machine) => machine.name === "one")).toMatchObject({
+      use: null,
+      useUnnamed: true,
+    });
+    expect(unnamed).toMatchObject({ kind: "unattributed", use: { tokens: 500 } });
+    expect(unnamed!.machines[0]!.signInUnknown).toBe(true);
+  });
+
+  it("does not claim an address is signed out beside a sign-in that names nobody", () => {
+    const [group] = overviewOf([
+      {
+        name: "one",
+        providers: [provider("antigravity", { type: "oauth-personal" })],
+        tokens: { [`antigravity:${A}`]: 500 },
+      },
+    ]).providers;
+    const past = group!.rows.find((row) => row.kind === "past")!;
+    expect(past.machines[0]).toMatchObject({ signIn: null, signInUnknown: true });
+  });
+});
+
 describe("doubtful and local sign-ins", () => {
   it("keeps a login that fits two accounts apart on each machine, unless a key settles it", () => {
     const key = { subscriptionKey: digest("copilot", "a") };
