@@ -2912,6 +2912,17 @@ enum AgentRules {
   /// A confirmation pill stays up only while the app it was asked for stays in front.
   static func confirmSurvives(activated: pid_t, observed: pid_t) -> Bool { activated == observed }
 
+  /// Keys that start or end a move in Blender's own window.
+  static func movesInBlender(_ keys: [String], bundle: String, role: String?) -> Bool {
+    bundle.lowercased() == "org.blenderfoundation.blender" && role == "AXWindow" && keys.count == 1
+      && ["g", "r", "s", "return", "enter", "escape"].contains(keys[0])
+  }
+  /// Where only a running move writes: the list of its keys is long, and what the strip says at
+  /// rest never reaches the middle. Exact pixels, so nothing drawn above it counts.
+  static func moveStrip(_ window: CGRect) -> CGRect {
+    CGRect(x: window.minX + window.width * 0.35, y: window.maxY - 20, width: window.width * 0.45, height: 18)
+  }
+
   /// Keys that choose another cell of a sheet.
   static func movesCell(_ keys: [String]) -> Bool {
     let main = keys.filter { $0 != "shift" }
@@ -5755,6 +5766,9 @@ final class AgentController {
         // Short focus observations deliberately have no element list.
         textArea = focus.flatMap { AgentAX(budget: 0.1).frame($0.element) }
           .map { LiveElements.pixels($0, map: observation.map) }
+      // Blender lists the keys of a running move in the strip along the bottom of its window.
+      case .press(let keys, nil) where AgentRules.movesInBlender(keys, bundle: observation.bundleID, role: focus?.role):
+        textArea = observation.windowFrame.map { AgentRules.moveStrip(LiveElements.pixels($0, map: observation.map)) }
       // Another cell: its outline moves inside the grid, and nothing else shows it.
       case .press(let keys, nil) where AgentRules.movesCell(keys) && focus.map({
         LiveElements.takesCells(bundle: observation.bundleID, role: $0.role)
@@ -5771,6 +5785,9 @@ final class AgentController {
       // An approved step needs more than a few pixels beside its button.
       if !typing, held == nil, let control {
         capture.watchGuide(GuidePatch.beside(control), columns: GuidePatch.besideColumns, beside: control)
+      } else if case .press(let keys, nil) = command,
+                AgentRules.movesInBlender(keys, bundle: observation.bundleID, role: focus?.role) {
+        capture.watchGuide(textArea, localOnly: true, columns: GuidePatch.outlineColumns, limit: GuidePatch.gridLimit)
       } else if inGrid, textArea != nil {
         capture.watchGuide(textArea, localOnly: true,
                            columns: typing ? GuidePatch.besideColumns : GuidePatch.outlineColumns,

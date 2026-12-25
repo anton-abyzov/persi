@@ -4464,6 +4464,12 @@ struct AgentTests {
            "a failed later step is uncertain")
     expect(LiveInput.steps([{ .success }, { .success }], live: { _ in true }) == ("done", true), "both steps")
     // A press on Create in a cold app: it opens the document and answers seconds later.
+    expect(AgentRules.movesInBlender(["g"], bundle: "org.blenderfoundation.blender", role: "AXWindow")
+      && !AgentRules.movesInBlender(["g"], bundle: "com.apple.Safari", role: "AXWindow")
+      && !AgentRules.movesInBlender(["cmd", "s"], bundle: "org.blenderfoundation.blender", role: "AXWindow"),
+      "only Blender's own keys watch its strip")
+    let strip = AgentRules.moveStrip(CGRect(x: 0, y: 40, width: 1280, height: 740))
+    expect(strip.minY >= 760 && strip.maxY <= 780 && strip.minX == 448, "only the strip itself, never what is drawn above it")
     var clipboard = [7, 7, 8]
     expect(LiveInput.sawCopy(from: 7, count: { clipboard.count > 1 ? clipboard.removeFirst() : clipboard[0] }, wait: {}),
            "a clipboard that changes shortly after Cmd+C shows the copy")
