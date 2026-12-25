@@ -7,7 +7,14 @@ import type {
   MachineResourceTotals,
 } from "@specweave-studio/contracts";
 
-import { formatCores, formatGigabytes, ownerLabel } from "./machineResources.logic";
+import {
+  formatCores,
+  formatGigabytes,
+  machineScale,
+  ownerLabel,
+  type ScaleTotals,
+  shareText,
+} from "./machineResources.logic";
 
 /**
  * The work-first picture of a machine (1922): disk space beside CPU and memory, the busiest
@@ -84,6 +91,9 @@ export interface ProjectRow {
   readonly working: boolean;
   readonly cpu: string;
   readonly memory: string;
+  /** "69%" and "2%": the project's share of the machine's CPU and of its RAM. */
+  readonly cpuShare: string;
+  readonly memoryShare: string;
   /** The figures behind the row, for its process list. */
   readonly project: MachineResourceProject;
 }
@@ -92,9 +102,10 @@ const plural = (count: number, one: string, many: string) => `${count} ${count =
 
 /** The busiest projects for the popover; empty for a server that sends none. */
 export function projectRows(
-  summary: Pick<MachineResourceSummary, "topProjects">,
+  summary: Pick<MachineResourceSummary, "topProjects"> & { readonly totals: ScaleTotals },
   limit = 3,
 ): ReadonlyArray<ProjectRow> {
+  const scale = machineScale(summary.totals);
   return (summary.topProjects ?? [])
     .filter((project) => project.cpuCores >= 0.005 || project.workingCount > 0)
     .slice(0, limit)
@@ -109,14 +120,26 @@ export function projectRows(
       working: project.workingCount > 0,
       cpu: formatCores(project.cpuCores),
       memory: formatGigabytes(project.memoryBytes),
+      cpuShare: shareText(project.cpuCores, "cpu", scale),
+      memoryShare: shareText(project.memoryBytes, "memory", scale),
       project,
     }));
 }
 
-/** "Persi itself: 0.54 cores · 3.2 GB RAM": the app, its server, windows and monitor. */
-export function persiOverhead(totals: Pick<MachineResourceTotals, "byKind">): string {
+/**
+ * "Persi itself: 3% of CPU · 3% of RAM (0.54 cores · 3.2 GB)": the app, its server, windows
+ * and monitor, as a share of the whole machine. The same figure as the bar's "Persi app" part.
+ */
+export function persiOverhead(totals: ScaleTotals): string {
   const { cpuCores, memoryBytes } = totals.byKind.persi;
-  return `Persi itself: ${formatCores(cpuCores)} · ${formatGigabytes(memoryBytes)} RAM`;
+  const scale = machineScale(totals);
+  const cpu = shareText(cpuCores, "cpu", scale);
+  const memory = shareText(memoryBytes, "memory", scale);
+  // A machine whose size is unknown has no share to show.
+  if (cpu === "" || memory === "") {
+    return `Persi itself: ${formatCores(cpuCores)} · ${formatGigabytes(memoryBytes)} RAM`;
+  }
+  return `Persi itself: ${cpu} of CPU · ${memory} of RAM (${formatCores(cpuCores)} · ${formatGigabytes(memoryBytes)})`;
 }
 
 // ---------------------------------------------------------------------------
@@ -133,6 +156,8 @@ export interface TopConsumer {
   readonly projectTitle: string | null;
   readonly cpuCores: number;
   readonly memoryBytes: number;
+  /** "69%": its share of the machine's CPU; "" when the machine's size is unknown. */
+  readonly cpuShare: string;
   /** True for the finished-children line, which is not one live process. */
   readonly finished: boolean;
 }
@@ -145,10 +170,13 @@ export const FINISHED_PROCESSES_DETAIL = "already finished: compiler, test and s
  * owner, the CPU of children that finished inside the sample. Nothing under 0.1 cores.
  */
 export function topConsumers(
-  snapshot: Pick<MachineResourceSnapshot, "owners" | "processes">,
+  snapshot: Pick<MachineResourceSnapshot, "owners" | "processes"> & {
+    readonly totals?: ScaleTotals;
+  },
   limit = 5,
   minCores = 0.1,
 ): ReadonlyArray<TopConsumer> {
+  const scale = snapshot.totals === undefined ? null : machineScale(snapshot.totals);
   const owners = new Map(snapshot.owners.map((owner) => [owner.id, owner]));
   const row = (
     owner: MachineResourceOwner | undefined,
@@ -156,6 +184,7 @@ export function topConsumers(
     part: Pick<TopConsumer, "key" | "name" | "detail" | "cpuCores" | "memoryBytes" | "finished">,
   ): TopConsumer => ({
     ...part,
+    cpuShare: scale === null ? "" : shareText(part.cpuCores, "cpu", scale),
     ownerId,
     ownerLabel: owner === undefined ? "Unknown" : ownerLabel(owner),
     projectTitle: owner?.projectTitle?.trim() || null,

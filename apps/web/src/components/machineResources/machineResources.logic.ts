@@ -5,6 +5,7 @@ import type {
   MachineResourceProcess,
   MachineResourceSnapshot,
   MachineResourceSummary,
+  MachineResourceTotals,
   ResourceMonitorMemoryMetric,
 } from "@specweave-studio/contracts";
 
@@ -12,7 +13,8 @@ import type {
  * Pure rules behind the machine resource pill and popover (1904 AC-09, AC-14).
  * CPU is always in cores of this machine, memory always names its metric, and
  * every name this file writes itself says Persi. Names that come from the user
- * (thread and project titles, machine names) are shown as they are.
+ * (thread and project titles, machine names) are shown as they are. A percent is
+ * always a share of the whole machine, never of one core (2036).
  */
 
 const GIB = 1024 ** 3;
@@ -74,6 +76,10 @@ export interface MeterSegment {
   readonly value: number;
   /** Share of the capacity, 0 to 1. */
   readonly share: number;
+  /** Whole percent of the machine. The four parts of a meter always add up to 100. */
+  readonly percent: number;
+  /** As printed: "69%", or "<1%" for a part that is there but rounds to nothing. */
+  readonly percentText: string;
 }
 
 export interface Meter {
@@ -96,13 +102,111 @@ export const SEGMENT_LABEL: Record<MeterSegmentKey, string> = {
   free: "Free",
 };
 
-function clampParts(parts: ReadonlyArray<number>, capacity: number): ReadonlyArray<number> {
-  const safe = parts.map((value) => (Number.isFinite(value) && value > 0 ? value : 0));
-  const sum = safe.reduce((total, value) => total + value, 0);
-  if (!(capacity > 0)) return safe.map(() => 0);
-  // A sample can add up to a little more than the machine (rounding, a racing
-  // child); scale it down so the bar never overflows.
-  return sum > capacity ? safe.map((value) => (value / sum) * capacity) : safe;
+/** Under a bar, where four names and four percents share one line. */
+export const SEGMENT_SHORT_LABEL: Record<MeterSegmentKey, string> = {
+  ...SEGMENT_LABEL,
+  other: "Other",
+};
+
+const positive = (value: number): number => (Number.isFinite(value) && value > 0 ? value : 0);
+
+// ---------------------------------------------------------------------------
+// Share of the machine (2036)
+
+export type MachineResourceKind = "cpu" | "memory";
+
+/** What a share is measured against, for one resource. */
+export interface ResourceScale {
+  /** The whole machine: its cores, or its installed memory in bytes. */
+  readonly capacity: number;
+  /**
+   * 1 while what is attributed fits. A sample can add up to more than the machine (rounding,
+   * a racing child), and resident memory counts shared pages more than once; then every part
+   * is scaled down by this, so the bar never overflows and no row can exceed it.
+   */
+  readonly factor: number;
+}
+
+export type MachineScale = Readonly<Record<MachineResourceKind, ResourceScale>>;
+
+export type ScaleTotals = Pick<
+  MachineResourceTotals,
+  "cpuCount" | "memoryTotalBytes" | "memoryUsedBytes" | "byKind"
+>;
+
+/** The one scale the bars and every row share, so a row always agrees with its bar. */
+export function machineScale(totals: ScaleTotals): MachineScale {
+  const scale = (resource: MachineResourceKind): ResourceScale => {
+    const capacity = positive(resource === "cpu" ? totals.cpuCount : totals.memoryTotalBytes);
+    const sum = (["thread", "persi", "app", "system"] as const).reduce(
+      (total, kind) =>
+        total +
+        positive(
+          resource === "cpu" ? totals.byKind[kind].cpuCores : totals.byKind[kind].memoryBytes,
+        ),
+      0,
+    );
+    // RSS can count shared pages more than once and private bytes can be paged out.
+    // Keep the host's used/free split and scale the attribution within it.
+    const limit =
+      resource === "cpu" ? capacity : Math.min(capacity, positive(totals.memoryUsedBytes));
+    return { capacity, factor: sum > limit ? limit / sum : 1 };
+  };
+  return { cpu: scale("cpu"), memory: scale("memory") };
+}
+
+/**
+ * Cores or bytes as a share of the whole machine, 0 to 1, on the bar's scale. Null when the
+ * machine's size is unknown: then there is no percent to show.
+ */
+export function machineShare(
+  value: number,
+  resource: MachineResourceKind,
+  scale: MachineScale,
+): number | null {
+  const { capacity, factor } = scale[resource];
+  if (!(capacity > 0)) return null;
+  return Math.min(1, (positive(value) * factor) / capacity);
+}
+
+/** "69%", "<1%" for a small share that is not nothing, "0%", or "" without a share. */
+export function formatShare(share: number | null): string {
+  if (share === null || !Number.isFinite(share)) return "";
+  if (!(share > 0)) return "0%";
+  const rounded = Math.round(Math.min(1, share) * 100);
+  return rounded < 1 ? "<1%" : `${rounded}%`;
+}
+
+/** "69%" for 12.4 of 18 cores; "" when the machine's size is unknown. */
+export function shareText(
+  value: number,
+  resource: MachineResourceKind,
+  scale: MachineScale,
+): string {
+  return formatShare(machineShare(value, resource, scale));
+}
+
+/**
+ * Whole percents for a bar's parts that add up to exactly `total`: each part rounded down,
+ * then the points left over go to the largest remainders.
+ */
+function wholePercents(shares: ReadonlyArray<number>, total: number): ReadonlyArray<number> {
+  const exact = shares.map((share) => positive(share) * 100);
+  const sum = exact.reduce((left, right) => left + right, 0);
+  if (!(sum > 0) || total <= 0) return exact.map(() => 0);
+  // The parts may not add up to the rounded total exactly; spread it in their proportions.
+  const scaled = exact.map((value) => (value / sum) * total);
+  const floors = scaled.map(Math.floor);
+  let left = total - floors.reduce((a, b) => a + b, 0);
+  const order = scaled
+    .map((value, index) => ({ index, remainder: value - Math.floor(value) }))
+    .toSorted((a, b) => b.remainder - a.remainder || a.index - b.index);
+  for (const { index } of order) {
+    if (left <= 0) break;
+    floors[index] = (floors[index] ?? 0) + 1;
+    left -= 1;
+  }
+  return floors;
 }
 
 /**
@@ -116,37 +220,34 @@ export function meterFromTotals(
   const { totals } = summary;
   const pick = (kind: MachineResourceOwnerKind) =>
     resource === "cpu" ? totals.byKind[kind].cpuCores : totals.byKind[kind].memoryBytes;
-  const capacity = resource === "cpu" ? totals.cpuCount : totals.memoryTotalBytes;
-  const [task = 0, app = 0, other = 0] = clampParts(
-    [pick("thread"), pick("persi"), pick("app") + pick("system")],
-    // RSS can count shared pages more than once and private bytes can be paged out.
-    // Keep the host's used/free split and scale the attribution within it.
-    resource === "memory" ? Math.min(capacity, totals.memoryUsedBytes) : capacity,
-  );
+  const { capacity, factor } = machineScale(totals)[resource];
+  const scaled = (value: number) => (capacity > 0 ? positive(value) * factor : 0);
+  const task = scaled(pick("thread"));
+  const app = scaled(pick("persi"));
+  const other = scaled(positive(pick("app")) + positive(pick("system")));
   const used = task + app + other;
   const free = Math.max(0, capacity - used);
   const format = (value: number) =>
     resource === "cpu" ? formatCores(value) : formatGigabytes(value);
+  const usedPercent = percent(used, capacity);
+  const share = (value: number) => (capacity > 0 ? value / capacity : 0);
+  const [taskPercent = 0, appPercent = 0, otherPercent = 0] = wholePercents(
+    [share(task), share(app), share(other)],
+    usedPercent,
+  );
+  const segment = (key: MeterSegmentKey, value: number, whole: number): MeterSegment => ({
+    key,
+    label: SEGMENT_LABEL[key],
+    value,
+    share: share(value),
+    percent: whole,
+    percentText: whole === 0 && value > 0 ? "<1%" : `${whole}%`,
+  });
   const segments: Array<MeterSegment> = [
-    {
-      key: "task",
-      label: SEGMENT_LABEL.task,
-      value: task,
-      share: capacity > 0 ? task / capacity : 0,
-    },
-    { key: "app", label: SEGMENT_LABEL.app, value: app, share: capacity > 0 ? app / capacity : 0 },
-    {
-      key: "other",
-      label: SEGMENT_LABEL.other,
-      value: other,
-      share: capacity > 0 ? other / capacity : 0,
-    },
-    {
-      key: "free",
-      label: SEGMENT_LABEL.free,
-      value: free,
-      share: capacity > 0 ? free / capacity : 0,
-    },
+    segment("task", task, taskPercent),
+    segment("app", app, appPercent),
+    segment("other", other, otherPercent),
+    segment("free", free, capacity > 0 ? 100 - usedPercent : 0),
   ];
   const caption =
     resource === "cpu"
@@ -160,11 +261,11 @@ export function meterFromTotals(
     title,
     metric: resource === "memory" ? memoryMetricLabel(summary.memoryMetric) : null,
     caption,
-    percent: percent(used, capacity),
+    percent: usedPercent,
     segments,
     description: `${title}${metric}: ${segments
-      .map((segment) => `${segment.label} ${format(segment.value)}`)
-      .join(", ")}`,
+      .map((part) => `${part.label} ${format(part.value)}, ${part.percentText}`)
+      .join("; ")}`,
   };
 }
 
@@ -284,13 +385,16 @@ export function pillState(summary: MachineResourceSummary | null): PillState | n
       memory,
     };
   }
-  const cores = formatCores(hotOwner.cpuCores);
+  // The owner's share of the machine, like the quiet pill's "8% CPU": how much of the whole
+  // machine it holds is what decides whether to stop it or move it. Cores stay in the name
+  // a screen reader hears and in the popover.
+  const share = shareText(hotOwner.cpuCores, "cpu", machineScale(totals));
   const persiOwned = hotOwner.kind === "thread" || hotOwner.kind === "persi";
   const label = shortOwnerLabel(hotOwner);
   return {
     tone: persiOwned ? "hot-persi" : "hot-other",
-    text: persiOwned ? `${label} · ${cores}` : `${label} · ${cores} · not Persi`,
-    ariaLabel: `Machine resources: ${ownerLabel(hotOwner)} uses ${formatCoresOf(hotOwner.cpuCores, totals.cpuCount)}${persiOwned ? "" : ", not started by Persi"}`,
+    text: persiOwned ? `${label} · ${share} CPU` : `${label} · ${share} CPU · not Persi`,
+    ariaLabel: `Machine resources: ${ownerLabel(hotOwner)} uses ${formatCoresOf(hotOwner.cpuCores, totals.cpuCount)}, ${share}${persiOwned ? "" : ", not started by Persi"}`,
     hotOwner,
     cpu,
     memory,
@@ -388,19 +492,22 @@ function sortValue(
 
 export interface LeaderboardRow {
   readonly owner: MachineResourceOwner;
-  /** Share of the largest owner on this machine for the sorted resource, 0 to 1. */
+  /** Share of the whole machine for the sorted resource, 0 to 1: the bar under the name. */
   readonly share: number;
+  /** "69%" and "2%": the owner's share of the machine's CPU and of its RAM. */
+  readonly cpuShare: string;
+  readonly memoryShare: string;
   /** Over the hot threshold now, or flagged (a hidden preview still drawing). */
   readonly flagged: boolean;
 }
 
 /** One row per owner, filtered by kind and sorted by the chosen resource, then CPU. */
 export function leaderboardRows(
-  snapshot: Pick<MachineResourceSnapshot, "owners" | "hotOwnerId">,
+  snapshot: Pick<MachineResourceSnapshot, "owners" | "hotOwnerId" | "totals">,
   sort: LeaderboardSort,
   filter: LeaderboardFilter,
 ): ReadonlyArray<LeaderboardRow> {
-  const largest = Math.max(0, ...snapshot.owners.map((owner) => sortValue(owner, sort)));
+  const scale = machineScale(snapshot.totals);
   return snapshot.owners
     .filter((owner) => matchesFilter(owner.kind, filter))
     .toSorted(
@@ -411,7 +518,9 @@ export function leaderboardRows(
     )
     .map((owner) => ({
       owner,
-      share: largest > 0 ? sortValue(owner, sort) / largest : 0,
+      share: machineShare(sortValue(owner, sort), sort, scale) ?? 0,
+      cpuShare: shareText(owner.cpuCores, "cpu", scale),
+      memoryShare: shareText(owner.memoryBytes, "memory", scale),
       flagged: owner.id === snapshot.hotOwnerId || owner.flags.includes("hidden-preview"),
     }));
 }
@@ -454,7 +563,7 @@ export function leaderboardFootnote(
   summary: Pick<MachineResourceSummary, "memoryMetric" | "totals">,
 ): string {
   const count = summary.totals.cpuCount;
-  return `CPU is in cores: 1.0 means one core fully busy, of this machine's ${count}. RAM is ${MEMORY_FOOTNOTE[summary.memoryMetric]}.`;
+  return `CPU is in cores: 1.0 means one core fully busy, of this machine's ${count}. RAM is ${MEMORY_FOOTNOTE[summary.memoryMetric]}. Each percent is a share of the whole machine: all ${count} cores, or all of its RAM.`;
 }
 
 /** "agent session · PID 14938". */

@@ -46,8 +46,25 @@ const POPOVER_TEXT = [
   "Disk space 373 GB free of 1.81 TB",
   "By project",
   "3 threads · 2 working · 31 processes",
-  "Persi itself: 0.20 cores · 4.0 GB RAM",
+  "Persi itself: 1% of CPU · 3% of RAM (0.20 cores · 4.0 GB)",
 ];
+// 2036: each row's share of the whole machine stands over its cores or GB. Lighthouse Run
+// holds 12.4 of 18 cores and 2.2 of 128 GB.
+const POPOVER_FIGURES = [
+  ["69%", "12.4 cores"],
+  ["2%", "2.2 GB"],
+  ["1%", "0.20 cores"],
+  ["3%", "4.0 GB"],
+];
+/** Every bar's legend: its four parts must add up to the whole machine. */
+const legendSums = (root) =>
+  root.evaluate((el) =>
+    [...el.querySelectorAll(".mr-legend")].map((list) =>
+      [...list.querySelectorAll(".mr-legend-share")]
+        .map((node) => (node.textContent.startsWith("<") ? 0 : Number.parseInt(node.textContent)))
+        .reduce((sum, value) => sum + value, 0),
+    ),
+  );
 const failures = [];
 try {
   for (const theme of ["light", "dark"]) {
@@ -62,8 +79,11 @@ try {
       const pill = page.locator("button.mr-pill");
       await pill.waitFor();
       const label = await pill.getAttribute("aria-label");
-      if (!label?.includes("12.4 of 18 cores"))
+      if (!label?.includes("12.4 of 18 cores, 69%"))
         failures.push(`${theme}-${width}: pill label ${label}`);
+      const shown = await pill.locator(".mr-pill-label").textContent();
+      if (shown !== "Lighthouse Run preview · 69% CPU")
+        failures.push(`${theme}-${width}: pill text ${shown}`);
       // A click pins the popover; it stays open after the pointer leaves.
       await pill.click();
       await page.mouse.move(5, 600);
@@ -75,11 +95,31 @@ try {
         if (!text.includes(expected)) failures.push(`${theme}-${width}: missing "${expected}"`);
       }
       if (/spec\s*with\s*code/i.test(text)) failures.push(`${theme}-${width}: old product name`);
+      const figures = await popup
+        .locator(".mr-fig")
+        .evaluateAll((nodes) => nodes.map((node) => [...node.children].map((c) => c.textContent)));
+      for (const expected of POPOVER_FIGURES) {
+        if (!figures.some((figure) => figure.join("|") === expected.join("|")))
+          failures.push(`${theme}-${width}: no figure "${expected.join(" over ")}"`);
+      }
+      const sums = await legendSums(popup);
+      if (sums.length !== 2 || sums.some((sum) => sum !== 100))
+        failures.push(`${theme}-${width}: bar parts add up to ${sums.join(" and ")}, not 100`);
+      const sideways = await popup.evaluate((el) => el.scrollWidth - el.clientWidth);
+      if (sideways > 1)
+        failures.push(`${theme}-${width}: the popover scrolls sideways by ${sideways}px`);
       // The text check cannot see clipping: the footer link must sit inside the window.
       const link = await popup.getByRole("button", { name: "Open leaderboard" }).boundingBox();
       if (!link || link.y + link.height > 620 || link.x + link.width > width)
         failures.push(`${theme}-${width}: "Open leaderboard" is outside the window`);
       await page.screenshot({ path: NodePath.join(output, `pill-${theme}-${width}.png`) });
+      // The rows under the fold: the popover scrolls inside itself.
+      await popup.evaluate((el) => {
+        const scroller = el.querySelector(".mr-popover") ?? el;
+        for (const node of [el, scroller, ...el.querySelectorAll("*")])
+          if (node.scrollHeight > node.clientHeight + 1) node.scrollTop = node.scrollHeight;
+      });
+      await page.screenshot({ path: NodePath.join(output, `pill-${theme}-${width}-end.png`) });
       await page.close();
     }
   }
@@ -211,6 +251,7 @@ try {
     "Pause preview",
     "Open thread",
     "physical footprint, as in Activity Monitor",
+    "Each percent is a share of the whole machine: all 18 cores",
   ];
   for (const theme of ["light", "dark"]) {
     for (const width of [1280, 390]) {
@@ -230,6 +271,16 @@ try {
       }
       if (/spec\s*with\s*code/i.test(text))
         failures.push(`board-${theme}-${width}: old product name`);
+      // 2036: the busiest owner's share of the machine under its cores, and a bar that long.
+      const first = section.locator("tr.mr-lb-owner").first();
+      const shares = await first.locator(".mr-lb-pct").allTextContents();
+      if (shares.join(" ") !== "69% 2%")
+        failures.push(`board-${theme}-${width}: first row shares "${shares.join(" ")}"`);
+      const bar = await first.locator(".mr-lb-share").getAttribute("style");
+      if (!bar?.includes("69.0%")) failures.push(`board-${theme}-${width}: row bar ${bar}`);
+      const boardSums = await legendSums(section);
+      if (boardSums.length !== 2 || boardSums.some((sum) => sum !== 100))
+        failures.push(`board-${theme}-${width}: bar parts add up to ${boardSums.join(" and ")}`);
       const overflow = await page.evaluate(
         () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
       );
@@ -335,6 +386,15 @@ try {
       }
       if (/spec\s*with\s*code/i.test(text))
         failures.push(`work-${theme}-${width}: old product name`);
+      if (!/Persi itself: (<1|\d+)% of CPU · (<1|\d+)% of RAM \(/.test(text))
+        failures.push(`work-${theme}-${width}: Persi itself has no share of the machine`);
+      if (!/(<1|\d+)% · [\d.]+ cores/.test(text))
+        failures.push(`work-${theme}-${width}: the top CPU users have no share`);
+      if ((await section.locator("tr.mr-lb-owner .mr-lb-pct").count()) < 4)
+        failures.push(`work-${theme}-${width}: work rows have no share of the machine`);
+      const workSums = await legendSums(section);
+      if (workSums.length !== 2 || workSums.some((sum) => sum !== 100))
+        failures.push(`work-${theme}-${width}: bar parts add up to ${workSums.join(" and ")}`);
       const overflow = await page.evaluate(
         () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
       );

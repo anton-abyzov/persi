@@ -9,8 +9,10 @@ import { accountInitial } from "../account/signInAddress";
 import {
   formatCoreValue,
   formatGigabyteValue,
+  formatShare,
   type LeaderboardSort,
 } from "./machineResources.logic";
+import { ShareLine } from "./ResourceMeter";
 
 interface AccountRowView {
   readonly key: string;
@@ -72,6 +74,9 @@ export function AccountBreakdown(props: {
   if (rows === undefined || rows.length === 0) return null;
   const { totals } = props.snapshot;
   const capacity = props.sort === "cpu" ? totals.cpuCount : totals.memoryTotalBytes;
+  // The server already fits these rows to the machine's total, so no scale applies here.
+  const shareOf = (value: number, whole: number) =>
+    formatShare(whole > 0 ? Math.min(1, value / whole) : null);
   return (
     <section className="mr-acct" aria-labelledby="mr-acct-title">
       <h3 id="mr-acct-title">{tx("By account")}</h3>
@@ -124,8 +129,14 @@ export function AccountBreakdown(props: {
                     />
                   ) : null}
                 </td>
-                <td className="mr-lb-r mr-num">{formatCoreValue(view.row.cpuCores)}</td>
-                <td className="mr-lb-r mr-num">{formatGigabyteValue(view.row.memoryBytes)}</td>
+                <td className="mr-lb-r mr-num">
+                  {formatCoreValue(view.row.cpuCores)}
+                  <ShareLine share={shareOf(view.row.cpuCores, totals.cpuCount)} />
+                </td>
+                <td className="mr-lb-r mr-num">
+                  {formatGigabyteValue(view.row.memoryBytes)}
+                  <ShareLine share={shareOf(view.row.memoryBytes, totals.memoryTotalBytes)} />
+                </td>
               </tr>
             );
           })}
