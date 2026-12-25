@@ -607,9 +607,9 @@ describe("buildMachineRows project lists", () => {
   });
 
   it("labels an unlinked copy that exists elsewhere a separate project, also on that machine", () => {
-    const identity = (rootPath: string) =>
+    const identity = (rootPath: string, canonicalKey = "github.com/anton-abyzov/easychamp") =>
       ({
-        canonicalKey: "github.com/anton-abyzov/easychamp",
+        canonicalKey,
         locator: {
           source: "git-remote" as const,
           remoteName: "origin",
@@ -627,7 +627,8 @@ describe("buildMachineRows project lists", () => {
       id: "solo-m3",
       title: "easychamp checkout",
       workspaceRoot: "/Users/b/easychamp",
-      repositoryIdentity: identity("/Users/b/easychamp"),
+      // Keys are compared without case, as everywhere a copy is looked for.
+      repositoryIdentity: identity("/Users/b/easychamp", "github.com/anton-abyzov/EasyChamp"),
     };
     const [row] = rowsFor([mine, theirs]);
     const entry = row?.projects.own.find((candidate) => candidate.title === "solo-m4");

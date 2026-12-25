@@ -1,7 +1,5 @@
 import {
   projectDisplayTitle,
-  repositoryGroupingKeyOf,
-  repositoryRelativePathOf,
   type EnvironmentId,
   type LogicalProject,
   type ProjectCoordinatorBinding,
@@ -10,6 +8,7 @@ import {
   type TeamRulesSummary,
 } from "@specweave-studio/contracts";
 import { isScratchProject } from "@specweave-studio/client-runtime/state/projects";
+import { sameRepositoryPlaceKey } from "@specweave-studio/shared/existingCopy";
 import { isAutomatedProject } from "@specweave-studio/shared/projectOrigin";
 import type {
   OrchestratorMcpMachineHardware,
@@ -279,22 +278,12 @@ export function isSharedProject(project: MachineProjectInput): boolean {
   return (project.workspaceSettings?.logicalProject?.members.length ?? 0) > 1;
 }
 
-function repositoryKeyOf(project: MachineProjectInput): string | null {
-  if (!project.repositoryIdentity || project.workspaceRoot === null) return null;
-  const inside = repositoryRelativePathOf(
-    project.workspaceRoot,
-    project.repositoryIdentity.rootPath,
-  );
-  if (inside === null) return null;
-  return `${repositoryGroupingKeyOf(project.repositoryIdentity)}\u0000${inside}`;
-}
-
 /** Unlinked copies of the same repository and place, on other machines. */
 export function unlinkedElsewhereCopies(
   project: MachineProjectInput,
   projects: readonly MachineProjectInput[],
 ): MachineProjectInput[] {
-  const key = repositoryKeyOf(project);
+  const key = sameRepositoryPlaceKey(project);
   if (key === null || isSharedProject(project)) return [];
   const seenMachines = new Set<string>();
   return projects.filter((candidate) => {
@@ -306,7 +295,7 @@ export function unlinkedElsewhereCopies(
         project.workspaceSettings?.logicalProject?.id
     )
       return false;
-    if (repositoryKeyOf(candidate) !== key) return false;
+    if (sameRepositoryPlaceKey(candidate) !== key) return false;
     seenMachines.add(candidate.environmentId);
     return true;
   });

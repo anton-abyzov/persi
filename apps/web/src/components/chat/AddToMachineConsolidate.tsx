@@ -18,6 +18,7 @@ import { waitForProject } from "~/state/entities";
 import {
   applyCopy,
   cancelCopy,
+  clearPendingConsolidation,
   copyApplied,
   type CopyCommands,
   isAbort,
@@ -26,6 +27,7 @@ import {
   unwrap,
   useLinkCommands,
   withoutDivergedTakeTheirs,
+  writePendingConsolidation,
 } from "~/studio/addToMachineCopy";
 import { formatBytes } from "~/studio/folderCopy";
 import { linkSide, recordLinkOutcome } from "~/studio/linkRefusals";
@@ -129,9 +131,11 @@ export function AddToMachineConsolidate(props: {
       status: "review" as const,
       reason: messageOf(cause, "Linking stopped."),
     }));
-    if (outcome.status === "linked")
+    if (outcome.status === "linked") {
+      clearPendingConsolidation(operationId);
       // The menu selects the project next, so it must be in the store first.
       await waitForProject(scopeProjectRef(destination, projectId), 10_000).catch(() => null);
+    }
     // The machine menu says why beside Link after this dialog is closed.
     recordLinkOutcome(
       linkSide({ environmentId: source.environmentId, projectId: source.id }),
@@ -144,6 +148,12 @@ export function AddToMachineConsolidate(props: {
 
   const apply = () =>
     run(async (signal) => {
+      // Stored first: a tab closed after Apply leaves the link to AddToMachineJobRunner.
+      writePendingConsolidation({
+        operationId,
+        source: { environmentId: source.environmentId, projectId: source.id },
+        destinationEnvironmentId: destination,
+      });
       const next = await applyCopy(commands, {
         sourceEnvironmentId: source.environmentId,
         destinationEnvironmentId: destination,
@@ -156,6 +166,8 @@ export function AddToMachineConsolidate(props: {
         ...(signal ? { signal } : {}),
       });
       setCopy(next);
+      if (next.state === "failed" || next.state === "cancelled")
+        clearPendingConsolidation(operationId);
       if (next.state === "applied") props.onApplied();
       if (copyApplied(next) && next.projectId) await linkCopy(next.projectId);
     });
@@ -168,6 +180,7 @@ export function AddToMachineConsolidate(props: {
         operationId,
         reason: "The copy was cancelled before Apply.",
       });
+      clearPendingConsolidation(operationId);
       props.onCancelled();
     });
 
@@ -189,6 +202,7 @@ export function AddToMachineConsolidate(props: {
         setCopy(result.status);
         throw new Error(result.problems.join(" ") || "Undo did not finish.");
       }
+      clearPendingConsolidation(operationId);
       // AC-06: the link was part of this change, so Undo takes it back too. The
       // dialog shows the folder as restored only once both are done.
       if (link?.status === "linked" && copy.projectId) {
@@ -412,6 +426,7 @@ export function AddToMachineConsolidate(props: {
           initialKept="here"
           autoReview
           onLinked={() => {
+            clearPendingConsolidation(operationId);
             setLink({ status: "linked" });
             if (copy.projectId) props.onLinked(copy.projectId);
           }}

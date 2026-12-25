@@ -187,16 +187,18 @@ describe("clone helpers", () => {
 });
 
 describe("findFolderCopies", () => {
-  it("does nothing without a linkable machine", async () => {
+  it("scans nothing without a linkable machine, and names those not asked", async () => {
     const read = vi.fn();
+    const onNotChecked = vi.fn();
     const result = await findFolderCopies({
-      folder,
+      folder: { ...folder, onNotChecked },
       machines: machines.filter((machine) => machine.environmentId !== "m4"),
       projects: [project("old", "sw-easychamp")],
       read,
     });
     expect(result).toEqual([]);
     expect(read).not.toHaveBeenCalled();
+    expect(onNotChecked).toHaveBeenCalledExactlyOnceWith(["Old Mac", "Away"]);
   });
 
   it("skips an empty or unreadable folder without asking other machines", async () => {
@@ -221,8 +223,16 @@ describe("findFolderCopies", () => {
       if ((input as { projectId: string }).projectId === "broken") throw new Error("offline");
       return full;
     });
-    const result = await findFolderCopies({ folder, machines, projects, read });
+    const onNotChecked = vi.fn();
+    const result = await findFolderCopies({
+      folder: { ...folder, onNotChecked },
+      machines,
+      projects,
+      read,
+    });
     expect(result.map((match) => match.candidate.project.id)).toEqual(["sw-easychamp"]);
+    // One project of M4MAX did not answer; the other two could not be asked at all.
+    expect(onNotChecked).toHaveBeenCalledExactlyOnceWith(["M4MAX", "Old Mac", "Away"]);
     expect(read).toHaveBeenCalledWith(id("m3"), { workspaceRoot: folder.workspaceRoot });
     expect(read).toHaveBeenCalledWith(id("m4"), { projectId: "broken" });
   });

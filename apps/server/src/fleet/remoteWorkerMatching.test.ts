@@ -87,6 +87,17 @@ describe("matchRemoteProject", () => {
     expect(result).toEqual({ match: "identity", projectId: "web-there", title: "web-there" });
   });
 
+  it("reads a record without its repository root as that root, for a worker only", () => {
+    const { rootPath: _unknown, ...rootless } = identity("github.com/acme/app", "/b/app");
+    const there = project("rootless", "/b/app", rootless as RepositoryIdentity);
+    const remote = [{ ...there, deletedAt: null }] as unknown as Project[];
+    expect(matchRemoteProject({ local, remote })).toMatchObject({
+      match: "identity",
+      projectId: "rootless",
+    });
+    expect(unlinkedRemoteCopies({ local, remote })).toEqual([]);
+  });
+
   it("groups a fork by its own remote", () => {
     const fork = project(
       "fork",

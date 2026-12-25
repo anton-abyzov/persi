@@ -11,9 +11,11 @@ import type { EnvironmentId, ProjectId } from "@specweave-studio/contracts";
 
 import {
   listAddToMachineJobs,
+  listAllAddToMachineJobs,
   writeAddToMachineJob,
   type AddToMachineJob,
 } from "../studio/addToMachine";
+import { listPendingConsolidations, writePendingConsolidation } from "../studio/addToMachineCopy";
 import { AddToMachineJobRunner } from "./AddToMachineJobRunner";
 
 const state = vi.hoisted(() => ({
@@ -151,13 +153,16 @@ afterEach(async () => {
   root = null;
 });
 
+async function mountRunner() {
+  root = createRoot(document.createElement("div"));
+  await act(async () => root!.render(<AddToMachineJobRunner />));
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+}
 async function run(projectId: string, phase: string, extra: Partial<AddToMachineJob> = {}) {
   writeAddToMachineJob(job(projectId, extra));
   state.projects = [source, destinationProject(projectId)];
   state.clones = [{ projectId, phase }];
-  root = createRoot(document.createElement("div"));
-  await act(async () => root!.render(<AddToMachineJobRunner />));
-  await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+  await mountRunner();
 }
 const calls = (name: string) => state.calls.filter(([entry]) => entry === name).map(([, v]) => v);
 
@@ -181,7 +186,15 @@ it("waits while the clone runs and leaves a failed clone to the composer", async
   expect(listAddToMachineJobs()).toHaveLength(2);
 });
 
-it("copies ignored files into the clone before linking", async () => {
+it.each([
+  { how: "before linking", projectId: "clone-d", extra: {}, links: 1 },
+  {
+    how: "and never links a separate project",
+    projectId: "clone-separate",
+    extra: { link: false as const },
+    links: 0,
+  },
+])("copies ignored files into the clone $how", async ({ projectId, extra, links }) => {
   let applied = false;
   state.handlers.copyOffer = () => ({
     operationId: "op",
@@ -199,7 +212,7 @@ it("copies ignored files into the clone before linking", async () => {
     applied = true;
     return copyStatus("applying");
   };
-  await run("clone-d", "done", { copyIgnored: true });
+  await run(projectId, "done", { copyIgnored: true, ...extra });
   expect(calls("copyStart")).toEqual([
     {
       environmentId: "mini",
@@ -210,8 +223,30 @@ it("copies ignored files into the clone before linking", async () => {
     },
   ]);
   expect(calls("copyApprove")).toHaveLength(1);
-  expect(calls("linkCopyAsWorkers")).toHaveLength(1);
-  expect(listAddToMachineJobs()).toEqual([]);
+  expect(calls("linkCopyAsWorkers")).toHaveLength(links);
+  expect(listAllAddToMachineJobs()).toEqual([]);
+});
+
+it.each([
+  { state: "applied", links: 1 },
+  { state: "cancelled", links: 0 },
+])("settles a consolidation an earlier tab left $state", async ({ state: left, links }) => {
+  writePendingConsolidation({
+    operationId: `op-${left}`,
+    source: { environmentId: env("m4"), projectId: "app" as ProjectId },
+    destinationEnvironmentId: env("mini"),
+  });
+  state.handlers.copyStatus = () => copyStatus(left);
+  state.projects = [source, destinationProject("clone")];
+  state.clones = [];
+  await mountRunner();
+  expect(calls("linkCopyAsWorkers")).toHaveLength(links);
+  if (links)
+    expect(calls("linkCopyAsWorkers")[0]).toMatchObject({
+      kept: { environmentId: "m4", projectId: "app" },
+      joining: { environmentId: "mini", projectId: "clone" },
+    });
+  expect(listPendingConsolidations()).toEqual([]);
 });
 
 it("asks for a review when linking needs one", async () => {

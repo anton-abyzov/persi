@@ -42,6 +42,15 @@ export const RepositoryFingerprintEntry = Schema.Struct({
 });
 export type RepositoryFingerprintEntry = typeof RepositoryFingerprintEntry.Type;
 
+/** The repository a tracked folder sits in, below its root, and where in it. */
+export const EnclosingRepository = Schema.Struct({
+  /** The repository's grouping key in lower case: a fork's own remote first. */
+  repositoryKey: bounded(512),
+  /** Forward-slash path of the folder in that repository; never empty. */
+  place: bounded(1024),
+});
+export type EnclosingRepository = typeof EnclosingRepository.Type;
+
 /** What a folder holds, so copies of one project on two machines can be recognised. */
 export const RepositoryFingerprint = Schema.Struct({
   /** A repository at the root, or a plain folder that only holds repositories. */
@@ -51,6 +60,11 @@ export const RepositoryFingerprint = Schema.Struct({
   skippedLinks: NonNegativeInt,
   /** The scan stopped at its size limit; the list may be incomplete. */
   truncated: Schema.Boolean,
+  /**
+   * Set only for a folder below a repository's root that the repository tracks, such as
+   * `apps/web`. Absent at a root, for any other folder, and from older servers.
+   */
+  within: Schema.optional(EnclosingRepository),
 });
 export type RepositoryFingerprint = typeof RepositoryFingerprint.Type;
 
@@ -69,7 +83,8 @@ export type ProjectFingerprintResult = typeof ProjectFingerprintResult.Type;
 export interface FingerprintComparison {
   /**
    * Both have a root repository with one origin (or, without one, the same checked-out
-   * commit), or both are plain folders sharing one.
+   * commit), or both are the same tracked folder of one repository, or both are plain
+   * folders sharing one.
    */
   readonly rootMatches: boolean;
   /** 0 to 1: how much of the two folders' repositories agree; ranks candidates. */
@@ -88,8 +103,23 @@ const repositoryKey = (entry: RepositoryFingerprintEntry) =>
   entry.originKey ?? `path:${entry.path}`;
 
 /**
+ * Whether two folders inside one repository are at the same place in it. Null when that
+ * does not decide: either side names no repository around it, or they name two of them.
+ */
+const samePlaceWithin = (
+  here: RepositoryFingerprint,
+  there: RepositoryFingerprint,
+): boolean | null =>
+  here.within !== undefined &&
+  there.within !== undefined &&
+  here.within.repositoryKey === there.within.repositoryKey
+    ? here.within.place === there.within.place
+    : null;
+
+/**
  * Compares two folders. Resemblance only ranks and suggests; it never links.
  * A folder holding a subset of the other's repositories still matches at the root.
+ * Two places of one repository never match, whatever repositories they hold.
  */
 export function compareFingerprints(
   here: RepositoryFingerprint,
@@ -111,7 +141,7 @@ export function compareFingerprints(
           thereRoot?.originKey === null &&
           hereRoot.head !== undefined &&
           hereRoot.head === thereRoot.head
-      : samePath.length > 0;
+      : (samePlaceWithin(here, there) ?? samePath.length > 0);
   const union = new Set([...hereKeys.keys(), ...thereKeys.keys()]).size;
   const overlap = union === 0 ? (rootMatches ? 1 : 0) : shared.length / union;
   const placed = shared.length === 0 ? 0 : samePath.length / shared.length;

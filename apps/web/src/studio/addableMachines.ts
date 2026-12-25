@@ -5,12 +5,25 @@
  * @module addableMachines
  */
 import type { EnvironmentProject } from "@specweave-studio/client-runtime/state/shell";
-import { repositoryKeyOf } from "@specweave-studio/shared/existingCopy";
+import { repositoryKeyOf, repositoryPlaceOf } from "@specweave-studio/shared/existingCopy";
 
 import { linkedMachineIds } from "./linkedMachines";
 import { isArchivedMember } from "./projectListVisibility";
 import { isProjectFolder } from "./projectMachineFolders";
 import { hasProjectFolder, machineHoldings } from "./sendToMachine";
+
+/**
+ * The same repository, and not known to be another place in it: `apps/api` there is no copy
+ * of `apps/web` here. Looser than `sameRepositoryPlace`, which a link needs: a record without
+ * its repository root still counts, so its machine is not offered a second copy.
+ */
+function mayBeSameCopy(project: EnvironmentProject, item: EnvironmentProject): boolean {
+  const key = repositoryKeyOf(project);
+  if (key === null || repositoryKeyOf(item) !== key) return false;
+  const here = repositoryPlaceOf(project);
+  const there = repositoryPlaceOf(item);
+  return here === null || there === null || here === there;
+}
 
 /**
  * The folders of this project on other machines: linked to it, or of the same repository.
@@ -22,7 +35,6 @@ export function projectFoldersElsewhere(
 ): Array<EnvironmentProject & { readonly workspaceRoot: string }> {
   // A project with no folder has nothing to copy, so no folders elsewhere count as its copies.
   if (!hasProjectFolder(project)) return [];
-  const repositoryKey = repositoryKeyOf(project);
   const logicalId = project.workspaceSettings?.logicalProject?.id ?? null;
   return projects.filter(
     (item): item is EnvironmentProject & { readonly workspaceRoot: string } =>
@@ -31,7 +43,7 @@ export function projectFoldersElsewhere(
       hasProjectFolder(item) &&
       isProjectFolder(item.workspaceRoot, item.id) &&
       ((logicalId !== null && item.workspaceSettings?.logicalProject?.id === logicalId) ||
-        (repositoryKey !== null && repositoryKeyOf(item) === repositoryKey)),
+        mayBeSameCopy(project, item)),
   );
 }
 

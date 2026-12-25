@@ -6,6 +6,7 @@ import type { EnvironmentProject } from "@specweave-studio/client-runtime/state/
 import type { EnvironmentId, ProjectId } from "@specweave-studio/contracts";
 
 import { readAddToMachineJob } from "../../studio/addToMachine";
+import { listPendingConsolidations } from "../../studio/addToMachineCopy";
 import {
   linkRefusalsForTest as refusalsKept,
   resetLinkRefusalsForTest,
@@ -17,6 +18,7 @@ const state = vi.hoisted(() => ({
   handlers: {} as Record<string, (input: unknown) => unknown>,
   environments: {} as Record<string, unknown>,
   waitForProject: vi.fn(async () => ({})),
+  projects: [] as unknown[],
   /** How the link of a consolidated copy ends; a test replaces it to refuse or throw. */
   link: (async () => ({ status: "linked" })) as () => Promise<unknown>,
   /** This window's access:write on the source, as the session reports it. */
@@ -41,7 +43,24 @@ vi.mock("../../studio/projectLink", () => ({
     return state.link();
   },
 }));
-vi.mock("../studio/ProjectLinkDialog", () => ({ ProjectLinkDialog: () => null }));
+vi.mock("../studio/ProjectLinkDialog", () => ({
+  ProjectLinkDialog: (props: {
+    initialCandidate: { projectId: string };
+    onLinked: () => void;
+    onOpenChange: (open: boolean) => void;
+  }) => (
+    <button
+      type="button"
+      data-link-candidate={props.initialCandidate.projectId}
+      onClick={() => {
+        props.onLinked();
+        props.onOpenChange(false);
+      }}
+    >
+      finish link
+    </button>
+  ),
+}));
 // The destination's tools are checked by their own component (DestinationReadiness.test.tsx).
 vi.mock("../machineTools/DestinationReadiness", () => ({
   DestinationReadiness: ({ environmentId }: { readonly environmentId: string }) => (
@@ -83,7 +102,12 @@ vi.mock("@specweave-studio/client-runtime/state/runtime", () => ({
   squashAtomCommandFailure: (failure: { error: unknown }) => failure.error,
   isAtomCommandInterrupted: () => false,
 }));
-vi.mock("../../state/entities", () => ({ waitForProject: state.waitForProject }));
+vi.mock("../../state/entities", () => ({
+  waitForProject: state.waitForProject,
+  useProjects: () => state.projects,
+  readProjects: () => state.projects,
+  useEnvironmentShellLive: () => true,
+}));
 vi.mock("../../state/environments", () => ({
   useEnvironment: (id: string) => state.environments[id] ?? null,
 }));
@@ -111,6 +135,7 @@ const source = {
   title: "App",
   workspaceRoot: "/Users/me/Projects/app",
   repositoryIdentity: {
+    rootPath: "/Users/me/Projects/app",
     canonicalKey: "github.com/acme/app",
     locator: {
       source: "git-remote",
@@ -147,6 +172,7 @@ const onOpenChange = vi.fn();
 beforeEach(() => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   state.calls = [];
+  state.projects = [];
   state.environments = { m4: machine("M4"), mini: machine("Mini") };
   state.handlers = {
     inspectDestination: () => inspected("missing"),
@@ -365,6 +391,10 @@ async function applyAndLink() {
   state.handlers.copyStatus = () => copyStatus(applied ? "applied" : "previewed");
   state.handlers.copyApprove = () => {
     applied = true;
+    // A tab closed from here on leaves the link to the job runner.
+    expect(listPendingConsolidations()).toEqual([
+      expect.objectContaining({ destinationEnvironmentId: "mini" }),
+    ]);
     return copyStatus("applying");
   };
   await render();
@@ -393,6 +423,7 @@ it("links and consolidates an existing checkout after the copy is applied", asyn
       joining: { environmentId: "mini", projectId: "existing" },
     }),
   ]);
+  expect(listPendingConsolidations()).toEqual([]);
   expect(onAdded).not.toHaveBeenCalled();
   await act(async () => button("Done")!.click());
   expect(onAdded).toHaveBeenCalledWith({ environmentId: "mini", projectId: "existing" });
@@ -466,4 +497,98 @@ it("links and consolidates without sending secrets from a window that may not se
   expect(calls("copyApprove")).toEqual([
     expect.objectContaining({ input: expect.objectContaining({ withoutSecrets: true }) }),
   ]);
+});
+
+/** The same repository, already a project in another folder of the destination. */
+const copyThere = (id: string) => ({
+  ...source,
+  id,
+  environmentId: "mini",
+  workspaceRoot: `/Users/me/work/${id}`,
+  repositoryIdentity: { ...source.repositoryIdentity, rootPath: `/Users/me/work/${id}` },
+});
+
+it("links the copy the machine already has instead of cloning another", async () => {
+  state.projects = [source, copyThere("existing")];
+  await render();
+  expect(text()).toContain("/Users/me/work/existing");
+  expect(button("Clone to Mini")).toBeNull();
+  await act(async () => button("Link it")!.click());
+  const link = document.body.querySelector<HTMLElement>("[data-link-candidate]")!;
+  expect(link.dataset.linkCandidate).toBe("existing");
+  expect(onAdded).not.toHaveBeenCalled();
+  await act(async () => link.click());
+  expect(onAdded).toHaveBeenCalledWith({ environmentId: "mini", projectId: "existing" });
+  expect(calls("startProjectClone")).toEqual([]);
+});
+
+it("asks which of several copies to link", async () => {
+  state.projects = [source, copyThere("one"), copyThere("two")];
+  await render();
+  expect(button("Link it")!.disabled).toBe(true);
+  await act(async () =>
+    document.body.querySelectorAll<HTMLElement>('[data-slot="radio"]')[1]!.click(),
+  );
+  await act(async () => button("Link it")!.click());
+  expect(
+    document.body.querySelector<HTMLElement>("[data-link-candidate]")?.dataset.linkCandidate,
+  ).toBe("two");
+});
+
+it("clones beside a copy only as a separate project, whose job never links", async () => {
+  state.projects = [source, copyThere("existing")];
+  await render();
+  await act(async () => button("Add as a separate project")!.click());
+  await settle();
+  expect(calls("startProjectClone")).toEqual([]);
+  await act(async () => button("Add as a separate project")!.click());
+  expect(calls("startProjectClone")).toHaveLength(1);
+  // Kept only for the secret files.
+  expect(readAddToMachineJob("mini" as EnvironmentId, "project-new" as ProjectId)).toMatchObject({
+    link: false,
+    secrets: [".env"],
+  });
+});
+
+it("shows a copy that appeared after the dialog opened instead of cloning", async () => {
+  state.handlers.checkRemoteAccess = () => {
+    state.projects = [source, copyThere("existing")];
+    return { status: "ok", detail: null };
+  };
+  await render();
+  await act(async () => button("Clone to Mini")!.click());
+  expect(calls("startProjectClone")).toEqual([]);
+  expect(button("Link it")).not.toBeNull();
+});
+
+it("makes no clone it cannot link unless it is a separate project", async () => {
+  state.environments.mini = machine("Mini", { ...capabilities, projectLink: false });
+  await render();
+  expect(text()).toContain("Update Persi on Mini to link projects.");
+  expect(button("Clone to Mini")!.disabled).toBe(true);
+  await act(async () => button("Add as a separate project")!.click());
+  expect(button("Add as a separate project")!.disabled).toBe(false);
+});
+
+it.each([
+  { how: "is refused", error: new Error("No space left."), kept: false },
+  {
+    how: "gets no answer",
+    error: Object.assign(new Error("Mini is not connected."), {
+      _tag: "EnvironmentRpcUnavailableError",
+    }),
+    kept: true,
+  },
+])("stores the link before the clone starts; when the start $how, kept: $kept", async (row) => {
+  const stored = () => readAddToMachineJob("mini" as EnvironmentId, "project-new" as ProjectId);
+  let before: unknown = null;
+  state.handlers.startProjectClone = () => {
+    before = stored();
+    throw row.error;
+  };
+  await render();
+  await act(async () => button("Clone to Mini")!.click());
+  expect(before).not.toBeNull();
+  expect(stored() !== null).toBe(row.kept);
+  expect(onAdded).not.toHaveBeenCalled();
 });

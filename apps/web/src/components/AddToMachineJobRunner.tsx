@@ -1,6 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopeProjectRef } from "@specweave-studio/client-runtime/environment";
-import type { AtomCommandResult } from "@specweave-studio/client-runtime/state/runtime";
+import {
+  squashAtomCommandFailure,
+  type AtomCommandResult,
+} from "@specweave-studio/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@specweave-studio/client-runtime/state/shell";
 import {
   logicalProjectTitle,
@@ -22,7 +25,8 @@ import {
   addToMachineJobKey,
   clearAddToMachineJob,
   cloneUrlsFor,
-  listAddToMachineJobs,
+  copiesListEachOther,
+  listAllAddToMachineJobs,
   type AddToMachineJob,
 } from "~/studio/addToMachine";
 import {
@@ -30,13 +34,17 @@ import {
   addCopySelection,
   applyCopy,
   cancelCopy,
+  clearPendingConsolidation,
   copyApplied,
   type CopyCommands,
+  isCopyError,
   isTransient,
   keepMineDecisions,
+  listPendingConsolidations,
   messageOf,
   notifyAddToMachineJobs,
   offerAndScan,
+  type PendingConsolidation,
   pollCopy,
   readAddToMachineCopy,
   startCopy,
@@ -47,6 +55,7 @@ import {
 } from "~/studio/addToMachineCopy";
 import { useMachineNicknames } from "~/studio/machineNickname";
 import { linkSide, recordLinkFailure, recordLinkOutcome } from "~/studio/linkRefusals";
+import { copySettled } from "~/studio/folderCopy";
 import { linkCopyAsWorkers } from "~/studio/projectLink";
 import { ProjectLinkDialog } from "./studio/ProjectLinkDialog";
 import { toastManager } from "./ui/toast";
@@ -70,13 +79,17 @@ interface LinkReview {
 /**
  * Finishes Run on → Add to another machine after the clone is done: copies the
  * ignored and secret files the user ticked, then links the clone as a worker
- * copy (AC-03, AC-08). Jobs live in localStorage, so a reload resumes them.
+ * copy (AC-03, AC-08). A project added as a separate one gets its files only.
+ * Jobs live in localStorage, so a reload resumes them. It also links a copy into
+ * an existing checkout whose tab closed after Apply and before the link.
  */
 export function AddToMachineJobRunner() {
-  const [jobs, setJobs] = useState(listAddToMachineJobs);
+  const [jobs, setJobs] = useState(listAllAddToMachineJobs);
+  // Read once: a copy started in this page load is linked by its own open dialog.
+  const [consolidations] = useState(listPendingConsolidations);
   const [review, setReview] = useState<LinkReview | null>(null);
   useEffect(() => {
-    const refresh = () => setJobs(listAddToMachineJobs());
+    const refresh = () => setJobs(listAllAddToMachineJobs());
     const onStorage = (event: StorageEvent) => {
       if (event.key === null || event.key.includes("add-to-machine")) refresh();
     };
@@ -109,6 +122,9 @@ export function AddToMachineJobRunner() {
           onReview={setReview}
         />
       ))}
+      {consolidations.map((pending) => (
+        <ConsolidationLink key={pending.operationId} pending={pending} onReview={setReview} />
+      ))}
       {review && (
         <ProjectLinkDialog
           open
@@ -121,6 +137,69 @@ export function AddToMachineJobRunner() {
         />
       )}
     </>
+  );
+}
+
+/** Links one applied copy an earlier page load left unlinked, once both machines are there. */
+function ConsolidationLink({
+  pending,
+  onReview,
+}: {
+  readonly pending: PendingConsolidation;
+  readonly onReview: (review: LinkReview) => void;
+}) {
+  const sourceReady = useEnvironment(pending.source.environmentId)?.serverConfig != null;
+  const destinationReady = useEnvironment(pending.destinationEnvironmentId)?.serverConfig != null;
+  const projects = useProjects();
+  const source = projects.find(
+    (project) =>
+      project.environmentId === pending.source.environmentId &&
+      project.id === pending.source.projectId,
+  );
+  const { environments } = useEnvironments();
+  const names = useMachineNicknames();
+  const commands = useCopyCommands();
+  const linkCommands = useLinkCommands();
+  const latest = useRef({ commands, linkCommands, environments, names, onReview });
+  useEffect(() => {
+    latest.current = { commands, linkCommands, environments, names, onReview };
+  });
+  useEffect(() => {
+    if (!sourceReady || !destinationReady || !source || attempted.has(pending.operationId)) return;
+    attempted.add(pending.operationId);
+    void finishConsolidation(pending, source, latest.current);
+  }, [pending, source, sourceReady, destinationReady]);
+  return null;
+}
+
+async function finishConsolidation(
+  pending: PendingConsolidation,
+  source: EnvironmentProject,
+  context: LinkContext & { readonly commands: CopyCommands },
+): Promise<void> {
+  const { operationId, destinationEnvironmentId: environmentId } = pending;
+  const known = await context.commands.status({ environmentId, input: { operationId } });
+  if (known._tag === "Failure") {
+    // Any other failure is asked again the next time the app opens.
+    if (isCopyError(squashAtomCommandFailure(known), "not_found"))
+      clearPendingConsolidation(operationId);
+    return;
+  }
+  let status = known.value;
+  if (!copySettled(status)) {
+    try {
+      status = await pollCopy(context.commands, environmentId, operationId, {});
+    } catch {
+      return;
+    }
+  }
+  if (!copyApplied(status) || status.projectId === null) {
+    // Never applied, or taken back: there is nothing to link.
+    if (status.state !== "applied") clearPendingConsolidation(operationId);
+    return;
+  }
+  await linkAndReport(source, { environmentId, projectId: status.projectId }, context, () =>
+    clearPendingConsolidation(operationId),
   );
 }
 
@@ -243,7 +322,7 @@ function reportGivenUp(
   job: AddToMachineJob,
   context: Labels,
   reason: string,
-  stage: "never-added" | "added" = "added",
+  stage: "never-added" | "added" | "extras" = "added",
 ): void {
   const source = readProject(scopeProjectRef(job.source.environmentId, job.source.projectId));
   const folder = job.destination.workspaceRoot.split(/[\\/]/).findLast(Boolean);
@@ -253,7 +332,9 @@ function reportGivenUp(
   const headline =
     stage === "never-added"
       ? `${title} was not added to ${destName}`
-      : `${title} was cloned on ${destName} but is not linked`;
+      : stage === "extras"
+        ? `Extra files were not copied to ${destName}`
+        : `${title} was cloned on ${destName} but is not linked`;
   toastManager.add(
     stackedThreadToast({
       type: "warning",
@@ -263,20 +344,23 @@ function reportGivenUp(
   );
 }
 
-interface RunContext {
-  readonly verify: boolean;
-  readonly commands: CopyCommands;
+interface LinkContext {
   readonly linkCommands: ReturnType<typeof useLinkCommands>;
-  readonly inspectDestination: (value: {
-    readonly environmentId: EnvironmentId;
-    readonly input: { readonly path: string; readonly remoteUrl?: string };
-  }) => Promise<AtomCommandResult<SourceControlInspectDestinationResult, unknown>>;
   readonly environments: ReadonlyArray<{
     readonly environmentId: EnvironmentId;
     readonly label: string;
   }>;
   readonly names: ReturnType<typeof useMachineNicknames>;
   readonly onReview: (review: LinkReview) => void;
+}
+
+interface RunContext extends LinkContext {
+  readonly verify: boolean;
+  readonly commands: CopyCommands;
+  readonly inspectDestination: (value: {
+    readonly environmentId: EnvironmentId;
+    readonly input: { readonly path: string; readonly remoteUrl?: string };
+  }) => Promise<AtomCommandResult<SourceControlInspectDestinationResult, unknown>>;
 }
 
 async function runJob(job: AddToMachineJob, context: RunContext): Promise<void> {
@@ -286,7 +370,12 @@ async function runJob(job: AddToMachineJob, context: RunContext): Promise<void> 
   const source = readProject(scopeProjectRef(job.source.environmentId, job.source.projectId));
   if (!source) {
     finish(job);
-    reportGivenUp(job, context, "its source project is no longer on this machine.");
+    reportGivenUp(
+      job,
+      context,
+      "its source project is no longer on this machine.",
+      job.link === false ? "extras" : "added",
+    );
     return;
   }
   const title = logicalProjectTitle(source);
@@ -345,22 +434,47 @@ async function runJob(job: AddToMachineJob, context: RunContext): Promise<void> 
     }
   }
 
-  const destination = {
-    environmentId: job.destination.environmentId,
-    projectId: job.destination.projectId,
-  };
+  // Added as a separate project by choice: its files are there and nothing is linked.
+  if (job.link === false) {
+    finish(job);
+    return;
+  }
+  const { environmentId, projectId } = job.destination;
+  await linkAndReport(source, { environmentId, projectId }, context, () => finish(job));
+}
+
+/**
+ * Links `destination` to `source` and says when it could not. `done` drops the stored
+ * work; a machine that was busy or away keeps it for the next start.
+ */
+async function linkAndReport(
+  source: EnvironmentProject,
+  destination: LinkReview["destination"],
+  context: LinkContext,
+  done: () => void,
+): Promise<void> {
+  const sourceSide = { environmentId: source.environmentId, projectId: source.id };
+  const sourceName = machineLabel(context, source.environmentId);
+  const destName = machineLabel(context, destination.environmentId);
+  const title = logicalProjectTitle(source);
+  const copy = readProject(scopeProjectRef(destination.environmentId, destination.projectId));
+  // Linked before the stored work was dropped, or linked by hand since.
+  if (copy && copiesListEachOther(source, copy)) {
+    done();
+    return;
+  }
   const openReview = () => context.onReview({ source, destination });
   try {
     const outcome = await linkCopyAsWorkers(context.linkCommands, {
-      kept: { environmentId: job.source.environmentId, projectId: job.source.projectId },
+      kept: sourceSide,
       joining: destination,
       keptLabel: sourceName,
       joiningLabel: destName,
       newOperationId: randomUUID,
     });
-    finish(job);
+    done();
     // The machine menu says why beside Link, after this notice is gone.
-    recordLinkOutcome(linkSide(job.source), linkSide(destination), outcome);
+    recordLinkOutcome(linkSide(sourceSide), linkSide(destination), outcome);
     if (outcome.status === "review")
       toastManager.add(
         stackedThreadToast({
@@ -372,11 +486,11 @@ async function runJob(job: AddToMachineJob, context: RunContext): Promise<void> 
       );
   } catch (cause) {
     const transient = isTransient(cause);
-    if (!transient) finish(job);
+    if (!transient) done();
     // A failure that is not tried again is this pair's last word until Link succeeds.
     if (!transient)
       recordLinkFailure(
-        linkSide(job.source),
+        linkSide(sourceSide),
         linkSide(destination),
         messageOf(cause, "Linking stopped."),
       );

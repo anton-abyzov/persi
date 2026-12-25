@@ -6,7 +6,11 @@ import {
   type RepositoryIdentity,
   type SourceControlInspectDestinationResult,
 } from "@specweave-studio/contracts";
-import { alternateFolder, existingCopyOn } from "@specweave-studio/shared/existingCopy";
+import {
+  alternateFolder,
+  existingCopyOn,
+  type ExistingCopy,
+} from "@specweave-studio/shared/existingCopy";
 import { isArchivedMember } from "./projectListVisibility";
 import { isProjectFolder } from "./projectMachineFolders";
 
@@ -104,6 +108,40 @@ export const usableCopy = (
   project.workspaceRoot !== null &&
   isProjectFolder(project.workspaceRoot, project.id) &&
   project.workspaceSettings?.kind !== "personal";
+
+/** A project another machine can link: it has a folder there. */
+export type MachineCopy = EnvironmentProject & { readonly workspaceRoot: string };
+
+/** What `environmentId` already holds of `source`, by the shared rule (`existingCopyOn`). */
+export function copiesOnMachine(input: {
+  readonly source: EnvironmentProject;
+  readonly environmentId: EnvironmentId;
+  readonly projects: ReadonlyArray<EnvironmentProject>;
+}): ExistingCopy<MachineCopy> {
+  const { source, environmentId } = input;
+  if (source.workspaceRoot === null) return { kind: "none" };
+  return existingCopyOn({
+    source: { ...source, workspaceRoot: source.workspaceRoot },
+    candidates: input.projects.filter(
+      (project): project is MachineCopy =>
+        project.environmentId === environmentId &&
+        !(source.environmentId === environmentId && project.id === source.id) &&
+        usableCopy(project),
+    ),
+  });
+}
+
+/** Both copies name one shared project and each lists the other: nothing is left to link. */
+export function copiesListEachOther(a: EnvironmentProject, b: EnvironmentProject): boolean {
+  const first = a.workspaceSettings?.logicalProject;
+  const second = b.workspaceSettings?.logicalProject;
+  if (!first || !second || first.id !== second.id) return false;
+  const lists = (members: typeof first.members, copy: EnvironmentProject) =>
+    members.some(
+      (member) => member.environmentId === copy.environmentId && member.projectId === copy.id,
+    );
+  return lists(first.members, b) && lists(second.members, a);
+}
 
 export interface RunOnMachineGroups {
   /** Machines with a copy of this logical project, the active one included. */
@@ -204,6 +242,8 @@ export interface AddToMachineJob {
   /** Secret-like files the user ticked, relative to the project folder. */
   readonly secrets: ReadonlyArray<string>;
   readonly createdAt: string;
+  /** Added as a separate project: only the extra files are copied, nothing is linked. */
+  readonly link?: false;
 }
 
 const JOB_PREFIX = "studio:add-to-machine:v1:";
@@ -237,7 +277,12 @@ export function readAddToMachineJob(
   }
 }
 
-export function listAddToMachineJobs(): AddToMachineJob[] {
+/** The clones that will be linked to their source; a separate project is not one of them. */
+export const listAddToMachineJobs = (): AddToMachineJob[] =>
+  listAllAddToMachineJobs().filter((job) => job.link !== false);
+
+/** Every stored job, with the separate projects that still wait for their extra files. */
+export function listAllAddToMachineJobs(): AddToMachineJob[] {
   const jobs: AddToMachineJob[] = [];
   try {
     for (let index = 0; index < localStorage.length; index += 1) {

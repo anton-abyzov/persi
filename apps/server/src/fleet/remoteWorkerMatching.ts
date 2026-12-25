@@ -53,10 +53,19 @@ export interface MatchableProject {
   readonly repositoryIdentity?: RepositoryIdentity | null | undefined;
 }
 
-/** Where a project sits inside its repository: "" at the root, null when unknown or folderless. */
-export function repositoryRelativePath(project: MatchableProject): string | null {
-  return repositoryPlaceOf(project);
-}
+/**
+ * `sameRepositoryPlaceKey`, with a project whose record names no repository root read as
+ * that root, so a worker still finds it. For routing only: linking never accepts that.
+ */
+const workerPlaceKey = (project: MatchableProject): string | null =>
+  project.repositoryIdentity &&
+  project.workspaceRoot !== null &&
+  repositoryPlaceOf(project) === null
+    ? sameRepositoryPlaceKey({
+        workspaceRoot: project.workspaceRoot,
+        repositoryIdentity: { ...project.repositoryIdentity, rootPath: project.workspaceRoot },
+      })
+    : sameRepositoryPlaceKey(project);
 
 export type RemoteProjectMatch = OrchestratorMcpMachineProject & {
   /** Why nothing matched, in words an agent can act on. */
@@ -172,14 +181,9 @@ export function matchRemoteProject(input: {
       reason:
         "This project has no repository identity to match by; pass machineProjectId or set the project's worker machine project.",
     };
-  // Looser than `sameRepositoryPlace` on purpose: a worker still finds a project whose
-  // record names no repository root, read as the root. Linking never accepts that.
-  const localPath = repositoryRelativePath(input.local) ?? "";
+  const localPlace = workerPlaceKey(input.local);
   const candidates = input.remote.filter(
-    (project) =>
-      project.workspaceRoot !== null &&
-      repositoryKeyOf(project) === localKey &&
-      (repositoryRelativePath(project) ?? "") === localPath,
+    (project) => localPlace !== null && workerPlaceKey(project) === localPlace,
   );
   if (candidates.length === 1)
     return { match: "identity", projectId: candidates[0]!.id, title: candidates[0]!.title };

@@ -102,6 +102,8 @@ const setup = (
     readonly untracked?: boolean;
     /** The project's folder is a tracked folder below its repository's root. */
     readonly insideRepository?: boolean;
+    /** M1 runs a version from before a folder inside a repository could be linked. */
+    readonly m1CannotLinkFolders?: boolean;
     /** Other projects here, beside the one the tests add. */
     readonly otherProjects?: ReadonlyArray<ReturnType<typeof projectFixture>>;
     readonly notesHere?: ReadonlyArray<string>;
@@ -320,7 +322,12 @@ const setup = (
         }
         // The other machine says it keeps its coordinator when a copy there joins a project.
         if (input.tool === "orchestrator_capabilities")
-          return Effect.succeed({ features: { equalCoordinators: !options.m1CannotLink } });
+          return Effect.succeed({
+            features: {
+              equalCoordinators: !options.m1CannotLink,
+              ...(options.m1CannotLinkFolders ? {} : { linkRepositoryFolders: true }),
+            },
+          });
         if (input.tool === "studio_project_memory_list") {
           const names = options.m1Notes ?? [];
           return Effect.succeed(
@@ -1162,19 +1169,53 @@ describe("add-to-machine helpers", () => {
     });
   });
 
-  it.effect("adds nothing for a folder inside a repository unless it stays separate", () => {
-    const refused = setup({ insideRepository: true, m1Projects: [] });
-    const separate = setup({ insideRepository: true, m1Projects: [] });
+  it.effect("clones the repository for a folder inside it, and links that folder there", () => {
+    const { add, calls, linkCalls } = setup({ insideRepository: true, m1Projects: [] });
+    return Effect.gen(function* () {
+      const result = yield* add({ machine: "M1", projectId });
+      expect(calls.map((entry) => entry.tool)).toEqual([
+        "studio_project_list",
+        "studio_project_clone",
+        "studio_project_create",
+        "studio_project_link_accept",
+      ]);
+      // The clone is the repository; the project there is the folder in it.
+      expect(calls[1]?.arguments).toMatchObject({ destinationPath: "~/Projects" });
+      expect(calls[2]?.arguments).toMatchObject({
+        workspaceRoot: "/home/example/Projects/widgets/widgets",
+      });
+      expect(linkCalls.map((entry) => entry.step)).toEqual(["prepare", "commit"]);
+      expect(result).toMatchObject({ projectId: "remote-widgets", linked: true });
+    });
+  });
+
+  it.effect("changes nothing on either side when an older M1 cannot link such a folder", () => {
+    const older = { insideRepository: true, m1CannotLinkFolders: true } as const;
+    const refused = setup({ ...older, m1Projects: [] });
+    const copyThere = setup({
+      ...older,
+      m1Projects: [
+        {
+          ...m1Widgets("m1-widgets"),
+          repositoryIdentity: { ...forkIdentity, rootPath: "/home/example/Projects" },
+        },
+      ],
+    });
+    const separate = setup({ ...older, m1Projects: [] });
     return Effect.gen(function* () {
       const result = yield* refused.add({ machine: "M1", projectId });
       expect(result).toMatchObject({ code: "invalid_request" });
-      expect(String(result.message)).toContain("separate:true");
+      expect(String(result.message)).toContain("Update Persi on M1");
       expect(refused.calls.map((entry) => entry.tool)).toEqual(["studio_project_list"]);
+      // A copy that is already there is named, and no identity is written here for it.
+      const unlinked = yield* copyThere.add({ machine: "M1", projectId });
+      expect(unlinked).toMatchObject({ code: "project_unavailable_on_machine" });
+      expect(String(unlinked.message)).toContain("Update Persi on M1");
+      expect(copyThere.linkCalls).toEqual([]);
       expect(yield* separate.add({ machine: "M1", projectId, separate: true })).toMatchObject({
         linked: false,
         separate: true,
       });
-      // The clone is the repository; the project there is the folder in it.
       expect(separate.calls.map((entry) => entry.arguments)).toMatchObject([
         { destinationPath: "~/Projects" },
         { workspaceRoot: expect.stringMatching(/\/widgets$/u) },

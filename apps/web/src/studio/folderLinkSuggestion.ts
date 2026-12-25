@@ -60,6 +60,8 @@ export interface FolderToAdd {
   readonly environmentId: EnvironmentId;
   readonly workspaceRoot: string;
   readonly title: string;
+  /** Names the machines that could not be asked about the folder; not called when all were. */
+  readonly onNotChecked?: (machines: ReadonlyArray<string>) => void;
 }
 
 /** Other machines that can take part in a link. */
@@ -242,8 +244,8 @@ export type FingerprintReader = (
 
 /**
  * Fingerprints the folder, then likely copies on other machines, and returns the
- * ones that match at the root. Any failure or slow machine is left out; with no
- * linkable machine it returns at once without scanning.
+ * ones that match at the root. Any failure or slow machine is left out and named to
+ * `folder.onNotChecked`; with no linkable machine it returns at once without scanning.
  */
 export async function findFolderCopies(input: {
   readonly folder: FolderToAdd;
@@ -252,12 +254,31 @@ export async function findFolderCopies(input: {
   readonly read: FingerprintReader;
 }): Promise<FolderCopyMatch[]> {
   const machines = linkableMachines(input.machines, input.folder.environmentId);
-  if (machines.length === 0) return [];
+  const asked = new Set(machines.map((machine) => machine.environmentId));
+  const reportNotChecked = () => {
+    const labels = input.machines
+      .filter(
+        (machine) =>
+          machine.environmentId !== input.folder.environmentId && !asked.has(machine.environmentId),
+      )
+      .map((machine) => machine.label);
+    if (labels.length > 0) input.folder.onNotChecked?.(labels);
+  };
+  if (machines.length === 0) {
+    reportNotChecked();
+    return [];
+  }
   const here = await settleWithin(
     input.read(input.folder.environmentId, { workspaceRoot: input.folder.workspaceRoot }),
     FOLDER_SCAN_TIMEOUT_MS,
   );
-  if (here === null || here.repositories.length === 0) return [];
+  if (here === null) {
+    // Without the folder's own repositories no machine can be compared with it.
+    asked.clear();
+    reportNotChecked();
+    return [];
+  }
+  if (here.repositories.length === 0) return [];
   const targets = folderCopyTargets({
     folder: input.folder,
     fingerprint: here,
@@ -269,8 +290,10 @@ export async function findFolderCopies(input: {
       input.read(project.environmentId, { projectId: project.id }),
       COPY_SCAN_TIMEOUT_MS,
     );
+    if (fingerprint === null) asked.delete(project.environmentId);
     return fingerprint === null ? [] : [{ project, fingerprint }];
   });
+  reportNotChecked();
   return folderCopyMatches({
     folder: input.folder,
     fingerprint: here,

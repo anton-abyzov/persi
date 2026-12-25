@@ -271,6 +271,30 @@ describe("ProjectLink", () => {
     ).toBe("same_machine");
   });
 
+  it("links the same folder of one repository, and refuses another folder of it", async () => {
+    const pairOf = (joiningPlace: string) => {
+      const m4 = machine("m4");
+      const m3 = machine("m3");
+      const kept = m4.addInside("kept", "git@github.com:acme/mono.git", "apps/web");
+      const joining = m3.addInside("joining", "https://github.com/acme/mono.git", joiningPlace);
+      return {
+        m4,
+        m3,
+        kept: { ...m4.member("kept"), workspaceRoot: kept.workspaceRoot },
+        joining: { ...m3.member("joining"), workspaceRoot: joining.workspaceRoot },
+      };
+    };
+    const { committed } = await link(pairOf("apps/web"));
+    expect(committed.logicalProject.members).toHaveLength(2);
+
+    const apart = pairOf("apps/api");
+    const mismatch = await apart.m3.fails(link(apart));
+    expect(mismatch.code).toBe("repository_mismatch");
+    expect(mismatch.message).toContain("apps/api of github.com/acme/mono");
+    expect(mismatch.message).toContain("apps/web of github.com/acme/mono");
+    expect(apart.m3.ownershipModes).toEqual([]);
+  });
+
   it("never previews or links a personal assistant, and returns none of its notes", async () => {
     const pair = legacyPair();
     const household = pair.m3.add(

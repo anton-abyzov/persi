@@ -285,6 +285,9 @@ export const addProjectToMachine = Effect.fn("mcp.addProjectToMachine")(function
     );
   const source = sourceId === undefined ? undefined : yield* readCloneUrl(sourceId);
   const linkedTo = ofUrl === undefined ? {} : { linkedTo: ofUrl.id };
+  // A tracked folder below the repository's root: the clone holds the whole repository,
+  // and the project there is that folder in it.
+  const place = source === undefined ? "" : (repositoryPlaceOf(source.project) ?? "");
   if (source !== undefined && input.linkExisting !== undefined) {
     // Linking a copy with history brings its notes into this project: not the assistant's
     // to do to another project (1687).
@@ -339,6 +342,7 @@ export const addProjectToMachine = Effect.fn("mcp.addProjectToMachine")(function
         sourceId: source.project.id,
         machine,
         copy: existing.copy,
+        place,
         first: { linked: false, problem: existing.problem },
       });
     }
@@ -370,14 +374,11 @@ export const addProjectToMachine = Effect.fn("mcp.addProjectToMachine")(function
       separate,
     });
   const cloneUrl = source?.cloneUrl ?? input.cloneUrl!;
-  // A tracked folder below the repository's root: the clone holds the whole repository,
-  // and the project there is that folder in it.
-  const place = source === undefined ? "" : (repositoryPlaceOf(source.project) ?? "");
-  // A link compares the two folders by the repository at their root, and a folder
-  // inside one has none, so it would be left there unlinked.
-  if (place !== "" && !separate)
+  // An older machine compares two folders only by a repository at their root, and this
+  // one has none, so its copy would be left there unlinked.
+  if (place !== "" && !separate && !(yield* peerLinksRepositoryFolders(remote, machine)))
     return yield* invalid(
-      `This project is the folder ${place} inside a repository, and a copy of such a folder cannot be linked yet. Nothing was added on ${machine.label}. Pass separate:true to clone the repository there and add that folder as a project of its own.`,
+      `${folderLinkNeedsUpdate(machine)} Nothing was added there. This project is the folder ${place} of its repository. Pass separate:true only when the user wants that folder there as a project of its own.`,
     );
   const sourceRoot =
     place === "" ? source?.project.workspaceRoot : source?.project.repositoryIdentity?.rootPath;
@@ -471,7 +472,8 @@ export const addProjectToMachine = Effect.fn("mcp.addProjectToMachine")(function
       machine,
       // Created at the clone, so a copy that came back without a folder is still there.
       copy: { id: created.id, workspaceRoot: created.workspaceRoot ?? cloned.cwd },
-      first: yield* linkCopy({ sourceId: source.project.id, machine, copyId: created.id }),
+      place,
+      first: yield* linkCopy({ sourceId: source.project.id, machine, copyId: created.id, place }),
     });
   const strategy =
     input.branch === undefined
@@ -692,6 +694,7 @@ export const linkExistingCopy = Effect.fn("mcp.addToMachine.linkExistingCopy")(f
     sourceId: project.id,
     machine: input.machine,
     copyId: copy.id,
+    place: repositoryPlaceOf(project) ?? "",
   });
   return (
     outcome.linked
@@ -827,6 +830,7 @@ const linkNamedCopy = Effect.fn("mcp.addToMachine.linkNamedCopy")(function* (inp
       sourceId: project.id,
       machine,
       copy: outcome.copy,
+      place: repositoryPlaceOf(project) ?? "",
       first: { linked: false, problem: outcome.problem },
     });
   const routines = yield* enabledRoutinesOn(machine, copyId);
@@ -873,6 +877,7 @@ const linkedOrFail = Effect.fn("mcp.addToMachine.linkedOrFail")(function* (input
   readonly sourceId: ProjectId;
   readonly machine: OrchestratorMcpMachineRef;
   readonly copy: { readonly id: ProjectId; readonly workspaceRoot: string };
+  readonly place?: string | undefined;
   readonly first: LinkOutcome;
 }) {
   if (input.first.linked) return;
@@ -880,10 +885,32 @@ const linkedOrFail = Effect.fn("mcp.addToMachine.linkedOrFail")(function* (input
     sourceId: input.sourceId,
     machine: input.machine,
     copyId: input.copy.id,
+    place: input.place,
   });
   if (again.linked) return;
   return yield* unlinkedCopyFailure(input.machine, input.copy, again.problem);
 });
+
+const SaysRepositoryFolderLinks = Schema.Struct({
+  features: Schema.Struct({ linkRepositoryFolders: Schema.Literal(true) }),
+});
+/**
+ * Whether `machine` links a folder inside a repository with the same folder there
+ * (`RepositoryFingerprint.within`). One that does not say so is treated as older.
+ */
+const peerLinksRepositoryFolders = (
+  remote: RemoteWorkers.RemoteWorkersShape,
+  machine: OrchestratorMcpMachineRef,
+): Effect.Effect<boolean> =>
+  remote.proxy({ machine, tool: "orchestrator_capabilities", arguments: {} }).pipe(
+    Effect.map((answer) =>
+      Option.isSome(Schema.decodeUnknownOption(SaysRepositoryFolderLinks)(answer)),
+    ),
+    Effect.orElseSucceed(() => false),
+  );
+
+const folderLinkNeedsUpdate = (machine: Pick<OrchestratorMcpMachineRef, "label">) =>
+  `Update Persi on ${machine.label} to link a folder inside a repository.`;
 
 /**
  * Makes the copy on `machine` the same project as the one here, as the app's
@@ -913,6 +940,8 @@ export const linkCopy = Effect.fn("mcp.addToMachine.linkCopy")(function* (input:
   readonly sourceId: ProjectId;
   readonly machine: OrchestratorMcpMachineRef;
   readonly copyId: ProjectId;
+  /** Where the project here sits in its repository; "" or absent at the root. */
+  readonly place?: string | undefined;
 }) {
   const unlinked = (reason: string): LinkOutcome => ({
     linked: false,
@@ -925,6 +954,9 @@ export const linkCopy = Effect.fn("mcp.addToMachine.linkCopy")(function* (input:
   // That machine's accept gives its coordinator up unless it says it keeps it (EC2-04).
   if (!(yield* peerRunsEqualCoordinators(remote, input.machine)))
     return unlinked(`Update Persi on ${input.machine.label} to link projects.`);
+  // Asked before prepare writes an identity here that the older machine would then refuse.
+  if (input.place && !(yield* peerLinksRepositoryFolders(remote, input.machine)))
+    return unlinked(folderLinkNeedsUpdate(input.machine));
   const linked = Effect.gen(function* () {
     const prepared = yield* link.prepare({
       operationId,
