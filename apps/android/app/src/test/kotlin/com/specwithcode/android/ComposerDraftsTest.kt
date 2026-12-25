@@ -117,12 +117,19 @@ class ComposerDraftsTest {
         drafts.update(away) { it.copy(text = "from a removed machine") }
         drafts.flush(null)
         assertEquals("from a removed machine", drafts[away].text, "Machines still loading: everything stays")
-        drafts.flush(emptySet())
-        assertEquals("from a removed machine", drafts[away].text, "An empty list may only mean loading")
         drafts.flush(setOf("env-studio-mac"))
         assertEquals("", drafts[away].text)
         assertEquals("kept", live()[release].text)
         assertEquals("", live()[away].text)
+    }
+
+    /** The account dropped the only computer: callers pass null while loading, so an empty list means none is left. */
+    @Test fun noComputerLeftForgetsEveryDraft() {
+        val drafts = live()
+        drafts.update(release) { it.copy(text = "on a computer the account dropped") }
+        drafts.flush(emptySet())
+        assertEquals("", drafts[release].text)
+        assertFalse(file().exists())
     }
 
     @Test fun carryJoinsTheTextWithABlankLineAndAppendsThePhotos() {

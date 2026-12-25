@@ -250,11 +250,12 @@ class ComposerDrafts(
 
     /**
      * Writes pending text now, as the app leaves the foreground. With [paired] (the machines
-     * known once their list has loaded and is not empty) drafts of other machines are forgotten.
+     * known once their list has loaded; callers pass null while it loads) drafts of other
+     * machines are forgotten, all of them when none is left.
      */
     fun flush(paired: Set<String>? = null) {
         if (!persisting) return
-        if (!paired.isNullOrEmpty()) {
+        if (paired != null) {
             val unpaired = mutable.value.keys.filter { it.environmentId !in paired }
             for (target in unpaired) update(target) { it.cleared() }
         }
