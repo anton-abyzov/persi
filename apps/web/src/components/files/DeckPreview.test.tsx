@@ -35,12 +35,8 @@ vi.mock("~/studio/design", () => ({
   design: { previewDeck: (target: unknown) => ({ previewDeck: target }) },
 }));
 vi.mock("~/state/use-atom-command", () => ({ useAtomCommand: () => state.launch }));
-vi.mock("~/state/server", () => ({
-  serverEnvironment: { configValueAtom: (id: string) => id },
-}));
-vi.mock("@effect/atom-react", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@effect/atom-react")>()),
-  useAtomValue: (id: string) =>
+vi.mock("~/state/presentation", () => ({
+  useServerConfigFacts: (id: string) =>
     id === "deck-host"
       ? {
           availableEditors: state.files.canOpenDefault ? ["file-manager"] : [],

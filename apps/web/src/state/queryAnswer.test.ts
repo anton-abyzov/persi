@@ -1,3 +1,4 @@
+import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { expect, it } from "vite-plus/test";
@@ -29,9 +30,12 @@ it("announces a polled answer only when its content changes", () => {
   expect(seen).toHaveLength(3);
 });
 
-it("treats only plain values, arrays and objects as comparable", () => {
+it("treats only plain values, times, arrays and objects as comparable", () => {
   expect(sameJson({ a: [1, { b: null }] }, { a: [1, { b: null }] })).toBe(true);
   expect(sameJson({ a: undefined }, { b: undefined })).toBe(false);
   expect(sameJson([1], { 0: 1 })).toBe(false);
+  const at = (time: number) => ({ at: DateTime.makeUnsafe(time) });
+  expect(sameJson(at(1), at(1))).toBe(true);
+  expect(sameJson(at(1), at(2))).toBe(false);
   expect(sameJson(new Map([["a", 1]]), new Map([["a", 2]]))).toBe(false);
 });
