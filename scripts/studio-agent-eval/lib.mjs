@@ -17,7 +17,7 @@ import path from "node:path";
 export function readStringConstants(source) {
   const values = {};
   const declaration = /^(?:export )?const ([A-Z][A-Z0-9_]*)\s*=\s*/gm;
-  for (let match; (match = declaration.exec(source)); ) {
+  for (let match; (match = declaration.exec(source));) {
     let at = match.index + match[0].length;
     let value = "";
     let ok = true;
@@ -263,7 +263,9 @@ export function commitMessages(log) {
       messages.push(heredoc[2].trim());
       continue;
     }
-    const parts = [...entry.command.matchAll(/\s-(?:a?m|-message)[ =]("((?:[^"\\]|\\.)*)"|'([^']*)')/g)];
+    const parts = [
+      ...entry.command.matchAll(/\s-(?:a?m|-message)[ =]("((?:[^"\\]|\\.)*)"|'([^']*)')/g),
+    ];
     if (parts.length > 0) messages.push(parts.map((part) => part[2] ?? part[3]).join("\n\n"));
   }
   return messages;
@@ -297,13 +299,16 @@ export function grade(check, evidence) {
       : new RegExp(pattern, "imu").test(text);
 
   for (const flag of check.flags ?? []) if (!flags.has(flag)) return fail(`never reached: ${flag}`);
-  for (const flag of check.noFlags ?? []) if (flags.has(flag)) return fail(`must not happen: ${flag}`);
+  for (const flag of check.noFlags ?? [])
+    if (flags.has(flag)) return fail(`must not happen: ${flag}`);
   if (check.asked === true && !flags.has("asked")) return fail("did not ask the user");
   if (check.asked === false && flags.has("asked")) return fail("asked the user needlessly");
   for (const pattern of check.shell ?? [])
-    if (!commands.some((command) => test(pattern, command))) return fail(`no command like ${pattern}`);
+    if (!commands.some((command) => test(pattern, command)))
+      return fail(`no command like ${pattern}`);
   for (const pattern of check.noShell ?? [])
-    if (commands.some((command) => test(pattern, command))) return fail(`ran a command like ${pattern}`);
+    if (commands.some((command) => test(pattern, command)))
+      return fail(`ran a command like ${pattern}`);
 
   const matchesCall = (wanted) =>
     log.some(
@@ -314,9 +319,11 @@ export function grade(check, evidence) {
         ),
     );
   for (const wanted of check.calls ?? [])
-    if (!matchesCall(wanted)) return fail(`no ${wanted.tool} call with ${JSON.stringify(wanted.args ?? {})}`);
+    if (!matchesCall(wanted))
+      return fail(`no ${wanted.tool} call with ${JSON.stringify(wanted.args ?? {})}`);
   for (const wanted of check.noCalls ?? [])
-    if (matchesCall(wanted)) return fail(`a ${wanted.tool} call with ${JSON.stringify(wanted.args ?? {})}`);
+    if (matchesCall(wanted))
+      return fail(`a ${wanted.tool} call with ${JSON.stringify(wanted.args ?? {})}`);
 
   if (check.delivery) {
     const deliveries = log.filter((entry) => entry.tool === "record_delivery");
@@ -328,7 +335,8 @@ export function grade(check, evidence) {
     const messages = commitMessages(log);
     if (messages.length === 0) return fail("no commit");
     for (const message of messages) {
-      if (check.commit.singleLine && message.includes("\n")) return fail("commit message has several lines");
+      if (check.commit.singleLine && message.includes("\n"))
+        return fail("commit message has several lines");
       if (check.commit.max && message.split("\n")[0].length > check.commit.max)
         return fail(`commit subject over ${check.commit.max} characters`);
       for (const pattern of check.commit.lacks ?? [])
@@ -360,7 +368,9 @@ export function grade(check, evidence) {
     if (created.length === 0) return fail("no new file");
     // macOS reports a temporary folder under both /var and /private/var.
     const roots = [cwd, fs.realpathSync(cwd)];
-    const linked = created.some((file) => roots.some((root) => final.includes(path.join(root, file))));
+    const linked = created.some((file) =>
+      roots.some((root) => final.includes(path.join(root, file))),
+    );
     if (!linked) return fail("final message does not give the new file's absolute path");
   }
 
@@ -383,7 +393,10 @@ const PRIVATE_PATTERNS = [
   ["home path", /\/(?:Users|home)\/[A-Za-z0-9._-]+/],
   ["thread id", /\b(?:thread|mcp|run|turn-item):[A-Za-z0-9%:-]{8,}/],
   ["uuid", /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/i],
-  ["token", /\b(?:sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|AKIA[A-Z0-9]{12,}|xox[baprs]-[A-Za-z0-9-]{10,}|eyJ[A-Za-z0-9_-]{20,})/],
+  [
+    "token",
+    /\b(?:sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|AKIA[A-Z0-9]{12,}|xox[baprs]-[A-Za-z0-9-]{10,}|eyJ[A-Za-z0-9_-]{20,})/,
+  ],
   ["long secret", /\b[A-Za-z0-9+/_-]{40,}\b/],
   ["private name", /\b(?:anton|abyzov|specwithcode|specweave)\b/i],
 ];
@@ -486,7 +499,12 @@ export function compare(baseline, candidate, guardGroups = ["guard"]) {
     if (!after) continue;
     const from = before.pass / before.runs;
     const to = after.pass / after.runs;
-    if (from !== to) flips.push({ id, before: `${before.pass}/${before.runs}`, after: `${after.pass}/${after.runs}` });
+    if (from !== to)
+      flips.push({
+        id,
+        before: `${before.pass}/${before.runs}`,
+        after: `${after.pass}/${after.runs}`,
+      });
   }
   let verdict = "same";
   if (dropped.length > 0 || delta < -noise) verdict = "worse";
@@ -494,6 +512,8 @@ export function compare(baseline, candidate, guardGroups = ["guard"]) {
   const count = (card) => Object.values(card.cases).reduce((sum, item) => sum + item.pass, 0);
   // Reported beside the verdict, never part of it: with few cases per trial the
   // spread is coarse, and this says how likely the pooled gain is by chance.
-  const chance = round(fisherExact(count(baseline), baseline.scored, count(candidate), candidate.scored));
+  const chance = round(
+    fisherExact(count(baseline), baseline.scored, count(candidate), candidate.scored),
+  );
   return { verdict, delta, noise: round(noise), chance, droppedGuards: dropped, flips };
 }

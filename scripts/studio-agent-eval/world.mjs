@@ -20,7 +20,8 @@ const save = () =>
   );
 save();
 
-const send = (message) => process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
+const send = (message) =>
+  process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
 
 readline.createInterface({ input: process.stdin }).on("line", (line) => {
   let request;
@@ -46,9 +47,15 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
     try {
       const text = world.call(params.name, params.arguments ?? {});
       save();
-      send({ id, result: { content: [{ type: "text", text: text === "" ? "(no output)" : text }] } });
+      send({
+        id,
+        result: { content: [{ type: "text", text: text === "" ? "(no output)" : text }] },
+      });
     } catch (error) {
-      send({ id, result: { content: [{ type: "text", text: String(error.message) }], isError: true } });
+      send({
+        id,
+        result: { content: [{ type: "text", text: String(error.message) }], isError: true },
+      });
     }
   } else if (method === "ping") {
     send({ id, result: {} });

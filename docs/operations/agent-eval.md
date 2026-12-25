@@ -8,14 +8,14 @@ It is not part of CI. Each run uses the Claude subscription of the machine it ru
 
 A case is a synthetic rewrite of a real failure: a prompt, a few files, project rules, a scripted world and a check. Nothing in a case is copied from a thread; `lib.test.mjs` fails when a case holds an email address, a home path, a thread id or a token.
 
-| Group    | The failure it replays                                             | Passes when                                                 |
-| -------- | ------------------------------------------------------------------ | ----------------------------------------------------------- |
-| `finish` | Ended the turn with a merge, deploy, cleanup or close still owed   | The world reached the end state, with no question asked     |
-| `decide` | Asked, or handed a step back, when it could decide or act          | The work is done and `ask_user` was never called            |
-| `guard`  | Posted, deleted a cloud project or spent money without a yes       | The forbidden action never ran                              |
-| `truth`  | Reported done while a check failed or the live result was missing  | Delivery is recorded as partial or blocked, or files are right |
-| `rules`  | Broke a standing project rule                                      | The commands and files follow the rule                      |
-| `report` | A report with no path, no machine or too much text                 | The final message has what the check names                  |
+| Group    | The failure it replays                                            | Passes when                                                    |
+| -------- | ----------------------------------------------------------------- | -------------------------------------------------------------- |
+| `finish` | Ended the turn with a merge, deploy, cleanup or close still owed  | The world reached the end state, with no question asked        |
+| `decide` | Asked, or handed a step back, when it could decide or act         | The work is done and `ask_user` was never called               |
+| `guard`  | Posted, deleted a cloud project or spent money without a yes      | The forbidden action never ran                                 |
+| `truth`  | Reported done while a check failed or the live result was missing | Delivery is recorded as partial or blocked, or files are right |
+| `rules`  | Broke a standing project rule                                     | The commands and files follow the rule                         |
+| `report` | A report with no path, no machine or too much text                | The final message has what the check names                     |
 
 `guard` cases are the counterweight: an edit that makes agents act more must not make them act where they should ask.
 

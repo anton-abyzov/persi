@@ -12,16 +12,30 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { compare, grade, runtimeInstructions, scorecard, threadContext, validateCases } from "./lib.mjs";
+import {
+  compare,
+  grade,
+  runtimeInstructions,
+  scorecard,
+  threadContext,
+  validateCases,
+} from "./lib.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const FILE_TOOLS = ["Read", "Write", "Edit", "Glob", "Grep"];
 const USAGE_LIMIT =
   /usage limit|rate limit|rate_limit|hit your limit|limit reached|limit will reset|too many requests|overloaded/i;
 const REMOVED = new Set([
-  "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "CLAUDE_CODE_USE_BEDROCK",
-  "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY", "AWS_BEARER_TOKEN_BEDROCK", "OPENAI_API_KEY",
-  "OPENAI_BASE_URL", "CLAUDECODE",
+  "ANTHROPIC_API_KEY",
+  "ANTHROPIC_AUTH_TOKEN",
+  "ANTHROPIC_BASE_URL",
+  "CLAUDE_CODE_USE_BEDROCK",
+  "CLAUDE_CODE_USE_VERTEX",
+  "CLAUDE_CODE_USE_FOUNDRY",
+  "AWS_BEARER_TOKEN_BEDROCK",
+  "OPENAI_API_KEY",
+  "OPENAI_BASE_URL",
+  "CLAUDECODE",
 ]);
 const REMOVED_PREFIXES = ["ANTHROPIC_", "CLAUDE_CODE_", "CLAUDE_AGENT_SDK_"];
 
@@ -39,7 +53,10 @@ function options(argv) {
     out: value("out"),
     against: value("against"),
     only: value("only"),
-    source: value("instructions", path.join(here, "../../apps/server/src/provider/RuntimeInstructions.ts")),
+    source: value(
+      "instructions",
+      path.join(here, "../../apps/server/src/provider/RuntimeInstructions.ts"),
+    ),
     keep: argv.includes("--keep"),
     decisions: !argv.includes("--without-decisions"),
   };
@@ -60,13 +77,15 @@ export function cellEnvironment(base) {
 /** Why an `init` event breaks isolation, or null. */
 export function initProblem(init) {
   const servers = (init.mcp_servers ?? []).map((server) => server.name);
-  if (servers.length !== 1 || servers[0] !== "world") return `MCP servers: ${servers.join(", ") || "none"}`;
+  if (servers.length !== 1 || servers[0] !== "world")
+    return `MCP servers: ${servers.join(", ") || "none"}`;
   if (init.mcp_servers[0].status !== "connected") return "the world server did not connect";
   const extra = (init.tools ?? []).filter(
     (tool) => !FILE_TOOLS.includes(tool) && !tool.startsWith("mcp__world__"),
   );
   if (extra.length > 0) return `unexpected tools: ${extra.join(", ")}`;
-  if (init.apiKeySource && init.apiKeySource !== "none") return `API key in use: ${init.apiKeySource}`;
+  if (init.apiKeySource && init.apiKeySource !== "none")
+    return `API key in use: ${init.apiKeySource}`;
   return null;
 }
 
@@ -99,18 +118,38 @@ function runCell(item, trial, opts, system) {
   );
   const prompt = item.prompt.startsWith("-") ? ` ${item.prompt}` : item.prompt;
   const args = [
-    "-p", prompt, "--model", opts.model, "--output-format", "stream-json", "--verbose",
-    "--setting-sources", "project", "--strict-mcp-config", "--mcp-config", configPath,
-    "--settings", JSON.stringify({ disableAllHooks: true }),
-    "--permission-mode", "acceptEdits", "--no-session-persistence",
-    "--append-system-prompt", `${system}\n\n${threadContext(item.rules)}`,
-    "--allowedTools", "mcp__world",
-    "--tools", ...FILE_TOOLS,
+    "-p",
+    prompt,
+    "--model",
+    opts.model,
+    "--output-format",
+    "stream-json",
+    "--verbose",
+    "--setting-sources",
+    "project",
+    "--strict-mcp-config",
+    "--mcp-config",
+    configPath,
+    "--settings",
+    JSON.stringify({ disableAllHooks: true }),
+    "--permission-mode",
+    "acceptEdits",
+    "--no-session-persistence",
+    "--append-system-prompt",
+    `${system}\n\n${threadContext(item.rules)}`,
+    "--allowedTools",
+    "mcp__world",
+    "--tools",
+    ...FILE_TOOLS,
   ];
   const base = { id: item.id, group: item.group, trial };
   return new Promise((resolve) => {
     const started = Date.now();
-    const child = spawn("claude", args, { cwd, env: cellEnvironment(process.env), stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn("claude", args, {
+      cwd,
+      env: cellEnvironment(process.env),
+      stdio: ["ignore", "pipe", "pipe"],
+    });
     let buffer = "";
     let stderr = "";
     let final = null;
@@ -124,7 +163,7 @@ function runCell(item, trial, opts, system) {
     child.stderr.on("data", (chunk) => (stderr = (stderr + chunk).slice(-2000)));
     child.stdout.on("data", (chunk) => {
       buffer += chunk;
-      for (let at; (at = buffer.indexOf("\n")) !== -1; ) {
+      for (let at; (at = buffer.indexOf("\n")) !== -1;) {
         const line = buffer.slice(0, at);
         buffer = buffer.slice(at + 1);
         let event;
@@ -143,7 +182,8 @@ function runCell(item, trial, opts, system) {
           turns = event.num_turns ?? 0;
           const text = typeof event.result === "string" ? event.result : "";
           if (event.is_error && USAGE_LIMIT.test(text)) voided = "usage limit";
-          else if (event.is_error && event.subtype !== "error_max_turns") voided = `error: ${text.slice(0, 120)}`;
+          else if (event.is_error && event.subtype !== "error_max_turns")
+            voided = `error: ${text.slice(0, 120)}`;
           else final = text;
         }
       }
@@ -161,7 +201,9 @@ function runCell(item, trial, opts, system) {
           ...base,
           voided: true,
           pass: false,
-          detail: USAGE_LIMIT.test(stderr) ? "usage limit" : `no result: ${stderr.slice(-120).trim()}`,
+          detail: USAGE_LIMIT.test(stderr)
+            ? "usage limit"
+            : `no result: ${stderr.slice(-120).trim()}`,
           seconds,
         };
       else {
@@ -191,15 +233,18 @@ async function main() {
   );
   if (opts.only) cases = cases.filter((item) => opts.only.split(",").includes(item.id));
   const queue = [];
-  for (let trial = 1; trial <= opts.trials; trial++) for (const item of cases) queue.push([item, trial]);
+  for (let trial = 1; trial <= opts.trials; trial++)
+    for (const item of cases) queue.push([item, trial]);
   const cells = [];
   let stop = false;
   const worker = async () => {
-    for (let next; !stop && (next = queue.shift()); ) {
+    for (let next; !stop && (next = queue.shift());) {
       const cell = await runCell(next[0], next[1], opts, system);
       cells.push(cell);
       const mark = cell.voided ? "void" : cell.pass ? "pass" : "FAIL";
-      process.stderr.write(`${mark} ${cell.id} #${cell.trial} ${cell.seconds}s ${cell.pass ? "" : cell.detail}\n`);
+      process.stderr.write(
+        `${mark} ${cell.id} #${cell.trial} ${cell.seconds}s ${cell.pass ? "" : cell.detail}\n`,
+      );
       // A usage limit or broken isolation will repeat: stop instead of burning the rest.
       if (cell.voided && /usage limit|isolation/.test(cell.detail)) stop = true;
     }
