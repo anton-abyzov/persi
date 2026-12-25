@@ -12,7 +12,7 @@ import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Scope from "effect/Scope";
-import { vi } from "vitest";
+import { vi } from "vite-plus/test";
 
 import * as LinkedMemoryHistory from "./LinkedMemoryHistory.ts";
 import { alpha, beta, LOGICAL_ID, machine, members, pass } from "./LinkedMemorySync.testkit.ts";
@@ -68,6 +68,8 @@ it.effect("reuses a digest only while notes, exclusions and tombstones agree", (
       const hidden = yield* digest;
       assert.isFalse(hidden.truncated);
       assert.strictEqual(hidden.digest, (yield* a.exported).digest);
+      Object.assign(a.project.workspaceSettings!, { localOnlyMemoryFiles: ["other.md"] });
+      assert.deepStrictEqual(yield* digest, changed);
       Object.assign(a.project.workspaceSettings!, { localOnlyMemoryFiles: [] });
       assert.deepStrictEqual(yield* digest, changed);
 

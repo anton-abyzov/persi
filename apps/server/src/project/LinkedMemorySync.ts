@@ -132,6 +132,12 @@ const memoryDigest = (
     ]),
   );
 
+// Match the ordered pairs returned by readMemoryRevisions. Build this from
+// the same rows as the digest, never a second read that could race a write.
+const encodeRevisions = Schema.encodeEffect(
+  Schema.fromJsonString(Schema.Array(Schema.Tuple([Schema.String, Schema.Int]))),
+);
+
 const make = Effect.gen(function* () {
   const projects = yield* ProjectService.ProjectService;
   const admission = yield* ProjectAdmission.ProjectAdmission;
@@ -290,7 +296,7 @@ const make = Effect.gen(function* () {
     MemoryHistoryState,
     {
       projectId: ProjectId;
-      exclusions: string;
+      exclusions: ReadonlySet<string>;
       revisions: string;
       digest: string;
       truncated: boolean;
@@ -318,9 +324,12 @@ const make = Effect.gen(function* () {
         ...(label ? { machineLabel: label.slice(0, 200) } : {}),
       };
       const state = yield* histories.read(project.id).pipe(Effect.mapError(storageFailed));
-      const exclusions = JSON.stringify([...localOnly]);
       const known = input.digestOnly ? digests.get(state) : undefined;
-      if (known?.projectId === project.id && known.exclusions === exclusions) {
+      if (
+        known?.projectId === project.id &&
+        known.exclusions.size === localOnly.size &&
+        localOnly.isSubsetOf(known.exclusions)
+      ) {
         const revisions = yield* workspace
           .readMemoryRevisions(project.id)
           .pipe(Effect.mapError(storageFailed));
@@ -352,13 +361,17 @@ const make = Effect.gen(function* () {
       if (input.digestOnly) {
         const truncated = local.files.size > 0;
         if (!local.saveFailed && state !== emptyMemoryHistory) {
-          digests.set(state, {
-            projectId: project.id,
-            exclusions,
-            revisions: JSON.stringify(local.rows.map(({ name, revision }) => [name, revision])),
-            digest: header.digest,
-            truncated,
-          });
+          const revisions = yield* encodeRevisions(
+            local.rows.map(({ name, revision }) => [name, revision] as const),
+          ).pipe(Effect.option);
+          if (Option.isSome(revisions))
+            digests.set(state, {
+              projectId: project.id,
+              exclusions: localOnly,
+              revisions: revisions.value,
+              digest: header.digest,
+              truncated,
+            });
         }
         return { ...header, files: [], tombstones: [], truncated };
       }
