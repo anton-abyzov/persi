@@ -204,6 +204,12 @@ describe("OpenCode 1.x lowering notice", () => {
       readonly children?: Readonly<Record<string, ReadonlyArray<Session>>>;
       readonly narrowed?: Array<readonly [string, ReturnType<typeof rules>]>;
       readonly listed?: Array<string>;
+      readonly listFails?: boolean;
+      readonly narrowFails?: ReadonlyArray<string>;
+      readonly messages?: Readonly<
+        Record<string, ReadonlyArray<{ readonly parts: ReadonlyArray<unknown> }>>
+      >;
+      readonly messagesFail?: boolean;
     } = {},
   ) =>
     makeOpenCodeSessionLowering({
@@ -211,12 +217,23 @@ describe("OpenCode 1.x lowering notice", () => {
       rulesFor: openCodePermissionRules,
       abortSessionTree,
       listChildren: (sessionId: string) =>
-        Effect.sync(() => {
+        Effect.suspend(() => {
           tree.listed?.push(sessionId);
-          return tree.children?.[sessionId] ?? [];
+          return tree.listFails === true
+            ? Effect.fail("session.children 502")
+            : Effect.succeed(tree.children?.[sessionId] ?? []);
         }),
       narrowSession: (sessionId: string, permission: ReturnType<typeof rules>) =>
-        Effect.sync(() => void tree.narrowed?.push([sessionId, permission])),
+        Effect.suspend(() => {
+          tree.narrowed?.push([sessionId, permission]);
+          return tree.narrowFails?.includes(sessionId) === true
+            ? Effect.fail("session.update 502")
+            : Effect.void;
+        }),
+      listMessages: (sessionId: string) =>
+        tree.messagesFail === true
+          ? Effect.fail("session.messages 502")
+          : Effect.succeed(tree.messages?.[sessionId] ?? []),
       isNotFound: (cause) => cause === "404",
       turnItemId: ({ nativeItemId }) => TurnItemId.make(nativeItemId),
       itemOrdinal: () => 0,
@@ -464,7 +481,9 @@ describe("OpenCode 1.x lowering notice", () => {
         narrowed,
         children: { ses_root: [{ id: "ses_full_child", permission: rules("full-access") }] },
       });
-      assert.isTrue(Exit.isSuccess(yield* keptRoot(lowering)));
+      // The resume is refused, so it is never marked loaded: the turn starts
+      // a new session and the old one is checked again (round 7, finding 2).
+      assert.isTrue(Exit.isFailure(yield* keptRoot(lowering)));
       assert.equal(
         message(lowering.takeNotice(turn, "ses_root")),
         "Background tasks that held wider permissions than Supervised could not be stopped and may still be running.",
@@ -499,6 +518,80 @@ describe("OpenCode 1.x lowering notice", () => {
         }),
       });
       assert.deepEqual(full, []);
+    }),
+  );
+  const fullChildren = {
+    ses_root: [
+      { id: "ses_child_1", permission: rules("full-access") },
+      { id: "ses_child_2", permission: rules("full-access") },
+    ],
+  };
+
+  it.effect("tries to stop every wider Task child when one stop fails", () =>
+    Effect.gen(function* () {
+      const aborted: Array<string> = [];
+      const narrowed: Array<readonly [string, ReturnType<typeof rules>]> = [];
+      const lowering = make(
+        (rootId) =>
+          Effect.suspend(() => {
+            aborted.push(rootId);
+            return rootId === "ses_child_1" ? Effect.fail("session.abort 500") : Effect.void;
+          }),
+        { children: fullChildren, narrowed },
+      );
+      assert.isTrue(Exit.isFailure(yield* keptRoot(lowering)));
+      assert.sameMembers(aborted, ["ses_child_1", "ses_child_2"]);
+      // Nothing is narrowed while one of them may still run.
+      assert.deepEqual(narrowed, []);
+    }),
+  );
+
+  it.effect("refuses a kept root whose Task children could not be listed, after a retry", () =>
+    Effect.gen(function* () {
+      const listed: Array<string> = [];
+      const lowering = make(() => Effect.void, { listFails: true, listed });
+      const exit = yield* keptRoot(lowering);
+      assert.isTrue(Exit.isFailure(exit));
+      assert.deepEqual(listed, ["ses_root", "ses_root"]);
+      assert.include(
+        message(lowering.takeNotice(turn, "ses_new")),
+        "could not check this session's background tasks",
+      );
+    }),
+  );
+
+  it.effect("narrows every stopped Task child when one narrow fails, and refuses", () =>
+    Effect.gen(function* () {
+      const narrowed: Array<readonly [string, ReturnType<typeof rules>]> = [];
+      const lowering = make(() => Effect.void, {
+        children: fullChildren,
+        narrowed,
+        narrowFails: ["ses_child_1"],
+      });
+      assert.isTrue(Exit.isFailure(yield* keptRoot(lowering)));
+      assert.sameMembers(
+        narrowed.map(([id]) => id),
+        ["ses_child_1", "ses_child_2"],
+      );
+    }),
+  );
+
+  it.effect("remembers the rules it narrowed a child to, for a server that omits them", () =>
+    Effect.gen(function* () {
+      // Round 7, finding 5: without the record each check stops it again.
+      const aborted: Array<string> = [];
+      const lowering = make((rootId) => Effect.sync(() => void aborted.push(rootId)), {
+        children: { ses_root: [{ id: "ses_child_1" }] },
+      });
+      lowering.remember("ses_root", rules("approval-required"));
+      const check = lowering.refuseWiderSession({
+        providerThreadId,
+        session: { id: "ses_root" },
+        runtimePolicy: supervisedPolicy,
+      });
+      yield* check;
+      yield* check;
+      assert.deepEqual(aborted, ["ses_child_1"]);
     }),
   );
 });

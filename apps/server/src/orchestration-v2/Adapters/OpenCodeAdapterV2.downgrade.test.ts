@@ -30,6 +30,8 @@ import {
   openCodeChildPermissionRules,
   openCodePermissionRules,
 } from "./OpenCodeAdapterV2.ts";
+import { openCodeRuleAction, openCodeRulesWider } from "./OpenCodePermissionEval.ts";
+import { openCodeConfigPermission } from "./OpenCodeTaskRules.ts";
 
 type Rules = ReturnType<typeof openCodePermissionRules>;
 type Mode = ProviderAdapterV2RuntimePolicy["runtimeMode"];
@@ -62,6 +64,63 @@ describe("OpenCode Task child after a thread is lowered", () => {
     const deny = { permission: "external_directory", pattern: "*", action: "deny" } as const;
     const child = openCodeChildPermissionRules(policy("full-access"), [deny]);
     assert.equal(action(child, "external_directory"), "deny");
+  });
+
+  // A task_id resume keeps the child's stored rules, and session.update
+  // appends: what the adapter wrote in a wider mode must not end up after the
+  // parent's current rules (2026 round 7, finding 1).
+  for (const [name, parent] of [
+    [
+      "read-only",
+      policy("full-access", { approvalPolicy: "never", sandboxPolicy: { type: "readOnly" } }),
+    ],
+    [
+      "advisor",
+      policy("full-access", {
+        approvalPolicy: "never",
+        sandboxPolicy: { type: "readOnly", access: { type: "fullAccess" }, networkAccess: false },
+      }),
+    ],
+    [
+      "workspace-write",
+      policy("approval-required", {
+        approvalPolicy: "never",
+        sandboxPolicy: { type: "workspaceWrite", writableRoots: [], networkAccess: false },
+      }),
+    ],
+    ["Supervised", policy("approval-required")],
+  ] as const) {
+    it(`leaves a narrowed Full access child no wider than a ${name} parent`, () => {
+      const parentRules = openCodePermissionRules(parent);
+      const stored = [
+        { permission: "task", pattern: "*", action: "deny" } as const,
+        ...openCodePermissionRules(policy("full-access")),
+        { permission: "edit", pattern: "*", action: "allow" } as const,
+        ...parentRules,
+      ];
+      const child = openCodeChildPermissionRules(parent, stored);
+      assert.isFalse(openCodeRulesWider(child, parentRules));
+      for (const [permission, input] of [
+        ["bash", "npm test"],
+        ["edit", "src/index.ts"],
+        ["read", ".env"],
+      ] as const)
+        assert.equal(
+          openCodeRuleAction(child, permission, input),
+          openCodeRuleAction(parentRules, permission, input),
+          `${permission} ${input}`,
+        );
+      assert.equal(openCodeRuleAction(child, "task", "general"), "deny");
+    });
+  }
+
+  it("asks for bash in a Full access child resumed under a Supervised parent", () => {
+    const stored = [
+      { permission: "task", pattern: "*", action: "deny" } as const,
+      ...openCodePermissionRules(policy("full-access")),
+    ];
+    const child = openCodeChildPermissionRules(policy("approval-required"), stored);
+    assert.equal(openCodeRuleAction(child, "bash", "rm -rf /"), "ask");
   });
 });
 
@@ -103,6 +162,19 @@ const openLowering = Effect.fn("openLowering")(function* (input: {
       : { permission: sessions.get(id) }),
   });
   const client = {
+    // One agent on the server's config: Task children stay within the turn's rules.
+    app: {
+      agents: async () => ({
+        data: [
+          {
+            name: "general",
+            mode: "subagent",
+            permission: openCodeConfigPermission(openCodePermissionRules(input.turnPolicy))?.rules,
+            options: {},
+          },
+        ],
+      }),
+    },
     event: {
       subscribe: async (_input: unknown, options?: { readonly signal?: AbortSignal }) => ({
         stream: {
@@ -175,7 +247,9 @@ const openLowering = Effect.fn("openLowering")(function* (input: {
     settings: SETTINGS,
     environment: {},
     runtime: {
-      connectToOpenCodeServer: () => Effect.succeed({ url: "http://test.invalid", external: true }),
+      // A server the adapter starts, so its config carries the mode's rules.
+      connectToOpenCodeServer: () =>
+        Effect.succeed({ url: "http://test.invalid", external: false, exitCode: null }),
       createOpenCodeSdkClient: () => client,
     } as unknown as OpenCodeRuntimeShape,
     idAllocator,

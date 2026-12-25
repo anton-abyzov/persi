@@ -89,6 +89,7 @@ import { makeSubagentChildThread, subagentThreadTitle } from "../SubagentProject
 import { openCodeToolTurnItem } from "./OpenCodeToolItems.ts";
 import { makeOpenCodeSessionGrants } from "./OpenCodeSessionGrants.ts";
 import * as SessionMode from "./OpenCodeSessionMode.ts";
+import * as TaskRules from "./OpenCodeTaskRules.ts";
 
 export { openCodeToolProjectionKind } from "./OpenCodeToolItems.ts";
 
@@ -750,41 +751,16 @@ export function openCodePermissionRules(
   return rules;
 }
 
-function permissionRuleEquals(
-  left: PermissionRuleset[number],
-  right: PermissionRuleset[number],
-): boolean {
-  return (
-    left.permission === right.permission &&
-    left.pattern === right.pattern &&
-    left.action === right.action
-  );
-}
-
 /**
- * OpenCode task sessions inherit only the parent's deny/external-directory
- * rules and then add agent-specific restrictions such as disabling nested
- * tasks. Install the complete parent policy while retaining only rules that
- * were added specifically for the selected child agent.
+ * A Task child's rules: the parent's (OpenCode copies only its denies and
+ * external_directory rules), then the child's own denies; its stored allows
+ * and asks may be from a wider mode (`openCodeTaskChildRules`).
  */
-export function openCodeChildPermissionRules(
+export const openCodeChildPermissionRules = (
   runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy,
   nativeChildRules: PermissionRuleset,
-): PermissionRuleset {
-  const parentRules = openCodePermissionRules(runtimePolicy);
-  const inheritedRules = parentRules.filter(
-    (rule) => rule.permission === "external_directory" || rule.action === "deny",
-  );
-  // An external_directory allow comes only from the current parent rules: a
-  // child session copies its parent's, which may be from an earlier, wider
-  // mode. The child's own asks and denies are kept.
-  const childSpecificRules = nativeChildRules.filter(
-    (childRule) =>
-      (childRule.permission !== "external_directory" || childRule.action !== "allow") &&
-      !inheritedRules.some((inheritedRule) => permissionRuleEquals(childRule, inheritedRule)),
-  );
-  return [...parentRules, ...childSpecificRules];
-}
+  parentRules = openCodePermissionRules(runtimePolicy),
+): PermissionRuleset => TaskRules.openCodeTaskChildRules(parentRules, nativeChildRules);
 
 /**
  * OpenCode's fork/revert boundary is exclusive. To retain the selected app
@@ -998,6 +974,18 @@ export function makeOpenCodeAdapterV2(
       function* (input: ProviderAdapter.ProviderAdapterV2OpenSessionInput) {
         const scope = yield* Effect.scope;
         const cwd = input.runtimePolicy.cwd ?? serverConfig.cwd;
+        // A started server's config carries the mode's rules: its Task children run on them.
+        const environment = TaskRules.openCodeRuntimeEnvironment(
+          withManualWorktreeGuard(
+            withSpecweaveAgentEnvironment(
+              options.environment,
+              { threadId: input.threadId, tool: "opencode" },
+              input.runtimePolicy.repositoryGitHub?.token,
+            ),
+            input.runtimePolicy.manualWorktreesBlocked,
+          ),
+          openCodePermissionRules(input.runtimePolicy),
+        );
         const connection = yield* runtime
           .connectToOpenCodeServer({
             binaryPath: options.settings.binaryPath,
@@ -1006,17 +994,7 @@ export function makeOpenCodeAdapterV2(
             ...(options.settings.serverPassword
               ? { serverPassword: options.settings.serverPassword }
               : {}),
-            environment: withManualWorktreeGuard(
-              withSpecweaveAgentEnvironment(
-                options.environment,
-                {
-                  threadId: input.threadId,
-                  tool: "opencode",
-                },
-                input.runtimePolicy.repositoryGitHub?.token,
-              ),
-              input.runtimePolicy.manualWorktreesBlocked,
-            ),
+            environment,
           })
           .pipe(Effect.provideService(CurrentProviderProcessOwner, { threadId: input.threadId }));
         // The connection carries the password it resolved: the settings value, or
@@ -1029,6 +1007,11 @@ export function makeOpenCodeAdapterV2(
             : {}),
         });
 
+        const rulesFor = yield* TaskRules.openCodeServerTurnRules(
+          client,
+          connection,
+          openCodePermissionRules,
+        );
         const mcpSession = McpProviderSession.readMcpProviderSession(input.threadId);
         const hasStudioMcp =
           mcpSession !== undefined &&
@@ -1172,11 +1155,15 @@ export function makeOpenCodeAdapterV2(
 
         const lowering = SessionMode.makeOpenCodeSessionLowering({
           driver: OPENCODE_PROVIDER,
-          rulesFor: openCodePermissionRules,
+          rulesFor,
           abortSessionTree: (rootId) => abortDescendants(rootId, true),
           listChildren: (sessionID) =>
             sdkCall("session.children", { sessionID }, (signal) =>
               client.session.children({ sessionID }, { signal }),
+            ).pipe(Effect.map((response) => response.data ?? [])),
+          listMessages: (sessionID) =>
+            sdkCall("session.messages", { sessionID }, () =>
+              client.session.messages({ sessionID }),
             ).pipe(Effect.map((response) => response.data ?? [])),
           narrowSession: (sessionID, permission) =>
             sdkCall("session.update", { sessionID, permission }, () =>
@@ -1495,16 +1482,20 @@ export function makeOpenCodeAdapterV2(
             const childPermission = openCodeChildPermissionRules(
               turn.runtimePolicy,
               nativeChildSession.permission ?? [],
+              rulesFor(turn.runtimePolicy),
             );
-            yield* sdkCall(
-              "session.update",
-              { sessionID: childSessionId, permission: childPermission },
-              () =>
-                client.session.update({
-                  sessionID: childSessionId,
-                  permission: childPermission,
-                }),
-            );
+            // Written only on this thread's own child (not one named by forked history).
+            yield* lowering.taskChild({
+              providerThreadId: state.providerThread.id,
+              rootId: state.nativeSessionId,
+              related: relatedSessionOwners.get(nativeChildSession.parentID ?? "") === state,
+              child: nativeChildSession,
+              childRules: childPermission,
+              runtimePolicy: turn.runtimePolicy,
+              write: sdkCall("session.update", { sessionID: childSessionId }, () =>
+                client.session.update({ sessionID: childSessionId, permission: childPermission }),
+              ),
+            });
             threads.set(childSessionId, {
               nativeSessionId: childSessionId,
               providerThread: childProviderThread,
@@ -2114,7 +2105,7 @@ export function makeOpenCodeAdapterV2(
             const state = yield* resolveSessionOwner(sessionId);
             const owner = state === undefined ? undefined : topLevelRequestOwner(state);
             if (owner === undefined) return false;
-            if (request.type === "permission")
+            if (request.type === "permission" && !lowering.isForeign(sessionId))
               if (yield* grants.answer(owner.state.nativeSessionId, request.value, nativeRequestId))
                 return true;
             yield* emitRuntimeRequest(owner, nativeRequestId, request);
@@ -3193,17 +3184,14 @@ export function makeOpenCodeAdapterV2(
               // session.create leaves it unset (SessionPrompt.ensureTitle).
               const response = yield* sdkCall(
                 "session.create",
-                { permission: openCodePermissionRules(threadInput.runtimePolicy) },
+                { permission: rulesFor(threadInput.runtimePolicy) },
                 () =>
                   client.session.create({
-                    permission: openCodePermissionRules(threadInput.runtimePolicy),
+                    permission: rulesFor(threadInput.runtimePolicy),
                   }),
               );
               const nativeSession = unwrapData("session.create", response);
-              lowering.remember(
-                nativeSession.id,
-                openCodePermissionRules(threadInput.runtimePolicy),
-              );
+              lowering.remember(nativeSession.id, rulesFor(threadInput.runtimePolicy));
               const createdAt = yield* DateTime.now;
               const created = makeProviderThread({
                 idAllocator,
@@ -3698,7 +3686,9 @@ export function makeOpenCodeAdapterV2(
                 requestInput.decision,
                 pending.state.nativeSessionId,
                 pending.permission,
-                Array.from(pendingRequests.values()).filter((other) => other !== pending),
+                Array.from(pendingRequests.values()).filter(
+                  (other) => other !== pending && !lowering.isForeign(other.nativeSessionId),
+                ),
               );
             }).pipe(
               Effect.mapError(
@@ -3777,7 +3767,11 @@ export function makeOpenCodeAdapterV2(
                   return yield* protocolError(
                     "OpenCode did not preserve the requested rewind boundary.",
                   );
-                const permission = openCodePermissionRules(input.runtimePolicy);
+                const permission = lowering.rewindRules({
+                  sourceId: sessionId,
+                  forkId: fork.id,
+                  runtimePolicy: input.runtimePolicy,
+                });
                 yield* sdkCall("session.update", { sessionID: fork.id }, () =>
                   client.session.update({ sessionID: fork.id, permission }),
                 );
@@ -3844,10 +3838,13 @@ export function makeOpenCodeAdapterV2(
               );
               const nativeSession = unwrapData("session.fork", response);
               // The fork is marked loaded, so no resume checks it: write the
-              // target's rules, as a rewind does.
-              const permission = openCodePermissionRules(
-                forkInput.runtimePolicy ?? input.runtimePolicy,
-              );
+              // target's rules, as a rewind does, with Task denied when its
+              // history names Task sessions (an imported fork is refused).
+              const permission = yield* lowering.forkRules({
+                forkId: nativeSession.id,
+                runtimePolicy: forkInput.runtimePolicy ?? input.runtimePolicy,
+                imported: forkInput.importedSession === true,
+              });
               yield* sdkCall("session.update", { sessionID: nativeSession.id }, () =>
                 client.session.update({ sessionID: nativeSession.id, permission }),
               );

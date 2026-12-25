@@ -172,6 +172,15 @@ const probes = (left: PermissionRuleset, right: PermissionRuleset) => {
   return { permissions: [...permissions], inputs: [...inputs] };
 };
 
+/** The rules from the last `* *` rule on, or all of them when none is. */
+export const fromLastCatchAll = (rules: PermissionRuleset): PermissionRuleset =>
+  rules.slice(
+    Math.max(
+      0,
+      rules.findLastIndex((rule) => rule.permission === "*" && rule.pattern === "*"),
+    ),
+  );
+
 /**
  * Whether a session's rules grant more than a turn's for any call: allow
  * where the turn asks or denies, or ask where it denies. Missing session
@@ -181,12 +190,30 @@ export function openCodeRulesWider(
   sessionRules: PermissionRuleset | undefined,
   turnRules: PermissionRuleset,
 ): boolean {
-  const session = sessionRules ?? [];
-  const { permissions, inputs } = probes(session, turnRules);
+  // A `* *` rule matches every call, so no rule before the last one is ever
+  // the last match: dropping them changes no answer and keeps probes few.
+  const session = fromLastCatchAll(sessionRules ?? []);
+  const turn = fromLastCatchAll(turnRules);
+  // Probes fill `?` with `x`, but a `?` may have to be one character of a
+  // turn pattern (the `.` of `*.env`), so a `?` that can grant is not
+  // sampled: it counts as wider.
+  const unsampled = session.some(
+    (rule) =>
+      rule.action !== "deny" &&
+      (rule.pattern.includes("?") || rule.permission.includes("?")) &&
+      !turn.some(
+        (held) =>
+          held.permission === rule.permission &&
+          held.pattern === rule.pattern &&
+          held.action === rule.action,
+      ),
+  );
+  if (unsampled) return true;
+  const { permissions, inputs } = probes(session, turn);
   for (const permission of permissions) {
     for (const input of inputs) {
       const held = sessionAction(session, permission, input);
-      if (RANK[held] > RANK[turnAction(turnRules, permission, input)]) return true;
+      if (RANK[held] > RANK[turnAction(turn, permission, input)]) return true;
     }
   }
   return false;
