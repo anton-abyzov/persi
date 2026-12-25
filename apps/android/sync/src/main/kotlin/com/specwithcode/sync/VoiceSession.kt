@@ -63,6 +63,10 @@ data class VoiceConversation(
      * this turn is over even while the chat still runs (the next message's run).
      */
     val ownRunOver: Boolean = false,
+    /** The chat follows the machine live: not cache, not a dropped stream waiting to catch up. */
+    val synchronized: Boolean = true,
+    /** The reply is still being written: only its first words are here. */
+    val replyStreaming: Boolean = false,
 ) {
     companion object {
         /** The longest reply a picture carries (`WatchLimits.reply`). */
@@ -77,6 +81,7 @@ data class VoiceConversation(
         fun of(chat: ChatState, revision: Int? = null, ownMessageId: String? = null): VoiceConversation {
             var replyId: String? = null
             var reply: String? = null
+            var replyStreaming = false
             var approval: VoiceApproval? = null
             val lastUser = chat.rows.indexOfLast { it.kind is TranscriptRow.Kind.User }
             val lastReply = chat.rows.indexOfLast { it.kind is TranscriptRow.Kind.Assistant }
@@ -98,6 +103,7 @@ data class VoiceConversation(
                     is TranscriptRow.Kind.Assistant -> if (reply == null && (ownMessageId == null || index == ownReply)) {
                         replyId = row.id
                         reply = VoicePlainText.cap(VoicePlainText.plain(kind.markdown), REPLY_LIMIT)
+                        replyStreaming = kind.streaming
                     }
                     is TranscriptRow.Kind.Approval -> if (approval == null && !kind.resolved) {
                         approval = VoiceApproval(kind.requestId, approvalTitle(kind.kind), VoicePlainText.cap(VoicePlainText.firstLine(kind.prompt), SUMMARY_LIMIT))
@@ -129,6 +135,8 @@ data class VoiceConversation(
                 hasQueued = chat.queuedCount > 0,
                 answersOwn = ownMessageId?.let { ownReply >= 0 },
                 ownRunOver = ownRunOver,
+                synchronized = !chat.isStale,
+                replyStreaming = replyStreaming,
             )
         }
 
@@ -249,6 +257,13 @@ class VoiceSessionState {
     /** The turn stopped looking for a reply: the last picture's "running" is not trusted until a new one comes. */
     private var stoppedLooking = false
 
+    /**
+     * The chat's stream dropped while a reply was being written: its run is not known to be over,
+     * so the turn keeps waiting for the whole reply until the chat is live again.
+     */
+    var replyCutOff: Boolean = false
+        private set
+
     /** The chat's computer is not connected: nothing sent now can run yet. */
     val isOffline: Boolean get() = conversation?.isLoaded == true && conversation?.machineOnline == false
 
@@ -290,11 +305,15 @@ class VoiceSessionState {
             // The chat moved on: what went wrong before is no longer the news.
             problem = null
         }
+        // A stale picture reads "not running" for a run it no longer sees. Only a live one ends it.
+        replyCutOff = if (update.synchronized) false else replyCutOff || (update.replyStreaming && (before?.isRunning == true || awaitingRun))
         var effect: Effect? = null
-        // A reply that comes with a request waits: it is read once the request is answered.
+        // A reply that comes with a request waits: it is read once the request is answered. Only a
+        // finished reply on a live picture is read or passed over: a fragment never settles its id.
         val id = update.replyId
         val text = update.reply
         if (seenFirst && (!update.isRunning || update.ownRunOver) && !awaitingRun && update.approval == null &&
+            update.synchronized && !update.replyStreaming &&
             id != null && id != handledReplyId && id !in settledReplyIds && !text.isNullOrEmpty()
         ) {
             handledReplyId = id
@@ -363,6 +382,7 @@ class VoiceSessionState {
     /** The turn looked for a reply long enough and stops: no more Thinking on an old picture. */
     fun gaveUp(message: String) {
         awaitingRun = false
+        replyCutOff = false
         stoppedLooking = true
         problem = message
         settle()
@@ -393,7 +413,7 @@ class VoiceSessionState {
             conversation?.approval != null -> VoicePhase.NeedsYou
             draft != null -> VoicePhase.Heard
             isListening -> VoicePhase.Listening
-            awaitingRun || (conversation?.isRunning == true && !stoppedLooking) -> VoicePhase.Thinking
+            awaitingRun || replyCutOff || (conversation?.isRunning == true && !stoppedLooking) -> VoicePhase.Thinking
             isSpeaking -> VoicePhase.Talking
             else -> VoicePhase.Ready
         }

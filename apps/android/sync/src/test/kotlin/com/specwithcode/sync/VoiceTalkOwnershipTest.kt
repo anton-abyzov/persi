@@ -251,4 +251,25 @@ class VoiceTalkOwnershipTest {
         assertEquals(null, unknown.replyId)
         assertEquals("rc", VoiceConversation.of(rows).replyId, "without an own id the latest reply")
     }
+
+    /**
+     * S3: B's answer streams, then the chat's stream ends while the socket stays up. The stale
+     * picture says nothing runs; the fragment is not read and its id not settled, and the whole
+     * answer is read once the chat is live again.
+     */
+    @Test fun aDroppedStreamNeverReadsHalfAnAnswer() = runTest {
+        val parts = askB()
+        val streaming = chat(user("ub", "And now?", "m-b"), answer("rb", "The build", streaming = true), running = true)
+        parts.link.push(VoiceConversation.of(streaming, 2, "m-b"))
+        runCurrent()
+        parts.link.push(VoiceConversation.of(streaming.copy(isStale = true), 3, "m-b"))
+        runCurrent()
+        assertTrue(parts.speaker.spoken.isEmpty(), "a fragment was read: ${parts.speaker.spoken}")
+        assertEquals(VoicePhase.Thinking, parts.talk.phase, "the turn still waits for the whole answer")
+        parts.link.push(VoiceConversation.of(chat(user("ub", "And now?", "m-b"), answer("rb", "The build is green.", streaming = false)), 4, "m-b"))
+        runCurrent()
+        assertEquals(listOf("The build is green."), parts.speaker.spoken)
+        parts.talk.stop()
+        settle()
+    }
 }
