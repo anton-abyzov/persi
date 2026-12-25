@@ -36,54 +36,65 @@ const WORD_CHAR = /[\p{L}\p{N}_\-/@.]/u;
 const CUE_AFTER = /^[*_"'”’)]*\s+(?:workers?|threads?|tasks?|subagents?)\b/iu;
 const QUOTE_PAIRS: Record<string, string> = { '"': '"', "'": "'", "“": "”", "‘": "’", "«": "»" };
 
-const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-
 interface Candidate {
   readonly id: string;
   readonly title: string;
+  readonly folded: string;
   readonly multiWord: boolean;
 }
 
-/** What a message's prose is matched against: built once per thread list. */
-interface MentionIndex {
-  /** Linkable threads by lowercase title; a title two live threads share is absent. */
-  readonly byTitle: ReadonlyMap<string, Candidate>;
-  /** Every linkable title, longest first; null when there is none. */
-  readonly pattern: RegExp | null;
-}
+/** Linkable titles by how they start, longest first: built once per thread list. */
+type MentionIndex = ReadonlyMap<number, readonly Candidate[]>;
 
 const NO_THREADS: ReadonlySet<string> = new Set();
 const indexes = new WeakMap<readonly MentionThread[], MentionIndex>();
 
-function buildMentionIndex(
-  threads: readonly MentionThread[],
-  exclude: ReadonlySet<string>,
-): MentionIndex {
+/**
+ * Lower case, letter for letter, so that a position in it is one in the text. Only
+ * "İ" would grow, and only "Σ" depends on what follows it.
+ */
+const fold = (text: string) =>
+  text
+    .split("İ")
+    .map((part) => part.toLowerCase())
+    .join("İ")
+    .replaceAll("ς", "σ");
+
+/** A number for the three letters at `at`. Others may share it: compare the title too. */
+const startKey = (folded: string, at: number) =>
+  (folded.charCodeAt(at) * 31 + folded.charCodeAt(at + 1)) * 31 + folded.charCodeAt(at + 2);
+
+function buildMentionIndex(threads: readonly MentionThread[]): MentionIndex {
   // null: two live threads share the title, so it links to neither.
-  const byKey = new Map<string, Candidate | null>();
+  const byTitle = new Map<string, Candidate | null>();
   for (const thread of threads) {
     if (thread.deletedAt) continue;
     const title = studioThreadLinkLabel(thread.title, "");
     if (title.length < MIN_TITLE_LENGTH || title.length > MAX_TITLE_LENGTH) continue;
-    const key = title.toLowerCase();
-    if (DEFAULT_TITLES.has(key)) continue;
-    byKey.set(key, byKey.has(key) ? null : { id: thread.id, title, multiWord: /\s/.test(title) });
+    const folded = fold(title);
+    if (DEFAULT_TITLES.has(folded)) continue;
+    byTitle.set(
+      folded,
+      byTitle.has(folded) ? null : { id: thread.id, title, folded, multiWord: /\s/.test(title) },
+    );
   }
-  const byTitle = new Map<string, Candidate>();
-  for (const [key, candidate] of byKey)
-    if (candidate !== null && !exclude.has(candidate.id)) byTitle.set(key, candidate);
-  if (byTitle.size === 0) return { byTitle, pattern: null };
   // Longest first, so "Release Chrome extension" wins over "Chrome extension".
-  const titles = [...byTitle.values()].sort((a, b) => b.title.length - a.title.length);
-  return {
-    byTitle,
-    pattern: new RegExp(titles.map((c) => escapeRegExp(c.title)).join("|"), "giu"),
-  };
+  const linkable = [...byTitle.values()]
+    .filter((candidate) => candidate !== null)
+    .sort((a, b) => b.title.length - a.title.length);
+  const index = new Map<number, Candidate[]>();
+  for (const candidate of linkable) {
+    const key = startKey(candidate.folded, 0);
+    const sharing = index.get(key);
+    if (sharing) sharing.push(candidate);
+    else index.set(key, [candidate]);
+  }
+  return index;
 }
 
 function mentionIndex(threads: readonly MentionThread[]): MentionIndex {
   let index = indexes.get(threads);
-  if (index === undefined) indexes.set(threads, (index = buildMentionIndex(threads, NO_THREADS)));
+  if (index === undefined) indexes.set(threads, (index = buildMentionIndex(threads)));
   return index;
 }
 
@@ -94,26 +105,38 @@ function cued(text: string, start: number, end: number): boolean {
   return close !== undefined && text[end] === close;
 }
 
-function linkProse(
-  prose: string,
-  byTitle: ReadonlyMap<string, Candidate>,
-  pattern: RegExp,
-): string {
-  return prose.replace(pattern, (match: string, offset: number) => {
-    const before = prose[offset - 1];
-    const after = prose[offset + match.length];
-    if (before !== undefined && WORD_CHAR.test(before)) return match;
-    // A sentence's full stop may follow the title; a dotted name may not.
-    if (after !== undefined && WORD_CHAR.test(after)) {
-      const next = prose[offset + match.length + 1];
-      if (!(after === "." && (next === undefined || /\s/.test(next)))) return match;
+/** Whether the title found at `start` is meant as the thread's name. */
+function isMention(prose: string, start: number, end: number, thread: Candidate): boolean {
+  const after = prose[end];
+  // A sentence's full stop may follow the title; a dotted name may not.
+  if (after !== undefined && WORD_CHAR.test(after)) {
+    const next = prose[end + 1];
+    if (!(after === "." && (next === undefined || /\s/.test(next)))) return false;
+  }
+  const exact = thread.multiWord && prose.slice(start, end) === thread.title;
+  return exact || cued(prose, start, end);
+}
+
+function linkProse(prose: string, index: MentionIndex, exclude: ReadonlySet<string>): string {
+  const folded = fold(prose);
+  let result = "";
+  let last = 0;
+  for (let at = 0; at + MIN_TITLE_LENGTH <= folded.length; at += 1) {
+    const sharing = index.get(startKey(folded, at));
+    // Few places get this far. One inside a word names no thread.
+    if (sharing === undefined || (at > 0 && WORD_CHAR.test(prose[at - 1]!))) continue;
+    const thread = sharing.find(
+      (candidate) => folded.startsWith(candidate.folded, at) && !exclude.has(candidate.id),
+    );
+    if (thread === undefined) continue;
+    const end = at + thread.title.length;
+    if (isMention(prose, at, end, thread)) {
+      result += `${prose.slice(last, at)}[${prose.slice(at, end)}](${formatStudioThreadHref(thread.id)})`;
+      last = end;
     }
-    const thread = byTitle.get(match.toLowerCase());
-    if (!thread) return match;
-    const exact = match === thread.title;
-    if (!(exact && thread.multiWord) && !cued(prose, offset, offset + match.length)) return match;
-    return `[${match}](${formatStudioThreadHref(thread.id)})`;
-  });
+    at = end - 1;
+  }
+  return result + prose.slice(last);
 }
 
 /**
@@ -140,9 +163,8 @@ export function linkPlainThreadMentions(
   exclude: ReadonlySet<string> = NO_THREADS,
 ): string {
   if (text.length === 0) return text;
-  const { byTitle, pattern } =
-    exclude.size === 0 ? mentionIndex(threads) : buildMentionIndex(threads, exclude);
-  if (pattern === null) return text;
+  const index = mentionIndex(threads);
+  if (index.size === 0) return text;
   let result = "";
   let last = 0;
   for (const span of text.matchAll(PROTECTED)) {
@@ -150,9 +172,9 @@ export function linkPlainThreadMentions(
     const lead = span[1] ?? "";
     const start = span.index + lead.length;
     result +=
-      linkProse(text.slice(last, start), byTitle, pattern) +
+      linkProse(text.slice(last, start), index, exclude) +
       text.slice(start, span.index + span[0].length);
     last = span.index + span[0].length;
   }
-  return result + linkProse(text.slice(last), byTitle, pattern);
+  return result + linkProse(text.slice(last), index, exclude);
 }

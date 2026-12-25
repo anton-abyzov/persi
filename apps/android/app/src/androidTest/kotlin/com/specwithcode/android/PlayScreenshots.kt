@@ -47,7 +47,7 @@ class PlayScreenshots {
     @Test fun takePlayScreenshots() {
         assumeTrue(InstrumentationRegistry.getArguments().getString("playScreenshots") == "true")
         val intent = Intent(ApplicationProvider.getApplicationContext(), MainActivity::class.java)
-            .putExtra(MainActivity.EXTRA_FIXTURE, "default")
+            .putExtra(MainActivity.EXTRA_FIXTURE, "default").putExtra(MainActivity.EXTRA_HARDWARE_KEYBOARD, "no")
         ActivityScenario.launch<MainActivity>(intent).use { scenario ->
             compose.waitUntilExactlyOneExists(hasTestTag("thread.list"), timeoutMillis = 20_000)
             shot("1-home")

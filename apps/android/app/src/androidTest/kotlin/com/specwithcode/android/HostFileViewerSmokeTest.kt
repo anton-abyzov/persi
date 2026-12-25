@@ -36,7 +36,7 @@ class HostFileViewerSmokeTest {
 
     private fun launch(): ActivityScenario<MainActivity> {
         val intent = Intent(ApplicationProvider.getApplicationContext(), MainActivity::class.java)
-            .putExtra(MainActivity.EXTRA_FIXTURE, "artifacts")
+            .putExtra(MainActivity.EXTRA_FIXTURE, "artifacts").putExtra(MainActivity.EXTRA_HARDWARE_KEYBOARD, "no")
         return ActivityScenario.launch(intent)
     }
 

@@ -278,3 +278,51 @@ private fun isRemoval(error: Throwable): Boolean = when (error) {
     is TransportException.Connect -> error.error.isDeviceRemoved
     else -> false
 }
+
+/**
+ * Whether coming back to the front lists the account's computers again: port of the iPhone's
+ * `refreshConnectIfStale`. A minute after the last list, or at once the first time the account
+ * is found signed out though the phone still shows it signed in (a dropped session).
+ */
+object ConnectForegroundRefresh {
+    /** The iPhone's `refreshInterval`: 60 s. */
+    const val INTERVAL_MILLIS = 60_000L
+
+    /**
+     * [accountSignedIn] is the account store read now; [shownSignedIn] is what the phone still
+     * shows. [sessionDropped] is the iPhone's `connectSessionDropped` (see [sessionDropped]).
+     */
+    fun shouldRefresh(accountSignedIn: Boolean, shownSignedIn: Boolean, sessionDropped: Boolean, lastRefresh: Long?, now: Long): Boolean {
+        val dropped = !accountSignedIn
+        if (dropped && !sessionDropped) return false
+        val firstNotice = dropped && shownSignedIn
+        if (firstNotice) return true
+        return lastRefresh == null || now - lastRefresh >= INTERVAL_MILLIS
+    }
+
+    /** Signed out of the account though the phone counted as signed in, and nobody signed out here. */
+    fun sessionDropped(
+        accountSignedIn: Boolean,
+        signingOut: Boolean,
+        handlingRemoval: Boolean,
+        wasRemoved: Boolean,
+        wasSignedIn: Boolean,
+        shownSignedIn: Boolean,
+    ): Boolean = !accountSignedIn && !signingOut && !handlingRemoval && !wasRemoved && (wasSignedIn || shownSignedIn)
+}
+
+/** The foreground's Connect check: lists the computers again when [ConnectForegroundRefresh] says so. */
+internal fun LiveEngine.connectForegroundRefreshDue(lastRefresh: Long?, now: Long): Boolean {
+    val runtime = connect ?: return false
+    val accountSignedIn = runtime.account.isSignedIn()
+    val shown = runtime.isSignedIn()
+    val dropped = ConnectForegroundRefresh.sessionDropped(
+        accountSignedIn = accountSignedIn,
+        signingOut = runtime.push.signingOut,
+        handlingRemoval = runtime.session.handlingRemoval,
+        wasRemoved = runtime.session.flags.wasRemoved,
+        wasSignedIn = runtime.session.flags.wasSignedIn,
+        shownSignedIn = shown,
+    )
+    return ConnectForegroundRefresh.shouldRefresh(accountSignedIn, shown, dropped, lastRefresh, now)
+}

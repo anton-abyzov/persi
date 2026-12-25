@@ -122,12 +122,25 @@ fun RecordedMemoSheet(
 
     fun finishRecording() {
         if (flow.state.stage != MemoSheetState.Stage.Recording) return
-        flow.select(recorder.stop(), RecordedMemo.AUDIO_MIME)
+        // The microphone goes now; stopping the recorder and reading the file run off the main
+        // thread, so leaving the app or a Talk tap never waits for a long memo.
+        flow.loading(RecordedMemo.SAVING_RECORDING)
+        com.specwithcode.android.app.voice.MemoStop.finish(recorder, scope) { flow.select(it, RecordedMemo.AUDIO_MIME) }
     }
 
+    val talk = com.specwithcode.android.ui.voice.LocalTalk.current
+
     fun record() {
+        // A Talk turn that listens ends first, so the recorder and Talk never share the microphone.
+        talk?.microphoneWanted()
         if (recorder.start(onLimit = { scope.launch { finishRecording() } })) flow.recordingStarted() else flow.failed(RecordedMemo.MICROPHONE_FAILED)
     }
+
+    // Leaving the app (Home, another app, the screen off) stops the recorder and lets the
+    // microphone go; what was recorded so far waits for review, as when the iPhone's recording
+    // stops by itself. Android gives an app in the background only silence anyway.
+    // Talk started from anywhere (a launcher shortcut over this sheet) stops the recording the same way first.
+    com.specwithcode.android.app.voice.StopsWithScreenAndTalk { finishRecording() }
 
     val microphone = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) record() else flow.failed(RecordedMemo.MICROPHONE_DENIED)
@@ -186,6 +199,8 @@ fun RecordedMemoSheet(
         Column(
             Modifier
                 .fillMaxWidth()
+                // Dragging puts the keyboard away; a transcript being edited still keeps the sheet open.
+                .hidesKeyboardOnDrag()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = WeaveSpacing.gutter)
                 .padding(bottom = WeaveSpacing.s8),

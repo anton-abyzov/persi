@@ -135,8 +135,8 @@ class TranscriptMapperTest {
 
         val rows = TranscriptMapper.rows(projection, "env")
         assertEquals(3, rows.size)
-        assertEquals(TranscriptRow("queued:run_3", TranscriptRow.Kind.User("Run the tests first", UserMessageState.Held)), rows[1])
-        assertEquals(TranscriptRow("queued:run_2", TranscriptRow.Kind.User("Then deploy", UserMessageState.Queued)), rows[2])
+        assertEquals(TranscriptRow("queued:run_3", TranscriptRow.Kind.User("Run the tests first", UserMessageState.Held), messageId = "msg_3"), rows[1])
+        assertEquals(TranscriptRow("queued:run_2", TranscriptRow.Kind.User("Then deploy", UserMessageState.Queued), messageId = "msg_2"), rows[2])
         // A sent message is matched while it waits, before it has a turn item.
         assertEquals(setOf("msg_1", "msg_2", "msg_3"), TranscriptMapper.receivedUserMessages(projection).map { it.messageId }.toSet())
         assertEquals(2, TranscriptMapper.queuedCount(projection))
@@ -305,6 +305,17 @@ class TranscriptMapperTest {
         assertEquals(TranscriptRow.Kind.Tool("Ran ls", "a\nb", "terminal", ToolStatus.Completed), rows.first().kind)
         assertTrue(TranscriptMapper.isRunning(projection))
         assertEquals(0, TranscriptMapper.queuedCount(projection))
+    }
+
+    /** Each timeline row keeps its run, so a voice turn tells a steered message from the next run. */
+    @Test fun rowsCarryTheirRun() {
+        val state = TestData.threadState()
+        TestData.threadEvents().forEach { state.apply(it) }
+        val projection = assertNotNull(state.projection)
+        val items = projection.visibleTurnItems.associate { it.id to it.item.runId }
+        val rows = TranscriptMapper.rows(projection, "env")
+        assertTrue(rows.any { it.runId != null }, "no row carried a run")
+        rows.forEach { assertEquals(items[it.id], it.runId, it.id) }
     }
 
     @Test fun composerStateFromTheProjection() {

@@ -1,5 +1,6 @@
 package com.specwithcode.android.ui.pairing
 
+import com.specwithcode.android.ui.chat.hidesKeyboardOnDrag
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -118,6 +119,7 @@ fun PairingScreen(
                 .fillMaxSize()
                 .padding(padding)
                 .imePadding()
+                .hidesKeyboardOnDrag()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = WeaveSpacing.gutter, vertical = WeaveSpacing.s4)
                 .testTag("pairing.screen"),

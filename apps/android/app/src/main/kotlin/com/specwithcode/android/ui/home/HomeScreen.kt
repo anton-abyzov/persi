@@ -32,6 +32,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
@@ -79,6 +80,8 @@ fun HomeScreen(
     onPersi: (() -> Unit)? = null,
     /** Reconnects the offline machines from the offline screen. */
     onReconnect: () -> Unit = {},
+    /** The drawer started to open (true) or finished closing (false). */
+    onDrawerOpenChange: (Boolean) -> Unit = {},
 ) {
     val overview = remember(state) { OverviewUi.from(state) }
     // Beside a persistent sidebar the drawer and its button go away; with the wide column hidden
@@ -97,6 +100,11 @@ fun HomeScreen(
     // Widening past the breakpoint with the drawer open would leave its scrim over Home with nothing to close it.
     LaunchedEffect(besideSidebar) { if (besideSidebar) drawer.snapTo(DrawerValue.Closed) }
     BackHandler(enabled = drawer.isOpen && !besideSidebar) { closeDrawer() }
+    val latestDrawerChange by androidx.compose.runtime.rememberUpdatedState(onDrawerOpenChange)
+    LaunchedEffect(drawer) {
+        androidx.compose.runtime.snapshotFlow { drawer.isOpen || drawer.targetValue == DrawerValue.Open }
+            .collect { latestDrawerChange(it) }
+    }
     val actions = SidebarActions(
         onOpen = ::open,
         onNewThread = { closeDrawer(); onNewThread(it) },

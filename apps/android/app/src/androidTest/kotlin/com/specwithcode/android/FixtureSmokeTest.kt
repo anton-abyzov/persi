@@ -38,7 +38,7 @@ class FixtureSmokeTest {
 
     private fun launch(fixture: String?, linked: String? = null): ActivityScenario<MainActivity> {
         val intent = Intent(ApplicationProvider.getApplicationContext(), MainActivity::class.java)
-        fixture?.let { intent.putExtra(MainActivity.EXTRA_FIXTURE, it) }
+        fixture?.let { intent.putExtra(MainActivity.EXTRA_FIXTURE, it).putExtra(MainActivity.EXTRA_HARDWARE_KEYBOARD, "no") }
         linked?.let { intent.putExtra(MainActivity.EXTRA_LINKED, it) }
         return ActivityScenario.launch(intent)
     }

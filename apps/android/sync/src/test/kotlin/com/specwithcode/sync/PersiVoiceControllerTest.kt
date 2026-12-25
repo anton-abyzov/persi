@@ -1,5 +1,6 @@
 package com.specwithcode.sync
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -183,6 +184,52 @@ class PersiVoiceControllerTest {
         parts.speaker.finish()
         runCurrent()
         assertTrue(done)
+        assertEquals(VoiceAudioUse.Idle, parts.voice.audioUse)
+    }
+
+    /** Stop while the words are still going out: when the send returns, no reply wait starts and nothing is read later. */
+    @Test fun stopWhileSendingArmsNoReplyWait() = runTest {
+        val link = FakeLink().apply { sending = CompletableDeferred() }
+        val parts = makeController(link = link, listener = FakeListener().apply { phrases += "status" })
+        backgroundScope.launch { parts.voice.talk() }
+        runCurrent()
+        assertEquals(VoicePhase.Thinking, parts.voice.phase)
+        parts.voice.interrupt()
+        parts.voice.closeTurn()
+        link.sending?.complete(Unit)
+        runCurrent()
+        advanceTimeBy(PersiVoiceController.REPLY_TIMEOUT_MS * 2)
+        runCurrent()
+        assertTrue(parts.speaker.spoken.isEmpty(), "nothing is read after Stop: ${parts.speaker.spoken}")
+        assertFalse(VoiceAudioUse.Speaking in parts.uses)
+        assertEquals(VoiceAudioUse.Idle, parts.voice.audioUse)
+    }
+
+    /** Words the recognizer already had when Stop came are not sent. */
+    @Test fun wordsHeardAfterStopAreNotSent() = runTest {
+        val listener = FakeListener().apply { phrases += "status" }
+        val parts = makeController(listener = listener)
+        listener.during = {
+            parts.voice.interrupt()
+            parts.voice.closeTurn()
+        }
+        assertEquals("", parts.voice.talk())
+        assertTrue(parts.link.said.isEmpty(), "sent after Stop: ${parts.link.said}")
+        advanceTimeBy(PersiVoiceController.REPLY_TIMEOUT_MS * 2)
+        runCurrent()
+        assertTrue(parts.speaker.spoken.isEmpty())
+        assertEquals(VoiceAudioUse.Idle, parts.voice.audioUse)
+    }
+
+    /** Stop also silences a line the controller says itself, such as "needs you" or a refusal. */
+    @Test fun stopSilencesALineTheControllerSays() = runTest {
+        val link = FakeLink().apply { answer = VoiceReply.refused("Your computer is offline.") }
+        val parts = makeController(link = link, listener = FakeListener().apply { phrases += "status" })
+        parts.voice.talk()
+        assertEquals(listOf("Your computer is offline."), parts.speaker.spoken)
+        assertEquals(VoiceAudioUse.Speaking, parts.voice.audioUse)
+        parts.voice.interrupt()
+        assertEquals(1, parts.speaker.stops)
         assertEquals(VoiceAudioUse.Idle, parts.voice.audioUse)
     }
 }

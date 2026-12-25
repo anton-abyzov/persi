@@ -224,6 +224,12 @@ interface LiveMicrophone {
     /** Opens it; [onSamples] is called on the thread the turn runs on. Throws when it cannot open. */
     fun start(onSamples: (ShortArray) -> Unit)
     fun stop()
+
+    /**
+     * Suspends, never blocking the caller's thread, until a microphone still closing (the last
+     * turn's) has let go. Throws when it does not let go in time.
+     */
+    suspend fun awaitReleased() {}
 }
 
 /** A microphone that already gates quiet frames ([QuietFrames]) before the turn sees them. */

@@ -21,6 +21,9 @@ class EnginePersiLink(private val model: AppModel, private val scope: CoroutineS
     private var following: Job? = null
     private var revision = 0
 
+    /** The id this phone gave the message this turn sent; the pictures read only its answer. */
+    private var ownMessageId: String? = null
+
     /** The seat that received this turn: the computer that reads the reply aloud. */
     val replyEnvironmentId: String? get() = target?.environmentId
 
@@ -36,6 +39,7 @@ class EnginePersiLink(private val model: AppModel, private val scope: CoroutineS
         val persi = model.value.aide?.takeIf { model.value.aideEnabled } ?: return null
         val chat = ChatTarget.Aide(persi.ref)
         target = chat
+        ownMessageId = null
         val opened = model.session(chat)
         session = opened
         model.openSession(opened)
@@ -51,6 +55,9 @@ class EnginePersiLink(private val model: AppModel, private val scope: CoroutineS
         val chat = target ?: return VoiceReply.refused(TURN_ON_PERSI)
         val trimmed = words.trim()
         if (trimmed.isEmpty()) return VoiceReply.refused(NOTHING_TO_SEND)
+        // The message's id comes from the utterance's, so the reply to it can be told from another
+        // device's question on the same chat.
+        ownMessageId = SessionHub.utteranceMessageId(utterance)
         return try {
             // The words alone where the machine knows they were said; asked for more, the whole
             // answer, without the note that keeps it short (1702 AC-07, 1886).
@@ -69,11 +76,12 @@ class EnginePersiLink(private val model: AppModel, private val scope: CoroutineS
         session?.let { model.closeSession(it) }
         session = null
         target = null
+        ownMessageId = null
     }
 
     private fun picture(chat: ChatState): VoiceConversation {
         revision += 1
-        return VoiceConversation.of(chat, revision)
+        return VoiceConversation.of(chat, revision, ownMessageId)
     }
 
     companion object {

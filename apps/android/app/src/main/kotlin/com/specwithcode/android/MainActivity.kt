@@ -157,6 +157,7 @@ class AppGraph(context: Context) {
         phonePreferences = phonePreferences,
         scope = kotlinx.coroutines.MainScope(),
         platform = { com.specwithcode.android.app.voice.AndroidVoicePlatform(appContext) },
+        holds = sessions.holds,
     )
 
     /** The recorded memo sheet's recorder and on-device transcriber; instrumented tests swap in fakes. */
@@ -240,7 +241,13 @@ class MainActivity : ComponentActivity() {
             val links = remember(system) {
                 SafeUriHandler(system) { Toast.makeText(applicationContext, SafeUriHandler.FAILURE_MESSAGE, Toast.LENGTH_SHORT).show() }
             }
-            CompositionLocalProvider(LocalUriHandler provides links, com.specwithcode.android.ui.voice.LocalTalk provides graph.voice, com.specwithcode.android.ui.chat.LocalMemoParts provides graph.memoParts) {
+            val fixedKeyboard = remember { if (BuildConfig.DEBUG) com.specwithcode.android.ui.chat.ComposerFocusPolicy.fixedHardwareKeyboard(intent.getStringExtra(EXTRA_HARDWARE_KEYBOARD)) else null }
+            CompositionLocalProvider(
+                LocalUriHandler provides links,
+                com.specwithcode.android.ui.voice.LocalTalk provides graph.voice,
+                com.specwithcode.android.ui.chat.LocalMemoParts provides graph.memoParts,
+                com.specwithcode.android.ui.chat.LocalFixedHardwareKeyboard provides fixedKeyboard,
+            ) {
                 WeaveTheme(appearance = prefs.appearance, dynamicColor = prefs.dynamicColor) {
                     androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize()) {
                         AppNavHost(app, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE, onPushPermission = ::refreshPush)
@@ -296,6 +303,8 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         app.flushDrafts()
         graph.sessions.setActive(false)
+        // A typed question has no Talk notification with Stop, so it ends when Persi leaves the screen.
+        if (!isChangingConfigurations) graph.voice.leftFront()
         graph.alerts.background(isChangingConfigurations)
         super.onStop()
     }
@@ -306,5 +315,12 @@ class MainActivity : ComponentActivity() {
 
         /** With [EXTRA_FIXTURE]: how the sample linked project's machines look (`live`, `coordinator-away`, `auto-takeover`, `switched-off`). */
         const val EXTRA_LINKED = "linked"
+
+        /**
+         * `yes` or `no` fixes whether a hardware keyboard counts as attached, as the iPhone's
+         * `-SWCHardwareKeyboard`: the composer takes focus by itself with one, and an emulator
+         * reports its host keyboard as one, so a UI test says which case it means. Debug builds only.
+         */
+        const val EXTRA_HARDWARE_KEYBOARD = "hardwareKeyboard"
     }
 }

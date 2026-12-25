@@ -258,20 +258,15 @@ internal fun toolGlyph(symbol: String): Pair<String, String> = when {
 @Composable
 private fun ToolRow(kind: Kind.Tool, modifier: Modifier) {
     val colors = Weave.colors
-    val (glyph, category) = toolGlyph(kind.symbol)
+    val glyph = toolGlyph(kind.symbol).first
     var expanded by rememberSaveable { mutableStateOf(false) }
-    val statusText = when (kind.status) {
-        ToolStatus.Running -> "running"
-        ToolStatus.Completed -> "done"
-        ToolStatus.Failed -> "failed"
-    }
     val shown = toolShownDetail(kind, expanded)
     Column(
         modifier
             .fillMaxWidth()
             .heightIn(min = WeaveSize.minTap)
             .then(if (kind.detail != null) Modifier.clickable(role = Role.Button) { expanded = !expanded } else Modifier)
-            .semantics(mergeDescendants = true) { contentDescription = listOfNotNull("$category: ${kind.title}", shown, statusText).joinToString(", ") }
+            .semantics(mergeDescendants = true) { contentDescription = toolLabel(kind, shown) }
             .padding(vertical = WeaveSpacing.s2),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -297,6 +292,19 @@ private fun ToolRow(kind: Kind.Tool, modifier: Modifier) {
             )
         }
     }
+}
+
+/**
+ * What TalkBack reads for a tool row, as the iPhone's `ToolRow` VoiceOver label: the title, the
+ * detail shown, then the state in `WeaveProgressGlyph`'s words.
+ */
+internal fun toolLabel(kind: Kind.Tool, shown: String?): String {
+    val state = when (kind.status) {
+        ToolStatus.Running -> "Running"
+        ToolStatus.Completed -> "Done"
+        ToolStatus.Failed -> "Failed"
+    }
+    return listOfNotNull(kind.title, shown, state).joinToString(", ")
 }
 
 /** The detail under a tool's title: all of it when opened, the reason on a failed row, else none. */

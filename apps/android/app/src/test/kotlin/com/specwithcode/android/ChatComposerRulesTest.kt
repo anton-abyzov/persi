@@ -8,10 +8,13 @@ import com.specwithcode.android.ui.chat.ChatEvent
 import com.specwithcode.android.ui.chat.ChatKindLine
 import com.specwithcode.android.ui.chat.ChatRules
 import com.specwithcode.android.ui.chat.ChatViewModel
+import com.specwithcode.android.ui.chat.ComposerKey
+import com.specwithcode.android.ui.chat.ComposerKeyAction
 import com.specwithcode.android.ui.chat.ComposerRules
 import com.specwithcode.android.ui.chat.SpeechEngine
 import com.specwithcode.android.ui.chat.SpeechEvent
 import com.specwithcode.android.ui.chat.tailSignature
+import com.specwithcode.android.ui.chat.toolLabel
 import com.specwithcode.android.ui.chat.toolShownDetail
 import com.specwithcode.sync.AppModel
 import com.specwithcode.sync.ChatTarget
@@ -85,11 +88,18 @@ class ChatComposerRulesTest {
         assertFalse(ComposerRules.followsSend(nearBottom = false, composerFocused = true))
     }
 
-    @Test fun onlyCtrlOrMetaEnterSends() {
-        assertTrue(ComposerRules.sendsOnKey(enter = true, ctrl = true, meta = false))
-        assertTrue(ComposerRules.sendsOnKey(enter = true, ctrl = false, meta = true))
-        assertFalse(ComposerRules.sendsOnKey(enter = true, ctrl = false, meta = false), "Plain Enter is a new line")
-        assertFalse(ComposerRules.sendsOnKey(enter = false, ctrl = true, meta = false))
+    /**
+     * The iPhone's hardware Return sends since #1987 (`ComposerBar.onKeyPress(.return)`), so plain
+     * Enter now sends where it used to add a line; Ctrl or Meta+Enter still sends.
+     */
+    @Test fun enterAndCtrlOrMetaEnterSend() {
+        fun action(shift: Boolean = false, ctrl: Boolean = false, alt: Boolean = false, meta: Boolean = false) =
+            ComposerRules.keyAction(ComposerKey.Enter, shift, ctrl, alt, meta)
+        assertEquals(ComposerKeyAction.Send, action(ctrl = true))
+        assertEquals(ComposerKeyAction.Send, action(meta = true))
+        assertEquals(ComposerKeyAction.Send, action(), "Plain hardware Enter sends")
+        assertEquals(ComposerKeyAction.None, action(shift = true), "Shift+Enter adds a line")
+        assertEquals(ComposerKeyAction.None, ComposerRules.keyAction(ComposerKey.Other, shift = false, ctrl = true, alt = false, meta = false))
     }
 
     @Test fun scrollToLatestHasHysteresis() {
@@ -116,6 +126,16 @@ class ChatComposerRulesTest {
         assertEquals("Tool: shell", toolShownDetail(bare, expanded = false))
     }
 
+    /** As the iPhone's `ToolRow` VoiceOver label: title, shown detail, capitalised state, no category. */
+    @Test fun aToolRowReadsItsTitleDetailAndState() {
+        val ok = Kind.Tool("Ran ls", "ls\nTool: shell", "terminal", ToolStatus.Completed)
+        assertEquals("Ran ls, Done", toolLabel(ok, toolShownDetail(ok, expanded = false)))
+        val failed = Kind.Tool("Ran tests", "Exit 1\nTool: shell", "terminal", ToolStatus.Failed)
+        assertEquals("Ran tests, Exit 1, Failed", toolLabel(failed, toolShownDetail(failed, expanded = false)))
+        val running = Kind.Tool("Searching", null, "magnifyingglass", ToolStatus.Running)
+        assertEquals("Searching, Running", toolLabel(running, toolShownDetail(running, expanded = false)))
+    }
+
     @Test fun earlierMessagesNeedTheMachineOnlyWhenNothingIsHeldHere() {
         assertTrue(ChatRules.earlierEnabled(loading = false, hidden = 3, stale = true), "Held rows show even from the cache")
         assertFalse(ChatRules.earlierEnabled(loading = false, hidden = 0, stale = true))
@@ -138,6 +158,23 @@ class ChatComposerRulesTest {
         val orphan = ChatKindLine.make(ChatTarget.Thread(release), "M4", null, null, null)!!
         assertNull(orphan.coordinator)
         assertNull(ChatKindLine.make(ChatTarget.Aide(project), "M4", null, null, null))
+    }
+
+    /** As the iPhone's `ChatKindLine`: a glyph by kind, and a short form that leads with the project. */
+    @Test fun theKindLineHasAGlyphAndAShortForm() {
+        val project = ProjectRef(studio, "specweave")
+        val coordinator = ChatKindLine.make(ChatTarget.Project(project), "M4", null, null, null)!!
+        assertEquals(ChatKindLine.Kind.Coordinator, coordinator.kind)
+        assertEquals("Coordinator · M4", coordinator.shortText)
+        val code = ChatKindLine.make(ChatTarget.Thread(release), "M4", "specweave", project, ProjectKind.Code)!!
+        assertEquals(ChatKindLine.Kind.Thread, code.kind)
+        assertEquals("Thread in specweave", code.text)
+        assertEquals("In specweave", code.shortText)
+        val personal = ChatKindLine.make(ChatTarget.Thread(release), "M4", "Persi", project, ProjectKind.Personal)!!
+        assertEquals("In Persi · M4", personal.shortText)
+        val orphan = ChatKindLine.make(ChatTarget.Thread(release), "M4", null, null, null)!!
+        assertEquals(ChatKindLine.Kind.Thread, orphan.kind)
+        assertEquals("Thread", orphan.shortText)
     }
 
     private class FakeSpeech : SpeechEngine {

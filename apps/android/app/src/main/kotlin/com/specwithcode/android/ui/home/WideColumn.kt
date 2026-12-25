@@ -70,7 +70,7 @@ fun NavigationColumn(
         val headed = threadCoordinator ?: beside
         val headerShown = headed != null && !router.showAllProjects
         if (headerShown) {
-            ColumnHeader(router, state, headed, showsCoordinator = beside != null, showsModes = threadCoordinator != null)
+            ColumnHeader(router, state, headed, showsCoordinator = beside != null, showsModes = threadCoordinator != null, threadsBeside = threadCoordinator == null)
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             if (beside != null) {
@@ -86,14 +86,15 @@ fun NavigationColumn(
 }
 
 @Composable
-private fun ColumnHeader(router: RootRouter, state: AppState, coordinator: ChatTarget, showsCoordinator: Boolean, showsModes: Boolean) {
+private fun ColumnHeader(router: RootRouter, state: AppState, coordinator: ChatTarget, showsCoordinator: Boolean, showsModes: Boolean, threadsBeside: Boolean) {
     val scope = state.projectOf(coordinator)?.let { state.project(it) }
     val title = if (coordinator is ChatTarget.Aide) "Persi" else scope?.title
     val waiting = scope?.let { project -> state.threads(project.ref).count { it.needsAttention } } ?: 0
     Column(Modifier.fillMaxWidth().padding(horizontal = WeaveSpacing.s2, vertical = WeaveSpacing.s1)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            // Beside a coordinator the panes menu holds "Thread only", which hides the column.
-            if (showsCoordinator) PanesMenu(router) else HideSidebarButton { router.collapseSidebar() }
+            // Beside a coordinator the panes menu holds "Thread only" ("Threads only" beside its
+            // thread list), which hides the column.
+            if (showsCoordinator) PanesMenu(router, threadsBeside) else HideSidebarButton { router.collapseSidebar() }
             if (title != null) {
                 Row(
                     Modifier
@@ -137,16 +138,16 @@ private fun ColumnHeader(router: RootRouter, state: AppState, coordinator: ChatT
     }
 }
 
-/** Coordinator only, both, or the thread only. Opening another thread brings both back. */
+/** Coordinator only, both, or the thread (or threads) only. Opening another thread brings both back. */
 @Composable
-private fun PanesMenu(router: RootRouter) {
+private fun PanesMenu(router: RootRouter, threadsBeside: Boolean) {
     var open by remember { mutableStateOf(false) }
     Box {
         IconButton(onClick = { open = true }, modifier = Modifier.testTag("column.panes")) {
             Icon(Icons.Filled.MoreVert, contentDescription = "Panes")
         }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            listOf(WidePanes.Column to "Coordinator only", WidePanes.Both to "Coordinator and thread", WidePanes.Detail to "Thread only").forEach { (panes, label) ->
+            WidePanes.labels(threadsBeside).forEach { (panes, label) ->
                 DropdownMenuItem(
                     text = { Text(label) },
                     leadingIcon = if (router.panes == panes) ({ Icon(Icons.Filled.Check, contentDescription = null) }) else null,
