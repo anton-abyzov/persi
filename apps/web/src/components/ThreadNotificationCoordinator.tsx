@@ -329,7 +329,7 @@ interface AlertPass {
   readonly threads: readonly OrchestrationV2ThreadShell[];
   readonly minute: number;
   /** Threads with something to raise or a question whose lead may settle it. */
-  readonly raising: Set<number>;
+  readonly raising: ReadonlySet<number>;
   /** Where each thread stands, once one was looked up. */
   readonly places: ReadonlyMap<string, number> | undefined;
 }
@@ -489,7 +489,7 @@ function EnvironmentNotifications({
       replaced === null || kept === null
         ? null
         : [...new Set([...replaced, ...kept.raising])].toSorted((left, right) => left - right);
-    const raising = kept?.raising ?? new Set<number>();
+    const raising = new Set(kept?.raising);
     /** The threads looked at in this pass that can still raise something. */
     const next = new Map<ThreadId, NotificationState>();
     const keep = (place: number, state: NotificationState) => {

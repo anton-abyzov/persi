@@ -109,19 +109,20 @@ function keptShells(
   let places: ReadonlyArray<number> = [];
   let shells: ReadonlyArray<EnvironmentThreadShell> = [];
   return (next: ReadonlyArray<OrchestrationV2ThreadShell>) => {
-    const before = threads;
-    const replaced = replacedPlaces(before, next);
-    threads = next;
-    if (replaced?.every((place) => shows(before[place]!) === shows(next[place]!))) {
+    const replaced = replacedPlaces(threads, next);
+    if (replaced?.every((place) => shows(threads[place]!) === shows(next[place]!))) {
       if (replaced.some((place) => shows(next[place]!)))
         shells = places.map((place, index) =>
-          before[place] === next[place] ? shells[index]! : shellOf(next[place]!),
+          threads[place] === next[place] ? shells[index]! : shellOf(next[place]!),
         );
-      return shells;
+    } else {
+      const shown = next.flatMap((thread, place) => (shows(thread) ? [place] : []));
+      const made = shown.map((place) => shellOf(next[place]!));
+      places = shown;
+      if (!arrayElementsEqual(shells, made)) shells = made;
     }
-    places = next.flatMap((thread, place) => (shows(thread) ? [place] : []));
-    const made = places.map((place) => shellOf(next[place]!));
-    if (!arrayElementsEqual(shells, made)) shells = made;
+    // Last, so that a pass that fails leaves all three as they were.
+    threads = next;
     return shells;
   };
 }
@@ -266,16 +267,19 @@ export function createEnvironmentThreadShellAtoms(input: {
     return refs;
   }).pipe(Atom.withLabel("environment-thread-refs"));
 
-  const environmentShells = Atom.family((environmentId: EnvironmentId) =>
-    keptShells(
+  const environmentThreadShellsAtom = Atom.family((environmentId: EnvironmentId) => {
+    const shellsOf = keptShells(
       () => true,
       (thread) => scopedThread(environmentId, thread),
-    ),
-  );
+    );
+    return Atom.make((get) => shellsOf(get(listedThreadsAtom(environmentId)))).pipe(
+      Atom.withLabel(`environment-thread-shells:${environmentId}`),
+    );
+  });
   let previousThreadShells: ReadonlyArray<EnvironmentThreadShell> = [];
   const threadShellsAtom = Atom.make((get) => {
     const next = [...enabledEnvironmentIds(get(input.catalogValueAtom))].flatMap((environmentId) =>
-      environmentShells(environmentId)(get(listedThreadsAtom(environmentId))),
+      get(environmentThreadShellsAtom(environmentId)),
     );
     if (!arrayElementsEqual(previousThreadShells, next)) previousThreadShells = next;
     return previousThreadShells;
