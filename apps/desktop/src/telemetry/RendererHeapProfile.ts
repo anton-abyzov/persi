@@ -7,8 +7,10 @@
  *
  * Sampling starts at the start threshold, so a profile holds what was allocated
  * after that point and is still alive when it is written: the growth, not the
- * baseline. A sampling profile carries function names, script URLs and sizes,
- * never object contents, and it stays in this machine's logs folder.
+ * baseline. It pauses once memory has stayed low, so a window that peaked once
+ * is not sampled until it closes. A sampling profile carries function names,
+ * script URLs and sizes, never object contents, and it stays in this machine's
+ * logs folder.
  */
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
@@ -18,11 +20,20 @@ import type * as Electron from "electron";
 const GIB = 1024 * 1024 * 1024;
 
 export const HEAP_PROFILE_START_BYTES = 3 * GIB;
-export const HEAP_PROFILE_DUMP_BYTES = 5 * GIB;
+/** Under the start threshold, so a window that moves around it does not start and pause all day. */
+export const HEAP_PROFILE_STOP_BYTES = 2.75 * GIB;
+export const HEAP_PROFILE_STOP_AFTER_MS = 5 * 60_000;
+/**
+ * V8 ends the page at about 4.1 GiB of JavaScript heap. The working set reads higher, because it
+ * also counts memory outside that heap: 0.4 GiB for a page with little else, usually 0.7 to
+ * 1.7 GiB for a window in use. So this comes before V8's limit, where 5 GiB could come after it.
+ */
+export const HEAP_PROFILE_DUMP_BYTES = 4.25 * GIB;
 export const HEAP_PROFILE_MAX_DUMPS_PER_PROCESS = 2;
 export const HEAP_PROFILE_MIN_DUMP_INTERVAL_MS = 4 * 60_000;
 export const HEAP_PROFILE_KEEP_FILES = 6;
-export const HEAP_PROFILE_SAMPLING_INTERVAL_BYTES = 256 * 1024;
+/** A quarter of the cost of 256 KiB; a gigabyte of growth still gives about a thousand samples. */
+export const HEAP_PROFILE_SAMPLING_INTERVAL_BYTES = 1024 * 1024;
 export const HEAP_PROFILE_DIRECTORY_NAME = "renderer-heap";
 const HEAP_PROFILE_EXTENSION = ".heapprofile";
 
@@ -34,11 +45,13 @@ export interface HeapProfileDecisionInput {
   readonly nowMs: number;
   readonly dumps: number;
   readonly lastDumpAtMs: number | null;
+  /** When readings fell below the stop level; null while they are at or above it. */
+  readonly belowStopSinceMs: number | null;
   /** Developer Tools is open, or a debugger this recorder did not attach is. */
   readonly debuggerBusy: boolean;
 }
 
-export type HeapProfileStep = "start" | "dump" | "none";
+export type HeapProfileStep = "start" | "dump" | "pause" | "none";
 
 export function decideHeapProfileStep(input: HeapProfileDecisionInput): HeapProfileStep {
   if (!Number.isFinite(input.workingSetBytes)) return "none";
@@ -48,6 +61,12 @@ export function decideHeapProfileStep(input: HeapProfileDecisionInput): HeapProf
       : "none";
   }
   if (input.phase !== "sampling") return "none";
+  if (
+    input.belowStopSinceMs !== null &&
+    input.nowMs - input.belowStopSinceMs >= HEAP_PROFILE_STOP_AFTER_MS
+  ) {
+    return "pause";
+  }
   if (input.workingSetBytes < HEAP_PROFILE_DUMP_BYTES) return "none";
   if (input.dumps >= HEAP_PROFILE_MAX_DUMPS_PER_PROCESS) return "none";
   if (
@@ -122,6 +141,7 @@ interface Session {
   phase: HeapProfilePhase;
   dumps: number;
   lastDumpAtMs: number | null;
+  belowStopSinceMs: number | null;
   attached: boolean;
   readonly onDetach: () => void;
 }
@@ -214,6 +234,7 @@ export function makeRendererHeapProfiler(
       phase: "idle",
       dumps: 0,
       lastDumpAtMs: null,
+      belowStopSinceMs: null,
       attached: false,
       // Something else took the debugger away, or the target closed.
       onDetach: () => {
@@ -283,6 +304,19 @@ export function makeRendererHeapProfiler(
     }
   };
 
+  /**
+   * Ends sampling until the next reading at the start threshold; the count of written profiles
+   * stays. Not `stopSampling`: it builds the whole profile first and holds the window meanwhile.
+   * Detaching is part of it: with the debugger still attached, a reload starts sampling again.
+   */
+  const pause = (webContents: HeapProfileWebContents, session: Session) => {
+    // Detaching rejects a command that has no answer yet.
+    void webContents.debugger.sendCommand("HeapProfiler.disable").catch(() => undefined);
+    release(webContents, session);
+    session.phase = "idle";
+    options.log("Window memory profile paused.", { rendererPid: session.pid });
+  };
+
   const observe: RendererHeapProfiler["observe"] = (webContents, pid, workingSetBytes) => {
     if (!options.enabled) return;
     let session: Session | undefined;
@@ -302,17 +336,24 @@ export function makeRendererHeapProfiler(
         stop(webContents, session, "devtools-opened");
         return;
       }
+      // A reading the app could not take arrives as 0 and says nothing about memory.
+      if (!(workingSetBytes > 0)) return;
+      const nowMs = options.now();
+      if (workingSetBytes >= HEAP_PROFILE_STOP_BYTES) session.belowStopSinceMs = null;
+      else session.belowStopSinceMs ??= nowMs;
       const step = decideHeapProfileStep({
         phase: session.phase,
         workingSetBytes,
-        nowMs: options.now(),
+        nowMs,
         dumps: session.dumps,
         lastDumpAtMs: session.lastDumpAtMs,
+        belowStopSinceMs: session.belowStopSinceMs,
         debuggerBusy:
           session.phase === "idle" && (devToolsOpen || webContents.debugger.isAttached()),
       });
       if (step === "start") track(start(webContents, session));
       else if (step === "dump") track(dump(webContents, session, workingSetBytes));
+      else if (step === "pause") pause(webContents, session);
     } catch (error) {
       // Once per process: a window whose state cannot be read is left alone.
       if (session === undefined) {
