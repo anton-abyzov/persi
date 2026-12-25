@@ -520,10 +520,10 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
       scopes: ["https://www.googleapis.com/auth/userinfo.email"],
     });
   const TOKEN_FILE = "antigravity-acp/acp_token.json";
-  const promptCount = (h: {
-    readonly readRequests: Effect.Effect<ReadonlyArray<{ method: string }>, unknown>;
-  }) =>
-    h.readRequests.pipe(
+  const promptCount = <E, R>(
+    readRequests: Effect.Effect<ReadonlyArray<{ readonly method: string }>, E, R>,
+  ) =>
+    readRequests.pipe(
       Effect.map(
         (requests) => requests.filter((request) => request.method === "session/prompt").length,
       ),
@@ -534,7 +534,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
     () =>
       Effect.gen(function* () {
         const h = yield* makeHarness({ enabled: true, usageFixture: true });
-        const prompts = promptCount(h);
+        const prompts = promptCount(h.readRequests);
         const readStaleUsage = h.instance.readStaleUsage!;
         // The next reading with quota in it, other than the one read at `after`.
         const nextReading = (after?: string) =>
@@ -676,7 +676,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         expect(restored.usageLimits?.windows.map((window) => window.usedPercent)).toEqual([55]);
         // Nothing was launched or asked to show it.
         expect(h.launches).toEqual([]);
-        expect(yield* promptCount(h)).toBe(0);
+        expect(yield* promptCount(h.readRequests)).toBe(0);
       }).pipe(Effect.scoped),
   );
 
@@ -726,7 +726,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         yield* switched.instance.readStaleUsage!;
         const read = Option.getOrThrow(yield* Fiber.join(fresh));
         expect(read.usageLimits?.windows.map((window) => window.usedPercent)).toEqual([27]);
-        expect(yield* promptCount(switched)).toBe(1);
+        expect(yield* promptCount(switched.readRequests)).toBe(1);
       }).pipe(Effect.scoped),
   );
 
