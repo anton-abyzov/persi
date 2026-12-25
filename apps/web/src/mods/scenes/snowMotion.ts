@@ -1,4 +1,5 @@
 /** How much snow this window can afford, decided before it falls and checked while it does. */
+import { useEffect, useState } from "react";
 
 export type SnowLevel = "full" | "light" | "still";
 
@@ -12,11 +13,16 @@ export interface SnowConditions {
   readonly narrow: boolean;
 }
 
-export function decideSnow(conditions: SnowConditions): SnowLevel {
+/** Why no snow falls in this window at all, or null when it may. */
+export function snowHeldBackBy(conditions: SnowConditions): "reduced-motion" | "device" | null {
   const { cores = 8, memoryGb = 8 } = conditions;
-  if (conditions.reducedMotion || conditions.saveData || cores <= 2 || memoryGb <= 2) {
-    return "still";
-  }
+  if (conditions.reducedMotion) return "reduced-motion";
+  return conditions.saveData || cores <= 2 || memoryGb <= 2 ? "device" : null;
+}
+
+export function decideSnow(conditions: SnowConditions): SnowLevel {
+  if (snowHeldBackBy(conditions) !== null) return "still";
+  const { cores = 8, memoryGb = 8 } = conditions;
   return conditions.narrow || cores <= 4 || memoryGb <= 4 ? "light" : "full";
 }
 
@@ -34,7 +40,7 @@ export function framesAreSlow(intervals: ReadonlyArray<number>): boolean {
   return frames.filter((interval) => interval > SLOW_FRAME_MS).length * 4 >= frames.length;
 }
 
-export function readSnowConditions(): SnowConditions {
+function readSnowConditions(): SnowConditions {
   const device = navigator as Navigator & {
     readonly deviceMemory?: number;
     readonly connection?: { readonly saveData?: boolean };
@@ -46,4 +52,20 @@ export function readSnowConditions(): SnowConditions {
     memoryGb: device.deviceMemory,
     narrow: window.matchMedia("(max-width: 767px)").matches,
   };
+}
+
+/** What this window can afford now; it follows the system's motion setting and the window's width. */
+export function useSnowConditions(): SnowConditions {
+  const [conditions, setConditions] = useState(readSnowConditions);
+  useEffect(() => {
+    const update = () => setConditions(readSnowConditions());
+    const queries = ["(prefers-reduced-motion: reduce)", "(max-width: 767px)"].map((query) =>
+      window.matchMedia(query),
+    );
+    for (const query of queries) query.addEventListener("change", update);
+    return () => {
+      for (const query of queries) query.removeEventListener("change", update);
+    };
+  }, []);
+  return conditions;
 }

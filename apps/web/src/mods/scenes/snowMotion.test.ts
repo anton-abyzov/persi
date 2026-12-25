@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { decideSnow, framesAreSlow } from "./snowMotion";
+import { decideSnow, framesAreSlow, snowHeldBackBy } from "./snowMotion";
 
 const desktop = { reducedMotion: false, saveData: false, cores: 10, memoryGb: 8, narrow: false };
 
@@ -17,6 +17,14 @@ describe("decideSnow", () => {
     expect(decideSnow({ ...desktop, cores: 4 })).toBe("light");
     expect(decideSnow(desktop)).toBe("full");
     expect(decideSnow({ ...desktop, cores: undefined, memoryGb: undefined })).toBe("full");
+  });
+});
+
+describe("snowHeldBackBy", () => {
+  it("names the reason a person can act on, and none where snow may fall", () => {
+    expect(snowHeldBackBy({ ...desktop, reducedMotion: true, cores: 2 })).toBe("reduced-motion");
+    expect(snowHeldBackBy({ ...desktop, memoryGb: 2 })).toBe("device");
+    expect(snowHeldBackBy({ ...desktop, narrow: true })).toBeNull();
   });
 });
 

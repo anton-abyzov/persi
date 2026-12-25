@@ -1,5 +1,5 @@
 // Headless check of New Year mode in the real app: suggestion, approval, the
-// scene at three sizes in light and dark, its cost, and the end of the season.
+// snowflakes setting, the scene at three sizes in light and dark, its cost, and the end of the season.
 // Run after building web then server: node scripts/studio-mods/verify-new-year.mjs [report-dir]
 import * as NodeAssert from "node:assert/strict";
 import * as NodeCrypto from "node:crypto";
@@ -88,6 +88,56 @@ const rpc = async (tag, payload) => {
   });
 };
 
+const twinkling = () =>
+  page.evaluate(
+    () =>
+      [...document.querySelectorAll("[data-winter-lights]")].flatMap((part) =>
+        part.getAnimations(),
+      ).length,
+  );
+
+/**
+ * Fills the snow layer with one loud color, above everything, and looks for it over the message
+ * box: a flake that is never drawn there leaves no trace, wherever it falls. The layer has to
+ * show right beside the box, or the check would pass on a layer that is not there at all.
+ */
+const flakesOver = async (selector) => {
+  const style = await page.addStyleTag({
+    content: `${SNOW} { background: rgb(255 0 255) !important; z-index: 2147483647 !important; }`,
+  });
+  await page.waitForTimeout(700);
+  const area = await page.locator(selector).filter({ visible: true }).first().boundingBox();
+  const shotData = (await page.screenshot({ scale: "css" })).toString("base64");
+  await style.evaluate((node) => node.remove());
+  return page.evaluate(
+    async ([data, box]) => {
+      const picture = await createImageBitmap(await (await fetch(data)).blob());
+      const canvas = new OffscreenCanvas(picture.width, picture.height);
+      const context = canvas.getContext("2d");
+      context.drawImage(picture, 0, 0);
+      const { data: pixels } = context.getImageData(0, 0, picture.width, picture.height);
+      const loud = (x, y) => {
+        const at = (y * picture.width + x) * 4;
+        return pixels[at] > 200 && pixels[at + 1] < 60 && pixels[at + 2] > 200;
+      };
+      let over = 0;
+      let total = 0;
+      for (let y = 0; y < picture.height; y++)
+        for (let x = 0; x < picture.width; x++) {
+          if (!loud(x, y)) continue;
+          total++;
+          if (x > box.x && x < box.x + box.width && y > box.y && y < box.y + box.height) over++;
+        }
+      return { over, share: Number((total / (picture.width * picture.height)).toFixed(3)) };
+    },
+    [`data:image/png;base64,${shotData}`, area],
+  );
+};
+const checkSheltered = async (name, selector) => {
+  const seen = await flakesOver(selector);
+  check(`${name}: no snowflake over the message box`, seen.over === 0 && seen.share > 0.2, seen);
+};
+
 const suggestion = page.locator("[data-new-year-suggestion]");
 const composer = ".sws-composer-card";
 const chatComposer = '[data-chat-composer-main-surface="true"]';
@@ -169,9 +219,69 @@ try {
     JSON.stringify(before) === JSON.stringify(after),
     after,
   );
+
+  // The default look: nothing falls, whatever the motion setting says.
   await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.waitForTimeout(1_500);
+  check("no snowflakes until a person asks for them", (await count(SNOW)) === 0);
+  check(
+    "the default look keeps the hat, the settled snow and still lights",
+    (await count(HAT)) > 0 && (await page.locator(TRIM).isVisible()) && (await twinkling()) === 0,
+  );
+  await page.getByText("New Year mode is on").waitFor({ state: "detached", timeout: 15_000 });
+  await shot("default-look");
+
+  // The setting, both ways, with a second window open.
+  const other = await page.context().newPage();
+  await other.emulateMedia({ reducedMotion: "no-preference" });
+  await other.goto(origin + chat);
+  await other.locator(HAT).waitFor({ state: "attached" });
+  await page.goto(origin + "/settings/mods");
+  const setting = page.locator("[data-snowflakes-setting]");
+  const flakesSwitch = setting.getByRole("switch", { name: "Falling snowflakes" });
+  await flakesSwitch.waitFor();
+  await flakesSwitch.scrollIntoViewIfNeeded();
+  check("the switch starts off", (await flakesSwitch.getAttribute("aria-checked")) === "false");
+  await shot("setting-off");
+  await flakesSwitch.click();
   await page.locator(SNOW).waitFor({ state: "attached" });
-  check("snow falls without reduced motion", (await count(`${SNOW} > i`)) > 0, {
+  await other.locator(SNOW).waitFor({ state: "attached" });
+  check("turning it on starts the snowflakes, also in the other window", true);
+  await page.reload();
+  await page.locator(SNOW).waitFor({ state: "attached" });
+  check(
+    "the choice survives a reload",
+    (await flakesSwitch.getAttribute("aria-checked")) === "true",
+  );
+  const status = setting.getByRole("status");
+  check("no notice while the snowflakes show", (await status.textContent()) === "");
+  await shot("setting-on");
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.locator(SNOW).waitFor({ state: "detached" });
+  check(
+    "reduced motion hides the snowflakes and the card says so",
+    (await status.textContent()) ===
+      "Reduce Motion is on for this device, so the snowflakes stay hidden.",
+  );
+  await shot("setting-reduced-motion");
+  await flakesSwitch.click();
+  check("no notice while the switch is off", (await status.textContent()) === "");
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await other.locator(SNOW).waitFor({ state: "detached" });
+  await page.reload();
+  await flakesSwitch.waitFor();
+  await page.locator(HAT).waitFor({ state: "attached" });
+  await page.waitForTimeout(1_000);
+  check(
+    "turning it off removes them everywhere, also after a reload",
+    (await count(SNOW)) === 0 && (await flakesSwitch.getAttribute("aria-checked")) === "false",
+  );
+  await flakesSwitch.click();
+  await other.close();
+  await page.goto(origin + chat);
+  await page.locator(composer).waitFor();
+  await page.locator(SNOW).waitFor({ state: "attached" });
+  check("snow falls once it is turned on", (await count(`${SNOW} > i`)) > 0, {
     level: await page.locator(SNOW).getAttribute("data-winter-snow"),
     flakes: await count(`${SNOW} > i`),
   });
@@ -233,8 +343,7 @@ try {
     receipt.cost,
   );
 
-  // 6. Pictures, once the notice has left.
-  await page.getByText("New Year mode is on").waitFor({ state: "detached", timeout: 15_000 });
+  // 6. Pictures.
   for (const [device, width, height] of [
     ["desktop", 1440, 900],
     ["tablet", 820, 1180],
@@ -250,6 +359,9 @@ try {
           (await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)),
       );
       await shot(`${device}-${theme}`);
+      await checkSheltered(`${device} ${theme}, input`, composer);
+      await checkSheltered(`${device} ${theme}, its settled snow`, TRIM);
+      await checkSheltered(`${device} ${theme}, its controls`, ".sws-composer-foot");
     }
   }
   await page.setViewportSize({ width: 1280, height: 900 });
@@ -326,13 +438,6 @@ try {
       SNOW,
     ),
   );
-  const twinkling = () =>
-    page.evaluate(
-      () =>
-        [...document.querySelectorAll("[data-winter-lights]")].flatMap((part) =>
-          part.getAnimations(),
-        ).length,
-    );
   check("the lights hold still there too", (await twinkling()) === 0);
   // Slow frames behind other windows are the browser saving power, not a slow machine.
   await page.evaluate(() => {
@@ -363,6 +468,7 @@ try {
   await page.locator(HAT).waitFor({ state: "attached" });
   await page.locator(chatComposer).first().waitFor();
   check("an ordinary chat keeps its plain input", !(await page.locator(TRIM).first().isVisible()));
+  await checkSheltered("ordinary chat", '[data-chat-composer-stack="true"]');
   await shot("ordinary-chat");
 
   // The classic sidebar opens a coordinator as a chat, with the chat's own input.
@@ -385,6 +491,7 @@ try {
       `classic sidebar, ${device}: the coordinator chat's input is decorated`,
       await page.locator(TRIM).first().isVisible(),
     );
+    await checkSheltered(`classic sidebar, ${device}`, '[data-chat-composer-stack="true"]');
     await shot(`classic-${device}`);
   }
   await page.setViewportSize({ width: 1280, height: 900 });
@@ -407,20 +514,20 @@ try {
   const card = page.locator("#mod-new-year");
   await card.scrollIntoViewIfNeeded();
   await shot("settings");
-  const other = await page.context().newPage();
-  await other.goto(origin + "/");
-  await other.locator(HAT).waitFor({ state: "attached" });
-  await other.waitForTimeout(11_000);
+  const second = await page.context().newPage();
+  await second.goto(origin + "/");
+  await second.locator(HAT).waitFor({ state: "attached" });
+  await second.waitForTimeout(11_000);
   await card.getByRole("button", { name: "Turn off", exact: true }).click();
   await card.getByRole("button", { name: "Turn on", exact: true }).waitFor();
   check("turning it off removes every part", (await count(`${SNOW},${HAT},${TRIM}`)) === 0);
-  await other.evaluate(() => window.dispatchEvent(new Event("focus")));
-  await other.locator(HAT).waitFor({ state: "detached" });
+  await second.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await second.locator(HAT).waitFor({ state: "detached" });
   check(
     "another open window follows when it comes to the front",
-    (await other.locator(SNOW).count()) === 0,
+    (await second.locator(SNOW).count()) === 0,
   );
-  await other.close();
+  await second.close();
   await page.goto(origin + chat);
   await page.locator(composer).waitFor();
   await page.waitForTimeout(1_500);

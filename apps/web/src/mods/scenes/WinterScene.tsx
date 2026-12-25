@@ -1,23 +1,19 @@
 /**
- * The winter scene a mod asks for with `$.ui.scene("winter")`: snow over the
- * page, a Santa hat on the brand, and settled snow with lights on the input
- * of a coordinator chat.
+ * The winter scene a mod asks for with `$.ui.scene("winter")`: a Santa hat on
+ * the brand, settled snow with lights on the input of a coordinator chat, and,
+ * when a person turned them on, snowflakes falling over the page.
  *
  * All of it is decoration. It takes no pointer, focus or layout space, and it
  * moves only through CSS transforms and opacity, which the compositor runs
  * without JavaScript.
  */
-import { type CSSProperties, useEffect, useState } from "react";
+import { type CSSProperties, useEffect, useRef, useState } from "react";
 
 import { useModsStore } from "../modsStore";
 import { useWinterSeason } from "./season";
-import {
-  decideSnow,
-  framesAreSlow,
-  readSnowConditions,
-  type SnowLevel,
-  stepDown,
-} from "./snowMotion";
+import { useSnowflakesSetting } from "./snowflakesSetting";
+import { decideSnow, framesAreSlow, type SnowLevel, stepDown, useSnowConditions } from "./snowMotion";
+import { useShelteredSnow, useSnowShelter } from "./snowShelter";
 import "./winter.css";
 
 /** Whether a running mod asks for the winter scene and it is the season. */
@@ -57,18 +53,8 @@ function flakeStyle(index: number): CSSProperties {
 
 /** The snow this window gets: what the device allows, less each time its frames run slow. */
 function useSnowLevel(inFront: boolean): SnowLevel {
-  const [allowed, setAllowed] = useState(() => decideSnow(readSnowConditions()));
+  const allowed = decideSnow(useSnowConditions());
   const [slowSteps, setSlowSteps] = useState(0);
-  useEffect(() => {
-    const update = () => setAllowed(decideSnow(readSnowConditions()));
-    const queries = ["(prefers-reduced-motion: reduce)", "(max-width: 767px)"].map((query) =>
-      window.matchMedia(query),
-    );
-    for (const query of queries) query.addEventListener("change", update);
-    return () => {
-      for (const query of queries) query.removeEventListener("change", update);
-    };
-  }, []);
   let level = allowed;
   for (let step = 0; step < slowSteps; step++) level = stepDown(level);
 
@@ -132,9 +118,19 @@ function Snowfall() {
     document.documentElement.setAttribute("data-winter-moving", "");
     return () => document.documentElement.removeAttribute("data-winter-moving");
   }, [moving]);
-  if (level === "still") return null;
+  return level === "still" ? null : <Flakes level={level} paused={!inFront} />;
+}
+
+function Flakes({ level, paused }: { readonly level: SnowLevel; readonly paused: boolean }) {
+  const layer = useRef<HTMLDivElement>(null);
+  useShelteredSnow(layer);
   return (
-    <div aria-hidden="true" data-winter-snow={level} data-paused={inFront ? undefined : ""}>
+    <div
+      ref={layer}
+      aria-hidden="true"
+      data-winter-snow={level}
+      data-paused={paused ? "" : undefined}
+    >
       {Array.from({ length: FLAKES[level] }, (_, index) => (
         // The largest few are drawn as crystals, the rest as soft dots.
         <i
@@ -148,7 +144,9 @@ function Snowfall() {
 }
 
 export function WinterSnow() {
-  return useWinterScene() ? <Snowfall /> : null;
+  const scene = useWinterScene();
+  const [snowflakes] = useSnowflakesSetting();
+  return scene && snowflakes ? <Snowfall /> : null;
 }
 
 /** Sits on the brand mark's gold planet; its parent is the positioned brand lockup. */
@@ -164,11 +162,19 @@ export function WinterHat() {
   );
 }
 
-/** Settled snow and lights on the top edge of the input; its parent is that edge's box. */
+/**
+ * Settled snow and lights on the top edge of the input; its parent is that edge's box.
+ * Every composer has one, also where it is not shown: it marks what falling flakes stay off.
+ */
 export function WinterComposerTrim({ className }: { readonly className?: string }) {
-  if (!useWinterScene()) return null;
+  return useWinterScene() ? <ComposerTrim className={className} /> : null;
+}
+
+function ComposerTrim({ className }: { readonly className: string | undefined }) {
+  const trim = useRef<HTMLDivElement>(null);
+  useSnowShelter(trim);
   return (
-    <div aria-hidden="true" data-winter-trim="" className={className}>
+    <div ref={trim} aria-hidden="true" data-winter-trim="" className={className}>
       <span data-winter-bank="" />
       <span data-winter-lights="a" />
       <span data-winter-lights="b" />
