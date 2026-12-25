@@ -274,7 +274,10 @@ class FixtureEngine(
         openSessions.remove(session.id)
     }
 
-    override suspend fun send(text: String, images: List<OutgoingImage>, target: ChatTarget) {
+    override suspend fun send(text: String, images: List<OutgoingImage>, target: ChatTarget) = send(text, images, target, messageId = null)
+
+    /** [messageId] is the id the message's row carries, as a live machine's does; a voice turn finds its own row by it. */
+    private suspend fun send(text: String, images: List<OutgoingImage>, target: ChatTarget, messageId: String?) {
         val model = requireModel()
         PhotoLimits.check(images)
         val machine = model.machine(target.environmentId)
@@ -286,7 +289,7 @@ class FixtureEngine(
         rows(target) += row(
             "u",
             Kind.User(text, if (queues) UserMessageState.Queued else UserMessageState.Sent, images.map { it.transcriptAttachment }),
-        )
+        ).copy(messageId = messageId)
         touch(target, text, CanonicalState.Working)
         if (queues) {
             queued[target] = (queued[target] ?: 0) + 1
@@ -458,7 +461,7 @@ class FixtureEngine(
         val origin = if (target is ChatTarget.Thread) null else spoken?.origin
         val body = if (origin == null) spoken?.written(words) ?: words else words
         spokenSends += SpokenSendRecord(body, utteranceId, origin, target)
-        send(body, target = target)
+        send(body, emptyList(), target, messageId = SessionHub.utteranceMessageId(utteranceId))
     }
 
     override suspend fun voiceStatus(environmentId: String): VoiceStatusAnswer {
