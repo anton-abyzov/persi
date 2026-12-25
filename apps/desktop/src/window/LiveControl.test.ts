@@ -140,8 +140,8 @@ describe("Live Control in the main process", () => {
     Object.assign(child, { stdio: [child.stdin, null, null, channel] });
     const end = new AbortController();
     const refused = vi.fn();
-    const closer = vi.fn((owners: ReadonlyArray<number>) => {
-      for (const owner of owners) screenViewing.release(owner);
+    const closer = vi.fn((asked: ReadonlyArray<{ readonly owner: number }>) => {
+      for (const { owner } of asked) screenViewing.release(owner);
     });
     screenViewing.closeWith(closer);
     screenViewing.holdWindow(71, "another");
@@ -155,10 +155,10 @@ describe("Live Control in the main process", () => {
         notify,
         probe: false,
       });
-      expect(closer).toHaveBeenCalledExactlyOnceWith([71]);
+      expect(closer).toHaveBeenCalledExactlyOnceWith([{ owner: 71, tokens: [] }]);
       expect(refused).not.toHaveBeenCalled();
       expect(spawn).toHaveBeenCalledOnce();
-      expect(notify).toHaveBeenCalledExactlyOnceWith(viewsClosedNotice("Mac"));
+      expect(notify).toHaveBeenCalledExactlyOnceWith(viewsClosedNotice("Mac"), true);
       end.abort();
       await vi.waitFor(() => expect(child.kill).toHaveBeenCalled());
       child.emit("close", 0);
@@ -204,6 +204,25 @@ describe("Live Control in the main process", () => {
       expect(person).toHaveBeenCalledExactlyOnceWith("showing_remote");
       expect(spawn).not.toHaveBeenCalled();
       expect(notify).not.toHaveBeenCalled();
+      // Closed too late, on a main process that was busy past the limit: still refused.
+      const late = vi.fn();
+      screenViewing.closeWith(() => screenViewing.release(71));
+      const clock = vi.spyOn(performance, "now");
+      let reads = 0;
+      clock.mockImplementation(() => (reads++ === 0 ? 0 : 1_510));
+      await openAgentOverlay(mac, {
+        signal: new AbortController().signal,
+        attach: vi.fn(),
+        release: async () => {},
+        refused: late,
+        closed: vi.fn(),
+        notify,
+        probe: false,
+      });
+      clock.mockRestore();
+      expect(screenViewing.active()).toBe(false);
+      expect(late).toHaveBeenCalledExactlyOnceWith("showing_remote");
+      expect(spawn).not.toHaveBeenCalled();
     } finally {
       screenViewing.closeWith(() => {});
     }

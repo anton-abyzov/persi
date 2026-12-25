@@ -33,6 +33,34 @@ export type ScreenViewBegin =
   | { readonly kind: "elsewhere"; readonly owner: number }
   | { readonly kind: "invalid" };
 
+/** 2034: a window asked to end its views: only the ones it held when asked, never a later one. */
+export interface ScreenViewsAsked {
+  readonly owner: number;
+  readonly tokens: ReadonlyArray<string>;
+}
+
+/** 2034: how long a start of Persi Jarvis waits for the views of other machines to close. */
+export const VIEWS_CLOSE_WITHIN_MS = 1_500;
+
+/**
+ * 2034: a page says its view ended as it unmounts or goes away, a moment before the picture is
+ * painted over. No picture of this screen is taken in that moment.
+ */
+export const SCREEN_VIEW_GONE_MS = 150;
+
+export interface ScreenViewClock {
+  readonly now: () => number;
+  readonly after: (ms: number, run: () => void) => () => void;
+}
+
+const systemClock: ScreenViewClock = {
+  now: () => performance.now(),
+  after: (ms, run) => {
+    const timer = setTimeout(run, ms);
+    return () => clearTimeout(timer);
+  },
+};
+
 export class ScreenViewingRegistry {
   /** owner (a renderer's id) → token → machine */
   private readonly views = new Map<number, Map<string, string>>();
@@ -42,7 +70,7 @@ export class ScreenViewingRegistry {
   private readonly notes = new Map<number, Map<string, unknown>>();
   private keep: (receipt: unknown) => void = () => {};
   /** 2034: ends every view this app shows, registered by the main process's screen share wiring. */
-  private closer: (owners: ReadonlyArray<number>) => void = () => {};
+  private closer: (asked: ReadonlyArray<ScreenViewsAsked>) => void = () => {};
   /** 2034: `closeAll` waits in flight; while any does, no new view or viewer window may start. */
   private closings = 0;
 
@@ -54,14 +82,17 @@ export class ScreenViewingRegistry {
   /** 2034: told after anything that may make `active()` false. */
   private readonly changed = new Set<() => void>();
 
-  /** Where `closeAll` sends its ask: each owner's page ends its views; viewer windows close. */
-  closeWith(closer: (owners: ReadonlyArray<number>) => void): void {
+  /** Where `closeAll` sends its ask: each owner's page ends the views named; viewer windows close. */
+  closeWith(closer: (asked: ReadonlyArray<ScreenViewsAsked>) => void): void {
     this.closer = closer;
   }
 
-  /** The renderers that hold a view or a viewer window now. */
-  owners(): ReadonlyArray<number> {
-    return [...new Set([...this.views.keys(), ...this.windows.keys()])];
+  /** The renderers that hold a view or a viewer window now, and the views each holds. */
+  private asked(): ReadonlyArray<ScreenViewsAsked> {
+    return [...new Set([...this.views.keys(), ...this.windows.keys()])].map((owner) => ({
+      owner,
+      tokens: [...(this.views.get(owner)?.keys() ?? [])],
+    }));
   }
 
   private settle(): void {
@@ -70,34 +101,35 @@ export class ScreenViewingRegistry {
   }
 
   /**
-   * 2034: asks every view to end and waits up to `within` ms until none is counted. True when
-   * nothing shows another machine any more. The person asked for Persi Jarvis on this Mac, so
-   * the view gives way instead of sending them to find and close it.
+   * 2034: asks every view to end and waits up to `within` ms until none is counted, then
+   * `SCREEN_VIEW_GONE_MS` more until the last picture has left the screen. True when that worked in
+   * time. Late is false, whatever the views did since: a timer that fires late on a busy main
+   * process never turns into a start. The person asked for Persi Jarvis on this Mac, so the view
+   * gives way instead of sending them to find and close it.
    */
-  closeAll(
-    within: number,
-    after: (ms: number, run: () => void) => () => void = (ms, run) => {
-      const timer = setTimeout(run, ms);
-      return () => clearTimeout(timer);
-    },
-  ): Promise<boolean> {
+  closeAll(within: number, clock: ScreenViewClock = systemClock): Promise<boolean> {
     if (!this.active()) return Promise.resolve(true);
     this.closings++;
+    const until = clock.now() + within;
     return new Promise<boolean>((resolve) => {
       let cancel = () => {};
       let over = false;
+      const finish = (closed: boolean) => {
+        this.closings--;
+        resolve(closed && !this.active());
+      };
       const done = () => {
         if (over) return;
         over = true;
-        this.closings--;
         this.changed.delete(done);
         cancel();
-        resolve(!this.active());
+        if (this.active() || clock.now() >= until) return finish(false);
+        clock.after(SCREEN_VIEW_GONE_MS, () => finish(true));
       };
       this.changed.add(done);
-      cancel = after(within, done);
+      cancel = clock.after(within, done);
       try {
-        this.closer(this.owners());
+        this.closer(this.asked());
       } catch {
         // A window that went away meanwhile: what is left is still waited for.
       }

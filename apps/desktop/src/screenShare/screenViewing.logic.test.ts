@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { ScreenViewingRegistry } from "./screenViewing.logic.ts";
+import { SCREEN_VIEW_GONE_MS, ScreenViewingRegistry } from "./screenViewing.logic.ts";
 
 const A = "token-aaaaaaaa";
 const B = "token-bbbbbbbb";
@@ -141,16 +141,19 @@ describe("ScreenViewingRegistry", () => {
     expect(await registry.closeAll(10)).toBe(true);
     registry.begin(1, A, "mac-a");
     registry.holdWindow(2, "mac-b");
-    const asked: number[][] = [];
+    const asked: unknown[] = [];
     registry.closeWith((owners) => {
-      asked.push([...owners]);
+      asked.push(...owners);
       queueMicrotask(() => {
         registry.end(1, A);
         registry.release(2);
       });
     });
     expect(await registry.closeAll(1_000)).toBe(true);
-    expect(asked).toEqual([[1, 2]]);
+    expect(asked).toEqual([
+      { owner: 1, tokens: [A] },
+      { owner: 2, tokens: [] },
+    ]);
     expect(registry.active()).toBe(false);
   });
 
@@ -158,14 +161,49 @@ describe("ScreenViewingRegistry", () => {
     const registry = new ScreenViewingRegistry();
     registry.begin(1, A, "mac-a");
     let fire = () => {};
-    const waiting = registry.closeAll(1_500, (ms, run) => {
-      expect(ms).toBe(1_500);
-      fire = run;
-      return () => {};
+    const waiting = registry.closeAll(1_500, {
+      now: () => 0,
+      after: (ms, run) => {
+        expect(ms).toBe(1_500);
+        fire = run;
+        return () => {};
+      },
     });
     fire();
     expect(await waiting).toBe(false);
     expect(registry.active()).toBe(true);
+  });
+
+  it("keeps closing until the last picture is off the screen, and answers late as false (2034)", async () => {
+    const registry = new ScreenViewingRegistry();
+    let now = 0;
+    const timers: Array<{ ms: number; run: () => void }> = [];
+    const clock = {
+      now: () => now,
+      after: (ms: number, run: () => void) => {
+        timers.push({ ms, run });
+        return () => {};
+      },
+    };
+    registry.begin(1, A, "mac-a");
+    const answers: boolean[] = [];
+    const first = registry.closeAll(1_500, clock).then((closed) => answers.push(closed));
+    // A page that reloads says its view ended while its picture is still there.
+    registry.dropViews(1);
+    await Promise.resolve();
+    expect(answers).toEqual([]);
+    expect(registry.closing).toBe(true);
+    expect(timers.at(-1)?.ms).toBe(SCREEN_VIEW_GONE_MS);
+    timers.at(-1)?.run();
+    await first;
+    expect(answers).toEqual([true]);
+    expect(registry.closing).toBe(false);
+
+    registry.begin(1, A, "mac-a");
+    const late = registry.closeAll(1_500, clock);
+    now = 1_510;
+    registry.end(1, A);
+    expect(await late).toBe(false);
   });
 
   it("waits for a viewer window that is still being made (2034)", async () => {

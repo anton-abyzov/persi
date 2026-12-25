@@ -264,7 +264,15 @@ function ScreenViewerSessionRun({
     });
     sessionRef.current = session;
     session.start();
+    // 2034: a page that goes away says its view ended. Its picture goes with it, and no frame still
+    // being read is painted after: the canvas it would land on is let go.
+    const leave = () => {
+      clearScreenFrame(canvasRef.current);
+      canvasRef.current = null;
+    };
+    window.addEventListener("pagehide", leave);
     return () => {
+      window.removeEventListener("pagehide", leave);
       sessionRef.current = null;
       session.dispose();
     };
@@ -540,6 +548,7 @@ function ScreenViewerClaimed(props: {
   const receiptRef: ReceiptRef = useRef(null);
   const finishRef: FinishRef = useRef(null);
   const [token] = useState(newViewToken);
+  useEndViewsAsked(token, props.onClose);
   const claim = useViewClaim(props.environmentId, receiptRef, finishRef, token);
   if (claim === "ok")
     return (
@@ -597,7 +606,6 @@ export function ScreenViewerRun({
   onClose: () => void;
 }) {
   const [attempt, setAttempt] = useState(0);
-  useEndViewsAsked(onClose);
   return (
     <ScreenViewerClaimed
       key={attempt}

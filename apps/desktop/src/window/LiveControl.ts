@@ -33,7 +33,7 @@ import { LIVE_AGENT_NAME } from "@specweave-studio/shared/liveAgent/names";
 import type { DesktopEnvironment } from "../app/DesktopEnvironment.ts";
 import { isDesktopOffscreenTest } from "../electron/DesktopOffscreen.ts";
 import { screenControlled } from "../screenShare/screenControl.logic.ts";
-import { screenViewing } from "../screenShare/screenViewing.logic.ts";
+import { VIEWS_CLOSE_WITHIN_MS, screenViewing } from "../screenShare/screenViewing.logic.ts";
 import { askHeldRelease } from "./heldInputWarning.ts";
 import { HELD_WARNING, liveControlGate } from "./liveControlGate.ts";
 import { attachSelectionPipe, type SelectControl } from "./LiveSelectionPipe.ts";
@@ -214,8 +214,6 @@ function agentUnavailable(): LiveAgentStartRefusal | null {
   return null;
 }
 
-/** 2034: how long a start waits for the views of other machines to close. */
-export const VIEWS_CLOSE_WITHIN_MS = 1_500;
 export const viewsClosedNotice = (machine: "Mac" | "PC") =>
   `${LIVE_AGENT_NAME} closed the view of another machine's screen, so it can see this ${machine}.`;
 
@@ -270,8 +268,8 @@ export interface AgentOverlay {
   refused: (reason: LiveAgentStartRefusal) => void;
   /** The helper exited and the gate is free again. */
   closed: () => void;
-  /** A plain reason for a failure after the gate was taken. */
-  notify: (reason: string) => void;
+  /** A plain reason for a failure after the gate was taken; `confirmation` for good news. */
+  notify: (reason: string, confirmation?: boolean) => void;
   /**
    * Read once the helper exited: what may still be held (`key:<code>`, `button:<name>`; empty
    * when unknown), or null when every key and button is known released. Non-null keeps control
@@ -310,6 +308,8 @@ async function openOverlay(
     if (reason === "showing_remote" && agent.probe !== true && liveControlGate.admitsAgent()) {
       viewsClosed = await screenViewing.closeAll(VIEWS_CLOSE_WITHIN_MS);
       if (agent.signal.aborted) return agent.closed();
+      // Not in time: refused even when the last view went away since.
+      if (!viewsClosed) return agent.refused("showing_remote");
       reason = agentUnavailable();
     }
     if (reason) return agent.refused(reason);
@@ -324,7 +324,9 @@ async function openOverlay(
     }
     // Synchronous with the checks above: no viewer or controller can slip in between.
     if (!liveControlGate.begin("agent")) return agent.refused(liveControlGate.agentBlocker);
-    if (viewsClosed) agent.notify(viewsClosedNotice(host.platform === "win32" ? "PC" : "Mac"));
+    // A confirmation: the copy an app window shows goes away by itself.
+    if (viewsClosed)
+      agent.notify(viewsClosedNotice(host.platform === "win32" ? "PC" : "Mac"), true);
   } else {
     if (host.platform !== "darwin" || isDesktopOffscreenTest() || display?.signal.aborted) {
       display?.closed();

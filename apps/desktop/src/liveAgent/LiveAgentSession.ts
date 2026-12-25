@@ -1231,8 +1231,8 @@ export class LiveAgentSessions {
           live.exited.resolve();
           settle("unavailable");
         },
-        notify: (message) => {
-          if (!live.probe) this.#deps.notify(message);
+        notify: (message, confirmation) => {
+          if (!live.probe) this.#deps.notify(message, confirmation);
         },
       }).catch(() => {
         live.exited.resolve();

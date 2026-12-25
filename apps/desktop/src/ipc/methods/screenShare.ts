@@ -73,7 +73,7 @@ import { appendReceipt, isKeptReceipt } from "../../screenShare/screenShareRecei
 import { screenShareUpdateQuitGuard } from "../../screenShare/screenShareUpdateQuit.ts";
 import { ScreenShareWindows } from "../../screenShare/ScreenShareWindows.ts";
 import { ScreenViewerWindows } from "../../screenShare/ScreenViewerWindows.ts";
-import { screenViewing } from "../../screenShare/screenViewing.logic.ts";
+import { VIEWS_CLOSE_WITHIN_MS, screenViewing } from "../../screenShare/screenViewing.logic.ts";
 import { viewerMenuShortcuts } from "../../screenShare/screenViewerKeys.logic.ts";
 import { liveControlGate } from "../../window/liveControlGate.ts";
 import {
@@ -188,12 +188,15 @@ export const installScreenShare = Effect.fn("desktop.ipc.installScreenShare")(fu
   });
   // 2034: Persi Jarvis starts here while this app shows another machine. Viewer windows close; a
   // view inside an app window is asked to end, and its page ends it as its End button would.
-  screenViewing.closeWith((owners) => {
+  screenViewing.closeWith((asked) => {
     viewerWindows.closeAll();
-    for (const owner of owners) {
+    for (const { owner, tokens } of asked) {
       const contents = Electron.webContents.fromId(owner);
-      if (contents !== undefined && !contents.isDestroyed())
-        contents.send(SCREEN_SHARE_END_VIEWS_EVENT);
+      if (tokens.length > 0 && contents !== undefined && !contents.isDestroyed())
+        contents.send(SCREEN_SHARE_END_VIEWS_EVENT, {
+          tokens,
+          before: Date.now() + VIEWS_CLOSE_WITHIN_MS,
+        });
     }
   });
   // A page that reloads or whose process ends loses its views; one that closes loses everything.
