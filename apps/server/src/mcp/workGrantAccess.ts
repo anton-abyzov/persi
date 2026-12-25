@@ -343,7 +343,7 @@ export const assertThreadWritable = Effect.fn("mcp.assertThreadWritable")(functi
   return yield* new OrchestratorMcpFailure({
     code: "outside_grant_scope",
     message: linked
-      ? `This thread belongs to ${hereOf(work)}'s own coordinator for "${project.title}", so ${work.coordinatorLabel} may read it but not send to, interrupt or change it. Only a project coordinator can use studio_coordinator_message, so put what that coordinator needs to know in your final reply.`
+      ? `This thread belongs to ${hereOf(work)}'s own coordinator for "${project.title}", so ${work.coordinatorLabel} may read it but not send to, interrupt or change it. A project coordinator reports to that coordinator with studio_coordinator_message, which informs and never steers a turn; any other thread puts it in its final reply.`
       : `This thread is ${hereOf(work)}'s own work in "${project.title}", so ${work.coordinatorLabel} may read it but not send to, interrupt or change it. ${work.coordinatorLabel}'s work steers only the threads it started here.`,
   });
 });

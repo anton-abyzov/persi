@@ -8,6 +8,7 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   RunId,
+  ScheduledTaskId,
   type ScheduledTaskListResult,
   type ServerProvider,
   ThreadId,
@@ -210,6 +211,11 @@ const routines = Array.from({ length: 40 }, (_, index) => ({
   nextRunAt: null,
   lastRunStatus: "never",
 })) as unknown as ScheduledTaskListResult["tasks"];
+const otherProjectId = ProjectId.make("project-result-budget-other");
+const allRoutines = [
+  ...routines,
+  { ...routines[0]!, id: "routine-elsewhere", projectId: otherProjectId },
+] as unknown as ScheduledTaskListResult["tasks"];
 
 const layer = OrchestratorMcpService.layer.pipe(
   Layer.provide(
@@ -238,7 +244,7 @@ const layer = OrchestratorMcpService.layer.pipe(
       } satisfies Partial<ProjectService.ProjectService["Service"]>),
       Layer.mock(SecretRequests.SecretRequests)({}),
       Layer.mock(ScheduledTaskService.ScheduledTaskService)({
-        list: () => Effect.succeed({ tasks: routines }),
+        list: () => Effect.succeed({ tasks: allRoutines }),
       } satisfies Partial<ScheduledTaskService.ScheduledTaskService["Service"]>),
       NodeCrypto.layer,
     ),
@@ -431,13 +437,38 @@ describe("MCP result byte budget", () => {
       }),
     ));
 
+  it("finds one task by id in another project and refuses its preview as a new prompt", () =>
+    run(
+      Effect.gen(function* () {
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        const elsewhere = yield* service.listScheduledTasks(scope, {
+          scheduledTaskId: ScheduledTaskId.make("routine-elsewhere"),
+        });
+        expect(elsewhere.tasks.map((task) => task.projectId)).toEqual([otherProjectId]);
+        expect(elsewhere.tasks[0]?.prompt).toHaveLength(6_000);
+        // The calling project's own list still leaves it out.
+        const own = yield* service.listScheduledTasks(scope, {});
+        expect(own.tasks.some((task) => task.projectId === otherProjectId)).toBe(false);
+
+        const preview = own.tasks[3]!;
+        const refused = yield* service
+          .updateScheduledTask(scope, {
+            scheduledTaskId: preview.scheduledTaskId,
+            prompt: `${preview.prompt} Also post the result.`,
+          })
+          .pipe(Effect.flip);
+        expect(refused.code).toBe("invalid_request");
+        expect(refused.message).toContain("list_scheduled_tasks {scheduledTaskId}");
+      }),
+    ));
+
   it("list_scheduled_tasks stays whole and unpaged for a caller that is not a thread", () =>
     run(
       Effect.gen(function* () {
         const service = yield* OrchestratorMcpService.OrchestratorMcpService;
         const client = { ...scope, thread: undefined } as McpInvocationScope;
         const listed = yield* service.listScheduledTasks(client, {});
-        expect(listed.tasks).toHaveLength(40);
+        expect(listed.tasks).toHaveLength(41);
         expect(listed.tasks.every((task) => task.prompt.length === 6_000)).toBe(true);
         expect(listed.nextCursor).toBeUndefined();
         expect(listed.total).toBeUndefined();

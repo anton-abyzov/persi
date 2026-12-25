@@ -45,6 +45,7 @@ import {
   MCP_RESULT_MAX_BYTES,
   newestItemsThatFit,
   pageThatFits,
+  holdsPromptPreview,
   withoutRepeatedSummary,
   withPromptPreview,
   serializedBytes,
@@ -3431,7 +3432,10 @@ const make = Effect.gen(function* () {
     listScheduledTasks: (scope, input) =>
       Effect.gen(function* () {
         const { parent, limits } = yield* loadCaller(scope);
-        const projectId = input.projectId ?? parent?.thread.projectId;
+        // One task by id is found in whichever project the caller may see it in.
+        const projectId =
+          input.projectId ??
+          (input.scheduledTaskId === undefined ? parent?.thread.projectId : undefined);
         // Another machine's work lists only routines in projects its grant covers.
         const work = yield* workGrantOf({ scope, caller: parent?.thread });
         const { tasks } = yield* scheduledTasks
@@ -3509,6 +3513,11 @@ const make = Effect.gen(function* () {
         yield* refuseOthersRoutine(work, existing);
         yield* assertLiveCallerForOtherProject(scope, parent, existing.projectId);
         yield* assertCheckAllowed(input.check, [limits, existing]);
+        if (input.prompt !== undefined && holdsPromptPreview(input.prompt, existing.prompt))
+          return yield* failure(
+            "invalid_request",
+            `prompt holds the shortened preview of this task's ${existing.prompt.length}-character prompt, so saving it would lose the rest. Read the whole prompt with list_scheduled_tasks {scheduledTaskId} and send the complete new text.`,
+          );
         // A coordinator cannot bind a routine to itself; it keeps its own thread.
         // Asking for a thread of its own wins over binding, as it does at create.
         const bindToCurrentThread =

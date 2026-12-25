@@ -3,6 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   compactCatalog,
   compactThreadList,
+  holdsPromptPreview,
   instanceCatalog,
   largestThatFits,
   MCP_RESULT_MAX_BYTES,
@@ -139,6 +140,24 @@ describe("mcpResultBudget", () => {
     expect(cut.prompt).toBe(`${"p".repeat(20)}…`);
     expect(cut.promptChars).toBe(900);
     expect(cut.id).toBe("b");
+    // A cut never leaves half of a surrogate pair.
+    expect(withPromptPreview({ prompt: `${"p".repeat(19)}😀${"p".repeat(50)}` }, 20).prompt).toBe(
+      `${"p".repeat(19)}…`,
+    );
+  });
+
+  it("spots a preview sent back as a prompt, and not a new or a whole prompt", () => {
+    const whole = `Check the build. ${"Then the next step. ".repeat(40)}`;
+    const preview = withPromptPreview({ prompt: whole }).prompt;
+    expect(holdsPromptPreview(preview, whole)).toBe(true);
+    expect(holdsPromptPreview(`${preview} Also post the result.`, whole)).toBe(true);
+    expect(holdsPromptPreview(whole, whole)).toBe(false);
+    expect(holdsPromptPreview(`${whole} Also post the result.`, whole)).toBe(false);
+    expect(holdsPromptPreview("A new prompt.", whole)).toBe(false);
+    expect(holdsPromptPreview("short…", "short")).toBe(false);
+    // A prompt that really has an ellipsis there is its own preview.
+    const real = `${"q".repeat(300)}… and more`;
+    expect(holdsPromptPreview(`${"q".repeat(300)}…`, real)).toBe(false);
   });
 
   it("pages within a byte limit, reaches every item once and never stalls on a large one", () => {
@@ -158,6 +177,10 @@ describe("mcpResultBudget", () => {
       cursor = nextCursor;
     }
     expect(seen).toEqual([0, 1, 2, 3, 4, 5]);
+    expect(pageThatFits(items, { cursor: 9, limit: 4, maxBytes: 1_000 })).toEqual({
+      page: [],
+      nextCursor: null,
+    });
   });
 
   it("drops what a thread row repeats and keeps what differs", () => {

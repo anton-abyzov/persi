@@ -77,7 +77,29 @@ export const withPromptPreview = <T extends ListedScheduledTask>(
 ): T & { readonly promptChars?: number | undefined } =>
   task.prompt.length <= maxChars
     ? task
-    : { ...task, prompt: `${task.prompt.slice(0, maxChars)}…`, promptChars: task.prompt.length };
+    : { ...task, prompt: promptPreview(task.prompt, maxChars), promptChars: task.prompt.length };
+
+/** The preview's text: the first characters, never half of a surrogate pair, then an ellipsis. */
+const promptPreview = (prompt: string, maxChars: number) => {
+  const last = prompt.charCodeAt(maxChars - 1);
+  const end = last >= 0xd800 && last <= 0xdbff ? maxChars - 1 : maxChars;
+  return `${prompt.slice(0, end)}…`;
+};
+
+/**
+ * Whether `candidate` carries the shortened preview of `whole`, as when an
+ * agent edits the listed prompt and sends it back. A prompt that really has
+ * an ellipsis at that point is not a preview.
+ */
+export const holdsPromptPreview = (
+  candidate: string,
+  whole: string,
+  maxChars: number = SCHEDULED_TASK_PROMPT_PREVIEW_CHARS,
+): boolean => {
+  if (whole.length <= maxChars) return false;
+  const preview = promptPreview(whole, maxChars);
+  return !whole.startsWith(preview) && candidate.includes(preview);
+};
 
 /**
  * One page of `items` from `cursor`: at most `limit` of them and no more than

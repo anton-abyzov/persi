@@ -180,7 +180,7 @@ describe("assertThreadWritable", () => {
     }),
   );
 
-  it.effect("names the refusing machine and points an agent to coordinator messages", () =>
+  it.effect("names the refusing machine and says who may use coordinator messages", () =>
     Effect.gen(function* () {
       const active = linked({ epoch: 3, state: "active", operationId: "start-op" });
       const named = refusal(
@@ -192,7 +192,10 @@ describe("assertThreadWritable", () => {
         ),
       );
       expect(named).toContain("belongs to Machine B's own coordinator");
-      expect(named).toContain("studio_coordinator_message");
+      expect(named).toContain(
+        "A project coordinator reports to that coordinator with studio_coordinator_message",
+      );
+      expect(named).toContain("any other thread puts it in its final reply");
       expect(named).not.toContain("migrate the thread first");
       expect(named).not.toContain("Ask this machine's coordinator");
       // Unlinked work names the machine too, and still refuses (D-01 widens nothing).
