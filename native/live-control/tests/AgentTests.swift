@@ -2167,6 +2167,9 @@ struct AgentTests {
     expect(!AgentYieldRules.substantial(CGSize(width: 64, height: 64))
       && !AgentYieldRules.substantial(CGSize(width: 500, height: 500))
       && AgentYieldRules.substantial(CGSize(width: 1116, height: 458)), "placeholder windows are no reason to go there")
+    expect(AgentYieldRules.arrival(alive: true, shownAt: 10, switchedAt: 10.25, now: 10.3, until: 11) == .finish(true)
+      && AgentYieldRules.arrival(alive: true, shownAt: nil, switchedAt: 10.25, now: 10.3, until: 11) == .wait,
+           "macOS says when the Space has arrived; its window must be there too")
     expect(AgentYieldRules.arrival(alive: true, shownAt: nil, now: 10, until: 11) == .wait
       && AgentYieldRules.arrival(alive: true, shownAt: 10, now: 10.5, until: 11) == .wait
       && AgentYieldRules.arrival(alive: true, shownAt: 10.5, now: 11.21, until: 11) == .finish(true)
@@ -4013,6 +4016,14 @@ struct AgentTests {
            "another app's window or a panel layer never counts")
     expect(LiveElements.pickWindow([AgentWindowRow(id: 46, pid: 7, layer: 0, bounds: chromeAX)], pid: 7, frame: chromeAX,
                                    fullScreen: false) == 46, "an equal frame matches as before")
+    // 2035: two maximized Chrome windows share a frame. Without an id every step on them was refused.
+    let maximized = CGRect(x: 0, y: 45, width: 1512, height: 875)
+    let stacked = [AgentWindowRow(id: 49, pid: 7, layer: 0, bounds: CGRect(x: 1215, y: 80, width: 270, height: 58)),
+                   AgentWindowRow(id: 50, pid: 8, layer: 0, bounds: maximized),
+                   AgentWindowRow(id: 47, pid: 7, layer: 0, bounds: maximized),
+                   AgentWindowRow(id: 48, pid: 7, layer: 0, bounds: maximized)]
+    expect(LiveElements.pickWindow(stacked, pid: 7, frame: maximized, fullScreen: false) == 47,
+           "of two windows with one frame, the front one")
     // t93: Chromium browsers need AXEnhancedUserInterface to publish the page; Electron is left alone.
     expect(AgentWebAccess.chromium(executable: "Google Chrome", frameworks: ["Google Chrome Framework.framework"])
            && AgentWebAccess.chromium(executable: "Microsoft Edge", frameworks: ["Microsoft Edge Framework.framework"]),

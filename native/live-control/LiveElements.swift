@@ -396,18 +396,20 @@ enum LiveElements {
     return pickWindow(listed, pid: pid, frame: frame, fullScreen: fullScreen)
   }
 
-  /// One normal window of `pid` whose bounds equal the AX frame within 1 point. In full screen only,
+  /// The front normal window of `pid` whose bounds equal the AX frame within 1 point; `rows` run
+  /// front to back. Two maximized windows of one app share a frame, and the front one then hides the
+  /// other completely, so it is the one in the picture and under the pointer. In full screen only,
   /// when no row is equal (t91: Chrome's AX frame 1512 x 860 at y 133, its window 948 tall from
   /// y 45), the one window with the same left edge, width and bottom whose bounds hold the AX frame
-  /// and are at most 200 points taller. Two candidates, or none, give no id.
+  /// and are at most 200 points taller. Two such candidates, or none, give no id.
   static func pickWindow(_ rows: [AgentWindowRow], pid: pid_t, frame: CGRect, fullScreen: Bool) -> UInt32? {
     let mine = rows.filter { $0.pid == pid && $0.layer == 0 }
     let exact = mine.filter {
       abs($0.bounds.minX - frame.minX) <= 1 && abs($0.bounds.minY - frame.minY) <= 1
         && abs($0.bounds.width - frame.width) <= 1 && abs($0.bounds.height - frame.height) <= 1
     }
-    if exact.count == 1 { return exact[0].id }
-    guard exact.isEmpty, fullScreen, frame.height > 0 else { return nil }
+    if let front = exact.first { return front.id }
+    guard fullScreen, frame.height > 0 else { return nil }
     let holding = mine.filter {
       abs($0.bounds.minX - frame.minX) <= 1 && abs($0.bounds.width - frame.width) <= 1
         && abs($0.bounds.maxY - frame.maxY) <= 2 && $0.bounds.minY <= frame.minY + 1

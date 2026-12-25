@@ -3497,6 +3497,8 @@ final class AgentController {
   private var utteranceEnds: [Int: String] = [:]
   /// Apps the person brought forward, newest first: where `observe` yields to when Persi is in front.
   private var recentApps = AgentRecentApps()
+  /// When macOS last said the person's Space changed.
+  private var spaceChangedAt: TimeInterval?
   /// One question, local to this helper. A change of foreground process invalidates it,
   /// even if the person later returns to that process. No screen text leaves with the ticket.
   private struct WindowOffer {
@@ -3785,6 +3787,9 @@ final class AgentController {
         self?.activated(pid)
         self?.warmWebAccess()
       }
+    }
+    center.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) {
+      [weak self] _ in MainActor.assumeIsolated { self?.spaceChangedAt = self?.now }
     }
     for name in ["com.apple.screenIsLocked", "com.apple.screensaver.didstart"] {
       DistributedNotificationCenter.default().addObserver(
@@ -5311,13 +5316,17 @@ final class AgentController {
   private func awaitWindows(of target: pid_t, alive: @escaping () -> Bool, _ completion: @escaping (Bool) -> Void) {
     let until = now + AgentYieldRules.arrivalWait
     var shownAt: TimeInterval?
+    // Asked for a moment ago: a change macOS reports from here on is this one.
+    let before = spaceChangedAt
     func check() {
       if shownAt == nil, AgentYieldRules.windowOrder().contains(target) { shownAt = now }
-      if case .finish(let ok) = AgentYieldRules.arrival(alive: alive(), shownAt: shownAt, now: now, until: until) {
+      if case .finish(let ok) = AgentYieldRules.arrival(alive: alive(), shownAt: shownAt,
+                                                              switchedAt: spaceChangedAt == before ? nil : spaceChangedAt,
+                                                              now: now, until: until) {
         if ok { capture.invalidate() }
         return completion(ok)
       }
-      DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { check() }
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { check() }
     }
     check()
   }

@@ -1148,11 +1148,13 @@ enum AgentYieldRules {
     return recent.first { elsewhere.contains($0) && ordinary($0) } ?? finder
   }
 
-  /// One 50 ms check for the windows of an app that was on another Space. `shownAt`: when its first
-  /// window was on screen. The Space slides in for a moment, and a picture taken then is off.
-  static func arrival(alive: Bool, shownAt: Double?, now: Double, until: Double) -> Step {
+  /// One check for the windows of an app that was on another Space. `shownAt`: when its first window
+  /// was on screen. The Space slides in for a moment after that, and a picture taken then is off.
+  /// `switchedAt`: when macOS said the Space changed, which it does as the slide ends (measured:
+  /// listed at 125 ms, last large change at 360 ms, said at 381 ms). Without it a fixed wait.
+  static func arrival(alive: Bool, shownAt: Double?, switchedAt: Double? = nil, now: Double, until: Double) -> Step {
     guard alive else { return .finish(false) }
-    if let shownAt { return now - shownAt >= arrivalSettle ? .finish(true) : .wait }
+    if let shownAt { return switchedAt != nil || now - shownAt >= arrivalSettle ? .finish(true) : .wait }
     // No window came: macOS may be set not to switch Spaces. The look then says what is there.
     return now >= until ? .finish(true) : .wait
   }
