@@ -1,12 +1,16 @@
 // Settings > Models > Usage on invented data (increment 1932): the real By account
 // cards (a long plan, a banked reset, a stale account beside it) and the real By machine
 // rows (an open-model DeepSeek connection on the Claude Code driver beside Claude).
-// Query: ?scene=accounts|machine&theme=light|dark. Every name and address is made up.
+// Query: ?scene=accounts|machine|narrow&theme=light|dark. Every name and address is made up.
+// The narrow scene draws the Subscriptions row's windows and the composer's compact limits.
 import type { EnvironmentId, ProviderDriverKind } from "@specweave-studio/contracts";
 import type { LimitAccount, LimitPool } from "@specweave-studio/shared/usageLimits";
 import type { RecentLimitAccount } from "@specweave-studio/shared/usageLimitForecast";
 import { createRoot } from "react-dom/client";
 
+import { WindowLine } from "../../src/components/usage/subscriptions/SubscriptionRow";
+import type { SubscriptionWindow } from "../../src/components/usage/subscriptions/subscriptionRows";
+import { LimitWindows } from "../../src/components/usage/UsageLimits";
 import { AccountCards, accountCensus } from "../../src/components/usage/UsageLimitsAccounts";
 import { MachineLimitBlocksView } from "../../src/components/studio/shell/HostLimits";
 import type { HostLimitBlock, HostProviderRow } from "../../src/studio/hostLimitsModel";
@@ -254,9 +258,67 @@ const block: HostLimitBlock = {
   ],
 };
 
+// Two groups, two windows each: within a group only the ending tells them apart.
+const narrowWindows = [
+  bucket("Claude and GPT models", "Five Hour", 100, 2),
+  bucket("Gemini Models", "Five Hour", 38, 3.75),
+  bucket("Claude and GPT models", "Weekly", 100, 120),
+  bucket("Gemini Models", "Weekly", 9, 150),
+];
+const subscriptionWindows: SubscriptionWindow[] = narrowWindows.map((window) => ({
+  id: window.id,
+  kind: window.kind,
+  title: `${window.modelScope}: ${window.kind === "weekly" ? "weekly" : "5-hour"}`,
+  leftPercent: 100 - window.usedPercent,
+  resetsAt: window.resetsAt === undefined ? null : Date.parse(window.resetsAt),
+  expiring: false,
+  long: window.kind === "weekly",
+  scoped: true,
+  durationMs: window.windowDurationMins * 60_000,
+  accountWide: false,
+  spent: window.usedPercent >= 100,
+  amounts: null,
+}));
+
+function NarrowScene() {
+  return (
+    <>
+      {["22rem", "15rem"].map((width) => (
+        <section
+          key={`row-${width}`}
+          className="flex flex-col gap-1 rounded-md border border-border p-3"
+          style={{ width }}
+          data-narrow-case={`subscriptions ${width}`}
+        >
+          {subscriptionWindows.map((window) => (
+            <WindowLine key={window.id} window={window} color="var(--foreground)" now={NOW} />
+          ))}
+        </section>
+      ))}
+      {["24rem", "18rem"].map((width) => (
+        <section
+          key={`compact-${width}`}
+          className="rounded-md border border-border p-3"
+          style={{ width }}
+          data-narrow-case={`composer ${width}`}
+        >
+          <LimitWindows
+            driver={"antigravity" as ProviderDriverKind}
+            windows={narrowWindows as never}
+            now={NOW}
+            compact
+          />
+        </section>
+      ))}
+    </>
+  );
+}
+
 createRoot(document.getElementById("root")!).render(
   <main className="flex flex-col gap-4 p-6" data-fixture-ready>
-    {scene === "machine" ? (
+    {scene === "narrow" ? (
+      <NarrowScene />
+    ) : scene === "machine" ? (
       <MachineLimitBlocksView blocks={[block]} now={NOW} />
     ) : (
       <>
