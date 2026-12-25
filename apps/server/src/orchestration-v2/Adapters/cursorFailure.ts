@@ -186,7 +186,9 @@ export const CURSOR_SANDBOX_UNSUPPORTED_DETAIL =
  * whatever the SDK error underneath says.
  */
 export class CursorSandboxUnsupportedError extends Error {
+  readonly _tag = "ProviderSandboxUnsupportedError";
   readonly code = ORCHESTRATION_V2_SANDBOX_UNSUPPORTED_FAILURE_CODE;
+  readonly detail = CURSOR_SANDBOX_UNSUPPORTED_DETAIL;
   constructor() {
     super(CURSOR_SANDBOX_UNSUPPORTED_DETAIL);
     this.name = "CursorSandboxUnsupportedError";

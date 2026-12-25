@@ -210,7 +210,7 @@ describe("cursorFailure", () => {
       });
       assert.equal(failure.class, "provider_error");
       assert.equal(failure.code, ORCHESTRATION_V2_SANDBOX_UNSUPPORTED_FAILURE_CODE);
+      assert.equal(failure.message, CURSOR_SANDBOX_UNSUPPORTED_DETAIL);
     }
-    assert.equal(new CursorSandboxUnsupportedError().message, CURSOR_SANDBOX_UNSUPPORTED_DETAIL);
   });
 });
