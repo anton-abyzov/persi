@@ -34,11 +34,11 @@
  * the readers and the file viewer, which work on folders, can open it.
  *
  * Cost per read with nothing changed: a few small reads for the remote
- * commit, one stat per worktree, and two stats per worktree copy of an
- * increment that is still open. An increment closed in the project folder or
- * on the remote branch is settled between those two and is not looked up in
- * worktrees. The board list (`reuseQuiet`) also skips those two stats for up
- * to a minute when neither file changed in the last ten (`heldCopy`).
+ * commit, one stat per worktree, and two stats (three while it is planned)
+ * per worktree copy of an increment that is still open. An increment closed
+ * in the project folder or on the remote branch is settled between those two
+ * and is not looked up in worktrees. A list also skips those stats for up to
+ * its `quietForMs` when no file changed in the last ten minutes (`heldCopy`).
  */
 import * as NodeChildProcess from "node:child_process";
 import { isParkedIncrementStatus } from "@specweave-studio/shared/specweaveIncrement";
@@ -956,15 +956,16 @@ interface HeldCopy {
   readonly signature: string;
   readonly meta: CopyMeta;
   readonly ledgerBytes: number;
-  /** Until when the board list takes this copy without looking at its files; 0 for a busy copy. */
-  readonly quietUntil: number;
+  /** When its files were last looked at, if they were quiet then; 0 for a busy copy. */
+  readonly quietAt: number;
+  /** The share of a list's `quietForMs` this copy gives up, from 0 to a half. */
+  readonly spread: number;
 }
 
 /** A copy whose files have not changed for this long is quiet: nobody is working in it. */
 const QUIET_AFTER_MS = 10 * 60_000;
-/** A quiet copy is looked at again at the latest after this long. */
-const QUIET_CHECK_MS = 60_000;
-/** Checks are spread over the second half of QUIET_CHECK_MS, so they do not all fall on one read. */
+/** Checks are spread over the second half of `quietForMs`, so they do not all fall on one read. */
+const SPREAD_STEPS = 30_000;
 let quietSpread = 0;
 
 /**
@@ -990,17 +991,23 @@ export function lookAgain(id: string): void {
 }
 
 /**
- * A worktree copy's metadata and ledger size. `reuseQuiet` answers for a
- * quiet copy without a stat, at most QUIET_CHECK_MS old. The inode change
- * time counts too, so a file put in place with an old time is not quiet.
+ * A worktree copy's metadata and ledger size. A quiet copy answers without a
+ * stat for up to `quietForMs` after its files were last looked at. The inode
+ * change time counts too, so a file put in place with an old time is not quiet.
  */
 async function heldCopy(
   worktree: WorktreeCopies,
   id: string,
-  reuseQuiet: boolean,
+  quietForMs: number,
 ): Promise<HeldCopy> {
   const cached = worktree.held.get(id);
-  if (reuseQuiet && cached !== undefined && Date.now() < cached.quietUntil) return cached;
+  // As a distance: after the clock is set back, a read that allows no age must still look.
+  if (
+    cached !== undefined &&
+    Math.abs(Date.now() - cached.quietAt) < quietForMs * (1 - cached.spread)
+  ) {
+    return cached;
+  }
   const began = looksAgain;
   const folder = folderOf(worktree.root, id);
   const file = NodePath.join(folder, "metadata.json");
@@ -1019,22 +1026,22 @@ async function heldCopy(
               await readBounded(worktree.root, file, SMALL_BYTES, worktree.root),
             ),
           );
+  // Planning writes only the spec. A copy that is worked on writes its ledger too.
+  const spec =
+    meta.status === "planned"
+      ? await NodeFSP.stat(NodePath.join(folder, "spec.md")).catch(() => null)
+      : null;
   const now = Date.now();
   const changedAt = Math.max(
-    stat?.mtimeMs ?? 0,
-    stat?.ctimeMs ?? 0,
-    ledger?.mtimeMs ?? 0,
-    ledger?.ctimeMs ?? 0,
+    ...[stat, ledger, spec].flatMap((entry) => (entry ? [entry.mtimeMs, entry.ctimeMs] : [0])),
   );
-  quietSpread = (quietSpread + 7_919) % (QUIET_CHECK_MS / 2);
+  quietSpread = (quietSpread + 7_919) % SPREAD_STEPS;
   const value: HeldCopy = {
     signature,
     meta,
     ledgerBytes: ledger?.isFile() === true ? ledger.size : 0,
-    quietUntil:
-      stat !== null && began === looksAgain && now - changedAt > QUIET_AFTER_MS
-        ? now + QUIET_CHECK_MS - quietSpread
-        : 0,
+    quietAt: stat !== null && began === looksAgain && now - changedAt > QUIET_AFTER_MS ? now : 0,
+    spread: quietSpread / (2 * SPREAD_STEPS),
   };
   worktree.held.set(id, value);
   return value;
@@ -1090,8 +1097,8 @@ export interface BoardCopies {
   readonly fetchedAt: string | null;
   readonly cacheDir: string | null;
   readonly git: BoardGitRun;
-  /** Whether a quiet worktree copy may be up to QUIET_CHECK_MS old. */
-  readonly reuseQuiet: boolean;
+  /** How old the answer for a quiet worktree copy may be; 0 looks at every copy's files. */
+  readonly quietForMs: number;
 }
 
 export interface BoardCopyOptions {
@@ -1099,8 +1106,8 @@ export interface BoardCopyOptions {
   readonly cacheDir?: string | undefined;
   /** Tests replace Git. */
   readonly git?: BoardGitRun | undefined;
-  /** For the board list only: a read of one increment always looks at its files. */
-  readonly reuseQuiet?: boolean | undefined;
+  /** For lists only, see BoardCopies: a read of one increment always looks at its files. */
+  readonly quietForMs?: number | undefined;
 }
 
 /** Every copy of the project's increments that can be read now. Never fails. */
@@ -1119,7 +1126,7 @@ export async function openBoardCopies(
     fetchedAt: null,
     cacheDir: options.cacheDir ?? null,
     git,
-    reuseQuiet: options.reuseQuiet === true,
+    quietForMs: options.quietForMs ?? 0,
   };
   try {
     // Only a checkout's top: the remote paths and the worktree list are its own.
@@ -1279,7 +1286,7 @@ async function worktreeCopiesOf(copies: BoardCopies, id: string): Promise<Increm
   const holding = copies.worktrees.filter((worktree) => worktree.ids.has(id));
   return Promise.all(
     holding.map(async (worktree): Promise<IncrementCopy> => {
-      const held = await heldCopy(worktree, id, copies.reuseQuiet);
+      const held = await heldCopy(worktree, id, copies.quietForMs);
       return {
         kind: "worktree",
         name: worktree.name,
