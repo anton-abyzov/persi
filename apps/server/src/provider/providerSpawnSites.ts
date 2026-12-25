@@ -54,6 +54,7 @@ export const NON_AGENT_PROVIDER_SPAWNS: Readonly<Record<string, string>> = {
   "provider/providerMaintenance.ts": "Homebrew provider upgrades",
   "provider/providerMaintenanceRunner.ts": "provider install and update commands",
   "provider/providerSnapshot.ts": "spawnAndCollect runner shared by the probes above",
+  "textGeneration/codexMcpOff.ts": "codex mcp list --json before text generation, no turns",
   "cli/browser.ts": "browser setup: system package installs and lookups",
   "cli/checks.ts": "git metadata probes for check-run verification receipts",
   "cli/heavyCheckLock.ts": "ps start-time lookup for the heavy-check gate holder",
