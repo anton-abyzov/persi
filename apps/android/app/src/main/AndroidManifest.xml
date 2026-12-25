@@ -9,6 +9,9 @@
     <uses-permission android:name="android.permission.CAMERA" />
     <!-- For dictating, talking to Persi and recording voice memos; asked the first time each is used. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- GPT-Live voice path: communication audio mode (echo cancelling) and routing to the speaker or a Bluetooth headset.
+         A normal permission; asks the person nothing. -->
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <!-- Keeps a Talk turn going with the screen off, with its phase and a Stop action in a notification. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
@@ -34,10 +37,12 @@
         android:theme="@style/Theme.SpecWithCode"
         tools:targetApi="36">
 
+        <!-- A keyboard plugged in or out changes no layout resources; the chat reads it live, as the iPhone does. -->
         <activity
             android:name=".MainActivity"
             android:exported="true"
             android:launchMode="singleTop"
+            android:configChanges="keyboard|keyboardHidden|navigation"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

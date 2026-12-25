@@ -33,6 +33,9 @@ class VoiceListenException(val reason: Reason) : Exception(reason.message) {
     enum class Reason(val message: String) {
         NotAllowed("Allow the microphone and speech recognition for Persi in Settings."),
         Unavailable("Speech recognition is not available right now."),
+
+        /** A voice memo still holds the microphone after the wait for it to let go: no recognizer opens over it. */
+        MicrophoneBusy("The microphone on this phone is still busy. Try again in a moment."),
     }
 }
 
@@ -109,7 +112,7 @@ class PersiVoiceController(
     private val scope: CoroutineScope,
     private val audio: (VoiceAudioUse) -> Unit,
     private val hints: () -> List<String> = { HeardText.hints },
-    private val makeId: () -> String = { "voice-" + UUID.randomUUID().toString().lowercase() },
+    private val makeId: () -> String = { UUID.randomUUID().toString().lowercase() },
 ) {
     val state = VoiceSessionState()
     val phase: VoicePhase get() = state.phase
@@ -146,8 +149,25 @@ class PersiVoiceController(
     private var waiting: Job? = null
     private var announcedRequest: String? = null
 
+    /**
+     * Bumped when a turn closes ([closeTurn], [end]). A step that was suspended across the close
+     * (opening the chat, listening, sending) sees another number and does nothing more: no words
+     * go, no reply wait starts.
+     */
+    private var turn = 0L
+
+    /**
+     * This turn sent its words. Only then is a reply read aloud: a reply that comes while the
+     * next turn still listens belongs to the turn before (1886, review R5).
+     */
+    private var asked = false
+
+    /** The person's latest message in the chat just before this turn's words went. */
+    private var askedAfter: String? = null
+
     init {
-        link.onConversation = { receive(it) }
+        // Only while Persi's chat is open for a turn: after [closeTurn] or [end] no later reply is read aloud.
+        link.onConversation = { if (opened) receive(it) }
         speaker.onFinish = { spokenToTheEnd() }
         speaker.onStop = { spokenToTheEnd() }
     }
@@ -157,21 +177,27 @@ class PersiVoiceController(
 
     /**
      * One turn: open Persi's chat, hear a phrase, send it. The reply is read aloud when it comes.
-     * Returns the words heard, empty when none.
+     * Returns the words heard, empty when none. [current] is the owner check of the turn that
+     * called: asked after each wait, false sends, says and listens no more.
      */
-    suspend fun talk(): String {
-        if (!openPersi()) return ""
+    suspend fun talk(current: () -> Boolean = { true }): String {
+        val mine = turn
+        if (!openPersi(mine, current)) return ""
+        if (closedSince(mine) || !current()) return ""
         run(state.startListening())
         use(VoiceAudioUse.Listening)
         changed()
         val raw = try {
             listener.listen(locale, hints())
         } catch (e: VoiceListenException) {
+            if (closedSince(mine) || !current()) return ""
             state.stopListening()
             changed()
             say(e.message ?: VoiceListenException.Reason.Unavailable.message)
             return ""
         }
+        // Stopped while the phrase was heard: words the recognizer already had are not sent.
+        if (closedSince(mine) || !current()) return ""
         val words = HeardText.corrected(raw, hints())
         if (words.isEmpty()) {
             state.stopListening()
@@ -181,21 +207,40 @@ class PersiVoiceController(
         }
         lastHeard = words
         run(state.heard(words))
-        send(words)
+        send(words, mine, current)
         return words
     }
 
-    /** Sends words that were not heard here, such as a fixed question, and reads the reply like any other. */
-    suspend fun ask(words: String) {
-        if (!openPersi()) return
-        send(words)
+    /**
+     * Sends words that were not heard here, such as a fixed question, and reads the reply like any
+     * other. [current] is asked once Persi's chat is open, just before the words go: false (the
+     * turn was stopped meanwhile) sends nothing.
+     */
+    suspend fun ask(words: String, current: () -> Boolean = { true }) {
+        val mine = turn
+        if (!openPersi(mine, current)) return
+        if (closedSince(mine) || !current()) return
+        send(words, mine, current)
     }
 
-    private suspend fun openPersi(): Boolean {
+    /**
+     * The turn that started as [mine] was closed meanwhile. A chat its open brought back after
+     * the close is let go again.
+     */
+    private fun closedSince(mine: Long): Boolean {
+        if (turn == mine) return false
+        if (opened) {
+            link.close()
+            opened = false
+        }
+        return true
+    }
+
+    private suspend fun openPersi(mine: Long, current: () -> Boolean): Boolean {
         if (opened) return true
         val chat = link.open()
         if (chat == null) {
-            say(NO_PERSI_LINE)
+            if (turn == mine && current()) say(NO_PERSI_LINE)
             return false
         }
         opened = true
@@ -203,11 +248,16 @@ class PersiVoiceController(
         return true
     }
 
-    private suspend fun send(words: String) {
+    private suspend fun send(words: String, mine: Long, current: () -> Boolean) {
+        if (turn != mine || !current()) return
+        askedAfter = state.conversation?.latestUserId
+        asked = true
         run(state.willSend(words))
         use(VoiceAudioUse.Waiting)
         changed()
         val reply = link.say(words, makeId())
+        // Stopped while the words went out: the turn is over, so no reply wait and no refusal is read.
+        if (turn != mine || !current()) return
         reply.conversation?.let { receive(it) }
         if (!reply.ok) {
             val message = reply.message ?: SEND_FAILED_LINE
@@ -228,14 +278,41 @@ class PersiVoiceController(
     /** The person spoke over the reply, or tapped Stop. */
     fun interrupt() {
         listener.cancel()
-        run(state.interrupt())
+        val speaking = audioUse == VoiceAudioUse.Speaking
+        val effect = state.interrupt()
+        run(effect)
+        // A line said here ("needs you", a refusal, no answer yet) is no reply the state reads,
+        // so it is stopped here too.
+        if (speaking && effect == null) speaker.stop()
         if (state.isListening) state.stopListening()
         use(VoiceAudioUse.Idle)
         changed()
     }
 
+    /**
+     * The turn is over: Persi's chat closes and the reply wait stops, so a reply that comes later
+     * is never read aloud. The next turn opens the chat again, and what came meanwhile is passed
+     * over as already there.
+     */
+    fun closeTurn() {
+        turn += 1
+        asked = false
+        askedAfter = null
+        state.closed()
+        phases.value = state.phase
+        waiting?.cancel()
+        waiting = null
+        if (opened) link.close()
+        opened = false
+    }
+
     /** Ends the conversation: nothing more is read, the audio is let go. */
     fun end() {
+        turn += 1
+        asked = false
+        askedAfter = null
+        state.closed()
+        phases.value = state.phase
         waiting?.cancel()
         waiting = null
         listener.cancel()
@@ -245,19 +322,30 @@ class PersiVoiceController(
         use(VoiceAudioUse.Idle)
     }
 
+    /**
+     * Whether [chat]'s latest reply answers this turn's own words: the person's latest message is
+     * a newer one than when they went, and the reply comes after it. A picture that does not
+     * follow the person's messages (a test link) cannot tell, and counts.
+     */
+    private fun answersThisTurn(chat: VoiceConversation): Boolean =
+        !chat.tracksMessages || (chat.answersOwn ?: (chat.latestUserId != askedAfter && chat.replyAnswersLatest))
+
     /** A new picture of Persi's chat. */
     fun receive(chat: VoiceConversation) {
-        val effect = state.apply(chat, speaks = true)
+        val ours = asked && answersThisTurn(chat)
+        val effect = state.apply(chat, speaks = ours, ours = ours || !asked)
         val approval = chat.approval
-        if (approval != null && approval.requestId != announcedRequest) {
+        // A card is announced only to a turn that asked something; one that only listens says nothing.
+        if (asked && approval != null && approval.requestId != announcedRequest) {
             // A card is never answered by voice: it waits for a tap on the phone.
             announcedRequest = approval.requestId
             say(NEEDS_YOU_LINE)
         }
         run(effect)
-        if (!state.awaitingRun && !chat.isRunning) {
+        if (!state.awaitingRun && !state.replyCutOff && !chat.ownRunWorking) {
             waiting?.cancel()
-            // The run ended with nothing to read: the turn is over.
+            // This turn's run ended (another device's next run may still work): the turn is over
+            // once anything it read was spoken.
             if (audioUse == VoiceAudioUse.Waiting) use(VoiceAudioUse.Idle)
         }
         changed()
@@ -269,7 +357,7 @@ class PersiVoiceController(
         waiting = scope.launch {
             delay(timeout)
             if (state.phase != VoicePhase.Thinking && audioUse != VoiceAudioUse.Waiting) return@launch
-            state.gaveUp(TIMEOUT_LINE)
+            state.timedOut(TIMEOUT_LINE)
             changed()
             say(TIMEOUT_LINE)
         }

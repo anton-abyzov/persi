@@ -26,7 +26,7 @@ class ComposerInputSmokeTest {
 
     @Test fun theSamplePhotoOpensAndTheComposerOffersAttachAndMic() {
         val intent = Intent(ApplicationProvider.getApplicationContext(), MainActivity::class.java)
-            .putExtra(MainActivity.EXTRA_FIXTURE, "default")
+            .putExtra(MainActivity.EXTRA_FIXTURE, "default").putExtra(MainActivity.EXTRA_HARDWARE_KEYBOARD, "no")
         ActivityScenario.launch<MainActivity>(intent).use {
             compose.waitUntilExactlyOneExists(hasTestTag("thread.list"), timeoutMillis = 15_000)
             compose.onNodeWithTag("thread.list").performScrollToNode(hasTestTag("thread.row.t-release"))

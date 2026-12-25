@@ -1,5 +1,6 @@
 package com.specwithcode.android.ui.home
 
+import com.specwithcode.android.ui.chat.hidesKeyboardOnDrag
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
@@ -75,6 +76,7 @@ import com.specwithcode.android.app.AndroidSpeechEngine
 import com.specwithcode.android.ui.chat.ComposerInputActions
 import com.specwithcode.android.ui.chat.DictationDraft
 import com.specwithcode.android.ui.chat.MicButton
+import com.specwithcode.android.ui.chat.rememberMicPress
 import com.specwithcode.android.ui.chat.SpeechDictation
 import com.specwithcode.android.ui.components.Banner
 import com.specwithcode.android.ui.components.PersiMark
@@ -565,7 +567,8 @@ private fun SidebarSearch(state: AppState, sidebar: SidebarState, actions: Sideb
         TextButton(onClick = ::close, modifier = Modifier.heightIn(min = WeaveSize.minTap).testTag("drawer.searchCancel")) { Text("Cancel") }
     }
     FinderMicError(finder)
-    LazyColumn(Modifier.fillMaxSize().testTag("drawer.searchResults"), contentPadding = PaddingValues(start = WeaveSpacing.s3, end = WeaveSpacing.s3, bottom = WeaveSpacing.s8)) {
+    // Dragging the results puts the search keyboard away, as the iPhone's drawer search does.
+    LazyColumn(Modifier.fillMaxSize().hidesKeyboardOnDrag().testTag("drawer.searchResults"), contentPadding = PaddingValues(start = WeaveSpacing.s3, end = WeaveSpacing.s3, bottom = WeaveSpacing.s8)) {
         if (results.isEmpty) {
             item("hint") {
                 val text = if (sidebar.query.isBlank()) DrawerSearch.HINT else "No matches for “${sidebar.query}”."
@@ -638,6 +641,8 @@ internal fun rememberFinder(content: suspend (String) -> List<ThreadContentMatch
     val context = LocalContext.current.applicationContext
     val finder = remember(scope) { Finder(FinderSearch(scope, content), SpeechDictation(scope) { AndroidSpeechEngine(context) }) }
     DisposableEffect(finder) { onDispose { finder.close() } }
+    // The mic restarts itself while it listens: leaving the app or starting Talk stops it.
+    com.specwithcode.android.app.voice.StopsWithScreenAndTalk { finder.dictation.stop() }
     return finder
 }
 
@@ -646,14 +651,22 @@ internal fun rememberFinder(content: suspend (String) -> List<ThreadContentMatch
 internal fun FinderMic(finder: Finder, read: () -> String, write: (String) -> Unit, language: () -> String) {
     val phase by finder.dictation.phase.collectAsState()
     val active = phase != SpeechDictation.Phase.Idle
+    val talk = com.specwithcode.android.ui.voice.LocalTalk.current
     Box(Modifier.testTag("finder.mic").semantics { contentDescription = if (active) "Stop dictation" else "Dictate search" }) {
         MicButton(
             enabled = true,
             dictating = active,
-            cursor = { null },
-            actions = ComposerInputActions(
-                onToggleDictation = { finder.dictation.toggle(language(), DictationDraft(read, write)) },
-                onDictationDenied = { finder.dictation.denied() },
+            onPress = rememberMicPress(
+                dictating = active,
+                cursor = { null },
+                actions = ComposerInputActions(
+                    onToggleDictation = {
+                        // Starting the mic ends a Talk turn that listens, so the two never overlap.
+                        if (finder.dictation.phase.value == SpeechDictation.Phase.Idle) talk?.microphoneWanted()
+                        finder.dictation.toggle(language(), DictationDraft(read, write))
+                    },
+                    onDictationDenied = { finder.dictation.denied() },
+                ),
             ),
         )
     }

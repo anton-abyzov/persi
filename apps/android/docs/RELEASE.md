@@ -2,15 +2,15 @@
 
 What the repository already does, and what only the owner can do. Nothing in this repository uploads to Google Play.
 
-## Build 1.0.0
+## Build 1.1.0
 
 ```sh
 cd apps/android
-./gradlew :app:bundleRelease -PswcVersionName=1.0.0 -PswcVersionCode=5
+./gradlew :app:bundleRelease -PswcVersionName=1.1.0 -PswcVersionCode=7
 # app/build/outputs/bundle/release/app-release.aab, mapping in app/build/outputs/mapping/release/mapping.txt
 ```
 
-`SWC_VERSION_NAME` and `SWC_VERSION_CODE` in the environment work too. Without them a build keeps 0.2.2 (4). Play refuses a version code it has seen, so every upload needs a higher one; the last uploaded code is the one to beat, not the one in this file.
+`SWC_VERSION_NAME` and `SWC_VERSION_CODE` in the environment work too. Without them a build keeps 0.2.2 (4). Play refuses a version code it has seen, so every upload needs a higher one; the last uploaded code is the one to beat, not the one in this file. On December 24, 2026 Play's highest was 6 (1.0.1), so the next upload is 1.1.0 with code 7.
 
 The bundle is signed with the upload key when the signing properties file exists (README > Release builds). Check it before uploading:
 
@@ -18,7 +18,7 @@ The bundle is signed with the upload key when the signing properties file exists
 jarsigner -verify -verbose:summary app/build/outputs/bundle/release/app-release.aab   # "jar verified."
 ```
 
-CI (`.github/workflows/android.yml`) builds an unsigned bundle on every run and never uploads. A signed one comes only from the `release-bundle` job: a manual run on `main` (Actions > Android > Run workflow, with `version_name` 1.0.0 and `version_code` 5) in the `android-release` environment. Without all four secrets that job stays green with a warning and builds nothing; with them it fails if the bundle comes out unsigned, and otherwise leaves `app-release.aab` in the `android-release-bundle` artifact.
+CI (`.github/workflows/android.yml`) builds an unsigned bundle on every run and never uploads. A signed one comes only from the `release-bundle` job: a manual run on `main` (Actions > Android > Run workflow, with `version_name` 1.1.0 and `version_code` 7) in the `android-release` environment. Without all four secrets that job stays green with a warning and builds nothing; with them it fails if the bundle comes out unsigned, and otherwise leaves `app-release.aab` in the `android-release-bundle` artifact.
 
 The secrets belong to the `android-release` environment, not the repository, so a workflow changed on a branch or a pull request cannot read them:
 
@@ -38,7 +38,8 @@ Everything to paste is in `apps/android/play/`:
 | App name | `listing/en-US/title.txt` |
 | Short description | `listing/en-US/short_description.txt` |
 | Full description | `listing/en-US/full_description.txt` |
-| Release notes (1.0.0) | `listing/en-US/release_notes/1.0.0.txt` |
+| Release notes (1.1.0) | `listing/en-US/release_notes/1.1.0.txt` |
+| Permission declarations (microphone foreground service) | `listing/en-US/permissions.md` |
 | Phone screenshots | `listing/en-US/images/phoneScreenshots/` |
 | 7-inch tablet screenshots | `listing/en-US/images/sevenInchScreenshots/` |
 | 10-inch tablet screenshots | `listing/en-US/images/tenInchScreenshots/` |
@@ -53,10 +54,11 @@ Screenshots come from the built-in sample data on an emulator (headless is fine)
 
 1. **Play Console.** Sign in to the developer account, create the app (package `com.specwithcode.android`, free, category Productivity), and complete the account checks Play asks for.
 2. **Signing.** Enrol in Play App Signing and create or register the upload key. Keep the keystore and passwords outside the repository (`~/.config/specwithcode/`) and write the signing properties file. For signed CI bundles, create the `android-release` environment (Settings > Environments) with deployment branches limited to `main` and yourself as required reviewer, and add the four secrets above to it.
-3. **Firebase for push.** Create the Firebase project, add the Android app `com.specwithcode.android`, and keep `google-services.json` at `~/.config/specwithcode/specwithcode-android-google-services.json` for release builds (it never goes in the repository). Give the relay a service account of the same project as `FCM_SERVICE_ACCOUNT`. Without this, release builds have no push. Real push delivery to a phone has not been tested yet.
+3. **Firebase for push.** Create the Firebase project, add the Android app `com.specwithcode.android`, and keep `google-services.json` at `~/.config/specwithcode/specwithcode-android-google-services.json` for release builds (it never goes in the repository). Give the relay a service account of the same project as `FCM_SERVICE_ACCOUNT`. The Firebase project has not been created yet, so release builds made today have no Firebase file and push is off: Firebase never starts and the phone registers with the relay without a token. Real push delivery to a phone has not been tested yet.
 4. **Data safety form.** Fill it in from `play/listing/en-US/data-safety.md` and pick the answer for content passing through the relay (that file's "Owner decision").
 5. **Account deletion URL.** Publish the page `play/listing/en-US/account-deletion.md` describes (none exists yet) and enter its URL in App content > Data safety.
 6. **Privacy policy.** Enter https://spec-weave.com/privacy and make sure it has an Android section that matches `listing/en-US/data-safety.md` (account, relay, push).
 7. **App access for review.** Add review instructions: the sample data (Explore with sample data on the welcome screen) needs no account; for Connect, provide a demo account linked to a machine that stays online during review.
 8. **Content rating, target audience and ads.** Answer the questionnaires: no ads, not for children.
-9. **Upload and submit.** Upload `app-release.aab` (1.0.0, code 5 or higher) to a testing track first, then production, and send it for review.
+9. **Foreground service declaration.** In App content > Foreground service permissions, declare `FOREGROUND_SERVICE_MICROPHONE` with the wording in `play/listing/en-US/permissions.md`, and attach a video of a Talk turn if Play asks for one.
+10. **Upload and submit.** Upload `app-release.aab` (1.1.0, code 7 or higher) to a testing track first, then production, and send it for review.

@@ -42,6 +42,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.automirrored.outlined.Chat
+import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MoreVert
@@ -86,8 +88,10 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isAltPressed
 import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
@@ -171,6 +175,11 @@ fun ChatScreen(
     focusComposer: Boolean = false,
     onComposerFocused: () -> Unit = {},
     focusIsFresh: () -> Boolean = { true },
+    /** Why the composer is asked to take focus, for [ComposerFocusPolicy.grants]. */
+    focusReason: ComposerFocusReason = ComposerFocusReason.NewChat,
+    /** The wide layout's column holds this chat; with a hardware keyboard it focuses on open only while no thread is beside it. */
+    inColumn: Boolean = false,
+    threadBeside: Boolean = false,
     /** The app's state, for the coordinator sheet, Persi's machines and the copies of a project. */
     state: AppState = AppState(),
     /** Where the chat's buttons lead outside it. */
@@ -236,11 +245,16 @@ fun ChatScreen(
     // Held by the view model, so the sheet and its camera result survive a rotation.
     val memo by viewModel.memo.collectAsStateWithLifecycle()
     val memoParts = LocalMemoParts.current
-    // Talk started from anywhere (the sidebar, a shortcut) stops this chat's dictation first.
+    // Talk started from anywhere (the sidebar, a shortcut) stops this chat's dictation first, and
+    // dictation started here ends a Talk turn that listens.
     val talkHost = com.specwithcode.android.ui.voice.LocalTalk.current
     DisposableEffect(talkHost, viewModel) {
         val unregister = talkHost?.stopsDictation(viewModel::stopDictation)
-        onDispose { unregister?.invoke() }
+        viewModel.beforeMicrophone = { talkHost?.microphoneWanted() }
+        onDispose {
+            unregister?.invoke()
+            viewModel.beforeMicrophone = {}
+        }
     }
     // Toasts and leaving after an action, each once.
     LaunchedEffect(viewModel) {
@@ -261,11 +275,25 @@ fun ChatScreen(
         }
     }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
+    // Back from the background: a long absence with nothing typed returns to reading; a short one
+    // keeps the keyboard, as a dictation keyboard's trip to its own app must.
+    val leftAt = remember { longArrayOf(0L) }
+    val latestUi by rememberUpdatedState(ui)
+    val hardwareKeyboardNow by rememberUpdatedState(hardwareKeyboardAttached())
     DisposableEffect(lifecycle, viewModel) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_STOP) {
+                if (leftAt[0] == 0L) leftAt[0] = android.os.SystemClock.elapsedRealtime()
                 viewModel.stopDictation()
                 viewModel.flushDrafts()
+            }
+            if (event == Lifecycle.Event.ON_START && leftAt[0] != 0L) {
+                val away = android.os.SystemClock.elapsedRealtime() - leftAt[0]
+                leftAt[0] = 0L
+                if (composerFocused && ComposerFocusPolicy.resignsOnReturn(away, latestUi.hasDraft, hardwareKeyboardNow)) {
+                    focusManager.clearFocus()
+                    keyboard?.hide()
+                }
             }
         }
         lifecycle.addObserver(observer)
@@ -413,6 +441,8 @@ fun ChatScreen(
                         avatar = if (viewModel.target is ChatTarget.Thread) null else ({ ChatTitleAvatar(avatarProject, chat.title) }),
                         title = chat.title,
                         line = kindLine?.text ?: chat.subtitle,
+                        shortLine = kindLine?.shortText,
+                        lineKind = kindLine?.kind,
                         isThread = viewModel.target is ChatTarget.Thread,
                         onTitle = if (viewModel.target is ChatTarget.Thread) {
                             if (thread != null) ({ sheet = ChatSheet.Info }) else null
@@ -536,13 +566,24 @@ fun ChatScreen(
                 val pending = ui.pendingAccesses
                 val configuration = androidx.compose.ui.platform.LocalConfiguration.current
                 val wideScreen = com.specwithcode.android.ui.home.WeaveLayoutClass.of(configuration.screenWidthDp.dp) == com.specwithcode.android.ui.home.WeaveLayoutClass.Wide
-                val hardwareKeyboard = configuration.keyboard == android.content.res.Configuration.KEYBOARD_QWERTY &&
-                    configuration.hardKeyboardHidden == android.content.res.Configuration.HARDKEYBOARDHIDDEN_NO
+                val hardwareKeyboard = hardwareKeyboardAttached()
                 Composer(
                     focusNow = focusComposer,
                     onFocusTaken = onComposerFocused,
                     wide = wideScreen,
-                    grantsFocus = { isEmpty -> focusIsFresh() && ComposerFocusPolicy.grantsNewChat(isEmpty, wideScreen, hardwareKeyboard) },
+                    hardwareKeyboard = hardwareKeyboard,
+                    grantsFocus = { isEmpty -> focusIsFresh() && ComposerFocusPolicy.grants(focusReason, isEmpty, wideScreen, hardwareKeyboard) },
+                    focusesOnOpen = ComposerFocusPolicy.focusesOnOpen(hardwareKeyboard, inColumn, threadBeside),
+                    placeholder = ComposerRules.placeholder(
+                        viewModel.target,
+                        ui.showsRunning,
+                        besideCoordinator = inColumn,
+                        coordinatorChoices = (viewModel.target as? ChatTarget.Project)?.let { t ->
+                            state.project(t.project)?.let { com.specwithcode.sync.CoordinatorSwitcher.choices(it.members, t.project).size }
+                        } ?: 0,
+                        machine = chat.machineLabel,
+                        sidebarVisible = LocalSidebarVisible.current,
+                    ),
                     ui = ui,
                     onDraft = { text, edit -> viewModel.setDraft(text, edit) },
                     onSend = {
@@ -551,6 +592,9 @@ fun ChatScreen(
                     },
                     onStop = viewModel::stop,
                     onDismissError = viewModel::dismissError,
+                    onDismissActionError = viewModel::dismissActionError,
+                    onDismissDictationError = viewModel::dismissDictationError,
+                    changeModel = changeModel,
                     onFocusChanged = { composerFocused = it },
                     controls = { ComposerControls(ui, onSheet = { sheet = it }) },
                     agents = if (LocalSidebarVisible.current && ui.workingAgents > 0) ({
@@ -664,18 +708,20 @@ private fun ChatTitle(
     avatar: (@Composable () -> Unit)?,
     title: String,
     line: String,
+    shortLine: String?,
+    lineKind: ChatKindLine.Kind?,
     isThread: Boolean,
     onTitle: (() -> Unit)?,
     lineHint: String?,
     onLine: (() -> Unit)?,
 ) {
     if (avatar == null) {
-        ChatTitleText(title, line, isThread, onTitle, lineHint, onLine)
+        ChatTitleText(title, line, shortLine, lineKind, isThread, onTitle, lineHint, onLine)
         return
     }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(WeaveSpacing.s2)) {
         avatar()
-        ChatTitleText(title, line, isThread, onTitle, lineHint, onLine)
+        ChatTitleText(title, line, shortLine, lineKind, isThread, onTitle, lineHint, onLine)
     }
 }
 
@@ -690,6 +736,8 @@ private fun ChatTitleAvatar(project: ProjectSummary?, title: String) {
 private fun ChatTitleText(
     title: String,
     line: String,
+    shortLine: String?,
+    lineKind: ChatKindLine.Kind?,
     isThread: Boolean,
     onTitle: (() -> Unit)?,
     lineHint: String?,
@@ -710,16 +758,39 @@ private fun ChatTitleText(
                 .testTag("chat.title"),
         )
         if (line.isNotEmpty()) {
-            Text(
-                line,
-                style = MaterialTheme.typography.bodySmall,
-                color = if (onLine != null) Weave.colors.iris else Weave.colors.muted,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+            val tint = if (onLine != null) Weave.colors.iris else Weave.colors.muted
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
                 modifier = Modifier
                     .then(if (onLine != null) Modifier.clickable(role = Role.Button, onClickLabel = lineHint, onClick = onLine) else Modifier)
+                    .semantics(mergeDescendants = true) {}
                     .testTag("chat.kind"),
-            )
+            ) {
+                // The kind's glyph, as the iPhone's title capsule draws it; the words say the same.
+                if (lineKind != null) {
+                    Icon(
+                        if (lineKind == ChatKindLine.Kind.Coordinator) Icons.Filled.Hub else Icons.AutoMirrored.Outlined.Chat,
+                        contentDescription = null,
+                        tint = tint,
+                        modifier = Modifier.size(12.dp).testTag("chat.kind.glyph"),
+                    )
+                }
+                // The full line when it fits, else the short one, which truncates last.
+                val style = MaterialTheme.typography.bodySmall
+                androidx.compose.foundation.layout.BoxWithConstraints {
+                    val measurer = androidx.compose.ui.text.rememberTextMeasurer()
+                    val fits = shortLine == null || shortLine == line ||
+                        measurer.measure(line, style, maxLines = 1, softWrap = false).size.width <= constraints.maxWidth
+                    Text(
+                        if (fits) line else shortLine.orEmpty(),
+                        style = style,
+                        color = tint,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
         }
     }
 }
@@ -989,6 +1060,12 @@ fun Composer(
     onSend: () -> Unit,
     onStop: () -> Unit,
     onDismissError: () -> Unit,
+    /** Puts away the failed action's banner only; defaults to [onDismissError]. */
+    onDismissActionError: () -> Unit = onDismissError,
+    /** Puts away why dictation stopped only; defaults to [onDismissError]. */
+    onDismissDictationError: () -> Unit = onDismissError,
+    /** "Change model" beside a usage limit in the failed action's banner. */
+    changeModel: (() -> Unit)? = null,
     /** The field gained or lost focus. */
     onFocusChanged: (Boolean) -> Unit = {},
     /** The increment pill and model chip, beside the plan chip. */
@@ -1007,6 +1084,12 @@ fun Composer(
     onFocusTaken: () -> Unit = {},
     /** A wide screen has no drawer to wait for. */
     wide: Boolean = false,
+    /** One is attached, so focusing the field raises no software keyboard. */
+    hardwareKeyboard: Boolean = false,
+    /** A hardware keyboard focuses the field as the chat comes on screen ([ComposerFocusPolicy.focusesOnOpen]). */
+    focusesOnOpen: Boolean = false,
+    /** The field's hint; null uses the chat's own ([ChatUi.composerHint]). */
+    placeholder: String? = null,
     /** Whether the request is granted, once it is known whether the conversation is empty (null: not known). */
     grantsFocus: (isEmpty: Boolean?) -> Boolean = { true },
 ) {
@@ -1015,9 +1098,11 @@ fun Composer(
     val context = androidx.compose.ui.platform.LocalContext.current
     val short = isShortScreen()
     val focus = remember { FocusRequester() }
+    val focusManager = LocalFocusManager.current
     var focused by remember { mutableStateOf(false) }
     val latestUi by rememberUpdatedState(ui)
     val latestGrants by rememberUpdatedState(grantsFocus)
+    val latestCovered by rememberUpdatedState(com.specwithcode.android.ui.home.LocalChatCovered.current)
     LaunchedEffect(focusNow) {
         if (!focusNow) return@LaunchedEffect
         // After the drawer has closed, as on the iPhone, so the keyboard does not race it.
@@ -1029,7 +1114,23 @@ fun Composer(
         // Used up either way, so it can never raise the keyboard later.
         val granted = latestGrants(latestUi.chat.isEmptyConversation)
         onFocusTaken()
-        if (granted) runCatching { focus.requestFocus() }
+        if (granted && !latestCovered()) runCatching { focus.requestFocus() }
+    }
+    // Only a hardware keyboard focuses a chat as it opens: it raises no keyboard over the chat.
+    // Nothing may cover the chat by then, as the iPhone's `isUncovered`: keys typed into an open
+    // drawer must not land in a draft behind it.
+    val latestFocusesOnOpen by rememberUpdatedState(focusesOnOpen)
+    LaunchedEffect(Unit) {
+        if (!latestFocusesOnOpen) return@LaunchedEffect
+        if (!wide) kotlinx.coroutines.delay(ComposerFocusPolicy.DRAWER_WAIT_MILLIS)
+        if (latestFocusesOnOpen && !latestCovered()) runCatching { focus.requestFocus() }
+    }
+    // Unplugging the keyboard would raise the software one over a chat that was only being read.
+    val hadHardwareKeyboard = remember { booleanArrayOf(hardwareKeyboard) }
+    LaunchedEffect(hardwareKeyboard) {
+        val disconnected = hadHardwareKeyboard[0] && !hardwareKeyboard
+        hadHardwareKeyboard[0] = hardwareKeyboard
+        if (disconnected && focused && ComposerFocusPolicy.resignsOnDisconnect(latestUi.hasDraft)) focusManager.clearFocus()
     }
     // The field's own value, for the cursor dictation writes at. Replaced only when the draft
     // changes from elsewhere (dictation, a failed send), so typing keeps its IME composition. The
@@ -1041,6 +1142,13 @@ fun Composer(
     sync.reconcile(field.text, ui.draft, ui.draftEdit)?.let { text ->
         field = TextFieldValue(text, TextRange(field.selection.max.coerceAtMost(text.length)))
     }
+    // Dictation begun with the mic as the main control keeps it there until it stops.
+    var micHeld by remember { mutableStateOf(false) }
+    val micIsMain = ComposerRules.micIsMain(hasMic = true, held = micHeld, empty = ui.isEmpty, showsStop = ui.showsStop)
+    val latestMicIsMain by rememberUpdatedState(micIsMain)
+    LaunchedEffect(ui.isDictating) { micHeld = ComposerRules.micHeld(ui.isDictating, latestMicIsMain) }
+    // One mic action for both placements, so a permission answer survives the mic changing slot.
+    val micPress = rememberMicPress(ui.isDictating, cursor = { field.selection.max }, actions = input)
     fun send() {
         // Empty the field with the send, so a keystroke landing before the view
         // model's clear starts a new draft instead of extending the sent one.
@@ -1073,19 +1181,23 @@ fun Composer(
             }
         }
         notices()
-        ui.notice?.let { notice ->
-            val denied = ui.error == null && ui.microphoneDenied
-            if (denied) {
+        // A failed action, with "Change model" beside a usage limit, then why dictation stopped,
+        // each its own banner as on the iPhone, so one never hides the other.
+        ui.error?.let { error ->
+            ChatErrorBanner(error, Modifier.testTag("composer.notice"), changeModel = changeModel, dismiss = onDismissActionError)
+        }
+        ui.dictationError?.let { error ->
+            if (ui.microphoneDenied) {
                 ChatBanner(
-                    notice,
+                    error,
                     ChatBannerKind.Fail,
-                    Modifier.testTag("composer.notice"),
+                    Modifier.testTag("composer.dictationError"),
                     actionLabel = "Open settings",
-                    onAction = { onDismissError(); openAppSettings(context) },
-                    onDismiss = onDismissError,
+                    onAction = { onDismissDictationError(); openAppSettings(context) },
+                    onDismiss = onDismissDictationError,
                 )
             } else {
-                ChatErrorBanner(notice, Modifier.testTag("composer.notice"), dismiss = onDismissError)
+                ChatBanner(error, ChatBannerKind.Fail, Modifier.testTag("composer.dictationError"), onDismiss = onDismissDictationError)
             }
         }
         access()
@@ -1101,7 +1213,8 @@ fun Composer(
                 SuggestionChip(suggestion) {
                     onDraft(suggestion, sync.nextEdit())
                     field = TextFieldValue(suggestion, TextRange(suggestion.length))
-                    focus.requestFocus()
+                    // The next tap is Send; the keyboard comes up only if asked for.
+                    if (ComposerFocusPolicy.focusesOnSuggestion(hardwareKeyboard)) runCatching { focus.requestFocus() }
                 }
             }
         }
@@ -1131,16 +1244,28 @@ fun Composer(
                         focused = state.isFocused
                         onFocusChanged(state.isFocused)
                     }
-                    // Ctrl+Enter (or Meta+Enter) sends from a hardware keyboard; plain Enter is a new line.
+                    // A hardware keyboard's Enter sends and Shift+Enter adds a line; Escape leaves the field.
                     .onPreviewKeyEvent { event ->
-                        val enter = event.key == Key.Enter || event.key == Key.NumPadEnter
-                        if (event.type == KeyEventType.KeyDown && ComposerRules.sendsOnKey(enter, event.isCtrlPressed, event.isMetaPressed)) {
-                            if (ui.canSend) send()
-                            true
-                        } else false
+                        val key = when (event.key) {
+                            Key.Enter, Key.NumPadEnter -> ComposerKey.Enter
+                            Key.Escape -> ComposerKey.Escape
+                            else -> ComposerKey.Other
+                        }
+                        val native = event.nativeKeyEvent
+                        val soft = ComposerRules.isSoftKey(native.flags, native.deviceId, android.view.InputDevice.getDevice(native.deviceId)?.isVirtual)
+                        val action = ComposerRules.keyAction(key, event.isShiftPressed, event.isCtrlPressed, event.isAltPressed, event.isMetaPressed, soft)
+                        if (action == ComposerKeyAction.None) return@onPreviewKeyEvent false
+                        // The key's release is used up with its press, so it never reaches the field.
+                        if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent true
+                        when (action) {
+                            ComposerKeyAction.Send -> if (ui.canSend) send()
+                            ComposerKeyAction.LeaveField -> focusManager.clearFocus()
+                            ComposerKeyAction.None -> Unit
+                        }
+                        true
                     }
                     .testTag("composer.input"),
-                placeholder = { Text(if (ui.isDictating) "Listening…" else ui.composerHint) },
+                placeholder = { Text(placeholder ?: ui.composerHint) },
                 // Typing stays on while sending is blocked: turning the field off would close the
                 // keyboard and cut dictation off mid-sentence.
                 enabled = chat.loadError == null,
@@ -1156,13 +1281,21 @@ fun Composer(
             )
             // "Talk live with Persi", in every chat while Persi is on; it stops dictation first.
             com.specwithcode.android.ui.voice.ComposerTalkButton(onBeforeTalk = input.onStopDictation)
-            MicButton(enabled = true, dictating = ui.isDictating, cursor = { field.selection.max }, actions = input)
+            // Always offered, so a message can be dictated in parts. With nothing to send it is the
+            // main control, in Send's place.
+            if (!micIsMain) MicButton(enabled = true, dictating = ui.isDictating, onPress = micPress)
             AnimatedContent(
-                targetState = ui.showsStop,
+                targetState = when {
+                    micIsMain -> TrailingSlot.Mic
+                    ui.showsStop -> TrailingSlot.Stop
+                    else -> TrailingSlot.Send
+                },
                 transitionSpec = { (scaleIn(tween(150)) + fadeIn(tween(150))) togetherWith (scaleOut(tween(150)) + fadeOut(tween(150))) },
                 label = "trailing",
-            ) { stop ->
-                if (stop) {
+            ) { slot ->
+                if (slot == TrailingSlot.Mic) {
+                    MicButton(enabled = true, dictating = ui.isDictating, onPress = micPress, main = true)
+                } else if (slot == TrailingSlot.Stop) {
                     StopButton(enabled = ui.composerLine == null, onStop = onStop)
                 } else {
                     FilledIconButton(
@@ -1177,6 +1310,9 @@ fun Composer(
         }
     }
 }
+
+/** What stands at the end of the composer: the mic while there is nothing to send, Stop while a run works, else Send. */
+private enum class TrailingSlot { Mic, Stop, Send }
 
 /** Stops the agent's current turn. The turning ring ties it to the reply still running. */
 @Composable

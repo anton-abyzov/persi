@@ -88,7 +88,7 @@ fun RootEffects(
 ) {
     val latest by rememberUpdatedState(state)
     // The cold start: Persi, or the chat and thread saved last time, over Home.
-    LaunchedEffect(state, place.homeOnly, place.known, deepLinkWaiting) {
+    LaunchedEffect(state, place.homeOnly, place.known, deepLinkWaiting, router.homeDrawerOpen) {
         if (!router.landingPending || !place.known || deepLinkWaiting) return@LaunchedEffect
         val step = router.coldStart(state, place.homeOnly)
         if (step is LandingStep.Go) {

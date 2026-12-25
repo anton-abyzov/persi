@@ -82,7 +82,9 @@ class EngineConnectSignIn(private val account: ConnectAccount, private val engin
 
     override val noticeChanges: Flow<String?>? get() = engine().connect?.session?.lastError
 
-    override suspend fun refresh() = engine().refreshConnect()
+    override suspend fun refresh() {
+        engine().refreshConnect()
+    }
 
     override suspend fun deleteAccount(): Result<Unit> = try {
         engine().connectDeleteAccount()

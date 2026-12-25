@@ -1,5 +1,6 @@
 package com.specwithcode.android.ui.settings
 
+import com.specwithcode.android.ui.chat.hidesKeyboardOnDrag
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -285,6 +286,7 @@ fun ReplyVoiceEditorSheet(editor: ReplyVoiceEditor, onDismiss: () -> Unit) {
         Column(
             Modifier
                 .fillMaxWidth()
+                .hidesKeyboardOnDrag()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = WeaveSpacing.gutter)
                 .padding(bottom = WeaveSpacing.s8),

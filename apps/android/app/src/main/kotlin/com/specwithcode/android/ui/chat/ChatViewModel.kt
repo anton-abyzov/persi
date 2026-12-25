@@ -165,7 +165,11 @@ data class ChatUi(
             approvalMachine = approvalMachine,
         )
 
-    private val isEmpty: Boolean get() = draft.isBlank() && photos.isEmpty()
+    /** Text or pictures wait in the composer, including photos still being prepared. */
+    val hasDraft: Boolean get() = draft.isNotBlank() || photos.isNotEmpty() || preparingPhotos > 0
+
+    /** Nothing to send: no text and no photo. */
+    val isEmpty: Boolean get() = draft.isBlank() && photos.isEmpty()
 
     /** Send is on when there is text or a photo and nothing blocks it. */
     val canSend: Boolean get() = !isEmpty && composerLine == null && !sending && chat.loadError == null
@@ -236,20 +240,86 @@ internal object ComposerRules {
 
     fun showsStop(running: Boolean, stale: Boolean, empty: Boolean): Boolean = running && !stale && empty
 
-    /** "Queue a message…" while a run works; otherwise what this kind of chat is for. */
-    fun placeholder(target: ChatTarget?, running: Boolean): String = when {
+    /**
+     * The mic stands where Send does while there is nothing to send and no Stop, as the iPhone's
+     * `micIsMain`. A dictation that began there keeps it ([held]), even if a reply starts or words
+     * arrive meanwhile, so the button that stops it never moves under the finger.
+     */
+    fun micIsMain(hasMic: Boolean, held: Boolean, empty: Boolean, showsStop: Boolean): Boolean =
+        hasMic && (held || (empty && !showsStop))
+
+    /** Whether the mic keeps the main slot as dictation starts or stops: only one begun there. */
+    fun micHeld(listening: Boolean, micIsMain: Boolean): Boolean = listening && micIsMain
+
+    /**
+     * "Queue a message…" while a run works; otherwise what this kind of chat is for, as the
+     * iPhone's `ChatView.placeholder`. A coordinator in the column beside a thread, with more than
+     * one machine to choose from, says whose it is; a thread beside the sidebar names where it works.
+     */
+    fun placeholder(
+        target: ChatTarget?,
+        running: Boolean,
+        besideCoordinator: Boolean = false,
+        coordinatorChoices: Int = 0,
+        machine: String = "",
+        sidebarVisible: Boolean = false,
+    ): String = when {
         running -> "Queue a message…"
         target is ChatTarget.Aide -> "Ask Persi anything…"
-        target is ChatTarget.Project -> "Message the coordinator…"
+        target is ChatTarget.Project ->
+            if (besideCoordinator && coordinatorChoices > 1 && machine.isNotEmpty()) "Message the coordinator on $machine…" else "Message the coordinator…"
+        target is ChatTarget.Thread && sidebarVisible && machine.isNotEmpty() -> "Work on $machine"
         else -> "Message…"
     }
+
+    /**
+     * The local banner for a failed send: none when the chat already shows the failure as its
+     * last error, as the iPhone shows one error banner. A send refused before it began has no
+     * last error, so its reason shows here.
+     */
+    fun sendFailureNotice(sessionError: String?, failure: String): String? = if (sessionError != null) null else failure
 
     /** A reader scrolled up keeps their place when sending with the keyboard up. */
     fun followsSend(nearBottom: Boolean, composerFocused: Boolean): Boolean = nearBottom || !composerFocused
 
-    /** Whether Ctrl+Enter (or Meta+Enter on ChromeOS and Mac keyboards) sends. Plain Enter stays a newline. */
-    fun sendsOnKey(enter: Boolean, ctrl: Boolean, meta: Boolean): Boolean = enter && (ctrl || meta)
+    /**
+     * What a key pressed in the field does, as the iPhone's `ComposerBar`. Only a hardware
+     * keyboard reports key presses there: its Enter sends and Shift+Enter adds a line. Ctrl+Enter,
+     * or Meta+Enter on ChromeOS and Mac keyboards, is the iPhone's Command+Return and sends too.
+     * Any other chord is left to the field. Escape takes focus out of the field. A key a software
+     * keyboard sends ([soft]) is left to the field, so its Enter adds a line.
+     */
+    /**
+     * Whether a key came from an on-screen keyboard or another virtual source rather than a
+     * physical keyboard. An input method or an accessibility service may send its own Enter
+     * without [android.view.KeyEvent.FLAG_SOFT_KEYBOARD]; it still comes from the virtual keyboard
+     * device, or from a device Android calls virtual ([deviceIsVirtual]; null when Android does
+     * not know the device). Only a physical keyboard's Enter sends, as on the iPhone.
+     */
+    fun isSoftKey(flags: Int, deviceId: Int, deviceIsVirtual: Boolean?): Boolean =
+        (flags and android.view.KeyEvent.FLAG_SOFT_KEYBOARD) != 0 ||
+            deviceId == android.view.KeyCharacterMap.VIRTUAL_KEYBOARD ||
+            deviceIsVirtual != false
+
+    fun keyAction(key: ComposerKey, shift: Boolean, ctrl: Boolean, alt: Boolean, meta: Boolean, soft: Boolean = false): ComposerKeyAction {
+        if (soft) return ComposerKeyAction.None
+        return when (key) {
+            ComposerKey.Escape -> ComposerKeyAction.LeaveField
+            ComposerKey.Enter -> {
+                val command = ctrl != meta
+                val chord = shift || alt || ctrl || meta
+                if (!chord || (command && !shift && !alt)) ComposerKeyAction.Send else ComposerKeyAction.None
+            }
+            ComposerKey.Other -> ComposerKeyAction.None
+        }
+    }
 }
+
+/** The keys the composer's field answers itself. */
+enum class ComposerKey { Enter, Escape, Other }
+
+/** What a key in the composer's field does: send (when there is something to send), leave the field, or nothing. */
+enum class ComposerKeyAction { Send, LeaveField, None }
 
 /** A withheld tool output the person asked to see. */
 sealed interface WithheldView {
@@ -327,6 +397,9 @@ class ChatViewModel(
     val chatEvents: Flow<ChatEvent> = events.receiveAsFlow()
 
     private val dictation = SpeechDictation(viewModelScope, makeEngine = speech)
+
+    /** Run before the mic starts: the screen sets it to end a Talk turn that listens. */
+    var beforeMicrophone: () -> Unit = {}
     private val draftForDictation = DictationDraft({ draft.text }, { text -> updateDraft { it.copy(text = text) } })
     private val dictationState = combine(dictation.phase, dictation.error) { phase, error -> phase to error }
 
@@ -576,6 +649,12 @@ class ChatViewModel(
         dictation.clearError()
     }
 
+    /** Puts away the failed action's banner, leaving why dictation stopped. */
+    fun dismissActionError() = local.update { it.copy(error = null) }
+
+    /** Puts away why dictation stopped, leaving a failed action's banner. */
+    fun dismissDictationError() = dictation.clearError()
+
     /** Puts away the failed send's line above the composer. */
     fun dismissLastError() = session.update { it.copy(lastError = null) }
 
@@ -647,6 +726,7 @@ class ChatViewModel(
     /** Starts or stops the mic. [cursor] is where the words go, in UTF-16 offsets; null puts them at the end. */
     fun toggleDictation(cursor: Int?) {
         local.update { it.copy(error = null) }
+        if (dictation.phase.value == SpeechDictation.Phase.Idle) beforeMicrophone()
         dictation.toggle(language = dictationLanguage(), draft = draftForDictation, cursor = cursor)
     }
 
@@ -708,7 +788,9 @@ class ChatViewModel(
                         modelDraft = outgoing?.let { sent -> ComposerModel.restoring(it.modelDraft, sent, sendCount == sendId) } ?: it.modelDraft,
                     )
                 }
-                local.update { it.copy(sending = false, error = error.readable()) }
+                // A send that failed after it began is already the chat's one error banner.
+                val shown = ComposerRules.sendFailureNotice(session.value.lastError, error.readable())
+                local.update { it.copy(sending = false, error = shown) }
             }
         }
     }

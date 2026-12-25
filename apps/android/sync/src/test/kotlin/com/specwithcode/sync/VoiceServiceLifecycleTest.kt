@@ -3,6 +3,7 @@ package com.specwithcode.sync
 import org.junit.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /** The microphone service is never stopped before it went to the foreground, and only it posts the notification. */
@@ -52,5 +53,17 @@ class VoiceServiceLifecycleTest {
         life.destroyed()
         assertFalse(life.postsNotification)
         assertTrue(life.begin())
+    }
+
+    /** No microphone-type service starts without the microphone or from the background; a running one is reused. */
+    @Test fun aServiceStartsOnlyWithTheMicrophoneAndTheAppInFront() {
+        val life = VoiceServiceLifecycle()
+        assertEquals(VoiceServiceLifecycle.Refusal.NoMicrophone, life.refusal(microphoneGranted = false, inFront = true))
+        assertEquals(VoiceServiceLifecycle.Refusal.NotInFront, life.refusal(microphoneGranted = true, inFront = false))
+        assertNull(life.refusal(microphoneGranted = true, inFront = true))
+        assertTrue(life.begin())
+        assertEquals(VoiceServiceLifecycle.Started.Stay, life.startedForeground())
+        assertNull(life.refusal(microphoneGranted = true, inFront = false), "the service already in the foreground carries the next turn")
+        assertEquals(VoiceServiceLifecycle.Refusal.NoMicrophone, life.refusal(microphoneGranted = false, inFront = false))
     }
 }

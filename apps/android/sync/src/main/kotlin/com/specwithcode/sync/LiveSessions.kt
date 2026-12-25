@@ -78,6 +78,11 @@ internal class SessionHub(private val engine: LiveEngine) {
         val knownAtSend: Set<String>?,
         /** The photos' local previews, shown until the machine's copy arrives. */
         val attachments: List<TranscriptAttachment> = emptyList(),
+        /**
+         * For a coordinator send: the id the machine derives for its message from the project and
+         * the command (`coordinator-send:<project>:<command>`, a photo send adds `:<fingerprint>`).
+         */
+        val echoId: String? = null,
     )
 
     private inner class Controller(val session: ChatSession, val sync: ThreadSync = ThreadSync()) {
@@ -90,6 +95,9 @@ internal class SessionHub(private val engine: LiveEngine) {
 
         /** Echoes that already confirmed a pending message, so a redraw of the same projection never spends them again. */
         val consumedEchoes = mutableSetOf<String>()
+
+        /** This phone's message id to the machine's id of the echo that confirmed it, newest last ([ChatState.sentEchoes]). */
+        val echoed = LinkedHashMap<String, String>()
         var loadError: String? = null
 
         /** The coordinator does not exist yet and opening the chat must not create it. */
@@ -139,6 +147,12 @@ internal class SessionHub(private val engine: LiveEngine) {
                 is ChatTarget.Project -> target.project.projectId
                 is ChatTarget.Thread -> sync.projection?.thread?.projectId
             }
+
+        /**
+         * Its computer was removed. Work that still holds the controller (a send in flight, a page
+         * loading) draws nothing more into the forgotten chat.
+         */
+        var removed = false
 
         fun cancel() {
             job?.cancel()
@@ -635,13 +649,23 @@ internal class SessionHub(private val engine: LiveEngine) {
         controllers.values.filter { it.environmentId == environmentId }.forEach(::render)
     }
 
+    /**
+     * The computer was removed from this phone: its chats stop following it and forget what they
+     * showed (transcript, title, pending messages), in memory and in the sessions the model keeps.
+     * A screen still showing one sees that the computer is no longer paired, never its rows.
+     */
     fun machineRemoved(environmentId: String) {
         retained.keys.removeAll { it.environmentId == environmentId }
         for (controller in controllers.values.filter { it.environmentId == environmentId }) {
+            controllers.remove(controller.target)
+            controller.removed = true
             controller.cancel()
+            controller.pending.clear()
+            controller.echoed.clear()
             controller.loadError = SyncError.UnknownMachine.message
-            render(controller)
+            controller.session.update { ChatSession.forgotten() }
         }
+        engine.model.forgetMachineSessions(environmentId)
     }
 
     // Rendering
@@ -662,6 +686,7 @@ internal class SessionHub(private val engine: LiveEngine) {
     }
 
     private fun render(controller: Controller) {
+        if (controller.removed) return
         val entry = engine.machines[controller.environmentId]
         val projection = controller.sync.projection
         if (projection != null) reconcilePending(controller)
@@ -675,7 +700,7 @@ internal class SessionHub(private val engine: LiveEngine) {
         val project = entry?.let { projectOf(controller, it) }
         val projectTitle = project?.displayTitle?.trim()?.ifEmpty { null }
         val rows = (derived?.rows ?: emptyList()) +
-            controller.pending.map { TranscriptRow("pending:${it.messageId}", TranscriptRow.Kind.User(it.text, UserMessageState.Sending, it.attachments)) }
+            controller.pending.map { TranscriptRow("pending:${it.messageId}", TranscriptRow.Kind.User(it.text, UserMessageState.Sending, it.attachments), messageId = it.messageId) }
         val shellThread = controller.threadId?.let { entry?.thread(it) }
         controller.renderedShellThread = shellThread
         controller.renderedShellKnown = controller.threadId != null
@@ -712,6 +737,7 @@ internal class SessionHub(private val engine: LiveEngine) {
                 isStale = !online || (projection != null && (!controller.sync.isSynchronized || !controller.streaming)),
                 isRunning = derived?.isRunning ?: false,
                 queuedCount = derived?.queuedCount ?: 0,
+                sentEchoes = controller.echoed.toMap(),
                 promptSuggestion = controller.session.suggestion.visible,
                 plan = derived?.plan,
                 machineLabel = name ?: state.machineLabel,
@@ -787,8 +813,9 @@ internal class SessionHub(private val engine: LiveEngine) {
     private fun reconcilePending(controller: Controller) {
         val projection = controller.sync.projection ?: return
         if (controller.pending.isEmpty()) return
-        val unconfirmed = unconfirmed(controller.pending, TranscriptMapper.receivedUserMessages(projection), controller.consumedEchoes)
+        val unconfirmed = unconfirmed(controller.pending, TranscriptMapper.receivedUserMessages(projection), controller.consumedEchoes, controller.echoed)
         controller.pending.retainAll { it in unconfirmed }
+        while (controller.echoed.size > ECHOES_KEPT) controller.echoed.remove(controller.echoed.keys.first())
     }
 
     /** Why nothing can be sent to the machine at all: switched off, paired again or too old. */
@@ -842,8 +869,7 @@ internal class SessionHub(private val engine: LiveEngine) {
      * it is the same command there and runs once.
      */
     internal fun sendIds(utteranceId: String?): Pair<String, String> {
-        val key = utteranceId?.let { runCatching { java.util.UUID.fromString(it) }.getOrNull() }?.toString()?.lowercase()
-            ?: return engine.newId() to engine.newId()
+        val key = utteranceMessageId(utteranceId) ?: return engine.newId() to engine.newId()
         return "utterance-$key" to key
     }
 
@@ -889,7 +915,7 @@ internal class SessionHub(private val engine: LiveEngine) {
                 session?.suggestion?.begin(sendId)
                 session?.update { state -> state.copy(lastError = null, promptSuggestion = session.suggestion.visible) }
                 controller?.let {
-                    if (!again) it.pending += PendingMessage(messageId, body, known, images.map { image -> image.transcriptAttachment })
+                    if (!again) it.pending += PendingMessage(messageId, body, known, images.map { image -> image.transcriptAttachment }, coordinatorEchoId(target, commandId))
                     render(it)
                 }
                 Prepared(
@@ -950,7 +976,7 @@ internal class SessionHub(private val engine: LiveEngine) {
                     session.suggestion.finish(sendId, accepted = false)
                     session.update { it.copy(promptSuggestion = session.suggestion.visible, lastError = shown ?: it.lastError) }
                 }
-                (controllers[target] ?: controller)?.let {
+                (controllers[target] ?: controller?.takeUnless { it.removed })?.let {
                     it.pending.removeAll { p -> p.messageId == messageId }
                     if (shown != null) it.session.update { state -> state.copy(lastError = shown) }
                     render(it)
@@ -1290,26 +1316,62 @@ internal class SessionHub(private val engine: LiveEngine) {
     }
 
     internal companion object {
+        /** The echoes a chat remembers for [ChatState.sentEchoes]. */
+        const val ECHOES_KEPT = 32
+
+        /** How the machine begins the id of a message `projects.coordinatorSend` stored. */
+        const val COORDINATOR_SEND_PREFIX = "coordinator-send:"
+
+        /** The id the machine gives a coordinator send's message under [commandId]; null for a thread. */
+        fun coordinatorEchoId(target: ChatTarget, commandId: String): String? {
+            val projectId = when (target) {
+                is ChatTarget.Aide -> target.project.projectId
+                is ChatTarget.Project -> target.project.projectId
+                else -> return null
+            }
+            return "$COORDINATOR_SEND_PREFIX$projectId:$commandId"
+        }
+
+        /** The message id a send under [utteranceId] gets: the utterance's UUID, or null for any other id (a random one then). */
+        fun utteranceMessageId(utteranceId: String?): String? =
+            utteranceId?.let { runCatching { java.util.UUID.fromString(it) }.getOrNull() }?.toString()?.lowercase()
+
         /**
          * The pending messages the machine has not echoed yet. Each echo confirms one message
          * only, so two identical sends wait for two echoes, as on iPhone.
          */
-        fun unconfirmed(pending: List<PendingMessage>, received: List<ReceivedUserMessage>, consumed: MutableSet<String>): List<PendingMessage> {
+        fun unconfirmed(
+            pending: List<PendingMessage>,
+            received: List<ReceivedUserMessage>,
+            consumed: MutableSet<String>,
+            echoed: MutableMap<String, String>? = null,
+        ): List<PendingMessage> {
             val echoes = received.filter { it.messageId !in consumed }.toMutableList()
             return pending.filter { message ->
                 val known = message.knownAtSend
                 val index = if (known == null) {
                     echoes.indexOfFirst { it.messageId == message.messageId }
                 } else {
-                    // No message id comes back from a coordinator send, so the text and the photos'
-                    // names (unique per send) must both match: another device's photo-only message
-                    // has the same empty text but not these names.
-                    echoes.indexOfFirst {
-                        it.messageId !in known && it.text.trim() == message.text &&
-                            it.attachmentNames == message.attachments.map { a -> a.name }
+                    // A coordinator send's message id is derived from its command: the same words
+                    // another device sent at the same moment are another command's message.
+                    val echo = message.echoId
+                    val derived = if (echo == null) -1 else echoes.indexOfFirst { it.messageId == echo || it.messageId.startsWith("$echo:") }
+                    if (derived >= 0) derived else {
+                        // Otherwise the text and the photos' names (unique per send) must both
+                        // match: another device's photo-only message has the same empty text but
+                        // not these names. A message another command sent is never this one.
+                        echoes.indexOfFirst {
+                            it.messageId !in known && it.text.trim() == message.text &&
+                                it.attachmentNames == message.attachments.map { a -> a.name } &&
+                                !(echo != null && it.messageId.startsWith(COORDINATOR_SEND_PREFIX))
+                        }
                     }
                 }
-                if (index >= 0) consumed += echoes.removeAt(index).messageId
+                if (index >= 0) {
+                    val echo = echoes.removeAt(index).messageId
+                    consumed += echo
+                    echoed?.put(message.messageId, echo)
+                }
                 index < 0
             }
         }

@@ -106,7 +106,13 @@ internal class MachineVoiceRpc(private val engine: LiveEngine, private val envir
         throw TransportException.Unreachable("Offline")
     }
 
-    override suspend fun call(method: String, payload: JsonElement): JsonElement = socket().call(method, payload)
+    override suspend fun call(method: String, payload: JsonElement, proceed: () -> Boolean): JsonElement {
+        val socket = socket()
+        // Back on the caller's thread with a socket: the last moment to withdraw before the wire.
+        // [RpcSocket.call] hands the request to the connection before it first suspends.
+        if (!proceed()) throw VoiceRpc.Withdrawn()
+        return socket.call(method, payload)
+    }
 
     override fun stream(method: String, payload: JsonElement): Flow<JsonElement> = flow {
         socket().stream(method, payload).collect { values -> for (value in values) emit(value) }

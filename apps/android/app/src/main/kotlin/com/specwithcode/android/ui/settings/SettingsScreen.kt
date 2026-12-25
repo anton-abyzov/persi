@@ -1,5 +1,6 @@
 package com.specwithcode.android.ui.settings
 
+import com.specwithcode.android.ui.chat.hidesKeyboardOnDrag
 import android.os.Build
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -138,6 +139,8 @@ fun SettingsScreen(
             Modifier
                 .fillMaxSize()
                 .padding(padding)
+                // Dragging the form puts the keyboard away, as the iPhone's Settings sheet does.
+                .hidesKeyboardOnDrag()
                 .verticalScroll(rememberScrollState())
                 .padding(WeaveSpacing.gutter)
                 .testTag("settings.screen"),

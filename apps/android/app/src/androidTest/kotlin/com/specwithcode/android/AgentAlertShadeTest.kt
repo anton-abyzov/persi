@@ -134,6 +134,24 @@ class AgentAlertShadeTest {
         waitFor("the shade empty") { alerts().isEmpty() }
     }
 
+    @Test fun clearingAThreadRenumbersTheAlertsLeft() {
+        val one = DeliveredNotifications.tag(ref("4"))
+        val two = DeliveredNotifications.tag(ref("5"))
+        post("4", "Needs your input")
+        waitFor("the older alert") { alertTags() == listOf(one) }
+        post("5", "Needs your input")
+        waitFor("both alerts") { alertTags() == listOf(one, two).sorted() }
+        // Every alert has settled and the Needs-you count is 5: the newest carries 4, the other 1.
+        val plan = DeliveredNotifications.Plan(notWaiting = emptySet(), badge = 5)
+        assertFalse(AgentAlerts.reconcile(context, plan, System.currentTimeMillis() + DeliveredNotifications.SETTLE_MILLIS + 1_000))
+        fun number(tag: String) = alerts().singleOrNull { it.tag == tag }?.notification?.number
+        waitFor("the newest alert carrying 4") { number(two) == 4 && number(one) == 1 }
+
+        // Opening the newest thread leaves the older alert as the only one: it carries the whole count.
+        AgentAlerts.clear(context, ref("5"))
+        waitFor("the older alert renumbered to 5") { alertTags() == listOf(one) && number(one) == 5 }
+    }
+
     @Test fun reconcileWaitsForAnAlertToSettle() {
         post("3", "Finished")
         val tag = DeliveredNotifications.tag(ref("3"))
