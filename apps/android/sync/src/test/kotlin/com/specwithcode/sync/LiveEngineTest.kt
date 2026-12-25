@@ -15,6 +15,7 @@ import com.specwithcode.wire.ReplyVoiceEdit
 import com.specwithcode.wire.ReplyVoiceSettings
 import com.specwithcode.wire.VoiceTranscribeRequest
 import com.specwithcode.wire.WireJson
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
@@ -2461,5 +2462,42 @@ class LiveEngineTest {
         live.loadMachineSettings("env-1")
         assertEquals(2, payloads("server.getSettings").size)
         assertEquals(true, withContext(live.engineDispatcher) { live.machines.getValue("env-1").settings?.aideEnabled })
+    }
+
+    @Test
+    fun aRetriedSettingsReadOutlivesASnapshotThatRepeatsTheConfig() = runBlocking {
+        // Nothing changed since the config, so the read's answer stands.
+        assertEquals(true, aideAfterRetriedRead(snapshotAide = false, answerAide = true))
+    }
+
+    @Test
+    fun aRetriedSettingsReadPredatingASnapshotsChangeIsDropped() = runBlocking {
+        assertEquals(true, aideAfterRetriedRead(snapshotAide = true, answerAide = false))
+    }
+
+    /**
+     * Retries a settings read on a new socket whose config says Persi is off, and answers it only
+     * after that socket's first config snapshot. What the machine's settings say afterwards.
+     */
+    private suspend fun CoroutineScope.aideAfterRetriedRead(snapshotAide: Boolean, answerAide: Boolean): Boolean? {
+        configExtra = ""","settings":{"aideEnabled":false}"""
+        holdConfigStream = true
+        val gate = java.util.concurrent.CountDownLatch(1)
+        holdOn["server.getSettings"] = gate
+        values["server.getSettings"] = """{"aideEnabled":$answerAide}"""
+        val (live, model) = start()
+        eventually { model.value.machines.singleOrNull()?.takeIf { it.status == MachineStatus.Connected } }
+        dropOnceOn += "server.getSettings"
+        val read = async { live.loadMachineSettings("env-1") }
+        eventually { payloads("server.getSettings").takeIf { it.size == 2 } }
+        val (peer, id) = eventually { configStreams.lastOrNull()?.takeIf { it.first === peers.last() } }
+        val root = "/snapshot-$snapshotAide"
+        peer.push(id, """[{"type":"snapshot","config":{"environment":$descriptor,"providers":[],"settings":{"aideEnabled":$snapshotAide},"newProjectsRoot":"$root"}}]""")
+        withTimeout(10_000) {
+            while (withContext(live.engineDispatcher) { live.machines.getValue("env-1").config?.newProjectsRoot != root }) delay(20)
+        }
+        gate.countDown()
+        read.await()
+        return withContext(live.engineDispatcher) { live.machines.getValue("env-1").settings?.aideEnabled }
     }
 }

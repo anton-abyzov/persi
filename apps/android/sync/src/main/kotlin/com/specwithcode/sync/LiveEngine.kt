@@ -188,7 +188,7 @@ class LiveEngine(
         /** [settings] came over the current socket. */
         var settingsLive = false
 
-        /** Bumped each time settings are adopted, so a call answered with older ones is dropped. */
+        /** Bumped each time adopted settings change, so a call answered with older ones is dropped. */
         var settingsGeneration = 0
 
         /** The socket whose config was last read (or failed to read): settings calls wait for it. */
