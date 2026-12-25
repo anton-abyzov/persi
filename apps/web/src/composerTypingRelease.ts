@@ -131,21 +131,32 @@ export function isTextKey(event: KeyboardEvent): boolean {
   return event.key.length === 1 && !event.altKey;
 }
 
+const MODIFIER_KEYS = new Set(["Shift", "Control", "Alt", "Meta", "CapsLock", "AltGraph", "Fn"]);
+
+/** A modifier pressed on its own: nothing acts until the key it modifies arrives. */
+export function isModifierKey(event: KeyboardEvent): boolean {
+  return MODIFIER_KEYS.has(event.key);
+}
+
 if (typeof window !== "undefined") {
   // Capture on the window runs before every handler in the page, so each of them
-  // already sees the edit in the draft and in what React last rendered.
+  // already sees the edit in the draft and in what React last rendered. Shift for a
+  // capital letter is not worth a render inside the key event.
   window.addEventListener(
     "keydown",
     (event) => {
-      if (waiting.size > 0 && !isTextKey(event)) flushSync(flushComposerTyping);
+      if (waiting.size === 0 || isTextKey(event) || isModifierKey(event)) return;
+      flushSync(flushComposerTyping);
     },
     true,
   );
   // beforeunload is where the drafts are written to storage as the window closes; this
-  // module loads before the draft store, so its listener runs before that write.
+  // module loads before the draft store, so its listener runs before that write. A
+  // window that loses focus saves its drafts too.
   for (const type of [
     "pointerdown",
     "focusout",
+    "blur",
     "paste",
     "cut",
     "copy",

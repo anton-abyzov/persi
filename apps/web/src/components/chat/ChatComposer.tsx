@@ -109,7 +109,7 @@ import {
   formatAssistantCitationForComposer,
   replaceTextRange,
 } from "../../composer-logic";
-import { isTextKey } from "../../composerTypingRelease";
+import { isModifierKey, isTextKey } from "../../composerTypingRelease";
 import { DISCONNECTED_COMPOSER_PLACEHOLDER } from "../../composerPlaceholder";
 import {
   COMPOSER_APP_COMMANDS,
@@ -4294,9 +4294,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       expandedCursor: number,
       cursorAdjacentToMention: boolean,
       contextIds: string[],
+      typedEarlier: boolean,
     ) => {
       expandComposerForEditorChange();
-      promptRef.current = nextPrompt;
+      // Typing reported after its frame went into the ref as it was typed. What the ref
+      // holds since is that text, or a newer prompt whose write to the draft is what
+      // asked for this report: the newer prompt stays.
+      if (!typedEarlier) promptRef.current = nextPrompt;
       setPrompt(nextPrompt);
       // Any edit ends browsing, even one later undone by hand: typing a
       // character and deleting it leaves the text equal to the recall, and
@@ -5108,9 +5112,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       sendShortcut: settings.sendShortcut,
       prompt: promptRef.current,
     });
-    // A character or a deletion only changes the text: no command below acts on it.
-    // Reading the editor here would make it report the text before it is painted.
-    if (submissionIntent === null && isTextKey(event)) return false;
+    // A character or a deletion only changes the text, and a modifier on its own does
+    // nothing yet: no command below acts on either. Reading the editor here would make
+    // it report the text before it is painted.
+    if (submissionIntent === null && (isTextKey(event) || isModifierKey(event))) return false;
     if (key === "Tab" && event.shiftKey && submissionIntent === null) {
       if (!planModeUiEnabled) return false;
       toggleInteractionMode();

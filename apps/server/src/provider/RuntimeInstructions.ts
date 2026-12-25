@@ -185,7 +185,7 @@ Run full lint, typecheck and test suites only through \`specweave-studio checks 
  * RuntimeInstructions.test.ts caps its length.
  */
 export const STUDIO_MEDIA_GENERATION_INSTRUCTIONS = `<media_generation>
-When a connected MCP server can generate or edit images, video, audio or 3D, or run renders (Higgsfield is one), use it for that work instead of this machine's CPU: a cheap draft first, then the final. Run a local ffmpeg, Blender or Remotion render expected to take longer than about a minute only when no connected server can do the job, and say so.
+When a connected MCP server can generate images, video, audio or 3D, or run heavy edits and renders (Higgsfield is one), use it instead of this machine's CPU: a cheap draft first, then the final, within the user's rules on spend. Run a local ffmpeg, Blender or Remotion render likely to take over a minute only when no connected server can do the job, and say so.
 </media_generation>`;
 
 /**

@@ -14,6 +14,8 @@ import {
 
 /** What each thread's composer was told, in order. */
 let told: Array<[thread: string, value: string]>;
+/** For each report, whether it was of typing the composer heard of as it was typed. */
+let typedEarlier: boolean[];
 let root: Root;
 let container: HTMLElement;
 const noSkills: never[] = [];
@@ -21,8 +23,16 @@ const noSkills: never[] = [];
 /** The composer of one thread: a new `onChange` per thread, as the chat composer hands over. */
 function Composer({ thread, value }: { thread: string; value: string }) {
   const onChange = useCallback(
-    (next: string) => {
+    (
+      next: string,
+      _cursor: number,
+      _expandedCursor: number,
+      _adjacentToMention: boolean,
+      _contextIds: string[],
+      earlier: boolean,
+    ) => {
       told.push([thread, next]);
+      typedEarlier.push(earlier);
     },
     [thread],
   );
@@ -60,6 +70,7 @@ beforeEach(async () => {
   vi.stubGlobal("requestAnimationFrame", () => 0);
   vi.stubGlobal("cancelAnimationFrame", () => {});
   told = [];
+  typedEarlier = [];
   container = document.body.appendChild(document.createElement("div"));
   root = createRoot(container);
   await show("a", "hello");
@@ -88,6 +99,20 @@ describe("typing the composer has not been told of yet", () => {
     type("!");
     await act(async () => root.render(null));
     expect(told).toEqual([["a", "hello!"]]);
+  });
+
+  it("is marked when reported, so the owner keeps a prompt it has set since", () => {
+    type(" there");
+    flushComposerTyping();
+    // A paste was never told as it happened.
+    const { view, state } = editor();
+    view.dispatch(state.tr.insertText("!").setMeta("uiEvent", "paste"));
+
+    expect(told).toEqual([
+      ["a", "hello there"],
+      ["a", "hello there!"],
+    ]);
+    expect(typedEarlier).toEqual([true, false]);
   });
 
   it("is reported before the owner's value replaces it", async () => {

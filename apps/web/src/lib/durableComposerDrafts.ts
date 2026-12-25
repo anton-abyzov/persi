@@ -313,9 +313,9 @@ export function createDurableDraftSync(options: {
   readonly onError?: (error: unknown) => void;
   /**
    * Run before the sync decides anything from the composer: when a restore or a check
-   * starts, and again once the journal or the host has answered. A composer that
-   * reports typing a moment late reports it here, through `schedule`, so the edit
-   * counts.
+   * starts, again once the journal or the host has answered, and before `flush` saves
+   * what is pending. A composer that reports typing a moment late reports it here,
+   * through `schedule`, so the edit counts.
    */
   readonly settle?: () => void;
 }): DurableDraftSync {
@@ -504,6 +504,7 @@ export function createDurableDraftSync(options: {
   };
 
   const flush = async () => {
+    settle();
     await Promise.all([...keys].map(([key, state]) => drain(key as ComposerDraftKey, state)));
   };
 

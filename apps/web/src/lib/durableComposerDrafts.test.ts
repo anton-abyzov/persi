@@ -787,6 +787,15 @@ describe("durable composer drafts", () => {
       expect(m5.composer().prompt).toBe("typed before the journal answered");
     });
 
+    it("a save forced as the window loses focus has text the editor has not reported yet", async () => {
+      const host = makeHost();
+      const m5 = makeWindow(host);
+      await m5.type(text("Use M5"));
+      m5.typeUnreported(text("Use M5 tonight"));
+      await m5.sync.flush();
+      expect(host.drafts.get(KEY)?.prompt).toBe("Use M5 tonight");
+    });
+
     it("a failed read of the bytes never clears the composer", async () => {
       const host = makeHost();
       const m4 = makeWindow(host);

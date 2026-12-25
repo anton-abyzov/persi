@@ -327,7 +327,7 @@ describe("buildRuntimeInstructions", () => {
     // Visual-first presentation and controlled-English writing added about 75 (1753, December 9, 2026): 5,625.
     // Chart selection and a complete portable fence example (1868, December 14, 2026) add ~110 tokens.
     // The explainer viewer rule added about 35 (December 24, 2026): 6,184.
-    // The media generation rule added about 100 (December 25, 2026): 6,575.
+    // The media generation rule added about 100 (December 25, 2026): 6,588.
     for (const responseStyle of ["concise", "detailed"] as const) {
       const instructions = buildRuntimeInstructions({
         harness: "Claude Code",

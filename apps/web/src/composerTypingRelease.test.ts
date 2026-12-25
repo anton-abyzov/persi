@@ -67,7 +67,7 @@ describe("typing release", () => {
     expect(report).toHaveBeenCalledTimes(1);
   });
 
-  it("reports before a command key reaches any handler, and lets text keys through", () => {
+  it("reports before a command key reaches any handler, and lets text and modifier keys through", () => {
     const report = vi.fn();
     const release = createTypingRelease(report);
     const seen: number[] = [];
@@ -77,10 +77,14 @@ describe("typing release", () => {
     release.defer();
     document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "b", bubbles: true }));
     document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Backspace", bubbles: true }));
+    // Shift on its way to a capital letter.
+    document.body.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Shift", shiftKey: true, bubbles: true }),
+    );
     document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     document.body.removeEventListener("keydown", handler);
 
-    expect(seen).toEqual([0, 0, 1]);
+    expect(seen).toEqual([0, 0, 0, 1]);
   });
 
   it("reports every waiting editor when the draft is about to change", () => {

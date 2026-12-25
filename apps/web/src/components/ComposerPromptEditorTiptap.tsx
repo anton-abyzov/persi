@@ -155,11 +155,14 @@ export interface ComposerPromptEditorProps {
     expandedCursor: number,
     cursorAdjacentToMention: boolean,
     contextIds: string[],
+    /** This reports typing that `onTyped` already gave, at the time it was typed. */
+    typedEarlier: boolean,
   ) => void;
   /**
    * The text right after typing changed it. `onChange` follows once the frame that
    * shows the typed character is painted, so an owner that keeps the latest text in a
-   * ref sets it here.
+   * ref sets it here, and leaves the ref alone when that `onChange` comes: by then the
+   * ref may hold a newer prompt that is on its way to the editor.
    */
   onTyped?: (value: string) => void;
   onVisibleSelectionChange?: () => void;
@@ -575,30 +578,20 @@ function ComposerPromptEditorTiptapInner(props: ComposerPromptEditorProps) {
   // Effects flush before any user interaction, so this is always set.
   const editorHolder = useRef<TiptapEditor | null>(null);
 
-  useEffect(() => {
-    onChangeRef.current = onChange;
-  }, [onChange]);
-  useEffect(() => {
-    onTypedRef.current = onTyped;
-  }, [onTyped]);
-  useEffect(() => {
-    onVisibleSelectionChangeRef.current = onVisibleSelectionChange;
-  }, [onVisibleSelectionChange]);
-  useEffect(() => {
-    onCommandKeyDownRef.current = onCommandKeyDown;
-  }, [onCommandKeyDown]);
-  useEffect(() => {
-    buildFragmentRef.current = buildContextClipboardFragment;
-  }, [buildContextClipboardFragment]);
-  useEffect(() => {
-    importFragmentRef.current = importContextFragment;
-  }, [importContextFragment]);
-  useEffect(() => {
-    skillsRef.current = skills;
-  }, [skills]);
+  // Set as the render commits, whatever its priority: the editor calls these from its
+  // own key and input handlers, which can run before a later effect would. A layout
+  // effect also runs after every cleanup of the same commit, so typing still held for
+  // the last owner is reported through the last `onChange` (see below).
   useLayoutEffect(() => {
+    onChangeRef.current = onChange;
+    onTypedRef.current = onTyped;
+    onVisibleSelectionChangeRef.current = onVisibleSelectionChange;
+    onCommandKeyDownRef.current = onCommandKeyDown;
+    buildFragmentRef.current = buildContextClipboardFragment;
+    importFragmentRef.current = importContextFragment;
+    skillsRef.current = skills;
     latestValueRef.current = value;
-  }, [value]);
+  });
 
   const skillLabelFor = useCallback((name: string): SkillMeta => {
     const normalized = name.startsWith("$") ? name.slice(1) : name;
@@ -656,7 +649,7 @@ function ComposerPromptEditorTiptapInner(props: ComposerPromptEditorProps) {
   );
 
   const handleEditorChange = useCallback(
-    (updated: TiptapEditor) => {
+    (updated: TiptapEditor, typedEarlier = false) => {
       const map = readEditorDoc(updated.state.doc);
       const { from, to } = updated.state.selection;
       const fromFlat = pmToFlat(map, from);
@@ -710,6 +703,7 @@ function ComposerPromptEditorTiptapInner(props: ComposerPromptEditorProps) {
         nextExpandedCursor,
         cursorAdjacentToMention,
         map.contextIds,
+        typedEarlier,
       );
     },
     [showEmpty],
@@ -720,7 +714,7 @@ function ComposerPromptEditorTiptapInner(props: ComposerPromptEditorProps) {
     () =>
       createTypingRelease(() => {
         const held = editorHolder.current;
-        if (held) handleEditorChange(held);
+        if (held) handleEditorChange(held, true);
       }),
     [handleEditorChange],
   );
@@ -1239,6 +1233,7 @@ function ComposerPromptEditorTiptapInner(props: ComposerPromptEditorProps) {
         snapshotRef.current.expandedCursor,
         false,
         snapshotRef.current.contextIds,
+        false,
       );
     },
     [editor, typingRelease],

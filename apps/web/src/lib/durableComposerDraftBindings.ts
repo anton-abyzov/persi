@@ -207,6 +207,8 @@ const durableDraftSync = createDurableDraftSync({
 export const durableComposerDrafts: typeof durableDraftSync = {
   ...durableDraftSync,
   flush: () => {
+    // The last typed characters first, so the edit log written here has them.
+    flushComposerTyping();
     flushEditLog();
     return durableDraftSync.flush();
   },
