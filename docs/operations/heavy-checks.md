@@ -25,9 +25,11 @@ Single-file and other focused checks do not need the gate.
 
 A lane name is lowercase letters, digits and dashes, 32 characters at most. The default lane is `checks`; the verification copy uses only that one. `checks status` lists every other lane that is held or waited for. A `checks run` started inside a command that holds any lane runs directly, whatever lane it names, so two lanes cannot wait for each other.
 
+The verification copy belongs to the default lane alone: `checks copy` and the dependency cleanup look only at `heavy-checks.lock`. So `checks run` with another lane, or from inside a command that holds another lane, refuses with exit 2 when its working folder is inside a verification copy. Run renders in your own checkout.
+
 ## Timing log
 
-Every gated run appends one JSON line to `~/.specwithcode/locks/heavy-checks.runs.ndjson`: `lane`, `label`, `command` (redacted, 200 characters at most), `cwd`, `threadId`, `queuedAt`, `waitMs`, `runMs` (null when the wait timed out), `exitCode` and `timedOut`. At 5 MB the file moves to `heavy-checks.runs.ndjson.1`. A nested run writes no line. Hours waited and run per lane over a week:
+Every gated run appends one JSON line to `~/.specwithcode/locks/heavy-checks.runs.ndjson`: `lane`, `label`, `command` (redacted, 200 characters at most), `cwd`, `threadId`, `queuedAt`, `waitMs`, `runMs` (null when the wait timed out), `exitCode` and `timedOut`. At 5 MB the file moves to `heavy-checks.runs.ndjson.1`. The label is redacted like the command. A nested run writes no line. Hours waited and run per lane over a week:
 
 ```sh
 jq -s 'group_by(.lane)[] | {lane: .[0].lane, runs: length, waitHours: (map(.waitMs) | add / 3600000), runHours: (map(.runMs // 0) | add / 3600000)}' ~/.specwithcode/locks/heavy-checks.runs.ndjson

@@ -237,6 +237,48 @@ describe("specweave-studio checks", () => {
     ),
   );
 
+  it.effect("run refuses another lane inside the verification copy", () =>
+    withRoot((root) =>
+      Effect.gen(function* () {
+        const fixture = fixtureRepository(root);
+        assert.strictEqual(
+          yield* runCli(
+            root,
+            ["checks", "copy", fixture.source, "--base-dir", fixture.home],
+            fixture.env,
+          ),
+          0,
+        );
+        const copy = String((yield* TestConsole.logLines)[0]);
+        const marker = NodePath.join(root, "rendered");
+        const previous = process.cwd();
+        process.chdir(copy);
+        const code = yield* runCli(
+          root,
+          [
+            "checks",
+            "run",
+            "--lane",
+            "render",
+            "--base-dir",
+            fixture.home,
+            "--",
+            process.execPath,
+            "-e",
+            `require("node:fs").writeFileSync(${JSON.stringify(marker)}, "")`,
+          ],
+          fixture.env,
+        ).pipe(Effect.ensuring(Effect.sync(() => process.chdir(previous))));
+        assert.strictEqual(code, CHECKS_EXIT_USAGE);
+        assert.isFalse(NodeFS.existsSync(marker));
+        assert.include(
+          (yield* TestConsole.errorLines).join("\n"),
+          "cannot run inside the verification copy",
+        );
+      }),
+    ),
+  );
+
   it.effect("status lists a lane that is held", () =>
     withRoot((root) =>
       Effect.gen(function* () {

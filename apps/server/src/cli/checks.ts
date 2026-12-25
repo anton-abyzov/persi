@@ -42,6 +42,7 @@ import {
   HEAVY_CHECK_DIR_ENV,
   heavyCheckPaths,
   type HeavyCheckRecord,
+  insideAnyHeavyCheckLane,
   insideHeavyCheckGate,
   isHeavyCheckLane,
   listHeavyCheckLanes,
@@ -469,6 +470,21 @@ const runCommand = Command.make("run", {
       const { home } = yield* resolveHome(flags.baseDir);
       const argv = flags.command.map(String);
       const runCwd = process.cwd();
+      // The verification copy changes only under the default lane: `checks copy`
+      // and the dependency cleanup look at that lock alone.
+      if (findManagedVerificationCopyForCwd(runCwd, home) !== null) {
+        const checksLane = machineHeavyCheckPaths();
+        if (lane !== HEAVY_CHECK_DEFAULT_LANE)
+          return yield* fail(
+            CHECKS_EXIT_USAGE,
+            `checks run: --lane ${lane} cannot run inside the verification copy, which only the default lane may change. Run it in your own checkout.`,
+          );
+        if (insideAnyHeavyCheckLane(checksLane.dir) && !insideHeavyCheckGate(checksLane))
+          return yield* fail(
+            CHECKS_EXIT_USAGE,
+            "checks run: a command that holds another lane cannot run inside the verification copy. Start it outside that command.",
+          );
+      }
       let managedCopy: string | null = null;
       let beforeSnapshot: GitReceiptSnapshot | null = null;
       // Uninterruptible: on Ctrl-C the signal goes to the command, and the gate is released when it exits.
@@ -528,7 +544,9 @@ const ticketLine = (ticket: ReturnType<typeof readQueue>[number], index: number)
 
 const statusCommand = Command.make("status", {
   json: Flag.Boolean("json").pipe(
-    Flag.withDescription("Print one JSON object: lockFile, holder (or null) and queue."),
+    Flag.withDescription(
+      "Print one JSON object: lockFile, holder (or null) and queue of the default lane, and lanes for the others in use.",
+    ),
     Flag.withDefault(false),
   ),
 }).pipe(

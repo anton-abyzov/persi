@@ -599,6 +599,19 @@ describe("heavy-check gate", () => {
     assert.isNull(gaveUp.runMs);
     assert.isAtLeast(gaveUp.waitMs, 60);
     assert.strictEqual(gaveUp.exitCode, HEAVY_CHECK_EXIT_WAIT_TIMEOUT);
+    // A full log moves to .1 once, and a label is redacted like a command.
+    const logFile = NodePath.join(paths.dir, HEAVY_CHECK_RUN_LOG);
+    NodeFS.appendFileSync(logFile, "x".repeat(5 * 1024 * 1024 + 1));
+    await runUnderHeavyCheckGate({
+      paths,
+      label: `push with GITHUB_TOKEN=${token}`,
+      command: [process.execPath, "-e", ""],
+    });
+    assert.isAbove(NodeFS.statSync(`${logFile}.1`).size, 5 * 1024 * 1024);
+    const fresh = NodeFS.readFileSync(logFile, "utf8");
+    assert.lengthOf(fresh.trim().split("\n"), 1);
+    assert.notInclude(fresh, token);
+    assert.isFalse(NodeFS.existsSync(`${logFile}.rotate`));
     // A log that cannot be written leaves the run as it was.
     NodeFS.rmSync(NodePath.join(paths.dir, HEAVY_CHECK_RUN_LOG));
     NodeFS.mkdirSync(NodePath.join(paths.dir, HEAVY_CHECK_RUN_LOG));

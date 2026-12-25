@@ -588,15 +588,49 @@ export interface HeavyCheckRunLine {
   readonly timedOut: boolean;
 }
 
+const logSize = (file: string): number => {
+  try {
+    return NodeFS.statSync(file).size;
+  } catch {
+    return 0;
+  }
+};
+
+/**
+ * Moves a full log to `.1`. Lanes finish at the same time, so the size is
+ * read again under a `mkdir` mutex: a second caller would otherwise move the
+ * new one-line log over the history the first just kept.
+ */
+function rotateRunLog(file: string): void {
+  if (logSize(file) <= RUN_LOG_MAX_BYTES) return;
+  const mutex = `${file}.rotate`;
+  try {
+    NodeFS.mkdirSync(mutex);
+  } catch {
+    try {
+      if (Date.now() - NodeFS.statSync(mutex).mtimeMs > TAKEOVER_MUTEX_STALE_MS)
+        NodeFS.rmdirSync(mutex);
+    } catch {
+      // Gone already: the next run rotates.
+    }
+    return;
+  }
+  try {
+    if (logSize(file) > RUN_LOG_MAX_BYTES) NodeFS.renameSync(file, `${file}.1`);
+  } finally {
+    try {
+      NodeFS.rmdirSync(mutex);
+    } catch {
+      // Removed as stale by another caller.
+    }
+  }
+}
+
 /** Appends one run to the timing log. Never throws: the log must not change a run's outcome. */
 export function appendHeavyCheckRunLine(dir: string, line: HeavyCheckRunLine): void {
   try {
     const file = NodePath.join(dir, HEAVY_CHECK_RUN_LOG);
-    try {
-      if (NodeFS.statSync(file).size > RUN_LOG_MAX_BYTES) NodeFS.renameSync(file, `${file}.1`);
-    } catch {
-      // No log yet.
-    }
+    rotateRunLog(file);
     NodeFS.appendFileSync(file, `${JSON.stringify(line)}\n`);
   } catch {
     // A full disk or a read-only folder: the run itself already finished.
@@ -729,7 +763,11 @@ export async function runUnderHeavyCheckGate(options: RunOptions): Promise<RunRe
     const command = redactArgv(options.command).join(" ");
     appendHeavyCheckRunLine(paths.dir, {
       lane: paths.lane,
-      label: options.label ?? null,
+      // A label is free text and may quote a command, so it is redacted like one.
+      label:
+        options.label === null || options.label === undefined
+          ? null
+          : redactCommandText(options.label),
       command: command.length > 200 ? `${command.slice(0, 197)}...` : command,
       cwd: options.cwd ?? process.cwd(),
       threadId: env[THREAD_ID_ENV]?.trim() || null,
