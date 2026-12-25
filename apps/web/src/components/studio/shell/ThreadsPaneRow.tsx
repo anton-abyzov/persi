@@ -18,6 +18,7 @@ import { memo, useMemo } from "react";
 
 import { useLatestRef } from "../../../hooks/useLatestRef";
 import type { ProviderLabel } from "../../../providerInstances";
+import { loadPressedThread } from "../../../state/pressedThread";
 import { sameJson } from "../../../state/queryAnswer";
 import { paneWords } from "../../../studio/assistantTerms";
 import { sessionStateSince } from "../../../studio/overviewModel";
@@ -191,6 +192,7 @@ export const ThreadsPaneRow = memo(function ThreadsPaneRow(props: ThreadsPaneRow
         <button
           type="button"
           className="sws-thread-open"
+          onPointerDown={(event) => loadPressedThread(event, thread.environmentId, props.opens)}
           onClick={() => actions.open(props.opens, thread.environmentId)}
         >
           <span

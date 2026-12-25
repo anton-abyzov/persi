@@ -8,6 +8,7 @@ import type { EnvironmentThreadShell } from "@specweave-studio/client-runtime/st
 import { ChevronRightIcon } from "lucide-react";
 import { useState } from "react";
 
+import { loadPressedThread } from "../../state/pressedThread";
 import {
   threadCardActions,
   threadCardPullRequest,
@@ -133,6 +134,7 @@ export function ProjectThreadCard({
         type="button"
         className="sws-thread-card-head"
         aria-label={`Open thread ${title}, ${status.label}`}
+        onPointerDown={(event) => loadPressedThread(event, thread.environmentId, thread.id)}
         onClick={onOpen}
       >
         <span className="sws-dot" data-tone={status.tone} aria-hidden />
