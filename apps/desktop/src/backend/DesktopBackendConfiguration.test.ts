@@ -889,6 +889,7 @@ describe("DesktopBackendConfiguration", () => {
             Layer.provideMerge(
               layerEnvironment(baseDir, { otlpLogsUrl: "http://env:4318/v1/logs" }),
             ),
+            Layer.provide(layerTaskPolicy(0)),
           ),
         ),
       );
@@ -933,6 +934,7 @@ describe("DesktopBackendConfiguration", () => {
               Layer.provideMerge(DesktopWslEnvironment.layerTest()),
               Layer.provideMerge(layerEnvironment(baseDir)),
               Layer.provideMerge(layerFailingFileSystem),
+              Layer.provide(layerTaskPolicy(0)),
             ),
             Logger.layer([logger], { mergeWithExisting: false }),
           ),
@@ -978,6 +980,7 @@ describe("DesktopBackendConfiguration", () => {
                 devServerUrl: "http://127.0.0.1:5733",
               }),
             ),
+            Layer.provide(layerTaskPolicy(0)),
           ),
         ),
       );
@@ -1454,6 +1457,7 @@ describe("DesktopBackendConfiguration", () => {
                 resourcesPath,
               }),
             ),
+            Layer.provide(layerTaskPolicy(0)),
           ),
         ),
       );
@@ -1499,6 +1503,7 @@ describe("DesktopBackendConfiguration", () => {
                 isPackaged: false,
               }),
             ),
+            Layer.provide(layerTaskPolicy(0)),
           ),
         ),
       );

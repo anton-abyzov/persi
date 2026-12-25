@@ -566,21 +566,22 @@ const withAppCpuRank = Effect.fn("desktop.backendConfiguration.withAppCpuRank")(
 
   // A Mac whose tool refuses the flag must still get its server.
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-  const accepted = yield* spawner
+  const refusal = yield* spawner
     .exitCode(
       ChildProcess.make(MACOS_TASK_POLICY, ["-a", "/usr/bin/true"], {
         stdin: "ignore",
         stdout: "ignore",
         stderr: "ignore",
+        killSignal: "SIGKILL",
       }),
     )
     .pipe(
-      Effect.map((exitCode) => exitCode === 0),
       Effect.timeout("2 seconds"),
-      Effect.orElseSucceed(() => false),
+      Effect.map((exitCode) => (exitCode === 0 ? undefined : `exit code ${exitCode}`)),
+      Effect.catch((error) => Effect.succeed(error.message)),
     );
-  if (!accepted) {
-    yield* Effect.logWarning("This Mac refused an app's CPU rank; starting the server without it.");
+  if (refusal !== undefined) {
+    yield* Effect.logWarning(`Starting the server without an app's CPU rank: ${refusal}`);
     return { executablePath, args };
   }
   return { executablePath: MACOS_TASK_POLICY, args: ["-a", executablePath, ...args] };
