@@ -7,9 +7,11 @@ import { assert, describe, it } from "@effect/vitest";
 
 import {
   decideHeapProfileStep,
+  HEAP_PROFILE_ANSWER_LIMIT_MS,
   HEAP_PROFILE_DUMP_BYTES,
   HEAP_PROFILE_MIN_DUMP_INTERVAL_MS,
   HEAP_PROFILE_SAMPLING_INTERVAL_BYTES,
+  HEAP_PROFILE_STACK_DEPTH,
   HEAP_PROFILE_START_BYTES,
   HEAP_PROFILE_STOP_AFTER_MS,
   HEAP_PROFILE_STOP_BYTES,
@@ -28,6 +30,8 @@ function makeWebContents(options?: {
   readonly failCommand?: string;
   /** Commands that wait until `release(method)` is called. */
   readonly holdCommands?: ReadonlyArray<string>;
+  /** The page allocates below more than 128 calls, V8's default stack depth. */
+  readonly deepStacks?: boolean;
 }) {
   const held = new Map<string, Array<() => void>>();
   const commands: Array<{ readonly method: string; readonly params: unknown }> = [];
@@ -62,6 +66,13 @@ function makeWebContents(options?: {
           if (!state.attached) throw new Error("Debugger is not attached to the target");
         }
         if (method === options?.failCommand) throw new Error("target closed");
+        if (method === "HeapProfiler.getSamplingProfile" && options?.deepStacks === true) {
+          const started = commands.findLast((one) => one.method === "HeapProfiler.startSampling");
+          const frames = (started?.params as { stackDepth?: number } | undefined)?.stackDepth;
+          // Each frame nests a node and its list of children, inside five more levels (measured
+          // in Electron 44: 97 frames answer, 98 do not). Electron drops a deeper reply.
+          if (5 + (frames ?? 128) * 2 > 200) return await new Promise<never>(() => {});
+        }
         return method === "HeapProfiler.getSamplingProfile"
           ? { profile: { head: { selfSize: 1 }, samples: [] } }
           : {};
@@ -243,7 +254,10 @@ describe("makeRendererHeapProfiler", () => {
       { method: "HeapProfiler.enable", params: undefined },
       {
         method: "HeapProfiler.startSampling",
-        params: { samplingInterval: HEAP_PROFILE_SAMPLING_INTERVAL_BYTES },
+        params: {
+          samplingInterval: HEAP_PROFILE_SAMPLING_INTERVAL_BYTES,
+          stackDepth: HEAP_PROFILE_STACK_DEPTH,
+        },
       },
     ]);
 
@@ -257,6 +271,49 @@ describe("makeRendererHeapProfiler", () => {
     assert.equal(files.length, 1);
     assert.equal(files[0]?.path, `/logs/renderer-heap/${heapProfileFileName(clock.now, 100)}`);
     assert.deepEqual(JSON.parse(files[0]?.text ?? ""), { head: { selfSize: 1 }, samples: [] });
+  });
+
+  it("gets its profile from a window with very deep call stacks", async () => {
+    const { profiler, files } = makeProfiler();
+    const target = makeWebContents({ deepStacks: true });
+    profiler.observe(target.webContents, 100, HEAP_PROFILE_START_BYTES);
+    await profiler.settled();
+    profiler.observe(target.webContents, 100, HEAP_PROFILE_DUMP_BYTES);
+    // A lost reply never settles, so give it one turn instead of waiting for it.
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(files.length, 1);
+  });
+
+  it("ends the recording when a command is never answered", async () => {
+    // The first reading starts the recording, the second asks for the profile.
+    for (const [method, readings] of [
+      ["HeapProfiler.startSampling", 1],
+      ["HeapProfiler.getSamplingProfile", 2],
+    ] as const) {
+      const { profiler, clock, files, logs } = makeProfiler();
+      const target = makeWebContents({ holdCommands: [method] });
+      const read = async (afterMs: number) => {
+        clock.now += afterMs;
+        profiler.observe(target.webContents, 100, HEAP_PROFILE_DUMP_BYTES);
+        await new Promise((resolve) => setImmediate(resolve));
+      };
+      for (let reading = 0; reading < readings; reading++) await read(60_000);
+      await read(HEAP_PROFILE_ANSWER_LIMIT_MS - 1);
+      assert.equal(target.state.detaches, 0);
+      await read(1);
+      assert.equal(target.state.detaches, 1);
+      assert.equal(logs.filter((line) => line.includes('"no-answer"')).length, 1);
+      // The late answer changes nothing.
+      target.releaseCommand(method);
+      await profiler.settled();
+      await read(HEAP_PROFILE_ANSWER_LIMIT_MS);
+      assert.equal(files.length, 0);
+      assert.equal(target.state.attaches, 1);
+      assert.equal(
+        logs.filter((line) => line.startsWith("Window memory profile stopped")).length,
+        1,
+      );
+    }
   });
 
   it("writes at most two profiles per process, four minutes apart", async () => {

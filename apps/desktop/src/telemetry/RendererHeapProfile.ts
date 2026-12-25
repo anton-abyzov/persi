@@ -34,6 +34,18 @@ export const HEAP_PROFILE_MIN_DUMP_INTERVAL_MS = 4 * 60_000;
 export const HEAP_PROFILE_KEEP_FILES = 6;
 /** A quarter of the cost of 256 KiB; a gigabyte of growth still gives about a thousand samples. */
 export const HEAP_PROFILE_SAMPLING_INTERVAL_BYTES = 1024 * 1024;
+/**
+ * Frames kept for each allocation, the nearest ones first. A profile nests two levels per frame,
+ * and Electron drops a debugger reply nested deeper than 200 levels without an error. With V8's
+ * default of 128 frames a window with deep call stacks never answered, and stayed sampled.
+ */
+export const HEAP_PROFILE_STACK_DEPTH = 64;
+/**
+ * A start or a dump without an answer for this long ends the recording: Electron can lose a reply
+ * without an error, and the window would stay sampled. Long, because a window near V8's limit can
+ * be slow to answer, and that profile is the one worth waiting for.
+ */
+export const HEAP_PROFILE_ANSWER_LIMIT_MS = 5 * 60_000;
 export const HEAP_PROFILE_DIRECTORY_NAME = "renderer-heap";
 const HEAP_PROFILE_EXTENSION = ".heapprofile";
 
@@ -142,6 +154,8 @@ interface Session {
   dumps: number;
   lastDumpAtMs: number | null;
   belowStopSinceMs: number | null;
+  /** When the running start or dump began; null while no answer is awaited. */
+  awaitingSinceMs: number | null;
   attached: boolean;
   readonly onDetach: () => void;
 }
@@ -235,6 +249,7 @@ export function makeRendererHeapProfiler(
       dumps: 0,
       lastDumpAtMs: null,
       belowStopSinceMs: null,
+      awaitingSinceMs: null,
       attached: false,
       // Something else took the debugger away, or the target closed.
       onDetach: () => {
@@ -247,6 +262,7 @@ export function makeRendererHeapProfiler(
 
   const start = async (webContents: HeapProfileWebContents, session: Session) => {
     session.phase = "starting";
+    session.awaitingSinceMs = options.now();
     try {
       webContents.debugger.attach("1.3");
       session.attached = true;
@@ -261,9 +277,11 @@ export function makeRendererHeapProfiler(
       }
       await webContents.debugger.sendCommand("HeapProfiler.startSampling", {
         samplingInterval: HEAP_PROFILE_SAMPLING_INTERVAL_BYTES,
+        stackDepth: HEAP_PROFILE_STACK_DEPTH,
       });
       if (!isCurrent(webContents, session, "starting")) return;
       session.phase = "sampling";
+      session.awaitingSinceMs = null;
       options.log("Window memory profile started.", { rendererPid: session.pid });
     } catch (error) {
       stop(webContents, session, "start-failed", error);
@@ -279,10 +297,12 @@ export function makeRendererHeapProfiler(
     const startedAtMs = options.now();
     session.dumps += 1;
     session.lastDumpAtMs = startedAtMs;
+    session.awaitingSinceMs = startedAtMs;
     try {
       const result = (await webContents.debugger.sendCommand("HeapProfiler.getSamplingProfile")) as
         | { readonly profile?: unknown }
         | undefined;
+      session.awaitingSinceMs = null;
       if (result?.profile === undefined) throw new Error("The renderer returned no profile.");
       const path = NodePath.join(options.directory, heapProfileFileName(startedAtMs, session.pid));
       await writeFile(path, JSON.stringify(result.profile));
@@ -339,6 +359,13 @@ export function makeRendererHeapProfiler(
       // A reading the app could not take arrives as 0 and says nothing about memory.
       if (!Number.isFinite(workingSetBytes) || workingSetBytes <= 0) return;
       const nowMs = options.now();
+      if (
+        session.awaitingSinceMs !== null &&
+        nowMs - session.awaitingSinceMs >= HEAP_PROFILE_ANSWER_LIMIT_MS
+      ) {
+        stop(webContents, session, "no-answer");
+        return;
+      }
       if (workingSetBytes >= HEAP_PROFILE_STOP_BYTES) session.belowStopSinceMs = null;
       else session.belowStopSinceMs ??= nowMs;
       const step = decideHeapProfileStep({
