@@ -194,13 +194,16 @@ function unavailable(): string | null {
     return "Couldn’t verify that this Mac is unlocked. Try again.";
   }
   if (state !== "active" && state !== "idle") return "Unlock this Mac and try again.";
-  if (screenControlled.active || screenViewing.active())
+  if (screenControlled.active || screenViewing.onScreen)
     return "End remote screen control or viewing first.";
   return null;
 }
 
-/** The same checks for Ask Persi, as a reason the settings page and the menu can name. */
-function agentUnavailable(): LiveAgentStartRefusal | null {
+/**
+ * The same checks for Ask Persi, as a reason the settings page and the menu can name. A view still
+ * closing for another start counts as shown, except to the start that has just waited for it (2034).
+ */
+function agentUnavailable(closing = screenViewing.closing): LiveAgentStartRefusal | null {
   let state: string;
   try {
     state = Electron.powerMonitor.getSystemIdleState(1);
@@ -210,7 +213,7 @@ function agentUnavailable(): LiveAgentStartRefusal | null {
   if (state !== "active" && state !== "idle") return "locked";
   if (screenControlled.active) return "remote_control";
   if (liveControlGate.viewing) return "remote_view";
-  if (screenViewing.active()) return "showing_remote";
+  if (screenViewing.active() || closing) return "showing_remote";
   return null;
 }
 
@@ -310,7 +313,7 @@ async function openOverlay(
       if (agent.signal.aborted) return agent.closed();
       // Not in time: refused even when the last view went away since.
       if (!viewsClosed) return agent.refused("showing_remote");
-      reason = agentUnavailable();
+      reason = agentUnavailable(false);
     }
     if (reason) return agent.refused(reason);
     // A key the last session may have left down (H3): every start only reads the record. A

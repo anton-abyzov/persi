@@ -155,7 +155,10 @@ describe("Live Control in the main process", () => {
         notify,
         probe: false,
       });
-      expect(closer).toHaveBeenCalledExactlyOnceWith([{ owner: 71, tokens: [] }]);
+      expect(closer).toHaveBeenCalledExactlyOnceWith(
+        [{ owner: 71, tokens: [] }],
+        expect.any(Function),
+      );
       expect(refused).not.toHaveBeenCalled();
       expect(spawn).toHaveBeenCalledOnce();
       expect(notify).toHaveBeenCalledExactlyOnceWith(viewsClosedNotice("Mac"), true);

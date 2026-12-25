@@ -220,14 +220,15 @@ export const installComputerUse = Effect.fn("desktop.ipc.installComputerUse")(fu
       result: ComputerUseIpcResult,
       handler: (action) =>
         Effect.tryPromise({
-          // A window here shows another machine's screen (1490): its picture stays out of threads.
+          // A window here shows another machine's screen (1490): its picture stays out of threads,
+          // also while the view closes for Persi Jarvis (2034).
           // A person controls this machine from another device (1519): the pointer is theirs.
           try: () =>
             action.kind === "status"
               ? guarded(action)
               : screenControlled.active
                 ? Promise.reject(new Error(SCREEN_SHARE_CONTROLLED_REFUSAL))
-                : screenViewing.active()
+                : screenViewing.onScreen
                   ? Promise.reject(new Error(SCREEN_SHARE_VIEWING_REFUSAL))
                   : liveControlGate.withAgent(() => guarded(action)),
           catch: (error) =>

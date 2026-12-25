@@ -248,7 +248,9 @@ function ScreenViewerSessionRun({
       draw: async (header, jpeg) => {
         const arrived = performance.now();
         // A frame that was not painted is not counted, and times no input.
-        if (!(await paintScreenFrame(canvasRef.current, header, jpeg))) {
+        const canvas = canvasRef.current;
+        const owned = () => canvasRef.current === canvas;
+        if (!(await paintScreenFrame(canvas, header, jpeg, owned))) {
           if (sessionRef.current && screenViewerLockScreen(sessionRef.current.model))
             throw new Error("Could not draw the lock screen.");
           return;

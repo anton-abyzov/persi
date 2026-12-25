@@ -61,6 +61,12 @@ const systemClock: ScreenViewClock = {
   },
 };
 
+/** Ends the views named. `left` says how many ms of the wait remain when it is called. */
+export type ScreenViewsCloser = (
+  asked: ReadonlyArray<ScreenViewsAsked>,
+  left: () => number,
+) => void;
+
 export class ScreenViewingRegistry {
   /** owner (a renderer's id) → token → machine */
   private readonly views = new Map<number, Map<string, string>>();
@@ -70,20 +76,28 @@ export class ScreenViewingRegistry {
   private readonly notes = new Map<number, Map<string, unknown>>();
   private keep: (receipt: unknown) => void = () => {};
   /** 2034: ends every view this app shows, registered by the main process's screen share wiring. */
-  private closer: (asked: ReadonlyArray<ScreenViewsAsked>) => void = () => {};
+  private closer: ScreenViewsCloser = () => {};
   /** 2034: `closeAll` waits in flight; while any does, no new view or viewer window may start. */
   private closings = 0;
 
-  /** True while views are being closed for Persi Jarvis: starting one now would race it. */
+  /**
+   * True while views are being closed for Persi Jarvis, and until their last picture has left the
+   * screen: a view, a computer action or a second start now would race it.
+   */
   get closing(): boolean {
     return this.closings > 0;
+  }
+
+  /** Another machine's picture is on this screen: a view is counted, or its last picture is leaving. */
+  get onScreen(): boolean {
+    return this.active() || this.closing;
   }
 
   /** 2034: told after anything that may make `active()` false. */
   private readonly changed = new Set<() => void>();
 
   /** Where `closeAll` sends its ask: each owner's page ends the views named; viewer windows close. */
-  closeWith(closer: (asked: ReadonlyArray<ScreenViewsAsked>) => void): void {
+  closeWith(closer: ScreenViewsCloser): void {
     this.closer = closer;
   }
 
@@ -108,7 +122,8 @@ export class ScreenViewingRegistry {
    * gives way instead of sending them to find and close it.
    */
   closeAll(within: number, clock: ScreenViewClock = systemClock): Promise<boolean> {
-    if (!this.active()) return Promise.resolve(true);
+    // A start while another one waits also waits for the last picture to leave the screen.
+    if (!this.onScreen) return Promise.resolve(true);
     this.closings++;
     const until = clock.now() + within;
     return new Promise<boolean>((resolve) => {
@@ -129,7 +144,7 @@ export class ScreenViewingRegistry {
       this.changed.add(done);
       cancel = clock.after(within, done);
       try {
-        this.closer(this.asked());
+        this.closer(this.asked(), () => Math.max(0, until - clock.now()));
       } catch {
         // A window that went away meanwhile: what is left is still waited for.
       }

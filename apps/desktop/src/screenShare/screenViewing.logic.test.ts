@@ -206,6 +206,39 @@ describe("ScreenViewingRegistry", () => {
     expect(await late).toBe(false);
   });
 
+  it("counts a closing view as on screen, for a second start too, and says what is left of the wait (2034)", async () => {
+    const registry = new ScreenViewingRegistry();
+    let now = 0;
+    const timers: Array<() => void> = [];
+    const clock = {
+      now: () => now,
+      after: (_ms: number, run: () => void) => {
+        timers.push(run);
+        return () => {};
+      },
+    };
+    registry.begin(1, A, "mac-a");
+    const left: number[] = [];
+    registry.closeWith((_asked, remaining) => {
+      now += 200;
+      left.push(remaining());
+      registry.end(1, A);
+    });
+    const first = registry.closeAll(1_500, clock);
+    expect(left).toEqual([1_300]);
+    // The view said it ended; its picture may still be there, so no computer action runs yet.
+    expect(registry.active()).toBe(false);
+    expect(registry.onScreen).toBe(true);
+    let second: boolean | undefined;
+    const again = registry.closeAll(1_500, clock).then((closed) => (second = closed));
+    await Promise.resolve();
+    expect(second).toBeUndefined();
+    for (const run of timers) run();
+    expect(await first).toBe(true);
+    expect(await again).toBe(true);
+    expect(registry.onScreen).toBe(false);
+  });
+
   it("waits for a viewer window that is still being made (2034)", async () => {
     const registry = new ScreenViewingRegistry();
     const opened = registry.beginOpening();
