@@ -157,10 +157,13 @@ afterEach(async () => {
   root = null;
 });
 
+/** Lets the runner's queued work finish. */
+const settle = () => act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+
 async function mountRunner() {
   root = createRoot(document.createElement("div"));
   await act(async () => root!.render(<AddToMachineJobRunner />));
-  await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+  await settle();
 }
 async function run(projectId: string, phase: string, extra: Partial<AddToMachineJob> = {}) {
   writeAddToMachineJob(job(projectId, extra));
@@ -296,7 +299,7 @@ describe("after a restart, with no clone snapshot left", () => {
     state.clones = [];
     root = createRoot(document.createElement("div"));
     await act(async () => root!.render(<AddToMachineJobRunner />));
-    await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+    await settle();
   }
 
   it("leaves a clone git has not checked out", async () => {
@@ -336,7 +339,7 @@ describe("when the runner gives up or the app starts again", () => {
   async function mount(Runner: typeof AddToMachineJobRunner = AddToMachineJobRunner) {
     root = createRoot(document.createElement("div"));
     await act(async () => root!.render(<Runner />));
-    await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+    await settle();
   }
 
   it("says so when it drops a job whose project never appeared", async () => {
@@ -384,7 +387,7 @@ describe("when the runner gives up or the app starts again", () => {
     state.projects = [source, destinationProject("clone-early")];
     state.reports = new Map([["m4", { live: true }]]);
     await act(async () => root!.render(<AddToMachineJobRunner key="arrived" />));
-    await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+    await settle();
     expect(calls("linkCopyAsWorkers")).toHaveLength(1);
     expect(listAddToMachineJobs()).toEqual([]);
   });

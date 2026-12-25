@@ -1,3 +1,6 @@
+import { realpath } from "node:fs/promises";
+import { tmpdir } from "node:os";
+
 import { describe, expect, it } from "@effect/vitest";
 import {
   DEFAULT_PROJECT_WORKSPACE_SETTINGS,
@@ -119,9 +122,12 @@ describe("copies of a project just registered here", () => {
       const asking = yield* Effect.forkChild(
         report({ M1: "offline", M2: "silent", M3: "needs_grant", M4: [] }),
       );
-      // The folder's real path is read from disk first, outside the test clock.
-      yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 200)));
-      yield* TestClock.adjust("5 seconds");
+      // The folder's real path is read from disk first, outside the test clock: each
+      // disk read here lets that one finish before the clock moves again.
+      for (let turn = 0; turn < 20; turn++) {
+        yield* Effect.promise(() => realpath(tmpdir()));
+        yield* TestClock.adjust("5 seconds");
+      }
       expect(yield* Fiber.join(asking)).toMatchObject({
         id: "new",
         copiesElsewhere: { copies: [], notChecked: ["M1", "M2", "M3"] },
