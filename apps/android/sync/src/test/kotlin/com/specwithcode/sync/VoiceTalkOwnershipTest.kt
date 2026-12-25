@@ -476,6 +476,36 @@ class VoiceTalkOwnershipTest {
     }
 
     /**
+     * Round 5, F1: the computer is offline, so B's words wait for the socket. A stale picture with
+     * the offline problem comes meanwhile, then the send is refused. No run or reply ever existed:
+     * once the refusal was said the turn ends by itself, with its service and hold, and no
+     * reconnect is needed.
+     */
+    @Test fun aSendRefusedWhileOfflineAfterAStalePictureEndsOnceItsNoticeWasSaid() = runTest {
+        val parts = ownedTalk(speaker = FakeSpeaker())
+        parts.link.chat = VoiceConversation.of(chat(), revision = 1)
+        parts.link.socket = CompletableDeferred()
+        parts.recognizer.phrases += "And now?"
+        backgroundScope.launch { parts.talk.talk() }
+        runCurrent()
+        assertEquals(VoicePhase.Thinking, parts.talk.phase)
+        val offline = chat(user("pending:ub", "And now?", "m-b", UserMessageState.Sending))
+            .copy(isStale = true, machineOnline = false, sendBlockedReason = "The computer is offline.")
+        parts.link.push(VoiceConversation.of(offline, 2, "m-b"))
+        runCurrent()
+        parts.link.answer = VoiceReply.refused("The computer is offline.")
+        parts.link.socket?.complete(Unit)
+        runCurrent()
+        assertEquals(listOf("The computer is offline."), parts.speaker.spoken)
+        parts.speaker.finish()
+        settle(5_000)
+        assertFalse(parts.talk.isRunning, "the refused turn still runs in ${parts.talk.phase}")
+        assertFalse(parts.serviceOn, "the microphone service stayed on")
+        assertTrue(parts.holds.holds.isEmpty(), "the engine hold stayed: ${parts.holds.holds}")
+        assertEquals(parts.events.count { it == "began" }, parts.events.count { it == "ended" })
+    }
+
+    /**
      * Round 5: B's answer is read, then the coordinator starts another run with no person's
      * message row (woken by a worker or a notification). That run is not B's: the turn ends once
      * B's answer was spoken, and the new run's reply is never read as B's answer.

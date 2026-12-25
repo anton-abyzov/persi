@@ -425,11 +425,13 @@ class VoiceSessionState {
         return stopSpeech()
     }
 
-    /** The message or the answer was refused. */
+    /**
+     * The message or the answer was refused. A refusal is definitive: this turn's words never
+     * ran, so every wait goes with them, also a cut-off stream a stale picture marked while the
+     * words still waited for the socket (review round 5, F1).
+     */
     fun failed(message: String) {
-        awaitingRun = false
-        answerPending = false
-        sent = false
+        clearWaits()
         problem = message
         settle()
     }
@@ -451,14 +453,23 @@ class VoiceSessionState {
      * the next turn on the same seat starts from Ready and never inherits a wait.
      */
     fun closed() {
-        awaitingRun = false
-        answerPending = false
-        replyCutOff = false
+        clearWaits()
         isListening = false
         draft = null
         stoppedLooking = true
-        sent = false
         settle()
+    }
+
+    /**
+     * Every per-turn wait goes: the run wait, the pending answer, the cut-off stream and the sent
+     * words a running chat counts against. Shared by a refusal and a close, so neither can leave
+     * one of them behind to hold the phase at Thinking.
+     */
+    private fun clearWaits() {
+        awaitingRun = false
+        answerPending = false
+        replyCutOff = false
+        sent = false
     }
 
     fun speechFinished() {
