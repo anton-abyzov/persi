@@ -765,7 +765,7 @@ it.effect.each(symlinksSupported ? ["deleted", "dead link"] : ["deleted"])(
         yield* Effect.gen(function* () {
           const service = yield* Coordinator.ProjectCoordinatorService;
           yield* service.send({ projectId: id, commandId: request, prompt: "Next" });
-        }).pipe(Effect.provide(Coordinator.layer), Effect.provide(f.dependencies));
+        }).pipe(Effect.provide(Coordinator.layer.pipe(Layer.provide(f.dependencies))));
       expect(f.launches).toHaveLength(1);
       expect(f.sends.map((message) => message.modelSelection)).toEqual([saved, saved]);
       expect(NodeFS.readdirSync(base)).toEqual(scenario === "dead link" ? ["studio-host"] : []);
