@@ -1,3 +1,4 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
   EnvironmentId,
@@ -9,11 +10,13 @@ import {
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Scope from "effect/Scope";
 import { vi } from "vite-plus/test";
 
+import * as ServerConfig from "../config.ts";
 import * as LinkedMemoryHistory from "./LinkedMemoryHistory.ts";
 import { alpha, beta, LOGICAL_ID, machine, members, pass } from "./LinkedMemorySync.testkit.ts";
 import { ProjectWorkspaceService } from "./ProjectWorkspaceService.ts";
@@ -43,13 +46,48 @@ it.effect("records every memory write and delete as a version", () =>
   ),
 );
 
+it.effect("disk history changes identity after an equal-size replacement or a pruned base", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const open = Effect.gen(function* () {
+        const context = yield* Layer.build(Layer.fresh(LinkedMemoryHistory.layer));
+        return Context.get(context, LinkedMemoryHistory.LinkedMemoryHistory);
+      });
+      const reader = yield* open;
+      const writer = yield* open;
+      const id = alpha.projectId;
+      const replace = (name: string) =>
+        writer.modify(id, () => ({
+          files: {},
+          tombstones: { [name]: { history: [], deletedAt: "2026-10-09T00:00:00.000Z" } },
+        }));
+      yield* replace("one.md");
+      const before = yield* reader.read(id);
+      assert.strictEqual(yield* reader.read(id), before);
+      yield* replace("two.md");
+      const after = yield* reader.read(id);
+      assert.deepStrictEqual(Object.keys(after.tombstones), ["two.md"]);
+      const hash = LinkedMemoryHistory.memoryContentHash("base");
+      yield* reader.saveVersion(id, hash, "base");
+      yield* reader.pruneVersions(id, new Set());
+      assert.notStrictEqual(yield* reader.read(id), after);
+      yield* writer.remove(id);
+      assert.deepStrictEqual((yield* reader.read(id)).tombstones, {});
+    }),
+  ).pipe(
+    Effect.provide(ServerConfig.layerTest("/tmp", { prefix: "linked-digest-" })),
+    Effect.provide(NodeServices.layer),
+  ),
+);
+
 it.effect("reuses a digest only while notes, exclusions and tombstones agree", () =>
   Effect.scoped(
     Effect.gen(function* () {
       const a = yield* machine(alpha, "Alpha");
       const digest = a.exportPage({ digestOnly: true });
       const history = Context.get(a.context, LinkedMemoryHistory.LinkedMemoryHistory);
-      const bodies = vi.spyOn(Context.get(a.context, ProjectWorkspaceService), "readMemoryFiles");
+      const workspace = Context.get(a.context, ProjectWorkspaceService);
+      const bodies = vi.spyOn(workspace, "readMemoryFiles");
       yield* a.write("notes.md", "one");
       const original = yield* digest;
       const before = yield* a.history;
