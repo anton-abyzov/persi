@@ -136,7 +136,7 @@ export function verdict(shards, { changed, changedTestFiles = [], partial = fals
   return { ok: true, reason: files === 0 ? "no test file is affected by the changes" : "passed" };
 }
 
-// At most this many shards run at once. The CI path gives each of its 6 runners 2 shards;
+// At most this many shards run at once. The CI path gives each of its 9 runners 2 shards;
 // running more concurrently (the single-runner server-only path gets all 6) stacks
 // 6 vitest processes x VITEST_MAX_WORKERS on a 4-vCPU runner and blows wall-clock
 // perf budgets (ProjectionStore.slowQueries p95 went 50ms -> ~100ms, failing every run).
