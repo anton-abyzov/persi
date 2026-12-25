@@ -22,6 +22,7 @@ import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Context from "effect/Context";
 import * as Stream from "effect/Stream";
+import * as Tracer from "effect/Tracer";
 import * as Reactivity from "effect/reactivity/Reactivity";
 import * as Client from "effect/sql/SqlClient";
 import type { Borrower, Connection } from "effect/sql/SqlConnection";
@@ -188,6 +189,30 @@ const reportPermitWait = (
       lease,
       waitMs: roundedMs,
     });
+  });
+};
+
+/** A transaction that keeps the writer for this many slow statements' time is named. */
+const LONG_HOLD_SLOW_STATEMENTS = 40;
+
+/**
+ * A wait is reported when it ends. A writer that is never given back has no
+ * such end, so the next statement to queue behind it names the transaction,
+ * innermost span first: where it is now, and the work it belongs to.
+ */
+const reportLongHold = (
+  holder: Fiber.Fiber<unknown, unknown>,
+  heldMs: number,
+): Effect.Effect<void> => {
+  const spans: Array<string> = [];
+  let span = Context.getOption(holder.context, Tracer.ParentSpan);
+  while (span._tag === "Some" && span.value._tag === "Span") {
+    spans.push(span.value.name);
+    span = span.value.parent;
+  }
+  return Effect.logWarning("SQLite transaction still holds the writer", {
+    heldMs: Math.round(heldMs),
+    spans,
   });
 };
 
@@ -699,6 +724,10 @@ const make = Effect.fn("makeWithDatabase")(function* (
       return readPermits.release(1);
     });
 
+  // The transaction holding the writer, until it is reported or ends.
+  let writerHold: { readonly fiber: Fiber.Fiber<unknown, unknown>; readonly since: number } | null =
+    null;
+
   // The time spent waiting for a permit, reported apart from statement time.
   const timePermitWait = <A, E, R>(
     connectionKind: "writer" | "reader",
@@ -707,12 +736,17 @@ const make = Effect.fn("makeWithDatabase")(function* (
   ): Effect.Effect<A, E, R> =>
     Effect.suspend(() => {
       const startedAt = performance.now();
-      return Effect.flatMap(wait, (value) => {
+      const timed = Effect.flatMap(wait, (value) => {
         const waitedMs = performance.now() - startedAt;
         return waitedMs < slowThresholdMs
           ? Effect.succeed(value)
           : Effect.as(reportPermitWait(connectionKind, lease, waitedMs), value);
       });
+      if (connectionKind === "reader" || writerHold === null) return timed;
+      const { fiber, since } = writerHold;
+      if (startedAt - since < slowThresholdMs * LONG_HOLD_SLOW_STATEMENTS) return timed;
+      writerHold = null;
+      return Effect.andThen(reportLongHold(fiber, startedAt - since), timed);
     });
 
   const writerConnection = timePermitWait(
@@ -774,9 +808,16 @@ const make = Effect.fn("makeWithDatabase")(function* (
       const fiber = Fiber.getCurrent()!;
       const scope = Context.getUnsafe(fiber.context, Scope.Scope);
       return Effect.as(
-        Effect.tap(timePermitWait("writer", "transaction", restore(sem.take(1))), () =>
-          Scope.addFinalizer(scope, sem.release(1)),
-        ),
+        Effect.tap(timePermitWait("writer", "transaction", restore(sem.take(1))), () => {
+          writerHold = { fiber, since: performance.now() };
+          return Scope.addFinalizer(
+            scope,
+            Effect.suspend(() => {
+              writerHold = null;
+              return sem.release(1);
+            }),
+          );
+        }),
         conn,
       );
     });
