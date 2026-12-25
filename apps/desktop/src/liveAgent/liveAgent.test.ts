@@ -12566,6 +12566,145 @@ describe("opening by name and the progress rule (t80)", () => {
       expect(r.says().join(" ")).not.toContain("Finished");
     });
 
+    it("ends the input after an approved step whose second try showed nothing", async () => {
+      let tries = 0;
+      const r = openRig({
+        grants: planGrants,
+        server: (base) => ({
+          ...base,
+          decide: async ({ command }: { command: string }) => ({
+            command,
+            score: ++tries === 1 ? 0.95 : 0.1,
+          }),
+        }),
+        answers: {
+          observe: twoButtons("Create", "Export"),
+          confirm: () => ({ answer: "approve" }),
+          act: () =>
+            r.count("act") === 1
+              ? { outcome: "stale_target", reason: "target_not_hit", t: 20 }
+              : { outcome: "done", t: 25 },
+          waitChange: () => ({ changed: false, t: 30 }),
+        },
+        turns: [stream("press #3\n"), stream("press #4\n"), stream('done "Finished."\n')],
+      });
+      r.typed("set this up");
+      await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+      expect(r.acts()).toHaveLength(2);
+      expect(JSON.stringify(r.acts())).not.toContain('"n":4');
+      expect(r.rows[0]?.outcome).not.toBe("done");
+    });
+
+    it("reads a number typed around a Tab nobody saw move as one number", async () => {
+      const run = async (moves: boolean) => {
+        const r = openRig({
+          grants: planGrants,
+          server: (base) => ({
+            ...base,
+            decide: async ({ command }: { command: string }) => ({ command, score: 0.95 }),
+          }),
+          answers: {
+            observe: () =>
+              frameBody({
+                app: { name: "Numbers", bundleId: "com.apple.Numbers", pid: 7 },
+                focused: { role: "AXScrollArea", name: "", isTextField: true, isSecure: false },
+                elements: [],
+              }),
+            act: () => ({ outcome: "done", t: r.count("act") * 100 }),
+            waitChange: (body) => {
+              const { after } = body as { after: number };
+              return after === 200 && !moves
+                ? { changed: false, t: after + 10 }
+                : { changed: true, atTarget: true, t: after + 10 };
+            },
+            confirm: () => ({ answer: "cancel" }),
+          },
+          turns: [
+            stream('type "12345"\n'),
+            stream("press tab\n"),
+            stream('type "67890"\n'),
+            stream("done\n"),
+          ],
+        });
+        r.typed("fill in the two cells");
+        await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+        return { acts: r.acts().length, asked: r.count("confirm") };
+      };
+      expect(await run(false)).toEqual({ acts: 2, asked: 1 });
+      expect(await run(true)).toEqual({ acts: 3, asked: 0 });
+    });
+
+    it("lets text in a field the picture does not list prove nothing about another write", async () => {
+      for (const name of ["", "From"]) {
+        const r = openRig({
+          grants: planGrants,
+          answers: {
+            observe: () =>
+              frameBody({
+                focused: { role: "AXTextField", name, isTextField: true, isSecure: false },
+                elements: [],
+              }),
+            confirm: () => ({ answer: "approve" }),
+            act: () => ({ outcome: "done", t: r.count("act") === 1 ? 20 : 40 }),
+            waitChange: (body) =>
+              (body as { after: number }).after >= 40
+                ? { changed: true, atTarget: true, t: 60 }
+                : { changed: false, t: 30 },
+          },
+          turns: [stream('type "Paris"\n'), stream('type "Paris"\ndone "Finished."\n')],
+        });
+        r.typed("fill both fields");
+        await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+        expect(r.rows[0]?.outcome).not.toBe("done");
+      }
+    });
+
+    it("settles Select All by the text that replaced it right after, in a field without a name", async () => {
+      {
+        const r = openRig({
+          grants: planGrants,
+          answers: {
+            observe: () =>
+              frameBody({
+                focused: { role: "AXTextArea", name: "", isTextField: true, isSecure: false },
+                elements: [],
+              }),
+            act: () => ({ outcome: "done", t: r.count("act") * 100 }),
+            waitChange: (body) => {
+              const { after } = body as { after: number };
+              return { changed: true, atTarget: true, t: after + 10 };
+            },
+          },
+          turns: [stream('press cmd+a\ntype "Paris"\ndone "Replaced."\n')],
+        });
+        r.typed("replace the text with Paris");
+        await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+        expect(r.rows[0]).toMatchObject({ outcome: "done" });
+      }
+    });
+
+    it("tells the answer it had when the last look settles the open step", async () => {
+      const r = openRig({
+        grants: planGrants,
+        answers: {
+          observe: form,
+          waitChange: () =>
+            r.turnRequests.length < 3
+              ? { changed: false, t: 30 }
+              : { changed: true, atTarget: true, t: 90 },
+        },
+        turns: [
+          stream("press #2\n"),
+          stream('say "Delta, $300."\ndone "Found it."\n'),
+          stream('done "The results are listed."\n'),
+        ],
+      });
+      r.typed("find the airline and price");
+      await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+      expect(r.rows[0]).toMatchObject({ outcome: "done" });
+      expect(r.says()).toEqual(["Delta, $300.", "The results are listed."]);
+    });
+
     it("goes on after a copy the clipboard confirms, and doubts one that copied nothing", async () => {
       const run = async (copied: boolean) => {
         const r = openRig({

@@ -1786,7 +1786,12 @@ function deedOf(command: AgentCommand, obs: TurnLook, field: string | null = nul
     what: of,
     at: kind === "activate" || command.verb === "typeElement" ? (target?.point ?? null) : null,
     field: into,
-    sole: into !== null && obs.elements.filter((other) => fieldKey(other) === into).length <= 1,
+    // A field the picture does not list, or one without a name, may be any of several.
+    sole:
+      into !== null &&
+      (into.startsWith("cell ") ||
+        (/ \S/.test(into) &&
+          obs.elements.filter((other) => fieldKey(other) === into).length === 1)),
     alone:
       !!element?.name.trim() &&
       obs.elements.filter((other) => other.role === element.role && other.name === element.name)
@@ -1886,6 +1891,14 @@ function samePurpose(open: Deed, done: Deed): boolean {
   if (open.kind === "activate") return (open.alone && done.alone) || sameSpot(open, done);
   return open.kind === "other";
 }
+
+/** Text that went into the field the step before it was on, with nothing in between. */
+const intoSame = (open: Deed, done: Deed) =>
+  done.kind === "type" &&
+  open.app === done.app &&
+  open.window === done.window &&
+  open.field !== null &&
+  open.field === done.field;
 
 /** A typed command built on this Mac, as a parsed line: no text ever parses to it. */
 function openLine(step: {
@@ -5471,7 +5484,7 @@ export class LiveAgentLoop {
   #settled(task: Task, index: number, open: OpenStep): void {
     task.steps[index] = "proven";
     task.open.delete(index);
-    if (open.command) this.#proven(task, open.turn, open.command, open.deed, open.flow);
+    if (open.command) this.#proven(task, open.turn, open.command, open.deed, open.flow, index);
   }
 
   /** A step is proven: its verb for the spoken ending, its opaque key for the progress rule. */
@@ -5481,6 +5494,7 @@ export class LiveAgentLoop {
     command: AgentCommand,
     deed: Deed | null,
     flow: KeyFlow | null = null,
+    index = task.steps.length - 1,
   ): void {
     task.proven.push(command.verb);
     task.progressAt = this.#deps.now();
@@ -5496,6 +5510,12 @@ export class LiveAgentLoop {
       if (!open || !["quiet", "missed", "unseen", "failed", "refused"].includes(step)) continue;
       if (
         (flow === "end" && open.flow === "steer") ||
+        // Select All shows nothing by itself: text seen in that field right after it settles it.
+        (open.flow === "choose" &&
+          i === index - 1 &&
+          deed &&
+          open.deed &&
+          intoSame(open.deed, deed)) ||
         (deed && open.deed && samePurpose(open.deed, deed) && !(open.asked && deed.kind === "type"))
       ) {
         task.steps[i] = "proven";
@@ -6255,6 +6275,8 @@ export class LiveAgentLoop {
       // A turn that only talked has already given its answer in a say line: the summary would
       // say it twice. "OK." or "Let me check." is no answer, so the summary is spoken after it.
       const answered = task.steps.length === 0 && this.#told(turn) !== null;
+      // The last look settled the steps and only closed the request: the answer came before it.
+      if (!turn.acted && turn.held.length === 0) turn.held.push(...task.answer);
       await this.#sayHeld(task, turn, gen);
       if (!answered && !task.recoveredScroll)
         await this.#say("result", summary, gen).catch(() => null);
@@ -6410,8 +6432,20 @@ export class LiveAgentLoop {
     turn.atTarget = false;
     const deed = task.deed;
     if (command.verb === "click") task.cell = { x: command.x, y: command.y, moves: 0 };
-    else if (flow === "cell")
+    let forget: (() => void) | null = null;
+    if (flow === "cell") {
+      // Until the move is seen, what is typed next may join the text of the cell before it, so the
+      // rules read both as one.
+      const left = task.typedIn.get(cellKey(task.cell)) ?? "";
       task.cell = { ...(task.cell ?? { x: 0, y: 0 }), moves: (task.cell?.moves ?? 0) + 1 };
+      const next = cellKey(task.cell);
+      const had = task.typedIn.get(next);
+      if (left) task.typedIn.set(next, left + (had ?? ""));
+      forget = () => {
+        if (had === undefined) task.typedIn.delete(next);
+        else task.typedIn.set(next, had);
+      };
+    }
     // Anything but a key that steers it ends a move in Blender, or leaves it in doubt.
     if (flow !== "steer") task.moving = null;
     if (
@@ -6593,6 +6627,7 @@ export class LiveAgentLoop {
       return;
     }
     task.steps[index] = "proven";
+    forget?.();
     turn.provenT = at;
     this.#proven(task, turn, command, deed, flow);
     if (command.verb === "scroll") {
@@ -8331,7 +8366,7 @@ export class LiveAgentLoop {
      * The rules and the risk check let it run without asking. Delivered with no visible change, it
      * leads to another look and another way; one the person approved still ends the input.
      */
-    const unasked = real && turn.planned && !confirmed;
+    const unasked = real && turn.planned && !task.asked;
     const enoughTime = () =>
       !real ||
       (command.verb !== "type" && command.verb !== "typeElement") ||
