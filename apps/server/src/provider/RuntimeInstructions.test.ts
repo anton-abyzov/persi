@@ -10,6 +10,7 @@ import {
   STUDIO_CONCISE_RESPONSE_STYLE_INSTRUCTIONS,
   STUDIO_DETAILED_RESPONSE_STYLE_INSTRUCTIONS,
   STUDIO_HEAVY_CHECKS_INSTRUCTIONS,
+  STUDIO_MEDIA_GENERATION_INSTRUCTIONS,
   STUDIO_PRESENTATION_INSTRUCTIONS,
   STUDIO_REPORTS_INSTRUCTIONS,
   STUDIO_WRITING_INSTRUCTIONS,
@@ -150,6 +151,16 @@ describe("buildRuntimeInstructions", () => {
         .trim()
         .split(/\s+/).length,
     ).toBeLessThan(60);
+  });
+
+  it("sends media generation and long renders to a connected server, in a short block", () => {
+    const media = STUDIO_MEDIA_GENERATION_INSTRUCTIONS;
+    expect(media).toContain("When a connected MCP server can");
+    expect(media).toContain("only when no connected server can do the job, and say so");
+    // Vendor-neutral: one server is named once, as an example.
+    expect(media.match(/Higgsfield/g)).toHaveLength(1);
+    expect(media.length).toBeLessThanOrEqual(420);
+    expect(buildRuntimeInstructions({ harness: "Codex" })).toContain(media);
   });
 
   it("keeps known model and effort metadata on one line", () => {
@@ -316,13 +327,14 @@ describe("buildRuntimeInstructions", () => {
     // Visual-first presentation and controlled-English writing added about 75 (1753, December 9, 2026): 5,625.
     // Chart selection and a complete portable fence example (1868, December 14, 2026) add ~110 tokens.
     // The explainer viewer rule added about 35 (December 24, 2026): 6,184.
+    // The media generation rule added about 100 (December 25, 2026): 6,575.
     for (const responseStyle of ["concise", "detailed"] as const) {
       const instructions = buildRuntimeInstructions({
         harness: "Claude Code",
         model: "claude-opus-5-5",
         responseStyle,
       });
-      expect(instructions.length).toBeLessThanOrEqual(6_220);
+      expect(instructions.length).toBeLessThanOrEqual(6_620);
     }
   });
 
