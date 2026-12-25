@@ -340,6 +340,10 @@
       "types": "./src/state/threadSubagents.ts",
       "default": "./src/state/threadSubagents.ts"
     },
+    "./state/thread-answers": {
+      "types": "./src/state/threadAnswers.ts",
+      "default": "./src/state/threadAnswers.ts"
+    },
     "./state/thread-delegation": {
       "types": "./src/state/threadDelegation.ts",
       "default": "./src/state/threadDelegation.ts"

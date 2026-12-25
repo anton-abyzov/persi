@@ -2,7 +2,6 @@ import {
   OrchestrationV2ThreadShell,
   type EnvironmentId,
   type OrchestrationV2ShellSnapshot,
-  type ProjectId,
   type ScopedProjectRef,
   type ScopedThreadRef,
   type ThreadId,
@@ -19,10 +18,12 @@ import {
   arrayElementsEqual,
   parseProjectRefCollectionKey,
   parseThreadKey,
+  projectKey,
   projectRefCollectionKey,
   threadKey,
   threadRefsEqual,
 } from "./entities.ts";
+import { replacedPlaces } from "./threadAnswers.ts";
 
 const EMPTY_THREADS: ReadonlyArray<OrchestrationV2ThreadShell> = Object.freeze([]);
 const EMPTY_LINK_TARGETS: ReadonlyArray<ThreadLinkTarget> = Object.freeze([]);
@@ -85,25 +86,46 @@ function onlyProgressChanged(
   shown: ReadonlyArray<OrchestrationV2ThreadShell>,
   next: ReadonlyArray<OrchestrationV2ThreadShell>,
 ): boolean {
+  const replaced = replacedPlaces(shown, next);
   return (
-    shown.length === next.length &&
-    next.every((thread, index) => {
-      const before = shown[index]!;
-      return (
-        before === thread ||
-        (sameThreadWait(before.activeWork, thread.activeWork) &&
-          sameApartFromProgress(before, thread))
-      );
-    })
+    replaced !== null &&
+    replaced.every(
+      (place) =>
+        sameThreadWait(shown[place]!.activeWork, next[place]!.activeWork) &&
+        sameApartFromProgress(shown[place]!, next[place]!),
+    )
   );
 }
-const EMPTY_SCOPED_THREAD_REFS: ReadonlyArray<ScopedThreadRef> = Object.freeze([]);
-const EMPTY_THREAD_INDEX: ReadonlyMap<ThreadId, OrchestrationV2ThreadShell> = new Map();
-const EMPTY_THREAD_REFS_BY_PROJECT: ReadonlyMap<
-  ProjectId,
-  ReadonlyArray<ScopedThreadRef>
-> = new Map();
-
+/**
+ * A list's shells, kept by place: an update makes only the ones it replaced, and the same
+ * list comes back while none of those it shows changed.
+ */
+function keptShells(
+  shows: (thread: OrchestrationV2ThreadShell) => boolean,
+  shellOf: (thread: OrchestrationV2ThreadShell) => EnvironmentThreadShell,
+) {
+  let threads = EMPTY_THREADS;
+  /** Where each shell's thread stands in `threads`. */
+  let places: ReadonlyArray<number> = [];
+  let shells: ReadonlyArray<EnvironmentThreadShell> = [];
+  return (next: ReadonlyArray<OrchestrationV2ThreadShell>) => {
+    const replaced = replacedPlaces(threads, next);
+    if (replaced?.every((place) => shows(threads[place]!) === shows(next[place]!))) {
+      if (replaced.some((place) => shows(next[place]!)))
+        shells = places.map((place, index) =>
+          threads[place] === next[place] ? shells[index]! : shellOf(next[place]!),
+        );
+    } else {
+      const shown = next.flatMap((thread, place) => (shows(thread) ? [place] : []));
+      const made = shown.map((place) => shellOf(next[place]!));
+      places = shown;
+      if (!arrayElementsEqual(shells, made)) shells = made;
+    }
+    // Last, so that a pass that fails leaves all three as they were.
+    threads = next;
+    return shells;
+  };
+}
 export function createEnvironmentThreadShellAtoms(input: {
   readonly catalogValueAtom: Atom.Atom<EnvironmentCatalogState>;
   readonly snapshotAtom: (
@@ -150,21 +172,19 @@ export function createEnvironmentThreadShellAtoms(input: {
           ),
         );
 
-  const indexOf = (threadsAtom: typeof environmentThreadsAtom, label: string) =>
-    Atom.family((environmentId: EnvironmentId) =>
-      Atom.make((get): ReadonlyMap<ThreadId, OrchestrationV2ThreadShell> => {
-        const threads = get(threadsAtom(environmentId));
-        if (threads.length === 0) {
-          return EMPTY_THREAD_INDEX;
-        }
-        return new Map(threads.map((thread) => [thread.id, thread] as const));
-      }).pipe(Atom.withLabel(`${label}:${environmentId}`)),
-    );
-  const environmentThreadIndexAtom = indexOf(environmentThreadsAtom, "environment-thread-index");
-  const listedThreadIndexAtom =
-    listGate === undefined
-      ? environmentThreadIndexAtom
-      : indexOf(listedThreadsAtom, "environment-listed-thread-index");
+  // Where each thread stands: an update that moves none leaves the index as it was.
+  const environmentThreadIndexAtom = Atom.family((environmentId: EnvironmentId) => {
+    let threads = EMPTY_THREADS;
+    let places: ReadonlyMap<ThreadId, number> = new Map();
+    return Atom.make((get) => {
+      const next = get(environmentThreadsAtom(environmentId));
+      if (replacedPlaces(threads, next) === null)
+        places = new Map(next.map((thread, place) => [thread.id, place] as const));
+      threads = next;
+      const at = places;
+      return { get: (threadId: ThreadId) => next[at.get(threadId) ?? -1] };
+    }).pipe(Atom.withLabel(`environment-thread-index:${environmentId}`));
+  });
 
   const environmentThreadRefsAtom = Atom.family((environmentId: EnvironmentId) => {
     let previous: ReadonlyArray<ScopedThreadRef> = [];
@@ -179,49 +199,6 @@ export function createEnvironmentThreadShellAtoms(input: {
       previous = next;
       return next;
     }).pipe(Atom.withLabel(`environment-thread-refs:${environmentId}`));
-  });
-
-  const environmentThreadRefsByProjectAtom = Atom.family((environmentId: EnvironmentId) => {
-    let previous: ReadonlyMap<
-      ProjectId,
-      ReadonlyArray<ScopedThreadRef>
-    > = EMPTY_THREAD_REFS_BY_PROJECT;
-    return Atom.make((get) => {
-      const grouped = new Map<ProjectId, ScopedThreadRef[]>();
-      for (const thread of get(listedThreadsAtom(environmentId))) {
-        const refs = grouped.get(thread.projectId);
-        const ref = { environmentId, threadId: thread.id };
-        if (refs === undefined) {
-          grouped.set(thread.projectId, [ref]);
-        } else {
-          refs.push(ref);
-        }
-      }
-      if (grouped.size === 0) {
-        previous = EMPTY_THREAD_REFS_BY_PROJECT;
-        return previous;
-      }
-      const next = new Map<ProjectId, ReadonlyArray<ScopedThreadRef>>();
-      for (const [projectId, refs] of grouped) {
-        const previousRefs = previous.get(projectId);
-        next.set(
-          projectId,
-          previousRefs !== undefined && threadRefsEqual(previousRefs, refs) ? previousRefs : refs,
-        );
-      }
-      const previousProjectIds = [...previous.keys()];
-      if (
-        next.size === previous.size &&
-        [...next].every(
-          ([projectId, refs], index) =>
-            previousProjectIds[index] === projectId && previous.get(projectId) === refs,
-        )
-      ) {
-        return previous;
-      }
-      previous = next;
-      return previous;
-    }).pipe(Atom.withLabel(`environment-thread-refs-by-project:${environmentId}`));
   });
 
   // A message's links are resolved against every thread of its host. Status
@@ -261,34 +238,18 @@ export function createEnvironmentThreadShellAtoms(input: {
   });
 
   const threadShellsForProjectRefsAtomFamily = Atom.family((key: string) => {
-    const projectRefs = parseProjectRefCollectionKey(key);
+    const refs = new Map(parseProjectRefCollectionKey(key).map((ref) => [projectKey(ref), ref]));
+    const lists = [...refs.values()].map(({ environmentId, projectId }) => ({
+      threadsAtom: listedThreadsAtom(environmentId),
+      shellsOf: keptShells(
+        (thread) => thread.projectId === projectId,
+        (thread) => scopedThread(environmentId, thread),
+      ),
+    }));
     let previous: ReadonlyArray<EnvironmentThreadShell> = [];
     return Atom.make((get) => {
-      const next: EnvironmentThreadShell[] = [];
-      const seen = new Set<string>();
-      for (const projectRef of projectRefs) {
-        const refs =
-          get(environmentThreadRefsByProjectAtom(projectRef.environmentId)).get(
-            projectRef.projectId,
-          ) ?? EMPTY_SCOPED_THREAD_REFS;
-        if (refs.length === 0) continue;
-        const threads = get(listedThreadIndexAtom(projectRef.environmentId));
-        for (const ref of refs) {
-          const key = threadKey(ref);
-          if (seen.has(key)) {
-            continue;
-          }
-          seen.add(key);
-          const thread = threads.get(ref.threadId);
-          if (thread !== undefined) {
-            next.push(scopedThread(ref.environmentId, thread));
-          }
-        }
-      }
-      if (arrayElementsEqual(previous, next)) {
-        return previous;
-      }
-      previous = next;
+      const next = lists.flatMap(({ threadsAtom, shellsOf }) => shellsOf(get(threadsAtom)));
+      if (!arrayElementsEqual(previous, next)) previous = next;
       return previous;
     }).pipe(Atom.withLabel(`environment-thread-shells-for-projects:${key}`));
   });
@@ -306,18 +267,21 @@ export function createEnvironmentThreadShellAtoms(input: {
     return refs;
   }).pipe(Atom.withLabel("environment-thread-refs"));
 
+  const environmentThreadShellsAtom = Atom.family((environmentId: EnvironmentId) => {
+    const shellsOf = keptShells(
+      () => true,
+      (thread) => scopedThread(environmentId, thread),
+    );
+    return Atom.make((get) => shellsOf(get(listedThreadsAtom(environmentId)))).pipe(
+      Atom.withLabel(`environment-thread-shells:${environmentId}`),
+    );
+  });
   let previousThreadShells: ReadonlyArray<EnvironmentThreadShell> = [];
   const threadShellsAtom = Atom.make((get) => {
-    const next: EnvironmentThreadShell[] = [];
-    for (const environmentId of enabledEnvironmentIds(get(input.catalogValueAtom))) {
-      for (const thread of get(listedThreadsAtom(environmentId))) {
-        next.push(scopedThread(environmentId, thread));
-      }
-    }
-    if (arrayElementsEqual(previousThreadShells, next)) {
-      return previousThreadShells;
-    }
-    previousThreadShells = next;
+    const next = [...enabledEnvironmentIds(get(input.catalogValueAtom))].flatMap((environmentId) =>
+      get(environmentThreadShellsAtom(environmentId)),
+    );
+    if (!arrayElementsEqual(previousThreadShells, next)) previousThreadShells = next;
     return previousThreadShells;
   }).pipe(Atom.withLabel("environment-thread-shell-list"));
 
@@ -365,9 +329,7 @@ export function createEnvironmentThreadShellAtoms(input: {
 
   return {
     environmentThreadsAtom,
-    environmentThreadIndexAtom,
     environmentThreadRefsAtom,
-    environmentThreadRefsByProjectAtom,
     environmentThreadLinkTargetsAtom,
     threadRefsAtom,
     threadShellsAtom,
