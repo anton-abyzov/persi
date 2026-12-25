@@ -709,8 +709,15 @@ enum LiveElements {
   /// The element with keyboard focus anywhere on the system right now, read again for each key.
   static func systemFocus(_ ax: AgentAX = AgentAX(budget: 0.3)) -> (facts: AgentFocusFacts, element: AXUIElement)? {
     let system = AXUIElementCreateSystemWide()
-    let front = { NSWorkspace.shared.frontmostApplication.map { AXUIElementCreateApplication($0.processIdentifier) } }
-    guard let element = ax.element(system, kAXFocusedUIElementAttribute) ?? front().flatMap({ windowFocus($0, ax) }),
+    // Keys go to whichever app has the keyboard, which can be a panel over the front app. So the
+    // front app's window stands in only when macOS says that app has it and names no element.
+    let standIn = { () -> AXUIElement? in
+      guard case .absent = ax.read(system, kAXFocusedUIElementAttribute),
+            let owner = ax.element(system, kAXFocusedApplicationAttribute), let pid = AgentAX.pid(owner),
+            NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return nil }
+      return windowFocus(AXUIElementCreateApplication(pid), ax)
+    }
+    guard let element = ax.element(system, kAXFocusedUIElementAttribute) ?? standIn(),
           let pid = AgentAX.pid(element),
           let role = ax.string(element, kAXRoleAttribute) else { return nil }
     let readable = insideSecure(element, ax) ? nil : open(ax, element)
@@ -877,7 +884,7 @@ final class AgentWebAccess {
   static func hostsWeb(schemes: [String], executable: String, frameworks: [String]) -> Bool {
     schemes.contains { ["http", "https"].contains($0.lowercased()) }
       || chromium(executable: executable, frameworks: frameworks)
-      || !Set(["Electron Framework.framework", "Chromium Embedded Framework.framework"]).isDisjoint(with: frameworks)
+      || frameworks.contains { name in ["electron", "chromium", "webengine", "cef"].contains { name.lowercased().contains($0) } }
   }
 
   /// A Chromium browser ships `<executable> Framework.framework`; Electron apps ship

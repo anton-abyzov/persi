@@ -140,6 +140,8 @@ export const LIVE_AGENT_REFUSAL_DETAILS = [
   "target_changed",
   // A target that changed before the step (`stale_target`).
   "no_hit",
+  "ax_timeout",
+  "still_opening",
   "element_changed",
   "unlisted_control",
   "target_not_hit",

@@ -768,6 +768,8 @@ struct FrameStore {
     case pending
   }
 
+  static let besideMs: Double = 600
+
   /// Ends the epoch: every cached frame goes, and every sample read before now is refused.
   mutating func invalidate() {
     epoch += 1
@@ -812,9 +814,11 @@ struct FrameStore {
   /// `after` in this epoch to compare with; without one it cannot prove anything.
   /// `region`: the acted area in the frame pixels of a look of that size (fix 1). It is compared
   /// only on frames of the same size; the earliest change wins and a tie counts as the region.
-  func change(after: Double, epoch started: Int, region: (rect: CGRect, width: Int, height: Int)? = nil) -> Change {
+  func change(after: Double, epoch started: Int, region: (rect: CGRect, width: Int, height: Int)? = nil,
+              nowMs: Double = .infinity) -> Change {
     guard started == epoch, let base = recent.last(where: { $0.t <= after }) else { return .lost }
-    if let prior = patches.last(where: { $0.t <= after }),
+    let beside = columns > 1
+    if !beside, let prior = patches.last(where: { $0.t <= after }),
        let t = patches.first(where: { $0.t > after && $0.patch.changed(from: prior.patch, columns: columns) })?.t {
       return .atTarget(t)
     }
@@ -832,6 +836,18 @@ struct FrameStore {
     let whole = recent.first(where: { $0.t > after && $0.grid.changed(from: base.grid) })?.t
     if let near, whole.map({ near <= $0 }) ?? true { return .region(near) }
     if let whole { return .changed(whole) }
+    // The weakest sign: a few pixels beside the control. Anything larger may still follow, so it
+    // counts only once nothing larger came for a moment.
+    if beside, let prior = patches.last(where: { $0.t <= after }),
+       let t = patches.first(where: { $0.t > after && $0.patch.changed(from: prior.patch, columns: columns) })?.t,
+       nowMs >= t + Self.besideMs {
+      // A spinner or a running clock there keeps moving by itself: that is no sign of the step.
+      let settled = patches.first { $0.t >= t + Self.besideMs / 2 }
+      if let settled, patches.contains(where: { $0.t > settled.t && $0.patch.changed(from: settled.patch) }) {
+        return .pending
+      }
+      return .atTarget(t)
+    }
     return .pending
   }
 }
@@ -1938,7 +1954,7 @@ final class LiveCapture: NSObject, SCStreamOutput, SCStreamDelegate {
       // up the learner's wait. Compare from the click or key, never before it.
       let action = waiter.actionTime?()
       let change = snapshot.change(after: max(waiter.after, action ?? waiter.after), epoch: waiter.epoch,
-                                   region: waiter.region)
+                                   region: waiter.region, nowMs: time >= waiter.deadline ? .infinity : stamp)
       let answer = { (value: FrameStore.Change) in answers.append { waiter.done(value, stamp) } }
       if waiter.actionTime != nil && action == nil && change != .lost {
         if time >= waiter.deadline { answer(.pending); return false }

@@ -1599,7 +1599,8 @@ function pressConfirm(keys: readonly string[], ctx: SafetyContext): Confirm | nu
   const has = (key: string) => keys.includes(key);
   const app = lower(ctx.app.bundleId);
   const sensitive = SUBMIT_SENSITIVE_BUNDLE_IDS.has(app) || composerFocused(ctx.focused);
-  const focused = ctx.focused;
+  // A window with the keyboard names no control: Return or Space there may press a default button.
+  const focused = ctx.focused?.role === "AXWindow" ? null : ctx.focused;
   const control: SafetyTarget | null = focused ?? ctx.target;
   const chord = keys.join("+");
   if (has("cmd") && (has("q") || has("w") || (has("alt") && has("escape")))) {

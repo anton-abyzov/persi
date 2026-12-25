@@ -76,6 +76,7 @@ const {
   NOTHING_DONE_FEEDBACK,
   NOTHING_DONE_TEXT,
   OPEN_PEEK_MS,
+  OPEN_PROOF_MS,
   SCROLL_END_TEXT,
   UNSURE_TEXT,
   CONFIRM_SPEECH_TEXT,
@@ -4259,8 +4260,8 @@ describe("code review 2 fixes in the turn loop", () => {
     expect(scrolls.rows[0]).toMatchObject({ outcome: "unverified" });
     expect(says(scrolls)).not.toContain("Scrolled.");
 
-    // Even the very same click retried and seen to change the screen ends unverified: the
-    // ledger keeps the refusal for the whole request.
+    // The person moved the mouse, so the first click never ran. The very same click, tried again
+    // and seen to change the screen, makes that good.
     const same = refusedThen([
       stream("click 610 615\n"),
       stream("click 610 615\n"),
@@ -4268,8 +4269,8 @@ describe("code review 2 fixes in the turn loop", () => {
     ]);
     same.typed("search for it");
     await vi.waitFor(() => expect(same.rows).toHaveLength(1));
-    expect(same.rows[0]).toMatchObject({ outcome: "unverified" });
-    expect(says(same)).toEqual([UNSURE_TEXT]);
+    expect(same.rows[0]).toMatchObject({ outcome: "done" });
+    expect(says(same)).toEqual(["Searched."]);
 
     // A clean request still says its words once the change is seen.
     const clean = loopRig("act", {
@@ -4377,7 +4378,7 @@ describe("code review 2 fixes in the turn loop", () => {
       });
       duplicate.typed("open Notes");
       // t93: the open looks again for a few seconds before it gives up.
-      for (let i = 0; i < 40 && duplicate.rows.length === 0; i++) {
+      for (let i = 0; i < 60 && duplicate.rows.length === 0; i++) {
         await flush();
         duplicate.advance(OPEN_PEEK_MS);
       }
@@ -10936,7 +10937,7 @@ describe("opening by name and the progress rule (t80)", () => {
       });
       r.typed("Open Calendar");
       await flush();
-      r.advance(7000);
+      r.advance(OPEN_PROOF_MS + 1_000);
       await flush();
       expect(r.acts()).toHaveLength(1);
       expect(r.rows[0]?.outcome).toBe("unverified");
@@ -12103,8 +12104,11 @@ describe("opening by name and the progress rule (t80)", () => {
         }),
         answers: {
           observe: () => frameBody({ elements: [search, add, other], focused: null }),
-          // The first press shows nothing; the ones after it do.
-          waitChange: () => ({ changed: ++waits > 1, t: 30 }),
+          // The first press shows nothing, then or later; the ones after it do.
+          waitChange: (body) => ({
+            changed: (body as { timeoutMs: number }).timeoutMs > 0 && ++waits > 1,
+            t: 30,
+          }),
           confirm: (body) => {
             cards.push(String((body as { note?: string }).note));
             return { answer: "cancel" };
@@ -12117,6 +12121,118 @@ describe("opening by name and the progress rule (t80)", () => {
       expect(r.turnRequests[1]?.feedback).toContain("no visible change");
       expect(r.acts()).toHaveLength(2);
       expect(cards).toEqual(["Asking because it may already have worked."]);
+    });
+
+    const twoButtons = (first: string, second: string) => () =>
+      frameBody({
+        elements: [
+          search,
+          { ...field, n: 3, role: "AXButton", name: first },
+          { ...field, n: 4, x: 700, y: 500, role: "AXButton", name: second },
+        ],
+        focused: null,
+      });
+    const lowRisk = {
+      server: (base: LoopServer) => ({
+        ...base,
+        decide: async (request: { command: string }) => ({ command: request.command, score: 0.1 }),
+      }),
+    };
+
+    it("asks before the same button by another verb, and calls no unseen step a success", async () => {
+      let waits = 0;
+      const r = openRig({
+        grants: planGrants,
+        ...lowRisk,
+        answers: {
+          observe: twoButtons("Create", "Cabin class"),
+          waitChange: (body) => ({
+            changed: (body as { timeoutMs: number }).timeoutMs > 0 && ++waits > 1,
+            t: 30,
+          }),
+          confirm: () => ({ answer: "cancel" }),
+        },
+        turns: [stream("press #3\n"), stream(`click ${field.x + 2} ${field.y + 2}\n`)],
+      });
+      r.typed("make one for me");
+      await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+      expect(r.count("confirm")).toBe(1);
+      expect(r.acts()).toHaveLength(1);
+
+      waits = 0;
+      const later = openRig({
+        grants: planGrants,
+        ...lowRisk,
+        answers: {
+          observe: twoButtons("Create", "Cabin class"),
+          waitChange: (body) => ({
+            changed: (body as { timeoutMs: number }).timeoutMs > 0 && ++waits > 1,
+            t: 30,
+          }),
+        },
+        turns: [stream("press #3\n"), stream('press #4\ndone "Created it."\n')],
+      });
+      later.typed("make one for me");
+      await vi.waitFor(() => expect(later.rows).toHaveLength(1));
+      expect(later.rows[0]).toMatchObject({ outcome: "unverified" });
+      expect(later.says()).not.toContain("Created it.");
+    });
+
+    it("credits a slow app whose effect shows only on the next look", async () => {
+      const r = openRig({
+        grants: planGrants,
+        ...lowRisk,
+        answers: {
+          observe: twoButtons("Create", "Cabin class"),
+          waitChange: (body) => ({
+            changed: (body as { timeoutMs: number }).timeoutMs === 0,
+            t: 30,
+          }),
+        },
+        turns: [stream("press #3\n"), stream('done "Created it."\n')],
+      });
+      r.typed("make one for me");
+      await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+      expect(r.rows[0]).toMatchObject({ outcome: "done" });
+    });
+
+    it("never counts an approved step that missed as done by an unrelated one", async () => {
+      const r = openRig({
+        grants: planGrants,
+        ...lowRisk,
+        answers: {
+          observe: twoButtons("Delete", "Cabin class"),
+          confirm: () => ({ answer: "approve" }),
+          act: (body) =>
+            (body as { command: { n?: number } }).command.n === 3
+              ? { outcome: "stale_target", reason: "target_not_hit", t: 20 }
+              : { outcome: "done", t: 20 },
+          waitChange: () => ({ changed: true, t: 30 }),
+        },
+        turns: [stream("press #3\n"), stream('press #4\ndone "Deleted it."\n')],
+      });
+      r.typed("tidy up");
+      await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+      expect(r.rows[0]).toMatchObject({ outcome: "unverified" });
+    });
+
+    it("asks for Return on a window that names no control", async () => {
+      const r = openRig({
+        grants: planGrants,
+        ...lowRisk,
+        answers: {
+          observe: () =>
+            frameBody({
+              focused: { role: "AXWindow", name: "Export", isTextField: false, isSecure: false },
+            }),
+          confirm: () => ({ answer: "cancel" }),
+        },
+        turns: [stream("press return\n")],
+      });
+      r.typed("finish this");
+      await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+      expect(r.count("confirm")).toBe(1);
+      expect(r.acts()).toHaveLength(0);
     });
 
     it("ends well after a step whose target moved, once a later step worked", async () => {

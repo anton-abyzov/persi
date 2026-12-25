@@ -1998,6 +1998,21 @@ struct AgentTests {
       && GuidePatch.beside(CGRect(x: 0, y: 0, width: 600, height: 30)) == nil, "the pixels beside a small control, unscaled")
     expect(changedBeside(CGRect(x: 40, y: 40, width: 7, height: 10)) && !changedBeside(CGRect(x: 40, y: 40, width: 2, height: 16)),
            "a digit beside the control is a change and a caret is not")
+    // Beside a control: a change that stays is a sign once nothing larger came, a blinking one never.
+    let spot = CGRect(x: 280, y: 180, width: 60, height: 60)
+    for (second, expected) in [(lit, FrameStore.Change.atTarget(1100)), (dark, .pending)] {
+      var near = FrameStore()
+      near.add(AgentFrame(image: dark, t: 1000, map: tiny), grid: grid(10), admitted: true, epoch: 0)
+      near.watch(spot, columns: GuidePatch.besideColumns)
+      near.add(AgentFrame(image: lit, t: 1100, map: tiny), grid: grid(10), admitted: true, epoch: 0)
+      expect(near.change(after: 1050, epoch: 0, nowMs: 1200) == .pending, "a small change beside a control waits for a larger one")
+      near.add(AgentFrame(image: lit, t: 1450, map: tiny), grid: grid(10), admitted: true, epoch: 0)
+      near.add(AgentFrame(image: second, t: 1600, map: tiny), grid: grid(10), admitted: true, epoch: 0)
+      expect(near.change(after: 1050, epoch: 0, nowMs: 1750) == expected, "a mark beside a control counts only when it stays")
+    }
+    expect(LiveInput.unread(("refused", "unknown_target"), attempted: false)
+      && !LiveInput.unread(("refused", "unknown_target"), attempted: true)
+      && !LiveInput.unread(("refused", "unjudged_control"), attempted: false), "only an unread check is tried again")
     detail.watch(nil, localOnly: true)
     detail.add(AgentFrame(image: lit, t: 600, map: tiny), grid: grid(200), admitted: true, epoch: 0)
     expect(detail.change(after: 550, epoch: 0) == .pending, "a global repaint never proves typing")
@@ -4066,6 +4081,8 @@ struct AgentTests {
     expect(AgentWebAccess.chromium(executable: "Google Chrome", frameworks: ["Google Chrome Framework.framework"])
            && AgentWebAccess.chromium(executable: "Microsoft Edge", frameworks: ["Microsoft Edge Framework.framework"]),
            "a Chromium browser ships its own framework")
+    expect(AgentWebAccess.hostsWeb(schemes: ["viber"], executable: "Viber", frameworks: ["QtWebEngineCore.framework"]),
+           "a Qt app with a web engine may hold a page")
     expect(AgentWebAccess.hostsWeb(schemes: ["HTTPS"], executable: "firefox", frameworks: [])
       && AgentWebAccess.hostsWeb(schemes: [], executable: "Code", frameworks: ["Electron Framework.framework"])
       && AgentWebAccess.hostsWeb(schemes: [], executable: "Spotify", frameworks: ["Chromium Embedded Framework.framework"])

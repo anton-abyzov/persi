@@ -5738,7 +5738,8 @@ final class AgentController {
       let typing = command.verb == "type" || command.verb == "typeElement"
       let control = acted.flatMap { observation.element($0)?.pixels }
         ?? command.point.map { CGRect(x: $0.x - 16, y: $0.y - 16, width: 32, height: 32) }
-      if !typing, let control {
+      // An approved step needs more than a few pixels beside its button.
+      if !typing, held == nil, let control {
         capture.watchGuide(GuidePatch.beside(control), columns: GuidePatch.besideColumns)
       } else {
         capture.watchGuide(textArea, localOnly: typing)
@@ -5758,7 +5759,8 @@ final class AgentController {
           self.capture.endInput()
           if outcome == "unknown_effect" || reason == "release_failed" { self.uncertain = true }
           // A step refused before anything posted may be tried again on a fresh frame.
-          if outcome != "refused" && outcome != "stale_target" {
+          let posted = (outcome != "refused" && outcome != "stale_target") || self.input.attempted
+          if posted {
             self.actsPosted += 1
             if let actId {
               self.postedActs.insert(actId)
@@ -5766,7 +5768,8 @@ final class AgentController {
               while self.postedOrder.count > 512 { self.postedActs.remove(self.postedOrder.removeFirst()) }
             }
             // A rejected recheck must not replace the pin with the field it rejected.
-            self.moveFocus(obs: obs, observation: observation, command: command, outcome: outcome, from: focus)
+            self.moveFocus(obs: obs, observation: observation, command: command,
+                           outcome: outcome == "stale_target" ? "unknown_effect" : outcome, from: focus)
           }
         }
         var body: AgentJSONObject = ["outcome": outcome, "t": t()]
