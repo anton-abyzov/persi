@@ -200,6 +200,17 @@ enum LiveElements {
     textRoles.contains(role) || subrole == "AXSearchField"
   }
 
+  /// Numbers keeps the keyboard on the scroll area around its sheet, whichever cell is chosen and
+  /// also while one is edited: typed text goes into that cell. Measured in Numbers only. Pure.
+  static func takesCells(bundle: String?, role: String) -> Bool {
+    role == "AXScrollArea" && (bundle == "com.apple.Numbers" || bundle == "com.apple.iWork.Numbers")
+  }
+
+  static func takesCells(_ element: AXUIElement, role: String) -> Bool {
+    guard role == "AXScrollArea", let pid = AgentAX.pid(element) else { return false }
+    return takesCells(bundle: NSRunningApplication(processIdentifier: pid)?.bundleIdentifier, role: role)
+  }
+
   /// t93: a text field whose name read fails (TextEdit's text area answers AXDescription with
   /// kAXErrorFailure) is still the field: its name decides no click and its identity is the AX
   /// element, its role, process and frame. A control with an unreadable name stays unknown.
@@ -363,6 +374,9 @@ enum LiveElements {
     guard !ax.expired, known || readable.map({ toleratesUnknownName(role: $0.role, subrole: $0.subrole) }) == true
     else { return nil }
     if !known { report = AgentFocused(role: report.role, name: "", isTextField: report.isTextField, isSecure: report.isSecure) }
+    if !report.isSecure, takesCells(element, role: role) {
+      report = AgentFocused(role: report.role, name: report.name, isTextField: true, isSecure: false)
+    }
     return (report, element)
   }
 
@@ -710,11 +724,17 @@ enum LiveElements {
   static func systemFocus(_ ax: AgentAX = AgentAX(budget: 0.3)) -> (facts: AgentFocusFacts, element: AXUIElement)? {
     let system = AXUIElementCreateSystemWide()
     // Keys go to whichever app has the keyboard, which can be a panel over the front app. So the
-    // front app's window stands in only when macOS says that app has it and names no element.
+    // front app's window stands in only when macOS names no element, and that app or no app at all:
+    // with GarageBand in front it names neither.
     let standIn = { () -> AXUIElement? in
       guard case .absent = ax.read(system, kAXFocusedUIElementAttribute),
-            let owner = ax.element(system, kAXFocusedApplicationAttribute), let pid = AgentAX.pid(owner),
-            NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return nil }
+            let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier else { return nil }
+      switch ax.read(system, kAXFocusedApplicationAttribute) {
+      case .absent: break
+      case .value(let owner):
+        guard CFGetTypeID(owner) == AXUIElementGetTypeID(), AgentAX.pid(owner as! AXUIElement) == pid else { return nil }
+      case .unknown: return nil
+      }
       return windowFocus(AXUIElementCreateApplication(pid), ax)
     }
     guard let element = ax.element(system, kAXFocusedUIElementAttribute) ?? standIn(),
@@ -728,7 +748,9 @@ enum LiveElements {
     else { return nil }
     let facts = AgentFocusFacts(pid: pid, role: AgentText.line(role, max: AgentWire.maxRole),
                                 name: known ? label : "", secure: secure,
-                                editable: readable.map { isEditable(role: role, subrole: $0.subrole) } ?? false,
+                                editable: readable.map {
+                                  isEditable(role: role, subrole: $0.subrole) || takesCells(element, role: role)
+                                } ?? false,
                                 nameKnown: known)
     return (facts, element)
   }

@@ -2010,6 +2010,9 @@ struct AgentTests {
       near.add(AgentFrame(image: second, t: 1600, map: tiny), grid: grid(10), admitted: true, epoch: 0)
       expect(near.change(after: 1050, epoch: 0, nowMs: 1750) == expected, "a mark beside a control counts only when it stays")
     }
+    expect(LiveElements.takesCells(bundle: "com.apple.Numbers", role: "AXScrollArea")
+      && !LiveElements.takesCells(bundle: "com.apple.Numbers", role: "AXButton")
+      && !LiveElements.takesCells(bundle: "com.apple.finder", role: "AXScrollArea"), "only a sheet's grid takes typed text")
     expect(LiveInput.unread(("refused", "unknown_target"), attempted: false)
       && !LiveInput.unread(("refused", "unknown_target"), attempted: true)
       && !LiveInput.unread(("refused", "unjudged_control"), attempted: false), "only an unread check is tried again")

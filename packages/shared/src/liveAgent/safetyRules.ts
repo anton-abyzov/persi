@@ -1589,6 +1589,26 @@ export function typedAfterPress(soFar: string, keys: readonly string[]): string 
   return char === null ? soFar : soFar + char;
 }
 
+/**
+ * Blender draws its own controls, so its main window is all that ever has the keyboard. Return and
+ * Space there end a move or run the item under the pointer. Its file window has another title, and
+ * a request about files or quitting still asks, as those questions are drawn in the same window.
+ */
+const blenderCanvas = (ctx: SafetyContext) =>
+  lower(ctx.app.bundleId) === "org.blenderfoundation.blender" &&
+  ctx.focused?.role === "AXWindow" &&
+  /(?:^|\s)Blender \d[\d.]*$/.test((ctx.windowTitle ?? "").trim()) &&
+  !/\b(?:sav\w*|overwrit\w*|replac\w*|export\w*|quit\w*|clos\w*|exit\w*|revert\w*)\b/.test(
+    lower(ctx.task),
+  ) &&
+  keptTaskCategory(ctx) === null;
+
+/** A chosen cell in Numbers: the helper says its grid takes text (`takesCells`). */
+const inCells = (ctx: SafetyContext) =>
+  /^com\.apple\.(?:iwork\.)?numbers$/.test(lower(ctx.app.bundleId)) &&
+  ctx.focused?.role === "AXScrollArea" &&
+  ctx.focused.isTextField;
+
 /** "Press <chord>", with the control the keys land on when it is known (M3). */
 function keyText(chord: string, ctx: SafetyContext): string {
   const name = nameOf(ctx.focused ?? ctx.target);
@@ -1646,6 +1666,7 @@ function pressConfirm(keys: readonly string[], ctx: SafetyContext): Confirm | nu
   const submitKey = has("return") || has("enter");
   const space = has("space") && !has("cmd") && !has("ctrl") && !has("alt");
   if (!submitKey && !space) return null;
+  if (keys.length === 1 && blenderCanvas(ctx)) return null;
   const key = submitKey ? "Return" : "Space";
   const hit = elementCategory(control, ctx);
   if (canSubmit(control) || (focused && !focused.isTextField)) {
@@ -2473,6 +2494,7 @@ const ALWAYS_CLEAR = labelSet(
 /** The only radio buttons, unless the request or the window is about a plan by the same name. */
 const TRAVEL_CHOICES =
   /^(?:economy(?: class)?|premium(?: economy)?|business(?: class)?|first class|one[ -]way|round[ -]trip)$/;
+const PICKS_A_TRIP = /\b(?:flights?|hotels?|trains?|travel)\b/;
 const ABOUT_A_PLAN = /\b(?:plans?|pricing|tiers?|subscri\w*|upgrad\w*|accounts?|member\w*)\b/;
 
 /** Links to a page, by whole name. */
@@ -2581,6 +2603,15 @@ function clearControl(element: SafetyTarget | null, ctx: SafetyContext, loaded: 
       !categories(`${ctx.task}\n${ctx.windowTitle ?? ""}`).includes("delete")
     );
   if (named && ALWAYS_CLEAR.has(label)) return true;
+  // "Done" closes the box where a trip's passengers, rooms or dates are picked.
+  if (label === "done")
+    return (
+      named &&
+      isBrowserApp(ctx.app.bundleId) &&
+      PICKS_A_TRIP.test(foldLabel(ctx.windowTitle ?? "")) &&
+      !SENSITIVE_PAGE.test(foldLabel(ctx.windowTitle ?? "")) &&
+      !/\b(?:pay\w*|buy\w*|purchas\w*|book\w*|reserv\w*|order\w*)\b/.test(foldLabel(ctx.task))
+    );
   if (loaded) return false;
   if (named && VIEW_ONLY.has(label)) return true;
   if (element.role === "AXLink") return PAGE_WORDS.has(name);
@@ -2686,7 +2717,9 @@ export function stepClass(
       const fields =
         command.verb === "typeElement"
           ? [ctx.target]
-          : [ctx.focused, ctx.target].filter((field) => field !== null);
+          : inCells(ctx)
+            ? [{ role: "AXTextField", name: "Cell A1" }]
+            : [ctx.focused, ctx.target].filter((field) => field !== null);
       return fields.length > 0 &&
         fields.every((field) => clearField(field, command.text, ctx)) &&
         reachable.every((other) => {

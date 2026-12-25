@@ -565,3 +565,57 @@ describe("stepClass", () => {
     expect(assessCommand(focus, about).verdict).toBe("allow");
   });
 });
+
+describe("canvas apps", () => {
+  const numbers = { name: "Numbers", bundleId: "com.apple.Numbers" };
+  const grid: SafetyFocus = { role: "AXScrollArea", name: "", isTextField: true, isSecure: false };
+  const cell = (text: string, over: Partial<SafetyContext> = {}) =>
+    stepClass(
+      { verb: "type", text },
+      { ...base, task: "make a budget table", app: numbers, focused: grid, ...over },
+    );
+  it("types into a chosen cell without a check, and still checks what reaches out", () => {
+    for (const text of ["Item", "1200", "=SUM(B2:B4)"]) expect(cell(text), text).toBe("clear");
+    expect(cell('=IMPORTDATA("https://example.com")')).toBe("ambiguous");
+    expect(cell("hunter2", { task: "put my password in the sheet" })).toBe("ambiguous");
+    // The same area in another app, or one that takes no text, is not a cell.
+    expect(cell("Item", { app: finder })).toBe("ambiguous");
+    expect(
+      assessCommand(
+        { verb: "type", text: "Item" },
+        { ...base, app: numbers, focused: { ...grid, isTextField: false } },
+      ).verdict,
+    ).toBe("deny");
+  });
+
+  const blender = { name: "Blender", bundleId: "org.blenderfoundation.blender" };
+  const key = (keys: string[], over: Partial<SafetyContext> = {}) =>
+    assessCommand(
+      { verb: "press", keys },
+      {
+        ...base,
+        task: "add a sphere and move it",
+        app: blender,
+        focused: { role: "AXWindow", name: "", isTextField: false, isSecure: false },
+        windowTitle: "* Untitled \u2014 Blender 5.3.0",
+        ...over,
+      },
+    ).verdict;
+  it("ends a move with Return in Blender's main window only", () => {
+    expect(key(["return"])).toBe("allow");
+    expect(key(["return"], { windowTitle: "Blender File View" })).toBe("confirm");
+    expect(key(["return"], { task: "save the scene over the old one" })).toBe("confirm");
+    expect(key(["return"], { app: { name: "Export", bundleId: "com.example.app" } })).toBe(
+      "confirm",
+    );
+    expect(key(["cmd", "return"])).toBe("confirm");
+  });
+
+  it("closes a trip's passenger box, and asks for any other Done", () => {
+    const trip = { windowTitle: "Find Cheap Flights Worldwide", task: "find a flight for 2" };
+    expect(cls("AXButton", "Done", trip)).toBe("clear");
+    expect(cls("AXButton", "Done", { ...trip, task: "book a flight for 2" })).toBe("ambiguous");
+    expect(cls("AXButton", "Done", { ...trip, windowTitle: "Flights: payment" })).toBe("ambiguous");
+    expect(cls("AXButton", "Done", { task: "find a flight for 2" })).toBe("ambiguous");
+  });
+});
