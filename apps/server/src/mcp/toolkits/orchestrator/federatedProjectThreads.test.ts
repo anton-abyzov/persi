@@ -504,10 +504,10 @@ describe("canonical project thread inventory", () => {
         currentThreadId: local.coordinatorThreadId,
         input: { includeArchived: true, includeSubagents: false, settled: true },
         threadManagement: {
-          listProjectThreads: () => Effect.succeed([shell("active", { archivedAt: null })]),
           getShellSnapshot: () =>
             Effect.succeed({
-              threads: [
+              threads: [shell("active", { archivedAt: null })],
+              archivedThreads: [
                 shell("archive"),
                 shell("other", { projectId: m1.projectId }),
                 shell("deleted", { deletedAt: DateTime.makeUnsafe("2026-10-13T00:00:00Z") }),
@@ -582,8 +582,7 @@ describe("canonical project thread inventory", () => {
         input: {},
         servingEnvironmentId: serving,
         threadManagement: {
-          listProjectThreads: () => Effect.succeed(shells),
-          getShellSnapshot: () => Effect.succeed({ threads: [] } as never),
+          getShellSnapshot: () => Effect.succeed({ threads: shells, archivedThreads: [] } as never),
         },
       });
       expect(

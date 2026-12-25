@@ -39,6 +39,7 @@ class AccountDraftsTest {
     private val dispatcher = StandardTestDispatcher()
     private val store = ViewModelStore()
     private val release = ChatTarget.Thread(ThreadRef("env-studio-mac", "t-release"))
+    private val project = com.specwithcode.sync.ProjectRef("env-studio-mac", "proj-specweave")
 
     @Before fun setUp() = Dispatchers.setMain(dispatcher)
 
@@ -116,6 +117,30 @@ class AccountDraftsTest {
         assertFalse(file().exists())
     }
 
+    /**
+     * The app opens on a session that already ended: the account was never seen signed in, so
+     * only the sign-out itself (the app graph's onSignedOut, with or without a screen) says so.
+     */
+    @Test fun aSessionEndedAtLaunchForgetsTheRestoredDrafts() = runTest(dispatcher) {
+        val shared = ComposerDraftStore(file())
+        shared.save(mapOf(release to "token=abc123"))
+        val connect = Account().apply { signedIn.value = false }
+        val app = ViewModelProvider.create(
+            store,
+            viewModelFactory { initializer { AppViewModel(AppSessionHolder(InMemorySettingsStore(), scopeFactory = { CoroutineScope(dispatcher) }, fixtureDelays = false), InMemorySettingsStore(), connect, io = dispatcher, draftStore = shared) } },
+        )[AppViewModel::class]
+        advanceUntilIdle()
+        assertEquals("token=abc123", app.composerDrafts[release].text, "restored before the session's end is known")
+        shared.forget()
+        advanceUntilIdle()
+        assertEquals("", app.composerDrafts[release].text)
+        // Typing after the sign-out writes only the new words.
+        val other = ChatTarget.Thread(ThreadRef("env-studio-mac", "t-other"))
+        app.composerDrafts.update(other) { it.copy(text = "new words") }
+        advanceUntilIdle()
+        assertEquals(mapOf<ChatTarget, String>(other to "new words"), saved())
+    }
+
     @Test fun removingTheLastMachineForgetsItsDrafts() = runTest(dispatcher) {
         val app = app(Account())
         app.removeMachine("env-studio-mac")
@@ -137,5 +162,26 @@ class AccountDraftsTest {
         assertTrue(app.signIn.value.signedIn)
         assertFalse(app.session.value.isSample)
         assertEquals(mapOf<ChatTarget, String>(release to "token=abc123"), saved(), "Real drafts survive a visit to sample data")
+    }
+
+    /** Words typed into New thread from Home, and words a failing start would put back, leave with the account however it ends. */
+    @Test fun newThreadTextLeavesWithTheAccountOnEveryExit() = runTest(dispatcher) {
+        fun check(exit: (AppViewModel, Account) -> Unit) {
+            val connect = Account()
+            val app = app(connect)
+            app.newThreadDrafts.set(null, "password=hunter2")
+            // A start sent before the exit, whose failure arrives after it.
+            app.newThreadDrafts.set(project, "token=abc123")
+            val pending = app.newThreadDrafts.send(project)
+            exit(app, connect)
+            advanceUntilIdle()
+            app.newThreadDrafts.restore(project, "token=abc123", "Not sent", pending)
+            assertEquals("", app.newThreadDrafts.text(null), "Home's New thread draft is gone")
+            assertEquals("", app.newThreadDrafts.text(project), "a late failure puts nothing back")
+            store.clear()
+        }
+        check { app, _ -> app.deleteAccount {} }
+        check { _, connect -> connect.signedIn.value = false }
+        check { app, _ -> app.signOut() }
     }
 }

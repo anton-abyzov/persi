@@ -12,8 +12,8 @@ import type { EnvironmentProject } from "@specweave-studio/client-runtime/state/
 import { AuthOrchestrationOperateScope, type EnvironmentId } from "@specweave-studio/contracts";
 import {
   awaitEnvironmentScope,
-  readEnvironmentScope,
   readEnvironmentScopeAccess,
+  useEnvironmentsWithScope,
 } from "../state/session";
 import { useRouter } from "@tanstack/react-router";
 import { useCallback } from "react";
@@ -148,7 +148,9 @@ function readNewChatMachines(confirmed: ReadonlySet<EnvironmentId>): NewChatMach
  */
 export function useScratchProject() {
   const router = useRouter();
-  const { environments } = useEnvironments();
+  const { environments } = useEnvironments({ providers: false });
+  // The permission answer comes after the machine reads connected, so it is followed too.
+  const operable = useEnvironmentsWithScope(environments, AuthOrchestrationOperateScope);
   const openScratch = useAtomCommand(projectEnvironment.openScratch, { reportFailure: false });
   const handleNewThread = useNewThreadHandler();
 
@@ -156,12 +158,11 @@ export function useScratchProject() {
   const scratchWorkspaceRootFor = useCallback(
     (environmentId: EnvironmentId | null): string | null => {
       const environment = environments.find((entry) => entry.environmentId === environmentId);
-      return environmentId !== null &&
-        readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)
+      return environmentId !== null && operable.has(environmentId)
         ? availableScratchWorkspaceRoot(environment?.connection.phase, environment?.serverConfig)
         : null;
     },
-    [environments],
+    [environments, operable],
   );
 
   // A thread without a project starts on the machine the user is working on,

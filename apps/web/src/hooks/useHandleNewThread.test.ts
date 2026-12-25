@@ -120,24 +120,29 @@ const testState = vi.hoisted(() => {
 });
 
 vi.mock("@effect/atom-react", () => ({
-  useAtomValue: (atom: unknown) =>
-    atom === "primary-settings"
-      ? { newWorktreesStartFromOrigin: !testState.targetSettings.newWorktreesStartFromOrigin }
-      : new Map([
-          [
-            "environment-primary",
-            {
-              settings: {
-                ...testState.targetSettings,
-                newWorktreesStartFromOrigin: !testState.targetSettings.newWorktreesStartFromOrigin,
-              },
+  useAtomValue: () => ({
+    newWorktreesStartFromOrigin: !testState.targetSettings.newWorktreesStartFromOrigin,
+  }),
+}));
+vi.mock("../rpc/atomRegistry", () => ({
+  appAtomRegistry: {
+    get: () =>
+      new Map([
+        [
+          "environment-primary",
+          {
+            settings: {
+              ...testState.targetSettings,
+              newWorktreesStartFromOrigin: !testState.targetSettings.newWorktreesStartFromOrigin,
             },
-          ],
-          [
-            "environment-ssh",
-            { settings: testState.targetSettings, scratchWorkspaceRoot: testState.scratchRoot },
-          ],
-        ]),
+          },
+        ],
+        [
+          "environment-ssh",
+          { settings: testState.targetSettings, scratchWorkspaceRoot: testState.scratchRoot },
+        ],
+      ]),
+  },
 }));
 vi.mock("@specweave-studio/client-runtime/environment", () => ({
   scopedProjectKey: () => "remote-project",
@@ -227,7 +232,7 @@ vi.mock("../state/entities", () => ({
 }));
 vi.mock("../state/server", () => ({
   environmentServerConfigsAtom: {},
-  primaryServerSettingsAtom: "primary-settings",
+  primaryServerSettingsAtom: {},
 }));
 vi.mock("../threadRoutes", () => ({
   resolveThreadRouteTarget: () => testState.currentRouteTarget,

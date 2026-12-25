@@ -5,6 +5,7 @@ import androidx.core.content.edit
 import com.specwithcode.sync.AppEngine
 import com.specwithcode.sync.AppModel
 import com.specwithcode.sync.AppearancePreference
+import com.specwithcode.sync.EngineHolds
 import com.specwithcode.sync.FixtureEngine
 import com.specwithcode.sync.FixtureLinkedState
 import com.specwithcode.sync.FixtureScenario
@@ -169,14 +170,17 @@ class AppSessionHolder(
         return AppSession(model, mode, scope)
     }
 
-    /** Whether the app is in the foreground; the engine in use follows it. */
-    private var foreground = false
+    /**
+     * What keeps the engine connected: the foreground, or a hold such as a running voice turn. The
+     * engine in use follows it, and so does the next one after [switchTo].
+     */
+    val holds: EngineHolds = EngineHolds { current.model.engine.setActive(it) }
 
-    /** Foreground (true) or background (false): passed to the engine in use, and to the next one after [switchTo]. */
-    fun setActive(active: Boolean) {
-        foreground = active
-        current.model.engine.setActive(active)
-    }
+    /**
+     * Foreground (true) or background (false). Going to the background closes the sockets only
+     * when nothing holds the engine; a voice turn keeps them until it ends.
+     */
+    fun setActive(active: Boolean) = holds.scene(active)
 
     /** Switches engines. [persist] is false for a one-off launch (e.g. a screenshot run). */
     fun switchTo(mode: EngineMode, persist: Boolean = true) {
@@ -188,6 +192,6 @@ class AppSessionHolder(
         old.scope.cancel()
         val next = build(mode)
         mutableSession.value = next
-        if (foreground) next.model.engine.setActive(true)
+        if (holds.isActive) next.model.engine.setActive(true)
     }
 }

@@ -150,12 +150,13 @@ function mockThreadShell() {
 }
 
 vi.mock("@effect/atom-react", () => ({
-  useAtomValue: () => ({
-    status: state.live ? "live" : "disconnected",
-    snapshot: Option.some({
-      threads: state.present ? [...state.extraThreads, mockThreadShell()] : [],
+  useAtomValue: (_atom: unknown, read: (shell: unknown) => unknown) =>
+    read({
+      status: state.live ? "live" : "disconnected",
+      snapshot: Option.some({
+        threads: state.present ? [...state.extraThreads, mockThreadShell()] : [],
+      }),
     }),
-  }),
 }));
 vi.mock("@tanstack/react-router", () => ({
   useNavigate: () => state.navigate,
@@ -168,6 +169,7 @@ vi.mock("@tanstack/react-router", () => ({
     }),
 }));
 vi.mock("./settings/useSettingsProjectGroups", () => ({
+  readSettingsProjectGroups: () => state.groups,
   useSettingsProjectGroups: () => state.groups,
 }));
 vi.mock("../state/entities", () => ({
@@ -215,6 +217,7 @@ vi.mock("../state/environments", () => ({
   usePrimaryEnvironmentId: () => state.primary,
   useUnreachableEnvironmentIds: () => new Set<string>(),
   useEnvironments: () => ({ environments: [] }),
+  useMachinePlaces: () => [],
   useEnvironment: () =>
     state.environmentLabel === undefined ? null : { label: state.environmentLabel },
 }));

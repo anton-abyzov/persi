@@ -17,6 +17,7 @@ import {
   type ProjectAction,
 } from "@specweave-studio/shared/projectAttention";
 import { presentThreadShell, threadRunHealth } from "@specweave-studio/client-runtime/state/models";
+import { liveShellThreads } from "@specweave-studio/client-runtime/state/shell";
 import { useAtomValue } from "@effect/atom-react";
 import {
   isProviderNativeSubagentThread,
@@ -25,7 +26,6 @@ import {
   type ThreadId,
   type ProjectId,
 } from "@specweave-studio/contracts";
-import * as Option from "effect/Option";
 import {
   CircleAlertIcon,
   CircleCheckIcon,
@@ -322,7 +322,8 @@ function EnvironmentNotifications({
   alertToasts: AlertToastRegistry;
 }) {
   const connected = useNotificationsConnected();
-  const shell = useAtomValue(environmentShell.stateValueAtom(environmentId));
+  // Not the whole shell state, which is new whenever any thread or the cursor moves.
+  const threads = useAtomValue(environmentShell.stateValueAtom(environmentId), liveShellThreads);
   // Who this app is, for the serving machine's choice of notification device.
   const ownEnvironmentId = usePrimaryEnvironmentId();
   const knownEnvironmentIds = useEnvironmentIds();
@@ -339,10 +340,6 @@ function EnvironmentNotifications({
   useLayoutEffect(() => {
     identityOfRef.current = { identityOf, environmentLabel };
   }, [identityOf, environmentLabel]);
-  // The shell reducer keeps the thread list and unchanged thread objects
-  // stable, so this only rescans when a thread actually changed.
-  const threads =
-    shell.status === "live" && Option.isSome(shell.snapshot) ? shell.snapshot.value.threads : null;
   const mode = useClientSettings((settings) => settings.notificationMode);
   const inAppNotificationsEnabled = useClientSettings(
     (settings) => settings.inAppNotificationsEnabled,
@@ -456,19 +453,13 @@ function EnvironmentNotifications({
       return;
     }
     const next = new Map<ThreadId, NotificationState>();
-    const threadById = new Map<string, (typeof threads)[number]>(
-      threads.map((rawThread) => [rawThread.id, rawThread]),
-    );
+    // Made when a changed thread asks for another one: most updates look nobody up.
+    let byId: ReadonlyMap<string, (typeof threads)[number]> | undefined;
+    const threadById = (id: string) =>
+      (byId ??= new Map(threads.map((rawThread) => [rawThread.id, rawThread]))).get(id);
     const trackBaselineAbsence = hasTrackedNotificationEpisodes();
     const endedEpisodes: Array<{ readonly scope: string; readonly revision: string }> = [];
     for (const rawThread of threads) {
-      // A provider's own subagents are part of their parent's turn. A worker a
-      // coordinator delegated is its own thread: its status and this alert
-      // tell the user it finished, not the coordinator.
-      if (isProviderNativeSubagentThread(rawThread)) continue;
-      // A handed-off copy raises nothing: the running copy alerts once. Left out
-      // of the next state, its earlier entries are withdrawn below.
-      if (isStaleExecutionCopy(rawThread, environmentId)) continue;
       const prior = previous.current.get(rawThread.id);
       // Navigation may retry a request suppressed while its thread was on screen.
       // Quiet, unchanged shells have no actions to retry. Recheck on the minute
@@ -482,16 +473,18 @@ function EnvironmentNotifications({
         next.set(rawThread.id, prior);
         continue;
       }
+      // A provider's own subagents are part of their parent's turn. A worker a
+      // coordinator delegated is its own thread: its status and this alert
+      // tell the user it finished, not the coordinator.
+      if (isProviderNativeSubagentThread(rawThread)) continue;
+      // A handed-off copy raises nothing: the running copy alerts once. Left out
+      // of the next state, its earlier entries are withdrawn below.
+      if (isStaleExecutionCopy(rawThread, environmentId)) continue;
       const thread = presentThreadShell(environmentId, rawThread);
       const coordinatorThreadId = coordinatorIds.current.get(thread.projectId) ?? null;
       const isNestedSubagent = reportsToParentAgent(thread, coordinatorThreadId);
       const hostThreadId = isNestedSubagent
-        ? resolveAlertHostThreadId(
-            environmentId,
-            thread,
-            (id) => threadById.get(id),
-            coordinatorThreadId,
-          )
+        ? resolveAlertHostThreadId(environmentId, thread, threadById, coordinatorThreadId)
         : thread.id;
       const alertTag = `${environmentId}:${hostThreadId}`;
       let status = resolveThreadAlertStatus(thread);
@@ -499,12 +492,7 @@ function EnvironmentNotifications({
       const observation = observeProjectThread(
         thread,
         "live",
-        questionGoesToLeadIn(
-          environmentId,
-          thread,
-          (id) => threadById.get(id),
-          coordinatorThreadId,
-        ),
+        questionGoesToLeadIn(environmentId, thread, threadById, coordinatorThreadId),
         coordinatorThreadId,
       );
       // A limit stop already alerts through the run's own "Usage limit reached"

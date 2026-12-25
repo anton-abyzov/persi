@@ -119,6 +119,26 @@ class VoiceTalkLiveTest {
         return parts to relay
     }
 
+    /** The engine hold covers a GPT-Live turn: up through leaving the front, let go when the relay ends it. */
+    @Test fun aGptLiveTurnHoldsTheEngineUntilItEnds() = runTest {
+        val relay = FixtureLiveRelay()
+        val parts = make({ relay })
+        val told = mutableListOf<Boolean>()
+        val holds = EngineHolds { told += it }
+        parts.talk.hooks = holds.holdingVoice(parts.talk.hooks)
+        holds.scene(true)
+        backgroundScope.launch { parts.talk.talk() }
+        settle()
+        assertEquals("live", parts.talk.lastPath)
+        assertEquals(setOf(EngineHolds.VOICE), holds.holds)
+        holds.scene(false)
+        assertEquals(listOf(true), told, "the turn keeps the engine up in the background")
+        relay.push(LiveDownlink.Ended(null))
+        settle()
+        assertFalse(parts.talk.isRunning)
+        assertEquals(listOf(true, false), told, "the engine goes inactive once the turn ends")
+    }
+
     @Test fun aReadyComputerRunsTheTurnLiveUntilItEnds() = runTest {
         val (parts, relay) = started()
         // Never chosen: the computer's ready answer chose GPT-Live for this phone.
@@ -163,6 +183,20 @@ class VoiceTalkLiveTest {
         parts.device.playing = false
         settle(VoiceTalk.SPEAKING_POLL_MS + 1)
         assertEquals(LivePhase.Listening, parts.talk.state.value.live)
+        parts.talk.stop()
+    }
+
+    /** The Talk notification follows a live reply: Speaking while Persi's audio plays, Listening again after. */
+    @Test fun theNotificationSaysSpeakingWhileALiveReplyPlays() = runTest {
+        val (parts, relay) = started()
+        val phases = mutableListOf<VoicePhase>()
+        val base = parts.talk.hooks
+        parts.talk.hooks = VoiceTalk.Hooks(began = base.began, ended = base.ended, phase = { phase, _ -> phases += phase })
+        relay.push(LiveDownlink.Audio(ByteArray(960) { 1 }))
+        assertEquals(VoicePhase.Talking, phases.lastOrNull(), "the service hears that Persi speaks: $phases")
+        parts.device.playing = false
+        settle(VoiceTalk.SPEAKING_POLL_MS + 1)
+        assertEquals(VoicePhase.Listening, phases.lastOrNull(), "and that the microphone listens again: $phases")
         parts.talk.stop()
     }
 
@@ -355,5 +389,185 @@ class VoiceTalkLiveTest {
         assertEquals("", parts.talk.talk())
         assertEquals(listOf("tap:0"), parts.traces.turns.last().interrupts)
         parts.talk.stop()
+    }
+
+    /**
+     * "What needs me" during a live conversation: one turn at a time. The live session closes
+     * first, and the microphone, the service and the engine hold end together with the turn;
+     * no frame goes up after the live controls are gone.
+     */
+    @Test fun aQuestionDuringALiveTalkEndsItFirstAndNoFrameLeavesAfter() = runTest {
+        val relay = FixtureLiveRelay()
+        val parts = make({ relay })
+        val told = mutableListOf<Boolean>()
+        val holds = EngineHolds { told += it }
+        parts.talk.hooks = holds.holdingVoice(parts.talk.hooks)
+        backgroundScope.launch { parts.talk.talk() }
+        settle()
+        assertEquals("live", parts.talk.lastPath)
+        assertEquals(LivePhase.Listening, parts.talk.state.value.live)
+        val feed = parts.device.feed!!
+        val voice = ShortArray(480) { 600 }
+        backgroundScope.launch { parts.talk.ask(PersiVoiceController.WHAT_NEEDS_ME) }
+        runCurrent()
+        assertNull(parts.talk.liveTurn, "the live turn ended before the question")
+        assertFalse(parts.device.listening, "the live microphone is closed")
+        assertEquals(LiveUplink.Close, relay.sent.last())
+        settle(30_000)
+        assertFalse(parts.talk.isRunning)
+        assertNull(parts.talk.state.value.live)
+        assertEquals(PersiVoiceController.WHAT_NEEDS_ME, parts.engine.spokenSends.single().text)
+        assertTrue(holds.holds.isEmpty(), "the engine hold went with the turn")
+        assertEquals(parts.events.count { it == "began" }, parts.events.count { it == "ended" })
+        val sent = relay.sent.count { it is LiveUplink.Audio }
+        repeat(20) { feed(voice) }
+        assertEquals(sent, relay.sent.count { it is LiveUplink.Audio }, "no audio after the controls went")
+    }
+
+    /** The microphone opens at the tap, so the notification says Listening before the computer answers, and stops saying it when the start fails. */
+    @Test fun theNotificationSaysListeningOnceTheMicrophoneOpens() = runTest {
+        val relay = FakeLiveChannel().apply { holdOpen = true }
+        val parts = make({ relay })
+        val phases = mutableListOf<VoicePhase>()
+        val base = parts.talk.hooks
+        parts.talk.hooks = VoiceTalk.Hooks(began = base.began, ended = base.ended, phase = { phase, _ -> phases += phase })
+        backgroundScope.launch { parts.talk.talk() }
+        settle()
+        assertTrue(parts.device.listening, "the microphone opens at the tap")
+        assertEquals(LivePhase.Connecting, parts.talk.state.value.live)
+        assertEquals(VoicePhase.Listening, phases.lastOrNull(), "the notification says Listening while the microphone captures: $phases")
+        parts.talk.stop()
+        settle()
+        assertFalse(parts.talk.isRunning)
+    }
+
+    /** A start that fails gives the microphone back, and the notification no longer says Listening. */
+    @Test fun aFailedStartStopsSayingListening() = runTest {
+        val relay = FakeLiveChannel().apply { holdOpen = true; failure = TransportException.Unreachable("Offline") }
+        val parts = make({ relay })
+        val phases = mutableListOf<VoicePhase>()
+        parts.talk.hooks = VoiceTalk.Hooks(phase = { phase, _ -> phases += phase })
+        backgroundScope.launch { parts.talk.talk() }
+        settle()
+        assertEquals(listOf(VoicePhase.Listening), phases, "Listening while the session opens")
+        relay.releaseOpen()
+        settle(30_000)
+        assertEquals(VoicePhase.Ready, phases.getOrNull(1), "the notification stops saying Listening once the start failed: $phases")
+    }
+
+    /**
+     * A relay whose computer ends the session at the edge of the open: inside the open itself
+     * ([inside]), or right after the phone's start returned and before the turn took it over.
+     */
+    private class EndsAtOpen(
+        private val scope: kotlinx.coroutines.CoroutineScope,
+        private val inside: Boolean,
+        private val reason: String? = null,
+        val relay: FixtureLiveRelay = FixtureLiveRelay(),
+    ) : LiveRelayChannel {
+        override suspend fun open(request: com.specwithcode.wire.LiveSessionRequest, onMessage: (LiveDownlink) -> Unit): com.specwithcode.wire.LiveSessionInfo {
+            val info = relay.open(request, onMessage)
+            if (inside) relay.push(LiveDownlink.Ended(reason)) else scope.launch { relay.push(LiveDownlink.Ended(reason)) }
+            return info
+        }
+        override fun send(message: LiveUplink) = relay.send(message)
+        override fun cancel() = relay.cancel()
+    }
+
+    private fun TestScope.heldTurn(channel: LiveRelayChannel): Pair<Parts, EngineHolds> {
+        val parts = make({ channel })
+        val holds = EngineHolds()
+        parts.talk.hooks = holds.holdingVoice(parts.talk.hooks)
+        backgroundScope.launch { parts.talk.talk() }
+        settle()
+        return parts to holds
+    }
+
+    /** An end after the start returned and before the turn took the session over is not dropped. */
+    @Test fun anEndRightAfterTheOpenEndsTheTurnFully() = runTest {
+        val channel = EndsAtOpen(backgroundScope, inside = false)
+        val (parts, holds) = heldTurn(channel)
+        assertFalse(parts.talk.isRunning, "the turn stayed running on a dead session")
+        assertFalse(parts.device.listening, "the microphone stayed open")
+        assertFalse(channel.relay.isOpen)
+        assertNull(parts.talk.liveTurn)
+        assertNull(parts.talk.state.value.live)
+        assertEquals(VoicePhase.Ready, parts.talk.phase)
+        assertEquals(1, parts.events.count { it == "ended" }, "the microphone service was not ended")
+        assertTrue("release" in parts.events, "the audio was not given back")
+        assertTrue(holds.holds.isEmpty(), "the voice hold was kept")
+    }
+
+    /** The same end at a limit says why, as an end during the turn does. */
+    @Test fun anEndAtALimitRightAfterTheOpenSaysWhyAndEnds() = runTest {
+        val (parts, holds) = heldTurn(EndsAtOpen(backgroundScope, inside = false, reason = "sessionLimit"))
+        assertEquals(listOf("This GPT-Live session reached its time limit."), parts.speaker.spoken)
+        assertFalse(parts.talk.isRunning)
+        assertFalse(parts.device.listening)
+        assertTrue(holds.holds.isEmpty())
+    }
+
+    /** An end inside the open is a session that did not open: built-in voice takes the turn, the live microphone is shut. */
+    @Test fun anEndWhileTheSessionOpensClosesTheLiveMicrophone() = runTest {
+        val channel = EndsAtOpen(backgroundScope, inside = true, reason = "spendLimit")
+        val (parts, holds) = heldTurn(channel)
+        assertEquals("built-in: start failed: spendLimit", parts.talk.lastPath)
+        assertFalse(parts.device.listening, "the live microphone stayed open")
+        assertFalse(channel.relay.isOpen)
+        assertNull(parts.talk.liveTurn)
+        assertFalse(parts.talk.isRunning)
+        assertTrue(holds.holds.isEmpty())
+    }
+
+    /** The microphone service refusing to start (Android 14 without the app in front) ends the turn it began. */
+    @Test fun aHookThatThrowsAtTheStartEndsTheTurnAndLetsTheHoldGo() = runTest {
+        val relay = FixtureLiveRelay()
+        val parts = make({ relay })
+        val holds = EngineHolds()
+        val events = parts.events
+        parts.talk.hooks = holds.holdingVoice(
+            VoiceTalk.Hooks(began = { events += "began" }, ended = { events += "ended" }, capture = { throw SecurityException("startForeground refused") }),
+        )
+        var thrown: Throwable? = null
+        backgroundScope.launch { runCatching { parts.talk.talk() }.onFailure { thrown = it } }
+        settle()
+        assertTrue(thrown is SecurityException)
+        assertFalse(parts.talk.isRunning, "the turn stayed running")
+        assertFalse(parts.device.listening)
+        assertTrue(relay.requests.isEmpty(), "no session opened")
+        assertEquals(1, events.count { it == "ended" })
+        assertTrue(holds.holds.isEmpty(), "the voice hold was kept")
+    }
+
+    /** A question whose start throws in the app's hook ends its turn and lets the hold go. */
+    @Test fun aQuestionThatThrowsEndsItsTurn() = runTest {
+        val parts = make({ FixtureLiveRelay() })
+        val holds = EngineHolds()
+        val events = parts.events
+        parts.talk.hooks = holds.holdingVoice(
+            VoiceTalk.Hooks(began = { throw IllegalStateException("notification refused") }, ended = { events += "ended" }),
+        )
+        var thrown: Throwable? = null
+        backgroundScope.launch { runCatching { parts.talk.ask("What needs me?") }.onFailure { thrown = it } }
+        settle()
+        assertTrue(thrown is IllegalStateException, "the question did not throw: $thrown")
+        assertFalse(parts.talk.isRunning, "the question's turn stayed running")
+        assertEquals(1, events.count { it == "ended" })
+        assertTrue(holds.holds.isEmpty(), "the voice hold was kept")
+    }
+
+    /** The app's end throwing still ends the turn's state and lets the hold go. */
+    @Test fun anEndHookThatThrowsStillLetsTheHoldGo() = runTest {
+        val relay = FixtureLiveRelay()
+        val parts = make({ relay })
+        val holds = EngineHolds()
+        parts.talk.hooks = holds.holdingVoice(VoiceTalk.Hooks(ended = { throw IllegalStateException("service already gone") }))
+        backgroundScope.launch { parts.talk.talk() }
+        settle()
+        assertTrue(parts.talk.isRunning)
+        runCatching { parts.talk.stop() }
+        assertFalse(parts.talk.isRunning)
+        assertFalse(parts.device.listening)
+        assertTrue(holds.holds.isEmpty(), "the voice hold was kept")
     }
 }

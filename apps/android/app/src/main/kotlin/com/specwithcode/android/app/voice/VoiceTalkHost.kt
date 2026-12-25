@@ -3,6 +3,7 @@ package com.specwithcode.android.app.voice
 import android.os.SystemClock
 import android.util.Log
 import com.specwithcode.android.app.AppSession
+import com.specwithcode.sync.EngineHolds
 import com.specwithcode.sync.AppModel
 import com.specwithcode.sync.AudioClipPlayer
 import com.specwithcode.sync.ComputerVoiceSpeaker
@@ -63,6 +64,9 @@ data class TalkUi(
 ) {
     /** The Talk button's state description: the phase while a turn runs. */
     val phaseLabel: String get() = if (isRunning) phase.label else ""
+
+    /** The waveform's bars light in turn while Persi listens, as the iPhone's `variableColor.iterative`. */
+    val animatesWaveform: Boolean get() = isRunning && phase == VoicePhase.Listening
 }
 
 /** What the Voice card in Settings shows (1690 AC-08), in the iPhone's order. */
@@ -119,8 +123,18 @@ interface VoicePlatform {
     fun clipPlayer(): AudioClipPlayer
     fun audio(use: VoiceAudioUse)
 
-    /** The microphone service and its notification, around each turn. */
+    /** The microphone service and its notification, for a turn that opens the microphone; [ended] lets it go. */
     fun began()
+
+    /**
+     * Starts the microphone service as [began] does, and says at once why it may not start (no
+     * microphone permission, the app not in front); null when it started or is starting. The
+     * turn ends on a refusal before anything listens.
+     */
+    fun beginCapture(): com.specwithcode.sync.VoiceServiceLifecycle.Refusal? {
+        began()
+        return null
+    }
     fun phase(phase: VoicePhase, spoken: String?)
     fun ended()
 }
@@ -137,6 +151,8 @@ class VoiceTalkHost(
     private val scope: CoroutineScope,
     private val platform: () -> VoicePlatform,
     private val now: () -> Long = SystemClock::elapsedRealtime,
+    /** Holds the engine up through each turn; null in tests that run no engine. */
+    private val holds: EngineHolds? = null,
 ) {
     private var session: AppSession? = null
     private var talk: VoiceTalk? = null
@@ -187,12 +203,23 @@ class VoiceTalkHost(
         dictationStops.toList().forEach { it() }
     }
 
-    /** One Talk turn, or the tap rules of the one running. */
+    /**
+     * One Talk turn, or the tap rules of the one running. Dictation and memos stop on every tap,
+     * as on the iPhone: a tap during a built-in reply opens the recognizer for a new phrase too.
+     */
     fun talk() {
         notice.value = null
         val current = talk ?: return
-        if (!current.isRunning) stopDictation()
+        stopDictation()
         scope.launch { current.talk() }
+    }
+
+    /**
+     * A screen is about to open the microphone (composer or search dictation, a voice memo): a
+     * Talk turn that listens ends first, so the two never overlap. A typed question keeps going.
+     */
+    fun microphoneWanted() {
+        talk?.yieldMicrophone()
     }
 
     /** "What needs me": asks Persi without listening. */
@@ -203,8 +230,28 @@ class VoiceTalkHost(
         scope.launch { current.ask(PersiVoiceController.WHAT_NEEDS_ME) }
     }
 
+    /** "Ask a question": the typed words go to Persi as [AskQuestion.words] reads them; an empty question asks nothing. */
+    fun askQuestion(typed: String): Boolean {
+        val words = com.specwithcode.sync.AskQuestion.words(typed) ?: return false
+        notice.value = null
+        val current = talk ?: return false
+        stopDictation()
+        scope.launch { current.ask(words) }
+        return true
+    }
+
     fun stop() {
         talk?.stop()
+    }
+
+    /** "Stop reply" in the live panel: Persi's live reply stops and the session keeps listening. */
+    fun interruptReply() {
+        talk?.interruptReply()
+    }
+
+    /** The app left the front: a typed question, which has no notification with Stop, ends here. */
+    fun leftFront() {
+        talk?.leftFront()
     }
 
     /** The microphone was refused: Talk says so beside its button, with a way to Settings. */
@@ -289,8 +336,19 @@ class VoiceTalkHost(
             traces = VoiceTurnTraceStore(preferences),
             live = live,
         )
-        created.hooks = VoiceTalk.Hooks(
-            began = { if (!next.isSample) devicePlatform().began() },
+        // The engine stays connected for the whole turn, with the screen off or the app behind
+        // another: leaving the front closes the sockets only once the turn ends.
+        // The microphone service starts only for a turn that opens the microphone; a typed
+        // question keeps the engine hold (added below) without it.
+        val turnHooks = VoiceTalk.Hooks(
+            capture = {
+                if (!next.isSample) {
+                    devicePlatform().beginCapture()?.let { refusal ->
+                        if (refusal == com.specwithcode.sync.VoiceServiceLifecycle.Refusal.NoMicrophone) microphoneDenied()
+                        throw VoiceTalk.CaptureRefused()
+                    }
+                }
+            },
             phase = { phase, spoken -> if (!next.isSample) devicePlatform().phase(phase, spoken) },
             ended = {
                 if (!next.isSample) devicePlatform().ended()
@@ -298,6 +356,7 @@ class VoiceTalkHost(
                 runCatching { Log.i(TAG, "turn path: ${created.lastPath}") }
             },
         )
+        created.hooks = holds?.holdingVoice(turnHooks) ?: turnHooks
         talk = created
         talks.value = created
     }
@@ -406,4 +465,23 @@ object TalkMicrophone {
 
     /** Talk asks for the microphone first only on real machines without it. */
     fun asksFirst(needsMicrophone: Boolean, granted: Boolean): Boolean = needsMicrophone && !granted
+
+    /**
+     * What a Talk tap asks Android for before the turn starts. The microphone as [asksFirst] says.
+     * On Android 13 and later ([notificationsAreAsked]) the Talk notification with Stop shows only
+     * with the notification permission, so a real turn asks for it once too, whether or not this
+     * build has push; never on sample data.
+     */
+    fun permissions(
+        needsMicrophone: Boolean,
+        microphoneGranted: Boolean,
+        notificationsAreAsked: Boolean,
+        notificationsGranted: Boolean,
+        notificationsAskedBefore: Boolean,
+    ): List<String> = buildList {
+        if (asksFirst(needsMicrophone, microphoneGranted)) add(android.Manifest.permission.RECORD_AUDIO)
+        if (needsMicrophone && notificationsAreAsked && !notificationsGranted && !notificationsAskedBefore) {
+            add(android.Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
 }

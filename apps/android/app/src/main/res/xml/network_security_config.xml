@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Manual pairing reaches machines on the local network over plain http (for example
-     http://192.168.1.9:3773), so cleartext is allowed. Connect links use https. -->
+<!-- Manual pairing reaches machines over plain http at whatever address the computer gives (for example
+     http://192.168.1.9:3773, a Tailscale 100.x address or a .local name). This file can list only exact
+     domains, not private IP ranges, so cleartext is allowed for every host. Connect links use https. -->
 <network-security-config>
     <base-config cleartextTrafficPermitted="true">
         <trust-anchors>

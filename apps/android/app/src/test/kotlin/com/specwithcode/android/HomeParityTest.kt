@@ -8,6 +8,7 @@ import com.specwithcode.android.ui.home.WeaveLayoutClass
 import com.specwithcode.android.ui.home.age
 import com.specwithcode.android.ui.home.overviewNote
 import com.specwithcode.android.ui.home.threadMachines
+import com.specwithcode.sync.statusLabel
 import com.specwithcode.sync.AppModel
 import com.specwithcode.sync.AppState
 import com.specwithcode.sync.CanonicalGroup
@@ -267,6 +268,22 @@ class HomeParityTest {
         val machines = state.threadMachines(project, listOf(thread("a", runsOn = "Build box"), thread("b")))
         assertEquals(listOf("Office Mac", "Travel laptop", "Build box"), machines.map { it.name })
         assertEquals(listOf(true, false, false), machines.map { it.online })
+    }
+
+    /** The iPhone's ProjectMachine carries the machine's status label; TalkBack reads it on each chip. */
+    @Test
+    fun machineChipsCarryTheStatusLabel() {
+        val project = ProjectSummary(
+            app, "App", machineLabel = "Office Mac", machineOnline = true,
+            members = listOf(ProjectMember(app, "Office Mac", true), ProjectMember(ProjectRef("travel", "app"), "Travel laptop", false)),
+        )
+        val state = AppState(machines = listOf(MachineSummary("office", "Office Mac", MachineStatus.Reconnecting), MachineSummary("travel", "Travel laptop", MachineStatus.Offline)))
+        val machines = state.threadMachines(project, listOf(thread("a", runsOn = "Build box")), now)
+        assertEquals(
+            listOf(state.machines[0].statusLabel(now), state.machines[1].statusLabel(now), "Offline"),
+            machines.map { it.statusLabel },
+        )
+        assertEquals("Reconnecting", machines[0].statusLabel)
     }
 
     @Test

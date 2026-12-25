@@ -192,8 +192,9 @@ class ConnectDevicesTest {
         val waiting = withTimeout(10_000) { connection.status.first { it.lastError is TransportException.AwaitingApproval && sleeps.size >= 2 } }
         assertEquals("BWQ35F", (waiting.lastError as TransportException.AwaitingApproval).code)
         assertTrue(waiting.state != MachineConnection.State.NEEDS_REPAIR)
-        assertEquals(5_000L, sleeps.first())
-        assertTrue(sleeps.all { it == 5_000L })
+        // Every 4 s, the iPhone's approvalRetry (it was 5 s here before).
+        assertEquals(4_000L, sleeps.first())
+        assertTrue(sleeps.all { it == 4_000L })
         connection.setActive(false)
         assertIs<TransportException.AwaitingApproval>(connection.status.value.lastError)
         assertEquals(MachineConnection.State.OFFLINE, connection.status.value.state)

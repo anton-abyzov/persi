@@ -181,6 +181,14 @@ const WITHHELD: &[&str] = &[
     "other_app",
     "shared_app_away",
 ];
+/// What the last try of an `observe` missed when it answers `no_frame`.
+const NO_FRAME_CAUSES: &[&str] = &[
+    "preparation",
+    "no_sample",
+    "context_changed",
+    "front_not_captured",
+    "changed_while_encoding",
+];
 /// Windows only: an administrator window in front, or the secure desktop.
 pub const WINDOWS_WITHHELD: &[&str] = &["elevated_front", "secure_desktop"];
 /// Act refusals the Windows helper adds.
@@ -2216,7 +2224,12 @@ fn held_list(v: Option<&Value>) -> bool {
 
 fn read_observe(v: &Rec, platform: Platform) -> bool {
     if v.contains_key("withheld") {
-        return withheld_reply(v, platform);
+        // `cause`: only for `no_frame`, what the last try missed.
+        return keys(v, &["id", "op", "withheld"], &["cause"])
+            && withheld_on(platform, v.get("withheld"))
+            && optional(v.get("cause"), |cause| {
+                string(v.get("withheld")) == Some("no_frame") && one_of(NO_FRAME_CAUSES, cause)
+            });
     }
     if !keys(
         v,

@@ -11,19 +11,49 @@ import {
   useThreadShells,
   useThreadShellsForProjectRefs,
 } from "../state/entities";
+import { HostIds } from "./threadRows";
 import { departedLinkSeats, projectExecutionScopes, logicalProjectThreads } from "./projectDomain";
 
 const NO_PROJECTS: readonly EnvironmentProject[] = [];
 
+interface ArchivedIndex {
+  readonly rows: readonly EnvironmentThreadShell[];
+  /** Where each thread stands in `rows`, by machine. */
+  readonly at: ReadonlyMap<string, ReadonlyMap<string, number>>;
+}
+const archivedIndexes = new WeakMap<readonly EnvironmentThreadShell[], ArchivedIndex>();
+
+/** Kept with the archive answer: only the live rows change between two merges. */
+function archivedIndex(archived: readonly EnvironmentThreadShell[]): ArchivedIndex {
+  const kept = archivedIndexes.get(archived);
+  if (kept) return kept;
+  const rows: EnvironmentThreadShell[] = [];
+  const at = new Map<string, Map<string, number>>();
+  for (const row of archived) {
+    let ids = at.get(row.environmentId);
+    if (!ids) at.set(row.environmentId, (ids = new Map()));
+    const place = ids.get(row.id);
+    if (place === undefined) ids.set(row.id, rows.push(row) - 1);
+    else rows[place] = row;
+  }
+  const index = { rows, at };
+  archivedIndexes.set(archived, index);
+  return index;
+}
+
 /** Archived rows first, live rows replacing them: a reopened thread shows its live state. */
-function mergeShells(
+export function mergeShells(
   archived: readonly EnvironmentThreadShell[],
   live: readonly EnvironmentThreadShell[],
 ): EnvironmentThreadShell[] {
-  const rows = new Map<string, EnvironmentThreadShell>();
-  for (const row of archived) rows.set(`${row.environmentId}:${row.id}`, row);
-  for (const row of live) rows.set(`${row.environmentId}:${row.id}`, row);
-  return [...rows.values()];
+  const { rows, at } = archivedIndex(archived);
+  const merged = rows.slice();
+  for (const row of live) {
+    const place = at.get(row.environmentId)?.get(row.id);
+    if (place === undefined) merged.push(row);
+    else merged[place] = row;
+  }
+  return merged;
 }
 
 const mergedShellsCache = new WeakMap<
@@ -92,8 +122,9 @@ export function ownProjectShells(
   shells: readonly EnvironmentThreadShell[],
   refs: readonly { readonly environmentId: string; readonly projectId: string }[],
 ): EnvironmentThreadShell[] {
-  const own = new Set(refs.map((ref) => `${ref.environmentId}:${ref.projectId}`));
-  return shells.filter((shell) => own.has(`${shell.environmentId}:${shell.projectId}`));
+  const own = new HostIds();
+  for (const ref of refs) own.add(ref.environmentId, ref.projectId);
+  return shells.filter((shell) => own.has(shell.environmentId, shell.projectId));
 }
 
 /**
@@ -146,12 +177,14 @@ export function useProjectThreadInventory(
   const projectLive = useThreadShellsForProjectRefs(projectRefs);
   const everyLive = useThreadShells(withEveryThread);
   // Narrow archived rows to this project before merging so we never build a full-host Map per project.
-  const projectShells = useMemo(() => {
-    const ownArchived =
-      archivedRows.length === 0 ? archivedRows : ownProjectShells(archivedRows, projectRefs);
-    if (ownArchived.length === 0) return projectLive;
-    return mergeShells(ownArchived, projectLive);
-  }, [archivedRows, projectLive, projectRefs]);
+  const ownArchived = useMemo(
+    () => (archivedRows.length === 0 ? archivedRows : ownProjectShells(archivedRows, projectRefs)),
+    [archivedRows, projectRefs],
+  );
+  const projectShells = useMemo(
+    () => (ownArchived.length === 0 ? projectLive : mergeShells(ownArchived, projectLive)),
+    [ownArchived, projectLive],
+  );
   const shells = useMemo(() => {
     if (!withEveryThread) return projectShells;
     if (archivedRows.length === 0) return everyLive;

@@ -250,25 +250,36 @@ export function limitHandoffTrigger(input: {
   readonly localStep: string | null;
   /** The usage window the threshold belongs to, so an idle thread moves once per window. */
   readonly windowKey: string;
-  /** The thread's track and whether it is out here; absent for a project without tracks. */
-  readonly track?: ThreadTrackState;
+  /**
+   * The thread's track and whether it is out here; absent for a project without
+   * tracks. Working it out is the costly part, so it is asked for last.
+   */
+  readonly track?: () => ThreadTrackState;
 }): LimitHandoffTrigger | null {
   const { thread, rule } = input;
-  const track = input.track ?? { kind: "none" };
-  if (track.kind === "held") return null;
   if (rule.providerLimitAction !== "switch") return null;
   if ((rule.providerLimitMachineTargets ?? []).length === 0) return null;
   if (input.localStep !== null && input.localStep !== "switch") return null;
-  if (track.kind === "track") {
-    if (!track.outHere) return null;
-  } else if (input.localStep === "switch" && rule.providerLimitTargetOrder === "same-machine-first")
-    return null;
-  const onTrack = track.kind === "track" ? { track } : {};
   if (thread.latestRunId === null || thread.activeRunId !== null) return null;
   // A question the next message answers, or one an earlier run left, holds
   // nothing; the sweep fills in that detail (a bare summary still holds).
   if (isBlockingRuntimeRequest(thread, thread.latestRunId) || thread.settledOverride === "settled")
     return null;
+  if (!input.stopped) {
+    if (!input.atThreshold || thread.status !== "completed") return null;
+    const endedMs =
+      thread.latestRunCompletedAt == null
+        ? Number.NaN
+        : DateTime.toEpochMillis(thread.latestRunCompletedAt);
+    if (!Number.isFinite(endedMs) || input.nowMs - endedMs > LIMIT_PREMOVE_RECENT_MS) return null;
+  }
+  const track = input.track?.() ?? { kind: "none" };
+  if (track.kind === "held") return null;
+  if (track.kind === "track") {
+    if (!track.outHere) return null;
+  } else if (input.localStep === "switch" && rule.providerLimitTargetOrder === "same-machine-first")
+    return null;
+  const onTrack = track.kind === "track" ? { track } : {};
   if (input.stopped)
     return {
       reason: "usage-limit",
@@ -276,12 +287,6 @@ export function limitHandoffTrigger(input: {
       key: `limit-handoff:${thread.id}:${thread.latestRunId}`,
       ...onTrack,
     };
-  if (!input.atThreshold || thread.status !== "completed") return null;
-  const endedMs =
-    thread.latestRunCompletedAt == null
-      ? Number.NaN
-      : DateTime.toEpochMillis(thread.latestRunCompletedAt);
-  if (!Number.isFinite(endedMs) || input.nowMs - endedMs > LIMIT_PREMOVE_RECENT_MS) return null;
   return {
     reason: "threshold",
     resume: false,

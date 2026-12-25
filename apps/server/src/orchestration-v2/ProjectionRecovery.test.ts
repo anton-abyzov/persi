@@ -217,6 +217,8 @@ it.effect("selects unfinished recovery work without reading settled thread histo
       new Set(yield* projections.getRecoveryThreadIds("runtime")),
       new Set([queued, archived, blocked, background, outboxOnly, requestOnly, held]),
     );
+    // Only a waiting (blocked) or a running (held) run can go stale.
+    assert.deepEqual(yield* projections.getRecoveryThreadIds("live-runs"), [blocked, held]);
     assert.deepEqual(yield* projections.getRecoveryThreadIds("delegated-completions"), [delivery]);
     assert.deepEqual(yield* projections.getRecoveryThreadIds("subagent-results"), []);
     const recoveryState = yield* projections.getRuntimeRecoveryProjection(queued);

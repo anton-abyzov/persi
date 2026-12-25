@@ -85,18 +85,22 @@ internal fun LiveEngine.rememberAide(entry: LiveEngine.MachineEntry) {
  * Takes the machine's settings from the current socket. `getConfig`, the settings stream and its
  * first snapshot can arrive out of order, so machine names and colours each keep their newest by
  * their own stamps. The first answer on a socket replaces what an earlier one or the last launch
- * left, except a newer colour of a machine it still names.
+ * left, except a newer colour of a machine it still names. The generation moves only when the
+ * settings change: the stream's first snapshot repeats the config's, and a call answered after
+ * it is no older.
  */
 internal fun LiveEngine.adoptSettings(entry: LiveEngine.MachineEntry, settings: com.specwithcode.wire.ServerSettings): com.specwithcode.wire.ServerSettings {
     val current = entry.settings
-    val nicknames = if (entry.settingsLive && current != null) {
-        MachineNickname.mergeEntries(listOf(current.machineNicknames, settings.machineNicknames))
+    val live = current?.takeIf { entry.settingsLive }
+    val nicknames = if (live != null) {
+        MachineNickname.mergeEntries(listOf(live.machineNicknames, settings.machineNicknames))
     } else {
         MachineNickname.keepingColors(current?.machineNicknames ?: entry.cachedNicknames ?: emptyMap(), settings.machineNicknames)
     }
+    val adopted = if (nicknames == settings.machineNicknames) settings else settings.copy(machineNicknames = nicknames)
     entry.settingsLive = true
-    entry.settingsGeneration += 1
-    return if (nicknames == settings.machineNicknames) settings else settings.copy(machineNicknames = nicknames)
+    if (adopted != live) entry.settingsGeneration += 1
+    return adopted
 }
 
 /** The machine was connected until now: remembers when, and its thread list. */

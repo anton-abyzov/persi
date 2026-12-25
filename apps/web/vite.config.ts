@@ -17,9 +17,11 @@ import {
 
 import { loadRepoEnv } from "../../scripts/lib/public-config";
 import { thirdPartyLicensesPlugin } from "../../scripts/lib/third-party-licenses";
+import { compiledComponentsCheck } from "./vite/compiledComponents";
 import { tailwindPlugins } from "./vite/tailwind";
 import { excalidrawAssetsPlugin } from "./vite/excalidrawAssets";
 import { localModulePreloadPlugin } from "./vite/localModulePreload";
+import { scopeFreeCallbacksPreset } from "./vite/scopeFreeCallbacks";
 import { studioModulePreloadDependencies } from "./scripts/studio-module-preload";
 
 const repoEnv = loadRepoEnv();
@@ -87,6 +89,7 @@ const unitTestProject = {
       "scripts/studio-module-preload.test.ts",
       "vite/excalidrawAssets.test.ts",
       "vite/localModulePreload.test.ts",
+      "vite/scopeFreeCallbacks.test.ts",
     ],
     // The web runtime suite exercises auth bootstrap, saved environments,
     // and websocket subscription lifecycles. Under the full monorepo test
@@ -170,6 +173,7 @@ const configuredAllowedHosts = (process.env.STUDIO_DEV_ALLOWED_HOSTS ?? "")
 const allowedHosts = [".ts.net", ...configuredAllowedHosts];
 
 export default defineConfig(() => {
+  const compiledComponents = compiledComponentsCheck();
   return {
     assetsInclude: ["**/*.wasm"],
     plugins: [
@@ -194,8 +198,12 @@ export default defineConfig(() => {
         // whereas the previous version of the plugin parsed all files with a .ts extension.
         // This is causing our packages/ directory to fail to parse, as they are not relative to the CWD.
         parserOpts: { plugins: ["typescript", "jsx"] },
-        presets: [reactCompilerPreset()],
+        presets: [
+          reactCompilerPreset({ logger: compiledComponents.logger }),
+          scopeFreeCallbacksPreset(),
+        ],
       }),
+      compiledComponents.plugin,
       tailwindPlugins(bundledDev),
       excalidrawAssetsPlugin(NodeURL.fileURLToPath(new URL(".", import.meta.url))),
       localModulePreloadPlugin(),

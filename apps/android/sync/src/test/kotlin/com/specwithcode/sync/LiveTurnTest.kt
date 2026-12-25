@@ -27,6 +27,7 @@ class FakeLiveChannel : LiveRelayChannel {
     var nextSeq = 0
     var cancels = 0
     var holdOpen = false
+    var endOnOpen: LiveDownlink.Ended? = null
     private var waiting: CompletableDeferred<Unit>? = null
 
     fun releaseOpen() {
@@ -40,6 +41,8 @@ class FakeLiveChannel : LiveRelayChannel {
         if (holdOpen) CompletableDeferred<Unit>().also { waiting = it }.await()
         failure?.let { throw it }
         deliver = onMessage
+        // The computer ends the session before the open has returned to the phone.
+        endOnOpen?.let { onMessage(it) }
         return LiveSessionInfo(sessionId = "live-1", secondsLeft = 900, nextSeq = nextSeq)
     }
 
@@ -111,6 +114,25 @@ class LiveTurnTest {
         assertEquals(down, WireJson.decodeFromString(downSerializer, WireJson.encodeToString(downSerializer, down)))
         assertEquals("""{"interrupted":{}}""", WireJson.encodeToString(LiveDownlink.serializer(), LiveDownlink.Interrupted))
         assertEquals(LiveDownlink.SpeechStarted, WireJson.decodeFromString(LiveDownlink.serializer(), """{"speechStarted":{}}"""))
+    }
+
+    /** An `ended` while the session opens closes the early microphone and fails the start; nothing runs on. */
+    @Test fun anEndWhileOpeningClosesTheMicrophoneAndFailsTheStart() = runTest {
+        val channel = FakeLiveChannel().apply { endOnOpen = LiveDownlink.Ended("spendLimit") }
+        val microphone = FakeMicrophone()
+        val playback = FakePlayback()
+        val turn = LiveTurn(RelayLiveTransport(channel), microphone, playback, now = { 0L })
+        turn.captureEarly = true
+        var ends = 0
+        turn.onEnd = { ends += 1 }
+        val failure = assertFailsWith<LiveUnavailableException> { turn.start(request) }
+        assertEquals(LiveUnavailable.SpendLimit, failure.reason)
+        assertFalse(turn.isRunning)
+        assertEquals(1, microphone.stops, "the microphone opened at the tap stays open")
+        assertEquals(0, ends, "the failed start is the only report")
+        // Nothing said afterwards reaches the closed session.
+        microphone.feed?.invoke(ShortArray(PcmFramer.SAMPLES_PER_FRAME * 2) { 3_000 })
+        assertTrue(channel.sent.none { it.isAudio() })
     }
 
     // RelayLiveTransport

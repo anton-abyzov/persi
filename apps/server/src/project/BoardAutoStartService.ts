@@ -15,7 +15,10 @@ import {
 } from "@specweave-studio/contracts";
 import { defaultWorkerModelSelection } from "@specweave-studio/shared/coordinatorDefault";
 import type { WorkerLaunchSelectionReason } from "@specweave-studio/shared/providerFallback";
-import { compareIncrementFolders } from "@specweave-studio/shared/specweaveIncrement";
+import {
+  compareIncrementFolders,
+  isIncrementExecutionAuthorized,
+} from "@specweave-studio/shared/specweaveIncrement";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -42,6 +45,7 @@ import {
 } from "./BoardAutoStartQueuedReasons.ts";
 import * as CoordinatorRole from "./CoordinatorRole.ts";
 import * as CoordinatorWakeGate from "./CoordinatorWakeGate.ts";
+import type { IncrementCopy } from "./IncrementCopies.ts";
 import * as ProjectAdmission from "./ProjectAdmission.ts";
 import {
   boardCopiesFor,
@@ -61,6 +65,8 @@ const DEFAULT_MAX_PROJECT_WORKERS = 2;
 const DEFAULT_MAX_LAUNCHES_PER_PROJECT_PER_TICK = 1;
 const INITIAL_BACKOFF_MS = 30_000;
 const MAX_BACKOFF_MS = 300_000;
+/** How late a sweep may see a change in a worktree copy nobody touched lately. */
+const QUIET_COPY_MS = 300_000;
 
 export class BoardAutoStartLaunchError extends Schema.TaggedError<BoardAutoStartLaunchError>()(
   "BoardAutoStartLaunchError",
@@ -212,16 +218,29 @@ export function selectAutoStartCandidates(
 }
 
 /**
- * The board's cards for a sweep. The list may show a worktree copy nobody
- * touched lately up to a minute late, so each card a worker could be launched
- * for is read again from its files: work that began a moment ago is not
- * started twice.
+ * What isAutoStartEligibleCard asks of a copy's metadata alone, so a sweep
+ * opens the spec, ledger and reviews only of increments that could start.
+ */
+const couldStart = (copy: IncrementCopy): boolean =>
+  copy.kind !== "remote" &&
+  copy.meta.status === "planned" &&
+  isIncrementExecutionAuthorized(copy.meta);
+
+/**
+ * The cards a sweep chooses from. The list may show a worktree copy nobody
+ * touched lately up to QUIET_COPY_MS late, so each card a worker could be
+ * launched for is read again from its files: work that began a moment ago is
+ * not started twice.
  */
 export async function readAutoStartCards(
   workspaceRoot: string,
   options: { readonly now: number; readonly cacheDir?: string },
 ): Promise<ReadonlyArray<ProjectBoardCard>> {
-  const { cards } = await readProjectBoard(workspaceRoot, { ...options, doneLimit: 1 });
+  const { cards } = await readProjectBoard(workspaceRoot, {
+    ...options,
+    quietForMs: QUIET_COPY_MS,
+    only: couldStart,
+  });
   const candidates = selectAutoStartCandidates(cards);
   if (candidates.length === 0) return cards;
   const copies = await boardCopiesFor(workspaceRoot, options);

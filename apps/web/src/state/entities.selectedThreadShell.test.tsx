@@ -7,6 +7,7 @@ import type { ScopedThreadRef } from "@specweave-studio/contracts";
 const state = vi.hoisted(() => ({ live: null as EnvironmentThreadShell | null }));
 vi.mock("@effect/atom-react", () => ({ useAtomValue: () => state.live }));
 vi.mock("../rpc/atomRegistry", () => ({ appAtomRegistry: {} }));
+vi.mock("./presentation", () => ({ environmentFacts: {} }));
 vi.mock("./projects", () => ({ environmentProjects: {} }));
 vi.mock("./server", () => ({ environmentServerConfigsAtom: {} }));
 vi.mock("./shell", () => ({

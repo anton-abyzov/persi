@@ -304,7 +304,7 @@ export const ProjectCreateToolOptions = Schema.Struct({
   machine: Schema.optional(
     TrimmedNonEmptyString.check(Schema.isMaxLength(80)).annotate({
       description:
-        "The machine to create the project on: a fleet id or label from studio_machine_list, or 'local'. Omit for this machine. The project then lives on that machine only.",
+        "The machine to create the project on: a fleet id or label from studio_machine_list, or 'local'. Omit for this machine. Its folder and Git are on that machine.",
     }),
   ),
   parentPath: Schema.optional(
@@ -329,8 +329,31 @@ export const ProjectCreateToolOptions = Schema.Struct({
         "Publish a private GitHub repository after the first commit, with that machine's GitHub sign-in. A failed publish keeps the project; the result says why.",
     }),
   ),
+  separate: Schema.optional(
+    Schema.Boolean.annotate({
+      description:
+        "With machine and workspaceRoot: true keeps the project there on its own. By default it is linked to the one project here of the same repository.",
+    }),
+  ),
 });
 export type ProjectCreateToolOptions = typeof ProjectCreateToolOptions.Type;
+
+/** Projects on the owner's other machines that hold the same repository, at the same place in it. */
+export const ProjectCopiesElsewhere = Schema.Struct({
+  copies: Schema.Array(
+    Schema.Struct({
+      machine: Schema.String,
+      projectId: ProjectId,
+      title: Schema.String,
+      workspaceRoot: Schema.String,
+      /** It already belongs to a project that spans machines. */
+      shared: Schema.Boolean,
+    }),
+  ),
+  /** Machines that could not be asked, by name. */
+  notChecked: Schema.Array(Schema.String),
+});
+export type ProjectCopiesElsewhere = typeof ProjectCopiesElsewhere.Type;
 
 /** How publishing went: pushed, or only the remote added (no first commit to push). */
 export const ProjectCreatePublished = Schema.Literals(["published", "remote_added"]);
@@ -357,6 +380,28 @@ export const ProjectCreateToolResultFields = {
   ),
   next: Schema.optional(
     Schema.String.annotate({ description: "How to start work in the project. Follow it." }),
+  ),
+  linked: Schema.optional(
+    Schema.Boolean.annotate({
+      description:
+        "With machine: true when the project there is linked to the one here, so it is listed once with both machines; false when it was left on its own.",
+    }),
+  ),
+  linkedTo: Schema.optional(
+    ProjectId.annotate({ description: "The project here it was linked to." }),
+  ),
+  separate: Schema.optional(
+    Schema.Boolean.annotate({ description: "True when it was kept on its own as asked." }),
+  ),
+  copiesElsewhere: Schema.optional(
+    ProjectCopiesElsewhere.annotate({
+      description: "Other machines' projects of the same repository. Nothing was linked.",
+    }),
+  ),
+  linkHint: Schema.optional(
+    Schema.String.annotate({
+      description: "The call that links the copies, when the user wants them as one project.",
+    }),
   ),
 } as const;
 

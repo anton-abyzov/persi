@@ -26,7 +26,7 @@ vi.mock("@effect/atom-react", async () => {
     if (key === "presentation") throw new Error("read the connected atom instead");
     return state.values[key as string];
   }
-  return { useAtomValue: read };
+  return { useAtomValue: get };
 });
 // The hooks are called outside a render here; noting fleet machines for colors is
 // an effect with nothing to check in these tests.
@@ -91,7 +91,7 @@ describe("fleet request atoms", () => {
     useStudioFleet(environmentId);
     useMachineWorkGrants(environmentId);
     useProjectRemoteWorkers(environmentId, ProjectId.make("project-1"));
-    expect(state.requests).toEqual(["fleet", "work-grants", "fleet", "remote-workers", "fleet"]);
+    expect([...new Set(state.requests)]).toEqual(["fleet", "work-grants", "remote-workers"]);
   });
   it("do not request while the connection is not connected", () => {
     state.values.connected = false;

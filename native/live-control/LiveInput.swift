@@ -2387,6 +2387,7 @@ final class LiveInput {
       let ax = AgentAX(budget: 0.35)
       let owner = AXUIElementCreateApplication(pid)
       let window: AXUIElement
+      let focused = ax.element(owner, kAXFocusedWindowAttribute) ?? ax.element(owner, kAXMainWindowAttribute)
       if let title = target.title {
         let wanted = title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let named = Self.movableWindows(owner, pid: pid, ax).filter {
@@ -2395,16 +2396,17 @@ final class LiveInput {
         guard named.count == 1 else { return ("refused", "layout_windows") }
         window = named[0]
       } else {
-        guard let main = ax.element(owner, kAXFocusedWindowAttribute) ?? ax.element(owner, kAXMainWindowAttribute)
-        else { return ("refused", "layout_windows") }
-        window = main
+        guard let focused else { return ("refused", "layout_windows") }
+        window = focused
       }
+      // A window named by its title can be behind another one with the same frame.
+      let behind = focused.map { CFEqual($0, window) } != true
       guard AgentAX.pid(window) == pid, ax.string(window, kAXSubroleAttribute) == kAXStandardWindowSubrole,
             ax.bool(window, kAXMinimizedAttribute) != true, ax.bool(window, "AXFullScreen") != true,
             ax.bool(window, kAXModalAttribute) != true, ax.settable(window, kAXSizeAttribute),
             ax.settable(window, kAXPositionAttribute), let frame = ax.frame(window), !frame.isEmpty,
             // The source window is on the observed display, as `arrange` requires.
-            observed.contains(frame), let id = LiveElements.windowID(pid: pid, frame: frame),
+            observed.contains(frame), let id = LiveElements.windowID(pid: pid, frame: frame, behind: behind),
             used.insert(id).inserted else { return ("refused", "layout_windows") }
       guard let current = AgentWindowSlots.display(.same, current: frames.firstIndex { $0.contains(frame) } ?? -1,
                                                    displays: frames),
@@ -2437,16 +2439,15 @@ final class LiveInput {
       guard !target.app.isTerminated, AgentAX.pid(target.window) == pid else { why = "app"; return nil }
       let ax = AgentAX(budget: 0.22)
       var frame: CGRect?
-      var seen: UInt32?
+      // The id was bound once above. Between two writes this window may cover another of its app.
       let lookup = { () -> UInt32? in
         frame = ax.frame(target.window)
-        seen = frame.flatMap { LiveElements.windowID(pid: pid, frame: $0) }
-        return seen
+        return frame.flatMap { LiveElements.windowStill(target.id, pid: pid, frame: $0) ? target.id : nil }
       }
       let matches = settling ? AgentLayout.sameWindow(target.id, live: control, lookup: lookup) : lookup() == target.id
       guard matches else {
         let size = frame.map { "\(Int($0.width))x\(Int($0.height))" } ?? "none"
-        why = seen == nil ? "window_unlisted ax=\(size) settling=\(settling)" : "window_other ax=\(size)"
+        why = "window_unlisted ax=\(size) settling=\(settling)"
         return nil
       }
       guard ax.bool(target.window, kAXMinimizedAttribute) != true,

@@ -924,7 +924,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   Layer.effectDiscard(LaunchedWorkerWake.start),
   // Tells a thread when its command was ended for passing the agent memory limit,
   // and stops programs that idle or finished threads left running.
-  Layer.effectDiscard(AgentProcessWatchers.start),
+  Layer.effectDiscard(AgentProcessWatchers.start).pipe(Layer.provide(ProjectionStoreV2.layer)),
   // Starts the background checks of whether iOS Simulators and Xcode builds run here, which machines report to each other.
   Layer.effectDiscard(
     Effect.map(HostProcessPlatform, (platform) => {

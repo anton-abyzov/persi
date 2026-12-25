@@ -46,7 +46,20 @@ data class RootPlace(val root: ChatTarget, val threadOnTop: ThreadRef? = null) {
  * What the wide layout shows: the column with the coordinator, the screen beside it, or both.
  * [Detail] is the column hidden, beside a coordinator or not ([RootRouter.sidebarCollapsed]).
  */
-enum class WidePanes { Both, Column, Detail }
+enum class WidePanes {
+    Both, Column, Detail;
+
+    companion object {
+        /**
+         * The panes menu's choices, as the iPhone's `PaneSwitch`: the detail is "Threads" when the
+         * screen beside the column lists the coordinator's threads, else "Thread".
+         */
+        fun labels(threadsBeside: Boolean): List<Pair<WidePanes, String>> {
+            val detail = if (threadsBeside) "Threads" else "Thread"
+            return listOf(Column to "Coordinator only", Both to "Coordinator and ${detail.lowercase()}", Detail to "$detail only")
+        }
+    }
+}
 
 /** Where a switcher tap leads once its choice is kept. */
 sealed interface SwitcherNav {
@@ -96,10 +109,20 @@ class RootRouter(
     var landingPending by mutableStateOf(live)
         private set
 
-    /** A request for one chat's composer to take focus, after "New chat", and when it was made. */
-    data class FocusRequest(val target: ChatTarget, val madeAtMillis: Long)
+    /**
+     * Home's drawer is open or opening. Opened while the cold start waits, the person is choosing
+     * something else: the saved chat is not restored over it, as the iPhone's `applyRestore`.
+     */
+    var homeDrawerOpen by mutableStateOf(false)
 
-    /** The chat whose composer may take focus once, after "New chat". Never set by a plain open. */
+    /** A request for one chat's composer to take focus, why ("New chat", a thread's "Thread in …" line), and when it was made. */
+    data class FocusRequest(
+        val target: ChatTarget,
+        val madeAtMillis: Long,
+        val reason: com.specwithcode.android.ui.chat.ComposerFocusReason = com.specwithcode.android.ui.chat.ComposerFocusReason.NewChat,
+    )
+
+    /** The chat whose composer may take focus once, after "New chat" or a thread's line. Never set by a plain open. */
     var pendingFocus by mutableStateOf<FocusRequest?>(null)
         private set
 
@@ -235,8 +258,28 @@ class RootRouter(
         return com.specwithcode.android.ui.chat.ComposerFocusPolicy.isFresh(request.madeAtMillis, clock())
     }
 
+    /** Why [target]'s composer is asked to take focus; null when it is not. */
+    fun focusReason(target: ChatTarget): com.specwithcode.android.ui.chat.ComposerFocusReason? =
+        pendingFocus?.takeIf { it.target == target }?.reason
+
+    /**
+     * A thread's "Thread in …" line went back to its [coordinator]. Its composer is only asked:
+     * without a hardware keyboard the chat declines, as on the iPhone.
+     */
+    fun coordinatorLineOpened(coordinator: ChatTarget) {
+        pendingFocus = FocusRequest(coordinator, clock(), com.specwithcode.android.ui.chat.ComposerFocusReason.ThreadLine)
+    }
+
     fun focusTaken(target: ChatTarget) {
         if (pendingFocus?.target == target) pendingFocus = null
+    }
+
+    /**
+     * The drawer opened over the chat, or the person went to another screen: navigation is for
+     * reading, so no focus still on its way outlives it, as the iPhone's `dismissKeyboards`.
+     */
+    fun dismissFocusRequest() {
+        pendingFocus = null
     }
 
     /**
@@ -246,6 +289,13 @@ class RootRouter(
      */
     fun coldStart(state: AppState, onHomeOnly: Boolean, exists: (ThreadRef) -> Boolean? = { PersiRouting.threadExists(it, state, null) }): LandingStep {
         if (!landingPending) return LandingStep.Stay
+        // The drawer opened during the wait: nothing lands over it, and the saved place stays on
+        // the phone for the next launch, as PersiRouting.restoreStep keeps it.
+        if (homeDrawerOpen) {
+            landingPending = false
+            pendingRestore = null
+            return LandingStep.Stay
+        }
         if (!onHomeOnly) {
             landingPending = false
             pendingRestore = null

@@ -1,14 +1,13 @@
 import type { StudioFleetSnapshot } from "@specweave-studio/contracts/studioFleet";
 import { useMemo } from "react";
 
-import type { EnvironmentId } from "@specweave-studio/contracts";
 import { useSameComputerAccounts } from "../../cloud/accountSwitcherSiblings";
 import {
   useEnvironments,
   usePrimaryEnvironmentId,
   useRelayEnvironmentDiscovery,
 } from "../../state/environments";
-import { useStudioFleet } from "../../studio/fleet";
+import { usePrimaryFleetSnapshot } from "../../studio/fleet";
 import {
   type ConnectListedMachine,
   rejoinedMachineOf,
@@ -55,7 +54,7 @@ function useOldRecordInput(
   fleet: StudioFleetSnapshot | null,
   primaryEnvironmentId: string | null,
 ): Parameters<typeof replacedMachineRecords>[0] {
-  const { environments } = useEnvironments();
+  const { environments } = useEnvironments({ providers: false });
   const discovery = useRelayEnvironmentDiscovery();
   const sameComputerAccounts = useSameComputerAccounts();
   return useMemo(() => {
@@ -89,10 +88,8 @@ function useOldRecordInput(
  */
 export function useRetiredMachineRecords(): ReadonlyMap<string, string> {
   const primaryEnvironmentId = usePrimaryEnvironmentId();
-  // The fleet atom needs an id; one that matches no environment reads as no fleet.
-  const fleet = useStudioFleet(primaryEnvironmentId ?? ("" as EnvironmentId));
   return useReplacedMachineRecords(
-    primaryEnvironmentId === null ? null : fleet.snapshot,
+    usePrimaryFleetSnapshot(primaryEnvironmentId),
     primaryEnvironmentId,
   );
 }

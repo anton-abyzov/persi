@@ -34,6 +34,27 @@ class VoiceSessionStateTest {
         assertEquals("No words were heard.", state.problem)
     }
 
+    /**
+     * A stopped turn's run still works when the next turn's words go: they queue behind it. That
+     * run neither ends the new wait nor, once it ends, lets the turn stop before its own answer.
+     */
+    @Test fun anEarlierRunStillWorkingDoesNotEndTheWaitOfQueuedWords() {
+        val state = VoiceSessionState()
+        state.apply(chat(running = true, replyId = "a1", reply = "Earlier"), speaks = true)
+        state.willSend("And the tests?")
+        // The earlier run works on; the new words wait in the queue behind it.
+        state.apply(chat(running = true, replyId = "a1", reply = "Earlier").copy(hasQueued = true), speaks = true)
+        assertTrue(state.awaitingRun, "the earlier run ended the wait")
+        // The earlier run ends before the queued one starts.
+        state.apply(chat(replyId = "a1", reply = "Earlier").copy(hasQueued = true), speaks = true)
+        assertTrue(state.awaitingRun, "the wait ended between the runs")
+        assertEquals(VoicePhase.Thinking, state.phase)
+        // The queued words run now, and their answer is read.
+        state.apply(chat(running = true, replyId = "a1", reply = "Earlier"), speaks = true)
+        assertEquals(false, state.awaitingRun)
+        assertEquals(Effect.Speak("The tests pass.", "a2"), state.apply(chat(replyId = "a2", reply = "The tests pass."), speaks = true))
+    }
+
     @Test fun anOldReplyIsNeverSpoken() {
         val state = VoiceSessionState()
         assertNull(state.apply(chat(replyId = "a1", reply = "Earlier answer"), speaks = true))
@@ -110,6 +131,21 @@ class VoiceSessionStateTest {
         assertEquals("M5 is offline, so the message wasn't sent.", state.problem)
         state.willSend("Hi again")
         assertNull(state.problem)
+    }
+
+    /**
+     * After a refusal or the timeout notice, a stale picture of another run's reply still being
+     * written does not bring Thinking back: the turn no longer waits on anything.
+     */
+    @Test fun aStalePictureAfterARefusalOrTimeoutDoesNotBringThinkingBack() {
+        for (end in listOf("failed", "timedOut")) {
+            val state = VoiceSessionState()
+            state.apply(chat(running = true, replyId = "w", reply = "The build").copy(replyStreaming = true), speaks = true)
+            state.willSend("Hi")
+            if (end == "failed") state.failed("M5 is offline, so the message wasn't sent.") else state.timedOut("No answer yet.")
+            state.apply(chat(replyId = "w", reply = "The build is").copy(replyStreaming = true, synchronized = false), speaks = true)
+            assertEquals(VoicePhase.Ready, state.phase, "after $end")
+        }
     }
 
     @Test fun speakingAgainInterruptsSpeech() {

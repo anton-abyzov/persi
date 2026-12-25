@@ -103,10 +103,7 @@ function listItemFromShell(
 
 /** The authoritative catalog includes archive snapshots, never the bounded worker follower store. */
 export const listProjectThreadInventory = (options: {
-  readonly threadManagement: Pick<
-    ThreadManagementServiceShape,
-    "listProjectThreads" | "getShellSnapshot"
-  >;
+  readonly threadManagement: Pick<ThreadManagementServiceShape, "getShellSnapshot">;
   readonly projectId: ProjectId;
   readonly currentThreadId: ThreadId | null;
   readonly input: OrchestratorMcpThreadListInput;
@@ -115,18 +112,10 @@ export const listProjectThreadInventory = (options: {
 }) =>
   Effect.gen(function* () {
     const { threadManagement, projectId, currentThreadId, input } = options;
-    const active = yield* threadManagement.listProjectThreads({
-      projectId,
-      includeSubagents: input.includeSubagents !== false,
-    });
-    const archived = input.includeArchived
-      ? (yield* threadManagement.getShellSnapshot({ location: "archive" })).threads
-      : [];
+    const { threads, archivedThreads } = yield* threadManagement.getShellSnapshot({ maxAgeMs: 0 });
     const statuses = input.statuses === undefined ? null : new Set(input.statuses);
     const titleContains = input.titleContains?.toLocaleLowerCase();
-    // Concurrent archive/unarchive can put a shell in both snapshots. Preserve one identity.
-    const shells = new Map([...active, ...archived].map((thread) => [thread.id, thread]));
-    const filtered = [...shells.values()]
+    const filtered = [...threads, ...(input.includeArchived ? archivedThreads : [])]
       .filter((thread) => thread.projectId === projectId && thread.deletedAt === null)
       .filter(
         (thread) =>

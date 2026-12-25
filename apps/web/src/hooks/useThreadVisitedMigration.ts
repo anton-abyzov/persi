@@ -11,6 +11,8 @@ import { useUiStateStore } from "../uiStateStore";
 // so repeats across page loads are harmless — this only avoids re-dispatching
 // within a session.
 const migratedThreadKeys = new Set<string>();
+/** Shells looked at already. A thread that changes comes with a new one. */
+const seenShells = new WeakSet<object>();
 
 /**
  * One-way migration of the browser-local visited watermarks into servers with
@@ -24,6 +26,8 @@ export function useThreadVisitedMigration(): void {
   const visitThreadMutation = useAtomCommand(threadEnvironment.visit, { reportFailure: false });
   useEffect(() => {
     for (const thread of threads) {
+      if (seenShells.has(thread)) continue;
+      seenShells.add(thread);
       // Field absent → the environment's server has no visited tracking; keep
       // the local value in play and reconsider if the server upgrades.
       if (thread.lastVisitedAt === undefined) continue;

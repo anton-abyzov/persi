@@ -6,13 +6,16 @@ import {
   type ModelState,
 } from "../../chat/ModelStateTag";
 import { isProviderDriverKind, ProviderDriverKind } from "@specweave-studio/contracts";
-import { useMemo, useState } from "react";
+import { useAtomValue } from "@effect/atom-react";
+import { useState } from "react";
 import { cn } from "~/lib/utils";
+import type { ProviderInstanceEntry, ProviderLabel } from "../../../providerInstances";
 import {
-  deriveProviderEntriesByEnvironment,
-  type ProviderInstanceEntry,
-} from "../../../providerInstances";
-import { useServerConfigs } from "../../../state/entities";
+  machineLabelsAtom,
+  providerEntriesAtom,
+  providerLabelsAtom,
+} from "../../../state/providerLabels";
+import type { Atom } from "effect/reactivity";
 import { modelLabel, providerShortLabel } from "../../../studio/shellModel";
 import {
   ProviderInstanceIcon,
@@ -22,29 +25,27 @@ import { useRowModelFit } from "./rowModelFit";
 import { Tip } from "./Tip";
 import { GitHubCopilotIcon } from "../../GitHubCopilotIcon";
 
-const EMPTY_ENTRIES: ReadonlyMap<string, ProviderInstanceEntry> = new Map();
-
 /** Provider instances per host; an instance id only means something on its own host. */
 export function useProviderEntriesByEnvironment(): ReadonlyMap<
   string,
-  ReadonlyMap<string, ProviderInstanceEntry>
+  ReadonlyMap<string, ProviderLabel>
 > {
-  const configs = useServerConfigs();
-  return useMemo(
-    () =>
-      deriveProviderEntriesByEnvironment(
-        [...configs].map(
-          ([environmentId, config]) => [environmentId, config.providers, config.settings] as const,
-        ),
-      ),
-    [configs],
-  );
+  return useAtomValue(providerLabelsAtom);
 }
 
+/** What names one machine's providers; with `status`, also their live state. */
+export function useProviderEntries(environmentId: string): ReadonlyMap<string, ProviderLabel>;
 export function useProviderEntries(
   environmentId: string,
-): ReadonlyMap<string, ProviderInstanceEntry> {
-  return useProviderEntriesByEnvironment().get(environmentId) ?? EMPTY_ENTRIES;
+  options: { readonly status: true },
+): ReadonlyMap<string, ProviderInstanceEntry>;
+export function useProviderEntries(
+  environmentId: string,
+  options?: { readonly status: true },
+): ReadonlyMap<string, ProviderLabel> {
+  const source: Atom.Atom<ReadonlyMap<string, ProviderLabel>> =
+    options === undefined ? machineLabelsAtom(environmentId) : providerEntriesAtom(environmentId);
+  return useAtomValue(source);
 }
 
 // A host that has not answered yet still gets the right mark for a built-in instance.
@@ -73,7 +74,7 @@ function guessDriver(instanceId: string): {
 
 /** The provider's mark alone, for rows too narrow to carry the words beside it. */
 export function ModelBadgeMark(props: {
-  entry: ProviderInstanceEntry | null;
+  entry: ProviderLabel | null;
   instanceId: string;
   provider: string;
 }) {
@@ -113,7 +114,7 @@ export function ModelBadgeMark(props: {
  * through Copilot never reads as a native Claude Code thread.
  */
 export function ModelBadge(props: {
-  entry: ProviderInstanceEntry | null;
+  entry: ProviderLabel | null;
   instanceId: string;
   model: string;
   /** `row` sits in a list line; `chip` is a bordered control-sized label. */
@@ -206,7 +207,7 @@ export function ModelBadge(props: {
  * A lone connection (one Gemini CLI registry agent) adds nothing to "Gemini · …".
  */
 export function modelConnection(
-  entries: ReadonlyMap<string, ProviderInstanceEntry>,
+  entries: ReadonlyMap<string, ProviderLabel>,
   instanceId: string,
 ): string | null {
   const entry = entries.get(instanceId);
@@ -221,13 +222,10 @@ export function modelConnection(
 }
 
 // Every row asks with the same map, so its providers are counted once per map.
-const providerCounts = new WeakMap<
-  ReadonlyMap<string, ProviderInstanceEntry>,
-  Map<string, number>
->();
+const providerCounts = new WeakMap<ReadonlyMap<string, ProviderLabel>, Map<string, number>>();
 
 function enabledByProvider(
-  entries: ReadonlyMap<string, ProviderInstanceEntry>,
+  entries: ReadonlyMap<string, ProviderLabel>,
 ): ReadonlyMap<string, number> {
   let counts = providerCounts.get(entries);
   if (!counts) {
@@ -245,7 +243,7 @@ function enabledByProvider(
 /** Shared shell identity: works in unopened rows without loading transcripts. */
 export function ThreadModelBadge(props: {
   thread: Pick<OrchestrationV2ThreadShell, "modelSelection" | "modelIdentity">;
-  entries: ReadonlyMap<string, ProviderInstanceEntry>;
+  entries: ReadonlyMap<string, ProviderLabel>;
   variant?: "row" | "chip";
   focusable?: boolean;
   /** The thread header's chip: it may trim, then leave out, the model's name. */

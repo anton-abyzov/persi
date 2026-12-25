@@ -1,50 +1,91 @@
-import { useMemo } from "react";
+import type { EnvironmentId } from "@specweave-studio/contracts";
 
-import { useClientSettings } from "../../hooks/useSettings";
+import { getClientSettingsSnapshot, useClientSettings } from "../../hooks/useSettings";
+import { selectProjectGroupingSettings, type ProjectGroupingSettings } from "../../logicalProject";
 import {
-  isDesktopLocalConnectionTarget,
-  isWslConnectionTarget,
-} from "../../connection/desktopLocal";
-import { selectProjectGroupingSettings } from "../../logicalProject";
-import { buildSidebarProjectSnapshots } from "../../sidebarProjectGrouping";
-import { useEnvironments, usePrimaryEnvironmentId } from "../../state/environments";
-import { useProjects } from "../../state/entities";
-import { useMachineNicknames } from "../../studio/machineNickname";
+  buildSidebarProjectSnapshots,
+  type SidebarProjectSnapshot,
+} from "../../sidebarProjectGrouping";
+import {
+  readMachinePlaces,
+  readPrimaryEnvironmentId,
+  useMachinePlaces,
+  usePrimaryEnvironmentId,
+  type MachinePlace,
+} from "../../state/environments";
+import { readProjects, useProjects } from "../../state/entities";
+import {
+  readMachineNameSources,
+  shownMachineName,
+  useMachineNameSources,
+  type MachineNameSources,
+} from "../../studio/machineNickname";
+
+type ProjectGroups = ReadonlyArray<SidebarProjectSnapshot>;
+
+let latest: { readonly inputs: ReadonlyArray<unknown>; readonly groups: ProjectGroups } | null =
+  null;
+
+/**
+ * The groups for these inputs, built once for every reader: about 30 components read the
+ * same list, and each used to build its own. Every input keeps its identity while its
+ * content does, so one kept result is enough.
+ */
+function projectGroupsOf(
+  projects: ReturnType<typeof useProjects>,
+  names: MachineNameSources,
+  settings: ProjectGroupingSettings,
+  primaryEnvironmentId: EnvironmentId | null,
+  machines: ReadonlyArray<MachinePlace>,
+): ProjectGroups {
+  const inputs = [
+    projects,
+    names,
+    settings.sidebarProjectGroupingMode,
+    settings.sidebarProjectGroupingOverrides,
+    primaryEnvironmentId,
+    machines,
+  ];
+  if (latest !== null && inputs.every((input, index) => input === latest!.inputs[index])) {
+    return latest.groups;
+  }
+  const byId = new Map(machines.map((machine) => [machine.environmentId, machine]));
+  const groups = buildSidebarProjectSnapshots({
+    projects,
+    settings,
+    primaryEnvironmentId,
+    resolveEnvironmentLabel: (id) => {
+      const machine = byId.get(id);
+      return machine === undefined ? null : shownMachineName(names, id, machine.label);
+    },
+    isDesktopLocalEnvironment: (id) => byId.get(id)?.desktopLocal === true,
+    isWslEnvironment: (id) => byId.get(id)?.wsl === true,
+  }).sort((a, b) => a.displayName.localeCompare(b.displayName));
+  latest = { inputs, groups };
+  return groups;
+}
 
 /**
  * Settings uses the same logical projects as the sidebar, sorted by display name.
  * Each member names its machine by the short name the person gave it ("M4"), so
  * every list built from these groups names machines the same way.
  */
-export function useSettingsProjectGroups() {
+export function useSettingsProjectGroups(): ProjectGroups {
   const projects = useProjects();
-  const nickname = useMachineNicknames();
+  const names = useMachineNameSources();
   const settings = useClientSettings(selectProjectGroupingSettings);
   const primaryEnvironmentId = usePrimaryEnvironmentId();
-  const { environments } = useEnvironments();
-  return useMemo(() => {
-    const labels = new Map(environments.map((entry) => [entry.environmentId, entry.label]));
-    // A sandbox on this device (desktop-local, WSL) is a copy here, not another machine.
-    const desktopLocal = new Set(
-      environments
-        .filter((entry) => entry.entry && isDesktopLocalConnectionTarget(entry.entry.target))
-        .map((entry) => entry.environmentId),
-    );
-    const wsl = new Set(
-      environments
-        .filter((entry) => entry.entry && isWslConnectionTarget(entry.entry.target))
-        .map((entry) => entry.environmentId),
-    );
-    return buildSidebarProjectSnapshots({
-      projects,
-      settings,
-      primaryEnvironmentId,
-      resolveEnvironmentLabel: (id) => {
-        const label = labels.get(id);
-        return label === undefined ? null : nickname(id, label);
-      },
-      isDesktopLocalEnvironment: (id) => desktopLocal.has(id),
-      isWslEnvironment: (id) => wsl.has(id),
-    }).sort((a, b) => a.displayName.localeCompare(b.displayName));
-  }, [environments, nickname, primaryEnvironmentId, projects, settings]);
+  const machines = useMachinePlaces();
+  return projectGroupsOf(projects, names, settings, primaryEnvironmentId, machines);
+}
+
+/** The groups as they are now, for code that runs on a click and need not render with them. */
+export function readSettingsProjectGroups(): ProjectGroups {
+  return projectGroupsOf(
+    readProjects(),
+    readMachineNameSources(),
+    selectProjectGroupingSettings(getClientSettingsSnapshot()),
+    readPrimaryEnvironmentId(),
+    readMachinePlaces(),
+  );
 }

@@ -73,6 +73,21 @@ export function providerStatusesPatch(
   };
 }
 
+/**
+ * Providers whose change keeps catalogs `current` never got. A client drops a
+ * provider it cannot read, and the change that makes it readable again still
+ * leaves out every catalog the server sent before.
+ */
+export function providersMissingCatalogs(
+  current: readonly ServerProvider[],
+  patch: ServerConfigProviderStatusesPatchedPayload,
+): readonly ProviderInstanceId[] {
+  const held = new Set(current.map((provider) => provider.instanceId));
+  return patch.changed.flatMap(({ provider: { instanceId }, kept }) =>
+    kept.length > 0 && !held.has(instanceId) ? [instanceId] : [],
+  );
+}
+
 /** The whole list `patch` stands for, on the list it was made against. */
 export function applyProviderStatusesPatch(
   current: readonly ServerProvider[],

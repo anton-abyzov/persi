@@ -15,9 +15,11 @@ import {
   type SubagentExecutionStatus,
 } from "@specweave-studio/client-runtime/state/models";
 import {
+  NO_THREAD_DELEGATION,
   threadDelegationState,
   type ThreadDelegationState,
 } from "@specweave-studio/client-runtime/state/thread-delegation";
+import { threadKeyOf } from "@specweave-studio/client-runtime/state/thread-status-engine";
 import type {
   OrchestrationV2PendingBackgroundTask,
   OrchestrationV2Subagent,
@@ -77,15 +79,19 @@ export function subagentHostThread<T extends LineageShell>(
 /**
  * One machine's shells by id, and its subagents by parent. Every listed thread
  * asks about the same list, and an update replaces the list instead of changing
- * it, so the index is built once per list, not once per thread.
+ * it, so the index is built once per list for every machine, not once per thread.
  */
 interface LineageIndex<T> {
   readonly parents: ReadonlyMap<string, T>;
   readonly children: ReadonlyMap<string, readonly T[]>;
 }
+const NO_LINEAGE: LineageIndex<never> = {
+  parents: new Map<string, never>(),
+  children: new Map<string, never[]>(),
+};
 const lineageIndexes = new WeakMap<
   readonly unknown[],
-  WeakMap<ReadonlySet<string>, Map<string, LineageIndex<unknown>>>
+  WeakMap<ReadonlySet<string>, ReadonlyMap<string, LineageIndex<unknown>>>
 >();
 function lineageIndex<T extends LineageShell & Pick<EnvironmentThreadShell, "deletedAt">>(
   shells: readonly T[],
@@ -94,32 +100,54 @@ function lineageIndex<T extends LineageShell & Pick<EnvironmentThreadShell, "del
 ): LineageIndex<T> {
   let byCoordinators = lineageIndexes.get(shells);
   if (!byCoordinators) lineageIndexes.set(shells, (byCoordinators = new WeakMap()));
-  let byEnvironment = byCoordinators.get(coordinatorIds);
-  if (!byEnvironment) byCoordinators.set(coordinatorIds, (byEnvironment = new Map()));
-  let index = byEnvironment.get(environmentId) as LineageIndex<T> | undefined;
-  if (!index) {
-    const children = new Map<string, T[]>();
-    for (const shell of shells) {
-      if (shell.environmentId !== environmentId) continue;
-      if (shell.deletedAt !== null || !isNestedSubagentThread(shell, coordinatorIds)) continue;
-      const key = shell.lineage.parentThreadId!;
-      const list = children.get(key);
-      if (list) list.push(shell);
-      else children.set(key, [shell]);
-    }
-    // Only retain shells that actually parent a nested subagent rather than indexing every host thread.
-    const parents = new Map<string, T>();
-    if (children.size > 0) {
-      for (const shell of shells) {
-        if (shell.environmentId !== environmentId) continue;
-        const id = String(shell.id);
-        if (children.has(id)) parents.set(id, shell);
-      }
-    }
-    index = { parents, children };
-    byEnvironment.set(environmentId, index);
+  let byEnvironment = byCoordinators.get(coordinatorIds) as
+    | ReadonlyMap<string, LineageIndex<T>>
+    | undefined;
+  if (!byEnvironment) {
+    byEnvironment = lineageByEnvironment(shells, coordinatorIds);
+    byCoordinators.set(coordinatorIds, byEnvironment);
   }
-  return index;
+  return byEnvironment.get(environmentId) ?? NO_LINEAGE;
+}
+
+function lineageByEnvironment<T extends LineageShell & Pick<EnvironmentThreadShell, "deletedAt">>(
+  shells: readonly T[],
+  coordinatorIds: ReadonlySet<string>,
+): ReadonlyMap<string, LineageIndex<T>> {
+  const indexes = new Map<string, { parents: Map<string, T>; children: Map<string, T[]> }>();
+  for (const shell of shells) {
+    if (shell.deletedAt !== null || !isNestedSubagentThread(shell, coordinatorIds)) continue;
+    let index = indexes.get(shell.environmentId);
+    if (!index)
+      indexes.set(shell.environmentId, (index = { parents: new Map(), children: new Map() }));
+    const parentId = shell.lineage.parentThreadId!;
+    const list = index.children.get(parentId);
+    if (list) list.push(shell);
+    else index.children.set(parentId, [shell]);
+  }
+  if (indexes.size === 0) return indexes;
+  // Only retain shells that actually parent a nested subagent rather than indexing every host thread.
+  for (const shell of shells) {
+    const index = indexes.get(shell.environmentId);
+    if (index?.children.has(shell.id)) index.parents.set(shell.id, shell);
+  }
+  return indexes;
+}
+
+/** A machine's subagents by parent, for a pass over a list whose neighbours mostly share a machine. */
+function childrenByMachine<T extends LineageShell & Pick<EnvironmentThreadShell, "deletedAt">>(
+  shells: readonly T[],
+  coordinatorIds: ReadonlySet<string>,
+) {
+  let machine: string | null = null;
+  let children: ReadonlyMap<string, readonly T[]> = NO_LINEAGE.children;
+  return (environmentId: string) => {
+    if (environmentId !== machine) {
+      machine = environmentId;
+      children = lineageIndex(shells, environmentId, coordinatorIds).children;
+    }
+    return children;
+  };
 }
 
 /** Every subagent below a thread, nearest first, with its depth below it. */
@@ -359,13 +387,16 @@ export function listedRunningSubagents(input: {
   readonly selectedEntries: readonly SubagentEntry[];
 }): Map<string, number> {
   const counts = new Map<string, number>();
+  const childrenOn = childrenByMachine(input.shells, input.coordinatorIds);
   for (const thread of input.threads) {
-    const running =
+    const selected =
       input.selected !== null &&
       thread.environmentId === input.selected.environmentId &&
-      thread.id === input.selected.id
-        ? workingSubagentEntryCount(input.selectedEntries)
-        : runningSubagentCount(input.shells, thread, input.coordinatorIds, [], input.unreachable);
+      thread.id === input.selected.id;
+    if (!selected && !childrenOn(thread.environmentId).has(thread.id)) continue;
+    const running = selected
+      ? workingSubagentEntryCount(input.selectedEntries)
+      : runningSubagentCount(input.shells, thread, input.coordinatorIds, [], input.unreachable);
     if (running > 0) counts.set(`${thread.environmentId}:${thread.id}`, running);
   }
   return counts;
@@ -387,16 +418,19 @@ export function listedThreadDelegation(input: {
   readonly nowMs: number;
 }): Map<string, ThreadDelegationState> {
   const states = new Map<string, ThreadDelegationState>();
+  const childrenOn = childrenByMachine(input.shells, input.coordinatorIds);
   for (const parent of input.threads) {
-    const { children } = lineageIndex(input.shells, parent.environmentId, input.coordinatorIds);
+    const children = childrenOn(parent.environmentId);
     states.set(
-      `${parent.environmentId}:${parent.id}`,
-      threadDelegationState({
-        parent,
-        childrenOf: (id) => children.get(id) ?? [],
-        unreachable: input.unreachable,
-        nowMs: input.nowMs,
-      }),
+      threadKeyOf(parent),
+      children.has(parent.id)
+        ? threadDelegationState({
+            parent,
+            childrenOf: (id) => children.get(id) ?? [],
+            unreachable: input.unreachable,
+            nowMs: input.nowMs,
+          })
+        : NO_THREAD_DELEGATION,
     );
   }
   return states;

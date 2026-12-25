@@ -105,6 +105,20 @@ class ModelDraftTest {
         assertEquals(picked, composer(picked).settingModel(sol), "Picking the chosen model changes nothing")
     }
 
+    /** iPhone 528398e99: every pick is remembered, the base and the thread's own model too, with no cap. */
+    @Test
+    fun everyPickIsRememberedNewestFirst() {
+        val picked = composer().settingModel(sol)
+        val back = composer(picked).settingModel(opus)
+        assertEquals(listOf(opus, sol), back.picked, "Picking the thread's own model moves it to the front")
+        // Each pick from the thread's own model; the chosen one changes nothing, so it is left out.
+        val others = FixtureModels.choices.filter { it.id != opus.id }.distinctBy { it.id }
+        var draft = ModelDraft()
+        for (choice in others) draft = composer(draft.copy(pick = null)).settingModel(choice)
+        assertTrue(others.size > 4)
+        assertEquals(others.size, draft.picked.size, "No cap on remembered picks")
+    }
+
     @Test
     fun aFailedSendPutsThePickAndOptionsBack() {
         val draft = composer().settingModel(sonnet).let { composer(it).settingOption("effort", ModelOption.Value.Text("low")) }

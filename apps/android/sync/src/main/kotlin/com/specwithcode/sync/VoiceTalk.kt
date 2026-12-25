@@ -66,6 +66,14 @@ data class VoiceTalkState(
  * phone's recognizer and voice. With [live] parts a turn can run on GPT-Live through the computer
  * chosen for voice; without them ([liveSupported] false) an engine never chosen stays built-in
  * without a word.
+ *
+ * Ownership: exactly one turn owns the microphone, the live relay, the microphone service, the
+ * engine hold, the reply subscription and every pending send at a time. Starting anything new (a
+ * Talk tap, a live open, a typed question, a shortcut) first ends the previous owner completely
+ * and cancels all its coroutines. Every suspension point in a turn checks that it still is the
+ * owner before it sends, speaks, installs a callback or settles. Ending is idempotent and lets
+ * everything go together. The owner token is the private `Turn`; the controller's sends and the
+ * live start re-check it through the `current` predicate they are given.
  */
 class VoiceTalk(
     private val model: AppModel,
@@ -100,12 +108,22 @@ class VoiceTalk(
     private val liveSupported: Boolean = liveSupported || live != null
     private val now = now
 
-    /** What the app does around a turn: start the microphone service and its notification, then let both go. */
+    /**
+     * What the app does around a turn: [began] at its start (the engine hold), [capture] once the
+     * turn is going to open the microphone (the microphone service and its notification; never
+     * for a typed question), and [ended] when it is over, which lets all of them go together.
+     * [capture] throws [CaptureRefused] when the microphone service may not start: the turn ends
+     * there, before anything listens.
+     */
     class Hooks(
         val began: () -> Unit = {},
         val phase: (VoicePhase, String?) -> Unit = { _, _ -> },
         val ended: () -> Unit = {},
+        val capture: () -> Unit = {},
     )
+
+    /** The microphone service refused to start (no microphone permission, the app not in front). */
+    class CaptureRefused : Exception("The microphone service may not start now.")
 
     var hooks = Hooks()
 
@@ -139,83 +157,158 @@ class VoiceTalk(
     private var controller: PersiVoiceController? = null
     private var controllerSeat: Any? = null
     private var link: EnginePersiLink? = null
-    private var starting: Any? = null
-    private var settle: Job? = null
+
+    /**
+     * The owner of the phone's voice. The rule, kept here and nowhere else:
+     *
+     * - Exactly one turn owns the microphone, the live relay, the microphone service, the engine
+     *   hold, Persi's chat (the reply subscription) and every send still on its way.
+     * - Starting anything new (a Talk tap that does not only stop, a live open, a typed question,
+     *   a launcher shortcut) first ends the previous owner completely with [endTurn], which cancels
+     *   every coroutine that owner runs: a phrase still waiting for the socket never goes out.
+     * - After every suspension a turn checks [Turn.current] before it sends, speaks, installs a
+     *   callback or settles; a turn that is no longer the owner does nothing more.
+     * - Ending is idempotent and lets everything go together: the microphone, the live session,
+     *   the microphone service, the engine hold and Persi's chat.
+     * - A turn waits only on what it started: Persi's run counts as its wait once its own words
+     *   went, and only until another run takes the chat. A phrase refused or heard empty, or a
+     *   send refused, ends the turn once its notice was said, whatever else runs in the chat.
+     *
+     * A notice said after a live session ended is a new owner of its own ([endWithNotice]), so
+     * the coroutine of the turn it replaces stops even while it still runs.
+     */
+    private inner class Turn {
+        /** Every coroutine of this turn: its tap or question, its live open, its settle poll, its notice. */
+        val jobs = mutableListOf<Job>()
+
+        /** Still opening: no phrase heard yet and no live session installed, so a tap stops it. */
+        var starting = true
+
+        /** It opens the microphone, so the microphone service was started for it. */
+        var capturing = false
+
+        val current: Boolean get() = owner === this
+
+        fun launch(block: suspend () -> Unit) {
+            jobs += scope.launch { if (current) block() }
+        }
+    }
+
+    private var owner: Turn? = null
+
+    /** Anything holds the phone's voice now: a turn, a live session, or one still opening. */
+    private val owned: Boolean get() = owner != null || isRunning || openingLive != null || liveTurn != null
 
     /** The seat that received the turn: the computer whose voice reads the reply. */
     val replyEnvironmentId: String? get() = link?.replyEnvironmentId
+
+    /** Makes the calling coroutine the owner. Whatever owned the phone before must have ended. */
+    private suspend fun own(): Turn {
+        val turn = Turn()
+        currentCoroutineContext()[Job]?.let { turn.jobs += it }
+        owner = turn
+        return turn
+    }
 
     /**
      * One voice turn with Persi, or the tap rules of a turn already running (1886 AC-03):
      * - during a live reply, the tap stops the reply and keeps the session;
      * - while listening, starting or in a live turn, the tap stops the turn;
-     * - during a built-in reply, the tap stops the reply and starts a new turn.
+     * - otherwise (a built-in reply, a send or a typed question still running) the running turn
+     *   ends fully and a new one starts.
      * Returns the words heard.
      */
     suspend fun talk(): String {
+        val running = owner
         val live = liveTurn
-        if (isRunning && live != null && live.isSpeaking) {
+        if (running != null && live != null && live.isSpeaking) {
             // The live turn's own interrupt callback records the tap in the trace, once.
             live.interrupt()
             return ""
         }
-        if (isRunning && (phase == VoicePhase.Listening || live != null || starting != null)) {
+        if (running != null && (listening || live != null || openingLive != null || running.starting)) {
             stop()
             return ""
         }
-        if (isRunning && phase == VoicePhase.Talking) controller?.interrupt()
-        val attempt = Any()
-        starting = attempt
+        if (owned) stop()
+        val turn = own()
         try {
             val voice = controller()
-            begin()
+            begin(turn, capture = true)
             waitForModel()
-            if (starting !== attempt) return ""
+            if (!turn.current) return ""
             turnStart.prepare()
-            val start = start { starting === attempt }
-            if (starting !== attempt) return ""
+            val start = start { turn.current && turn.starting }
+            if (!turn.current) return ""
             when (start) {
                 VoiceTurnStart.Start.Running -> {
+                    turn.starting = false
                     setPhase(VoicePhase.Listening)
                     return ""
                 }
                 is VoiceTurnStart.Start.BuiltIn -> start.notice?.let { voice.announce(it) }
             }
-            if (starting !== attempt) return ""
-            starting = null
-            val words = voice.talk()
-            if (words.isEmpty() && !voice.isBusy) finish() else finishWhenQuiet(voice)
+            if (!turn.current) return ""
+            turn.starting = false
+            val words = voice.talk { turn.current }
+            // Stopped or replaced while the phrase was heard or sent: that turn already ended.
+            if (!turn.current) return words
+            if (words.isEmpty() && !voice.isBusy) endTurn() else finishWhenQuiet(turn, voice)
             return words
-        } finally {
-            if (starting === attempt) starting = null
+        } catch (_: CaptureRefused) {
+            // The microphone service may not start: the turn ends here, before anything listens.
+            if (turn.current) endTurn()
+            return ""
+        } catch (e: Throwable) {
+            // Ended by a throw (a hook, the voice) or a cancel from outside rather than a return:
+            // the turn ends here, with its microphone, service and engine hold. A turn that was
+            // ended or replaced is no longer the owner, and that end already let everything go.
+            if (turn.current) endTurn()
+            throw e
         }
     }
 
-    /** Asks Persi fixed words, as "What needs me" does, and reads the answer like any other. */
+    /**
+     * Asks Persi fixed words, as "What needs me" does, and reads the answer like any other.
+     * Stop before the words go (the model still loading Persi on a cold start, the socket still
+     * coming back) cancels the question: nothing is sent.
+     */
     suspend fun ask(words: String) {
-        val voice = controller()
-        begin()
-        waitForModel()
-        voice.ask(words)
-        finishWhenQuiet(voice)
+        // One turn at a time: a turn already running (a live conversation, a phrase being heard,
+        // another question) ends fully first, its microphone, service and engine hold with it.
+        if (owned) stop()
+        val turn = own()
+        try {
+            val voice = controller()
+            // A typed question holds the engine but opens no microphone, so no microphone service.
+            begin(turn, capture = false)
+            waitForModel()
+            if (!turn.current) return
+            voice.ask(words) { turn.current }
+            if (!turn.current) return
+            turn.starting = false
+            finishWhenQuiet(turn, voice)
+        } catch (e: Throwable) {
+            // A throw or a cancel from outside ends the question's turn here, as [talk] does.
+            if (turn.current) endTurn()
+            throw e
+        }
     }
 
-    /** Stops listening and speaking now. */
-    fun stop() {
-        starting = null
-        // A session still opening lets the microphone go now, so the audio can be given back.
-        val opening = openingLive
-        openingLive = null
-        opening?.let { (turn, task) ->
-            task.cancel()
-            turn.stop()
-            live?.release?.invoke()
-        }
-        // Ends the live session; its end lets the audio go.
-        liveTurn?.stop()
-        liveTurn = null
-        controller?.interrupt()
-        finish()
+    /**
+     * The owner's microphone is open: the phase says so, or the recognizer still hears a phrase
+     * while an open card in Persi's chat shows "needs you" as the phase.
+     */
+    private val listening: Boolean
+        get() = phase == VoicePhase.Listening || controller?.audioUse == VoiceAudioUse.Listening
+
+    /** Stops listening and speaking now: the turn that owns the phone ends, with everything it holds. */
+    fun stop() = endTurn()
+
+    /** Persi's live reply stops and the session keeps listening; nothing else changes. */
+    fun interruptReply() {
+        val session = liveTurn ?: return
+        if (owner != null && session.isSpeaking) session.interrupt()
     }
 
     /**
@@ -232,17 +325,29 @@ class VoiceTalk(
         // why, rather than open a session that hears nothing.
         val (turn, task) = openingLive ?: return
         openingLive = null
-        starting = null
         task.cancel()
         turn.stop()
         live?.release?.invoke()
         mutableState.update { it.copy(live = null) }
-        val voice = controller()
-        settle?.cancel()
-        settle = scope.launch {
-            voice.announce(what)
-            finish()
-        }
+        endWithNotice(what)
+    }
+
+    /**
+     * The app left the front (Home, Recents, the screen off). A typed question runs without the
+     * microphone service, so nothing outside the app could stop its spoken answer: it stops here.
+     * A turn that listens keeps going under its service, with Stop in the notification.
+     */
+    fun leftFront() {
+        if (isRunning && owner?.capturing != true) stop()
+    }
+
+    /**
+     * A screen is about to open the microphone (dictation, a voice memo): a turn that listens, or
+     * is starting to, ends first, so two microphone users never overlap. A typed question opens no
+     * microphone and keeps going.
+     */
+    fun yieldMicrophone() {
+        if (owner?.capturing == true || openingLive != null || liveTurn != null) stop()
     }
 
     /** The model is going away (sample data on or off): stop, and let Persi's chat go. */
@@ -253,11 +358,14 @@ class VoiceTalk(
         link = null
     }
 
-    private fun begin() {
+    private fun begin(turn: Turn, capture: Boolean) {
         val was = isRunning
-        settle?.cancel()
         mutableState.update { it.copy(isRunning = true) }
         if (!was) hooks.began()
+        if (capture && !turn.capturing) {
+            turn.capturing = true
+            hooks.capture()
+        }
     }
 
     private suspend fun start(current: () -> Boolean): VoiceTurnStart.Start {
@@ -315,23 +423,88 @@ class VoiceTalk(
         hooks.phase(next, null)
     }
 
-    /** The turn ends once the reply is read, or Persi needs the phone. */
-    private fun finishWhenQuiet(voice: PersiVoiceController) {
-        settle?.cancel()
-        settle = scope.launch {
-            while (voice.isBusy || voice.phase == VoicePhase.Thinking || voice.phase == VoicePhase.Talking) delay(QUIET_POLL_MS)
-            finish()
+    /**
+     * The turn ends once the reply is read, or Persi needs the phone. A backstop bounds the wait:
+     * the poll starts as the send returns (or, when nothing went, as the notice starts), and a
+     * turn that neither listens nor speaks is kept open no longer than the reply wait plus
+     * [QUIET_MARGIN_MS] after that. Then it ends as Stop ends it, saying nothing. The reply wait
+     * and its notice come first, a line being read is never cut, and a live turn never polls here.
+     */
+    private fun finishWhenQuiet(turn: Turn, voice: PersiVoiceController) {
+        turn.launch {
+            // Counted on the same clock as the reply timer's delay, which stops while the CPU
+            // sleeps: wall time asleep never brings the deadline before the notice.
+            val limit = voice.replyTimeoutMillis + QUIET_MARGIN_MS
+            var waited = 0L
+            while (turn.current && (voice.isBusy || voice.phase == VoicePhase.Thinking || voice.phase == VoicePhase.Talking)) {
+                val quiet = voice.audioUse != VoiceAudioUse.Listening && voice.audioUse != VoiceAudioUse.Speaking && liveTurn == null
+                if (quiet && waited >= limit) break
+                delay(QUIET_POLL_MS)
+                waited += QUIET_POLL_MS
+            }
+            if (turn.current) endTurn()
         }
     }
 
-    private fun finish() {
-        val waiting = settle
-        settle = null
-        if (isRunning) {
-            mutableState.update { it.copy(isRunning = false, phase = controller?.phase ?: VoicePhase.Ready, live = null) }
-            hooks.ended()
+    /**
+     * Hands the phone to a new owner that only says [notice] and then ends: whatever the turn it
+     * replaces still runs is cancelled. The microphone service and the engine hold carry over.
+     */
+    private fun endWithNotice(notice: String) {
+        val old = owner
+        val next = Turn().apply {
+            starting = false
+            capturing = old?.capturing == true
         }
-        waiting?.cancel()
+        owner = next
+        old?.jobs?.forEach { it.cancel() }
+        val voice = controller()
+        next.launch {
+            voice.announce(notice)
+            if (next.current) endTurn()
+        }
+    }
+
+    /**
+     * Ends the turn however it ends (Stop, an error, its reply read, a new turn starting): every
+     * coroutine of the owner is cancelled, the live session and the microphone close, the
+     * conversation it opened closes so no later reply is read aloud, and the app lets the
+     * microphone service and the engine hold go. Safe to call again: a second call does nothing.
+     */
+    private fun endTurn() {
+        val turn = owner
+        owner = null
+        audioStoppedNotice = null
+        // Its coroutines first, so none of them sends, speaks or settles after this.
+        turn?.jobs?.forEach { it.cancel() }
+        turn?.jobs?.clear()
+        // A session still opening lets the microphone go now, so the audio can be given back.
+        val opening = openingLive
+        openingLive = null
+        opening?.let { (session, task) ->
+            task.cancel()
+            session.stop()
+            live?.release?.invoke()
+        }
+        val running = liveTurn
+        liveTurn = null
+        speakingWatch?.cancel()
+        speakingWatch = null
+        if (running != null) {
+            running.stop()
+            live?.release?.invoke()
+        }
+        // The recognizer and the voice stop only where they run: a live turn never touched them.
+        controller?.takeIf { it.isBusy }?.interrupt()
+        // Closing settles the phase: the ended turn shows no wait it no longer owns.
+        controller?.closeTurn()
+        val phase = controller?.phase ?: VoicePhase.Ready
+        if (isRunning) {
+            mutableState.update { it.copy(isRunning = false, phase = phase, live = null) }
+            hooks.ended()
+        } else if (mutableState.value.live != null) {
+            mutableState.update { it.copy(live = null) }
+        }
     }
 
     private var openingLive: Pair<LiveTurn, Job>? = null
@@ -345,15 +518,27 @@ class VoiceTalk(
      */
     private suspend fun openLive(machine: String): VoiceTurnStart.LiveOpen {
         val parts = live ?: return VoiceTurnStart.LiveOpen.Failed(LiveUnavailable.Unsupported)
-        val attempt = starting ?: return VoiceTurnStart.LiveOpen.Failed(LiveUnavailable.Unsupported)
+        val mine = owner?.takeIf { it.starting } ?: return VoiceTurnStart.LiveOpen.Failed(LiveUnavailable.Unsupported)
         val channel = parts.channel(machine) ?: return VoiceTurnStart.LiveOpen.Failed(LiveUnavailable.Unreachable)
         val audio = parts.audio() ?: return VoiceTurnStart.LiveOpen.Failed(LiveUnavailable.Unsupported)
         val transport = RelayLiveTransport(channel)
-        val turn = LiveTurn(transport, audio, audio, now)
+        val session = LiveTurn(transport, audio, audio, now)
         // An answer in another voice is said so beside Talk, and cleared when the chosen one is back.
-        transport.onVoice = { id -> if (liveTurn === turn) voiceChanged(id) }
-        turn.captureEarly = true
-        turn.onEnd = { problem -> if (liveTurn === turn) liveEnded(problem) }
+        transport.onVoice = { id -> if (liveTurn === session) voiceChanged(id) }
+        session.captureEarly = true
+        // The session can end once it opened but before this turn takes it over below: that end is
+        // kept and acted on there, never dropped, so a dead session is not installed as running.
+        var installed = false
+        var endedBeforeInstall = false
+        var earlyProblem: LiveUnavailable? = null
+        session.onEnd = { problem ->
+            if (installed) {
+                if (liveTurn === session) liveEnded(problem)
+            } else {
+                endedBeforeInstall = true
+                earlyProblem = problem
+            }
+        }
         mutableState.update { it.copy(live = LivePhase.Connecting) }
         val request = LiveSessionRequest(
             turnId = parts.makeTurnId(),
@@ -361,62 +546,85 @@ class VoiceTalk(
             surface = VoiceSurface.Phone,
             voice = settings.liveVoiceId,
         )
+        // The microphone opens with the start, before the computer answers: the notification says
+        // Listening from here, while the panel still shows Connecting.
+        hooks.phase(VoicePhase.Listening, null)
         // Opened beside the tap's coroutine, so a stop can cancel the start and its retries.
         val opened = CompletableDeferred<Result<LiveSessionInfo>>()
-        val task = scope.launch { opened.complete(runCatching { turn.start(request) { starting === attempt } }) }
+        val task = scope.launch { opened.complete(runCatching { session.start(request) { mine.current && mine.starting } }) }
         task.invokeOnCompletion { opened.complete(Result.failure(it ?: CancellationException("The live start ended."))) }
-        openingLive = turn to task
+        mine.jobs += task
+        openingLive = session to task
         val info = try {
             opened.await().getOrThrow()
         } catch (e: Throwable) {
-            if (openingLive?.first === turn) openingLive = null
+            if (openingLive?.first === session) openingLive = null
             currentCoroutineContext().ensureActive()
-            // Stop released this attempt: a newer turn may own the audio now.
-            if (starting !== attempt) return VoiceTurnStart.LiveOpen.Failed(LiveUnavailable.Unsupported)
+            // Stop or a newer turn released this attempt: the audio may be theirs now.
+            if (!mine.current) return VoiceTurnStart.LiveOpen.Failed(LiveUnavailable.Unsupported)
             mutableState.update { it.copy(live = null) }
-            // The audio goes back before built-in voice runs.
+            // The audio goes back before built-in voice runs, and the notification stops saying Listening.
             parts.release()
+            hooks.phase(VoicePhase.Ready, null)
             val reason = (e as? LiveUnavailableException)?.reason ?: LiveUnavailable.Unreachable
             return VoiceTurnStart.LiveOpen.Failed(reason)
         }
-        if (openingLive?.first === turn) openingLive = null
-        if (starting !== attempt) {
-            turn.stop()
+        if (openingLive?.first === session) openingLive = null
+        if (!mine.current || !mine.starting) {
+            session.stop()
             parts.release()
             return VoiceTurnStart.LiveOpen.Failed(LiveUnavailable.Unsupported)
         }
-        liveTurn = turn
+        liveTurn = session
+        installed = true
+        mine.starting = false
         info.monthlySpentUsd?.let { spent -> info.monthlyCapUsd?.let { cap -> settings.spent(spent, cap) } }
-        turn.onReplyStarted = {
-            turnStart.replyStarted()
-            showLive(turn)
+        session.onReplyStarted = {
+            if (liveTurn === session) {
+                turnStart.replyStarted()
+                showLive(session)
+            }
         }
-        turn.onInterrupt = { local ->
-            // Silence follows a tap at once; for speech the time is from the first loud frame to
-            // the flush (1886 AC-09).
-            turnStart.interrupted(local, turn.lastInterruptDelayMs)
-            showLive(turn)
+        session.onInterrupt = { local ->
+            if (liveTurn === session) {
+                // Silence follows a tap at once; for speech the time is from the first loud frame
+                // to the flush (1886 AC-09).
+                turnStart.interrupted(local, session.lastInterruptDelayMs)
+                showLive(session)
+            }
+        }
+        if (endedBeforeInstall || !session.isRunning) {
+            // Ended between the open and here: the turn ends now as any live end does. The tap's
+            // own coroutine sees it no longer owns the turn and shows nothing more.
+            liveEnded(earlyProblem)
+            return VoiceTurnStart.LiveOpen.Opened(info.voice)
         }
         mutableState.update { it.copy(live = LivePhase.Listening) }
-        watchSpeaking(turn)
+        watchSpeaking(session)
         return VoiceTurnStart.LiveOpen.Opened(info.voice)
     }
 
     /** The live panel follows the reply: it ends when the phone has played it all. */
-    private fun watchSpeaking(turn: LiveTurn) {
+    private fun watchSpeaking(session: LiveTurn) {
         speakingWatch?.cancel()
         speakingWatch = scope.launch {
-            while (liveTurn === turn) {
-                showLive(turn)
+            while (liveTurn === session) {
+                showLive(session)
                 delay(SPEAKING_POLL_MS)
             }
         }
     }
 
-    private fun showLive(turn: LiveTurn) {
-        if (liveTurn !== turn) return
-        val next = if (turn.isSpeaking) LivePhase.Speaking else LivePhase.Listening
-        if (mutableState.value.live != next) mutableState.update { it.copy(live = next) }
+    /**
+     * The live panel and the microphone notification follow the reply: Persi speaking while it
+     * plays, listening otherwise. The microphone stays open in both.
+     */
+    private fun showLive(session: LiveTurn) {
+        if (liveTurn !== session) return
+        val next = if (session.isSpeaking) LivePhase.Speaking else LivePhase.Listening
+        if (mutableState.value.live == next) return
+        mutableState.update { it.copy(live = next) }
+        hooks.phase(if (next == LivePhase.Speaking) VoicePhase.Talking else VoicePhase.Listening, null)
     }
 
     /**
@@ -433,19 +641,17 @@ class VoiceTalk(
         audioStoppedNotice = null
         if (notice == null) {
             setPhase(VoicePhase.Ready)
-            return finish()
+            return endTurn()
         }
-        val voice = controller()
-        settle?.cancel()
-        settle = scope.launch {
-            voice.announce(notice)
-            finish()
-        }
+        endWithNotice(notice)
     }
 
     companion object {
         const val LOAD_WAIT_MS = 10_000L
         const val QUIET_POLL_MS = 250L
+
+        /** How long past the reply wait a quiet turn may stay open before the backstop ends it. */
+        const val QUIET_MARGIN_MS = 10_000L
 
         /** How often the live panel checks whether the reply still plays. */
         const val SPEAKING_POLL_MS = 200L

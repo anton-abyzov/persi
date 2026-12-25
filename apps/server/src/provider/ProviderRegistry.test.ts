@@ -796,6 +796,86 @@ it.layer(
       );
     });
 
+    it("keeps commands, sessions and the update notice until a check has answered", () => {
+      const answered = {
+        instanceId: ProviderInstanceId.make("acpRegistry_codex"),
+        driver: ProviderDriverKind.make("acpRegistry"),
+        status: "ready",
+        enabled: true,
+        installed: true,
+        auth: { status: "authenticated" },
+        checkedAt: "2026-08-13T00:00:00.000Z",
+        version: "1.2.0",
+        models: [],
+        slashCommands: [{ name: "review", description: "Review changes" }],
+        skills: [{ name: "typescript", path: "/skills/typescript/SKILL.md", enabled: true }],
+        nativeSessions: { canList: true, canLoad: true, canResume: true },
+        configurableProviders: true,
+        versionAdvisory: {
+          status: "behind_latest",
+          currentVersion: "1.2.0",
+          latestVersion: "1.3.0",
+          updateCommand: null,
+          canUpdate: true,
+          checkedAt: "2026-08-13T00:00:00.000Z",
+          message: null,
+        },
+      } as const satisfies ServerProvider;
+      const {
+        nativeSessions: _sessions,
+        configurableProviders: _configurable,
+        versionAdvisory: _notice,
+        ...unanswered
+      } = answered;
+      const checking = {
+        ...unanswered,
+        checkedAt: "2026-08-13T00:05:00.000Z",
+        auth: { status: "unknown" },
+        slashCommands: [],
+        skills: [],
+        message: "Checking",
+        probing: true,
+      } satisfies ServerProvider;
+      const merged = (next: ServerProvider) =>
+        ProviderRegistry.mergeProviderSnapshot(answered, next);
+
+      assert.deepStrictEqual(merged(checking), {
+        ...answered,
+        checkedAt: checking.checkedAt,
+        auth: checking.auth,
+        message: checking.message,
+        probing: true,
+      });
+
+      const live = { ...checking, slashCommands: [{ name: "plan", description: "Plan" }] };
+      assert.deepStrictEqual(merged(live).slashCommands, live.slashCommands);
+      assert.deepStrictEqual(merged(live).skills, []);
+
+      // Signed out, or its account gone: the commands go, the installed version is still an old one.
+      for (const unusable of [
+        { ...checking, auth: { status: "unauthenticated" } },
+        { ...checking, status: "error" },
+      ] as const)
+        assert.deepStrictEqual(merged(unusable), {
+          ...unusable,
+          versionAdvisory: answered.versionAdvisory,
+        });
+
+      const { probing: _probing, message: _message, ...answeredEmpty } = checking;
+      assert.deepStrictEqual(merged(answeredEmpty), {
+        ...answeredEmpty,
+        versionAdvisory: answered.versionAdvisory,
+      });
+
+      for (const other of [
+        { ...checking, version: "1.3.0" },
+        { ...checking, enabled: false },
+        { ...checking, installed: false },
+      ]) {
+        assert.deepStrictEqual(merged(other), other);
+      }
+    });
+
     it("retains stale OpenCode models when a refresh fails", () => {
       const previousProvider = {
         instanceId: ProviderInstanceId.make("opencode"),

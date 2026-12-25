@@ -17,12 +17,15 @@ import {
   formatGigabyteValue,
   leaderboardFootnote,
   leaderboardNotice,
+  type MachineScale,
+  machineScale,
   meterFromTotals,
   ownerActionItems,
   ownerDetail,
   ownerKindBadge,
   ownerLabel,
   processesByOwner,
+  shareText,
   type ThreadPlace,
   type WorkGroup,
   type WorkGroupKind,
@@ -31,7 +34,7 @@ import {
 import { diskState, persiOverhead, topConsumers } from "../machineResources/machineResources.work";
 import { OwnerActions, useCanActOnMachine } from "../machineResources/OwnerActions";
 import { OwnerProcessTree } from "../machineResources/OwnerProcessTree";
-import { DiskMeter, ResourceLegend, ResourceMeter } from "../machineResources/ResourceMeter";
+import { DiskMeter, ResourceMeter, ShareLine } from "../machineResources/ResourceMeter";
 import { useSettingsProjectGroups } from "../settings/useSettingsProjectGroups";
 
 const EMPTY_PROCESSES: ReadonlyArray<MachineResourceProcess> = [];
@@ -113,6 +116,10 @@ export function LiveProcessesByWorkView(props: LiveProcessesByWorkViewProps): Re
   );
   const consumers = useMemo(() => (snapshot === null ? [] : topConsumers(snapshot)), [snapshot]);
   const disk = snapshot === null ? null : diskState(snapshot.totals);
+  const scale = useMemo(
+    () => (snapshot === null ? null : machineScale(snapshot.totals)),
+    [snapshot],
+  );
   const groupOpen = (group: WorkGroup) =>
     OPEN_BY_DEFAULT.has(group.kind) !== toggled.has(`group:${group.key}`);
 
@@ -121,7 +128,7 @@ export function LiveProcessesByWorkView(props: LiveProcessesByWorkViewProps): Re
       <div className="mr-lb-head">
         <h2 id="lp-by-work-title">By work</h2>
       </div>
-      {snapshot === null || processes === null || props.notice !== null ? (
+      {snapshot === null || processes === null || scale === null || props.notice !== null ? (
         <p className="mr-lb-notice" role="status">
           {props.notice}
         </p>
@@ -132,7 +139,6 @@ export function LiveProcessesByWorkView(props: LiveProcessesByWorkViewProps): Re
             <ResourceMeter meter={meterFromTotals(snapshot, "memory")} />
             {disk === null ? null : <DiskMeter disk={disk} />}
           </div>
-          <ResourceLegend />
           <p className="mr-muted mr-overhead">{persiOverhead(snapshot.totals)}</p>
           {consumers.length === 0 ? null : (
             <section className="mr-top" aria-labelledby="lp-top-title">
@@ -152,7 +158,10 @@ export function LiveProcessesByWorkView(props: LiveProcessesByWorkViewProps): Re
                       {consumer.projectTitle === null ? "" : `${consumer.projectTitle} › `}
                       {consumer.ownerLabel}
                     </span>
-                    <span className="mr-num">{formatCoreValue(consumer.cpuCores)} cores</span>
+                    <span className="mr-num">
+                      {consumer.cpuShare === "" ? "" : `${consumer.cpuShare} · `}
+                      {formatCoreValue(consumer.cpuCores)} cores
+                    </span>
                     <span className="mr-num mr-muted">
                       {consumer.finished ? "" : `${formatGigabyteValue(consumer.memoryBytes)} GB`}
                     </span>
@@ -216,14 +225,21 @@ export function LiveProcessesByWorkView(props: LiveProcessesByWorkViewProps): Re
                         </span>
                       </td>
                       <td className="mr-lb-r mr-num mr-lb-procs">{group.processCount}</td>
-                      <td className="mr-lb-r mr-num">{formatCoreValue(group.cpuCores)}</td>
-                      <td className="mr-lb-r mr-num">{formatGigabyteValue(group.memoryBytes)}</td>
+                      <td className="mr-lb-r mr-num">
+                        {formatCoreValue(group.cpuCores)}
+                        <ShareLine share={shareText(group.cpuCores, "cpu", scale)} />
+                      </td>
+                      <td className="mr-lb-r mr-num">
+                        {formatGigabyteValue(group.memoryBytes)}
+                        <ShareLine share={shareText(group.memoryBytes, "memory", scale)} />
+                      </td>
                     </tr>
                     {open
                       ? group.owners.map((owner) => (
                           <OwnerRow
                             key={owner.id}
                             owner={owner}
+                            scale={scale}
                             processes={processes.get(owner.id) ?? EMPTY_PROCESSES}
                             participants={sharedParticipants(owner, snapshot.owners)}
                             flagged={
@@ -280,6 +296,7 @@ function sharedParticipants(
 
 function OwnerRow(props: {
   readonly owner: MachineResourceOwner;
+  readonly scale: MachineScale;
   readonly processes: ReadonlyArray<MachineResourceProcess>;
   readonly participants: ReadonlyArray<MachineResourceOwner>;
   readonly flagged: boolean;
@@ -347,8 +364,14 @@ function OwnerRow(props: {
           </div>
         </td>
         <td className="mr-lb-r mr-num mr-lb-procs">{owner.processCount}</td>
-        <td className="mr-lb-r mr-num">{formatCoreValue(owner.cpuCores)}</td>
-        <td className="mr-lb-r mr-num">{formatGigabyteValue(owner.memoryBytes)}</td>
+        <td className="mr-lb-r mr-num">
+          {formatCoreValue(owner.cpuCores)}
+          <ShareLine share={shareText(owner.cpuCores, "cpu", props.scale)} />
+        </td>
+        <td className="mr-lb-r mr-num">
+          {formatGigabyteValue(owner.memoryBytes)}
+          <ShareLine share={shareText(owner.memoryBytes, "memory", props.scale)} />
+        </td>
       </tr>
       {open ? (
         <OwnerProcessTree

@@ -695,14 +695,21 @@ object ShellSummaries {
                 }
                 if (thread.hasActionableProposedPlan) return "Plan ready"
                 if (ThreadAttention.needsReply(thread)) return "Reply needed"
-                if (thread.status == ThreadStatus.Failed && thread.lastErrorClass?.rawValue == "usage_limit") return "Usage limit reached"
+                // A turn a usage limit stopped reads as the iPhone's failed row: its error line,
+                // then "Usage limit reached" only when there is none.
+                if (thread.status == ThreadStatus.Failed && thread.lastErrorClass?.rawValue == "usage_limit") {
+                    return thread.lastError?.let(::oneLine)?.takeIf { it.isNotEmpty() } ?: "Usage limit reached"
+                }
             }
             CanonicalState.Working, CanonicalState.Waiting -> {
                 ThreadAttention.dependencyWait(thread)?.let { return it }
                 // The step in plain words; its label is a command line or a prompt.
                 thread.activeWork?.let { return it.phrase }
             }
-            CanonicalState.Failed -> thread.lastError?.let(::oneLine)?.takeIf { it.isNotEmpty() }?.let { return it }
+            CanonicalState.Failed -> {
+                thread.lastError?.let(::oneLine)?.takeIf { it.isNotEmpty() }?.let { return it }
+                if (thread.lastErrorClass?.rawValue == "usage_limit") return "Usage limit reached"
+            }
             else -> {
                 if ((thread.heldQueuedCount ?: 0) > 0) return "Queue held"
                 ThreadAttention.dependencyWait(thread)?.let { return it }

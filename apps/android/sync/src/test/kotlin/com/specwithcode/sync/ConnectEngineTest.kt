@@ -470,6 +470,66 @@ class ConnectEngineTest {
         assertTrue(model.value.machines.none { it.id == "env-9" })
     }
 
+    /** The iPhone's adoptConnectEnvironments: a computer the account stops listing loses its Connect route. */
+    @Test
+    fun aComputerTheAccountNoLongerListsLosesItsConnectRoute() = runBlocking {
+        val (live, model) = start()
+        eventually { registrations().firstOrNull() }
+        environments = {
+            json(
+                """{"environments":[""" +
+                    """{"environmentId":"env-9","label":"Mini","endpoint":{"httpBaseUrl":"https://env-9.relay.invalid","wsBaseUrl":"wss://env-9.relay.invalid"}},""" +
+                    """{"environmentId":"env-1","label":"M4","endpoint":{"httpBaseUrl":"https://env-1.relay.invalid","wsBaseUrl":"wss://env-1.relay.invalid"}}]}""",
+            )
+        }
+        live.refreshConnect()
+        assertNotNull(registry.machine("env-9")?.connectRoute)
+        assertNotNull(registry.machine("env-1")?.connectRoute)
+        eventually { model.value.machines.firstOrNull { it.id == "env-9" } }
+        // The account drops both: the Connect-only computer goes, the paired one keeps its own route.
+        environments = { json("""{"environments":[]}""") }
+        live.refreshConnect()
+        assertNull(registry.machine("env-9"))
+        val paired = assertNotNull(registry.machine("env-1"))
+        assertNull(paired.connectRoute)
+        assertEquals(listOf(base), paired.routes.map { it.httpBase })
+        eventually { model.value.takeIf { state -> state.machines.none { it.id == "env-9" } && state.machines.any { it.id == "env-1" } } }
+        Unit
+    }
+
+    /**
+     * A machine list the relay did not give is asked for again at the next return to the front,
+     * as on the iPhone, where `lastRefresh` is set only once `environments()` answered.
+     */
+    @Test
+    fun aFailedMachineListIsAskedForAgainOnTheNextReturn() = runBlocking {
+        environments = { json("""{"code":"internal"}""", 500) }
+        val (live, _) = start()
+        fun lists() = requests.count { it.first == "GET /v1/environments" }
+        eventually { lists().takeIf { it >= 1 } }
+        for (wanted in 2..3) withTimeout(10_000) {
+            while (lists() < wanted) {
+                live.setActive(false)
+                live.setActive(true)
+                delay(100)
+            }
+        }
+        Unit
+    }
+
+    /** A session that ended while the app was away is noticed as soon as it is back in front, not five minutes later. */
+    @Test
+    fun aDroppedSessionIsNoticedWhenTheAppComesBack() = runBlocking {
+        val (live, _) = start()
+        eventually { registrations().firstOrNull() }
+        live.setActive(false)
+        account.session = false
+        live.setActive(true)
+        eventually { account.events.takeIf { "signOut" in it } }
+        eventually { signedOutCalls.get().takeIf { it == 1 } }
+        Unit
+    }
+
     @Test
     fun aSessionEndedElsewhereFinishesSigningOutHere() = runBlocking {
         val (live, _) = start()
@@ -481,6 +541,42 @@ class ConnectEngineTest {
         assertNull(subjects.read())
         assertEquals(1, signedOutCalls.get())
         // Signed out for good: later refreshes do nothing more.
+        live.refreshConnect()
+        assertEquals(1, signedOutCalls.get())
+    }
+
+    /** A screen that asked for the refresh goes away while a removed phone's sign-out waits its turn. */
+    @Test
+    fun aRemovalFoundByARefreshFinishesSigningOutEvenIfTheCallerGoesAway() = runBlocking {
+        val (live, _) = start()
+        eventually { registrations().firstOrNull() }
+        removalStatus = { json("""{"removed":true}""") }
+        account.session = false
+        val push = live.connect!!.push
+        // A registration still holds the lock, so the sign-out has to wait for it.
+        push.lock.lock()
+        val refresh = launch(Dispatchers.IO) { live.refreshConnect() }
+        eventually { push.signingOut.takeIf { it } }
+        refresh.cancel()
+        push.lock.unlock()
+        refresh.join()
+        eventually(3_000) { signedOutCalls.get().takeIf { it == 1 } }
+        assertEquals(listOf("signOut"), account.events)
+        assertFalse(push.signingOut)
+    }
+
+    /** Signed in while the relay was unreachable, so no registration saved whose session it was. */
+    @Test
+    fun aSessionEndedBeforeAnyRegistrationStillSignsOutHere() = runBlocking {
+        environments = { json("""{"code":"internal"}""", 500) }
+        val (live, _) = start()
+        eventually { requests.firstOrNull { it.first == "GET /v1/environments" } }
+        assertTrue(flags.wasSignedIn)
+        assertNull(subjects.read())
+        account.session = false
+        live.refreshConnect()
+        assertEquals(listOf("signOut"), account.events)
+        assertEquals(1, signedOutCalls.get())
         live.refreshConnect()
         assertEquals(1, signedOutCalls.get())
     }

@@ -384,32 +384,52 @@ enum LiveElements {
 
   /// The on-screen window id for an AX window frame. `fullScreen`: the AX window reports
   /// `AXFullScreen`, so a browser that leaves its toolbar strip out of the AX frame still matches.
-  static func windowID(pid: pid_t, frame: CGRect, fullScreen: Bool = false) -> UInt32? {
-    guard let rows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
-      as? [[String: Any]] else { return nil }
-    let listed = rows.compactMap { row -> AgentWindowRow? in
+  /// `behind`: the AX window may be one behind another of its app, so an equal frame must be its alone.
+  static func windowID(pid: pid_t, frame: CGRect, fullScreen: Bool = false, behind: Bool = false) -> UInt32? {
+    pickWindow(shownWindows(), pid: pid, frame: frame, fullScreen: fullScreen, behind: behind)
+  }
+
+  /// The visible windows, front to back; none when macOS gives no list.
+  private static func shownWindows() -> [AgentWindowRow] {
+    let rows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+    return (rows as? [[String: Any]] ?? []).compactMap { row -> AgentWindowRow? in
       guard let id = row[kCGWindowNumber as String] as? UInt32, let owner = row[kCGWindowOwnerPID as String] as? pid_t,
             let layer = row[kCGWindowLayer as String] as? Int, let bounds = row[kCGWindowBounds as String] as? NSDictionary,
+            // An invisible window is in no picture, so it never stands for the one behind it.
+            (row[kCGWindowAlpha as String] as? Double ?? 1) > 0,
             let rect = CGRect(dictionaryRepresentation: bounds) else { return nil }
       return AgentWindowRow(id: id, pid: owner, layer: layer, bounds: rect)
     }
-    return pickWindow(listed, pid: pid, frame: frame, fullScreen: fullScreen)
   }
 
-  /// One normal window of `pid` whose bounds equal the AX frame within 1 point. In full screen only,
-  /// when no row is equal (t91: Chrome's AX frame 1512 x 860 at y 133, its window 948 tall from
-  /// y 45), the one window with the same left edge, width and bottom whose bounds hold the AX frame
-  /// and are at most 200 points taller. Two candidates, or none, give no id.
-  static func pickWindow(_ rows: [AgentWindowRow], pid: pid_t, frame: CGRect, fullScreen: Bool) -> UInt32? {
-    let mine = rows.filter { $0.pid == pid && $0.layer == 0 }
-    let exact = mine.filter {
-      abs($0.bounds.minX - frame.minX) <= 1 && abs($0.bounds.minY - frame.minY) <= 1
+  /// Whether the window already known by this id is on screen with this AX frame. A window on its
+  /// way to a new place can cover another of its app for a moment; its id is still its own.
+  static func windowStill(_ id: UInt32, pid: pid_t, frame: CGRect) -> Bool {
+    sameFrame(shownWindows(), pid: pid, frame: frame).contains { $0.id == id }
+  }
+
+  static func sameFrame(_ rows: [AgentWindowRow], pid: pid_t, frame: CGRect) -> [AgentWindowRow] {
+    rows.filter {
+      $0.pid == pid && $0.layer == 0
+        && abs($0.bounds.minX - frame.minX) <= 1 && abs($0.bounds.minY - frame.minY) <= 1
         && abs($0.bounds.width - frame.width) <= 1 && abs($0.bounds.height - frame.height) <= 1
     }
-    if exact.count == 1 { return exact[0].id }
-    guard exact.isEmpty, fullScreen, frame.height > 0 else { return nil }
-    let holding = mine.filter {
-      abs($0.bounds.minX - frame.minX) <= 1 && abs($0.bounds.width - frame.width) <= 1
+  }
+
+  /// The front normal window of `pid` whose bounds equal the AX frame within 1 point; `rows` run
+  /// front to back. Two maximized windows of one app share a frame, and the front one then hides the
+  /// other completely, so it is the one in the picture and under the pointer. A window that may be
+  /// `behind` has no id then: the front one's would name the wrong window. In full screen only,
+  /// when no row is equal (t91: Chrome's AX frame 1512 x 860 at y 133, its window 948 tall from
+  /// y 45), the one window with the same left edge, width and bottom whose bounds hold the AX frame
+  /// and are at most 200 points taller. Two such candidates, or none, give no id.
+  static func pickWindow(_ rows: [AgentWindowRow], pid: pid_t, frame: CGRect, fullScreen: Bool,
+                         behind: Bool = false) -> UInt32? {
+    let exact = sameFrame(rows, pid: pid, frame: frame)
+    if let front = exact.first { return behind && exact.count > 1 ? nil : front.id }
+    guard fullScreen, frame.height > 0 else { return nil }
+    let holding = rows.filter {
+      $0.pid == pid && $0.layer == 0 && abs($0.bounds.minX - frame.minX) <= 1 && abs($0.bounds.width - frame.width) <= 1
         && abs($0.bounds.maxY - frame.maxY) <= 2 && $0.bounds.minY <= frame.minY + 1
         && $0.bounds.height - frame.height <= 200
     }

@@ -1,11 +1,11 @@
 import { renderRich } from "../../i18n/rich";
 import { useTx } from "../../i18n";
 import {
-  aggregateProjectAttention,
   attentionOwnerMachine,
   remoteWorkerLaunchers,
 } from "@specweave-studio/client-runtime/state/projectAttention";
-import { projectAttentionRoots, useAttentionMembers } from "../../studio/useProjectAttention";
+import { attentionOf } from "../../studio/projectAttentionScope";
+import { useAttentionMembers } from "../../studio/useProjectAttention";
 import { usePublishRemoteWorkerLaunchers } from "../../studio/remoteWorkerLaunchers";
 import { useAttentionRaise } from "../../studio/attentionRaise";
 import { useSettingsProjectGroups } from "../settings/useSettingsProjectGroups";
@@ -203,12 +203,7 @@ export function StudioOverview() {
     [catalogShells, catalogProjects, aideEnabled],
   );
   const attentionComplete = useMemo(
-    () =>
-      aggregateProjectAttention({
-        members: attentionMembers,
-        roots: projectAttentionRoots(allShells, attentionMembers),
-        threads: allShells,
-      }).complete,
+    () => attentionOf(attentionMembers, allShells).complete,
     [attentionMembers, allShells],
   );
   const configs = useServerConfigs();

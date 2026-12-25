@@ -1011,6 +1011,19 @@ enum AgentObserveRetry {
   static func permanent(frontExcluded: Bool, reason: String) -> Bool {
     frontExcluded && reason == "front_not_included"
   }
+
+  /// Seconds after its launch in which an app with no window may still be opening its first one.
+  static let launching: TimeInterval = 5
+
+  /// Whether a picture without the front app is still a true one: the app has nothing on screen, so
+  /// nothing of it is missing. Finder in front of another app's full screen Space is the usual case.
+  /// macOS leaves such an app out of the list a filter is built from, so no rebuild ever adds it.
+  /// An app that only just started gets the remaining tries first. Never with one app shared.
+  static func windowless(shared: Bool, sampledWindows: Int?, showsNow: Bool, sinceLaunch: TimeInterval?,
+                         lastTry: Bool) -> Bool {
+    guard !shared, sampledWindows == 0, !showsNow else { return false }
+    return lastTry || (sinceLaunch ?? launching) >= launching
+  }
 }
 
 /// What `observe` may yield from (wire `yield`).
@@ -1029,6 +1042,59 @@ struct AgentRecentApps {
     pids.removeAll { $0 == pid }
     pids.insert(pid, at: 0)
     if pids.count > 32 { pids.removeLast(pids.count - 32) }
+  }
+
+  /// The order from before this helper started, behind everything seen since.
+  mutating func seed(_ older: [pid_t]) {
+    for pid in older where !pids.contains(pid) && pids.count < 32 { pids.append(pid) }
+  }
+}
+
+/// The order in which apps were last in front, as macOS keeps it. A helper that just started has seen
+/// no activation yet, so its first look would not know which app the person came from.
+enum AgentAppOrder {
+  private static let tool = "/usr/bin/lsappinfo"
+
+  /// Serial numbers in the order printed by `lsappinfo visibleProcessList`. Pure.
+  static func serials(_ text: String) -> [String] {
+    matches("ASN:0x[0-9a-fA-F]+-0x[0-9a-fA-F]+", in: text)
+  }
+
+  /// Process ids in the order printed by `lsappinfo info -only pid <serials>`. Pure.
+  static func pids(_ text: String) -> [pid_t] {
+    matches("pid\"?\\s*=\\s*[0-9]+", in: text).compactMap { pid_t($0.drop { !$0.isNumber }) }.filter { $0 > 0 }
+  }
+
+  /// Newest first; empty when the tool is missing, slow or prints something else. Never on the main queue.
+  static func read() -> [pid_t] {
+    dispatchPrecondition(condition: .notOnQueue(.main))
+    let found = Array(serials(run(["visibleProcessList"])).prefix(32))
+    return found.isEmpty ? [] : pids(run(["info", "-only", "pid"] + found))
+  }
+
+  private static func matches(_ pattern: String, in text: String) -> [String] {
+    guard let expression = try? NSRegularExpression(pattern: pattern) else { return [] }
+    return expression.matches(in: text, range: NSRange(text.startIndex..., in: text)).compactMap {
+      Range($0.range, in: text).map { String(text[$0]) }
+    }
+  }
+
+  private static func run(_ arguments: [String]) -> String {
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: tool)
+    process.arguments = arguments
+    let output = Pipe()
+    process.standardInput = FileHandle.nullDevice
+    process.standardOutput = output
+    process.standardError = FileHandle.nullDevice
+    guard (try? process.run()) != nil else { return "" }
+    // Killed, not asked: a tool that ignores a request to end would hold this thread for good.
+    let limit = DispatchWorkItem { if process.isRunning { kill(process.processIdentifier, SIGKILL) } }
+    DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 1, execute: limit)
+    let data = output.fileHandleForReading.readDataToEndOfFile()
+    process.waitUntilExit()
+    limit.cancel()
+    return process.terminationStatus == 0 ? String(decoding: data, as: UTF8.self) : ""
   }
 }
 
@@ -1067,15 +1133,71 @@ enum AgentYieldRules {
   }
 
   /// The most recently used ordinary app with a window on screen: not Persi, not protected and a
-  /// regular app. Then the on-screen window order, front to back. Else Finder.
-  static func target(recent: [pid_t], windowOrder: [pid_t], candidates: [pid_t: Candidate], finder: pid_t?, shared: Set<pid_t>? = nil)
-    -> pid_t? {
+  /// regular app. Then the on-screen window order, front to back. Then, when Persi fills its own
+  /// full screen Space, the most recently used app with a window `elsewhere`: bringing it forward
+  /// shows its Space. Else Finder.
+  static func target(recent: [pid_t], windowOrder: [pid_t], candidates: [pid_t: Candidate], finder: pid_t?,
+                     shared: Set<pid_t>? = nil, elsewhere: Set<pid_t> = [], excluded: Set<pid_t> = []) -> pid_t? {
     let onScreen = Set(windowOrder)
-    let eligible = { (pid: pid_t) -> Bool in
-      guard shared?.contains(pid) != false, let c = candidates[pid], onScreen.contains(pid) else { return false }
+    // `excluded`: apps no picture may show now, a background holder of secure input among them, and
+    // apps that already failed to come for this look.
+    let ordinary = { (pid: pid_t) -> Bool in
+      guard !excluded.contains(pid), shared?.contains(pid) != false, let c = candidates[pid] else { return false }
       return !c.host && c.regular && !c.protected && !AgentPolicy.isDenied(c.bundle)
     }
-    return recent.first(where: eligible) ?? windowOrder.first(where: eligible) ?? (shared == nil ? finder : nil)
+    let shown = { (pid: pid_t) -> Bool in onScreen.contains(pid) && ordinary(pid) }
+    if let pid = recent.first(where: shown) ?? windowOrder.first(where: shown) { return pid }
+    guard shared == nil else { return nil }
+    // Finder is no exception: it can hold secure input, or have failed to come, like any other app.
+    return recent.first { elsewhere.contains($0) && ordinary($0) }
+      ?? finder.flatMap { excluded.contains($0) ? nil : $0 }
+  }
+
+  /// One check for the windows of an app that was on another Space. `shownAt`: when its first window
+  /// was on screen, nil while none is. The Space slides in for a moment after that, and a picture taken then is off.
+  /// `switchedAt`: when macOS said the Space changed, which it does as the slide ends (measured:
+  /// listed at 125 ms, last large change at 360 ms, said at 381 ms). Without it a fixed wait.
+  static func arrival(alive: Bool, shownAt: Double?, switchedAt: Double? = nil, now: Double, until: Double) -> Step {
+    guard alive else { return .finish(false) }
+    if let shownAt { return switchedAt != nil || now - shownAt >= arrivalSettle ? .finish(true) : .wait }
+    // No window came: it is minimized, or macOS is set not to switch Spaces. Try the next app.
+    return now >= until ? .finish(false) : .wait
+  }
+
+  static let arrivalWait = 0.6
+  /// Seconds after the request in which another app may still be tried.
+  static let nextTargetWithin = 1.6
+  /// The longest a first look waits for the order of use read at the start.
+  static let orderWait = 0.4
+  static let arrivalSettle = 0.7
+
+  /// Whether a window that is not on this Space is one a person would know: not the small or 500 by
+  /// 500 placeholders that apps keep off screen. Pure.
+  static func substantial(_ size: CGSize) -> Bool {
+    size.width >= 200 && size.height >= 150 && size != CGSize(width: 500, height: 500)
+  }
+
+  /// Apps with an ordinary window that is not on screen now: on another Space, hidden or minimized.
+  static func elsewhere() -> Set<pid_t> {
+    guard let rows = CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID)
+      as? [[String: Any]] else { return [] }
+    return Set(rows.compactMap { row -> pid_t? in
+      guard row[kCGWindowLayer as String] as? Int == 0, (row[kCGWindowAlpha as String] as? Double ?? 1) > 0,
+            row[kCGWindowIsOnscreen as String] as? Bool != true,
+            let bounds = row[kCGWindowBounds as String] as? NSDictionary,
+            let rect = CGRect(dictionaryRepresentation: bounds), substantial(rect.size) else { return nil }
+      return row[kCGWindowOwnerPID as String] as? pid_t
+    })
+  }
+
+  /// Whether a process has anything on screen now, on any display and any layer.
+  static func shows(_ pid: pid_t) -> Bool {
+    // Unreadable counts as showing: a picture is then never called complete without proof.
+    guard let rows = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]]
+    else { return true }
+    return rows.contains {
+      $0[kCGWindowOwnerPID as String] as? pid_t == pid && ($0[kCGWindowAlpha as String] as? Double ?? 1) > 0
+    }
   }
 
   /// The foremost ordinary window of each app. Titles and document paths never enter a proposal.

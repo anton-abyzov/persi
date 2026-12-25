@@ -45,6 +45,7 @@ object RecordedMemo {
     const val MICROPHONE_FAILED = "Could not start the microphone."
     const val PLAYBACK_FAILED = "Could not start playback."
     const val LOADING_VIDEO = "Loading video…"
+    const val SAVING_RECORDING = "Saving the recording…"
     const val SENDING = "Sending to your computer…"
     const val TRANSCRIBING = "Transcribing…"
     const val TRANSCRIBING_HERE = "Transcribing on this phone…"

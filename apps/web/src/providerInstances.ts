@@ -87,6 +87,19 @@ export interface ProviderInstanceEntry {
   readonly models: ReadonlyArray<ServerProviderModel>;
 }
 
+/** What names a provider and its models on screen. Usage, sign-in and check times are not here. */
+export type ProviderLabel = Pick<
+  ProviderInstanceEntry,
+  | "instanceId"
+  | "driverKind"
+  | "displayName"
+  | "accentColor"
+  | "acpRegistryAgentId"
+  | "acpRegistryIconUrl"
+  | "openModelPreset"
+  | "enabled"
+> & { readonly models: ReadonlyArray<Pick<ServerProviderModel, "slug" | "name">> };
+
 export type ProviderCatalogAvailability = "loading" | "ready" | "unavailable" | "unconfigured";
 
 /**

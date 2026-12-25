@@ -1,4 +1,4 @@
-import { useCallback, useState, useSyncExternalStore } from "react";
+import { useCallback, useMemo, useState, useSyncExternalStore } from "react";
 
 interface Clock {
   readonly read: () => number;
@@ -37,4 +37,19 @@ export function useClockWhile(active: boolean, intervalMs = 30_000): number {
     [active, clock, intervalMs],
   );
   return useSyncExternalStore(subscribe, clock.read, clock.read);
+}
+
+/**
+ * That clock, read again as soon as `readings` changes: a reading stamped since the
+ * last tick would otherwise look like one from the future.
+ */
+export function useClockForReadings(active: boolean, readings: unknown): number {
+  // Kept out of the compiler, which would drop both memo keys.
+  "use no memo";
+  const tick = useClockWhile(active);
+  return useMemo(() => {
+    void tick;
+    void readings;
+    return Date.now();
+  }, [tick, readings]);
 }

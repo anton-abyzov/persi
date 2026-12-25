@@ -1252,6 +1252,8 @@ const inFlightThreadShellReads = new WeakMap<object, Map<string, CoalescedThread
  * same `(threadId, sequence)` event without caching past completion. Keying by
  * `sequence` guarantees a newer event never joins a read that started before it
  * committed, and leader interruption signals followers to re-issue cleanly.
+ * A SQLite read runs in one step, so the leader waits a turn before it starts:
+ * otherwise the read is over before the other subscribers can find its key.
  */
 export const loadCoalescedThreadShell = (
   threadManagement: Pick<ThreadManagementService.ThreadManagementServiceShape, "getThreadShell">,
@@ -1279,7 +1281,9 @@ export const loadCoalescedThreadShell = (
         CoalescedThreadShellError
       >();
       byKey.set(key, deferred);
-      const exit = yield* Effect.exit(restore(threadManagement.getThreadShell(threadId))).pipe(
+      const exit = yield* Effect.exit(
+        restore(Effect.andThen(Effect.yieldNow, threadManagement.getThreadShell(threadId))),
+      ).pipe(
         Effect.ensuring(
           Effect.sync(() => {
             if (byKey.get(key) === deferred) {

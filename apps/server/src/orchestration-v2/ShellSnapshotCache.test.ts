@@ -211,6 +211,41 @@ it.effect("lets concurrent sweeps wait on the read already running", () =>
   }),
 );
 
+it.effect("a caller that accepts no age sees a write saved during the running read", () =>
+  Effect.gen(function* () {
+    const started = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
+    let reads = 0;
+    const cache = yield* ShellSnapshotCache.make(
+      () =>
+        Effect.gen(function* () {
+          reads += 1;
+          yield* Deferred.succeed(started, undefined);
+          yield* Deferred.await(release);
+          return snapshotOf(reads);
+        }),
+      ({ previous }) => Effect.succeed(snapshotOf(previous.snapshotSequence + 10)),
+    );
+    const sweep = yield* Effect.forkChild(cache.get({ maxAgeMs }));
+    yield* Deferred.await(started);
+    // An agent starts a thread, then asks for the list twice.
+    yield* cache.invalidate;
+    yield* cache.committed;
+    const agent = yield* Effect.forkChild(
+      Effect.all([cache.get({ maxAgeMs: 0 }), cache.get({ maxAgeMs: 0 })], {
+        concurrency: "unbounded",
+      }),
+    );
+    yield* Effect.yieldNow;
+    yield* Deferred.succeed(release, undefined);
+    assert.equal((yield* Fiber.join(sweep)).snapshotSequence, 1);
+    const [first, second] = yield* Fiber.join(agent);
+    assert.equal(first.snapshotSequence, 11);
+    assert.strictEqual(second, first);
+    assert.equal(reads, 1);
+  }),
+);
+
 it.effect("a waiting sweep reads for itself when the running read is interrupted", () =>
   Effect.gen(function* () {
     const started = yield* Deferred.make<void>();

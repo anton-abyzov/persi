@@ -29,6 +29,26 @@ class VoiceServiceLifecycle {
     /** Phase changes post the notification only while the service owns it. */
     val postsNotification: Boolean get() = stage == Stage.Foreground && !stopWhenStarted
 
+    /** Why a turn may not run under the microphone service. */
+    enum class Refusal {
+        /** `RECORD_AUDIO` is not granted: Android 14 throws for a microphone-type service without it. */
+        NoMicrophone,
+
+        /** The app is not in front: Android refuses to start a microphone-type service from the background. */
+        NotInFront,
+    }
+
+    /**
+     * Checked before [begin]: a turn that may not start the service does not run at all, rather
+     * than reach a `startForeground` that throws. A service already starting or in the foreground
+     * is reused, so only a new start needs the app in front.
+     */
+    fun refusal(microphoneGranted: Boolean, inFront: Boolean): Refusal? = when {
+        !microphoneGranted -> Refusal.NoMicrophone
+        stage == Stage.Idle && !inFront -> Refusal.NotInFront
+        else -> null
+    }
+
     /** A turn began. True when the service must be asked to start. */
     fun begin(): Boolean {
         stopWhenStarted = false

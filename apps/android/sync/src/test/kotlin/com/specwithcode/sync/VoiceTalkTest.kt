@@ -88,7 +88,7 @@ class VoiceTalkTest {
             runLive = runLive ?: { VoiceTurnStart.LiveOpen.Failed(com.specwithcode.wire.LiveUnavailable.Unsupported) },
             traces = traces,
         )
-        talk.hooks = VoiceTalk.Hooks(began = { events += "began" }, ended = { events += "ended" })
+        talk.hooks = VoiceTalk.Hooks(began = { events += "began" }, ended = { events += "ended" }, capture = { events += "capture" })
         return Parts(talk, engine, listener, speaker, settings, events, model)
     }
 
@@ -284,5 +284,124 @@ class VoiceTalkTest {
         assertEquals(1, parts.engine.spokenSends.size, "nothing went to the old seat")
         assertEquals(PersiVoiceController.NO_PERSI_LINE, parts.speaker.spoken.last())
         assertFalse(parts.talk.isRunning)
+    }
+
+    /** Stop while Persi thinks: neither the reply that comes later nor the no-answer line is read aloud. */
+    @Test fun afterStopALaterReplyIsNotReadAloud() = runTest {
+        val link = FakeLink()
+        val parts = make(link = link)
+        parts.listener.phrases += "What changed?"
+        backgroundScope.launch { parts.talk.talk() }
+        runCurrent()
+        assertEquals(VoicePhase.Thinking, parts.talk.phase)
+        parts.talk.stop()
+        assertFalse(parts.talk.isRunning)
+        link.push(VoiceConversation(replyId = "r1", reply = "A private answer.", revision = 2))
+        advanceTimeBy(PersiVoiceController.REPLY_TIMEOUT_MS + 1_000)
+        runCurrent()
+        assertTrue(parts.speaker.spoken.isEmpty(), "nothing is read after Stop: ${parts.speaker.spoken}")
+        assertTrue(link.closed >= 1, "the turn let Persi's chat go")
+    }
+
+    /** A turn that ended normally reads only its own reply; a later one in the same chat stays silent. */
+    @Test fun aFinishedTurnReadsNoLaterReply() = runTest {
+        val link = FakeLink()
+        val parts = make(link = link)
+        parts.listener.phrases += "What changed?"
+        backgroundScope.launch { parts.talk.talk() }
+        runCurrent()
+        link.push(VoiceConversation(replyId = "r1", reply = "Two threads finished.", revision = 2))
+        settle()
+        assertFalse(parts.talk.isRunning)
+        assertEquals(listOf("Two threads finished."), parts.speaker.spoken)
+        link.push(VoiceConversation(replyId = "r2", reply = "Another answer, for nobody.", revision = 3))
+        settle()
+        assertEquals(listOf("Two threads finished."), parts.speaker.spoken)
+    }
+
+    /** Stop while the model still loads Persi: the queued question is never sent, not even once Persi shows up. */
+    @Test fun stopWhileTheModelLoadsSendsNoQuestion() = runTest {
+        val parts = make()
+        // The sample engine loads first; then the model reads as loading again, as on a cold start.
+        runCurrent()
+        parts.model.update { it.copy(isLoading = true) }
+        backgroundScope.launch { parts.talk.ask(PersiVoiceController.WHAT_NEEDS_ME) }
+        runCurrent()
+        assertTrue(parts.talk.isRunning)
+        parts.talk.stop()
+        assertFalse(parts.talk.isRunning)
+        parts.model.update { it.copy(isLoading = false) }
+        settle()
+        assertTrue(parts.engine.spokenSends.isEmpty(), "nothing was sent after Stop")
+        assertTrue(parts.speaker.spoken.isEmpty())
+        assertEquals(listOf("began", "ended"), parts.events.filter { it == "began" || it == "ended" })
+    }
+
+    /** A typed question holds the engine but never starts the microphone service; a Talk turn does, before it listens. */
+    @Test fun onlyATurnThatListensStartsTheMicrophoneService() = runTest {
+        val parts = make()
+        backgroundScope.launch { parts.talk.ask(PersiVoiceController.WHAT_NEEDS_ME) }
+        settle()
+        assertEquals(PersiVoiceController.WHAT_NEEDS_ME, parts.engine.spokenSends.single().text)
+        assertEquals(listOf("began", "ended"), parts.events.filter { it == "began" || it == "ended" || it == "capture" })
+        parts.listener.phrases += "Hello"
+        backgroundScope.launch { parts.talk.talk() }
+        settle()
+        assertEquals(
+            listOf("began", "ended", "began", "capture", "ended"),
+            parts.events.filter { it == "began" || it == "ended" || it == "capture" },
+        )
+        assertEquals(1, parts.listener.listens)
+    }
+
+    /** Stop while the spoken words are still going out: the send that returns later starts no reply wait and no quiet poll. */
+    @Test fun stopWhileTheWordsAreSendingReadsNothingLater() = runTest {
+        val link = FakeLink().apply { sending = CompletableDeferred() }
+        val parts = make(link = link)
+        parts.listener.phrases += "What changed?"
+        backgroundScope.launch { parts.talk.talk() }
+        runCurrent()
+        assertEquals(VoicePhase.Thinking, parts.talk.phase)
+        parts.talk.stop()
+        assertFalse(parts.talk.isRunning)
+        link.sending?.complete(Unit)
+        runCurrent()
+        advanceTimeBy(PersiVoiceController.REPLY_TIMEOUT_MS * 2)
+        runCurrent()
+        assertTrue(parts.speaker.spoken.isEmpty(), "nothing is read after Stop: ${parts.speaker.spoken}")
+        assertFalse(parts.events.contains("audio:Speaking"), "no audio taken after Stop: ${parts.events}")
+        assertEquals(1, parts.events.count { it == "ended" })
+    }
+
+    /** A typed question has no notification with Stop, so leaving the app ends it and its answer is not read aloud. */
+    @Test fun leavingTheAppEndsATypedQuestion() = runTest {
+        val link = FakeLink()
+        val parts = make(link = link)
+        backgroundScope.launch { parts.talk.ask(PersiVoiceController.WHAT_NEEDS_ME) }
+        runCurrent()
+        assertTrue(parts.talk.isRunning)
+        assertFalse("capture" in parts.events, "a typed question starts no microphone service")
+        parts.talk.leftFront()
+        assertFalse(parts.talk.isRunning)
+        assertEquals(1, parts.events.count { it == "ended" })
+        link.push(VoiceConversation(replyId = "r1", reply = "Two threads need you.", revision = 2))
+        advanceTimeBy(PersiVoiceController.REPLY_TIMEOUT_MS * 2)
+        runCurrent()
+        assertTrue(parts.speaker.spoken.isEmpty(), "nothing is read once the app left: ${parts.speaker.spoken}")
+    }
+
+    /** A turn that listens keeps going when the app leaves: its microphone service shows Stop. */
+    @Test fun leavingTheAppKeepsATurnThatListens() = runTest {
+        val link = FakeLink()
+        val parts = make(link = link)
+        parts.listener.phrases += "What changed?"
+        backgroundScope.launch { parts.talk.talk() }
+        runCurrent()
+        assertTrue("capture" in parts.events)
+        parts.talk.leftFront()
+        assertTrue(parts.talk.isRunning)
+        link.push(VoiceConversation(replyId = "r1", reply = "Two threads finished.", revision = 2))
+        settle()
+        assertEquals(listOf("Two threads finished."), parts.speaker.spoken)
     }
 }

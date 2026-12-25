@@ -499,16 +499,19 @@ it.live("names what is left when work will not stop", () => {
     fixture,
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
-      // An effect the outbox has not finished, and a run with no provider turn to settle.
+      // An effect the outbox has not finished, a run with no provider turn to settle, and
+      // one in a status only a newer version knows: it may be work, so it blocks too.
       yield* sql`INSERT INTO orchestration_v2_effect_outbox (thread_id, status)
         VALUES ('t2', 'pending'), (NULL, NULL), ('t2', 'succeeded')`;
-      yield* sql`INSERT INTO orchestration_v2_projection_runs (run_id, thread_id, status, provider_thread_id) VALUES ('r1', 't1', 'starting', NULL)`;
+      yield* sql`INSERT INTO orchestration_v2_projection_runs (run_id, thread_id, status, provider_thread_id)
+        VALUES ('r1', 't1', 'starting', NULL), ('r2', 't2', 'newer-status', NULL)`;
       const preparation = yield* Preparation.ServiceUpdatePreparation;
       const result = yield* preparation.prepare({ stopWork: true });
       assert.isFalse(result.idle);
       assert.deepEqual(
         result.blockers.map((blocker) => [blocker.kind, blocker.count, blocker.threadTitle]),
         [
+          ["run", 1, "Docs"],
           ["run", 1, "Fix login"],
           ["effect", 1, null],
           ["effect", 1, "Docs"],

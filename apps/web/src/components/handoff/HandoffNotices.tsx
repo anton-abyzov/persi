@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { attentionOwnerMachine } from "@specweave-studio/client-runtime/state/projectAttention";
+import { liveShellThreads } from "@specweave-studio/client-runtime/state/shell";
 import type {
   EnvironmentId,
   OrchestrationV2ThreadShell,
@@ -11,7 +12,6 @@ import {
   projectNotificationLevel,
   type ProjectNotificationLevel,
 } from "@specweave-studio/shared/projectNotifications";
-import * as Option from "effect/Option";
 import { FolderInputIcon } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef } from "react";
 
@@ -50,9 +50,7 @@ const TITLE_MAX = 256;
  */
 export function HandoffNotices({ environmentId }: { environmentId: EnvironmentId }) {
   const connected = useNotificationsConnected();
-  const shell = useAtomValue(environmentShell.stateValueAtom(environmentId));
-  const threads =
-    shell.status === "live" && Option.isSome(shell.snapshot) ? shell.snapshot.value.threads : null;
+  const threads = useAtomValue(environmentShell.stateValueAtom(environmentId), liveShellThreads);
   const mode = useClientSettings((settings) => settings.notificationMode);
   const inApp = useClientSettings((settings) => settings.inAppNotificationsEnabled);
   const openChat = useOpenChat();

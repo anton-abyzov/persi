@@ -133,7 +133,7 @@ export const ProjectCreateSpecweaveResult = {
 const ProjectCreateTool = Tool.make("studio_project_create", {
   ...shared,
   description:
-    "Start a project the way the New project dialog does, or register an existing folder. With just title: a new Git repository with a README, an icon and a first commit, in <parentPath>/<slug> (a -2, -3 suffix when taken; the result has the final workspaceRoot), parentPath defaulting to the machine's projects folder such as ~/Projects. A parentPath that already is a project, or holds a project of that name, is used as it is. github:true (or {account}) then publishes a private GitHub repository with that machine's GitHub sign-in; published, repository, publishFailure and publishError say how it went, and a failed publish keeps the project. commitError says why a commit failed; the project exists either way. machine creates it on another machine in the fleet (id or label from studio_machine_list), under that machine's worker grant covering all its projects (parentPath works there; github does not, because publishing uses that machine's own sign-in and is its user's to do): it lives there only, and the result's next is the studio_thread_launch call that starts work there. With workspaceRoot instead, an existing folder is registered (createWorkspaceRootIfMissing makes it); a folder that is already a project returns that project, and defaultModelSelection there is the model the new project's threads start on (a project started from its title takes none: its threads start from the machine's model tracks). existing:true means nothing was made. A new code project starts with SpecWeave unless specweave:false; an existing folder never gets it here, and the result's specweave says \"SpecWeave set up.\" or why not. Clone separately with studio_project_clone when needed. Create a project only for the user's own work. A check, test, acceptance run or fixture rarely needs one: use studio_thread_launch with scratch:true, or a test server with its own home. When a check must drive a real project, pass origin:\"automated\" with its workspaceRoot; the sidebar then lists it under Automated, never among the user's projects. Delete it with studio_project_request when the check ends.",
+    "Start a project the way the New project dialog does, or register an existing folder. With just title: a new Git repository with a README, an icon and a first commit, in <parentPath>/<slug> (a -2, -3 suffix when taken; the result has the final workspaceRoot), parentPath defaulting to the machine's projects folder such as ~/Projects. A parentPath that already is a project, or holds a project of that name, is used as it is. github:true (or {account}) then publishes a private GitHub repository with that machine's GitHub sign-in; published, repository, publishFailure and publishError say how it went, and a failed publish keeps the project. commitError says why a commit failed; the project exists either way. machine creates it on another machine in the fleet (id or label from studio_machine_list), under that machine's worker grant covering all its projects (parentPath works there; github does not, because publishing uses that machine's own sign-in and is its user's to do): the result's next is the studio_thread_launch call that starts work there. With workspaceRoot instead, an existing folder is registered (createWorkspaceRootIfMissing makes it); a folder that is already a project returns that project. With machine, that folder is linked to the project here of the same repository unless separate:true; linkHint gives the call when it was not. Here nothing is linked: copiesElsewhere lists other machines' copies. defaultModelSelection there is the model the new project's threads start on (a project started from its title takes none: its threads start from the machine's model tracks). existing:true means nothing was made. A new code project starts with SpecWeave unless specweave:false; an existing folder never gets it here, and the result's specweave says \"SpecWeave set up.\" or why not. Clone separately with studio_project_clone when needed. Create a project only for the user's own work. A check, test, acceptance run or fixture rarely needs one: use studio_thread_launch with scratch:true, or a test server with its own home. When a check must drive a real project, pass origin:\"automated\" with its workspaceRoot; the sidebar then lists it under Automated, never among the user's projects. Delete it with studio_project_request when the check ends.",
   parameters: Schema.Struct({
     ...ProjectCreatePayload.fields,
     workspaceRoot: Schema.optional(TrimmedNonEmptyString),
@@ -231,7 +231,7 @@ const ProjectCloneTool = Tool.make("studio_project_clone", {
 const ProjectAddToMachineTool = Tool.make("studio_project_add_to_machine", {
   ...shared,
   description:
-    "Put a project on another machine in the owner's fleet and register it there, linked to the project here, so studio_thread_launch can run work on that machine. Pass projectId to put a project from here there, or cloneUrl for any repository. A project with a Git remote is cloned there (its fork's clone URL is used) with that machine's own git credentials; only the repository's tracked files arrive, so ignored files such as .env stay here. A project with no Git remote, or one that is not a Git repository, is copied there as a folder instead, into a folder that must not exist yet (or be empty): everything but secret files and rebuildable folders (dependencies, build output); the answer's leftOut lists them. A project with no folder gets a copy with no folder there, linked to this one: its goal, instructions and memory follow, nothing is cloned or copied, and that machine must run a Persi that links such projects (omit destinationPath, branch and protocol). Either way, send any secret file the work needs with studio_file_transfer, which asks the owner. That machine needs a worker grant that covers all of its projects; otherwise it refuses and the user widens the grant there. Returns the project's id on that machine: launch with machine and machineProjectId set to it. For a branch of a cloned project, launch with workspaceStrategy {type:\"worktree\",baseRef:branch,startFromOrigin:true}.",
+    "Put a project on another machine in the owner's fleet and register it there, linked to the project here, so studio_thread_launch can run work on that machine. Pass projectId to put a project from here there, or cloneUrl for any repository. A project with a Git remote is cloned there (its fork's clone URL is used) with that machine's own git credentials; only the repository's tracked files arrive, so ignored files such as .env stay here. A project with no Git remote, one that is not a Git repository, or a folder the repository around it does not track, is copied there as a folder instead, into a folder that must not exist yet (or be empty): everything but secret files and rebuildable folders (dependencies, build output); the answer's leftOut lists them. A project with no folder gets a copy with no folder there, linked to this one: its goal, instructions and memory follow, nothing is cloned or copied, and that machine must run a Persi that links such projects (omit destinationPath, branch and protocol). A project of the same repository already there is linked, not cloned again; a cloneUrl that is a project here is added as that project (linkedTo). A copy with threads is linked only when the user asked: pass linkExisting. separate:true keeps it on its own, the only way for a tracked folder below a repository's root. Either way, send any secret file the work needs with studio_file_transfer, which asks the owner. That machine needs a worker grant that covers all of its projects; otherwise it refuses and the user widens the grant there. Returns the project's id on that machine: launch with machine and machineProjectId set to it. For a branch of a cloned project, launch with workspaceStrategy {type:\"worktree\",baseRef:branch,startFromOrigin:true}.",
   parameters: Schema.Struct({
     machine: OrchestratorMcpMachineTarget.annotate({
       description:
@@ -267,6 +267,17 @@ const ProjectAddToMachineTool = Tool.make("studio_project_add_to_machine", {
       }),
     ),
     protocol: Schema.optional(SourceControlCloneProtocol),
+    linkExisting: Schema.optional(
+      ProjectId.annotate({
+        description:
+          "A project there of the same repository to link, threads and all. Only when the user asked.",
+      }),
+    ),
+    separate: Schema.optional(
+      Schema.Boolean.annotate({
+        description: "true: a project of its own there, never linked.",
+      }),
+    ),
   }),
   success: Schema.Struct({
     machine: OrchestratorMcpMachineRef,
@@ -282,7 +293,8 @@ const ProjectAddToMachineTool = Tool.make("studio_project_add_to_machine", {
     ),
     copied: Schema.optional(
       Schema.Boolean.annotate({
-        description: "True when the project folder was copied there because it has no Git remote.",
+        description:
+          "True when the project folder was copied there because no Git remote holds its files.",
       }),
     ),
     leftOut: Schema.optional(
@@ -314,6 +326,19 @@ const ProjectAddToMachineTool = Tool.make("studio_project_add_to_machine", {
       Schema.Boolean.annotate({
         description:
           "True when that machine already had this repository as a project of its own, so it was linked instead of cloned again.",
+      }),
+    ),
+    linkedTo: Schema.optional(
+      ProjectId.annotate({
+        description: "The project here it was added as.",
+      }),
+    ),
+    separate: Schema.optional(
+      Schema.Boolean.annotate({ description: "Kept on its own as asked." }),
+    ),
+    routines: Schema.optional(
+      Schema.Array(Schema.Struct({ id: Schema.String, title: Schema.String })).annotate({
+        description: "The copy's enabled routines; they keep running there.",
       }),
     ),
     next: Schema.String.annotate({ description: "How to start work there. Follow it." }),

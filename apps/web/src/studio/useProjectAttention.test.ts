@@ -1,9 +1,12 @@
 import * as Option from "effect/Option";
 import { describe, expect, it } from "vite-plus/test";
 
-import type { AttentionMember } from "@specweave-studio/client-runtime/state/projectAttention";
+import {
+  sameAttentionMembers,
+  type AttentionMember,
+} from "@specweave-studio/client-runtime/state/projectAttention";
 
-import { memberFreshness, sameAttentionMembers } from "./useProjectAttention";
+import { memberFreshness } from "./useProjectAttention";
 
 const snapshot = (projectIds: string[]) =>
   Option.some({ projects: projectIds.map((id) => ({ id })) } as never);

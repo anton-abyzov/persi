@@ -120,6 +120,13 @@ class MachineRegistry(val file: File) {
     private val mutex = Mutex()
     private var cache: List<MachineRecord>? = null
 
+    /**
+     * True once the file was there but could not be read: [all] said empty without knowing which
+     * machines are paired, so nothing may be forgotten for having no machine.
+     */
+    @Volatile var unreadable = false
+        private set
+
     private val json = Json {
         ignoreUnknownKeys = true
         prettyPrint = true
@@ -127,7 +134,7 @@ class MachineRegistry(val file: File) {
         explicitNulls = false
     }
 
-    /** All machines in the order they were paired, removed ones left out. A missing or unreadable file is an empty list. */
+    /** All machines in the order they were paired, removed ones left out. A missing or unreadable file ([unreadable]) is an empty list. */
     suspend fun all(): List<MachineRecord> = mutex.withLock { loadLocked().filter { !it.removed } }
 
     /** Machines the person removed; only a pairing by hand or the account brings one back. */
@@ -215,6 +222,7 @@ class MachineRegistry(val file: File) {
             try {
                 json.decodeFromString(ListSerializer(MachineRecord.serializer()), file.readText())
             } catch (_: Exception) {
+                if (file.exists()) unreadable = true
                 emptyList()
             }
         }

@@ -39,6 +39,20 @@ class PairingInputTest {
         assertFalse(PairingInput.isCleartext(real))
     }
 
+    /** A link from another app or a truncated paste can carry a broken escape; it must not crash the app. */
+    @Test fun aBrokenEscapeInAWrappedLinkIsIgnored() {
+        for (raw in listOf("specwithcode://pair?link=https://host/pair%ZZ", "specwithcode://pair?link=%2", "studio://pair?pairingUrl=https%3A%2F%2Fm4%2")) {
+            assertEquals(raw, PairingInput.unwrap(raw))
+            assertNull(PairingInput.host(raw))
+            assertTrue(PairingInput.isPublicCleartext(raw))
+        }
+        assertEquals(DeepLink.Pair(null), DeepLink.parse("specwithcode://pair?link=https://host/pair%ZZ"))
+        assertNull(DeepLink.parse("studio://pair?pairingUrl=%2"))
+        // A broken parameter beside a good one leaves the good one readable.
+        val real = "https://m4.example.ts.net/pair#token=$code"
+        assertEquals(real, PairingInput.unwrap("specwithcode://pair?from=%ZZ&link=" + java.net.URLEncoder.encode(real, "UTF-8")))
+    }
+
     @Test fun hostedLinksShowAndCheckTheMachineTheyPairWith() {
         // Pairing sends the code to the `?host=` machine, so the banner and the guards read that one.
         val other = "https://my-mac.local/pair?host=https%3A%2F%2Fother.example&label=Mac#token=$code"
@@ -148,6 +162,8 @@ class PairingInputTest {
         assertEquals(DeepLink.Talk, DeepLink.parse("SpecWithCode://TALK/"))
         assertEquals(DeepLink.WhatNeedsMe, DeepLink.parse("specwithcode://talk/what-needs-me"))
         assertEquals(DeepLink.WhatNeedsMe, DeepLink.parse("specwithcode://talk/What-Needs-Me?from=shortcut"))
+        assertEquals(DeepLink.AskQuestion, DeepLink.parse("specwithcode://talk/ask"))
+        assertEquals(DeepLink.AskQuestion, DeepLink.parse("SpecWithCode://Talk/ASK"))
         // Only the app's own scheme talks; anything else under talk is not a link.
         assertNull(DeepLink.parse("studio://talk"))
         assertNull(DeepLink.parse("specwithcode://talk/somewhere"))
@@ -165,7 +181,31 @@ class PairingInputTest {
         assertFalse(allowed(DeepLink.WhatNeedsMe), "another app cannot have the phone read what needs you")
         assertFalse(allowed(DeepLink.WhatNeedsMe, browser = true))
         assertFalse(allowed(DeepLink.WhatNeedsMe, shortcut = true, history = true))
+        // "Ask a question" only opens a prompt the person fills in: Talk's rule.
+        assertTrue(allowed(DeepLink.AskQuestion, shortcut = true))
+        assertTrue(allowed(DeepLink.AskQuestion))
+        assertFalse(allowed(DeepLink.AskQuestion, browser = true))
+        assertFalse(allowed(DeepLink.AskQuestion, shortcut = true, history = true))
         assertTrue(allowed(DeepLink.Home, browser = true, history = true))
         assertTrue(allowed(DeepLink.Pair("studio://pair?x=1"), browser = true))
+    }
+
+    /**
+     * Only the app's own launcher shortcut starts a Talk turn by itself. The same link from any
+     * other app opens Persi with Talk ready and waits for a tap; a web page and Recents still do
+     * nothing.
+     */
+    @Test fun onlyTheLauncherShortcutStartsTalkWithoutATap() {
+        fun arrival(link: DeepLink, shortcut: Boolean = false, browser: Boolean = false, history: Boolean = false) =
+            DeepLink.arrival(link, shortcut, browser, history)
+        assertEquals(DeepLink.Talk, arrival(DeepLink.Talk, shortcut = true))
+        assertEquals(DeepLink.TalkReady, arrival(DeepLink.Talk), "another app's link waits for a tap")
+        assertNull(arrival(DeepLink.Talk, browser = true))
+        assertNull(arrival(DeepLink.Talk, shortcut = true, history = true))
+        assertEquals(DeepLink.WhatNeedsMe, arrival(DeepLink.WhatNeedsMe, shortcut = true))
+        assertNull(arrival(DeepLink.WhatNeedsMe))
+        assertEquals(DeepLink.AskQuestion, arrival(DeepLink.AskQuestion), "a prompt the person fills in, then taps Ask")
+        assertEquals(DeepLink.Home, arrival(DeepLink.Home, browser = true))
+        assertNull(DeepLink.parse("specwithcode://talk/ready"), "no link names the ready state")
     }
 }

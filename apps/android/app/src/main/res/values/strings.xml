@@ -4,6 +4,8 @@
     <!-- Launcher shortcuts, the Android side of the iPhone's App Shortcuts. -->
     <string name="shortcut_talk_short">Talk to Persi</string>
     <string name="shortcut_talk_long">Talk to Persi and hear the answer</string>
+    <string name="shortcut_ask_short">Ask a question</string>
+    <string name="shortcut_ask_long">Ask Persi a question and hear the answer</string>
     <string name="shortcut_needs_short">What needs me</string>
     <string name="shortcut_needs_long">Ask Persi what needs you</string>
     <string name="shortcut_disabled">Open Persi once, then try again</string>

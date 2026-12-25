@@ -126,3 +126,33 @@ describe("a viewer window and Ask Persi never share this screen (1884 H-11)", ()
     expect(await r.windows.open("env-m2", "m2")).toBe("busy");
   });
 });
+
+describe("closing views for Persi Jarvis (2034)", () => {
+  it("still tracks a window that is slow to close", async () => {
+    const r = rig();
+    await r.windows.open("env-m1", "m1");
+    const window = r.made[0]!.window;
+    const close = window.close;
+    window.close = () => {};
+    r.windows.closeAll();
+    expect(r.windows.owns(window.webContents.id)).toBe(true);
+    expect(await r.windows.open("env-m1", "m1")).toBe("focused");
+    close();
+    expect(r.windows.owns(window.webContents.id)).toBe(false);
+  });
+
+  it("never shows a window being made while views close, so the close finishes", async () => {
+    const making = Promise.withResolvers<void>();
+    let registry: InstanceType<typeof ScreenViewingRegistry> | undefined;
+    const r = rig({ blocked: () => registry?.closing === true, create: () => making.promise });
+    registry = r.registry;
+    const opening = r.windows.open("env-m1", "m1");
+    const closed = r.registry.closeAll(1_000);
+    expect(r.registry.closing).toBe(true);
+    making.resolve();
+    expect(await opening).toBe("busy");
+    expect(r.made[0]!.window.isDestroyed()).toBe(true);
+    expect(await closed).toBe(true);
+    expect(r.registry.closing).toBe(false);
+  });
+});

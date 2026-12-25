@@ -71,8 +71,14 @@ export const CLAUDE_ULTRACODE_DESCRIPTOR = {
   type: "boolean",
 } as const satisfies NonNullable<ModelCapabilities["optionDescriptors"]>[number];
 
-/** The text custom models saved before the billing was named. */
-const OLD_FAST_MODE_DESCRIPTION = "Up to 2.5x faster at a higher cost per token";
+/**
+ * Texts custom models saved with an earlier release: before the billing was
+ * named, and before the usage-credits step was (2034).
+ */
+const OLD_FAST_MODE_DESCRIPTIONS: ReadonlySet<string> = new Set([
+  "Up to 2.5x faster at a higher cost per token",
+  "Up to 2.5x faster. Costs more per token and is paid from usage credits, not your plan.",
+]);
 
 /**
  * Names the cost of fast mode on catalog descriptors that lack a description,
@@ -83,7 +89,7 @@ export function withClaudeFastModeCost(model: ServerProviderModel): ServerProvid
   const descriptors = model.capabilities?.optionDescriptors;
   const fast = descriptors?.find((descriptor) => descriptor.id === "fastMode");
   if (!fast || fast.type !== "boolean") return model;
-  if (fast.description !== undefined && fast.description !== OLD_FAST_MODE_DESCRIPTION)
+  if (fast.description !== undefined && !OLD_FAST_MODE_DESCRIPTIONS.has(fast.description))
     return model;
   return {
     ...model,

@@ -14,7 +14,19 @@ data class ChatKindLine(
     val coordinator: ChatTarget? = null,
     /** What tapping the line does, read aloud. */
     val hint: String? = null,
+    /** A coordinator's chat or a thread: which glyph leads the line. */
+    val kind: Kind = Kind.Coordinator,
+    /** What the header shows when [text] does not fit: the glyph already says thread, so the project name comes first. */
+    val shortText: String = text,
 ) {
+    enum class Kind {
+        /** A hub of connected nodes: the chat that hands out the work. */
+        Coordinator,
+
+        /** A speech bubble with lines: one conversation doing one piece of work. */
+        Thread,
+    }
+
     companion object {
         /**
          * A coordinator names its machine. A thread reads "Thread in <project>", with the machine
@@ -29,11 +41,11 @@ data class ChatKindLine(
             projectKind: ProjectKind?,
         ): ChatKindLine? = when (target) {
             is ChatTarget.Aide -> null
-            is ChatTarget.Project -> ChatKindLine(joined("Coordinator", machine))
+            is ChatTarget.Project -> ChatKindLine(joined("Coordinator", machine), kind = Kind.Coordinator)
             is ChatTarget.Thread -> {
                 val title = projectTitle?.trim()?.takeIf { it.isNotEmpty() }
                 if (title == null) {
-                    ChatKindLine("Thread")
+                    ChatKindLine("Thread", kind = Kind.Thread)
                 } else {
                     val personal = projectKind == ProjectKind.Personal
                     val coordinator = project?.let { if (personal) ChatTarget.Aide(it) else ChatTarget.Project(it) }
@@ -41,6 +53,8 @@ data class ChatKindLine(
                         text = if (personal) joined("Thread in $title", machine) else "Thread in $title",
                         coordinator = coordinator,
                         hint = coordinator?.let { if (it is ChatTarget.Aide) "Opens $title" else "Opens the $title coordinator" },
+                        kind = Kind.Thread,
+                        shortText = if (personal) joined("In $title", machine) else "In $title",
                     )
                 }
             }

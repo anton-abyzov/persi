@@ -31,7 +31,7 @@ class PersiDrawerAndCoordinatorTest {
 
     private fun launch(fixture: String): ActivityScenario<MainActivity> {
         val intent = Intent(ApplicationProvider.getApplicationContext(), MainActivity::class.java)
-        intent.putExtra(MainActivity.EXTRA_FIXTURE, fixture)
+        intent.putExtra(MainActivity.EXTRA_FIXTURE, fixture).putExtra(MainActivity.EXTRA_HARDWARE_KEYBOARD, "no")
         return ActivityScenario.launch(intent)
     }
 

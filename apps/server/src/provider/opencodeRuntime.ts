@@ -586,15 +586,19 @@ export function buildOpenCodePermissionRules(runtimeMode: RuntimeMode): Permissi
   ];
 }
 
+/**
+ * OpenCode's reply for an approval. An `always` reply would hold for the whole
+ * project on that server, past the session and past a lowering, so a session
+ * grant is answered `once` and kept by the adapter (`OpenCodeSessionGrants`).
+ */
 export function toOpenCodePermissionReply(
   decision: ProviderApprovalDecision,
 ): "once" | "always" | "reject" {
   switch (decision) {
     case "accept":
-      return "once";
     case "acceptForSession":
     case "acceptAlways":
-      return "always";
+      return "once";
     case "decline":
     case "cancel":
     default:

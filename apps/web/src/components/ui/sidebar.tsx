@@ -550,7 +550,24 @@ function SidebarInput({ className, ...props }: Omit<InputProps, "unstyled" | "va
   );
 }
 
+/**
+ * Marks the page root while a main pane is in the page, for the styles that need one
+ * (ambient.css). Run as an insertion effect: layout effects then measure with those
+ * styles on, and a kept page that Activity hides still counts, as its element does.
+ */
+function markMainPane() {
+  const root = document.documentElement;
+  root.dataset.appPane = "";
+  return () => {
+    // Moving between pages mounts the next pane in the same commit: look once that is done.
+    queueMicrotask(() => {
+      if (!root.querySelector('[data-slot="sidebar-inset"]')) delete root.dataset.appPane;
+    });
+  };
+}
+
 function SidebarInset({ className, ...props }: React.ComponentProps<"main">) {
+  React.useInsertionEffect(markMainPane, []);
   return (
     <main
       className={cn(

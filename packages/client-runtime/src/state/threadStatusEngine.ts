@@ -37,6 +37,7 @@ import {
   isThreadPaused,
   type LifecycleSummaryEvaluation,
 } from "./threadLifecycleStatus.ts";
+import { hasOwnDependencySource, parentKeyOf, threadKeyOf } from "./threadStatusCache.ts";
 
 export {
   detectOomFailure,
@@ -926,33 +927,32 @@ export function buildThreadDependencyGraph(input: {
   readonly nowMs: number;
 }): Map<string, ThreadDependencySummary> {
   const coordinatorIds = input.coordinatorIds ?? EMPTY_COORDINATORS;
-  const byEnvAndId = new Map<string, EnvironmentThreadShell>();
-  const byIdUnique = new Map<string, EnvironmentThreadShell | null>();
   const childrenByParent = new Map<string, EnvironmentThreadShell[]>();
-
   for (const shell of input.shells) {
-    if (shell.deletedAt !== null) continue;
-    const key = shellKey(shell.environmentId, shell.id);
-    byEnvAndId.set(key, shell);
-    if (byIdUnique.has(shell.id)) byIdUnique.set(shell.id, null);
-    else byIdUnique.set(shell.id, shell);
-
-    if (defaultIsSubagent(shell, coordinatorIds)) {
-      const parentId = shell.lineage.parentThreadId!;
-      const pKey = shellKey(shell.environmentId, parentId);
-      const list = childrenByParent.get(pKey);
-      if (list) list.push(shell);
-      else childrenByParent.set(pKey, [shell]);
-    }
+    if (shell.deletedAt !== null || !defaultIsSubagent(shell, coordinatorIds)) continue;
+    const pKey = parentKeyOf(shell);
+    const list = childrenByParent.get(pKey);
+    if (list) list.push(shell);
+    else childrenByParent.set(pKey, [shell]);
   }
 
+  // Few threads wait on a peer, so the shells are indexed only once one does.
+  let byEnvAndId: Map<string, EnvironmentThreadShell> | null = null;
+  const byIdUnique = new Map<string, EnvironmentThreadShell | null>();
   const resolvePeerShell = (
     from: EnvironmentThreadShell,
     waitThreadId: string,
   ): EnvironmentThreadShell | undefined => {
+    if (byEnvAndId === null) {
+      byEnvAndId = new Map();
+      for (const shell of input.shells) {
+        if (shell.deletedAt !== null) continue;
+        byEnvAndId.set(threadKeyOf(shell), shell);
+        byIdUnique.set(shell.id, byIdUnique.has(shell.id) ? null : shell);
+      }
+    }
     const sameEnv = byEnvAndId.get(shellKey(from.environmentId, waitThreadId));
-    if (sameEnv) return sameEnv;
-    return byIdUnique.get(waitThreadId) ?? undefined;
+    return sameEnv ?? byIdUnique.get(waitThreadId) ?? undefined;
   };
   const settledTimestamp = (t: EnvironmentThreadShell) =>
     t.latestRun?.completedAt ?? t.settledAt ?? t.archivedAt ?? null;
@@ -962,8 +962,11 @@ export function buildThreadDependencyGraph(input: {
   const result = new Map<string, ThreadDependencySummary>();
 
   for (const root of input.roots) {
-    const rootKey = shellKey(root.environmentId, root.id);
-    if (input.unreachable?.has(root.environmentId)) {
+    const rootKey = threadKeyOf(root);
+    if (
+      input.unreachable?.has(root.environmentId) ||
+      (!childrenByParent.has(rootKey) && !hasOwnDependencySource(root))
+    ) {
       result.set(rootKey, EMPTY_DEPENDENCY_SUMMARY);
       continue;
     }
@@ -974,7 +977,7 @@ export function buildThreadDependencyGraph(input: {
 
     const walk = (current: EnvironmentThreadShell, parentNodeKey: string, depth: number) => {
       if (depth > MAX_DEPENDENCY_DEPTH) return;
-      const currentKey = shellKey(current.environmentId, current.id);
+      const currentKey = threadKeyOf(current);
       const representedChildIds = new Set<string>();
 
       // 1. Explicit peer-thread wait (`activeWork.waitThreadId`)
@@ -1021,7 +1024,7 @@ export function buildThreadDependencyGraph(input: {
       const children = childrenByParent.get(currentKey) ?? [];
       for (const child of children) {
         representedChildIds.add(child.id);
-        const childKey = shellKey(child.environmentId, child.id);
+        const childKey = threadKeyOf(child);
         if (visitedThreads.has(childKey)) continue;
         visitedThreads.add(childKey);
         const status = classifyDependencyShellStatus(
@@ -1490,6 +1493,11 @@ export function activeDelegatedParentKeys(
   return activeParents;
 }
 
+export {
+  createThreadStatusCache,
+  threadKeyOf,
+  type CachedThreadStatusInput,
+} from "./threadStatusCache.ts";
 export {
   buildDependencyTimeline,
   type DependencyTimelineEdge,

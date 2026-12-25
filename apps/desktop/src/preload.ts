@@ -5,6 +5,7 @@ import type {
   DesktopLiveAgentBridge,
   DesktopLiveAgentResult,
   ScreenCaptureKeyMessage,
+  ScreenShareEndViews,
   DesktopConnectSignInState,
   DesktopPreviewPointerEvent,
   DesktopPreviewRecordingInputEvent,
@@ -244,6 +245,13 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     noteView: (token, receipt) =>
       ipcRenderer.invoke(IpcChannels.SCREEN_SHARE_NOTE_VIEW_CHANNEL, { token, receipt }),
     openViewer: (input) => ipcRenderer.invoke(IpcChannels.SCREEN_SHARE_OPEN_VIEWER_CHANNEL, input),
+    onEndViews: (listener) => {
+      const receive = (_event: unknown, asked: ScreenShareEndViews) => listener(asked);
+      ipcRenderer.on(IpcChannels.SCREEN_SHARE_END_VIEWS_EVENT, receive);
+      return () => {
+        ipcRenderer.removeListener(IpcChannels.SCREEN_SHARE_END_VIEWS_EVENT, receive);
+      };
+    },
     ...(clientPlatform === "darwin"
       ? {
           captureKeys: (lease) =>

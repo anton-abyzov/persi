@@ -400,6 +400,30 @@ export const withStrongestVariantsFirst = (provider: ServerProvider): ServerProv
   return models === provider.models ? provider : { ...provider, models };
 };
 
+/**
+ * A check publishes twice: what it can read at once, then what takes seconds,
+ * such as an agent's commands and the newest version. The last answer stands
+ * until the second one, so none of it vanishes and comes back on every check.
+ */
+const keepUntilAnswered = (previous: ServerProvider, next: ServerProvider) => {
+  if (!next.enabled || !next.installed || next.version !== previous.version) return {};
+  const versionAdvisory = next.versionAdvisory ?? previous.versionAdvisory;
+  const notice = versionAdvisory === undefined ? {} : { versionAdvisory };
+  const unusable = next.status === "error" || next.auth.status === "unauthenticated";
+  if (next.probing !== true || unusable) return notice;
+  const nativeSessions = next.nativeSessions ?? previous.nativeSessions;
+  const configurableProviders = next.configurableProviders ?? previous.configurableProviders;
+  return {
+    ...notice,
+    // Commands a live session reports during the check are the newer ones.
+    ...(next.slashCommands.length === 0 && next.skills.length === 0
+      ? { slashCommands: previous.slashCommands, skills: previous.skills }
+      : {}),
+    ...(nativeSessions === undefined ? {} : { nativeSessions }),
+    ...(configurableProviders === undefined ? {} : { configurableProviders }),
+  };
+};
+
 export const mergeProviderSnapshot = (
   previousProvider: ServerProvider | undefined,
   nextProvider: ServerProvider,
@@ -429,6 +453,7 @@ export const mergeProviderSnapshot = (
           skills: nextProvider.skills.length === 0 ? previousProvider.skills : nextProvider.skills,
         }
       : {}),
+    ...keepUntilAnswered(previousProvider, nextProvider),
   };
 };
 
