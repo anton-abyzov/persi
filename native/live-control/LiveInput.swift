@@ -1786,15 +1786,23 @@ final class LiveInput {
       }
       if simulate { return ("done", "would_open_app") }
       guard claim(token) else { return stopped(token) }
-      let done = DispatchSemaphore(value: 0)
       var opened: pid_t?
-      NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration()) { app, error in
-        if error == nil, let app, !app.isTerminated, app.bundleIdentifier == bundle {
-          opened = app.processIdentifier
+      let open = { () -> Bool in
+        let done = DispatchSemaphore(value: 0)
+        NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration()) { app, error in
+          if error == nil, let app, !app.isTerminated, app.bundleIdentifier == bundle {
+            opened = app.processIdentifier
+          }
+          done.signal()
         }
-        done.signal()
+        return self.waits(Self.actSeconds, token) { done.wait(timeout: .now()) == .success }
       }
-      let answered = waits(Self.actSeconds, token) { done.wait(timeout: .now()) == .success }
+      var answered = open()
+      if answered, opened == nil, live(token) {
+        // macOS can hand back a copy that is just quitting. Opening again does no harm.
+        _ = waits(0.5, token) { false }
+        if live(token) { answered = open() }
+      }
       guard live(token) else { return stopped(token) }
       // A heavy app is still starting: its process is there, and the desktop waits for it in front.
       guard let pid = answered ? opened : Self.running(bundle), pid > 0, AgentJSON.label(bundle, 255) != nil else {

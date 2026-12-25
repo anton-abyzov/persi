@@ -219,6 +219,7 @@ import {
   CONFIRM_NOTE_AGAIN,
   CONFIRM_NOTE_UNCHECKED,
   flowKey,
+  onSheet,
   mergeRisk,
   scoreCounts,
   stepClass,
@@ -839,6 +840,8 @@ interface Task {
   readonly testsAsk: TestsAsk | null;
   readonly history: LiveAgentHistoryLine[];
   feedback: string | undefined;
+  /** The last point clicked, where a sheet's cell was chosen. */
+  cell: { readonly x: number; readonly y: number } | null;
   clocks: ActionClocks | null;
   finalAt: number | null;
   readonly verbs: AgentCommand["verb"][];
@@ -2972,6 +2975,7 @@ export class LiveAgentLoop {
           : targetTaken,
       history: [...(base?.history ?? [])],
       feedback: undefined,
+      cell: null,
       clocks: null,
       finalAt: bound === null ? now : null,
       verbs: [],
@@ -5401,7 +5405,7 @@ export class LiveAgentLoop {
       turn,
       command,
       after: turn.lastT,
-      aim: turn.obs.op === "facts" ? {} : this.#aim(command, turn.obs),
+      aim: turn.obs.op === "facts" ? {} : this.#aim(command, turn.obs, this.#cell(task, turn)),
     });
   }
 
@@ -6158,8 +6162,17 @@ export class LiveAgentLoop {
    * Fix 1: where the change after an act should show, for a helper that reads it (`waitTarget`):
    * the look the act was planned on, the acted element, or a patch around the acted point.
    */
-  #aim(command: AgentCommand, obs: ObserveFrame): WaitAim {
+  #aim(command: AgentCommand, obs: ObserveFrame, cell: Task["cell"] = null): WaitAim {
     if (!this.#can("waitTarget")) return {};
+    if (command.verb === "type" && cell) {
+      // A few characters in one cell are too little for the whole screen: watch its row and the
+      // two below, where Return may have moved since.
+      const y = Math.max(0, Math.min(Math.round(cell.y) - 16, obs.frame.height - 1));
+      return {
+        obs: obs.obs,
+        region: { x: 0, y, w: obs.frame.width, h: Math.min(96, obs.frame.height - y) },
+      };
+    }
     const target = targetOf(command, obs);
     if (!target) return { obs: obs.obs };
     // A drawing shows in its own box; a drag at its start, along the way and at its drop.
@@ -6185,6 +6198,11 @@ export class LiveAgentLoop {
     return { obs: obs.obs, region: { x, y, w, h } };
   }
 
+  /** Where the last cell was chosen, while the keyboard is on a sheet. */
+  #cell(task: Task, turn: Turn): Task["cell"] {
+    return turn.obs.op !== "facts" && onSheet(turn.obs.app.bundleId, turn.focus) ? task.cell : null;
+  }
+
   /** Verify this input before another one may run. No later step can lend it a result. */
   async #prove(
     task: Task,
@@ -6205,6 +6223,7 @@ export class LiveAgentLoop {
     turn.lastT = dispatch;
     turn.lostFrames = false;
     turn.atTarget = false;
+    if (command.verb === "click") task.cell = { x: command.x, y: command.y };
     if (
       command.verb === "arrange" ||
       command.verb === "place" ||
@@ -6286,7 +6305,13 @@ export class LiveAgentLoop {
     let at =
       command.verb === "move"
         ? null
-        : await this.#settle(task, turn, gen, CHANGE_WAIT_MS, this.#aim(command, turn.obs));
+        : await this.#settle(
+            task,
+            turn,
+            gen,
+            CHANGE_WAIT_MS,
+            this.#aim(command, turn.obs, this.#cell(task, turn)),
+          );
     if (this.#stale(gen) || task.finished) return;
     // Once typing loses the comparison, a later screen or focus change cannot prove the write.
     const typing = command.verb === "type" || command.verb === "typeElement";

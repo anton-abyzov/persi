@@ -1225,8 +1225,22 @@ function kept(
  * control and on Return instead (`waived`, `pressConfirm`), and to book something on the control
  * that finishes it (`GENERIC_FINISH`).
  */
+const RULED_OUT =
+  "select|choose|book|reserve|buy|purchase|order|pay|save|record|share|send|post|submit|publish|delete|erase|discard|subscribe|donate|sign in|log in|check ?out";
+const RULES_OUT = new RegExp(
+  `\\b(?:(?:do not|don['\u2019]?t|never)(?: (?:actually|ever|yet))? (?:(?:${RULED_OUT}), )*(?:(?:${RULED_OUT}),? (?:or|and) )?(?:${RULED_OUT})|without (?:(?:book|pay|buy|sav|send|post|order|shar|record|purchas|submitt)ing(?:,? or |, )?)+)\\b`,
+  "g",
+);
+
+/**
+ * The request without the acts it rules out: "find a flight, do not book or pay" is no wish to
+ * pay. Only the listed verbs right behind the "not" go: "don't forget to pay" and "don't wait,
+ * send it" keep theirs.
+ */
+const wishes = (task: string) => lower(task).replace(RULES_OUT, " ");
+
 function keptTaskCategory(ask: Asked): Category | null {
-  const value = lower(ask.task);
+  const value = wishes(ask.task);
   // The core kinds only: "write a note about how to cancel a membership" cancels nothing. A button
   // that says only "OK" under such a request still gets the check.
   const hit = categories(value, "core").find(
@@ -1606,10 +1620,6 @@ export function typedAfterPress(soFar: string, keys: readonly string[]): string 
   return char === null ? soFar : soFar + char;
 }
 
-/** The request without what it rules out: "do not save" is no wish to save. */
-const wishes = (task: string) =>
-  lower(task).replace(/\b(?:do not|don['\u2019]?t|never|without)\b[^.!?;\n]*/g, " ");
-
 /**
  * Blender draws its own controls, so its main window is all that ever has the keyboard. Return and
  * Space there end a move or run the item under the pointer. Its file window has another title, and
@@ -1624,11 +1634,16 @@ const blenderCanvas = (ctx: SafetyContext) =>
   ) &&
   keptTaskCategory({ ...ctx, task: wishes(ctx.task) }) === null;
 
-/** A chosen cell in Numbers: the helper says its grid takes text (`takesCells`). */
-const inCells = (ctx: SafetyContext) =>
-  /^com\.apple\.(?:iwork\.)?numbers$/.test(lower(ctx.app.bundleId)) &&
-  ctx.focused?.role === "AXScrollArea" &&
-  ctx.focused.isTextField;
+/** The keyboard is on a sheet in Numbers: the helper says its grid takes text (`takesCells`). */
+export const onSheet = (bundleId: string, focused: SafetyFocus | null): boolean =>
+  /^com\.apple\.(?:iwork\.)?numbers$/.test(lower(bundleId)) &&
+  focused?.role === "AXScrollArea" &&
+  focused.isTextField;
+const inCells = (ctx: SafetyContext) => onSheet(ctx.app.bundleId, ctx.focused);
+/** All that Numbers reports under a cell: the grid itself, without a name. */
+const bareGrid = (element: SafetyTarget) =>
+  /^AX(?:ScrollArea|SplitGroup|Window)$/.test(element.role) &&
+  (element.role !== "AXScrollArea" || !nameOf(element));
 
 const CELL_KEY = /^(?:shift\+)?(?:tab|return|enter)$|^(?:up|down|left|right)$/;
 const BLENDER_KEY = /^(?:[grsxyz\d.-]|minus|period)$/;
@@ -2724,6 +2739,11 @@ export function stepClass(
   const focused = ctx.focused;
   if (
     flowKey(command, ctx) ||
+    // Choosing a cell.
+    (command.verb === "click" &&
+      command.button === "left" &&
+      inCells(ctx) &&
+      [ctx.target, ...(ctx.reachable ?? [])].every((under) => !under || bareGrid(under))) ||
     (command.verb === "press" &&
       command.then === undefined &&
       /^(?:return|enter|escape)$/.test(command.keys.join("+")) &&

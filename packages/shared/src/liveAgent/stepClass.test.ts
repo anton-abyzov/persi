@@ -600,6 +600,38 @@ describe("canvas apps", () => {
     }
   });
 
+  it("chooses a cell without a check, and checks anything else on the sheet", () => {
+    const at = { ...base, task: "make a budget table", app: numbers, focused: grid };
+    const click: AgentCommand = { verb: "click", x: 9, y: 9, button: "left", count: 1 };
+    const area = { role: "AXScrollArea", name: "" };
+    expect(stepClass(click, { ...at, target: area })).toBe("clear");
+    expect(stepClass(click, { ...at, target: null })).toBe("clear");
+    expect(stepClass(click, { ...at, target: { role: "AXButton", name: "" } })).toBe("ambiguous");
+    expect(
+      stepClass(click, { ...at, target: area, reachable: [{ role: "AXLink", name: "Pay" }] }),
+    ).toBe("ambiguous");
+    expect(stepClass(click, { ...at, app: finder, target: area })).toBe("ambiguous");
+  });
+
+  it("reads what a request rules out, and only that", () => {
+    const click: AgentCommand = { verb: "click", x: 9, y: 9, button: "left", count: 1 };
+    const ask = (task: string) => assessCommand(click, { ...base, task }).verdict;
+    for (const task of [
+      "find the cheapest flight. Do not select, book or pay.",
+      "look up the price but don't buy it",
+      "open the draft without sending",
+    ])
+      expect(ask(task), task).toBe("allow");
+    for (const task of [
+      "don't forget to pay the bill",
+      "don't wait, send it",
+      "do not send it to Bob, send it to Ann",
+      "pay the invoice and never pay late",
+      "never mind, buy it",
+    ])
+      expect(ask(task), task).toBe("confirm");
+  });
+
   const blender = { name: "Blender", bundleId: "org.blenderfoundation.blender" };
   const key = (keys: string[], over: Partial<SafetyContext> = {}) =>
     assessCommand(
