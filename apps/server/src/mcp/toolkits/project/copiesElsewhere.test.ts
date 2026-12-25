@@ -119,6 +119,8 @@ describe("copies of a project just registered here", () => {
       const asking = yield* Effect.forkChild(
         report({ M1: "offline", M2: "silent", M3: "needs_grant", M4: [] }),
       );
+      // The folder's real path is read from disk first, outside the test clock.
+      yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 200)));
       yield* TestClock.adjust("5 seconds");
       expect(yield* Fiber.join(asking)).toMatchObject({
         id: "new",

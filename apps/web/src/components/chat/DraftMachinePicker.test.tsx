@@ -670,7 +670,7 @@ it("offers Link, never Clone, when the machine has an unlinked checkout of the s
   expect(document.querySelector("[data-add-dialog]")).toBeNull();
 });
 
-it("lists several unlinked copies to link, and adds a third only as a separate project", async () => {
+function twoCopiesOnM1() {
   const identity = { canonicalKey: "github.com/acme/data", locator: { kind: "remote" } };
   runtime.projects[0].repositoryIdentity = { ...identity, rootPath: "/m4/data" };
   for (const id of ["one", "two"])
@@ -681,6 +681,10 @@ it("lists several unlinked copies to link, and adds a third only as a separate p
       workspaceRoot: `/m1/${id}/data`,
       repositoryIdentity: { ...identity, rootPath: `/m1/${id}/data` },
     });
+}
+
+it("lists several unlinked copies to link, and clones none", async () => {
+  twoCopiesOnM1();
   await render();
   await open();
   await click("Add to another machine…");
@@ -690,8 +694,11 @@ it("lists several unlinked copies to link, and adds a third only as a separate p
   await click("/m1/two/data");
   expect(runtime.dialogs.link.initialCandidate).toEqual({ environmentId: m1, projectId: "two" });
   expect(document.querySelector("[data-add-dialog]")).toBeNull();
-  await act(async () => runtime.dialogs.link.onOpenChange(false));
+});
 
+it("adds a third copy only as a separate project", async () => {
+  twoCopiesOnM1();
+  await render();
   await open();
   await click("Add to another machine…");
   await click("M1Has 2 copies");
