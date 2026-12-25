@@ -3,7 +3,6 @@ import {
   type ConnectionCatalogDocument as ConnectionCatalogDocumentType,
   EMPTY_CONNECTION_CATALOG_DOCUMENT,
   ORCHESTRATION_CACHE_SCHEMA_VERSION,
-  StoredOrchestrationShellSnapshot,
   StoredOrchestrationThreadSnapshot,
   decodeOrDiscardOrchestrationCache,
   putRemoteDpopTokenInCatalog,
@@ -28,7 +27,6 @@ import {
 } from "@specweave-studio/client-runtime/connection";
 import {
   EnvironmentId,
-  OrchestrationV2ThreadShellJson,
   ServerConfig,
   ThreadId,
   VcsListRefsResult,
@@ -45,13 +43,9 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import { projectFaviconCache } from "../assets/projectFaviconCache";
 import { makeBrowserLastConnectedStore } from "./lastConnectedStore";
-import {
-  fingerprintChunks,
-  fingerprintText,
-  isHeapUnderPressure,
-  readHeap,
-} from "./cacheWriteGuard";
+import { fingerprintText, isHeapUnderPressure, readHeap } from "./cacheWriteGuard";
 import { accountScopedName } from "./accountNamespace";
+import { decodeStoredShellSnapshot, makeShellEncoder, shellFingerprint } from "./shellEncoding";
 
 const DATABASE_NAME = accountScopedName("studio:connection-runtime");
 const DATABASE_VERSION = 4;
@@ -64,8 +58,6 @@ const CATALOG_KEY = "document";
 const THREAD_LRU_KEY = "thread-lru";
 /** Maximum thread snapshots retained in IndexedDB across environments. */
 export const MAX_CACHED_THREADS = 200;
-const StoredShellSnapshot = StoredOrchestrationShellSnapshot;
-const StoredShellSnapshotJson = Schema.fromJsonString(StoredShellSnapshot);
 const StoredThreadSnapshot = StoredOrchestrationThreadSnapshot;
 const StoredThreadSnapshotJson = Schema.fromJsonString(StoredThreadSnapshot);
 const StoredServerConfig = Schema.Struct({
@@ -84,72 +76,6 @@ const StoredVcsRefsJson = Schema.fromJsonString(StoredVcsRefs);
 const ConnectionCatalogDocumentJson = Schema.fromJsonString(ConnectionCatalogDocument);
 const decodeConnectionCatalogDocument = Schema.decodeUnknownEffect(ConnectionCatalogDocumentJson);
 const encodeConnectionCatalogDocument = Schema.encodeEffect(ConnectionCatalogDocumentJson);
-const decodeStoredShellSnapshot = Schema.decodeUnknownEffect(StoredShellSnapshotJson);
-const encodeSmallShell = Schema.encodeEffect(StoredShellSnapshotJson);
-const encodeShellEnvelope = Schema.encodeEffect(StoredShellSnapshot);
-const encodeThreads = Schema.encodeEffect(Schema.Array(OrchestrationV2ThreadShellJson));
-const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
-const SHELL_BATCH_SIZE = 128;
-
-// Move the next slice to a new browser task. A resolved promise or a fiber
-// yield alone can drain in the same turn, keeping input and paint waiting.
-const nextCacheTask = Effect.callback<void>((resume) => {
-  const channel = new MessageChannel();
-  const close = () => {
-    channel.port1.close();
-    channel.port2.close();
-  };
-  channel.port1.onmessage = () => {
-    close();
-    resume(Effect.void);
-  };
-  channel.port2.postMessage(null);
-  return Effect.sync(close);
-});
-
-const encodeThreadBatches = (threads: typeof StoredShellSnapshot.Type.snapshot.threads) =>
-  Effect.gen(function* () {
-    const rows: Array<typeof OrchestrationV2ThreadShellJson.Encoded> = [];
-    for (let offset = 0; offset < threads.length; offset += SHELL_BATCH_SIZE) {
-      const batch = threads.slice(offset, offset + SHELL_BATCH_SIZE);
-      rows.push(...(yield* encodeThreads(batch)));
-      yield* nextCacheTask;
-    }
-    return rows;
-  });
-
-// The same schema, field order and JSON as the small path. Keep no second
-// copy across saves and do not start an IndexedDB transaction across a yield.
-const encodeStoredShellSnapshot = (stored: typeof StoredShellSnapshot.Type) =>
-  Effect.gen(function* () {
-    const { threads, archivedThreads } = stored.snapshot;
-    if (threads.length + archivedThreads.length <= SHELL_BATCH_SIZE) {
-      return yield* encodeSmallShell(stored);
-    }
-    const encoded = yield* encodeShellEnvelope({
-      ...stored,
-      snapshot: { ...stored.snapshot, threads: [], archivedThreads: [] },
-    });
-    return yield* encodeJson({
-      ...encoded,
-      snapshot: {
-        ...encoded.snapshot,
-        threads: yield* encodeThreadBatches(threads),
-        archivedThreads: yield* encodeThreadBatches(archivedThreads),
-      },
-    });
-  });
-
-const shellFingerprint = (text: string) =>
-  Effect.gen(function* () {
-    const chunks = fingerprintChunks(text);
-    let result = chunks.next();
-    while (!result.done) {
-      yield* nextCacheTask;
-      result = chunks.next();
-    }
-    return result.value;
-  });
 const decodeStoredThreadSnapshot = Schema.decodeUnknownEffect(StoredThreadSnapshotJson);
 const encodeStoredThreadSnapshot = Schema.encodeEffect(StoredThreadSnapshotJson);
 const decodeStoredServerConfig = Schema.decodeUnknownEffect(StoredServerConfigJson);
@@ -1332,6 +1258,7 @@ export function layerWithOptions(options?: { readonly maxCachedThreads?: number 
         );
       // A clear or a newer save must not overtake an encoding in progress.
       const shellWrites = yield* Semaphore.make(1);
+      const encodeStoredShellSnapshot = makeShellEncoder();
       const cacheStore = Persistence.EnvironmentCacheStore.of({
         loadShell: (environmentId) =>
           readDatabaseValue(database, SHELL_STORE_NAME, environmentId).pipe(
