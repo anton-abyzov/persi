@@ -6,6 +6,8 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.specwithcode.android.app.voice.AndroidVoiceListener
+import com.specwithcode.android.app.voice.MemoStop
+import com.specwithcode.android.app.voice.VoiceMemoRecorder
 import com.specwithcode.android.app.voice.ScribeCapture
 import com.specwithcode.sync.UtteranceRecorder
 import com.specwithcode.sync.VoiceListenException
@@ -21,6 +23,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.util.concurrent.CountDownLatch
 
 /** A phrase lets go of only what it opened: a refused start, or a cancel before a new turn listens. */
 @RunWith(AndroidJUnit4::class)
@@ -70,6 +73,41 @@ class VoiceListenerStartTest {
                 next.cancel()
                 delay(300)
                 assertFalse("the cancelled phrase left its recognizer open", listener.isOpen)
+            }
+        }
+    }
+
+    /**
+     * A Talk tap stops a voice memo, and the phrase waits for the memo's recorder to let go. A
+     * cancel during that wait ends the phrase empty: no recognizer opens once the recorder is free.
+     */
+    @Test
+    fun aCancelWhileAMemoLetsGoOpensNoRecognizer() {
+        InstrumentationRegistry.getInstrumentation().uiAutomation
+            .grantRuntimePermission(context.packageName, Manifest.permission.RECORD_AUDIO)
+        val listener = AndroidVoiceListener(context)
+        listener.recognitionAvailable = { true }
+        var starts = 0
+        listener.startRecognizer = { _, _ -> starts += 1 }
+        val letGo = CountDownLatch(1)
+        val memo = object : VoiceMemoRecorder {
+            override fun start(onLimit: () -> Unit): Boolean = true
+            override fun stop(): ByteArray? = null
+            override fun stopLater(): () -> ByteArray? = { letGo.await(); null }
+            override fun discard() {}
+        }
+        runBlocking {
+            withContext(Dispatchers.Main) {
+                MemoStop.finish(memo, this@runBlocking, Dispatchers.IO) {}
+                var heard: String? = null
+                val phrase = launch(start = CoroutineStart.UNDISPATCHED) { heard = listener.listen("en-US", emptyList()) }
+                listener.cancel()
+                letGo.countDown()
+                phrase.join()
+                delay(300)
+                assertEquals("", heard)
+                assertEquals("a recognizer started for a cancelled phrase", 0, starts)
+                assertFalse("the cancelled phrase left a recognizer open", listener.isOpen)
             }
         }
     }

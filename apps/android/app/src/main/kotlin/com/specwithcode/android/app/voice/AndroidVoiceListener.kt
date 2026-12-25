@@ -48,6 +48,9 @@ class AndroidVoiceListener(private val context: Context, private val capture: Sc
     /** Whether a recognizer is available; replaced in tests on a phone without one. */
     internal var recognitionAvailable: () -> Boolean = { SpeechRecognizer.isRecognitionAvailable(context) }
 
+    /** Counts [cancel]s, so a phrase still waiting for a memo's recorder sees one that came meanwhile. */
+    private var cancels = 0L
+
     /** True while a recognizer or the app's own microphone capture is open. */
     internal val isOpen: Boolean get() = recognizer != null || tap != null
 
@@ -61,7 +64,10 @@ class AndroidVoiceListener(private val context: Context, private val capture: Sc
         }
         // A voice memo this Talk tap stopped lets go of its recorder before the recognizer opens.
         // Its capture already ended at the tap, so one that takes longer does not hold Talk back.
+        val asked = cancels
         MemoStop.released(MEMO_RELEASE_WAIT_MS)
+        // Cancelled during that wait: the phrase ends empty and no recognizer opens.
+        if (cancels != asked) return ""
         return suspendCancellableCoroutine { continuation ->
             waiting = continuation
             phrase = VoicePhrase(SystemClock.elapsedRealtime())
@@ -76,7 +82,8 @@ class AndroidVoiceListener(private val context: Context, private val capture: Sc
     }
 
     override fun cancel() {
-        // A cancel sends nothing: the phrase ends empty.
+        // A cancel sends nothing: the phrase ends empty, also one still waiting to open.
+        cancels += 1
         finish("")
     }
 
