@@ -33,7 +33,7 @@ vi.mock("node:fs/promises", () => ({
   rm: remove,
 }));
 vi.mock("../electron/DesktopOffscreen.ts", () => ({ isDesktopOffscreenTest: () => false }));
-const { AGENT_EXIT_DRAIN_MS, VIEWS_CLOSED_NOTICE, openAgentOverlay, openLiveControl } =
+const { AGENT_EXIT_DRAIN_MS, openAgentOverlay, openLiveControl, viewsClosedNotice } =
   await import("./LiveControl.ts");
 const launchesDuringImport = spawn.mock.calls.length;
 
@@ -158,7 +158,7 @@ describe("Live Control in the main process", () => {
       expect(closer).toHaveBeenCalledExactlyOnceWith([71]);
       expect(refused).not.toHaveBeenCalled();
       expect(spawn).toHaveBeenCalledOnce();
-      expect(notify).toHaveBeenCalledExactlyOnceWith(VIEWS_CLOSED_NOTICE);
+      expect(notify).toHaveBeenCalledExactlyOnceWith(viewsClosedNotice("Mac"));
       end.abort();
       await vi.waitFor(() => expect(child.kill).toHaveBeenCalled());
       child.emit("close", 0);
@@ -203,6 +203,31 @@ describe("Live Control in the main process", () => {
       expect(closer).toHaveBeenCalledOnce();
       expect(person).toHaveBeenCalledExactlyOnceWith("showing_remote");
       expect(spawn).not.toHaveBeenCalled();
+      expect(notify).not.toHaveBeenCalled();
+    } finally {
+      screenViewing.closeWith(() => {});
+    }
+  });
+
+  it("leaves the view open when the gate would refuse the start anyway (2034)", async () => {
+    const closer = vi.fn();
+    screenViewing.closeWith(closer);
+    screenViewing.holdWindow(71, "another");
+    const refused = vi.fn();
+    try {
+      await liveControlGate.withAgent(() =>
+        openAgentOverlay(mac, {
+          signal: new AbortController().signal,
+          attach: vi.fn(),
+          release: async () => {},
+          refused,
+          closed: vi.fn(),
+          notify,
+          probe: false,
+        }),
+      );
+      expect(closer).not.toHaveBeenCalled();
+      expect(refused).toHaveBeenCalledExactlyOnceWith("showing_remote");
       expect(notify).not.toHaveBeenCalled();
     } finally {
       screenViewing.closeWith(() => {});

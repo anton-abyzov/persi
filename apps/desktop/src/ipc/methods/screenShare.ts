@@ -183,7 +183,8 @@ export const installScreenShare = Effect.fn("desktop.ipc.installScreenShare")(fu
     openExternal: (url) =>
       void runWindowEffect(electronShell.openExternal(url).pipe(Effect.ignore)),
     // 1884: checked again once the window exists, so an agent start meanwhile wins.
-    blocked: () => liveControlGate.agentRunning,
+    // 2034: and while views are being closed for Jarvis, so a window being made cannot outlast it.
+    blocked: () => liveControlGate.agentRunning || screenViewing.closing,
   });
   // 2034: Persi Jarvis starts here while this app shows another machine. Viewer windows close; a
   // view inside an app window is asked to end, and its page ends it as its End button would.
@@ -220,7 +221,10 @@ export const installScreenShare = Effect.fn("desktop.ipc.installScreenShare")(fu
             event === undefined ? undefined : Electron.webContents.fromId(event.sender.id);
           if (contents === undefined) return "invalid" as const;
           // 1884: Ask Persi captures this screen; another machine's picture stays off it.
-          if (liveControlGate.agentRunning && !screenViewing.holds(contents.id, input.token))
+          if (
+            (liveControlGate.agentRunning || screenViewing.closing) &&
+            !screenViewing.holds(contents.id, input.token)
+          )
             return "busy" as const;
           watch(contents);
           // The receipt kept from the start: replaced by what the page notes as the view goes on.

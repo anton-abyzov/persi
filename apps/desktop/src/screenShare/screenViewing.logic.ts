@@ -43,6 +43,14 @@ export class ScreenViewingRegistry {
   private keep: (receipt: unknown) => void = () => {};
   /** 2034: ends every view this app shows, registered by the main process's screen share wiring. */
   private closer: (owners: ReadonlyArray<number>) => void = () => {};
+  /** 2034: `closeAll` waits in flight; while any does, no new view or viewer window may start. */
+  private closings = 0;
+
+  /** True while views are being closed for Persi Jarvis: starting one now would race it. */
+  get closing(): boolean {
+    return this.closings > 0;
+  }
+
   /** 2034: told after anything that may make `active()` false. */
   private readonly changed = new Set<() => void>();
 
@@ -74,9 +82,14 @@ export class ScreenViewingRegistry {
     },
   ): Promise<boolean> {
     if (!this.active()) return Promise.resolve(true);
+    this.closings++;
     return new Promise<boolean>((resolve) => {
       let cancel = () => {};
+      let over = false;
       const done = () => {
+        if (over) return;
+        over = true;
+        this.closings--;
         this.changed.delete(done);
         cancel();
         resolve(!this.active());

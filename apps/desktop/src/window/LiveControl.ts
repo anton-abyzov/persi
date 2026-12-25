@@ -216,7 +216,8 @@ function agentUnavailable(): LiveAgentStartRefusal | null {
 
 /** 2034: how long a start waits for the views of other machines to close. */
 export const VIEWS_CLOSE_WITHIN_MS = 1_500;
-export const VIEWS_CLOSED_NOTICE = `${LIVE_AGENT_NAME} closed the view of another machine's screen, so it can see this Mac.`;
+export const viewsClosedNotice = (machine: "Mac" | "PC") =>
+  `${LIVE_AGENT_NAME} closed the view of another machine's screen, so it can see this ${machine}.`;
 
 const failed = "Couldn’t open Live Control. Check your Persi installation and try again.";
 const agentFailed = `Couldn’t open ${LIVE_AGENT_NAME}. Check your Persi installation and try again.`;
@@ -303,12 +304,13 @@ async function openOverlay(
     if (agent.signal.aborted) return agent.closed();
     let reason = agentUnavailable();
     // 2034: the person asked for Jarvis on this Mac while this app shows another machine. The view
-    // gives way instead of sending them to find its window; a settings probe never closes it.
-    if (reason === "showing_remote" && agent.probe !== true) {
-      const closed = await screenViewing.closeAll(VIEWS_CLOSE_WITHIN_MS);
+    // gives way instead of sending them to find its window; a settings probe never closes it, and
+    // neither does a start the gate would refuse anyway.
+    let viewsClosed = false;
+    if (reason === "showing_remote" && agent.probe !== true && liveControlGate.admitsAgent()) {
+      viewsClosed = await screenViewing.closeAll(VIEWS_CLOSE_WITHIN_MS);
       if (agent.signal.aborted) return agent.closed();
       reason = agentUnavailable();
-      if (closed && reason === null) agent.notify(VIEWS_CLOSED_NOTICE);
     }
     if (reason) return agent.refused(reason);
     // A key the last session may have left down (H3): every start only reads the record. A
@@ -322,6 +324,7 @@ async function openOverlay(
     }
     // Synchronous with the checks above: no viewer or controller can slip in between.
     if (!liveControlGate.begin("agent")) return agent.refused(liveControlGate.agentBlocker);
+    if (viewsClosed) agent.notify(viewsClosedNotice(host.platform === "win32" ? "PC" : "Mac"));
   } else {
     if (host.platform !== "darwin" || isDesktopOffscreenTest() || display?.signal.aborted) {
       display?.closed();
