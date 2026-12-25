@@ -254,31 +254,38 @@ describe("lists behind a background gate", () => {
   /** Two machines with two threads each, and what a list on screen was given to render. */
   function screen({ firstRenderMs = 0 } = {}) {
     vi.useFakeTimers();
-    const harness = makeHarness(
-      [environmentId, remoteEnvironmentId],
-      createBackgroundGate(() => 1_000),
-    );
+    const gate = createBackgroundGate(() => 1_000);
+    const harness = makeHarness([environmentId, remoteEnvironmentId], gate);
     const { registry, snapshotAtom, threads } = harness;
     const snapshots = new Map<EnvironmentId, OrchestrationV2ShellSnapshot>();
     const put = (id: EnvironmentId, snapshot: OrchestrationV2ShellSnapshot) => {
       snapshots.set(id, snapshot);
       registry.set(snapshotAtom(id), snapshot);
     };
-    for (const id of [environmentId, remoteEnvironmentId])
+    for (const id of [environmentId, remoteEnvironmentId]) {
+      registry.mount(snapshotAtom(id));
       put(id, {
         ...v2ShellSnapshot,
         threads: ["a", "b"].map((thread) => ({ ...v2ThreadShell, id: ThreadId.make(thread) })),
       });
+    }
     const shown: Array<ReadonlyArray<string>> = [];
     const row = (thread: EnvironmentThreadShell) =>
       `${thread.id} ${thread.title} ${thread.visibleItemCount}`;
-    registry.get(threads.threadShellsAtom);
-    const dispose = registry.subscribe(threads.threadShellsAtom, (list) => {
-      shown.push(list.map(row));
-      if (shown.length === 1) vi.advanceTimersByTime(firstRenderMs);
-    });
+    const openList = () => {
+      const first = registry.get(threads.threadShellsAtom).map(row);
+      const closeList = registry.subscribe(threads.threadShellsAtom, (list) => {
+        shown.push(list.map(row));
+        if (shown.length === 1) vi.advanceTimersByTime(firstRenderMs);
+      });
+      return { first, closeList };
+    };
+    const { closeList } = openList();
     return {
       shown,
+      gate,
+      openList,
+      closeList,
       update: (id: EnvironmentId, thread: string, change: Partial<OrchestrationV2ThreadShell>) => {
         const snapshot = snapshots.get(id)!;
         const before = snapshot.threads.find((entry) => entry.id === thread)!;
@@ -303,7 +310,6 @@ describe("lists behind a background gate", () => {
           )!,
         ),
       close: () => {
-        dispose();
         registry.dispose();
         vi.useRealTimers();
       },
@@ -364,6 +370,21 @@ describe("lists behind a background gate", () => {
     vi.advanceTimersByTime(60_000);
     expect(shown).toHaveLength(3);
     expect(shown[2]).toEqual([`a ${title} 12`, `a Renamed ${items}`, `b ${title} ${items}`]);
+    close();
+  });
+
+  it("shows what waited when the window comes back, and in a list opened again", async () => {
+    const { shown, gate, update, openList, closeList, close } = screen();
+    update(environmentId, "a", { visibleItemCount: 11 });
+    update(environmentId, "a", { visibleItemCount: 12 });
+    gate.release();
+    expect(shown.map(([first]) => first)).toEqual([`a ${title} 11`, `a ${title} 12`]);
+    // The list closes while progress waits for it.
+    update(environmentId, "a", { visibleItemCount: 13 });
+    closeList();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(shown).toHaveLength(2);
+    expect(openList().first[0]).toBe(`a ${title} 13`);
     close();
   });
 });
