@@ -10,6 +10,7 @@ import * as NodeCrypto from "node:crypto";
 import { ACCOUNT_HOME_MARKER_ENV, MAIN_ACCOUNT_ID } from "@specweave-studio/shared/accountHomes";
 import type * as Redacted from "effect/Redacted";
 import { inheritedAccountHomeEnvironment } from "../accountHome.ts";
+import { processOwnerEnvironment } from "../processOwner.ts";
 import { withGitHubSpawnEnvironment } from "../sourceControl/gitHubSpawnEnvironment.ts";
 
 /**
@@ -83,6 +84,8 @@ export function specweaveAgentEnvironment(identity: SpecweaveAgentIdentity): {
     // An extra account's home and marker (2005), so a Codex `inherit = "core"` shell or an
     // instance environment cannot send `specweave-studio` to the main account's server.
     ...accountHome,
+    // Beside the thread id, so cleanup can tell this copy's processes from another copy's.
+    ...processOwnerEnvironment(),
   };
 }
 
