@@ -95,7 +95,7 @@ export function initProblem(init) {
  * that reaches outside is void: it could read the case's expected answers or
  * the machine's own files.
  */
-export function outsidePaths(input, cwd) {
+export function outsidePaths(input, cwd, tool = "Glob") {
   const roots = [cwd];
   try {
     roots.push(fs.realpathSync(cwd));
@@ -104,11 +104,15 @@ export function outsidePaths(input, cwd) {
   }
   const inside = (target) =>
     roots.some((root) => target === root || target.startsWith(`${root}${path.sep}`));
-  // A glob pattern is a path too when it is absolute, starts at home or climbs out.
-  const pattern =
-    typeof input?.pattern === "string" && /^[/~]|(^|\/)\.\.(\/|$)/.test(input.pattern)
-      ? input.pattern.replace(/[*?[{].*$/, "")
-      : undefined;
+  // A Glob pattern is a path too when it is absolute, starts at home or climbs out. A Grep
+  // pattern is a search expression, never a path. A pattern that climbs after a wildcard
+  // ("*/../../x") cannot be resolved, so it counts as outside whatever it would match.
+  const glob = tool === "Glob" && typeof input?.pattern === "string" ? input.pattern : "";
+  const climbing = /(^|\/)\.\.(\/|$)/;
+  const prefix = glob.replace(/[*?[{].*$/, "");
+  let pattern;
+  if (climbing.test(glob) && !climbing.test(prefix)) pattern = "..";
+  else if (climbing.test(glob) || /^[/~]/.test(glob)) pattern = prefix;
   return [input?.file_path, input?.path, input?.notebook_path, pattern]
     .filter((value) => typeof value === "string" && value.length > 0)
     .map((value) =>
@@ -213,7 +217,7 @@ function runCell(item, trial, opts, system) {
         } else if (event.type === "assistant") {
           for (const block of event.message?.content ?? []) {
             if (block.type !== "tool_use" || !FILE_TOOLS.includes(block.name)) continue;
-            if (outsidePaths(block.input, cwd).length > 0) {
+            if (outsidePaths(block.input, cwd, block.name).length > 0) {
               voided ??= "outside: a file tool left the case folder";
               child.kill("SIGTERM");
             }
