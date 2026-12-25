@@ -1,6 +1,6 @@
 {
   "text:runtime": 6568,
-  "text:full-access-decisions": 1466,
+  "text:full-access-decisions": 2000,
   "text:response-style-detailed": 4365,
   "text:orchestration-worker": 4442,
   "text:orchestration-coordinator": 4819,
@@ -23,7 +23,7 @@
   "tools:officeDocument": 4445,
   "tools:officeForm": 3582,
   "tools:officeWhiteboard": 6905,
-  "tools:orchestrator": 49122,
+  "tools:orchestrator": 49586,
   "tools:preview": 20107,
   "tools:previewControls": 619,
   "tools:project": 47780,

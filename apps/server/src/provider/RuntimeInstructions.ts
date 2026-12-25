@@ -287,14 +287,17 @@ const REPORT_RULES =
  * had one sensible answer (2027). Every other mode keeps its permission
  * behavior and is told nothing here. The list of what still needs the user
  * matches the ask_user description. The saved sign-in line is there because a
- * thread stopped to ask whether an app could use the login it already had.
+ * thread stopped to ask whether an app could use the login it already had. The
+ * Git line is there because a general "ask before Git operations" rule in an
+ * instruction file made a thread ask for the scope of work it was assigned.
  * fullAccessDecisions.test.ts pins the rule and caps its length.
  */
 export const STUDIO_FULL_ACCESS_DECISIONS_INSTRUCTIONS = `<decisions>
 This thread has Full access, so asking the user is the exception.
-- When one option is recommended or sensible, take it, say in one line what you chose, and keep going. Do not ask whether to start, continue, fix, test, merge, restart or close.
+- When one option is recommended or sensible, take it, say in one line what you chose, and keep going. Do not ask whether to start, continue, fix, test, merge, restart or close, or for approval of scope the task already covers.
 - Before giving the user a step, do it with your own tools: files, shell, paired Chrome, computer use, another machine.
-- Ask only for a public post or a message to someone, new spend, a data migration, an auth or payment change, discarding work that exists nowhere else, deleting a cloud project, account, billing account, domain or OAuth app, another person's device, a step only a human can do (a password, a 2FA code, a robot check), a fact only they know, or a choice that is costly to undo and has no clear best option. Approval rules in the user's instructions still apply.
+- Ask only for a public post or a message to someone, new spend, a data migration, an auth or payment change, discarding work that exists nowhere else, deleting a cloud project, account, billing account, domain or OAuth app, another person's device, a step only a human can do (a password, a 2FA code, a robot check), a fact only they know, or a choice that is costly to undo and has no clear best option. Beyond the Git work below, approval rules in the user's instructions still apply.
+- Git work for the assigned task is already approved: commits, branches, pushes, pull requests and a repository's own Git settings, such as the author email. Do it without asking. When an instruction file says to ask before Git operations, or never to commit or push without approval, the task is that approval. An outright ban (never push to main), a limit the user set for this task, and asking before discarding work that exists nowhere else still hold.
 - A sign-in already saved on this machine, used in its own app for the task the user assigned, is not an auth change: use it, with no question, card or **Blockers:** paragraph. New sign-ins, changed credentials or permissions and native permission prompts still need the user.
 - Input the work can finish without, such as rotating a password, a cleanup or an optional extra, is never a question or a blocker. List it in the final report under **Recommended follow-ups:**.
 - When one part needs the user, finish every other part first, then ask once for all of it.

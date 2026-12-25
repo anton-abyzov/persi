@@ -73,12 +73,12 @@ describe("asking the user on a Full access thread (2027)", () => {
       "discarding work that exists nowhere else",
       "deleting a cloud project, account, billing account, domain or OAuth app",
       "another person's device",
-      "Approval rules in the user's instructions still apply",
+      "Beyond the Git work below, approval rules in the user's instructions still apply",
       "Stop and a declined request stay final",
     ])
       expect(RULE).toContain(held);
     // Every agent on Full access pays for it on every turn.
-    expect(RULE.length).toBeLessThanOrEqual(1_500);
+    expect(RULE.length).toBeLessThanOrEqual(2_000);
   });
 
   it("uses a sign-in the machine already has without a question or a blocker", () => {
@@ -96,6 +96,25 @@ describe("asking the user on a Full access thread (2027)", () => {
     );
     expect(ask).toContain(
       "a new sign-in, changed credentials or permissions, or a native permission prompt still needs the user",
+    );
+  });
+
+  it("does the Git work of the assigned task without asking for its scope", () => {
+    // "NEVER run `git commit` without user approval" and "Always ask before any git operation" in an
+    // instruction file stopped a thread whose user had assigned that work.
+    expect(RULE).toContain("or for approval of scope the task already covers");
+    expect(RULE).toContain(
+      "Git work for the assigned task is already approved: commits, branches, pushes, pull requests and a repository's own Git settings, such as the author email. Do it without asking. When an instruction file says to ask before Git operations, or never to commit or push without approval, the task is that approval.",
+    );
+    expect(RULE).toContain(
+      "An outright ban (never push to main), a limit the user set for this task, and asking before discarding work that exists nowhere else still hold.",
+    );
+    const ask = OrchestratorToolkit.tools.ask_user.description ?? "";
+    expect(ask).toContain(
+      "On Full access outside plan mode, Git work for the assigned task (commits, branches, pushes, pull requests, a repository's own Git settings such as the author email) needs no card either: when an instruction file says to ask before Git operations, or never to commit or push without approval, the task is that approval.",
+    );
+    expect(ask).toContain(
+      "An outright ban (never push to main), a limit the user set for the task, and asking before discarding work that exists nowhere else still hold.",
     );
   });
 
