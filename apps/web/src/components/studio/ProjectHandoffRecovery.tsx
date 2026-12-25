@@ -14,7 +14,8 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { machineHandoff } from "../../studio/machineHandoff";
 import {
   machineHandoffStorageKey,
-  parsePendingMachineHandoff,
+  storePendingMachineHandoff,
+  usePendingMachineHandoffs,
 } from "../../studio/machineHandoffPending";
 import type { ProjectExecutionScope } from "../../studio/projectDomain";
 import { Button } from "../ui/button";
@@ -39,20 +40,16 @@ export function ProjectHandoffRecovery({
   const [statuses, setStatuses] = useState<
     Record<string, { text: string; complete?: boolean; busy?: boolean }>
   >({});
-  const entries = scopes.flatMap((scope) => {
+  const pointers = usePendingMachineHandoffs(
+    scopes.map((scope) => machineHandoffStorageKey(scope.environmentId, scope.projectId)),
+  );
+  const entries = scopes.flatMap((scope, index) => {
     const member = members.find(
       (item) => item.environmentId === scope.environmentId && item.id === scope.projectId,
     );
     const binding = member?.workspaceSettings?.coordinatorBinding;
     if (binding?.state === "transferred" || !scope.coordinatorThreadId) return [];
-    let pending = null;
-    try {
-      pending = parsePendingMachineHandoff(
-        localStorage.getItem(machineHandoffStorageKey(scope.environmentId, scope.projectId)),
-      );
-    } catch {
-      /* Server ownership remains an independent recovery source. */
-    }
+    const pending = pointers[index];
     const operationId =
       binding?.state === "transferring" ? binding.operationId : pending?.operationId;
     if (!operationId) return [];
@@ -162,8 +159,9 @@ export function ProjectHandoffRecovery({
       });
       if (acknowledged._tag === "Failure") throw squashAtomCommandFailure(acknowledged);
       try {
-        localStorage.removeItem(
+        storePendingMachineHandoff(
           machineHandoffStorageKey(entry.scope.environmentId, entry.scope.projectId),
+          null,
         );
       } catch {
         /* A replay returns the same receipt. */

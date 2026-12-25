@@ -1,3 +1,5 @@
+import { useMemo, useSyncExternalStore } from "react";
+
 export interface PendingMachineHandoff {
   readonly operationId: string;
   readonly targetKey: string;
@@ -25,4 +27,49 @@ export function parsePendingMachineHandoff(value: string | null): PendingMachine
   } catch {
     return null;
   }
+}
+
+const POINTER_CHANGED = "studio:machine_handoff_pointer";
+
+/** Stores the pointer, or forgets it with null, and tells whoever shows it. Throws when storage does. */
+export function storePendingMachineHandoff(
+  storageKey: string,
+  pending: PendingMachineHandoff | null,
+): void {
+  if (pending === null) localStorage.removeItem(storageKey);
+  else localStorage.setItem(storageKey, JSON.stringify(pending));
+  window.dispatchEvent(new Event(POINTER_CHANGED));
+}
+
+function followPointers(changed: () => void) {
+  window.addEventListener(POINTER_CHANGED, changed);
+  // Another window of the app.
+  window.addEventListener("storage", changed);
+  return () => {
+    window.removeEventListener(POINTER_CHANGED, changed);
+    window.removeEventListener("storage", changed);
+  };
+}
+
+function readPointer(storageKey: string): string | null {
+  try {
+    return localStorage.getItem(storageKey);
+  } catch {
+    // Server ownership remains an independent recovery source.
+    return null;
+  }
+}
+
+/** The pointers under these keys, in their order, as they change. */
+export function usePendingMachineHandoffs(
+  storageKeys: readonly string[],
+): readonly (PendingMachineHandoff | null)[] {
+  // One text, so that an unchanged read counts as the same value.
+  const stored = useSyncExternalStore(followPointers, () =>
+    JSON.stringify(storageKeys.map(readPointer)),
+  );
+  return useMemo(
+    () => (JSON.parse(stored) as (string | null)[]).map(parsePendingMachineHandoff),
+    [stored],
+  );
 }
