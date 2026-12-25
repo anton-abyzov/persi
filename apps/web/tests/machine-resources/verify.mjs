@@ -277,7 +277,8 @@ try {
       if (shares.join(" ") !== "69% 2%")
         failures.push(`board-${theme}-${width}: first row shares "${shares.join(" ")}"`);
       const bar = await first.locator(".mr-lb-share").getAttribute("style");
-      if (!/width: 69(\.0)?%/.test(bar ?? "")) failures.push(`board-${theme}-${width}: row bar ${bar}`);
+      if (!/width: 69(\.0)?%/.test(bar ?? ""))
+        failures.push(`board-${theme}-${width}: row bar ${bar}`);
       const boardSums = await legendSums(section);
       if (boardSums.length !== 2 || boardSums.some((sum) => sum !== 100))
         failures.push(`board-${theme}-${width}: bar parts add up to ${boardSums.join(" and ")}`);
