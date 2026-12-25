@@ -26,11 +26,18 @@ const rows = [
   row("unset", "/repos/unset"),
   row("untrusted", "/repos/clone", false),
   row("nested-trusted", "/repos/clone/vendor/lib", true),
+  // Two projects on one folder, the trusted one listed first.
+  row("tie-trusted", "/repos/tie", true),
+  row("tie-untrusted", "/repos/tie", false),
 ];
 const threads = [
   { projectId: "untrusted", worktreePath: "/worktrees/clone-branch", deletedAt: null },
   { projectId: "trusted", worktreePath: "/worktrees/trusted-branch", deletedAt: null },
   { projectId: "untrusted", worktreePath: "/worktrees/deleted", deletedAt: "2026-12-01" },
+  // A trusted project's thread working in a nested repository of the untrusted one.
+  { projectId: "trusted", worktreePath: "/repos/clone/repositories/app", deletedAt: null },
+  // A thread whose project is gone, inside the untrusted project.
+  { projectId: "gone", worktreePath: "/repos/clone/orphan", deletedAt: null },
 ];
 
 const stores = (options?: { readonly failProjects?: boolean; readonly failThreads?: boolean }) =>
@@ -66,8 +73,8 @@ it.effect("finds a folder's checkout trust from the project that owns it", () =>
     assert.isTrue(yield* untrusted("/repos/clone/packages/app"));
     assert.isTrue(yield* untrusted("/worktrees/clone-branch"));
     assert.isFalse(yield* untrusted("/worktrees/trusted-branch"));
-    // The nearest project decides.
-    assert.isFalse(yield* untrusted("/repos/clone/vendor/lib"));
+    // A project nested in an untrusted one is untrusted there too.
+    assert.isTrue(yield* untrusted("/repos/clone/vendor/lib"));
     // A folder no project owns, or a deleted thread's: no project, so trusted.
     assert.isFalse(yield* untrusted("/elsewhere"));
     assert.isFalse(yield* untrusted("/worktrees/deleted"));
@@ -86,6 +93,23 @@ it.effect("judges a folder inside a thread's worktree by that thread's project",
     assert.isFalse(yield* untrusted("/worktrees/clone-branch-2"));
     // A deleted thread's folder still belongs to no project.
     assert.isFalse(yield* untrusted("/worktrees/deleted/sub"));
+  }).pipe(Effect.provide(stores())),
+);
+
+it.effect("never lets a closer trusted owner shadow an untrusted project around it", () =>
+  Effect.gen(function* () {
+    const untrusted = (cwd: string) => checkoutUntrustedForCwd(cwd);
+    // A trusted project's live thread worktree inside the untrusted project.
+    assert.isTrue(yield* untrusted("/repos/clone/repositories/app"));
+    assert.isTrue(yield* untrusted("/repos/clone/repositories/app/src"));
+    assert.isTrue(yield* untrusted("/repos/clone/orphan"));
+    // Two projects on one folder: the untrusted one wins.
+    assert.isTrue(yield* untrusted("/repos/tie"));
+    assert.isTrue(yield* untrusted("/repos/tie/sub"));
+    // Trusted and unset projects' folders and threads elsewhere stay trusted.
+    assert.isFalse(yield* untrusted("/repos/trusted/sub"));
+    assert.isFalse(yield* untrusted("/repos/unset/sub"));
+    assert.isFalse(yield* untrusted("/worktrees/trusted-branch/sub"));
   }).pipe(Effect.provide(stores())),
 );
 

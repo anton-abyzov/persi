@@ -28,12 +28,20 @@ const configOf = (dotGit: string): string => {
 };
 
 /**
- * `path` made absolute and with links resolved: the closest folder that
- * exists, through realpath, with the rest appended. Only made absolute when
- * none can be resolved.
+ * A folder as the project store saves a root (WorkspacePaths
+ * normalizeWorkspaceRoot): trimmed, a leading `~` expanded, made absolute.
+ * Every trust decision judges this spelling, never the one a caller sent.
+ */
+export const normalizedFolder = (input: string): string =>
+  NodePath.resolve(expandHomePath(input.trim()));
+
+/**
+ * `path` normalized (normalizedFolder) and with links resolved: the closest
+ * folder that exists, through realpath, with the rest appended. Only
+ * normalized when none can be resolved.
  */
 export const realPathOrSelf = (input: string): string => {
-  const path = NodePath.resolve(input);
+  const path = normalizedFolder(input);
   for (let current = path, rest = ""; ;) {
     try {
       return NodePath.join(NodeFS.realpathSync.native(current), rest);
@@ -117,7 +125,7 @@ export const repositoryAt = (root: string): string | null => {
  * subfolder counts as the clone.
  */
 export const folderInClonedRepository = (folder: string): boolean => {
-  const resolved = NodePath.resolve(expandHomePath(folder.trim()));
+  const resolved = normalizedFolder(folder);
   if (repositoryNamesRemote(resolved)) return true;
   const real = realPathOrSelf(resolved);
   return real !== resolved && repositoryNamesRemote(real);

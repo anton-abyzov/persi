@@ -132,3 +132,39 @@ it.effect("starts a subfolder of an untrusted project untrusted, git init or not
     assert.isTrue(yield* agentRegisteredFolderUntrusted(clone));
   }).pipe(Effect.provide(stores)),
 );
+
+/** Runs `effect` with the home folder at `home`, so `~` names a folder of the test's own. */
+const withHome = <A, E, R>(home: string, effect: Effect.Effect<A, E, R>) =>
+  Effect.acquireUseRelease(
+    Effect.sync(() => {
+      const before = process.env.HOME;
+      process.env.HOME = home;
+      return before;
+    }),
+    () => effect,
+    (before) =>
+      Effect.sync(() => {
+        if (before === undefined) delete process.env.HOME;
+        else process.env.HOME = before;
+      }),
+  );
+
+it.effect("judges a folder written with ~ or spaces as the folder it names", () =>
+  withHome(
+    root,
+    Effect.gen(function* () {
+      folder("untrusted-copy", "named");
+      for (const spelling of [
+        "~/untrusted-copy/named",
+        `  ${NodePath.join(untrustedCopy, "named")}  `,
+        "~/untrusted-copy",
+      ])
+        assert.isTrue(yield* agentRegisteredFolderUntrusted(spelling), spelling);
+      // A clone written with ~ is the clone.
+      assert.isTrue(agentRegisteredFolderIsClone("~/clone/packages/app"));
+      // Trusted and unset projects' subfolders stay trusted however they are written.
+      assert.isFalse(yield* agentRegisteredFolderUntrusted("~/trusted-home/app"));
+      assert.isFalse(yield* agentRegisteredFolderUntrusted(` ${unsetHome} `));
+    }),
+  ).pipe(Effect.provide(stores)),
+);

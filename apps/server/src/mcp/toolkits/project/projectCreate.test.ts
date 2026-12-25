@@ -408,6 +408,45 @@ describe("studio_project_create and checkout trust", () => {
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
+  it.effect("judges a workspaceRoot written with ~ or spaces as the folder it names", () =>
+    Effect.gen(function* () {
+      const { plain } = yield* cloneAndPlain;
+      const fs = yield* FileSystem.FileSystem;
+      const app = NodePath.join(plain, "app");
+      yield* fs.makeDirectory(app);
+      const untrustedRow = {
+        projectId: "project:untrusted-parent",
+        workspaceRoot: plain,
+        deletedAt: null,
+        workspaceSettings: { trustCheckoutSettings: false },
+      } as unknown as ProjectStore.ProjectRow;
+      const home = process.env.HOME;
+      process.env.HOME = NodePath.dirname(plain);
+      try {
+        for (const workspaceRoot of [" ~/plain/app ", `  ${app}  `, "~/plain/app/"]) {
+          const { create, registrations } = setup({ projectRows: [untrustedRow] });
+          yield* create({ title: "App", workspaceRoot });
+          expect(registrations[0]?.untrustedCheckout, workspaceRoot).toBe(true);
+        }
+        // Under a trusted project the same spellings register as before: undecided.
+        const trusted = setup({
+          projectRows: [
+            {
+              ...untrustedRow,
+              workspaceSettings: { trustCheckoutSettings: true },
+            } as unknown as ProjectStore.ProjectRow,
+          ],
+        });
+        yield* trusted.create({ title: "App", workspaceRoot: " ~/plain/app " });
+        expect(trusted.registrations[0]?.untrustedCheckout).toBeUndefined();
+        expect(trusted.registrations[0]?.checkoutTrustUndecided).toBe(true);
+      } finally {
+        if (home === undefined) delete process.env.HOME;
+        else process.env.HOME = home;
+      }
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
   it.effect("has a title-only create bind an existing clone untrusted", () =>
     Effect.gen(function* () {
       const { clone, plain } = yield* cloneAndPlain;

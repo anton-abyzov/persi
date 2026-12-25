@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 
+import { realPathOrSelf } from "../project/checkoutRemote.ts";
 import { PROJECT_WORKSPACES_FOLDER } from "../project/ProjectRuntimeRoot.ts";
 import { checkoutUntrustedForCwd } from "./checkoutTrustForCwd.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -104,4 +105,43 @@ it.effect("judges a project with no folder by its managed folder", () =>
     // Without a data folder there is no managed folder to match, as before.
     assert.isFalse(yield* checkoutUntrustedForCwd(managed("managed-untrusted")));
   }).pipe(Effect.provide(stores)),
+);
+
+/** Runs `effect` with the home folder at `home`, so `~` names a folder of the test's own. */
+const withHome = <A, E, R>(home: string, effect: Effect.Effect<A, E, R>) =>
+  Effect.acquireUseRelease(
+    Effect.sync(() => {
+      const before = process.env.HOME;
+      process.env.HOME = home;
+      return before;
+    }),
+    () => effect,
+    (before) =>
+      Effect.sync(() => {
+        if (before === undefined) delete process.env.HOME;
+        else process.env.HOME = before;
+      }),
+  );
+
+it.effect("judges a folder written with ~ or surrounding spaces as the project root it names", () =>
+  withHome(
+    base,
+    Effect.gen(function* () {
+      const untrusted = (cwd: string) => checkoutUntrustedForCwd(cwd);
+      // The same folder the project store would save for these spellings.
+      assert.strictEqual(realPathOrSelf("~/evil"), evil);
+      assert.strictEqual(realPathOrSelf(`  ${evil}/sub  `), NodePath.join(evil, "sub"));
+      assert.strictEqual(realPathOrSelf("~"), base);
+      assert.isTrue(yield* untrusted("~/evil"));
+      assert.isTrue(yield* untrusted("~/evil/sub"));
+      assert.isTrue(yield* untrusted("~/evil-link/sub/"));
+      assert.isTrue(yield* untrusted(`  ${evil}  `));
+      assert.isTrue(yield* untrusted(` ${NodePath.join(evil, "sub")}\n`));
+      // Trusted and unset projects stay trusted however they are written.
+      assert.isFalse(yield* untrusted("~/good"));
+      assert.isFalse(yield* untrusted(` ${good} `));
+      assert.isFalse(yield* untrusted("~/unset/sub"));
+      assert.isFalse(yield* untrusted("~/elsewhere"));
+    }),
+  ).pipe(Effect.provide(stores)),
 );

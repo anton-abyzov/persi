@@ -2,12 +2,14 @@
  * "Trust this checkout's agent settings" for a folder rather than a thread.
  * A workspace scan (skills and slash commands) names only a folder, so the
  * folder's project is found here and judged by RuntimePolicy's own rule:
- * the project whose root is the folder, else the closest project root (a
- * folderless project's managed folder) or live thread worktree that holds it.
- * Each folder is judged as written and by its real path, and a checkout of an
- * untrusted project's repository elsewhere (another worktree of it) is that
- * project's. A failed read is untrusted. RuntimePolicy judges each session's
- * folder here too.
+ * the folder is untrusted when the project whose root it is, or any project
+ * root (a folderless project's managed folder) or live thread worktree that
+ * holds it, belongs to an untrusted project; a closer trusted owner never
+ * shadows an untrusted one around it. Each folder is normalized as the project
+ * store saves roots (trimmed, `~` expanded, absolute) and judged as written
+ * and by its real path, and a checkout of an untrusted project's repository
+ * elsewhere (another worktree of it) is that project's. A failed read is
+ * untrusted. RuntimePolicy judges each session's folder here too.
  */
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -16,6 +18,7 @@ import * as Option from "effect/Option";
 import * as ServerConfig from "../config.ts";
 import {
   checkoutSettingsTrusted,
+  normalizedFolder,
   realPathOrSelf,
   repositoryAt,
   repositoryOf,
@@ -53,18 +56,20 @@ export function isInsideFolder(folder: string, candidate: string): boolean {
   );
 }
 
+const untrustedOf = (project: OwnerProject | null) =>
+  projectSettingsUntrustedOf({ project, failed: false });
+
 interface Owner {
   readonly folder: string;
   readonly project: OwnerProject | null;
 }
 
-/** The project of the closest owner folder that holds `cwd`. */
-const closestOwner = (owners: ReadonlyArray<Owner>, cwd: string) =>
-  owners
-    .filter((owner) => isInsideFolder(owner.folder, cwd))
-    .toSorted(
-      (a, b) => b.folder.replace(/[\\/]+$/u, "").length - a.folder.replace(/[\\/]+$/u, "").length,
-    )[0]?.project ?? null;
+/**
+ * Whether any owner folder that holds `cwd` belongs to an untrusted project.
+ * Only otherwise would the closest owner decide, and then it is trusted.
+ */
+const heldByUntrusted = (owners: ReadonlyArray<Owner>, cwd: string) =>
+  owners.some((owner) => isInsideFolder(owner.folder, cwd) && untrustedOf(owner.project));
 
 const ownersOf = Effect.fn("checkoutTrust.ownersOf")(function* (
   rows: ReadonlyArray<OwnerProject>,
@@ -103,17 +108,11 @@ const ownersOf = Effect.fn("checkoutTrust.ownersOf")(function* (
   ];
 });
 
-const untrustedOf = (project: OwnerProject | null) =>
-  projectSettingsUntrustedOf({ project, failed: false });
-
-/** "/a/b/" is the folder "/a/b". */
-const trimmedFolder = (folder: string) => folder.replace(/(?<=.)[\\/]+$/u, "");
-
 /**
- * Whether the folder's owner among `rows` is untrusted, judged by the path as
- * written and again with links, `.` and `..` resolved in both the folder and
- * every owner, so another spelling of an untrusted folder is untrusted too.
- * `root` is the project whose root is the folder exactly, if any.
+ * Whether an owner of the folder among `rows` is untrusted, judged by the
+ * normalized path and again with links resolved in both the folder and every
+ * owner, so another spelling of an untrusted folder is untrusted too. `root`
+ * is the project whose root is the folder exactly, if any.
  */
 const untrustedAmong = Effect.fn("checkoutTrust.untrustedAmong")(function* (
   rows: ReadonlyArray<OwnerProject>,
@@ -123,17 +122,11 @@ const untrustedAmong = Effect.fn("checkoutTrust.untrustedAmong")(function* (
 ) {
   if (root !== undefined && untrustedOf(root)) return true;
   const owners = yield* ownersOf(rows, baseDir);
-  if (root === undefined && untrustedOf(closestOwner(owners, cwd))) return true;
+  const spelled = (folder: (path: string) => string) =>
+    owners.map((owner) => ({ ...owner, folder: folder(owner.folder) }));
+  if (heldByUntrusted(spelled(normalizedFolder), cwd)) return true;
   const real = realPathOrSelf(cwd);
-  if (
-    untrustedOf(
-      closestOwner(
-        owners.map((owner) => ({ ...owner, folder: realPathOrSelf(owner.folder) })),
-        real,
-      ),
-    )
-  )
-    return true;
+  if (heldByUntrusted(spelled(realPathOrSelf), real)) return true;
   // Another worktree of an untrusted project's repository, wherever it sits
   // (a thread folder of a trusted project, say), checks out the same files.
   const repository = repositoryOf(real);
@@ -152,7 +145,7 @@ const untrustedForCwd = Effect.fn("checkoutTrust.untrustedForCwd")(function* (
   folder: string,
   baseDir: string | undefined,
 ) {
-  const cwd = trimmedFolder(folder);
+  const cwd = normalizedFolder(folder);
   const projects = yield* ProjectStore.ProjectStoreV2;
   const root = yield* projects.findActiveByWorkspaceRoot(cwd);
   if (Option.isSome(root) && untrustedOf(root.value)) return true;
@@ -169,10 +162,10 @@ export const checkoutUntrustedAmong = (
   folder: string,
   baseDir?: string,
 ) => {
-  const cwd = trimmedFolder(folder);
+  const cwd = normalizedFolder(folder);
   return untrustedAmong(
     rows,
-    rows.find((row) => row.workspaceRoot === cwd),
+    rows.find((row) => row.workspaceRoot !== null && normalizedFolder(row.workspaceRoot) === cwd),
     cwd,
     baseDir,
   ).pipe(Effect.catchCause(() => Effect.succeed(true)));
