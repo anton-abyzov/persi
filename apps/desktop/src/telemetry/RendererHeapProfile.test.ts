@@ -11,6 +11,8 @@ import {
   HEAP_PROFILE_MIN_DUMP_INTERVAL_MS,
   HEAP_PROFILE_SAMPLING_INTERVAL_BYTES,
   HEAP_PROFILE_START_BYTES,
+  HEAP_PROFILE_STOP_AFTER_MS,
+  HEAP_PROFILE_STOP_BYTES,
   heapProfileFileName,
   heapProfileFilesToPrune,
   makeRendererHeapProfiler,
@@ -110,12 +112,27 @@ function makeProfiler(enabled = true) {
 const methods = (commands: ReadonlyArray<{ readonly method: string }>) =>
   commands.map((command) => command.method);
 
+/** A window that is being sampled; `read` gives it one more reading after some time. */
+async function makeSampledWindow() {
+  const { profiler, clock, files } = makeProfiler();
+  // Electron rejects a command whose debugger is detached before the answer.
+  const target = makeWebContents({ failCommand: "HeapProfiler.disable" });
+  const read = async (afterMs: number, workingSetBytes: number) => {
+    clock.now += afterMs;
+    profiler.observe(target.webContents, 100, workingSetBytes);
+    await profiler.settled();
+  };
+  await read(0, HEAP_PROFILE_START_BYTES);
+  return { ...target, files, read };
+}
+
 describe("decideHeapProfileStep", () => {
   const sampling = {
     phase: "sampling" as const,
     nowMs: 10_000_000,
     dumps: 0,
     lastDumpAtMs: null,
+    belowStopSinceMs: null,
     debuggerBusy: false,
   };
 
@@ -262,6 +279,71 @@ describe("makeRendererHeapProfiler", () => {
         `/logs/renderer-heap/${heapProfileFileName(firstAt + HEAP_PROFILE_MIN_DUMP_INTERVAL_MS, 100)}`,
       ],
     );
+  });
+
+  it("pauses after five minutes of low readings and samples again at the next high one", async () => {
+    const { commands, state, read } = await makeSampledWindow();
+    await read(30_000, HEAP_PROFILE_STOP_BYTES - 1);
+    await read(HEAP_PROFILE_STOP_AFTER_MS - 1, HEAP_PROFILE_STOP_BYTES - 1);
+    assert.isTrue(state.attached);
+    await read(1, HEAP_PROFILE_STOP_BYTES - 1);
+    assert.isFalse(state.attached);
+    // No stopSampling: it would build a whole profile and hold the window meanwhile.
+    assert.deepEqual(methods(commands), [
+      "HeapProfiler.enable",
+      "HeapProfiler.startSampling",
+      "HeapProfiler.disable",
+    ]);
+
+    await read(30_000, HEAP_PROFILE_START_BYTES - 1);
+    assert.isFalse(state.attached);
+    await read(30_000, HEAP_PROFILE_START_BYTES);
+    // The next pause needs five low minutes of its own.
+    await read(30_000, HEAP_PROFILE_STOP_BYTES - 1);
+    assert.isTrue(state.attached);
+    assert.deepEqual(methods(commands).slice(3), [
+      "HeapProfiler.enable",
+      "HeapProfiler.startSampling",
+    ]);
+  });
+
+  it("starts the five minutes over when one reading is not low", async () => {
+    const { state, read } = await makeSampledWindow();
+    await read(30_000, HEAP_PROFILE_STOP_BYTES - 1);
+    await read(HEAP_PROFILE_STOP_AFTER_MS - 1, HEAP_PROFILE_STOP_BYTES);
+    await read(1, HEAP_PROFILE_STOP_BYTES - 1);
+    await read(HEAP_PROFILE_STOP_AFTER_MS - 1, HEAP_PROFILE_STOP_BYTES - 1);
+    assert.isTrue(state.attached);
+    await read(1, HEAP_PROFILE_STOP_BYTES - 1);
+    assert.isFalse(state.attached);
+  });
+
+  it("does not count an unknown reading as a low one", async () => {
+    for (const unknown of [0, Number.NaN]) {
+      const { state, read } = await makeSampledWindow();
+      await read(30_000, unknown);
+      await read(HEAP_PROFILE_STOP_AFTER_MS, unknown);
+      assert.isTrue(state.attached);
+      // Nor does it complete five minutes that a low reading began.
+      await read(30_000, HEAP_PROFILE_STOP_BYTES - 1);
+      await read(HEAP_PROFILE_STOP_AFTER_MS, unknown);
+      assert.isTrue(state.attached);
+    }
+  });
+
+  it("keeps the limit of two profiles per process across a pause", async () => {
+    const { files, state, read } = await makeSampledWindow();
+    await read(30_000, HEAP_PROFILE_DUMP_BYTES);
+    await read(30_000, HEAP_PROFILE_STOP_BYTES - 1);
+    await read(HEAP_PROFILE_STOP_AFTER_MS, HEAP_PROFILE_STOP_BYTES - 1);
+    assert.isFalse(state.attached);
+    await read(30_000, HEAP_PROFILE_START_BYTES);
+    for (let reading = 0; reading < 3; reading++) {
+      await read(HEAP_PROFILE_MIN_DUMP_INTERVAL_MS, HEAP_PROFILE_DUMP_BYTES);
+    }
+    assert.equal(files.length, 2);
+    assert.equal(state.attaches, 2);
+    assert.isFalse(state.attached);
   });
 
   it("samples a new renderer process in the same window from scratch", async () => {
