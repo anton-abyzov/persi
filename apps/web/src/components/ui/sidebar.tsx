@@ -550,21 +550,18 @@ function SidebarInput({ className, ...props }: Omit<InputProps, "unstyled" | "va
   );
 }
 
-let mountedInsets = 0;
-
 /**
- * Marks the page root while a main pane is mounted, for the styles that need one
+ * Marks the page root while a main pane is in the page, for the styles that need one
  * (ambient.css). Run as an insertion effect: layout effects then measure with those
  * styles on, and a kept page that Activity hides still counts, as its element does.
  */
 function markMainPane() {
-  mountedInsets += 1;
-  document.documentElement.dataset.appPane = "";
+  const root = document.documentElement;
+  root.dataset.appPane = "";
   return () => {
-    mountedInsets -= 1;
-    // Moving between pages mounts the next pane in the same commit.
+    // Moving between pages mounts the next pane in the same commit: look once that is done.
     queueMicrotask(() => {
-      if (mountedInsets === 0) delete document.documentElement.dataset.appPane;
+      if (!root.querySelector('[data-slot="sidebar-inset"]')) delete root.dataset.appPane;
     });
   };
 }
