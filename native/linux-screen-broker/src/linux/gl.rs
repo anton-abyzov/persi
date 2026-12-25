@@ -4,7 +4,8 @@
 //! All OpenGL calls happen on the thread that made the `Painter`.
 use super::kms::{Kind, Plane, Scene, Shared};
 use crate::picture::taps;
-use libloading::Library;
+use libc::RTLD_NODELETE;
+use libloading::{Library, os::unix};
 use std::ffi::{CStr, c_char, c_int, c_uint, c_void};
 use std::fs::File;
 use std::os::fd::AsRawFd;
@@ -23,7 +24,14 @@ macro_rules! library {
             fn load() -> Result<Self, String> {
                 // SAFETY: a system graphics library; each signature is copied from its C header.
                 unsafe {
-                    let library = Library::new($file).map_err(|error| error.to_string())?;
+                    // Never unloaded: each load of Mesa takes room for its thread variables that the
+                    // loader does not give back, and after about 190 loads there is none left.
+                    let library: Library = unix::Library::open(
+                        Some($file),
+                        unix::RTLD_NOW | unix::RTLD_LOCAL | RTLD_NODELETE,
+                    )
+                    .map_err(|error| error.to_string())?
+                    .into();
                     Ok(Self {
                         $($function: *library
                             .get(concat!(stringify!($function), "\0"))

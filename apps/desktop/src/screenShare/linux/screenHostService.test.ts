@@ -317,7 +317,7 @@ describe("the Linux screen service (2018)", () => {
     const viewer = (await h.view(device))!;
     await viewer.tell(R.viewport, LOCK_VIEW);
     await viewer.tell(R.controlRequest, {});
-    await h.advance(1_000);
+    await h.advance(2_000);
     await viewer.drain();
     expect(shows(viewer)).toEqual(new Set(["picture of the lock"]));
     // The next picture waits until this one was drawn.

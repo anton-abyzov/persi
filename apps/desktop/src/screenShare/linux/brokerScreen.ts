@@ -25,6 +25,9 @@ import type {
 /** A cold first picture takes about a third of a second; past this the look came to nothing. */
 export const PICTURE_MS = 5_000;
 
+/** The desktop says it is locked before its lock screen covers everything: measured up to 0.6 s. */
+export const COVER_MS = 1_000;
+
 type Displays = Omit<Extract<ToRulesMessage, { t: "displays" }>, "t">;
 type Answer = { readonly header: BrokerPicture; readonly jpeg: Uint8Array };
 
@@ -43,6 +46,9 @@ export class BrokerScreen {
   /** Counts everything after which a picture under way is not to be sent. */
   private epoch = 0;
   private nextId = 0;
+  /** Just locked: what is on the screen may still be the desktop. */
+  private covering = false;
+  private cancelCover = () => {};
   private readonly waiting = new Map<number, (answer: Answer | null) => void>();
   private readonly desktop: ScreenShareSessionDeps["capture"]["grab"];
   private readonly login: ScreenShareSessionDeps["capture"]["grab"];
@@ -143,6 +149,13 @@ export class BrokerScreen {
 
   heardSession(session: BrokerSessionState): void {
     this.epoch += 1;
+    if (session.locked && !this.session.locked) {
+      this.cancelCover();
+      this.covering = true;
+      this.cancelCover = this.after(COVER_MS, () => {
+        this.covering = false;
+      });
+    }
     this.session = session;
   }
 
@@ -193,7 +206,7 @@ export class BrokerScreen {
     want: BrokerWant,
   ): Promise<Still | typeof SAME_PICTURE | null> {
     const display = this.display(displayId);
-    if (display === undefined) return null;
+    if (display === undefined || (want === "lock" && this.covering)) return null;
     const target = pictureFor(look?.viewport ?? null, {
       width: Math.round(display.width * display.scale),
       height: Math.round(display.height * display.scale),

@@ -5,7 +5,7 @@
 import { beforeEach, describe, expect, it } from "vite-plus/test";
 
 import type { ToBrokerMessage } from "./brokerMessages.ts";
-import { BrokerScreen } from "./brokerScreen.ts";
+import { BrokerScreen, COVER_MS } from "./brokerScreen.ts";
 
 const DISPLAY = {
   id: "card1-DP-1",
@@ -74,5 +74,58 @@ describe("a picture under way on Linux", () => {
     answer(9);
     expect((await look).kind).toBe("locked");
     expect(screen.generation()).not.toBe(before);
+  });
+});
+
+describe("the first moment after a lock on Linux", () => {
+  const LOCK_LOOK = { previousDigest: null, lockScreenView: true, viewport: null } as const;
+  const start = () => {
+    const captures: string[] = [];
+    const timers: Array<{ ms: number; run: () => void; on: boolean }> = [];
+    const screen = new BrokerScreen(
+      { send: (message) => void (message.t === "capture" && captures.push(message.want)) },
+      (ms, run) => {
+        const timer = { ms, run, on: true };
+        timers.push(timer);
+        return () => {
+          timer.on = false;
+        };
+      },
+    );
+    screen.heardDisplays({ displays: [DISPLAY], reason: null });
+    const session = (generation: number, locked: boolean) =>
+      screen.heardSession({ generation, session: "user", locked, armed: false });
+    session(1, false);
+    const covers = () => timers.filter(({ ms }) => ms === COVER_MS);
+    return { screen, session, captures, covers };
+  };
+
+  it("asks for no picture while the desktop may still show, and for one after that", async () => {
+    const { screen, session, captures, covers } = start();
+    session(2, true);
+    expect(await screen.grab(DISPLAY.id, LOCK_LOOK)).toEqual({ kind: "locked", picture: false });
+    expect(captures).toEqual([]);
+    covers()[0]!.run();
+    void screen.grab(DISPLAY.id, LOCK_LOOK);
+    expect(captures).toEqual(["lock"]);
+  });
+
+  it("does not wait again when a locked session only changes otherwise", () => {
+    const { session, covers } = start();
+    session(2, true);
+    session(3, true);
+    expect(covers()).toHaveLength(1);
+  });
+
+  it("waits the whole time again after a second lock, and never holds the desktop", () => {
+    const { screen, session, captures, covers } = start();
+    session(2, true);
+    session(3, false);
+    void screen.grab(DISPLAY.id);
+    expect(captures).toEqual(["desktop"]);
+    session(4, true);
+    expect(covers().map(({ on }) => on)).toEqual([false, true]);
+    void screen.grab(DISPLAY.id, LOCK_LOOK);
+    expect(captures).toEqual(["desktop"]);
   });
 });
