@@ -632,6 +632,7 @@ describe("actual callback integration", () => {
         setComposerDraftThreadContexts: vi.fn(),
         composerRef: { current: { resetCursorState: vi.fn() } },
         collapseExpandedComposerCursor: (_text: string, cursor: number) => cursor,
+        flushComposerTyping: vi.fn(),
         isAtomCommandInterrupted: actualRuntimeFunction("isAtomCommandInterrupted"),
         squashAtomCommandFailure: actualRuntimeFunction("squashAtomCommandFailure"),
         setThreadError: error,
@@ -659,6 +660,7 @@ describe("actual callback integration", () => {
         expect(send).not.toHaveBeenCalled();
         expect(prompt.current).toBe("Human input");
         expect(optimistic).toEqual([]);
+        expect(globals.flushComposerTyping).toHaveBeenCalledBefore(globals.setComposerDraftPrompt);
         expect(globals.setComposerDraftPrompt).toHaveBeenCalledWith("draft", "Human input");
         expect(error.mock.calls[0]?.[1]).toContain(
           "Credit availability or the selected draft changed",
@@ -748,7 +750,7 @@ describe("actual callback integration", () => {
     { activePendingApproval: {} },
     { pendingUserInputs: [{}] },
     { showPlanFollowUpPrompt: true },
-    { props: { activeThreadShell: { goal: {} } } },
+    { props: { activeThreadShell: { hasGoal: true } } },
     { prompt: "/goal continue" },
     { prompt: "/compact" },
   ])("actual rendered offer excludes the non-human-start context %j", (change) => {

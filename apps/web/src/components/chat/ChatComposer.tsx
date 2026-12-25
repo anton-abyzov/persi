@@ -109,6 +109,7 @@ import {
   formatAssistantCitationForComposer,
   replaceTextRange,
 } from "../../composer-logic";
+import { isTextKey } from "../../composerTypingRelease";
 import { DISCONNECTED_COMPOSER_PLACEHOLDER } from "../../composerPlaceholder";
 import {
   COMPOSER_APP_COMMANDS,
@@ -124,7 +125,6 @@ import {
   resolveComposerDraftProvider,
   resolveComposerInteractionMode,
   resolveComposerProviderSelection,
-  threadShellHasStarted,
 } from "../ChatView.logic";
 import {
   dataTransferHasComposerMention,
@@ -279,6 +279,7 @@ import { matchComposerThreadItems } from "@specweave-studio/client-runtime/compo
 import { THREAD_CONTEXT_DROP_EVENT, threadContextDropTargetProps } from "./threadContextDrag";
 import { readThreadShell, useThreadShells } from "~/state/entities";
 import { useThreadAdvisorRowAvailable } from "./threadAdvisorAvailability";
+import { useStableHandlers } from "../useStableHandlers";
 import { requestConfirmDialog } from "~/confirmDialog";
 import { encodeComposerContextFragment } from "@specweave-studio/shared/composerContextClipboard";
 import type {
@@ -1655,6 +1656,29 @@ export interface ChatComposerHandle {
 // Props
 // --------------------------------------------------------------------------
 
+/**
+ * What the composer reads of the open thread. The thread's shell is rebuilt on every
+ * streamed update; the owner passes these narrow views with one identity while what
+ * they hold stays equal, so such an update does not render the composer.
+ */
+export interface ChatComposerThread {
+  readonly id: Thread["id"];
+  readonly projectId: Thread["projectId"];
+  readonly title: Thread["title"];
+  readonly runtime: Pick<NonNullable<Thread["runtime"]>, "providerInstanceId"> | null;
+}
+
+export interface ChatComposerThreadShell {
+  readonly projectId: ThreadShell["projectId"];
+  /** The thread has a native `/goal`. */
+  readonly hasGoal: boolean;
+  readonly modelIdentity: ThreadShell["modelIdentity"];
+  readonly origin: ThreadShell["source"]["origin"];
+  readonly parentThreadId: ThreadShell["lineage"]["parentThreadId"];
+  /** The thread has a run, a sent message or a runtime. */
+  readonly started: boolean;
+}
+
 export interface ChatComposerProps {
   /** Renders only pending approval, access, or person-only question controls without the text input box. */
   pendingRequestOnly?: boolean;
@@ -1681,15 +1705,15 @@ export interface ChatComposerProps {
   activeThreadEnvironmentId: EnvironmentId | undefined;
   /** The machine a sent chat runs on, or null when another control already names it. */
   machine?: ThreadMachine | null | undefined;
-  activeThread: Thread | undefined;
+  activeThread: ChatComposerThread | undefined;
   /** The routed server thread's shell, present before its detail loads. */
-  activeThreadShell: ThreadShell | null;
+  activeThreadShell: ChatComposerThreadShell | null;
   /** The rules for this thread's folder, not only the machine's. */
   teamRulesSummary: TeamRulesSummary | undefined;
   /** The one-time Full access recommendation for this chat; absent where it never applies. */
   accessRecommendation?: ComposerAccessRecommendation | undefined;
-  /** Timeline messages including optimistic sends, for ArrowUp prompt recall. */
-  promptHistoryMessages: ReadonlyArray<ChatMessage>;
+  /** Timeline messages including optimistic sends, read on ArrowUp for prompt recall. */
+  promptHistoryMessagesRef: React.RefObject<ReadonlyArray<ChatMessage>>;
   /** Skills this thread used, for the footer's Skills popover. */
   sessionSkillUses?: ReadonlyArray<SessionSkillUse> | undefined;
   isServerThread: boolean;
@@ -1909,7 +1933,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     activeThreadEnvironmentId: _activeThreadEnvironmentId,
     machine = null,
     activeThread,
-    promptHistoryMessages,
+    promptHistoryMessagesRef,
     sessionSkillUses,
     isServerThread,
     isLocalDraftThread: _isLocalDraftThread,
@@ -2364,10 +2388,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     [props.teamRulesSummary],
   );
   // Work from another machine keeps that machine's ceiling, even with no rules here.
-  const threadOrigin = props.activeThreadShell?.source?.origin;
+  const threadOrigin = props.activeThreadShell?.origin;
   const carriedTeamRules = threadOrigin?.carried;
   // A menu click is an explicit request. Recommendations and automatic paths keep the launch cap.
-  const parentThreadId = props.activeThreadShell?.lineage?.parentThreadId;
+  const parentThreadId = props.activeThreadShell?.parentThreadId;
   const pickerCeiling = useMemo(
     () => workerPickerCeiling(threadOrigin, parentThreadId),
     [threadOrigin, parentThreadId],
@@ -2640,7 +2664,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         activePendingApproval === null &&
         pendingUserInputs.length === 0 &&
         !showPlanFollowUpPrompt &&
-        !props.activeThreadShell?.goal &&
+        !props.activeThreadShell?.hasGoal &&
         !/^\s*\/(?:goal|compact)(?:\s|$)/i.test(prompt),
     }),
     [
@@ -2831,7 +2855,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const reserveContextWindowMeter = shouldReserveContextWindowMeter({
     meterEnabled: settings.contextWindowMeterEnabled,
     detailLoading: props.threadSyncPhase === "loading",
-    threadStarted: threadShellHasStarted(props.activeThreadShell),
+    threadStarted: props.activeThreadShell?.started === true,
     providerReportsContextWindow: selectedProviderStatus
       ? selectedProviderStatus.reportsContextWindow === true
       : null,
@@ -2901,6 +2925,30 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     names: new Set(),
   });
   const attachmentInputRef = useRef<HTMLInputElement>(null);
+  // One element for the composer's lifetime (it changes only with the language): built
+  // inline, its tooltip and button rendered again for every typed character.
+  const attachFilesButton = useMemo(
+    () => (
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              onPointerDown={(event) => event.preventDefault()}
+              onClick={() => attachmentInputRef.current?.click()}
+              aria-label={tx("Attach files")}
+            />
+          }
+        >
+          <PaperclipIcon />
+        </TooltipTrigger>
+        <TooltipPopup>{tx("Attach files")}</TooltipPopup>
+      </Tooltip>
+    ),
+    [tx],
+  );
   const composerFormRef = useRef<HTMLFormElement>(null);
   const composerSurfaceRef = useRef<HTMLDivElement>(null);
   const providerInputRejectedRef = useRef(false);
@@ -4009,10 +4057,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   // ------------------------------------------------------------------
   // Sync refs back to parent
   // ------------------------------------------------------------------
+  // Also when the draft changes to another one holding the same text: the ref may be
+  // ahead of the prompt by what was typed since the last render.
   useEffect(() => {
     promptRef.current = prompt;
     setComposerCursor((existing) => clampCollapsedComposerCursor(prompt, existing));
-  }, [prompt, promptRef]);
+  }, [prompt, promptRef, composerDraftTargetKey]);
 
   useEffect(() => {
     if (composerSubmissionError === null) return;
@@ -4372,6 +4422,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       addComposerDraftFiles,
       composerDraftTarget,
     ],
+  );
+
+  /** The editor's text right after typing; `onPromptChange` follows after the frame. */
+  const onPromptTyped = useCallback(
+    (nextPrompt: string) => {
+      promptRef.current = nextPrompt;
+    },
+    [promptRef],
   );
 
   // ------------------------------------------------------------------
@@ -4893,6 +4951,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     },
     [phase, settings.followUpBehavior, submitComposer],
   );
+  // The memoized primary actions get one identity: the handler above changes with the
+  // prompt, so it rendered them again for every typed character. Called only on click.
+  const { submitMessage: submitMessageFromButton } = useStableHandlers({
+    submitMessage: handleSubmitMessage,
+  });
   const submitCitationAndSend = useCallback(() => {
     submitComposer(
       undefined,
@@ -4957,10 +5020,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   // ------------------------------------------------------------------
   // Prompt history (ArrowUp / ArrowDown)
   // ------------------------------------------------------------------
-  // Entries are built on the keypress, not per render: the timeline changes
-  // on every streamed delta and ArrowUp is rare.
-  const promptHistoryMessagesRef = useRef(promptHistoryMessages);
-  promptHistoryMessagesRef.current = promptHistoryMessages;
+  // Entries are built on the keypress from a ref, not per render: the timeline
+  // changes on every streamed delta and ArrowUp is rare.
 
   // The composer persists across threads. A recall from thread A must not
   // be treated as active in thread B, where the text-match fallback could
@@ -5028,6 +5089,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       composerReviewComments.length,
       isComposerApprovalState,
       pendingUserInputs.length,
+      promptHistoryMessagesRef,
       promptRef,
       replacePromptFromHistory,
     ],
@@ -5046,6 +5108,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       sendShortcut: settings.sendShortcut,
       prompt: promptRef.current,
     });
+    // A character or a deletion only changes the text: no command below acts on it.
+    // Reading the editor here would make it report the text before it is painted.
+    if (submissionIntent === null && isTextKey(event)) return false;
     if (key === "Tab" && event.shiftKey && submissionIntent === null) {
       if (!planModeUiEnabled) return false;
       toggleInteractionMode();
@@ -8301,6 +8366,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                           "flex items-center overflow-hidden whitespace-nowrap leading-8",
                       )}
                       onChange={onPromptChange}
+                      onTyped={onPromptTyped}
                       onVisibleSelectionChange={expandComposerForEditorChange}
                       onCommandKeyDown={onComposerCommandKey}
                       onPageScrollKeyDown={onPageScrollKeyDown}
@@ -8449,23 +8515,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                             });
                           }}
                         />
-                        <Tooltip>
-                          <TooltipTrigger
-                            render={
-                              <Button
-                                type="button"
-                                variant="ghost"
-                                size="icon-sm"
-                                onPointerDown={(event) => event.preventDefault()}
-                                onClick={() => attachmentInputRef.current?.click()}
-                                aria-label={tx("Attach files")}
-                              />
-                            }
-                          >
-                            <PaperclipIcon />
-                          </TooltipTrigger>
-                          <TooltipPopup>{tx("Attach files")}</TooltipPopup>
-                        </Tooltip>
+                        {attachFilesButton}
                       </>
                     ) : null}
                     {isComposerResting || !selectedProviderEntry ? null : (
@@ -8528,7 +8578,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                       isEditingQueuedMessage={isEditingQueuedMessage}
                       sendWithCredits={explicitCreditOffer !== null}
                       startsThreads={startsThreads}
-                      onSubmitMessage={handleSubmitMessage}
+                      onSubmitMessage={submitMessageFromButton}
                       onResume={onResume}
                       onPreviousPendingQuestion={onPreviousActivePendingUserInputQuestion}
                       onInterrupt={handleInterruptPrimaryAction}

@@ -3,6 +3,8 @@ import { isPersonalAssistantProject } from "@specweave-studio/shared/personalAss
 import { modelLabel as threadIdentityLabel } from "../studio/shellModel";
 import { registerChatViewWindowInput } from "./chat/chatViewWindowInput";
 import { latestRunPromptSuggestion } from "./chat/composerGhostSuggestion";
+import { useStableHandlers } from "./useStableHandlers";
+import { samePlainData, sameShallow, useStableValue } from "./useStableValue";
 import { resolveLeadingSkillCommand } from "../providerSkillSearch";
 import type {
   ChatViewProps,
@@ -460,7 +462,10 @@ import { WizardPopup } from "./ui/wizard";
 import { BranchToolbar, type BranchToolbarHandle } from "./BranchToolbar";
 import { useWorkspaceFileDropHandlers } from "./chat/workspaceFileDrop";
 import { isEditableFocused } from "../lib/editableFocus";
-import { DEFAULT_RESOLVED_KEYBINDINGS } from "@specweave-studio/shared/keybindings";
+import {
+  DEFAULT_RESOLVED_KEYBINDINGS,
+  matchesKeybindingShortcut,
+} from "@specweave-studio/shared/keybindings";
 import { resolveChatShortcutCommand, shortcutLabelForCommand } from "../keybindings";
 import ThreadTerminalDrawer from "./ThreadTerminalDrawer";
 import {
@@ -565,6 +570,7 @@ import {
   useComposerDraftStore,
   DraftId,
 } from "../composerDraftStore";
+import { flushComposerTyping } from "../composerTypingRelease";
 import {
   formatTerminalContextLabel,
   type TerminalContextDraft,
@@ -652,7 +658,13 @@ import {
   useEnvironmentShellLoaded,
 } from "../state/entities";
 import { useCoordinatorFallbackShell } from "../state/coordinatorFallbackShell";
-import { ChatComposer, type ChatComposerHandle } from "./chat/ChatComposer";
+import {
+  ChatComposer,
+  type ChatComposerHandle,
+  type ChatComposerProps,
+  type ChatComposerThread,
+  type ChatComposerThreadShell,
+} from "./chat/ChatComposer";
 import { createPageScrollController, type PageScrollKey } from "./chat/pageScrollController";
 import { isTimelineScrollTarget } from "./chat/timelineScrollTarget";
 import { canTakeSwitchComposerFocus, startSwitchComposerFocus } from "./chat/switchComposerFocus";
@@ -808,6 +820,7 @@ import {
   shouldRefocusComposerOnWindowFocus,
   environmentUnavailableBanner,
   environmentWaitsForReconnectGrace,
+  threadShellHasStarted,
 } from "./ChatView.logic";
 import { useClockWhile } from "~/hooks/useClockWhile";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
@@ -1993,6 +2006,9 @@ function useServerTimelineEntries(
     projection,
   ]);
 }
+
+const NO_PENDING_APPROVALS: ReturnType<typeof derivePendingApprovals> = [];
+const NO_PENDING_USER_INPUTS: ReturnType<typeof derivePendingUserInputs> = [];
 
 /**
  * ChatView's state, the first part of its body. ChatView is split into this,
@@ -4171,16 +4187,20 @@ function useChatViewState(props: ChatViewProps) {
         : derivePendingThreadRequests(serverProjection),
     [serverProjection],
   );
-  const pendingApprovals = useMemo(
-    () => derivePendingApprovals(pendingRequests.approvals),
-    [pendingRequests.approvals],
-  );
+  // An empty list keeps one identity: every streamed update derives these again.
+  const pendingApprovals = useMemo(() => {
+    const derived = derivePendingApprovals(pendingRequests.approvals);
+    return derived.length === 0 ? NO_PENDING_APPROVALS : derived;
+  }, [pendingRequests.approvals]);
   const pendingUserInputs = useMemo(() => {
     const derived = derivePendingUserInputs(pendingRequests.userInputs);
-    if (!transcriptOnly || !allowPendingRequestActions) return derived;
-    return derived.filter((request) =>
-      isPersonOnlyPendingQuestion(request.requestId, request.questions),
-    );
+    const shown =
+      !transcriptOnly || !allowPendingRequestActions
+        ? derived
+        : derived.filter((request) =>
+            isPersonOnlyPendingQuestion(request.requestId, request.questions),
+          );
+    return shown.length === 0 ? NO_PENDING_USER_INPUTS : shown;
   }, [allowPendingRequestActions, pendingRequests.userInputs, transcriptOnly]);
   const activePendingUserInput = pendingUserInputs[0] ?? null;
   const activePendingRequestKey = JSON.stringify([
@@ -4879,6 +4899,8 @@ function useChatViewState(props: ChatViewProps) {
     () => timelineEntries.flatMap((entry) => (entry.kind === "message" ? [entry.message] : [])),
     [timelineEntries],
   );
+  // Read on ArrowUp only. A ref keeps the composer from rendering for every streamed delta.
+  const promptHistoryMessagesRef = useLatestRef(timelineMessages);
   const sessionSkillUses = useSessionSkillUses(timelineEntries);
   const rememberedTimelineForActive = useRenderRead(() =>
     peekRememberedThreadTimeline<typeof timelineEntries>(activeThreadKey),
@@ -5830,7 +5852,7 @@ function useChatViewState(props: ChatViewProps) {
     timelineBannerOverlayHeightRef,
     timelineBannerOverlayRef,
     timelineEntries,
-    timelineMessages,
+    promptHistoryMessagesRef,
     sessionSkillUses,
     timelineOverflows,
     timelineScrollNode,
@@ -9183,8 +9205,12 @@ function useChatViewActions(
   // Dismissal lives in a module-level set (survives remounts); this tick just
   // forces a re-render so the banner leaves immediately.
   const [, setBranchMismatchDismissTick] = useState(0);
-  const composerHasDraftContent = useComposerDraftStore((store) =>
-    composerDraftHasUserContent(store.getComposerDraft(composerDraftTarget)),
+  // Read only while there is a mismatch, the one case the banner uses it: otherwise the
+  // first typed character rendered this whole view for nothing.
+  const composerHasDraftContent = useComposerDraftStore(
+    (store) =>
+      localCheckoutBranchMismatch !== null &&
+      composerDraftHasUserContent(store.getComposerDraft(composerDraftTarget)),
   );
   const activeBranchMismatchKey = branchMismatchKey(
     activeThread?.id ?? null,
@@ -10218,6 +10244,11 @@ function useChatViewActions(
   };
 }
 
+const EMPTY_LIMIT_FALLBACK_ORDER: ReadonlyArray<{
+  readonly instanceId: string;
+  readonly label: string;
+}> = [];
+
 /** Whether two composer draft targets name the same draft. */
 function sameComposerDraftTarget(
   left: ScopedThreadRef | DraftId,
@@ -10561,7 +10592,7 @@ export default function ChatView(props: ChatViewProps) {
     timelineAnchorMessageId,
     timelineBannerOverlayHeight,
     timelineBannerOverlayRef,
-    timelineMessages,
+    promptHistoryMessagesRef,
     sessionSkillUses,
     timelineOverflows,
     timelineScrollNode,
@@ -11957,6 +11988,27 @@ export default function ChatView(props: ChatViewProps) {
 
   useEffect(() => {
     const handler = (event: globalThis.KeyboardEvent) => {
+      // Most keys are typing into an editor: no binding has the key, and an
+      // editable target is never typed into the composer from outside. Leave
+      // before the path walks and context reads below.
+      if (
+        typeof event.key === "string" &&
+        !keybindings.some((binding) =>
+          matchesKeybindingShortcut(event, binding.shortcut, navigator.platform),
+        ) &&
+        !scriptKeybindings.some((binding) =>
+          matchesKeybindingShortcut(event, binding.shortcut, navigator.platform),
+        ) &&
+        (event.isComposing ||
+          event.metaKey ||
+          event.ctrlKey ||
+          event.altKey ||
+          event.key.length !== 1 ||
+          (event.target instanceof Element &&
+            event.target.closest(TYPE_TO_FOCUS_EDITABLE_SELECTOR) !== null))
+      ) {
+        return;
+      }
       if (preventRepeatedTerminalCloseShortcut(event, keybindings)) {
         event.stopPropagation();
         return;
@@ -12297,9 +12349,11 @@ export default function ChatView(props: ChatViewProps) {
   // Route it to the composer like a typed key, which also expands it.
   useEffect(() => {
     const keyHandler = (event: KeyboardEvent) => {
+      // The modifier test first: it rejects typed keys before the path walks.
       if (
-        shouldRedirectInputToComposer(event) &&
-        isPasteAsTextShortcut(event, isMacPlatform(navigator.platform))
+        event.shiftKey &&
+        isPasteAsTextShortcut(event, isMacPlatform(navigator.platform)) &&
+        shouldRedirectInputToComposer(event)
       ) {
         pasteAsTextShortcutUntilRef.current = Date.now() + 1_000;
       }
@@ -12430,6 +12484,8 @@ export default function ChatView(props: ChatViewProps) {
               if (result._tag === "Failure") throw squashAtomCommandFailure(result);
             },
           );
+          // Typed while the checkpoint was restored: it stays, ahead of the recalled prompt.
+          flushComposerTyping();
           const currentPrompt = store.getComposerDraft(composerDraftTarget)?.prompt ?? "";
           const restoredPrompt = recallableComposerPrompt(message.text);
           const nextPrompt =
@@ -12632,28 +12688,22 @@ export default function ChatView(props: ChatViewProps) {
     pendingUserInputs.length === 0 &&
     !activePendingProgress &&
     !composerHasNonPromptContent;
+  // The projection only while a fork could be offered: while a turn runs, a streamed
+  // update then keeps canForkLatest's identity and does not render the composer.
+  const forkProjection =
+    forkContext &&
+    serverProjection &&
+    serverProjection.thread.id === activeThreadId &&
+    !paintOnlyDisplayedTimeline &&
+    !activeEnvironmentUnavailable &&
+    !continueBusy &&
+    !isPreparingWorktree &&
+    activeRunningTurnId === null
+      ? serverProjection
+      : null;
   const resolveFork = useCallback(
-    () =>
-      forkContext &&
-      serverProjection &&
-      serverProjection.thread.id === activeThreadId &&
-      !paintOnlyDisplayedTimeline &&
-      !activeEnvironmentUnavailable &&
-      !continueBusy &&
-      !isPreparingWorktree &&
-      activeRunningTurnId === null
-        ? resolveLatestForkTarget(serverProjection)
-        : null,
-    [
-      forkContext,
-      serverProjection,
-      activeThreadId,
-      paintOnlyDisplayedTimeline,
-      activeEnvironmentUnavailable,
-      continueBusy,
-      isPreparingWorktree,
-      activeRunningTurnId,
-    ],
+    () => (forkProjection === null ? null : resolveLatestForkTarget(forkProjection)),
+    [forkProjection],
   );
   const canForkLatest = useCallback(() => resolveFork() !== null, [resolveFork]);
   const forkLatest = useCallback(
@@ -14785,6 +14835,8 @@ export default function ChatView(props: ChatViewProps) {
     }
 
     if (failure !== null) {
+      // What was typed while it was sending is merged below, the last key included.
+      flushComposerTyping();
       if (submissionIntent === "background" && draftId && draftThread) {
         restoreFailedBackgroundDraftThread(
           draftId,
@@ -15331,6 +15383,8 @@ export default function ChatView(props: ChatViewProps) {
     const store = useComposerDraftStore.getState();
     const sentDraft = store.getComposerDraft(composerDraftTarget);
     const clearSentDraft = () => {
+      // The answer lands on the server's word: a key typed since must count as an edit.
+      flushComposerTyping();
       if (useComposerDraftStore.getState().getComposerDraft(composerDraftTarget) !== sentDraft)
         return;
       promptRef.current = "";
@@ -15559,22 +15613,34 @@ export default function ChatView(props: ChatViewProps) {
     sendInFlightRef,
   ]);
 
+  // Read during the model picker's render, so it changes with what it reads, and only
+  // then: the thread's model by value (the shell is rebuilt on every streamed update),
+  // and of the runtime its presence and instance.
+  const stableThreadModelSelection = useStableValue(activeThread?.modelSelection, samePlainData);
+  const modelBlockHasSession = activeRuntime !== null;
+  const modelBlockInstanceId = activeRuntime?.providerInstanceId ?? null;
   const getModelDisabledReason = useCallback(
     (instanceId: ProviderInstanceId, model: string): string | null => {
-      if (!activeThread) {
+      if (stableThreadModelSelection === undefined) {
         return null;
       }
       const reason = getStartedThreadModelChangeBlockReason({
         providers: providerStatuses,
-        hasStartedSession: activeRuntime !== null,
+        hasStartedSession: modelBlockHasSession,
         supportsProviderSwitchingViaHandoff,
-        currentModelSelection: activeThread.modelSelection,
-        currentProviderInstanceId: activeRuntime?.providerInstanceId ?? null,
+        currentModelSelection: stableThreadModelSelection,
+        currentProviderInstanceId: modelBlockInstanceId,
         nextModelSelection: { instanceId, model },
       });
       return reason ? `${reason.description} Start a new thread to use this model.` : null;
     },
-    [activeRuntime, activeThread, providerStatuses, supportsProviderSwitchingViaHandoff],
+    [
+      stableThreadModelSelection,
+      modelBlockHasSession,
+      modelBlockInstanceId,
+      providerStatuses,
+      supportsProviderSwitchingViaHandoff,
+    ],
   );
 
   // The model this client last asked the server to save per thread, until it lands:
@@ -15797,6 +15863,7 @@ export default function ChatView(props: ChatViewProps) {
   const composerDraftTargetRef = useLatestRef(composerDraftTarget);
   claudeShip.composer.clearDraft = (sentText) => {
     // Anything typed or attached while Claude Code was starting is the person's: keep it.
+    flushComposerTyping();
     const draft = useComposerDraftStore.getState().getComposerDraft(claudeShipDraftTarget);
     if (!isUntouchedClaudeShipDraft(draft, sentText)) return;
     setComposerDraftPrompt(claudeShipDraftTarget, "");
@@ -15819,6 +15886,8 @@ export default function ChatView(props: ChatViewProps) {
     !feedbackUploading;
   useEffect(() => {
     if (heldSend === null) return;
+    // The clock runs this, not a key: the draft compared and sent below holds every key.
+    flushComposerTyping();
     // Connected and still not ready after the full wait is not a machine that did not catch up.
     const step = connectedHeldSendStep(heldSend, {
       threadKey: routeThreadKey,
@@ -16022,6 +16091,126 @@ export default function ChatView(props: ChatViewProps) {
     consumePendingFileDrop,
     pendingSidebarFileDrops,
   ]);
+
+  // ChatComposer is memoized, and this component renders on every streamed update:
+  // handlers it only calls from events keep one identity, so such an update does not
+  // render the composer again.
+  const composerHandlers = useStableHandlers({
+    onSend: ((event, mode, intent, credit) =>
+      onSend(event, mode, intent, undefined, credit)) satisfies ChatComposerProps["onSend"],
+    onResume: () => void resumeWithComposerModel(),
+    onResumeHeld: () => void onResume(),
+    onCompactContext,
+    onForkLatest: forkLatest,
+    onRespondToApproval,
+    onAdvanceActivePendingUserInput,
+    onProviderModelSelect,
+    onInterrupt,
+    onImplementPlanInNewThread,
+    handleRuntimeModeChange,
+    onAppCommand: runAppCommand,
+    onEditQueuedRun: beginEditingQueuedRun,
+    onCancelQueuedEdit: cancelEditingQueuedRun,
+  });
+  // Narrow views of the thread for the composer, with one identity while what it reads
+  // stays equal: the shell is rebuilt on every streamed update.
+  const composerThreadId = activeThread?.id;
+  const composerThreadProjectId = activeThread?.projectId;
+  const composerThreadTitle = activeThread?.title;
+  const composerThreadInstanceId = activeThread?.runtime?.providerInstanceId ?? null;
+  const composerThread = useMemo<ChatComposerThread | undefined>(
+    () =>
+      composerThreadId === undefined ||
+      composerThreadProjectId === undefined ||
+      composerThreadTitle === undefined
+        ? undefined
+        : {
+            id: composerThreadId,
+            projectId: composerThreadProjectId,
+            title: composerThreadTitle,
+            runtime:
+              composerThreadInstanceId === null
+                ? null
+                : { providerInstanceId: composerThreadInstanceId },
+          },
+    [composerThreadId, composerThreadProjectId, composerThreadTitle, composerThreadInstanceId],
+  );
+  const composerShellPresent = activeThreadShell !== null;
+  const composerShellProjectId = activeThreadShell?.projectId;
+  const composerShellHasGoal = Boolean(activeThreadShell?.goal);
+  const composerShellModelIdentity = useStableValue(
+    activeThreadShell?.modelIdentity,
+    samePlainData,
+  );
+  const composerShellOrigin = useStableValue(activeThreadShell?.source?.origin, samePlainData);
+  const composerShellParentThreadId = activeThreadShell?.lineage?.parentThreadId ?? null;
+  const composerShellStarted = threadShellHasStarted(activeThreadShell);
+  const composerThreadShell = useMemo<ChatComposerThreadShell | null>(
+    () =>
+      !composerShellPresent || composerShellProjectId === undefined
+        ? null
+        : {
+            projectId: composerShellProjectId,
+            hasGoal: composerShellHasGoal,
+            modelIdentity: composerShellModelIdentity,
+            origin: composerShellOrigin,
+            parentThreadId: composerShellParentThreadId,
+            started: composerShellStarted,
+          },
+    [
+      composerShellPresent,
+      composerShellProjectId,
+      composerShellHasGoal,
+      composerShellModelIdentity,
+      composerShellOrigin,
+      composerShellParentThreadId,
+      composerShellStarted,
+    ],
+  );
+  const composerBannerStack = useStableValue(composerNotices, sameShallow);
+  const showResumeHeld = hasHeldQueuedRuns && canOperateThread;
+  const queuedRunsResumeBusy =
+    isSendBusy || isResuming || isConnecting || threadDetailLoading || isRevertingCheckpoint;
+  const queuedRunsEnvironmentId =
+    isServerThread && activeThread ? activeThread.environmentId : null;
+  const queuedRunsThreadId = isServerThread && activeThread ? activeThread.id : null;
+  const queuedRunsControl = useMemo(
+    () =>
+      queuedRunsEnvironmentId === null || queuedRunsThreadId === null ? null : (
+        <QueuedRunsControl
+          ref={queuedRunsControlRef}
+          providers={providerStatuses as ServerProvider[]}
+          steerShortcutLabel={shortcutLabelForCommand(keybindings, "thread.steerQueuedMessage", {
+            context: { terminalFocus: false },
+          })}
+          editShortcutLabel={shortcutLabelForCommand(keybindings, "thread.editQueuedMessage", {
+            context: { composerFocus: true },
+          })}
+          environmentId={queuedRunsEnvironmentId}
+          threadId={queuedRunsThreadId}
+          optimisticMessages={optimisticUserMessages}
+          editingRunId={editingQueuedRun?.runId ?? null}
+          onEditQueuedRun={composerHandlers.onEditQueuedRun}
+          onCancelEdit={composerHandlers.onCancelQueuedEdit}
+          onResumeHeld={showResumeHeld ? composerHandlers.onResumeHeld : undefined}
+          resumeBusy={queuedRunsResumeBusy}
+          actionsUnavailableReason={queuedActionsUnavailableReason}
+        />
+      ),
+    [
+      queuedRunsEnvironmentId,
+      queuedRunsThreadId,
+      queuedRunsControlRef,
+      providerStatuses,
+      keybindings,
+      optimisticUserMessages,
+      editingQueuedRun?.runId,
+      showResumeHeld,
+      composerHandlers,
+      queuedRunsResumeBusy,
+      queuedActionsUnavailableReason,
+    ],
+  );
 
   // Empty state: no active thread
   const workspaceFileDropHandlers = useWorkspaceFileDropHandlers({
@@ -16473,7 +16662,9 @@ export default function ChatView(props: ChatViewProps) {
             selection.model,
           ).full,
         }))
-      : [];
+      : EMPTY_LIMIT_FALLBACK_ORDER;
+  const composerLimitFallbackOrder =
+    threadFallbackOrder.length === 0 ? EMPTY_LIMIT_FALLBACK_ORDER : threadFallbackOrder;
 
   return (
     <div
@@ -17027,7 +17218,7 @@ export default function ChatView(props: ChatViewProps) {
                                   reportedModelSelection={reportedModelSelection}
                                   limitFallbackFrom={pairing?.original ?? null}
                                   limitNextTurn={threadNextTurn}
-                                  limitFallbackOrder={threadFallbackOrder}
+                                  limitFallbackOrder={composerLimitFallbackOrder}
                                   modelStateHeader={modelStateHeader}
                                   pickerBackgroundWork={pickerBackgroundWorkLabel({
                                     driver: lockedProvider,
@@ -17059,11 +17250,11 @@ export default function ChatView(props: ChatViewProps) {
                                       ? null
                                       : threadMachine
                                   }
-                                  activeThread={activeThread}
-                                  activeThreadShell={activeThreadShell}
+                                  activeThread={composerThread}
+                                  activeThreadShell={composerThreadShell}
                                   teamRulesSummary={teamRulesSummary}
                                   accessRecommendation={composerAccessRecommendation}
-                                  promptHistoryMessages={timelineMessages}
+                                  promptHistoryMessagesRef={promptHistoryMessagesRef}
                                   sessionSkillUses={sessionSkillUses}
                                   isServerThread={isServerThread}
                                   isLocalDraftThread={isLocalDraftThread}
@@ -17095,44 +17286,8 @@ export default function ChatView(props: ChatViewProps) {
                                                 : projectCloneSendBlockReason
                                   }
                                   isPreparingWorktree={isPreparingWorktree}
-                                  queuedRunsControl={
-                                    isServerThread && activeThread ? (
-                                      <QueuedRunsControl
-                                        ref={queuedRunsControlRef}
-                                        providers={providerStatuses as ServerProvider[]}
-                                        steerShortcutLabel={shortcutLabelForCommand(
-                                          keybindings,
-                                          "thread.steerQueuedMessage",
-                                          { context: { terminalFocus: false } },
-                                        )}
-                                        editShortcutLabel={shortcutLabelForCommand(
-                                          keybindings,
-                                          "thread.editQueuedMessage",
-                                          { context: { composerFocus: true } },
-                                        )}
-                                        environmentId={activeThread.environmentId}
-                                        threadId={activeThread.id}
-                                        optimisticMessages={optimisticUserMessages}
-                                        editingRunId={editingQueuedRun?.runId ?? null}
-                                        onEditQueuedRun={beginEditingQueuedRun}
-                                        onCancelEdit={cancelEditingQueuedRun}
-                                        onResumeHeld={
-                                          hasHeldQueuedRuns && canOperateThread
-                                            ? () => void onResume()
-                                            : undefined
-                                        }
-                                        resumeBusy={
-                                          isSendBusy ||
-                                          isResuming ||
-                                          isConnecting ||
-                                          threadDetailLoading ||
-                                          isRevertingCheckpoint
-                                        }
-                                        actionsUnavailableReason={queuedActionsUnavailableReason}
-                                      />
-                                    ) : null
-                                  }
-                                  bannerItems={composerNotices}
+                                  queuedRunsControl={queuedRunsControl}
+                                  bannerItems={composerBannerStack}
                                   // With attachments or contexts aboard the pick just inserts the
                                   // text, so it sends as a prompt like the typed path would.
                                   onUsageLimitsCommand={
@@ -17143,8 +17298,10 @@ export default function ChatView(props: ChatViewProps) {
                                       : undefined
                                   }
                                   canForkLatest={canForkLatest}
-                                  onForkLatest={forkLatest}
-                                  onAppCommand={appCommandsOffered ? runAppCommand : undefined}
+                                  onForkLatest={composerHandlers.onForkLatest}
+                                  onAppCommand={
+                                    appCommandsOffered ? composerHandlers.onAppCommand : undefined
+                                  }
                                   environmentUnavailable={activeEnvironmentUnavailableState}
                                   accessRequestCard={pendingAccessRequestPanel}
                                   specweaveOffer={specweaveOffer}
@@ -17173,7 +17330,7 @@ export default function ChatView(props: ChatViewProps) {
                                   activeProjectDefaultModelSelection={
                                     activeProjectDefaultModelSelection
                                   }
-                                  activeThreadModelSelection={activeThread?.modelSelection}
+                                  activeThreadModelSelection={stableThreadModelSelection}
                                   activeContextWindow={activeContextWindow}
                                   activeTasksProgress={activeComposerTasksProgress}
                                   activeTaskSteps={activeComposerTaskSteps}
@@ -17211,28 +17368,30 @@ export default function ChatView(props: ChatViewProps) {
                                   onPageScrollKeyDown={onComposerPageScrollKeyDown}
                                   onPageScrollKeyUp={onComposerPageScrollKeyUp}
                                   onPageScrollRelease={onComposerPageScrollRelease}
-                                  onCompactContext={onCompactContext}
-                                  onSend={(event, mode, intent, credit) =>
-                                    onSend(event, mode, intent, undefined, credit)
+                                  onCompactContext={composerHandlers.onCompactContext}
+                                  onSend={composerHandlers.onSend}
+                                  onResume={composerHandlers.onResume}
+                                  onInterrupt={composerHandlers.onInterrupt}
+                                  onImplementPlanInNewThread={
+                                    composerHandlers.onImplementPlanInNewThread
                                   }
-                                  onResume={() => void resumeWithComposerModel()}
-                                  onInterrupt={onInterrupt}
-                                  onImplementPlanInNewThread={onImplementPlanInNewThread}
-                                  onRespondToApproval={onRespondToApproval}
+                                  onRespondToApproval={composerHandlers.onRespondToApproval}
                                   onSelectActivePendingUserInputOption={
                                     onSelectActivePendingUserInputOption
                                   }
-                                  onAdvanceActivePendingUserInput={onAdvanceActivePendingUserInput}
+                                  onAdvanceActivePendingUserInput={
+                                    composerHandlers.onAdvanceActivePendingUserInput
+                                  }
                                   onDismissActivePendingUserInput={onDismissUserInput}
                                   onPreviousActivePendingUserInputQuestion={
                                     onPreviousActivePendingUserInputQuestion
                                   }
-                                  onProviderModelSelect={onProviderModelSelect}
+                                  onProviderModelSelect={composerHandlers.onProviderModelSelect}
                                   onOpenProviderSetup={openProviderSetup}
                                   onEditFallbackOrder={openFallbackOrder}
                                   getModelDisabledReason={getModelDisabledReason}
                                   toggleInteractionMode={toggleInteractionMode}
-                                  handleRuntimeModeChange={handleRuntimeModeChange}
+                                  handleRuntimeModeChange={composerHandlers.handleRuntimeModeChange}
                                   handleInteractionModeChange={handleInteractionModeChange}
                                   focusComposer={focusComposer}
                                   scheduleComposerFocus={scheduleComposerFocus}

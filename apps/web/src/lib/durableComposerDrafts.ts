@@ -106,11 +106,20 @@ function keepable(snapshot: DurableDraftSnapshot): DurableDraftSnapshot {
     : { prompt: snapshot.prompt, attachments };
 }
 
-const signatureOf = (snapshot: DurableDraftSnapshot) =>
-  JSON.stringify([
-    snapshot.prompt,
-    snapshot.attachments.map(({ file: _file, ...metadata }) => metadata),
-  ]);
+/** Snapshots are never mutated, so each one's signature is computed once. */
+const signatures = new WeakMap<DurableDraftSnapshot, string>();
+
+const signatureOf = (snapshot: DurableDraftSnapshot) => {
+  let signature = signatures.get(snapshot);
+  if (signature === undefined) {
+    signature = JSON.stringify([
+      snapshot.prompt,
+      snapshot.attachments.map(({ file: _file, ...metadata }) => metadata),
+    ]);
+    signatures.set(snapshot, signature);
+  }
+  return signature;
+};
 
 async function base64Of(blob: Blob): Promise<string> {
   const bytes = new Uint8Array(await blob.arrayBuffer());
@@ -201,6 +210,8 @@ interface KeyState {
   /** The newest snapshot this window journaled, and when it was edited. */
   journaled: { snapshot: DurableDraftSnapshot; editedAt: number } | null;
   journalWrite: Promise<void>;
+  /** The newest journal write that has not started yet; a newer one replaces it. */
+  journalNext: (() => Promise<void>) | null;
   retry: ReturnType<typeof setTimeout> | null;
   failures: number;
   /** `pending` came from the journal at launch and still awaits the host's answer. */
@@ -300,6 +311,13 @@ export function createDurableDraftSync(options: {
   readonly sendCheckTimeoutMs?: number;
   readonly now?: () => number;
   readonly onError?: (error: unknown) => void;
+  /**
+   * Run before the sync decides anything from the composer: when a restore or a check
+   * starts, and again once the journal or the host has answered. A composer that
+   * reports typing a moment late reports it here, through `schedule`, so the edit
+   * counts.
+   */
+  readonly settle?: () => void;
 }): DurableDraftSync {
   const debounceMs = options.debounceMs ?? 300;
   // Outlasts a send retried across an update restart (up to 3 minutes).
@@ -309,6 +327,7 @@ export function createDurableDraftSync(options: {
   const sendCheckTimeoutMs = options.sendCheckTimeoutMs ?? 8_000;
   const staleCheckWaitMs = Math.min(3_000, sendCheckTimeoutMs);
   const journal = options.journal;
+  const settle = options.settle ?? (() => {});
   const keys = new Map<string, KeyState>();
 
   const stateFor = (key: string, environmentId: string): KeyState => {
@@ -326,6 +345,7 @@ export function createDurableDraftSync(options: {
         applying: false,
         journaled: null,
         journalWrite: Promise.resolve(),
+        journalNext: null,
         retry: null,
         failures: 0,
         fromJournal: false,
@@ -339,7 +359,11 @@ export function createDurableDraftSync(options: {
     return state;
   };
 
-  /** Journals the snapshot; writes run in order, so the newest one lands last. */
+  /**
+   * Journals the snapshot; writes run in order, so the newest one lands last.
+   * While one write is on disk, later ones wait, and only the newest of them
+   * runs next: an older entry it would overwrite at once is skipped.
+   */
   const journalWrite = (
     key: ComposerDraftKey,
     state: KeyState,
@@ -356,10 +380,16 @@ export function createDurableDraftSync(options: {
       editedAt,
       synced,
     };
+    const queued = state.journalNext !== null;
+    state.journalNext = () =>
+      synced && durableDraftIsEmpty(snapshot) ? journal.remove(key) : journal.write(entry);
+    if (queued) return;
     state.journalWrite = state.journalWrite
-      .then(() =>
-        synced && durableDraftIsEmpty(snapshot) ? journal.remove(key) : journal.write(entry),
-      )
+      .then(() => {
+        const next = state.journalNext;
+        state.journalNext = null;
+        return next?.();
+      })
       .catch((error: unknown) => options.onError?.(error));
   };
 
@@ -535,9 +565,11 @@ export function createDurableDraftSync(options: {
   }) => {
     if (!journal) return "none";
     const state = stateFor(target.key, target.environmentId);
+    settle();
     if (state.saving > 0) return "kept";
     const generation = state.generation;
     const entry = await journal.read(target.key);
+    settle();
     if (!entry) return "none";
     if (state.generation !== generation || active?.() === false || state.saving > 0) return "kept";
     state.journaled ??= { snapshot: entry.snapshot, editedAt: entry.editedAt };
@@ -567,6 +599,7 @@ export function createDurableDraftSync(options: {
   const restore: DurableDraftSync["restore"] = async (input) => {
     const { target, local, apply, active } = input;
     const state = stateFor(target.key, target.environmentId);
+    settle();
     if (state.saving > 0 || (!state.fromJournal && state.pending !== null) || state.holds > 0)
       return "kept";
     // A synced journal and a returning route both have the File and its preview.
@@ -579,6 +612,7 @@ export function createDurableDraftSync(options: {
     }
     const generation = state.generation;
     const record = await options.transport.get(target.environmentId, target.key);
+    settle();
     // The composer closed while the host answered: it reconciles when it opens again.
     if (active?.() === false) return record === null ? "none" : "kept";
     if (state.fromJournal) {
@@ -669,10 +703,14 @@ export function createDurableDraftSync(options: {
     const environmentId = input.target.environmentId;
     const generation = state.generation;
     // An edit or send that started while the host answered wins, saved or not.
-    const overtaken = () =>
-      state.generation !== generation ||
-      input.active?.() === false ||
-      !showsHostCopy(state, input.local());
+    const overtaken = () => {
+      settle();
+      return (
+        state.generation !== generation ||
+        input.active?.() === false ||
+        !showsHostCopy(state, input.local())
+      );
+    };
     const peek = options.transport.peek ?? options.transport.get;
     let record = await peek(environmentId, key);
     if (overtaken()) return "kept";
@@ -725,6 +763,7 @@ export function createDurableDraftSync(options: {
     const key = input.target.key;
     const state = keys.get(key);
     if (!state) return "kept";
+    settle();
     if (!showsHostCopy(state, input.local())) return "kept";
     // Join a check for this same composer; one started for a composer that has
     // closed since may answer "kept" without looking, so wait it out (a while at
