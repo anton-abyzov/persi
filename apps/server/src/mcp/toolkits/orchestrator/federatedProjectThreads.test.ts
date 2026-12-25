@@ -293,7 +293,11 @@ describe("canonical project thread inventory", () => {
         ]);
         expect(result.threads[0]!.threadRef).toBe("studio://thread/env-m1/same-id");
         // This machine's own rows carry its name, never "This machine".
-        expect(result.threads[1]!.machine?.label).toBe("Here");
+        // For a calling thread the name is listed once, under members.
+        expect(result.threads[1]!.machine).toBeUndefined();
+        expect(
+          result.members?.find((member) => member.environmentId === "env-m4")?.machine?.label,
+        ).toBe("Here");
         expect(fixture.requests).toMatchObject([
           { tool: "studio_project_read", projectId: m1.projectId },
           {

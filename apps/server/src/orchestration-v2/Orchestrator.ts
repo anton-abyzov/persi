@@ -13654,6 +13654,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         if (projection.thread.deletedAt !== null) {
           return yield* refuse(`Thread ${command.threadId} is deleted.`);
         }
+        if (!projection.runs.some((run) => run.id === command.runId)) {
+          return yield* refuse(
+            "expectedRunId is not a run of this thread. Copy it exactly from studio_thread_read or from latestTerminalRunId in task_status, keeping every %25.",
+          );
+        }
         if (latest === undefined || latest.id !== command.runId) {
           return yield* refuse(
             "Delivery evidence must name this thread's latest completed turn. A running, newer or unfinished turn supersedes it.",

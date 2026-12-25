@@ -202,6 +202,8 @@ it.layer(layerTest)("recorded delivery evidence", (it) => {
         report(now),
       ).pipe(Effect.flip);
       assert.instanceOf(wrongRun, Orchestrator.OrchestratorDispatchError);
+      // An id that is not this thread's is told apart from a turn that was superseded.
+      assert.include(String(wrongRun.cause), "not a run of this thread");
       const expired = yield* record(
         threadId,
         run.id,
@@ -225,6 +227,7 @@ it.layer(layerTest)("recorded delivery evidence", (it) => {
         Effect.flip,
       );
       assert.instanceOf(superseded, Orchestrator.OrchestratorDispatchError);
+      assert.include(String(superseded.cause), "latest completed turn");
       const thread = yield* projections.getThread(threadId);
       assert.isUndefined(thread.lifecycleReceipt ?? undefined);
       assert.notEqual(thread.settledOverride, "settled");

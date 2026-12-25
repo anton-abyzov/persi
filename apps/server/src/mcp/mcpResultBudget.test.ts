@@ -2,11 +2,17 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   compactCatalog,
+  compactThreadList,
+  holdsPromptPreview,
   instanceCatalog,
   largestThatFits,
   MCP_RESULT_MAX_BYTES,
   newestItemsThatFit,
+  pageThatFits,
+  SAME_AS_SUMMARY,
   serializedBytes,
+  withoutRepeatedSummary,
+  withPromptPreview,
 } from "./mcpResultBudget.ts";
 
 const modelCount = (provider: object | undefined) =>
@@ -116,5 +122,186 @@ describe("mcpResultBudget", () => {
     expect(modelCount(page?.providers[0])).toBeUndefined();
     expect(page?.detail.nextModelOffset).toBeNull();
     expect(instanceCatalog(full, "missing", 0, 40_000)).toBeUndefined();
+  });
+
+  it("sends a long repeated task result once and keeps a different or short one", () => {
+    const long = "r".repeat(500);
+    expect(withoutRepeatedSummary(long, long)).toBe(SAME_AS_SUMMARY);
+    expect(withoutRepeatedSummary(long, `${long}!`)).toBe(`${long}!`);
+    expect(withoutRepeatedSummary("done", "done")).toBe("done");
+    expect(withoutRepeatedSummary(long, null)).toBeNull();
+    expect(withoutRepeatedSummary(null, long)).toBe(long);
+  });
+
+  it("labels a long routine prompt as a preview and leaves a short one alone", () => {
+    const short = { id: "a", prompt: "check the build" };
+    expect(withPromptPreview(short, 20)).toBe(short);
+    const cut = withPromptPreview({ id: "b", prompt: "p".repeat(900) }, 20);
+    expect(cut.prompt).toBe(`[preview 20/900] ${"p".repeat(20)}…`);
+    expect(cut.promptChars).toBe(900);
+    expect(cut.id).toBe("b");
+    // A cut never leaves half of a surrogate pair.
+    expect(withPromptPreview({ prompt: `${"p".repeat(19)}😀${"p".repeat(50)}` }, 20).prompt).toBe(
+      `[preview 19/71] ${"p".repeat(19)}…`,
+    );
+  });
+
+  it("refuses a prompt that still carries a preview label, however the rest was edited", () => {
+    const whole = Array.from(
+      { length: 120 },
+      (_, index) => `Step ${index}: part ${index * 7}.`,
+    ).join(" ");
+    const preview = withPromptPreview({ prompt: whole }).prompt;
+    expect(holdsPromptPreview(preview, whole)).toBe(true);
+    expect(holdsPromptPreview(`${preview} Also post the result.`, whole)).toBe(true);
+    expect(holdsPromptPreview(preview.replace("Step 2:", "Stage two:"), whole)).toBe(true);
+    expect(holdsPromptPreview(preview.replace("…", "..."), whole)).toBe(true);
+    expect(holdsPromptPreview(preview.slice(0, -1), whole)).toBe(true);
+    expect(holdsPromptPreview(preview.replace("] ", "]\n"), whole)).toBe(true);
+    // A saved prompt that quotes some other label does not switch the check off.
+    const quoting = `${whole} See "[preview 1/3] abc".`;
+    expect(holdsPromptPreview(withPromptPreview({ prompt: quoting }).prompt, quoting)).toBe(true);
+    // A preview of a prompt just over the limit is refused too.
+    const justOver = "w".repeat(335);
+    expect(holdsPromptPreview(withPromptPreview({ prompt: justOver }).prompt, justOver)).toBe(true);
+  });
+
+  it("never refuses an edit of the whole prompt", () => {
+    const whole = Array.from(
+      { length: 120 },
+      (_, index) => `Step ${index}: part ${index * 7}.`,
+    ).join(" ");
+    for (const edited of [
+      whole,
+      `${whole} Also post the result.`,
+      whole.replaceAll("part", "piece"),
+      whole.slice(0, 320),
+      whole.slice(0, 300),
+      `${whole.slice(0, 339)}!`,
+      "A new prompt.",
+      "",
+    ])
+      expect(holdsPromptPreview(edited, whole)).toBe(false);
+    // A routine whose saved prompt already has such a label stays editable.
+    const labelled = `Reply to "[preview 3/9] abc" with the rest. ${"x".repeat(400)}`;
+    expect(holdsPromptPreview(`${labelled} And log it.`, labelled)).toBe(false);
+  });
+
+  it("pages within a byte limit, reaches every item once and never stalls on a large one", () => {
+    const items = [10, 5_000, 10, 10, 3_000, 10].map((size, index) => ({
+      index,
+      text: "x".repeat(size),
+    }));
+    const seen: Array<number> = [];
+    let cursor: number | null = 0;
+    while (cursor !== null) {
+      const { page, nextCursor }: ReturnType<typeof pageThatFits<(typeof items)[number]>> =
+        pageThatFits(items, { cursor, limit: 4, maxBytes: 1_000 });
+      expect(page.length).toBeGreaterThan(0);
+      expect(page.length).toBeLessThanOrEqual(4);
+      if (page.length > 1) expect(serializedBytes(page)).toBeLessThanOrEqual(1_000);
+      seen.push(...page.map((item) => item.index));
+      cursor = nextCursor;
+    }
+    expect(seen).toEqual([0, 1, 2, 3, 4, 5]);
+    expect(pageThatFits(items, { cursor: 9, limit: 4, maxBytes: 1_000 })).toEqual({
+      page: [],
+      nextCursor: null,
+    });
+  });
+
+  it("drops what a thread row repeats and keeps what differs", () => {
+    const row = (id: string, extra: object = {}) => ({
+      threadId: id,
+      threadRef: `studio://thread/env-a/${id}`,
+      environmentId: "env-a",
+      projectId: "project-1",
+      machine: { id: "a", label: "A", environmentId: "env-a" },
+      ownerMachineId: "env-a",
+      executionMachineId: "env-a",
+      ...extra,
+    });
+    const list = {
+      projectId: "project-1",
+      members: [
+        { environmentId: "env-a", machine: { id: "a", label: "A", environmentId: "env-a" } },
+        { environmentId: "env-b" },
+      ],
+      threads: [
+        row("same"),
+        row("moved", { executionMachineId: "env-b" }),
+        row("other", { environmentId: "env-b", projectId: "project-2", ownerMachineId: "env-b" }),
+      ],
+      nextCursor: null,
+      total: 3,
+    };
+    const compact = compactThreadList(list, {
+      cursor: 0,
+      servingEnvironmentId: "env-a",
+      maxBytes: 40_000,
+    });
+    expect(compact.total).toBe(3);
+    expect(compact.threads[0]).toEqual({
+      threadId: "same",
+      threadRef: "studio://thread/env-a/same",
+      environmentId: "env-a",
+    });
+    expect(compact.threads[1]).toMatchObject({
+      ownerMachineId: "env-a",
+      executionMachineId: "env-b",
+    });
+    expect(compact.threads[1]).not.toHaveProperty("machine");
+    // env-b's member names no machine, so the row keeps its own.
+    expect(compact.threads[2]).toMatchObject({
+      projectId: "project-2",
+      machine: { id: "a" },
+      ownerMachineId: "env-b",
+      executionMachineId: "env-a",
+    });
+  });
+
+  it("keeps a row's machine ids when the list names no environment for it", () => {
+    const list = {
+      projectId: "project-1",
+      threads: [{ threadId: "t", ownerMachineId: "env-r", executionMachineId: "env-r" }],
+      nextCursor: null,
+    };
+    const remote = compactThreadList(list, {
+      cursor: 0,
+      servingEnvironmentId: null,
+      maxBytes: 40_000,
+    });
+    expect(remote.threads[0]).toEqual(list.threads[0]);
+    const local = compactThreadList(list, {
+      cursor: 0,
+      servingEnvironmentId: "env-r",
+      maxBytes: 40_000,
+    });
+    expect(local.threads[0]).toEqual({ threadId: "t" });
+  });
+
+  it("ends a thread page where it stops fitting and continues from there", () => {
+    const threads = Array.from({ length: 30 }, (_, index) => ({
+      threadId: `thread-${index}`,
+      environmentId: "env-a",
+      title: "t".repeat(400),
+    }));
+    const list = { projectId: "project-1", threads, nextCursor: 80 as number | null };
+    const cut = compactThreadList(list, {
+      cursor: 50,
+      servingEnvironmentId: null,
+      maxBytes: 4_000,
+    });
+    expect(serializedBytes(cut)).toBeLessThanOrEqual(4_000);
+    expect(cut.threads.length).toBeLessThan(30);
+    expect(cut.threads).toEqual(threads.slice(0, cut.threads.length));
+    expect(cut.nextCursor).toBe(50 + cut.threads.length);
+    const whole = compactThreadList(list, {
+      cursor: 50,
+      servingEnvironmentId: null,
+      maxBytes: 40_000,
+    });
+    expect(whole.threads).toHaveLength(30);
+    expect(whole.nextCursor).toBe(80);
   });
 });

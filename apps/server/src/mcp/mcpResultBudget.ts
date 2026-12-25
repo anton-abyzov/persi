@@ -6,6 +6,25 @@
  */
 export const MCP_RESULT_MAX_BYTES = 40_000;
 
+/** Stands in for a later result that repeats `summary`, so a long result is sent once. */
+export const SAME_AS_SUMMARY = "Same as summary.";
+const REPEATED_SUMMARY_MIN_CHARS = 200;
+
+/**
+ * A delegated task's later terminal result is usually its `summary` again.
+ * A long repeat is replaced by a short pointer; a short one is cheaper to send
+ * than to explain.
+ */
+export const withoutRepeatedSummary = (
+  summary: string | null,
+  latestTerminalSummary: string | null,
+): string | null =>
+  latestTerminalSummary !== null &&
+  latestTerminalSummary === summary &&
+  latestTerminalSummary.length >= REPEATED_SUMMARY_MIN_CHARS
+    ? SAME_AS_SUMMARY
+    : latestTerminalSummary;
+
 export const serializedBytes = (value: unknown): number =>
   Buffer.byteLength(JSON.stringify(value) ?? "", "utf8");
 
@@ -41,6 +60,135 @@ export function largestThatFits(max: number, fits: (n: number) => boolean): numb
     else high = middle - 1;
   }
   return low;
+}
+
+/** Characters of a routine's prompt a thread's list shows; the whole prompt is one call away. */
+export const SCHEDULED_TASK_PROMPT_PREVIEW_CHARS = 300;
+
+interface ListedScheduledTask {
+  readonly prompt: string;
+  readonly promptChars?: number | undefined;
+}
+
+/**
+ * What every preview starts with, such as `[preview 300/6000] `: shown and
+ * total characters. The label makes a preview unmistakable where it is read,
+ * and lets an update refuse one that is sent back as the prompt.
+ */
+const PREVIEW_LABEL = /\[preview \d+\/\d+\]/gu;
+
+/** The labelled first characters of a long prompt with its full length, or a short task unchanged. */
+export const withPromptPreview = <T extends ListedScheduledTask>(
+  task: T,
+  maxChars: number = SCHEDULED_TASK_PROMPT_PREVIEW_CHARS,
+): T & { readonly promptChars?: number | undefined } => {
+  const { prompt } = task;
+  if (prompt.length <= maxChars) return task;
+  // Never half of a surrogate pair.
+  const last = prompt.charCodeAt(maxChars - 1);
+  const end = last >= 0xd800 && last <= 0xdbff ? maxChars - 1 : maxChars;
+  return {
+    ...task,
+    prompt: `[preview ${end}/${prompt.length}] ${prompt.slice(0, end)}…`,
+    promptChars: prompt.length,
+  };
+};
+
+/**
+ * Whether a prompt sent for saving carries a preview's label, as when an
+ * agent edits the listed prompt and sends it back. A prompt already saved
+ * with that text is not refused for keeping it.
+ */
+export const holdsPromptPreview = (candidate: string, saved: string): boolean =>
+  (candidate.match(PREVIEW_LABEL) ?? []).some((label) => !saved.includes(label));
+
+/**
+ * One page of `items` from `cursor`: at most `limit` of them and no more than
+ * fit `maxBytes`, but always one so paging moves on.
+ */
+export function pageThatFits<T>(
+  items: ReadonlyArray<T>,
+  options: { readonly cursor: number; readonly limit: number; readonly maxBytes: number },
+): { readonly page: ReadonlyArray<T>; readonly nextCursor: number | null } {
+  const rest = items.slice(options.cursor, options.cursor + options.limit);
+  let used = 0;
+  let kept = 0;
+  for (const item of rest) {
+    used += serializedBytes(item) + 1;
+    if (kept > 0 && used > options.maxBytes) break;
+    kept++;
+  }
+  const end = options.cursor + kept;
+  return { page: rest.slice(0, kept), nextCursor: end < items.length ? end : null };
+}
+
+interface ThreadListRow {
+  readonly environmentId?: string | undefined;
+  readonly projectId?: string | undefined;
+  readonly machine?: unknown;
+  readonly ownerMachineId?: string | undefined;
+  readonly executionMachineId?: string | undefined;
+}
+interface ThreadList<R extends ThreadListRow> {
+  readonly projectId: string;
+  readonly members?:
+    | ReadonlyArray<{ readonly environmentId: string; readonly machine?: unknown }>
+    | undefined;
+  readonly threads: ReadonlyArray<R>;
+  readonly nextCursor: number | null;
+}
+
+/**
+ * A thread list for an agent. Each row drops what the result already says:
+ * its machine when `members` names it for the row's environmentId, its
+ * projectId when it is the result's, and ownerMachineId and
+ * executionMachineId when the thread lives and runs on the machine it is
+ * listed under (`servingEnvironmentId` for a row with no environmentId). The
+ * page then ends where it stops fitting `maxBytes`, and nextCursor continues
+ * from there.
+ */
+export function compactThreadList<R extends ThreadListRow, L extends ThreadList<R>>(
+  list: L,
+  options: {
+    readonly cursor: number;
+    readonly servingEnvironmentId: string | null;
+    readonly maxBytes: number;
+  },
+): L {
+  const namedMachines = new Set(
+    (list.members ?? [])
+      .filter((member) => member.machine !== undefined)
+      .map((member) => member.environmentId),
+  );
+  const rows = list.threads.map((row) => {
+    const home = row.environmentId ?? options.servingEnvironmentId;
+    const { machine, projectId, ownerMachineId, executionMachineId, ...rest } = row;
+    const moved =
+      home === null ||
+      (ownerMachineId !== undefined && ownerMachineId !== home) ||
+      (executionMachineId !== undefined && executionMachineId !== home);
+    return {
+      ...rest,
+      ...(projectId === undefined || projectId === list.projectId ? {} : { projectId }),
+      ...(machine === undefined ||
+      (row.environmentId !== undefined && namedMachines.has(row.environmentId))
+        ? {}
+        : { machine }),
+      ...(moved && ownerMachineId !== undefined ? { ownerMachineId } : {}),
+      ...(moved && executionMachineId !== undefined ? { executionMachineId } : {}),
+    } as R;
+  });
+  const fixedBytes = serializedBytes({ ...list, threads: [] });
+  const { page, nextCursor } = pageThatFits(rows, {
+    cursor: 0,
+    limit: rows.length,
+    maxBytes: options.maxBytes - fixedBytes,
+  });
+  return {
+    ...list,
+    threads: page,
+    nextCursor: nextCursor === null ? list.nextCursor : options.cursor + nextCursor,
+  };
 }
 
 interface CatalogModel {
