@@ -24,8 +24,8 @@ type Variable = NodePath["scope"]["bindings"][string];
  *
  * becomes
  *
- *     const _cb = (show, project) => (id) => show(project, id); // below the imports
  *     const open = useCallback(_cb(show, project), [project, show]);
+ *     function _cb(show, project) { return (id) => show(project, id); } // at module level
  *
  * The function is made at the same moment and as often as before, so identities and
  * dependency lists stay as written. What changes is when it reads its variables: as it is
@@ -42,9 +42,7 @@ export function scopeFreeCallbacks(): PluginObj {
           if (kept.length === 0) return;
           listVariables(program);
           const moves = planMoves(program, kept);
-          // Above everything but the imports, so that no code of the module runs before them.
-          const firstStatement = program.get("body").find((path) => !path.isImportDeclaration());
-          if (moves.length === 0 || !firstStatement) return;
+          if (moves.length === 0) return;
 
           const uses = usesOfModuleNames(program);
           const factories = moves.map(({ fn, names }) => {
@@ -54,7 +52,7 @@ export function scopeFreeCallbacks(): PluginObj {
             uses.set(factory, 1);
             return declarationOf(factory, names, node);
           });
-          firstStatement.insertBefore(factories);
+          program.pushContainer("body", factories);
           listVariables(program);
           checkUses(program, uses);
         },
@@ -119,12 +117,14 @@ function listVariables(program: Program): void {
     TSEnumDeclaration(path) {
       if (path.getFunctionParent()) path.scope.registerBinding("const", path.get("id"), path);
     },
-    // An assignment through a type: `count!++`, `(rows as Row[]) = next`.
+    // An assignment through a type: `count!++`, `(rows as Row[]) = next`, `[first!] = rows`.
+    // Every name in the target counts, also one that is only read there.
     "AssignmentExpression|UpdateExpression|ForXStatement"(path) {
-      let target = path.get(path.isUpdateExpression() ? "argument" : "left") as NodePath;
-      if (!target.isTypeScript()) return;
-      while (target.isTypeScript()) target = target.get("expression") as NodePath;
-      if (target.isIdentifier()) path.scope.getBinding(target.node.name)?.reassign(path);
+      const target = path.get(path.isUpdateExpression() ? "argument" : "left") as NodePath;
+      if (!target.isTypeScript() && !target.isPattern()) return;
+      target.traverse({
+        Identifier: ({ node, scope }) => scope.getBinding(node.name)?.reassign(path),
+      });
     },
   });
 }
@@ -177,6 +177,10 @@ function canMove(
 ): boolean {
   const render = fn.getFunctionParent()?.node;
   if (fn.isArrowFunctionExpression() && namesThis(fn)) return false;
+  // Private fields have a name only in their class. The default values of parameters and of
+  // a caught value run while the variables beside them are still being made.
+  const isSpecialPlace = ({ key, listKey }: NodePath) => listKey === "params" || key === "param";
+  if (fn.findParent((path) => path.isClass() || isSpecialPlace(path))) return false;
   const inLoop = fn.findParent((path) => path.node === render || path.isLoop())?.isLoop();
   for (const { kind, path, identifier, scope, constantViolations: assignments } of variables) {
     // A variable from outside the render: nothing here shows when it gets its value.
@@ -226,22 +230,23 @@ function callOf(
   };
 }
 
+/** A declared function, as it exists before any code of the module runs, like the exported ones. */
 function declarationOf(
   factory: string,
   names: ReadonlyArray<string>,
-  body: FunctionLiteral["node"],
-): NodeOf<"VariableDeclaration"> {
-  const params = names.map(identifier);
+  callback: FunctionLiteral["node"],
+): NodeOf<"FunctionDeclaration"> {
   return {
-    type: "VariableDeclaration",
-    kind: "const",
-    declarations: [
-      {
-        type: "VariableDeclarator",
-        id: identifier(factory),
-        init: { type: "ArrowFunctionExpression", params, body, async: false, expression: true },
-      },
-    ],
+    type: "FunctionDeclaration",
+    id: identifier(factory),
+    params: names.map(identifier),
+    body: {
+      type: "BlockStatement",
+      directives: [],
+      body: [{ type: "ReturnStatement", argument: callback }],
+    },
+    async: false,
+    generator: false,
   };
 }
 

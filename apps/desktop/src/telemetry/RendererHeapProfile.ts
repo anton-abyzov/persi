@@ -337,7 +337,7 @@ export function makeRendererHeapProfiler(
         return;
       }
       // A reading the app could not take arrives as 0 and says nothing about memory.
-      if (!(workingSetBytes > 0)) return;
+      if (!Number.isFinite(workingSetBytes) || workingSetBytes <= 0) return;
       const nowMs = options.now();
       if (workingSetBytes >= HEAP_PROFILE_STOP_BYTES) session.belowStopSinceMs = null;
       else session.belowStopSinceMs ??= nowMs;

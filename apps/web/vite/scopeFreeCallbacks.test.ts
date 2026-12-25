@@ -16,7 +16,8 @@ import { scopeFreeCallbacksPreset } from "./scopeFreeCallbacks";
 
 // `Answer` calls the callbacks after the render that made them, as React and the browser do.
 const source = `
-import { useCallback } from "react";
+import { useCallback, useMemo } from "react";
+import { early } from "early";
 
 const Answer = ({ of }) => of();
 
@@ -31,6 +32,20 @@ export function Page({ first, second, rows }) {
   const { open, close } = useActions(show, second);
   return <Answer of={() => [open(), close(), rows.length].join()} />;
 }
+
+export function MemoPage({ first, second, rows }) {
+  const show = useMemo(() => () => first, [first]);
+  const tell = useMemo(() => () => second, [second]);
+  return <Answer of={() => [show(), tell(), rows.length].join()} />;
+}
+
+export function RenderedEarly({ id }) {
+  const ask = useCallback(() => id, [id]);
+  const next = useCallback(() => id + 1, [id]);
+  return [ask(), next()].join();
+}
+
+export const RenderedInCycle = () => early;
 
 export function NamesItself() {
   const count = useCallback((from) => (from > 0 ? count(from - 1) : "stopped"), []);
@@ -51,6 +66,13 @@ export function AssignedInCallback() {
   return <Answer of={() => (take(), take(), count())} />;
 }
 
+export function AssignedInPattern() {
+  let last: string | undefined = "none";
+  const keep = useCallback((id) => { [last!] = [id]; }, []);
+  const read = useCallback(() => last, []);
+  return <Answer of={() => (keep("a"), read())} />;
+}
+
 export function AssignedInLoop() {
   let last = "";
   const reads = [];
@@ -59,6 +81,50 @@ export function AssignedInLoop() {
     reads.push(() => last);
   }
   return <Answer of={() => reads.map((read) => read()).join()} />;
+}
+
+export function CalledAbove({ name = "set" }) {
+  const read = useLabel();
+  const label = name + ".";
+  return <Answer of={read} />;
+
+  function useLabel() {
+    const loud = useCallback(() => label + "!", []);
+    return useCallback(() => label + loud(), [loud]);
+  }
+}
+
+function useCount() {
+  "use no memo"; // The compiler itself moves the first one, which then counts nothing.
+  const count = useCallback(() => arguments.length, []);
+  return useCallback(() => count() + 1, [count]);
+}
+
+export const NamesArguments = () => <Answer of={useCount("a", "b")} />;
+
+export function NamedInDefault({ self = useCallback(() => typeof self, []) }) {
+  const read = useCallback(() => self(), [self]);
+  return <Answer of={read} />;
+}
+
+export function NamedInClass() {
+  class Box {
+    #content = "kept";
+    readers = [useCallback((box) => box.#content, []), useCallback(() => this.#content, [])];
+  }
+  const box = new Box();
+  return <Answer of={() => box.readers.map((read) => read(box)).join()} />;
+}
+
+export function NamedInCase({ kind = "b" }) {
+  switch (kind) {
+    case "a":
+      const label = kind + "!";
+    default:
+      const named = useCallback(() => label, []);
+      const read = useCallback(() => (kind === "a" ? named() : kind), [kind, named]);
+      return <Answer of={read} />;
+  }
 }
 
 const kit = {
@@ -86,6 +152,18 @@ export function MountedTwice() {
 }
 `;
 
+const modules: Record<string, string> = {
+  fixture: source,
+  // Imported by the module whose component it renders, so it runs before any code of that.
+  early: `
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { RenderedEarly } from "fixture";
+
+export const early = renderToStaticMarkup(createElement(RenderedEarly, { id: 1 }));
+`,
+};
+
 const compiler = reactCompilerPreset();
 const step = scopeFreeCallbacksPreset();
 
@@ -98,8 +176,8 @@ async function load(presets: NonNullable<Parameters<typeof babel>[0]["presets"]>
       {
         name: "fixture",
         enforce: "pre",
-        resolveId: (id) => (id === "fixture" ? "/fixture.tsx" : null),
-        load: (id) => (id === "/fixture.tsx" ? source : null),
+        resolveId: (id) => (id in modules ? `/${id}.tsx` : null),
+        load: (id) => modules[id.slice(1, -".tsx".length)],
       },
       babel({ presets }),
     ],
@@ -150,16 +228,24 @@ describe.each([
   ["compiled", [compiler]],
 ])("callbacks of components %s", (_, presets) => {
   it("see the variables they saw before", async () => {
-    const { Page: _page, ...components } = await load([...presets, step]);
+    const { Page: _page, MemoPage: _memoPage, ...components } = await load([...presets, step]);
     const answers = Object.entries(components).map(([name, component]) => [
       name,
-      renderToStaticMarkup(createElement(component)),
+      renderToStaticMarkup(createElement(component, name === "RenderedEarly" ? { id: 2 } : {})),
     ]);
     expect(Object.fromEntries(answers)).toEqual({
+      RenderedEarly: "2,3",
+      RenderedInCycle: "1,2",
       NamesItself: "stopped",
       AssignedLater: "ready",
       AssignedInCallback: "2",
+      AssignedInPattern: "a",
       AssignedInLoop: "b,b",
+      CalledAbove: "set.set.!",
+      NamesArguments: "3",
+      NamedInDefault: "function",
+      NamedInClass: "kept,kept",
+      NamedInCase: "b",
       NamedInMarkup: '<p id="a1"><b>a1</b></p>',
       MountedTwice: "2",
     });
@@ -168,7 +254,9 @@ describe.each([
   it("do not keep old renders in memory", async () => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     const [before, after] = await Promise.all([load(presets), load([...presets, step])]);
-    expect(await rendersInMemory(before.Page!)).toBeGreaterThan(100);
-    expect(await rendersInMemory(after.Page!)).toBeLessThan(6);
+    for (const page of ["Page", "MemoPage"]) {
+      expect(await rendersInMemory(before[page]!)).toBeGreaterThan(100);
+      expect(await rendersInMemory(after[page]!)).toBeLessThan(6);
+    }
   });
 });
