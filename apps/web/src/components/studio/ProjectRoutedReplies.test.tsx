@@ -84,12 +84,14 @@ it("keeps the worker's routed messages while the coordinator streams, and update
   act(() => root.render(<Probe />));
   const pending = results.at(-1)!;
   expect(pending.map((message) => message.routedNote?.kind)).toEqual(["pending"]);
+  const read = state.kept.get("coordinator");
 
-  // Each streamed token is a new coordinator message list.
+  // Each streamed token is a new coordinator message list, and none of them draws the thread.
   for (const text of ["Looking", "Looking at", "Looking at it"]) {
     state.coordinator = [typed, reply(text, true)];
     act(() => root.render(<Probe />));
     expect(results.at(-1)).toBe(pending);
+    expect(state.kept.get("coordinator")).toBe(read);
   }
 
   state.coordinator = [typed, reply("Sent to [Status page](studio://thread/other-thread).", false)];

@@ -267,25 +267,9 @@ vi.mock("../../state/entities", () => ({
         kept.deletedAt === next.deletedAt,
     ),
   readThreadShells: () => state.shells,
-  useThreadProjection: () => {
-    const selection = state.shells.find(
-      (shell) => shell.id === state.coordinatorId,
-    )?.modelSelection;
-    return {
-      projection: {
-        messages: state.messages,
-        runs: state.runs.map((run) => ({
-          ...run,
-          modelSelection: run.modelSelection ?? selection,
-          providerInstanceId: run.providerInstanceId ?? selection?.instanceId,
-        })),
-        turnItems: state.turnItems,
-        thread: { id: state.coordinatorId },
-        updatedAt: DateTime.makeUnsafe("2026-10-28T12:00:00Z"),
-        runtimeRequests: state.runtimeRequests,
-      },
-    };
-  },
+  useThreadProjection: () => threadProjection(),
+  useThreadPart: (_ref: unknown, select: (thread: unknown) => unknown) =>
+    select(threadProjection()),
   useThreadShell: (ref: { threadId: string } | null) =>
     ref === null ? null : (state.shells.find((shell) => shell.id === ref.threadId) ?? null),
   useThreadHistory: () => state.history,
@@ -294,6 +278,24 @@ vi.mock("../../state/entities", () => ({
   // Resolve reads each machine's version: one that predates it cannot resolve threads.
   useServerConfigs: () => serverConfigsByHost(),
 }));
+/** The coordinator's details, whichever thread is asked for. */
+function threadProjection() {
+  const selection = state.shells.find((shell) => shell.id === state.coordinatorId)?.modelSelection;
+  return {
+    projection: {
+      messages: state.messages,
+      runs: state.runs.map((run) => ({
+        ...run,
+        modelSelection: run.modelSelection ?? selection,
+        providerInstanceId: run.providerInstanceId ?? selection?.instanceId,
+      })),
+      turnItems: state.turnItems,
+      thread: { id: state.coordinatorId },
+      updatedAt: DateTime.makeUnsafe("2026-10-28T12:00:00Z"),
+      runtimeRequests: state.runtimeRequests,
+    },
+  };
+}
 const keptServerConfigs = vi.hoisted(() => ({ key: "", configs: new Map<string, unknown>() }));
 /** Every machine's server details, as one list that keeps its identity while nothing changed. */
 function serverConfigsByHost() {

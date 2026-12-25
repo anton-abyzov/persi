@@ -6,7 +6,7 @@ import { useCallback, useRef, useState } from "react";
  * has just drawn by running the component once more.
  */
 export function useQuietState<T>(initial: T): readonly [T, (next: T) => void] {
-  const [value, setValue] = useState(initial);
+  const [value, setValue] = useState(() => initial);
   const latest = useRef(initial);
   const set = useCallback((next: T) => {
     if (Object.is(latest.current, next)) return;
