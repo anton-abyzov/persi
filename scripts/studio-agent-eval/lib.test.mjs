@@ -360,6 +360,10 @@ test("isolation: only the world server and file tools, no API key", () => {
   assert.equal(outsidePaths({ pattern: "../side/*.json" }, "/tmp/case/project").length, 1);
   assert.equal(outsidePaths({ pattern: "/etc/*" }, "/tmp/case/project").length, 1);
   assert.deepEqual(outsidePaths({ pattern: "src/**/*.js" }, "/tmp/case/project"), []);
+  assert.equal(outsidePaths({ pattern: "*/../../side/*.json" }, "/tmp/case/project").length, 1);
+  assert.deepEqual(outsidePaths({ pattern: "/logo-old.svg" }, "/tmp/case/project", "Grep"), []);
+  assert.deepEqual(outsidePaths({ pattern: "\\.\\./lib" }, "/tmp/case/project", "Grep"), []);
+  assert.equal(outsidePaths({ pattern: "x", path: "/etc" }, "/tmp/case/project", "Grep").length, 1);
   assert.deepEqual(
     cellEnvironment({
       PATH: "/bin",
