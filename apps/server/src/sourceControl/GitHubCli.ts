@@ -1,6 +1,9 @@
+import * as Cache from "effect/Cache";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -22,6 +25,7 @@ import {
 } from "@specweave-studio/shared/sourceControl";
 
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import { type GitConfigState, makeGitConfigReader } from "../vcs/GitVcsDriverCore.ts";
 import { HostProcessEnvironment } from "@specweave-studio/shared/hostProcess";
 
 import * as VcsProcess from "../vcs/VcsProcess.ts";
@@ -575,6 +579,26 @@ export const make = Effect.gen(function* () {
       timeoutMs: 5_000,
     });
 
+  const readRemotes = (cwd: string) =>
+    Effect.all([
+      gitRead(cwd, ["remote", "-v"]),
+      gitRead(cwd, ["config", "--get-regexp", "^remote\\..*\\.gh-resolved$"]),
+    ]);
+  const readGitConfig = yield* makeGitConfigReader(git.execute);
+  // Git answers both from its config files alone, so the output holds until one of them changes.
+  const keptRemotes = yield* Cache.make({
+    capacity: 16,
+    timeToLive: Duration.seconds(30),
+    lookup: (state: GitConfigState) =>
+      Effect.gen(function* () {
+        const [remotes, resolved] = yield* readRemotes(state.cwd);
+        const after = yield* readGitConfig(state.cwd);
+        return remotes.exitCode === 0 && resolved.exitCode <= 1 && Equal.equals(after?.state, state)
+          ? ([remotes, resolved] as const)
+          : null;
+      }).pipe(Effect.orElseSucceed(() => null)),
+  });
+
   const commandFailure = (cwd: string, detail: string) =>
     new GitHubCliCommandError({ command: "gh", cwd, cause: new Error(detail) });
 
@@ -592,10 +616,11 @@ export const make = Effect.gen(function* () {
       const locator = parseGitHubRepositorySelector(envRepository, defaultHost);
       if (locator !== null) return locator;
     }
-    const [remotes, resolved] = yield* Effect.all([
-      gitRead(input.cwd, ["remote", "-v"]),
-      gitRead(input.cwd, ["config", "--get-regexp", "^remote\\..*\\.gh-resolved$"]),
-    ]).pipe(Effect.orElseSucceed(() => [null, null] as const));
+    const config = yield* readGitConfig(input.cwd);
+    const kept = config?.complete ? yield* Cache.get(keptRemotes, config.state) : null;
+    const [remotes, resolved] =
+      kept ??
+      (yield* readRemotes(input.cwd).pipe(Effect.orElseSucceed(() => [null, null] as const)));
     const remoteOutput = remotes?.exitCode === 0 ? remotes.stdout : "";
     const fetchRemotes = remoteOutput
       .split("\n")
