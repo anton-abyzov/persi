@@ -432,11 +432,15 @@ class VoiceTalk(
      */
     private fun finishWhenQuiet(turn: Turn, voice: PersiVoiceController) {
         turn.launch {
-            val deadline = now() + voice.replyTimeoutMillis + QUIET_MARGIN_MS
+            // Counted on the same clock as the reply timer's delay, which stops while the CPU
+            // sleeps: wall time asleep never brings the deadline before the notice.
+            val limit = voice.replyTimeoutMillis + QUIET_MARGIN_MS
+            var waited = 0L
             while (turn.current && (voice.isBusy || voice.phase == VoicePhase.Thinking || voice.phase == VoicePhase.Talking)) {
                 val quiet = voice.audioUse != VoiceAudioUse.Listening && voice.audioUse != VoiceAudioUse.Speaking && liveTurn == null
-                if (quiet && now() >= deadline) break
+                if (quiet && waited >= limit) break
                 delay(QUIET_POLL_MS)
+                waited += QUIET_POLL_MS
             }
             if (turn.current) endTurn()
         }

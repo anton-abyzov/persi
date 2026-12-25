@@ -86,6 +86,29 @@ class VoiceTalkBackstopTest {
         assertTrue(parts.holds.holds.isEmpty())
     }
 
+    /**
+     * The phone's wall clock keeps counting while the CPU sleeps; the reply timer does not. Time
+     * asleep never brings the backstop before the timeout notice.
+     */
+    @Test fun timeAsleepNeverEndsTheTurnBeforeTheNotice() = runTest {
+        var slept = 0L
+        val parts = ownedTalk(speaker = FakeSpeaker(), asleep = { slept })
+        parts.link.tracks = true
+        parts.recognizer.phrases += WORDS
+        backgroundScope.launch { parts.talk.talk() }
+        runCurrent()
+        assertEquals(listOf(WORDS), parts.link.delivered)
+        parts.link.running = true
+        parts.link.redraw()
+        settle(60_000)
+        slept = 70_000
+        settle(1_000)
+        assertTrue(parts.talk.isRunning, "the turn ended before its reply wait ran out")
+        assertEquals(VoicePhase.Thinking, parts.talk.phase)
+        settle(PersiVoiceController.REPLY_TIMEOUT_MS - 61_000)
+        assertEquals(listOf(PersiVoiceController.TIMEOUT_LINE), parts.speaker.spoken, "the timeout notice was not said")
+    }
+
     // The property: every phase and event of [VoiceTalkInterleavingTest], plus a send refused
     // while offline, a stale picture at any point and a timeout notice with late text, then no
     // further input past the deadline. A turn still running must be listening or live.

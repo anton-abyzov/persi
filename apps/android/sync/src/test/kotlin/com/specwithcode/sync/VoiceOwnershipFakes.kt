@@ -213,7 +213,11 @@ class OwnedTalk(
     }
 }
 
-fun TestScope.ownedTalk(holdOpen: Boolean = false, speaker: FakeSpeaker = FakeSpeaker(finishAtOnce = true)): OwnedTalk {
+fun TestScope.ownedTalk(
+    holdOpen: Boolean = false,
+    speaker: FakeSpeaker = FakeSpeaker(finishAtOnce = true),
+    asleep: () -> Long = { 0L },
+): OwnedTalk {
     val engine = FixtureEngine(FixtureScenario.Default, aideEnabled = true, scope = backgroundScope)
     engine.latencyMs = 0
     engine.streamDelayMs = 0
@@ -236,7 +240,7 @@ fun TestScope.ownedTalk(holdOpen: Boolean = false, speaker: FakeSpeaker = FakeSp
         settings = settings,
         picker = picker,
         makeController = { PersiVoiceController(link, recognizer, speaker, backgroundScope, audio = { events += "audio:$it" }, makeId = { "voice-${++n}" }) },
-        now = clock,
+        now = { clock() + asleep() },
         live = VoiceTalk.LiveParts(
             channel = { Relay().also { it.holdOpen = holdOpen; relays += it } },
             audio = { Device({ parts.microphoneOpened() }, { parts.releasing }).also { devices += it } },
