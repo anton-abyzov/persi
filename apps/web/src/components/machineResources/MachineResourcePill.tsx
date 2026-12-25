@@ -18,6 +18,8 @@ import {
   formatCores,
   formatGigabytes,
   MACHINE_RESOURCES_ANCHOR,
+  type MachineScale,
+  machineScale,
   nextPopoverState,
   ownerDetail,
   ownerKindBadge,
@@ -28,6 +30,7 @@ import {
   POPOVER_CLOSED,
   type PopoverPinState,
   popoverHeader,
+  shareText,
   updatesEvery,
 } from "./machineResources.logic";
 import {
@@ -39,7 +42,7 @@ import {
   POPOVER_PROCESS_LIMIT as POPOVER_ROWS_SHOWN,
   projectRows,
 } from "./machineResources.work";
-import { DiskMeter, MiniMeter, ResourceLegend, ResourceMeter } from "./ResourceMeter";
+import { DiskMeter, MiniMeter, ResourceMeter, ShareFigure } from "./ResourceMeter";
 
 /**
  * The top bar's machine pill (1904 AC-09): how busy the window's own machine is,
@@ -241,6 +244,7 @@ export function MachineResourcePopoverBody(props: {
   const { state, summary, rows } = props;
   const disk = diskState(summary.totals);
   const projects = projectRows(summary);
+  const scale = machineScale(summary.totals);
   // With the project rollup above, three owners keep the popover on a small screen; the hot
   // owner always stays.
   const limit = projects.length > 0 ? 3 : 5;
@@ -263,7 +267,6 @@ export function MachineResourcePopoverBody(props: {
         <ResourceMeter meter={state.cpu} />
         <ResourceMeter meter={state.memory} />
         {disk === null ? null : <DiskMeter disk={disk} />}
-        <ResourceLegend />
         <p className="mr-muted mr-overhead">{persiOverhead(summary.totals)}</p>
         {projects.length === 0 ? null : (
           <section aria-labelledby={projectsTitleId}>
@@ -295,8 +298,8 @@ export function MachineResourcePopoverBody(props: {
                       onShowAll={() => props.onShowAll(key)}
                       onOpenLeaderboard={props.onOpenLeaderboard}
                     >
-                      <span className="mr-num">{project.cpu}</span>
-                      <span className="mr-num">{project.memory}</span>
+                      <ShareFigure share={project.cpuShare} value={project.cpu} />
+                      <ShareFigure share={project.memoryShare} value={project.memory} />
                       <span className="mr-owner-sub">
                         <span>{project.detail}</span>
                       </span>
@@ -318,6 +321,7 @@ export function MachineResourcePopoverBody(props: {
               <OwnerRow
                 key={owner.id}
                 owner={owner}
+                scale={scale}
                 hot={owner.id === summary.hotOwnerId}
                 onOpenThread={props.onOpenThread}
                 open={rows.open.has(owner.id)}
@@ -439,6 +443,7 @@ function RowToggle(props: {
 
 function OwnerRow(props: {
   readonly owner: MachineResourceOwner;
+  readonly scale: MachineScale;
   readonly hot: boolean;
   readonly onOpenThread: (owner: MachineResourceOwner) => void;
   readonly open: boolean;
@@ -466,8 +471,14 @@ function OwnerRow(props: {
         onShowAll={props.onShowAll}
         onOpenLeaderboard={props.onOpenLeaderboard}
       >
-        <span className="mr-num">{formatCores(owner.cpuCores)}</span>
-        <span className="mr-num">{formatGigabytes(owner.memoryBytes)}</span>
+        <ShareFigure
+          share={shareText(owner.cpuCores, "cpu", props.scale)}
+          value={formatCores(owner.cpuCores)}
+        />
+        <ShareFigure
+          share={shareText(owner.memoryBytes, "memory", props.scale)}
+          value={formatGigabytes(owner.memoryBytes)}
+        />
         <span className="mr-owner-sub">
           {detail.warnings.map((warning) => (
             <span key={warning} className="mr-warn">

@@ -127,9 +127,9 @@ describe("MachineResourcePill (AC-09)", () => {
     const tree = await render(hotThreadSummary);
     const button = pill(tree);
     expect(button.props["data-tone"]).toBe("hot-persi");
-    expect(shown(button, "mr-pill-label")).toBe("Lighthouse Run preview · 12.4 cores");
+    expect(shown(button, "mr-pill-label")).toBe("Lighthouse Run preview · 69% CPU");
     expect(button.props["aria-label"]).toBe(
-      "Machine resources: Character demo with WebGL uses 12.4 of 18 cores",
+      "Machine resources: Character demo with WebGL uses 12.4 of 18 cores, 69%",
     );
     const dialog = tree.root.find((node) => node.props.role === "dialog");
     expect(dialog.props["aria-label"]).toBe("Machine resources");
@@ -203,7 +203,7 @@ describe("MachineResourcePill (AC-09)", () => {
     const tree = await render(hotAppSummary);
     const button = pill(tree);
     expect(button.props["data-tone"]).toBe("hot-other");
-    expect(shown(button, "mr-pill-label")).toBe("Google Chrome · 6.0 cores · not Persi");
+    expect(shown(button, "mr-pill-label")).toBe("Google Chrome · 33% CPU · not Persi");
     expect(button.props["aria-label"]).toContain("not started by Persi");
     await act(() => buttonNamed(tree, "Open leaderboard").props.onClick());
     expect(state.navigate).toHaveBeenCalledWith({

@@ -12,7 +12,10 @@ import {
 import {
   formatCoresOf,
   formatMemory,
+  formatShare,
   leaderboardRows,
+  machineScale,
+  machineShare,
   meterFromTotals,
   nextPopoverState,
   ownerActionItems,
@@ -23,6 +26,7 @@ import {
   pillState,
   POPOVER_CLOSED,
   popoverHeader,
+  shareText,
   shouldSubscribeMachineResources,
   type ThreadPlace,
   workGroups,
@@ -37,17 +41,17 @@ describe("pill state (AC-09)", () => {
     expect(state.ariaLabel).toContain("physical footprint");
   });
 
-  it("names a hot thread with its cores", () => {
+  it("names a hot thread with its share of the machine, and its cores for a screen reader", () => {
     const state = pillState(hotThreadSummary)!;
     expect(state.tone).toBe("hot-persi");
-    expect(state.text).toBe("Lighthouse Run preview · 12.4 cores");
-    expect(state.ariaLabel).toContain("12.4 of 18 cores");
+    expect(state.text).toBe("Lighthouse Run preview · 69% CPU");
+    expect(state.ariaLabel).toContain("uses 12.4 of 18 cores, 69%");
   });
 
   it("says a hot app is not Persi", () => {
     const state = pillState(hotAppSummary)!;
     expect(state.tone).toBe("hot-other");
-    expect(state.text).toBe("Google Chrome · 6.0 cores · not Persi");
+    expect(state.text).toBe("Google Chrome · 33% CPU · not Persi");
     expect(state.ariaLabel).toContain("not started by Persi");
   });
 
@@ -62,6 +66,81 @@ describe("pill state (AC-09)", () => {
   });
 });
 
+describe("a share of the whole machine", () => {
+  const usage = (cpuCores: number, memoryBytes: number) => ({ cpuCores, memoryBytes });
+  const GIB = 1024 ** 3;
+  const totals = (byKind: Record<"thread" | "persi" | "app" | "system", number[]>, used = 64) => ({
+    cpuCount: 18,
+    memoryTotalBytes: 128 * GIB,
+    memoryUsedBytes: used * GIB,
+    byKind: {
+      thread: usage(byKind.thread[0]!, byKind.thread[1]! * GIB),
+      persi: usage(byKind.persi[0]!, byKind.persi[1]! * GIB),
+      app: usage(byKind.app[0]!, byKind.app[1]! * GIB),
+      system: usage(byKind.system[0]!, byKind.system[1]! * GIB),
+    },
+  });
+
+  it("is cores over the machine's cores and bytes over its memory while everything fits", () => {
+    const scale = machineScale(
+      totals({ thread: [14.7, 24], persi: [1.3, 3.6], app: [1, 20], system: [1, 16.4] }),
+    );
+    expect(scale.cpu).toEqual({ capacity: 18, factor: 1 });
+    expect(scale.memory.factor).toBe(1);
+    expect(machineShare(12.5, "cpu", scale)).toBeCloseTo(12.5 / 18);
+    expect(shareText(12.5, "cpu", scale)).toBe("69%");
+    expect(shareText(2.2, "cpu", scale)).toBe("12%");
+    expect(shareText(20.1 * GIB, "memory", scale)).toBe("16%");
+  });
+
+  it("scales with the bar when more is attributed than the machine has", () => {
+    // 31.15 cores attributed on 18: plain division would say 167% for the tasks alone.
+    const over = totals({ thread: [30, 0], persi: [0.53, 0], app: [0.5, 0], system: [0.12, 0] });
+    const scale = machineScale(over);
+    expect(scale.cpu.factor).toBeCloseTo(18 / 31.15);
+    const shares = [30, 0.53, 0.5, 0.12].map((cores) => machineShare(cores, "cpu", scale)!);
+    expect(shares[0]).toBeCloseTo(30 / 31.15);
+    expect(shares.reduce((sum, share) => sum + share, 0)).toBeCloseTo(1);
+    const meter = meterFromTotals({ totals: over as never, memoryMetric: "footprint" }, "cpu");
+    expect(shares[0]).toBeCloseTo(meter.segments[0]!.share);
+  });
+
+  it("keeps memory inside the host's used memory when shared pages are counted twice", () => {
+    // 39.7 GB attributed, 16 GB really in use: the bar shows 12.5%, and so do the rows together.
+    const shared = totals(
+      { thread: [0, 6.9], persi: [0, 4.1], app: [0, 20.7], system: [0, 8] },
+      16,
+    );
+    const scale = machineScale(shared);
+    expect(scale.memory.factor).toBeCloseTo(16 / 39.7);
+    const rows = [6.9, 4.1, 20.7, 8].map((gb) => machineShare(gb * GIB, "memory", scale)!);
+    expect(rows.reduce((sum, share) => sum + share, 0)).toBeCloseTo(16 / 128);
+    // Any owners that do not overlap stay under the bar.
+    expect(rows[0]! + rows[1]!).toBeLessThanOrEqual(16 / 128);
+  });
+
+  it("has no percent for a machine whose size is unknown", () => {
+    const scale = machineScale({
+      ...totals({ thread: [1, 1], persi: [0, 0], app: [0, 0], system: [0, 0] }),
+      cpuCount: 0,
+      memoryTotalBytes: 0,
+    });
+    expect(machineShare(1, "cpu", scale)).toBeNull();
+    expect(shareText(1, "cpu", scale)).toBe("");
+    expect(shareText(GIB, "memory", scale)).toBe("");
+  });
+
+  it("prints whole percents, and <1% for a small share that is not nothing", () => {
+    expect(formatShare(0.69)).toBe("69%");
+    expect(formatShare(0.004)).toBe("<1%");
+    expect(formatShare(0.005)).toBe("1%");
+    expect(formatShare(0)).toBe("0%");
+    expect(formatShare(1.4)).toBe("100%");
+    expect(formatShare(null)).toBe("");
+    expect(formatShare(Number.NaN)).toBe("");
+  });
+});
+
 describe("meters", () => {
   it("splits CPU into Persi tasks, the Persi app and other apps plus the system", () => {
     const meter = meterFromTotals(hotThreadSummary, "cpu");
@@ -71,7 +150,64 @@ describe("meters", () => {
     expect(values.other).toBeCloseTo(0.31);
     expect(values.free).toBeCloseTo(18 - 16.48);
     expect(meter.caption).toBe("16.5 of 18 cores");
-    expect(meter.description).toContain("Persi tasks 16.0 cores");
+    expect(meter.description).toContain("Persi tasks 16.0 cores, 89%");
+  });
+
+  it("gives every part of a bar a whole percent, and the four always add up to 100", () => {
+    const over = {
+      ...quietSummary,
+      totals: {
+        ...quietSummary.totals,
+        byKind: { ...quietSummary.totals.byKind, thread: { cpuCores: 30, memoryBytes: 0 } },
+      },
+    };
+    const shared = {
+      ...quietSummary,
+      totals: { ...quietSummary.totals, memoryUsedBytes: 16 * 1024 ** 3 },
+    };
+    for (const frame of [quietSummary, hotThreadSummary, hotAppSummary, over, shared]) {
+      for (const resource of ["cpu", "memory"] as const) {
+        const meter = meterFromTotals(frame, resource);
+        const [task, app, other, free] = meter.segments.map((part) => part.percent);
+        expect(task! + app! + other! + free!).toBe(100);
+        expect(task! + app! + other!).toBe(meter.percent);
+      }
+    }
+    const hot = meterFromTotals(hotThreadSummary, "cpu");
+    expect(hot.segments.map((part) => part.percentText)).toEqual(["89%", "1%", "2%", "8%"]);
+    // A part that is there but rounds to nothing is not printed as 0%.
+    const tiny = meterFromTotals(
+      {
+        ...quietSummary,
+        totals: {
+          ...quietSummary.totals,
+          byKind: { ...quietSummary.totals.byKind, persi: { cpuCores: 0.01, memoryBytes: 0 } },
+        },
+      },
+      "cpu",
+    );
+    expect(tiny.segments.find((part) => part.key === "app")!.percentText).toBe("<1%");
+    // 8.3 cores attributed on 8: the parts fill the machine, and what floating point leaves
+    // over is not free capacity.
+    const full = meterFromTotals(
+      {
+        memoryMetric: "footprint",
+        totals: {
+          cpuCount: 8,
+          memoryTotalBytes: 16 * 1024 ** 3,
+          memoryUsedBytes: 8 * 1024 ** 3,
+          byKind: {
+            thread: { cpuCores: 0.3, memoryBytes: 0 },
+            persi: { cpuCores: 0.5, memoryBytes: 0 },
+            app: { cpuCores: 7.5, memoryBytes: 0 },
+            system: { cpuCores: 0, memoryBytes: 0 },
+          },
+        },
+      },
+      "cpu",
+    );
+    expect(full.percent).toBe(100);
+    expect(full.segments.find((part) => part.key === "free")!.percentText).toBe("0%");
   });
 
   it("never overflows the machine", () => {
@@ -225,7 +361,11 @@ describe("a thread whose only preview tab runs in a shared browser", () => {
   };
 
   it("lists the zero-process owner with its thread-wide preview buttons and no process rows", () => {
-    const rows = leaderboardRows({ owners: [sharedBrowser, tabOnly] }, "cpu", "all");
+    const rows = leaderboardRows(
+      { owners: [sharedBrowser, tabOnly], totals: hotThreadSummary.totals },
+      "cpu",
+      "all",
+    );
     expect(rows.map((row) => row.owner.id)).toEqual(["preview-shared:400", "thread:t-2"]);
     expect(rows[1]!.share).toBe(0);
     const items = ownerActionItems(tabOnly, [], true);
