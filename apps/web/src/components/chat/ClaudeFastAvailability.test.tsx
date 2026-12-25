@@ -50,7 +50,7 @@ describe("Fast mode on a Claude model without it", () => {
     expect(html).toContain("data-claude-fast-unavailable");
     expect(html).toContain("Not available on this model");
     expect(html).toContain("Anthropic does not offer Fast mode for Opus 5.6.");
-    expect(html).toContain("To use it, switch this thread to one of: Fable 5.2, Opus 5.5.");
+    expect(html).toContain("To use it, switch to one of: Fable 5.2, Opus 5.5.");
     expect(html).toContain('role="menuitemradio" aria-disabled="true"');
     expect(html).not.toContain("aria-checked");
   });
