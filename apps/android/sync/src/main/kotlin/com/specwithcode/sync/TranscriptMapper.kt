@@ -94,6 +94,7 @@ object TranscriptMapper {
             }?.text
             TranscriptRow(row.id, withheld(placed(kind, row.visibility), row), receipt,
                 messageId = user?.messageId,
+                runId = item.runId,
                 workerMessage = (id != null && peer(id)) || agent,
                 routedWords = (kind as? TranscriptRow.Kind.User)?.text?.takeIf { user != null && it != user.text },
                 receiptFailure = if (hiddenPeer) null else when (note?.outcome) {

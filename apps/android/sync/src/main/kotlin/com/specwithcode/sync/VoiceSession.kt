@@ -90,13 +90,17 @@ data class VoiceConversation(
             val own = if (ownMessageId == null) -1 else chat.rows.indexOfFirst { row ->
                 row.kind is TranscriptRow.Kind.User && row.messageId != null && (row.messageId == ownMessageId || row.messageId == machineId)
             }
-            // Its answer lies between it and the next person's message.
-            val next = if (own < 0) -1 else chat.rows.withIndex().indexOfFirst { (i, row) -> i > own && row.kind is TranscriptRow.Kind.User }
+            // A message steered into this turn's run (from another device, a peer's frame) is part
+            // of that run: the run's answer still comes after it.
+            val ownRun = chat.rows.getOrNull(own)?.runId
+            val steered = { i: Int -> ownRun != null && chat.rows[i].runId == ownRun }
+            // Its answer lies between it and the next person's message that starts another run.
+            val next = if (own < 0) -1 else chat.rows.withIndex().indexOfFirst { (i, row) -> i > own && row.kind is TranscriptRow.Kind.User && !steered(i) }
             val ownEnd = if (next < 0) chat.rows.size else next
             val ownReply = if (own < 0) -1 else (own + 1 until ownEnd).lastOrNull { chat.rows[it].kind is TranscriptRow.Kind.Assistant } ?: -1
             // A later message that left the queue runs now: the run that answered this one is over.
             val ownRunOver = own >= 0 && next >= 0 && (next until chat.rows.size).any { i ->
-                (chat.rows[i].kind as? TranscriptRow.Kind.User)?.state == UserMessageState.Sent
+                (chat.rows[i].kind as? TranscriptRow.Kind.User)?.state == UserMessageState.Sent && !steered(i)
             }
             for ((index, row) in chat.rows.withIndex().reversed()) {
                 when (val kind = row.kind) {

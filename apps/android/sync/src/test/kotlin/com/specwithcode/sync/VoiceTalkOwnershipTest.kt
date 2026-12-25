@@ -160,10 +160,11 @@ class VoiceTalkOwnershipTest {
         ChatState(title = "Persi", subtitle = "", machineLabel = "", machineOnline = true, isLoaded = true, rows = earlier + rows,
             isRunning = running, queuedCount = queued, sentEchoes = echoes)
 
-    private fun user(id: String, words: String, messageId: String, state: UserMessageState = UserMessageState.Sent) =
-        TranscriptRow(id, TranscriptRow.Kind.User(words, state), messageId = messageId)
+    private fun user(id: String, words: String, messageId: String, state: UserMessageState = UserMessageState.Sent, run: String? = null) =
+        TranscriptRow(id, TranscriptRow.Kind.User(words, state), messageId = messageId, runId = run)
 
-    private fun answer(id: String, text: String, streaming: Boolean = false) = TranscriptRow(id, TranscriptRow.Kind.Assistant(text, streaming))
+    private fun answer(id: String, text: String, streaming: Boolean = false, run: String? = null) =
+        TranscriptRow(id, TranscriptRow.Kind.Assistant(text, streaming), runId = run)
 
     /** Starts B ("And now?") on a chat that shows A answered, and returns once B's words went. */
     private fun TestScope.askB(): OwnedTalk {
@@ -300,5 +301,31 @@ class VoiceTalkOwnershipTest {
             parts.talk.stop()
             settle()
         }
+    }
+
+    /**
+     * B's run writes a finished interim line and works on; another device steers C into that
+     * run. C is part of B's run, not the next one: the interim line is not read, and the run's
+     * final answer, which comes after C, is.
+     */
+    @Test fun aMessageSteeredIntoThisTurnsRunDoesNotEndItsAnswer() = runTest {
+        val parts = askB()
+        val b = user("ub", "And now?", "m-b", run = "run-b")
+        val interim = answer("ri", "Let me check the repo.", run = "run-b")
+        val c = user("uc", "Also check logout", "m-c", run = "run-b")
+        parts.link.push(VoiceConversation.of(chat(b, interim, running = true), 2, "m-b"))
+        runCurrent()
+        val steered = VoiceConversation.of(chat(b, interim, c, running = true), 3, "m-b")
+        assertEquals(false, steered.ownRunOver, "a steered message does not end this turn's run")
+        parts.link.push(steered)
+        runCurrent()
+        assertTrue(parts.speaker.spoken.isEmpty(), "the interim line was read as the answer: ${parts.speaker.spoken}")
+        val done = VoiceConversation.of(chat(b, interim, c, answer("rb", "Both are fine.", run = "run-b")), 4, "m-b")
+        assertEquals("rb", done.replyId)
+        parts.link.push(done)
+        runCurrent()
+        assertEquals(listOf("Both are fine."), parts.speaker.spoken)
+        parts.talk.stop()
+        settle()
     }
 }

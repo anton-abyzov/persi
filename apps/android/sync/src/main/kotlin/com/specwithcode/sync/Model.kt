@@ -334,6 +334,11 @@ data class TranscriptRow(
     val receiptSource: ReceiptSource? = null,
     /** A person's message: its id on the machine, or this phone's id while it is still on its way. */
     val messageId: String? = null,
+    /**
+     * The run the row belongs to on the machine; null for a row not drawn from the timeline. A
+     * message steered into a running run carries that run's id.
+     */
+    val runId: String? = null,
 ) {
     /** A notification summary or a server wake prompt is transport, never a message bubble. */
     enum class ReceiptSource { Notification, Wake }

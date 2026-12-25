@@ -307,6 +307,17 @@ class TranscriptMapperTest {
         assertEquals(0, TranscriptMapper.queuedCount(projection))
     }
 
+    /** Each timeline row keeps its run, so a voice turn tells a steered message from the next run. */
+    @Test fun rowsCarryTheirRun() {
+        val state = TestData.threadState()
+        TestData.threadEvents().forEach { state.apply(it) }
+        val projection = assertNotNull(state.projection)
+        val items = projection.visibleTurnItems.associate { it.id to it.item.runId }
+        val rows = TranscriptMapper.rows(projection, "env")
+        assertTrue(rows.any { it.runId != null }, "no row carried a run")
+        rows.forEach { assertEquals(items[it.id], it.runId, it.id) }
+    }
+
     @Test fun composerStateFromTheProjection() {
         val state = TestData.threadState()
         val snapshot = assertNotNull(state.projection)
