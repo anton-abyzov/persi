@@ -77,6 +77,8 @@ const {
   NOTHING_DONE_TEXT,
   OPEN_PEEK_MS,
   OPEN_PROOF_MS,
+  OPEN_WINDOW_MS,
+  NO_WINDOW_YET_TEXT,
   SCROLL_END_TEXT,
   SYSTEM_MESSAGE_TEXT,
   seenText,
@@ -4359,7 +4361,12 @@ describe("code review 2 fixes in the turn loop", () => {
       answers: {
         act: () => ({ outcome: "done", t: 20, opened: identity }),
         waitChange: () => ({ changed: false, t: 30 }),
-        observe: () => frameBody(++looks > 1 ? { t: 50, app: { name: "Notas", ...identity } } : {}),
+        observe: () =>
+          frameBody(
+            ++looks > 1
+              ? { t: 50, app: { name: "Notas", ...identity }, window: { id: 5, title: "Notes" } }
+              : {},
+          ),
       },
       turns: [stream('open "Notes"\n'), stream('done "Opened Notes."\n')],
     });
@@ -10802,7 +10809,12 @@ describe("opening by name and the progress rule (t80)", () => {
       options.answers?.observe
         ? (options.answers.observe(body) as ReturnType<typeof frameBody>)
         : opened
-          ? frameBody({ t: 40, app: opened, obs: "obs-2" })
+          ? frameBody({
+              t: 40,
+              app: opened,
+              obs: "obs-2",
+              window: { id: 5, title: opened.name },
+            })
           : frameBody({ app: { name: "Safari", bundleId: "com.apple.Safari", pid: 7 } });
     const r = loopRig("act", {
       capabilities: ALL,
@@ -12631,7 +12643,11 @@ describe("opening by name and the progress rule (t80)", () => {
     });
 
     it("looks again when the app in front names no window for a moment, never at another window", async () => {
-      const run = async (window: { id: number; title: string } | null, away: number) => {
+      const run = async (
+        window: { id: number; title: string } | null,
+        away: number,
+        cursor = { x: 100, y: 200 },
+      ) => {
         let short = 0;
         const focused = { role: field.role, name: field.name, isTextField: true, isSecure: false };
         const r = openRig({
@@ -12644,6 +12660,7 @@ describe("opening by name and the progress rule (t80)", () => {
                 elements: [field],
                 focused,
                 window: between && short <= away ? window : { id: 21, title: "Results" },
+                ...(between && short <= away ? { cursor } : {}),
               });
             },
             waitChange: (body) => ({
@@ -12664,6 +12681,51 @@ describe("opening by name and the progress rule (t80)", () => {
       expect(await run(null, 2)).toEqual({ acts: 1, short: 3 });
       expect((await run(null, 99)).acts).toBe(0);
       expect(await run({ id: 77, title: "Another" }, 99)).toEqual({ acts: 0, short: 1 });
+      // The person moved the pointer: one look is enough, even if it comes back.
+      expect(await run(null, 1, { x: 600, y: 500 })).toEqual({ acts: 0, short: 1 });
+    });
+
+    it("plans on an opened app only once its window shows, for a limited time", async () => {
+      const run = async (showsAfter: number) => {
+        let launched = false;
+        let looks = 0;
+        const r = openRig({
+          grants: planGrants,
+          answers: {
+            observe: () => {
+              if (!launched)
+                return frameBody({ app: { name: "Safari", bundleId: "com.apple.Safari", pid: 7 } });
+              looks++;
+              return frameBody({
+                t: 40 + looks,
+                app: { name: "Zoom", bundleId: "us.zoom.xos", pid: 99 },
+                window: looks > showsAfter ? { id: 21, title: "Zoom" } : null,
+                elements: [],
+              });
+            },
+            act: (body) => {
+              if ((body as { command: { verb: string } }).command.verb !== "open")
+                return { outcome: "done", t: 1_000 };
+              launched = true;
+              return { outcome: "done", t: 20, opened: { pid: 99, bundleId: "us.zoom.xos" } };
+            },
+            waitChange: (body) => ({ changed: true, t: (body as { after: number }).after + 10 }),
+          },
+          turns: [stream('open "Zoom"\n'), stream("wait 500\n"), stream("done\n")],
+        });
+        r.typed("start a new meeting for me");
+        for (let i = 0; i < 60 && r.turnRequests.length < 2; i++) {
+          await flush();
+          r.advance(OPEN_PEEK_MS);
+        }
+        return { feedback: r.turnRequests[1]!.feedback ?? "", looks };
+      };
+      const shown = await run(6);
+      expect(shown.looks).toBeGreaterThan(7);
+      expect(shown.feedback).not.toContain(NO_WINDOW_YET_TEXT);
+      const never = await run(Number.POSITIVE_INFINITY);
+      expect(never.feedback).toContain(NO_WINDOW_YET_TEXT);
+      expect(never.looks).toBeLessThan(OPEN_WINDOW_MS / OPEN_PEEK_MS + 6);
     });
 
     it("reads a number typed around a Tab nobody saw move as one number", async () => {

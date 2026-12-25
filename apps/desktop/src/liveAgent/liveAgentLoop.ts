@@ -378,6 +378,10 @@ export const CONSULTING_TEXT = "Asking a stronger model.";
 export const OPEN_PROOF_MS = 15_000;
 export const OPEN_PEEK_MS = 300;
 const FAST_OPEN_PEEK_MS = 100;
+/** How long an app that is in front after an open may still need to show its window. */
+export const OPEN_WINDOW_MS = 10_000;
+export const NO_WINDOW_YET_TEXT =
+  "The app is in front, but it shows no window yet, so this picture may show another app behind it. If it is still starting, wait. If it is ready, open a window from its menu.";
 /** How long an app that got a page, a folder or a file may still need before the next look. */
 const STILL_OPENING_MS = 5_000;
 export const HANDOFF_POLL_MS = 2_000;
@@ -935,6 +939,8 @@ interface Task {
   };
   /** What an open step of this request was proven to bring forward. */
   opened?: FollowUpTarget;
+  /** The opened app this request already gave its time to show a window. */
+  windowAwaited?: string;
   /** The question about two windows this request may answer, taken when it started. */
   targetChoice?: TargetChoice | null | undefined;
   windowChoice?: WindowQuestion | ExpiredWindow | null | undefined;
@@ -5846,12 +5852,48 @@ export class LiveAgentLoop {
     };
   }
 
+  /**
+   * The look a turn plans on. A cold app comes to the front before its window shows: a key then has
+   * nothing to go to and the picture still shows the app behind it. So the first look after an open
+   * waits, for a limited time, until the app shows the same window twice.
+   */
+  async #planLook(task: Task, gen: number): Promise<ObserveFrame | null> {
+    const look = await this.#observe(task, gen);
+    const app = task.opened?.bundleId;
+    if (
+      !look ||
+      look.window ||
+      this.#mode !== "act" ||
+      task.speculative ||
+      task.verbs.at(-1) !== "open" ||
+      look.app.bundleId !== app ||
+      task.windowAwaited === app
+    )
+      return look;
+    task.windowAwaited = app;
+    const until = Math.min(this.#deps.now() + OPEN_WINDOW_MS, taskDeadline(task));
+    let shown: number | null = null;
+    while (this.#deps.now() < until) {
+      await new Promise<void>((resolve) => this.#deps.after(OPEN_PEEK_MS, resolve));
+      if (this.#stale(gen) || task.finished) return null;
+      const seen = await this.#peek(task, gen);
+      if (this.#stale(gen) || task.finished) return null;
+      if (seen && seen.app.bundleId !== app) break;
+      const id = seen?.window?.id ?? null;
+      if (id !== null && id === shown) break;
+      shown = id;
+    }
+    const next = await this.#observe(task, gen);
+    if (next && !next.window && next.app.bundleId === app) this.#feedback(task, NO_WINDOW_YET_TEXT);
+    return next;
+  }
+
   async #turn(
     task: Task,
     gen: number,
     first: ObserveFrame | null,
   ): Promise<"next" | "end" | ObserveFrame> {
-    const obs = first ?? (await this.#observe(task, gen));
+    const obs = first ?? (await this.#planLook(task, gen));
     if (!obs || this.#stale(gen)) return "end";
     if ((await this.#late(task, gen, obs)) && task.feedback)
       task.feedback =
@@ -7840,7 +7882,7 @@ export class LiveAgentLoop {
     task: Task,
     turn: Turn,
     gen: number,
-    options: { readonly pointer: boolean; readonly bind?: boolean },
+    options: { readonly pointer: boolean; readonly bind?: boolean; readonly once?: boolean },
   ): Promise<ScreenFacts | null> {
     // Every capture is gated, this short one too (H5): a hold that came while the model planned
     // stops it.
@@ -7858,15 +7900,19 @@ export class LiveAgentLoop {
     let reply = await read();
     this.#missed(task, reply);
     if (this.#stale(gen) || task.finished) return null;
-    // A busy app in front may name no window for a moment. That is no other window: look again.
+    // A busy app in front may name no window for a moment. That is no other window: look again,
+    // unless the person moved the pointer or the caller already looks again itself (`once`).
     for (
       let tries = 0;
       tries < SETTLE_LOOKS &&
+      !options.once &&
       reply &&
       "app" in reply &&
       reply.app.pid === turn.obs.app.pid &&
+      reply.app.bundleId === turn.obs.app.bundleId &&
       reply.window === null &&
-      turn.obs.window !== null;
+      turn.obs.window !== null &&
+      !(options.pointer && moved(turn.obs.cursor, reply.cursor));
       tries++
     ) {
       await new Promise<void>((resolve) => this.#deps.after(SETTLE_LOOK_MS, resolve));
@@ -8145,8 +8191,9 @@ export class LiveAgentLoop {
       // assessment, and the act and its pill are bound to that read, so the helper compares
       // delivery with the focus that was judged, never an older frame's.
       const known = turn.focus;
-      const look = () => this.#recheck(task, turn, gen, { pointer: !turn.acted, bind: true });
-      let fresh = await look();
+      const look = (once: boolean) =>
+        this.#recheck(task, turn, gen, { pointer: !turn.acted, bind: true, once });
+      let fresh = await look(false);
       // A sheet changes its own editor as a cell takes text, and for a moment names another focus
       // or none. Nothing is sent until it is back where the step was planned.
       for (
@@ -8160,7 +8207,7 @@ export class LiveAgentLoop {
       ) {
         await new Promise<void>((resolve) => this.#deps.after(SETTLE_LOOK_MS, resolve));
         if (this.#stale(gen) || task.finished) return;
-        fresh = await look();
+        fresh = await look(true);
       }
       if (!fresh) return;
       // A combo may focus its own editor. The helper must also prove
