@@ -108,9 +108,13 @@ export interface ShareGrantFacts {
 export const heldGrantCounts = (
   workers: Pick<StudioFleetWorkers, "status" | "renewable">,
   ownerConfirmed = false,
-): boolean =>
-  (workers.renewable && (workers.status === "allowed" || workers.status === "expired")) ||
-  (ownerConfirmed && (workers.status === "allowed" || workers.status === "expiring"));
+): boolean => {
+  // A renewal warning still describes an in-date grant. The peer checks it on every call.
+  const inDate = workers.status === "allowed" || workers.status === "expiring";
+  return (
+    (workers.renewable && (inDate || workers.status === "expired")) || (ownerConfirmed && inDate)
+  );
+};
 
 /**
  * What the peer said about itself; its own word, so it can only refuse.

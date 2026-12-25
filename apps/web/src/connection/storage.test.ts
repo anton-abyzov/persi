@@ -872,6 +872,44 @@ describe("ConnectionStorage environment cache optimizations", () => {
       }),
   );
 
+  it.effect("reuses unchanged thread rows and re-encodes a replacement with the same id", () =>
+    Effect.gen(function* () {
+      const { getStoreMap } = installInMemoryIndexedDb();
+      let reads = 0;
+      const unchanged = {
+        ...shell("stable"),
+        get title() {
+          reads++;
+          return "Unchanged";
+        },
+      };
+      const snapshot = {
+        ...makeShellSnapshot(1),
+        threads: [unchanged, ...Array.from({ length: 128 }, (_, i) => shell(String(i)))],
+      };
+      yield* Effect.gen(function* () {
+        const cache = yield* Persistence.EnvironmentCacheStore;
+        yield* cache.saveShell(envId, snapshot);
+        expect(reads).toBeGreaterThan(0);
+        const initialReads = reads;
+        const next = {
+          ...snapshot,
+          snapshotSequence: 2,
+          threads: snapshot.threads.with(1, shell("0", "Changed title")),
+        };
+        yield* cache.saveShell(envId, next);
+        expect(reads).toBe(initialReads);
+        expect(getStoreMap("shell").get(envId)).toBe(
+          plainEncode({
+            schemaVersion: ORCHESTRATION_CACHE_SCHEMA_VERSION,
+            environmentId: envId,
+            snapshot: next,
+          }),
+        );
+      }).pipe(Effect.provide(ConnectionStorage.layer));
+    }),
+  );
+
   it.effect("skips redundant IndexedDB writes when saveShell receives an unchanged snapshot", () =>
     Effect.gen(function* () {
       const { putCounts } = installInMemoryIndexedDb();

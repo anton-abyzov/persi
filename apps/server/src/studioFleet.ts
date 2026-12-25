@@ -9,6 +9,7 @@ import { tokenProofThumbprint } from "./fleet/fleetProofKey.ts";
 import {
   type FleetLink,
   type FleetReached,
+  discoverFleetMachine,
   fleetAddresses,
   fleetRequest,
   reachFleetMachine,
@@ -422,7 +423,6 @@ export async function discoverFleet(
   host: string | undefined,
   fetcher: FleetLink | FleetFetch = fetch,
 ): Promise<StudioFleetSnapshot> {
-  const link = toFleetLink(fetcher);
   return {
     configured: config !== null,
     connectPermission: fleetConnectPermission(config),
@@ -437,7 +437,7 @@ export async function discoverFleet(
         let transport: "tailnet" | "connect" | undefined;
         let teamRules: TeamRulesPeerRules | undefined;
         try {
-          const address = await reachFleetMachine(link, target);
+          const address = await discoverFleetMachine(fetcher, target);
           transport = address.transport;
           machineName = address.machineName;
           teamRules = address.peerRules?.teamRules;
