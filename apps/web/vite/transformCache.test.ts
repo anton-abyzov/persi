@@ -1,3 +1,4 @@
+// @effect-diagnostics nodeBuiltinImport:off -- The cache under test stores files with node:fs.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -34,7 +35,7 @@ const build = (salt: string, always?: (id: string) => boolean) => {
     plugin.transform.handler.call({ environment: { name: environment } }, code, id, {
       moduleType,
     });
-  const end = (error?: Error) => (plugin as { buildEnd: (error?: Error) => void }).buildEnd(error);
+  const end = (error?: Error) => (plugin as unknown as { buildEnd: (error?: Error) => void }).buildEnd(error);
   return { plugin, runs, transform, end };
 };
 
