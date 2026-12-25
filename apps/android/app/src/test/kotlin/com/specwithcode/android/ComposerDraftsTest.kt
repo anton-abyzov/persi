@@ -7,6 +7,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.specwithcode.android.app.ComposerDraftStore
 import com.specwithcode.android.app.ComposerDrafts
 import com.specwithcode.android.ui.chat.ChatViewModel
+import com.specwithcode.android.ui.chat.FieldDraftSync
 import com.specwithcode.sync.AppModel
 import com.specwithcode.sync.ChatTarget
 import com.specwithcode.sync.FixtureEngine
@@ -221,6 +222,34 @@ class ComposerDraftsTest {
         advanceUntilIdle()
         assertEquals("", drafts[release].text)
         assertFalse(file().exists())
+    }
+
+    /** A chat left open through a sign-out or a removal shows the cleared field, not the old account's words. */
+    @Test fun anOpenFieldTakesAClearFromSignOutOrRemoval() = runTest(dispatcher) {
+        val engine = FixtureEngine(FixtureScenario.Default, aideEnabled = true, scope = this)
+        engine.latencyMs = 0
+        engine.streamDelayMs = 0
+        val model = AppModel(engine)
+        val drafts = ComposerDrafts()
+        val vm = ViewModelProvider.create(viewModels, viewModelFactory { initializer { ChatViewModel(model, release, drafts = drafts) } })[ChatViewModel::class]
+        advanceUntilIdle()
+        for (clear in listOf<() -> Unit>({ drafts.clearAll() }, { drafts.removeMachines(setOf("env-studio-mac")) })) {
+            // The open field has numbered its edits; the view model has seen the last one.
+            val sync = FieldDraftSync(vm.ui.value.draftEdit)
+            val edit = sync.nextEdit()
+            vm.setDraft("token=abc", edit)
+            advanceUntilIdle()
+            assertEquals(null, sync.reconcile("token=abc", vm.ui.value.draft, vm.ui.value.draftEdit), "The echo of the typing")
+            clear()
+            advanceUntilIdle()
+            assertEquals("", sync.reconcile("token=abc", vm.ui.value.draft, vm.ui.value.draftEdit))
+            // The next keystroke starts a new draft instead of bringing the old words back.
+            vm.setDraft("x", sync.nextEdit())
+            advanceUntilIdle()
+            assertEquals("x", drafts[release].text)
+            vm.setDraft("", sync.nextEdit())
+            advanceUntilIdle()
+        }
     }
 
     @Test fun removingTheLastMachineForgetsItsDraftsOnDisk() = runTest(dispatcher) {

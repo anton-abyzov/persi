@@ -32,6 +32,9 @@ data class ChatDraft(
 ) {
     /** Nothing to keep, not even an edit number the open field still counts from. */
     val isEmpty: Boolean get() = text.isEmpty() && edit == 0L && photos.isEmpty() && modelDraft == ModelDraft()
+
+    /** Everything gone but the edit number, so a field still open takes the clear as it takes a send's. */
+    fun cleared(): ChatDraft = ChatDraft(edit = edit)
 }
 
 /**
@@ -212,13 +215,14 @@ class ComposerDrafts(
 
     /**
      * Forgets every draft, in memory and on disk, also while sample data is shown: signing out or
-     * deleting the account must not leave pasted text behind for the next person.
+     * deleting the account must not leave pasted text behind for the next person. Only edit
+     * numbers stay, so a chat still open empties its field too.
      */
     fun clearAll() {
         pendingSave?.cancel()
         synchronized(this) {
             generation++
-            mutable.value = emptyMap()
+            mutable.value = mutable.value.mapValues { it.value.cleared() }.filterValues { !it.isEmpty }
             recent = emptyList()
             restoring = false
             touched.clear()
@@ -240,7 +244,7 @@ class ComposerDrafts(
                 dirty = true
             }
         }
-        for (target in mutable.value.keys.filter { it.environmentId in ids }) update(target) { ChatDraft() }
+        for (target in mutable.value.keys.filter { it.environmentId in ids }) update(target) { it.cleared() }
         flush()
     }
 
@@ -252,7 +256,7 @@ class ComposerDrafts(
         if (!persisting) return
         if (!paired.isNullOrEmpty()) {
             val unpaired = mutable.value.keys.filter { it.environmentId !in paired }
-            for (target in unpaired) update(target) { ChatDraft() }
+            for (target in unpaired) update(target) { it.cleared() }
         }
         pendingSave?.cancel()
         if (dirty) saveSoon()
