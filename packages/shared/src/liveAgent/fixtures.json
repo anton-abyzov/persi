@@ -977,6 +977,21 @@
       "type": "reply"
     },
     {
+      "name": "observe without a picture names what it missed",
+      "line": "{\"id\":4,\"op\":\"observe\",\"withheld\":\"no_frame\",\"cause\":\"front_not_captured\"}",
+      "type": "reply"
+    },
+    {
+      "name": "observe refuses an unknown cause",
+      "line": "{\"id\":4,\"op\":\"observe\",\"withheld\":\"no_frame\",\"cause\":\"Notes\"}",
+      "type": null
+    },
+    {
+      "name": "observe refuses a cause for another reason",
+      "line": "{\"id\":4,\"op\":\"observe\",\"withheld\":\"locked\",\"cause\":\"no_sample\"}",
+      "type": null
+    },
+    {
       "name": "observe withheld other_app",
       "line": "{\"id\":4,\"op\":\"observe\",\"withheld\":\"other_app\"}",
       "type": "reply"

@@ -158,6 +158,8 @@ final class Soak {
   /// A look answered twice would mean a capture callback ran twice; count it, never record it.
   var answered = Set<TimeInterval>()
   var doubled = 0
+  /// Pictures taken with an app in front that shows no window, so no filter has it.
+  var windowless = 0
 
   func record(_ reason: String, started: TimeInterval, tries: Int) {
     guard answered.insert(started).inserted else {
@@ -213,13 +215,20 @@ final class Soak {
         }
         guard self.capture.currentFrame(frame) else { return retry("frame_not_current") }
         guard self.capture.filterStillValid() else { return retry("filter_changed") }
-        guard self.capture.includes(front.processIdentifier) else {
+        if !self.capture.includes(front.processIdentifier) {
           // Persi or a protected app came forward during the look: a rebuild misses it again.
           if AgentObserveRetry.permanent(frontExcluded: LiveCapture.frontExcluded(front, wanted: self.capture.exclusions),
                                          reason: "front_not_included") {
             return self.record("front_excluded", started: started, tries: tries)
           }
-          return retry("front_not_included")
+          guard AgentObserveRetry.windowless(
+            shared: false, sampledWindows: frame.view?.windows.count,
+            showsNow: AgentYieldRules.shows(front.processIdentifier),
+            sinceLaunch: front.launchDate.map { -$0.timeIntervalSinceNow },
+            lastTry: !AgentObserveRetry.again(now: self.now, deadline: deadline)) else {
+            return retry("front_not_included")
+          }
+          self.windowless += 1
         }
         let pid = front.processIdentifier
         let map = frame.map
@@ -287,7 +296,7 @@ final class Soak {
       "front " + fronts.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: " "),
       "latencyMs median=\(Int(median)) worst=\(Int(worst))",
       "tries max=\(attempts.max() ?? 0) looksWithRetry=\(multi) launchInvalidations=\(launchInvalidations) "
-        + "doubleAnswers=\(doubled)",
+        + "doubleAnswers=\(doubled) windowlessPictures=\(windowless)",
     ]
     if let cut { lines.append("capture-soak FAILED: \(cut) after \(done) of \(looks) looks") }
     let looksOK = ok == ordinary && cut == nil

@@ -2153,6 +2153,48 @@ struct AgentTests {
            "a regular helper inside a protected bundle is never brought forward")
     expect(AgentYieldRules.target(recent: [1, 2], windowOrder: [1, 2, 5], candidates: apps, finder: 9) == 9
       && AgentYieldRules.target(recent: [], windowOrder: [], candidates: apps, finder: nil) == nil, "else Finder")
+    // 2035: Persi fills its own full screen Space, so no other app has a window on screen. The app
+    // used last is on another Space: Finder has no window here either, and every look failed.
+    expect(AgentYieldRules.target(recent: [1, 2, 6, 5, 4, 3], windowOrder: [1], candidates: withQuick, finder: 9,
+                                  elsewhere: [2, 3, 4, 5, 6]) == 4, "else the last used ordinary app on another Space")
+    expect(AgentYieldRules.target(recent: [4, 3], windowOrder: [1, 3], candidates: apps, finder: 9, elsewhere: [4]) == 3,
+           "an app on this Space comes before one on another")
+    expect(AgentYieldRules.target(recent: [4], windowOrder: [1], candidates: apps, finder: 9) == 9
+      && AgentYieldRules.target(recent: [], windowOrder: [1], candidates: apps, finder: 9, elsewhere: [3, 4]) == 9,
+           "no window anywhere, or no known order: Finder")
+    expect(AgentYieldRules.target(recent: [4], windowOrder: [1], candidates: apps, finder: 9, shared: [4],
+                                  elsewhere: [4]) == nil, "with one app shared, never a trip to another Space")
+    expect(AgentYieldRules.target(recent: [4, 3], windowOrder: [1], candidates: apps, finder: 9, elsewhere: [3, 4],
+                                  excluded: [4]) == 3
+      && AgentYieldRules.target(recent: [4, 3], windowOrder: [4, 3], candidates: apps, finder: 9, excluded: [4]) == 3,
+           "a background holder of secure input, or an app whose window did not come, is passed over")
+    expect(AgentYieldRules.target(recent: [4], windowOrder: [1], candidates: apps, finder: 9, elsewhere: [4],
+                                  excluded: [4, 9]) == nil, "Finder is passed over the same way")
+    expect(!AgentYieldRules.substantial(CGSize(width: 64, height: 64))
+      && !AgentYieldRules.substantial(CGSize(width: 500, height: 500))
+      && AgentYieldRules.substantial(CGSize(width: 1116, height: 458)), "placeholder windows are no reason to go there")
+    expect(AgentYieldRules.arrival(alive: true, shownAt: 10, switchedAt: 10.25, now: 10.3, until: 11) == .finish(true)
+      && AgentYieldRules.arrival(alive: true, shownAt: nil, switchedAt: 10.25, now: 10.3, until: 11) == .wait,
+           "macOS says when the Space has arrived; its window must be there too")
+    expect(AgentYieldRules.arrival(alive: true, shownAt: nil, now: 10, until: 11) == .wait
+      && AgentYieldRules.arrival(alive: true, shownAt: 10, now: 10.5, until: 11) == .wait
+      && AgentYieldRules.arrival(alive: true, shownAt: 10.5, now: 11.21, until: 11) == .finish(true)
+      && AgentYieldRules.arrival(alive: true, shownAt: nil, now: 11, until: 11) == .finish(false)
+      && AgentYieldRules.arrival(alive: false, shownAt: 10, now: 12, until: 11) == .finish(false),
+           "the look waits for the Space to stop sliding, never for a window that does not come")
+    func windowless(shared: Bool = false, _ sampled: Int?, _ shows: Bool, _ since: Double?, last: Bool = false) -> Bool {
+      AgentObserveRetry.windowless(shared: shared, sampledWindows: sampled, showsNow: shows, sinceLaunch: since, lastTry: last)
+    }
+    expect(windowless(0, false, nil) && windowless(0, false, 60), "an app with nothing on screen is not missing")
+    expect(!windowless(1, false, 60) && !windowless(0, true, 60) && !windowless(nil, false, 60)
+      && !windowless(1, true, 60, last: true), "a picture that lacks a window of the front app is never used")
+    expect(!windowless(0, false, 1) && windowless(0, false, 1, last: true), "an app still opening gets its tries first")
+    expect(!windowless(shared: true, 0, false, 60, last: true), "never with one app shared")
+    let printed = "ASN:0x0-0x4b04b-\"Google_Chrome\": ASN:0x0-0x2d02d-\"Persi\": ASN:0x0-0x17017-\"Finder\": "
+    expect(AgentAppOrder.serials(printed) == ["ASN:0x0-0x4b04b", "ASN:0x0-0x2d02d", "ASN:0x0-0x17017"]
+      && AgentAppOrder.serials("[ NULL ]").isEmpty, "the system's order is read front to back")
+    expect(AgentAppOrder.pids("  pid = 2152 !cgs type=1\n\"pid\"=710\n pid = 0 \n") == [2152, 710],
+           "process ids are read in order, in either form macOS prints")
     // Review neon-39 finding 6: Stop, a cancel or a takeover during the wait ends it at once; the
     // Launch Services reopen at 300 ms never runs after that.
     expect(AgentYieldRules.step(alive: true, inFront: false, now: 10.3, until: 11.5, terminated: false, reopened: false)
@@ -2167,6 +2209,8 @@ struct AgentTests {
     var recent = AgentRecentApps()
     for pid: pid_t in [3, 4, 3, 7] { recent.activated(pid) }
     expect(recent.pids == [7, 3, 4], "newest first, each once")
+    recent.seed([4, 9, 3, 8])
+    expect(recent.pids == [7, 3, 4, 9, 8], "the order from before the start comes behind what was seen since")
     for pid in 100..<140 { recent.activated(pid_t(pid)) }
     expect(recent.pids.count == 32 && recent.pids.first == 139, "bounded")
     let frame: AgentJSONObject = ["id": 1, "op": "observe", "obs": "o1", "frame": ["jpeg": "AAAA", "width": 1, "height": 1],
@@ -3978,6 +4022,24 @@ struct AgentTests {
            "another app's window or a panel layer never counts")
     expect(LiveElements.pickWindow([AgentWindowRow(id: 46, pid: 7, layer: 0, bounds: chromeAX)], pid: 7, frame: chromeAX,
                                    fullScreen: false) == 46, "an equal frame matches as before")
+    // 2035: two maximized Chrome windows share a frame. Without an id every step on them was refused.
+    let maximized = CGRect(x: 0, y: 45, width: 1512, height: 875)
+    let stacked = [AgentWindowRow(id: 49, pid: 7, layer: 0, bounds: CGRect(x: 1215, y: 80, width: 270, height: 58)),
+                   AgentWindowRow(id: 50, pid: 8, layer: 0, bounds: maximized),
+                   AgentWindowRow(id: 47, pid: 7, layer: 0, bounds: maximized),
+                   AgentWindowRow(id: 48, pid: 7, layer: 0, bounds: maximized)]
+    expect(LiveElements.pickWindow(stacked, pid: 7, frame: maximized, fullScreen: false) == 47,
+           "of two windows with one frame, the front one")
+    expect(LiveElements.pickWindow(stacked, pid: 7, frame: maximized, fullScreen: false, behind: true) == nil
+      && LiveElements.pickWindow(Array(stacked.dropLast()), pid: 7, frame: maximized, fullScreen: false, behind: true) == 47,
+           "a window named by its title is never taken for the one in front of it")
+    // Notes (47) is resized over 48 before it moves right: it keeps the id it was bound to.
+    let left = CGRect(x: 0, y: 40, width: 800, height: 960)
+    let moving = [AgentWindowRow(id: 46, pid: 7, layer: 0, bounds: CGRect(x: 300, y: 200, width: 500, height: 400)),
+                  AgentWindowRow(id: 47, pid: 7, layer: 0, bounds: left), AgentWindowRow(id: 48, pid: 7, layer: 0, bounds: left)]
+    expect(LiveElements.sameFrame(moving, pid: 7, frame: left).map(\.id) == [47, 48]
+      && LiveElements.sameFrame(moving, pid: 8, frame: left).isEmpty
+      && LiveElements.sameFrame(moving, pid: 7, frame: maximized).isEmpty, "a window that covers another keeps its own id")
     // t93: Chromium browsers need AXEnhancedUserInterface to publish the page; Electron is left alone.
     expect(AgentWebAccess.chromium(executable: "Google Chrome", frameworks: ["Google Chrome Framework.framework"])
            && AgentWebAccess.chromium(executable: "Microsoft Edge", frameworks: ["Microsoft Edge Framework.framework"]),
