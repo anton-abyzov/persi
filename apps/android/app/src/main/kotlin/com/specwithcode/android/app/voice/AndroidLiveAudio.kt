@@ -89,8 +89,8 @@ class AndroidLiveAudio(
             throw SecurityException("The microphone is not allowed for Persi.")
         }
         stopCapture()
-        // A microphone still closing off the main thread goes first, so two never record at once.
-        AudioRelease.await(RELEASE_WAIT_MS)
+        // A microphone still closing off the main thread went first: the turn awaited
+        // [awaitReleased] before this, so two never record at once and this thread never waits.
         enterCall()
         val (opened, rate) = openRecord() ?: run {
             leaveCall()
@@ -196,6 +196,10 @@ class AndroidLiveAudio(
             runCatching { suppressor?.release() }
             runCatching { source?.release() }
         }
+    }
+
+    override suspend fun awaitReleased() {
+        if (!AudioRelease.settled(RELEASE_WAIT_MS)) throw IllegalStateException("The microphone is still closing.")
     }
 
     /** Ends the turn's audio: the microphone, the answer, the call mode and the focus. Safe to call twice. */
@@ -423,8 +427,8 @@ class AndroidLiveAudio(
         /** How long the release waits for the reader or the writer to finish. */
         const val JOIN_MS = 200L
 
-        /** How long a new microphone waits for one still closing. */
-        const val RELEASE_WAIT_MS = 500L
+        /** How long a new microphone waits, suspended, for one still closing. */
+        const val RELEASE_WAIT_MS = 2_000L
     }
 }
 
@@ -443,9 +447,16 @@ object AudioRelease {
         worker.execute { runCatching(work) }
     }
 
-    /** Waits up to [ms] for the releases asked for so far. */
+    /** Waits up to [ms] for the releases asked for so far. Blocks: never call it on the main thread. */
     fun await(ms: Long) {
         runCatching { worker.submit {}.get(ms, TimeUnit.MILLISECONDS) }
+    }
+
+    /** Suspends, without blocking, up to [ms] for the releases asked for so far; false if they took longer. */
+    suspend fun settled(ms: Long): Boolean {
+        val done = kotlinx.coroutines.CompletableDeferred<Unit>()
+        worker.execute { done.complete(Unit) }
+        return kotlinx.coroutines.withTimeoutOrNull(ms) { done.await() } != null
     }
 }
 

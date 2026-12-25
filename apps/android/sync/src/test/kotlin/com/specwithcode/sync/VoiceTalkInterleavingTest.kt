@@ -26,7 +26,7 @@ import kotlin.test.fail
  *   is not running holds none of them.
  */
 class VoiceTalkInterleavingTest {
-    enum class Running { OpeningBuiltIn, Listening, ListeningWithCard, Sending, Thinking, Speaking, LiveOpening, LiveRunning, AskWaiting, AskThinking }
+    enum class Running { OpeningBuiltIn, Listening, ListeningWithCard, Sending, Thinking, Speaking, LiveWaitingForMicrophone, LiveOpening, LiveRunning, AskWaiting, AskThinking }
 
     enum class Event { Stop, TapBuiltIn, TapLive, Ask, RelayEnded, SendFailsLate, SendSucceedsLate, OldReplyLate, ServiceRefused }
 
@@ -44,7 +44,7 @@ class VoiceTalkInterleavingTest {
     private val ownTexts = setOf(R_REPLY, R_LATE_REPLY, R_REFUSAL, LATE_REFUSAL)
 
     /** Where a Talk tap only stops the turn (1886 AC-03): listening, still opening, or live. */
-    private val stopsOnTap = setOf(Running.OpeningBuiltIn, Running.Listening, Running.ListeningWithCard, Running.LiveOpening, Running.LiveRunning)
+    private val stopsOnTap = setOf(Running.OpeningBuiltIn, Running.Listening, Running.ListeningWithCard, Running.LiveWaitingForMicrophone, Running.LiveOpening, Running.LiveRunning)
 
     /** Whether [event] in [running] ends R: Stop, anything new, or the relay ending a live R. */
     private fun ends(running: Running, event: Event): Boolean = when (event) {
@@ -105,6 +105,13 @@ class VoiceTalkInterleavingTest {
                 parts.settings.engine = VoiceEngineChoice.GptLive
                 backgroundScope.launch { talk.talk() }
             }
+            // The last microphone is still closing off the main thread: the live start waits for
+            // it, suspended, and opens nothing until it let go.
+            Running.LiveWaitingForMicrophone -> {
+                parts.releasing = CompletableDeferred()
+                parts.settings.engine = VoiceEngineChoice.GptLive
+                backgroundScope.launch { talk.talk() }
+            }
             Running.AskWaiting -> {
                 link.socket = CompletableDeferred()
                 backgroundScope.launch { talk.ask(Q_WORDS) }
@@ -118,6 +125,9 @@ class VoiceTalkInterleavingTest {
         }
         if (case.running == Running.LiveRunning) settle(1_000)
         check("in ${case.running}")
+        if (case.running == Running.LiveWaitingForMicrophone && parts.microphones > 0) {
+            case.problems += "a microphone opened before the last one let go"
+        }
         if (!talk.isRunning) case.problems += "R did not reach ${case.running}"
 
         // The event.
@@ -167,7 +177,15 @@ class VoiceTalkInterleavingTest {
         val rEnded = ends(case.running, case.event)
         if (rEnded && case.event == Event.Stop && talk.isRunning) case.problems += "still running after Stop"
 
-        // Everything late: held sends fail, both answers arrive, the old microphones deliver frames.
+        // Everything late: the last microphone lets go, held sends fail, both answers arrive, the
+        // old microphones deliver frames.
+        val ownerBeforeRelease = talk.isRunning
+        parts.releasing?.complete(Unit)
+        parts.releasing = null
+        runCurrent()
+        if (case.running == Running.LiveWaitingForMicrophone && !ownerBeforeRelease && parts.microphones > 0) {
+            case.problems += "a microphone opened for a turn that ended while it waited"
+        }
         link.answer = VoiceReply.refused(LATE_REFUSAL)
         link.socket?.complete(Unit)
         runCurrent()

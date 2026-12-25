@@ -89,14 +89,28 @@ class LiveTurn(
     suspend fun start(request: LiveSessionRequest, canCapture: () -> Boolean = { true }): LiveSessionInfo {
         endedEarly = false
         endedEarlyProblem = null
+        abandoned = false
         transport.onEvent = { receive(it) }
+        // The last turn's microphone lets go first, without holding the caller's thread.
+        try {
+            microphone.awaitReleased()
+        } catch (e: Exception) {
+            transport.onEvent = null
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            microphoneError = e
+            throw LiveUnavailableException(LiveUnavailable.Unsupported)
+        }
+        // Stopped while it waited: no microphone opens and nothing is started.
+        if (abandoned) {
+            transport.onEvent = null
+            throw Abandoned()
+        }
         var early = false
         if (captureEarly && canCapture()) {
             // A microphone that cannot open now is tried again once the session is.
             early = runCatching { startCapture() }.isSuccess
             opening = early
         }
-        abandoned = false
         val info = try {
             transport.start(request)
         } catch (e: Throwable) {

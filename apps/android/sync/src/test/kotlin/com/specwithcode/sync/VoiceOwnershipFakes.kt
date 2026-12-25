@@ -114,7 +114,7 @@ class SocketLink : PersiVoiceLink {
 }
 
 /** The phone's live microphone and speaker; [listening] while it captures. */
-class Device(private val opened: () -> Unit = {}) : LiveAudioDevice {
+class Device(private val opened: () -> Unit = {}, private val releasing: () -> CompletableDeferred<Unit>? = { null }) : LiveAudioDevice {
     var feed: ((ShortArray) -> Unit)? = null
 
     /** Every capture callback this microphone was given, as the hardware may still call one late. */
@@ -127,6 +127,9 @@ class Device(private val opened: () -> Unit = {}) : LiveAudioDevice {
         opened()
     }
     override fun stop() { feed = null; playing = false }
+
+    /** The last turn's microphone still closing: waits for [releasing] while it is set. */
+    override suspend fun awaitReleased() { releasing()?.await() }
     override val isPlaying: Boolean get() = playing
     override fun play(pcm: ByteArray) { playing = true }
     override fun flush() { playing = false }
@@ -171,6 +174,9 @@ class OwnedTalk(
 ) {
     val microphones: Int get() = recognizer.open + devices.count { it.listening }
 
+    /** While set, the last microphone is still closing: a new live microphone waits for it. */
+    var releasing: CompletableDeferred<Unit>? = null
+
     /** The most microphones open at once, read each time one opened. */
     var mostMicrophones = 0
 
@@ -208,7 +214,7 @@ fun TestScope.ownedTalk(holdOpen: Boolean = false, speaker: FakeSpeaker = FakeSp
         now = clock,
         live = VoiceTalk.LiveParts(
             channel = { Relay().also { it.holdOpen = holdOpen; relays += it } },
-            audio = { Device { parts.microphoneOpened() }.also { devices += it } },
+            audio = { Device({ parts.microphoneOpened() }, { parts.releasing }).also { devices += it } },
             locale = { "en-US" },
             release = { events += "release" },
         ),
