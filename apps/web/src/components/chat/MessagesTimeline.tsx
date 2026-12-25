@@ -5016,7 +5016,12 @@ function LiveActivityContent({
           className={cn("block truncate", highlighted && "text-foreground", active && "relative")}
         >
           {label}
-          {active ? <ActivityShimmerOverlay>{label}</ActivityShimmerOverlay> : null}
+          {active ? (
+            <ActivityShimmerOverlay>
+              {/* Cut where the label is cut, or whole letters pass over its ellipsis. */}
+              <span className="block truncate">{label}</span>
+            </ActivityShimmerOverlay>
+          ) : null}
         </span>
       }
       trailing={
