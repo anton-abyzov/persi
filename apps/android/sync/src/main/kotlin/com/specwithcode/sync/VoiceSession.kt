@@ -447,6 +447,16 @@ class VoiceSessionState {
     }
 
     /**
+     * The turn's reply wait ran out and its notice is said: that ends this turn's watch on its
+     * reply. Every wait goes, the sent words with them, so text the run still adds while the
+     * notice is fetched or spoken does not bring Thinking back (review round 5, F2).
+     */
+    fun timedOut(message: String) {
+        clearWaits()
+        gaveUp(message)
+    }
+
+    /**
      * The turn closed: nothing it waited for is this phone's to wait for any more. Every per-turn
      * flag goes (the run wait, the cut-off stream, the pending answer, the open microphone, the
      * draft), and the last picture's "running" is not shown again until the chat moves on, so

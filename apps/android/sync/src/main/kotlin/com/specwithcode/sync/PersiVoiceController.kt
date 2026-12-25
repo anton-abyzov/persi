@@ -357,7 +357,7 @@ class PersiVoiceController(
         waiting = scope.launch {
             delay(timeout)
             if (state.phase != VoicePhase.Thinking && audioUse != VoiceAudioUse.Waiting) return@launch
-            state.gaveUp(TIMEOUT_LINE)
+            state.timedOut(TIMEOUT_LINE)
             changed()
             say(TIMEOUT_LINE)
         }

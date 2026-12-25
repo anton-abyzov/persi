@@ -506,6 +506,28 @@ class VoiceTalkOwnershipTest {
     }
 
     /**
+     * Round 5, F2: B's run works past the reply wait. While "No answer yet" is said, the run
+     * adds text to its answer. The timeout ended this turn's watch on its reply: once the notice
+     * finished, the turn ends with no further picture.
+     */
+    @Test fun textAddedDuringTheTimeoutNoticeDoesNotKeepTheTurnThinking() = runTest {
+        val parts = askB()
+        val b = user("ub", "And now?", "m-b", run = "run-b")
+        parts.link.push(VoiceConversation.of(chat(b, answer("rb", "The build", streaming = true, run = "run-b"), running = true), 2, "m-b"))
+        runCurrent()
+        settle(PersiVoiceController.REPLY_TIMEOUT_MS + 1)
+        assertEquals(listOf(PersiVoiceController.TIMEOUT_LINE), parts.speaker.spoken)
+        parts.link.push(VoiceConversation.of(chat(b, answer("rb", "The build is", streaming = true, run = "run-b"), running = true), 3, "m-b"))
+        runCurrent()
+        parts.speaker.finish()
+        settle(5_000)
+        assertFalse(parts.talk.isRunning, "the turn still runs in ${parts.talk.phase} after the timeout notice")
+        assertTrue(parts.holds.holds.isEmpty(), "the engine hold stayed: ${parts.holds.holds}")
+        assertFalse(parts.serviceOn, "the microphone service stayed on")
+        assertEquals(listOf(PersiVoiceController.TIMEOUT_LINE), parts.speaker.spoken)
+    }
+
+    /**
      * Round 5: B's answer is read, then the coordinator starts another run with no person's
      * message row (woken by a worker or a notification). That run is not B's: the turn ends once
      * B's answer was spoken, and the new run's reply is never read as B's answer.
