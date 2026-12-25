@@ -1086,8 +1086,8 @@ jobs:
           cache: true
           run-install: true
 
-      # The React Compiler's per-file results from the last run on main
-      # (apps/web/vite/transformCache.ts). Pull requests only read them.
+      # The React Compiler's per-file results (apps/web/vite/transformCache.ts), saved by the
+      # Linux job of desktop-windows-linux.yml on its daily run on main. Read only here.
       - name: Day for the web transform cache
         id: transform_day
         shell: bash
@@ -1098,21 +1098,14 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/web-transform-cache
-          key: web-transform-checks-${{ runner.os }}-${{ runner.arch }}-${{ steps.transform_day.outputs.day }}
-          restore-keys: web-transform-checks-${{ runner.os }}-${{ runner.arch }}-
+          key: web-transform-desktop-${{ runner.os }}-${{ runner.arch }}-${{ steps.transform_day.outputs.day }}
+          restore-keys: web-transform-desktop-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Build the web app
         working-directory: apps/web
         env:
           STUDIO_WEB_TRANSFORM_CACHE: ${{ runner.temp }}/web-transform-cache
         run: node ../../node_modules/vite-plus/bin/vp build
-
-      - name: Save compiled web modules
-        if: github.event_name != 'pull_request' && steps.transform_cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/web-transform-cache
-          key: web-transform-checks-${{ runner.os }}-${{ runner.arch }}-${{ steps.transform_day.outputs.day }}
 
       - name: Build the server
         run: node apps/server/scripts/cli.ts build
@@ -1175,8 +1168,8 @@ jobs:
           cache: true
           run-install: true
 
-      # The React Compiler's per-file results from the last run on main
-      # (apps/web/vite/transformCache.ts). Pull requests only read them.
+      # The React Compiler's per-file results (apps/web/vite/transformCache.ts), saved by the
+      # Linux job of desktop-windows-linux.yml on its daily run on main. Read only here.
       - name: Day for the web transform cache
         id: transform_day
         shell: bash
@@ -1187,8 +1180,8 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/web-transform-cache
-          key: web-transform-checks-${{ runner.os }}-${{ runner.arch }}-${{ steps.transform_day.outputs.day }}
-          restore-keys: web-transform-checks-${{ runner.os }}-${{ runner.arch }}-
+          key: web-transform-desktop-${{ runner.os }}-${{ runner.arch }}-${{ steps.transform_day.outputs.day }}
+          restore-keys: web-transform-desktop-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Build the web app
         working-directory: apps/web
