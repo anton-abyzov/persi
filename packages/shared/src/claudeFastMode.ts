@@ -10,7 +10,7 @@ import type {
  * plan's included usage.
  */
 export const CLAUDE_FAST_MODE_DESCRIPTION =
-  "Up to 2.5x faster. Costs more per token and is paid from usage credits, not your plan. On a subscription, turn usage credits on first at claude.ai Settings > Usage.";
+  "Up to 2.5x faster. Costs more per token and is paid from usage credits, not your plan. On a subscription, turn usage credits on first on the Usage page of your claude.ai settings.";
 
 type FastProvider = Pick<ServerProvider, "instanceId" | "driver" | "models">;
 
