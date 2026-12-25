@@ -2,6 +2,7 @@
 import type { EnvironmentThreadShell } from "@specweave-studio/client-runtime/state/shell";
 import type { EnvironmentId, ThreadId } from "@specweave-studio/contracts";
 import type { StudioFleetRemoteWorker } from "@specweave-studio/contracts/studioFleet";
+import * as DateTime from "effect/DateTime";
 import { act, createRef } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
@@ -668,14 +669,15 @@ describe("a held queue alone", () => {
 
 describe("an update of the thread list", () => {
   it("redraws only the thread that changed", () => {
-    const threads = ["one", "two", "three"].map((id) => thread(id, id));
-    render(false, threads);
+    // Every machine's list arrives as new objects.
+    const listed = (titles: string[]) =>
+      ["one", "two", "three"].map((id, index) => ({
+        ...thread(id, titles[index]!),
+        source: { createdAt: DateTime.makeUnsafe("2026-11-10T00:00:00Z") } as never,
+      }));
+    render(false, listed(["one", "two", "three"]));
     drawnBadge.mockClear();
-    // Every machine's list arrives as new objects; one thread in it is really different.
-    render(
-      false,
-      threads.map((item) => ({ ...item, title: item.title === "two" ? "renamed" : item.title })),
-    );
+    render(false, listed(["one", "renamed", "three"]));
     expect(drawnBadge.mock.calls.map(([props]) => props.thread)).toEqual([
       expect.objectContaining({ title: "renamed" }),
     ]);

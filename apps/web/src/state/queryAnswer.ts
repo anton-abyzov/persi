@@ -1,10 +1,12 @@
+import * as DateTime from "effect/DateTime";
+import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
 
 /**
- * Whether two decoded answers say the same thing: equal plain values, arrays
- * by position, plain objects by their own keys. Anything else, such as a Map or
- * a class instance, is only the same as itself.
+ * Whether two decoded answers say the same thing: equal plain values and times,
+ * arrays by position, plain objects by their own keys. Anything else, such as a
+ * Map or another class instance, is only the same as itself.
  */
 export function sameJson(left: unknown, right: unknown): boolean {
   if (Object.is(left, right)) return true;
@@ -16,6 +18,7 @@ export function sameJson(left: unknown, right: unknown): boolean {
       left.length === right.length &&
       left.every((value, index) => sameJson(value, right[index]))
     );
+  if (DateTime.isDateTime(left)) return Equal.equals(left, right);
   if (!isRecord(left) || !isRecord(right)) return false;
   const keys = Object.keys(left);
   return (
