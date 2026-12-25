@@ -178,6 +178,17 @@ Run full lint, typecheck and test suites only through \`specweave-studio checks 
 </heavy_checks>`;
 
 /**
+ * Media generation and long renders saturate this machine's CPU and slow the
+ * app's window while they run. A connected MCP server that does the work on
+ * its own hardware costs this machine nothing. Vendor-neutral: an installation
+ * without such a server reads it as "render locally and say so".
+ * RuntimeInstructions.test.ts caps its length.
+ */
+export const STUDIO_MEDIA_GENERATION_INSTRUCTIONS = `<media_generation>
+When a connected MCP server can generate images, video, audio or 3D, or run heavy edits and renders (Higgsfield is one), use it instead of this machine's CPU: a cheap draft first, then the final, within the user's rules on spend. Run a local ffmpeg, Blender or Remotion render likely to take over a minute only when no connected server can do the job, and say so.
+</media_generation>`;
+
+/**
  * On December 6, 2026 an assistant thread shut down the owner's Google Cloud
  * project in their Chrome as "cleanup" and the provider mailed a deletion
  * warning. Every agent on every provider gets this on every turn, with or
@@ -376,7 +387,7 @@ export function buildRuntimeInstructions(runtime: {
       : `<agent_instructions>\n${agentInstructions}\n</agent_instructions>\n\n`;
   const decisionsBlock =
     runtime.fullAccessDecisions === true ? `\n\n${STUDIO_FULL_ACCESS_DECISIONS_INSTRUCTIONS}` : "";
-  return `${agentBlock}<runtime_info>You are running in Persi through the ${harness} harness${modelInfo}${effortInfo}; mention it only if asked. ${STUDIO_MEDIA_INSTRUCTIONS}</runtime_info>\n\n${responseStyleInstructions(runtime.responseStyle)}${decisionsBlock}\n\n${PULL_REQUEST_LINKING_INSTRUCTIONS}\n\n${STUDIO_HEADLESS_INSTRUCTIONS}\n\n${STUDIO_CLOUD_RESOURCES_INSTRUCTIONS}\n\n${STUDIO_HEAVY_CHECKS_INSTRUCTIONS}${advisorBlock}`;
+  return `${agentBlock}<runtime_info>You are running in Persi through the ${harness} harness${modelInfo}${effortInfo}; mention it only if asked. ${STUDIO_MEDIA_INSTRUCTIONS}</runtime_info>\n\n${responseStyleInstructions(runtime.responseStyle)}${decisionsBlock}\n\n${PULL_REQUEST_LINKING_INSTRUCTIONS}\n\n${STUDIO_HEADLESS_INSTRUCTIONS}\n\n${STUDIO_CLOUD_RESOURCES_INSTRUCTIONS}\n\n${STUDIO_HEAVY_CHECKS_INSTRUCTIONS}\n\n${STUDIO_MEDIA_GENERATION_INSTRUCTIONS}${advisorBlock}`;
 }
 
 function toSingleLine(value: string): string {

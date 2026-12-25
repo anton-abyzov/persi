@@ -12,6 +12,7 @@ import { isCommandPaletteOpen } from "../commandPaletteBus";
 import { useClosedViewStore } from "../closedViewStore";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { environmentCatalog } from "../connection/catalog";
+import { matchesKeybindingShortcut } from "@specweave-studio/shared/keybindings";
 import { effectiveShortcutsForCommand, resolveShortcutCommand } from "../keybindings";
 import { isEditableFocused } from "../lib/editableFocus";
 import { isPreviewFocused } from "../lib/previewFocus";
@@ -140,11 +141,19 @@ export function ReopenClosedViewShortcut() {
   });
 
   useEffect(() => {
+    // The command can only resolve for a key one of its bindings has, so typed
+    // keys skip the ancestor and focus reads below. The closed-view check
+    // stays first: it is a plain store read, and with nothing to reopen the
+    // listener never reads the key, as before.
+    const reopenBindings = keybindings.filter((binding) => binding.command === "view.reopenClosed");
     const onKeyDown = (event: KeyboardEvent) => {
       if (
         event.defaultPrevented ||
-        isCommandPaletteOpen() ||
         useClosedViewStore.getState().entries.length === 0 ||
+        !reopenBindings.some((binding) =>
+          matchesKeybindingShortcut(event, binding.shortcut, navigator.platform),
+        ) ||
+        isCommandPaletteOpen() ||
         (event.target instanceof HTMLElement && event.target.closest("[data-keybinding-capture]"))
       )
         return;

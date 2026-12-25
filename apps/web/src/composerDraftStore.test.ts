@@ -78,6 +78,7 @@ import {
   type ComposerImageAttachment,
   composerFileNeedsReattach,
   partializeComposerDraftStoreState,
+  serializeComposerPersistValue,
   useComposerDraftStore,
   DraftId,
 } from "./composerDraftStore";
@@ -1114,6 +1115,145 @@ describe("composerDraftStore terminal contexts", () => {
     expect(mergedState.draftsByThreadKey[threadKeyFor(threadId)]).toBeUndefined();
     expect(mergedState.draftThreadsByThreadKey).toEqual({});
     expect(mergedState.logicalProjectDraftThreadKeyByLogicalProjectKey).toEqual({});
+  });
+});
+
+describe("composerDraftStore persisted string", () => {
+  type StoreState = ReturnType<typeof useComposerDraftStore.getState>;
+  type Draft = StoreState["draftsByThreadKey"][string];
+
+  function seeded(seed: number) {
+    let value = seed;
+    return () => {
+      value = (value * 1_103_515_245 + 12_345) % 2_147_483_648;
+      return value / 2_147_483_648;
+    };
+  }
+
+  function generatedDraft(random: () => number, index: number): Draft {
+    const pick = random();
+    const base: Draft = {
+      prompt: "",
+      images: [],
+      files: [],
+      nonPersistedImageIds: [],
+      persistedAttachments: [],
+      terminalContexts: [],
+      previewAnnotations: [],
+      reviewComments: [],
+      threadContexts: [],
+      modelSelectionByProvider: {},
+      activeProvider: null,
+      runtimeMode: null,
+      interactionMode: null,
+    };
+    if (pick < 0.15) return base;
+    if (pick < 0.4) {
+      return {
+        ...base,
+        modelSelectionByProvider: { [CODEX_INSTANCE]: modelSelection(CODEX_DRIVER, "gpt-5") },
+        activeProvider: CODEX_INSTANCE,
+        ...(random() < 0.5 ? { modelSelectionExplicit: true } : {}),
+      };
+    }
+    if (pick < 0.55) return { ...base, runtimeMode: "full-access", interactionMode: "plan" };
+    const withPrompt = {
+      ...base,
+      prompt: `Draft ${index} "quoted" \u2028 ${"x".repeat(index % 7)}`,
+    };
+    if (pick < 0.7) {
+      return {
+        ...withPrompt,
+        persistedAttachments: [
+          {
+            id: `image-${index}`,
+            name: "image.png",
+            mimeType: "image/png",
+            sizeBytes: 12,
+            dataUrl: "data:image/png;base64,AQID",
+          },
+        ],
+      };
+    }
+    if (pick < 0.85) {
+      return {
+        ...withPrompt,
+        files: [
+          { ...makeFile(`file-${index}`), file: null },
+          {
+            ...makeFile(`uploaded-${index}`),
+            uploadedAttachmentId: `attachment-${index}`,
+            uploadEnvironmentId: TEST_ENVIRONMENT_ID,
+          },
+        ],
+      } as Draft;
+    }
+    return {
+      ...withPrompt,
+      terminalContexts: [makeTerminalContext({ id: `terminal-${index}` })],
+      reviewComments: [] as Draft["reviewComments"],
+    };
+  }
+
+  function generatedState(seed: number): StoreState {
+    const random = seeded(seed);
+    const draftsByThreadKey: Record<string, Draft> = {};
+    const draftThreadsByThreadKey: Record<string, unknown> = {};
+    const logicalProjectDraftThreadKeyByLogicalProjectKey: Record<string, string> = {};
+    for (let index = 0; index < 40; index++) {
+      const key = index % 5 === 0 ? `draft-session-${index}` : `${TEST_ENVIRONMENT_ID}:t-${index}`;
+      draftsByThreadKey[key] = generatedDraft(random, index);
+      if (index % 5 === 0) {
+        const kind = random();
+        draftThreadsByThreadKey[key] = {
+          threadId: ThreadId.make(`session-${index}`),
+          environmentId: TEST_ENVIRONMENT_ID,
+          projectId: ProjectId.make("project"),
+          logicalProjectKey: "project",
+          createdAt: "2026-12-01T00:00:00.000Z",
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+          envMode: "local",
+          startFromOrigin: false,
+          promotedTo: kind < 0.3 ? { environmentId: TEST_ENVIRONMENT_ID, threadId: "t" } : null,
+        };
+        if (kind > 0.8) logicalProjectDraftThreadKeyByLogicalProjectKey[`project-${index}`] = key;
+      }
+    }
+    // A numeric key and a session with no draft keep their stored order and shape.
+    draftsByThreadKey["42"] = generatedDraft(random, 42);
+    return {
+      ...useComposerDraftStore.getInitialState(),
+      draftsByThreadKey,
+      draftThreadsByThreadKey: draftThreadsByThreadKey as StoreState["draftThreadsByThreadKey"],
+      logicalProjectDraftThreadKeyByLogicalProjectKey,
+      stickyModelSelectionByProvider: {
+        [CLAUDE_AGENT_INSTANCE]: modelSelection(CLAUDE_AGENT_DRIVER, "opus"),
+      },
+      stickyActiveProvider: seed % 2 === 0 ? CLAUDE_AGENT_INSTANCE : null,
+    };
+  }
+
+  it("writes exactly what JSON.stringify of the partialized state writes, as drafts change", () => {
+    for (let seed = 1; seed <= 25; seed++) {
+      let state = generatedState(seed);
+      const random = seeded(seed * 7);
+      for (let round = 0; round < 4; round++) {
+        expect(serializeComposerPersistValue({ state: { capturedState: state }, version: 9 })).toBe(
+          JSON.stringify({ state: partializeComposerDraftStoreState(state), version: 9 }),
+        );
+        // Replace a few drafts, as the store does, so cached and fresh JSON mix.
+        const keys = Object.keys(state.draftsByThreadKey);
+        const draftsByThreadKey = { ...state.draftsByThreadKey };
+        for (let change = 0; change < 3; change++) {
+          const key = keys[Math.floor(random() * keys.length)]!;
+          draftsByThreadKey[key] = generatedDraft(random, round * 10 + change);
+        }
+        state = { ...state, draftsByThreadKey };
+      }
+    }
   });
 });
 
@@ -2822,11 +2962,16 @@ describe("composer draft persistence", () => {
 
       await vi.advanceTimersByTimeAsync(300);
       expect(attachmentReads).toBe(1);
-      expect(stringify).toHaveBeenCalledTimes(1);
+      expect(stringify).toHaveBeenCalled();
+
+      // The next pause serializes only the draft that changed.
+      useComposerDraftStore.getState().setPrompt(typingRef, "Draft 21");
+      await vi.advanceTimersByTimeAsync(300);
+      expect(attachmentReads).toBe(1);
 
       resetComposerDraftStore();
       await useComposerDraftStore.persist.rehydrate();
-      expect(draftFor(typingThreadId, TEST_ENVIRONMENT_ID)?.prompt).toBe("Draft 20");
+      expect(draftFor(typingThreadId, TEST_ENVIRONMENT_ID)?.prompt).toBe("Draft 21");
       expect(draftFor(heavyThreadId, TEST_ENVIRONMENT_ID)?.persistedAttachments).toEqual(
         attachments,
       );

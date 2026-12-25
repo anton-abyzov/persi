@@ -78,6 +78,7 @@ import {
 } from "../ui/combobox";
 import { getTriggerDisplayModelName, ModelEsque } from "./providerIconUtils";
 import { isCommandPaletteOpen } from "../../commandPaletteBus";
+import { modelPickerContentElementRef } from "../../modelPickerVisibility";
 import { primaryServerKeybindingsAtom } from "../../state/server";
 import {
   modelPickerJumpCommandForIndex,
@@ -212,6 +213,10 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   const searchInputRef = useRef<HTMLInputElement>(null);
   const modelListRef = useRef<LegendListRef | null>(null);
   const pickerContentRef = useRef<HTMLDivElement>(null);
+  const setPickerContentElement = useCallback((element: HTMLDivElement | null) => {
+    pickerContentRef.current = element;
+    modelPickerContentElementRef(element);
+  }, []);
   const highlightedModelKeyRef = useRef<string | null>(null);
   const favorites = useClientSettings((s) => s.favorites ?? []);
   const favoriteFamilyCount = useClientSettings((s) => s.favoriteModelFamilies?.length ?? 0);
@@ -1069,7 +1074,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
           clipped, and the popup's scroll box would slide it sideways under the frame. */}
       <div className="flex max-h-(--available-height) flex-col">
         <div
-          ref={pickerContentRef}
+          ref={setPickerContentElement}
           className={cn(
             "relative flex min-h-0 w-screen max-w-full flex-col overflow-hidden",
             // The usage band takes room from the list, not from the models; a fallback

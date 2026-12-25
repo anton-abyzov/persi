@@ -7,7 +7,9 @@
 // Usage: node loadBenchStream.ts --port <probe port> --threads <id,id,...>
 //          [--rate 2.5] [--tag <unique run tag>]
 // Runs until SIGTERM or SIGINT, then completes its turns and prints one JSON line:
-// {threads, writes, events, failures, seconds, writesPerSecondPerThread, lastError}.
+// {threads, writes, events, failures, failuresByPhase, seconds, writesPerSecondPerThread,
+//  lastError, lastFailure}. A failure names its phase (start, step, finish) and the types
+// of the events the server refused.
 import {
   OrchestrationV2DomainEvent,
   ThreadId,
@@ -33,10 +35,19 @@ if (!port || threadIds.length === 0 || !(rate > 0)) {
 
 // The JSON form, which BenchEventWriter decodes on the server.
 const encode = Schema.encodeSync(Schema.toCodecJson(Schema.Array(OrchestrationV2DomainEvent)));
-const stats = { writes: 0, events: 0, failures: 0, lastError: null as string | null };
+type Phase = "start" | "step" | "finish";
+const stats = {
+  writes: 0,
+  events: 0,
+  failures: 0,
+  failuresByPhase: { start: 0, step: 0, finish: 0 } as Record<Phase, number>,
+  lastError: null as string | null,
+  lastFailure: null as { phase: Phase; thread: string; types: string; ms: number } | null,
+};
 const now = () => DateTime.makeUnsafe(Date.now());
 
-async function post(events: ReadonlyArray<DomainEvent>): Promise<void> {
+const startedAt = performance.now();
+async function post(phase: Phase, events: ReadonlyArray<DomainEvent>): Promise<void> {
   try {
     const response = await fetch(`http://127.0.0.1:${port}/events`, {
       method: "POST",
@@ -49,9 +60,22 @@ async function post(events: ReadonlyArray<DomainEvent>): Promise<void> {
     stats.events += body.stored ?? 0;
   } catch (error) {
     stats.failures++;
+    stats.failuresByPhase[phase]++;
     stats.lastError = String((error as Error)?.message ?? error).slice(0, 300);
+    stats.lastFailure = {
+      phase,
+      thread: String(events[0]?.threadId ?? ""),
+      types: events.map((event) => event.type).join(","),
+      ms: Math.round(performance.now() - startedAt),
+    };
   }
 }
+
+// Runs are unique per thread and ordinal, and a later stream on the same threads (the
+// next scenario of a benchmark) must not reuse the ordinal of an earlier one: its
+// run.created and run.updated would be refused while its messages still landed. Seconds
+// since 2026 grow with every start and stay far above the seeded runs' ordinals.
+const RUN_ORDINAL = 1_000 + Math.floor((Date.now() - Date.UTC(2026, 0, 1)) / 1000);
 
 const ANSWER_CHUNK =
   "Checked the module boundaries and reran the focused tests; the remaining failure is in the retry path. ";
@@ -81,7 +105,7 @@ class StreamingThread {
     this.run = heavyRun({
       threadId: this.threadId,
       key: this.key,
-      ordinal: 1_000,
+      ordinal: RUN_ORDINAL,
       at: now(),
       completedAt: null,
     });
@@ -100,7 +124,7 @@ class StreamingThread {
 
   start(): Promise<void> {
     const at = now();
-    return post([
+    return post("start", [
       {
         ...this.common(at),
         id: `${this.key}:run`,
@@ -156,7 +180,7 @@ class StreamingThread {
         snapshots: tool.snapshot,
       });
       if (tool.snapshot > TOOL_CHURN) this.tool = null;
-      return post([events.at(-1)!]);
+      return post("step", [events.at(-1)!]);
     }
     if (this.text.length > 0 && this.tick % (ANSWER_TICKS + 1) === 0) {
       // The answer so far is final; a tool call starts on the next ticks.
@@ -170,10 +194,10 @@ class StreamingThread {
         snapshot: 0,
         startedAt: now(),
       };
-      return post(events);
+      return post("step", events);
     }
     this.text += ANSWER_CHUNK;
-    return post(this.answer(false));
+    return post("step", this.answer(false));
   }
 
   finish(): Promise<void> {
@@ -207,7 +231,7 @@ class StreamingThread {
       type: "run.updated",
       payload: { ...this.run, status: "completed", completedAt: at },
     } as unknown as DomainEvent);
-    return post(events);
+    return post("finish", events);
   }
 }
 

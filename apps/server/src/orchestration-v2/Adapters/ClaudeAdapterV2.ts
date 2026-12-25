@@ -127,6 +127,7 @@ import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
 import { resolveAttachmentPath } from "../../attachmentStore.ts";
@@ -211,6 +212,7 @@ import {
 } from "../ProviderAdapterDriver.ts";
 import { type BackgroundWorkReport, backgroundWorkNotification } from "../Notification.ts";
 import { retryTreeEnd, spawnOwnedProcess } from "../../process/ownedProcessTree.ts";
+import { ProviderProcessSupervisor } from "../../process/ProviderProcessSupervisor.ts";
 import {
   beginStopTeardown,
   holdFailedStopTeardown,
@@ -917,6 +919,23 @@ export const layerQueryRunner: Layer.Layer<
               "Remove --sdk-url from the provider launch arguments to connect Persi tools privately.",
             ),
         });
+        // The same nice value as the other providers' runtimes, and the same sweep of what
+        // the CLI leaves running. Linux then gives the tools the CLI runs (builds, tests)
+        // less CPU than this server when cores run out; macOS gives a nice value little
+        // weight. The reservation lives until the tree is ended; on Windows it does nothing.
+        // A failure here never fails the launch.
+        const supervision = yield* Scope.make();
+        let supervisionClosed = false;
+        // Forked, so the end of the tree (and the folder change waiting on it) never waits
+        // on the supervisor's own sweep of what the CLI left.
+        const closeSupervision = Effect.suspend(() => {
+          supervisionClosed = true;
+          return Scope.close(supervision, Exit.void);
+        }).pipe(Effect.ignore, Effect.forkDetach, Effect.asVoid);
+        const superviseProviderProcess = yield* (yield* ProviderProcessSupervisor).reserve.pipe(
+          Effect.provideService(Scope.Scope, supervision),
+        );
+        const runSupervision = Effect.runForkWith(yield* Effect.context<never>());
         const queryRuntime = yield* Effect.try({
           try: () =>
             query({
@@ -931,19 +950,26 @@ export const layerQueryRunner: Layer.Layer<
                     input.options.env?.[CLAUDE_STUDIO_MCP_AUTHORIZATION_ENV],
                   );
                   owned = spawnOwnedProcess(spawnOptions);
+                  try {
+                    if (!supervisionClosed) {
+                      runSupervision(superviseProviderProcess(owned.child.pid));
+                    }
+                  } catch {
+                    // The CLI runs at normal priority.
+                  }
                   return owned.child;
                 },
               },
             }),
           catch: (cause) => queryRunnerError(cause, "query"),
-        });
+        }).pipe(Effect.tapError(() => closeSupervision));
         // Once the CLI's output ends, what it left running is ended before the stream
         // reports its end, so the run settles only after that; the folder change also
         // waits on it while it runs. When processes survive it, or the process table
         // could not be read, the folder change keeps waiting while it is tried again.
         const endOwnedTree = Effect.suspend(() => {
           const spawned: ReturnType<typeof spawnOwnedProcess> | null = owned;
-          if (spawned === null) return Effect.void;
+          if (spawned === null) return closeSupervision;
           const { tree, child, stderrTail } = spawned;
           const exitedBadly =
             child.exitCode !== null && child.exitCode !== 0 && stderrTail().trim().length > 0;
@@ -1004,6 +1030,7 @@ export const layerQueryRunner: Layer.Layer<
                 );
               }),
             );
+            yield* closeSupervision;
           });
         });
         // prepareTurn may open the process before any active turn exists.

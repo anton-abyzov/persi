@@ -7,6 +7,7 @@ import { isElectron } from "../env";
 import { useOpenChat } from "../hooks/useOpenChat";
 import { useAideEnabled, useClientSettings } from "../hooks/useSettings";
 import { useTx } from "../i18n";
+import { matchesKeybindingShortcut } from "@specweave-studio/shared/keybindings";
 import { resolveShortcutCommand } from "../keybindings";
 import { isEditableFocused } from "../lib/editableFocus";
 import { isTerminalFocused } from "../lib/terminalFocus";
@@ -186,8 +187,17 @@ export function NextNeedsYouShortcut() {
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.repeat || isCommandPaletteOpen() || isModelPickerOpen())
+      if (event.defaultPrevented || event.repeat) return;
+      // The command can only resolve for a key one of its bindings has.
+      if (
+        !keybindings.some(
+          (binding) =>
+            binding.command === "thread.nextNeedsYou" &&
+            matchesKeybindingShortcut(event, binding.shortcut, navigator.platform),
+        )
+      )
         return;
+      if (isCommandPaletteOpen() || isModelPickerOpen()) return;
       if (
         event.target instanceof HTMLElement &&
         event.target.closest("[data-keybinding-capture]")

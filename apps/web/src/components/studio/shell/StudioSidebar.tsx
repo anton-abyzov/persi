@@ -682,8 +682,6 @@ export default function StudioSidebar() {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.repeat || isCommandPaletteOpen() || isModelPickerOpen())
         return;
-      // An open dialog or menu owns the keyboard; jumping chats behind it would lose its work.
-      if (document.querySelector('[role="dialog"], [role="menu"], [role="listbox"]')) return;
       const command = resolveShortcutCommand(event, keybindings, {
         platform: navigator.platform,
         context: {
@@ -693,11 +691,15 @@ export default function StudioSidebar() {
           isDesktop: isElectron,
         },
       });
+      const direction = threadTraversalDirectionFromCommand(command);
+      const jumpIndex = direction === null ? threadJumpIndexFromCommand(command ?? "") : null;
+      // Most keys are typing: stop before the document query and the key list.
+      if (direction === null && jumpIndex === null) return;
+      // An open dialog or menu owns the keyboard; jumping chats behind it would lose its work.
+      if (document.querySelector('[role="dialog"], [role="menu"], [role="listbox"]')) return;
       const keys = visibleChats.map((thread) =>
         scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
       );
-      const direction = threadTraversalDirectionFromCommand(command);
-      const jumpIndex = direction === null ? threadJumpIndexFromCommand(command ?? "") : null;
       const targetKey =
         direction !== null
           ? resolveAdjacentThreadId({

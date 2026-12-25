@@ -6,7 +6,7 @@ import {
 import type { ScopedThreadRef } from "@specweave-studio/contracts";
 import { useCallback } from "react";
 
-import { useComposerDraftStore } from "~/composerDraftStore";
+import { settledComposerDraftStore, useComposerDraftStore } from "~/composerDraftStore";
 import {
   durableComposerDrafts,
   durableTargetForStoreKey,
@@ -38,7 +38,8 @@ function failureOf<A, E>(result: AtomCommandResult<A, E>, fallback: string): str
  * window, and the host copy is what another window or device shows.
  */
 function holdInComposer(thread: ScopedThreadRef, message: DesignMessage) {
-  seedThreadComposer(useComposerDraftStore.getState(), thread, message);
+  // The thread may be open already, with characters its editor has not reported yet.
+  seedThreadComposer(settledComposerDraftStore(), thread, message);
   const storeKey = scopedThreadKey(thread);
   const target = durableTargetForStoreKey(storeKey, () => undefined);
   if (target === null) return;
