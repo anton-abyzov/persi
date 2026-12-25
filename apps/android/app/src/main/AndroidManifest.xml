@@ -23,6 +23,10 @@
     <uses-feature
         android:name="android.hardware.camera"
         android:required="false" />
+    <!-- RECORD_AUDIO implies a required microphone; Talk and memos are optional, so phones and tablets without one still get the app. -->
+    <uses-feature
+        android:name="android.hardware.microphone"
+        android:required="false" />
 
     <application
         android:name=".SpecWithCodeApp"

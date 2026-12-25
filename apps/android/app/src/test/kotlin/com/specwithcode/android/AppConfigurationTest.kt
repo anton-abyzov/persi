@@ -32,6 +32,17 @@ class AppConfigurationTest {
     }
 
     @Test
+    fun noOptionalHardwareNarrowsTheDevicesTheAppInstallsOn() {
+        // CAMERA and RECORD_AUDIO each imply a required hardware feature unless the manifest says
+        // otherwise; scanning, Talk and memos are optional, so neither may drop a device on Play.
+        val optional = xml("src/main/AndroidManifest.xml").children("uses-feature")
+            .filter { it.getAttributeNS(androidNs, "required") == "false" }
+            .map { it.getAttributeNS(androidNs, "name") }
+        assertTrue(optional.toString(), "android.hardware.camera" in optional)
+        assertTrue(optional.toString(), "android.hardware.microphone" in optional)
+    }
+
+    @Test
     fun deviceAndAccountBoundPreferencesStayOutOfEveryBackup() {
         // phone.xml: machine ids, seats, last opened thread, voice trace. talk.xml: whether Talk asked
         // for notifications. Both are bound to this phone and its account, as credentials are.
