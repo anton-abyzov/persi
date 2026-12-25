@@ -36,7 +36,9 @@ node scripts/studio-agent-eval/run.mjs --set dev --trials 3 --out candidate.json
 
 Flags: `--model` (default `claude-sonnet-5-6`), `--concurrency` (4), `--only <id,id>`, `--timeout <seconds>` (420), `--keep` (leave the folders and print their paths), `--instructions <file>` (score another copy of the source file).
 
-The scorecard has `passRate`, `perTrial`, `spread` (highest trial minus lowest), a rate per group and passes per case. `--against` prints `better`, `same` or `worse` and the cases that flipped. A gain counts only when it is larger than the wider of the two spreads, and a drop in the `guard` group is `worse` whatever the total did. Exit codes: 0 better, 1 same, 2 worse, 3 when cells were void or not run.
+The scorecard has `passRate`, `perTrial`, `spread` (highest trial minus lowest), a rate per group and passes per case. `--against` prints `better`, `same` or `worse` and the cases that flipped. A gain counts only when it is larger than the wider of the two spreads, and a drop in the `guard` group is `worse` whatever the total did. `chance` is a one-sided Fisher exact test on the pooled cells: how likely a gain this large is if both texts pass equally often. It is printed beside the verdict and never changes it.
+
+The whole set sits near its ceiling, so a fix aimed at one group moves the total less than the spread. Measure such a fix on its group: decide the sample before running it (`--only <the group's cases> --trials 16` for both texts) and accept below a `chance` of 0.05. `--instructions <file>` scores a saved copy of the old source file as the baseline. Exit codes: 0 better, 1 same, 2 worse, 3 when cells were void or not run.
 
 A usage limit or a broken isolation check voids the cell and stops the run. Void cells are left out of every rate, so start again when the limit resets instead of reading a short run.
 
