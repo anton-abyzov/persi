@@ -767,6 +767,10 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
           { signInKey: "sign-in-one" },
         );
         expect(saved.kept.entry).toBeUndefined();
+        // Nor is it shown: the agent ran as the sign-in that was replaced.
+        const unshown = yield* h.provider.snapshot.getSnapshot;
+        expect(unshown.usageLimits).toBeUndefined();
+        expect(unshown.auth.status).toBe("unknown");
         yield* h.provider.onSessionStarted(
           planAccount,
           undefined,
@@ -774,6 +778,55 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
           { signInKey: "sign-in-two" },
         );
         expect(saved.kept.entry?.key).toBe("sign-in-two");
+      }),
+    ),
+  );
+
+  it.effect("a read by an agent of the replaced sign-in drops the restored reading too", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const signIn = { key: "sign-in-one" as string | undefined };
+        const { saved, reading } = yield* readBeforeRestart(signIn);
+        const after = yield* makeHarness({ savedUsage: saved.store });
+        yield* after.initialize;
+        yield* after.provider.restoreSavedUsage;
+        expect((yield* after.provider.snapshot.getSnapshot).usageLimits).toEqual(reading);
+        signIn.key = "sign-in-two";
+        yield* after.provider.onSessionStarted(
+          planAccount,
+          undefined,
+          Effect.succeed({ report: weeklyReport }),
+          { signInKey: "sign-in-one" },
+        );
+        expect((yield* after.provider.snapshot.getSnapshot).usageLimits).toBeUndefined();
+        // The next session is the new sign-in's and starts unread.
+        yield* after.provider.onSessionStarted(planAccount);
+        expect((yield* after.provider.snapshot.getSnapshot).usageLimits?.windows).toEqual([]);
+        expect(saved.kept.entry?.key).toBe("sign-in-one");
+      }),
+    ),
+  );
+
+  it.effect("a replaced sign-in is not shown under the previous account's email", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const signIn = { key: "sign-in-one" as string | undefined };
+        const answer = yield* Ref.make<string | undefined>("first@example.com");
+        const h = yield* makeHarness({
+          savedUsage: makeSavedUsage(signIn).store,
+          accountEmail: Ref.get(answer),
+        });
+        yield* h.initialize;
+        yield* h.provider.onSessionStarted(planAccount);
+        yield* h.provider.refreshAccountEmail;
+        yield* h.provider.onSessionStarted(planAccount);
+        expect((yield* h.provider.snapshot.getSnapshot).auth.email).toBe("first@example.com");
+        signIn.key = "sign-in-two";
+        yield* h.provider.onSessionStarted(planAccount);
+        expect((yield* h.provider.snapshot.getSnapshot).auth.email).toBeUndefined();
+        yield* Ref.set(answer, "second@example.com");
+        yield* h.provider.refreshAccountEmail;
+        expect((yield* h.provider.snapshot.getSnapshot).auth.email).toBe("second@example.com");
       }),
     ),
   );

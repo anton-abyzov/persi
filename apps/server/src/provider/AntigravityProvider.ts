@@ -453,11 +453,15 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     const supportsTextGeneration = yield* options.supportsTextGeneration;
     const updatedAt = DateTime.formatIso(yield* DateTime.now);
     const fresh: { limits?: ServerProviderUsageLimits } = {};
+    const foreign = startedUnder !== undefined && startedUnder.signInKey !== signInKey;
     yield* SubscriptionRef.update(metadata, (state) => {
       delete fresh.limits;
       if (
         before.authRevision < state.lastClearRevision ||
-        (catalogRead !== undefined && catalogRead !== latestCatalogRead)
+        (catalogRead !== undefined && catalogRead !== latestCatalogRead) ||
+        // The agent ran as a sign-in that is no longer the saved one: what
+        // it read is another account's, so nothing of it is shown.
+        foreign
       ) {
         return state;
       }
@@ -475,6 +479,9 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
           : state.restoredUsage === true &&
             signInKey !== undefined &&
             state.usageSignIn === signInKey;
+      // The name shown belongs to that sign-in too: a replaced one is looked up again.
+      const accountEmail =
+        sameSignIn || draft.auth.status !== "authenticated" ? state.accountEmail : undefined;
       const previous =
         sameSignIn && (!planLabel || planLabel === draft.usageLimits?.planLabel)
           ? draft.usageLimits
@@ -522,7 +529,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       return {
         authRevision: state.authRevision + 1,
         lastClearRevision: state.lastClearRevision,
-        ...(state.accountEmail ? { accountEmail: state.accountEmail } : {}),
+        ...(accountEmail ? { accountEmail } : {}),
         ...(availableModels ? { availableModels } : {}),
         ...(signInKey ? { usageSignIn: signInKey } : {}),
         draft: {
@@ -534,7 +541,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
             status: "authenticated",
             type: options.auth?.type ?? "oauth-personal",
             label: options.auth?.label ?? "Google account",
-            ...(state.accountEmail ? { email: state.accountEmail } : {}),
+            ...(accountEmail ? { email: accountEmail } : {}),
             ...signInCapabilities,
           },
           checkedAt: updatedAt,
@@ -561,11 +568,11 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
         },
       } satisfies AntigravityProviderState;
     });
-    if (
-      fresh.limits &&
-      options.savedUsage &&
-      (startedUnder === undefined || startedUnder.signInKey === signInKey)
-    ) {
+    if (foreign) {
+      yield* dropForeignRestoredUsage();
+      return;
+    }
+    if (fresh.limits && options.savedUsage) {
       yield* options.savedUsage.write(signInKey, fresh.limits);
     }
   });
@@ -737,6 +744,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     yield* SubscriptionRef.update(metadata, (state) => {
       if (
         state.lastClearRevision !== before.lastClearRevision ||
+        state.usageSignIn !== before.usageSignIn ||
         state.draft.auth.status !== "authenticated" ||
         state.accountEmail === email
       ) {

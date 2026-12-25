@@ -815,60 +815,62 @@ export const AntigravityDriver: ProviderDriver<AntigravitySettings, AntigravityD
           : snapshot.auth.status === "unknown" && savedUsage
             ? savedUsage.signInKey.pipe(Effect.map((key) => key !== undefined))
             : Effect.succeed(false);
+      // The lock is held only while an agent runs: a check that ends in no
+      // read never makes another demand give up.
+      const readIfDue = (due: (nowMs: number) => boolean) =>
+        catalogLock.withPermitsIfAvailable(1)(
+          Effect.gen(function* () {
+            const nowMs = yield* Clock.currentTimeMillis;
+            if (!due(nowMs)) return;
+            lastCatalogReadAt = nowMs;
+            yield* readCatalogNow().pipe(Effect.ignore);
+          }),
+        );
       const refreshUsage = Effect.gen(function* () {
         if (!enabled || !antigravityAuthUsesBrowser(auth.authMethod)) return;
+        // Asked first: a throttled demand still never leaves another sign-in's quota up.
+        yield* provider.dropForeignRestoredUsage;
         // A read that just ran, or is running, answers this demand: do not wait for it.
         if ((yield* Clock.currentTimeMillis) - lastCatalogReadAt < ANTIGRAVITY_USAGE_FRESH_MS) {
           return;
         }
+        const snapshot = yield* provider.snapshot.getSnapshot;
+        if (!(yield* mayReadUsage(snapshot))) return;
+        // A sign-in no session has confirmed is asked as rarely as an unasked read.
+        const wait =
+          snapshot.auth.status === "authenticated"
+            ? ANTIGRAVITY_USAGE_FRESH_MS
+            : ANTIGRAVITY_USAGE_UNASKED_MS;
         // A read under way answers it too: never wait behind one.
-        yield* catalogLock.withPermitsIfAvailable(1)(
-          Effect.gen(function* () {
-            yield* provider.dropForeignRestoredUsage;
-            const snapshot = yield* provider.snapshot.getSnapshot;
-            if (!(yield* mayReadUsage(snapshot))) return;
-            const nowMs = yield* Clock.currentTimeMillis;
-            // A sign-in no session has confirmed is asked as rarely as an unasked read.
-            const wait =
-              snapshot.auth.status === "authenticated"
-                ? ANTIGRAVITY_USAGE_FRESH_MS
-                : ANTIGRAVITY_USAGE_UNASKED_MS;
-            if (nowMs - lastCatalogReadAt < wait) return;
-            yield* markCatalogRead;
-            yield* readCatalogNow().pipe(Effect.ignore);
-          }),
-        );
+        yield* readIfDue((nowMs) => nowMs - lastCatalogReadAt >= wait);
       });
       // Nobody asked for this read, so it is rarer than an asked one: at most
       // one per half hour, and only when no quota shows or, for a view that
       // opened, the reading has aged. An agent too old to report is not asked again.
       let lastUnaskedReadAt = Number.NEGATIVE_INFINITY;
       const readUnaskedUsage = (agedAfterMs: number | undefined) =>
-        Effect.suspend(() => {
-          if (!enabled || !antigravityAuthUsesBrowser(auth.authMethod)) return Effect.void;
-          return catalogLock.withPermits(1)(
-            Effect.gen(function* () {
-              yield* provider.dropForeignRestoredUsage;
-              const snapshot = yield* provider.snapshot.getSnapshot;
-              if (!(yield* mayReadUsage(snapshot))) return;
-              const nowMs = yield* Clock.currentTimeMillis;
-              const limits = snapshot.usageLimits;
-              if (limits?.unavailable?.reason === "unsupported") return;
-              if (limits && limits.windows.length > 0) {
-                const readAt = Date.parse(limits.checkedAt);
-                if (agedAfterMs === undefined || nowMs - readAt < agedAfterMs) return;
-              }
-              if (
-                nowMs - lastCatalogReadAt < ANTIGRAVITY_USAGE_FRESH_MS ||
-                nowMs - lastUnaskedReadAt < ANTIGRAVITY_USAGE_UNASKED_MS
-              ) {
-                return;
-              }
-              lastUnaskedReadAt = nowMs;
-              yield* markCatalogRead;
-              yield* readCatalogNow().pipe(Effect.ignore);
-            }),
-          );
+        Effect.gen(function* () {
+          if (!enabled || !antigravityAuthUsesBrowser(auth.authMethod)) return;
+          yield* provider.dropForeignRestoredUsage;
+          const snapshot = yield* provider.snapshot.getSnapshot;
+          if (!(yield* mayReadUsage(snapshot))) return;
+          const limits = snapshot.usageLimits;
+          if (limits?.unavailable?.reason === "unsupported") return;
+          if (limits && limits.windows.length > 0) {
+            const readAt = Date.parse(limits.checkedAt);
+            if (agedAfterMs === undefined || (yield* Clock.currentTimeMillis) - readAt < agedAfterMs)
+              return;
+          }
+          yield* readIfDue((nowMs) => {
+            if (
+              nowMs - lastCatalogReadAt < ANTIGRAVITY_USAGE_FRESH_MS ||
+              nowMs - lastUnaskedReadAt < ANTIGRAVITY_USAGE_UNASKED_MS
+            ) {
+              return false;
+            }
+            lastUnaskedReadAt = nowMs;
+            return true;
+          });
         });
       // The reading saved for this sign-in shows until something newer is read.
       // Two small files are read; nothing is launched and nothing is asked.
