@@ -5931,7 +5931,7 @@ it.effect("ProviderSessionManagerV2 keeps a busy session when the project folder
         .open({ threadId, providerSessionId, modelSelection, runtimePolicy: present })
         .pipe(Effect.flip);
       assert.instanceOf(error, ProviderSessionManager.ProviderSessionOpenError);
-      assert.include(String(error.cause), "The active turn must finish");
+      assert.include(String(error.cause), "must finish before it can restart there");
       assert.notMatch(String(error.cause), /restore/i);
       assert.equal((yield* Ref.get(state)).closeCount, 0);
       assert.equal((yield* Ref.get(state)).openCount, 1);
