@@ -33,23 +33,27 @@ function timesOf(receipt: ReceiptDates) {
   return times;
 }
 
-/** A list's receipts: how many, when the newest was recorded, and when each runs out. */
+/** A list's receipts: how many, when the newest was recorded, and when each starts and runs out. */
 function readReceipts(
   source: ReadonlyArray<LifecycleTimestampSource> | LifecycleTimestampSource | null | undefined,
 ) {
   let count = 0;
   let latestRecordedMs = -Infinity;
-  const untilMs: number[] = [];
+  const changesMs: number[] = [];
   const list = source == null ? [] : Array.isArray(source) ? source : [source];
   for (const item of list) {
     const receipt = item.lifecycleSummary;
     if (!receipt) continue;
     count += 1;
     const { recorded, until } = timesOf(receipt);
-    if (Number.isFinite(recorded) && recorded > latestRecordedMs) latestRecordedMs = recorded;
-    if (Number.isFinite(until)) untilMs.push(until);
+    if (Number.isFinite(recorded)) {
+      if (recorded > latestRecordedMs) latestRecordedMs = recorded;
+      // Ahead of this clock when the machine that recorded it runs fast.
+      changesMs.push(recorded);
+    }
+    if (Number.isFinite(until)) changesMs.push(until);
   }
-  return { count, latestRecordedMs, untilMs };
+  return { count, latestRecordedMs, changesMs };
 }
 
 /**
@@ -58,8 +62,8 @@ function readReceipts(
  * receipts arrive so a mid-minute receipt is never treated as recorded in the
  * future by `useNowMinute()` flooring. Falls back to the minute timestamp only
  * when `useNowMinute()` is mocked to a frozen date far from wall time in tests.
- * Also schedules a one-shot refresh at the earliest upcoming `validUntil`
- * boundary so receipts expire promptly.
+ * Also schedules a one-shot refresh for the next time a receipt starts or
+ * reaches its `validUntil`, so both show promptly.
  */
 export function useLifecycleNow(
   source?: ReadonlyArray<LifecycleTimestampSource> | LifecycleTimestampSource | null,
@@ -67,16 +71,16 @@ export function useLifecycleNow(
   // Kept out of the compiler, which would drop the tick and the receipts from the clock's memo keys.
   "use no memo";
   const nowMinute = useNowMinute();
-  const [expiryTick, setExpiryTick] = useState(0);
+  const [changeTick, setChangeTick] = useState(0);
 
   const {
     count: receiptCount,
     latestRecordedMs,
-    untilMs,
+    changesMs,
   } = useMemo(() => readReceipts(source), [source]);
 
   const nowMs = useMemo(() => {
-    void expiryTick;
+    void changeTick;
     void receiptCount;
     void latestRecordedMs;
     const minuteMs = Date.parse(`${nowMinute}:00Z`);
@@ -85,21 +89,21 @@ export function useLifecycleNow(
     return Math.abs(wallMs - minuteMs) < LIVE_CLOCK_DRIFT_TOLERANCE_MS
       ? Math.max(minuteMs, wallMs)
       : minuteMs;
-  }, [nowMinute, expiryTick, receiptCount, latestRecordedMs]);
+  }, [nowMinute, changeTick, receiptCount, latestRecordedMs]);
 
-  const nextExpiryMs = useMemo(
-    () => untilMs.reduce((next, until) => (until > nowMs && until < next ? until : next), Infinity),
-    [untilMs, nowMs],
+  const nextChangeMs = useMemo(
+    () => changesMs.reduce((next, at) => (at > nowMs && at < next ? at : next), Infinity),
+    [changesMs, nowMs],
   );
 
   useEffect(() => {
-    if (!Number.isFinite(nextExpiryMs)) return;
-    const delayMs = Math.min(Math.max(1, nextExpiryMs - nowMs + 25), MAX_TIMEOUT_MS);
+    if (!Number.isFinite(nextChangeMs)) return;
+    const delayMs = Math.min(Math.max(1, nextChangeMs - nowMs + 25), MAX_TIMEOUT_MS);
     const id = window.setTimeout(() => {
-      setExpiryTick((tick) => tick + 1);
+      setChangeTick((tick) => tick + 1);
     }, delayMs);
     return () => window.clearTimeout(id);
-  }, [nextExpiryMs, nowMs]);
+  }, [nextChangeMs, nowMs]);
 
   return nowMs;
 }

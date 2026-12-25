@@ -239,8 +239,9 @@ import {
   type ProjectPaneTab,
   samePullRequestThreads,
 } from "../../studio/projectPaneModel";
-import { useClockWhile } from "../../hooks/useClockWhile";
+import { useClockForReadings } from "../../hooks/useClockWhile";
 import { useLatestRef } from "../../hooks/useLatestRef";
+import { useLifecycleNow } from "../../hooks/useLifecycleNow";
 import { useStructuralValue } from "../../hooks/useStructuralValue";
 import { listedRunningSubagents, listedThreadDelegation } from "../../studio/threadSubagents";
 import { usePublishSubagentPeek } from "../../studio/subagentPeekStore";
@@ -898,7 +899,7 @@ export function ProjectWorkspaceSurface({
   );
   // A clock value, not Date.now(): the React Compiler keeps what is worked out
   // from other values, so a time read here would stand still.
-  const nowMs = useClockWhile(!pageHidden);
+  const nowMs = useClockForReadings(!pageHidden, hostProviders);
   const coordinatorDisplay = coordinatorModelDisplay({
     handPick,
     picked: model ?? null,
@@ -1694,7 +1695,10 @@ export function ProjectWorkspaceSurface({
       onStart={(suggestion) => void startSuggestion(suggestion)}
     />
   );
-  const coordinatorTone = coordinator ? threadTone(coordinator) : null;
+  const coordinatorNowMs = useLifecycleNow(coordinator);
+  const coordinatorTone = coordinator
+    ? threadTone(coordinator, false, { nowMs: coordinatorNowMs })
+    : null;
   // Native review controls stay with the coordinator, in this project's main pane.
   const detailIsCurrent =
     coordinatorDetailStatus === "live" &&

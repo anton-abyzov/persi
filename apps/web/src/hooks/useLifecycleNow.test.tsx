@@ -106,4 +106,19 @@ describe("useLifecycleNow", () => {
     expect(observedNow).toBeGreaterThan(Date.parse("2026-12-19T11:00:40.000Z"));
     expect(evaluateLifecycleSummary(shell, observedNow)?.kind).toBe("expired");
   });
+
+  it("moves on when a receipt stamped by a faster clock starts", async () => {
+    vi.setSystemTime(Date.parse("2026-12-19T11:00:10.000Z"));
+    const recordedAt = "2026-12-19T11:00:12.000Z";
+
+    await act(async () => {
+      root.render(<Probe source={[{ lifecycleSummary: { recordedAt } }]} />);
+    });
+    expect(observedNow).toBeLessThan(Date.parse(recordedAt));
+
+    await act(async () => {
+      vi.advanceTimersByTime(2_100);
+    });
+    expect(observedNow).toBeGreaterThan(Date.parse(recordedAt));
+  });
 });
