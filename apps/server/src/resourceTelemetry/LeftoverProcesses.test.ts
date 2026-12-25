@@ -274,8 +274,7 @@ describe("reading a thread's state", () => {
 
   it.effect("tells a deleted thread from one this copy never had", () =>
     Effect.gen(function* () {
-      const record = (deletedAt: DateTime.Utc | null) =>
-        noShell(Effect.succeed({ deletedAt }));
+      const record = (deletedAt: DateTime.Utc | null) => noShell(Effect.succeed({ deletedAt }));
       const deleted = record(DateTime.makeUnsafe(0));
       assert.equal(yield* readThreadState(deleted, THREAD), "finished");
       assert.equal(yield* readThreadState(record(null), THREAD), "unknown");
