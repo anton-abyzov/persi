@@ -2,7 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { type AgentCommand } from "./protocol.ts";
 import {
   assessCommand,
-  flowKey,
+  keyFlow,
   scoreCounts,
   stepClass,
   type SafetyContext,
@@ -595,9 +595,25 @@ describe("canvas apps", () => {
       const at = { ...base, task: "make a budget table", app: numbers, focused: grid };
       expect(assessCommand(command, at).verdict).toBe("allow");
       expect(stepClass(command, at)).toBe("clear");
-      expect(flowKey(command, at)).toBe(true);
-      expect(flowKey(command, { ...at, app: finder })).toBe(false);
+      expect(keyFlow(command, at)).toBe("cell");
+      expect(keyFlow(command, { ...at, app: finder })).toBe(null);
     }
+    // The grid says it takes text with cells chosen too, so these may empty or fill many of them.
+    for (const keys of [["delete"], ["backspace"], ["cmd", "v"]])
+      expect(
+        assessCommand(
+          { verb: "press", keys },
+          { ...base, task: "delete the selected rows", app: numbers, focused: grid },
+        ).verdict,
+      ).toBe("confirm");
+  });
+
+  it("selects a field's text as part of typing over it, never a whole sheet or window", () => {
+    const all: AgentCommand = { verb: "press", keys: ["cmd", "a"] };
+    const from: SafetyFocus = { ...grid, role: "AXComboBox", name: "Where from?" };
+    expect(keyFlow(all, { ...base, focused: from })).toBe("choose");
+    expect(keyFlow(all, { ...base, focused: null })).toBe(null);
+    expect(keyFlow(all, { ...base, app: numbers, focused: grid })).toBe(null);
   });
 
   it("chooses a cell without a check, and checks anything else on the sheet", () => {
@@ -642,11 +658,24 @@ describe("canvas apps", () => {
         app: blender,
         focused: { role: "AXWindow", name: "", isTextField: false, isSecure: false },
         windowTitle: "* Untitled \u2014 Blender 5.3.0",
+        moving: true,
         ...over,
       },
     ).verdict;
-  it("ends a move with Return in Blender's main window only", () => {
+  it("ends a move with Return in Blender's main window only, and only a move that was seen", () => {
     expect(key(["return"])).toBe("allow");
+    expect(key(["return"], { moving: false })).toBe("confirm");
+    // X is an axis in a move and deletes without one.
+    expect(key(["x"])).toBe("allow");
+    expect(key(["x"], { moving: false })).toBe("confirm");
+    expect(key(["x"], { moving: false, task: "do not save, then delete the cube" })).toBe(
+      "confirm",
+    );
+    expect(key(["return"], { task: "do not save, then delete the cube" })).toBe("confirm");
+    expect(key(["g"], { moving: false })).toBe("allow");
+    expect(key(["r"], { app: { name: "GarageBand", bundleId: "com.apple.garageband10" } })).toBe(
+      "confirm",
+    );
     expect(key(["return"], { windowTitle: "Blender File View" })).toBe("confirm");
     expect(key(["return"], { task: "save the scene over the old one" })).toBe("confirm");
     expect(key(["return"], { app: { name: "Export", bundleId: "com.example.app" } })).toBe(
@@ -661,7 +690,26 @@ describe("canvas apps", () => {
   });
 
   it("closes a trip's passenger box, and asks for any other Done", () => {
-    const trip = { windowTitle: "Find Cheap Flights Worldwide", task: "find a flight for 2" };
+    const picker = ["Add adult", "Remove adult", "Add child aged 2 to 11"].map((name) => ({
+      role: "AXButton",
+      name,
+    }));
+    const trip = {
+      windowTitle: "Find Cheap Flights Worldwide",
+      task: "find a flight for 2",
+      nearby: picker,
+    };
+    // Without the picker's own steppers beside it, or past the search, it may book.
+    expect(cls("AXButton", "Done", { ...trip, nearby: [] })).toBe("ambiguous");
+    for (const windowTitle of [
+      "Confirm reservation | Flights",
+      "Flights: passenger details",
+      "Review your trip - Flights",
+    ])
+      expect(cls("AXButton", "Done", { ...trip, windowTitle }), windowTitle).toBe("ambiguous");
+    expect(
+      cls("AXButton", "Done", { ...trip, task: "find a flight without stops, then book it" }),
+    ).toBe("ambiguous");
     expect(cls("AXButton", "Done", trip)).toBe("clear");
     expect(cls("AXButton", "Done", { ...trip, task: "find one. Do not book or pay." })).toBe(
       "clear",

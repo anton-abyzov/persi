@@ -2939,7 +2939,9 @@ function readReply(v: Rec, platform: LiveAgentPlatform): HelperReply | null {
           optional(
             v.opened,
             (x) =>
-              v.outcome === "done" &&
+              // Also while it is still starting: only this very app, seen later, shows it opened.
+              (v.outcome === "done" ||
+                (v.outcome === "stale_target" && v.reason === "still_opening")) &&
               isRecord(x) &&
               keys(x, ["bundleId", "pid"]) &&
               label(x.bundleId, 255) &&

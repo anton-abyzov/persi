@@ -361,7 +361,8 @@ enum LiveElements {
   /// second read can never describe one control while binding another (round 2, C2).
   static func focused(_ ax: AgentAX, _ application: AXUIElement,
                       admit: (AXUIElement) -> Bool = { _ in true }) -> (report: AgentFocused, element: AXUIElement)? {
-    guard let element = ax.element(application, kAXFocusedUIElementAttribute) ?? windowFocus(application, ax),
+    guard let element = ax.element(application, kAXFocusedUIElementAttribute).map({ listField(of: $0, ax) ?? $0 })
+            ?? windowFocus(application, ax),
           admit(element), let role = ax.string(element, kAXRoleAttribute) else { return nil }
     let readable = open(ax, element)
     // A focus nested inside a secure field is secure too, as `systemFocus` reads it; a focus
@@ -382,14 +383,60 @@ enum LiveElements {
 
   /// GarageBand says no element of its has the keyboard: its keys go to the window, which is where
   /// Blender's focus sits too. The window then stands for the focus, so a shortcut can be bound to
-  /// it, and it is never a text field, so typing stays refused. Only when the app itself says there
-  /// is none: a browser, or an app with a web engine inside, says the same with a field focused.
+  /// it, and it is never a text field, so typing stays refused. Only for an app where this was
+  /// measured: a browser, or an app with a web view inside, says the same with a field focused.
+  static let windowOnly: Set<String> = ["com.apple.garageband10"]
+
   static func windowFocus(_ application: AXUIElement, _ ax: AgentAX) -> AXUIElement? {
     guard case .absent = ax.read(application, kAXFocusedUIElementAttribute), let pid = AgentAX.pid(application),
-          let app = NSRunningApplication(processIdentifier: pid), !AgentWebAccess.hostsWeb(app),
+          windowOnly.contains(NSRunningApplication(processIdentifier: pid)?.bundleIdentifier ?? ""),
           let window = ax.element(application, kAXFocusedWindowAttribute),
           ax.string(window, kAXRoleAttribute) == kAXWindowRole as String else { return nil }
     return window
+  }
+
+  /// A field with a list of suggestions on a page: the browser names the marked suggestion as the
+  /// focus, while every key goes to the field. The field says which list is its own (`AXOwns`), so
+  /// it is that field and no other near it. Nil leaves the focus as it was read.
+  static func listField(of focus: AXUIElement, _ ax: AgentAX) -> AXUIElement? {
+    guard ax.string(focus, kAXRoleAttribute) == kAXStaticTextRole as String else { return nil }
+    return listField(of: focus, role: { ax.string($0, kAXRoleAttribute) },
+                     parent: { ax.element($0, kAXParentAttribute) },
+                     children: { ax.childrenIfKnown($0, limit: 60) ?? [] },
+                     lists: {
+                       guard ax.bool($0, kAXExpandedAttribute) == true else { return [] }
+                       return ax.value($0, "AXOwns") as? [AXUIElement] ?? []
+                     }, same: { CFEqual($0, $1) })
+  }
+
+  /// Climbs from the suggestion's list and searches each level for its field, nearest first. Pure.
+  static func listField<Node>(of focus: Node, role: (Node) -> String?, parent: (Node) -> Node?,
+                              children: (Node) -> [Node], lists: (Node) -> [Node], same: (Node, Node) -> Bool,
+                              nodes: Int = 400) -> Node? {
+    var path: [Node] = [focus]
+    var left = nodes
+    var inList = false
+    for _ in 0..<12 {
+      guard let above = parent(path[path.count - 1]), let kind = role(above) else { return nil }
+      path.append(above)
+      if kind == kAXListRole as String { inList = true }
+      if !inList { if path.count > 4 { return nil } else { continue } }
+      var queue = [above]
+      while !queue.isEmpty {
+        guard left > 0 else { return nil }
+        left -= 1
+        let node = queue.removeFirst()
+        let kind = role(node) ?? ""
+        if textRoles.contains(kind) {
+          if lists(node).contains(where: { owned in path.contains { same($0, owned) } }) { return node }
+          continue
+        }
+        // The level below was searched already.
+        queue += children(node).filter { child in !path.dropLast().contains { same($0, child) } }
+      }
+      if kind == "AXWebArea" || kind == kAXWindowRole as String { return nil }
+    }
+    return nil
   }
 
   /// The focus as `observe` reports it. A secure focus, or one inside a secure field, has no name.
@@ -737,7 +784,7 @@ enum LiveElements {
       }
       return windowFocus(AXUIElementCreateApplication(pid), ax)
     }
-    guard let element = ax.element(system, kAXFocusedUIElementAttribute) ?? standIn(),
+    guard let element = ax.element(system, kAXFocusedUIElementAttribute).map({ listField(of: $0, ax) ?? $0 }) ?? standIn(),
           let pid = AgentAX.pid(element),
           let role = ax.string(element, kAXRoleAttribute) else { return nil }
     let readable = insideSecure(element, ax) ? nil : open(ax, element)

@@ -126,6 +126,10 @@ export interface SafetyContext {
    * also lists the elements along its path here.
    */
   readonly area?: readonly SafetyTarget[];
+  /** The named controls close to the target on screen: what box a "Done" sits in. */
+  readonly nearby?: readonly SafetyTarget[];
+  /** Blender was seen to start a move, and nothing but keys that steer it ran since. */
+  readonly moving?: boolean;
   /** The front window's title, untrusted. */
   readonly windowTitle?: string;
   /** The front window in frame pixels (`FrontWindow.frame`), when the helper sent it. */
@@ -1151,7 +1155,7 @@ function namesAct(name: string): boolean {
 }
 
 /** What the request and the step happen in: the request words, the front app and the focus. */
-type Asked = Pick<SafetyContext, "task" | "app" | "focused" | "windowTitle">;
+type Asked = Pick<SafetyContext, "task" | "app" | "focused" | "windowTitle" | "nearby">;
 
 /**
  * What the person's own request words ask for, read for the routine kinds only. Never screen
@@ -1347,9 +1351,17 @@ function namedCategories(element: SafetyTarget | null, ask: Asked): Category[] {
   return tabTitle(element, ask.app) ? hits.filter((hit) => hit !== "send") : hits;
 }
 
+/** The steppers of a passenger or room picker: "Add adult", "Remove child aged 2 to 11". */
+const COUNTS_PEOPLE =
+  /^(?:add|remove|increase|decrease|plus|minus)\b.*\b(?:adults?|child(?:ren)?|infants?|seniors?|guests?|rooms?|passengers?|travell?ers?)\b/;
+/** A page past the search: its "Done" may be the last step of a booking. */
+const PAST_THE_SEARCH =
+  /\b(?:confirm\w*|reserv\w*|book(?:ing|ed)?|review|summary|complete|details|checkout|order)\b/;
+
 /**
- * "Done" in the box where a trip's passengers, rooms or dates are picked, in a browser. Never on a
- * page about paying, nor when the request asks to book or buy.
+ * "Done" in the box where a trip's passengers or rooms are counted, in a browser: the box's own
+ * steppers are beside it. Never on a page past the search or about paying, nor when the request
+ * asks to book or buy.
  */
 const closesTripBox = (element: SafetyTarget | null, ask: Asked) => {
   const title = foldLabel(ask.windowTitle ?? "");
@@ -1359,6 +1371,10 @@ const closesTripBox = (element: SafetyTarget | null, ask: Asked) => {
     isBrowserApp(ask.app.bundleId) &&
     PICKS_A_TRIP.test(title) &&
     !SENSITIVE_PAGE.test(title) &&
+    !PAST_THE_SEARCH.test(title) &&
+    (ask.nearby ?? []).filter(
+      (near) => near.role === "AXButton" && COUNTS_PEOPLE.test(lower(nameOf(near))),
+    ).length >= 2 &&
     !/\b(?:pay\w*|buy\w*|purchas\w*|book\w*|reserv\w*|order\w*)\b/.test(wishes(ask.task)) &&
     keptTaskCategory({ ...ask, task: wishes(ask.task) }) === null
   );
@@ -1620,13 +1636,16 @@ export function typedAfterPress(soFar: string, keys: readonly string[]): string 
   return char === null ? soFar : soFar + char;
 }
 
+const isBlender = (ctx: SafetyContext) =>
+  lower(ctx.app.bundleId) === "org.blenderfoundation.blender";
+
 /**
- * Blender draws its own controls, so its main window is all that ever has the keyboard. Return and
- * Space there end a move or run the item under the pointer. Its file window has another title, and
- * a request about files or quitting still asks, as those questions are drawn in the same window.
+ * Blender draws its own controls, so its main window is all that ever has the keyboard. Its file
+ * window has another title, and a request about files, quitting or deleting still asks, as those
+ * questions are drawn in the same window.
  */
 const blenderCanvas = (ctx: SafetyContext) =>
-  lower(ctx.app.bundleId) === "org.blenderfoundation.blender" &&
+  isBlender(ctx) &&
   ctx.focused?.role === "AXWindow" &&
   /(?:^|\s)Blender \d[\d.]*$/.test((ctx.windowTitle ?? "").trim()) &&
   !/\b(?:sav\w*|overwrit\w*|replac\w*|export\w*|quit\w*|exit\w*|revert\w*|clos\w* (?:the |this )?(?:blender|app|file|scene|window|project))\b/.test(
@@ -1646,16 +1665,33 @@ const bareGrid = (element: SafetyTarget) =>
   (element.role !== "AXScrollArea" || !nameOf(element));
 
 const CELL_KEY = /^(?:shift\+)?(?:tab|return|enter)$|^(?:up|down|left|right)$/;
-const BLENDER_KEY = /^(?:[grsxyz\d.-]|minus|period)$/;
 
 /**
- * Keys that belong to one flow with the step after them and show little by themselves: moving to
- * the next cell of a sheet, or starting and steering a move in Blender. They commit nothing.
+ * What a step is part of. `choose`: it picks where the text after it goes, a click on a cell of a
+ * sheet or Select All in a text field, and may show nothing when that is chosen already. `cell`: a key that moves to
+ * another one. The rest are one move in Blender: `start` begins it, `steer` sets its axis or distance and shows little by itself, `end`
+ * keeps or drops it. X deletes and Return may confirm a question when no move is running, so
+ * `steer` and `end` need a move that was seen to start (`moving`).
  */
-export function flowKey(command: AgentCommand, ctx: SafetyContext): boolean {
-  if (command.verb !== "press" || command.then !== undefined) return false;
+export type KeyFlow = "choose" | "cell" | "start" | "steer" | "end";
+
+export function keyFlow(command: AgentCommand, ctx: SafetyContext): KeyFlow | null {
+  if (command.verb === "click")
+    return command.button === "left" &&
+      command.count === 1 &&
+      inCells(ctx) &&
+      [ctx.target, ...(ctx.reachable ?? [])].every((under) => !under || bareGrid(under))
+      ? "choose"
+      : null;
+  if (command.verb !== "press" || command.then !== undefined) return null;
   const chord = command.keys.join("+");
-  return (inCells(ctx) && CELL_KEY.test(chord)) || (BLENDER_KEY.test(chord) && blenderCanvas(ctx));
+  if (inCells(ctx)) return CELL_KEY.test(chord) ? "cell" : null;
+  if (chord === "cmd+a" && ctx.focused?.isTextField === true) return "choose";
+  if (!blenderCanvas(ctx)) return null;
+  if (/^[grs]$/.test(chord)) return "start";
+  if (ctx.moving !== true) return null;
+  if (/^(?:[xyz\d.-]|minus|period)$/.test(chord)) return "steer";
+  return /^(?:return|enter|escape)$/.test(chord) ? "end" : null;
 }
 
 /** "Press <chord>", with the control the keys land on when it is known (M3). */
@@ -1700,12 +1736,21 @@ function pressConfirm(keys: readonly string[], ctx: SafetyContext): Confirm | nu
       // Return submits the field and types nothing into it.
       ...(producesText(keys) ? passwordNote(credential) : {}),
     };
-  if (has("delete") || has("backspace")) {
-    if (!focused?.isTextField)
-      return { reason: "deletes the selection", text: keyText(chord, ctx) };
+  const flow = keyFlow({ verb: "press", keys: [...keys] }, ctx);
+  // A sheet's grid takes typed text, but it says the same with cells chosen as with one open.
+  const inText = focused?.isTextField === true && !inCells(ctx);
+  if (
+    has("delete") ||
+    has("backspace") ||
+    (chord === "x" && isBlender(ctx) && !focused && flow === null)
+  ) {
+    if (!inText) return { reason: "deletes the selection", text: keyText(chord, ctx) };
     return null;
   }
-  if (isPaste(keys) && !focused?.isTextField)
+  // GarageBand names no focus, so its window stands in: a letter may land in a field nobody saw.
+  if (ctx.focused?.role === "AXWindow" && app === "com.apple.garageband10" && producesText(keys))
+    return { reason: "types with unknown focus", text: keyText(chord, ctx) };
+  if (isPaste(keys) && !inText)
     return { reason: "pastes outside a text field", text: keyText(chord, ctx) };
   if (chord === "cmd+shift+d") {
     const hit =
@@ -1715,9 +1760,8 @@ function pressConfirm(keys: readonly string[], ctx: SafetyContext): Confirm | nu
   const submitKey = has("return") || has("enter");
   const space = has("space") && !has("cmd") && !has("ctrl") && !has("alt");
   if (!submitKey && !space) return null;
-  // Return in a cell of a sheet ends the entry and moves down.
-  if (submitKey && inCells(ctx) && CELL_KEY.test(chord)) return null;
-  if (keys.length === 1 && blenderCanvas(ctx)) return null;
+  // Return in a cell ends the entry and moves down. In a running Blender move it keeps the move.
+  if (submitKey && flow !== null) return null;
   const key = submitKey ? "Return" : "Space";
   const hit = elementCategory(control, ctx);
   if (canSubmit(control) || (focused && !focused.isTextField)) {
@@ -2738,15 +2782,10 @@ export function stepClass(
   const ctx = onPlatform(given, platform);
   const focused = ctx.focused;
   if (
-    flowKey(command, ctx) ||
-    // Choosing a cell.
-    (command.verb === "click" &&
-      command.button === "left" &&
-      inCells(ctx) &&
-      [ctx.target, ...(ctx.reachable ?? [])].every((under) => !under || bareGrid(under))) ||
+    keyFlow(command, ctx) !== null ||
     (command.verb === "press" &&
       command.then === undefined &&
-      /^(?:return|enter|escape)$/.test(command.keys.join("+")) &&
+      command.keys.join("+") === "escape" &&
       blenderCanvas(ctx))
   )
     return "clear";

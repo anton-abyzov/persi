@@ -1750,7 +1750,9 @@ enum AgentMessages {
         && J.optional(v["focusedTarget"], { J.bool($0) == true && v["outcome"] as? String == "done" })
         && J.optional(v["opened"], { raw in
           guard let app = raw as? AgentJSONObject else { return false }
-          return v["outcome"] as? String == "done" && J.keys(app, ["bundleId", "pid"])
+          let outcome = v["outcome"] as? String
+          return (outcome == "done" || (outcome == "stale_target" && v["reason"] as? String == "still_opening"))
+            && J.keys(app, ["bundleId", "pid"])
             && J.label(app["bundleId"], 255) != nil && J.int(app["pid"], 1, AgentWire.maxID) != nil
         })
         && J.optional(v["postT"], { J.num($0, 0, AgentWire.maxT) != nil })
@@ -2908,6 +2910,25 @@ enum AgentRules {
 
   /// A confirmation pill stays up only while the app it was asked for stays in front.
   static func confirmSurvives(activated: pid_t, observed: pid_t) -> Bool { activated == observed }
+
+  /// Keys that choose another cell of a sheet.
+  static func movesCell(_ keys: [String]) -> Bool {
+    let main = keys.filter { $0 != "shift" }
+    guard main.count == 1, keys.count <= 2 else { return false }
+    return ["tab", "return", "enter"].contains(main[0])
+      || (keys.count == 1 && ["up", "down", "left", "right"].contains(main[0]))
+  }
+
+  /// Whether a window belongs to macOS itself asking or telling the person something: an alert, a
+  /// permission question or a password prompt. It lies over every app and is never Jarvis's to press.
+  static func systemMessage(bundle: String?) -> Bool {
+    ["com.apple.coreservices.uiagent", "com.apple.UserNotificationCenter", "com.apple.SecurityAgent"]
+      .contains(bundle ?? "")
+  }
+
+  static func systemMessage(_ pid: pid_t?) -> Bool {
+    systemMessage(bundle: pid.flatMap { NSRunningApplication(processIdentifier: $0)?.bundleIdentifier })
+  }
 
   /// A pointer act at a pixel where no element was listed: only inside the observed app and
   /// window, and a click never onto a control or pressable element nobody judged.
@@ -5733,14 +5754,26 @@ final class AgentController {
         // Short focus observations deliberately have no element list.
         textArea = focus.flatMap { AgentAX(budget: 0.1).frame($0.element) }
           .map { LiveElements.pixels($0, map: observation.map) }
+      // Another cell: its outline moves inside the grid, and nothing else shows it.
+      case .press(let keys, nil) where AgentRules.movesCell(keys) && focus.map({
+        LiveElements.takesCells(bundle: observation.bundleID, role: $0.role)
+      }) == true:
+        textArea = focus.flatMap { AgentAX(budget: 0.1).frame($0.element) }
+          .map { LiveElements.pixels($0, map: observation.map) }
       default: textArea = nil
       }
       let typing = command.verb == "type" || command.verb == "typeElement"
+      let inGrid = focus.map { LiveElements.takesCells(bundle: observation.bundleID, role: $0.role) } == true
+        && command.verb != "typeElement"
       let control = acted.flatMap { observation.element($0)?.pixels }
         ?? command.point.map { CGRect(x: $0.x - 16, y: $0.y - 16, width: 32, height: 32) }
       // An approved step needs more than a few pixels beside its button.
       if !typing, held == nil, let control {
-        capture.watchGuide(GuidePatch.beside(control), columns: GuidePatch.besideColumns)
+        capture.watchGuide(GuidePatch.beside(control), columns: GuidePatch.besideColumns, beside: control)
+      } else if inGrid, textArea != nil {
+        capture.watchGuide(textArea, localOnly: true,
+                           columns: typing ? GuidePatch.besideColumns : GuidePatch.outlineColumns,
+                           limit: GuidePatch.gridLimit)
       } else {
         capture.watchGuide(textArea, localOnly: typing)
       }
@@ -5780,7 +5813,7 @@ final class AgentController {
         if let posted = times.posted { body["postT"] = (posted * 10_000).rounded() / 10 }
         if let effect = times.effect { body["effectT"] = (effect * 10_000).rounded() / 10 }
         if times.focusedTarget && outcome == "done" { body["focusedTarget"] = true }
-        if let app = times.opened, outcome == "done" {
+        if let app = times.opened, outcome == "done" || reason == "still_opening" {
           body["opened"] = ["bundleId": app.bundleID, "pid": Int(app.pid)]
         }
         if let acked = times.acked { body["ackT"] = (acked * 10_000).rounded() / 10 }

@@ -1444,6 +1444,7 @@ final class LiveInput {
       return ("refused", AgentRules.heldInput)
     }
     guard let hit = LiveElements.hit(at: point, ax), let pid = AgentAX.pid(hit) else { return ("stale_target", "no_hit") }
+    if AgentRules.systemMessage(pid) { return ("stale_target", "system_message") }
     if !permitsHit(pid) { return ("refused", "other_app") }
     if host(pid) { return ("refused", "persi_target") }
     if hold.holder != nil && hold.blocks(pid) { return ("refused", AgentRules.heldInput) }
@@ -1568,6 +1569,7 @@ final class LiveInput {
       }
       if let reason = pointHold() { return ("refused", reason) }
       guard let hit = LiveElements.hit(at: centre, ax) else { return ("stale_target", "no_hit") }
+      if AgentRules.systemMessage(AgentAX.pid(hit)) { return ("stale_target", "system_message") }
       let pressing: Bool
       if case .pressElement = command { pressing = true } else { pressing = false }
       guard LiveElements.covers(hit, target: element.element, ax, click: pressing) else {
@@ -1602,6 +1604,7 @@ final class LiveInput {
         if let reason = pointHold() { return ("refused", reason) }
         let check = AgentAX(budget: 0.4 * self.patience)
         guard let now = LiveElements.hit(at: centre, check) else { return ("stale_target", "no_hit") }
+        if AgentRules.systemMessage(AgentAX.pid(now)) { return ("stale_target", "system_message") }
         guard self.permitsHit(AgentAX.pid(now)) else { return ("refused", "other_app") }
         let chain = LiveElements.hitChain(now, target: element.element, check)
         if let reason = AgentRules.elementClickPath(chain, targetName: element.name, directPress: delivery == .axPress) {
@@ -2182,10 +2185,11 @@ final class LiveInput {
     guard answered else { return ("stale_target", "still_opening") }
     guard let pid = opened(), pid > 0, let id = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier,
           AgentJSON.label(id, 255) != nil else { return ("unknown_effect", nil) }
+    // Named even when it is not in front in time: then only this app, seen later, shows it opened.
+    locked { times.opened = (id, pid) }
     guard waits(Self.actSeconds, token, { NSWorkspace.shared.frontmostApplication?.processIdentifier == pid }) else {
       return live(token) ? ("stale_target", "still_opening") : stopped(token)
     }
-    locked { times.opened = (id, pid) }
     return ("done", nil)
   }
 
@@ -2691,16 +2695,30 @@ final class LiveInput {
     return false
   }
 
+  /// How long the next write may wait for its answer, or nil when the act's time is over.
+  static func writeSeconds(started: TimeInterval, now: TimeInterval) -> TimeInterval? {
+    let left = started + actSeconds - now
+    return left < 0.2 ? nil : min(1, left)
+  }
+
   /// Reads stay on the short system-wide timeout; an action waits up to 1 s for the app to finish.
   private func dispatchAX(_ token: Int, _ target: AXUIElement, _ live: (Int) -> Bool,
                           _ work: [() -> AXError]) -> (String, String?) {
-    _ = AXUIElementSetMessagingTimeout(target, 1)
     defer { _ = AXUIElementSetMessagingTimeout(target, 0) }
     var sent = now
+    var late = false
     let result = Self.steps(work, live: live, claim: {
+      // The desktop gives up on an answer after 10 s, so no write starts or lasts past the act's
+      // own time, however many windows and steps it has.
+      guard let left = Self.writeSeconds(started: started, now: now) else {
+        late = true
+        return false
+      }
+      _ = AXUIElementSetMessagingTimeout(target, Float(left))
       sent = now
       return claim(token)
     }, handled: { caughtUp(token, target, sent: sent) })
+    if late { return attempted ? ("unknown_effect", "act_deadline") : ("stale_target", "act_deadline") }
     if result.outcome == "stopped" {
       // Stopped after a step went: the app may have acted (focus moved, secure input started).
       return result.posted ? ("unknown_effect", "changed_between_steps") : stopped(token)

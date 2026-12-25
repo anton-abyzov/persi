@@ -682,20 +682,28 @@ struct AgentFrame {
   }
 }
 
-/// Only the last Guide mark gets a detailed comparison. Keep a small
+/// Only the last Guide mark or acted area gets a detailed comparison. Keep a small
 /// grayscale patch, never a second full-resolution screen or a disk image.
 struct GuidePatch {
   let pixels: [UInt8]
   let width: Int
 
-  init?(_ image: CGImage, _ rect: CGRect) {
+  /// `without`: a part that never counts, such as a button that lights up while it is pressed.
+  init?(_ image: CGImage, _ rect: CGRect, limit: Int = GuidePatch.limit, without: CGRect? = nil) {
     let clip = rect.intersection(CGRect(x: 0, y: 0, width: image.width, height: image.height)).integral
     guard !clip.isNull, !clip.isEmpty, let part = image.cropping(to: clip) else { return nil }
-    let width = min(part.width, 128), height = min(part.height, 128)
+    let width = min(part.width, limit), height = min(part.height, limit)
     guard let ctx = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
                               bytesPerRow: width, space: CGColorSpaceCreateDeviceGray(),
                               bitmapInfo: CGImageAlphaInfo.none.rawValue), let data = ctx.data else { return nil }
     ctx.draw(part, in: CGRect(x: 0, y: 0, width: width, height: height))
+    if let without {
+      let sx = CGFloat(width) / clip.width, sy = CGFloat(height) / clip.height
+      ctx.setFillColor(gray: 0, alpha: 1)
+      // The context counts rows from the bottom.
+      ctx.fill(CGRect(x: (without.minX - clip.minX) * sx, y: (clip.maxY - without.maxY) * sy,
+                      width: without.width * sx, height: without.height * sy).integral)
+    }
     pixels = Array(UnsafeBufferPointer(start: data.assumingMemoryBound(to: UInt8.self), count: width * height))
     self.width = width
   }
@@ -720,8 +728,14 @@ struct GuidePatch {
     return control.insetBy(dx: -min(48, (128 - control.width) / 2), dy: -min(16, (128 - control.height) / 2))
   }
 
+  static let limit = 128
+  /// A sheet's whole grid, fine enough for the digits in one cell.
+  static let gridLimit = 640
   /// A caret in a field beside the control is at most this wide less one.
   static let besideColumns = 4
+  /// Moving to another cell redraws an outline this wide at least; the last letter of what was
+  /// typed just before does not.
+  static let outlineColumns = 24
 }
 
 /// The newest frame and recent luma grids, in memory only. A frame that arrives while capture is
@@ -741,20 +755,27 @@ struct FrameStore {
   private var guideArea: CGRect?
   private var localOnly = false
   private var columns = 1
+  private var limit = GuidePatch.limit
+  /// Set for a watch beside a control: the control itself, which never counts there.
+  private var control: CGRect?
   private var patches: [(t: Double, patch: GuidePatch)] = []
 
-  mutating func watch(_ area: CGRect?, localOnly: Bool = false, columns: Int = 1) {
+  mutating func watch(_ area: CGRect?, localOnly: Bool = false, columns: Int = 1, limit: Int = GuidePatch.limit,
+                      beside control: CGRect? = nil) {
     self.localOnly = localOnly
     self.columns = columns
+    self.limit = limit
+    self.control = control
     guideArea = area
     patches.removeAll()
     if let newest { sample(newest) }
   }
 
   private mutating func sample(_ frame: AgentFrame) {
-    guard let guideArea, let patch = GuidePatch(frame.image, guideArea) else { return }
+    guard let guideArea, let patch = GuidePatch(frame.image, guideArea, limit: limit, without: control) else { return }
     patches.append((frame.t, patch))
-    if patches.count > 600 { patches.removeFirst() }
+    // The first one is what the rest compare with, so it stays. Large ones are kept briefly.
+    if patches.count > (limit > GuidePatch.limit ? 90 : 600) { patches.remove(at: 1) }
   }
 
   /// What a change wait may say. `lost`: the frames it compares with were dropped, so it knows
@@ -817,7 +838,7 @@ struct FrameStore {
   func change(after: Double, epoch started: Int, region: (rect: CGRect, width: Int, height: Int)? = nil,
               nowMs: Double = .infinity) -> Change {
     guard started == epoch, let base = recent.last(where: { $0.t <= after }) else { return .lost }
-    let beside = columns > 1
+    let beside = control != nil
     if !beside, let prior = patches.last(where: { $0.t <= after }),
        let t = patches.first(where: { $0.t > after && $0.patch.changed(from: prior.patch, columns: columns) })?.t {
       return .atTarget(t)
@@ -841,11 +862,14 @@ struct FrameStore {
     if beside, let prior = patches.last(where: { $0.t <= after }),
        let t = patches.first(where: { $0.t > after && $0.patch.changed(from: prior.patch, columns: columns) })?.t,
        nowMs >= t + Self.besideMs {
-      // A spinner or a running clock there keeps moving by itself: that is no sign of the step.
-      let settled = patches.first { $0.t >= t + Self.besideMs / 2 }
-      if let settled, patches.contains(where: { $0.t > settled.t && $0.patch.changed(from: settled.patch) }) {
-        return .pending
-      }
+      // It counts only when it stays. A flash is gone again half way, and a spinner or a running
+      // clock keeps moving by itself. A still screen sends no pictures: then the newest one,
+      // confirmed as still current, is what the screen shows.
+      let half = t + Self.besideMs / 2
+      guard let newest, newest.t >= half, let settled = patches.last(where: { $0.t <= half }),
+            settled.patch.changed(from: prior.patch, columns: columns),
+            !patches.contains(where: { $0.t > settled.t && $0.patch.changed(from: settled.patch) })
+      else { return .pending }
       return .atTarget(t)
     }
     return .pending
@@ -1954,7 +1978,7 @@ final class LiveCapture: NSObject, SCStreamOutput, SCStreamDelegate {
       // up the learner's wait. Compare from the click or key, never before it.
       let action = waiter.actionTime?()
       let change = snapshot.change(after: max(waiter.after, action ?? waiter.after), epoch: waiter.epoch,
-                                   region: waiter.region, nowMs: time >= waiter.deadline ? .infinity : stamp)
+                                   region: waiter.region, nowMs: stamp)
       let answer = { (value: FrameStore.Change) in answers.append { waiter.done(value, stamp) } }
       if waiter.actionTime != nil && action == nil && change != .lost {
         if time >= waiter.deadline { answer(.pending); return false }
@@ -1974,9 +1998,10 @@ final class LiveCapture: NSObject, SCStreamOutput, SCStreamDelegate {
     }
   }
 
-  func watchGuide(_ area: CGRect?, localOnly: Bool = false, columns: Int = 1) {
+  func watchGuide(_ area: CGRect?, localOnly: Bool = false, columns: Int = 1, limit: Int = GuidePatch.limit,
+                  beside control: CGRect? = nil) {
     lock.lock()
-    store.watch(area, localOnly: localOnly, columns: columns)
+    store.watch(area, localOnly: localOnly, columns: columns, limit: limit, beside: control)
     lock.unlock()
   }
 

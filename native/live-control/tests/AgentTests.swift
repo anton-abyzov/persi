@@ -2000,16 +2000,47 @@ struct AgentTests {
            "a digit beside the control is a change and a caret is not")
     // Beside a control: a change that stays is a sign once nothing larger came, a blinking one never.
     let spot = CGRect(x: 280, y: 180, width: 60, height: 60)
+    let button = CGRect(x: 281, y: 181, width: 8, height: 8)
     for (second, expected) in [(lit, FrameStore.Change.atTarget(1100)), (dark, .pending)] {
       var near = FrameStore()
       near.add(AgentFrame(image: dark, t: 1000, map: tiny), grid: grid(10), admitted: true, epoch: 0)
-      near.watch(spot, columns: GuidePatch.besideColumns)
+      near.watch(spot, columns: GuidePatch.besideColumns, beside: button)
       near.add(AgentFrame(image: lit, t: 1100, map: tiny), grid: grid(10), admitted: true, epoch: 0)
       expect(near.change(after: 1050, epoch: 0, nowMs: 1200) == .pending, "a small change beside a control waits for a larger one")
       near.add(AgentFrame(image: lit, t: 1450, map: tiny), grid: grid(10), admitted: true, epoch: 0)
       near.add(AgentFrame(image: second, t: 1600, map: tiny), grid: grid(10), admitted: true, epoch: 0)
       expect(near.change(after: 1050, epoch: 0, nowMs: 1750) == expected, "a mark beside a control counts only when it stays")
     }
+    // A press highlight that is gone at once, and a change nobody saw a later picture of.
+    for (after, late) in [([1200.0, 1450, 1600], dark), ([], dark)] {
+      var flash = FrameStore()
+      flash.add(AgentFrame(image: dark, t: 1000, map: tiny), grid: grid(10), admitted: true, epoch: 0)
+      flash.watch(spot, columns: GuidePatch.besideColumns, beside: button)
+      flash.add(AgentFrame(image: lit, t: 1100, map: tiny), grid: grid(10), admitted: true, epoch: 0)
+      for t in after { flash.add(AgentFrame(image: late, t: t, map: tiny), grid: grid(10), admitted: true, epoch: 0) }
+      expect(flash.change(after: 1050, epoch: 0, nowMs: 1800) == .pending, "a flash beside a control proves nothing")
+    }
+    var pressed = FrameStore()
+    pressed.add(AgentFrame(image: dark, t: 1000, map: tiny), grid: grid(10), admitted: true, epoch: 0)
+    pressed.watch(spot, columns: GuidePatch.besideColumns, beside: spot)
+    for t in [1100.0, 1450, 1600] {
+      pressed.add(AgentFrame(image: lit, t: t, map: tiny), grid: grid(10), admitted: true, epoch: 0)
+    }
+    expect(pressed.change(after: 1050, epoch: 0, nowMs: 1800) == .pending, "the control's own look is no sign beside it")
+    expect(["tab", "return", "down"].allSatisfy { AgentRules.movesCell([$0]) } && AgentRules.movesCell(["shift", "tab"])
+      && !AgentRules.movesCell(["cmd", "return"]) && !AgentRules.movesCell(["delete"]), "the keys that choose another cell")
+    expect(AgentRules.systemMessage(bundle: "com.apple.coreservices.uiagent")
+      && !AgentRules.systemMessage(bundle: "com.apple.finder") && !AgentRules.systemMessage(bundle: nil), "a message of macOS itself")
+    expect(LiveElements.windowOnly == ["com.apple.garageband10"], "a window stands in for the focus only where it was measured")
+    // A page's field and its suggestions: 1 page, 2 field, 3 list, 4 suggestion, 5 another field.
+    let above = [2: 1, 3: 1, 4: 3, 5: 1], kinds = [1: "AXWebArea", 2: "AXComboBox", 3: "AXList", 4: "AXStaticText", 5: "AXTextField"]
+    let owner = { (lists: [Int: [Int]], from: Int) in
+      LiveElements.listField(of: from, role: { kinds[$0] }, parent: { above[$0] },
+                             children: { node in above.filter { $0.value == node }.keys.sorted() },
+                             lists: { lists[$0] ?? [] }, same: ==)
+    }
+    expect(owner([2: [3]], 4) == 2 && owner([5: [3]], 4) == 5, "a marked suggestion stands for the field that owns its list")
+    expect(owner([:], 4) == nil && owner([2: [5]], 4) == nil, "a list no field owns changes no focus")
     expect(LiveElements.takesCells(bundle: "com.apple.Numbers", role: "AXScrollArea")
       && !LiveElements.takesCells(bundle: "com.apple.Numbers", role: "AXButton")
       && !LiveElements.takesCells(bundle: "com.apple.finder", role: "AXScrollArea"), "only a sheet's grid takes typed text")
@@ -4433,6 +4464,9 @@ struct AgentTests {
            "a failed later step is uncertain")
     expect(LiveInput.steps([{ .success }, { .success }], live: { _ in true }) == ("done", true), "both steps")
     // A press on Create in a cold app: it opens the document and answers seconds later.
+    expect(LiveInput.writeSeconds(started: 10, now: 10.5) == 1
+      && LiveInput.writeSeconds(started: 10, now: 10 + LiveInput.actSeconds - 0.5) == 0.5
+      && LiveInput.writeSeconds(started: 10, now: 10 + LiveInput.actSeconds) == nil, "no write lasts past the act's own time")
     var waits = 0
     expect(LiveInput.steps([{ .cannotComplete }], live: { _ in true }, handled: { waits += 1; return true }) == ("done", true)
       && LiveInput.steps([{ .cannotComplete }], live: { _ in true }, handled: { waits += 1; return false }) == ("unknown_effect", true)
