@@ -274,9 +274,17 @@ describe("startup connection grace", () => {
       stateAtom: () => state,
       serverConfigValueAtom: () => Atom.make<ServerConfig | null>(null),
     });
+    const factsAtom = createEnvironmentFactsAtoms({
+      catalogValueAtom: catalog,
+      presentationAtom: atoms.presentationAtom,
+      serverConfigValueAtom: () => Atom.make<ServerConfig | null>(null),
+    }).factsAtom(FIRST);
     const registry = AtomRegistry.make();
     const presentation = atoms.presentationAtom(FIRST);
-    const stop = registry.subscribe(presentation, () => {});
+    const stops = [
+      registry.subscribe(presentation, () => {}),
+      registry.subscribe(factsAtom, () => {}),
+    ];
     const phase = () => registry.get(presentation)?.connection;
     const setState = (next: Partial<SupervisorConnectionState>) =>
       registry.set(state, AsyncResult.success({ ...AVAILABLE_CONNECTION_STATE, ...next }));
@@ -286,9 +294,10 @@ describe("startup connection grace", () => {
       catalog,
       registry,
       phase,
+      facts: () => registry.get(factsAtom),
       setState,
       dispose: () => {
-        stop();
+        stops.forEach((stop) => stop());
         registry.dispose();
       },
     };
@@ -367,13 +376,16 @@ describe("startup connection grace", () => {
       expect(during).toMatchObject({ phase: "reconnecting", lostAt, cause: "not-answering" });
       expect(machineReach(during!, Date.now()).state).toBe("reconnecting");
 
+      const facts = h.facts();
       vi.advanceTimersByTime(RECONNECT_GRACE_MS - 1);
       expect(h.phase()).toBe(during);
+      expect(h.facts()).toBe(facts);
       vi.advanceTimersByTime(1);
       // Nothing in the connection changed; readers are told to judge it again.
       const after = h.phase();
       expect(after).not.toBe(during);
       expect(after).toEqual(during);
+      expect(h.facts()).not.toBe(facts);
       expect(machineReach(after!, Date.now()).state).toBe("not-answering");
 
       // Past the grace there is nothing left to wait for.
