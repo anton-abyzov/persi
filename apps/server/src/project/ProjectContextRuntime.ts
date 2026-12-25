@@ -113,8 +113,16 @@ export function withProjectContext(
               );
       const lead = joined(prepared?.text ?? "", missingFolder, note);
       // Codex continues a cut-off turn with no input text, so the note goes beside it.
+      // A typed slash command must stay the first thing in the message to run as one.
+      const slashCommand =
+        !nativeCommand &&
+        /^\/[a-z]/iu.test(input.message.text.trim()) &&
+        (prepared?.text ?? "") === "" &&
+        note === "";
       const besideInput =
-        missingFolder !== "" && !compact && nativeOnly && session.driver === "codex";
+        missingFolder !== "" &&
+        !compact &&
+        ((nativeOnly && session.driver === "codex") || slashCommand);
       const contextInput: ProviderAdapterV2TurnInput = {
         ...input,
         projectContext: {

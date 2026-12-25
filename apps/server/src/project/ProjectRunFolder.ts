@@ -109,7 +109,11 @@ const walkAbsent = async (start: string, hops: number): Promise<Walked> => {
         } catch (cause) {
           return { kind: "unreadable", code: errorCode(cause) };
         }
-        const linkTarget = NodePath.resolve(NodePath.dirname(current), raw);
+        // Against the link's real folder, as the system resolves it.
+        const linkFolder = await NodeFSP.realpath(NodePath.dirname(current)).catch(() =>
+          NodePath.dirname(current),
+        );
+        const linkTarget = NodePath.resolve(linkFolder, raw);
         if (hops >= MAX_LINK_HOPS) return { kind: "unreadable", code: "ELOOP" };
         const beyond = await walkAbsent(linkTarget, hops + 1);
         if (beyond.kind === "unreadable") return beyond;

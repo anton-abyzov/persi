@@ -39,7 +39,7 @@ import {
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ServerConfig from "../config.ts";
 import { ensureProjectRuntimeRoot } from "../project/ProjectRuntimeRoot.ts";
-import { inspectProjectFolder, resolveRunFolder, type RunFolder } from "../project/ProjectRunFolder.ts";
+import { resolveRunFolder, type RunFolder } from "../project/ProjectRunFolder.ts";
 import {
   conversationIsNarrow,
   projectKeepsConversationsNarrow,
@@ -378,11 +378,19 @@ export const layerFromProjectStore: Layer.Layer<
         const narrowWritableRoot =
           !narrow || narrowProjectRoot === null || missingProjectFolder !== undefined
             ? cwd
-            : localProject === null && Option.isSome(serverConfig)
-              ? (yield* Effect.promise(() => inspectProjectFolder(narrowProjectRoot))).kind ===
-                "absent"
-                ? cwd
-                : narrowProjectRoot
+            : localProject === null && Option.isSome(serverConfig) && coordinatorProject
+              ? // The assistant's app folder, never the bound checkout: a missing project
+                // folder must not widen the boundary to a repository (1687 AC-05).
+                yield* Effect.tryPromise({
+                  try: () =>
+                    resolveRunFolder(serverConfig.value.baseDir, {
+                      id: coordinatorProject.projectId,
+                      workspaceRoot: narrowProjectRoot,
+                    }),
+                  catch: (cause) => resolveError(String(cause)),
+                }).pipe(
+                  Effect.map((folder) => folder.missingProjectFolder?.runFolder ?? narrowProjectRoot),
+                )
               : narrowProjectRoot;
         return ProviderAdapterV2RuntimePolicy.make({
           ...(repositoryGitHub === undefined ? {} : { repositoryGitHub }),

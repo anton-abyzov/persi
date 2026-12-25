@@ -573,7 +573,10 @@ export const make = Effect.gen(function* () {
       fact.reason === "deleted" &&
       fact.volume === undefined &&
       fact.firstMissing !== undefined &&
-      path.resolve(fact.firstMissing) === folder
+      path.resolve(fact.firstMissing) === folder &&
+      // An unmounted drive can leave its mount point behind as an empty folder: a clone
+      // there would be hidden when the drive returns.
+      !/^\/(?:Volumes|mnt|media|run\/media)(?:\/|$)/u.test(folder)
     ) {
       // A saved checkout path is canonical; the project folder may be spelled through a link.
       const parent = yield* fs

@@ -1406,6 +1406,17 @@ function modeChangeCeiling(
     : origin?.carried;
 }
 
+/**
+ * The error items the breaker may pass over as folder failures. Only for a thread in its
+ * project's folder, which runs in the app folder meanwhile; a thread whose own worktree
+ * is gone fails the same way every time, so its failures count.
+ */
+const breakerFolderItems = (projection: {
+  readonly thread: { readonly worktreePath: string | null };
+  readonly turnItems: ReadonlyArray<OrchestrationV2TurnItem>;
+}): ReadonlyArray<OrchestrationV2TurnItem> =>
+  projection.thread.worktreePath === null ? projection.turnItems : [];
+
 const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(function* () {
   const deferredResolutionEnabled = yield* DeferredResolutionActivation;
   const lifecycleEvidenceRequired = yield* LifecycleEvidenceActivation;
@@ -2220,7 +2231,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ),
           projection.runs,
           projection.messages,
-          projection.turnItems,
+          breakerFolderItems(projection),
         ) !== null;
       if (
         breakerHolds ||
@@ -6259,7 +6270,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         !gatewayRetry && isBreakerGuardedRun(command),
         projection.runs,
         projection.messages,
-        projection.turnItems,
+        breakerFolderItems(projection),
       );
       if (breakerRefusal !== null) {
         return yield* new OrchestratorDispatchError({

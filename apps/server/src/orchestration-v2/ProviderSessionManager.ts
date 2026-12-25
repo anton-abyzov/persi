@@ -2533,7 +2533,8 @@ export const layerWithOptions = (
                 !existing.supportsMultipleProviderThreads &&
                 existing.missingProjectFolderPath !== missingProjectFolderPath
               ) {
-                if (existing.busyTurns.size === 0)
+                // Background agents and unread wake output count as busy: they are not cut.
+                if (!(yield* entryBusy(existing)))
                   yield* releaseEntry({
                     providerSessionId: input.providerSessionId,
                     reason: "manual_shutdown",
@@ -2550,7 +2551,7 @@ export const layerWithOptions = (
                     instanceId: input.modelSelection.instanceId,
                     providerSessionId: input.providerSessionId,
                     cause:
-                      "The folder this thread runs in changed. The active turn must finish before this session can restart there.",
+                      "The folder this thread runs in changed. Work still running in this session must finish before it can restart there.",
                   });
               }
               // A process that can serve no more turns (Codex after a sign-in

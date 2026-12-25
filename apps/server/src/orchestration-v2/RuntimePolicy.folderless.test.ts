@@ -225,6 +225,28 @@ it.layer(
       assert.deepEqual(resolved.noShell, { writableRoot: runFolder });
     }),
   );
+
+  it.effect("never widens a narrow conversation's writes to its bound checkout", () =>
+    Effect.gen(function* () {
+      const root = yield* missingRoot;
+      const checkout = NodePath.join(NodePath.dirname(root), "checkout");
+      NodeFS.mkdirSync(checkout);
+      const id = ProjectId.make("project-narrow-bound");
+      storedProjects.set(id, {
+        workspaceRoot: root,
+        workspaceSettings: { kind: "personal", narrowConversations: true },
+      });
+      const { baseDir } = yield* ServerConfig.ServerConfig;
+      const resolved = yield* resolveFor(
+        id,
+        { worktreePath: checkout },
+        { instanceId: ProviderInstanceId.make("claudeAgent"), model: "claude-test" },
+      );
+      assert.equal(resolved.cwd, checkout);
+      assert.deepEqual(resolved.noShell, { writableRoot: managedProjectWorkspace(baseDir, id) });
+      assert.isFalse(NodeFS.existsSync(root));
+    }),
+  );
 });
 
 it.layer(Layer.merge(policyLayer, NodeServices.layer))(
