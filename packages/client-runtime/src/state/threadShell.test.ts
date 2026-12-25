@@ -252,9 +252,10 @@ describe("v2 thread shell lists", () => {
 
 describe("lists behind a background gate", () => {
   /** Two machines with two threads each, and what a list on screen was given to render. */
-  function screen({ firstRenderMs = 0 } = {}) {
+  function screen({ onFirstRender = () => {} } = {}) {
     vi.useFakeTimers();
-    const gate = createBackgroundGate(() => 1_000);
+    const tab = { hidden: false };
+    const gate = createBackgroundGate(() => (tab.hidden ? 5_000 : 1_000));
     const harness = makeHarness([environmentId, remoteEnvironmentId], gate);
     const { registry, snapshotAtom, threads } = harness;
     const snapshots = new Map<EnvironmentId, OrchestrationV2ShellSnapshot>();
@@ -276,13 +277,14 @@ describe("lists behind a background gate", () => {
       const first = registry.get(threads.threadShellsAtom).map(row);
       const closeList = registry.subscribe(threads.threadShellsAtom, (list) => {
         shown.push(list.map(row));
-        if (shown.length === 1) vi.advanceTimersByTime(firstRenderMs);
+        if (shown.length === 1) onFirstRender();
       });
       return { first, closeList };
     };
     const { closeList } = openList();
     return {
       shown,
+      tab,
       gate,
       openList,
       closeList,
@@ -341,14 +343,23 @@ describe("lists behind a background gate", () => {
     close();
   });
 
-  it("rests longer after an update that took long to render", () => {
-    const { shown, update, close } = screen({ firstRenderMs: 300 });
+  it("rests longer after an update that took long to render", async () => {
+    // As React does it: the render runs in a microtask, after the publish has returned.
+    const slow = { onFirstRender: () => queueMicrotask(() => vi.advanceTimersByTime(300)) };
+    const { shown, update, close } = screen(slow);
     update(environmentId, "a", { visibleItemCount: 11 });
+    // Held before that render has run, so before anybody knows that it is slow.
     update(environmentId, "a", { visibleItemCount: 12 });
-    vi.advanceTimersByTime(2_600);
+    await vi.advanceTimersByTimeAsync(1_000);
     expect(shown).toHaveLength(1);
-    vi.advanceTimersByTime(100);
+    // A change that cannot wait is quick to show, and does not end the rest.
+    update(remoteEnvironmentId, "a", { title: "Renamed" });
     expect(shown).toHaveLength(2);
+    update(environmentId, "a", { visibleItemCount: 13 });
+    vi.advanceTimersByTime(1_600);
+    expect(shown).toHaveLength(2);
+    vi.advanceTimersByTime(100);
+    expect(shown.map(([first]) => first)).toEqual([11, 12, 13].map((n) => `a ${title} ${n}`));
     close();
   });
 
@@ -374,17 +385,34 @@ describe("lists behind a background gate", () => {
   });
 
   it("shows what waited when the window comes back, and in a list opened again", async () => {
-    const { shown, gate, update, openList, closeList, close } = screen();
+    const { shown, tab, gate, update, openList, closeList, close } = screen();
+    const counts = () => shown.map(([first]) => Number(first?.split(" ").at(-1)));
+    tab.hidden = true;
     update(environmentId, "a", { visibleItemCount: 11 });
     update(environmentId, "a", { visibleItemCount: 12 });
+    vi.advanceTimersByTime(4_900);
+    expect(counts()).toEqual([11]);
+    tab.hidden = false;
     gate.release();
-    expect(shown.map(([first]) => first)).toEqual([`a ${title} 11`, `a ${title} 12`]);
-    // The list closes while progress waits for it.
+    expect(counts()).toEqual([11, 12]);
+    // Coming back with nothing to show does not leave the lists on the slow pace.
+    vi.advanceTimersByTime(5_000);
+    tab.hidden = true;
     update(environmentId, "a", { visibleItemCount: 13 });
+    expect(counts()).toEqual([11, 12, 13]);
+    tab.hidden = false;
+    gate.release();
+    update(environmentId, "a", { visibleItemCount: 14 });
+    expect(counts()).toEqual([11, 12, 13, 14]);
+    // The list closes while progress waits for it.
+    update(environmentId, "a", { visibleItemCount: 15 });
+    expect(vi.getTimerCount()).toBe(1);
     closeList();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(vi.getTimerCount()).toBe(0);
     await vi.advanceTimersByTimeAsync(60_000);
-    expect(shown).toHaveLength(2);
-    expect(openList().first[0]).toBe(`a ${title} 13`);
+    expect(shown).toHaveLength(4);
+    expect(openList().first[0]).toBe(`a ${title} 15`);
     close();
   });
 });

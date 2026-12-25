@@ -18,40 +18,53 @@ export interface BackgroundGate {
   /** Shows a change now, and everything held with it. */
   readonly now: (key: object, publish: () => void) => void;
   readonly drop: (key: object) => void;
-  /** Shows everything held. */
+  /** Shows everything held, and the next change at once. */
   readonly release: () => void;
 }
 
 export function createBackgroundGate(restMs: () => number): BackgroundGate {
   const held = new Map<object, () => void>();
   let timer: ReturnType<typeof setTimeout> | undefined;
-  let nextAt = Number.NEGATIVE_INFINITY;
-  const flush = () => {
+  let shownAt = Number.NEGATIVE_INFINITY;
+  /** Until when the lists rest from an update that was slow to render. */
+  let restedAt = Number.NEGATIVE_INFINITY;
+  const stopWaiting = () => {
     clearTimeout(timer);
     timer = undefined;
+  };
+  const flush = () => {
+    stopWaiting();
     if (held.size === 0) return;
     const publishes = [...held.values()];
     held.clear();
-    const startedAt = performance.now();
+    // Set first: what this publish itself holds back waits for the next update.
+    const startedAt = (shownAt = performance.now());
     const rest = () => {
-      const shownAt = performance.now();
-      const earned = (shownAt - startedAt) * REST_PER_RENDER;
-      nextAt = shownAt + Math.min(LONGEST_REST_MS, Math.max(restMs(), earned));
+      shownAt = performance.now();
+      const earned = Math.min(LONGEST_REST_MS, (shownAt - startedAt) * REST_PER_RENDER);
+      restedAt = Math.max(restedAt, shownAt + earned);
     };
-    Atom.batch(() => {
-      for (const publish of publishes) publish();
-    });
-    rest();
-    // React renders in a microtask it queued while this published, so before this one.
-    queueMicrotask(rest);
+    try {
+      Atom.batch(() => {
+        for (const publish of publishes) publish();
+      });
+    } finally {
+      rest();
+      // React renders in a microtask it queued while this published, so before this one.
+      queueMicrotask(rest);
+    }
+  };
+  // The timer runs this again: a render that ended after it was set may have earned more rest.
+  const showWhenRested = () => {
+    stopWaiting();
+    const wait = Math.max(restedAt, shownAt + restMs()) - performance.now();
+    if (wait <= 0) flush();
+    else timer = setTimeout(showWhenRested, wait);
   };
   return {
     hold: (key, publish) => {
       held.set(key, publish);
-      if (timer !== undefined) return;
-      const wait = nextAt - performance.now();
-      if (wait <= 0) flush();
-      else timer = setTimeout(flush, wait);
+      if (timer === undefined) showWhenRested();
     },
     now: (key, publish) => {
       held.set(key, publish);
@@ -59,8 +72,12 @@ export function createBackgroundGate(restMs: () => number): BackgroundGate {
     },
     drop: (key) => {
       held.delete(key);
+      if (held.size === 0) stopWaiting();
     },
-    release: flush,
+    release: () => {
+      shownAt = restedAt = Number.NEGATIVE_INFINITY;
+      flush();
+    },
   };
 }
 

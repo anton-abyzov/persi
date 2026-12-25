@@ -86,6 +86,14 @@ describe("linkPlainThreadMentions", () => {
     expect(
       linkPlainThreadMentions("Tell the Fix auth flow worker.", threads, new Set(["auth-1"])),
     ).toBe("Tell the Fix auth flow worker.");
+    // A shorter title inside the one left out still counts.
+    expect(
+      linkPlainThreadMentions(
+        "The Release Chrome extension worker.",
+        threads,
+        new Set([release.id]),
+      ),
+    ).toBe("The Release [Chrome extension](studio://thread/chrome-1) worker.");
   });
 });
 
