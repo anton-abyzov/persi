@@ -135,6 +135,19 @@ const recent: RecentLimitAccount[] = [
       { kind: "weekly", id: "secondary", usedPercent: 100, resetsAt: NOW + 90 * 3_600_000 },
     ],
   },
+  {
+    // Read a few hours ago and reported by no machine now: two groups, two buckets each.
+    accountKey: "antigravity:morgan",
+    driver: "antigravity",
+    email: "morgan.reyes@example.test",
+    lastReadAt: NOW - 6 * 3_600_000,
+    windows: antigravityWindows.map((window) => ({
+      kind: window.kind,
+      id: window.id,
+      usedPercent: window.usedPercent,
+      resetsAt: null,
+    })),
+  },
 ];
 
 const row = (r: Partial<HostProviderRow> & Pick<HostProviderRow, "key" | "driver" | "label">) =>

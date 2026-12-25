@@ -174,7 +174,9 @@ for (const theme of ["light", "dark"]) {
         if (!text.includes(expected)) problems.push(`${tag}: missing "${expected}"`);
       // A card never shows two rings with one name under one heading.
       const repeats = await page.evaluate(() =>
-        [...document.querySelectorAll("[data-limit-account]")].flatMap((card, index) =>
+        [
+          ...document.querySelectorAll("[data-limit-account],[data-limit-recent]"),
+        ].flatMap((card, index) =>
           [...card.querySelectorAll("[data-limit-ring-group]")].flatMap((group) => {
             const names = [...group.querySelectorAll("[data-limit-ring]")].map(
               (ring) => ring.getAttribute("aria-label").split(":")[0],
@@ -186,6 +188,15 @@ for (const theme of ["light", "dark"]) {
         ),
       );
       for (const p of repeats) problems.push(`${tag}: ${p}`);
+      // An account nothing reports now keeps its groups, as its live card had them.
+      const remembered = await page.evaluate(
+        () =>
+          [...document.querySelectorAll("[data-limit-recent]")].filter(
+            (card) => card.querySelectorAll("[data-limit-ring-group]").length === 2,
+          ).length,
+      );
+      if (remembered !== 1)
+        problems.push(`${tag}: ${remembered} remembered cards show two ring groups, expected 1`);
       const pooled = await page.evaluate(
         () =>
           [...document.querySelectorAll("[data-limit-account]")].filter((card) =>
