@@ -145,3 +145,16 @@ export function rememberedRingWindow<W extends RememberedWindow>(
         : "Weekly",
   };
 }
+
+/**
+ * `Gemini Models: weekly` as its group and the name within it, for a label
+ * that must keep the name visible when the column is narrow.
+ */
+export function splitWindowTitle(title: string): {
+  readonly group: string | null;
+  readonly name: string;
+} {
+  const colon = title.indexOf(": ");
+  const name = colon > 0 ? title.slice(colon + 2).trim() : "";
+  return name ? { group: title.slice(0, colon), name } : { group: null, name: title };
+}

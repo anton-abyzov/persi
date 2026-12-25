@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { rememberedRingWindow, ringGroups } from "./usageRingGroups";
+import { rememberedRingWindow, ringGroups, splitWindowTitle } from "./usageRingGroups";
 
 const antigravity = [
   {
@@ -123,5 +123,24 @@ describe("rememberedRingWindow", () => {
       { kind: "weekly", id: "old-d" },
     ]).flatMap(([, labels]) => labels);
     expect(names).toEqual(["Session", "Session 2", "Weekly", "Weekly 2"]);
+  });
+});
+
+describe("splitWindowTitle", () => {
+  it("keeps the name apart from the group, so a narrow label never hides it", () => {
+    expect(
+      [
+        "Claude and GPT models: 5-hour",
+        "Claude and GPT models: weekly",
+        "Gemini Models: 5-hour",
+        "Gemini Models: weekly",
+      ].map((title) => splitWindowTitle(title).name),
+    ).toEqual(["5-hour", "weekly", "5-hour", "weekly"]);
+    expect(splitWindowTitle("Gemini Models: weekly").group).toBe("Gemini Models");
+  });
+
+  it("leaves a title with no group whole", () => {
+    expect(splitWindowTitle("Fable weekly")).toEqual({ group: null, name: "Fable weekly" });
+    expect(splitWindowTitle("Odd: ")).toEqual({ group: null, name: "Odd: " });
   });
 });
