@@ -1,10 +1,22 @@
 import { ProviderDriverKind, type ServerProviderModel } from "@specweave-studio/contracts";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vite-plus/test";
+import type { ReactNode } from "react";
+import { describe, expect, it, vi } from "vite-plus/test";
 
-import { Menu, MenuPopup, MenuTrigger } from "../ui/menu";
 import { ClaudeFastUnavailableSection } from "./ClaudeFastAvailability";
 import { shouldRenderTraitsControls } from "./TraitsPicker";
+
+// The menu parts need an open menu around them; plain elements keep the words and the disabled state.
+vi.mock("../ui/menu", () => ({
+  MenuGroup: ({ children }: { children: ReactNode }) => <div>{children}</div>,
+  MenuRadioGroup: ({ children }: { children: ReactNode }) => <div role="radiogroup">{children}</div>,
+  MenuRadioItem: ({ children, disabled }: { children: ReactNode; disabled?: boolean }) => (
+    <div role="menuitemradio" aria-disabled={disabled === true}>
+      {children}
+    </div>
+  ),
+  MenuSeparator: () => <hr />,
+}));
 
 const FAST = { id: "fastMode", label: "Fast Mode", type: "boolean" as const };
 const model = (slug: string, name: string, fast: boolean): ServerProviderModel => ({
@@ -29,22 +41,18 @@ const input = {
 describe("Fast mode on a Claude model without it", () => {
   it("says the model has none and names the models that do, on a row that cannot be chosen", () => {
     const html = renderToStaticMarkup(
-      <Menu open>
-        <MenuTrigger />
-        <MenuPopup>
-          <ClaudeFastUnavailableSection
-            modelName="Claude Opus 5.6"
-            offeredOn={["Claude Fable 5.2", "Claude Opus 5.5"]}
-            separated
-          />
-        </MenuPopup>
-      </Menu>,
+      <ClaudeFastUnavailableSection
+        modelName="Claude Opus 5.6"
+        offeredOn={["Claude Fable 5.2", "Claude Opus 5.5"]}
+        separated
+      />,
     );
     expect(html).toContain("data-claude-fast-unavailable");
     expect(html).toContain("Not available on this model");
     expect(html).toContain("Anthropic does not offer Fast mode for Opus 5.6.");
     expect(html).toContain("To use it, switch this thread to one of: Fable 5.2, Opus 5.5.");
-    expect(html).toMatch(/aria-disabled="true"|data-disabled/);
+    expect(html).toContain('role="menuitemradio" aria-disabled="true"');
+    expect(html).not.toContain("aria-checked");
   });
 
   it("opens the menu for a Claude model whose only entry is that note", () => {
