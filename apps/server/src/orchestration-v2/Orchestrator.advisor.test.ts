@@ -936,42 +936,44 @@ it.effect("skips a pending subscription after a gateway failure in the same cons
   ),
 );
 
-it.effect("moves a consult on when its provider cannot sandbox, and keeps later consults off it", () =>
-  Effect.gen(function* () {
-    const orchestrator = yield* Orchestrator.OrchestratorV2;
-    const parent = yield* threadWithRun("sandbox");
-    yield* delegate(parent, "sandbox", "advisor", gatewaySelection);
-    const task = (yield* orchestrator.getThreadProjection(parent.threadId)).subagents[0]!;
-    yield* failAttempt(task.childThreadId!, task.id, "sandbox", {
-      class: "provider_error",
-      code: ORCHESTRATION_V2_SANDBOX_UNSUPPORTED_FAILURE_CODE,
-      message: "Cursor cannot sandbox commands on this machine.",
-      retryable: null,
-    });
-    const child = yield* orchestrator.getThreadProjection(task.childThreadId!);
-    assert.deepEqual(
-      child.runs.map((run) => run.providerInstanceId),
-      [gatewaySelection.instanceId, advisorSelection.instanceId],
-    );
-    const held = [...(yield* AdvisorLimits).values()];
-    assert.equal(held.length, 1);
-    assert.equal(held[0]?.account, gatewaySelection.instanceId);
-    const now = DateTime.toEpochMillis(yield* DateTime.now);
-    assert.isTrue((yield* advisorHolds(now)).limitedInstanceIds.has(gatewaySelection.instanceId));
-    assert.isFalse(
-      (yield* advisorHolds(now + ADVISOR_SANDBOX_HOLD_MS + 1)).limitedInstanceIds.has(
-        gatewaySelection.instanceId,
+it.effect(
+  "moves a consult on when its provider cannot sandbox, and keeps later consults off it",
+  () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const parent = yield* threadWithRun("sandbox");
+      yield* delegate(parent, "sandbox", "advisor", gatewaySelection);
+      const task = (yield* orchestrator.getThreadProjection(parent.threadId)).subagents[0]!;
+      yield* failAttempt(task.childThreadId!, task.id, "sandbox", {
+        class: "provider_error",
+        code: ORCHESTRATION_V2_SANDBOX_UNSUPPORTED_FAILURE_CODE,
+        message: "Cursor cannot sandbox commands on this machine.",
+        retryable: null,
+      });
+      const child = yield* orchestrator.getThreadProjection(task.childThreadId!);
+      assert.deepEqual(
+        child.runs.map((run) => run.providerInstanceId),
+        [gatewaySelection.instanceId, advisorSelection.instanceId],
+      );
+      const held = [...(yield* AdvisorLimits).values()];
+      assert.equal(held.length, 1);
+      assert.equal(held[0]?.account, gatewaySelection.instanceId);
+      const now = DateTime.toEpochMillis(yield* DateTime.now);
+      assert.isTrue((yield* advisorHolds(now)).limitedInstanceIds.has(gatewaySelection.instanceId));
+      assert.isFalse(
+        (yield* advisorHolds(now + ADVISOR_SANDBOX_HOLD_MS + 1)).limitedInstanceIds.has(
+          gatewaySelection.instanceId,
+        ),
+      );
+    }).pipe(
+      Effect.provide(
+        Layer.merge(
+          ProjectionStore.layer.pipe(Layer.provide(layerDatabase)),
+          fallbackLayer(gatewaySelection, true, [advisorSelection]),
+        ),
       ),
-    );
-  }).pipe(
-    Effect.provide(
-      Layer.merge(
-        ProjectionStore.layer.pipe(Layer.provide(layerDatabase)),
-        fallbackLayer(gatewaySelection, true, [advisorSelection]),
-      ),
+      Effect.provideService(AdvisorLimits, new Map()),
     ),
-    Effect.provideService(AdvisorLimits, new Map()),
-  ),
 );
 
 it.effect("a long quota wait can reuse the working model once in the same advisor child", () =>
