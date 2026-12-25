@@ -231,7 +231,7 @@ import {
   isUnsupportedWindowsProjectPath,
   resolveProjectPathForDispatch,
 } from "../lib/projectPaths";
-import { onOpenCommandPalette } from "../commandPaletteBus";
+import { commandPaletteElementRef, onOpenCommandPalette } from "../commandPaletteBus";
 import {
   setTimelineDetail,
   TIMELINE_DETAIL_DESCRIPTIONS,
@@ -891,6 +891,7 @@ function CommandPaletteDialog(props: {
         "overflow-hidden has-[[data-command-form]]:max-h-[min(48rem,90dvh)]",
         props.mode === "content" && "h-105",
       )}
+      ref={commandPaletteElementRef}
       data-command-palette="true"
       data-palette-mode={props.mode}
       data-testid="command-palette"
