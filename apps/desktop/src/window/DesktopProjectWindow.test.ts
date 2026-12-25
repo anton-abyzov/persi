@@ -299,10 +299,12 @@ describe("DesktopWindow project windows", () => {
         { ...harness.createdOptions[0]?.webPreferences, additionalArguments: undefined },
       );
       assert.deepEqual(options?.webPreferences?.additionalArguments, [
+        "--js-flags=--min-semi-space-size=32 --heap-growing-percent=100",
         "--studio-window-role=project",
         "--studio-window-project=atlas",
       ]);
       assert.deepEqual(harness.createdOptions[0]?.webPreferences?.additionalArguments, [
+        "--js-flags=--min-semi-space-size=32 --heap-growing-percent=100",
         "--studio-window-role=main",
       ]);
       assert.equal(options?.webPreferences?.sandbox, true);
@@ -624,6 +626,7 @@ describe("DesktopWindow project windows", () => {
       const desktopWindow = yield* openMain;
       yield* desktopWindow.openProjectWindow({ projectKey: "env 1:/Users/a b/Orbit API" });
       assert.deepEqual(harness.createdOptions[1]?.webPreferences?.additionalArguments, [
+        "--js-flags=--min-semi-space-size=32 --heap-growing-percent=100",
         "--studio-window-role=project",
         "--studio-window-project=env%201%3A%2FUsers%2Fa%20b%2FOrbit%20API",
       ]);
