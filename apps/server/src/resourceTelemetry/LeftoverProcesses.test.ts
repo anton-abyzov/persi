@@ -478,7 +478,9 @@ describe("two copies with separate data on one computer", () => {
           );
         const runSweep = (stateDir: string, finished: ReadonlyArray<string>) => {
           const threadState = (threadId: string) =>
-            Effect.succeed(finished.includes(threadId) ? ("finished" as const) : ("unknown" as const));
+            Effect.succeed(
+              finished.includes(threadId) ? ("finished" as const) : ("unknown" as const),
+            );
           return sweep({
             list,
             threadState,
