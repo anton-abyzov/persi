@@ -352,9 +352,10 @@ class VoiceSessionState {
             problem = null
         }
         // A stale picture reads "not running" for a run it no longer sees. Only a live one ends it:
-        // a reply being written, or this turn's run seen working with its answer still to come.
+        // a reply being written while this turn's words count, or this turn's run seen working
+        // with its answer still to come. A refused or timed-out turn waits on neither.
         replyCutOff = if (update.synchronized) false else replyCutOff ||
-            ((update.replyStreaming || answerPending) && (before?.isRunning == true || wasAwaiting))
+            (((update.replyStreaming && sent) || answerPending) && (before?.isRunning == true || wasAwaiting))
         var effect: Effect? = null
         // A reply that comes with a request waits: it is read once the request is answered. Only a
         // finished reply on a live picture is read or passed over: a fragment never settles its id.

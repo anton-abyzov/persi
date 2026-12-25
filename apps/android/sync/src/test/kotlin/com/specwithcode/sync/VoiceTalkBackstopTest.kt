@@ -41,8 +41,9 @@ class VoiceTalkBackstopTest {
 
     /**
      * The run writes past the reply wait; the notice is said at two minutes, not before. The
-     * chat's stream then drops while the answer is still being written, so the stale picture
-     * marks a cut-off stream and no timer is left. The backstop ends the turn, saying nothing.
+     * chat's stream then drops while the answer is still being written. The stale picture no
+     * longer brings Thinking back after the notice: the turn ends once the notice was said,
+     * well before the backstop, and says nothing more.
      */
     @Test fun aStreamThatDropsAfterTheTimeoutNoticeStillEndsTheTurn() = runTest {
         val parts = asked()
@@ -61,7 +62,7 @@ class VoiceTalkBackstopTest {
         runCurrent()
         parts.speaker.finish()
         settle(5_000)
-        assertEquals(VoicePhase.Thinking, parts.talk.phase)
+        assertFalse(parts.talk.isRunning, "the turn still runs in ${parts.talk.phase} after the notice")
         settle(deadline)
         assertFalse(parts.talk.isRunning, "the turn still runs in ${parts.talk.phase}")
         assertFalse(parts.serviceOn, "the microphone service stayed on")

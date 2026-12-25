@@ -133,6 +133,21 @@ class VoiceSessionStateTest {
         assertNull(state.problem)
     }
 
+    /**
+     * After a refusal or the timeout notice, a stale picture of another run's reply still being
+     * written does not bring Thinking back: the turn no longer waits on anything.
+     */
+    @Test fun aStalePictureAfterARefusalOrTimeoutDoesNotBringThinkingBack() {
+        for (end in listOf("failed", "timedOut")) {
+            val state = VoiceSessionState()
+            state.apply(chat(running = true, replyId = "w", reply = "The build").copy(replyStreaming = true), speaks = true)
+            state.willSend("Hi")
+            if (end == "failed") state.failed("M5 is offline, so the message wasn't sent.") else state.timedOut("No answer yet.")
+            state.apply(chat(replyId = "w", reply = "The build is").copy(replyStreaming = true, synchronized = false), speaks = true)
+            assertEquals(VoicePhase.Ready, state.phase, "after $end")
+        }
+    }
+
     @Test fun speakingAgainInterruptsSpeech() {
         val state = VoiceSessionState()
         state.apply(chat(), speaks = true)
