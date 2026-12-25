@@ -72,6 +72,9 @@ import { strokesBox } from "./strokes.ts";
 
 export type Verdict = "allow" | "confirm" | "deny" | "hold";
 
+/** Typing was asked for while the keyboard is on something that takes no text. */
+export const NOT_A_FIELD = "focus is not on a text field";
+
 export interface SafetyTarget {
   readonly role: string;
   readonly name: string;
@@ -126,6 +129,10 @@ export interface SafetyContext {
    * also lists the elements along its path here.
    */
   readonly area?: readonly SafetyTarget[];
+  /** The named controls close to the target on screen: what box a "Done" sits in. */
+  readonly nearby?: readonly SafetyTarget[];
+  /** Blender was seen to start a move, and nothing but keys that steer it ran since. */
+  readonly moving?: boolean;
   /** The front window's title, untrusted. */
   readonly windowTitle?: string;
   /** The front window in frame pixels (`FrontWindow.frame`), when the helper sent it. */
@@ -1151,7 +1158,7 @@ function namesAct(name: string): boolean {
 }
 
 /** What the request and the step happen in: the request words, the front app and the focus. */
-type Asked = Pick<SafetyContext, "task" | "app" | "focused" | "windowTitle">;
+type Asked = Pick<SafetyContext, "task" | "app" | "focused" | "windowTitle" | "nearby">;
 
 /**
  * What the person's own request words ask for, read for the routine kinds only. Never screen
@@ -1225,8 +1232,22 @@ function kept(
  * control and on Return instead (`waived`, `pressConfirm`), and to book something on the control
  * that finishes it (`GENERIC_FINISH`).
  */
+const RULED_OUT =
+  "select|choose|book|reserve|buy|purchase|order|pay|save|record|share|send|post|submit|publish|delete|erase|discard|subscribe|donate|sign in|log in|check ?out";
+const RULES_OUT = new RegExp(
+  `\\b(?:(?:do not|don['\u2019]?t|never)(?: (?:actually|ever|yet))? (?:(?:${RULED_OUT}), )*(?:(?:${RULED_OUT}),? (?:or|and) )?(?:${RULED_OUT})|without (?:(?:book|pay|buy|sav|send|post|order|shar|record|purchas|submitt)ing(?:,? or |, )?)+)\\b`,
+  "g",
+);
+
+/**
+ * The request without the acts it rules out: "find a flight, do not book or pay" is no wish to
+ * pay. Only the listed verbs right behind the "not" go: "don't forget to pay" and "don't wait,
+ * send it" keep theirs.
+ */
+const wishes = (task: string) => lower(task).replace(RULES_OUT, " ");
+
 function keptTaskCategory(ask: Asked): Category | null {
-  const value = lower(ask.task);
+  const value = wishes(ask.task);
   // The core kinds only: "write a note about how to cancel a membership" cancels nothing. A button
   // that says only "OK" under such a request still gets the check.
   const hit = categories(value, "core").find(
@@ -1333,6 +1354,35 @@ function namedCategories(element: SafetyTarget | null, ask: Asked): Category[] {
   return tabTitle(element, ask.app) ? hits.filter((hit) => hit !== "send") : hits;
 }
 
+/** The steppers of a passenger or room picker: "Add adult", "Remove child aged 2 to 11". */
+const COUNTS_PEOPLE =
+  /^(?:add|remove|increase|decrease|plus|minus)\b.*\b(?:adults?|child(?:ren)?|infants?|seniors?|guests?|rooms?|passengers?|travell?ers?)\b/;
+/** A page past the search: its "Done" may be the last step of a booking. */
+const PAST_THE_SEARCH =
+  /\b(?:confirm\w*|reserv\w*|book(?:ing|ed)?|review|summary|complete|details|checkout|order)\b/;
+
+/**
+ * "Done" in the box where a trip's passengers or rooms are counted, in a browser: the box's own
+ * steppers are beside it. Never on a page past the search or about paying, nor when the request
+ * asks to book or buy.
+ */
+const closesTripBox = (element: SafetyTarget | null, ask: Asked) => {
+  const title = foldLabel(ask.windowTitle ?? "");
+  return (
+    element?.role === "AXButton" &&
+    lower(nameOf(element)) === "done" &&
+    isBrowserApp(ask.app.bundleId) &&
+    PICKS_A_TRIP.test(title) &&
+    !SENSITIVE_PAGE.test(title) &&
+    !PAST_THE_SEARCH.test(title) &&
+    (ask.nearby ?? []).filter(
+      (near) => near.role === "AXButton" && COUNTS_PEOPLE.test(lower(nameOf(near))),
+    ).length >= 2 &&
+    !/\b(?:pay\w*|buy\w*|purchas\w*|book\w*|reserv\w*|order\w*)\b/.test(wishes(ask.task)) &&
+    keptTaskCategory({ ...ask, task: wishes(ask.task) }) === null
+  );
+};
+
 /**
  * Only the chosen target can inherit a verb from the request; a routine kind the request asks for
  * is waived. A generic "OK" or "Continue" while the request asks to sign in may submit it.
@@ -1340,7 +1390,7 @@ function namedCategories(element: SafetyTarget | null, ask: Asked): Category[] {
 function elementCategory(element: SafetyTarget | null, ask: Asked): Category | null {
   const hits = namedCategories(element, ask);
   if (hits.length > 0) return kept(hits, ask, element);
-  if (!isGeneric(element)) return null;
+  if (!isGeneric(element) || closesTripBox(element, ask)) return null;
   return (
     keptTaskCategory(ask) ??
     (asksSignIn(ask) ? "sign in" : null) ??
@@ -1398,6 +1448,7 @@ interface Confirm {
 
 /** Why the card shows when the risk check gave no answer, and when it scored the step high. */
 export const CONFIRM_NOTE_UNCHECKED = "Asking because the action risk check did not answer.";
+export const CONFIRM_NOTE_AGAIN = "Asking because it may already have worked.";
 export const CONFIRM_NOTE_SENSITIVE = "Asking because this step looks sensitive.";
 
 const UNSAVED = "Unsaved work may be lost.";
@@ -1588,6 +1639,64 @@ export function typedAfterPress(soFar: string, keys: readonly string[]): string 
   return char === null ? soFar : soFar + char;
 }
 
+const isBlender = (ctx: SafetyContext) =>
+  lower(ctx.app.bundleId) === "org.blenderfoundation.blender";
+
+/**
+ * Blender draws its own controls, so its main window is all that ever has the keyboard. Its file
+ * window has another title, and a request about files, quitting or deleting still asks, as those
+ * questions are drawn in the same window.
+ */
+const blenderCanvas = (ctx: SafetyContext) =>
+  isBlender(ctx) &&
+  ctx.focused?.role === "AXWindow" &&
+  /(?:^|\s)Blender \d[\d.]*$/.test((ctx.windowTitle ?? "").trim()) &&
+  !/\b(?:sav\w*|overwrit\w*|replac\w*|export\w*|quit\w*|exit\w*|revert\w*|clos\w* (?:the |this )?(?:blender|app|file|scene|window|project))\b/.test(
+    wishes(ctx.task),
+  ) &&
+  keptTaskCategory({ ...ctx, task: wishes(ctx.task) }) === null;
+
+/** The keyboard is on a sheet in Numbers: the helper says its grid takes text (`takesCells`). */
+export const onSheet = (bundleId: string, focused: SafetyFocus | null): boolean =>
+  /^com\.apple\.(?:iwork\.)?numbers$/.test(lower(bundleId)) &&
+  focused?.role === "AXScrollArea" &&
+  focused.isTextField;
+const inCells = (ctx: SafetyContext) => onSheet(ctx.app.bundleId, ctx.focused);
+/** All that Numbers reports under a cell: the grid itself, without a name. */
+const bareGrid = (element: SafetyTarget) =>
+  /^AX(?:ScrollArea|SplitGroup|Window)$/.test(element.role) &&
+  (element.role !== "AXScrollArea" || !nameOf(element));
+
+const CELL_KEY = /^(?:shift\+)?(?:tab|return|enter)$|^(?:up|down|left|right)$/;
+
+/**
+ * What a step is part of. `choose`: it picks where the text after it goes, a click on a cell of a
+ * sheet or Select All in a text field, and may show nothing when that is chosen already. `cell`: a key that moves to
+ * another one. The rest are one move in Blender: `start` begins it, `steer` sets its axis or distance and shows little by itself, `end`
+ * keeps or drops it. X deletes and Return may confirm a question when no move is running, so
+ * `steer` and `end` need a move that was seen to start (`moving`).
+ */
+export type KeyFlow = "choose" | "cell" | "start" | "steer" | "end";
+
+export function keyFlow(command: AgentCommand, ctx: SafetyContext): KeyFlow | null {
+  if (command.verb === "click")
+    return command.button === "left" &&
+      command.count === 1 &&
+      inCells(ctx) &&
+      [ctx.target, ...(ctx.reachable ?? [])].every((under) => !under || bareGrid(under))
+      ? "choose"
+      : null;
+  if (command.verb !== "press" || command.then !== undefined) return null;
+  const chord = command.keys.join("+");
+  if (inCells(ctx)) return CELL_KEY.test(chord) ? "cell" : null;
+  if (chord === "cmd+a" && ctx.focused?.isTextField === true) return "choose";
+  if (!blenderCanvas(ctx)) return null;
+  if (/^[grs]$/.test(chord)) return "start";
+  if (ctx.moving !== true) return null;
+  if (/^(?:[xyz\d.-]|minus|period)$/.test(chord)) return "steer";
+  return /^(?:return|enter|escape)$/.test(chord) ? "end" : null;
+}
+
 /** "Press <chord>", with the control the keys land on when it is known (M3). */
 function keyText(chord: string, ctx: SafetyContext): string {
   const name = nameOf(ctx.focused ?? ctx.target);
@@ -1598,7 +1707,8 @@ function pressConfirm(keys: readonly string[], ctx: SafetyContext): Confirm | nu
   const has = (key: string) => keys.includes(key);
   const app = lower(ctx.app.bundleId);
   const sensitive = SUBMIT_SENSITIVE_BUNDLE_IDS.has(app) || composerFocused(ctx.focused);
-  const focused = ctx.focused;
+  // A window with the keyboard names no control: Return or Space there may press a default button.
+  const focused = ctx.focused?.role === "AXWindow" ? null : ctx.focused;
   const control: SafetyTarget | null = focused ?? ctx.target;
   const chord = keys.join("+");
   if (has("cmd") && (has("q") || has("w") || (has("alt") && has("escape")))) {
@@ -1629,12 +1739,21 @@ function pressConfirm(keys: readonly string[], ctx: SafetyContext): Confirm | nu
       // Return submits the field and types nothing into it.
       ...(producesText(keys) ? passwordNote(credential) : {}),
     };
-  if (has("delete") || has("backspace")) {
-    if (!focused?.isTextField)
-      return { reason: "deletes the selection", text: keyText(chord, ctx) };
+  const flow = keyFlow({ verb: "press", keys: [...keys] }, ctx);
+  // A sheet's grid takes typed text, but it says the same with cells chosen as with one open.
+  const inText = focused?.isTextField === true && !inCells(ctx);
+  if (
+    has("delete") ||
+    has("backspace") ||
+    (chord === "x" && isBlender(ctx) && !focused && flow === null)
+  ) {
+    if (!inText) return { reason: "deletes the selection", text: keyText(chord, ctx) };
     return null;
   }
-  if (isPaste(keys) && !focused?.isTextField)
+  // GarageBand names no focus, so its window stands in: a letter may land in a field nobody saw.
+  if (ctx.focused?.role === "AXWindow" && app === "com.apple.garageband10" && producesText(keys))
+    return { reason: "types with unknown focus", text: keyText(chord, ctx) };
+  if (isPaste(keys) && !inText)
     return { reason: "pastes outside a text field", text: keyText(chord, ctx) };
   if (chord === "cmd+shift+d") {
     const hit =
@@ -1644,6 +1763,8 @@ function pressConfirm(keys: readonly string[], ctx: SafetyContext): Confirm | nu
   const submitKey = has("return") || has("enter");
   const space = has("space") && !has("cmd") && !has("ctrl") && !has("alt");
   if (!submitKey && !space) return null;
+  // Return in a cell ends the entry and moves down. In a running Blender move it keeps the move.
+  if (submitKey && flow !== null) return null;
   const key = submitKey ? "Return" : "Space";
   const hit = elementCategory(control, ctx);
   if (canSubmit(control) || (focused && !focused.isTextField)) {
@@ -2195,9 +2316,8 @@ export function assessCommand(
   )
     return deny("another control is where the field would be clicked");
   if (command.verb === "type") {
-    if (ctx.focused && !ctx.focused.isTextField) return deny("focus is not on a text field");
-    if (!ctx.focused && ctx.target && !isEditableTarget(ctx.target))
-      return deny("focus is not on a text field");
+    if (ctx.focused && !ctx.focused.isTextField) return deny(NOT_A_FIELD);
+    if (!ctx.focused && ctx.target && !isEditableTarget(ctx.target)) return deny(NOT_A_FIELD);
   }
   if (command.verb === "type" || command.verb === "typeElement") {
     const shell =
@@ -2471,6 +2591,7 @@ const ALWAYS_CLEAR = labelSet(
 /** The only radio buttons, unless the request or the window is about a plan by the same name. */
 const TRAVEL_CHOICES =
   /^(?:economy(?: class)?|premium(?: economy)?|business(?: class)?|first class|one[ -]way|round[ -]trip)$/;
+const PICKS_A_TRIP = /\b(?:flights?|hotels?|trains?|travel)\b/;
 const ABOUT_A_PLAN = /\b(?:plans?|pricing|tiers?|subscri\w*|upgrad\w*|accounts?|member\w*)\b/;
 
 /** Links to a page, by whole name. */
@@ -2579,6 +2700,7 @@ function clearControl(element: SafetyTarget | null, ctx: SafetyContext, loaded: 
       !categories(`${ctx.task}\n${ctx.windowTitle ?? ""}`).includes("delete")
     );
   if (named && ALWAYS_CLEAR.has(label)) return true;
+  if (label === "done") return closesTripBox(element, ctx);
   if (loaded) return false;
   if (named && VIEW_ONLY.has(label)) return true;
   if (element.role === "AXLink") return PAGE_WORDS.has(name);
@@ -2662,6 +2784,14 @@ export function stepClass(
   const ctx = onPlatform(given, platform);
   const focused = ctx.focused;
   if (
+    keyFlow(command, ctx) !== null ||
+    (command.verb === "press" &&
+      command.then === undefined &&
+      command.keys.join("+") === "escape" &&
+      blenderCanvas(ctx))
+  )
+    return "clear";
+  if (
     isSubmitSensitiveApp(ctx.app.bundleId) ||
     appRulesFor(platform).terminalHost(ctx.app.bundleId) ||
     composerFocused(focused) ||
@@ -2684,7 +2814,9 @@ export function stepClass(
       const fields =
         command.verb === "typeElement"
           ? [ctx.target]
-          : [ctx.focused, ctx.target].filter((field) => field !== null);
+          : inCells(ctx)
+            ? [{ role: "AXTextField", name: "Cell A1" }]
+            : [ctx.focused, ctx.target].filter((field) => field !== null);
       return fields.length > 0 &&
         fields.every((field) => clearField(field, command.text, ctx)) &&
         reachable.every((other) => {

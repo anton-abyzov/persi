@@ -1738,7 +1738,7 @@ enum AgentMessages {
     case "act":
       // `postT` and `ackT`: when the first event posted and when the tap saw the last one pass.
       return J.keys(v, ["id", "op", "outcome", "t"],
-                    ["reason", "postT", "ackT", "effectT", "focusedTarget", "opened", "holder"])
+                    ["reason", "postT", "ackT", "effectT", "focusedTarget", "copied", "opened", "holder"])
         && J.oneOf(AgentWire.actOutcomes, v["outcome"]) != nil
         // `holder`: the app holding secure input, named only on that refusal.
         && J.optional(v["holder"], {
@@ -1748,9 +1748,12 @@ enum AgentMessages {
         && J.num(v["t"], 0, AgentWire.maxT) != nil && J.optional(v["reason"], { reason($0) })
         && J.optional(v["effectT"], { J.num($0, 0, AgentWire.maxT) != nil })
         && J.optional(v["focusedTarget"], { J.bool($0) == true && v["outcome"] as? String == "done" })
+        && J.optional(v["copied"], { J.bool($0) == true && v["outcome"] as? String == "done" })
         && J.optional(v["opened"], { raw in
           guard let app = raw as? AgentJSONObject else { return false }
-          return v["outcome"] as? String == "done" && J.keys(app, ["bundleId", "pid"])
+          let outcome = v["outcome"] as? String
+          return (outcome == "done" || (outcome == "stale_target" && v["reason"] as? String == "still_opening"))
+            && J.keys(app, ["bundleId", "pid"])
             && J.label(app["bundleId"], 255) != nil && J.int(app["pid"], 1, AgentWire.maxID) != nil
         })
         && J.optional(v["postT"], { J.num($0, 0, AgentWire.maxT) != nil })
@@ -2483,6 +2486,27 @@ enum AgentRules {
     return nil
   }
 
+  /// The oldest look to forget, by whether each is a short one, oldest first. Every key takes a
+  /// short look, so the two kinds are counted apart: a long answer must not lose its own picture.
+  static func lookToForget(_ short: [Bool]) -> Int? {
+    for kind in [true, false] where short.filter({ $0 == kind }).count > 8 { return short.firstIndex(of: kind) }
+    return nil
+  }
+
+  /// Reads until the answer is settled or `wait` gives up. The last answer stands.
+  static func settled<Answer>(read: () -> Answer, unsettled: (Answer) -> Bool, wait: () -> Bool) -> Answer {
+    var answer = read()
+    while unsettled(answer), wait() { answer = read() }
+    return answer
+  }
+
+  /// A key refused only for where the focus was read to be, which may still be changing. Secure
+  /// input, a terminal and a field that names a credential are final.
+  static func focusUnsettled(_ refusal: (String, String?)?) -> Bool {
+    guard let refusal else { return false }
+    return (refusal.0 == "stale_target" && refusal.1 == nil) || refusal == ("refused", "secure_field")
+  }
+
   /// An editable combo can focus its own named text subfield for insertion. A key
   /// or a different editor cannot inherit the combo's assessment.
   static func sameFacts(now: AgentFocusFacts, assessed: (role: String, name: String)?, exact: Bool) -> Bool {
@@ -2908,6 +2932,36 @@ enum AgentRules {
 
   /// A confirmation pill stays up only while the app it was asked for stays in front.
   static func confirmSurvives(activated: pid_t, observed: pid_t) -> Bool { activated == observed }
+
+  /// Keys that start or end a move in Blender's own window.
+  static func movesInBlender(_ keys: [String], bundle: String, role: String?) -> Bool {
+    bundle.lowercased() == "org.blenderfoundation.blender" && role == "AXWindow" && keys.count == 1
+      && ["g", "r", "s", "return", "enter", "escape"].contains(keys[0])
+  }
+  /// Where only a running move writes: the list of its keys is long, and what the strip says at
+  /// rest never reaches the middle. Exact pixels, so nothing drawn above it counts.
+  static func moveStrip(_ window: CGRect) -> CGRect {
+    CGRect(x: window.minX + window.width * 0.35, y: window.maxY - 20, width: window.width * 0.45, height: 18)
+  }
+
+  /// Keys that choose another cell of a sheet.
+  static func movesCell(_ keys: [String]) -> Bool {
+    let main = keys.filter { $0 != "shift" }
+    guard main.count == 1, keys.count <= 2 else { return false }
+    return ["tab", "return", "enter"].contains(main[0])
+      || (keys.count == 1 && ["up", "down", "left", "right"].contains(main[0]))
+  }
+
+  /// Whether a window belongs to macOS itself asking or telling the person something: an alert, a
+  /// permission question or a password prompt. It lies over every app and is never Jarvis's to press.
+  static func systemMessage(bundle: String?) -> Bool {
+    ["com.apple.coreservices.uiagent", "com.apple.UserNotificationCenter", "com.apple.SecurityAgent"]
+      .contains(bundle ?? "")
+  }
+
+  static func systemMessage(_ pid: pid_t?) -> Bool {
+    systemMessage(bundle: pid.flatMap { NSRunningApplication(processIdentifier: $0)?.bundleIdentifier })
+  }
 
   /// A pointer act at a pixel where no element was listed: only inside the observed app and
   /// window, and a click never onto a control or pressable element nobody judged.
@@ -3462,7 +3516,7 @@ final class AgentController {
   /// switch that is about to go off and leaves it unrecorded.
   private let labelRestores = DispatchGroup()
   private var observations: [String: AgentObservation] = [:]
-  private var observationOrder: [String] = []
+  private var observationOrder: [(id: String, short: Bool)] = []
   private var observationCount = 0
   private var lastPermissions: AgentPermissionMap = [:]
   private var lastRequest = ProcessInfo.processInfo.systemUptime
@@ -3495,6 +3549,7 @@ final class AgentController {
   private var typedAt: Double?
   /// Why each ended utterance ended, until its final goes out.
   private var utteranceEnds: [Int: String] = [:]
+  private var finishedUtterance: (number: Int, at: Double)?
   /// Apps the person brought forward, newest first: where `observe` yields to when Persi is in front.
   private var recentApps = AgentRecentApps()
   /// The order of use from before this helper started was read, or could not be.
@@ -3645,6 +3700,7 @@ final class AgentController {
       guard let self, self.phase == .running, self.listeningEnabled else { return }
       self.emit(["event": "quiet", "utterance": utterance, "revision": revision])
     }
+    speech.onFinish = { [weak self] utterance, at in self?.finishedUtterance = (utterance, at) }
     speech.onEnd = { [weak self] utterance, reason in self?.utteranceEnds[utterance] = reason }
     // The words spoken before a stop ran: the owed stop comes now.
     speech.onDrained = { [weak self] in
@@ -5513,6 +5569,7 @@ final class AgentController {
                                            focusElement: snapshot.focusElement, appName: name, inputs: inputs,
                                            acts: acts, windowFrame: snapshot.windowFrame, workArea: workArea,
                                            focusOnOtherDisplay: snapshot.focusOnOtherDisplay)
+        observation.short = elements == .recheck
         observation.windowTitle = snapshot.window?.title ?? ""
         if let view = frame.view, let id = snapshot.window?.id, let at = view.windows.firstIndex(of: id) {
           // A window whose bounds were not read is not ahead: the check then counts it as a change.
@@ -5559,8 +5616,10 @@ final class AgentController {
 
   private func remember(_ observation: AgentObservation) {
     observations[observation.id] = observation
-    observationOrder.append(observation.id)
-    while observationOrder.count > 8 { observations[observationOrder.removeFirst()] = nil }
+    observationOrder.append((observation.id, observation.short || observation.frameless))
+    while let old = AgentRules.lookToForget(observationOrder.map(\.short)) {
+      observations[observationOrder.remove(at: old).id] = nil
+    }
   }
 
   private func act(_ id: Int, obs: String, command: AgentCommand, dryRun: Bool, actId: String?,
@@ -5733,9 +5792,37 @@ final class AgentController {
         // Short focus observations deliberately have no element list.
         textArea = focus.flatMap { AgentAX(budget: 0.1).frame($0.element) }
           .map { LiveElements.pixels($0, map: observation.map) }
+      // Blender lists the keys of a running move in the strip along the bottom of its window.
+      case .press(let keys, nil) where AgentRules.movesInBlender(keys, bundle: observation.bundleID, role: focus?.role):
+        // The focus there is the window itself; a short look before a key keeps no window frame.
+        textArea = (focus.flatMap { AgentAX(budget: 0.1).frame($0.element) } ?? observation.windowFrame)
+          .map { AgentRules.moveStrip(LiveElements.pixels($0, map: observation.map)) }
+      // Another cell: its outline moves inside the grid, and nothing else shows it.
+      case .press(let keys, nil) where AgentRules.movesCell(keys) && focus.map({
+        LiveElements.takesCells(bundle: observation.bundleID, role: $0.role)
+      }) == true:
+        textArea = focus.flatMap { AgentAX(budget: 0.1).frame($0.element) }
+          .map { LiveElements.pixels($0, map: observation.map) }
       default: textArea = nil
       }
-      capture.watchGuide(textArea, localOnly: command.verb == "type" || command.verb == "typeElement")
+      let typing = command.verb == "type" || command.verb == "typeElement"
+      let inGrid = focus.map { LiveElements.takesCells(bundle: observation.bundleID, role: $0.role) } == true
+        && command.verb != "typeElement"
+      let control = acted.flatMap { observation.element($0)?.pixels }
+        ?? command.point.map { CGRect(x: $0.x - 16, y: $0.y - 16, width: 32, height: 32) }
+      // An approved step needs more than a few pixels beside its button.
+      if !typing, held == nil, let control {
+        capture.watchGuide(GuidePatch.beside(control), columns: GuidePatch.besideColumns, beside: control)
+      } else if case .press(let keys, nil) = command,
+                AgentRules.movesInBlender(keys, bundle: observation.bundleID, role: focus?.role) {
+        capture.watchGuide(textArea, localOnly: true, columns: GuidePatch.outlineColumns, limit: GuidePatch.gridLimit)
+      } else if inGrid, textArea != nil {
+        capture.watchGuide(textArea, localOnly: true,
+                           columns: typing ? GuidePatch.besideColumns : GuidePatch.outlineColumns,
+                           limit: GuidePatch.gridLimit)
+      } else {
+        capture.watchGuide(textArea, localOnly: typing)
+      }
     }
     // Posted clicks pass through the text window until the input queue is done with this act.
     textWindow.setPassThrough(true)
@@ -5751,7 +5838,8 @@ final class AgentController {
           self.capture.endInput()
           if outcome == "unknown_effect" || reason == "release_failed" { self.uncertain = true }
           // A step refused before anything posted may be tried again on a fresh frame.
-          if outcome != "refused" && outcome != "stale_target" {
+          let posted = (outcome != "refused" && outcome != "stale_target") || self.input.attempted
+          if posted {
             self.actsPosted += 1
             if let actId {
               self.postedActs.insert(actId)
@@ -5759,7 +5847,8 @@ final class AgentController {
               while self.postedOrder.count > 512 { self.postedActs.remove(self.postedOrder.removeFirst()) }
             }
             // A rejected recheck must not replace the pin with the field it rejected.
-            self.moveFocus(obs: obs, observation: observation, command: command, outcome: outcome, from: focus)
+            self.moveFocus(obs: obs, observation: observation, command: command,
+                           outcome: outcome == "stale_target" ? "unknown_effect" : outcome, from: focus)
           }
         }
         var body: AgentJSONObject = ["outcome": outcome, "t": t()]
@@ -5770,7 +5859,8 @@ final class AgentController {
         if let posted = times.posted { body["postT"] = (posted * 10_000).rounded() / 10 }
         if let effect = times.effect { body["effectT"] = (effect * 10_000).rounded() / 10 }
         if times.focusedTarget && outcome == "done" { body["focusedTarget"] = true }
-        if let app = times.opened, outcome == "done" {
+        if times.copied && outcome == "done" { body["copied"] = true }
+        if let app = times.opened, outcome == "done" || reason == "still_opening" {
           body["opened"] = ["bundleId": app.bundleID, "pid": Int(app.pid)]
         }
         if let acked = times.acked { body["ackT"] = (acked * 10_000).rounded() / 10 }
@@ -6000,7 +6090,8 @@ final class AgentController {
     guard phase == .running, listeningEnabled else { return }
     guard LiveAgentSpeech.authorized else { checkPermissions(); return }
     let overtaken = kind == "final" && !LiveAgentSpeech.usesApple
-      && AgentRules.overtaken(spokeUntil: spokeUntil, typedAt: typedAt)
+      && AgentRules.overtaken(
+        spokeUntil: spokeUntil ?? finishedUtterance.flatMap { $0.number == utterance ? $0.at : nil }, typedAt: typedAt)
     let words = overtaken ? "" : AgentText.line(JarvisTerms.correct(text, final: kind == "final"), max: AgentWire.maxText)
     let stamp = now
     if kind == "partial", !words.isEmpty {
@@ -6085,14 +6176,23 @@ final class AgentController {
           pending.removeSubrange(pending.startIndex...end)
           DispatchQueue.main.async {
             MainActor.assumeIsolated {
-              // "\u{1}approve" or "\u{1}cancel" answers an open pill; anything else is typed.
+              // "\u{1}approve" or "\u{1}cancel" answers an open pill, "\u{2}{…}" drives the bar's own
+              // controls and prints what it shows on stderr; anything else is typed.
               if line.hasPrefix("\u{1}") { self?.companion.harnessAnswer(String(line.dropFirst())) }
+              else if line.hasPrefix("\u{2}") { self?.harnessBar(String(line.dropFirst())) }
               else { self?.companion.onTyped?(line, false) }
             }
           }
         }
       }
     }
+  }
+
+  private func harnessBar(_ line: String) {
+    let command = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any]
+    let state = command.map { companion.harnessBar($0) } ?? ["error": "not a JSON object"]
+    guard let text = try? JSONSerialization.data(withJSONObject: state, options: [.sortedKeys]) else { return }
+    FileHandle.standardError.write(Data("persi-harness-bar ".utf8) + text + Data("\n".utf8))
   }
   #endif
 

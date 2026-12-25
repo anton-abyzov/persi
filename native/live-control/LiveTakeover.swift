@@ -317,6 +317,8 @@ final class LiveTakeover {
   /// key, so a tap that sees the pointer proves nothing about double Esc.
   private var keys = AgentTapKeys()
   private var timeouts: [TimeInterval] = []
+  /// When an event that is not this helper's was last seen. Only the tap's thread uses it.
+  private var foreign: TimeInterval = 0
   private var lost = false
 
   static var mask: CGEventMask {
@@ -504,6 +506,12 @@ final class LiveTakeover {
       }
       return
     }
+    // Who sent the first of a burst: 0 is the person's own mouse or keyboard, anything else another
+    // program. Codes only, never a key or a place.
+    if now - foreign >= 1 {
+      fputs("tap_input type=\(type.rawValue) source_pid=\(event.getIntegerValueField(.eventSourceUnixProcessID))\n", stderr)
+    }
+    foreign = now
     let input: TakeoverMachine.Input
     switch type {
     case .keyDown: input = .key(event.getIntegerValueField(.keyboardEventKeycode))
