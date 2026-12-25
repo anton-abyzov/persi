@@ -12,7 +12,7 @@ const state = vi.hoisted(() => ({
 vi.mock("../state/environments", () => ({
   usePrimaryEnvironmentId: () => (state.primary ? `env-${state.id}` : null),
 }));
-vi.mock("../studio/fleet", () => ({ useStudioFleet: () => ({ snapshot: state.snapshot }) }));
+vi.mock("../studio/fleet", () => ({ usePrimaryFleetSnapshot: () => state.snapshot }));
 vi.mock("../i18n", () => ({
   useTx: () => (english: string, values?: Record<string, string>) =>
     english.replace(/\{(\w+)\}/gu, (_match, name: string) => values?.[name] ?? ""),

@@ -19,6 +19,7 @@ import {
   canonicalStateToGroup,
   extractLifecycleThreadRefs,
   classifyCanonicalThreadStatus,
+  createThreadStatusCache,
   detectOomFailure,
   formatRunFailureReason,
   hasReportedDependencyWait,
@@ -1433,5 +1434,46 @@ describe("threadStatusEngine", () => {
     });
     expect(supersededResult.state).toBe("waiting");
     expect(supersededResult.group).toBe("Waiting");
+  });
+});
+
+describe("createThreadStatusCache", () => {
+  const thread = makeThread({ snoozedUntil: "2026-12-18T17:10:00.000Z" });
+  const child = { threadId: "child" as ThreadId, title: "Child" };
+  const base = {
+    thread,
+    delegation: { working: [child], stalled: [], unread: [] },
+    dependencies: { activeCount: 1, summaryLabel: "Waiting for CI" },
+    nowMs: NOW,
+  } as unknown as Parameters<ReturnType<typeof createThreadStatusCache>>[0];
+
+  // Every list pass builds these maps anew, so equal content must not count as a change.
+  it.each([
+    [
+      "equal content in new objects",
+      {
+        delegation: { working: [{ ...child }], stalled: [], unread: [] },
+        dependencies: { ...base.dependencies },
+      },
+      1,
+    ],
+    ["a clock tick inside the window", { nowMs: NOW + 9 * 60_000 }, 1],
+    ["the snooze running out", { nowMs: NOW + 10 * 60_000 }, 2],
+    ["a clock set back before the kept window", { nowMs: NOW + 10 * 60_000, later: NOW }, 3],
+    ["a changed shell", { thread: { ...thread, title: "Renamed" } }, 2],
+    ["a child that finished", { delegation: { working: [], stalled: [], unread: [child] } }, 2],
+    ["another wait", { dependencies: { activeCount: 1, summaryLabel: "Waiting for review" } }, 2],
+    ["its machine going offline", { hostOffline: true }, 2],
+  ])("%s", (_, { later, ...change }: Record<string, unknown>, calls) => {
+    let classified = 0;
+    const statusOf = createThreadStatusCache((input) => {
+      classified += 1;
+      return classifyCanonicalThreadStatus(input);
+    });
+    statusOf(base);
+    const next = { ...base, ...change } as typeof base;
+    expect(statusOf(next)).toEqual(classifyCanonicalThreadStatus(next));
+    if (later !== undefined) statusOf({ ...base, nowMs: later as number });
+    expect(classified).toBe(calls);
   });
 });

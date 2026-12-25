@@ -17,6 +17,7 @@ import {
 
 import { loadRepoEnv } from "../../scripts/lib/public-config";
 import { thirdPartyLicensesPlugin } from "../../scripts/lib/third-party-licenses";
+import { compiledComponentsCheck } from "./vite/compiledComponents";
 import { tailwindPlugins } from "./vite/tailwind";
 import { excalidrawAssetsPlugin } from "./vite/excalidrawAssets";
 import { localModulePreloadPlugin } from "./vite/localModulePreload";
@@ -170,6 +171,7 @@ const configuredAllowedHosts = (process.env.STUDIO_DEV_ALLOWED_HOSTS ?? "")
 const allowedHosts = [".ts.net", ...configuredAllowedHosts];
 
 export default defineConfig(() => {
+  const compiledComponents = compiledComponentsCheck();
   return {
     assetsInclude: ["**/*.wasm"],
     plugins: [
@@ -194,8 +196,9 @@ export default defineConfig(() => {
         // whereas the previous version of the plugin parsed all files with a .ts extension.
         // This is causing our packages/ directory to fail to parse, as they are not relative to the CWD.
         parserOpts: { plugins: ["typescript", "jsx"] },
-        presets: [reactCompilerPreset()],
+        presets: [reactCompilerPreset({ logger: compiledComponents.logger })],
       }),
+      compiledComponents.plugin,
       tailwindPlugins(bundledDev),
       excalidrawAssetsPlugin(NodeURL.fileURLToPath(new URL(".", import.meta.url))),
       localModulePreloadPlugin(),

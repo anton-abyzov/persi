@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { DEFAULT_SERVER_SETTINGS } from "@specweave-studio/contracts";
 import { act } from "react";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 import { container, render, shell, state } from "./ProjectWorkspace.test-fixtures";
 
 const saved = { instanceId: "codex", model: "gpt-6.1-sol" };
@@ -126,6 +126,37 @@ describe("ProjectWorkspace actual coordinator picker", () => {
       expect(state.coordinatorModel).toEqual(preference);
       expect(state.send).not.toHaveBeenCalled();
     } finally {
+      Object.assign(state.project, { workspaceSettings: undefined });
+    }
+  });
+
+  it("keeps naming the next model when a newer reading of its usage arrives", async () => {
+    setup(saved);
+    state.runs = [];
+    state.hostSettings = {
+      ...DEFAULT_SERVER_SETTINGS,
+      threadModelMode: "model",
+      providerLimitAction: "switch",
+      providerLimitFallbackModels: [running],
+    };
+    const readings = () => [provider("codex", "codex", 100), provider("copilot", "copilot", 20)];
+    const next = () =>
+      modelButton()
+        ?.getAttribute("aria-label")
+        ?.match(/next turn runs on .+/)?.[0];
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      state.providers = readings();
+      await render();
+      const named = next();
+      expect(named).toBeDefined();
+      // Between two ticks of the page's clock.
+      vi.setSystemTime(Date.now() + 10_000);
+      state.providers = readings();
+      await render();
+      expect(next()).toBe(named);
+    } finally {
+      vi.useRealTimers();
       Object.assign(state.project, { workspaceSettings: undefined });
     }
   });

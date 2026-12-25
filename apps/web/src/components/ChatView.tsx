@@ -649,9 +649,9 @@ import {
   useThreadRefs,
   useThreadVisibleTurnItems,
   waitForThreadShell,
+  useEnvironmentShellLoaded,
 } from "../state/entities";
 import { useCoordinatorFallbackShell } from "../state/coordinatorFallbackShell";
-import { environmentShell } from "../state/shell";
 import { ChatComposer, type ChatComposerHandle } from "./chat/ChatComposer";
 import { createPageScrollController, type PageScrollKey } from "./chat/pageScrollController";
 import { isTimelineScrollTarget } from "./chat/timelineScrollTarget";
@@ -3373,10 +3373,9 @@ function useChatViewState(props: ChatViewProps) {
       params: { projectKey: activeDraftLogicalProjectKey },
     });
   }, [activeDraftLogicalProjectKey, navigate]);
-  const activeEnvironmentShell = useEnvironmentQuery(
-    activeThread ? environmentShell.stateAtom(activeThread.environmentId) : null,
+  const activeEnvironmentBootstrapComplete = useEnvironmentShellLoaded(
+    activeThread?.environmentId ?? null,
   );
-  const activeEnvironmentBootstrapComplete = activeEnvironmentShell.data?.snapshot._tag === "Some";
   const activeProjectKey = activeProject
     ? `${activeProject.environmentId}:${activeProject.workspaceRoot ?? activeProject.id}`
     : null;
@@ -3816,7 +3815,10 @@ function useChatViewState(props: ChatViewProps) {
   // banner between them, so "last seen 5m ago" needs its own clock while the
   // machine is out of reach (not while it waits for a device approval).
   const lastSeenNowMs = useClockWhile(
-    lastSeenClockRuns(activeEnvironmentUnavailableState?.connection ?? null, activeEnvironmentReach),
+    lastSeenClockRuns(
+      activeEnvironmentUnavailableState?.connection ?? null,
+      activeEnvironmentReach,
+    ),
   );
   // A sent thread whose machine can't be reached can carry on elsewhere: the
   // same project on another machine, or that machine's own chat folder for a

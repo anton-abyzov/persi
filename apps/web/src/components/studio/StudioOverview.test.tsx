@@ -172,6 +172,10 @@ vi.mock("../ui/select", async () => {
   };
 });
 vi.mock("../../hooks/useSettings", () => ({ useAideEnabled: () => state.aideEnabled }));
+vi.mock("../../state/providerLabels", async () => {
+  const { Atom } = await import("effect/reactivity");
+  return { providerLabelsAtom: Atom.make(new Map()) };
+});
 vi.mock("../../state/entities", () => ({
   useProjects: () =>
     state.workerPersonal

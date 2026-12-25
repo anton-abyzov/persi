@@ -35,11 +35,10 @@ import {
   deriveLogicalProjectKeyFromSettings,
   selectProjectGroupingSettings,
 } from "../../logicalProject";
-import { readProjects, useProjects } from "../../state/entities";
+import { readProjects, useEnvironmentShellLoaded, useProjects } from "../../state/entities";
 import { usePrimaryEnvironment } from "../../state/environments";
 import { projectEnvironment } from "../../state/projects";
 import { useEnvironmentQuery } from "../../state/query";
-import { environmentShell } from "../../state/shell";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { coordinatorMachineKey } from "../../studio/projectCoordinatorMachine";
 import { projectWorkspace } from "../../studio/projectWorkspace";
@@ -89,17 +88,13 @@ export function DesktopOpenFileCoordinator() {
   const bridge = typeof window === "undefined" ? undefined : window.desktopBridge;
   const take = bridge?.takeOpenRequests;
   const subscribe = bridge?.onOpenRequest;
-  const shell = useEnvironmentQuery(
-    primaryEnvironment === null
-      ? null
-      : environmentShell.stateAtom(primaryEnvironment.environmentId),
-  );
+  const shellLoaded = useEnvironmentShellLoaded(primaryEnvironment?.environmentId ?? null);
   // Taking a request empties the desktop's queue, so nothing is taken before this window
   // knows its projects: a board would open as a loose file, a link as "no such project".
   const environmentId =
     primaryEnvironment?.connection.phase === "connected" &&
     primaryEnvironment.serverConfig !== null &&
-    shell.data?.snapshot._tag === "Some"
+    shellLoaded
       ? primaryEnvironment.environmentId
       : null;
 

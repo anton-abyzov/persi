@@ -27,9 +27,8 @@ import {
   useThreadShell,
   useThreadLineageShells,
   useServerConfigs,
+  useEnvironmentShellLoaded,
 } from "../state/entities";
-import { useEnvironmentQuery } from "../state/query";
-import { environmentShell } from "../state/shell";
 import {
   buildThreadRouteParams,
   resolveThreadRouteRenderState,
@@ -162,11 +161,8 @@ export function ThreadRouteView({ target }: { target: ThreadRouteTarget }) {
         })
       : null;
 
-  const shell = useEnvironmentQuery(
-    serverThreadRef === null ? null : environmentShell.stateAtom(serverThreadRef.environmentId),
-  );
   const serverThreadShell = serverThread;
-  const bootstrapComplete = shell.data?.snapshot._tag === "Some";
+  const bootstrapComplete = useEnvironmentShellLoaded(serverThreadRef?.environmentId ?? null);
   const draftThread = useComposerDraftStore((store) =>
     serverThreadRef ? store.getDraftThreadByRef(serverThreadRef) : null,
   );

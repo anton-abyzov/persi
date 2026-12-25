@@ -77,7 +77,7 @@ export function SkillAuthoringSheet(props: SkillAuthoringSheetProps) {
 
 function ConnectedSkillAuthoringSheet(props: SkillAuthoringSheetProps) {
   const command = useAtomCommand(projectWorkspace.skillAuthoring, { reportFailure: false });
-  const entries = useProviderEntries(props.environmentId);
+  const entries = useProviderEntries(props.environmentId, { status: true });
   const canWrite = useEnvironmentScope(props.environmentId, AuthFilesystemWriteScope);
   const canGenerate = useEnvironmentScope(props.environmentId, AuthOrchestrationOperateScope);
   const canSource = useEnvironmentScope(props.environmentId, AuthSourceControlWriteScope);

@@ -155,6 +155,9 @@ export function useEnvironmentAcceptsBrowserSignIn(environmentId: EnvironmentId 
   return session?.auth.bootstrapMethods.includes("one-time-token") === true;
 }
 
+const sameMembers = (kept: ReadonlySet<unknown>, next: ReadonlySet<unknown>) =>
+  kept.size === next.size && [...next].every((member) => kept.has(member));
+
 /** Subscribe to the grants of every selected environment. */
 export function useEnvironmentsWithScope(
   environments: ReadonlyArray<{ readonly environmentId: EnvironmentId }>,
@@ -162,7 +165,7 @@ export function useEnvironmentsWithScope(
 ): ReadonlySet<EnvironmentId> {
   const permitted = useMemo(
     () =>
-      Atom.make((get) => {
+      Atom.make((get): ReadonlySet<EnvironmentId> => {
         const ids = new Set<EnvironmentId>();
         for (const { environmentId } of environments) {
           const result = get(environmentSession.sessionStateAtom(environmentId));
@@ -171,7 +174,8 @@ export function useEnvironmentsWithScope(
           }
         }
         return ids;
-      }),
+        // A re-check that grants the same machines renders nothing.
+      }).pipe(Atom.withEquality<ReadonlySet<EnvironmentId>>(sameMembers)),
     [environments, scope],
   );
   return useAtomValue(permitted);

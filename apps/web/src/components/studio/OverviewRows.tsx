@@ -9,7 +9,7 @@ import { Link } from "@tanstack/react-router";
 import { PlusIcon, SettingsIcon } from "lucide-react";
 import { Fragment, useEffect, type ComponentProps, type ReactNode } from "react";
 import { isCommandPaletteOpen } from "../../commandPaletteBus";
-import type { ProviderInstanceEntry } from "../../providerInstances";
+import type { ProviderLabel } from "../../providerInstances";
 import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
 import { chatNavigationTarget } from "../../studio/projectPaneThreads";
 import { compactThreadPlan } from "../../studio/threadPlanProgress";
@@ -148,7 +148,7 @@ export function ChatRow({
   target: ChatTarget;
   machine: OverviewMachine;
   provider: string;
-  entries: ReadonlyMap<string, ProviderInstanceEntry>;
+  entries: ReadonlyMap<string, ProviderLabel>;
   now: number;
   /** Under Working: a row that is simply working says so by being listed. */
   quiet?: boolean;

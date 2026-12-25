@@ -5,6 +5,7 @@ import {
   type EnvironmentId,
   type ServerConfig,
 } from "@specweave-studio/contracts";
+import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
 
@@ -18,7 +19,7 @@ import {
   type EnvironmentPresentation,
 } from "../connection/presentation.ts";
 import { RECONNECT_GRACE_MS } from "../connection/reach.ts";
-import type { EnvironmentCatalogState } from "./connections.ts";
+import { type EnvironmentCatalogState, enabledEnvironmentIds } from "./connections.ts";
 import { hasRelayRoute } from "../connection/routes.ts";
 
 function mapsEqual<K, V>(left: ReadonlyMap<K, V>, right: ReadonlyMap<K, V>): boolean {
@@ -116,6 +117,88 @@ export function createEnvironmentPresentationAtoms<E>(input: {
     presentationAtom,
     presentationsAtom,
   };
+}
+
+/** A machine's config without what every provider check moves. */
+export type ServerConfigFacts = Omit<ServerConfig, "providers" | "usageLimitSources">;
+
+/** A presentation that stays the same object while only provider status moves. */
+export interface EnvironmentFacts extends Omit<EnvironmentPresentation, "serverConfig"> {
+  readonly serverConfig: ServerConfigFacts | null;
+}
+
+function sameEnvironmentFacts(kept: EnvironmentFacts | null, next: EnvironmentFacts | null) {
+  if (kept === null || next === null) return kept === next;
+  return (
+    kept.entry === next.entry &&
+    kept.serverConfig === next.serverConfig &&
+    // A lost machine is published again, unchanged, when its reconnect grace
+    // ends, so that every reader judges it by the clock. Let that through.
+    next.connection.lostAt === undefined &&
+    Equal.equals(kept.connection, next.connection)
+  );
+}
+
+/**
+ * What a machine is, without its provider status: that moves with every check of
+ * every machine, several times a minute, and most of the app does not read it.
+ */
+export function createEnvironmentFactsAtoms(input: {
+  readonly catalogValueAtom: Atom.Atom<EnvironmentCatalogState>;
+  readonly presentationAtom: (
+    environmentId: EnvironmentId,
+  ) => Atom.Atom<EnvironmentPresentation | null>;
+  readonly serverConfigValueAtom: (environmentId: EnvironmentId) => Atom.Atom<ServerConfig | null>;
+}) {
+  const configFactsAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get): ServerConfigFacts | null => {
+      const config = get(input.serverConfigValueAtom(environmentId));
+      if (config === null) return null;
+      const { providers: _providers, usageLimitSources: _usageLimitSources, ...facts } = config;
+      return facts;
+    }).pipe(
+      Atom.withEquality<ServerConfigFacts | null>(Equal.equals),
+      Atom.withLabel(`environment-config-facts:${environmentId}`),
+    ),
+  );
+  const factsAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get): EnvironmentFacts | null => {
+      const presentation = get(input.presentationAtom(environmentId));
+      return presentation === null
+        ? null
+        : {
+            entry: presentation.entry,
+            connection: presentation.connection,
+            serverConfig: get(configFactsAtom(environmentId)),
+          };
+    }).pipe(
+      Atom.withEquality(sameEnvironmentFacts),
+      Atom.withLabel(`environment-facts:${environmentId}`),
+    ),
+  );
+  const factsByIdAtom = Atom.make((get): ReadonlyMap<EnvironmentId, EnvironmentFacts> => {
+    const next = new Map<EnvironmentId, EnvironmentFacts>();
+    for (const environmentId of get(input.catalogValueAtom).entries.keys()) {
+      const facts = get(factsAtom(environmentId));
+      if (facts !== null) next.set(environmentId, facts);
+    }
+    return next;
+  }).pipe(
+    Atom.withEquality<ReadonlyMap<EnvironmentId, EnvironmentFacts>>(mapsEqual),
+    Atom.withLabel("environment-facts-by-id"),
+  );
+  const configFactsByIdAtom = Atom.make((get): ReadonlyMap<EnvironmentId, ServerConfigFacts> => {
+    const next = new Map<EnvironmentId, ServerConfigFacts>();
+    for (const environmentId of enabledEnvironmentIds(get(input.catalogValueAtom))) {
+      const facts = get(configFactsAtom(environmentId));
+      if (facts !== null) next.set(environmentId, facts);
+    }
+    return next;
+  }).pipe(
+    Atom.withEquality<ReadonlyMap<EnvironmentId, ServerConfigFacts>>(mapsEqual),
+    Atom.withLabel("environment-config-facts-by-id"),
+  );
+  return { factsAtom, factsByIdAtom, configFactsByIdAtom };
 }
 
 export interface EnvironmentConnectionSummary {

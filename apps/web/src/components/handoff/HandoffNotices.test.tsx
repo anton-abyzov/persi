@@ -23,7 +23,8 @@ const thread = {
 };
 
 vi.mock("@effect/atom-react", () => ({
-  useAtomValue: () => ({ status: "live", snapshot: Option.some({ threads: [thread] }) }),
+  useAtomValue: (_atom: unknown, read: (shell: unknown) => unknown) =>
+    read({ status: "live", snapshot: Option.some({ threads: [thread] }) }),
 }));
 vi.mock("./handoffNotice.logic", () => ({
   observeHandoffNotices: () => ({ seen: new Map(), notices: state.notices }),

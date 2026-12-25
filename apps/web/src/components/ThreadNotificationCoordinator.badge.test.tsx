@@ -24,13 +24,18 @@ const state = vi.hoisted(() => ({
   primary: null as string | null,
   target: { status: "unknown", ownerAppConnected: false } as unknown,
 }));
-vi.mock("@effect/atom-react", () => ({ useAtomValue: (id: string) => state.shells.get(id) }));
+vi.mock("@effect/atom-react", () => ({
+  useAtomValue: (id: string, read: (shell: unknown) => unknown) => read(state.shells.get(id)),
+}));
 vi.mock("@tanstack/react-router", () => ({
   useNavigate: () => state.navigate,
   useParams: () => ({}),
   useSearch: () => null,
 }));
-vi.mock("./settings/useSettingsProjectGroups", () => ({ useSettingsProjectGroups: () => [] }));
+vi.mock("./settings/useSettingsProjectGroups", () => ({
+  readSettingsProjectGroups: () => [],
+  useSettingsProjectGroups: () => [],
+}));
 vi.mock("../state/entities", () => ({ readThreadShell: () => null, useProjects: () => [] }));
 vi.mock("./ui/toast", () => ({ toastManager: { add: state.toast } }));
 vi.mock("../state/shell", () => ({ environmentShell: { stateValueAtom: (id: string) => id } }));
@@ -49,6 +54,7 @@ vi.mock("../state/environments", () => ({
   useUnreachableEnvironmentIds: () => new Set(),
   useEnvironment: () => null,
   useEnvironments: () => ({ environments: [] }),
+  useMachinePlaces: () => [],
 }));
 vi.mock("../notificationTarget", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../notificationTarget")>()),

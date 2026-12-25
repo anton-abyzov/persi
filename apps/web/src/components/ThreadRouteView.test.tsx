@@ -62,11 +62,8 @@ vi.mock("../state/entities", () => ({
   useEnvironmentThreadRefs: () => [],
   useThreadRefs: () => [],
   useThreadShell: () => state.shell,
+  useEnvironmentShellLoaded: () => true,
 }));
-vi.mock("../state/query", () => ({
-  useEnvironmentQuery: () => ({ data: { snapshot: { _tag: "Some" } } }),
-}));
-vi.mock("../state/shell", () => ({ environmentShell: { stateAtom: () => null } }));
 vi.mock("../threadRoutes", () => ({
   buildThreadRouteParams: (ref: any) => ref,
   resolveThreadRouteRenderState: () => state.renderState,

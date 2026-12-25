@@ -1,9 +1,11 @@
 import {
+  type ProviderInstanceId,
   type ServerConfig,
   type ServerConfigStreamEvent,
   WsSubscribeServerConfigRpc,
   WS_METHODS,
 } from "@specweave-studio/contracts";
+import { providersMissingCatalogs } from "@specweave-studio/shared/providerStatusPatch";
 import type * as Arr from "effect/Array";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -106,9 +108,11 @@ type ServerConfigSubscription = Stream.Stream<
   ServerConfigStreamEvent,
   ServerConfigSubscriptionError
 >;
-type ServerConfigSubscriptionInput = Parameters<
-  WsRpcProtocolClient[typeof WS_METHODS.subscribeServerConfig]
->[0];
+/** Without `providerStatusPatches`: the session asks for those itself. */
+type ServerConfigSubscriptionInput = Omit<
+  Parameters<WsRpcProtocolClient[typeof WS_METHODS.subscribeServerConfig]>[0],
+  "providerStatusPatches"
+>;
 type EnvironmentThemesUpdatedEvent = Extract<
   ServerConfigStreamEvent,
   { readonly type: "environmentThemesUpdated" }
@@ -396,14 +400,35 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
       reason: "remote-unavailable",
       detail: `${connection.label} config subscription ended.`,
     });
+    // Only a new subscription sends a kept catalog again. Asked once for each
+    // provider, until a whole list has it: this build may never read that one.
+    let wholeListNeeded = false;
+    const askedAgainFor = new Set<ProviderInstanceId>();
+    const needsWholeList = (
+      previous: Option.Option<ServerConfigReplayState>,
+      event: ServerConfigStreamEvent,
+    ): boolean => {
+      if (event.type === "snapshot") {
+        for (const { instanceId } of event.config.providers) askedAgainFor.delete(instanceId);
+        return false;
+      }
+      if (event.type !== "providerStatusesPatched" || Option.isNone(previous)) return false;
+      const missing = providersMissingCatalogs(
+        previous.value.projection.config.providers,
+        event.payload,
+      ).filter((instanceId) => !askedAgainFor.has(instanceId));
+      for (const instanceId of missing) askedAgainFor.add(instanceId);
+      return missing.length > 0;
+    };
     // Asked for here, not by each subscriber: every one of them reads the list
     // through applyServerConfigProjection, and a missed event replays the whole.
     const serverConfigSource = protocolClient[WS_METHODS.subscribeServerConfig]({
       ...serverConfigInput,
       providerStatusPatches: true,
     }).pipe(
-      Stream.runForEach((event) =>
+      Stream.runForEachWhile((event) =>
         Effect.gen(function* () {
+          wholeListNeeded = needsWholeList(yield* Ref.get(serverConfigState), event);
           const buffered = yield* Ref.modify(serverConfigState, (current) => {
             const projection = applyServerConfigProjection(
               Option.map(current, (state) => state.projection),
@@ -444,8 +469,16 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
           if (event.type === "snapshot") {
             yield* Deferred.succeed(initialConfigDeferred, event.config);
           }
+          return !wholeListNeeded;
         }),
       ),
+      Effect.repeat({
+        while: () => {
+          const again = wholeListNeeded;
+          wholeListNeeded = false;
+          return again;
+        },
+      }),
       Effect.onExit((exit) => {
         if (Exit.isSuccess(exit)) {
           return Effect.all([

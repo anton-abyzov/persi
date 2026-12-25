@@ -44,26 +44,47 @@ interface Candidate {
   readonly multiWord: boolean;
 }
 
-function candidates(threads: readonly MentionThread[], exclude: ReadonlySet<string>): Candidate[] {
-  const byKey = new Map<string, MentionThread[]>();
+/** What a message's prose is matched against: built once per thread list. */
+interface MentionIndex {
+  /** Linkable threads by lowercase title; a title two live threads share is absent. */
+  readonly byTitle: ReadonlyMap<string, Candidate>;
+  /** Every linkable title, longest first; null when there is none. */
+  readonly pattern: RegExp | null;
+}
+
+const NO_THREADS: ReadonlySet<string> = new Set();
+const indexes = new WeakMap<readonly MentionThread[], MentionIndex>();
+
+function buildMentionIndex(
+  threads: readonly MentionThread[],
+  exclude: ReadonlySet<string>,
+): MentionIndex {
+  // null: two live threads share the title, so it links to neither.
+  const byKey = new Map<string, Candidate | null>();
   for (const thread of threads) {
     if (thread.deletedAt) continue;
     const title = studioThreadLinkLabel(thread.title, "");
-    const key = title.toLowerCase();
     if (title.length < MIN_TITLE_LENGTH || title.length > MAX_TITLE_LENGTH) continue;
+    const key = title.toLowerCase();
     if (DEFAULT_TITLES.has(key)) continue;
-    byKey.set(key, [...(byKey.get(key) ?? []), thread]);
+    byKey.set(key, byKey.has(key) ? null : { id: thread.id, title, multiWord: /\s/.test(title) });
   }
-  const result: Candidate[] = [];
-  for (const matches of byKey.values()) {
-    if (matches.length !== 1) continue;
-    const thread = matches[0]!;
-    if (exclude.has(thread.id)) continue;
-    const title = studioThreadLinkLabel(thread.title, "");
-    result.push({ id: thread.id, title, multiWord: /\s/.test(title) });
-  }
+  const byTitle = new Map<string, Candidate>();
+  for (const [key, candidate] of byKey)
+    if (candidate !== null && !exclude.has(candidate.id)) byTitle.set(key, candidate);
+  if (byTitle.size === 0) return { byTitle, pattern: null };
   // Longest first, so "Release Chrome extension" wins over "Chrome extension".
-  return result.sort((a, b) => b.title.length - a.title.length);
+  const titles = [...byTitle.values()].sort((a, b) => b.title.length - a.title.length);
+  return {
+    byTitle,
+    pattern: new RegExp(titles.map((c) => escapeRegExp(c.title)).join("|"), "giu"),
+  };
+}
+
+function mentionIndex(threads: readonly MentionThread[]): MentionIndex {
+  let index = indexes.get(threads);
+  if (index === undefined) indexes.set(threads, (index = buildMentionIndex(threads, NO_THREADS)));
+  return index;
 }
 
 function cued(text: string, start: number, end: number): boolean {
@@ -73,7 +94,11 @@ function cued(text: string, start: number, end: number): boolean {
   return close !== undefined && text[end] === close;
 }
 
-function linkProse(prose: string, list: readonly Candidate[], pattern: RegExp): string {
+function linkProse(
+  prose: string,
+  byTitle: ReadonlyMap<string, Candidate>,
+  pattern: RegExp,
+): string {
   return prose.replace(pattern, (match: string, offset: number) => {
     const before = prose[offset - 1];
     const after = prose[offset + match.length];
@@ -83,7 +108,7 @@ function linkProse(prose: string, list: readonly Candidate[], pattern: RegExp): 
       const next = prose[offset + match.length + 1];
       if (!(after === "." && (next === undefined || /\s/.test(next)))) return match;
     }
-    const thread = list.find((c) => c.title.toLowerCase() === match.toLowerCase());
+    const thread = byTitle.get(match.toLowerCase());
     if (!thread) return match;
     const exact = match === thread.title;
     if (!(exact && thread.multiWord) && !cued(prose, offset, offset + match.length)) return match;
@@ -112,11 +137,12 @@ export function projectMentionThreads<
 export function linkPlainThreadMentions(
   text: string,
   threads: readonly MentionThread[],
-  exclude: ReadonlySet<string> = new Set(),
+  exclude: ReadonlySet<string> = NO_THREADS,
 ): string {
-  const list = candidates(threads, exclude);
-  if (list.length === 0 || text.length === 0) return text;
-  const pattern = new RegExp(list.map((c) => escapeRegExp(c.title)).join("|"), "giu");
+  if (text.length === 0) return text;
+  const { byTitle, pattern } =
+    exclude.size === 0 ? mentionIndex(threads) : buildMentionIndex(threads, exclude);
+  if (pattern === null) return text;
   let result = "";
   let last = 0;
   for (const span of text.matchAll(PROTECTED)) {
@@ -124,9 +150,9 @@ export function linkPlainThreadMentions(
     const lead = span[1] ?? "";
     const start = span.index + lead.length;
     result +=
-      linkProse(text.slice(last, start), list, pattern) +
+      linkProse(text.slice(last, start), byTitle, pattern) +
       text.slice(start, span.index + span[0].length);
     last = span.index + span[0].length;
   }
-  return result + linkProse(text.slice(last), list, pattern);
+  return result + linkProse(text.slice(last), byTitle, pattern);
 }

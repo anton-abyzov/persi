@@ -36,6 +36,7 @@ import { acceptsRetention, retentionOf, RETENTION_UPDATE_MESSAGE } from "./hando
 import {
   machineHandoffStorageKey,
   parsePendingMachineHandoff,
+  storePendingMachineHandoff,
 } from "../../studio/machineHandoffPending";
 import { projectWorkspaceSearch } from "../../studio/projectPaneThreads";
 import { randomUUID } from "../../lib/utils";
@@ -410,7 +411,7 @@ export function ProjectMachineHandoff({
       try {
         const pending = parsePendingMachineHandoff(localStorage.getItem(storageKey));
         if (pending && pending.operationId === unpublished.current) {
-          localStorage.removeItem(storageKey);
+          storePendingMachineHandoff(storageKey, null);
           markUnpublished(null);
         }
       } catch {
@@ -425,7 +426,7 @@ export function ProjectMachineHandoff({
     )
       return "failed";
     try {
-      localStorage.removeItem(storageKey);
+      storePendingMachineHandoff(storageKey, null);
       markUnpublished(null);
     } catch (cause) {
       // A retained pointer would silently reuse this operation; keep the review visible.
@@ -526,7 +527,7 @@ export function ProjectMachineHandoff({
     );
   const forgetCompleted = () => {
     try {
-      localStorage.removeItem(storageKey);
+      storePendingMachineHandoff(storageKey, null);
     } catch {
       /* A retained retry pointer safely resolves to the completed server receipt. */
     }
@@ -589,14 +590,11 @@ export function ProjectMachineHandoff({
         );
       const operationId = pending?.targetKey === selected ? pending.operationId : randomUUID();
       // Persist before either RPC: an ambiguous response retries the same operation.
-      localStorage.setItem(
-        storageKey,
-        JSON.stringify({
-          operationId,
-          targetKey: selected,
-          ...(pending?.targetKey === selected && pending.publishing ? { publishing: true } : {}),
-        }),
-      );
+      storePendingMachineHandoff(storageKey, {
+        operationId,
+        targetKey: selected,
+        ...(pending?.targetKey === selected && pending.publishing ? { publishing: true } : {}),
+      });
       let prepared = await prepare({
         environmentId: project.environmentId,
         input: {
@@ -724,7 +722,7 @@ export function ProjectMachineHandoff({
       if (released._tag === "Failure") throw squashAtomCommandFailure(released);
       // Forget only this operation's pointer; another window may have stored a newer one.
       const stored = localStorage.getItem(storageKey);
-      if (stored?.includes(operationId)) localStorage.removeItem(storageKey);
+      if (stored?.includes(operationId)) storePendingMachineHandoff(storageKey, null);
       if (!released.value.released) {
         setSnapshot(null);
         setStaleCopy(null);
@@ -785,10 +783,11 @@ export function ProjectMachineHandoff({
       if (!fresh && staleCopy) setStaleCopy(null);
       // Recorded before publishing so a reload never offers to drop this operation; a failed
       // write publishes nothing, so the review stays editable.
-      localStorage.setItem(
-        storageKey,
-        JSON.stringify({ operationId, targetKey: selected, publishing: true }),
-      );
+      storePendingMachineHandoff(storageKey, {
+        operationId,
+        targetKey: selected,
+        publishing: true,
+      });
       markUnpublished(null);
       at = project.environmentId;
       const published = await prepare({
@@ -1367,7 +1366,7 @@ export function ProjectMachineHandoff({
           canRestart
             ? () => {
                 try {
-                  localStorage.removeItem(storageKey);
+                  storePendingMachineHandoff(storageKey, null);
                   markUnpublished(null);
                   setSnapshot(null);
                   setConsent(false);

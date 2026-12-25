@@ -9,10 +9,11 @@ import { useMachineNickname, useMachineNicknames } from "../../studio/machineNic
 import { coordinatorExecutionLabel } from "../../studio/machineLabels";
 import { ConversationMachineContext, senderWithMachine } from "../../studio/conversationMachine";
 import { relaySender, sameRelaySenders } from "../../studio/relaySenders";
+import { sameThreadRows } from "../../studio/threadRows";
 import { useTx } from "../../i18n";
 import { limitContinuationNote } from "../../studio/runIdentity";
 import { modelLabel } from "../../studio/shellModel";
-import { useEnvironment, useEnvironments } from "../../state/environments";
+import { useConnectedEnvironmentIds, useMachinePlaces } from "../../state/environments";
 import { useProviderEntries } from "./shell/ModelBadge";
 import {
   projectCoordinatorMessageDisplay,
@@ -68,8 +69,10 @@ import {
 import { formatChatTimestampTooltip, formatShortTimestamp } from "../../timestampFormat";
 import { MessageCopyButton } from "../chat/MessageCopyButton";
 import { viewerIso } from "../../viewerDate";
+import type { StudioFleetRemoteWorker } from "@specweave-studio/contracts/studioFleet";
 import type {
   ChatAttachment,
+  CoordinatorMessageView,
   EnvironmentId,
   ScopedThreadRef,
   ThreadId,
@@ -95,7 +98,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { threadEnvironment } from "../../state/threads";
 import { useClientSettings } from "../../hooks/useSettings";
 import { useTimelineDetail } from "../../timelineDetail";
-import { prepareProjectMarkdown } from "../../studio/projectWorkspaceModel";
+import { prepareMessageMarkdown } from "../../studio/projectWorkspaceModel";
 import { type CoordinatorAttention } from "../../studio/projectCoordinatorThreads";
 import {
   CoordinatorThreadsContext,
@@ -150,6 +153,8 @@ const EMPTY_MESSAGES: readonly CoordinatorMessage[] = [];
 const EMPTY_REMOTE_WORKER_THREADS: readonly EnvironmentThreadShell[] = [];
 const EMPTY_IDS: readonly ThreadId[] = [];
 const NO_SOURCES: readonly CoordinatorReplySource[] = [];
+const NO_REMOTE_WORKERS: readonly StudioFleetRemoteWorker[] = [];
+const NO_OUTGOING: readonly CoordinatorMessageView[] = [];
 
 /**
  * How many of the latest messages a conversation mounts at first, and how many
@@ -192,18 +197,39 @@ function sameLinkThreads(
   kept: readonly EnvironmentThreadShell[],
   next: readonly EnvironmentThreadShell[],
 ): boolean {
-  if (kept.length !== next.length) return false;
-  const byId = new Map(kept.map((thread) => [`${thread.environmentId}:${thread.id}`, thread]));
-  return next.every((other) => {
-    const thread = byId.get(`${other.environmentId}:${other.id}`);
-    return (
-      thread !== undefined &&
+  return sameThreadRows(
+    kept,
+    next,
+    (thread, other) =>
       thread.projectId === other.projectId &&
       thread.title === other.title &&
       thread.deletedAt === other.deletedAt &&
-      thread.createdAt === other.createdAt
-    );
-  });
+      thread.createdAt === other.createdAt,
+  );
+}
+
+function sameTurns(
+  kept: ReadonlyMap<string, CoordinatorTurnLayout>,
+  next: ReadonlyMap<string, CoordinatorTurnLayout>,
+): boolean {
+  if (kept.size !== next.size) return false;
+  for (const [id, turn] of next) {
+    const before = kept.get(id);
+    if (
+      before === undefined ||
+      before.separatorAt !== turn.separatorAt ||
+      before.workedFor !== turn.workedFor ||
+      before.endsTurn !== turn.endsTurn ||
+      before.settledAt !== turn.settledAt
+    )
+      return false;
+  }
+  return true;
+}
+
+/** Outside the component, where the React Compiler does not take it for a change to a state value. */
+function scrollScopeBy(scope: HTMLElement, distance: number) {
+  scope.scrollTop += distance;
 }
 
 export function CoordinatorConversation({
@@ -294,16 +320,14 @@ export function CoordinatorConversation({
       }),
     [allMessages],
   );
-  const executionEnvironment = useEnvironment(project.environmentId);
-  const { environments: sourceEnvironments } = useEnvironments();
+  const connectedMachines = useConnectedEnvironmentIds();
   const canOpenSource = useCallback(
-    (id: string) =>
-      (id === project.environmentId
-        ? executionEnvironment
-        : sourceEnvironments.find((environment) => environment.environmentId === id)
-      )?.connection.phase === "connected",
-    [executionEnvironment, sourceEnvironments, project.environmentId],
+    (id: string) => connectedMachines.some((environmentId) => environmentId === id),
+    [connectedMachines],
   );
+  const savedMachineLabel = useMachinePlaces().find(
+    (machine) => machine.environmentId === project.environmentId,
+  )?.label;
   // A command in the coordinator's reply runs on the project's host, in its folder.
   const coordinatorRuntimeMode = coordinatorShell?.runtimeMode ?? null;
   // A project with no folder has nowhere to run it, so its commands stay plain text.
@@ -349,7 +373,7 @@ export function CoordinatorConversation({
       ]),
     [runs, turnItems],
   );
-  const machineLabel = useMachineNickname(project.environmentId, executionEnvironment?.label);
+  const machineLabel = useMachineNickname(project.environmentId, savedMachineLabel);
   // The profile and model the failed run used, so its card can name them.
   const failedRun = failure ? runs?.find((run) => run.id === failure.runId) : undefined;
   const failedRunLabel = failedRun
@@ -387,7 +411,12 @@ export function CoordinatorConversation({
           ? limitContinuationNote(message, runs ?? [], describeRun)
           : projectSystemNotice(message);
       const display = projectCoordinatorMessageDisplay(message, project, linkWorkers, machineNames);
-      const text = prepareProjectMarkdown(notice ?? display.text, linkWorkers, environmentThreads);
+      const text = prepareMessageMarkdown(
+        message,
+        notice ?? display.text,
+        linkWorkers,
+        environmentThreads,
+      );
       // "Coordinator on M4 · model" for a reply, "To M4's coordinator" for what was sent (1427).
       const run = message.runId ? runsById.get(message.runId) : undefined;
       const words =
@@ -456,14 +485,13 @@ export function CoordinatorConversation({
       onOpenThread(id as ThreadId, environmentId as EnvironmentId),
     [onOpenThread],
   );
-  const sourceTitleState = useRef({ linkWorkers, environmentId: project.environmentId });
-  sourceTitleState.current = { linkWorkers, environmentId: project.environmentId };
-  const sourceTitle = useCallback((id: string, environmentId: string) => {
-    const current = sourceTitleState.current;
-    return environmentId === current.environmentId
-      ? current.linkWorkers.find((thread) => thread.id === id)?.title
-      : undefined;
-  }, []);
+  const sourceTitle = useCallback(
+    (id: string, environmentId: string) =>
+      environmentId === project.environmentId
+        ? linkWorkers.find((thread) => thread.id === id)?.title
+        : undefined,
+    [linkWorkers, project.environmentId],
+  );
   // No-news replies to automatic wake-ups stay available in the full timeline.
   const checkedWakes = useMemo(
     () =>
@@ -546,11 +574,16 @@ export function CoordinatorConversation({
     }
     return result;
   }, [concise, runs, turnItems, failure?.runId]);
-  const peer = useConversationCoordinatorMessages(project, onOpenThread, timestampFormat, [
-    ...workers,
-    ...remoteWorkerThreads,
-    ...peerThreads,
-  ]);
+  const chipThreads = useMemo(
+    () => [...workers, ...remoteWorkerThreads, ...peerThreads],
+    [workers, remoteWorkerThreads, peerThreads],
+  );
+  const peer = useConversationCoordinatorMessages(
+    project,
+    onOpenThread,
+    timestampFormat,
+    chipThreads,
+  );
   const [showPeerMessages, setShowPeerMessages] = useState(false);
   const peerOnly = !concise && showPeerMessages;
   const { card, byId } = peer;
@@ -615,19 +648,22 @@ export function CoordinatorConversation({
     });
   }, [concise, candidates, errors, checkedWakes, replySources, visiblePeer.byId]);
   // Separators, "Worked for" lines and action rows follow the messages that show.
-  const turns = useMemo(
-    () =>
-      coordinatorTurnLayout(
-        rows.map(({ message, notice }) => ({
-          id: message.id,
-          role: message.role,
-          createdAt: message.createdAt,
-          updatedAt: message.updatedAt,
-          streaming: message.streaming,
-          notice: notice !== null,
-        })),
-      ),
-    [rows],
+  const turns = useStructuralValue(
+    useMemo(
+      () =>
+        coordinatorTurnLayout(
+          rows.map(({ message, notice }) => ({
+            id: message.id,
+            role: message.role,
+            createdAt: message.createdAt,
+            updatedAt: message.updatedAt,
+            streaming: message.streaming,
+            notice: notice !== null,
+          })),
+        ),
+      [rows],
+    ),
+    sameTurns,
   );
   // Each worker started on another machine sits under the reply of the turn that
   // started it, so later messages follow it rather than stacking under it.
@@ -808,9 +844,9 @@ export function CoordinatorConversation({
     }
     if (firstId !== kept.firstId) {
       if (kept.anchor?.isConnected && kept.anchor.getClientRects().length) {
-        scope.scrollTop += kept.anchor.getBoundingClientRect().top - kept.top;
+        scrollScopeBy(scope, kept.anchor.getBoundingClientRect().top - kept.top);
       } else {
-        scope.scrollTop = scope.scrollHeight - kept.fromEnd;
+        scrollScopeBy(scope, scope.scrollHeight - kept.fromEnd - scope.scrollTop);
       }
       kept.firstId = firstId;
     }
@@ -996,13 +1032,13 @@ export function CoordinatorConversation({
                 />
               )}
               <RemoteWorkerCardList
-                workers={remotePlacement.byMessage.get(row.message.id) ?? []}
+                workers={remotePlacement.byMessage.get(row.message.id) ?? NO_REMOTE_WORKERS}
                 onOpenThread={onOpenThread}
                 onDismiss={handleDismissRemoteWorker}
               />
               <CoordinatorOutgoingMessages
                 {...peerCard}
-                messages={outgoing.byRow.get(row.message.id) ?? []}
+                messages={outgoing.byRow.get(row.message.id) ?? NO_OUTGOING}
               />
             </Fragment>
           );

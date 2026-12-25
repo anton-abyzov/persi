@@ -106,11 +106,28 @@ export type ThreadCurrentPullRequest =
       readonly top: ThreadPullRequestLink;
     };
 
+// A thread's links array is replaced, never edited, so one array has one answer. Lists ask
+// for every thread on every render, and a stack's answer parses each link's URL.
+const currentPullRequests = new WeakMap<
+  ReadonlyArray<ThreadPullRequestLink>,
+  { readonly current: ThreadCurrentPullRequest | null }
+>();
+
 /**
  * Prefer open work and the highest open layer within a chain. A completed chain still
  * points at its top; unrelated terminal links use the most recently updated request.
  */
 export function resolveThreadCurrentPullRequest(
+  links: ReadonlyArray<ThreadPullRequestLink>,
+): ThreadCurrentPullRequest | null {
+  const known = currentPullRequests.get(links);
+  if (known !== undefined) return known.current;
+  const current = pickCurrentPullRequest(links);
+  currentPullRequests.set(links, { current });
+  return current;
+}
+
+function pickCurrentPullRequest(
   links: ReadonlyArray<ThreadPullRequestLink>,
 ): ThreadCurrentPullRequest | null {
   const visible = visibleThreadPullRequests(links);
@@ -221,11 +238,22 @@ export function resolveThreadPullRequestChains(
   const visible = visibleThreadPullRequests(links);
   const chains: Array<ThreadPullRequestChain> = [];
   const placed = new Set<string>();
+  // Making a key parses the link's URL, and the walk below asks for each one several times.
+  const keys = new Map<ThreadPullRequestLink, ThreadPullRequestKey>();
+  const keyOf = (link: ThreadPullRequestLink) => {
+    let key = keys.get(link);
+    if (key === undefined) keys.set(link, (key = normalizeThreadPullRequestKey(link)));
+    return key;
+  };
+  const idOf = (link: ThreadPullRequestLink) => {
+    const key = keyOf(link);
+    return `${key.host}/${key.repository}#${key.number}`;
+  };
 
   const nativeStacks = new Map<string, Array<ThreadPullRequestLink>>();
   for (const link of visible) {
     if (link.stack === null) continue;
-    const key = normalizeThreadPullRequestKey(link);
+    const key = keyOf(link);
     const stackKey = `${key.host}/${key.repository}#stack:${link.stack.id}`;
     const members = nativeStacks.get(stackKey) ?? [];
     members.push(link);
@@ -234,13 +262,13 @@ export function resolveThreadPullRequestChains(
   for (const members of nativeStacks.values()) {
     const order = new Map(members[0]!.stack!.layers.map((layer, index) => [layer.number, index]));
     members.sort((left, right) => (order.get(left.number) ?? 0) - (order.get(right.number) ?? 0));
-    for (const member of members) placed.add(threadPullRequestKeyOf(member));
+    for (const member of members) placed.add(idOf(member));
     chains.push({ kind: "native", layers: members });
   }
 
-  const remaining = visible.filter((link) => !placed.has(threadPullRequestKeyOf(link)));
+  const remaining = visible.filter((link) => !placed.has(idOf(link)));
   const branchKey = (link: ThreadPullRequestLink, branch: string) => {
-    const key = normalizeThreadPullRequestKey(link);
+    const key = keyOf(link);
     return `${key.host}/${key.repository}:${branch}`;
   };
   // Reused head names cannot identify a parent unambiguously.
@@ -254,15 +282,15 @@ export function resolveThreadPullRequestChains(
   for (const link of remaining) {
     if (link.snapshot === null) continue;
     const parent = byHead.get(branchKey(link, link.snapshot.baseBranch));
-    if (parent != null && parent !== link) hasChild.add(threadPullRequestKeyOf(parent));
+    if (parent != null && parent !== link) hasChild.add(idOf(parent));
   }
   // Walk from each top (a link nothing builds on) down its base chain.
   for (const top of remaining) {
-    if (hasChild.has(threadPullRequestKeyOf(top))) continue;
+    if (hasChild.has(idOf(top))) continue;
     const layers: Array<ThreadPullRequestLink> = [];
     let cursor: ThreadPullRequestLink | undefined = top;
-    while (cursor !== undefined && !placed.has(threadPullRequestKeyOf(cursor))) {
-      placed.add(threadPullRequestKeyOf(cursor));
+    while (cursor !== undefined && !placed.has(idOf(cursor))) {
+      placed.add(idOf(cursor));
       layers.unshift(cursor);
       cursor =
         cursor.snapshot === null
@@ -273,7 +301,7 @@ export function resolveThreadPullRequestChains(
   }
   // Cycles have no top. Keep those links visible without inventing a stack order.
   for (const link of remaining) {
-    if (!placed.has(threadPullRequestKeyOf(link))) {
+    if (!placed.has(idOf(link))) {
       chains.push({ kind: "derived", layers: [link] });
     }
   }
