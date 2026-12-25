@@ -919,10 +919,11 @@ export const layerQueryRunner: Layer.Layer<
               "Remove --sdk-url from the provider launch arguments to connect Persi tools privately.",
             ),
         });
-        // Lowered CPU priority, as for the other providers' runtimes, so the tools the CLI
-        // runs (builds, tests) yield to this server and the app's window. The reservation
-        // lives until the tree is ended; on Windows it does nothing. A failure here never
-        // fails the launch.
+        // The same nice value as the other providers' runtimes, and the same sweep of what
+        // the CLI leaves running. Linux then gives the tools the CLI runs (builds, tests)
+        // less CPU than this server when cores run out; macOS gives a nice value little
+        // weight. The reservation lives until the tree is ended; on Windows it does nothing.
+        // A failure here never fails the launch.
         const supervision = yield* Scope.make();
         let supervisionClosed = false;
         // Forked, so the end of the tree (and the folder change waiting on it) never waits

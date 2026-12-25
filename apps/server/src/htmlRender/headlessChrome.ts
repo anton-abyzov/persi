@@ -283,8 +283,9 @@ const spawnBrowser = Effect.fnUntraced(function* (executable: string, args: Read
         ),
       );
       child.once("spawn", () => {
-        // Lowered like the agents' own processes, so a render yields to the server and
-        // the app's window on a busy machine; the helpers it starts inherit it.
+        // The same nice value as the agents' own processes; the helpers it starts inherit
+        // it. Linux then gives a render less CPU than the server when cores run out. macOS
+        // gives a nice value little weight.
         if (platform !== "win32" && child.pid !== undefined) {
           try {
             NodeOS.setPriority(child.pid, PROVIDER_NICE);
