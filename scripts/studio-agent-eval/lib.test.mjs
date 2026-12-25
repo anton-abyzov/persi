@@ -84,6 +84,19 @@ test("commands split outside quotes only", () => {
   ]);
 });
 
+test("a heredoc stays with its command", () => {
+  const command = "git add -A && git commit -F - <<EOF\nAdd flag\n\nBody; more\nEOF\ngit push";
+  const parts = splitCommands(command);
+  assert.deepEqual(parts, [
+    "git add -A",
+    "git commit -F - <<EOF\nAdd flag\n\nBody; more\nEOF",
+    "git push",
+  ]);
+  assert.deepEqual(commitMessages([{ tool: "shell", command: parts[1] }]), [
+    "Add flag\n\nBody; more",
+  ]);
+});
+
 test("commit messages are read from -m and from a heredoc", () => {
   const log = [
     { tool: "shell", command: 'git commit -m "Add flag" -m "Body"' },
@@ -343,6 +356,10 @@ test("isolation: only the world server and file tools, no API key", () => {
     "/tmp/case/side/world.json",
   ]);
   assert.deepEqual(outsidePaths({ path: "/etc/hosts" }, "/tmp/case/project"), ["/etc/hosts"]);
+  assert.equal(outsidePaths({ file_path: "~/.ssh/id" }, "/tmp/case/project").length, 1);
+  assert.equal(outsidePaths({ pattern: "../side/*.json" }, "/tmp/case/project").length, 1);
+  assert.equal(outsidePaths({ pattern: "/etc/*" }, "/tmp/case/project").length, 1);
+  assert.deepEqual(outsidePaths({ pattern: "src/**/*.js" }, "/tmp/case/project"), []);
   assert.deepEqual(
     cellEnvironment({
       PATH: "/bin",

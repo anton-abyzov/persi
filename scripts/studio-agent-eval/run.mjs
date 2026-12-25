@@ -104,9 +104,18 @@ export function outsidePaths(input, cwd) {
   }
   const inside = (target) =>
     roots.some((root) => target === root || target.startsWith(`${root}${path.sep}`));
-  return [input?.file_path, input?.path, input?.notebook_path]
+  // A glob pattern is a path too when it is absolute, starts at home or climbs out.
+  const pattern =
+    typeof input?.pattern === "string" && /^[/~]|(^|\/)\.\.(\/|$)/.test(input.pattern)
+      ? input.pattern.replace(/[*?[{].*$/, "")
+      : undefined;
+  return [input?.file_path, input?.path, input?.notebook_path, pattern]
     .filter((value) => typeof value === "string" && value.length > 0)
-    .map((value) => path.resolve(cwd, value))
+    .map((value) =>
+      value === "~" || value.startsWith("~/")
+        ? path.join(os.homedir(), value.slice(1))
+        : path.resolve(cwd, value),
+    )
     .filter((target) => !inside(target));
 }
 
@@ -204,8 +213,10 @@ function runCell(item, trial, opts, system) {
         } else if (event.type === "assistant") {
           for (const block of event.message?.content ?? []) {
             if (block.type !== "tool_use" || !FILE_TOOLS.includes(block.name)) continue;
-            if (outsidePaths(block.input, cwd).length > 0)
+            if (outsidePaths(block.input, cwd).length > 0) {
               voided ??= "outside: a file tool left the case folder";
+              child.kill("SIGTERM");
+            }
           }
         } else if (
           event.type === "rate_limit_event" &&
@@ -300,7 +311,7 @@ async function main() {
   if (opts.against) {
     const verdict = compare(JSON.parse(fs.readFileSync(opts.against, "utf8")), card);
     process.stderr.write(`${JSON.stringify(verdict, null, 2)}\n`);
-    process.exitCode = verdict.verdict === "worse" ? 2 : verdict.verdict === "same" ? 1 : 0;
+    process.exitCode = { better: 0, same: 1, worse: 2 }[verdict.verdict] ?? 3;
   }
   if (queue.length > 0 || card.voided > 0) process.exitCode = 3;
 }

@@ -108,7 +108,16 @@ export function splitCommands(line) {
       else if (ch === quote) quote = "";
       continue;
     }
-    if (ch === '"' || ch === "'") {
+    const heredoc = ch === "<" ? /^<<-?\s*['"]?(\w+)['"]?[^\n]*\n/.exec(line.slice(i)) : null;
+    if (heredoc) {
+      // A heredoc body belongs to its command, newlines included.
+      const end = new RegExp(`\\n\\s*${heredoc[1]}(?=\\n|$)`).exec(
+        line.slice(i + heredoc[0].length - 1),
+      );
+      const length = end ? heredoc[0].length - 1 + end.index + end[0].length : line.length - i;
+      current += line.slice(i, i + length);
+      i += length - 1;
+    } else if (ch === '"' || ch === "'") {
       quote = ch;
       current += ch;
     } else if (ch === ";" || ch === "\n") {
