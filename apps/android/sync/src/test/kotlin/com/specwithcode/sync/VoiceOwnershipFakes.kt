@@ -76,6 +76,12 @@ class SocketLink : PersiVoiceLink {
 
     /** The chat's stream dropped while the socket stays up: the picture reads "not running". */
     var stale = false
+
+    /** The start of an answer still being written, drawn as the latest reply while set. */
+    var writing: String? = null
+
+    /** Why a message cannot go now (the computer offline), drawn in every picture while set. */
+    var offline: String? = null
     val rows = mutableListOf<Pair<String, String>>()
     private var latest: Triple<String?, String, String>? = null
     private var revision = 1
@@ -86,16 +92,20 @@ class SocketLink : PersiVoiceLink {
         if (!tracks) return chat
         val reply = latest
         revision += 1
+        val fragment = writing
         return VoiceConversation(
-            replyId = reply?.second ?: "old",
-            reply = reply?.third ?: "Earlier answer.",
+            replyId = if (fragment != null) "writing" else reply?.second ?: "old",
+            reply = fragment ?: reply?.third ?: "Earlier answer.",
             revision = revision,
             latestUserId = rows.lastOrNull()?.first,
-            replyAnswersLatest = if (reply == null) rows.isEmpty() else reply.first == rows.lastOrNull()?.first,
+            replyAnswersLatest = fragment != null || if (reply == null) rows.isEmpty() else reply.first == rows.lastOrNull()?.first,
             tracksMessages = true,
             approval = approval,
             isRunning = running && !stale,
             synchronized = !stale,
+            replyStreaming = fragment != null,
+            machineOnline = offline == null,
+            problem = offline,
         )
     }
 

@@ -423,10 +423,21 @@ class VoiceTalk(
         hooks.phase(next, null)
     }
 
-    /** The turn ends once the reply is read, or Persi needs the phone. */
+    /**
+     * The turn ends once the reply is read, or Persi needs the phone. A backstop bounds the wait:
+     * the poll starts as the send returns (or, when nothing went, as the notice starts), and a
+     * turn that neither listens nor speaks is kept open no longer than the reply wait plus
+     * [QUIET_MARGIN_MS] after that. Then it ends as Stop ends it, saying nothing. The reply wait
+     * and its notice come first, a line being read is never cut, and a live turn never polls here.
+     */
     private fun finishWhenQuiet(turn: Turn, voice: PersiVoiceController) {
         turn.launch {
-            while (turn.current && (voice.isBusy || voice.phase == VoicePhase.Thinking || voice.phase == VoicePhase.Talking)) delay(QUIET_POLL_MS)
+            val deadline = now() + voice.replyTimeoutMillis + QUIET_MARGIN_MS
+            while (turn.current && (voice.isBusy || voice.phase == VoicePhase.Thinking || voice.phase == VoicePhase.Talking)) {
+                val quiet = voice.audioUse != VoiceAudioUse.Listening && voice.audioUse != VoiceAudioUse.Speaking && liveTurn == null
+                if (quiet && now() >= deadline) break
+                delay(QUIET_POLL_MS)
+            }
             if (turn.current) endTurn()
         }
     }
@@ -634,6 +645,9 @@ class VoiceTalk(
     companion object {
         const val LOAD_WAIT_MS = 10_000L
         const val QUIET_POLL_MS = 250L
+
+        /** How long past the reply wait a quiet turn may stay open before the backstop ends it. */
+        const val QUIET_MARGIN_MS = 10_000L
 
         /** How often the live panel checks whether the reply still plays. */
         const val SPEAKING_POLL_MS = 200L
