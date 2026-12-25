@@ -1035,7 +1035,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
             Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
           )
         : Effect.succeed({ environment: processEnvironment, missing: undefined });
-      const enrichProvider = (baseSnapshot: ServerProvider) =>
+      const enrichProvider = ({ probing: _asked, ...baseSnapshot }: ServerProvider) =>
         Effect.all([refreshProviderListedModels, copilotEnvironment]).pipe(
           Effect.flatMap(([listed, { environment, missing }]) =>
             // Never probe as another account: say which one is missing instead.

@@ -1070,21 +1070,22 @@ describe("each half watches the network only while a generation is live", () => 
     vi.useRealTimers();
   });
 
-  it("on the source, and ends one whose network moved before it went live", async () => {
+  it("on the source, and ends only one whose network moved before it went live", async () => {
     const { source, run } = await sourceAlone(folder, moving());
     expect(vi.getTimerCount()).toBe(0);
     expect(await run("m5")).toBe(true);
+    expect(await run("mini")).toBe(true);
     vi.advanceTimersByTime(500);
-    expect(source.liveGenerations()).toBe(0);
-    vi.advanceTimersByTime(500);
+    expect(source.liveGenerations()).toBe(1);
+    source.endAll("setting_off");
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  it("on the destination, and ends one whose network moved before it went live", async () => {
+  it("on the destination, and ends only one whose network moved before it went live", async () => {
     const lan = new LanDestination({
       access: {
-        lanRecord: async () => ({
-          operationId: id,
+        lanRecord: async (operationId) => ({
+          operationId,
           sourceEnvironmentId: "source-env",
           sourceProjectId: "source-project",
           mode: "copy-only",
@@ -1099,18 +1100,20 @@ describe("each half watches the network only while a generation is live", () => 
       policy: moving(),
     });
     expect(vi.getTimerCount()).toBe(0);
-    await lan.check("source-env", {
-      operationId: id,
-      generation: 1,
-      purpose: "sync-measured",
-      candidates: [{ host: "127.0.0.1" }],
-    });
-    expect(lan.liveGenerations()).toBe(1);
+    const later = "22222222-2222-4222-8222-222222222222";
+    for (const operationId of [id, later])
+      await lan.check("source-env", {
+        operationId,
+        generation: 1,
+        purpose: "sync-measured",
+        candidates: [{ host: "127.0.0.1" }],
+      });
+    expect(lan.liveGenerations()).toBe(2);
     vi.advanceTimersByTime(500);
     // A copy's steps run one after another, so this answers once the generation has ended.
     expect(await lan.connector(id)).toBeNull();
-    expect(lan.liveGenerations()).toBe(0);
-    vi.advanceTimersByTime(500);
+    expect(lan.liveGenerations()).toBe(1);
+    await lan.end(later, "setting_off");
     expect(vi.getTimerCount()).toBe(0);
   });
 });

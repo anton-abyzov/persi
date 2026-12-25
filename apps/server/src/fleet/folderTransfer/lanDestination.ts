@@ -106,6 +106,8 @@ interface Generation {
   readonly targetSha256: string;
   /** The candidates this machine said it can reach; an offer may name no other host. */
   readonly hosts: ReadonlyMap<string, string>;
+  /** The network they were reached on. */
+  readonly network: string;
   connector: LanConnector | null;
   lastUsedAt: number;
   expiresAt: number;
@@ -135,7 +137,6 @@ export class LanDestination {
   private readonly pendingBytes = new Map<string, { lan: number; connect: number }>();
   private readonly watchMs: number;
   private watchdog: ReturnType<typeof setInterval> | undefined;
-  private signature = "";
   private lastTick = 0;
   private auditing = false;
   private closed = false;
@@ -159,13 +160,9 @@ export class LanDestination {
     this.watchMs = input.watchMs ?? 500;
   }
 
-  /**
-   * Runs the watchdog while a generation is live. `signature` is the network the first one's
-   * addresses were chosen from, so a change since then ends it on the first tick.
-   */
-  private startWatch(signature: string) {
+  /** Runs the watchdog while a generation is live. */
+  private startWatch() {
     if (this.closed || this.watchdog !== undefined) return;
-    this.signature = signature;
     this.lastTick = Date.now();
     this.watchdog = setInterval(() => this.watch(), this.watchMs);
     this.watchdog.unref();
@@ -188,20 +185,16 @@ export class LanDestination {
   }
 
   private watch() {
-    if (this.generations.size === 0) return this.stopWatch();
     const tick = Date.now();
     const slept = tick - this.lastTick > 5_000;
     this.lastTick = tick;
     if (!this.enabled()) return this.endAll("setting_off");
     if (slept) return this.endAll("woke");
-    const signature = this.policy.signature();
-    if (signature !== this.signature) {
-      this.signature = signature;
-      return this.endAll("network_changed");
-    }
+    const network = this.policy.signature();
     const now = this.now();
     for (const [operationId, generation] of this.generations)
-      if (
+      if (generation.network !== network) void this.end(operationId, "network_changed");
+      else if (
         now >= generation.expiresAt ||
         now - generation.lastUsedAt >= this.limits.idleGenerationMs
       )
@@ -241,6 +234,7 @@ export class LanDestination {
     const generation = this.generations.get(operationId) ?? null;
     if (generation === null) return null;
     this.generations.delete(operationId);
+    if (this.generations.size === 0) this.stopWatch();
     this.endedHere.add(operationId);
     generation.connector?.destroy();
     return generation;
@@ -360,11 +354,12 @@ export class LanDestination {
       recipient,
       targetSha256,
       hosts,
+      network,
       connector: null,
       lastUsedAt: now,
       expiresAt: now + LAN_SOURCE_LIMITS.absoluteMs,
     });
-    this.startWatch(network);
+    this.startWatch();
     return {
       lan: {
         version: 1,
