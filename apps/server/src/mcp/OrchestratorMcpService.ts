@@ -3446,7 +3446,11 @@ const make = Effect.gen(function* () {
             ),
           );
         const listed = yield* Effect.filter(
-          tasks.filter((task) => projectId === undefined || task.projectId === projectId),
+          tasks.filter(
+            (task) =>
+              (projectId === undefined || task.projectId === projectId) &&
+              (input.scheduledTaskId === undefined || task.id === input.scheduledTaskId),
+          ),
           (task) =>
             projectReachable(work, task.projectId).pipe(
               Effect.provideService(ProjectService.ProjectService, projects),
@@ -3474,11 +3478,7 @@ const make = Effect.gen(function* () {
                       Effect.orElseSucceed(() => false),
                     ),
               );
-        const wanted =
-          input.scheduledTaskId === undefined
-            ? visible
-            : visible.filter((task) => task.id === input.scheduledTaskId);
-        const summarized = yield* Effect.forEach(wanted, (task) =>
+        const summarized = yield* Effect.forEach(visible, (task) =>
           summarizeScheduledTask(
             scope,
             // A legacy grant (the owner's own machines) keeps webhook URLs as before.

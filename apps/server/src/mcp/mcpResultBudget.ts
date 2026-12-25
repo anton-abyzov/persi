@@ -79,17 +79,27 @@ export const withPromptPreview = <T extends ListedScheduledTask>(
     ? task
     : { ...task, prompt: promptPreview(task.prompt, maxChars), promptChars: task.prompt.length };
 
-/** The preview's text: the first characters, never half of a surrogate pair, then an ellipsis. */
-const promptPreview = (prompt: string, maxChars: number) => {
+/** Where a preview ends: `maxChars`, or one earlier so no surrogate pair is split. */
+const previewEnd = (prompt: string, maxChars: number) => {
   const last = prompt.charCodeAt(maxChars - 1);
-  const end = last >= 0xd800 && last <= 0xdbff ? maxChars - 1 : maxChars;
-  return `${prompt.slice(0, end)}…`;
+  return last >= 0xd800 && last <= 0xdbff ? maxChars - 1 : maxChars;
 };
 
+/** The preview's text: the first characters, then an ellipsis. */
+const promptPreview = (prompt: string, maxChars: number) =>
+  `${prompt.slice(0, previewEnd(prompt, maxChars))}…`;
+
+/** Characters on each side of the cut that tell a preview-built prompt from an edit of the whole. */
+const CUT_CONTEXT_CHARS = 40;
+const CUT_CONTEXT_MIN_CHARS = 16;
+
 /**
- * Whether `candidate` carries the shortened preview of `whole`, as when an
- * agent edits the listed prompt and sends it back. A prompt that really has
- * an ellipsis at that point is not a preview.
+ * Whether `candidate` was built from the shortened preview of `whole`, as
+ * when an agent edits the listed prompt and sends it back. Such a prompt has
+ * the text just before the cut and neither what follows it nor how the whole
+ * prompt ends, whatever was changed earlier, however the ellipsis was written
+ * and whatever was added after it. A prompt that would lose under 40
+ * characters is not refused.
  */
 export const holdsPromptPreview = (
   candidate: string,
@@ -97,8 +107,21 @@ export const holdsPromptPreview = (
   maxChars: number = SCHEDULED_TASK_PROMPT_PREVIEW_CHARS,
 ): boolean => {
   if (whole.length <= maxChars) return false;
+  const end = previewEnd(whole, maxChars);
+  const rest = whole.slice(end);
+  if (rest.length < CUT_CONTEXT_CHARS) return false;
   const preview = promptPreview(whole, maxChars);
-  return !whole.startsWith(preview) && candidate.includes(preview);
+  if (!whole.startsWith(preview) && candidate.includes(preview)) return true;
+  let start = Math.max(0, end - CUT_CONTEXT_CHARS);
+  const first = whole.charCodeAt(start);
+  if (first >= 0xdc00 && first <= 0xdfff) start++;
+  const beforeCut = whole.slice(start, end).trim();
+  return (
+    beforeCut.length >= CUT_CONTEXT_MIN_CHARS &&
+    candidate.includes(beforeCut) &&
+    !candidate.includes(rest.slice(0, CUT_CONTEXT_CHARS)) &&
+    !candidate.includes(whole.slice(-CUT_CONTEXT_CHARS))
+  );
 };
 
 /**

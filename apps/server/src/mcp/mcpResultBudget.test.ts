@@ -146,18 +146,44 @@ describe("mcpResultBudget", () => {
     );
   });
 
-  it("spots a preview sent back as a prompt, and not a new or a whole prompt", () => {
-    const whole = `Check the build. ${"Then the next step. ".repeat(40)}`;
+  it("spots a prompt built from a preview, however it was edited", () => {
+    const whole = Array.from(
+      { length: 120 },
+      (_, index) => `Step ${index}: do part ${index * 7}.`,
+    ).join(" ");
     const preview = withPromptPreview({ prompt: whole }).prompt;
+    const head = preview.slice(0, -1);
     expect(holdsPromptPreview(preview, whole)).toBe(true);
     expect(holdsPromptPreview(`${preview} Also post the result.`, whole)).toBe(true);
+    // Changed early on, with the cut left where it was.
+    expect(holdsPromptPreview(preview.replace("Step 2:", "Stage two:"), whole)).toBe(true);
+    // The ellipsis rewritten, trimmed or dropped, with or without more text.
+    expect(holdsPromptPreview(`${head}...`, whole)).toBe(true);
+    expect(holdsPromptPreview(`${head.trimEnd()}…`, whole)).toBe(true);
+    expect(holdsPromptPreview(head, whole)).toBe(true);
+    expect(holdsPromptPreview(`${head}\nAlso post the result.`, whole)).toBe(true);
+  });
+
+  it("lets a real edit of the whole prompt through", () => {
+    const whole = Array.from(
+      { length: 120 },
+      (_, index) => `Step ${index}: do part ${index * 7}.`,
+    ).join(" ");
     expect(holdsPromptPreview(whole, whole)).toBe(false);
     expect(holdsPromptPreview(`${whole} Also post the result.`, whole)).toBe(false);
+    expect(holdsPromptPreview(`${whole}...`, whole)).toBe(false);
+    expect(holdsPromptPreview(whole.replace("Step 2:", "Stage two:"), whole)).toBe(false);
+    expect(holdsPromptPreview(whole.replace("Step 90:", "Stage ninety:"), whole)).toBe(false);
+    // The end rewritten, the text after the cut kept.
+    expect(holdsPromptPreview(`${whole.slice(0, 900)} Then stop.`, whole)).toBe(false);
     expect(holdsPromptPreview("A new prompt.", whole)).toBe(false);
     expect(holdsPromptPreview("short…", "short")).toBe(false);
-    // A prompt that really has an ellipsis there is its own preview.
-    const real = `${"q".repeat(300)}… and more`;
-    expect(holdsPromptPreview(`${"q".repeat(300)}…`, real)).toBe(false);
+    // Deleting the last character of a prompt just over the limit loses nothing worth a refusal.
+    const justOver = "w".repeat(150) + " and ".repeat(30) + "x";
+    expect(holdsPromptPreview(justOver.slice(0, -1), justOver)).toBe(false);
+    // A prompt that really has an ellipsis at the cut, sent back whole.
+    const real = `${"q".repeat(300)}… ${"and more ".repeat(20)}`;
+    expect(holdsPromptPreview(real, real)).toBe(false);
   });
 
   it("pages within a byte limit, reaches every item once and never stalls on a large one", () => {
