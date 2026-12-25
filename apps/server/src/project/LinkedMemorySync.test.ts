@@ -160,6 +160,43 @@ it.live("replicates memory both ways and merges edits made on each machine", () 
   ),
 );
 
+it.live(
+  "keeps unrelated CORE.md versions intact and converges without repeating the conflict",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const a = yield* machine(alpha, "Alpha");
+        const b = yield* machine(beta, "Beta");
+        const left = "Keep the alpha rule.\n".repeat(150);
+        const right = "Keep the beta rule.\n".repeat(150);
+        yield* a.write("CORE.md", left);
+        yield* b.write("CORE.md", right);
+
+        const first = yield* pass(a, b);
+        assert.deepStrictEqual(first.onLeft.conflicts, [
+          { name: "CORE.md", copy: "CORE.conflict-alpha.md" },
+        ]);
+        const expected = { "CORE.md": right, "CORE.conflict-alpha.md": left };
+        assert.deepStrictEqual(yield* a.contents, expected);
+        yield* pass(a, b);
+        assert.deepStrictEqual(yield* b.contents, expected);
+        const settled = yield* pass(a, b);
+        assert.deepStrictEqual(settled.onLeft.conflicts, []);
+        assert.deepStrictEqual(settled.onRight.conflicts, []);
+        assert.deepStrictEqual(yield* a.contents, expected);
+        assert.deepStrictEqual(yield* b.contents, expected);
+
+        // They now have a base. Reconcile independent edits in the active file.
+        yield* a.write("CORE.md", `Start.\n${right}`);
+        yield* b.write("CORE.md", `${right}End.\n`);
+        yield* pass(a, b);
+        const merged = { ...expected, "CORE.md": `Start.\n${right}End.\n` };
+        assert.deepStrictEqual(yield* a.contents, merged);
+        assert.deepStrictEqual(yield* b.contents, merged);
+      }),
+    ),
+);
+
 it.live("keeps a real clash in the one file on both machines, flagged, with no copy", () =>
   Effect.scoped(
     Effect.gen(function* () {

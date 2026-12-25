@@ -254,7 +254,11 @@ const make = Effect.gen(function* () {
       }
       return (name: string, mine: string, theirs: string) => {
         const base = bases.get(name);
-        if (base === undefined) return undefined;
+        // Without a shared version, inline markers would put two entire sets of
+        // rules in every thread's limited context. Keep the losing copy beside
+        // the winner, using the same safe path as an oversized merge.
+        if (base === undefined || (base === null && name === PROJECT_MEMORY_CORE_NAME))
+          return undefined;
         const [left, right] = canonicalSides(
           { ...here, content: mine },
           { ...there, content: theirs },
