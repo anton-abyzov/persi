@@ -74,7 +74,13 @@ data class VoiceConversation(
      * the chat running but is not this turn's: the phase, the reply wait and the turn's quiet
      * end all go by this, as reading does by [ownRunOver].
      */
-    val ownRunWorking: Boolean get() = isRunning && !ownRunOver
+    val ownRunWorking: Boolean get() = (isRunning && !ownRunOver) || ownReplyWriting
+
+    /**
+     * This turn's own answer is still being written. Its run is not over even on a picture that
+     * already shows the chat idle, so the turn keeps waiting for the whole answer.
+     */
+    val ownReplyWriting: Boolean get() = answersOwn == true && replyStreaming
 
     companion object {
         /** The longest reply a picture carries (`WatchLimits.reply`). */
@@ -102,14 +108,22 @@ data class VoiceConversation(
             // of that run: the run's answer still comes after it.
             val ownRun = chat.rows.getOrNull(own)?.runId
             val steered = { i: Int -> ownRun != null && chat.rows[i].runId == ownRun }
+            // A row of another run after this turn's own message (a coordinator woken by a worker
+            // or a notification, with no person's message row) is not part of this turn's answer.
+            val otherRun = { i: Int ->
+                val run = chat.rows[i].runId
+                ownRun != null && run != null && run != ownRun && chat.rows[i].kind !is TranscriptRow.Kind.User
+            }
             // Its answer lies between it and the next person's message that starts another run.
             val next = if (own < 0) -1 else chat.rows.withIndex().indexOfFirst { (i, row) -> i > own && row.kind is TranscriptRow.Kind.User && !steered(i) }
             val ownEnd = if (next < 0) chat.rows.size else next
-            val ownReply = if (own < 0) -1 else (own + 1 until ownEnd).lastOrNull { chat.rows[it].kind is TranscriptRow.Kind.Assistant } ?: -1
-            // A later message that left the queue runs now: the run that answered this one is over.
-            val ownRunOver = own >= 0 && next >= 0 && (next until chat.rows.size).any { i ->
-                (chat.rows[i].kind as? TranscriptRow.Kind.User)?.state == UserMessageState.Sent && !steered(i)
-            }
+            val ownReply = if (own < 0) -1 else (own + 1 until ownEnd).lastOrNull { chat.rows[it].kind is TranscriptRow.Kind.Assistant && !otherRun(it) } ?: -1
+            // A later message that left the queue runs now, or another run has written rows since:
+            // the run that answered this one is over.
+            val ownRunOver = own >= 0 && (
+                (next >= 0 && (next until chat.rows.size).any { i -> (chat.rows[i].kind as? TranscriptRow.Kind.User)?.state == UserMessageState.Sent && !steered(i) }) ||
+                    (own + 1 until chat.rows.size).any(otherRun)
+                )
             for ((index, row) in chat.rows.withIndex().reversed()) {
                 when (val kind = row.kind) {
                     is TranscriptRow.Kind.Assistant -> if (reply == null && (ownMessageId == null || index == ownReply)) {
@@ -270,6 +284,13 @@ class VoiceSessionState {
     private var stoppedLooking = false
 
     /**
+     * This turn's words went and were not refused. Only then does Persi's run show as this turn's
+     * wait: a turn whose phrase was refused or empty asked nothing, so a run already working in
+     * the chat is not its to wait for.
+     */
+    private var sent = false
+
+    /**
      * The chat's stream dropped while a reply was being written: its run is not known to be over,
      * so the turn keeps waiting for the whole reply until the chat is live again.
      */
@@ -352,7 +373,7 @@ class VoiceSessionState {
             }
         }
         // A live picture with this turn's run over and nothing read: no answer is coming.
-        if (update.synchronized && (!update.isRunning || update.ownRunOver) && !awaitingRun) answerPending = false
+        if (update.synchronized && !update.ownRunWorking && !awaitingRun) answerPending = false
         // A request covers the screen: the microphone does not stay open behind it.
         if (update.approval != null) isListening = false
         if (update.approval != null && isSpeaking) {
@@ -400,6 +421,7 @@ class VoiceSessionState {
         awaitingRun = true
         answerPending = true
         stoppedLooking = false
+        sent = true
         return stopSpeech()
     }
 
@@ -407,6 +429,7 @@ class VoiceSessionState {
     fun failed(message: String) {
         awaitingRun = false
         answerPending = false
+        sent = false
         problem = message
         settle()
     }
@@ -434,6 +457,7 @@ class VoiceSessionState {
         isListening = false
         draft = null
         stoppedLooking = true
+        sent = false
         settle()
     }
 
@@ -462,7 +486,7 @@ class VoiceSessionState {
             conversation?.approval != null -> VoicePhase.NeedsYou
             draft != null -> VoicePhase.Heard
             isListening -> VoicePhase.Listening
-            awaitingRun || replyCutOff || (conversation?.ownRunWorking == true && !stoppedLooking) -> VoicePhase.Thinking
+            awaitingRun || replyCutOff || (sent && conversation?.ownRunWorking == true && !stoppedLooking) -> VoicePhase.Thinking
             isSpeaking -> VoicePhase.Talking
             else -> VoicePhase.Ready
         }

@@ -448,4 +448,80 @@ class VoiceTalkOwnershipTest {
         parts.talk.stop()
         settle()
     }
+
+    /**
+     * Round 5: Persi's chat already runs an earlier task when Talk is tapped, and the phrase is
+     * refused (the microphone still busy, the recognizer unavailable) or its words are refused.
+     * Nothing this turn asked is running: the turn ends once its notice was said, with its
+     * service and hold, instead of waiting in Thinking for the unrelated run to end.
+     */
+    @Test fun aRefusedPhraseWhilePersiWorksEndsOnceItsNoticeWasSaid() = runTest {
+        val cases = listOf(VoiceListenException.Reason.MicrophoneBusy, VoiceListenException.Reason.Unavailable, null)
+        for (reason in cases) {
+            val parts = ownedTalk()
+            parts.link.chat = VoiceConversation(replyId = "old", reply = "Earlier answer.", revision = 1, isRunning = true)
+            if (reason != null) parts.recognizer.refusals += reason else {
+                parts.recognizer.phrases += "And now?"
+                parts.link.answer = VoiceReply.refused("That did not go through.")
+            }
+            backgroundScope.launch { parts.talk.talk() }
+            settle(5_000)
+            val notice = reason?.message ?: "That did not go through."
+            assertEquals(listOf(notice), parts.speaker.spoken, "$reason")
+            assertFalse(parts.talk.isRunning, "$reason: the turn still runs in ${parts.talk.phase}")
+            assertFalse(parts.serviceOn, "$reason: the microphone service stayed on")
+            assertTrue(parts.holds.holds.isEmpty(), "$reason: the engine hold stayed: ${parts.holds.holds}")
+            assertEquals(parts.events.count { it == "began" }, parts.events.count { it == "ended" })
+        }
+    }
+
+    /**
+     * Round 5: B's answer is read, then the coordinator starts another run with no person's
+     * message row (woken by a worker or a notification). That run is not B's: the turn ends once
+     * B's answer was spoken, and the new run's reply is never read as B's answer.
+     */
+    @Test fun aRunWithNoMessageRowAfterThisTurnsAnswerIsNotItsWait() = runTest {
+        val parts = askB()
+        val b = user("ub", "And now?", "m-b", run = "run-b")
+        parts.link.push(VoiceConversation.of(chat(b, answer("rb", "Answer B", streaming = true, run = "run-b"), running = true), 2, "m-b"))
+        runCurrent()
+        parts.link.push(VoiceConversation.of(chat(b, answer("rb", "Answer B.", run = "run-b")), 3, "m-b"))
+        runCurrent()
+        assertEquals(listOf("Answer B."), parts.speaker.spoken)
+        val woken = VoiceConversation.of(chat(b, answer("rb", "Answer B.", run = "run-b"), answer("rw", "The worker", streaming = true, run = "run-w"), running = true), 4, "m-b")
+        assertEquals("rb", woken.replyId, "the woken run's reply was taken for B's answer")
+        assertTrue(woken.ownRunOver, "the woken run was taken for B's run")
+        parts.link.push(woken)
+        runCurrent()
+        parts.speaker.finish()
+        settle(5_000)
+        assertFalse(parts.talk.isRunning, "the turn still runs in ${parts.talk.phase} for the woken run")
+        assertTrue(parts.holds.holds.isEmpty())
+        parts.link.push(VoiceConversation.of(chat(b, answer("rb", "Answer B.", run = "run-b"), answer("rw", "The worker finished.", run = "run-w")), 5, "m-b"))
+        runCurrent()
+        assertEquals(listOf("Answer B."), parts.speaker.spoken, "the woken run's reply was read")
+    }
+
+    /**
+     * Round 5: a live picture shows the chat idle while B's own answer is still marked as being
+     * written. The turn keeps waiting and reads the whole answer when it is final.
+     */
+    @Test fun anIdleChatWithThisTurnsAnswerStillWritingKeepsWaiting() = runTest {
+        val parts = askB()
+        val b = user("ub", "And now?", "m-b", run = "run-b")
+        parts.link.push(VoiceConversation.of(chat(b, answer("rb", "The build", streaming = true, run = "run-b"), running = true), 2, "m-b"))
+        runCurrent()
+        parts.link.push(VoiceConversation.of(chat(b, answer("rb", "The build is", streaming = true, run = "run-b")), 3, "m-b"))
+        runCurrent()
+        settle(5_000)
+        assertTrue(parts.talk.isRunning, "the turn ended before its answer was final")
+        assertEquals(VoicePhase.Thinking, parts.talk.phase)
+        assertTrue(parts.speaker.spoken.isEmpty(), "a fragment was read: ${parts.speaker.spoken}")
+        parts.link.push(VoiceConversation.of(chat(b, answer("rb", "The build is green.", run = "run-b")), 4, "m-b"))
+        runCurrent()
+        assertEquals(listOf("The build is green."), parts.speaker.spoken)
+        parts.speaker.finish()
+        settle(5_000)
+        assertFalse(parts.talk.isRunning)
+    }
 }

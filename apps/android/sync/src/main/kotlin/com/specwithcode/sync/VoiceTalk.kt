@@ -170,6 +170,9 @@ class VoiceTalk(
      *   callback or settles; a turn that is no longer the owner does nothing more.
      * - Ending is idempotent and lets everything go together: the microphone, the live session,
      *   the microphone service, the engine hold and Persi's chat.
+     * - A turn waits only on what it started: Persi's run counts as its wait once its own words
+     *   went, and only until another run takes the chat. A phrase refused or heard empty, or a
+     *   send refused, ends the turn once its notice was said, whatever else runs in the chat.
      *
      * A notice said after a live session ended is a new owner of its own ([endWithNotice]), so
      * the coroutine of the turn it replaces stops even while it still runs.

@@ -22,8 +22,12 @@ class Recognizer : VoiceListener {
     /** Called as the microphone opens, so a test can count every microphone open at that moment. */
     var opened: () -> Unit = {}
 
+    /** Each listen takes the next one and refuses the phrase with it, before the microphone opens. */
+    val refusals = ArrayDeque<VoiceListenException.Reason>()
+
     override suspend fun listen(locale: String, hints: List<String>): String {
         listens += 1
+        refusals.removeFirstOrNull()?.let { throw VoiceListenException(it) }
         open += 1
         mostOpen = maxOf(mostOpen, open)
         opened()
