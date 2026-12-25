@@ -429,7 +429,8 @@ const taskDeadline = (task: Pick<Task, "startedAt" | "progressAt">) =>
 
 /** Every step of the request was refused or stale before it ran: nothing on the screen changed. */
 const notRun = (task: Pick<Task, "steps">) =>
-  task.steps.length > 0 && task.steps.every((step) => step === "refused" || step === "failed");
+  task.steps.length > 0 &&
+  task.steps.every((step) => step === "refused" || step === "failed" || step === "missed");
 /** How such a request ends: refused when every step was refused, failed when a target moved. */
 const notRunEnd = (task: Pick<Task, "steps">): "refused" | "failed" =>
   task.steps.every((step) => step === "refused") ? "refused" : "failed";
@@ -1659,7 +1660,8 @@ function targetOf(command: AgentCommand, obs: TurnLook) {
  * `proven` when the screen is seen to change after it. The others never change.
  */
 /** `quiet`: a step that can do no harm ran and nothing was seen to change. See `#quiet`. */
-type StepResult = "unproven" | "proven" | "refused" | "failed" | "unknown" | "quiet";
+/** `missed`: the target moved first, so nothing was posted and the planner looks again. */
+type StepResult = "unproven" | "proven" | "refused" | "failed" | "missed" | "unknown" | "quiet";
 
 /** A typed command built on this Mac, as a parsed line: no text ever parses to it. */
 function openLine(step: {
@@ -5176,8 +5178,10 @@ export class LiveAgentLoop {
     task.progressAt = this.#deps.now();
     this.#stamp(task, "verified");
     if (turn.obs.op === "facts") return; // No planner progress key for a standalone local launch.
-    // A later step worked on a screen looked at anew, so an earlier quiet one is behind it.
-    for (const [i, step] of task.steps.entries()) if (step === "quiet") task.steps[i] = "proven";
+    // A later step worked on a screen looked at anew, so an earlier quiet one, or one whose
+    // target moved before anything was posted, is behind it.
+    for (const [i, step] of task.steps.entries())
+      if (step === "quiet" || step === "missed") task.steps[i] = "proven";
     const { width, height } = turn.obs.frame;
     // The controls on screen are part of the key: "Next" on the second page of a form is a new
     // step, while going back and forth between two screens adds nothing new.
@@ -6529,7 +6533,7 @@ export class LiveAgentLoop {
       this.#shownAs.set(part, { line, part: i + 1, of: parts });
       await this.#command(task, turn, part, decision, simulated, gen);
       // A part that did not finish ends the writing: the rest would not line up.
-      if (task.inputClosed || task.steps.at(-1) === "refused" || task.steps.at(-1) === "failed")
+      if (task.inputClosed || ["refused", "failed", "missed"].includes(task.steps.at(-1) ?? ""))
         return;
     }
   }
@@ -8023,6 +8027,7 @@ export class LiveAgentLoop {
         task,
         turn,
         stale ? "The screen changed before the step. Look again." : "A step failed.",
+        stale ? "missed" : "failed",
       );
       return;
     }
@@ -8377,7 +8382,14 @@ export class LiveAgentLoop {
         return this.#finish(task, "stopped");
     }
     // A refusal or a stale target did not happen as planned (H10).
-    task.steps.push(reply.outcome === "refused" ? "refused" : "failed");
+    task.steps.push(
+      reply.outcome === "refused"
+        ? "refused"
+        : // A rejected scroll is made good only by content seen to move (`recoveredScroll`).
+          reply.outcome === "stale_target" && command.verb !== "scroll"
+          ? "missed"
+          : "failed",
+    );
     turn.halted = true;
     turn.abort.abort();
   }

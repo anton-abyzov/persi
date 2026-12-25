@@ -12095,6 +12095,7 @@ describe("opening by name and the progress rule (t80)", () => {
       const cards: string[] = [];
       let waits = 0;
       const r = openRig({
+        capabilities: ["confirmNote"],
         grants: planGrants,
         server: (base) => ({
           ...base,
@@ -12116,6 +12117,25 @@ describe("opening by name and the progress rule (t80)", () => {
       expect(r.turnRequests[1]?.feedback).toContain("no visible change");
       expect(r.acts()).toHaveLength(2);
       expect(cards).toEqual(["Asking because it may already have worked."]);
+    });
+
+    it("ends well after a step whose target moved, once a later step worked", async () => {
+      let acts = 0;
+      const r = openRig({
+        grants: planGrants,
+        answers: {
+          observe: form,
+          act: () =>
+            ++acts <= 2
+              ? { outcome: "stale_target", reason: "target_not_hit", t: 20 }
+              : { outcome: "done", t: 20 },
+          waitChange: () => ({ changed: true, t: 30 }),
+        },
+        turns: [stream("press #2\n"), stream('press #2\ndone "Searched."\n')],
+      });
+      r.typed("search this page");
+      await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+      expect(r.rows[0]).toMatchObject({ outcome: "done" });
     });
 
     it("never calls a harmless step that changed nothing a success on the model's word", async () => {
