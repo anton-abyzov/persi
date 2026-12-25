@@ -17,11 +17,16 @@ import {
 
 import { loadRepoEnv } from "../../scripts/lib/public-config";
 import { thirdPartyLicensesPlugin } from "../../scripts/lib/third-party-licenses";
-import { compiledComponentsCheck } from "./vite/compiledComponents";
+import { COMPILED_COMPONENTS, compiledComponentsCheck } from "./vite/compiledComponents";
 import { tailwindPlugins } from "./vite/tailwind";
 import { excalidrawAssetsPlugin } from "./vite/excalidrawAssets";
 import { localModulePreloadPlugin } from "./vite/localModulePreload";
 import { scopeFreeCallbacksPreset } from "./vite/scopeFreeCallbacks";
+import {
+  transformCacheSalt,
+  withTransformCache,
+  type TransformPlugin,
+} from "./vite/transformCache";
 import { studioModulePreloadDependencies } from "./scripts/studio-module-preload";
 
 const repoEnv = loadRepoEnv();
@@ -90,6 +95,7 @@ const unitTestProject = {
       "vite/excalidrawAssets.test.ts",
       "vite/localModulePreload.test.ts",
       "vite/scopeFreeCallbacks.test.ts",
+      "vite/transformCache.test.ts",
     ],
     // The web runtime suite exercises auth bootstrap, saved environments,
     // and websocket subscription lifecycles. Under the full monorepo test
@@ -172,7 +178,43 @@ const configuredAllowedHosts = (process.env.STUDIO_DEV_ALLOWED_HOSTS ?? "")
   .filter((entry) => entry.length > 0);
 const allowedHosts = [".ts.net", ...configuredAllowedHosts];
 
-export default defineConfig(() => {
+// CI check jobs keep the compiler's per-file results between builds (vite/transformCache.ts).
+// The files the compiled-components check reads the compiler's log for compile every time.
+const transformCacheDirectory = process.env.STUDIO_WEB_TRANSFORM_CACHE?.trim() || undefined;
+const compiledComponentSources = Object.keys(COMPILED_COMPONENTS);
+const compilerPlugin = <P extends TransformPlugin>(
+  plugin: Promise<P>,
+  command: string,
+  mode: string,
+): Promise<P> => {
+  // Only a build: the dev server and the tests run the compiler with other settings, and a
+  // test run ending would remove a build's stored results.
+  if (transformCacheDirectory === undefined || command !== "build") return plugin;
+  const here = (path: string) => NodeURL.fileURLToPath(new URL(path, import.meta.url));
+  const salt = transformCacheSalt(
+    [
+      here("../../pnpm-lock.yaml"),
+      here("./package.json"),
+      here("./vite.config.ts"),
+      here("./vite/compiledComponents.ts"),
+      here("./vite/scopeFreeCallbacks.ts"),
+      here("./vite/transformCache.ts"),
+    ],
+    [process.version, command, mode, process.env.NODE_ENV ?? "", process.env.BABEL_ENV ?? ""],
+  );
+  return plugin.then((resolved) =>
+    withTransformCache(resolved, {
+      directory: transformCacheDirectory,
+      salt,
+      always: (id) => {
+        const file = id.replaceAll("\\", "/");
+        return compiledComponentSources.some((source) => file.includes(source));
+      },
+    }),
+  );
+};
+
+export default defineConfig(({ command, mode }) => {
   const compiledComponents = compiledComponentsCheck();
   return {
     assetsInclude: ["**/*.wasm"],
@@ -192,17 +234,21 @@ export default defineConfig(() => {
       // them on navigation intent (see getRouter's defaultPreload).
       tanstackRouter({ autoCodeSplitting: true }),
       react(),
-      babel({
-        // We need to be explicit about the parser options after moving to @vitejs/plugin-react v6.0.0
-        // This is because the babel plugin only automatically parses typescript and jsx based on relative paths (e.g. "**/*.ts")
-        // whereas the previous version of the plugin parsed all files with a .ts extension.
-        // This is causing our packages/ directory to fail to parse, as they are not relative to the CWD.
-        parserOpts: { plugins: ["typescript", "jsx"] },
-        presets: [
-          reactCompilerPreset({ logger: compiledComponents.logger }),
-          scopeFreeCallbacksPreset(),
-        ],
-      }),
+      compilerPlugin(
+        babel({
+          // We need to be explicit about the parser options after moving to @vitejs/plugin-react v6.0.0
+          // This is because the babel plugin only automatically parses typescript and jsx based on relative paths (e.g. "**/*.ts")
+          // whereas the previous version of the plugin parsed all files with a .ts extension.
+          // This is causing our packages/ directory to fail to parse, as they are not relative to the CWD.
+          parserOpts: { plugins: ["typescript", "jsx"] },
+          presets: [
+            reactCompilerPreset({ logger: compiledComponents.logger }),
+            scopeFreeCallbacksPreset(),
+          ],
+        }),
+        command,
+        mode,
+      ),
       compiledComponents.plugin,
       tailwindPlugins(bundledDev),
       excalidrawAssetsPlugin(NodeURL.fileURLToPath(new URL(".", import.meta.url))),
