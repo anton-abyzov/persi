@@ -24,6 +24,7 @@ import type { AcpSessionRuntimeStartResult } from "./acp/AcpSessionRuntime.ts";
 import { ANTIGRAVITY_CLI_SIGN_IN_MESSAGE } from "./AntigravityAuth.ts";
 import { isAntigravityDefaultIneligibleModel } from "./acp/AntigravityAcpSupport.ts";
 import type { AntigravityLauncher } from "./antigravityAuthSupport.ts";
+import type { AntigravitySavedUsage } from "./antigravitySavedUsage.ts";
 import {
   antigravityPlanLabel,
   attachAntigravityModelSlugs,
@@ -195,6 +196,11 @@ interface AntigravityProviderState {
    * Cleared with the account.
    */
   readonly availableModels?: AvailableModels;
+  /**
+   * The quota shown was saved before a restart for this same sign-in and no
+   * session has confirmed it yet. Cleared by the first session and with the account.
+   */
+  readonly restoredUsage?: true;
 }
 
 interface AntigravityProviderOptions {
@@ -221,6 +227,8 @@ interface AntigravityProviderOptions {
    * when it is not known. Read after a session authenticates; never fails.
    */
   readonly accountEmail?: Effect.Effect<string | undefined>;
+  /** Keeps the last quota reading across restarts, for the same sign-in only. */
+  readonly savedUsage?: AntigravitySavedUsage;
 }
 
 /** Health uses initialize only. Session callbacks supply account-specific metadata. */
@@ -421,11 +429,16 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
   ) {
     const before = yield* SubscriptionRef.get(metadata);
     const catalogRead = readCatalog ? ++latestCatalogRead : undefined;
+    // A reading is saved for the sign-in it was read under, named before the read.
+    const signInKey =
+      readCatalog && options.savedUsage ? yield* options.savedUsage.signInKey : undefined;
     const catalog = readCatalog ? yield* readCatalog : undefined;
     const planLabel = antigravityPlanLabel(started.sessionSetupResult._meta);
     const supportsTextGeneration = yield* options.supportsTextGeneration;
     const updatedAt = DateTime.formatIso(yield* DateTime.now);
+    const fresh: { limits?: ServerProviderUsageLimits } = {};
     yield* SubscriptionRef.update(metadata, (state) => {
+      delete fresh.limits;
       if (
         before.authRevision < state.lastClearRevision ||
         (catalogRead !== undefined && catalogRead !== latestCatalogRead)
@@ -435,8 +448,10 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       const { message: _previousMessage, ...draft } = state.draft;
       const workspaces = draft.workspaceSnapshots ?? [];
       const workspace = cwd ? workspaces.find((entry) => entry.cwd === cwd) : undefined;
+      // A reading restored after a restart belongs to this sign-in although
+      // no session has authenticated yet.
       const previous =
-        draft.auth.status === "authenticated" &&
+        (draft.auth.status === "authenticated" || state.restoredUsage === true) &&
         (!planLabel || planLabel === draft.usageLimits?.planLabel)
           ? draft.usageLimits
           : undefined;
@@ -472,6 +487,9 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
                   catalog?.quotaNote ??
                   "This session supplied no quota percentages or reset times.",
               }));
+      if (limits === observed && observed.windows.length > 0) {
+        fresh.limits = { ...observed, ...(planLabel ? { planLabel } : {}) };
+      }
       return {
         authRevision: state.authRevision + 1,
         lastClearRevision: state.lastClearRevision,
@@ -512,6 +530,42 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
             : {}),
         },
       } satisfies AntigravityProviderState;
+    });
+    if (fresh.limits && options.savedUsage) {
+      yield* options.savedUsage.write(signInKey, fresh.limits);
+    }
+  });
+
+  /**
+   * After a restart, shows the reading saved for this same sign-in with the
+   * time it was read. Nothing is shown for another or an unnamed sign-in, or
+   * once a session, a sign-out or a sign-in has said something newer.
+   */
+  const restoreSavedUsage = Effect.fn("AntigravityProvider.restoreSavedUsage")(function* () {
+    if (!options.savedUsage || !settings.enabled) return;
+    const before = yield* SubscriptionRef.get(metadata);
+    const saved = yield* options.savedUsage.read;
+    if (!saved) return;
+    yield* SubscriptionRef.update(metadata, (state) =>
+      state.authRevision !== before.authRevision ||
+      state.draft.auth.status !== "unknown" ||
+      state.draft.usageLimits !== undefined
+        ? state
+        : ({
+            ...state,
+            restoredUsage: true,
+            draft: { ...state.draft, usageLimits: saved },
+          } satisfies AntigravityProviderState),
+    );
+  });
+
+  /** The sign-in in use is not the one the restored reading was saved for. */
+  const dropRestoredUsage = Effect.fn("AntigravityProvider.dropRestoredUsage")(function* () {
+    yield* SubscriptionRef.update(metadata, (state) => {
+      if (state.restoredUsage !== true) return state;
+      const { restoredUsage: _restored, ...rest } = state;
+      const { usageLimits: _usage, ...draft } = state.draft;
+      return { ...rest, draft } satisfies AntigravityProviderState;
     });
   });
 
@@ -679,6 +733,8 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       },
     },
     forgetAccountUsage: forgetAccountUsage(),
+    restoreSavedUsage: restoreSavedUsage(),
+    dropRestoredUsage: dropRestoredUsage(),
     onSessionStarted,
     refreshAccountEmail: refreshAccountEmail(),
     onConfigOptionsUpdated,
