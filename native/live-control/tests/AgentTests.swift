@@ -1281,6 +1281,20 @@ struct AgentTests {
     expect(LiveInput.isTagged(LiveInput.tag(7)) && !LiveInput.isTagged(7), "tag")
   }
 
+  /// Whether dark ink in `rect` on a white patch counts as a change beside a control.
+  static func changedBeside(_ rect: CGRect) -> Bool {
+    let patch = { (ink: CGRect?) -> GuidePatch in
+      let context = CGContext(data: nil, width: 128, height: 128, bitsPerComponent: 8, bytesPerRow: 0,
+                              space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+      context.setFillColor(CGColor(gray: 1, alpha: 1))
+      context.fill(CGRect(x: 0, y: 0, width: 128, height: 128))
+      context.setFillColor(CGColor(gray: 0, alpha: 1))
+      if let ink { context.fill(ink) }
+      return GuidePatch(context.makeImage()!, CGRect(x: 0, y: 0, width: 128, height: 128))!
+    }
+    return patch(rect).changed(from: patch(nil), columns: GuidePatch.besideColumns)
+  }
+
   static func takeover() {
     var guide = GuideClick()
     let row = CGRect(x: 50, y: 100, width: 600, height: 30)
@@ -1976,6 +1990,14 @@ struct AgentTests {
     detail.watch(AgentInk.arrow(x1: 308, y1: 208, x2: 100, y2: 100).guideArea)
     detail.add(AgentFrame(image: dark, t: 500, map: tiny), grid: grid(10), admitted: true, epoch: 0)
     expect(detail.change(after: 410, epoch: 0) == .pending, "a change away from the arrow tip is not target evidence")
+    // "+" beside a count: the button stays the same and the digit left of it changes.
+    let plus = CGRect(x: 511, y: 496, width: 26, height: 26)
+    let beside = GuidePatch.beside(plus)
+    expect(beside?.contains(CGRect(x: 488, y: 502, width: 10, height: 14)) == true
+      && beside.map { $0.width <= 128 && $0.height <= 128 && $0.contains(plus) } == true
+      && GuidePatch.beside(CGRect(x: 0, y: 0, width: 600, height: 30)) == nil, "the pixels beside a small control, unscaled")
+    expect(changedBeside(CGRect(x: 40, y: 40, width: 7, height: 10)) && !changedBeside(CGRect(x: 40, y: 40, width: 2, height: 16)),
+           "a digit beside the control is a change and a caret is not")
     detail.watch(nil, localOnly: true)
     detail.add(AgentFrame(image: lit, t: 600, map: tiny), grid: grid(200), admitted: true, epoch: 0)
     expect(detail.change(after: 550, epoch: 0) == .pending, "a global repaint never proves typing")
@@ -4044,6 +4066,11 @@ struct AgentTests {
     expect(AgentWebAccess.chromium(executable: "Google Chrome", frameworks: ["Google Chrome Framework.framework"])
            && AgentWebAccess.chromium(executable: "Microsoft Edge", frameworks: ["Microsoft Edge Framework.framework"]),
            "a Chromium browser ships its own framework")
+    expect(AgentWebAccess.hostsWeb(schemes: ["HTTPS"], executable: "firefox", frameworks: [])
+      && AgentWebAccess.hostsWeb(schemes: [], executable: "Code", frameworks: ["Electron Framework.framework"])
+      && AgentWebAccess.hostsWeb(schemes: [], executable: "Spotify", frameworks: ["Chromium Embedded Framework.framework"])
+      && !AgentWebAccess.hostsWeb(schemes: ["garageband"], executable: "GarageBand", frameworks: ["MAAudio.framework"]),
+      "no focus means the window has it only in an app without a web engine")
     expect(!AgentWebAccess.chromium(executable: "Code", frameworks: ["Electron Framework.framework", "Code Helper.app"])
            && !AgentWebAccess.chromium(executable: "Electron", frameworks: ["Electron Framework.framework"])
            && !AgentWebAccess.chromium(executable: "TextEdit", frameworks: []),
@@ -4385,6 +4412,16 @@ struct AgentTests {
     expect(LiveInput.steps([{ .success }, { .failure }], live: { _ in true }) == ("unknown_effect", true),
            "a failed later step is uncertain")
     expect(LiveInput.steps([{ .success }, { .success }], live: { _ in true }) == ("done", true), "both steps")
+    // A press on Create in a cold app: it opens the document and answers seconds later.
+    var waits = 0
+    expect(LiveInput.steps([{ .cannotComplete }], live: { _ in true }, handled: { waits += 1; return true }) == ("done", true)
+      && LiveInput.steps([{ .cannotComplete }], live: { _ in true }, handled: { waits += 1; return false }) == ("unknown_effect", true)
+      && waits == 2, "a late answer is waited for, and an app that never answers stays uncertain")
+    expect(LiveInput.steps([{ .failure }], live: { _ in true }, handled: { waits += 1; return true }) == ("unknown_effect", true)
+      && waits == 2, "an error the app gave is never waited away")
+    ran = []
+    let lateFocus = LiveInput.steps([{ .cannotComplete }, { ran.append(2); return .success }], live: { $0 == 0 }, handled: { true })
+    expect(lateFocus == ("stopped", true) && ran.isEmpty, "a late first step is checked again before the next one")
     // Round 2, H1 "secure input between AX steps": the focus setter turns secure input on; the
     // text write never runs, and the act is uncertain because focus already moved.
     var secure = false

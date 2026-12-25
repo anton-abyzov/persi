@@ -686,6 +686,7 @@ struct AgentFrame {
 /// grayscale patch, never a second full-resolution screen or a disk image.
 struct GuidePatch {
   let pixels: [UInt8]
+  let width: Int
 
   init?(_ image: CGImage, _ rect: CGRect) {
     let clip = rect.intersection(CGRect(x: 0, y: 0, width: image.width, height: image.height)).integral
@@ -696,17 +697,31 @@ struct GuidePatch {
                               bitmapInfo: CGImageAlphaInfo.none.rawValue), let data = ctx.data else { return nil }
     ctx.draw(part, in: CGRect(x: 0, y: 0, width: width, height: height))
     pixels = Array(UnsafeBufferPointer(start: data.assumingMemoryBound(to: UInt8.self), count: width * height))
+    self.width = width
   }
 
-  func changed(from before: GuidePatch) -> Bool {
-    guard pixels.count == before.pixels.count else { return false }
+  /// `columns`: how many pixel columns the change must touch, so a blinking caret is not one.
+  func changed(from before: GuidePatch, columns: Int = 1) -> Bool {
+    guard pixels.count == before.pixels.count, width == before.width else { return false }
     var count = 0
-    for (a, b) in zip(pixels, before.pixels) where abs(Int(a) - Int(b)) >= 32 {
+    var touched = Set<Int>()
+    for (index, (a, b)) in zip(pixels, before.pixels).enumerated() where abs(Int(a) - Int(b)) >= 32 {
       count += 1
-      if count >= 4 { return true }
+      touched.insert(index % width)
+      if count >= 4 && touched.count >= columns { return true }
     }
     return false
   }
+
+  /// The pixels beside a pressed control: the count next to "+" changes, the "+" itself does not.
+  /// Kept within the patch size, so nothing is scaled down and a single digit still counts.
+  static func beside(_ control: CGRect) -> CGRect? {
+    guard !control.isNull, control.width <= 96, control.height <= 96 else { return nil }
+    return control.insetBy(dx: -min(48, (128 - control.width) / 2), dy: -min(16, (128 - control.height) / 2))
+  }
+
+  /// A caret in a field beside the control is at most this wide less one.
+  static let besideColumns = 4
 }
 
 /// The newest frame and recent luma grids, in memory only. A frame that arrives while capture is
@@ -725,10 +740,12 @@ struct FrameStore {
   private(set) var epoch = 0
   private var guideArea: CGRect?
   private var localOnly = false
+  private var columns = 1
   private var patches: [(t: Double, patch: GuidePatch)] = []
 
-  mutating func watch(_ area: CGRect?, localOnly: Bool = false) {
+  mutating func watch(_ area: CGRect?, localOnly: Bool = false, columns: Int = 1) {
     self.localOnly = localOnly
+    self.columns = columns
     guideArea = area
     patches.removeAll()
     if let newest { sample(newest) }
@@ -798,7 +815,7 @@ struct FrameStore {
   func change(after: Double, epoch started: Int, region: (rect: CGRect, width: Int, height: Int)? = nil) -> Change {
     guard started == epoch, let base = recent.last(where: { $0.t <= after }) else { return .lost }
     if let prior = patches.last(where: { $0.t <= after }),
-       let t = patches.first(where: { $0.t > after && $0.patch.changed(from: prior.patch) })?.t {
+       let t = patches.first(where: { $0.t > after && $0.patch.changed(from: prior.patch, columns: columns) })?.t {
       return .atTarget(t)
     }
     // An insertion needs evidence inside the field. Another window repainting
@@ -1941,9 +1958,9 @@ final class LiveCapture: NSObject, SCStreamOutput, SCStreamDelegate {
     }
   }
 
-  func watchGuide(_ area: CGRect?, localOnly: Bool = false) {
+  func watchGuide(_ area: CGRect?, localOnly: Bool = false, columns: Int = 1) {
     lock.lock()
-    store.watch(area, localOnly: localOnly)
+    store.watch(area, localOnly: localOnly, columns: columns)
     lock.unlock()
   }
 

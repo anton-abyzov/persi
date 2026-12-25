@@ -12089,6 +12089,35 @@ describe("opening by name and the progress rule (t80)", () => {
       expect(r.rows[0]).toMatchObject({ outcome: "done" });
     });
 
+    it("looks again after a checked step that changed nothing, and asks before the same one again", async () => {
+      const add = { ...field, n: 3, role: "AXButton", name: "Add adult" };
+      const other = { ...field, n: 4, role: "AXButton", name: "Cabin class" };
+      const cards: string[] = [];
+      let waits = 0;
+      const r = openRig({
+        grants: planGrants,
+        server: (base) => ({
+          ...base,
+          decide: async (request) => ({ command: request.command, score: 0.1 }),
+        }),
+        answers: {
+          observe: () => frameBody({ elements: [search, add, other], focused: null }),
+          // The first press shows nothing; the ones after it do.
+          waitChange: () => ({ changed: ++waits > 1, t: 30 }),
+          confirm: (body) => {
+            cards.push(String((body as { note?: string }).note));
+            return { answer: "cancel" };
+          },
+        },
+        turns: [stream("press #3\n"), stream("press #4\n"), stream("press #3\n"), stream("done\n")],
+      });
+      r.typed("set up this search for three people");
+      await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+      expect(r.turnRequests[1]?.feedback).toContain("no visible change");
+      expect(r.acts()).toHaveLength(2);
+      expect(cards).toEqual(["Asking because it may already have worked."]);
+    });
+
     it("never calls a harmless step that changed nothing a success on the model's word", async () => {
       const r = openRig({
         grants: planGrants,

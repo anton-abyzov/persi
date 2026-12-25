@@ -216,6 +216,7 @@ import {
   describeAction,
   admitsSpeculative,
   assessCommand,
+  CONFIRM_NOTE_AGAIN,
   CONFIRM_NOTE_UNCHECKED,
   mergeRisk,
   scoreCounts,
@@ -857,6 +858,8 @@ interface Task {
   staleRetried: boolean;
   /** t98: the ways (`scrollWay`: axis and sign) a scroll of this request was seen to move. */
   scrolled: number[];
+  /** Checked steps that ran and showed nothing: the same one again asks, it may have worked. */
+  readonly unseen: Set<string>;
   /**
    * H10: what every step of this request came to, in order. `#verdict` reads only this to decide
    * what may be said: a refused, failed or uncertain step stays for the rest of the request, so
@@ -2857,6 +2860,7 @@ export class LiveAgentLoop {
       inputClosed: false,
       staleRetried: false,
       scrolled: [],
+      unseen: new Set(),
       steps: [],
       inFlight: 0,
       finished: false,
@@ -5974,7 +5978,8 @@ export class LiveAgentLoop {
     dispatch: number,
     focused: boolean,
     opened: Pick<ObserveFrame["app"], "pid" | "bundleId"> | undefined,
-    harmless: boolean,
+    unasked: boolean,
+    again: string | null,
   ): Promise<void> {
     const index = task.steps.push("unproven") - 1;
     turn.lastT = dispatch;
@@ -6138,13 +6143,15 @@ export class LiveAgentLoop {
       }
     }
     if (at === null) {
-      if (harmless) {
+      if (unasked) {
         task.steps[index] = "quiet";
+        if (again) task.unseen.add(again);
         this.#quiet(task, turn, command);
       } else task.inputClosed = true;
       return;
     }
     task.steps[index] = "proven";
+    if (again) task.unseen.delete(again);
     turn.provenT = at;
     this.#proven(task, turn, command);
     if (command.verb === "scroll") {
@@ -7746,6 +7753,20 @@ export class LiveAgentLoop {
               riskConfirmFor(this.#deps.grants.grant?.decider),
             );
     }
+    /** What this step is, for a step the rules alone do not settle: the same one again asks. */
+    const again =
+      clear || command.verb === "scroll" || command.verb === "move"
+        ? null
+        : stepKey(
+            `${obs.app.bundleId}|${command.verb}|${target?.element ? fieldKey(target.element) : JSON.stringify(command)}`,
+          );
+    if (real && again && assessment.verdict === "allow" && task.unseen.has(again))
+      assessment = {
+        verdict: "confirm",
+        reason: "may have worked already",
+        confirmText: actionPrompt(command, context),
+        note: CONFIRM_NOTE_AGAIN,
+      };
     if (flight && assessment.verdict !== "allow") {
       // The check turned the step into a refusal or a question: the early flight is spent and
       // never stands in for a landing. After a pill the pointer flies again, as before fix 2.
@@ -7766,12 +7787,11 @@ export class LiveAgentLoop {
       return;
     }
     const confirmed = assessment.verdict === "confirm";
-    /** Delivered with no visible change, this step may be looked at again and tried another way. */
-    const harmless =
-      real &&
-      turn.planned &&
-      !confirmed &&
-      (clear || command.verb === "scroll" || command.verb === "move");
+    /**
+     * The rules and the risk check let it run without asking. Delivered with no visible change, it
+     * leads to another look and another way; one the person approved still ends the input.
+     */
+    const unasked = real && turn.planned && !confirmed;
     const enoughTime = () =>
       !real ||
       (command.verb !== "type" && command.verb !== "typeElement") ||
@@ -8084,7 +8104,8 @@ export class LiveAgentLoop {
               dispatch,
               reply.focusedTarget === true,
               reply.opened,
-              harmless,
+              unasked,
+              again,
             );
           if (this.#stale(gen) || task.finished) return;
         } else {

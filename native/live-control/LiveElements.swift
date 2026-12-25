@@ -350,8 +350,8 @@ enum LiveElements {
   /// second read can never describe one control while binding another (round 2, C2).
   static func focused(_ ax: AgentAX, _ application: AXUIElement,
                       admit: (AXUIElement) -> Bool = { _ in true }) -> (report: AgentFocused, element: AXUIElement)? {
-    guard let element = ax.element(application, kAXFocusedUIElementAttribute), admit(element),
-          let role = ax.string(element, kAXRoleAttribute) else { return nil }
+    guard let element = ax.element(application, kAXFocusedUIElementAttribute) ?? windowFocus(application, ax),
+          admit(element), let role = ax.string(element, kAXRoleAttribute) else { return nil }
     let readable = open(ax, element)
     // A focus nested inside a secure field is secure too, as `systemFocus` reads it; a focus
     // whose subrole cannot be read counts as secure.
@@ -364,6 +364,18 @@ enum LiveElements {
     else { return nil }
     if !known { report = AgentFocused(role: report.role, name: "", isTextField: report.isTextField, isSecure: report.isSecure) }
     return (report, element)
+  }
+
+  /// GarageBand says no element of its has the keyboard: its keys go to the window, which is where
+  /// Blender's focus sits too. The window then stands for the focus, so a shortcut can be bound to
+  /// it, and it is never a text field, so typing stays refused. Only when the app itself says there
+  /// is none: a browser, or an app with a web engine inside, says the same with a field focused.
+  static func windowFocus(_ application: AXUIElement, _ ax: AgentAX) -> AXUIElement? {
+    guard case .absent = ax.read(application, kAXFocusedUIElementAttribute), let pid = AgentAX.pid(application),
+          let app = NSRunningApplication(processIdentifier: pid), !AgentWebAccess.hostsWeb(app),
+          let window = ax.element(application, kAXFocusedWindowAttribute),
+          ax.string(window, kAXRoleAttribute) == kAXWindowRole as String else { return nil }
+    return window
   }
 
   /// The focus as `observe` reports it. A secure focus, or one inside a secure field, has no name.
@@ -697,7 +709,9 @@ enum LiveElements {
   /// The element with keyboard focus anywhere on the system right now, read again for each key.
   static func systemFocus(_ ax: AgentAX = AgentAX(budget: 0.3)) -> (facts: AgentFocusFacts, element: AXUIElement)? {
     let system = AXUIElementCreateSystemWide()
-    guard let element = ax.element(system, kAXFocusedUIElementAttribute), let pid = AgentAX.pid(element),
+    let front = { NSWorkspace.shared.frontmostApplication.map { AXUIElementCreateApplication($0.processIdentifier) } }
+    guard let element = ax.element(system, kAXFocusedUIElementAttribute) ?? front().flatMap({ windowFocus($0, ax) }),
+          let pid = AgentAX.pid(element),
           let role = ax.string(element, kAXRoleAttribute) else { return nil }
     let readable = insideSecure(element, ax) ? nil : open(ax, element)
     let secure = readable == nil
@@ -717,9 +731,12 @@ enum LiveElements {
     covers(a, target: b, ax) || covers(b, target: a, ax)
   }
 
-  /// The on-screen window id of the window a hit sits in, as CGWindowList names it.
+  /// The on-screen window id of the window a hit sits in, as CGWindowList names it. An app that
+  /// draws its own interface (Blender, Unreal, most games) has nothing under the pointer but the
+  /// window itself, and a window does not name a window of its own.
   static func windowID(of hit: AXUIElement, _ ax: AgentAX) -> UInt32? {
-    guard let pid = AgentAX.pid(hit), let window = ax.element(hit, kAXWindowAttribute),
+    let isWindow = ax.string(hit, kAXRoleAttribute) == kAXWindowRole as String
+    guard let pid = AgentAX.pid(hit), let window = isWindow ? hit : ax.element(hit, kAXWindowAttribute),
           let frame = ax.frame(window) else { return nil }
     return windowID(pid: pid, frame: frame, fullScreen: ax.bool(window, "AXFullScreen") == true)
   }
@@ -845,6 +862,22 @@ final class AgentWebAccess {
     let frameworks = bundle.appendingPathComponent("Contents/Frameworks").path
     let entries = (try? FileManager.default.contentsOfDirectory(atPath: frameworks)) ?? []
     return chromium(executable: name, frameworks: entries)
+  }
+
+  /// Whether an app may hold a web page whose fields accessibility does not show yet. Unknown is yes.
+  static func hostsWeb(_ app: NSRunningApplication) -> Bool {
+    guard let url = app.bundleURL, let bundle = Bundle(url: url) else { return true }
+    let types = bundle.object(forInfoDictionaryKey: "CFBundleURLTypes") as? [[String: Any]] ?? []
+    let schemes = types.flatMap { $0["CFBundleURLSchemes"] as? [String] ?? [] }
+    let frameworks = url.appendingPathComponent("Contents/Frameworks").path
+    return hostsWeb(schemes: schemes, executable: app.executableURL?.lastPathComponent ?? "",
+                    frameworks: (try? FileManager.default.contentsOfDirectory(atPath: frameworks)) ?? [])
+  }
+
+  static func hostsWeb(schemes: [String], executable: String, frameworks: [String]) -> Bool {
+    schemes.contains { ["http", "https"].contains($0.lowercased()) }
+      || chromium(executable: executable, frameworks: frameworks)
+      || !Set(["Electron Framework.framework", "Chromium Embedded Framework.framework"]).isDisjoint(with: frameworks)
   }
 
   /// A Chromium browser ships `<executable> Framework.framework`; Electron apps ship

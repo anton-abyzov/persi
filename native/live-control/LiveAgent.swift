@@ -5735,7 +5735,14 @@ final class AgentController {
           .map { LiveElements.pixels($0, map: observation.map) }
       default: textArea = nil
       }
-      capture.watchGuide(textArea, localOnly: command.verb == "type" || command.verb == "typeElement")
+      let typing = command.verb == "type" || command.verb == "typeElement"
+      let control = acted.flatMap { observation.element($0)?.pixels }
+        ?? command.point.map { CGRect(x: $0.x - 16, y: $0.y - 16, width: 32, height: 32) }
+      if !typing, let control {
+        capture.watchGuide(GuidePatch.beside(control), columns: GuidePatch.besideColumns)
+      } else {
+        capture.watchGuide(textArea, localOnly: typing)
+      }
     }
     // Posted clicks pass through the text window until the input queue is done with this act.
     textWindow.setPassThrough(true)

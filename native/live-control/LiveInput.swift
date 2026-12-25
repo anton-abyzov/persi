@@ -1243,11 +1243,18 @@ final class LiveInput {
   /// stop latch, takeover and secure input again). After the first step was dispatched any error
   /// is uncertain: the app may already have acted.
   /// `claim` marks the step as tried only if the act is still live, atomically with a cancel.
-  static func steps(_ work: [() -> AXError], live: (Int) -> Bool, claim: () -> Bool = { true })
-    -> (outcome: String, posted: Bool) {
+  /// `handled` waits for an app that was too busy to answer in time, and is true once it has dealt
+  /// with the step: pressing Create in a cold app opens the document and answers seconds later.
+  static func steps(_ work: [() -> AXError], live: (Int) -> Bool, claim: () -> Bool = { true },
+                    handled: () -> Bool = { false }) -> (outcome: String, posted: Bool) {
     for (index, step) in work.enumerated() {
       guard live(index), claim() else { return ("stopped", index > 0) }
-      if step() != .success { return ("unknown_effect", true) }
+      let answer = step()
+      if answer == .success { continue }
+      guard answer == .cannotComplete, handled() else {
+        fputs("ax_step index=\(index) error=\(answer.rawValue)\n", stderr)
+        return ("unknown_effect", true)
+      }
     }
     return ("done", !work.isEmpty)
   }
@@ -2594,12 +2601,40 @@ final class LiveInput {
 
   // MARK: Delivery
 
+  /// How long a busy app may take to deal with a step after its 1 s to answer ran out.
+  static let busySeconds: TimeInterval = 5
+
+  /// Whether the app has dealt with everything sent to it before now. An app handles these requests
+  /// one at a time in the order they arrive, so an answer to a later question proves the earlier
+  /// step was handled. A step that failed at once was never waiting in that line.
+  private func caughtUp(_ token: Int, _ target: AXUIElement, sent: TimeInterval) -> Bool {
+    guard now - sent >= 0.9, let pid = AgentAX.pid(target) else { return false }
+    let app = AXUIElementCreateApplication(pid)
+    _ = AXUIElementSetMessagingTimeout(app, 0.25)
+    let until = now + Self.busySeconds
+    while now < until, live(token) {
+      var role: CFTypeRef?
+      let asked = now
+      if AXUIElementCopyAttributeValue(app, kAXRoleAttribute as CFString, &role) == .success, live(token) {
+        fputs("ax_step late_ms=\(Int((now - sent) * 1000))\n", stderr)
+        return true
+      }
+      // An app that is gone fails at once; one that is busy already used up the timeout.
+      if now - asked < 0.05 { usleep(50_000) }
+    }
+    return false
+  }
+
   /// Reads stay on the short system-wide timeout; an action waits up to 1 s for the app to finish.
   private func dispatchAX(_ token: Int, _ target: AXUIElement, _ live: (Int) -> Bool,
                           _ work: [() -> AXError]) -> (String, String?) {
     _ = AXUIElementSetMessagingTimeout(target, 1)
     defer { _ = AXUIElementSetMessagingTimeout(target, 0) }
-    let result = Self.steps(work, live: live, claim: { claim(token) })
+    var sent = now
+    let result = Self.steps(work, live: live, claim: {
+      sent = now
+      return claim(token)
+    }, handled: { caughtUp(token, target, sent: sent) })
     if result.outcome == "stopped" {
       // Stopped after a step went: the app may have acted (focus moved, secure input started).
       return result.posted ? ("unknown_effect", "changed_between_steps") : stopped(token)
