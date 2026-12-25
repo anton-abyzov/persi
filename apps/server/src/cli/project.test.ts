@@ -39,6 +39,7 @@ import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolv
 import * as StudioProjectFileLoader from "../project/StudioProjectFileLoader.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import {
+  copiesElsewhereLines,
   ProjectLiveServerRequestError,
   ProjectMoveRefusedError,
   ProjectRemoveConfirmationError,
@@ -186,6 +187,55 @@ it.effect("adds, renames, and removes projects through the V2 project CLI domain
     assert.deepEqual((yield* readProjects(baseDir)).projects, []);
   }).pipe(Effect.provide(NodeServices.layer)),
 );
+
+it.effect("asks about copies elsewhere only in the app that has the new project", () => {
+  const added = {
+    projectId: ProjectId.make("added"),
+    title: "Widgets",
+    workspaceRoot: "/work/widgets",
+  };
+  const session = (known: string) => {
+    const tools: Array<string> = [];
+    return {
+      tools,
+      callTool: (name: string) => {
+        tools.push(name);
+        return Effect.succeed(
+          name === "studio_project_read"
+            ? { id: known }
+            : {
+                id: "added",
+                existing: true,
+                copiesElsewhere: {
+                  copies: [
+                    {
+                      machine: "studio-host",
+                      projectId: "there",
+                      title: "Widgets",
+                      workspaceRoot: "/srv/widgets",
+                      shared: false,
+                    },
+                  ],
+                  notChecked: [],
+                },
+                linkHint: "Call the link.",
+              },
+        );
+      },
+    };
+  };
+  return Effect.gen(function* () {
+    const here = session("added");
+    const lines = yield* copiesElsewhereLines(here, added);
+    assert.equal(lines.length, 2);
+    assert.include(lines[0], "studio-host");
+    assert.include(lines[0], "there");
+    // Another machine's app would register the folder there: it is never sent the create.
+    const other = session("someone-else");
+    assert.deepEqual(yield* copiesElsewhereLines(other, added), []);
+    assert.deepEqual(other.tools, ["studio_project_read"]);
+  });
+});
 
 it.effect("archives and restores a project, keeping it and its folder", () =>
   Effect.gen(function* () {

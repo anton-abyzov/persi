@@ -97,6 +97,7 @@ import {
 import { receiveAgentCopy } from "../../../fleet/folderTransfer/agentCopy.ts";
 import { agentClone } from "./agentClone.ts";
 import { addProjectToMachine } from "./addToMachine.ts";
+import { withCopiesElsewhere } from "./copiesElsewhere.ts";
 import {
   createProjectOnMachine,
   GRANT_GITHUB_MESSAGE,
@@ -1473,7 +1474,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
     }),
   ),
   studio_project_create: McpToolAccess.writesEnvironment(
-    ({ workspaceRoot, machine, parentPath, github, specweave, noFolder, ...input }) =>
+    ({ workspaceRoot, machine, parentPath, github, specweave, noFolder, separate, ...input }) =>
       Effect.gen(function* () {
         // Creating a project writes outside the assistant's folder (1687 AC-05).
         yield* refuseNarrowProjectEnvironmentWrite((yield* readCaller()).caller?.projectId);
@@ -1492,6 +1493,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
           if (target.kind === "remote")
             return yield* createProjectOnMachine({
               machine: target.machine,
+              separate,
               arguments: {
                 ...input,
                 ...(workspaceRoot === undefined ? {} : { workspaceRoot }),
@@ -1727,6 +1729,12 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
               ),
             ),
             Effect.flatMap(withNote),
+            // The machine that asked for the project links it itself; a check's is no one's copy.
+            Effect.flatMap((project) =>
+              work !== undefined || separate === true || input.origin === "automated"
+                ? Effect.succeed(project)
+                : withCopiesElsewhere(project),
+            ),
           );
       }),
   ),

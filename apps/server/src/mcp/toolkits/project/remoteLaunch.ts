@@ -718,11 +718,11 @@ export const launchRemote = Effect.fn("mcp.launchRemote")(function* (input: {
                 ", ",
               )}. Ask the user which one to link (its sidebar menu > Link…), then launch again.`,
           );
-        // studio_project_add_to_machine would return this same copy, so it is not offered.
+        // A copy with history is linked only when the caller names it.
         if (existing.kind === "unlinked")
           return yield* hinted(
             error,
-            `${machine.label} has this repository as a separate project, ${existing.copy.title} (${existing.copy.id}), not linked to this one. ${existing.problem} Do not call studio_project_add_to_machine for it: that finds this same project.`,
+            `${machine.label} has this repository as a separate project, ${existing.copy.title} (${existing.copy.id}), not linked to this one. ${existing.problem} When the user asked to link it, call studio_project_add_to_machine {machine:"${machine.label}", projectId:"${project.id}", linkExisting:"${existing.copy.id}"}.`,
           );
         if (named !== undefined)
           return yield* hinted(

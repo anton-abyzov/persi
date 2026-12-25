@@ -1,5 +1,8 @@
-import { assertAssistantMayReadId } from "../../../project/assistantAccess.ts";
-import { refuseNarrowProjectEnvironmentWrite } from "../../../project/assistantAccess.ts";
+import {
+  assertAssistantMayRead,
+  assertAssistantMayReadId,
+  refuseNarrowProjectEnvironmentWrite,
+} from "../../../project/assistantAccess.ts";
 import {
   OrchestratorMcpFailure,
   type OrchestratorMcpMachineRef,
@@ -11,7 +14,13 @@ import {
   ThreadId,
   type SourceControlCloneProtocol,
 } from "@specweave-studio/contracts";
-import { defaultDestinationFolder } from "@specweave-studio/shared/existingCopy";
+import {
+  defaultDestinationFolder,
+  repositoryKeyOf,
+  repositoryPlaceOf,
+  sameRepositoryPlace,
+} from "@specweave-studio/shared/existingCopy";
+import { normalizeGitRemoteUrl } from "@specweave-studio/shared/git";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -26,6 +35,7 @@ import { runAgentCopy } from "../../../fleet/folderTransfer/agentCopy.ts";
 import { randomUuidV4 } from "../../../orchestration-v2/RandomUuid.ts";
 import * as ProjectLink from "../../../project/ProjectLink.ts";
 import * as ProjectService from "../../../project/ProjectService.ts";
+import * as ProjectWorkspaceService from "../../../project/ProjectWorkspaceService.ts";
 import * as RepositoryIdentityResolver from "../../../project/RepositoryIdentityResolver.ts";
 import { SETUP_GIT_COMMAND } from "../../../provision/plan.ts";
 import { readCaller, unavailable } from "../../threadAccess.ts";
@@ -33,6 +43,7 @@ import { workGrantOf } from "../../workGrantAccess.ts";
 import { fleetPrincipalOf } from "../orchestrator/remote.ts";
 import { AGENT_CLONE_TIMEOUT_MS } from "./agentClone.ts";
 import { addFolderlessProjectToMachine } from "./addFolderlessToMachine.ts";
+import { withTrackedRepository } from "./addToMachineTracked.ts";
 
 export interface AddToMachineInput {
   readonly machine: string;
@@ -42,6 +53,10 @@ export interface AddToMachineInput {
   readonly title?: string | undefined;
   readonly branch?: string | undefined;
   readonly protocol?: SourceControlCloneProtocol | undefined;
+  /** A project on that machine the user asked to link, threads of its own or not. */
+  readonly linkExisting?: ProjectId | undefined;
+  /** Keep the project there on its own: no search for a copy and no link. */
+  readonly separate?: boolean | undefined;
 }
 
 // A clone of a large repository over a slow link takes minutes; registering it does not.
@@ -98,6 +113,76 @@ const readFolderless = Effect.fn("mcp.addToMachine.readFolderless")(function* (
   return project !== undefined && project.workspaceRoot === null ? project : undefined;
 });
 
+/** `project` with its repository, read now when a folder added a moment ago has none cached. */
+export const withRepository = Effect.fnUntraced(function* <P extends FolderProject>(
+  project: P,
+  options?: { readonly refresh?: boolean },
+) {
+  if (project.repositoryIdentity != null) return project;
+  const resolver = Option.getOrUndefined(
+    yield* Effect.serviceOption(RepositoryIdentityResolver.RepositoryIdentityResolver),
+  );
+  if (resolver === undefined) return project;
+  return {
+    ...project,
+    repositoryIdentity: yield* resolver.resolve(project.workspaceRoot, options),
+  } as P;
+});
+
+/** An ordinary code project: not deleted, archived, made by a check, or personal. */
+export const isOrdinaryCodeProject = (project: Project) => {
+  const settings = project.workspaceSettings;
+  return (
+    project.deletedAt === null &&
+    settings?.archived !== true &&
+    settings?.origin !== "automated" &&
+    (settings?.kind === undefined || settings.kind === "code")
+  );
+};
+
+/** The ordinary code projects here with a folder, with their repositories, that the caller may read. */
+export const localCodeProjects = Effect.fn("mcp.addToMachine.localCodeProjects")(function* (
+  callerProjectId: ProjectId | undefined,
+) {
+  const projects = yield* ProjectService.ProjectService;
+  const snapshot = yield* projects.snapshot.pipe(Effect.mapError(unavailable));
+  const found: FolderProject[] = [];
+  for (const project of snapshot.projects) {
+    if (project.workspaceRoot === null || !isOrdinaryCodeProject(project)) continue;
+    // A project switched off for the personal assistant is not named to it (1687).
+    const readable = yield* assertAssistantMayRead(callerProjectId, project).pipe(
+      Effect.as(true),
+      Effect.orElseSucceed(() => false),
+    );
+    if (readable)
+      found.push(yield* withRepository({ ...project, workspaceRoot: project.workspaceRoot }));
+  }
+  return found;
+});
+
+/**
+ * The project here that is a checkout of `cloneUrl` at its root, so a clone made there
+ * joins it. Undefined when there is none; several are the caller's to choose from.
+ */
+const localProjectOfUrl = Effect.fn("mcp.addToMachine.localProjectOfUrl")(function* (
+  cloneUrl: string,
+  callerProjectId: ProjectId | undefined,
+) {
+  const key = normalizeGitRemoteUrl(cloneUrl).toLowerCase();
+  const matches = (yield* localCodeProjects(callerProjectId)).filter(
+    (project) => repositoryKeyOf(project) === key && repositoryPlaceOf(project) === "",
+  );
+  if (matches.length > 1)
+    return yield* invalid(
+      `${matches.length} projects here are checkouts of this repository: ${matches.map(namedProject).join(", ")}. Pass projectId for the one it belongs to instead of cloneUrl, or separate:true to keep the project there on its own.`,
+    );
+  return matches[0];
+});
+
+/** A project as a refusal names it: title, id and folder. */
+export const namedProject = (project: FolderProject) =>
+  `${project.title} (${project.id}, ${project.workspaceRoot})`;
+
 const readCloneUrl = Effect.fn("mcp.addToMachine.readCloneUrl")(function* (projectId: ProjectId) {
   const projects = yield* ProjectService.ProjectService;
   const project = Option.getOrUndefined(
@@ -108,21 +193,14 @@ const readCloneUrl = Effect.fn("mcp.addToMachine.readCloneUrl")(function* (proje
   const workspaceRoot = project.workspaceRoot;
   if (workspaceRoot === null)
     return yield* invalid("This project has no folder. Attach a folder first.");
-  // A checkout added a moment ago may have no cached identity yet.
-  const identity =
-    project.repositoryIdentity ??
-    (yield* Effect.serviceOption(RepositoryIdentityResolver.RepositoryIdentityResolver).pipe(
-      Effect.flatMap(
-        Option.match({
-          onNone: () => Effect.succeed(null),
-          onSome: (resolver) => resolver.resolve(workspaceRoot, { refresh: true }),
-        }),
-      ),
-    ));
+  // An untracked folder inside a checkout is not in a clone of it, so it has no remote.
+  const placed = yield* withTrackedRepository(
+    yield* withRepository({ ...project, workspaceRoot }, { refresh: true }),
+  );
   // No remote another machine could clone (or no Git at all): the folder is copied instead.
   return {
-    project: { ...project, workspaceRoot },
-    cloneUrl: identity == null ? null : cloneUrlOf(identity),
+    project: placed,
+    cloneUrl: placed.repositoryIdentity == null ? null : cloneUrlOf(placed.repositoryIdentity),
   };
 });
 
@@ -157,6 +235,13 @@ export const addProjectToMachine = Effect.fn("mcp.addProjectToMachine")(function
     });
   if ((input.projectId === undefined) === (input.cloneUrl === undefined))
     return yield* invalid("Pass either projectId (a project here) or cloneUrl, not both.");
+  const separate = input.separate === true;
+  if (input.linkExisting !== undefined && separate)
+    return yield* invalid("Pass either linkExisting or separate:true, not both.");
+  if (input.linkExisting !== undefined && input.destinationPath !== undefined)
+    return yield* invalid(
+      "linkExisting links a project that is already there, so nothing is cloned or copied: omit destinationPath.",
+    );
   const remote = yield* RemoteWorkers.RemoteWorkers;
   const target = yield* remote.resolveMachine(input.machine);
   if (target.kind !== "remote")
@@ -168,6 +253,10 @@ export const addProjectToMachine = Effect.fn("mcp.addProjectToMachine")(function
   const folderless =
     input.projectId === undefined ? undefined : yield* readFolderless(input.projectId);
   if (folderless !== undefined) {
+    if (input.linkExisting !== undefined || separate)
+      return yield* invalid(
+        "This project has no folder, so it is always added as a new linked copy: omit linkExisting and separate.",
+      );
     if (
       input.destinationPath !== undefined ||
       input.branch !== undefined ||
@@ -183,10 +272,27 @@ export const addProjectToMachine = Effect.fn("mcp.addProjectToMachine")(function
       title: input.title,
     });
   }
-  const source = input.projectId === undefined ? undefined : yield* readCloneUrl(input.projectId);
+  // A URL of a repository that is already a project here means that project.
+  const ofUrl =
+    input.cloneUrl === undefined || separate
+      ? undefined
+      : yield* localProjectOfUrl(input.cloneUrl, context.caller?.projectId);
+  const sourceId = input.projectId ?? ofUrl?.id;
+  if (input.linkExisting !== undefined && sourceId === undefined)
+    return yield* invalid(
+      "No project here is a checkout of this repository at its root, so there is nothing to link. Pass projectId for the project here.",
+    );
+  const source = sourceId === undefined ? undefined : yield* readCloneUrl(sourceId);
+  const linkedTo = ofUrl === undefined ? {} : { linkedTo: ofUrl.id };
+  if (source !== undefined && input.linkExisting !== undefined)
+    return {
+      ...(yield* linkNamedCopy({ project: source.project, machine, copyId: input.linkExisting })),
+      ...(source.cloneUrl === null ? {} : { remoteUrl: source.cloneUrl }),
+      ...linkedTo,
+    };
   // The repository is already there as a project of its own: link it rather than
   // cloning a second copy, which every machine would list as one more project.
-  if (source !== undefined && input.destinationPath === undefined) {
+  if (source !== undefined && !separate && input.destinationPath === undefined) {
     // This project already names a copy there (linked, or saved as its project on that
     // machine). One that cannot be used is repaired or relinked, never replaced by
     // linking or cloning another, which would undo an unlink or make two copies there.
@@ -196,7 +302,7 @@ export const addProjectToMachine = Effect.fn("mcp.addProjectToMachine")(function
       )?.projectId ?? RemoteWorkers.savedWorkerMachine(source.project, machine)?.projectId;
     if (listedThere != null)
       return yield* invalid(
-        `This project is already on ${machine.label} as ${listedThere}. Launch there with machineProjectId:"${listedThere}"; if it is gone or was unlinked, ask the user to relink it (its sidebar menu > Link…) or remove it in Settings > Machines, or pass destinationPath to clone one more copy.`,
+        `${ofUrl === undefined ? "This project" : `${namedProject(ofUrl)}, the project here of this repository,`} is already on ${machine.label} as ${listedThere}. Launch there with machineProjectId:"${listedThere}"; if it is gone or was unlinked, ask the user to relink it (its sidebar menu > Link…) or remove it in Settings > Machines, or pass destinationPath to clone one more copy.`,
       );
     // A failed search is reported, not read as "no copy": cloning then would add the
     // very duplicate this check prevents.
@@ -213,12 +319,16 @@ export const addProjectToMachine = Effect.fn("mcp.addProjectToMachine")(function
           .map((copy) => `${copy.title} (${copy.id}, ${copy.workspaceRoot})`)
           .join(
             ", ",
-          )}. Ask the user which one to link (its sidebar menu > Link…), or pass destinationPath to clone one more copy.`,
+          )}. Ask the user which one to link and pass its id as linkExisting, or pass destinationPath to clone one more copy.`,
       );
     if (existing.kind === "unlinked") {
       // A copy with history of its own is the person's to link; any other is tried once more.
       if (!existing.linkTried)
-        return yield* unlinkedCopyFailure(machine, existing.copy, existing.problem);
+        return yield* unlinkedCopyFailure(
+          machine,
+          existing.copy,
+          `${existing.problem} When the user asked to link it, call studio_project_add_to_machine {machine:"${machine.label}", projectId:"${source.project.id}", linkExisting:"${existing.copy.id}"} instead; its threads stay there.`,
+        );
       yield* linkedOrFail({
         sourceId: source.project.id,
         machine,
@@ -235,15 +345,23 @@ export const addProjectToMachine = Effect.fn("mcp.addProjectToMachine")(function
         ...(source.cloneUrl === null ? {} : { remoteUrl: source.cloneUrl }),
         linked: true,
         existingCopy: true,
+        ...linkedTo,
         next: `Launch there with studio_thread_launch {machine:"${machine.label}", machineProjectId:"${existing.copy.id}"}.`,
       };
   }
+  // Asked before anything is made there: a machine that cannot link would be left with
+  // a project of its own that every machine lists a second time.
+  if (source !== undefined && !separate && !(yield* peerRunsEqualCoordinators(remote, machine)))
+    return yield* invalid(
+      `Update Persi on ${machine.label} to link projects. Nothing was added there.`,
+    );
   if (source !== undefined && source.cloneUrl === null)
     return yield* copyProjectFolder({
       project: source.project,
       machine,
       destinationPath: input.destinationPath ?? destinationFor(source.project.workspaceRoot),
       branch: input.branch,
+      separate,
     });
   const cloneUrl = source?.cloneUrl ?? input.cloneUrl!;
   const destinationPath =
@@ -330,7 +448,7 @@ export const addProjectToMachine = Effect.fn("mcp.addProjectToMachine")(function
         ),
       ),
     );
-  if (source !== undefined)
+  if (source !== undefined && !separate)
     yield* linkedOrFail({
       sourceId: source.project.id,
       machine,
@@ -349,10 +467,14 @@ export const addProjectToMachine = Effect.fn("mcp.addProjectToMachine")(function
     workspaceRoot: created.workspaceRoot,
     remoteUrl: cloned.remoteUrl,
     ...(input.branch === undefined ? {} : { branch: input.branch }),
-    ...(source === undefined ? {} : { linked: true }),
+    ...(separate ? KEPT_SEPARATE : source === undefined ? {} : { linked: true }),
+    ...linkedTo,
     next: `Launch there with studio_thread_launch {machine:"${machine.label}", machineProjectId:"${created.id}"${strategy}}.`,
   };
 });
+
+/** What the answer says of a project the caller asked to keep on its own there. */
+const KEPT_SEPARATE = { linked: false, separate: true } as const;
 
 /**
  * A project with no Git remote (or no Git at all) goes there as a folder copy: the
@@ -364,6 +486,7 @@ const copyProjectFolder = Effect.fn("mcp.addToMachine.copyProjectFolder")(functi
   readonly machine: OrchestratorMcpMachineRef;
   readonly destinationPath: string;
   readonly branch: string | undefined;
+  readonly separate: boolean;
 }) {
   const remote = yield* RemoteWorkers.RemoteWorkers;
   const { machine } = input;
@@ -372,7 +495,8 @@ const copyProjectFolder = Effect.fn("mcp.addToMachine.copyProjectFolder")(functi
     workspaceRoot: input.project.workspaceRoot,
     machine,
     targetFolder: input.destinationPath,
-    equalPeer: peerRunsEqualCoordinators(remote, machine),
+    // Answering no is how the copy is left unlinked, which is what separate asks for.
+    equalPeer: input.separate ? Effect.succeed(false) : peerRunsEqualCoordinators(remote, machine),
     receive: (args, timeoutMs) =>
       remote.proxy({
         machine,
@@ -381,7 +505,7 @@ const copyProjectFolder = Effect.fn("mcp.addToMachine.copyProjectFolder")(functi
         ...(timeoutMs === undefined ? {} : { timeoutMs }),
       }),
   });
-  if (!copied.linked)
+  if (!copied.linked && !input.separate)
     yield* linkedOrFail({
       sourceId: input.project.id,
       machine,
@@ -400,7 +524,7 @@ const copyProjectFolder = Effect.fn("mcp.addToMachine.copyProjectFolder")(functi
     copied: true,
     leftOut: copied.leftOut,
     ...(input.branch === undefined ? {} : { branch: input.branch }),
-    linked: true,
+    ...(input.separate ? KEPT_SEPARATE : { linked: true }),
     next: `Launch there with studio_thread_launch {machine:"${machine.label}", machineProjectId:"${copied.projectId}"${strategy}}.${secretsNext(machine.label, copied.workspaceRoot, copied.leftOut.secretFiles)}`,
   };
 });
@@ -411,7 +535,7 @@ const decodeListedProject = Schema.decodeUnknownOption(Project);
 const MAX_COPY_SEARCH_PAGES = 10;
 
 /** Every project another machine lists, newest snapshot, for finding a copy there. */
-const listProjectsOn = Effect.fn("mcp.addToMachine.listProjectsOn")(function* (
+export const listProjectsOn = Effect.fn("mcp.addToMachine.listProjectsOn")(function* (
   machine: OrchestratorMcpMachineRef,
 ) {
   const remote = yield* RemoteWorkers.RemoteWorkers;
@@ -443,7 +567,7 @@ const listProjectsOn = Effect.fn("mcp.addToMachine.listProjectsOn")(function* (
 });
 
 /** A project with a folder attached: only these are copies of a repository. */
-type FolderProject = Project & { readonly workspaceRoot: string };
+export type FolderProject = Project & { readonly workspaceRoot: string };
 
 export type ExistingCopyOutcome =
   | { readonly kind: "none" }
@@ -459,10 +583,9 @@ export type ExistingCopyOutcome =
 
 /**
  * True only when the project `copyId` on `machine` has never had a thread, archived
- * and subagent ones included. Linking a copy hands its coordinating to this project,
- * so a copy with history of its own is left for the person to link with Link…, where
- * they compare both and choose what to keep. An answer that cannot be read counts
- * as history.
+ * and subagent ones included. A copy with history of its own is never joined on
+ * resemblance alone: the person links it with Link…, where they compare both, or asks
+ * for it by name (`linkExisting`). An answer that cannot be read counts as history.
  */
 const copyHasNoThreads = (machine: OrchestratorMcpMachineRef, copyId: ProjectId) =>
   Effect.gen(function* () {
@@ -486,45 +609,63 @@ const copyHasNoThreads = (machine: OrchestratorMcpMachineRef, copyId: ProjectId)
  * second project with the same name. Links that copy into this project, as Link…
  * does, so one project spans both machines. Only a single certain copy that has no
  * threads of its own is linked; several are left for the person to choose, and one
- * with history for them to link with Link…. A copy that already joined this project
- * there, when the link's last step here did not finish, is linked again to finish it.
+ * with history until they ask for it. A copy that already joined this project there,
+ * when the link's last step here did not finish, is linked again to finish it.
+ *
+ * With `consented`, the caller named `copyId` because the user asked to link it: its
+ * threads do not matter, but a copy that does not qualify, or a note both sides hold
+ * under one name, fails with the reason and changes nothing.
  */
 export const linkExistingCopy = Effect.fn("mcp.addToMachine.linkExistingCopy")(function* (input: {
   readonly project: Project;
   readonly machine: OrchestratorMcpMachineRef;
   /** Only this project there (a launch's machineProjectId) may be linked. */
   readonly copyId?: ProjectId | undefined;
+  readonly consented?: boolean | undefined;
 }) {
-  const shared = input.project.workspaceSettings?.logicalProject != null;
-  if (!shared && !canMatchRemoteCopies(input.project))
-    return { kind: "none" } as ExistingCopyOutcome;
+  const project = yield* withTrackedRepository(input.project);
+  const consented = input.consented === true;
+  const matchable = canMatchRemoteCopies(project);
+  const shared = project.workspaceSettings?.logicalProject != null;
+  if (!shared && !matchable && !consented) return { kind: "none" } as ExistingCopyOutcome;
   const listed = (yield* listProjectsOn(input.machine)).filter(
     (candidate) => input.copyId === undefined || candidate.id === input.copyId,
   );
   const halfLinked = halfLinkedRemoteCopies({
-    local: input.project,
+    local: project,
     environmentId: input.machine.environmentId,
     remote: listed,
   });
   if (halfLinked.length > 1)
     return { kind: "ambiguous", candidates: halfLinked } as ExistingCopyOutcome;
   const resumed = halfLinked[0];
-  if (resumed === undefined && !canMatchRemoteCopies(input.project))
-    return { kind: "none" } as ExistingCopyOutcome;
+  // Empty as well when this project has no repository to match by.
   const copies =
-    resumed === undefined ? unlinkedRemoteCopies({ local: input.project, remote: listed }) : [];
-  if (resumed === undefined && copies.length === 0) return { kind: "none" } as ExistingCopyOutcome;
+    resumed === undefined ? unlinkedRemoteCopies({ local: project, remote: listed }) : [];
+  if (resumed === undefined && copies.length === 0) {
+    if (consented)
+      return yield* invalid(
+        `${input.copyId} on ${input.machine.label} was not linked: ${notLinkableReason(project, listed[0])} Nothing was changed.`,
+      );
+    return { kind: "none" } as ExistingCopyOutcome;
+  }
   if (copies.length > 1) return { kind: "ambiguous", candidates: copies } as ExistingCopyOutcome;
   const copy = resumed ?? copies[0]!;
-  if (resumed === undefined && !(yield* copyHasNoThreads(input.machine, copy.id)))
+  if (resumed === undefined && consented)
+    yield* refuseSharedNoteNames({
+      projectId: project.id,
+      machine: input.machine,
+      copyId: copy.id,
+    });
+  if (resumed === undefined && !consented && !(yield* copyHasNoThreads(input.machine, copy.id)))
     return {
       kind: "unlinked",
       copy,
       linkTried: false,
-      problem: `It has threads of its own, so it was not linked automatically: linking makes this project's coordinator the one for both machines. Open its menu in the sidebar and choose Link… to compare both and choose what to keep.`,
+      problem: `It has threads of its own, so it was not linked automatically. Open its menu in the sidebar and choose Link… to compare both and choose what to keep.`,
     } as ExistingCopyOutcome;
   const outcome = yield* linkCopy({
-    sourceId: input.project.id,
+    sourceId: project.id,
     machine: input.machine,
     copyId: copy.id,
   });
@@ -535,7 +676,155 @@ export const linkExistingCopy = Effect.fn("mcp.addToMachine.linkExistingCopy")(f
   ) as ExistingCopyOutcome;
 });
 
-type LinkOutcome = { readonly linked: true } | { readonly linked: false; readonly problem: string };
+/** Why a project there cannot join `project`, in words for the person who asked. */
+const notLinkableReason = (project: Project, copy: FolderProject | undefined): string => {
+  if (copy === undefined)
+    return "no project with a folder there has that id. studio_machine_list shows the projects there.";
+  const settings = copy.workspaceSettings;
+  if (copy.deletedAt !== null) return "it was deleted there.";
+  if (settings?.archived === true) return "it is archived there. Ask the user to restore it first.";
+  if (!isOrdinaryCodeProject(copy)) return "it is not an ordinary code project.";
+  if (!canMatchRemoteCopies(project))
+    return "the project here is not in a repository with a remote, or its folder is not tracked by the repository around it, so the two cannot be compared.";
+  if (!sameRepositoryPlace(project, copy))
+    return "it is not a checkout of the same repository at the same place in it.";
+  if (settings?.logicalProject?.members.some((member) => member.projectId !== copy.id))
+    return "it already belongs to another shared project.";
+  return "it was linked, unlinked or handed off before, so only the user links it again, with Link… in its sidebar menu.";
+};
+
+const RemoteNoteNames = Schema.Struct({
+  files: Schema.Array(Schema.Struct({ name: Schema.String })),
+  totalFiles: Schema.Number,
+});
+const NOTE_PAGE = 1_000;
+const MAX_NOTE_PAGES = 20;
+
+/** Every memory note name of a project on `machine`; fails when not all of them were read. */
+const noteNamesOn = Effect.fn("mcp.addToMachine.noteNamesOn")(function* (
+  machine: OrchestratorMcpMachineRef,
+  projectId: ProjectId,
+) {
+  const remote = yield* RemoteWorkers.RemoteWorkers;
+  const names: string[] = [];
+  for (let page = 0; page < MAX_NOTE_PAGES; page++) {
+    const answer = yield* remote.proxy({
+      machine,
+      tool: "studio_project_memory_list",
+      arguments: { projectId, limit: NOTE_PAGE, offset: names.length },
+    });
+    const listed = yield* Schema.decodeUnknownEffect(RemoteNoteNames)(answer);
+    names.push(...listed.files.map((file) => file.name));
+    if (names.length >= listed.totalFiles) return names;
+    if (listed.files.length === 0) break;
+  }
+  return yield* invalid("The list was cut short.");
+});
+
+/**
+ * Refuses the link when both sides hold a note under one name: only the person chooses
+ * which text stays, in the Link dialog. Notes that cannot be read count as a conflict.
+ */
+const refuseSharedNoteNames = Effect.fn("mcp.addToMachine.refuseSharedNoteNames")(
+  function* (input: {
+    readonly projectId: ProjectId;
+    readonly machine: OrchestratorMcpMachineRef;
+    readonly copyId: ProjectId;
+  }) {
+    const { label } = input.machine;
+    const unread = (where: string) => () =>
+      invalid(
+        `The memory notes ${where} could not be read, so the two could not be compared. Nothing was linked. Try again, or ask the user to link them: open the project's menu in the sidebar and choose Link….`,
+      );
+    const workspace = Option.getOrUndefined(
+      yield* Effect.serviceOption(ProjectWorkspaceService.ProjectWorkspaceService),
+    );
+    if (workspace === undefined) return yield* unread("here")();
+    const here = yield* workspace
+      .readWorkspace({ projectId: input.projectId })
+      .pipe(Effect.mapError(unread("here")));
+    const there = new Set(
+      yield* noteNamesOn(input.machine, input.copyId).pipe(Effect.mapError(unread(`on ${label}`))),
+    );
+    const both = here.memory.files.map((file) => file.name).filter((name) => there.has(name));
+    if (both.length > 0)
+      return yield* invalid(
+        `Both projects hold memory notes with the same name: ${both.join(", ")}. Nothing was linked. Ask the user to link them in the sidebar (the project's menu > Link…), where they choose what to keep for each note.`,
+      );
+  },
+);
+
+const RemoteRoutines = Schema.Struct({
+  tasks: Schema.Array(
+    Schema.Struct({
+      scheduledTaskId: Schema.String,
+      title: Schema.String,
+      enabled: Schema.Boolean,
+    }),
+  ),
+});
+
+/** The copy's routines that are on, which a link leaves running there; undefined when unread. */
+const enabledRoutinesOn = (machine: OrchestratorMcpMachineRef, projectId: ProjectId) =>
+  Effect.gen(function* () {
+    const remote = yield* RemoteWorkers.RemoteWorkers;
+    const answer = yield* remote.proxy({
+      machine,
+      tool: "list_scheduled_tasks",
+      arguments: { projectId },
+    });
+    const { tasks } = yield* Schema.decodeUnknownEffect(RemoteRoutines)(answer);
+    return tasks
+      .filter((task) => task.enabled)
+      .map((task) => ({ id: task.scheduledTaskId, title: task.title }));
+  }).pipe(Effect.orElseSucceed(() => undefined));
+
+/** Links the project the caller named there (`linkExisting`), history and all. */
+const linkNamedCopy = Effect.fn("mcp.addToMachine.linkNamedCopy")(function* (input: {
+  readonly project: FolderProject;
+  readonly machine: OrchestratorMcpMachineRef;
+  readonly copyId: ProjectId;
+}) {
+  const { project, machine, copyId } = input;
+  const member = project.workspaceSettings?.logicalProject?.members.find(
+    (candidate) => candidate.environmentId === machine.environmentId,
+  );
+  if (member !== undefined)
+    return yield* invalid(
+      member.projectId === copyId
+        ? `${copyId} on ${machine.label} is already linked to this project. Launch there with machineProjectId:"${copyId}".`
+        : `This project is already on ${machine.label} as ${member.projectId}, and a project has one copy on a machine. Ask the user to unlink that one first.`,
+    );
+  const outcome = yield* linkExistingCopy({ project, machine, copyId, consented: true });
+  if (outcome.kind !== "linked" && outcome.kind !== "unlinked")
+    return yield* invalid(`${copyId} on ${machine.label} was not linked. Nothing was changed.`);
+  if (outcome.kind === "unlinked")
+    yield* linkedOrFail({
+      sourceId: project.id,
+      machine,
+      copy: outcome.copy,
+      first: { linked: false, problem: outcome.problem },
+    });
+  const routines = yield* enabledRoutinesOn(machine, copyId);
+  const keepRunning =
+    routines === undefined || routines.length === 0
+      ? ""
+      : ` Its routines keep running on ${machine.label}: ${routines.map((routine) => routine.title).join(", ")}.`;
+  return {
+    machine,
+    projectId: outcome.copy.id,
+    title: outcome.copy.title,
+    workspaceRoot: outcome.copy.workspaceRoot,
+    linked: true,
+    existingCopy: true,
+    ...(routines === undefined ? {} : { routines }),
+    next: `Launch there with studio_thread_launch {machine:"${machine.label}", machineProjectId:"${outcome.copy.id}"}. It keeps its own threads, goal and instructions there.${keepRunning}`,
+  };
+});
+
+export type LinkOutcome =
+  | { readonly linked: true }
+  | { readonly linked: false; readonly problem: string };
 
 /** Git's refusal of a clone into a folder that already holds something. */
 const DESTINATION_NOT_EMPTY = /already exists and is not empty/iu;
@@ -596,7 +885,7 @@ const peerRunsEqualCoordinators = (
     Effect.orElseSucceed(() => false),
   );
 
-const linkCopy = Effect.fn("mcp.addToMachine.linkCopy")(function* (input: {
+export const linkCopy = Effect.fn("mcp.addToMachine.linkCopy")(function* (input: {
   readonly sourceId: ProjectId;
   readonly machine: OrchestratorMcpMachineRef;
   readonly copyId: ProjectId;

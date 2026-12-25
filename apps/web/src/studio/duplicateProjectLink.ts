@@ -1,11 +1,10 @@
 import type { EnvironmentProject } from "@specweave-studio/client-runtime/state/shell";
 import {
   repositoryGroupingDisplayNameOf,
-  repositoryGroupingKeyOf,
-  repositoryRelativePathOf,
   type EnvironmentId,
   type ProjectId,
 } from "@specweave-studio/contracts";
+import { sameRepositoryPlaceKey } from "@specweave-studio/shared/existingCopy";
 import { logicalCoordinator } from "./projectDomain";
 import { isProjectFolder } from "./projectMachineFolders";
 
@@ -44,27 +43,12 @@ export interface SuggestionGroup {
 const refKey = (project: Pick<EnvironmentProject, "environmentId" | "id">) =>
   `${project.environmentId}:${project.id}`;
 
-/**
- * Where a project sits inside its repository: "" at the root, null when unknown. Two
- * projects in one monorepo (apps/web and apps/api) are different work, so the place
- * inside the repository is part of the match. Mirrors the server's worker matching.
- */
-export function repositoryRelativePath(
-  project: Pick<EnvironmentProject, "repositoryIdentity" | "workspaceRoot">,
-): string | null {
-  if (typeof project.workspaceRoot !== "string") return null;
-  return repositoryRelativePathOf(project.workspaceRoot, project.repositoryIdentity?.rootPath);
-}
-
 /** The one repository, and place in it, that every copy is; null otherwise. */
 function soleRepositoryKey(members: ReadonlyArray<EnvironmentProject>): string | null {
   let key: string | null = null;
   for (const member of members) {
-    if (!member.repositoryIdentity) return null;
-    const inside = repositoryRelativePath(member);
-    if (inside === null) return null;
-    const own = `${repositoryGroupingKeyOf(member.repositoryIdentity)}\u0000${inside}`;
-    if (key !== null && key !== own) return null;
+    const own = sameRepositoryPlaceKey(member);
+    if (own === null || (key !== null && key !== own)) return null;
     key = own;
   }
   return key;
@@ -85,6 +69,25 @@ function listsEveryCopy(group: SuggestionGroup): boolean {
       listed.has(`${member.environmentId}:${member.projectId}`),
     ),
   );
+}
+
+/**
+ * The copy the others join when none is on this machine: the one its machine changed most
+ * recently, the only activity a listed project carries. A tie takes the lowest environment
+ * id, so every device that lists the same copies offers the same link.
+ */
+function mostRecentCopy(copies: ReadonlyArray<EnvironmentProject>): EnvironmentProject | undefined {
+  const time = (copy: EnvironmentProject) => Date.parse(copy.updatedAt) || 0;
+  let best: EnvironmentProject | undefined;
+  for (const copy of copies) {
+    if (
+      best === undefined ||
+      time(copy) > time(best) ||
+      (time(copy) === time(best) && copy.environmentId < best.environmentId)
+    )
+      best = copy;
+  }
+  return best;
 }
 
 /** The copy the dialog opens on: the group's coordinator, else this machine's, else the first. */
@@ -109,12 +112,14 @@ function anchorOf(
  * - every copy the established row names is listed, so no offline copy hides a link;
  * - one row is the established one, so the suggestion never has to guess which: the only
  *   row that is already a linked project, or, when every row is a single unlinked copy,
- *   this machine's;
+ *   this machine's, or, with none on this machine, the most recently active copy (a tie
+ *   takes the lowest environment id) among those the person has not said are different;
  * - the person has not said they are different projects.
  * Any number of rows may match (a repository added on three machines offers two links,
  * one per unlinked row). A row that merged two or more copies on different machines is
- * suggested the same way: unlinked copies join this machine's copy, or the row's linked
- * project when some of its copies are linked already. One link is offered at a time.
+ * suggested the same way: unlinked copies join this machine's copy (the most recently
+ * active one when none is here), or the row's linked project when some of its copies are
+ * linked already. One link is offered at a time.
  */
 export function duplicateLinkSuggestions(
   groups: ReadonlyArray<SuggestionGroup>,
@@ -142,6 +147,8 @@ export function duplicateLinkSuggestions(
     candidate.repositoryIdentity
       ? (repositoryGroupingDisplayNameOf(candidate.repositoryIdentity) ?? null)
       : null;
+  // A copy the person said is different is not joined to the others from its own side either.
+  const notDismissed = (copy: EnvironmentProject) => !options.dismissed?.(copy);
   const machinesOf = (group: SuggestionGroup) =>
     new Set(group.memberProjects.map((member) => member.environmentId));
   for (const same of byRepository.values()) {
@@ -158,12 +165,19 @@ export function duplicateLinkSuggestions(
       group.memberProjects.length === 1 && !isLinked(group.memberProjects[0]!);
     const settled = same.filter((group) => !unlinked(group));
     // The established row: the one that is a project already, or this machine's when every
-    // row is a single unlinked copy. With two projects already there is nothing to pick.
+    // row is a single unlinked copy, or the most recently active one when none is here.
+    // With two projects already there is nothing to pick.
+    const mostRecent = () => {
+      const copy = mostRecentCopy(
+        same.map((group) => group.memberProjects[0]!).filter(notDismissed),
+      );
+      return same.find((group) => group.memberProjects[0] === copy) ?? null;
+    };
     const established =
       settled.length === 1
         ? settled[0]!
         : settled.length === 0
-          ? (same.filter(here)[0] ?? null)
+          ? (same.find(here) ?? mostRecent())
           : null;
     if (!established || !listsEveryCopy(established)) continue;
     const anchor = anchorOf(established, options.primaryEnvironmentId);
@@ -172,7 +186,7 @@ export function duplicateLinkSuggestions(
       if (joining === established || !unlinked(joining)) continue;
       const candidate = joining.memberProjects[0]!;
       if (refKey(anchor) === refKey(candidate)) continue;
-      if (options.dismissed?.(candidate)) continue;
+      if (!notDismissed(candidate)) continue;
       suggestions.set(joining.projectKey, {
         anchor,
         candidate,
@@ -182,8 +196,9 @@ export function duplicateLinkSuggestions(
     }
   }
   // Grouped by repository, unlinked copies on different machines share one row: the
-  // copies elsewhere join this machine's, or the project some of the row's copies already
-  // are. Staging copies in the row are not projects.
+  // copies elsewhere join this machine's (the most recently active one when none is here),
+  // or the project some of the row's copies already are. Staging copies in the row are not
+  // projects.
   const plainByRepository = new Map<string, SuggestionGroup[]>();
   for (const group of groups) {
     const key = soleRepositoryKey(group.memberProjects.filter(plain));
@@ -201,7 +216,9 @@ export function duplicateLinkSuggestions(
     const waiting = copies.filter((copy) => !isLinked(copy));
     let anchor: EnvironmentProject | undefined;
     if (linked.length === 0) {
-      anchor = copies.find((copy) => copy.environmentId === options.primaryEnvironmentId);
+      anchor =
+        copies.find((copy) => copy.environmentId === options.primaryEnvironmentId) ??
+        mostRecentCopy(copies.filter(notDismissed));
     } else {
       // One project, every copy it names in this row: nothing offline hides another link.
       const projectIds = new Set(
@@ -221,7 +238,7 @@ export function duplicateLinkSuggestions(
     }
     if (!anchor) continue;
     const candidates = waiting.filter(
-      (copy) => refKey(copy) !== refKey(anchor) && !options.dismissed?.(copy),
+      (copy) => refKey(copy) !== refKey(anchor) && notDismissed(copy),
     );
     const [candidate, ...more] = candidates;
     if (!candidate) continue;

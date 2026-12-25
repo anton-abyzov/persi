@@ -1,10 +1,10 @@
 import type { EnvironmentProject } from "@specweave-studio/client-runtime/state/shell";
 import {
   compareFingerprints,
-  repositoryGroupingKeyOf,
   type EnvironmentId,
   type RepositoryFingerprint,
 } from "@specweave-studio/contracts";
+import { repositoryKeyOf } from "@specweave-studio/shared/existingCopy";
 import { isProjectFolder } from "./projectMachineFolders";
 import { isArchivedMember } from "./projectListVisibility";
 import {
@@ -62,9 +62,6 @@ export interface FolderToAdd {
   readonly title: string;
 }
 
-const groupingKey = (project: Pick<EnvironmentProject, "repositoryIdentity">) =>
-  project.repositoryIdentity ? repositoryGroupingKeyOf(project.repositoryIdentity) : null;
-
 /** Other machines that can take part in a link. */
 export function linkableMachines(
   machines: ReadonlyArray<FolderCopyMachine>,
@@ -110,11 +107,11 @@ export function folderCopyTargets(input: {
           isProjectFolder(project.workspaceRoot, project.id),
       )
       .map((project) => {
-        const key = groupingKey(project)?.toLowerCase() ?? null;
+        const key = repositoryKeyOf(project);
         const priority =
           key !== null && origins.has(key)
             ? 0
-            : looksLikeSameProject(here, project, groupingKey)
+            : looksLikeSameProject(here, project, repositoryKeyOf)
               ? 1
               : null;
         return { project, priority };

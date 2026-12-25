@@ -1,9 +1,10 @@
 /**
  * studio_project_create with `machine`: the project is made on that fleet
- * machine by its own studio_project_create, with its own folders and Git, and
- * lives there only. That machine applies its grant checks; this side checks who may ask and that the machine is new enough to
- * honour parentPath, which an older one would silently drop. Publishing to
- * GitHub stays with that machine's user.
+ * machine by its own studio_project_create, with its own folders and Git. That
+ * machine applies its grant checks; this side checks who may ask and that the
+ * machine is new enough to honour parentPath, which an older one would silently
+ * drop. Publishing to GitHub stays with that machine's user. An existing folder
+ * registered there is linked to the one project here of the same repository.
  *
  * @module createOnMachine
  */
@@ -11,9 +12,11 @@ import {
   OrchestratorMcpFailure,
   type OrchestratorMcpMachineRef,
   Project,
+  type ProjectId,
   ProjectStruct,
   ProjectCreateToolResultFields,
 } from "@specweave-studio/contracts";
+import { sameRepositoryPlace } from "@specweave-studio/shared/existingCopy";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -22,6 +25,8 @@ import * as RemoteWorkers from "../../../fleet/RemoteWorkers.ts";
 import { readCaller } from "../../threadAccess.ts";
 import { workGrantOf } from "../../workGrantAccess.ts";
 import { fleetPrincipalOf } from "../orchestrator/remote.ts";
+import { type FolderProject, linkCopy, localCodeProjects, namedProject } from "./addToMachine.ts";
+import { projectFolderIsTracked } from "./addToMachineTracked.ts";
 import { ProjectCreateSpecweaveResult } from "./tools.ts";
 
 // Making the folder, the first commit and a GitHub publish there.
@@ -113,15 +118,93 @@ export const resolveCreateMachine = Effect.fn("mcp.createOnMachine.resolve")(fun
   return yield* remote.resolveMachine(machine);
 });
 
+const decodeProject = Schema.decodeUnknownOption(Project);
+/**
+ * A machine reads a folder's repository in the background, so the answer to a create can
+ * lack it. Ask again a few times, as a launch does.
+ */
+const COLD_IDENTITY_RETRIES = 3;
+const COLD_IDENTITY_DELAY = "500 millis";
+
+const readRepositoryThere = Effect.fn("mcp.createOnMachine.readRepositoryThere")(function* (
+  machine: OrchestratorMcpMachineRef,
+  created: FolderProject,
+) {
+  const remote = yield* RemoteWorkers.RemoteWorkers;
+  let project = created;
+  for (let retry = 0; retry < COLD_IDENTITY_RETRIES && !project.repositoryIdentity; retry++) {
+    yield* Effect.sleep(COLD_IDENTITY_DELAY);
+    const read = yield* remote
+      .proxy({ machine, tool: "studio_project_read", arguments: { projectId: created.id } })
+      .pipe(Effect.map(decodeProject), Effect.orElseSucceed(Option.none<Project>));
+    if (Option.isSome(read))
+      project = { ...project, repositoryIdentity: read.value.repositoryIdentity ?? null };
+  }
+  return project;
+});
+
+/**
+ * Links a folder just registered on `machine` to the one project here of the same
+ * repository and place, so both machines list it once. A project that was already there,
+ * several projects here and a failed link change nothing: the answer names the call that
+ * links. The project there is kept either way. Empty when no project here is the same.
+ */
+const linkRegisteredThere = Effect.fn("mcp.createOnMachine.linkRegisteredThere")(
+  function* (input: {
+    readonly machine: OrchestratorMcpMachineRef;
+    readonly created: FolderProject;
+    readonly existing: boolean;
+    readonly callerProjectId: ProjectId | undefined;
+  }) {
+    const { machine } = input;
+    const created = yield* readRepositoryThere(machine, input.created);
+    if (!created.repositoryIdentity) return {};
+    const matches: FolderProject[] = [];
+    for (const project of yield* localCodeProjects(input.callerProjectId))
+      if (sameRepositoryPlace(project, created) && (yield* projectFolderIsTracked(project)))
+        matches.push(project);
+    const [match] = matches;
+    if (match === undefined) return {};
+    const call = (projectId: string) =>
+      `studio_project_add_to_machine {machine:"${machine.label}", projectId:"${projectId}", linkExisting:"${created.id}"}`;
+    if (matches.length > 1)
+      return {
+        linked: false,
+        linkHint: `Not linked: ${matches.length} projects here are the same repository: ${matches.map(namedProject).join(", ")}. Ask the user which one it belongs to, then call ${call("<its id>")}.`,
+      };
+    const member = match.workspaceSettings?.logicalProject?.members.find(
+      (candidate) => candidate.environmentId === machine.environmentId,
+    );
+    if (member?.projectId === created.id) return { linked: true, linkedTo: match.id };
+    if (member !== undefined)
+      return {
+        linked: false,
+        linkHint: `Not linked: ${namedProject(match)} here is the same repository and is already on ${machine.label} as ${member.projectId}.`,
+      };
+    if (input.existing)
+      return {
+        linked: false,
+        linkHint: `Not linked: that folder was already a project on ${machine.label}. ${namedProject(match)} here is the same repository. When the user wants them as one project, call ${call(match.id)}.`,
+      };
+    const outcome = yield* linkCopy({ sourceId: match.id, machine, copyId: created.id });
+    return outcome.linked
+      ? { linked: true, linkedTo: match.id }
+      : {
+          linked: false,
+          linkHint: `Not linked to ${namedProject(match)} here: ${outcome.problem} To try again, call ${call(match.id)}.`,
+        };
+  },
+);
+
 /**
  * Creates the project on `machine` and says how to start work there. The
- * project there has its own coordinator and is not linked to anything here,
- * since there is no copy here; launching with machineProjectId needs no add
- * or link step.
+ * project there has its own coordinator. A new project has no copy here, so only
+ * an existing folder (workspaceRoot) is linked, unless `separate` keeps it on its own.
  */
 export const createProjectOnMachine = Effect.fn("mcp.createProjectOnMachine")(function* (input: {
   readonly machine: OrchestratorMcpMachineRef;
   readonly arguments: Record<string, unknown>;
+  readonly separate?: boolean | undefined;
 }) {
   const { machine } = input;
   const context = yield* readCaller();
@@ -197,10 +280,38 @@ export const createProjectOnMachine = Effect.fn("mcp.createProjectOnMachine")(fu
     knowsSpecweave || !wantedThere || created.existing === true
       ? {}
       : { specweave: olderMachineSpecweaveNote(machine.label) };
+  const { workspaceRoot } = created;
+  const link: {
+    readonly linked?: boolean | undefined;
+    readonly linkedTo?: ProjectId | undefined;
+    readonly separate?: boolean | undefined;
+    readonly linkHint?: string | undefined;
+  } =
+    input.separate === true
+      ? { linked: false, separate: true }
+      : input.arguments.workspaceRoot === undefined ||
+          workspaceRoot === null ||
+          input.arguments.origin === "automated"
+        ? {}
+        : yield* linkRegisteredThere({
+            machine,
+            created: { ...created, workspaceRoot },
+            existing: created.existing === true,
+            callerProjectId: context.caller?.projectId,
+          }).pipe(
+            // The project exists there: a search that failed is said, never a failed create.
+            Effect.catch((error) =>
+              Effect.succeed({
+                linked: false,
+                linkHint: `Not checked for the same repository here: ${error.message}`,
+              }),
+            ),
+          );
   return {
     ...created,
     ...olderNote,
+    ...link,
     machine,
-    next: `The project is on ${machine.label} only. Start work there with studio_thread_launch {machine:"${machine.label}", machineProjectId:"${created.id}"}.`,
+    next: `The project is on ${machine.label}${link.linked === true ? `, linked to ${link.linkedTo} here` : " only"}. Start work there with studio_thread_launch {machine:"${machine.label}", machineProjectId:"${created.id}"}.`,
   };
 });

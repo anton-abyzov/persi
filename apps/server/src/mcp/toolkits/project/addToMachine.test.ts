@@ -30,6 +30,7 @@ import * as ManagedProjectFolders from "../../../project/ManagedProjectFolders.t
 import * as ProjectLink from "../../../project/ProjectLink.ts";
 import { projectFixture } from "../../../project/ProjectWorkspace.testkit.ts";
 import * as Project from "../../../project/ProjectService.ts";
+import * as ProjectWorkspace from "../../../project/ProjectWorkspaceService.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import { TeamRules, teamRulesOf } from "../../../teamRules/TeamRules.ts";
 import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
@@ -95,6 +96,15 @@ const setup = (
     readonly linkAcceptFailsOnce?: boolean;
     /** An earlier clone is at the destination; with resumeExisting M1 answers this. */
     readonly earlierClone?: "clean" | "dirty" | "older";
+    /** M1 would give its coordinator up on a link, so it is never asked to. */
+    readonly m1CannotLink?: boolean;
+    /** The project's folder sits inside a checkout that does not track it. */
+    readonly untracked?: boolean;
+    /** Other projects here, beside the one the tests add. */
+    readonly otherProjects?: ReadonlyArray<ReturnType<typeof projectFixture>>;
+    readonly notesHere?: ReadonlyArray<string>;
+    /** Memory note names of the copy on M1; "unreadable" for an answer in another shape. */
+    readonly m1Notes?: ReadonlyArray<string> | "unreadable";
   } = {},
 ) => {
   const caller = {
@@ -118,7 +128,12 @@ const setup = (
       ? null
       : options.m1Projects === undefined
         ? forkIdentity
-        : ({ ...forkIdentity, rootPath: "/Users/example/Projects/widgets" } as RepositoryIdentity),
+        : ({
+            ...forkIdentity,
+            rootPath: options.untracked
+              ? "/Users/example/Projects"
+              : "/Users/example/Projects/widgets",
+          } as RepositoryIdentity),
     workspaceSettings: {
       ...DEFAULT_PROJECT_WORKSPACE_SETTINGS,
       coordinatorThreadId: callerId,
@@ -303,7 +318,22 @@ const setup = (
         }
         // The other machine says it keeps its coordinator when a copy there joins a project.
         if (input.tool === "orchestrator_capabilities")
-          return Effect.succeed({ features: { equalCoordinators: true } });
+          return Effect.succeed({ features: { equalCoordinators: !options.m1CannotLink } });
+        if (input.tool === "studio_project_memory_list") {
+          const names = options.m1Notes ?? [];
+          return Effect.succeed(
+            names === "unreadable"
+              ? { notes: [] }
+              : { files: names.map((name) => ({ name })), totalBytes: 0, totalFiles: names.length },
+          );
+        }
+        if (input.tool === "list_scheduled_tasks")
+          return Effect.succeed({
+            tasks: [
+              { scheduledTaskId: "routine-on", title: "Nightly check", enabled: true },
+              { scheduledTaskId: "routine-off", title: "Paused check", enabled: false },
+            ],
+          });
         return Effect.die(`unexpected tool ${input.tool}`);
       }),
   };
@@ -338,6 +368,16 @@ const setup = (
     Layer.mock(ThreadLaunch.ThreadLaunchService)({}),
     Layer.mock(Project.ProjectService)({
       getById: (id) => Effect.succeed(id === projectId ? Option.some(project) : Option.none()),
+      snapshot: Effect.succeed({
+        projects: [project, ...(options.otherProjects ?? [])],
+        updatedAt: "2026-10-09T00:00:00Z",
+      }),
+    }),
+    Layer.mock(ProjectWorkspace.ProjectWorkspaceService)({
+      readWorkspace: () =>
+        Effect.succeed({
+          memory: { files: (options.notesHere ?? []).map((name) => ({ name })), totalBytes: 0 },
+        } as never),
     }),
     Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/projects" }),
     Layer.mock(ProjectLink.ProjectLink)({
@@ -368,7 +408,16 @@ const setup = (
         });
       },
     }),
-    Layer.mock(GitVcsDriver.GitVcsDriver)({}),
+    Layer.mock(GitVcsDriver.GitVcsDriver)({
+      execute: () =>
+        Effect.succeed({
+          exitCode: 0,
+          stdout: options.untracked ? "" : "README.md\n",
+          stderr: "",
+          stdoutTruncated: false,
+          stderrTruncated: false,
+        } as never),
+    }),
     Layer.succeed(TeamRules, teamRulesOf({ status: "none" })),
     Layer.mock(MachineHandoff.MachineHandoff)({
       copyOffer: (input) => {
@@ -824,7 +873,146 @@ describe("add-to-machine helpers", () => {
       expect(String(result.message)).toContain("m1-widgets");
       expect(String(result.message)).toContain("threads of its own");
       expect(String(result.message)).toContain("Link…");
+      expect(String(result.message)).toContain('linkExisting:"m1-widgets"');
+      expect(String(result.message)).not.toContain("coordinator");
       expect(String(result.message)).not.toContain("studio_thread_launch");
+    });
+  });
+
+  it.effect("links a copy with threads the caller names, and lists its routines", () => {
+    const { add, calls, linkCalls } = setup({
+      m1Projects: [m1Widgets("m1-widgets"), m1Widgets("m1-other")],
+      m1CopyThreads: [{ threadId: "thread-on-m1" }],
+      notesHere: ["here.md"],
+      m1Notes: ["there.md"],
+    });
+    return Effect.gen(function* () {
+      const result = yield* add({ machine: "M1", projectId, linkExisting: "m1-widgets" });
+      expect(calls.map((entry) => entry.tool)).toEqual([
+        "studio_project_list",
+        "studio_project_memory_list",
+        "studio_project_link_accept",
+        "list_scheduled_tasks",
+      ]);
+      expect(calls[2]?.arguments).toMatchObject({ projectId: "m1-widgets" });
+      expect(linkCalls.map((entry) => entry.step)).toEqual(["prepare", "commit"]);
+      expect(result).toMatchObject({
+        projectId: "m1-widgets",
+        linked: true,
+        existingCopy: true,
+        routines: [{ id: "routine-on", title: "Nightly check" }],
+      });
+    });
+  });
+
+  it.effect("changes nothing when the named copy shares a note, hides them, or is no copy", () => {
+    const sharedNote = setup({
+      m1Projects: [m1Widgets("m1-widgets")],
+      notesHere: ["MEMORY.md", "here.md"],
+      m1Notes: ["MEMORY.md"],
+    });
+    const unreadable = setup({ m1Projects: [m1Widgets("m1-widgets")], m1Notes: "unreadable" });
+    const otherRepository = setup({
+      m1Projects: [{ ...m1Widgets("m1-widgets"), repositoryIdentity: null }],
+    });
+    return Effect.gen(function* () {
+      const params = { machine: "M1", projectId, linkExisting: "m1-widgets" };
+      const refused = yield* sharedNote.add(params);
+      expect(refused).toMatchObject({ code: "invalid_request" });
+      expect(String(refused.message)).toContain("MEMORY.md");
+      expect(String(refused.message)).not.toContain("here.md");
+      expect(String(refused.message)).toContain("Link…");
+      expect(yield* unreadable.add(params)).toMatchObject({ code: "invalid_request" });
+      const other = yield* otherRepository.add(params);
+      expect(String(other.message)).toContain("not a checkout of the same repository");
+      for (const { calls, linkCalls } of [sharedNote, unreadable, otherRepository]) {
+        expect(linkCalls).toEqual([]);
+        expect(calls.map((entry) => entry.tool)).not.toContain("studio_project_link_accept");
+        expect(calls.map((entry) => entry.tool)).not.toContain("studio_project_clone");
+      }
+    });
+  });
+
+  it.effect("adds nothing to a machine that cannot link", () => {
+    const { add, calls } = setup({ m1Projects: [], m1CannotLink: true });
+    const folder = setup({ noRemote: true, m1CannotLink: true });
+    return Effect.gen(function* () {
+      const refused = yield* add({ machine: "M1", projectId });
+      expect(refused).toMatchObject({
+        code: "invalid_request",
+        message: "Update Persi on M1 to link projects. Nothing was added there.",
+      });
+      expect(calls.map((entry) => entry.tool)).toEqual(["studio_project_list"]);
+      expect(yield* folder.add({ machine: "M1", projectId })).toMatchObject({
+        code: "invalid_request",
+      });
+      expect([...folder.calls, ...folder.handoffCalls]).toEqual([]);
+    });
+  });
+
+  it.effect("copies a folder its repository does not track, never that repository", () => {
+    // M1 has the surrounding repository at the same place: still not a copy of this folder.
+    const { add, calls } = setup({
+      untracked: true,
+      m1Projects: [
+        projectFixture(ProjectId.make("m1-widgets"), {
+          workspaceRoot: "/home/example/Projects/widgets",
+          repositoryIdentity: {
+            ...forkIdentity,
+            rootPath: "/home/example/Projects",
+          } as RepositoryIdentity,
+        }),
+      ],
+    });
+    return Effect.gen(function* () {
+      const result = yield* add({ machine: "M1", projectId });
+      expect(calls.map((entry) => entry.tool)).toEqual([
+        "studio_folder_copy_receive",
+        "studio_folder_copy_receive",
+        "studio_folder_copy_receive",
+      ]);
+      expect(result).toMatchObject({ projectId: "remote-widgets", copied: true, linked: true });
+    });
+  });
+
+  it.effect("adds a cloneUrl as the one project here of that repository", () => {
+    const cloneUrl = "https://github.com/Example-Fork/widgets";
+    const one = setup({ m1Projects: [m1Widgets("m1-widgets")] });
+    const several = setup({
+      m1Projects: [],
+      otherProjects: [
+        projectFixture(ProjectId.make("second"), {
+          title: "Widgets again",
+          workspaceRoot: "/Users/example/widgets-2",
+          repositoryIdentity: {
+            ...forkIdentity,
+            rootPath: "/Users/example/widgets-2",
+          } as RepositoryIdentity,
+        }),
+      ],
+    });
+    const separate = setup({ m1Projects: [m1Widgets("m1-widgets")] });
+    return Effect.gen(function* () {
+      expect(yield* one.add({ machine: "M1", cloneUrl })).toMatchObject({
+        projectId: "m1-widgets",
+        linked: true,
+        linkedTo: projectId,
+      });
+      const refused = yield* several.add({ machine: "M1", cloneUrl });
+      expect(refused).toMatchObject({ code: "invalid_request" });
+      expect(String(refused.message)).toContain("second");
+      expect(String(refused.message)).toContain("separate:true");
+      expect(several.calls).toEqual([]);
+      expect(yield* separate.add({ machine: "M1", cloneUrl, separate: true })).toMatchObject({
+        projectId: "remote-widgets",
+        linked: false,
+        separate: true,
+      });
+      expect(separate.calls.map((entry) => entry.tool)).toEqual([
+        "studio_project_clone",
+        "studio_project_create",
+      ]);
+      expect(separate.linkCalls).toEqual([]);
     });
   });
 

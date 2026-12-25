@@ -9,7 +9,6 @@ import {
   allocateNoteName,
   ProjectLinkError,
   logicalProjectMemberKey,
-  repositoryGroupingKeyOf,
   type LogicalProjectMember,
   type ProjectLinkNote,
   type ProjectLinkNoteWrite,
@@ -36,9 +35,9 @@ import {
   type LinkedCopy as SyncCopy,
   pendingSupersede,
 } from "@specweave-studio/shared/linkedPairSync";
+import { sameRepositoryPlaceKey } from "@specweave-studio/shared/existingCopy";
 import { connectionAtomRuntime } from "../connection/runtime";
 import type { LinkReason } from "./linkRefusals";
-import { repositoryRelativePath } from "./duplicateProjectLink";
 import { isProjectFolder } from "./projectMachineFolders";
 import { isOrdinaryProjectChoice, type ScratchRootLookup } from "./projectListVisibility";
 
@@ -389,19 +388,8 @@ export function linkCandidates<P extends EnvironmentProject>(
   });
 }
 
-/**
- * The repository a project tracks and its place inside it, the one rule for "the same
- * repository" before any folder is read. Null without a remote to compare or when the
- * place inside the repository is unknown.
- */
-export function sameRepositoryPlaceKey(
-  item: Pick<EnvironmentProject, "repositoryIdentity" | "workspaceRoot">,
-): string | null {
-  const inside = repositoryRelativePath(item);
-  return item.repositoryIdentity && inside !== null
-    ? `${repositoryGroupingKeyOf(item.repositoryIdentity).toLowerCase()}\u0000${inside}`
-    : null;
-}
+// The one rule for "the same repository" before any folder is read, shared with the server.
+export { sameRepositoryPlaceKey };
 
 /**
  * Projects on other machines that track exactly the same repository as `project`
