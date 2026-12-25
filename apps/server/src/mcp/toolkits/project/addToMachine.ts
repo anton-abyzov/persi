@@ -1,6 +1,7 @@
 import {
   assertAssistantMayRead,
   assertAssistantMayReadId,
+  refuseAssistantChangingOtherProject,
   refuseNarrowProjectEnvironmentWrite,
 } from "../../../project/assistantAccess.ts";
 import {
@@ -284,15 +285,20 @@ export const addProjectToMachine = Effect.fn("mcp.addProjectToMachine")(function
     );
   const source = sourceId === undefined ? undefined : yield* readCloneUrl(sourceId);
   const linkedTo = ofUrl === undefined ? {} : { linkedTo: ofUrl.id };
-  if (source !== undefined && input.linkExisting !== undefined)
+  if (source !== undefined && input.linkExisting !== undefined) {
+    // Linking a copy with history brings its notes into this project: not the assistant's
+    // to do to another project (1687).
+    yield* refuseAssistantChangingOtherProject(context.caller?.projectId, source.project.id);
     return {
       ...(yield* linkNamedCopy({ project: source.project, machine, copyId: input.linkExisting })),
       ...(source.cloneUrl === null ? {} : { remoteUrl: source.cloneUrl }),
       ...linkedTo,
     };
+  }
   // The repository is already there as a project of its own: link it rather than
   // cloning a second copy, which every machine would list as one more project.
-  if (source !== undefined && !separate && input.destinationPath === undefined) {
+  // destinationPath does not skip this: a second copy there is made only with separate.
+  if (source !== undefined && !separate) {
     // This project already names a copy there (linked, or saved as its project on that
     // machine). One that cannot be used is repaired or relinked, never replaced by
     // linking or cloning another, which would undo an unlink or make two copies there.
@@ -302,14 +308,14 @@ export const addProjectToMachine = Effect.fn("mcp.addProjectToMachine")(function
       )?.projectId ?? RemoteWorkers.savedWorkerMachine(source.project, machine)?.projectId;
     if (listedThere != null)
       return yield* invalid(
-        `${ofUrl === undefined ? "This project" : `${namedProject(ofUrl)}, the project here of this repository,`} is already on ${machine.label} as ${listedThere}. Launch there with machineProjectId:"${listedThere}"; if it is gone or was unlinked, ask the user to relink it (its sidebar menu > Link…) or remove it in Settings > Machines, or pass destinationPath to clone one more copy.`,
+        `${ofUrl === undefined ? "This project" : `${namedProject(ofUrl)}, the project here of this repository,`} is already on ${machine.label} as ${listedThere}. Launch there with machineProjectId:"${listedThere}"; if it is gone or was unlinked, ask the user to relink it (its sidebar menu > Link…) or remove it in Settings > Machines, or pass separate:true with destinationPath to clone one more copy that stays on its own.`,
       );
     // A failed search is reported, not read as "no copy": cloning then would add the
     // very duplicate this check prevents.
     const existing = yield* linkExistingCopy({ project: source.project, machine }).pipe(
       Effect.mapError((error) =>
         invalid(
-          `Could not check ${machine.label} for a project of this repository it already has: ${error.message} Retry, or pass destinationPath to clone one more copy anyway.`,
+          `Could not check ${machine.label} for a project of this repository it already has: ${error.message} Retry, or pass separate:true with destinationPath to clone one more copy that stays on its own.`,
         ),
       ),
     );
@@ -319,7 +325,7 @@ export const addProjectToMachine = Effect.fn("mcp.addProjectToMachine")(function
           .map((copy) => `${copy.title} (${copy.id}, ${copy.workspaceRoot})`)
           .join(
             ", ",
-          )}. Ask the user which one to link and pass its id as linkExisting, or pass destinationPath to clone one more copy.`,
+          )}. Ask the user which one to link and pass its id as linkExisting, or pass separate:true with destinationPath to clone one more copy that stays on its own.`,
       );
     if (existing.kind === "unlinked") {
       // A copy with history of its own is the person's to link; any other is tried once more.
@@ -364,9 +370,20 @@ export const addProjectToMachine = Effect.fn("mcp.addProjectToMachine")(function
       separate,
     });
   const cloneUrl = source?.cloneUrl ?? input.cloneUrl!;
+  // A tracked folder below the repository's root: the clone holds the whole repository,
+  // and the project there is that folder in it.
+  const place = source === undefined ? "" : (repositoryPlaceOf(source.project) ?? "");
+  // A link compares the two folders by the repository at their root, and a folder
+  // inside one has none, so it would be left there unlinked.
+  if (place !== "" && !separate)
+    return yield* invalid(
+      `This project is the folder ${place} inside a repository, and a copy of such a folder cannot be linked yet. Nothing was added on ${machine.label}. Pass separate:true to clone the repository there and add that folder as a project of its own.`,
+    );
+  const sourceRoot =
+    place === "" ? source?.project.workspaceRoot : source?.project.repositoryIdentity?.rootPath;
   const destinationPath =
     input.destinationPath ??
-    (source ? destinationFor(source.project.workspaceRoot) : `~/${repositoryNameOf(cloneUrl)}`);
+    (sourceRoot ? destinationFor(sourceRoot) : `~/${repositoryNameOf(cloneUrl)}`);
   const cloneThere = (resumeExisting: boolean) =>
     remote.proxy({
       machine,
@@ -420,7 +437,7 @@ export const addProjectToMachine = Effect.fn("mcp.addProjectToMachine")(function
       tool: "studio_project_create",
       arguments: {
         title,
-        workspaceRoot: cloned.cwd,
+        workspaceRoot: folderIn(cloned.cwd, place),
         // A check's project stays a check's project there; a folder guess is never saved.
         ...(source?.project.workspaceSettings?.origin === "automated"
           ? { origin: "automated" }
@@ -472,6 +489,13 @@ export const addProjectToMachine = Effect.fn("mcp.addProjectToMachine")(function
     next: `Launch there with studio_thread_launch {machine:"${machine.label}", machineProjectId:"${created.id}"${strategy}}.`,
   };
 });
+
+/** `place` (forward slashes) below `root`, in the separators `root` is written with. */
+export const folderIn = (root: string, place: string): string => {
+  if (place === "") return root;
+  const separator = root.includes("\\") && !root.includes("/") ? "\\" : "/";
+  return `${root.replace(/[\\/]+$/u, "")}${separator}${place.split("/").join(separator)}`;
+};
 
 /** What the answer says of a project the caller asked to keep on its own there. */
 const KEPT_SEPARATE = { linked: false, separate: true } as const;

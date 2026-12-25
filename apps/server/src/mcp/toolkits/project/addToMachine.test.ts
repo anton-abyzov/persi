@@ -36,7 +36,7 @@ import { TeamRules, teamRulesOf } from "../../../teamRules/TeamRules.ts";
 import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
-import { credentialHint, destinationFor, repositoryNameOf } from "./addToMachine.ts";
+import { credentialHint, destinationFor, folderIn, repositoryNameOf } from "./addToMachine.ts";
 import * as ProjectHandlers from "./handlers.ts";
 import { ProjectToolkit } from "./tools.ts";
 
@@ -100,6 +100,8 @@ const setup = (
     readonly m1CannotLink?: boolean;
     /** The project's folder sits inside a checkout that does not track it. */
     readonly untracked?: boolean;
+    /** The project's folder is a tracked folder below its repository's root. */
+    readonly insideRepository?: boolean;
     /** Other projects here, beside the one the tests add. */
     readonly otherProjects?: ReadonlyArray<ReturnType<typeof projectFixture>>;
     readonly notesHere?: ReadonlyArray<string>;
@@ -130,7 +132,7 @@ const setup = (
         ? forkIdentity
         : ({
             ...forkIdentity,
-            rootPath: options.untracked
+            rootPath: (options.untracked ?? options.insideRepository)
               ? "/Users/example/Projects"
               : "/Users/example/Projects/widgets",
           } as RepositoryIdentity),
@@ -1135,5 +1137,52 @@ describe("add-to-machine helpers", () => {
         "studio_project_link_accept",
       ]);
     });
+  });
+
+  it.effect("makes no second copy for destinationPath where this project already has one", () => {
+    const linked = setup({
+      m1Projects: [m1Widgets("m1-widgets")],
+      sharedHere: true,
+      m1MemberHere: true,
+    });
+    const unlinked = setup({
+      m1Projects: [m1Widgets("m1-widgets")],
+      m1CopyThreads: [{ id: "thread-1" }],
+    });
+    return Effect.gen(function* () {
+      for (const { add, calls } of [linked, unlinked]) {
+        const result = yield* add({ machine: "M1", projectId, destinationPath: "~/widgets-2" });
+        expect(String(result.message)).toContain("separate:true");
+        expect(calls.map((entry) => entry.tool)).not.toContain("studio_project_clone");
+        expect(calls.map((entry) => entry.tool)).not.toContain("studio_project_create");
+      }
+    });
+  });
+
+  it.effect("adds nothing for a folder inside a repository unless it stays separate", () => {
+    const refused = setup({ insideRepository: true, m1Projects: [] });
+    const separate = setup({ insideRepository: true, m1Projects: [] });
+    return Effect.gen(function* () {
+      const result = yield* refused.add({ machine: "M1", projectId });
+      expect(result).toMatchObject({ code: "invalid_request" });
+      expect(String(result.message)).toContain("separate:true");
+      expect(refused.calls.map((entry) => entry.tool)).toEqual(["studio_project_list"]);
+      expect(yield* separate.add({ machine: "M1", projectId, separate: true })).toMatchObject({
+        linked: false,
+        separate: true,
+      });
+      // The clone is the repository; the project there is the folder in it.
+      expect(separate.calls.map((entry) => entry.arguments)).toMatchObject([
+        { destinationPath: "~/Projects" },
+        { workspaceRoot: expect.stringMatching(/\/widgets$/u) },
+      ]);
+      expect(separate.linkCalls).toEqual([]);
+    });
+  });
+
+  it("names a folder below a clone in that machine's separators", () => {
+    expect(folderIn("/home/a/repo/", "apps/web")).toBe("/home/a/repo/apps/web");
+    expect(folderIn("C:\\Users\\a\\repo", "apps/web")).toBe("C:\\Users\\a\\repo\\apps\\web");
+    expect(folderIn("/home/a/repo", "")).toBe("/home/a/repo");
   });
 });

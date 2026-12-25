@@ -22,6 +22,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import * as RemoteWorkers from "../../../fleet/RemoteWorkers.ts";
+import { refuseAssistantChangingOtherProject } from "../../../project/assistantAccess.ts";
 import { readCaller } from "../../threadAccess.ts";
 import { workGrantOf } from "../../workGrantAccess.ts";
 import { fleetPrincipalOf } from "../orchestrator/remote.ts";
@@ -185,6 +186,19 @@ const linkRegisteredThere = Effect.fn("mcp.createOnMachine.linkRegisteredThere")
       return {
         linked: false,
         linkHint: `Not linked: that folder was already a project on ${machine.label}. ${namedProject(match)} here is the same repository. When the user wants them as one project, call ${call(match.id)}.`,
+      };
+    // Joining changes the project here: not the assistant's to do to another project (1687).
+    const mayChange = yield* refuseAssistantChangingOtherProject(
+      input.callerProjectId,
+      match.id,
+    ).pipe(
+      Effect.as(true),
+      Effect.orElseSucceed(() => false),
+    );
+    if (!mayChange)
+      return {
+        linked: false,
+        linkHint: `Not linked: ${namedProject(match)} here is the same repository. Ask the user to link them in the sidebar (the project's menu > Link…).`,
       };
     const outcome = yield* linkCopy({ sourceId: match.id, machine, copyId: created.id });
     return outcome.linked
