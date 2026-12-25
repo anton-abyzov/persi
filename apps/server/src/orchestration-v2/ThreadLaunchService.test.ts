@@ -653,6 +653,7 @@ it.effect("still makes a worktree of a named repository outside the missing proj
     const repository = NodePath.join(NodePath.dirname(root), "release-notes");
     const worktree = NodePath.join(NodePath.dirname(root), "worktrees", "release-notes");
     NodeFS.mkdirSync(NodePath.join(repository, ".git"), { recursive: true });
+    const created = yield* Deferred.make<void>();
     const harness = makeHarness({
       withFileSystem: true,
       project: {
@@ -678,7 +679,7 @@ it.effect("still makes a worktree of a named repository outside the missing proj
           return {
             worktree: { path: worktree, refName: input.newRefName, headSha: "abc" },
           } as never;
-        }),
+        }).pipe(Effect.tap(() => Deferred.succeed(created, undefined))),
     });
     yield* Effect.gen(function* () {
       const launches = yield* ThreadLaunch.ThreadLaunchService;
@@ -690,7 +691,8 @@ it.effect("still makes a worktree of a named repository outside the missing proj
           workspace: { type: "worktree", baseRef: "main", repository: "release-notes" },
         }),
       );
-      yield* waitUntil(() => Effect.sync(() => harness.createWorktree.mock.calls.length === 1));
+      // The launch looks at real folders first, which on a busy machine outlasts `waitUntil`.
+      yield* Deferred.await(created);
       assert.equal(harness.createWorktree.mock.calls[0]?.[0].cwd, repository);
       assert.isFalse(NodeFS.existsSync(root));
     }).pipe(Effect.provide(harness.layer));
