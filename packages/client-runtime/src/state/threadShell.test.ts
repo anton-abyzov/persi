@@ -302,12 +302,15 @@ describe("lists behind a background gate", () => {
         const snapshot = snapshots.get(id)!;
         put(id, { ...snapshot, threads: snapshot.threads.filter((entry) => entry.id !== thread) });
       },
-      open: (id: EnvironmentId, thread: string) =>
-        row(
-          registry.get(
-            threads.threadShellAtom({ environmentId: id, threadId: ThreadId.make(thread) }),
-          )!,
-        ),
+      open: (id: EnvironmentId, thread: string) => {
+        const atom = threads.threadShellAtom({
+          environmentId: id,
+          threadId: ThreadId.make(thread),
+        });
+        const page = [row(registry.get(atom)!)];
+        registry.subscribe(atom, (shell) => page.push(shell === null ? "gone" : row(shell)));
+        return page;
+      },
       close: () => {
         registry.dispose();
         vi.useRealTimers();
@@ -317,7 +320,7 @@ describe("lists behind a background gate", () => {
   const title = v2ThreadShell.title;
   const items = v2ThreadShell.visibleItemCount;
 
-  it("shows progress together, with nothing lost, and a thread's own shell at once", () => {
+  it("shows progress together, with nothing lost", () => {
     const { shown, update, open, close } = screen();
     update(environmentId, "a", { visibleItemCount: 11 });
     expect(shown).toEqual([
@@ -326,7 +329,7 @@ describe("lists behind a background gate", () => {
     for (const count of [12, 13, 14]) update(environmentId, "a", { visibleItemCount: count });
     update(remoteEnvironmentId, "b", { visibleItemCount: 21 });
     expect(shown).toHaveLength(1);
-    expect(open(environmentId, "a")).toBe(`a ${title} 14`);
+    expect(open(environmentId, "a")).toEqual([`a ${title} 14`]);
     vi.advanceTimersByTime(1_000);
     expect(shown).toHaveLength(2);
     expect(shown[1]).toEqual([
@@ -337,6 +340,22 @@ describe("lists behind a background gate", () => {
     ]);
     vi.advanceTimersByTime(60_000);
     expect(shown).toHaveLength(2);
+    close();
+  });
+
+  it("shows the progress of an open thread with the lists, and anything else at once", () => {
+    const { update, open, close } = screen();
+    const page = open(environmentId, "a");
+    update(environmentId, "a", { visibleItemCount: 11 });
+    for (const count of [12, 13]) update(environmentId, "a", { visibleItemCount: count });
+    expect(page).toEqual([`a ${title} ${items}`, `a ${title} 11`]);
+    vi.advanceTimersByTime(1_000);
+    expect(page.slice(2)).toEqual([`a ${title} 13`]);
+    update(environmentId, "a", { visibleItemCount: 14 });
+    update(environmentId, "a", { title: "Renamed" });
+    expect(page.slice(3)).toEqual(["a Renamed 14"]);
+    vi.advanceTimersByTime(60_000);
+    expect(page).toHaveLength(4);
     close();
   });
 

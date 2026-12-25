@@ -529,6 +529,7 @@ import {
   useProjectOverrideWriteMode,
 } from "../hooks/useSettings";
 import { useNowMinute } from "../hooks/useNowMinute";
+import { useQuietState } from "../hooks/useQuietState";
 import { usePanelAnimationSettings, usePanelPresence } from "../panelAnimations";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import { useRemoveClonedProject } from "../hooks/useRemoveClonedProject";
@@ -2305,6 +2306,8 @@ function useChatViewState(props: ChatViewProps) {
       href: location.href,
       key: location.state.assistantCitationActivation ?? location.state.__TSR_key,
     }),
+    // Without it every render gets a new object, and React never skips one.
+    structuralSharing: true,
   });
   const citationRequest = useMemo<AssistantCitationRequest | null>(() => {
     const citation = assistantCitationFromLocation(citationLocation.href);
@@ -2392,7 +2395,7 @@ function useChatViewState(props: ChatViewProps) {
     },
     [composerRef],
   );
-  const [showScrollToBottom, setShowScrollToBottom] = useState(false);
+  const [showScrollToBottom, setShowScrollToBottom] = useQuietState(false);
   const [isWorkspaceFileDragActive, setIsWorkspaceFileDragActive] = useState(false);
   const [expandedImage, setExpandedImage] = useState<ExpandedImagePreview | null>(null);
   useEffect(() => {
@@ -2529,7 +2532,7 @@ function useChatViewState(props: ChatViewProps) {
   );
   // Whether the timeline's rows extend past the viewport above the composer.
   // The composer only rests when there is reading space to give back.
-  const [timelineOverflows, setTimelineOverflows] = useState(false);
+  const [timelineOverflows, setTimelineOverflows] = useQuietState(false);
   const attachmentPreviewHandoffByMessageIdRef = useRef<Record<string, string[]>>({});
   const attachmentPreviewPromotionInFlightByMessageIdRef = useRef<Record<string, true>>({});
   const fanoutStateAtom = draftFanoutStateAtom(routeThreadKey);

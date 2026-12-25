@@ -25,8 +25,8 @@ const EMPTY_VISIBLE_TURN_ITEMS: OrchestrationV2ThreadProjection["visibleTurnItem
 
 /**
  * Whether `next` only carries on what is on screen: steps of a running agent and text that
- * grows. A message that is added, a run that starts or ends, a question, a page of older
- * messages and a lost or restored connection are not steps.
+ * grows. A message that is added, a run that starts or ends, a question, a new title or model,
+ * a page of older messages and a lost or restored connection are not steps.
  */
 function onlyStepsAdded(shown: EnvironmentThreadState, next: EnvironmentThreadState): boolean {
   if (shown.status !== "live" || next.status !== "live") return false;
@@ -35,6 +35,7 @@ function onlyStepsAdded(shown: EnvironmentThreadState, next: EnvironmentThreadSt
   const before = shown.data.value;
   const after = next.data.value;
   return (
+    before.thread === after.thread &&
     before.runs === after.runs &&
     before.runtimeRequests === after.runtimeRequests &&
     before.messages.length === after.messages.length &&

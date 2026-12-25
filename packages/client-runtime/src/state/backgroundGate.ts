@@ -18,7 +18,7 @@ export interface BackgroundGateOptions {
 }
 
 export interface BackgroundGate {
-  /** Shows a change with the next update: now, if the last one is long enough ago. */
+  /** Shows a change with the next update: once it has gathered and the screen has rested. */
   readonly hold: (key: object, publish: () => void) => void;
   /** Shows a change now, and everything held with it. */
   readonly now: (key: object, publish: () => void) => void;

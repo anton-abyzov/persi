@@ -1,10 +1,12 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { chooseLoadBalancedEnvironment } from "@specweave-studio/client-runtime/load-balancing";
+import { arrayElementsEqual } from "@specweave-studio/client-runtime/state/entities";
 import type { EnvironmentId } from "@specweave-studio/contracts";
 import { Atom } from "effect/reactivity";
 import { useCallback, useContext, useMemo } from "react";
 
 import { serverEnvironment } from "../state/server";
+import { useStructuralValue } from "./useStructuralValue";
 
 /** Only mounted for unresolved automatic drafts, so idle clients do not poll hosts. */
 export function useLoadBalancedEnvironment(
@@ -20,10 +22,13 @@ export function useLoadBalancedEnvironment(
     },
     [registry],
   );
+  // The caller makes this list again with every update of a machine or a project. A new list
+  // makes a new atom, and a new atom draws its reader, the whole conversation, twice more.
+  const candidates = useStructuralValue(environmentIds, arrayElementsEqual);
   const resourcesAtom = useMemo(
     () =>
       Atom.make((get) =>
-        environmentIds.map((environmentId) => {
+        candidates.map((environmentId) => {
           const result = get(serverEnvironment.hostResources({ environmentId, input: {} }));
           return {
             environmentId,
@@ -34,7 +39,7 @@ export function useLoadBalancedEnvironment(
           };
         }),
       ),
-    [environmentIds],
+    [candidates],
   );
   const resources = useAtomValue(resourcesAtom);
   const pending = resources.some((resource) => resource.pending);

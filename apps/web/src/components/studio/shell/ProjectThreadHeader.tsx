@@ -16,7 +16,10 @@ import { ThreadArtifactsMenu } from "../../chat/ThreadArtifacts";
 import { SkillsUsedMenu } from "../../chat/SkillsUsedMenu";
 import { TimelineDetailMenu } from "../../chat/TimelineDetailMenu";
 import { scopedThreadKey, scopeThreadRef } from "@specweave-studio/client-runtime/environment";
-import type { EnvironmentThreadShell } from "@specweave-studio/client-runtime/state/shell";
+import type {
+  EnvironmentThread,
+  EnvironmentThreadShell,
+} from "@specweave-studio/client-runtime/state/shell";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -42,7 +45,7 @@ import {
   type ThreadMenuOverflowItem,
 } from "../../../hooks/useThreadActionMenu";
 import { cn } from "../../../lib/utils";
-import { useThreadProjection } from "../../../state/entities";
+import { useThreadPart } from "../../../state/entities";
 import { threadEnvironment } from "../../../state/threads";
 import { useOrchestrationCommand } from "../../../state/use-orchestration-command";
 import { PULL_REQUEST_STATE_PRESENTATION } from "../../pullRequest/pullRequestIcons";
@@ -96,6 +99,8 @@ export function foldedHeaderControls(slot: HTMLElement | null): ThreadMenuOverfl
   });
 }
 
+const routingOf = (thread: EnvironmentThread | null) => thread?.projection.thread.routing;
+
 export function ProjectThreadHeader(props: {
   thread: EnvironmentThreadShell;
   /** The personal assistant says topics where a project says threads. */
@@ -133,7 +138,7 @@ export function ProjectThreadHeader(props: {
     () => scopeThreadRef(thread.environmentId, thread.id),
     [thread.environmentId, thread.id],
   );
-  const threadProjection = useThreadProjection(threadRef);
+  const routing = useThreadPart(threadRef, routingOf);
   const headerProject = useMemo(
     () =>
       thread.projectId
@@ -296,7 +301,7 @@ export function ProjectThreadHeader(props: {
           />
           <ThreadOriginBadge origin={thread.source?.origin} variant="chip" />
           <RoutingDecisionChip
-            routing={threadProjection?.projection.thread.routing ?? thread.routing}
+            routing={routing ?? thread.routing}
             entries={providerEntries}
             projectId={thread.projectId}
             environmentId={thread.environmentId}

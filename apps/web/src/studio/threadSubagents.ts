@@ -532,6 +532,17 @@ export function subagentStatusTone(
 
 const WORKFLOW_TOOL_NAMES = new Set(["Workflow", "workflow"]);
 
+/** A call of the Workflow tool, which a thread's subagents list shows as a row of its own. */
+export function isWorkflowCall(
+  item: OrchestrationV2TurnItem,
+): item is Extract<OrchestrationV2TurnItem, { type: "dynamic_tool" }> {
+  return (
+    item.type === "dynamic_tool" &&
+    item.toolName !== null &&
+    WORKFLOW_TOOL_NAMES.has(item.toolName.split("__").at(-1) ?? "")
+  );
+}
+
 /** The workflow's `meta.name`, or the saved workflow it ran. */
 function workflowName(input: unknown): string | null {
   if (input === null || typeof input !== "object") return null;
@@ -567,8 +578,7 @@ export function threadWorkflowEntries(input: {
   const entries: SubagentEntry[] = [];
   for (const item of input.turnItems) {
     if (input.parentThreadId !== undefined && item.threadId !== input.parentThreadId) continue;
-    if (item.type !== "dynamic_tool" || item.toolName === null) continue;
-    if (!WORKFLOW_TOOL_NAMES.has(item.toolName.split("__").at(-1) ?? "")) continue;
+    if (!isWorkflowCall(item)) continue;
     const name = workflowName(item.input);
     // The provider names the background task after the workflow.
     const task =

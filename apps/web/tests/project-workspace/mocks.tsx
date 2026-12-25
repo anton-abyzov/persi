@@ -549,6 +549,7 @@ export const useThreadProjection = (ref) => {
     withRequests.set(projection, { runtimeRequests: [], thread: {}, ...projection });
   return { ...result, projection: withRequests.get(projection) };
 };
+export const useThreadPart = (ref, select) => select(useThreadProjection(ref));
 export const useThreadHistory = () => ({ hasMoreHistory: switchFixture, loading: false });
 export const useThreadStatus = () => "live";
 export const useEnvironment = (environmentId) => ({
