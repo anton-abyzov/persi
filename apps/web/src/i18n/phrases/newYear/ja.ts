@@ -10,6 +10,8 @@ export const newYearJa: PhraseCatalog = {
   "New Year mode is on": "新年モードをオンにしました",
   "Turn it off any time in Settings > Mods.": "「設定 > Mods」でいつでもオフにできます。",
   "Falling snowflakes": "舞い落ちる雪",
-  "Reduce Motion is on for this device, so the snowflakes stay hidden.": "このデバイスでは「視差効果を減らす」がオンのため、雪は表示されません。",
-  "The snowflakes stay hidden here, because this device saves data or has little memory or few processor cores.": "このデバイスはデータ節約中か、メモリまたはプロセッサコアが少ないため、雪は表示されません。",
+  "Reduce Motion is on for this device, so the snowflakes stay hidden.":
+    "このデバイスでは「視差効果を減らす」がオンのため、雪は表示されません。",
+  "The snowflakes stay hidden here, because this device saves data or has little memory or few processor cores.":
+    "このデバイスはデータ節約中か、メモリまたはプロセッサコアが少ないため、雪は表示されません。",
 };

@@ -91,9 +91,8 @@ const rpc = async (tag, payload) => {
 const twinkling = () =>
   page.evaluate(
     () =>
-      [...document.querySelectorAll("[data-winter-lights]")].flatMap((part) =>
-        part.getAnimations(),
-      ).length,
+      [...document.querySelectorAll("[data-winter-lights]")].flatMap((part) => part.getAnimations())
+        .length,
   );
 
 /**

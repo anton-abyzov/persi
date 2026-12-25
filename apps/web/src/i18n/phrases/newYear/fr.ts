@@ -10,6 +10,8 @@ export const newYearFr: PhraseCatalog = {
   "New Year mode is on": "Le mode Nouvel An est activé",
   "Turn it off any time in Settings > Mods.": "Désactivez-le à tout moment dans Réglages > Mods.",
   "Falling snowflakes": "Flocons qui tombent",
-  "Reduce Motion is on for this device, so the snowflakes stay hidden.": "L’option Réduire les animations est activée sur cet appareil, donc les flocons restent masqués.",
-  "The snowflakes stay hidden here, because this device saves data or has little memory or few processor cores.": "Les flocons restent masqués ici, car cet appareil économise les données ou dispose de peu de mémoire ou de peu de cœurs de processeur.",
+  "Reduce Motion is on for this device, so the snowflakes stay hidden.":
+    "L’option Réduire les animations est activée sur cet appareil, donc les flocons restent masqués.",
+  "The snowflakes stay hidden here, because this device saves data or has little memory or few processor cores.":
+    "Les flocons restent masqués ici, car cet appareil économise les données ou dispose de peu de mémoire ou de peu de cœurs de processeur.",
 };

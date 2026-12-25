@@ -10,6 +10,8 @@ export const newYearPt: PhraseCatalog = {
   "New Year mode is on": "O modo Ano-Novo está ativado",
   "Turn it off any time in Settings > Mods.": "Desative quando quiser em Configurações > Mods.",
   "Falling snowflakes": "Flocos de neve caindo",
-  "Reduce Motion is on for this device, so the snowflakes stay hidden.": "Reduzir Movimento está ativado neste dispositivo, por isso os flocos de neve ficam ocultos.",
-  "The snowflakes stay hidden here, because this device saves data or has little memory or few processor cores.": "Os flocos de neve ficam ocultos aqui porque este dispositivo economiza dados ou tem pouca memória ou poucos núcleos de processador.",
+  "Reduce Motion is on for this device, so the snowflakes stay hidden.":
+    "Reduzir Movimento está ativado neste dispositivo, por isso os flocos de neve ficam ocultos.",
+  "The snowflakes stay hidden here, because this device saves data or has little memory or few processor cores.":
+    "Os flocos de neve ficam ocultos aqui porque este dispositivo economiza dados ou tem pouca memória ou poucos núcleos de processador.",
 };

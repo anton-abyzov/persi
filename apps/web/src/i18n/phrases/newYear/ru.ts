@@ -11,6 +11,8 @@ export const newYearRu: PhraseCatalog = {
   "Turn it off any time in Settings > Mods.":
     "Его можно выключить в любой момент: Настройки > Mods.",
   "Falling snowflakes": "Падающие снежинки",
-  "Reduce Motion is on for this device, so the snowflakes stay hidden.": "На этом устройстве включено «Уменьшение движения», поэтому снежинки скрыты.",
-  "The snowflakes stay hidden here, because this device saves data or has little memory or few processor cores.": "Снежинки здесь скрыты, потому что устройство экономит трафик или у него мало памяти или ядер процессора.",
+  "Reduce Motion is on for this device, so the snowflakes stay hidden.":
+    "На этом устройстве включено «Уменьшение движения», поэтому снежинки скрыты.",
+  "The snowflakes stay hidden here, because this device saves data or has little memory or few processor cores.":
+    "Снежинки здесь скрыты, потому что устройство экономит трафик или у него мало памяти или ядер процессора.",
 };

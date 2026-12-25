@@ -12,7 +12,13 @@ import { type CSSProperties, useEffect, useRef, useState } from "react";
 import { useModsStore } from "../modsStore";
 import { useWinterSeason } from "./season";
 import { useSnowflakesSetting } from "./snowflakesSetting";
-import { decideSnow, framesAreSlow, type SnowLevel, stepDown, useSnowConditions } from "./snowMotion";
+import {
+  decideSnow,
+  framesAreSlow,
+  type SnowLevel,
+  stepDown,
+  useSnowConditions,
+} from "./snowMotion";
 import { useShelteredSnow, useSnowShelter } from "./snowShelter";
 import "./winter.css";
 

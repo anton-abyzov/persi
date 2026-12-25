@@ -11,6 +11,8 @@ export const newYearEs: PhraseCatalog = {
   "Turn it off any time in Settings > Mods.":
     "Puedes desactivarlo cuando quieras en Ajustes > Mods.",
   "Falling snowflakes": "Copos de nieve cayendo",
-  "Reduce Motion is on for this device, so the snowflakes stay hidden.": "Reducir movimiento está activado en este dispositivo, así que los copos de nieve permanecen ocultos.",
-  "The snowflakes stay hidden here, because this device saves data or has little memory or few processor cores.": "Los copos de nieve permanecen ocultos aquí porque este dispositivo ahorra datos o tiene poca memoria o pocos núcleos de procesador.",
+  "Reduce Motion is on for this device, so the snowflakes stay hidden.":
+    "Reducir movimiento está activado en este dispositivo, así que los copos de nieve permanecen ocultos.",
+  "The snowflakes stay hidden here, because this device saves data or has little memory or few processor cores.":
+    "Los copos de nieve permanecen ocultos aquí porque este dispositivo ahorra datos o tiene poca memoria o pocos núcleos de procesador.",
 };

@@ -11,6 +11,8 @@ export const newYearDe: PhraseCatalog = {
   "Turn it off any time in Settings > Mods.":
     "Du kannst ihn jederzeit unter Einstellungen > Mods ausschalten.",
   "Falling snowflakes": "Fallende Schneeflocken",
-  "Reduce Motion is on for this device, so the snowflakes stay hidden.": "„Bewegung reduzieren“ ist auf diesem Gerät an, deshalb bleiben die Schneeflocken verborgen.",
-  "The snowflakes stay hidden here, because this device saves data or has little memory or few processor cores.": "Die Schneeflocken bleiben hier verborgen, weil dieses Gerät Daten spart oder wenig Arbeitsspeicher oder wenige Prozessorkerne hat.",
+  "Reduce Motion is on for this device, so the snowflakes stay hidden.":
+    "„Bewegung reduzieren“ ist auf diesem Gerät an, deshalb bleiben die Schneeflocken verborgen.",
+  "The snowflakes stay hidden here, because this device saves data or has little memory or few processor cores.":
+    "Die Schneeflocken bleiben hier verborgen, weil dieses Gerät Daten spart oder wenig Arbeitsspeicher oder wenige Prozessorkerne hat.",
 };

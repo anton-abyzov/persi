@@ -74,8 +74,16 @@ function draw({ theme, width, height, rim }) {
 
   const [shade, middle, bright] =
     theme === "light"
-      ? [[150, 172, 204], [219, 229, 242], [255, 255, 255]]
-      : [[84, 106, 150], [176, 196, 228], [250, 252, 255]];
+      ? [
+          [150, 172, 204],
+          [219, 229, 242],
+          [255, 255, 255],
+        ]
+      : [
+          [84, 106, 150],
+          [176, 196, 228],
+          [250, 252, 255],
+        ];
   const [lx, ly, lz] = [-0.38, -0.6, 0.7];
   const pixels = new Uint8ClampedArray(width * height * 4);
   for (let y = 0; y < height; y++) {

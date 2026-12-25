@@ -68,7 +68,12 @@ const measure = (): string =>
       // Settled snow that is not shown measures nothing.
       return snow.width === 0
         ? box
-        : { left: box.left, right: box.right, top: Math.min(box.top, snow.top), bottom: box.bottom };
+        : {
+            left: box.left,
+            right: box.right,
+            top: Math.min(box.top, snow.top),
+            bottom: box.bottom,
+          };
     }),
   );
 
@@ -138,7 +143,8 @@ export function useShelteredSnow(layer: RefObject<HTMLElement | null>): void {
       listeners.delete(observe);
       sizes.disconnect();
       window.cancelAnimationFrame(frame);
-      for (const move of moves) document.removeEventListener(move, holdsComposer, { capture: true });
+      for (const move of moves)
+        document.removeEventListener(move, holdsComposer, { capture: true });
     };
   }, [layer]);
 }

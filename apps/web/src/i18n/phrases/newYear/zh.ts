@@ -10,6 +10,8 @@ export const newYearZh: PhraseCatalog = {
   "New Year mode is on": "新年模式已开启",
   "Turn it off any time in Settings > Mods.": "可随时在“设置 > Mods”中关闭。",
   "Falling snowflakes": "飘落的雪花",
-  "Reduce Motion is on for this device, so the snowflakes stay hidden.": "此设备已开启“减弱动态效果”，因此雪花不会显示。",
-  "The snowflakes stay hidden here, because this device saves data or has little memory or few processor cores.": "此设备正在节省流量，或内存、处理器核心较少，因此雪花不会显示。",
+  "Reduce Motion is on for this device, so the snowflakes stay hidden.":
+    "此设备已开启“减弱动态效果”，因此雪花不会显示。",
+  "The snowflakes stay hidden here, because this device saves data or has little memory or few processor cores.":
+    "此设备正在节省流量，或内存、处理器核心较少，因此雪花不会显示。",
 };
