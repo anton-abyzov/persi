@@ -12630,6 +12630,42 @@ describe("opening by name and the progress rule (t80)", () => {
       expect(await run(99)).toBe(0);
     });
 
+    it("looks again when the app in front names no window for a moment, never at another window", async () => {
+      const run = async (window: { id: number; title: string } | null, away: number) => {
+        let short = 0;
+        const focused = { role: field.role, name: field.name, isTextField: true, isSecure: false };
+        const r = openRig({
+          grants: planGrants,
+          answers: {
+            observe: (body) => {
+              const between = (body as { elements?: unknown }).elements === false;
+              if (between) short++;
+              return frameBody({
+                elements: [field],
+                focused,
+                window: between && short <= away ? window : { id: 21, title: "Results" },
+              });
+            },
+            waitChange: (body) => ({
+              changed: true,
+              atTarget: true,
+              t: (body as { after: number }).after + 10,
+            }),
+          },
+          turns: [stream('type "Paris"\n'), stream("done\n")],
+        });
+        r.typed("fill this in");
+        await vi.waitFor(() => {
+          r.advance(130);
+          expect(r.rows).toHaveLength(1);
+        });
+        return { acts: r.acts().length, short };
+      };
+      expect(await run(null, 2)).toEqual({ acts: 1, short: 3 });
+      expect((await run(null, 99)).acts).toBe(0);
+      expect(await run({ id: 77, title: "Another" }, 99)).toEqual({ acts: 0, short: 1 });
+    });
+
     it("reads a number typed around a Tab nobody saw move as one number", async () => {
       const run = async (moves: boolean) => {
         const r = openRig({

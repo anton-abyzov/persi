@@ -1322,7 +1322,7 @@ final class LiveInput {
     }, unsettled: { focus != nil && AgentRules.focusUnsettled($0.refusal) }, wait: {
       guard self.now < until, self.live(token) else { return false }
       usleep(30_000)
-      return true
+      return self.live(token)
     })
   }
 
@@ -1402,7 +1402,7 @@ final class LiveInput {
   }
 
   /// The focused element, the app and secure input are still as they were before this segment.
-  private func stillFocused(_ element: AXUIElement?, pid: pid_t, role: String, name: String,
+  private func stillFocused(_ element: AXUIElement?, _ token: Int, pid: pid_t, role: String, name: String,
                             chordWindow: UInt32? = nil) -> Bool {
     guard let element else { return false }
     // One answer that could not be read is not a move: an app may be changing its editor.
@@ -1412,9 +1412,9 @@ final class LiveInput {
       return (LiveElements.systemFocus(ax), ax)
     }, unsettled: { $0.0?.facts.secure ?? true }, wait: {
       tries += 1
-      guard tries < 4, !IsSecureEventInputEnabled() else { return false }
+      guard tries < 4, !IsSecureEventInputEnabled(), self.live(token) else { return false }
       usleep(30_000)
-      return true
+      return self.live(token)
     })
     guard !IsSecureEventInputEnabled(), let now = read, now.facts.pid == pid, !now.facts.secure else { return false }
     if let chordWindow {
@@ -1660,7 +1660,7 @@ final class LiveInput {
       let axLive = { [self] (index: Int) -> Bool in
         guard live(token), !secureStops(command),
               AgentRules.elementHoldRefusal(SecureInputHold.now(), pid: pid) == nil else { return false }
-        if index > 0 { return stillFocused(element.element, pid: pid, role: element.role, name: element.name) }
+        if index > 0 { return stillFocused(element.element, token, pid: pid, role: element.role, name: element.name) }
         return delivery == .axPress ? clickCheck() == nil : sameTarget()
       }
       switch (command, delivery) {
@@ -1751,6 +1751,7 @@ final class LiveInput {
     case .type(let text):
       let gate = keyGate(typing: true, keys: [], observation, focus: focus, pinned: pinned, terminalHost: terminalHost,
                          approved: approved, token)
+      guard live(token) else { return stopped(token) }
       if let refusal = gate.refusal { return refusal }
       guard let focused = gate.element, let current = gate.facts else { return ("stale_target", nil) }
       let insert = LiveElements.takesInsert(focused, role: current.role, AgentAX(budget: 0.3))
@@ -1758,7 +1759,7 @@ final class LiveInput {
       if simulate { return ("done", insert ? "would_ax_insert" : "would_events") }
       if insert {
         return dispatchAX(token, focused, { [self] _ in
-          live(token) && stillFocused(focused, pid: observation.pid, role: current.role, name: current.name)
+          live(token) && stillFocused(focused, token, pid: observation.pid, role: current.role, name: current.name)
         }, [{
           AXUIElementSetAttributeValue(focused, kAXSelectedTextAttribute as CFString, text as CFString)
         }])
@@ -1780,6 +1781,7 @@ final class LiveInput {
       }
       let gate = keyGate(typing: false, keys: keys, observation, focus: focus, pinned: pinned, terminalHost: terminalHost,
                          approved: approved, token)
+      guard live(token) else { return stopped(token) }
       if let refusal = gate.refusal { return refusal }
       // A chord someone half typed is already waiting, or a search that did not finish cannot rule
       // it out: the first stroke would be read as its second key. Refused before anything posts,
@@ -1793,7 +1795,7 @@ final class LiveInput {
       guard let element = gate.element, let current = gate.facts else { return ("stale_target", nil) }
       let pid = observation.pid
       let still = { [self] in
-        stillFocused(element, pid: pid, role: current.role, name: current.name,
+        stillFocused(element, token, pid: pid, role: current.role, name: current.name,
                      chordWindow: then == nil ? nil : observation.window)
       }
       let baseline = inputBaseline(token, keyboard: true)
@@ -3007,14 +3009,14 @@ final class LiveInput {
     var interrupted: (String, String?)?
     let ready = { [self] () -> Bool in
       guard live(token) else { return false }
-      if !sent { return stillFocused(focused, pid: pid, role: role, name: name) }
+      if !sent { return stillFocused(focused, token, pid: pid, role: role, name: name) }
       let ack = confirmed(key)
       guard ack.0 == "done" else {
         if ack.1 == "ack_timeout" { ackMissed = true } else { interrupted = ack }
         return false
       }
       usleep(Self.typingSettleMicros)
-      guard live(token), stillFocused(focused, pid: pid, role: role, name: name) else { return false }
+      guard live(token), stillFocused(focused, token, pid: pid, role: role, name: name) else { return false }
       return AgentRules.mayContinueTyping(acked: true, sameFocus: true, before: baseline, now: fieldLength(focused),
                                           typed: typedUnits, plain: plainText)
     }
@@ -3056,7 +3058,7 @@ final class LiveInput {
         typedUnits += 1
         let ack = confirmed(key)
         guard ack.0 == "done" else { return ack }
-        guard stillFocused(focused, pid: pid, role: role, name: name) else { return ("unknown_effect", "focus_changed") }
+        guard stillFocused(focused, token, pid: pid, role: role, name: name) else { return ("unknown_effect", "focus_changed") }
       case .tabKey:
         // A Tab moves focus to a field nobody judged; `typedText` refuses it before this loop.
         return sent ? ("unknown_effect", "focus_key_in_text") : ("refused", "focus_key_in_text")

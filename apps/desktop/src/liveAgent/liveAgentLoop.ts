@@ -1843,9 +1843,9 @@ function launchedApp(command: AgentCommand): string | undefined {
   }
 }
 
-/** Looks again at a sheet that is changing its own editor, and the time between them. */
-const SHEET_LOOKS = 3;
-const SHEET_LOOK_MS = 120;
+/** Looks again at an app that is still changing its window or editor, and the time between them. */
+const SETTLE_LOOKS = 3;
+const SETTLE_LOOK_MS = 120;
 
 /** Two points this close, in screenshot pixels, are the same button. */
 const SAME_SPOT = 24;
@@ -7849,16 +7849,33 @@ export class LiveAgentLoop {
     // stops instead of pulling the app back. Fix 8: a helper that offers it reads only the facts,
     // with no frame, no JPEG and no element walk. A read the act is then bound to (`bind`) is a
     // look without elements: the helper never binds an act to a facts read, which has no frame.
-    const reply:
-      | ScreenFacts
-      | { readonly withheld: WithheldReason }
-      | { readonly error: HelperError }
-      | null =
+    const read = async (): Promise<
+      ScreenFacts | { readonly withheld: WithheldReason } | { readonly error: HelperError } | null
+    > =>
       this.#can("facts") && !options.bind
         ? await this.#deps.helper.request({ op: "facts" }).catch(() => null)
         : await this.#deps.helper.request({ op: "observe", elements: false }).catch(() => null);
+    let reply = await read();
     this.#missed(task, reply);
     if (this.#stale(gen) || task.finished) return null;
+    // A busy app in front may name no window for a moment. That is no other window: look again.
+    for (
+      let tries = 0;
+      tries < SETTLE_LOOKS &&
+      reply &&
+      "app" in reply &&
+      reply.app.pid === turn.obs.app.pid &&
+      reply.window === null &&
+      turn.obs.window !== null;
+      tries++
+    ) {
+      await new Promise<void>((resolve) => this.#deps.after(SETTLE_LOOK_MS, resolve));
+      if (this.#stale(gen) || task.finished) return null;
+      if (!(await this.#grantOk(task, gen))) return null;
+      reply = await read();
+      this.#missed(task, reply);
+      if (this.#stale(gen) || task.finished) return null;
+    }
     if (reply && "withheld" in reply && reply.withheld === "stopped") {
       this.#finish(task, "stopped");
       return null;
@@ -8134,14 +8151,14 @@ export class LiveAgentLoop {
       // or none. Nothing is sent until it is back where the step was planned.
       for (
         let tries = 0;
-        tries < SHEET_LOOKS &&
+        tries < SETTLE_LOOKS &&
         fresh &&
         known &&
         onSheet(obs.app.bundleId, known) &&
         !sameFocus(fresh.focused, known);
         tries++
       ) {
-        await new Promise<void>((resolve) => this.#deps.after(SHEET_LOOK_MS, resolve));
+        await new Promise<void>((resolve) => this.#deps.after(SETTLE_LOOK_MS, resolve));
         if (this.#stale(gen) || task.finished) return;
         fresh = await look();
       }
