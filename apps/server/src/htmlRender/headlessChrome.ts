@@ -13,10 +13,12 @@ import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as NodeChildProcess from "node:child_process";
+import * as NodeOS from "node:os";
 import type * as NodeStream from "node:stream";
 
 import { browserLastError } from "../preview/PreviewBrowserHost.ts";
 import { publicProxy } from "./publicProxy.ts";
+import { PROVIDER_NICE } from "../process/ProviderProcessSupervisor.ts";
 import { windowsSystem32Path } from "../process/windowsSystemTools.ts";
 import * as ProcessOwners from "../resourceTelemetry/ProcessOwners.ts";
 
@@ -280,7 +282,18 @@ const spawnBrowser = Effect.fnUntraced(function* (executable: string, args: Read
           ),
         ),
       );
-      child.once("spawn", () => resume(Effect.succeed(child)));
+      child.once("spawn", () => {
+        // Lowered like the agents' own processes, so a render yields to the server and
+        // the app's window on a busy machine; the helpers it starts inherit it.
+        if (platform !== "win32" && child.pid !== undefined) {
+          try {
+            NodeOS.setPriority(child.pid, PROVIDER_NICE);
+          } catch {
+            // Exited already: the render reports that on its own.
+          }
+        }
+        resume(Effect.succeed(child));
+      });
     }),
     (child) =>
       Effect.gen(function* () {
