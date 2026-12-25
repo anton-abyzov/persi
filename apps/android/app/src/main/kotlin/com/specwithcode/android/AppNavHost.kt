@@ -142,8 +142,22 @@ fun AppNavHost(app: AppViewModel, versionName: String, versionCode: Int, onPushP
     NotificationPermissionRequest(enabled = signIn.signedIn && !session.isSample, onResult = onPushPermission)
     val details by app.timelineDetail.state.collectAsStateWithLifecycle()
     val phone by app.phone.collectAsStateWithLifecycle()
-    // The first screen depends on the saved sign-in, read off the main thread: wait for it.
-    if (!signIn.known && !session.isSample) {
+    // The first screen depends on the saved sign-in and the saved pairings, both read off the main
+    // thread after this first composes: wait for them, so a paired phone never shows Welcome first.
+    // Chosen once per session, read from that session's own state.
+    val start: Any? = key("start", session) {
+        val loaded by session.model.state.collectAsStateWithLifecycle()
+        val chosen = remember { arrayOfNulls<Any>(1) }
+        if (chosen[0] == null) {
+            chosen[0] = when (AppViewModel.startScreen(loaded, session.isSample, signIn.signedIn, signIn.known)) {
+                com.specwithcode.android.app.StartScreen.Home -> HomeRoute
+                com.specwithcode.android.app.StartScreen.Welcome -> WelcomeRoute
+                com.specwithcode.android.app.StartScreen.Waiting -> null
+            }
+        }
+        chosen[0]
+    }
+    if (start == null) {
         Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background))
         return
     }
@@ -152,7 +166,6 @@ fun AppNavHost(app: AppViewModel, versionName: String, versionCode: Int, onPushP
         val model = session.model
         val state by model.state.collectAsStateWithLifecycle()
         val nav = rememberNavController()
-        val start: Any = remember { if (AppViewModel.startsAtHome(model.value, session.isSample, signIn.signedIn)) HomeRoute else WelcomeRoute }
         val deepLink by app.pendingDeepLink.collectAsStateWithLifecycle()
         // Landing, the last chat after a cold start, coordinator defaults and Persi's seat.
         val root = com.specwithcode.android.ui.home.rememberRootRouter(session, session.isSample, if (session.isSample) session.samplePreferences else app.phonePreferences)

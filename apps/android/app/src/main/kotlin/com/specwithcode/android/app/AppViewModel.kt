@@ -284,5 +284,23 @@ class AppViewModel(
         /** Whether the app opens on the home screen rather than welcome. */
         fun startsAtHome(state: AppState, isSample: Boolean, signedIn: Boolean): Boolean =
             isSample || signedIn || state.machines.isNotEmpty()
+
+        /**
+         * The first screen of a session. The saved sign-in and the saved pairings are both read
+         * off the main thread after the screens compose, so the start waits for them: until the
+         * engine has published the machines it restored ([AppState.isLoading] with none listed),
+         * an empty list says nothing yet. As on the iPhone, Welcome only shows once it is known
+         * that nothing is paired.
+         */
+        fun startScreen(state: AppState, isSample: Boolean, signedIn: Boolean, signInKnown: Boolean): StartScreen = when {
+            isSample -> StartScreen.Home
+            !signInKnown -> StartScreen.Waiting
+            startsAtHome(state, isSample = false, signedIn) -> StartScreen.Home
+            state.isLoading -> StartScreen.Waiting
+            else -> StartScreen.Welcome
+        }
     }
 }
+
+/** What [AppViewModel.startScreen] opens with; [Waiting] shows the background alone. */
+enum class StartScreen { Waiting, Welcome, Home }
