@@ -73,7 +73,7 @@ describe("asking the user on a Full access thread (2027)", () => {
       "discarding work that exists nowhere else",
       "deleting a cloud project, account, billing account, domain or OAuth app",
       "another person's device",
-      "Outside that Git work, approval rules in the user's instructions still apply",
+      "Beyond the Git work below, approval rules in the user's instructions still apply",
       "Stop and a declined request stay final",
     ])
       expect(RULE).toContain(held);
