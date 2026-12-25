@@ -21,7 +21,10 @@ not prevent the agent from asking questions about the task.
 On **Full access**, agents are told to take the recommended option, say what they chose and keep
 going. They still ask before public posts, new spend, data migrations, sign-in or payment changes,
 discarding unique work and deleting cloud resources, and for steps only you can do. A sign-in already
-saved on the machine needs no question when the agent uses it in its own app for the task you gave.
+saved on the machine needs no question when the agent uses it in its own app for the task you gave. Git work for that task (commits, branches, pushes, pull requests
+and a repository's own Git settings) needs no question either, even when an instruction file such as
+`AGENTS.md` asks for approval before Git work in general. A rule that forbids a Git action, such as
+"never push to main", and any limit you set for the task still hold.
 Input the work can finish without, such as rotating a password, is listed in the final report as a
 recommended follow-up. The other modes, and plan mode, ask as before.
 
