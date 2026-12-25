@@ -117,6 +117,26 @@ the compiler skips, a kept callback still holds its render when it names a funct
 In a heap snapshot, old renders show as many copies of one `system / Context` with dozens of
 variables. `scopeFreeCallbacks.test.ts` renders a page 200 times and allows 5 renders in memory.
 
+## Garbage collection in the window
+
+V8 tunes a page for a small heap. Once the window does little else, that shows: on a project with
+5,000 threads, collections were half of the work of a hidden window's main thread.
+[`DESKTOP_WINDOW_ENGINE_ARGUMENT`](../../apps/desktop/src/electron/ElectronProtocol.ts) gives
+Persi's windows room: 32 MB for new objects at all times, and a heap that may double before the
+next full collection.
+
+| CPU of the window process, 3 minutes of updates | V8's defaults | With the settings |
+| ----------------------------------------------- | ------------- | ----------------- |
+| Window visible                                  | 110 ms per s  | 76 ms per s       |
+| Window hidden                                   | 104 ms per s  | 50 ms per s       |
+
+The process held 48 to 64 MB more memory in those runs.
+
+- Measure the CPU of the whole process. Helper threads do part of the marking.
+- Measure a hidden window too. Chromium ranks it as best effort, and V8 then collects earlier and
+  marks on the main thread. `--js-flags="--efficiency-mode --memory-saver-mode"` gives headless
+  Chromium the same rules.
+
 ## Load benchmark across versions
 
 `vp run bench:load` measures one build end to end: it seeds a throwaway state directory under
