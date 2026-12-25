@@ -4,6 +4,7 @@ import * as Path from "node:path";
 
 import type { Agent, OpencodeClient, PermissionRuleset } from "@opencode-ai/sdk/v2";
 import type { OrchestrationV2ProviderFailure } from "@specweave-studio/contracts";
+import { parseSemver } from "@specweave-studio/shared/semver";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -18,15 +19,19 @@ import {
 } from "./OpenCodePermissionEval.ts";
 
 /**
- * Where OpenCode 1.15.13 takes a Task child's rules from. The task tool
- * resets the child session's own rules on every prompt to `task` and
- * `todowrite` denies whenever its agent names no `task` rule
+ * Where OpenCode takes a Task child's rules from. From 1.14.19 through 1.16.x
+ * the task tool resets the child session's own rules on every prompt to
+ * `task` and `todowrite` denies whenever its agent names no `task` rule
  * (`tool/task.ts`, `session/prompt.ts` `setPermission`), and the child runs
  * on `[...agent.permission, ...session.permission]` read once when its loop
  * starts. The agent's rules end with the server's config `permission`, so a
  * server started with the thread mode's rules as config keeps its children
- * within them, unless an agent's own config overrides them. The rules the
- * adapter writes on a child only count where no reset happens.
+ * within them, unless an agent's own config overrides them. From 1.17 on
+ * there is no reset: a task_id resume runs on the rules the session stored,
+ * which may be another thread's or another mode's, so such a server, like
+ * one of unknown version, gets Task denied below Full access
+ * (`openCodeTaskResetsRules`). The rules the adapter writes on a child only
+ * count where no reset happens.
  */
 export const OPENCODE_TASK_DENY = { permission: "task", pattern: "*", action: "deny" } as const;
 
@@ -69,8 +74,8 @@ const unsafeKey = (key: string) =>
  * order). Only the last rule per permission and pattern counts, so the rest
  * are dropped; grouping by key keeps the answer because rules of two
  * different named permissions never match the same call. `task` is left out
- * so OpenCode keeps resetting a child's own rules, and `todowrite` is denied,
- * as OpenCode's subagents have it. Undefined when an object cannot hold the
+ * so OpenCode (through 1.16.x) keeps resetting a child's own rules, and
+ * `todowrite` is denied, as OpenCode's subagents have it. Undefined when an object cannot hold the
  * rules: a wildcard permission after a named one, no leading `* *` rule
  * (the agent's own defaults would decide), or a key JSON or OpenCode changes.
  */
@@ -176,7 +181,17 @@ export function openCodeRuntimeEnvironment(
 }
 
 /**
- * The rules a Task child can run under, one set per agent the server
+ * Whether a server's task tool resets a resumed child's rules: OpenCode
+ * 1.14.19 to 1.16.x. Any other or unreadable version does not count.
+ */
+export function openCodeTaskResetsRules(version: string | undefined): boolean {
+  const parsed = version === undefined ? null : parseSemver(version);
+  return parsed !== null && parsed.major === 1 && parsed.minor >= 14 && parsed.minor < 17;
+}
+
+/**
+ * The rules a Task child can run under on a server whose task tool resets
+ * the child (`openCodeTaskResetsRules`), one set per agent the server
  * reports: the agent's rules from its last catch-all on, then the reset's
  * `task` deny. OpenCode's own tool-output allow counts like any other rule:
  * a server whose config does not deny that folder runs its children with it.
@@ -208,9 +223,10 @@ export const openCodeAgentRules = <E>(
 
 /**
  * The rules a turn writes: Task is denied when a Task child could run wider
- * than the turn, on a server the adapter did not start, one whose agents
- * could not be read or escape the reset (`childRules` undefined), or one
- * whose agents grant more than the turn. Nothing is wider than rules that
+ * than the turn, on a server the adapter did not start, one whose task tool
+ * keeps a resumed child's stored rules (1.17 and later, or an unknown
+ * version), one whose agents could not be read or escape the reset
+ * (`childRules` undefined), or one whose agents grant more than the turn. Nothing is wider than rules that
  * allow everything, so those stay.
  */
 export function makeOpenCodeTurnRules(
@@ -233,18 +249,23 @@ export function makeOpenCodeTurnRules(
   };
 }
 
-/** The turn rules for a runtime: its server's agents decide whether Task stays allowed. */
+/**
+ * The turn rules for a runtime: on a server the adapter started whose task
+ * tool resets the child, its agents decide whether Task stays allowed; on
+ * any other, Task is denied below Full access.
+ */
 export const openCodeServerTurnRules = (
   client: OpencodeClient,
-  connection: { readonly external: boolean },
+  connection: { readonly external: boolean; readonly version?: string | undefined },
   base: (policy: ProviderAdapterV2RuntimePolicy) => PermissionRuleset,
 ) =>
   Effect.gen(function* () {
-    const agents = connection.external
-      ? undefined
-      : yield* openCodeAgentRules(
-          runOpenCodeSdk("app.agents", (signal) => client.app.agents(undefined, { signal })),
-        );
+    const agents =
+      connection.external || !openCodeTaskResetsRules(connection.version)
+        ? undefined
+        : yield* openCodeAgentRules(
+            runOpenCodeSdk("app.agents", (signal) => client.app.agents(undefined, { signal })),
+          );
     return makeOpenCodeTurnRules(base, agents);
   });
 

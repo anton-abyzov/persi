@@ -1437,7 +1437,6 @@ export function makeOpenCodeAdapterV2(
               nativeThreadId: childSessionId,
             });
             subagentsByChildSessionId.set(childSessionId, context);
-            relatedSessionOwners.set(childSessionId, state);
             const childModelSelection: ModelSelection = {
               instanceId: options.instanceId,
               model: context.model ?? turn.modelSelection.model,
@@ -1487,8 +1486,8 @@ export function makeOpenCodeAdapterV2(
               nativeChildSession.permission ?? [],
               rulesFor(turn.runtimePolicy),
             );
-            // Written only on this thread's own child (not one named by forked history).
-            yield* lowering.taskChild({
+            // Only this thread's own child is written and related; a failed stop fails the turn.
+            const failure = yield* lowering.taskChild({
               providerThreadId: state.providerThread.id,
               rootId: state.nativeSessionId,
               related: relatedSessionOwners.get(nativeChildSession.parentID ?? "") === state,
@@ -1499,6 +1498,11 @@ export function makeOpenCodeAdapterV2(
                 client.session.update({ sessionID: childSessionId, permission: childPermission }),
               ),
             });
+            if (!lowering.isForeign(childSessionId))
+              relatedSessionOwners.set(childSessionId, state);
+            const owner = topLevelRequestOwner(state);
+            if (failure && owner)
+              yield* finalizeTurn(owner.state, owner.turn, "failed", { failure });
             threads.set(childSessionId, {
               nativeSessionId: childSessionId,
               providerThread: childProviderThread,
@@ -2069,6 +2073,7 @@ export function makeOpenCodeAdapterV2(
             hops.push(cursor);
             const owner = threads.get(parentId) ?? relatedSessionOwners.get(parentId);
             if (owner !== undefined) {
+              lowering.relate(hops, parentId);
               for (const hop of hops) relatedSessionOwners.set(hop, owner);
               return owner;
             }
@@ -2702,6 +2707,7 @@ export function makeOpenCodeAdapterV2(
               if (info.parentID !== undefined && !threads.has(info.id)) {
                 const owner = threads.get(info.parentID) ?? relatedSessionOwners.get(info.parentID);
                 if (owner !== undefined) {
+                  lowering.relate([info.id], info.parentID);
                   relatedSessionOwners.set(info.id, owner);
                 }
               }
@@ -3032,6 +3038,8 @@ export function makeOpenCodeAdapterV2(
           },
           abortController: AbortController,
         ) {
+          const failure = yield* lowering.recheck(state, turn.runtimePolicy);
+          if (failure) return yield* finalizeTurn(state, turn, "failed", { failure });
           const text = payload.parts
             ?.filter((part) => part.type === "text")
             .map((part) => part.text)

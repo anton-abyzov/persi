@@ -247,9 +247,15 @@ const openLowering = Effect.fn("openLowering")(function* (input: {
     settings: SETTINGS,
     environment: {},
     runtime: {
-      // A server the adapter starts, so its config carries the mode's rules.
+      // A server the adapter starts whose task tool resets a resumed child's
+      // rules (1.14.19 to 1.16.x), so its config carries the mode's rules.
       connectToOpenCodeServer: () =>
-        Effect.succeed({ url: "http://test.invalid", external: false, exitCode: null }),
+        Effect.succeed({
+          url: "http://test.invalid",
+          external: false,
+          exitCode: null,
+          version: "1.15.13",
+        }),
       createOpenCodeSdkClient: () => client,
     } as unknown as OpenCodeRuntimeShape,
     idAllocator,

@@ -18,6 +18,7 @@ import * as Exit from "effect/Exit";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 
 import type * as ServerConfig from "../../config.ts";
 import type { OpenCodeRuntimeShape } from "../../provider/opencodeRuntime.ts";
@@ -82,6 +83,10 @@ const openRuntime = Effect.fn("openRuntime")(function* (input: {
   readonly agents?: ReadonlyArray<unknown>;
   /** The commands the server lists. */
   readonly commands?: ReadonlyArray<{ name: string; agent?: string; subtask?: boolean }>;
+  /** The version the server reports; 1.15.13 by default, null for none. */
+  readonly version?: string | null;
+  /** session.get on this id waits, from its second call on, until the test releases it. */
+  readonly holdGet?: string;
 }) {
   const idAllocator = yield* IdAllocator.IdAllocatorV2;
   const native = eventStream();
@@ -94,7 +99,14 @@ const openRuntime = Effect.fn("openRuntime")(function* (input: {
     replies: [] as Array<string>,
     command: [] as Array<string>,
     prompt: [] as Array<unknown>,
+    promptAsync: [] as Array<string>,
   };
+  // session.abort fails while this is set.
+  const control = { abortFails: false, releaseGet: () => {} };
+  let gets = 0;
+  const held = new Promise<void>((resolve) => {
+    control.releaseGet = resolve;
+  });
   const sessions = new Map<string, Session>((input.sessions ?? []).map((s) => [s.id, s]));
   const shown = (session: Session) => {
     if (input.omitPermission !== true) return { ...session, time: { created: 1, updated: 1 } };
@@ -124,9 +136,10 @@ const openRuntime = Effect.fn("openRuntime")(function* (input: {
         sessions.set("ses_root", { id: "ses_root", ...body });
         return { data: shown({ id: "ses_root" }) };
       },
-      get: async ({ sessionID }: { sessionID: string }) => ({
-        data: shown(sessions.get(sessionID) ?? { id: sessionID }),
-      }),
+      get: async ({ sessionID }: { sessionID: string }) => {
+        if (sessionID === input.holdGet && ++gets > 1) await held;
+        return { data: shown(sessions.get(sessionID) ?? { id: sessionID }) };
+      },
       children: async ({ sessionID }: { sessionID: string }) => ({
         data: [...sessions.values()].filter((s) => s.parentID === sessionID).map(shown),
       }),
@@ -141,6 +154,7 @@ const openRuntime = Effect.fn("openRuntime")(function* (input: {
       },
       abort: async ({ sessionID }: { sessionID: string }) => {
         calls.abort.push(sessionID);
+        if (control.abortFails) throw new Error("session.abort 502");
         return { data: true };
       },
       prompt: async (body: unknown) => {
@@ -153,6 +167,7 @@ const openRuntime = Effect.fn("openRuntime")(function* (input: {
         return { data: true };
       },
       promptAsync: async (body: { messageID: string }) => {
+        calls.promptAsync.push(body.messageID);
         promptId = body.messageID;
         return { data: true };
       },
@@ -176,6 +191,7 @@ const openRuntime = Effect.fn("openRuntime")(function* (input: {
           url: "http://test.invalid",
           external: input.external,
           exitCode: null,
+          ...(input.version === null ? {} : { version: input.version ?? "1.15.13" }),
         });
       },
       createOpenCodeSdkClient: () => client,
@@ -215,7 +231,7 @@ const openRuntime = Effect.fn("openRuntime")(function* (input: {
     ),
     Effect.forkScoped,
   );
-  const startTurn = (text: string) =>
+  const startTurn = (text: string, ordinal = 1) =>
     runtime.startTurn({
       appThread: {
         id: threadId,
@@ -241,16 +257,16 @@ const openRuntime = Effect.fn("openRuntime")(function* (input: {
         deletedAt: null,
       },
       threadId,
-      runId: RunId.make(`run-${input.suffix}`),
-      runOrdinal: 1,
-      providerTurnOrdinal: 1,
-      attemptId: RunAttemptId.make(`attempt-${input.suffix}`),
-      rootNodeId: NodeId.make(`node-${input.suffix}`),
+      runId: RunId.make(`run-${input.suffix}-${ordinal}`),
+      runOrdinal: ordinal,
+      providerTurnOrdinal: ordinal,
+      attemptId: RunAttemptId.make(`attempt-${input.suffix}-${ordinal}`),
+      rootNodeId: NodeId.make(`node-${input.suffix}-${ordinal}`),
       providerThread,
       message: {
         createdBy: "user",
         creationSource: "web",
-        messageId: MessageId.make(`message-${input.suffix}`),
+        messageId: MessageId.make(`message-${input.suffix}-${ordinal}`),
         text,
         attachments: [],
       },
@@ -258,9 +274,9 @@ const openRuntime = Effect.fn("openRuntime")(function* (input: {
       runtimePolicy: supervised,
     });
   /** Starts a turn whose model calls the task tool on `child`, and waits until its thread exists. */
-  const resumeTask = (child: string) =>
+  const resumeTask = (child: string, turn: "start" | "running" = "start") =>
     Effect.gen(function* () {
-      yield* startTurn("resume the task");
+      if (turn === "start") yield* startTurn("resume the task");
       native.push({
         type: "message.updated",
         properties: {
@@ -293,10 +309,12 @@ const openRuntime = Effect.fn("openRuntime")(function* (input: {
           },
         },
       });
-      yield* Queue.take(created);
+      if (turn === "start") yield* Queue.take(created);
     });
   return {
     calls,
+    control,
+    created: Queue.take(created),
     failure: Queue.take(failures),
     commandSent: Queue.take(sent),
     modelSelection,
@@ -344,6 +362,24 @@ describe("OpenCode server started for a thread's mode", () => {
         ],
       });
       assert.deepEqual(harness.calls.create, [{ permission: [...SUPERVISED_RULES, TASK_DENY] }]);
+    }).pipe(Effect.provide(IdAllocator.layer), Effect.scoped),
+  );
+
+  it.effect("denies Task below Full access on OpenCode 1.17 or later, or an unknown version", () =>
+    Effect.gen(function* () {
+      // Round 9, finding A: from 1.17 on, the task tool resumes a session by
+      // task_id on the rules it stored, so the server's config no longer holds.
+      for (const [suffix, version] of [
+        ["v117", "1.17.0"],
+        ["v119", "1.19.6"],
+        ["unknown", null],
+      ] as const) {
+        const harness = yield* openRuntime({ suffix, external: false, version });
+        assert.deepEqual(harness.calls.create, [{ permission: [...SUPERVISED_RULES, TASK_DENY] }]);
+      }
+      // A server whose task tool resets the child keeps Task, as before.
+      const reset = yield* openRuntime({ suffix: "v116", external: false, version: "1.16.2" });
+      assert.deepEqual(reset.calls.create, [{ permission: SUPERVISED_RULES }]);
     }).pipe(Effect.provide(IdAllocator.layer), Effect.scoped),
   );
 
@@ -398,12 +434,28 @@ describe("OpenCode Task child resumed by task_id", () => {
     }).pipe(Effect.provide(IdAllocator.layer), Effect.scoped),
   );
 
-  it.effect("leaves another thread's child alone where the server keeps it within the turn", () =>
+  it.effect("stops the turn that resumed another thread's wider child where Task is allowed", () =>
     Effect.gen(function* () {
+      // Round 9, finding A: a server need not reset the child's stored rules
+      // (OpenCode 1.17 and later do not), so a wider one stops the turn.
       const harness = yield* openRuntime({
         suffix: "foreign-contained",
         external: false,
         sessions: [{ id: "ses_foreign", parentID: "ses_other_root", permission: FULL_RULES }],
+      });
+      yield* harness.resumeTask("ses_foreign");
+      assert.deepEqual(harness.calls.update, []);
+      assert.include(harness.calls.abort, "ses_root");
+      assert.notInclude(harness.calls.abort, "ses_foreign");
+    }).pipe(Effect.provide(IdAllocator.layer), Effect.scoped),
+  );
+
+  it.effect("lets another thread's child run that holds no more than the turn", () =>
+    Effect.gen(function* () {
+      const harness = yield* openRuntime({
+        suffix: "foreign-narrow",
+        external: false,
+        sessions: [{ id: "ses_foreign", parentID: "ses_other_root", permission: SUPERVISED_RULES }],
       });
       yield* harness.resumeTask("ses_foreign");
       assert.deepEqual(harness.calls.update, []);
@@ -443,6 +495,104 @@ describe("OpenCode session grants and another thread's Task child", () => {
       const next = yield* harness.nextRequest;
       assert.equal(next.nativeRequestRef?.nativeId, "perm_foreign");
       assert.deepEqual(harness.calls.replies, ["perm_root"]);
+    }).pipe(Effect.provide(IdAllocator.layer), Effect.scoped),
+  );
+});
+
+describe("OpenCode ownership of another thread's Task tree", () => {
+  const ask = (id: string, sessionID: string, command = "npm test") => ({
+    type: "permission.asked",
+    properties: {
+      id,
+      sessionID,
+      permission: "bash",
+      patterns: [command],
+      always: [`${command.split(" ")[0]} *`],
+      metadata: {},
+    },
+  });
+  /** A root ask the user accepts for the session, so a grant covers `npm *`. */
+  const grantNpm = (harness: Effect.Success<ReturnType<typeof openRuntime>>) =>
+    Effect.gen(function* () {
+      harness.native.push(ask("perm_root", "ses_root"));
+      const first = yield* harness.nextRequest;
+      yield* harness.runtime.respondToRuntimeRequest({
+        requestId: first.id,
+        decision: "acceptForSession",
+      });
+    });
+
+  it.effect("does not answer a foreign child's descendant with this thread's grant", () =>
+    Effect.gen(function* () {
+      // Round 9, finding C: the descendant routes to the foreign child's state.
+      const harness = yield* openRuntime({
+        suffix: "foreign-descendant",
+        external: false,
+        sessions: [
+          { id: "ses_foreign", parentID: "ses_other_root", permission: SUPERVISED_RULES },
+          { id: "ses_foreign_kid", parentID: "ses_foreign", permission: SUPERVISED_RULES },
+        ],
+      });
+      yield* harness.resumeTask("ses_foreign");
+      yield* grantNpm(harness);
+      harness.native.push(ask("perm_kid", "ses_foreign_kid"));
+      // A root ask no grant covers: it reaches the user after the descendant's.
+      harness.native.push(ask("perm_rm", "ses_root", "rm -rf build"));
+      const next = yield* harness.nextRequest;
+      assert.equal(next.nativeRequestRef?.nativeId, "perm_kid");
+      assert.deepEqual(harness.calls.replies, ["perm_root"]);
+    }).pipe(Effect.provide(IdAllocator.layer), Effect.scoped),
+  );
+
+  it.effect("does not record a child as this thread's before its parent shows it is", () =>
+    Effect.gen(function* () {
+      // Round 9, finding C: a foreign child's ask, retried while the task
+      // part's session.get is still out, must not resolve to this thread.
+      const harness = yield* openRuntime({
+        suffix: "foreign-early",
+        external: false,
+        holdGet: "ses_foreign",
+        sessions: [{ id: "ses_foreign", parentID: "ses_other_root", permission: SUPERVISED_RULES }],
+      });
+      yield* harness.startTurn("resume the task");
+      yield* grantNpm(harness);
+      // Before the task part: nothing relates it to this thread yet, so it is retried.
+      harness.native.push(ask("perm_foreign", "ses_foreign"));
+      yield* harness.resumeTask("ses_foreign", "running");
+      // The retries run while the task part's session.get is still out.
+      for (let step = 0; step < 4; step += 1) yield* TestClock.adjust("1 second");
+      harness.control.releaseGet();
+      yield* harness.created;
+      for (let step = 0; step < 8; step += 1) yield* TestClock.adjust("1 second");
+      assert.deepEqual(harness.calls.replies, ["perm_root"]);
+    }).pipe(Effect.provide(IdAllocator.layer), Effect.scoped),
+  );
+});
+
+describe("OpenCode Task backstop that cannot stop the tree", () => {
+  it.effect("fails the turn and stops again before the next prompt", () =>
+    Effect.gen(function* () {
+      // Round 9, finding B: the resume was already marked loaded, so no
+      // later resume check would retry the stop in a warm runtime.
+      const harness = yield* openRuntime({
+        suffix: "unstopped",
+        external: true,
+        sessions: [{ id: "ses_child", parentID: "ses_root" }],
+      });
+      harness.control.abortFails = true;
+      yield* harness.resumeTask("ses_child");
+      assert.include(yield* harness.failure, "could not be stopped");
+      assert.equal(harness.calls.promptAsync.length, 1);
+      // Still failing: the next turn sends nothing.
+      const aborts = harness.calls.abort.length;
+      yield* harness.startTurn("go on", 2);
+      assert.include(yield* harness.failure, "could not be stopped");
+      assert.isAbove(harness.calls.abort.length, aborts);
+      assert.equal(harness.calls.promptAsync.length, 1);
+      // Once the stop succeeds, the prompt goes out.
+      harness.control.abortFails = false;
+      yield* harness.startTurn("go on", 3);
+      assert.equal(harness.calls.promptAsync.length, 2);
     }).pipe(Effect.provide(IdAllocator.layer), Effect.scoped),
   );
 });

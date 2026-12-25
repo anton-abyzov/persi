@@ -47,6 +47,7 @@ const make = (
     readonly uncontained?: boolean;
   } = {},
 ) => {
+  const control = { abortFails: false };
   const log = {
     aborted: [] as Array<string>,
     narrowed: [] as Array<readonly [string, PermissionRuleset]>,
@@ -58,7 +59,11 @@ const make = (
       input.uncontained === true
         ? (runtimePolicy) => [...openCodePermissionRules(runtimePolicy), TASK_DENY]
         : openCodePermissionRules,
-    abortSessionTree: (rootId: string) => Effect.sync(() => void log.aborted.push(rootId)),
+    abortSessionTree: (rootId: string) =>
+      Effect.suspend(() => {
+        log.aborted.push(rootId);
+        return control.abortFails ? Effect.fail("session.abort 502") : Effect.void;
+      }),
     listChildren: () => Effect.succeed([]),
     narrowSession: (sessionId: string, permission: PermissionRuleset) =>
       Effect.sync(() => void log.narrowed.push([sessionId, permission])),
@@ -73,7 +78,7 @@ const make = (
     turnItemId: ({ nativeItemId }) => TurnItemId.make(nativeItemId),
     itemOrdinal: () => 0,
   });
-  return { log, lowering };
+  return { control, log, lowering };
 };
 const message = (event: ReturnType<ReturnType<typeof make>["lowering"]["takeNotice"]>) =>
   event?.type === "turn_item.updated" && event.turnItem.type === "system_notice"
@@ -236,18 +241,21 @@ describe("OpenCode Task child of another thread", () => {
     }),
   );
 
-  it.effect("lets a foreign child run where the server keeps it within the turn's rules", () =>
+  it.effect("stops the turn on a wider foreign child even where the turn allows Task", () =>
     Effect.gen(function* () {
-      // OpenCode resets its stored rules and runs it on the server's agent rules.
+      // Round 9, finding A: OpenCode 1.17 and later keep a resumed session's
+      // stored rules, so a server's config does not hold it within the turn.
       const { log, lowering } = make();
-      yield* lowering.foreignTask({
+      const failed = yield* lowering.foreignTask({
         providerThreadId,
         rootId: "ses_root",
         child: { id: "ses_foreign", permission: [TASK_DENY] },
         childRules: rules("approval-required"),
         runtimePolicy: policy("approval-required"),
       });
-      assert.deepEqual(log.aborted, []);
+      assert.isUndefined(failed);
+      assert.deepEqual(log.aborted, ["ses_root"]);
+      assert.include(message(lowering.takeNotice(turn, "ses_root")), "another thread");
     }),
   );
 
@@ -273,4 +281,105 @@ describe("OpenCode Task child of another thread", () => {
       assert.deepEqual(writes, ["ses_own", "ses_own_grandchild"]);
     }),
   );
+});
+
+describe("OpenCode Task backstop whose stop fails", () => {
+  // Round 9, finding B: the turn fails, and the stop runs again before the
+  // next prompt, since a warm runtime skips the resume check.
+  const foreign = { id: "ses_foreign", permission: rules("full-access") };
+  const root = { providerThread: { id: providerThreadId }, nativeSessionId: "ses_root" };
+
+  it.effect("fails the turn and stops again before the next prompt until it succeeds", () =>
+    Effect.gen(function* () {
+      const { control, log, lowering } = make();
+      control.abortFails = true;
+      const failed = yield* lowering.foreignTask({
+        providerThreadId,
+        rootId: "ses_root",
+        child: foreign,
+        childRules: rules("approval-required"),
+        runtimePolicy: policy("approval-required"),
+      });
+      assert.include(failed?.message, "could not be stopped");
+      const recheck = lowering.recheck(root, policy("approval-required"));
+      assert.include((yield* recheck)?.message, "could not be stopped");
+      assert.deepEqual(log.aborted, ["ses_root", "ses_root"]);
+      control.abortFails = false;
+      assert.isUndefined(yield* recheck);
+      // Done once it succeeded.
+      assert.isUndefined(yield* recheck);
+      assert.deepEqual(log.aborted, ["ses_root", "ses_root", "ses_root"]);
+    }),
+  );
+
+  it.effect(
+    "fails the turn when a child its turn denies cannot be stopped, and writes nothing",
+    () =>
+      Effect.gen(function* () {
+        const { control, log, lowering } = make({ uncontained: true });
+        control.abortFails = true;
+        const writes: Array<string> = [];
+        const failed = yield* lowering.taskChild({
+          providerThreadId,
+          rootId: "ses_root",
+          related: false,
+          child: { id: "ses_child", parentID: "ses_root" },
+          childRules: rules("approval-required"),
+          runtimePolicy: policy("approval-required"),
+          write: Effect.sync(() => void writes.push("ses_child")),
+        });
+        assert.include(failed?.message, "could not be stopped");
+        assert.deepEqual(writes, []);
+        assert.deepEqual(log.aborted, ["ses_root"]);
+        assert.include(
+          (yield* lowering.recheck(root, policy("approval-required")))?.message,
+          "could not be stopped",
+        );
+      }),
+  );
+
+  it.effect("leaves Full access turns as they are", () =>
+    Effect.gen(function* () {
+      const { control, log, lowering } = make();
+      control.abortFails = true;
+      const failed = yield* lowering.foreignTask({
+        providerThreadId,
+        rootId: "ses_root",
+        child: foreign,
+        childRules: rules("full-access"),
+        runtimePolicy: policy("full-access"),
+      });
+      assert.isUndefined(failed);
+      assert.isUndefined(yield* lowering.recheck(root, policy("full-access")));
+      assert.deepEqual(log.aborted, []);
+    }),
+  );
+});
+
+describe("OpenCode sessions below another thread's Task child", () => {
+  it("counts every session below a foreign one as foreign", () => {
+    const { lowering } = make();
+    lowering.relate(["ses_kid"], "ses_root");
+    assert.isFalse(lowering.isForeign("ses_kid"));
+    return Effect.runPromise(
+      lowering
+        .foreignTask({
+          providerThreadId,
+          rootId: "ses_root",
+          child: { id: "ses_foreign", permission: rules("approval-required") },
+          childRules: rules("approval-required"),
+          runtimePolicy: policy("approval-required"),
+        })
+        .pipe(
+          Effect.tap(() =>
+            Effect.sync(() => {
+              lowering.relate(["ses_foreign_kid", "ses_foreign_grandkid"], "ses_foreign");
+              assert.isTrue(lowering.isForeign("ses_foreign_kid"));
+              assert.isTrue(lowering.isForeign("ses_foreign_grandkid"));
+              assert.isFalse(lowering.ownsTask("ses_root", "ses_foreign_kid", true));
+            }),
+          ),
+        ),
+    );
+  });
 });

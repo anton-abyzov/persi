@@ -1,5 +1,6 @@
 import type { PermissionRuleset } from "@opencode-ai/sdk/v2";
 import type {
+  OrchestrationV2ProviderFailure,
   OrchestrationV2ProviderTurn,
   ProviderDriverKind,
   RunId,
@@ -14,6 +15,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 import type { ProviderAdapterV2Event, ProviderAdapterV2RuntimePolicy } from "../ProviderAdapter.ts";
+import { makeProviderFailure } from "../ProviderFailure.ts";
 import {
   openCodeRuleAction,
   openCodeRulesWider,
@@ -207,6 +209,14 @@ export function makeOpenCodeSessionLowering<Turn extends OpenCodeNoticeTurn, Abo
   // Task sessions of other threads this runtime saw resumed: theirs, and so
   // are their children.
   const foreign = new Set<string>();
+  // Sessions a Task backstop could not stop: stopped again before the next prompt.
+  const unstopped = new Set<string>();
+  /** A turn's failure while a session wider than its mode could not be stopped. */
+  const notStopped = (to: RuntimeMode): OrchestrationV2ProviderFailure =>
+    makeProviderFailure({
+      message: openCodeWiderTasksNotice(to, "failed"),
+      class: "permission_error",
+    });
   const withSticky = (id: string, rules: PermissionRuleset) =>
     sticky.has(id) ? [...rules, OPENCODE_TASK_DENY] : rules;
   /** The mode a turn's note names: a Full access turn whose rules ask is named by them. */
@@ -462,12 +472,35 @@ export function makeOpenCodeSessionLowering<Turn extends OpenCodeNoticeTurn, Abo
     return false;
   };
   /**
+   * Stops a turn's tree as a backstop. A failed stop is recorded, so the
+   * next prompt stops it again first (`recheck`): the resume was already
+   * marked loaded, and a warm runtime runs no resume check. Returns the
+   * turn's failure when the stop failed.
+   */
+  const backstop = (
+    providerThreadId: string,
+    rootId: string,
+    policy: ProviderAdapterV2RuntimePolicy,
+    outcome: "foreign" | "bypassed",
+  ) =>
+    Effect.gen(function* () {
+      const stopped = yield* attempt(options.abortSessionTree(rootId));
+      const to = targetMode(policy, options.rulesFor(policy));
+      if (stopped) {
+        taskNotices.set(providerThreadId, openCodeWiderTasksNotice(to, outcome));
+        return undefined;
+      }
+      unstopped.add(rootId);
+      return notStopped(to);
+    });
+  /**
    * A Task child of another thread's session, resumed by a task_id the
    * history names: its rules are that thread's, so they are left alone,
-   * and its children are not this thread's either. Where the server keeps
-   * Task children within the turn's rules (the turn allows Task), it runs
-   * on them; otherwise, when it holds more than this turn would give it,
-   * the turn is stopped.
+   * and its children are not this thread's either. When it holds more than
+   * this turn would give it, the turn is stopped, whether or not the turn
+   * allows Task: OpenCode 1.17 and later keep a resumed session's stored
+   * rules, so a server's config does not hold it within the turn. Returns
+   * the turn's failure when the stop failed.
    */
   const foreignTask = (input: {
     readonly providerThreadId: string;
@@ -476,29 +509,14 @@ export function makeOpenCodeSessionLowering<Turn extends OpenCodeNoticeTurn, Abo
     readonly childRules: PermissionRuleset;
     readonly runtimePolicy: ProviderAdapterV2RuntimePolicy;
   }) =>
-    Effect.sync(() => foreign.add(input.child.id)).pipe(
-      Effect.andThen(
-        openCodeRuleAction(options.rulesFor(input.runtimePolicy), "task", "general") === "deny" &&
-          openCodeRulesWider(rulesOf(input.child), input.childRules)
-          ? Effect.logWarning("OpenCode resumed a wider Task session of another thread", {
-              sessionId: input.child.id,
-            }).pipe(
-              Effect.andThen(attempt(options.abortSessionTree(input.rootId))),
-              Effect.andThen(
-                Effect.sync(() =>
-                  taskNotices.set(
-                    input.providerThreadId,
-                    openCodeWiderTasksNotice(
-                      targetMode(input.runtimePolicy, options.rulesFor(input.runtimePolicy)),
-                      "foreign",
-                    ),
-                  ),
-                ),
-              ),
-            )
-          : Effect.void,
-      ),
-    );
+    Effect.gen(function* () {
+      foreign.add(input.child.id);
+      if (!openCodeRulesWider(rulesOf(input.child), input.childRules)) return undefined;
+      yield* Effect.logWarning("OpenCode resumed a wider Task session of another thread", {
+        sessionId: input.child.id,
+      });
+      return yield* backstop(input.providerThreadId, input.rootId, input.runtimePolicy, "foreign");
+    });
   return {
     /** Records the rules the adapter wrote on a session it made. */
     remember: (sessionId: string, rules: PermissionRuleset) => {
@@ -549,9 +567,41 @@ export function makeOpenCodeSessionLowering<Turn extends OpenCodeNoticeTurn, Abo
     ownsTask,
     /** Whether a session is another thread's Task session: no grant of this thread answers it. */
     isForeign: (sessionId: string) => foreign.has(sessionId),
+    /** Records sessions found below `parentId`: below another thread's Task session, they are its. */
+    relate: (sessionIds: ReadonlyArray<string>, parentId: string) => {
+      if (foreign.has(parentId)) for (const id of sessionIds) foreign.add(id);
+    },
+    /**
+     * Before a prompt: stops again what a backstop could not, then the
+     * root's wider Task children. Returns the turn's failure while that
+     * still fails. Nothing is wider than Full access.
+     */
+    recheck: (
+      root: { readonly providerThread: { readonly id: string }; readonly nativeSessionId: string },
+      policy: ProviderAdapterV2RuntimePolicy,
+    ) =>
+      Effect.gen(function* () {
+        if (unstopped.size === 0) return undefined;
+        const turnRules = options.rulesFor(policy);
+        if (!openCodeRulesWider(undefined, turnRules)) {
+          unstopped.clear();
+          return undefined;
+        }
+        const ids = [...unstopped];
+        const stops = yield* Effect.forEach(ids, (id) => attempt(options.abortSessionTree(id)), {
+          concurrency: 8,
+        });
+        const tasks = stops.every(Boolean)
+          ? yield* stopWiderTasks(root.providerThread.id, root.nativeSessionId, policy)
+          : { stopped: false };
+        if (!tasks.stopped) return notStopped(targetMode(policy, turnRules));
+        for (const id of ids) unstopped.delete(id);
+        return undefined;
+      }),
     /**
      * Writes a Task child's rules when it is this thread's (`ownsTask`) and
      * records them; another thread's child goes to `foreignTask` instead.
+     * Returns the turn's failure when a backstop stop failed.
      */
     taskChild: <E>(input: {
       readonly providerThreadId: string;
@@ -565,7 +615,7 @@ export function makeOpenCodeSessionLowering<Turn extends OpenCodeNoticeTurn, Abo
       if (!ownsTask(input.rootId, input.child.parentID, input.related)) return foreignTask(input);
       const write = input.write.pipe(
         Effect.tap(() => Effect.sync(() => written.set(input.child.id, input.childRules))),
-        Effect.asVoid,
+        Effect.as(undefined),
       );
       const turnRules = options.rulesFor(input.runtimePolicy);
       if (openCodeRuleAction(turnRules, "task", "general") !== "deny") return write;
@@ -576,15 +626,13 @@ export function makeOpenCodeSessionLowering<Turn extends OpenCodeNoticeTurn, Abo
         yield* Effect.logWarning("OpenCode started a Task child its turn denies", {
           sessionId: input.child.id,
         });
-        const stopped = yield* attempt(options.abortSessionTree(input.rootId));
-        taskNotices.set(
+        const failed = yield* backstop(
           input.providerThreadId,
-          openCodeWiderTasksNotice(
-            targetMode(input.runtimePolicy, turnRules),
-            stopped ? "bypassed" : "failed",
-          ),
+          input.rootId,
+          input.runtimePolicy,
+          "bypassed",
         );
-        if (stopped) yield* write;
+        return failed ?? (yield* write);
       });
     },
     foreignTask,

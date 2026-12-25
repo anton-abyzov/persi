@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
-import type { Agent, PermissionRuleset } from "@opencode-ai/sdk/v2";
+import type { Agent, OpencodeClient, PermissionRuleset } from "@opencode-ai/sdk/v2";
 import * as Effect from "effect/Effect";
 
 import { ProviderAdapterV2RuntimePolicy } from "../ProviderAdapter.ts";
@@ -12,6 +12,7 @@ import {
   openCodeConfigPermission,
   openCodeNamesTasks,
   openCodeRuntimeEnvironment,
+  openCodeServerTurnRules,
   withOpenCodeConfigPermission,
 } from "./OpenCodeTaskRules.ts";
 
@@ -385,4 +386,51 @@ describe("OpenCode history that names Task sessions", () => {
     assert.isTrue(openCodeNamesTasks([{ parts: [] }, { parts: [tool("task")] }]));
     assert.isTrue(openCodeNamesTasks([{ parts: [tool("Task")] }]));
   });
+});
+
+describe("OpenCode server version and the Task reset", () => {
+  // Round 9, finding A: from 1.17 on, OpenCode's task tool no longer resets a
+  // resumed session's rules, so a task_id resume runs on whatever it stored.
+  const supervised = openCodePermissionRules(POLICIES.supervised);
+  const contained = [...GENERAL_DEFAULTS, ...(openCodeConfigPermission(supervised)?.rules ?? [])];
+  const client = {
+    app: {
+      agents: async () => ({
+        data: [{ name: "general", mode: "subagent", permission: contained, options: {} }],
+      }),
+    },
+  } as unknown as OpencodeClient;
+  const turnRules = (version: string | undefined) =>
+    openCodeServerTurnRules(
+      client,
+      { external: false, ...(version === undefined ? {} : { version }) },
+      openCodePermissionRules,
+    );
+
+  it.effect("keeps Task on a server it started whose task tool resets the child", () =>
+    Effect.gen(function* () {
+      for (const version of ["1.14.19", "1.15.13", "1.16.2"])
+        assert.deepEqual((yield* turnRules(version))(POLICIES.supervised), supervised, version);
+    }),
+  );
+
+  it.effect("denies Task below Full access on 1.17 or later, or an unknown version", () =>
+    Effect.gen(function* () {
+      for (const version of ["1.17.0", "1.17.0-beta.1", "1.19.6", "2.0.0", "dev", undefined]) {
+        const rulesFor = yield* turnRules(version);
+        for (const runtimePolicy of [POLICIES.supervised, POLICIES.auto, POLICIES.advisor])
+          assert.deepEqual(
+            rulesFor(runtimePolicy).at(-1),
+            { permission: "task", pattern: "*", action: "deny" },
+            String(version),
+          );
+        // Nothing is wider than Full access, so it keeps Task.
+        assert.deepEqual(
+          rulesFor(POLICIES.fullAccess),
+          openCodePermissionRules(POLICIES.fullAccess),
+          String(version),
+        );
+      }
+    }),
+  );
 });
