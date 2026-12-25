@@ -184,6 +184,78 @@ export const fleetMachineKey = (target: Pick<FleetTarget, "environmentId">) =>
   String(target.environmentId);
 const machineKeyOf = fleetMachineKey;
 
+type DiscoveryProbe =
+  | { readonly pending: Promise<FleetReached> }
+  | { readonly failedAt: number; readonly delayMs: number };
+
+const discovery = new WeakMap<FleetLink | FleetFetch, Map<string, DiscoveryProbe>>();
+
+/**
+ * Windows poll the same fleet every ten seconds. Share only their uncredentialed
+ * probes. Direct operations still use reachFleetMachine, so they can reconnect
+ * immediately and a fresh identity supersedes a failed poll.
+ */
+export async function discoverFleetMachine(
+  value: FleetLink | FleetFetch,
+  target: Reachable,
+): Promise<FleetReached> {
+  const link = toFleetLink(value);
+  const now = link.now ?? Date.now;
+  let probes = discovery.get(value);
+  if (!probes) {
+    probes = new Map();
+    discovery.set(value, probes);
+  }
+  const machine = machineKeyOf(target);
+  const connectOff = teamRulesReachOff(linkRules(link), "connect");
+  const key = JSON.stringify([
+    machine,
+    target.url,
+    target.connectUrl,
+    link.connectOnly,
+    connectOff,
+  ]);
+  const previous = probes.get(key);
+  if (previous && "pending" in previous) return previous.pending;
+  if (previous) {
+    const at = now();
+    const elapsed = at - previous.failedAt;
+    if (elapsed >= 0 && elapsed < previous.delayMs) {
+      const recovered = fleetAddresses(target).some(
+        ({ origin, transport }) =>
+          (transport === "connect" ? !connectOff : !link.connectOnly) &&
+          link.book.identityFresh(machine, origin, at),
+      );
+      if (!recovered) throw new FleetError("unreachable");
+    }
+  }
+
+  // The fleet holds at most 16 machines. Bound old entries across edits.
+  if (!previous && probes.size >= 32) {
+    for (const [route, probe] of probes) {
+      if ("failedAt" in probe) {
+        probes.delete(route);
+        break;
+      }
+    }
+  }
+  const pending = reachFleetMachine(link, target);
+  probes.set(key, { pending });
+  try {
+    const reached = await pending;
+    probes.delete(key);
+    return reached;
+  } catch (error) {
+    if (error instanceof FleetError && error.kind === "unreachable") {
+      probes.set(key, {
+        failedAt: now(),
+        delayMs: previous ? Math.min(previous.delayMs * 2, 60_000) : 15_000,
+      });
+    } else probes.delete(key);
+    throw error;
+  }
+}
+
 /** Why `token` may not be used on `address`, or null when it may. */
 async function tokenRefusal(
   link: FleetLink,

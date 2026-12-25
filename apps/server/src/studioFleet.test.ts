@@ -14,7 +14,7 @@ import * as Schema from "effect/Schema";
 import { StudioFleetConnectInput } from "@specweave-studio/contracts/studioFleet";
 import { connectFleet, discoverFleet, parseFleetConfig, readFleetConfig } from "./studioFleet.ts";
 import { loadOrCreateFleetProofKey } from "./fleet/fleetProofKey.ts";
-import { makeFleetLink } from "./fleet/fleetTransport.ts";
+import { makeFleetLink, reachFleetMachine } from "./fleet/fleetTransport.ts";
 const descriptor = (environmentId: string) => ({
   environmentId,
   label: "Fixture Mac",
@@ -195,6 +195,43 @@ describe("Persi addresses", () => {
     );
     expect(offline.machines[0]?.status).toBe("unreachable");
     expect(offline.machines[0]?.transport).toBeUndefined();
+  });
+  it("shares discovery probes, cools down an offline route and sees direct recovery", async () => {
+    let now = 0;
+    const config = parseFleetConfig(source());
+    const f = fetcher().mockRejectedValueOnce(new TypeError("offline"));
+    const link = { ...makeFleetLink({ fetch: f, baseDir: "" }), now: () => now };
+    const poll = async () => (await discoverFleet(config, undefined, link)).machines[0]?.status;
+
+    expect(await Promise.all([poll(), poll()])).toEqual(["unreachable", "unreachable"]);
+    now += 10_000;
+    expect(await poll()).toBe("unreachable");
+    expect(f).toHaveBeenCalledTimes(1);
+
+    await reachFleetMachine(link, config.machines[0]!);
+    expect(await poll()).toBe("reachable");
+    expect(f).toHaveBeenCalledTimes(2);
+  });
+  it("retries discovery after the pause and immediately on endpoint or identity changes", async () => {
+    let now = 0;
+    const f = fetcher()
+      .mockRejectedValueOnce(new TypeError("offline"))
+      .mockRejectedValueOnce(new TypeError("still offline"))
+      .mockResolvedValueOnce(Response.json(descriptor("someone-else")));
+    const link = { ...makeFleetLink({ fetch: f, baseDir: "" }), now: () => now };
+    const poll = async (fields: Record<string, unknown> = {}) =>
+      (await discoverFleet(parseFleetConfig(withMachine(fields)), undefined, link)).machines[0]
+        ?.status;
+    expect(await poll()).toBe("unreachable");
+    now += 15_000;
+    expect(await poll()).toBe("unreachable");
+    now += 20_000;
+    expect(await poll()).toBe("unreachable");
+    expect(f).toHaveBeenCalledTimes(2);
+    const moved = { url: "https://moved.tailnet.ts.net" };
+    expect(await poll(moved)).toBe("identity-mismatch");
+    expect(await poll(moved)).toBe("reachable");
+    expect(f).toHaveBeenCalledTimes(4);
   });
   it("never sends a bearer token to a Connect address when pairing", async () => {
     const connectOnly = vi.fn<typeof fetch>(async (url) =>
