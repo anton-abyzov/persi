@@ -44,7 +44,7 @@ import * as Schedule from "effect/Schedule";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
-import { livePathsOrFail, otherHomeUses, readOtherHomesLivePaths } from "./accountLivePaths.ts";
+import { livePathsOrFail, readOtherHomesLivePaths } from "./accountLivePaths.ts";
 import { makeLivePathsPublisher, publishesLivePathsAfter } from "./accountLivePublisher.ts";
 import * as ServerConfig from "./config.ts";
 import { elapsedMs, olderThan } from "./failClosedAge.ts";
@@ -69,12 +69,7 @@ import {
 import * as DiskSpaceMonitor from "./observability/DiskSpaceMonitor.ts";
 import { casesFoldOn } from "./scratchPrune.ts";
 import { worktreeHasNoAdditionalChanges } from "./git/worktreeIntegration.ts";
-import {
-  listWorktreeBindings,
-  pathSpellings,
-  pathWithin,
-  worktreeOwnersOf,
-} from "./git/worktreeOwnership.ts";
+import { listWorktreeBindings, pathWithin } from "./git/worktreeOwnership.ts";
 import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
 import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "./orchestration-v2/ProjectionStore.ts";
@@ -117,6 +112,7 @@ import { withWorkspaceLease } from "./workspace/workspaceLease.ts";
 import { hiddenTrackedChangeReason, nestedRepositoryReason } from "./worktreeHiddenWork.ts";
 import { anyWorktreePolicy, makeWorktreeCleanupSweep } from "./worktreeCleanupSweep.ts";
 import { removableLogFile } from "./storageLogRetention.ts";
+import { makeStorageCleanupOwners } from "./storageCleanupOwners.ts";
 import { makeStorageReclaim } from "./storageReclaim.ts";
 import {
   LowDiskBackoff,
@@ -363,49 +359,6 @@ export const make = Effect.gen(function* () {
     return Number.isFinite(value) ? value : Number.POSITIVE_INFINITY;
   });
 
-  // Any owner keeps an orphan candidate: a thread in any state, session or live terminal using
-  // the folder, in or around it, a project rooted in it, or another Persi account's home (2005).
-  // Every stored thread, deleted ones included even after their cleanup settled: worktreeOnDelete
-  // decides those folders, never this sweep. Undecoded, so a payload of another shape still counts.
-  const storedWorktrees = Effect.suspend(
-    () => sql<{ worktreePath: unknown }>`
-      SELECT json_extract(payload_json, '$.worktreePath') AS "worktreePath"
-      FROM orchestration_v2_projection_threads
-      WHERE json_extract(payload_json, '$.worktreePath') IS NOT NULL
-    `,
-  );
-  const orphanOwned = Effect.fn("StorageCleanup.orphanOwned")(function* (worktreePath: string) {
-    const others = yield* otherHomes;
-    const bindings = yield* readBindings;
-    const recorded = yield* storedWorktrees;
-    return yield* Effect.gen(function* () {
-      const spellings = yield* pathSpellings(worktreePath);
-      if (spellings.some((each) => otherHomeUses(others, each, casesFoldOn(platform)))) return true;
-      for (const row of recorded) {
-        if (typeof row.worktreePath !== "string") continue;
-        for (const spelling of yield* pathSpellings(row.worktreePath))
-          if (
-            spellings.some(
-              (target) => pathWithin(path, target, spelling) || pathWithin(path, spelling, target),
-            )
-          )
-            return true;
-      }
-      const users = yield* worktreeOwnersOf(bindings, spellings, {
-        match: "overlapping",
-        terminals: [...liveTerminals.values()].flatMap((entries) => [...entries.values()]),
-      });
-      // Projects only from inside: worktree roots may sit within a project folder.
-      const projects = yield* worktreeOwnersOf(bindings, spellings, { match: "within" });
-      return (
-        users.threads.length > 0 ||
-        users.sessions.length > 0 ||
-        users.terminals.length > 0 ||
-        projects.projects.length > 0
-      );
-    }).pipe(Effect.provideContext(services));
-  });
-
   // Newest of its top-level files (dependencies and Finder's .DS_Store aside),
   // its HEAD and its newest reflog entry: a checkout, commit or new file all count
   // as activity. The folder's own mtime and the reflog file's mtime do not: Finder
@@ -505,6 +458,12 @@ export const make = Effect.gen(function* () {
   const otherHomes = Effect.flatMap(Clock.currentTimeMillis, (at) =>
     Effect.sync(() => readOtherHomesLivePaths(config.baseDir, at)),
   );
+  const { storedWorktrees, readOwners, ownedBy, orphanOwned } = yield* makeStorageCleanupOwners({
+    otherHomes,
+    readBindings,
+    liveTerminals: () => [...liveTerminals.values()].flatMap((entries) => [...entries.values()]),
+    foldCase: casesFoldOn(platform),
+  });
   const homeUsage = yield* makeHomeUsageGuard({
     baseDir: config.baseDir,
     stateDir: config.stateDir,
@@ -601,10 +560,13 @@ export const make = Effect.gen(function* () {
     const candidates = yield* orphanWorktreeCandidates(roots);
     if (candidates.length === 0) return;
     const { projects } = yield* readThreads();
+    // One reading for the first look at every candidate: most have an owner. It may only keep
+    // a folder; one that gets an owner later in the sweep is kept by the checks before removal.
+    const owners = yield* readOwners;
     const refreshedDefaultRefs = new Set<string>();
     for (const { worktreePath, gitDir } of candidates) {
       yield* Effect.gen(function* () {
-        if (yield* orphanOwned(worktreePath)) return;
+        if (yield* ownedBy(owners, worktreePath)) return;
         if (!olderThan(yield* lastActivityAt(worktreePath, gitDir), ORPHAN_MERGED_IDLE_MS, now))
           return;
         const status = yield* git.statusDetailsLocal(worktreePath);
