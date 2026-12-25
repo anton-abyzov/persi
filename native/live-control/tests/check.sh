@@ -46,6 +46,14 @@ shipped() {
   xcrun --sdk macosx swiftc ${flags[@]+"${flags[@]}"} -O -target "$host" -o "$1" "${sources[@]}"
 }
 
+# The bar's own controls, driven by generated events in a test build. Nothing reaches the screen,
+# takes the keyboard or posts input to another app.
+bar() {
+  "${compiler[@]}" -target "$agent_host" -parse-as-library -D PERSI_HARNESS_TYPED -D PERSI_HARNESS_OFFSCREEN \
+    "${panel[@]}" "${agent[@]}" "$src/tests/BarTests.swift" -o "$out"
+  "$out"
+}
+
 streams() {
   "${compiler[@]}" -target "$agent_host" -parse-as-library "$src/LiveCaptureStreams.swift" \
     "$src/tests/StreamsTests.swift" -o "$out"
@@ -156,6 +164,7 @@ case "${1:-all}" in
     "$out"
     ;;
   shipped) shipped "$out.helper" ;;
+  bar) bar ;;
   cloudspeech)
     # OpenAI real-time transcription against a WebSocket server on 127.0.0.1, with a fake in place
     # of the recognizer here: no microphone, grant, network or real secret. The helper's request
@@ -184,6 +193,8 @@ case "${1:-all}" in
     ;;
   agent)
     shipped "$out.helper"
+    # The test-only bar driver must never be in the helper people install.
+    if grep -aq persi-harness-bar "$out.helper"; then echo "The shipped helper has the test bar driver" >&2; exit 1; fi
     # The fixture flag only lets the speech checks take generated buffers in place of the microphone.
     "${compiler[@]}" -target "$agent_host" -D LIVE_SPEECH_FIXTURE -parse-as-library "${panel[@]}" "${agent[@]}" \
       "$src/tests/AgentTests.swift" "$src/tests/ListenTurnTests.swift" "$src/tests/GestureTests.swift" -o "$out"
@@ -312,6 +323,7 @@ case "${1:-all}" in
     "${compiler[@]}" -target "$agent_host" -parse-as-library -D TEXT_WINDOW_RENDER "${panel[@]}" "${agent[@]}" \
       "$src/tests/TextWindowTests.swift" -o "$out"
     "$out"
+    bar
     streams
     # Some recent Command Line Tools ship arm64-only compatibility archives.
     # Still compile all sources for Intel. Release packaging always links its requested slices.
@@ -344,5 +356,5 @@ case "${1:-all}" in
       apps/desktop/src/screenShare/ScreenControlDeps.test.ts \
       apps/desktop/src/ipc/methods/computerUse.test.ts
     ;;
-  *) echo "Usage: $0 access|resolver|panel|selection|hud|speech|voicecheck [dir]|localspeech [dir]|render|render-companion <dir>|textwindow [dir]|bench|agent|shipped|cloudspeech|livevoice [dir]|apps <names-file>|streams|capture-soak [looks]|agent-live|all" >&2; exit 2 ;;
+  *) echo "Usage: $0 access|resolver|panel|selection|hud|speech|voicecheck [dir]|localspeech [dir]|render|render-companion <dir>|textwindow [dir]|bench|agent|bar|shipped|cloudspeech|livevoice [dir]|apps <names-file>|streams|capture-soak [looks]|agent-live|all" >&2; exit 2 ;;
 esac

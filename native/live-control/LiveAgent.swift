@@ -6085,14 +6085,23 @@ final class AgentController {
           pending.removeSubrange(pending.startIndex...end)
           DispatchQueue.main.async {
             MainActor.assumeIsolated {
-              // "\u{1}approve" or "\u{1}cancel" answers an open pill; anything else is typed.
+              // "\u{1}approve" or "\u{1}cancel" answers an open pill, "\u{2}{…}" drives the bar's own
+              // controls and prints what it shows on stderr; anything else is typed.
               if line.hasPrefix("\u{1}") { self?.companion.harnessAnswer(String(line.dropFirst())) }
+              else if line.hasPrefix("\u{2}") { self?.harnessBar(String(line.dropFirst())) }
               else { self?.companion.onTyped?(line, false) }
             }
           }
         }
       }
     }
+  }
+
+  private func harnessBar(_ line: String) {
+    let command = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any]
+    let state = command.map { companion.harnessBar($0) } ?? ["error": "not a JSON object"]
+    guard let text = try? JSONSerialization.data(withJSONObject: state, options: [.sortedKeys]) else { return }
+    FileHandle.standardError.write(Data("persi-harness-bar ".utf8) + text + Data("\n".utf8))
   }
   #endif
 
