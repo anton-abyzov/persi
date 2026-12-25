@@ -140,6 +140,7 @@ describe("Claude Agent SDK replay fixtures", () => {
         materializeReplayTranscriptRuntimeInstructions(raw, {
           driver: ProviderDriverKind.make("claudeAgent"),
           model: CLAUDE_MODEL_SELECTION.model,
+          fullAccessDecisions: true,
         }),
       );
       const materialized = yield* materializeFixtureInput({

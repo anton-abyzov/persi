@@ -22,6 +22,8 @@ export interface SpeechModel {
   readonly error?: string;
   /** One more line under the detail, such as where a stopped download continues from. */
   readonly note?: string;
+  /** Why this is the recommended on-device choice here, in one sentence; absent when it is not. */
+  readonly recommended?: string;
   /** Why this person cannot download or cancel here; shown in place of the button. */
   readonly blocked?: string;
 }
@@ -44,6 +46,19 @@ export function speechModelSize(value: number): string {
   return value >= 1e9
     ? `${(value / 1e9).toFixed(1)} GB`
     : `${bytes.format(Math.max(1, Math.round(value / 1e6)))} MB`;
+}
+
+/** The mark on the recommended speech choice, as `JarvisJobsGlance` draws its own. */
+export function RecommendedBadge() {
+  const tx = useTx();
+  return (
+    <span
+      data-mark="recommended"
+      className="rounded-full bg-gold-fill px-2 py-0.5 text-2xs font-medium text-gold-fill-foreground"
+    >
+      {tx("Recommended")}
+    </span>
+  );
 }
 
 export function SpeechModelList({
@@ -92,6 +107,7 @@ export function SpeechModelList({
             <div className="grid min-w-0 flex-1 gap-0.5">
               <span className="flex flex-wrap items-center gap-x-2 text-sm font-medium">
                 {tx(model.name)}
+                {model.recommended && <RecommendedBadge />}
                 {model.id === defaultId && (
                   <span className="text-xs font-normal text-muted-foreground">{tx("Default")}</span>
                 )}
@@ -120,6 +136,9 @@ export function SpeechModelList({
                           })
                         : tx(model.detail)}
               </span>
+              {model.recommended && (
+                <span className="text-xs text-muted-foreground">{model.recommended}</span>
+              )}
               {model.note && <span className="text-xs text-muted-foreground">{model.note}</span>}
               {model.blocked && !inUse && model.state !== "ready" && (
                 <span className="text-xs text-muted-foreground">{model.blocked}</span>

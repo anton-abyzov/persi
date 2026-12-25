@@ -34,6 +34,7 @@ import * as OrchestrationEventStore from "./persistence/OrchestrationEventStore.
 import * as ExternalLauncher from "./process/externalLauncher.ts";
 import * as ProjectEnrichmentService from "./project/ProjectEnrichmentService.ts";
 import * as ProjectService from "./project/ProjectService.ts";
+import { withProviderStatusPatches } from "./provider/providerStatusPatches.ts";
 import {
   hasCompatibleOrchestrationProtocol,
   resolveConfigTargets,
@@ -153,6 +154,49 @@ it.effect("keeps team rules added or cleared before the late editor snapshot", (
         assert.equal("teamRules" in late.config, !clear);
         assert.deepEqual(late.config.teamRules, clear ? undefined : hold);
       }
+    }
+  }),
+);
+
+it.effect("patches provider lists against what the client last received", () =>
+  Effect.gen(function* () {
+    const named = (instanceId: string, displayName: string) => ({ instanceId, displayName });
+    const lists = {
+      first: [named("claude", "Claude"), named("codex", "Codex")],
+      renamed: [named("claude", "Claude"), named("codex", "Codex 2")],
+      resent: [named("claude", "Claude"), named("codex", "Codex 3")],
+    } as unknown as Record<"first" | "renamed" | "resent", ServerConfig["providers"]>;
+    const statuses = (providers: ServerConfig["providers"]): ServerConfigStreamEvent => ({
+      version: 1,
+      type: "providerStatuses",
+      payload: { providers },
+    });
+    const snapshot = (providers: ServerConfig["providers"]): ServerConfigStreamEvent => ({
+      version: 1,
+      type: "snapshot",
+      config: snapshotConfig({ providers }),
+    });
+    const events = yield* withProviderStatusPatches(
+      Stream.make(
+        snapshot(lists.first),
+        statuses(lists.renamed),
+        // Changed and changed back before it was sent: nothing to say.
+        statuses(structuredClone(lists.renamed)),
+        snapshot(lists.resent),
+        statuses(lists.renamed),
+      ),
+    ).pipe(Stream.runCollect);
+    assert.deepEqual(
+      Array.from(events, (event) => event.type),
+      ["snapshot", "providerStatusesPatched", "snapshot", "providerStatusesPatched"],
+    );
+    for (const event of events) {
+      if (event.type !== "providerStatusesPatched") continue;
+      assert.deepEqual(event.payload.unchanged as readonly string[], ["claude"]);
+      assert.deepEqual(
+        event.payload.changed.map((change) => change.provider.displayName),
+        ["Codex 2"],
+      );
     }
   }),
 );

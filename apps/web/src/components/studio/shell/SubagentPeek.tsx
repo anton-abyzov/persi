@@ -11,8 +11,7 @@ import { isLeadHandledPendingRequest } from "@specweave-studio/client-runtime/st
 import type { EnvironmentThreadShell } from "@specweave-studio/client-runtime/state/shell";
 import { derivePendingThreadRequests } from "@specweave-studio/client-runtime/state/thread-requests";
 import {
-  isPersonOnlyPendingUserInput,
-  isUnreadablePagePaymentCard,
+  isPersonOnlyPendingQuestion,
   type EnvironmentId,
   type ProjectId,
   type ThreadId,
@@ -106,10 +105,7 @@ export function SubagentPeek(props: {
     const derived = derivePendingThreadRequests(projection);
     if (derived.approvals.length > 0) return true;
     return derived.userInputs.some((request) =>
-      isPersonOnlyPendingUserInput({
-        id: request.requestId,
-        unreadablePage: isUnreadablePagePaymentCard(request.requestId, request.questions),
-      }),
+      isPersonOnlyPendingQuestion(request.requestId, request.questions),
     );
   }, [projection, thread?.source?.pendingRuntimeRequest]);
   const childSubagents = useMemo(() => {

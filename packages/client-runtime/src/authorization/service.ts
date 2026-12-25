@@ -166,6 +166,27 @@ export const make = Effect.gen(function* () {
     EnvironmentId,
     { readonly accessToken: string; readonly identity: ClientCapabilities.CloudSessionIdentity }
   >();
+  /**
+   * Tokens the store accepted and does not return, per environment. A store
+   * skips the save when its catalog holds no Connect route for a machine the
+   * running app still reaches through one. Without a copy here every request
+   * found nothing cached and asked the machine for a new credential: one
+   * desktop app did that every 9 seconds for days while each token it was
+   * given stayed good for an hour.
+   *
+   * The copy grants nothing a new credential would not: it is the token this
+   * client was just issued, used under the checks a stored token passes
+   * (account, signing key, expiry, not rejected) and only by the session that
+   * obtained it. It lives in this process only, and goes when the machine
+   * rejects it or the store returns a token again.
+   */
+  const unsavedTokens = new Map<
+    EnvironmentId,
+    {
+      readonly token: TokenStore.RemoteDpopAccessToken;
+      readonly identity: ClientCapabilities.CloudSessionIdentity;
+    }
+  >();
   const pendingTokens = new Map<
     EnvironmentId,
     {
@@ -353,11 +374,30 @@ export const make = Effect.gen(function* () {
     environmentId: EnvironmentId,
     accessToken: string,
   ) {
+    // Whatever the store holds: a rejected token kept only here must not be served again.
+    if (unsavedTokens.get(environmentId)?.token.accessToken === accessToken) {
+      unsavedTokens.delete(environmentId);
+    }
     const cached = yield* tokenStore.get(environmentId);
     if (Option.isSome(cached) && cached.value.accessToken === accessToken) {
       yield* tokenStore.remove(environmentId);
       tokenOwners.delete(environmentId);
     }
+  });
+
+  /** The stored token, else one the store did not keep for this session. Call with the token lock held. */
+  const readToken = Effect.fnUntraced(function* (
+    environmentId: EnvironmentId,
+    identity: ClientCapabilities.CloudSessionIdentity,
+  ) {
+    const stored = yield* tokenStore.get(environmentId);
+    const unsaved = unsavedTokens.get(environmentId);
+    if (unsaved === undefined) return stored;
+    if (Option.isSome(stored) || unsaved.identity !== identity) {
+      unsavedTokens.delete(environmentId);
+      return stored;
+    }
+    return Option.some(unsaved.token);
   });
 
   /** Call with the token lock held. */
@@ -530,9 +570,9 @@ export const make = Effect.gen(function* () {
       Effect.gen(function* () {
         yield* assertSession(identity);
         const now = yield* Clock.currentTimeMillis;
-        const cached = yield* tokenStore
-          .get(input.expectedEnvironmentId)
-          .pipe(Effect.withSpan("environment.authorization.accessToken.cache"));
+        const cached = yield* readToken(input.expectedEnvironmentId, identity).pipe(
+          Effect.withSpan("environment.authorization.accessToken.cache"),
+        );
         const owner = tokenOwners.get(input.expectedEnvironmentId);
         if (
           Option.isSome(cached) &&
@@ -598,6 +638,25 @@ export const make = Effect.gen(function* () {
                 if (Option.isNone(current) || current.value !== identity) {
                   yield* removeRejectedToken(input.expectedEnvironmentId, token.accessToken);
                   return yield* sessionChanged();
+                }
+                // A read that fails says nothing about the save; the token is good either way.
+                const saved = yield* tokenStore
+                  .get(input.expectedEnvironmentId)
+                  .pipe(
+                    Effect.catch(() =>
+                      Effect.succeed(Option.none<TokenStore.RemoteDpopAccessToken>()),
+                    ),
+                  );
+                if (Option.isSome(saved) && saved.value.accessToken === token.accessToken) {
+                  unsavedTokens.delete(input.expectedEnvironmentId);
+                } else {
+                  if (!unsavedTokens.has(input.expectedEnvironmentId)) {
+                    yield* Effect.logWarning(
+                      "The connection store did not keep a new environment token; reusing it from memory.",
+                      { environmentId: input.expectedEnvironmentId },
+                    );
+                  }
+                  unsavedTokens.set(input.expectedEnvironmentId, { token, identity });
                 }
                 tokenOwners.set(input.expectedEnvironmentId, {
                   accessToken: token.accessToken,

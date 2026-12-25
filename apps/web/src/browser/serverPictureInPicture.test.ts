@@ -14,7 +14,11 @@ vi.mock("@specweave-studio/client-runtime/preview/server-browser-stream", () => 
   createPreviewFramePainter: () => ({ paint: runtime.paint, stop: runtime.stopPainter }),
   createPreviewStreamClient: runtime.client,
 }));
-import { closeServerPictureInPicture, openServerPictureInPicture } from "./serverPictureInPicture";
+import {
+  closeServerPictureInPicture,
+  openServerPictureInPicture,
+  serverPictureInPictureKey,
+} from "./serverPictureInPicture";
 import type { EnvironmentId } from "@specweave-studio/contracts";
 
 const deferred = <T>() => {
@@ -96,6 +100,13 @@ afterEach(() => {
 });
 
 describe("server live pop-out lifecycle", () => {
+  it("closes on Dock only the window of the docked tab", async () => {
+    await openServerPictureInPicture(input("tab-a"));
+    closeServerPictureInPicture(serverPictureInPictureKey("thread", "tab-b"));
+    expect(tracks[0]!.stop).not.toHaveBeenCalled();
+    closeServerPictureInPicture(serverPictureInPictureKey("thread", "tab-a"));
+    expect(tracks[0]!.stop).toHaveBeenCalledOnce();
+  });
   it("does not enter PiP after closing during playback", async () => {
     const play = deferred<void>();
     // Each instance's play can be replaced synchronously during append.

@@ -55,7 +55,7 @@ export const consult = (
         else if (event.type === "end" && event.reason !== "stop" && event.reason !== "length")
           return null;
       }
-      const plain = text.replace(/(?![\t\n\r])[\p{Cc}\p{Cf}]/gu, "").trim();
+      const plain = text.replace(/(?![\t\n\r])[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, "").trim();
       return plain.slice(0, LIVE_AGENT_MAX_ADVICE).toWellFormed().trim() || null;
     });
   }).pipe(

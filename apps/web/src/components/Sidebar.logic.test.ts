@@ -2557,14 +2557,18 @@ describe("Working shelf (beta)", () => {
           obligations: [],
         },
       };
+      // An expired delivery record counts as no record: the row shows its real state.
       const expiredStatus = resolveSidebarThreadStatus(expiredReceipt, { nowMs });
-      expect(expiredStatus).toBe("unknown");
+      expect(expiredStatus).toBe("ready");
       expect(
         resolveSidebarV2TopStatus({ status: expiredStatus, isUnread: true, isWoke: false }),
-      ).toBe("unknown");
+      ).toBe("done");
       expect(
         resolveSidebarV2TopStatus({ status: expiredStatus, isUnread: false, isWoke: false }),
-      ).toBe("unknown");
+      ).toBeNull();
+      expect(
+        resolveSidebarThreadStatus(expiredReceipt, { nowMs, hasActiveDelegatedWork: true }),
+      ).toBe("waiting");
 
       const supersededReceipt = {
         ...waitingOb,
@@ -2576,10 +2580,32 @@ describe("Working shelf (beta)", () => {
         },
       };
       const supersededStatus = resolveSidebarThreadStatus(supersededReceipt, { nowMs });
-      expect(supersededStatus).toBe("unknown");
+      expect(supersededStatus).toBe("ready");
       expect(
         resolveSidebarV2TopStatus({ status: supersededStatus, isUnread: true, isWoke: false }),
-      ).toBe("unknown");
+      ).toBe("done");
+      expect(
+        resolveSidebarThreadStatus(supersededReceipt, { nowMs, hasActiveDelegatedWork: true }),
+      ).toBe("waiting");
+
+      // A current record whose obligation is of kind "unknown" stays Unknown.
+      const unknownObligation = {
+        ...waitingOb,
+        lifecycleSummary: {
+          ...baseSummary,
+          obligationCount: 1,
+          obligations: [
+            {
+              kind: "unknown" as const,
+              reason: "Cannot read the release state",
+              owner: "release-bot",
+              nextEvent: "Release state read",
+              needsUserOutput: false,
+            },
+          ],
+        },
+      };
+      expect(resolveSidebarThreadStatus(unknownObligation, { nowMs })).toBe("unknown");
 
       const stoppedObligation = {
         ...waitingOb,

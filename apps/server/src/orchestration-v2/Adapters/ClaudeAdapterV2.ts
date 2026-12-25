@@ -191,6 +191,7 @@ import { mcpToolPresentation, normalizeMcpText } from "../../provider/McpToolPre
 import {
   withHeadlessBrowserEnvironment,
   withSpecweaveAgentEnvironment,
+  takesRecommendedOptions,
 } from "../../provider/RuntimeInstructions.ts";
 import { withManualWorktreeGuard } from "../../provider/ManualWorktreeGuard.ts";
 import * as McpProviderSession from "../../mcp/McpProviderSession.ts";
@@ -1266,6 +1267,7 @@ export function makeClaudeQueryOptions(input: {
    */
   readonly sharedSystemPromptCache?: boolean | undefined;
   readonly responseStyle?: ResponseStyle | undefined;
+  readonly fullAccessDecisions?: boolean | undefined;
   readonly subagentPromptFileContents?: string | undefined;
   /** Ask the SDK for a suggested next prompt after each reply. */
   readonly promptSuggestions?: boolean;
@@ -1382,6 +1384,7 @@ export function makeClaudeQueryOptions(input: {
     offersUltracode: compiledSelection.offersUltracode,
     agentInstructions: input.agentInstructions,
     responseStyle: input.responseStyle,
+    fullAccessDecisions: input.fullAccessDecisions,
     advisorGuidance: claudeSessionAdvisorGuidance({
       advisorGuidance: input.advisorGuidance,
       hasStudioTools: input.mcpServers !== undefined,
@@ -2333,6 +2336,8 @@ export function claudeEffectiveQueryPolicyKey(
     readonly agentInstructions?: string | undefined;
     readonly claudeWorkflowMode?: ClaudeWorkflowMode | undefined;
     readonly responseStyle?: ResponseStyle | undefined;
+    /** Part of the system prompt, so a change of access or plan mode reopens the process. */
+    readonly fullAccessDecisions?: boolean | undefined;
     readonly subagentPromptFileContents?: string | undefined;
     /** The git shim is in the process environment, so turning Use worktrees on reopens it. */
     readonly manualWorktreesBlocked?: boolean | string | undefined;
@@ -2350,6 +2355,7 @@ export function claudeEffectiveQueryPolicyKey(
     advisorGuidance: context?.advisorGuidance,
     // Only present when true, so worker keys stay what they were.
     ...(context?.isCoordinator === true ? { isCoordinator: true } : {}),
+    ...(context?.fullAccessDecisions === true ? { fullAccessDecisions: true } : {}),
     manualWorktreesBlocked: context?.manualWorktreesBlocked ?? false,
     claudeWorkflowMode: context?.claudeWorkflowMode ?? "on-request",
     responseStyle: context?.responseStyle ?? "concise",
@@ -8948,6 +8954,7 @@ export function makeClaudeAdapterV2(
               mcpOverrides,
               {
                 ...turnInput.runtimePolicy,
+                fullAccessDecisions: takesRecommendedOptions(turnInput.runtimePolicy),
                 subagentPromptFileContents,
                 advisorGuidance: claudeSessionAdvisorGuidance({
                   advisorGuidance: turnInput.runtimePolicy.advisorGuidance,
@@ -9192,6 +9199,7 @@ export function makeClaudeAdapterV2(
             sharedSystemPromptCache:
               turnInput.appThread.lineage.relationshipToParent === "subagent",
             responseStyle: turnInput.runtimePolicy.responseStyle,
+            fullAccessDecisions: takesRecommendedOptions(turnInput.runtimePolicy),
             subagentPromptFileContents,
             promptSuggestions: yield* (
               adapterOptions.promptSuggestions?.wanted ?? Effect.succeed(false)

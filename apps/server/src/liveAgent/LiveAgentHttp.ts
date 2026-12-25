@@ -663,7 +663,9 @@ export const routeLayer = HttpRouter.use((router) =>
           if (request === null) return refuse("bad_request");
           const checked = yield* models.check(request.session);
           if (!checked.ok) return refuse(checked.error);
-          const result = yield* ask.send(request.session, request.requestId, request.text);
+          const result = yield* request.ask === undefined
+            ? ask.send(request.session, request.requestId, request.text)
+            : ask.answer(request.session, request.requestId, request.ask, request.text);
           return typeof result === "string"
             ? refuse(result === "not_found" ? "not_found" : "not_configured")
             : json(result);

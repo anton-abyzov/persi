@@ -127,6 +127,7 @@ import {
   VoiceIntent,
   continuesRequest,
   correctionAfterStop,
+  stopPhrase,
   declines,
   endsOpen,
   finishesSentence,
@@ -1043,6 +1044,14 @@ describe("voice intent", () => {
     expect(voice.onFinal(21, 2, "wait not that one open the other", 3300)).toEqual([]);
   });
 
+  it("stops on the Cyrillic spelling the local model sometimes writes for Stop", () => {
+    expect(stopPhrase("Стоп.")).toBe("whole");
+    expect(stopPhrase("Стопка бумаги")).toBeNull();
+    expect(correctionAfterStop("Стоп, d4 instead")).toBeNull();
+    expect(declines("Close that tab, стоп.")).toBe(true);
+    expect(declines("Move the стопка")).toBe(false);
+  });
+
   it("finds a correction after a stop word in a typed line (t98)", () => {
     expect(correctionAfterStop("no, d4 instead. start a new game if you have to")).toBe(
       "d4 instead start a new game if you have to",
@@ -1082,6 +1091,16 @@ describe("voice intent", () => {
     expect(voice.onQuiet(2, 2, 30), "another utterance").toEqual([]);
     expect(voice.onTick(40)).toEqual([]);
     expect(voice.onQuiet(1, 2, 50)).toMatchObject([{ type: "plan", revision: 2 }]);
+  });
+
+  it("never plans on a no that was held as a possible answer", () => {
+    const voice = new VoiceIntent();
+    expect(voice.onPartial(1, 1, "no, don't close that tab", 0, true)).toEqual([]);
+    expect(voice.onQuiet(1, 1, 10)).toEqual([]);
+    expect(voice.onTick(2_000)).toEqual([]);
+    expect(voice.onFinal(1, 2, "no, don't close that tab", 2_100)).toMatchObject([
+      { type: "stop" },
+    ]);
   });
 
   it("ignores speech while muted, while Persi speaks and in the tail after", () => {

@@ -396,9 +396,12 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
       reason: "remote-unavailable",
       detail: `${connection.label} config subscription ended.`,
     });
-    const serverConfigSource = protocolClient[WS_METHODS.subscribeServerConfig](
-      serverConfigInput,
-    ).pipe(
+    // Asked for here, not by each subscriber: every one of them reads the list
+    // through applyServerConfigProjection, and a missed event replays the whole.
+    const serverConfigSource = protocolClient[WS_METHODS.subscribeServerConfig]({
+      ...serverConfigInput,
+      providerStatusPatches: true,
+    }).pipe(
       Stream.runForEach((event) =>
         Effect.gen(function* () {
           const buffered = yield* Ref.modify(serverConfigState, (current) => {

@@ -71,6 +71,8 @@ import { isLocalModelSlug } from "../../provider/localModelServer.ts";
 import {
   buildRuntimeInstructions,
   responseStyleInstructions,
+  STUDIO_FULL_ACCESS_DECISIONS_INSTRUCTIONS,
+  takesRecommendedOptions,
   withSpecweaveAgentEnvironment,
 } from "../../provider/RuntimeInstructions.ts";
 import { withManualWorktreeGuard } from "../../provider/ManualWorktreeGuard.ts";
@@ -531,6 +533,7 @@ export function openCodeSystemPrompt(input: {
       harness: "OpenCode",
       model: input.model,
       responseStyle: input.runtimePolicy.responseStyle,
+      fullAccessDecisions: takesRecommendedOptions(input.runtimePolicy),
       agentInstructions: input.runtimePolicy.agentInstructions,
       advisorGuidance: input.hasStudioMcp ? input.runtimePolicy.advisorGuidance : undefined,
     }),
@@ -3058,7 +3061,12 @@ export function makeOpenCodeAdapterV2(
             rulesFor(turn.runtimePolicy),
           );
           if (refused) return yield* finalizeTurn(state, turn, "failed", { failure: refused });
-          const style = responseStyleInstructions(turn.runtimePolicy.responseStyle);
+          const style = [
+            responseStyleInstructions(turn.runtimePolicy.responseStyle),
+            ...(takesRecommendedOptions(turn.runtimePolicy)
+              ? [STUDIO_FULL_ACCESS_DECISIONS_INSTRUCTIONS]
+              : []),
+          ].join("\n\n");
           // A subtask replaces the command's file parts. Give the parent that
           // summarizes it a synthetic instruction first. Let OpenCode assign
           // its own id so this message cannot admit the actual command.

@@ -285,9 +285,21 @@ is the same browser [HTML renders](html-renders.md) use, so a host downloads it
 only once. Some Linux hosts need [setup](#browser-host-setup) before it can
 start.
 
-Agent tabs have separate storage and share a Chromium process. Take control before
-typing into an agent's tab, then release control when you want the agent to
-continue. Read-only connections can watch without changing the page.
+Agent tabs have separate storage and share a Chromium process. Read-only
+connections can watch without changing the page.
+
+### Take over a tab
+
+One party drives a tab at a time, and the line under the address row says who.
+To use a tab the agent is driving, for example to sign in or pass a human
+check, press **Take over** in the address row. The line reads "You're driving.
+The agent waits.", your typing goes to the page, and the agent's actions on the
+tab are refused until you press **Hand back**. You keep driving when the view
+reconnects, changes size, or moves between the panel and the floating preview.
+
+**Full size**, beside Take over, makes the panel fill the thread area so a
+desktop-width page is large enough to click. Press it again to restore the
+size; Hand back restores it too when Full size enlarged it.
 
 While you have control, the tab works with your device: text the page copies or
 cuts goes to your clipboard, a file picker on the page opens your device's
@@ -295,9 +307,10 @@ picker, and a finished download is offered for you to save. Popups such as
 sign-in windows open as their own tabs. Downloads stay on the host until the
 tab closes. Audio does not play on your device.
 
-On a phone, tap the floating preview's corner dot to show its controls, then
-**Pop into separate window** to keep watching in picture-in-picture over other
-apps.
+In the floating preview, **Watch in a floating window (view only)** keeps the
+page in picture-in-picture over other apps. That window only shows the page:
+click and type in the panel or the floating preview. **Dock** closes it. On a
+phone, tap the floating preview's corner dot to show its controls first.
 
 ### Browser host setup
 

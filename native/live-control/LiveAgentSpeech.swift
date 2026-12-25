@@ -502,8 +502,22 @@ struct SpeechSegmentEvents {
 protocol SpeechBackend: AnyObject {
   var id: String { get }
   var ready: Bool { get }                   // main thread, never prompts
+  /// Seconds after the audio ends in which a final still counts.
+  var finalLimit: Double { get }
+  func prepare()                            // main thread: someone is about to speak, load now
   func segment(on queue: DispatchQueue, preroll: [AVAudioPCMBuffer],
                events: SpeechSegmentEvents) -> SpeechSegment?   // nil: cannot start
+}
+
+extension SpeechBackend {
+  var finalLimit: Double { 2 }
+  func prepare() {}
+}
+
+/// A backend that loads before it hears, and may fail to.
+protocol LoadedSpeechBackend: SpeechBackend {
+  /// Main thread. The model could not load; the caller falls back.
+  var onFailed: (() -> Void)? { get set }
 }
 
 /// Optional for a segment: how it heard, for the final's trace. Speech queue. Never words.
@@ -774,6 +788,8 @@ final class LiveAgentSpeech {
   private(set) static var cloud: String?
   /// Apple's recognizer does the work or backs it up: it is the choice, or the choice could not run.
   static var usesApple: Bool { chosen == nil || fallback != nil }
+  /// How long a final may take on the backend in use. Main thread.
+  static var finalLimit: Double { usesApple ? 2 : chosen?.finalLimit ?? 2 }
   /// What Apple's recognizer is to the backend in use.
   static var appleRole: AppleSpeechRole { AppleSpeechRole.of(chosen?.id ?? cloud, fellBack: fallback != nil) }
   /// The cloud backend holds a secret it can send audio with. Main; set from the link's key events.
@@ -792,6 +808,12 @@ final class LiveAgentSpeech {
     self.cloud = backend == nil ? cloud : nil
     cloudKey = false
     fallback = nil
+  }
+
+  /// A session or a voice check starts: the chosen backend loads ahead of the first words. Never
+  /// at hello, which a settings probe also sends.
+  static func prepareChosen() {
+    if !usesApple { chosen?.prepare() }
   }
 
   /// Gives the chosen backend up for Apple's recognizer, visibly and never for a cloud service.
@@ -943,6 +965,7 @@ final class LiveAgentSpeech {
     running = true
     recovery = MicRecovery()
     if Self.staleHold(speaking: speaking, tailPending: resumeWork != nil, playing: playing) { speaking = false }
+    Self.prepareChosen()
     // Only a chosen backend is set here: with none, whatever the helper installed stays.
     let chosen = Self.chosen
     let backend: SpeechBackend = Self.usesApple ? apple : chosen ?? apple
@@ -952,10 +975,7 @@ final class LiveAgentSpeech {
     }
     #if LIVE_SPEECH_FIXTURE
     if let clip = Self.fixtureAudio {
-      recognizer = Self.usesApple && Self.speechStatus() == .authorized ? Self.makeRecognizer() : nil
-      recognizer?.queue = operations
-      let recognizer = self.recognizer
-      queue.async { [weak self] in self?.apple.recognizer = recognizer }
+      fixtureRecognizer()
       feed(clip)
       return
     }
@@ -968,6 +988,13 @@ final class LiveAgentSpeech {
   /// the microphone tap, at the pace a tap delivers them, then digital silence until stopped.
   /// No audio device is opened and no grant is asked for; everything after the tap is the same.
   static var fixtureAudio: [AVAudioPCMBuffer]?
+
+  private func fixtureRecognizer() {
+    recognizer = Self.usesApple && Self.speechStatus() == .authorized ? Self.makeRecognizer() : nil
+    recognizer?.queue = operations
+    let recognizer = self.recognizer
+    queue.async { [weak self] in self?.apple.recognizer = recognizer }
+  }
 
   private func feed(_ clip: [AVAudioPCMBuffer]) {
     guard Self.canHear(Self.appleRole, recognizer: recognizer?.isAvailable == true, cloudKey: Self.cloudKey) else {
@@ -1325,7 +1352,7 @@ final class LiveAgentSpeech {
     spokeUntil[number] = until
     ends[number] = reason
     apply(log.speechEnded())
-    queue.asyncAfter(deadline: .now() + 2) { [weak self] in
+    queue.asyncAfter(deadline: .now() + backend.finalLimit) { [weak self] in
       guard let self else { return }
       self.apply(self.log.expire(number))
     }
@@ -1460,14 +1487,15 @@ final class LiveAgentSpeech {
   /// Speech queue. A backend other than Apple's cannot run: Apple's takes over from the next
   /// utterance. The utterance that was open is a cancel, as for any failed segment.
   private func backendDown() {
-    // Only the chosen backend is given up here; any other one handles its own failures.
-    guard let chosen = Self.chosen, backend === chosen else { return }
+    // Only a loaded model is given up here; any other backend handles its own failures.
+    guard backend is LoadedSpeechBackend else { return }
     backend = apple
     DispatchQueue.main.async { [weak self] in
       Self.fallBack("model_failed")
       guard let self, self.running else { return }
       #if LIVE_SPEECH_FIXTURE
-      if Self.fixtureAudio != nil { return }
+      // The clip plays on: only the recognizer changes.
+      if Self.fixtureAudio != nil { self.fixtureRecognizer(); return }
       #endif
       self.silenceEngine()
       self.listen()

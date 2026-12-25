@@ -22,6 +22,7 @@ import * as EventStore from "../../../persistence/OrchestrationEventStore.ts";
 import * as Persistence from "../../../persistence/Sqlite.ts";
 import * as ProjectKnowledge from "../../../project/knowledge/ProjectKnowledge.ts";
 import * as Workspace from "../../../project/ProjectWorkspaceService.ts";
+import { layerPrivateHome } from "../../../workspace/privateHome.testkit.ts";
 import * as Context from "../../McpInvocationContext.ts";
 import * as Access from "../../McpToolAccess.ts";
 import { liveThreadShell } from "../../McpToolAccess.testkit.ts";
@@ -60,6 +61,7 @@ const dependencies = (invocation: Context.McpInvocationScope) =>
   ).pipe(
     Layer.provideMerge(Persistence.layerMemory),
     Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "knowledge-mcp-state-" })),
+    Layer.provide(layerPrivateHome),
     Layer.provide(NodeServices.layer),
   );
 const layerFor = (invocation: Context.McpInvocationScope) =>

@@ -13,6 +13,7 @@ import { Tool } from "effect/ai";
 import {
   buildRuntimeInstructions,
   STUDIO_DETAILED_RESPONSE_STYLE_INSTRUCTIONS,
+  STUDIO_FULL_ACCESS_DECISIONS_INSTRUCTIONS,
 } from "../provider/RuntimeInstructions.ts";
 import {
   STUDIO_CODE_BROWSER_TOOL_INSTRUCTIONS,
@@ -124,6 +125,7 @@ export function toolSizes(module: Record<string, unknown>): ReadonlyArray<ToolSi
 export function promptLayerSizes(): Record<string, number> {
   const layers: Record<string, number> = {
     "text:runtime": buildRuntimeInstructions({ harness: "Claude Code" }).length,
+    "text:full-access-decisions": STUDIO_FULL_ACCESS_DECISIONS_INSTRUCTIONS.length,
     "text:response-style-detailed": STUDIO_DETAILED_RESPONSE_STYLE_INSTRUCTIONS.length,
     "text:orchestration-worker": studioOrchestrationInstructionsForRole(false).length,
     "text:orchestration-coordinator": studioOrchestrationInstructionsForRole(true).length,

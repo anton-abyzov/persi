@@ -30,6 +30,7 @@ import {
   materializeFixtureInput,
   type OrchestratorFixtureInput,
   type ProviderOrchestratorReplayVariant,
+  fixtureTakesRecommendedOptions,
 } from "./fixtures/shared.ts";
 import {
   runOrchestratorV2ProviderReplayScenario,
@@ -94,11 +95,15 @@ const runFixtureProvider = Effect.fn("runOrchestratorReplayFixture")(function* <
 }) {
   const recordedTranscript = yield* readTranscript(input.driver.transcriptFile);
   const rawTranscript = input.transformTranscript?.(recordedTranscript) ?? recordedTranscript;
+  const fixtureInput = input.buildInput();
   const replayTranscript = materializeReplayTranscriptRuntimeInstructions(
     transcriptEntriesThroughLabel(rawTranscript, input.driver.transcriptEntriesThroughLabel),
-    { driver: input.driver.driver, model: input.driver.modelSelection.model },
+    {
+      driver: input.driver.driver,
+      model: input.driver.modelSelection.model,
+      fullAccessDecisions: fixtureTakesRecommendedOptions(fixtureInput),
+    },
   );
-  const fixtureInput = input.buildInput();
   const workspace = yield* checkpointWorkspace(input.fixtureName, fixtureInput.workspaceFiles);
   const transcript = yield* input.harness.decodeTranscript(
     input.driver.driver === "codex"

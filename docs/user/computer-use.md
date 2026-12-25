@@ -201,12 +201,17 @@ step that needs your approval still asks you.
 
 ### Set it up
 
-Everything you need is set up in this one window, in five steps: welcome,
-model, access, voice and the summary. Nothing opens Settings.
+Everything you need is set up in this one window. It shows only the steps that
+still need you. On a Mac where Codex is signed in with ChatGPT and access is
+allowed, that is one click on **Turn on Persi Jarvis** and one on **Agree**.
+Otherwise it asks for a model or for access first. Nothing opens Settings.
 
 1. Select **Turn on Persi Jarvis** or **Continue**. A setup that already has a
    model goes straight to the summary, or to access when macOS took some away.
-2. Choose a model.
+2. Choose a model, if the window asks. A ChatGPT plan that works is chosen for
+   you with its recommended model and speed, and the summary names it with
+   **Change** beside it. A plan at its limit, or one that is not ready, shows
+   this page instead. A choice that bills an API key is never made for you.
    - **Your ChatGPT plan** needs no API key. It plans through Codex, signed in
      with ChatGPT, and uses your ChatGPT plan allowance, shared by ChatGPT
      and Codex, never bought credits.
@@ -314,7 +319,9 @@ model, access, voice and the summary. Nothing opens Settings.
    reopen**. If Accessibility cannot watch for Esc, a **Stop keys** row asks
    for Input Monitoring.
 
-4. Press **Control+Option+H** on the voice page to test the talk shortcut.
+4. On the summary, select **Change** beside **Voice** for the talk shortcut,
+   speech to text and spoken replies. Setup works without opening it. Press
+   **Control+Option+H** there to test the talk shortcut.
    The keys light up as you hold them. **Shortcut works** confirms the test.
    While setup is open, the shortcut cannot start a session or turn on the
    microphone. If another app uses the shortcut, select **Change** and
@@ -323,6 +330,19 @@ model, access, voice and the summary. Nothing opens Settings.
    you choose OpenAI. It checks your microphone and cannot test an API key.
    **Also speak replies** is off by default. Your screen model, spoken replies
    and composer dictation are separate choices.
+
+   **NVIDIA Parakeet** is a second choice that runs on this Mac. It appears
+   only on a Mac with Apple silicon, in builds of the app that can run it. Setup and
+   Settings mark one of the two as **Recommended**: Parakeet on a Mac with at
+   least 16 GB of memory whose first system language it knows (25 European
+   languages, English included), otherwise **On this Mac**. The mark never
+   changes your choice. Select **Download** to get the model once, about
+   672 MB, then choose it. Persi downloads it from
+   [our copy](https://github.com/anton-abyzov/persi-models), or from the
+   original on Hugging Face when our copy cannot be reached, and uses a file
+   only after checking its SHA-256. Your audio does not leave this Mac.
+   Parakeet needs only Microphone. **Speech Recognition** is then optional: it
+   lets Apple speech take over if the model cannot run.
 
    **GPT-Live Transcribe** is optional. After you agree, OpenAI receives
    microphone audio for spoken requests, including commands and text you
@@ -705,6 +725,12 @@ A message for the Persi assistant opens in the bar too. Edit it, then click
 cancel it, not change it. A request you were typing waits under the section and
 comes back after your answer.
 
+If the assistant has a question, the bar says it with its choices. Say or type
+your answer within 2 minutes. It opens in the bar the same way, and only
+**Send** sends it. **Cancel** leaves the question in the assistant's chat, and
+what you say next is an ordinary request. Approvals, forms and questions about
+payments, messages or secrets are answered in the chat.
+
 ### Choose the model and speed in the bar
 
 The bar shows the model and the speed that really runs. Click them to choose
@@ -1069,7 +1095,8 @@ On first start, allow **Device Control and Data Access** (called
 You can type a request as soon as those permissions are ready. Starting from
 the menu or sidebar leaves the mic off. Starting with voice in setup or
 using the talk shortcut turns it on for this and later requests. Allow
-**Microphone** for voice and **Speech Recognition** for Apple speech.
+**Microphone** for voice and **Speech Recognition** for Apple speech. With
+NVIDIA Parakeet, Speech Recognition is only a backup and optional.
 Select **Keep typing** to continue without voice. Revoking a required voice
 permission turns off listening and keeps typed commands available. Losing screen,
 required control or the key watch ends the session.
@@ -1145,8 +1172,7 @@ PC](#limits-on-a-pc) lists.
 
 ### Set it up on a PC
 
-Setup has the same five steps as on a Mac: welcome, model, access, voice
-and the summary. On a PC the access step shows four rows:
+Setup shows only the steps that still need you, as on a Mac. On a PC the access step shows four rows:
 
 | Row                | What it says                                                                       | What you do                                                                                                                                                    |
 | ------------------ | ---------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -1170,7 +1196,8 @@ as on a Mac, and any change asks you to agree again.
 - **Speech to text** runs on this PC by default, with an on-device speech
   model. Persi downloads the model once, about 672 MB, when you set up
   voice. Your audio does not leave this PC. Until the download finishes,
-  type your requests, or choose the cloud choice below.
+  type your requests, or choose the cloud choice below. The model comes from
+  the same place as on a Mac.
 - **OpenAI transcription (GPT-Live Transcribe)** is optional and works as
   described in [Set it up](#set-it-up), with the on-device model in place
   of Apple speech. After you agree, OpenAI receives microphone audio for

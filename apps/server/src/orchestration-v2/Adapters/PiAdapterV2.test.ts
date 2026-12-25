@@ -47,6 +47,8 @@ import { handoffBudget } from "../ContextHandoffBudget.ts";
 import { makePiAdapterV2, PI_PROVIDER } from "./PiAdapterV2.ts";
 import { makePiRpcConnection, type PiRpcRecord } from "./PiRpc.ts";
 import {
+  PI_FULL_ACCESS_DECISIONS_ARGUMENT,
+  STUDIO_PI_FULL_ACCESS_DECISIONS_ENV,
   STUDIO_PI_RESPONSE_STYLE_COMMAND_ENV,
   STUDIO_PI_RESPONSE_STYLE_ENV,
 } from "./piStudioMcpExtensionSource.ts";
@@ -497,13 +499,18 @@ describe("PiAdapterV2", () => {
         runtimePolicy,
       });
       assert.strictEqual(fake.lastSpawn().env[STUDIO_PI_RESPONSE_STYLE_ENV], "concise");
+      assert.strictEqual(fake.lastSpawn().env[STUDIO_PI_FULL_ACCESS_DECISIONS_ENV], "1");
       yield* fake.takeRequest("get_commands");
       const command = fake.lastSpawn().env[STUDIO_PI_RESPONSE_STYLE_COMMAND_ENV];
       assert.match(command ?? "", /^specwithcode-response-style-[0-9a-f-]{36}$/);
       const styleCommand = {
         commands: [{ name: command, source: "extension" }],
       };
-      const start = (ordinal: number, responseStyle: "concise" | "detailed") =>
+      const start = (
+        ordinal: number,
+        responseStyle: "concise" | "detailed",
+        interactionMode: "default" | "plan" = "default",
+      ) =>
         startTurn(
           runtime,
           providerThread,
@@ -513,17 +520,25 @@ describe("PiAdapterV2", () => {
           undefined,
           ordinal,
           THREAD_ID,
-          ProviderAdapterV2RuntimePolicy.make({ ...runtimePolicy, responseStyle }),
+          ProviderAdapterV2RuntimePolicy.make({
+            ...runtimePolicy,
+            responseStyle,
+            interactionMode,
+          }),
         );
       const prompts = () =>
         fake
           .allRequests()
           .filter(({ type }) => type === "prompt")
           .map(({ message }) => message);
-      const turn = (ordinal: number, responseStyle: "concise" | "detailed") =>
+      const turn = (
+        ordinal: number,
+        responseStyle: "concise" | "detailed",
+        interactionMode: "default" | "plan" = "default",
+      ) =>
         Effect.gen(function* () {
           const before = prompts().length;
-          yield* start(ordinal, responseStyle);
+          yield* start(ordinal, responseStyle, interactionMode);
           while (prompts().at(-1) !== `Turn ${ordinal}`) yield* fake.takeRequest("prompt");
           yield* fake.emit({ type: "agent_start" });
           yield* fake.emit({ type: "agent_end", messages: [], willRetry: false });
@@ -531,7 +546,7 @@ describe("PiAdapterV2", () => {
           yield* takeEvent((event) => event.type === "turn.terminal");
           return prompts().slice(before);
         });
-      const set = (style: string) => `/${command} ${style}`;
+      const set = (style: string) => `/${command} ${style} ${PI_FULL_ACCESS_DECISIONS_ARGUMENT}`;
       // The style the session started with needs no message.
       assert.deepEqual(yield* turn(1, "concise"), ["Turn 1"]);
       fake.queueCommands(styleCommand);
@@ -547,6 +562,12 @@ describe("PiAdapterV2", () => {
       // The refused turn is not left running, and the next change still lands.
       fake.queueCommands(styleCommand);
       assert.deepEqual(yield* turn(6, "detailed"), [set("detailed"), "Turn 6"]);
+      // Plan mode drops the asking rule from the same process, and leaving it brings it back (2027).
+      fake.queueCommands(styleCommand);
+      assert.deepEqual(yield* turn(7, "detailed", "plan"), [`/${command} detailed`, "Turn 7"]);
+      assert.deepEqual(yield* turn(8, "detailed", "plan"), ["Turn 8"]);
+      fake.queueCommands(styleCommand);
+      assert.deepEqual(yield* turn(9, "detailed"), [set("detailed"), "Turn 9"]);
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 

@@ -9,7 +9,8 @@
 //   &keybad=1       OpenAI refuses the saved key when the model list is read
 //   &planwait=1     the ChatGPT plan check never answers, so the page stays on Checking
 //   &localmodel=absent|partial|downloading|verifying|failed|ready   local speech on, with the
-//                   local model in that state (localSpeech.tsx); &localscope=read: no downloads
+//                   local model in that state (localSpeech.tsx); &localscope=read: no downloads;
+//                   &localadvice=low_memory|language: Apple speech is recommended, and why
 //   &legacy=1       a desktop without the sidebar's shared activation: the button calls start
 // With sidebar=1 the page starts on a stand-in sidebar with the real Persi Jarvis button, which
 // opens the window the way the app does. The voice practice is driven from the page through
@@ -300,6 +301,7 @@ const report = (): LiveAgentPermissionReport => {
       controlList: params.get("list") === "accessibility" ? "accessibility" : "device_control",
       required: ["accessibility", "screen"],
       speechBackup: params.get("state") === "openaispeech",
+      localSpeech: params.has("localmodel"),
       ready: granted.has("accessibility") && granted.has("screen"),
       modes: [],
     } as LiveAgentPermissionReport;
@@ -320,6 +322,7 @@ const report = (): LiveAgentPermissionReport => {
       speech: "granted",
     },
     controlList: params.get("list") === "accessibility" ? "accessibility" : "device_control",
+    localSpeech: params.has("localmodel"),
     required: ["accessibility", "screen"],
     ready:
       (state === "access" ? granted.size === 2 : screen === "granted") &&

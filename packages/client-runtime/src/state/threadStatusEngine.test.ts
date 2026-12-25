@@ -1148,18 +1148,27 @@ describe("threadStatusEngine", () => {
       rootCause: "Waiting for 6-hour release train",
     });
 
-    // 6. Expired & superseded receipts -> Unknown (evaluated client-side against nowMs)
+    // 6. Expired & superseded delivery records count as no record: the thread shows its
+    //    real state (here Finished, not ready to resolve) and carries a record note.
     const expiredReceipt = makeThread({
       lifecycleSummary: {
         ...baseSummary,
         validUntil: "2026-12-18T16:45:00.000Z",
       },
     });
-    expect(classifyCanonicalThreadStatus({ thread: expiredReceipt, nowMs: NOW })).toMatchObject({
-      state: "unknown",
-      group: "Unknown",
-      label: "Receipt expired",
+    const expiredStatus = classifyCanonicalThreadStatus({ thread: expiredReceipt, nowMs: NOW });
+    expect(expiredStatus).toMatchObject({
+      state: "finished",
+      group: "Finished",
+      readyToResolve: false,
+      label: "Finished, not resolved",
+      recordNote: {
+        kind: "expired",
+        reportedBy: "thread:worker-1",
+        text: "Delivery record by thread:worker-1 has expired. It no longer applies.",
+      },
     });
+    expect(expiredStatus.idleReason?.kind).toBe("unverified_finished");
 
     const supersededRun = makeThread({
       latestRun: {
@@ -1172,11 +1181,25 @@ describe("threadStatusEngine", () => {
       },
       lifecycleSummary: baseSummary,
     });
-    expect(classifyCanonicalThreadStatus({ thread: supersededRun, nowMs: NOW })).toMatchObject({
-      state: "unknown",
-      group: "Unknown",
-      label: "Receipt superseded",
+    const supersededStatus = classifyCanonicalThreadStatus({ thread: supersededRun, nowMs: NOW });
+    expect(supersededStatus).toMatchObject({
+      state: "finished",
+      group: "Finished",
+      readyToResolve: false,
+      recordNote: {
+        kind: "superseded",
+        reportedBy: "thread:worker-1",
+        text: "Delivery record from an earlier turn, by thread:worker-1. It no longer applies.",
+      },
     });
+    expect(supersededStatus.idleReason?.kind).not.toBe("ready_to_resolve");
+    expect(resolveIdleReason(supersededRun, undefined, NOW).kind).toBe("unverified_finished");
+    expect(resolveIdleReason(expiredReceipt, undefined, NOW).kind).toBe("unverified_finished");
+
+    // 6a. A current, verified record still has no recordNote.
+    expect(
+      classifyCanonicalThreadStatus({ thread: makeThread(), nowMs: NOW }).recordNote,
+    ).toBeNull();
 
     // 7. Pending goal obligations persist across runs and past validUntil
     const openGoal = makeThread({
