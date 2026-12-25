@@ -1,5 +1,5 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { assert, it } from "@effect/vitest";
+import { assert, it, vi } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -110,9 +110,20 @@ it.layer(layerTest)("GitVcsDriver repository facts", (it) => {
         const head = `${cwd}/.git/worktrees/linked/HEAD`;
         const fileSystem = yield* FileSystem.FileSystem;
         const intact = yield* fileSystem.readFileString(head);
-        yield* fileSystem.writeFileString(head, "");
-        assert.strictEqual(yield* driver.readConfigValue(worktree, "remote.origin.url"), null);
+        for (const broken of ["", "broken\n"]) {
+          yield* fileSystem.writeFileString(head, broken);
+          assert.strictEqual(yield* driver.readConfigValue(worktree, "remote.origin.url"), null);
+        }
         yield* fileSystem.writeFileString(head, intact);
+
+        // Whose folders git trusts is its own call, path by path, so it is asked every time.
+        const user = process.geteuid!();
+        const asOther = vi.spyOn(process, "geteuid").mockReturnValue(user + 1);
+        const foreign = yield* countingGitProcesses(
+          driver.readConfigValue(worktree, "remote.origin.url"),
+        ).pipe(Effect.ensuring(Effect.sync(() => asOther.mockRestore())));
+        assert.strictEqual(foreign.value, remote);
+        assert.strictEqual(foreign.calls.length, 1);
 
         // Changed outside the app, as a turn's own shell commands do.
         yield* git(cwd, ["config", "branch.main.merge", "refs/heads/trunk"]);

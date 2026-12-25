@@ -587,7 +587,7 @@ export const make = Effect.gen(function* () {
   const readGitConfig = yield* makeGitConfigReader(git.execute);
   // Git answers both from its config files alone, so the output holds until one of them changes.
   const keptRemotes = yield* Cache.make({
-    capacity: 16,
+    capacity: 64,
     timeToLive: Duration.seconds(30),
     lookup: (state: GitConfigState) =>
       Effect.gen(function* () {

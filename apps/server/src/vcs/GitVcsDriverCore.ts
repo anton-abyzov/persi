@@ -115,7 +115,7 @@ const STATUS_ORIGIN_EXISTS_CACHE_TTL = Duration.minutes(5);
 // the repository's shared config, so worktrees of one repository share an answer.
 const REMOTE_NAMES_CACHE_TTL = Duration.seconds(30);
 const REMOTE_DEFAULT_BRANCH_CACHE_TTL = Duration.minutes(5);
-const GIT_CONFIG_SNAPSHOT_CACHE_CAPACITY = 16;
+const GIT_CONFIG_SNAPSHOT_CACHE_CAPACITY = 64;
 // A changed config file is seen at once. This is for what no file shows, such as another git.
 const GIT_CONFIG_SNAPSHOT_CACHE_TTL = Duration.seconds(30);
 const GIT_CONFIG_OUTSIDE_FILES_CACHE_TTL = Duration.minutes(10);
@@ -1078,14 +1078,18 @@ const fileStamp = (filePath: string): Promise<FileStamp | null> =>
 const resolveFrom = (folder: string, target: string) =>
   target.startsWith("/") ? target : `${folder}/${target}`;
 
+/** What git accepts in a `HEAD`: a branch, or a commit. */
+const GIT_HEAD = /^(?:ref:\s*refs\/|[0-9a-fA-F]{40})/u;
+
 /**
- * The config file of the repository rooted at `cwd`, with the owner of its `.git`: git refuses
- * other people's. Null for a worktree with settings of its own, and without a repository here:
- * git also refuses a worktree whose `HEAD` is gone or empty, however healthy the others are.
+ * The stamp of the config file of the repository rooted at `cwd`. Null wherever git may answer
+ * differently than in the repository's other worktrees: in one with settings of its own, one
+ * whose `HEAD` is broken, and in a folder of another user, which git refuses unless told to
+ * trust that very path.
  */
-const repositoryConfigFile = async (cwd: string) => {
+const repositoryConfigStamp = async (cwd: string): Promise<FileStamp | null> => {
   const dotGit = `${cwd}/.git`;
-  const entry = await NodeFSP.stat(dotGit);
+  const entry = await NodeFSP.lstat(dotGit);
   let gitDir = dotGit;
   if (!entry.isDirectory()) {
     const pointer = entry.isFile() ? await NodeFSP.readFile(dotGit, "utf8") : "";
@@ -1099,14 +1103,16 @@ const repositoryConfigFile = async (cwd: string) => {
       throw cause;
     },
   );
-  const [stamp, worktreeSettings, head] = await Promise.all([
+  const [stamp, worktreeSettings, head, folder, gitFolder] = await Promise.all([
     fileStamp(`${commonDir}/config`),
     fileStamp(`${gitDir}/config.worktree`),
-    NodeFSP.stat(`${gitDir}/HEAD`),
+    NodeFSP.readFile(`${gitDir}/HEAD`, "utf8"),
+    NodeFSP.stat(cwd),
+    NodeFSP.lstat(gitDir),
   ]);
-  return stamp === null || worktreeSettings !== null || head.size === 0
-    ? null
-    : { stamp, owner: entry.uid };
+  const user = process.geteuid?.();
+  const ownedByUser = [entry, folder, gitFolder].every(({ uid }) => uid === user);
+  return ownedByUser && worktreeSettings === null && GIT_HEAD.test(head) ? stamp : null;
 };
 
 const GIT_CONFIG_LIST_ARGS = ["config", "--list", "--show-scope", "--show-origin", "-z"];
@@ -1175,7 +1181,7 @@ const gitConfigSnapshot = async (
   const own = entries.filter(isRepositoryEntry);
   // Included files are not watched, and settings of one worktree are not true for the others.
   if (own.some((entry) => entry.scope === "worktree" || isIncludeEntry(entry))) return null;
-  // Git may have settled on another repository, or read a newer file than the state stands for.
+  // Git may have settled on another repository.
   const repositoryFile = own.find(({ scope }) => scope === "local")?.file;
   if (repositoryFile === undefined) return null;
   const stamp = await fileStamp(resolveFrom(state.cwd, repositoryFile));
@@ -1234,45 +1240,46 @@ export const makeGitConfigReader = Effect.fn("makeGitConfigReader")(function* (
     Effect.cachedWithTTL(GIT_CONFIG_OUTSIDE_FILES_CACHE_TTL),
   );
 
+  const currentState = Effect.fnUntraced(function* (cwd: string) {
+    const repository = yield* Effect.tryPromise(() => repositoryConfigStamp(cwd));
+    if (repository === null) return null;
+    const outside = yield* outsideFiles;
+    const stamps = yield* Effect.tryPromise(() => Promise.all((outside ?? []).map(fileStamp)));
+    const changedAtMs = [repository, ...stamps].map((stamp) => stamp?.changedAtMs ?? 0);
+    const now = yield* Clock.currentTimeMillis;
+    if (now - Math.max(...changedAtMs) < GIT_CONFIG_SETTLED_MS) return null;
+    return new GitConfigState({
+      cwd,
+      id: [repository.id, ...stamps.map((stamp, index) => `${outside?.[index]} ${stamp?.id}`)].join(
+        "\n",
+      ),
+      repositoryFileId: repository.id,
+      outsideFiles: outside && new Set(outside.filter((_, index) => stamps[index])),
+    });
+  });
+
   const snapshots = yield* Cache.make({
     capacity: GIT_CONFIG_SNAPSHOT_CACHE_CAPACITY,
     timeToLive: GIT_CONFIG_SNAPSHOT_CACHE_TTL,
     lookup: (state: GitConfigState) =>
-      // The ceiling keeps a broken `.git` from sending git to a repository around this one.
-      run(state.cwd, GIT_CONFIG_LIST_ARGS, { GIT_CEILING_DIRECTORIES: `${state.cwd}/..` }).pipe(
-        Effect.flatMap((list) =>
-          list.exitCode === 0
-            ? Effect.tryPromise(() => gitConfigSnapshot(state, list.stdout))
-            : Effect.succeed(null),
-        ),
-        Effect.orElseSucceed(() => null),
-      ),
+      Effect.gen(function* () {
+        const { exitCode, stdout, stdoutTruncated } = yield* run(state.cwd, GIT_CONFIG_LIST_ARGS, {
+          // Keeps a broken `.git` from sending git to a repository around this one.
+          GIT_CEILING_DIRECTORIES: `${state.cwd}/..`,
+        });
+        if (exitCode !== 0 || stdoutTruncated) return null;
+        const snapshot = yield* Effect.tryPromise(() => gitConfigSnapshot(state, stdout));
+        // Git may have read newer files than the state stands for.
+        return Equal.equals(yield* currentState(state.cwd), state) ? snapshot : null;
+      }).pipe(Effect.orElseSucceed(() => null)),
   });
 
   return Effect.fnUntraced(
     function* (cwd: string) {
-      // The paths and the owner are read the POSIX way.
+      // The paths and the owners are read the POSIX way.
       if (platform === "win32") return null;
-      const repository = yield* Effect.tryPromise(() => repositoryConfigFile(cwd));
-      if (repository === null) return null;
-      const outside = yield* outsideFiles;
-      const stamps = yield* Effect.tryPromise(() => Promise.all((outside ?? []).map(fileStamp)));
-      const changedAtMs = [repository.stamp, ...stamps].map((stamp) => stamp?.changedAtMs ?? 0);
-      const now = yield* Clock.currentTimeMillis;
-      if (now - Math.max(...changedAtMs) < GIT_CONFIG_SETTLED_MS) return null;
-      return yield* Cache.get(
-        snapshots,
-        new GitConfigState({
-          cwd,
-          id: [
-            repository.owner,
-            repository.stamp.id,
-            ...stamps.map((stamp, index) => `${outside?.[index]} ${stamp?.id}`),
-          ].join("\n"),
-          repositoryFileId: repository.stamp.id,
-          outsideFiles: outside && new Set(outside.filter((_, index) => stamps[index])),
-        }),
-      );
+      const state = yield* currentState(cwd);
+      return state && (yield* Cache.get(snapshots, state));
     },
     Effect.orElseSucceed(() => null),
   );
