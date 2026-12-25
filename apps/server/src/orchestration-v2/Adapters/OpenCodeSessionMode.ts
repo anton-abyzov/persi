@@ -127,9 +127,11 @@ export const openCodeLoweredNotice = (
 /** The note for a kept session whose Task children held wider rules than the turn's. */
 export const openCodeWiderTasksNotice = (
   to: RuntimeMode,
-  outcome: "stopped" | "failed" | "unchecked" | "foreign",
+  outcome: "stopped" | "failed" | "unchecked" | "foreign" | "bypassed",
 ) => {
   const label = teamRulesModeLabel(to);
+  if (outcome === "bypassed")
+    return `OpenCode started a background task that ${label} does not allow here, so the turn was stopped.`;
   if (outcome === "foreign")
     return `OpenCode resumed a background task of another thread that holds wider permissions than ${label}, so the turn was stopped and the task was left as it is.`;
   if (outcome === "unchecked")
@@ -559,13 +561,32 @@ export function makeOpenCodeSessionLowering<Turn extends OpenCodeNoticeTurn, Abo
       readonly childRules: PermissionRuleset;
       readonly runtimePolicy: ProviderAdapterV2RuntimePolicy;
       readonly write: Effect.Effect<unknown, E>;
-    }) =>
-      ownsTask(input.rootId, input.child.parentID, input.related)
-        ? input.write.pipe(
-            Effect.tap(() => Effect.sync(() => written.set(input.child.id, input.childRules))),
-            Effect.asVoid,
-          )
-        : foreignTask(input),
+    }) => {
+      if (!ownsTask(input.rootId, input.child.parentID, input.related)) return foreignTask(input);
+      const write = input.write.pipe(
+        Effect.tap(() => Effect.sync(() => written.set(input.child.id, input.childRules))),
+        Effect.asVoid,
+      );
+      const turnRules = options.rulesFor(input.runtimePolicy);
+      if (openCodeRuleAction(turnRules, "task", "general") !== "deny") return write;
+      // The turn denies Task, so only a path that skips OpenCode's Task check
+      // (a subtask command, an agent part) starts a child, on its agent's
+      // rules: the turn is stopped, and the child narrowed once it stopped.
+      return Effect.gen(function* () {
+        yield* Effect.logWarning("OpenCode started a Task child its turn denies", {
+          sessionId: input.child.id,
+        });
+        const stopped = yield* attempt(options.abortSessionTree(input.rootId));
+        taskNotices.set(
+          input.providerThreadId,
+          openCodeWiderTasksNotice(
+            targetMode(input.runtimePolicy, turnRules),
+            stopped ? "bypassed" : "failed",
+          ),
+        );
+        if (stopped) yield* write;
+      });
+    },
     foreignTask,
     /**
      * Fails a resume whose turn rules are narrower than the session's, after

@@ -80,15 +80,20 @@ const openRuntime = Effect.fn("openRuntime")(function* (input: {
   readonly forkMessages?: ReadonlyArray<unknown>;
   /** The agents the server reports; by default one on the Supervised config. */
   readonly agents?: ReadonlyArray<unknown>;
+  /** The commands the server lists. */
+  readonly commands?: ReadonlyArray<{ name: string; agent?: string; subtask?: boolean }>;
 }) {
   const idAllocator = yield* IdAllocator.IdAllocatorV2;
   const native = eventStream();
+  const sent = yield* Queue.unbounded<string>();
   const calls = {
     connect: [] as Array<{ readonly environment?: NodeJS.ProcessEnv }>,
     create: [] as Array<{ readonly permission?: PermissionRuleset }>,
     update: [] as Array<{ readonly sessionID: string; readonly permission?: PermissionRuleset }>,
     abort: [] as Array<string>,
     replies: [] as Array<string>,
+    command: [] as Array<string>,
+    prompt: [] as Array<unknown>,
   };
   const sessions = new Map<string, Session>((input.sessions ?? []).map((s) => [s.id, s]));
   const shown = (session: Session) => {
@@ -99,6 +104,7 @@ const openRuntime = Effect.fn("openRuntime")(function* (input: {
   let promptId = "";
   const client = {
     event: { subscribe: async () => ({ stream: native.stream }) },
+    command: { list: async () => ({ data: input.commands ?? [] }) },
     app: {
       agents: async () => ({
         data: input.agents ?? [
@@ -135,6 +141,15 @@ const openRuntime = Effect.fn("openRuntime")(function* (input: {
       },
       abort: async ({ sessionID }: { sessionID: string }) => {
         calls.abort.push(sessionID);
+        return { data: true };
+      },
+      prompt: async (body: unknown) => {
+        calls.prompt.push(body);
+        return { data: true };
+      },
+      command: async (body: { command: string }) => {
+        calls.command.push(body.command);
+        Queue.offerUnsafe(sent, body.command);
         return { data: true };
       },
       promptAsync: async (body: { messageID: string }) => {
@@ -187,60 +202,65 @@ const openRuntime = Effect.fn("openRuntime")(function* (input: {
   // the user as, in order, and each child thread the adapter creates.
   const requests = yield* Queue.unbounded<OrchestrationV2RuntimeRequest>();
   const created = yield* Queue.unbounded<string>();
+  const failures = yield* Queue.unbounded<string>();
   yield* runtime.events.pipe(
     Stream.runForEach((event) =>
       event.type === "runtime_request.updated" && event.runtimeRequest.status === "pending"
         ? Queue.offer(requests, event.runtimeRequest)
         : event.type === "app_thread.created"
           ? Queue.offer(created, event.appThread.id)
-          : Effect.void,
+          : event.type === "turn.terminal" && event.failure
+            ? Queue.offer(failures, event.failure.message)
+            : Effect.void,
     ),
     Effect.forkScoped,
   );
+  const startTurn = (text: string) =>
+    runtime.startTurn({
+      appThread: {
+        id: threadId,
+        projectId: ProjectId.make(`project-opencode-${input.suffix}`),
+        title: input.suffix,
+        providerInstanceId: instanceId,
+        modelSelection,
+        runtimeMode: "approval-required",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        activeProviderThreadId: providerThread.id,
+        lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+        forkedFrom: null,
+        createdBy: "user",
+        creationSource: "web",
+        createdAt: now,
+        updatedAt: now,
+        archivedAt: null,
+        settledOverride: null,
+        settledAt: null,
+        lastVisitedAt: null,
+        deletedAt: null,
+      },
+      threadId,
+      runId: RunId.make(`run-${input.suffix}`),
+      runOrdinal: 1,
+      providerTurnOrdinal: 1,
+      attemptId: RunAttemptId.make(`attempt-${input.suffix}`),
+      rootNodeId: NodeId.make(`node-${input.suffix}`),
+      providerThread,
+      message: {
+        createdBy: "user",
+        creationSource: "web",
+        messageId: MessageId.make(`message-${input.suffix}`),
+        text,
+        attachments: [],
+      },
+      modelSelection,
+      runtimePolicy: supervised,
+    });
   /** Starts a turn whose model calls the task tool on `child`, and waits until its thread exists. */
   const resumeTask = (child: string) =>
     Effect.gen(function* () {
-      yield* runtime.startTurn({
-        appThread: {
-          id: threadId,
-          projectId: ProjectId.make(`project-opencode-${input.suffix}`),
-          title: input.suffix,
-          providerInstanceId: instanceId,
-          modelSelection,
-          runtimeMode: "approval-required",
-          interactionMode: "default",
-          branch: null,
-          worktreePath: null,
-          activeProviderThreadId: providerThread.id,
-          lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
-          forkedFrom: null,
-          createdBy: "user",
-          creationSource: "web",
-          createdAt: now,
-          updatedAt: now,
-          archivedAt: null,
-          settledOverride: null,
-          settledAt: null,
-          lastVisitedAt: null,
-          deletedAt: null,
-        },
-        threadId,
-        runId: RunId.make(`run-${input.suffix}`),
-        runOrdinal: 1,
-        providerTurnOrdinal: 1,
-        attemptId: RunAttemptId.make(`attempt-${input.suffix}`),
-        rootNodeId: NodeId.make(`node-${input.suffix}`),
-        providerThread,
-        message: {
-          createdBy: "user",
-          creationSource: "web",
-          messageId: MessageId.make(`message-${input.suffix}`),
-          text: "resume the task",
-          attachments: [],
-        },
-        modelSelection,
-        runtimePolicy: supervised,
-      });
+      yield* startTurn("resume the task");
       native.push({
         type: "message.updated",
         properties: {
@@ -277,12 +297,15 @@ const openRuntime = Effect.fn("openRuntime")(function* (input: {
     });
   return {
     calls,
+    failure: Queue.take(failures),
+    commandSent: Queue.take(sent),
     modelSelection,
     native,
     nextRequest: Queue.take(requests),
     providerThread,
     resumeTask,
     runtime,
+    startTurn,
     threadId,
   };
 });
@@ -467,6 +490,86 @@ describe("OpenCode fork that names Task sessions", () => {
         }),
       );
       assert.isTrue(Exit.isFailure(exit));
+    }).pipe(Effect.provide(IdAllocator.layer), Effect.scoped),
+  );
+});
+
+describe("OpenCode commands that run as a subtask", () => {
+  // Round 8, findings 1 and 3: OpenCode runs a subtask command's TaskTool
+  // with bypassAgentCheck, so the turn's Task deny never applies, and the
+  // child runs on its agent's rules.
+  it.effect("refuses a subtask command when the turn denies Task on an external server", () =>
+    Effect.gen(function* () {
+      const harness = yield* openRuntime({
+        suffix: "external-review",
+        external: true,
+        commands: [{ name: "review", subtask: true }],
+      });
+      yield* harness.startTurn("/review staged changes");
+      assert.deepEqual(harness.calls.command, []);
+      assert.deepEqual(harness.calls.prompt, []);
+      assert.include(yield* harness.failure, "/review");
+    }).pipe(Effect.provide(IdAllocator.layer), Effect.scoped),
+  );
+
+  it.effect("refuses a command whose agent is a wider subagent", () =>
+    Effect.gen(function* () {
+      const harness = yield* openRuntime({
+        suffix: "helper-command",
+        external: false,
+        commands: [{ name: "fix", agent: "helper" }],
+        agents: [
+          {
+            name: "helper",
+            mode: "subagent",
+            permission: [
+              ...SUPERVISED_RULES,
+              { permission: "bash", pattern: "*", action: "allow" },
+            ],
+            options: {},
+          },
+        ],
+      });
+      yield* harness.startTurn("/fix");
+      assert.deepEqual(harness.calls.command, []);
+      assert.include(yield* harness.failure, "/fix");
+    }).pipe(Effect.provide(IdAllocator.layer), Effect.scoped),
+  );
+
+  it.effect("sends a subtask command where the server keeps Task children within the turn", () =>
+    Effect.gen(function* () {
+      const harness = yield* openRuntime({
+        suffix: "contained-review",
+        external: false,
+        commands: [{ name: "review", subtask: true }],
+      });
+      yield* harness.startTurn("/review").pipe(Effect.forkScoped);
+      assert.equal(yield* harness.commandSent, "review");
+    }).pipe(Effect.provide(IdAllocator.layer), Effect.scoped),
+  );
+
+  it.effect("sends a command that does not run as a subtask on an external server", () =>
+    Effect.gen(function* () {
+      const harness = yield* openRuntime({
+        suffix: "external-inline",
+        external: true,
+        commands: [{ name: "init", subtask: false }],
+      });
+      yield* harness.startTurn("/init").pipe(Effect.forkScoped);
+      assert.equal(yield* harness.commandSent, "init");
+    }).pipe(Effect.provide(IdAllocator.layer), Effect.scoped),
+  );
+
+  it.effect("stops the turn when a child of its own appears while it denies Task", () =>
+    Effect.gen(function* () {
+      // Backstop: only a path that skips OpenCode's Task check starts one.
+      const harness = yield* openRuntime({
+        suffix: "bypassed-child",
+        external: true,
+        sessions: [{ id: "ses_child", parentID: "ses_root" }],
+      });
+      yield* harness.resumeTask("ses_child");
+      assert.include(harness.calls.abort, "ses_root");
     }).pipe(Effect.provide(IdAllocator.layer), Effect.scoped),
   );
 });

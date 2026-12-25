@@ -3051,6 +3051,13 @@ export function makeOpenCodeAdapterV2(
               }),
             ).pipe(Effect.asVoid);
           }
+          const refused = yield* TaskRules.openCodeCommandFailure(
+            client,
+            command,
+            payload.agent,
+            rulesFor(turn.runtimePolicy),
+          );
+          if (refused) return yield* finalizeTurn(state, turn, "failed", { failure: refused });
           const style = responseStyleInstructions(turn.runtimePolicy.responseStyle);
           // A subtask replaces the command's file parts. Give the parent that
           // summarizes it a synthetic instruction first. Let OpenCode assign

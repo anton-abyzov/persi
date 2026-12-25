@@ -8,6 +8,7 @@ import { openCodeRuleAction, openCodeRulesWider } from "./OpenCodePermissionEval
 import {
   makeOpenCodeTurnRules,
   openCodeAgentRules,
+  openCodeCommandRefusal,
   openCodeConfigPermission,
   openCodeNamesTasks,
   openCodeRuntimeEnvironment,
@@ -136,12 +137,41 @@ describe("OpenCode server config permission for Task children", () => {
   it("starts a server with the mode's permission in its config", () => {
     const rules = openCodePermissionRules(POLICIES.supervised);
     const started = openCodeRuntimeEnvironment(
-      { OPENCODE_CONFIG_CONTENT: JSON.stringify({ share: "disabled" }) },
+      { OPENCODE_CONFIG_CONTENT: JSON.stringify({ share: "disabled" }), HOME: "/home/u" },
       rules,
     );
     const content = JSON.parse(started.OPENCODE_CONFIG_CONTENT ?? "null");
     assert.equal(content.share, "disabled");
-    assert.deepEqual(content.permission, openCodeConfigPermission(rules)?.permission);
+    // Round 8, findings 2 and 4: OpenCode's tool-output folder is denied by
+    // its exact glob, so OpenCode does not append its own allow for it.
+    const toolOutput = "/home/u/.local/share/opencode/tool-output/*";
+    assert.deepEqual(
+      content.permission,
+      openCodeConfigPermission([
+        ...rules,
+        { permission: "external_directory", pattern: toolOutput, action: "deny" },
+      ])?.permission,
+    );
+    assert.equal(content.permission.external_directory[toolOutput], "deny");
+    const xdg = openCodeRuntimeEnvironment(
+      { OPENCODE_CONFIG_CONTENT: "{}", HOME: "/home/u", XDG_DATA_HOME: "/data" },
+      rules,
+    );
+    assert.equal(
+      JSON.parse(xdg.OPENCODE_CONFIG_CONTENT ?? "null").permission.external_directory[
+        "/data/opencode/tool-output/*"
+      ],
+      "deny",
+    );
+    // A mode that allows the folder needs no deny.
+    const full = openCodeRuntimeEnvironment(
+      { OPENCODE_CONFIG_CONTENT: "{}", HOME: "/home/u" },
+      openCodePermissionRules(POLICIES.fullAccess),
+    );
+    assert.deepEqual(JSON.parse(full.OPENCODE_CONFIG_CONTENT ?? "null").permission, {
+      "*": "allow",
+      todowrite: "deny",
+    });
     // JSONC it cannot edit stays as the user wrote it; the agents then show it.
     const jsonc = openCodeRuntimeEnvironment({ OPENCODE_CONFIG_CONTENT: "{ x: 1 }" }, rules);
     assert.equal(jsonc.OPENCODE_CONFIG_CONTENT, "{ x: 1 }");
@@ -197,9 +227,11 @@ describe("OpenCode agents a Task child runs as", () => {
     }),
   );
 
-  it.effect("keeps Task with OpenCode's own tool-output allow after the server's config", () =>
+  it.effect("denies Task when OpenCode's own tool-output allow ends the agents' rules", () =>
     Effect.gen(function* () {
-      // Live OpenCode 1.15.13 under the Supervised config: every agent ends so.
+      // Round 8, findings 2 and 4: a Task child runs on that allow, so it
+      // could read every session's truncated output without an ask. OpenCode
+      // appends it unless the config denies that exact folder.
       const toolOutput = {
         permission: "external_directory",
         pattern: "/home/u/.local/share/opencode/tool-output/*",
@@ -209,7 +241,23 @@ describe("OpenCode agents a Task child runs as", () => {
         Effect.succeed({ data: [agent("general", [...GENERAL_DEFAULTS, ...config, toolOutput])] }),
       );
       const rulesFor = makeOpenCodeTurnRules(openCodePermissionRules, read);
-      assert.deepEqual(rulesFor(POLICIES.supervised), supervised);
+      assert.deepEqual(rulesFor(POLICIES.supervised).at(-1), {
+        permission: "task",
+        pattern: "*",
+        action: "deny",
+      });
+      // The config's deny for that folder stops the append and keeps Task.
+      const denied = yield* openCodeAgentRules(
+        Effect.succeed({
+          data: [
+            agent("general", [...GENERAL_DEFAULTS, ...config, { ...toolOutput, action: "deny" }]),
+          ],
+        }),
+      );
+      assert.deepEqual(
+        makeOpenCodeTurnRules(openCodePermissionRules, denied)(POLICIES.supervised),
+        supervised,
+      );
       // Any other external_directory allow still counts.
       const other = yield* openCodeAgentRules(
         Effect.succeed({
@@ -275,6 +323,56 @@ describe("OpenCode agents a Task child runs as", () => {
       assert.isUndefined(yield* openCodeAgentRules(Effect.succeed({})));
       // No agent proves the children are kept within the turn's rules.
       assert.isUndefined(yield* openCodeAgentRules(Effect.succeed({ data: [] })));
+    }),
+  );
+});
+
+describe("OpenCode commands that run as a subtask", () => {
+  const TASK_DENY = { permission: "task", pattern: "*", action: "deny" } as const;
+  const denied = [...openCodePermissionRules(POLICIES.supervised), TASK_DENY];
+  const agents = Effect.succeed({
+    data: [
+      { name: "build", mode: "primary", permission: [], options: {} },
+      { name: "helper", mode: "subagent", permission: [], options: {} },
+    ] as ReadonlyArray<Agent>,
+  });
+  const refusal = (
+    command: { name: string; agent?: string; subtask?: boolean },
+    options: { agent?: string; rules?: PermissionRuleset; agents?: typeof agents } = {},
+  ) =>
+    openCodeCommandRefusal({
+      command,
+      agent: options.agent,
+      rules: options.rules ?? denied,
+      agents: options.agents ?? agents,
+    });
+
+  it.effect("refuses what OpenCode runs as a subtask where the turn denies Task", () =>
+    Effect.gen(function* () {
+      // OpenCode: (agent.mode === "subagent" && cmd.subtask !== false) || cmd.subtask === true
+      assert.include(yield* refusal({ name: "review", subtask: true }), "/review");
+      assert.include(yield* refusal({ name: "fix", agent: "helper" }), "/fix");
+      assert.include(yield* refusal({ name: "fix" }, { agent: "helper" }), "/fix");
+      // An agent list that cannot be read, or that lacks the agent, counts as a subagent.
+      assert.isDefined(
+        yield* refusal({ name: "fix", agent: "build" }, { agents: Effect.fail("502") as never }),
+      );
+      assert.isDefined(yield* refusal({ name: "fix", agent: "gone" }));
+    }),
+  );
+
+  it.effect("sends a command that runs inline, or any command where Task is allowed", () =>
+    Effect.gen(function* () {
+      assert.isUndefined(yield* refusal({ name: "init", subtask: false, agent: "helper" }));
+      assert.isUndefined(yield* refusal({ name: "fix", agent: "build" }));
+      // No agent named: OpenCode's default agent is never a subagent.
+      assert.isUndefined(yield* refusal({ name: "fix" }));
+      assert.isUndefined(
+        yield* refusal(
+          { name: "review", subtask: true },
+          { rules: openCodePermissionRules(POLICIES.supervised) },
+        ),
+      );
     }),
   );
 });

@@ -1,11 +1,21 @@
+import * as OS from "node:os";
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- a pure join for the config of a server this adapter spawns.
+import * as Path from "node:path";
+
 import type { Agent, OpencodeClient, PermissionRuleset } from "@opencode-ai/sdk/v2";
+import type { OrchestrationV2ProviderFailure } from "@specweave-studio/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import { resolveOpenCodeConfigContent, runOpenCodeSdk } from "../../provider/opencodeRuntime.ts";
 import type { ProviderAdapterV2RuntimePolicy } from "../ProviderAdapter.ts";
-import { fromLastCatchAll, openCodeRulesWider } from "./OpenCodePermissionEval.ts";
+import { makeProviderFailure } from "../ProviderFailure.ts";
+import {
+  fromLastCatchAll,
+  openCodeRuleAction,
+  openCodeRulesWider,
+} from "./OpenCodePermissionEval.ts";
 
 /**
  * Where OpenCode 1.15.13 takes a Task child's rules from. The task tool
@@ -121,17 +131,43 @@ export function withOpenCodeConfigPermission(
 }
 
 /**
+ * OpenCode's folder for truncated tool output, as `Truncate.GLOB`:
+ * `<xdg data>/opencode/tool-output/*`. It holds every session's output on the
+ * machine, and OpenCode appends an allow for it as every agent's last rule.
+ */
+export const openCodeToolOutputGlob = (environment: NodeJS.ProcessEnv) =>
+  Path.join(
+    environment.XDG_DATA_HOME ||
+      Path.join(
+        (process.platform === "win32" ? environment.USERPROFILE : environment.HOME) || OS.homedir(),
+        ".local",
+        "share",
+      ),
+    "opencode",
+    "tool-output",
+    "*",
+  );
+
+/**
  * The environment for a server the adapter starts for one thread mode: its
  * config carries the mode's rules, unchanged when they or the user's config
  * content cannot be written. A mode change restarts the runtime, so the
  * config follows the thread's mode. Whether it holds is read back from the
- * server's agents (`openCodeAgentRules`).
+ * server's agents (`openCodeAgentRules`). A mode that does not allow
+ * OpenCode's tool-output folder denies it by its exact glob, the one rule
+ * that stops OpenCode appending its allow (`agent/agent.ts`); a Task child
+ * would otherwise run on that allow.
  */
 export function openCodeRuntimeEnvironment(
   environment: NodeJS.ProcessEnv,
   rules: PermissionRuleset,
 ): NodeJS.ProcessEnv {
-  const config = openCodeConfigPermission(rules);
+  const toolOutput = openCodeToolOutputGlob(environment);
+  const config = openCodeConfigPermission(
+    openCodeRuleAction(rules, "external_directory", toolOutput) === "allow"
+      ? rules
+      : [...rules, { permission: "external_directory", pattern: toolOutput, action: "deny" }],
+  );
   const content =
     config === undefined
       ? undefined
@@ -139,33 +175,14 @@ export function openCodeRuntimeEnvironment(
   return content === undefined ? environment : { ...environment, OPENCODE_CONFIG_CONTENT: content };
 }
 
-// OpenCode appends an allow for its own truncated tool output as the last
-// rule of every agent, after user and agent config (`agent/agent.ts`,
-// Truncate.GLOB, `<data>/opencode/tool-output/*`).
-const isToolOutputAllow = (rule: Rule | undefined): rule is Rule =>
-  rule !== undefined &&
-  rule.permission === "external_directory" &&
-  rule.action === "allow" &&
-  /[\\/]opencode[\\/]tool-output[\\/]\*$/.test(rule.pattern);
-
-/** OpenCode's own tool-output allow: the same last rule on every agent, or undefined. */
-const appendedToolOutput = (agents: ReadonlyArray<Agent>) => {
-  const last = agents.map((agent) => agent.permission.at(-1));
-  const first = last[0];
-  return isToolOutputAllow(first) &&
-    last.every((rule) => rule !== undefined && sameRule(rule, first))
-    ? first
-    : undefined;
-};
-
 /**
  * The rules a Task child can run under, one set per agent the server
  * reports: the agent's rules from its last catch-all on, then the reset's
- * `task` deny. OpenCode's allow for its own tool-output folder, the same
- * last rule on every agent, is left out, so it does not deny Task in every
- * mode. Undefined when the list fails or is empty, or an agent names a
- * `task` rule: OpenCode then keeps the child's stored rules, which may be
- * another thread's or another mode's.
+ * `task` deny. OpenCode's own tool-output allow counts like any other rule:
+ * a server whose config does not deny that folder runs its children with it.
+ * Undefined when the list fails or is empty, or an agent names a `task`
+ * rule: OpenCode then keeps the child's stored rules, which may be another
+ * thread's or another mode's.
  */
 export const openCodeAgentRules = <E>(
   agents: Effect.Effect<{ readonly data?: ReadonlyArray<Agent> | undefined }, E>,
@@ -179,11 +196,8 @@ export const openCodeAgentRules = <E>(
         data.some((agent) => agent.permission.some((rule) => rule.permission === "task"))
       )
         return undefined;
-      const toolOutput = appendedToolOutput(data);
       return data.map((agent): PermissionRuleset => [
-        ...fromLastCatchAll(
-          toolOutput === undefined ? agent.permission : agent.permission.slice(0, -1),
-        ),
+        ...fromLastCatchAll(agent.permission),
         OPENCODE_TASK_DENY,
       ]);
     }),
@@ -233,6 +247,67 @@ export const openCodeServerTurnRules = (
         );
     return makeOpenCodeTurnRules(base, agents);
   });
+
+type OpenCodeCommand = {
+  readonly name: string;
+  readonly agent?: string | undefined;
+  readonly subtask?: boolean | undefined;
+};
+
+/**
+ * Why a command is not sent, or undefined. OpenCode runs a command as a
+ * subtask when it says `subtask: true`, or when its agent is a subagent and it
+ * does not say `subtask: false` (`session/prompt.ts` `command`). That subtask's
+ * TaskTool skips the `task` check (`bypassAgentCheck`) and its child runs on
+ * the agent's rules, so where the turn denies Task (a child could run wider
+ * than the turn) the command would run past the thread's mode. An agent list
+ * that cannot be read counts as naming a subagent.
+ */
+export const openCodeCommandRefusal = <E>(input: {
+  readonly command: OpenCodeCommand;
+  /** The agent the turn names; OpenCode's default agent is never a subagent. */
+  readonly agent: string | undefined;
+  readonly rules: PermissionRuleset;
+  readonly agents: Effect.Effect<{ readonly data?: ReadonlyArray<Agent> | undefined }, E>;
+}): Effect.Effect<string | undefined> =>
+  Effect.gen(function* () {
+    const { command } = input;
+    if (command.subtask === false) return undefined;
+    const name = command.agent ?? input.agent;
+    const action = openCodeRuleAction(input.rules, "task", name ?? "*");
+    if (action === "allow" || action === "ask") return undefined;
+    if (command.subtask !== true) {
+      if (name === undefined) return undefined;
+      const agents = yield* input.agents.pipe(
+        Effect.timeout("10 seconds"),
+        Effect.map(({ data }) => data),
+        Effect.catchCause(() => Effect.succeed(undefined)),
+      );
+      const agent = agents?.find((entry) => entry.name === name);
+      if (agent !== undefined && agent.mode !== "subagent") return undefined;
+    }
+    return `OpenCode runs /${command.name} as a subtask that skips its Task check, and on this server that subtask could do more than this thread's mode allows, so it was not sent. Use Full access to run it, or ask for the same work in a message.`;
+  });
+
+/** The turn failure for a command `openCodeCommandRefusal` refuses, read from the server's agents. */
+export const openCodeCommandFailure = (
+  client: OpencodeClient,
+  command: OpenCodeCommand,
+  agent: string | undefined,
+  rules: PermissionRuleset,
+): Effect.Effect<OrchestrationV2ProviderFailure | undefined> =>
+  openCodeCommandRefusal({
+    command,
+    agent,
+    rules,
+    agents: runOpenCodeSdk("app.agents", (signal) => client.app.agents(undefined, { signal })),
+  }).pipe(
+    Effect.map((message) =>
+      message === undefined
+        ? undefined
+        : makeProviderFailure({ message, class: "permission_error" }),
+    ),
+  );
 
 /** Whether a session's messages hold a task tool call, whose output names a session task_id resumes. */
 export const openCodeNamesTasks = (
