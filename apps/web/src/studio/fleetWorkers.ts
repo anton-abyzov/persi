@@ -122,7 +122,11 @@ export function fleetWorkersView(
     case "allowed":
     case "expiring": {
       const until = workers.expiresAt ? ` until ${formatDate(workers.expiresAt)}` : "";
-      const renewal = workers.renewable ? "Renews on its own." : "Allow again before it lapses.";
+      const renewal = !workers.renewable
+        ? "Allow again before it lapses."
+        : workers.status === "expiring"
+          ? "Automatic renewal failed. Persi will retry."
+          : "Renews on its own.";
       return {
         summary: `${workers.status === "expiring" ? "Expiring" : "Allowed"}: ${accessLabel(workers.access)}${until}. ${renewal}`,
         problem,

@@ -360,6 +360,8 @@ describe("removalStands", () => {
 describe("heldGrantCounts: the caller's half of an own grant (1448 D-13)", () => {
   it("counts a grant held through this machine's management pairing there", () => {
     expect(heldGrantCounts({ status: "allowed", renewable: true })).toBe(true);
+    // A renewal warning does not invalidate the existing management pairing.
+    expect(heldGrantCounts({ status: "expiring", renewable: true }, false)).toBe(true);
     // Renewed on the next call through the same pairing.
     expect(heldGrantCounts({ status: "expired", renewable: true })).toBe(true);
   });
