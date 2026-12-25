@@ -837,6 +837,19 @@ export const make = Effect.fn("effect-acp/AcpClient.make")(function* (
   let negotiatedProtocolGeneration: 1 | 2 | undefined;
   // What this client told the agent it can answer, once it has initialized.
   let advertisedCapabilities: AcpSchema.ClientCapabilities | undefined;
+  // A form or URL elicitation this client never offered, by any of its
+  // methods and before initialize offers anything, is refused as invalid params.
+  const offeredElicitation = <R extends AcpSchema.CreateElicitationRequest>(
+    request: R,
+  ): Effect.Effect<R, AcpSchemaV2.Error> =>
+    (request.mode !== "form" && request.mode !== "url") ||
+    advertisedCapabilities?.elicitation?.[request.mode] != null
+      ? Effect.succeed(request)
+      : Effect.fail(
+          AcpError.AcpRequestError.invalidParams(
+            `This client did not offer '${request.mode}' elicitation.`,
+          ).toProtocolError(),
+        );
 
   const runNotificationHandlers = <A>(
     registration: BufferedNotificationHandler<A>,
@@ -993,24 +1006,30 @@ export const make = Effect.fn("effect-acp/AcpClient.make")(function* (
           requestContext(requestId, CLIENT_METHODS.session_request_permission),
         ),
       [AcpRpcs.V1_CLIENT_METHODS.session_elicitation]: (payload, { requestId }) =>
-        runHandler(
-          coreHandlers.elicitation,
-          payload,
-          AcpRpcs.V1_CLIENT_METHODS.session_elicitation,
-          requestContext(requestId, AcpRpcs.V1_CLIENT_METHODS.session_elicitation),
-        ).pipe(
+        offeredElicitation(payload).pipe(
+          Effect.flatMap((request) =>
+            runHandler(
+              coreHandlers.elicitation,
+              request,
+              AcpRpcs.V1_CLIENT_METHODS.session_elicitation,
+              requestContext(requestId, AcpRpcs.V1_CLIENT_METHODS.session_elicitation),
+            ),
+          ),
           Effect.map(({ _meta, ...action }) => ({
             action,
             ...(_meta === undefined ? {} : { _meta }),
           })),
         ),
       [AcpRpcs.V1_CLIENT_METHODS.unstable_session_elicitation]: (payload, { requestId }) =>
-        runHandler(
-          coreHandlers.elicitation,
-          payload,
-          AcpRpcs.V1_CLIENT_METHODS.unstable_session_elicitation,
-          requestContext(requestId, AcpRpcs.V1_CLIENT_METHODS.unstable_session_elicitation),
-        ).pipe(
+        offeredElicitation(payload).pipe(
+          Effect.flatMap((request) =>
+            runHandler(
+              coreHandlers.elicitation,
+              request,
+              AcpRpcs.V1_CLIENT_METHODS.unstable_session_elicitation,
+              requestContext(requestId, AcpRpcs.V1_CLIENT_METHODS.unstable_session_elicitation),
+            ),
+          ),
           Effect.map(({ _meta, ...action }) => ({
             action,
             ...(_meta === undefined ? {} : { _meta }),
@@ -1024,16 +1043,7 @@ export const make = Effect.fn("effect-acp/AcpClient.make")(function* (
               cause,
             ).toProtocolError(),
           ),
-          Effect.filterOrFail(
-            (request) =>
-              advertisedCapabilities === undefined ||
-              (request.mode !== "form" && request.mode !== "url") ||
-              advertisedCapabilities.elicitation?.[request.mode] != null,
-            (request) =>
-              AcpError.AcpRequestError.invalidParams(
-                `This client did not offer '${request.mode}' elicitation.`,
-              ).toProtocolError(),
-          ),
+          Effect.flatMap(offeredElicitation),
           Effect.flatMap((request) =>
             runHandler(
               coreHandlers.elicitation,
