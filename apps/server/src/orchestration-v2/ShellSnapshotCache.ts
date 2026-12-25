@@ -67,20 +67,31 @@ export interface ShellSnapshotReadCounts {
   readonly refreshed: number;
 }
 
-interface Entry {
+/** The writes counted at one moment: a read's start, or a caller's arrival. */
+interface WriteCounts {
   readonly generation: number;
-  /** Write transactions finished when the read started (see `committed`). */
+  /** Write transactions finished by then (see `committed`). */
   readonly commits: number;
+}
+
+/** Both counts only grow, so a read this holds for shows every write in `counts`. */
+const shows = (read: WriteCounts, counts: WriteCounts) =>
+  read.generation >= counts.generation && read.commits >= counts.commits;
+
+interface ReadStart extends WriteCounts {
+  /** Numbers the reads as they start: reads can finish in another order. */
+  readonly order: number;
+}
+
+interface Entry extends ReadStart {
   readonly readAtMs: number;
   /** When the full read this snapshot was refreshed from (or itself) started. */
   readonly fullReadAtMs: number;
   readonly snapshot: OrchestrationV2ThreadShellSnapshot;
 }
 
-/** A read still running, with the writes counted when it started, as in `Entry`. */
-interface Flight<E> {
-  readonly generation: number;
-  readonly commits: number;
+/** A read still running. */
+interface Flight<E> extends ReadStart {
   readonly result: Deferred.Deferred<OrchestrationV2ThreadShellSnapshot, E>;
 }
 
@@ -132,7 +143,9 @@ const unsettledView = (snapshot: OrchestrationV2ThreadShellSnapshot) => {
  * then reused only within the caller's age too. Past that age, `refresh` (when given)
  * brings the previous snapshot up to date instead of reading every thread
  * again; exact reads always read in full. A caller that accepts no age never
- * takes the answer of a read that started before the latest write.
+ * takes the answer of a read that started before a write it must see. Writes
+ * that land after it asked do not make it wait again, so on a busy server it
+ * waits for one running read at most before a read that answers it starts.
  */
 export const make = <E>(
   read: (options: ShellSnapshotReadOptions) => Effect.Effect<OrchestrationV2ThreadShellSnapshot, E>,
@@ -142,6 +155,7 @@ export const make = <E>(
     let generation = 0;
     let commits = 0;
     let lastReset = 0;
+    let readsStarted = 0;
     let fullReads = 0;
     let refreshedReads = 0;
     const entries = new Map<string, Entry>();
@@ -151,6 +165,8 @@ export const make = <E>(
       ...(options?.location === undefined ? {} : { location: options.location }),
       ...(options?.unsettledOnly === undefined ? {} : { unsettledOnly: options.unsettledOnly }),
     });
+
+    const startRead = (): ReadStart => ({ generation, commits, order: ++readsStarted });
 
     // The generation is taken before the read starts, so a write that lands
     // while it runs marks the result as possibly older than the database.
@@ -196,8 +212,7 @@ export const make = <E>(
     const readAndStore = (
       key: string,
       options: ShellSnapshotReadOptions,
-      startedGeneration: number,
-      startedCommits: number,
+      started: ReadStart,
       base?: Entry,
     ) =>
       Effect.gen(function* () {
@@ -205,16 +220,17 @@ export const make = <E>(
         const { snapshot, full } = yield* refreshOrRead(
           options,
           base,
-          startedGeneration,
+          started.generation,
           startedAtMs,
         );
         // A pre-purge read may finish after a new, post-purge read.
-        if (startedGeneration < lastReset) return snapshot;
+        if (started.generation < lastReset) return snapshot;
         const previous = entries.get(key);
-        if (previous === undefined || previous.readAtMs <= startedAtMs) {
+        if (previous === undefined || previous.order < started.order) {
           entries.set(key, {
-            generation: startedGeneration,
-            commits: startedCommits,
+            generation: started.generation,
+            commits: started.commits,
+            order: started.order,
             readAtMs: startedAtMs,
             fullReadAtMs: full || base === undefined ? startedAtMs : base.fullReadAtMs,
             snapshot,
@@ -223,10 +239,12 @@ export const make = <E>(
         return snapshot;
       });
 
+    // `asked` holds the writes counted when the caller asked, kept across retries.
     const sharedRead = (
       key: string,
       readOptions: ShellSnapshotReadOptions,
       maxAgeMs: number,
+      asked: WriteCounts,
     ): Effect.Effect<OrchestrationV2ThreadShellSnapshot, E> =>
       Effect.gen(function* () {
         const nowMs = yield* Clock.currentTimeMillis;
@@ -244,23 +262,19 @@ export const make = <E>(
                 if (
                   ageMs >= 0 &&
                   (ageMs < maxAgeMs ||
-                    (entry.generation === generation &&
-                      entry.commits === commits &&
-                      ageMs < UNCHANGED_SHELL_SNAPSHOT_MAX_AGE_MS))
+                    (shows(entry, asked) && ageMs < UNCHANGED_SHELL_SNAPSHOT_MAX_AGE_MS))
                 ) {
                   return { _tag: "Cached", snapshot: entry.snapshot };
                 }
               }
               const running = flights.get(key);
               if (running !== undefined) {
-                const showsEveryWrite =
-                  running.generation === generation && running.commits === commits;
                 return {
-                  _tag: maxAgeMs > 0 || showsEveryWrite ? "Join" : "ReadAfter",
+                  _tag: maxAgeMs > 0 || shows(running, asked) ? "Join" : "ReadAfter",
                   flight: running,
                 };
               }
-              const flight: Flight<E> = { generation, commits, result: Deferred.makeUnsafe() };
+              const flight: Flight<E> = { ...startRead(), result: Deferred.makeUnsafe() };
               flights.set(key, flight);
               return { _tag: "Lead", flight, base: entry };
             });
@@ -268,30 +282,14 @@ export const make = <E>(
               case "Cached":
                 return decision.snapshot;
               case "Join":
-                // A read cut short by its own caller's interruption says nothing
-                // about the database; read again rather than pass the interrupt on.
-                return yield* restore(
-                  Deferred.await(decision.flight.result).pipe(
-                    Effect.catchCause((cause) =>
-                      Cause.hasInterruptsOnly(cause)
-                        ? fullRead(readOptions)
-                        : Effect.failCause(cause),
-                    ),
-                  ),
-                );
+                return yield* restore(Deferred.await(decision.flight.result));
               case "ReadAfter":
                 // Its snapshot is the base this caller brings up to date.
                 yield* restore(Effect.exit(Deferred.await(decision.flight.result)));
-                return yield* restore(sharedRead(key, readOptions, maxAgeMs));
+                return yield* restore(sharedRead(key, readOptions, maxAgeMs, asked));
               case "Lead":
                 return yield* restore(
-                  readAndStore(
-                    key,
-                    readOptions,
-                    decision.flight.generation,
-                    decision.flight.commits,
-                    decision.base,
-                  ),
+                  readAndStore(key, readOptions, decision.flight, decision.base),
                 ).pipe(
                   Effect.onExit((exit) =>
                     Effect.suspend(() => {
@@ -312,7 +310,7 @@ export const make = <E>(
         const maxAgeMs = options?.maxAgeMs;
         if (maxAgeMs === undefined) {
           // An exact read still refreshes the shared copy for the sweeps.
-          return yield* readAndStore(keyOf(options), readOptionsOf(options), generation, commits);
+          return yield* readAndStore(keyOf(options), readOptionsOf(options), startRead());
         }
         const readOptions = options?.location === undefined ? {} : { location: options.location };
         const key = keyOf(readOptions);
@@ -320,7 +318,17 @@ export const make = <E>(
           options?.unsettledOnly === true
             ? unsettledView
             : (snapshot: OrchestrationV2ThreadShellSnapshot) => snapshot;
-        return yield* sharedRead(key, readOptions, maxAgeMs).pipe(Effect.map(view));
+        const shared = sharedRead(key, readOptions, maxAgeMs, { generation, commits });
+        // A read cut short by its own caller's interruption says nothing about
+        // the database, so share the next one. After a second cut read alone, or
+        // callers that keep giving up could hold this one.
+        return yield* shared.pipe(
+          Effect.catchCauseIf(Cause.hasInterruptsOnly, () => shared),
+          Effect.catchCauseIf(Cause.hasInterruptsOnly, () =>
+            readAndStore(key, readOptions, startRead(), entries.get(key)),
+          ),
+          Effect.map(view),
+        );
       });
 
     const invalidate = Effect.sync(() => {
