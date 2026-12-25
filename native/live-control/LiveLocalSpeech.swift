@@ -154,8 +154,8 @@ final class LocalSpeechBackend: LoadedSpeechBackend {
   /// On a busy Mac a final can wait for the decode before it and take seconds itself: it comes
   /// late, not never. Each decode gets this long, counted from the end of the one before it.
   let finalLimit = 7.5
-  /// Four decodes of over 3 s fit, as for two quick commands on a very busy Mac.
-  let finalBound = 15.0
+  /// The slowest load measured, 12.8 s at a load average of 130 on 18 cores, and two slow decodes fit.
+  let finalBound = 20.0
   #if LIVE_SPEECH_FIXTURE
   /// The least seconds a decode takes, to stand in for a busy Mac.
   static var fixtureDelay = 0.0
@@ -207,10 +207,11 @@ final class LocalSpeechBackend: LoadedSpeechBackend {
     return took > 1
   }
 
+  /// A load counts as work all along: words spoken during it are decoded once it ends.
   var answeredAt: Double? {
     lock.lock()
     defer { lock.unlock() }
-    return answered
+    return current == .loading ? ProcessInfo.processInfo.systemUptime : answered
   }
 
   fileprivate func owe(_ change: Int) {
