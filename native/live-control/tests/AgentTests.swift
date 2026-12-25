@@ -2164,6 +2164,10 @@ struct AgentTests {
            "no window anywhere, or no known order: Finder")
     expect(AgentYieldRules.target(recent: [4], windowOrder: [1], candidates: apps, finder: 9, shared: [4],
                                   elsewhere: [4]) == nil, "with one app shared, never a trip to another Space")
+    expect(AgentYieldRules.target(recent: [4, 3], windowOrder: [1], candidates: apps, finder: 9, elsewhere: [3, 4],
+                                  excluded: [4]) == 3
+      && AgentYieldRules.target(recent: [4, 3], windowOrder: [4, 3], candidates: apps, finder: 9, excluded: [4]) == 3,
+           "a background holder of secure input, or an app whose window did not come, is passed over")
     expect(!AgentYieldRules.substantial(CGSize(width: 64, height: 64))
       && !AgentYieldRules.substantial(CGSize(width: 500, height: 500))
       && AgentYieldRules.substantial(CGSize(width: 1116, height: 458)), "placeholder windows are no reason to go there")
@@ -2173,7 +2177,7 @@ struct AgentTests {
     expect(AgentYieldRules.arrival(alive: true, shownAt: nil, now: 10, until: 11) == .wait
       && AgentYieldRules.arrival(alive: true, shownAt: 10, now: 10.5, until: 11) == .wait
       && AgentYieldRules.arrival(alive: true, shownAt: 10.5, now: 11.21, until: 11) == .finish(true)
-      && AgentYieldRules.arrival(alive: true, shownAt: nil, now: 11, until: 11) == .finish(true)
+      && AgentYieldRules.arrival(alive: true, shownAt: nil, now: 11, until: 11) == .finish(false)
       && AgentYieldRules.arrival(alive: false, shownAt: 10, now: 12, until: 11) == .finish(false),
            "the look waits for the Space to stop sliding, never for a window that does not come")
     func windowless(shared: Bool = false, _ sampled: Int?, _ shows: Bool, _ since: Double?, last: Bool = false) -> Bool {

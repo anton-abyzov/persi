@@ -1088,7 +1088,8 @@ enum AgentAppOrder {
     process.standardOutput = output
     process.standardError = FileHandle.nullDevice
     guard (try? process.run()) != nil else { return "" }
-    let limit = DispatchWorkItem { if process.isRunning { process.terminate() } }
+    // Killed, not asked: a tool that ignores a request to end would hold this thread for good.
+    let limit = DispatchWorkItem { if process.isRunning { kill(process.processIdentifier, SIGKILL) } }
     DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 1, execute: limit)
     let data = output.fileHandleForReading.readDataToEndOfFile()
     process.waitUntilExit()
@@ -1136,10 +1137,12 @@ enum AgentYieldRules {
   /// full screen Space, the most recently used app with a window `elsewhere`: bringing it forward
   /// shows its Space. Else Finder.
   static func target(recent: [pid_t], windowOrder: [pid_t], candidates: [pid_t: Candidate], finder: pid_t?,
-                     shared: Set<pid_t>? = nil, elsewhere: Set<pid_t> = []) -> pid_t? {
+                     shared: Set<pid_t>? = nil, elsewhere: Set<pid_t> = [], excluded: Set<pid_t> = []) -> pid_t? {
     let onScreen = Set(windowOrder)
+    // `excluded`: apps no picture may show now, a background holder of secure input among them, and
+    // apps that already failed to come for this look.
     let ordinary = { (pid: pid_t) -> Bool in
-      guard shared?.contains(pid) != false, let c = candidates[pid] else { return false }
+      guard !excluded.contains(pid), shared?.contains(pid) != false, let c = candidates[pid] else { return false }
       return !c.host && c.regular && !c.protected && !AgentPolicy.isDenied(c.bundle)
     }
     let shown = { (pid: pid_t) -> Bool in onScreen.contains(pid) && ordinary(pid) }
@@ -1149,17 +1152,21 @@ enum AgentYieldRules {
   }
 
   /// One check for the windows of an app that was on another Space. `shownAt`: when its first window
-  /// was on screen. The Space slides in for a moment after that, and a picture taken then is off.
+  /// was on screen, nil while none is. The Space slides in for a moment after that, and a picture taken then is off.
   /// `switchedAt`: when macOS said the Space changed, which it does as the slide ends (measured:
   /// listed at 125 ms, last large change at 360 ms, said at 381 ms). Without it a fixed wait.
   static func arrival(alive: Bool, shownAt: Double?, switchedAt: Double? = nil, now: Double, until: Double) -> Step {
     guard alive else { return .finish(false) }
     if let shownAt { return switchedAt != nil || now - shownAt >= arrivalSettle ? .finish(true) : .wait }
-    // No window came: macOS may be set not to switch Spaces. The look then says what is there.
-    return now >= until ? .finish(true) : .wait
+    // No window came: it is minimized, or macOS is set not to switch Spaces. Try the next app.
+    return now >= until ? .finish(false) : .wait
   }
 
-  static let arrivalWait = 1.2
+  static let arrivalWait = 0.6
+  /// Seconds after the request in which another app may still be tried.
+  static let nextTargetWithin = 1.6
+  /// The longest a first look waits for the order of use read at the start.
+  static let orderWait = 0.4
   static let arrivalSettle = 0.7
 
   /// Whether a window that is not on this Space is one a person would know: not the small or 500 by

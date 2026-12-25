@@ -3497,6 +3497,8 @@ final class AgentController {
   private var utteranceEnds: [Int: String] = [:]
   /// Apps the person brought forward, newest first: where `observe` yields to when Persi is in front.
   private var recentApps = AgentRecentApps()
+  /// The order of use from before this helper started was read, or could not be.
+  private var orderKnown = false
   /// When macOS last said the person's Space changed.
   private var spaceChangedAt: TimeInterval?
   /// One question, local to this helper. A change of foreground process invalidates it,
@@ -3804,7 +3806,12 @@ final class AgentController {
     }
     DispatchQueue.global(qos: .userInitiated).async { [weak self] in
       let order = AgentAppOrder.read()
-      DispatchQueue.main.async { MainActor.assumeIsolated { self?.recentApps.seed(order) } }
+      DispatchQueue.main.async {
+        MainActor.assumeIsolated {
+          self?.recentApps.seed(order)
+          self?.orderKnown = true
+        }
+      }
     }
     channel.startReading()
     #if PERSI_HARNESS_TYPED
@@ -5240,7 +5247,7 @@ final class AgentController {
       pending[id] = Pending(op: "observe") { [weak self] in self?.fail(id, "observe", "stopped") }
       capture.flush()
       let from = yieldName(front)
-      yieldFront(alive: { [weak self] in self.map { $0.phase == .running && $0.pending[id] != nil } ?? false }) {
+      yieldFront(started: started, alive: { [weak self] in self.map { $0.phase == .running && $0.pending[id] != nil } ?? false }) {
         [weak self] ok in
         guard let self, self.phase == .running, self.pending[id] != nil else { return }
         if !ok || self.withheldReason() != nil {
@@ -5270,14 +5277,27 @@ final class AgentController {
 
   /// Brings the most recently used ordinary app forward and waits up to 1.5 s for it to be in front.
   /// `alive` false (Stop, a cancel, a takeover) ends it at once, so nothing is activated late.
-  private func yieldFront(alive: @escaping () -> Bool, _ completion: @escaping (Bool) -> Void) {
+  /// `failed`: apps on another Space whose window did not come for this look.
+  private func yieldFront(started: TimeInterval, failed: Set<pid_t> = [], alive: @escaping () -> Bool,
+                          _ completion: @escaping (Bool) -> Void) {
+    guard alive() else { return completion(false) }
+    // The order of use is read as the helper starts; the first look never outruns it.
+    if !orderKnown, now - started < AgentYieldRules.orderWait {
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { [weak self] in
+        guard let self else { return }
+        self.yieldFront(started: started, failed: failed, alive: alive, completion)
+      }
+      return
+    }
     let windowOrder = AgentYieldRules.windowOrder()
     let elsewhere = AgentYieldRules.elsewhere()
+    let exclusions = capture.exclusionsNow()
     guard let target = AgentYieldRules.target(recent: recentApps.pids, windowOrder: windowOrder,
                                               candidates: AgentYieldRules.candidates(),
                                               finder: NSRunningApplication.runningApplications(
                                                 withBundleIdentifier: "com.apple.finder").first?.processIdentifier,
-                                              shared: capture.exclusionsNow().shared, elsewhere: elsewhere),
+                                              shared: exclusions.shared, elsewhere: elsewhere,
+                                              excluded: exclusions.pids.union(failed)),
           let app = NSRunningApplication(processIdentifier: target), !app.isTerminated,
           share?.admits(app) != false else {
       completion(false)
@@ -5294,7 +5314,13 @@ final class AgentController {
                                   reopened: reopened) {
       case .finish(let ok):
         guard ok, elsewhere.contains(target), !windowOrder.contains(target) else { return completion(ok) }
-        return self.awaitWindows(of: target, alive: alive, completion)
+        return self.awaitWindows(of: target, alive: alive) { arrived in
+          guard alive() else { return completion(false) }
+          if arrived { return completion(true) }
+          // Still in front with no window here. Another app may have one; else say what is there.
+          guard self.now - started < AgentYieldRules.nextTargetWithin else { return completion(true) }
+          self.yieldFront(started: started, failed: failed.union([target]), alive: alive, completion)
+        }
       case .reopen:
         // A background helper may not be allowed to activate another app: ask Launch Services,
         // which brings a running app forward the way the Dock does.
@@ -5319,10 +5345,15 @@ final class AgentController {
     // Asked for a moment ago: a change macOS reports from here on is this one.
     let before = spaceChangedAt
     func check() {
-      if shownAt == nil, AgentYieldRules.windowOrder().contains(target) { shownAt = now }
+      // Counted from its latest arrival: a window that went away again is not there.
+      if AgentYieldRules.windowOrder().contains(target) { shownAt = shownAt ?? now } else { shownAt = nil }
       if case .finish(let ok) = AgentYieldRules.arrival(alive: alive(), shownAt: shownAt,
                                                               switchedAt: spaceChangedAt == before ? nil : spaceChangedAt,
                                                               now: now, until: until) {
+        #if PERSI_FIXTURE_DIAGNOSTICS
+        fputs("arrival \(ok) after \(Int((now - until + AgentYieldRules.arrivalWait) * 1000)) ms, "
+          + "said \(spaceChangedAt != before)\n", stderr)
+        #endif
         if ok { capture.invalidate() }
         return completion(ok)
       }
@@ -5370,6 +5401,9 @@ final class AgentController {
     let acts = known ?? (input.inFlight > 0 || pending.values.contains(where: { $0.op == "act" }) ? -1 : actsPosted)
     let retry: (String) -> Void = { [weak self] why in
       guard let self, self.pending[id] != nil else { return }
+      #if PERSI_FIXTURE_DIAGNOSTICS
+      fputs("miss \(why) left \(Int((deadline - self.now) * 1000)) ms\n", stderr)
+      #endif
       guard AgentObserveRetry.again(now: self.now, deadline: deadline) else {
         #if PERSI_FIXTURE_DIAGNOSTICS
         fputs("No frame: \(why).\n", stderr)
@@ -5417,6 +5451,7 @@ final class AgentController {
     // app no filter includes (Persi, a protected app) misses on every rebuild: answer at once,
     // with its reason, and let the stream go as every other withheld answer does. An app with
     // nothing on screen is missing from every filter too, and the picture is complete without it.
+    var windowless = false
     if !capture.includes(front.processIdentifier) {
       let excluded = LiveCapture.frontWithheld(front, wanted: capture.exclusions)
       if AgentObserveRetry.permanent(frontExcluded: excluded != nil, reason: "front_not_included") {
@@ -5430,6 +5465,7 @@ final class AgentController {
                                          lastTry: !AgentObserveRetry.again(now: now, deadline: deadline)) else {
         return retry("front_not_captured")
       }
+      windowless = true
     }
     let pid = front.processIdentifier
     let bundle = front.bundleIdentifier ?? ""
@@ -5458,6 +5494,9 @@ final class AgentController {
               self.observeDisplay()?.displayID == map.displayID else {
           return retry("changed_while_encoding")
         }
+        // A picture without the front app is true only while that app still shows nothing: a panel
+        // on any layer may have opened during the read.
+        guard !windowless || !AgentYieldRules.shows(pid) else { return retry("front_not_captured") }
         guard let jpeg else {
           self.fail(id, "observe", "too_large")
           return

@@ -581,7 +581,8 @@ export interface TimingRow extends ClockRow {
   readonly noAction?: NoAction;
   /** Why the helper gave no picture, when that ended the request. */
   readonly withheld?: WithheldReason;
-  /** Request row: what each look without a picture missed, in order, looks that recovered included. */
+  /** Request row: what each look without a picture missed, in order, looks that
+   * recovered and looks before a step included. Codes only. */
   readonly noFrame?: readonly string[];
   /** Utterances after a pause that finished this request's sentence. */
   readonly joined?: number;
@@ -648,7 +649,7 @@ export const LOG_MAX_CHECKS = 12;
 /** The most refusal codes one request row keeps. */
 export const LOG_MAX_REFUSALS = 12;
 /** The most looks without a picture one request row names. */
-const LOG_MAX_NO_FRAME = 4;
+const LOG_MAX_NO_FRAME = 8;
 
 export type NoAction = "talked" | "pointed" | "nothing";
 
@@ -1713,6 +1714,9 @@ export function decideLine(
 }
 
 /** Why a request ended, from its outcome, when nothing more precise was recorded. */
+/** Screen states a look may name. Never one that tells which app was in front (`denied_app`). */
+const MISSED_STATES: ReadonlySet<string> = new Set(["no_display", "secure_input", "locked"]);
+
 /** Why a look brought no picture, as a code: a helper that says no cause, or never answered, too. */
 function missedPicture(
   reply:
@@ -1724,8 +1728,10 @@ function missedPicture(
   if (!reply) return "no_answer";
   if ("error" in reply)
     return reply.error === "stopped" || reply.error === "cancelled" ? undefined : reply.error;
-  if (!("withheld" in reply) || reply.withheld !== "no_frame") return undefined;
-  return "cause" in reply && reply.cause ? reply.cause : "unknown";
+  if (!("withheld" in reply)) return undefined;
+  if (reply.withheld === "no_frame")
+    return "cause" in reply && reply.cause ? reply.cause : "unknown";
+  return MISSED_STATES.has(reply.withheld) ? reply.withheld : undefined;
 }
 
 function endReason(outcome: ActionOutcome, task: { readonly withheld?: unknown }): EndReason {
@@ -3048,6 +3054,7 @@ export class LiveAgentLoop {
                 const look = await this.#deps.helper
                   .request({ op: "observe", elements: false })
                   .catch(() => null);
+                this.#missed(task, look);
                 if (!look || this.#stale(gen) || task.finished) return null;
                 if ("error" in look || "withheld" in look) return null;
                 if (!this.#inScope(look.app.bundleId)) return null;
@@ -4967,9 +4974,14 @@ export class LiveAgentLoop {
     const doneAt = this.#deps.now();
     this.#stamp(task, "observeReply", doneAt);
     task.lookMs = { grant: Math.round(lookAt - grantAt), look: Math.round(doneAt - lookAt) };
-    const missed = missedPicture(reply);
-    if (missed && task.noFrame.length < LOG_MAX_NO_FRAME) task.noFrame.push(missed);
+    this.#missed(task, reply);
     return this.#stale(gen) ? ("lost" as const) : reply;
+  }
+
+  /** Every look of a request reports here, so the timings file names each picture that was missed. */
+  #missed(task: Task, reply: object | null): void {
+    const code = missedPicture(reply);
+    if (code && task.noFrame.length < LOG_MAX_NO_FRAME) task.noFrame.push(code);
   }
 
   #stamp(task: Task, stage: keyof DispatchOffsets, at = this.#deps.now()): void {
@@ -6157,6 +6169,7 @@ export class LiveAgentLoop {
     const reply = await this.#deps.helper
       .request({ op: "observe", elements: false })
       .catch(() => null);
+    this.#missed(task, reply);
     if (this.#stale(gen) || task.finished) return null;
     if (reply && "withheld" in reply && reply.withheld === "stopped") {
       this.#finish(task, "stopped");
@@ -7321,6 +7334,7 @@ export class LiveAgentLoop {
       this.#can("facts") && !options.bind
         ? await this.#deps.helper.request({ op: "facts" }).catch(() => null)
         : await this.#deps.helper.request({ op: "observe", elements: false }).catch(() => null);
+    this.#missed(task, reply);
     if (this.#stale(gen) || task.finished) return null;
     if (reply && "withheld" in reply && reply.withheld === "stopped") {
       this.#finish(task, "stopped");

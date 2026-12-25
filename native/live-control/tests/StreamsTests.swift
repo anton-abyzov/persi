@@ -1075,6 +1075,11 @@ func wiring(_ dir: String) throws {
   // 2035: an app with nothing on screen is in no filter, so a rebuild for it never ends the look.
   try check(observed.contains("AgentObserveRetry.windowless(") && soak.contains("AgentObserveRetry.windowless("),
             "a look with a windowless app in front never gets a picture")
+  try check(observed.contains("!windowless || !AgentYieldRules.shows(pid)"),
+            "a panel that opened during the encode is missing from a picture that is sent")
+  let yield = try body(agent, "private func yieldFront(")
+  try check(yield.contains("exclusions.pids.union(failed)") && yield.contains("!orderKnown"),
+            "a look can bring an excluded app forward, or choose before the order of use is known")
   try check(agent.contains("[\"withheld\": \"no_frame\", \"cause\": why]"),
             "a look without a picture does not say what it missed")
 }

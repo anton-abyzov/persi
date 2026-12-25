@@ -5611,6 +5611,32 @@ describe("the owner's first real test, replayed offline", () => {
     expect(WITHHELD_TEXT.persi_front).not.toMatch(/\b(?:click|select)\b/i);
   });
 
+  it("names what every look missed in the timings row, a recovered and a pre-step look too (2035)", async () => {
+    let looks = 0;
+    const r = loopRig("act", {
+      answers: {
+        observe: () => {
+          looks++;
+          if (looks === 1) return { withheld: "no_frame", cause: "front_not_captured" };
+          if (looks === 2) return frameBody();
+          return { withheld: "no_frame", cause: "no_sample" };
+        },
+      },
+      turns: [stream("click 3\n"), stream("done\n")],
+    });
+    r.typed("press save");
+    await vi.waitFor(() => expect(looks).toBe(1));
+    r.advance(NO_FRAME_RETRY_MS);
+    await vi.waitFor(() => expect(looks).toBeGreaterThan(2));
+    await vi.waitFor(() => {
+      r.advance(1_000);
+      expect(r.rows.some((row) => row.scope === "request")).toBe(true);
+    });
+    const row = r.rows.find((item) => item.scope === "request");
+    expect(row?.noFrame?.slice(0, 2)).toEqual(["front_not_captured", "no_sample"]);
+    r.loop.close();
+  });
+
   it("says plainly when Persi stays in front, without sending him elsewhere", async () => {
     const r = loopRig("act", { answers: { observe: () => ({ withheld: "persi_front" }) } });
     r.typed("Open a Google Chrome tab and open LinkedIn");
