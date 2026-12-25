@@ -48,10 +48,7 @@ export function ResourceMeter(props: { readonly meter: Meter }): ReactNode {
  * A row's figure: its share of the whole machine first, the cores or GB under it. Without a
  * share (a machine whose size is unknown) only the cores or GB show.
  */
-export function ShareFigure(props: {
-  readonly share: string;
-  readonly value: string;
-}): ReactNode {
+export function ShareFigure(props: { readonly share: string; readonly value: string }): ReactNode {
   return (
     <span className="mr-fig mr-num">
       {props.share === "" ? null : <span className="mr-fig-share">{props.share}</span>}

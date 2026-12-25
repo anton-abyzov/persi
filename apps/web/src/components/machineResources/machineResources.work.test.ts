@@ -101,9 +101,9 @@ describe("projects and Persi's own cost", () => {
       }),
     ).toBe("Persi itself: 3% of CPU · 3% of RAM (0.54 cores · 3.2 GB)");
     // A machine whose size is unknown has no share.
-    expect(
-      persiOverhead({ cpuCount: 0, memoryTotalBytes: 0, memoryUsedBytes: 0, byKind }),
-    ).toBe("Persi itself: 0.54 cores · 3.2 GB RAM");
+    expect(persiOverhead({ cpuCount: 0, memoryTotalBytes: 0, memoryUsedBytes: 0, byKind })).toBe(
+      "Persi itself: 0.54 cores · 3.2 GB RAM",
+    );
   });
 });
 

@@ -120,7 +120,11 @@ describe("a share of the whole machine", () => {
   });
 
   it("has no percent for a machine whose size is unknown", () => {
-    const scale = machineScale({ ...totals({ thread: [1, 1], persi: [0, 0], app: [0, 0], system: [0, 0] }), cpuCount: 0, memoryTotalBytes: 0 });
+    const scale = machineScale({
+      ...totals({ thread: [1, 1], persi: [0, 0], app: [0, 0], system: [0, 0] }),
+      cpuCount: 0,
+      memoryTotalBytes: 0,
+    });
     expect(machineShare(1, "cpu", scale)).toBeNull();
     expect(shareText(1, "cpu", scale)).toBe("");
     expect(shareText(GIB, "memory", scale)).toBe("");
