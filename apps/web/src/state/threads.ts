@@ -24,6 +24,7 @@ import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
 
 import { environmentCatalog } from "../connection/catalog";
 import { connectionAtomRuntime } from "../connection/runtime";
+import { listGate } from "./listGate";
 import { hiddenPageCounts } from "./pageRetention";
 import { environmentSnapshotAtom } from "./shell";
 
@@ -34,6 +35,7 @@ export const threadEnvironment = createThreadEnvironmentAtoms(
 export const environmentThreadShells = createEnvironmentThreadShellAtoms({
   catalogValueAtom: environmentCatalog.catalogValueAtom,
   snapshotAtom: threadEnvironment.snapshotAtom,
+  listGate,
 });
 const threadListedAtom = Atom.family((key: string) => {
   const ref = parseThreadKey(key);
