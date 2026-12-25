@@ -499,6 +499,78 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
   );
 
   it.effect.skipIf(windowsHost)(
+    "after a restart a view that opens reads quota in the background, at most each half hour",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness({ enabled: true, usageFixture: true });
+        const prompts = h.readRequests.pipe(
+          Effect.map(
+            (requests) => requests.filter((request) => request.method === "session/prompt").length,
+          ),
+        );
+        const readStaleUsage = h.instance.readStaleUsage!;
+        const windowsShown = (count: number) =>
+          h.instance.snapshot.streamChanges.pipe(
+            Stream.filter(
+              (snapshot) =>
+                snapshot.usageLimits?.windows.length === 1 &&
+                snapshot.usageLimits.checkedAt !== undefined,
+            ),
+            Stream.take(count),
+            Stream.runDrain,
+            Effect.forkScoped,
+          );
+        // No session has run and no sign-in can be named: nothing is asked.
+        yield* readStaleUsage;
+        yield* h.instance.refreshUsage!;
+        expect(h.launches).toEqual([]);
+        // A fixture sign-in in this test's own state folder; no real credential.
+        yield* h.fs.makeDirectory(h.path.join(h.profileDirectory, "antigravity-acp"), {
+          recursive: true,
+        });
+        yield* h.fs.writeFileString(
+          h.path.join(h.profileDirectory, "antigravity-acp", "acp_token.json"),
+          JSON.stringify({
+            client_id: "fixture-client",
+            client_secret: "fixture-client-secret",
+            refresh_token: "fixture-refresh-token",
+            token_uri: GOOGLE_TOKEN_URL,
+            scopes: ["https://www.googleapis.com/auth/userinfo.email"],
+          }),
+        );
+        const first = yield* windowsShown(1);
+        yield* readStaleUsage;
+        yield* Fiber.join(first);
+        expect(yield* prompts).toBe(1);
+        const shown = (yield* h.instance.snapshot.getSnapshot).usageLimits;
+        expect(shown?.windows.map((window) => window.usedPercent)).toEqual([27]);
+        // The reading is kept for a restart under the sign-in's hash, never the sign-in.
+        const stored = yield* h.fs.readFileString(
+          h.path.join(h.profileDirectory, "persi-usage.json"),
+        );
+        expect(stored).toContain('"usedPercent":27');
+        expect(stored).not.toContain("fixture-refresh-token");
+        expect(stored).not.toContain("fixture-client-secret");
+        // A reading that is not old yet asks for nothing, however often a view opens.
+        yield* TestClock.adjust("20 minutes");
+        yield* readStaleUsage;
+        yield* readStaleUsage;
+        yield* h.instance.refreshUsage!;
+        const asked = yield* prompts;
+        expect(asked).toBe(2);
+        // An old one is read again once, not once per view.
+        yield* TestClock.adjust("31 minutes");
+        const again = yield* windowsShown(1);
+        yield* Effect.all([readStaleUsage, readStaleUsage], { concurrency: "unbounded" });
+        yield* Fiber.join(again);
+        yield* readStaleUsage;
+        yield* h.instance.refreshUsage!;
+        expect(yield* prompts).toBe(asked + 1);
+        yield* h.assertClosed;
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect.skipIf(windowsHost)(
     "preserves the Node install message when starting a standalone provider",
     () =>
       Effect.gen(function* () {

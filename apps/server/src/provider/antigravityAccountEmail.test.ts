@@ -11,6 +11,7 @@ import { HttpClient, HttpClientResponse } from "effect/http";
 
 import {
   type AntigravitySavedSignIn,
+  antigravityLookupFailureReason,
   antigravitySavedSignIn,
   GOOGLE_TOKEN_URL,
   GOOGLE_USERINFO_URL,
@@ -62,6 +63,31 @@ describe("antigravitySavedSignIn", () => {
       "[]",
     ]) {
       expect(antigravitySavedSignIn(contents)).toBeUndefined();
+    }
+  });
+});
+
+describe("antigravityLookupFailureReason", () => {
+  it("names a status or an error kind and never quotes a message", () => {
+    expect(antigravityLookupFailureReason({ response: { status: 400 } })).toBe("HTTP 400");
+    expect(
+      antigravityLookupFailureReason({
+        _tag: "HttpClientError",
+        reason: { _tag: "StatusCodeError", response: { status: 401 } },
+        message: `refused ${REFRESH}`,
+      }),
+    ).toBe("HTTP 401");
+    expect(
+      antigravityLookupFailureReason({ _tag: "TimeoutError", message: `sent ${SECRET}` }),
+    ).toBe("TimeoutError");
+    for (const odd of [
+      { _tag: `Bearer ${ACCESS}` },
+      { _tag: REFRESH, response: { status: REFRESH } },
+      new Error(`refused ${REFRESH}`),
+      REFRESH,
+      null,
+    ]) {
+      expect(antigravityLookupFailureReason(odd)).toBe("unknown");
     }
   });
 });
