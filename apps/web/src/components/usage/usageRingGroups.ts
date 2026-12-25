@@ -155,6 +155,7 @@ export function splitWindowTitle(title: string): {
   readonly name: string;
 } {
   const colon = title.indexOf(": ");
+  const group = colon > 0 ? title.slice(0, colon).trim() : "";
   const name = colon > 0 ? title.slice(colon + 2).trim() : "";
-  return name ? { group: title.slice(0, colon), name } : { group: null, name: title };
+  return group && name ? { group, name } : { group: null, name: title };
 }

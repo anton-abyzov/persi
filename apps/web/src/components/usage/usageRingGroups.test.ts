@@ -142,5 +142,6 @@ describe("splitWindowTitle", () => {
   it("leaves a title with no group whole", () => {
     expect(splitWindowTitle("Fable weekly")).toEqual({ group: null, name: "Fable weekly" });
     expect(splitWindowTitle("Odd: ")).toEqual({ group: null, name: "Odd: " });
+    expect(splitWindowTitle("  : weekly")).toEqual({ group: null, name: "  : weekly" });
   });
 });

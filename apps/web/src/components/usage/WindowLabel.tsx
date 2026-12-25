@@ -14,9 +14,14 @@ export function WindowLabel({ title }: { readonly title: string }) {
     );
   }
   return (
-    <span className="flex min-w-0 gap-1 text-muted-foreground" title={title} data-window-label>
+    <span
+      className="flex min-w-0 gap-1 overflow-hidden text-muted-foreground"
+      title={title}
+      data-window-label
+    >
       <span className="truncate">{group}</span>
-      <span className="shrink-0">{name}</span>
+      <span className="sr-only">: </span>
+      <span className="max-w-full shrink-0 truncate">{name}</span>
     </span>
   );
 }
