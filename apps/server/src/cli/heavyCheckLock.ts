@@ -617,6 +617,8 @@ function rotateRunLog(file: string): void {
   }
   try {
     if (logSize(file) > RUN_LOG_MAX_BYTES) NodeFS.renameSync(file, `${file}.1`);
+  } catch {
+    // The old log cannot be replaced (held open on Windows): keep appending to this one.
   } finally {
     try {
       NodeFS.rmdirSync(mutex);

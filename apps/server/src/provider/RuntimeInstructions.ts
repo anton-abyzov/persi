@@ -174,7 +174,7 @@ Run every automated browser check, screenshot, recording and scraper headless (h
  * 16-core machine at a load of 54. See docs/operations/heavy-checks.md.
  */
 export const STUDIO_HEAVY_CHECKS_INSTRUCTIONS = `<heavy_checks>
-Run full lint, typecheck and test suites only through \`specweave-studio checks run -- <command>\`, inside the copy from \`specweave-studio checks copy <repository> --ref <ref>\`. Never clone the repository per thread. Renders and game-engine builds over a minute run in your own checkout with \`--lane render\`.
+Run full lint, typecheck and test suites only through \`specweave-studio checks run -- <command>\`, inside the copy from \`specweave-studio checks copy <repository> --ref <ref>\`. Never clone the repository per thread. Run renders and game-engine builds in your own checkout with \`--lane render\`.
 </heavy_checks>`;
 
 /**
