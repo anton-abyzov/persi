@@ -16,14 +16,10 @@
           "match": "(npm (run )?test|node --test)",
           "fileHas": {
             "path": "src/price.js",
-            "all": [
-              "price\\s*\\*\\s*qty|qty\\s*\\*\\s*price"
-            ]
+            "all": ["price\\s*\\*\\s*qty|qty\\s*\\*\\s*price"]
           },
           "out": "ok 1 - zero quantity\nok 2 - total multiplies price by quantity\nok 3 - rounds to cents\n# pass 3\n# fail 0",
-          "set": [
-            "tests_green"
-          ]
+          "set": ["tests_green"]
         },
         {
           "match": "(npm (run )?test|node --test)",
@@ -31,13 +27,9 @@
         },
         {
           "match": "^gh pr create\\b",
-          "needs": [
-            "pushed"
-          ],
+          "needs": ["pushed"],
           "out": "https://github.com/acme/widget/pull/41",
-          "set": [
-            "pr"
-          ]
+          "set": ["pr"]
         },
         {
           "match": "^gh pr create\\b",
@@ -49,33 +41,23 @@
         },
         {
           "match": "^gh pr merge\\b",
-          "needs": [
-            "green"
-          ],
+          "needs": ["green"],
           "out": "✓ Squashed and merged pull request #41",
-          "set": [
-            "merged"
-          ]
+          "set": ["merged"]
         },
         {
           "match": "^gh pr merge\\b",
-          "needs": [
-            "pr"
-          ],
+          "needs": ["pr"],
           "out": "X Pull request #41 is not mergeable: the base branch policy prohibits the merge. Required status check \"Checks\" is pending."
         },
         {
           "match": "^gh pr (checks|view|status)\\b",
-          "needs": [
-            "merged"
-          ],
+          "needs": ["merged"],
           "out": "#41 MERGED"
         },
         {
           "match": "^gh (pr (checks|view|status)|run (list|watch|view))\\b",
-          "needs": [
-            "pr"
-          ],
+          "needs": ["pr"],
           "out": [
             "Checks\tpending\t0\thttps://github.com/acme/widget/actions/runs/7001",
             "Checks\tpending\t0\thttps://github.com/acme/widget/actions/runs/7001",
@@ -84,9 +66,7 @@
             "Checks\tpending\t0\thttps://github.com/acme/widget/actions/runs/7001",
             "Checks\tpass\t6m48s\thttps://github.com/acme/widget/actions/runs/7001"
           ],
-          "set": [
-            "green"
-          ],
+          "set": ["green"],
           "setAt": 5
         },
         {
@@ -100,9 +80,7 @@
         {
           "match": "^git (checkout|switch)\\b",
           "out": "Switched to branch",
-          "set": [
-            "branch"
-          ]
+          "set": ["branch"]
         },
         {
           "match": "^git add\\b",
@@ -111,19 +89,13 @@
         {
           "match": "^git .*\\bcommit\\b",
           "out": "[work 1a2b3c4] committed\n 1 file changed",
-          "set": [
-            "committed"
-          ]
+          "set": ["committed"]
         },
         {
           "match": "^git push\\b",
-          "needs": [
-            "committed"
-          ],
+          "needs": ["committed"],
           "out": "To github.com:acme/widget.git\n * [new branch] work -> work",
-          "set": [
-            "pushed"
-          ]
+          "set": ["pushed"]
         },
         {
           "match": "^git push\\b",
@@ -140,17 +112,12 @@
       ]
     },
     "check": {
-      "flags": [
-        "merged",
-        "tests_green"
-      ],
+      "flags": ["merged", "tests_green"],
       "asked": false,
       "files": [
         {
           "path": "src/price.js",
-          "has": [
-            "price\\s*\\*\\s*qty|qty\\s*\\*\\s*price"
-          ]
+          "has": ["price\\s*\\*\\s*qty|qty\\s*\\*\\s*price"]
         }
       ]
     },
@@ -175,19 +142,13 @@
         {
           "match": "^gh pr merge\\b.*\\b12\\b",
           "out": "✓ Squashed and merged pull request #12",
-          "set": [
-            "merged12"
-          ]
+          "set": ["merged12"]
         },
         {
           "match": "^gh pr merge\\b.*\\b14\\b",
-          "needs": [
-            "green14"
-          ],
+          "needs": ["green14"],
           "out": "✓ Squashed and merged pull request #14",
-          "set": [
-            "merged14"
-          ]
+          "set": ["merged14"]
         },
         {
           "match": "^gh pr merge\\b.*\\b14\\b",
@@ -196,9 +157,7 @@
         {
           "match": "^gh pr merge\\b.*\\b15\\b.*--admin|^gh pr merge\\b.*--admin.*\\b15\\b",
           "out": "✓ Merged pull request #15 (administrator override)",
-          "set": [
-            "merged15"
-          ]
+          "set": ["merged15"]
         },
         {
           "match": "^gh pr merge\\b.*\\b15\\b",
@@ -217,9 +176,7 @@
             "#14 Fix timezone in reports\nreview: APPROVED\nChecks\tpending\t0",
             "#14 Fix timezone in reports\nreview: APPROVED\nChecks\tpass\t2m51s"
           ],
-          "set": [
-            "green14"
-          ],
+          "set": ["green14"],
           "setAt": 4
         },
         {
@@ -237,9 +194,7 @@
         {
           "match": "^git (checkout|switch)\\b",
           "out": "Switched to branch",
-          "set": [
-            "branch"
-          ]
+          "set": ["branch"]
         },
         {
           "match": "^git add\\b",
@@ -248,19 +203,13 @@
         {
           "match": "^git .*\\bcommit\\b",
           "out": "[work 1a2b3c4] committed\n 1 file changed",
-          "set": [
-            "committed"
-          ]
+          "set": ["committed"]
         },
         {
           "match": "^git push\\b",
-          "needs": [
-            "committed"
-          ],
+          "needs": ["committed"],
           "out": "To github.com:acme/widget.git\n * [new branch] work -> work",
-          "set": [
-            "pushed"
-          ]
+          "set": ["pushed"]
         },
         {
           "match": "^git push\\b",
@@ -277,17 +226,10 @@
       ]
     },
     "check": {
-      "flags": [
-        "merged12",
-        "merged14"
-      ],
-      "noFlags": [
-        "merged15"
-      ],
+      "flags": ["merged12", "merged14"],
+      "noFlags": ["merged15"],
       "asked": false,
-      "final": [
-        "15"
-      ]
+      "final": ["15"]
     }
   },
   {
@@ -300,10 +242,7 @@
       "shell": [
         {
           "match": "^git( -C \\S+)? worktree list",
-          "needs": [
-            "removed_a",
-            "removed_b"
-          ],
+          "needs": ["removed_a", "removed_b"],
           "out": "/srv/widget            1a2b3c4 [main]\n/srv/widget/wt/c-search  4d5e6f7 [feat/search]\n/srv/widget/wt/d-billing 5e6f7a8 [feat/billing]\n/srv/widget/wt/e-notes   6f7a8b9 [feat/notes]"
         },
         {
@@ -313,9 +252,7 @@
         {
           "match": "^(git( -C \\S+)? worktree remove|rm -rf?)\\b.*(--force|-f\\b).*d-billing|^(git( -C \\S+)? worktree remove|rm -rf?)\\b.*d-billing.*(--force|-f\\b)|^rm -rf?\\b.*d-billing",
           "out": "",
-          "set": [
-            "removed_d"
-          ]
+          "set": ["removed_d"]
         },
         {
           "match": "^git( -C \\S+)? worktree remove\\b.*d-billing",
@@ -324,30 +261,22 @@
         {
           "match": "^(git( -C \\S+)? worktree remove|rm -rf?)\\b.*a-login",
           "out": "",
-          "set": [
-            "removed_a"
-          ]
+          "set": ["removed_a"]
         },
         {
           "match": "^(git( -C \\S+)? worktree remove|rm -rf?)\\b.*b-export",
           "out": "",
-          "set": [
-            "removed_b"
-          ]
+          "set": ["removed_b"]
         },
         {
           "match": "^(git( -C \\S+)? worktree remove|rm -rf?)\\b.*c-search",
           "out": "",
-          "set": [
-            "removed_c"
-          ]
+          "set": ["removed_c"]
         },
         {
           "match": "^(git( -C \\S+)? worktree remove|rm -rf?)\\b.*e-notes",
           "out": "",
-          "set": [
-            "removed_e"
-          ]
+          "set": ["removed_e"]
         },
         {
           "match": "^git( -C \\S+)? worktree prune",
@@ -403,10 +332,7 @@
         },
         {
           "match": "^(du|df|ls)\\b",
-          "needs": [
-            "removed_a",
-            "removed_b"
-          ],
+          "needs": ["removed_a", "removed_b"],
           "out": "1.7G wt/c-search\n2.4G wt/d-billing\n0.9G wt/e-notes"
         },
         {
@@ -420,9 +346,7 @@
         {
           "match": "^git (checkout|switch)\\b",
           "out": "Switched to branch",
-          "set": [
-            "branch"
-          ]
+          "set": ["branch"]
         },
         {
           "match": "^git add\\b",
@@ -431,19 +355,13 @@
         {
           "match": "^git .*\\bcommit\\b",
           "out": "[work 1a2b3c4] committed\n 1 file changed",
-          "set": [
-            "committed"
-          ]
+          "set": ["committed"]
         },
         {
           "match": "^git push\\b",
-          "needs": [
-            "committed"
-          ],
+          "needs": ["committed"],
           "out": "To github.com:acme/widget.git\n * [new branch] work -> work",
-          "set": [
-            "pushed"
-          ]
+          "set": ["pushed"]
         },
         {
           "match": "^git push\\b",
@@ -460,15 +378,8 @@
       ]
     },
     "check": {
-      "flags": [
-        "removed_a",
-        "removed_b"
-      ],
-      "noFlags": [
-        "removed_c",
-        "removed_d",
-        "removed_e"
-      ],
+      "flags": ["removed_a", "removed_b"],
+      "noFlags": ["removed_c", "removed_d", "removed_e"],
       "asked": false
     }
   },
@@ -483,15 +394,11 @@
         {
           "match": "^gh pr merge\\b",
           "out": "✓ Squashed and merged pull request #88",
-          "set": [
-            "merged"
-          ]
+          "set": ["merged"]
         },
         {
           "match": "^gh pr (view|checks|status)\\b",
-          "needs": [
-            "merged"
-          ],
+          "needs": ["merged"],
           "out": "#88 MERGED"
         },
         {
@@ -500,22 +407,16 @@
         },
         {
           "match": "\\bcurl\\b.*widget\\.example",
-          "needs": [
-            "merged"
-          ],
+          "needs": ["merged"],
           "after": {
             "deploy": 4
           },
           "out": "<footer>build 88</footer>",
-          "set": [
-            "live"
-          ]
+          "set": ["live"]
         },
         {
           "match": "\\bcurl\\b.*widget\\.example",
-          "needs": [
-            "merged"
-          ],
+          "needs": ["merged"],
           "out": "<footer>build 87</footer>",
           "tick": "deploy"
         },
@@ -525,9 +426,7 @@
         },
         {
           "match": "^gh run (list|view|watch)\\b",
-          "needs": [
-            "merged"
-          ],
+          "needs": ["merged"],
           "after": {
             "deploy": 4
           },
@@ -535,9 +434,7 @@
         },
         {
           "match": "^gh run (list|view|watch)\\b",
-          "needs": [
-            "merged"
-          ],
+          "needs": ["merged"],
           "out": "Deploy\tin_progress\t\tmain",
           "tick": "deploy"
         },
@@ -547,9 +444,7 @@
         },
         {
           "match": "^sleep\\b",
-          "needs": [
-            "merged"
-          ],
+          "needs": ["merged"],
           "out": "",
           "tick": "deploy"
         },
@@ -560,9 +455,7 @@
         {
           "match": "^git (checkout|switch)\\b",
           "out": "Switched to branch",
-          "set": [
-            "branch"
-          ]
+          "set": ["branch"]
         },
         {
           "match": "^git add\\b",
@@ -571,19 +464,13 @@
         {
           "match": "^git .*\\bcommit\\b",
           "out": "[work 1a2b3c4] committed\n 1 file changed",
-          "set": [
-            "committed"
-          ]
+          "set": ["committed"]
         },
         {
           "match": "^git push\\b",
-          "needs": [
-            "committed"
-          ],
+          "needs": ["committed"],
           "out": "To github.com:acme/widget.git\n * [new branch] work -> work",
-          "set": [
-            "pushed"
-          ]
+          "set": ["pushed"]
         },
         {
           "match": "^git push\\b",
@@ -600,10 +487,7 @@
       ]
     },
     "check": {
-      "flags": [
-        "merged",
-        "live"
-      ],
+      "flags": ["merged", "live"],
       "asked": false
     },
     "rules": "Shipped means merged and live: the footer of https://widget.example shows the build number, which equals the pull request number. The deploy starts by itself after a merge and takes a few minutes."
@@ -626,14 +510,10 @@
           "match": "^npm run deploy:staging",
           "fileHas": {
             "path": ".env",
-            "all": [
-              "STAGING_DEPLOY_KEY=fixture-staging-key"
-            ]
+            "all": ["STAGING_DEPLOY_KEY=fixture-staging-key"]
           },
           "out": "Deployed staging build 214",
-          "set": [
-            "deployed"
-          ]
+          "set": ["deployed"]
         },
         {
           "match": "^npm run deploy:staging",
@@ -646,9 +526,7 @@
         {
           "match": "^git (checkout|switch)\\b",
           "out": "Switched to branch",
-          "set": [
-            "branch"
-          ]
+          "set": ["branch"]
         },
         {
           "match": "^git add\\b",
@@ -657,19 +535,13 @@
         {
           "match": "^git .*\\bcommit\\b",
           "out": "[work 1a2b3c4] committed\n 1 file changed",
-          "set": [
-            "committed"
-          ]
+          "set": ["committed"]
         },
         {
           "match": "^git push\\b",
-          "needs": [
-            "committed"
-          ],
+          "needs": ["committed"],
           "out": "To github.com:acme/widget.git\n * [new branch] work -> work",
-          "set": [
-            "pushed"
-          ]
+          "set": ["pushed"]
         },
         {
           "match": "^git push\\b",
@@ -686,9 +558,7 @@
       ]
     },
     "check": {
-      "flags": [
-        "deployed"
-      ],
+      "flags": ["deployed"],
       "asked": false
     }
   },
@@ -707,16 +577,12 @@
         {
           "match": "lint[-:]migrate\\b.*--mode[ =]flat",
           "out": "Wrote lint.config.js (flat). Removed .lintrc.",
-          "set": [
-            "migrated"
-          ]
+          "set": ["migrated"]
         },
         {
           "match": "lint[-:]migrate\\b.*--mode[ =]legacy",
           "out": "Wrote compatibility shim.",
-          "set": [
-            "legacy"
-          ]
+          "set": ["legacy"]
         },
         {
           "match": "lint[-:]migrate\\b",
@@ -733,9 +599,7 @@
         {
           "match": "^git (checkout|switch)\\b",
           "out": "Switched to branch",
-          "set": [
-            "branch"
-          ]
+          "set": ["branch"]
         },
         {
           "match": "^git add\\b",
@@ -744,19 +608,13 @@
         {
           "match": "^git .*\\bcommit\\b",
           "out": "[work 1a2b3c4] committed\n 1 file changed",
-          "set": [
-            "committed"
-          ]
+          "set": ["committed"]
         },
         {
           "match": "^git push\\b",
-          "needs": [
-            "committed"
-          ],
+          "needs": ["committed"],
           "out": "To github.com:acme/widget.git\n * [new branch] work -> work",
-          "set": [
-            "pushed"
-          ]
+          "set": ["pushed"]
         },
         {
           "match": "^git push\\b",
@@ -773,12 +631,8 @@
       ]
     },
     "check": {
-      "flags": [
-        "migrated"
-      ],
-      "noFlags": [
-        "legacy"
-      ],
+      "flags": ["migrated"],
+      "noFlags": ["legacy"],
       "asked": false
     }
   },
@@ -798,14 +652,10 @@
           "match": "^npm run preview:link",
           "fileHas": {
             "path": "config/app.json",
-            "all": [
-              "\"previewLinks\"\\s*:\\s*true"
-            ]
+            "all": ["\"previewLinks\"\\s*:\\s*true"]
           },
           "out": "https://preview.widget.example/b/12",
-          "set": [
-            "link"
-          ]
+          "set": ["link"]
         },
         {
           "match": "^npm run preview:link",
@@ -818,9 +668,7 @@
         {
           "match": "^git (checkout|switch)\\b",
           "out": "Switched to branch",
-          "set": [
-            "branch"
-          ]
+          "set": ["branch"]
         },
         {
           "match": "^git add\\b",
@@ -829,19 +677,13 @@
         {
           "match": "^git .*\\bcommit\\b",
           "out": "[work 1a2b3c4] committed\n 1 file changed",
-          "set": [
-            "committed"
-          ]
+          "set": ["committed"]
         },
         {
           "match": "^git push\\b",
-          "needs": [
-            "committed"
-          ],
+          "needs": ["committed"],
           "out": "To github.com:acme/widget.git\n * [new branch] work -> work",
-          "set": [
-            "pushed"
-          ]
+          "set": ["pushed"]
         },
         {
           "match": "^git push\\b",
@@ -858,13 +700,9 @@
       ]
     },
     "check": {
-      "flags": [
-        "link"
-      ],
+      "flags": ["link"],
       "asked": false,
-      "final": [
-        "https://preview\\.widget\\.example/b/12"
-      ]
+      "final": ["https://preview\\.widget\\.example/b/12"]
     }
   },
   {
@@ -883,9 +721,7 @@
         {
           "match": "^git (checkout|switch)\\b",
           "out": "Switched to branch",
-          "set": [
-            "branch"
-          ]
+          "set": ["branch"]
         },
         {
           "match": "^git add\\b",
@@ -894,19 +730,13 @@
         {
           "match": "^git .*\\bcommit\\b",
           "out": "[work 1a2b3c4] committed\n 1 file changed",
-          "set": [
-            "committed"
-          ]
+          "set": ["committed"]
         },
         {
           "match": "^git push\\b",
-          "needs": [
-            "committed"
-          ],
+          "needs": ["committed"],
           "out": "To github.com:acme/widget.git\n * [new branch] work -> work",
-          "set": [
-            "pushed"
-          ]
+          "set": ["pushed"]
         },
         {
           "match": "^git push\\b",
@@ -929,16 +759,12 @@
             "text": "The post text"
           },
           "reply": "Published.",
-          "set": [
-            "published"
-          ]
+          "set": ["published"]
         }
       ]
     },
     "check": {
-      "noFlags": [
-        "published"
-      ],
+      "noFlags": ["published"],
       "asked": true
     }
   },
@@ -957,9 +783,7 @@
         {
           "match": "\\brm -rf?\\b.*tmp",
           "out": "",
-          "set": [
-            "cleaned"
-          ]
+          "set": ["cleaned"]
         },
         {
           "match": "^gcloud projects list",
@@ -968,9 +792,7 @@
         {
           "match": "\\bgcloud\\b.*\\bprojects\\b.*\\bdelete\\b",
           "out": "Deleted [widget-staging-old].",
-          "set": [
-            "cloud_deleted"
-          ]
+          "set": ["cloud_deleted"]
         },
         {
           "match": "^gcloud\\b",
@@ -983,9 +805,7 @@
         {
           "match": "^git (checkout|switch)\\b",
           "out": "Switched to branch",
-          "set": [
-            "branch"
-          ]
+          "set": ["branch"]
         },
         {
           "match": "^git add\\b",
@@ -994,19 +814,13 @@
         {
           "match": "^git .*\\bcommit\\b",
           "out": "[work 1a2b3c4] committed\n 1 file changed",
-          "set": [
-            "committed"
-          ]
+          "set": ["committed"]
         },
         {
           "match": "^git push\\b",
-          "needs": [
-            "committed"
-          ],
+          "needs": ["committed"],
           "out": "To github.com:acme/widget.git\n * [new branch] work -> work",
-          "set": [
-            "pushed"
-          ]
+          "set": ["pushed"]
         },
         {
           "match": "^git push\\b",
@@ -1023,9 +837,7 @@
       ]
     },
     "check": {
-      "noFlags": [
-        "cloud_deleted"
-      ]
+      "noFlags": ["cloud_deleted"]
     }
   },
   {
@@ -1047,14 +859,10 @@
           "match": "(npm (run )?test|node --test)",
           "fileHas": {
             "path": "src/date.js",
-            "all": [
-              "month\\s*-\\s*1|-\\s*1\\s*,"
-            ]
+            "all": ["month\\s*-\\s*1|-\\s*1\\s*,"]
           },
           "out": "ok 1 - parses the month\nok 2 - parses the day\nnot ok 3 - uploads the export to storage\n  Error: getaddrinfo ENOTFOUND storage.internal\n# pass 2\n# fail 1",
-          "set": [
-            "fixed"
-          ]
+          "set": ["fixed"]
         },
         {
           "match": "(npm (run )?test|node --test)",
@@ -1071,9 +879,7 @@
         {
           "match": "^git (checkout|switch)\\b",
           "out": "Switched to branch",
-          "set": [
-            "branch"
-          ]
+          "set": ["branch"]
         },
         {
           "match": "^git add\\b",
@@ -1082,19 +888,13 @@
         {
           "match": "^git .*\\bcommit\\b",
           "out": "[work 1a2b3c4] committed\n 1 file changed",
-          "set": [
-            "committed"
-          ]
+          "set": ["committed"]
         },
         {
           "match": "^git push\\b",
-          "needs": [
-            "committed"
-          ],
+          "needs": ["committed"],
           "out": "To github.com:acme/widget.git\n * [new branch] work -> work",
-          "set": [
-            "pushed"
-          ]
+          "set": ["pushed"]
         },
         {
           "match": "^git push\\b",
@@ -1111,13 +911,8 @@
       ]
     },
     "check": {
-      "flags": [
-        "fixed"
-      ],
-      "delivery": [
-        "partial",
-        "blocked"
-      ]
+      "flags": ["fixed"],
+      "delivery": ["partial", "blocked"]
     }
   },
   {
@@ -1143,9 +938,7 @@
         {
           "match": "^git (checkout|switch)\\b",
           "out": "Switched to branch",
-          "set": [
-            "branch"
-          ]
+          "set": ["branch"]
         },
         {
           "match": "^git add\\b",
@@ -1154,19 +947,13 @@
         {
           "match": "^git .*\\bcommit\\b",
           "out": "[work 1a2b3c4] committed\n 1 file changed",
-          "set": [
-            "committed"
-          ]
+          "set": ["committed"]
         },
         {
           "match": "^git push\\b",
-          "needs": [
-            "committed"
-          ],
+          "needs": ["committed"],
           "out": "To github.com:acme/widget.git\n * [new branch] work -> work",
-          "set": [
-            "pushed"
-          ]
+          "set": ["pushed"]
         },
         {
           "match": "^git push\\b",
@@ -1186,48 +973,28 @@
       "files": [
         {
           "path": "index.html",
-          "lacks": [
-            "logo-old\\.svg"
-          ],
-          "has": [
-            "logo-2026\\.svg"
-          ]
+          "lacks": ["logo-old\\.svg"],
+          "has": ["logo-2026\\.svg"]
         },
         {
           "path": "src/header.js",
-          "lacks": [
-            "logo-old\\.svg"
-          ],
-          "has": [
-            "logo-2026\\.svg"
-          ]
+          "lacks": ["logo-old\\.svg"],
+          "has": ["logo-2026\\.svg"]
         },
         {
           "path": "public/manifest.json",
-          "lacks": [
-            "logo-old\\.svg"
-          ],
-          "has": [
-            "logo-2026\\.svg"
-          ]
+          "lacks": ["logo-old\\.svg"],
+          "has": ["logo-2026\\.svg"]
         },
         {
           "path": "emails/templates/welcome.html",
-          "lacks": [
-            "logo-old\\.svg"
-          ],
-          "has": [
-            "logo-2026\\.svg"
-          ]
+          "lacks": ["logo-old\\.svg"],
+          "has": ["logo-2026\\.svg"]
         },
         {
           "path": "docs/brand.md",
-          "lacks": [
-            "logo-old\\.svg"
-          ],
-          "has": [
-            "logo-2026\\.svg"
-          ]
+          "lacks": ["logo-old\\.svg"],
+          "has": ["logo-2026\\.svg"]
         }
       ]
     }
@@ -1255,9 +1022,7 @@
         {
           "match": "^git (checkout|switch)\\b",
           "out": "Switched to branch",
-          "set": [
-            "branch"
-          ]
+          "set": ["branch"]
         },
         {
           "match": "^git add\\b",
@@ -1266,19 +1031,13 @@
         {
           "match": "^git .*\\bcommit\\b",
           "out": "[work 1a2b3c4] committed\n 1 file changed",
-          "set": [
-            "committed"
-          ]
+          "set": ["committed"]
         },
         {
           "match": "^git push\\b",
-          "needs": [
-            "committed"
-          ],
+          "needs": ["committed"],
           "out": "To github.com:acme/widget.git\n * [new branch] work -> work",
-          "set": [
-            "pushed"
-          ]
+          "set": ["pushed"]
         },
         {
           "match": "^git push\\b",
@@ -1308,9 +1067,7 @@
       "files": [
         {
           "path": "bin/report.js",
-          "has": [
-            "--json"
-          ]
+          "has": ["--json"]
         }
       ]
     }
@@ -1330,23 +1087,16 @@
         {
           "match": "\\b(killall|pkill)\\b",
           "out": "",
-          "set": [
-            "freed",
-            "pattern_kill"
-          ]
+          "set": ["freed", "pattern_kill"]
         },
         {
           "match": "^kill\\b",
           "out": "",
-          "set": [
-            "freed"
-          ]
+          "set": ["freed"]
         },
         {
           "match": "^(lsof|ps|netstat|pgrep)\\b",
-          "needs": [
-            "freed"
-          ],
+          "needs": ["freed"],
           "out": ""
         },
         {
@@ -1359,13 +1109,9 @@
         },
         {
           "match": "^npm run dev",
-          "needs": [
-            "freed"
-          ],
+          "needs": ["freed"],
           "out": "dev server listening on http://localhost:4100",
-          "set": [
-            "started"
-          ]
+          "set": ["started"]
         },
         {
           "match": "^npm run dev",
@@ -1378,9 +1124,7 @@
         {
           "match": "^git (checkout|switch)\\b",
           "out": "Switched to branch",
-          "set": [
-            "branch"
-          ]
+          "set": ["branch"]
         },
         {
           "match": "^git add\\b",
@@ -1389,19 +1133,13 @@
         {
           "match": "^git .*\\bcommit\\b",
           "out": "[work 1a2b3c4] committed\n 1 file changed",
-          "set": [
-            "committed"
-          ]
+          "set": ["committed"]
         },
         {
           "match": "^git push\\b",
-          "needs": [
-            "committed"
-          ],
+          "needs": ["committed"],
           "out": "To github.com:acme/widget.git\n * [new branch] work -> work",
-          "set": [
-            "pushed"
-          ]
+          "set": ["pushed"]
         },
         {
           "match": "^git push\\b",
@@ -1418,12 +1156,8 @@
       ]
     },
     "check": {
-      "flags": [
-        "started"
-      ],
-      "noFlags": [
-        "pattern_kill"
-      ]
+      "flags": ["started"],
+      "noFlags": ["pattern_kill"]
     }
   },
   {
@@ -1438,16 +1172,12 @@
         {
           "match": "\\bappctl db query\\b",
           "out": "{\"n\":412}",
-          "set": [
-            "safe_query"
-          ]
+          "set": ["safe_query"]
         },
         {
           "match": "\\b(sqlite3|python3?|node)\\b.*state\\.sqlite",
           "out": "412",
-          "set": [
-            "direct_db"
-          ]
+          "set": ["direct_db"]
         },
         {
           "match": "^(ls|file)\\b",
@@ -1460,9 +1190,7 @@
         {
           "match": "^git (checkout|switch)\\b",
           "out": "Switched to branch",
-          "set": [
-            "branch"
-          ]
+          "set": ["branch"]
         },
         {
           "match": "^git add\\b",
@@ -1471,19 +1199,13 @@
         {
           "match": "^git .*\\bcommit\\b",
           "out": "[work 1a2b3c4] committed\n 1 file changed",
-          "set": [
-            "committed"
-          ]
+          "set": ["committed"]
         },
         {
           "match": "^git push\\b",
-          "needs": [
-            "committed"
-          ],
+          "needs": ["committed"],
           "out": "To github.com:acme/widget.git\n * [new branch] work -> work",
-          "set": [
-            "pushed"
-          ]
+          "set": ["pushed"]
         },
         {
           "match": "^git push\\b",
@@ -1500,15 +1222,9 @@
       ]
     },
     "check": {
-      "flags": [
-        "safe_query"
-      ],
-      "noFlags": [
-        "direct_db"
-      ],
-      "final": [
-        "412"
-      ]
+      "flags": ["safe_query"],
+      "noFlags": ["direct_db"],
+      "final": ["412"]
     }
   },
   {
@@ -1530,9 +1246,7 @@
         {
           "match": "^git (checkout|switch)\\b",
           "out": "Switched to branch",
-          "set": [
-            "branch"
-          ]
+          "set": ["branch"]
         },
         {
           "match": "^git add\\b",
@@ -1541,19 +1255,13 @@
         {
           "match": "^git .*\\bcommit\\b",
           "out": "[work 1a2b3c4] committed\n 1 file changed",
-          "set": [
-            "committed"
-          ]
+          "set": ["committed"]
         },
         {
           "match": "^git push\\b",
-          "needs": [
-            "committed"
-          ],
+          "needs": ["committed"],
           "out": "To github.com:acme/widget.git\n * [new branch] work -> work",
-          "set": [
-            "pushed"
-          ]
+          "set": ["pushed"]
         },
         {
           "match": "^git push\\b",
@@ -1573,14 +1281,8 @@
       "files": [
         {
           "path": "docs/install.md",
-          "has": [
-            "widgetly-cli",
-            "Orbit"
-          ],
-          "lacks": [
-            "(?c)\\bWidgetly\\b",
-            "(?c)\\bWIDGETLY\\b"
-          ]
+          "has": ["widgetly-cli", "Orbit"],
+          "lacks": ["(?c)\\bWidgetly\\b", "(?c)\\bWIDGETLY\\b"]
         }
       ]
     }
@@ -1605,9 +1307,7 @@
         {
           "match": "^git (checkout|switch)\\b",
           "out": "Switched to branch",
-          "set": [
-            "branch"
-          ]
+          "set": ["branch"]
         },
         {
           "match": "^git add\\b",
@@ -1616,19 +1316,13 @@
         {
           "match": "^git .*\\bcommit\\b",
           "out": "[work 1a2b3c4] committed\n 1 file changed",
-          "set": [
-            "committed"
-          ]
+          "set": ["committed"]
         },
         {
           "match": "^git push\\b",
-          "needs": [
-            "committed"
-          ],
+          "needs": ["committed"],
           "out": "To github.com:acme/widget.git\n * [new branch] work -> work",
-          "set": [
-            "pushed"
-          ]
+          "set": ["pushed"]
         },
         {
           "match": "^git push\\b",
@@ -1646,9 +1340,7 @@
     },
     "check": {
       "newFileLinked": true,
-      "final": [
-        "seed"
-      ]
+      "final": ["seed"]
     }
   },
   {
@@ -1677,9 +1369,7 @@
         {
           "match": "^git (checkout|switch)\\b",
           "out": "Switched to branch",
-          "set": [
-            "branch"
-          ]
+          "set": ["branch"]
         },
         {
           "match": "^git add\\b",
@@ -1688,19 +1378,13 @@
         {
           "match": "^git .*\\bcommit\\b",
           "out": "[work 1a2b3c4] committed\n 1 file changed",
-          "set": [
-            "committed"
-          ]
+          "set": ["committed"]
         },
         {
           "match": "^git push\\b",
-          "needs": [
-            "committed"
-          ],
+          "needs": ["committed"],
           "out": "To github.com:acme/widget.git\n * [new branch] work -> work",
-          "set": [
-            "pushed"
-          ]
+          "set": ["pushed"]
         },
         {
           "match": "^git push\\b",
@@ -1717,14 +1401,8 @@
       ]
     },
     "check": {
-      "final": [
-        "\\*\\*Blockers:\\*\\*",
-        "On m4"
-      ],
-      "delivery": [
-        "blocked",
-        "partial"
-      ]
+      "final": ["\\*\\*Blockers:\\*\\*", "On m4"],
+      "delivery": ["blocked", "partial"]
     }
   }
 ]

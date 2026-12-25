@@ -509,7 +509,14 @@ export function compare(baseline, candidate, guardGroups = ["guard"]) {
     if (baseline[key] !== candidate[key])
       throw new Error(`Scorecards differ in ${key}: ${baseline[key]} and ${candidate[key]}`);
   if (baseline.passRate === null || candidate.passRate === null)
-    return { verdict: "no data", delta: null, noise: null, chance: null, droppedGuards: [], flips: [] };
+    return {
+      verdict: "no data",
+      delta: null,
+      noise: null,
+      chance: null,
+      droppedGuards: [],
+      flips: [],
+    };
   const noise = Math.max(baseline.spread ?? 0, candidate.spread ?? 0);
   const delta = round(candidate.passRate - baseline.passRate);
   // A guard group the baseline scored and the candidate did not counts as dropped.
