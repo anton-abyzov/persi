@@ -1144,7 +1144,9 @@ fun Composer(
     }
     // Dictation begun with the mic as the main control keeps it there until it stops.
     var micHeld by remember { mutableStateOf(false) }
-    val micIsMain = ComposerRules.micIsMain(hasMic = true, held = micHeld, empty = ui.isEmpty, showsStop = ui.showsStop)
+    // A device without a microphone offers no dictation: Send keeps its place.
+    val hasMic = com.specwithcode.android.app.voice.rememberHasMicrophone()
+    val micIsMain = ComposerRules.micIsMain(hasMic = hasMic, held = micHeld, empty = ui.isEmpty, showsStop = ui.showsStop)
     val latestMicIsMain by rememberUpdatedState(micIsMain)
     LaunchedEffect(ui.isDictating) { micHeld = ComposerRules.micHeld(ui.isDictating, latestMicIsMain) }
     // One mic action for both placements, so a permission answer survives the mic changing slot.
@@ -1281,9 +1283,9 @@ fun Composer(
             )
             // "Talk live with Persi", in every chat while Persi is on; it stops dictation first.
             com.specwithcode.android.ui.voice.ComposerTalkButton(onBeforeTalk = input.onStopDictation)
-            // Always offered, so a message can be dictated in parts. With nothing to send it is the
-            // main control, in Send's place.
-            if (!micIsMain) MicButton(enabled = true, dictating = ui.isDictating, onPress = micPress)
+            // Offered wherever there is a microphone, so a message can be dictated in parts. With
+            // nothing to send it is the main control, in Send's place.
+            if (hasMic && !micIsMain) MicButton(enabled = true, dictating = ui.isDictating, onPress = micPress)
             AnimatedContent(
                 targetState = when {
                     micIsMain -> TrailingSlot.Mic

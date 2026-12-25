@@ -55,7 +55,9 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.specwithcode.android.app.voice.MicrophoneFeature
 import com.specwithcode.android.app.voice.TalkMicrophone
+import com.specwithcode.android.app.voice.rememberHasMicrophone
 import com.specwithcode.android.app.voice.TalkUi
 import com.specwithcode.android.app.voice.VoiceTalkHost
 import com.specwithcode.android.ui.components.Banner
@@ -136,8 +138,9 @@ private const val NOTIFICATIONS_ASKED = "notifications_asked"
  */
 @Composable
 fun PersiTalkButton(tag: String, modifier: Modifier = Modifier) {
+    val host = LocalTalk.current ?: return
     val ui = rememberTalkUi() ?: return
-    if (!ui.available) return
+    if (!MicrophoneFeature.talkShown(ui.available, host.needsMicrophone, rememberHasMicrophone())) return
     val start = rememberTalkStarter() ?: return
     IconButton(
         onClick = { start(TalkRequest.Talk) },
@@ -207,7 +210,8 @@ private val WAVEFORM_BARS = listOf(
 fun PersiVoiceMenu(tag: String, modifier: Modifier = Modifier) {
     val host = LocalTalk.current ?: return
     val ui = rememberTalkUi() ?: return
-    if (!ui.available || !ui.showsVoiceMenu) return
+    // The voice is Talk's: no Talk, no menu.
+    if (!MicrophoneFeature.talkShown(ui.available, host.needsMicrophone, rememberHasMicrophone()) || !ui.showsVoiceMenu) return
     var open by remember { mutableStateOf(false) }
     Box(modifier) {
         IconButton(
@@ -273,7 +277,7 @@ fun PersiVoiceMenu(tag: String, modifier: Modifier = Modifier) {
 fun ComposerTalkButton(onBeforeTalk: () -> Unit, modifier: Modifier = Modifier) {
     val host = LocalTalk.current ?: return
     val ui = rememberTalkUi() ?: return
-    if (!ui.available) return
+    if (!MicrophoneFeature.talkShown(ui.available, host.needsMicrophone, rememberHasMicrophone())) return
     val start = rememberTalkStarter() ?: return
     IconButton(
         onClick = {

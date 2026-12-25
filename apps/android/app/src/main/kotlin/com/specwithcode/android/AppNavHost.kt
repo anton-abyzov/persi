@@ -87,6 +87,7 @@ import com.specwithcode.android.ui.welcome.WelcomeScreen
 import com.specwithcode.sync.ChatTarget
 import com.specwithcode.sync.ProjectRef
 import com.specwithcode.sync.ThreadRef
+import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 
 @Serializable data object WelcomeRoute
@@ -189,11 +190,24 @@ fun AppNavHost(app: AppViewModel, versionName: String, versionCode: Int, onPushP
                 onDismiss = { talkReady = false },
             )
         }
+        // Talk needs a microphone. The launcher's Talk shortcut is fixed in the app, so on a device
+        // without one it stays, and a Talk link says why nothing listens instead of doing nothing.
+        val hasMicrophone = com.specwithcode.android.app.voice.rememberHasMicrophone()
+        // Outlives the link's own effect, which ends as soon as the link is handled.
+        val toasts = androidx.compose.runtime.rememberCoroutineScope()
+        fun talkLink(open: () -> Unit) {
+            val link = com.specwithcode.android.app.voice.MicrophoneFeature.talkLink(talkHost?.needsMicrophone ?: true, hasMicrophone)
+            if (link == com.specwithcode.android.app.voice.MicrophoneFeature.TalkLink.Start) {
+                open()
+            } else {
+                toasts.launch { root.toast.showSnackbar(com.specwithcode.android.app.voice.MicrophoneFeature.MISSING) }
+            }
+        }
         LaunchedEffect(deepLink) {
             when (val link = deepLink) {
                 // The launcher shortcut's Talk runs over whatever screen is open.
-                DeepLink.Talk -> talk?.invoke(com.specwithcode.android.ui.voice.TalkRequest.Talk)
-                DeepLink.TalkReady -> talkReady = true
+                DeepLink.Talk -> if (talk != null) talkLink { talk(com.specwithcode.android.ui.voice.TalkRequest.Talk) }
+                DeepLink.TalkReady -> talkLink { talkReady = true }
                 DeepLink.WhatNeedsMe -> talk?.invoke(com.specwithcode.android.ui.voice.TalkRequest.WhatNeedsMe)
                 DeepLink.AskQuestion -> askingQuestion = true
                 is DeepLink.Pair -> nav.navigate(PairRoute(link = link.link)) { launchSingleTop = true }

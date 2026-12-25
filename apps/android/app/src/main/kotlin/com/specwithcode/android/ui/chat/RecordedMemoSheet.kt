@@ -188,6 +188,7 @@ fun RecordedMemoSheet(
         if (uri != null) selectVideo(uri, delete = false)
     }
     val hasCamera = remember { context.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY) }
+    val hasMicrophone = com.specwithcode.android.app.voice.rememberHasMicrophone()
 
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true, confirmValueChange = { it != SheetValue.Hidden || !keepsOpen })
     ModalBottomSheet(
@@ -277,7 +278,7 @@ fun RecordedMemoSheet(
                 }
                 MemoSheetState.Stage.Choosing -> {
                     GroupedCard {
-                        MemoRow(RecordedMemo.RECORD_VOICE, "memo.recordVoice") {
+                        MemoRow(RecordedMemo.RECORD_VOICE, "memo.recordVoice", enabled = hasMicrophone) {
                             if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
                                 record()
                             } else {
