@@ -157,6 +157,10 @@ describe("mcpResultBudget", () => {
     expect(holdsPromptPreview(preview.replace("Step 2:", "Stage two:"), whole)).toBe(true);
     expect(holdsPromptPreview(preview.replace("…", "..."), whole)).toBe(true);
     expect(holdsPromptPreview(preview.slice(0, -1), whole)).toBe(true);
+    expect(holdsPromptPreview(preview.replace("] ", "]\n"), whole)).toBe(true);
+    // A saved prompt that quotes some other label does not switch the check off.
+    const quoting = `${whole} See "[preview 1/3] abc".`;
+    expect(holdsPromptPreview(withPromptPreview({ prompt: quoting }).prompt, quoting)).toBe(true);
     // A preview of a prompt just over the limit is refused too.
     const justOver = "w".repeat(335);
     expect(holdsPromptPreview(withPromptPreview({ prompt: justOver }).prompt, justOver)).toBe(true);

@@ -75,7 +75,7 @@ interface ListedScheduledTask {
  * total characters. The label makes a preview unmistakable where it is read,
  * and lets an update refuse one that is sent back as the prompt.
  */
-const PREVIEW_LABEL = /\[preview \d+\/\d+\] /u;
+const PREVIEW_LABEL = /\[preview \d+\/\d+\]/gu;
 
 /** The labelled first characters of a long prompt with its full length, or a short task unchanged. */
 export const withPromptPreview = <T extends ListedScheduledTask>(
@@ -100,7 +100,7 @@ export const withPromptPreview = <T extends ListedScheduledTask>(
  * with that text is not refused for keeping it.
  */
 export const holdsPromptPreview = (candidate: string, saved: string): boolean =>
-  PREVIEW_LABEL.test(candidate) && !PREVIEW_LABEL.test(saved);
+  (candidate.match(PREVIEW_LABEL) ?? []).some((label) => !saved.includes(label));
 
 /**
  * One page of `items` from `cursor`: at most `limit` of them and no more than
