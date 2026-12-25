@@ -180,7 +180,9 @@ export function LimitWindows({
     <div
       className={
         compact
-          ? "grid grid-cols-[minmax(0,9rem)_minmax(3rem,1fr)_auto] gap-x-3 gap-y-0.5"
+          ? // The label column is never narrower than a window's own name and its
+            // percent; in a panel too narrow for all three, the reset time gives way.
+            "grid grid-cols-[minmax(min-content,9rem)_minmax(1.5rem,1fr)_minmax(0,auto)] gap-x-3 gap-y-0.5"
           : "grid grid-cols-[11rem_minmax(0,1fr)_7rem] gap-x-4 gap-y-1"
       }
     >
@@ -222,9 +224,9 @@ export function LimitWindows({
               </span>
             </span>
             <WindowBar color={color} window={window} now={now} />
-            <span className="flex items-center gap-2 text-xs whitespace-nowrap text-muted-foreground tabular-nums">
+            <span className="flex min-w-0 items-center gap-2 text-xs whitespace-nowrap text-muted-foreground tabular-nums">
               {pace ? <PaceIcon pace={pace} /> : null}
-              <span className="ms-auto shrink-0">{resetsIn ?? ""}</span>
+              <span className="ms-auto min-w-0 truncate">{resetsIn ?? ""}</span>
             </span>
           </Fragment>
         );

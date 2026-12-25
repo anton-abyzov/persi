@@ -295,7 +295,7 @@ function NarrowScene() {
           ))}
         </section>
       ))}
-      {["24rem", "18rem"].map((width) => (
+      {["24rem", "20rem"].map((width) => (
         <section
           key={`compact-${width}`}
           className="rounded-md border border-border p-3"

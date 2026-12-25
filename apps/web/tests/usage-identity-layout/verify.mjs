@@ -230,6 +230,15 @@ for (const theme of ["light", "dark"]) {
       const cases = await narrow.evaluate(() =>
         [...document.querySelectorAll("[data-narrow-case]")].map((box) => ({
           name: box.getAttribute("data-narrow-case"),
+          // Text drawn past the panel's own edge.
+          spills: [...box.querySelectorAll("span, div")]
+            .filter((el) => !el.closest(".sr-only") && el.children.length === 0 && el.textContent)
+            .filter((el) => {
+              const r = el.getBoundingClientRect();
+              const b = box.getBoundingClientRect();
+              return r.width > 1 && (r.left < b.left - 1 || r.right > b.right + 1);
+            })
+            .map((el) => el.textContent.trim().slice(0, 30)),
           labels: [...box.querySelectorAll("[data-window-label]")].map((label) => {
             const group = label.children[0];
             const name = label.children[label.children.length - 1];
@@ -252,6 +261,7 @@ for (const theme of ["light", "dark"]) {
       );
       if (cases.length !== 4) problems.push(`${tag}: ${cases.length} narrow cases, expected 4`);
       for (const box of cases) {
+        for (const text of box.spills) problems.push(`${tag}: ${box.name} "${text}" leaves the panel`);
         if (box.labels.length !== 4)
           problems.push(`${tag}: ${box.name} shows ${box.labels.length} labels, expected 4`);
         for (const label of box.labels) {
