@@ -246,7 +246,7 @@ for (const theme of ["light", "dark"]) {
             const inner = name.getBoundingClientRect();
             const cell = label.parentElement.getBoundingClientRect();
             return {
-              title: label.getAttribute("title"),
+              title: label.getAttribute("data-window-label"),
               name: name.textContent.trim(),
               spoken: label.textContent,
               // What a person can read of the group before the ellipsis starts.
