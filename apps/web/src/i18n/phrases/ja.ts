@@ -3608,7 +3608,7 @@ export const ja: PhraseCatalog = {
   "Fast Mode": "高速モード",
   "Not available on this model": "このモデルでは利用できません",
   "Anthropic does not offer Fast mode for {model}.": "Anthropic は {model} の高速モードを提供していません。",
-  "To use it, switch this thread to one of: {models}.": "使うには、このスレッドを次のいずれかのモデルに切り替えてください: {models}。",
+  "To use it, switch to one of: {models}.": "使うには、次のいずれかのモデルに切り替えてください: {models}。",
   "Turning into project...": "プロジェクトに変換中...",
   "Now a project": "プロジェクトになりました",
   "Turn into project": "プロジェクトに変換",

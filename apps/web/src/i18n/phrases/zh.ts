@@ -3483,7 +3483,7 @@ export const zh: PhraseCatalog = {
   "Fast Mode": "快速模式",
   "Not available on this model": "此模型不可用",
   "Anthropic does not offer Fast mode for {model}.": "Anthropic 未为 {model} 提供快速模式。",
-  "To use it, switch this thread to one of: {models}.": "要使用它，请将此会话切换到以下模型之一：{models}。",
+  "To use it, switch to one of: {models}.": "要使用它，请切换到以下模型之一：{models}。",
   "Turning into project...": "正在转为项目...",
   "Now a project": "已成为项目",
   "Turn into project": "转为项目",

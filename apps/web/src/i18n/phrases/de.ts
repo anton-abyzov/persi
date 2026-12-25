@@ -3625,7 +3625,7 @@ export const de: PhraseCatalog = {
   "Fast Mode": "Schnellmodus",
   "Not available on this model": "Für dieses Modell nicht verfügbar",
   "Anthropic does not offer Fast mode for {model}.": "Anthropic bietet den Schnellmodus für {model} nicht an.",
-  "To use it, switch this thread to one of: {models}.": "Um ihn zu nutzen, stelle diesen Thread auf eines dieser Modelle um: {models}.",
+  "To use it, switch to one of: {models}.": "Um ihn zu nutzen, wechsle zu einem dieser Modelle: {models}.",
   "Turning into project...": "Wird zum Projekt...",
   "Now a project": "Jetzt ein Projekt",
   "Turn into project": "In Projekt umwandeln",

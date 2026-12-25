@@ -38,7 +38,7 @@ export function ClaudeFastUnavailableSection({
         <div className="px-2 pt-1 pb-1.5 text-muted-foreground text-xs">
           <p>{tx("Anthropic does not offer Fast mode for {model}.", { model: short(modelName) })}</p>
           <p className="mt-1">
-            {tx("To use it, switch this thread to one of: {models}.", {
+            {tx("To use it, switch to one of: {models}.", {
               models: offeredOn.map(short).join(", "),
             })}
           </p>
