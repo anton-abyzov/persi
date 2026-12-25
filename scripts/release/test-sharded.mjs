@@ -18,7 +18,7 @@
 // --changed SHA   run only the files vitest's module graph ties to changes since SHA; a change
 //                 to a package.json or vite config makes vitest run everything
 // --timeout-minutes N   stop a shard that runs longer (default 60)
-// --run I,J       run only these of the --shards (up to 12), for a suite split across CI jobs;
+// --run I,J       run only these of the --shards (up to 24), for a suite split across CI jobs;
 //                 shards.json is then partial, and only --merge of every job's DIR judges the
 //                 no-file and changed-test-file checks
 // --merge DIR...  read each DIR/shards.json (one per job), print the combined table and verdict
@@ -75,7 +75,7 @@ export function parseArgs(argv) {
     if (options.merge.length === 0) throw new Error("--merge needs at least one DIR");
     return { merge: options.merge };
   }
-  const most = run === undefined ? 6 : 12;
+  const most = run === undefined ? 6 : 24;
   if (!Number.isInteger(options.shards) || options.shards < 1 || options.shards > most)
     throw new Error(`--shards must be an integer from 1 to ${most}`);
   if (run !== undefined) {
@@ -136,7 +136,7 @@ export function verdict(shards, { changed, changedTestFiles = [], partial = fals
   return { ok: true, reason: files === 0 ? "no test file is affected by the changes" : "passed" };
 }
 
-// At most this many shards run at once. The 3-runner CI path gives each runner 2 shards;
+// At most this many shards run at once. The CI path gives each of its 9 runners 2 shards;
 // running more concurrently (the single-runner server-only path gets all 6) stacks
 // 6 vitest processes x VITEST_MAX_WORKERS on a 4-vCPU runner and blows wall-clock
 // perf budgets (ProjectionStore.slowQueries p95 went 50ms -> ~100ms, failing every run).

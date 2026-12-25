@@ -3,7 +3,7 @@ name: Checks
 # Every pull request check in one run. The `changes` job reads the merge result's changed paths
 # and each gate runs only when its inputs changed:
 #   - No assistant attribution: every PR commit and every push to main.
-#   - PR Gate, PR Gate (packages 1/3 to 3/3), (server), (web) and (typecheck):
+#   - PR Gate, PR Gate (packages 1/3 to 3/3), (first run), (server), (web) and (typecheck):
 #     scripts/studio-verify/pr-gate.sh split into 3 fixed groups, with the server suite, apps/web's
 #     suite and the typecheck gate in jobs of their own, the set release.sh's stage 1 runs, for
 #     anything but docs and Markdown (and scripts/release/minor-request.json alone, which only
@@ -82,9 +82,9 @@ jobs:
           # the gates. Otherwise each gate runs when the merge result changes its inputs.
           set -euo pipefail
           out() { echo "$1=$2" >> "$GITHUB_OUTPUT"; echo "$1=$2"; }
-          full_web='[{"shard":1,"total":2},{"shard":2,"total":2}]'
+          full_web='[{"shard":1,"total":6},{"shard":2,"total":6},{"shard":3,"total":6},{"shard":4,"total":6},{"shard":5,"total":6},{"shard":6,"total":6}]'
           single_web='[{"shard":1,"total":1}]'
-          full_server='[{"job":1,"run":"1,2"},{"job":2,"run":"3,4"},{"job":3,"run":"5,6"}]'
+          full_server='[{"job":1,"run":"1,2"},{"job":2,"run":"3,4"},{"job":3,"run":"5,6"},{"job":4,"run":"7,8"},{"job":5,"run":"9,10"},{"job":6,"run":"11,12"},{"job":7,"run":"13,14"},{"job":8,"run":"15,16"},{"job":9,"run":"17,18"}]'
           if [ "$EVENT" = workflow_dispatch ]; then
             for k in pr code web server first_run google slack fleet native release deps workflows; do out "$k" true; done
             out web_changed_only false
@@ -152,9 +152,10 @@ jobs:
           fi
           out server "$is_server"
           if [ "$is_server" = true ]; then
-            # Always 3 runners, 2 shards each. Ordinary server edits (vitest --changed) used to
-            # run all 6 shards on 1 runner to save two setups; that made them the slowest gate
-            # (17 to 19 minutes), and runner time is free on this public repository.
+            # Always 9 runners, 2 shards each. Ordinary server edits (vitest --changed) reach
+            # most of the suite through the import graph, so the split is the same for them.
+            # 3 runners with 6 shards took 10 to 12 minutes a job (December 25, 2026), and
+            # runner time is free on this public repository.
             out server_matrix "$full_server"
           else
             out server_matrix '[]'
@@ -321,7 +322,7 @@ jobs:
       # Full lint is not part of the gate, so the test-signal rules (docs/internals/testing.md)
       # run here on their own: changed test files on a pull request, every test file when the
       # rules, their baseline or the lint config changed, or on a manual run. Group 1 runs it
-      # (and the first-run fixtures) once for the whole gate.
+      # once for the whole gate.
       - name: Test-signal lint
         if: matrix.group == 1
         env:
@@ -337,38 +338,6 @@ jobs:
 
       - name: Ensure Electron runtime is installed
         run: vp run --filter @specweave-studio/desktop ensure:electron
-
-      - name: Cache Playwright Chromium headless shell
-        if: needs.changes.outputs.first_run == 'true' && matrix.group == 1
-        id: pw_cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cache/ms-playwright
-            ~/AppData/Local/ms-playwright
-          key: playwright-chromium-shell-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/server/package.json') }}
-
-      - name: Install Playwright Chromium headless shell
-        if: needs.changes.outputs.first_run == 'true' && matrix.group == 1
-        env:
-          PW_CACHE_HIT: ${{ steps.pw_cache.outputs.cache-hit }}
-        run: |
-          if [ "$PW_CACHE_HIT" = true ]; then
-            sudo node apps/server/node_modules/playwright-core/cli.js install-deps chromium
-          else
-            node apps/server/node_modules/playwright-core/cli.js install --with-deps --only-shell chromium
-          fi
-
-      # The real first-run steps over stand-in answers, walked headless by the shared
-      # walker (scripts/studio-verify/first-run-walk.mjs) in English and German, and the
-      # Access step's own fixture. They catch step-contract and layout breaks; server and
-      # desktop bridge breaks are the installed-app walk's (desktop-windows-linux.yml).
-      - name: First-run fixtures
-        if: needs.changes.outputs.first_run == 'true' && matrix.group == 1
-        run: |
-          node apps/web/tests/first-run-walk/verify.mjs "$RUNNER_TEMP/first-run-walk"
-          node node_modules/vite-plus/bin/vp build --config apps/web/tests/access-recommendation/vite.config.ts
-          node apps/web/tests/access-recommendation/verify.mjs "$RUNNER_TEMP/access-recommendation"
 
       - name: Run the PR gate
         env:
@@ -407,7 +376,73 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-  # The server suite as six weighted shards on three runners: the files changed since the
+  # The first-run fixtures in a job of their own: beside the package suites they made
+  # PR Gate (packages 1/3) the slowest package group by about 200 s.
+  first-run:
+    name: PR Gate (first run)
+    needs: changes
+    if: needs.changes.outputs.first_run == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: |
+            /*
+            !/.repos/
+          sparse-checkout-cone-mode: false
+
+      - name: Setup Vite+
+        env:
+          npm_config_global_pnpmfile: ${{ github.workspace }}/scripts/studio-toolchain/bootstrap-pnpmfile.cjs
+        uses: voidzero-dev/setup-vp@cab1ab9eaff52d4857875f4f2c016e36af8f2c76 # v1.22.0
+        with:
+          node-version: 22.20.0
+          cache: true
+          run-install: true
+
+      - name: Cache Playwright Chromium headless shell
+        id: pw_cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/ms-playwright
+            ~/AppData/Local/ms-playwright
+          key: playwright-chromium-shell-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/server/package.json') }}
+
+      - name: Install Playwright Chromium headless shell
+        env:
+          PW_CACHE_HIT: ${{ steps.pw_cache.outputs.cache-hit }}
+        run: |
+          if [ "$PW_CACHE_HIT" = true ]; then
+            sudo node apps/server/node_modules/playwright-core/cli.js install-deps chromium
+          else
+            node apps/server/node_modules/playwright-core/cli.js install --with-deps --only-shell chromium
+          fi
+
+      # The real first-run steps over stand-in answers, walked headless by the shared
+      # walker (scripts/studio-verify/first-run-walk.mjs) in English and German, and the
+      # Access step's own fixture. They catch step-contract and layout breaks; server and
+      # desktop bridge breaks are the installed-app walk's (desktop-windows-linux.yml).
+      - name: First-run fixtures
+        run: |
+          node apps/web/tests/first-run-walk/verify.mjs "$RUNNER_TEMP/first-run-walk"
+          node node_modules/vite-plus/bin/vp build --config apps/web/tests/access-recommendation/vite.config.ts
+          node apps/web/tests/access-recommendation/verify.mjs "$RUNNER_TEMP/access-recommendation"
+
+      - name: Upload the fixtures' reports and screenshots
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pr-gate-first-run
+          path: |
+            ${{ runner.temp }}/first-run-walk
+            ${{ runner.temp }}/access-recommendation
+          if-no-files-found: ignore
+          retention-days: 14
+
+  # The server suite as 18 weighted shards on 9 runners: the files changed since the
   # merge base with main for ordinary server edits, the whole suite when shared packages or
   # configs change and on manual dispatch.
   server:
@@ -499,7 +534,7 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      - name: Run server shards ${{ matrix.run }} of 6
+      - name: Run server shards ${{ matrix.run }} of 18
         env:
           CI: "1"
           GIT_CONFIG_NOSYSTEM: "1"
@@ -511,10 +546,10 @@ jobs:
         # Under the job's 60 minutes, so a hung shard still leaves shards.json and its table.
         run: |
           if [ "$SERVER_FULL" = true ]; then
-            node scripts/release/test-sharded.mjs --shards 6 --run "$RUN" --out "$RUNNER_TEMP/server" --timeout-minutes 45
+            node scripts/release/test-sharded.mjs --shards 18 --run "$RUN" --out "$RUNNER_TEMP/server" --timeout-minutes 45
           else
             base="$(git merge-base origin/main HEAD)"
-            node scripts/release/test-sharded.mjs --shards 6 --run "$RUN" --out "$RUNNER_TEMP/server" --changed "$base" --timeout-minutes 45
+            node scripts/release/test-sharded.mjs --shards 18 --run "$RUN" --out "$RUNNER_TEMP/server" --changed "$base" --timeout-minutes 45
           fi
 
       - name: Upload shard results
@@ -528,7 +563,7 @@ jobs:
 
   # The required check joins every mandatory job; fingerprint is intentionally advisory.
   # Every job's actual result must match the change planner's expectation so an unintended skip
-  # can never pass silently. Server artifacts prove all 6 shards ran when server tests were selected.
+  # can never pass silently. Server artifacts prove all 18 shards ran when server tests were selected.
   verdict:
     name: PR Gate
     needs:
@@ -536,6 +571,7 @@ jobs:
         changes,
         attribution,
         gate,
+        first-run,
         server,
         web,
         typecheck,
@@ -563,6 +599,7 @@ jobs:
             changes: true,
             attribution: process.env.EVENT_NAME !== 'workflow_dispatch',
             gate: out.code === 'true',
+            'first-run': out.first_run === 'true',
             server: out.server === 'true',
             web: out.web === 'true',
             typecheck: out.code === 'true',
@@ -652,7 +689,7 @@ jobs:
 
   # apps/web's suite runs only when web or shared inputs changed. Ordinary apps/web/src/ edits
   # run vitest --changed on 1 runner (falling back to full suite if base resolution fails);
-  # shared package, config, manifest, fixture, or delete/rename changes run the full suite in 2 shards.
+  # shared package, config, manifest, fixture, or delete/rename changes run the full suite in 6 shards.
   web:
     name: PR Gate (web ${{ matrix.shard }}/${{ matrix.total }})
     needs: changes
@@ -696,7 +733,8 @@ jobs:
         env:
           CI: "1"
           GIT_CONFIG_NOSYSTEM: "1"
-          VITEST_MAX_WORKERS: "2"
+          # One suite on 4 cores: 3 workers, one core left for vitest's own process.
+          VITEST_MAX_WORKERS: "3"
           PWDEBUG: "0"
           PLAYWRIGHT_HTML_OPEN: never
           WEB_CHANGED_ONLY: ${{ needs.changes.outputs.web_changed_only }}
