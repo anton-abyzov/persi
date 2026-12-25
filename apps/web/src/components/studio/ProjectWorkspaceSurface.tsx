@@ -1029,12 +1029,11 @@ export function ProjectWorkspaceSurface({
       });
       if (result._tag === "Failure") throw squashAtomCommandFailure(result);
       continuationSelection.observe(selection, expectedRevision + 1);
+      // Read from the ref, not from the thread: this callback is kept, and with the
+      // thread in it every older copy of the thread list would stay in memory.
       setHandPick({
         selection,
-        afterOrdinal: Math.max(
-          0,
-          ...(coordinatorThread?.projection.runs ?? []).map((run) => run.ordinal),
-        ),
+        afterOrdinal: Math.max(0, latestOrdinal(latestCoordinatorRuns.current)),
       });
     },
     onError: setError,
