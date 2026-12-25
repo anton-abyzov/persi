@@ -131,9 +131,10 @@ export class LanSource {
   /** Copies with no interface or no budget left: not looked at again until this time. */
   private readonly retryAt = new Map<string, number>();
   private readonly denying = new Set<string>();
-  private readonly watchdog: ReturnType<typeof setInterval>;
-  private signature: string;
-  private lastTick: number;
+  private readonly watchMs: number;
+  private watchdog: ReturnType<typeof setInterval> | undefined;
+  private signature = "";
+  private lastTick = 0;
   private auditing = false;
   private closed = false;
 
@@ -158,21 +159,32 @@ export class LanSource {
     this.now = input.now ?? Date.now;
     this.updating = input.updating ?? (() => false);
     this.budgets = new LanSourceBudgets(this.limits, this.now);
-    this.signature = this.policy.signature();
+    this.watchMs = input.watchMs ?? 500;
+  }
+
+  /**
+   * Runs the watchdog while a generation is live. `signature` is the network the first one's
+   * addresses were chosen from, so a change since then ends it on the first tick.
+   */
+  private startWatch(signature: string) {
+    if (this.closed || this.watchdog !== undefined) return;
+    this.signature = signature;
     this.lastTick = Date.now();
-    this.watchdog = setInterval(() => this.watch(), input.watchMs ?? 500);
+    this.watchdog = setInterval(() => this.watch(), this.watchMs);
     this.watchdog.unref();
+  }
+
+  private stopWatch() {
+    clearInterval(this.watchdog);
+    this.watchdog = undefined;
   }
 
   /** Opt-out, a network change or a wake ends every generation; nothing rebinds by itself. */
   private watch() {
+    if (this.live.size === 0) return this.stopWatch();
     const tick = Date.now();
     const slept = tick - this.lastTick > 5_000;
     this.lastTick = tick;
-    if (this.live.size === 0) {
-      this.signature = this.policy.signature();
-      return;
-    }
     if (!this.enabled()) return this.endAll("setting_off");
     if (slept) return this.endAll("woke");
     const signature = this.policy.signature();
@@ -266,7 +278,7 @@ export class LanSource {
 
   close(): void {
     this.closed = true;
-    clearInterval(this.watchdog);
+    this.stopWatch();
     this.endAll("shutdown");
   }
 
@@ -313,6 +325,7 @@ export class LanSource {
     if (this.declined.has(operationId)) return false;
     const state = await this.usable(operationId);
     if (state === null) return false;
+    const network = this.policy.signature();
     const interfaces = (await this.policy.eligible())
       .filter((entry) => this.policy.admit(entry.address))
       .slice(0, this.limits.addressesPerOffer);
@@ -446,6 +459,7 @@ export class LanSource {
       listener.end("shutdown");
       return false;
     }
+    this.startWatch(network);
     const expiresAt = listener.expiresAt;
     bindingSha256 = lanBindingSha256({
       sourceEnvironmentId: environmentId,

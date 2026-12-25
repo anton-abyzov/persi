@@ -133,9 +133,10 @@ export class LanDestination {
   private readonly settled = new Set<string>();
   private readonly queues = new Map<string, Promise<unknown>>();
   private readonly pendingBytes = new Map<string, { lan: number; connect: number }>();
-  private readonly watchdog: ReturnType<typeof setInterval>;
-  private signature: string;
-  private lastTick: number;
+  private readonly watchMs: number;
+  private watchdog: ReturnType<typeof setInterval> | undefined;
+  private signature = "";
+  private lastTick = 0;
   private auditing = false;
   private closed = false;
 
@@ -155,10 +156,24 @@ export class LanDestination {
     this.policy = input.policy;
     this.limits = input.limits ?? LAN_CLIENT_LIMITS;
     this.now = input.now ?? Date.now;
-    this.signature = this.policy.signature();
+    this.watchMs = input.watchMs ?? 500;
+  }
+
+  /**
+   * Runs the watchdog while a generation is live. `signature` is the network the first one's
+   * addresses were chosen from, so a change since then ends it on the first tick.
+   */
+  private startWatch(signature: string) {
+    if (this.closed || this.watchdog !== undefined) return;
+    this.signature = signature;
     this.lastTick = Date.now();
-    this.watchdog = setInterval(() => this.watch(), input.watchMs ?? 500);
+    this.watchdog = setInterval(() => this.watch(), this.watchMs);
     this.watchdog.unref();
+  }
+
+  private stopWatch() {
+    clearInterval(this.watchdog);
+    this.watchdog = undefined;
   }
 
   /** One copy's generation changes, one after another. */
@@ -173,13 +188,10 @@ export class LanDestination {
   }
 
   private watch() {
+    if (this.generations.size === 0) return this.stopWatch();
     const tick = Date.now();
     const slept = tick - this.lastTick > 5_000;
     this.lastTick = tick;
-    if (this.generations.size === 0) {
-      this.signature = this.policy.signature();
-      return;
-    }
     if (!this.enabled()) return this.endAll("setting_off");
     if (slept) return this.endAll("woke");
     const signature = this.policy.signature();
@@ -256,7 +268,7 @@ export class LanDestination {
 
   async close(): Promise<void> {
     this.closed = true;
-    clearInterval(this.watchdog);
+    this.stopWatch();
     for (const [operationId, generation] of this.generations) {
       generation.connector?.destroy();
       await this.flush(operationId);
@@ -323,6 +335,7 @@ export class LanDestination {
     if (!won) return NONE;
     this.drop(operationId);
     this.endedHere.delete(operationId);
+    const network = this.policy.signature();
     const usable: Array<number> = [];
     const hosts = new Map<string, string>();
     for (const [index, candidate] of body.candidates.entries()) {
@@ -351,6 +364,7 @@ export class LanDestination {
       lastUsedAt: now,
       expiresAt: now + LAN_SOURCE_LIMITS.absoluteMs,
     });
+    this.startWatch(network);
     return {
       lan: {
         version: 1,

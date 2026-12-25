@@ -18,7 +18,7 @@ import {
   type FolderCopyLanOffer,
 } from "@specweave-studio/contracts";
 import * as Schema from "effect/Schema";
-import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { AgentCopyReceiveInput, AgentCopyReceiveResult } from "./agentCopy.ts";
 import { DestinationCopies } from "./destinationService.ts";
@@ -31,10 +31,11 @@ import {
   quickClientLimits,
   quickSourceLimits,
   rawClient,
+  sourceAlone,
   type FakeLanServer,
 } from "./lan.testkit.ts";
-import { LanDestination, lanPathFor, lanPathOf } from "./lanDestination.ts";
-import { systemLanPolicy } from "./lanInterfaces.ts";
+import { LanDestination, lanPathFor, lanPathOf, NO_LAN_STATE } from "./lanDestination.ts";
+import { systemLanPolicy, type LanPolicy } from "./lanInterfaces.ts";
 import { lanSettingInEffect } from "./lanRuntime.ts";
 import { LanSource, type LanControlPeer, type LanSourceAccess } from "./lanSource.ts";
 import {
@@ -1034,59 +1035,8 @@ describe(`both directions against ${Previous.PREVIOUS_RELEASE} (EC2-04, EC2-09)`
 
 describe("generation budgets across copies (AC-28)", () => {
   it("holds a source to four live generations, two per destination", async () => {
-    const recipient = certificate("recipient");
-    const root = await NodeFSP.stat(folder);
-    const state = (operationId: string, destination: string) => ({
-      operationId,
-      projectId: "p",
-      folder,
-      projectRelativePath: ".",
-      mode: "copy-only",
-      destinationEnvironmentId: destination,
-      purpose: "sync-measured" as const,
-      ceiling: ["tracked"],
-      rootIdentity: `${root.dev}:${root.ino}`,
-      terminal: false,
-      denial: null,
-      generation: 0,
-      issued: [] as ReadonlyArray<number>,
-    });
-    const destinations = new Map<string, string>();
-    const source = new LanSource({
-      access: {
-        lanState: async (operationId) => state(operationId, destinations.get(operationId)!),
-        lanSaveGeneration: async () => undefined,
-        lanAuthorize: async () => null,
-        lanManifest: async () => ({ ready: false, body: {} }),
-        lanChunks: async () => new Uint8Array(),
-        lanDeny: async () => undefined,
-      } as LanSourceAccess,
-      environmentId: () => "source-env",
-      enabled: () => true,
-      policy,
-      limits: quickSourceLimits,
-      peer: {
-        probe: async () => true,
-        retire: async () => undefined,
-        check: async (_destination: string, body: FolderCopyLanCheck) => ({
-          lan: {
-            version: 1,
-            generation: body.generation,
-            recipientCertificateSha256: recipient.sha256,
-            recipientCertificate: recipient.certificateDer.toString("base64"),
-            targetSha256: "a".repeat(64),
-            usable: [0],
-          },
-        }),
-        offer: async () => true,
-      } as unknown as LanControlPeer,
-    });
+    const { source, run } = await sourceAlone(folder, policy);
     try {
-      const run = (destination: string) => {
-        const operationId = NodeCrypto.randomUUID();
-        destinations.set(operationId, destination);
-        return source.exchange(operationId);
-      };
       expect(await run("m5")).toBe(true);
       expect(await run("m5")).toBe(true);
       // A third live copy to one destination is one past its two.
@@ -1100,6 +1050,68 @@ describe("generation budgets across copies (AC-28)", () => {
       source.close();
     }
     expect(source.liveGenerations()).toBe(0);
+  });
+});
+
+describe("each half watches the network only while a generation is live", () => {
+  /** The network moves right after a half read its interfaces, before its generation is live. */
+  const moving = (): LanPolicy => ({
+    ...policy,
+    eligible: async () => {
+      const found = await policy.eligible();
+      policy.network = "test0|10.9.9.9/8";
+      return found;
+    },
+  });
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("on the source, and ends one whose network moved before it went live", async () => {
+    const { source, run } = await sourceAlone(folder, moving());
+    expect(vi.getTimerCount()).toBe(0);
+    expect(await run("m5")).toBe(true);
+    vi.advanceTimersByTime(500);
+    expect(source.liveGenerations()).toBe(0);
+    vi.advanceTimersByTime(500);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("on the destination, and ends one whose network moved before it went live", async () => {
+    const lan = new LanDestination({
+      access: {
+        lanRecord: async () => ({
+          operationId: id,
+          sourceEnvironmentId: "source-env",
+          sourceProjectId: "source-project",
+          mode: "copy-only",
+          purpose: "review",
+          targetFolder: target,
+          terminal: false,
+        }),
+        lanSave: async (_operationId, change) => void change(NO_LAN_STATE),
+      },
+      environmentId: () => "destination-env",
+      enabled: () => true,
+      policy: moving(),
+    });
+    expect(vi.getTimerCount()).toBe(0);
+    await lan.check("source-env", {
+      operationId: id,
+      generation: 1,
+      purpose: "sync-measured",
+      candidates: [{ host: "127.0.0.1" }],
+    });
+    expect(lan.liveGenerations()).toBe(1);
+    vi.advanceTimersByTime(500);
+    // A copy's steps run one after another, so this answers once the generation has ended.
+    expect(await lan.connector(id)).toBeNull();
+    expect(lan.liveGenerations()).toBe(0);
+    vi.advanceTimersByTime(500);
+    expect(vi.getTimerCount()).toBe(0);
   });
 });
 

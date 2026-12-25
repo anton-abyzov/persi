@@ -197,6 +197,7 @@ export const sweepFixture = Effect.gen(function* () {
   yield* sql`CREATE TABLE orchestration_v2_effect_outbox (thread_id TEXT, status TEXT)`;
   yield* sql`CREATE TABLE orchestration_v2_projection_provider_sessions (payload_json TEXT, status TEXT, thread_id TEXT)`;
   yield* sql`CREATE TABLE orchestration_v2_projection_runs (thread_id TEXT, status TEXT)`;
+  yield* sql`CREATE TABLE orchestration_events (sequence INTEGER PRIMARY KEY, aggregate_kind TEXT, application_event_version INTEGER)`;
   yield* sql`INSERT INTO projection_projects VALUES (${repo}, NULL)`;
   const worktreesRoot = yield* fs.realPath(config.worktreesDir);
   const addWorktree = (branch: string) =>
@@ -278,6 +279,10 @@ export const sweepFixture = Effect.gen(function* () {
   const touched: Array<string> = [];
   /** The name of every Git driver method the sweep called, in order. */
   const gitCalls: Array<string> = [];
+  /** What the sweep asked for on every read of the chats, in order. */
+  const chatReads: Array<
+    Parameters<ProjectionStore.ProjectionStoreV2["Service"]["getShellSnapshot"]>[0]
+  > = [];
   const hooks = {
     settings: baseSettings,
     /** null is "no pull request"; "error" is a host that gave no answer. */
@@ -285,6 +290,8 @@ export const sweepFixture = Effect.gen(function* () {
     /** "system" reads this machine's processes, as the service does. */
     processCwds: [] as ReadonlyArray<string> | null | "system",
     terminals: [] as ReadonlyArray<TerminalSummary>,
+    /** The chats the sweeps' shared snapshot still shows; null is the current ones. */
+    sharedChats: null as ReadonlyArray<OrchestrationV2ThreadShell> | null,
     /**
      * Runs on every settings read. The sweep reads settings only when it looks
      * again under the lease and before each member removal, so a test changes
@@ -336,15 +343,20 @@ export const sweepFixture = Effect.gen(function* () {
           }),
           Layer.mock(ProjectionStore.ProjectionStoreV2)({
             getShellSnapshot: (options) =>
-              Effect.succeed({
-                schemaVersion: 1,
-                snapshotSequence: 0,
-                // As the store answers: archived chats come under `archivedThreads`.
-                threads:
-                  options?.location === "archive"
-                    ? []
-                    : threads.filter((thread) => thread.archivedAt === null),
-                archivedThreads: threads.filter((thread) => thread.archivedAt !== null),
+              Effect.sync(() => {
+                chatReads.push(options);
+                const chats =
+                  (options?.maxAgeMs === undefined ? null : hooks.sharedChats) ?? threads;
+                return {
+                  schemaVersion: 1,
+                  snapshotSequence: 0,
+                  // As the store answers: archived chats come under `archivedThreads`.
+                  threads:
+                    options?.location === "archive"
+                      ? []
+                      : chats.filter((thread) => thread.archivedAt === null),
+                  archivedThreads: chats.filter((thread) => thread.archivedAt !== null),
+                };
               }),
           }),
           Layer.mock(GitManager.GitManager)({
@@ -410,6 +422,7 @@ export const sweepFixture = Effect.gen(function* () {
     removeCalls,
     touched,
     gitCalls,
+    chatReads,
     hooks,
     sweep,
     sweeper,
