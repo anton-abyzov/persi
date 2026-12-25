@@ -3,6 +3,7 @@ export { project, TUTORIALS_ID } from "./mockData";
 const {
   recovery,
   recoveryFailureId,
+  missingFolder,
   fresh,
   failedTurn,
   minutesAgo,
@@ -85,8 +86,10 @@ let shells = recovery
           ...(recovery === "limit" || recovery === "alone"
             ? { lastErrorClass: "usage_limit" }
             : {}),
-          lastError:
-            recovery === "limit" || recovery === "alone"
+          lastError: missingFolder
+            ? // What releases before 2033 stored; it must read the same as a new failure.
+              `This thread's workspace folder no longer exists or is not a directory: ${project.workspaceRoot}. Restore the folder at this path before retrying; switching models will fail the same way.`
+            : recovery === "limit" || recovery === "alone"
               ? "This profile has reached its weekly usage limit."
               : recovery === "full-access"
                 ? "The previous provider session ended before answering. Retry the message."
@@ -549,7 +552,11 @@ export const useThreadProjection = (ref) => {
 export const useThreadHistory = () => ({ hasMoreHistory: switchFixture, loading: false });
 export const useThreadStatus = () => "live";
 export const useEnvironment = (environmentId) => ({
-  label: memberProjects.length > 1 ? machineLabels[environmentId] : "Development Mac",
+  label: missingFolder
+    ? "studio-host"
+    : memberProjects.length > 1
+      ? machineLabels[environmentId]
+      : "Development Mac",
   connection: reachFixture && environmentId === "m1" ? reachConnection() : { phase: "connected" },
   ...(recovery
     ? {
@@ -921,13 +928,34 @@ const runAtomCommand = (command) => async (args) => {
     };
   if (command === "folderCheck") {
     const target = args.input.workspaceRoot;
+    // The check puts the folder back with `window.__folderBack = true`.
+    const away = missingFolder !== null && window.__folderBack !== true;
     return {
       _tag: "Success",
       value: {
         targetRoot: target,
         currentRoot: project.workspaceRoot,
         unchanged: target === project.workspaceRoot,
-        targetExists: !target.includes("missing"),
+        targetExists: !target.includes("missing") && !away,
+        ...(away
+          ? {
+              missing: {
+                ...(missingFolder === "deleted"
+                  ? {
+                      reason: "deleted",
+                      firstMissing: target,
+                      cloneUrl: "https://github.com/example/release-notes.git",
+                    }
+                  : {
+                      reason: "dangling_link",
+                      linkTarget: "/Volumes/Example Drive/release-notes",
+                      firstMissing: "/Volumes/Example Drive",
+                      volume: "Example Drive",
+                    }),
+                runFolder: "/Users/example/Persi/Projects/release-notes",
+              },
+            }
+          : {}),
         conflictingProject: target.includes("taken")
           ? { id: "p2", title: "SpecWeave umbrella", threadCount: 4, archived: true }
           : null,
@@ -1076,7 +1104,8 @@ export const isElectron = false;
 export const useNavigate = () => (target) => {
   window.__attentionNavigation = target;
 };
-export const useParams = () => ({});
+export const useParams = (options?: { select?: (params: object) => unknown }) =>
+  missingFolder && options?.select ? options.select({ projectKey: "atlas" }) : {};
 // Resolves `$param` segments like the router, so a check can read where a link goes.
 export const Link = ({ children, to, params, search, className, ...rest }) => {
   const path = String(to).replace(/\$(\w+)/g, (_, key) =>

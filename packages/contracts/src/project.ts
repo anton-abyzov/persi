@@ -461,6 +461,22 @@ export const ProjectFolderStopResult = Schema.Struct({
 });
 export type ProjectFolderStopResult = typeof ProjectFolderStopResult.Type;
 
+/** Why a project's folder is not there, for the project page's folder notice. */
+export const ProjectFolderMissing = Schema.Struct({
+  reason: Schema.Literals(["deleted", "dangling_link", "not_a_folder"]),
+  /** For a link: the folder it points to. */
+  linkTarget: Schema.optional(Schema.String),
+  /** The highest path that does not exist, such as an absent drive's mount point. */
+  firstMissing: Schema.optional(Schema.String),
+  /** The name of the drive that is not connected. */
+  volume: Schema.optional(Schema.String),
+  /** The app folder the project's threads run in until its folder is back. */
+  runFolder: Schema.optional(Schema.String),
+  /** The project's saved repository, sent only when cloning it to the same path is safe. */
+  cloneUrl: Schema.optional(Schema.String),
+});
+export type ProjectFolderMissing = typeof ProjectFolderMissing.Type;
+
 /** What changing a project's main folder to `targetRoot` would do, checked without changing it. */
 export const ProjectFolderCheck = Schema.Struct({
   projectId: ProjectId,
@@ -610,6 +626,12 @@ export const ProjectFolderCheck = Schema.Struct({
    * Optional: older servers do not send it.
    */
   targetEmpty: Schema.optional(Schema.Boolean),
+  /**
+   * The project's own folder is not there: why, and where its threads run until it is
+   * back. Absent while the folder is there, for a check of another folder, and from
+   * older servers, which do not run threads elsewhere.
+   */
+  missing: Schema.optional(ProjectFolderMissing),
 });
 export type ProjectFolderCheck = typeof ProjectFolderCheck.Type;
 

@@ -247,8 +247,10 @@ import {
 } from "./QueueFollowsThread.ts";
 import {
   failedRunBreakerRefusal,
+  folderHoldReleaseRefusal,
   isBreakerGuardedQueuedMessage,
   isBreakerGuardedRun,
+  isFolderHoldRelease,
 } from "./RunFailureBreaker.ts";
 import {
   cancelledForUpdate,
@@ -2218,6 +2220,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ),
           projection.runs,
           projection.messages,
+          projection.turnItems,
         ) !== null;
       if (
         breakerHolds ||
@@ -6256,6 +6259,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         !gatewayRetry && isBreakerGuardedRun(command),
         projection.runs,
         projection.messages,
+        projection.turnItems,
       );
       if (breakerRefusal !== null) {
         return yield* new OrchestratorDispatchError({
@@ -13939,13 +13943,34 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         if (
           hasResolutionHold(projection.runs) &&
           (command.commandId.startsWith("command:restart-queue-resume:") ||
-            command.commandId.startsWith("command:away-hold-released:"))
+            command.commandId.startsWith("command:away-hold-released:") ||
+            isFolderHoldRelease(command.commandId))
         ) {
           return yield* new OrchestratorDispatchError({
             commandId: command.commandId,
             commandType: command.type,
             cause: RESOLUTION_HOLD_REASON,
           });
+        }
+        // The tick that asked read the thread outside this lock.
+        if (isFolderHoldRelease(command.commandId)) {
+          const { messages, turnItems } = yield* loadProjectionForCommand(
+            command,
+            ["messages", "turnItems"],
+            { turnItemTypes: ["error", "run_interrupt_request"], messageRoles: ["user"] },
+          );
+          const refusal = folderHoldReleaseRefusal({
+            commandId: command.commandId,
+            runs: projection.runs,
+            messages,
+            turnItems,
+          });
+          if (refusal !== null)
+            return yield* new OrchestratorDispatchError({
+              commandId: command.commandId,
+              commandType: command.type,
+              cause: refusal,
+            });
         }
         if (queueBlockedByLimit(projection)) {
           return yield* new OrchestratorDispatchError({
@@ -14353,7 +14378,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         detail: committed.receipt.error ?? "Previously rejected.",
       });
     }
-    if (command.type === "queue.resume") breakerConsent.set(command.threadId, "next");
+    if (command.type === "queue.resume" && !isFolderHoldRelease(command.commandId))
+      breakerConsent.set(command.threadId, "next");
     if (command.type === "queue.resume" || command.type === "queued-message.steer-settle") {
       yield* mapDispatchError(command)(startNextQueuedRun(command.threadId));
     }

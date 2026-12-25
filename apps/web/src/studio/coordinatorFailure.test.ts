@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  coordinatorFailureActions,
   coordinatorFailureResetAt,
   coordinatorFailureText,
   coordinatorFixAction,
@@ -124,6 +125,46 @@ describe("the coordinator failure card's text", () => {
       body: "Copilot · Auto cannot run on M1. Open Settings on M1.",
       detail: null,
       usageLimit: false,
+    });
+  });
+});
+
+describe("a coordinator whose project folder is missing", () => {
+  const stored =
+    "This thread's workspace folder no longer exists or is not a directory: /projects/release-notes. Restore the folder at this path before retrying; switching models will fail the same way.";
+
+  it.each([
+    ["the failure code", { message: "The turn did not start.", code: "workspace_missing" }],
+    ["the sentence earlier releases stored", { message: stored }],
+    [
+      "the project environment's refusal",
+      { message: "The project folder /projects/release-notes is missing or is not a folder." },
+    ],
+  ])("offers a retry and Relink, never another model, from %s", (_source, failure) => {
+    expect(coordinatorFailureActions(failure, true)).toEqual({
+      retryLabel: "Try again",
+      relink: true,
+      switchModel: false,
+    });
+    const text = coordinatorFailureText({
+      failure: { runId: "run-1", errorClass: "validation_error", ...failure },
+      machineLabel: "studio-host",
+      profileLabel: null,
+      nowMs: NOW,
+      canSwitchModel: true,
+    });
+    expect(text.body).toContain("project folder is missing on studio-host");
+    expect(text.body).toContain("app folder");
+    // What the host said, with the path, stays in the details.
+    expect(text.detail).toBe(failure.message);
+  });
+
+  it("keeps Switch model for a provider's own missing file", () => {
+    const failure = { message: "The project file package.json is missing.", code: null };
+    expect(coordinatorFailureActions(failure, true)).toEqual({
+      retryLabel: "Retry last message",
+      relink: false,
+      switchModel: true,
     });
   });
 });

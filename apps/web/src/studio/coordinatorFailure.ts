@@ -7,6 +7,7 @@
  * know; it is shown once, never next to a sentence that already says it.
  */
 import type { TimestampFormat } from "@specweave-studio/contracts/settings";
+import { isWorkspaceMissingFailure } from "@specweave-studio/shared/orchestrationV2ThreadError";
 import { formatDuration } from "@specweave-studio/shared/usageLimits";
 
 import { resolveTimestampLocale } from "../timestampFormat";
@@ -87,6 +88,27 @@ export function nameMachineInText(text: string, machineLabel: string | null | un
   return text.replace(/\b(this|that) machine\b/gi, name);
 }
 
+/**
+ * The coordinator runs in the project's folder, so a missing folder is that one. Read
+ * from the failure code where the host sent it, else from the host's sentence, which
+ * also covers failures stored by earlier releases. Another model cannot fix it.
+ */
+export function isMissingFolderFailure(
+  failure: Pick<CoordinatorTurnFailure, "message"> & { readonly code?: string | null | undefined },
+): boolean {
+  return isWorkspaceMissingFailure(failure);
+}
+
+/** The actions the card offers beside the provider fix. */
+export function coordinatorFailureActions(
+  failure: Parameters<typeof isMissingFolderFailure>[0],
+  canSwitchModel: boolean,
+): { readonly retryLabel: string; readonly relink: boolean; readonly switchModel: boolean } {
+  return isMissingFolderFailure(failure)
+    ? { retryLabel: "Try again", relink: true, switchModel: false }
+    : { retryLabel: "Retry last message", relink: false, switchModel: canSwitchModel };
+}
+
 export interface CoordinatorFailureText {
   /** The sentence the card leads with. */
   readonly body: string;
@@ -113,6 +135,14 @@ export function coordinatorFailureText(input: {
   const { failure } = input;
   const machine = namedMachine(input.machineLabel);
   const named = nameMachineInText(failure.message, machine);
+  if (isMissingFolderFailure(failure)) {
+    const where = machine ? ` on ${machine}` : "";
+    return {
+      body: `The project folder is missing${where}. Try again to run your message in the app folder until the folder is back.`,
+      detail: named,
+      usageLimit: false,
+    };
+  }
   if (failure.errorClass !== "usage_limit") {
     // Keep the host's complete setup guidance in details if there is no model to switch to.
     const body =

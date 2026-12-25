@@ -151,7 +151,10 @@ export const ThreadErrorBanner = memo(function ThreadErrorBanner({
           <AlertTitle>
             {signInRecovery
               ? signInRecoveryTitle(tx, signInRecovery)
-              : providerFailureDisplayTitle(failure)}
+              : providerFailureDisplayTitle({
+                  ...failure,
+                  projectFolder: workspaceMissingRecovery?.inProjectFolder,
+                })}
           </AlertTitle>
         ) : null}
         <AlertDescription>

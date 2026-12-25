@@ -1,3 +1,8 @@
+// @effect-diagnostics nodeBuiltinImport:off -- project folders and links on a real disk.
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+
+import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
 import * as NodePath from "@effect/platform-node/NodePath";
 import { expect, it, vi } from "vite-plus/test";
 import { it as effectIt } from "@effect/vitest";
@@ -24,7 +29,10 @@ import {
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadShell,
   OrchestrationV2DomainEvent,
+  DEFAULT_PROJECT_WORKSPACE_SETTINGS,
 } from "@specweave-studio/contracts";
+import { TEAM_RULES_NONE } from "@specweave-studio/shared/teamRules";
+import { symlinksSupported } from "@specweave-studio/shared/testing/symlinks";
 import * as Clock from "effect/Clock";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
@@ -47,6 +55,9 @@ import type { ProviderAdapterV2TurnInput } from "./ProviderAdapter.ts";
 import * as GitWorkflow from "../git/GitWorkflowService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectContextDelivery from "../project/ProjectContextDelivery.ts";
+import { managedProjectWorkspace } from "../project/ProjectRuntimeRoot.ts";
+import type { ProviderInstance } from "../provider/ProviderDriver.ts";
+import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import { ProviderWorkspaceMissingError } from "../provider/Errors.ts";
 import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
@@ -73,6 +84,8 @@ import { missingWorktreeBranchMessage } from "./missingWorktreeFreshStart.ts";
 import * as RunExecutionService from "./RunExecutionService.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
 import { LEGACY_LISTENING_NOTES, spokenTurnNote } from "./spokenTurnNote.ts";
+import * as ProjectStore from "./ProjectStore.ts";
+import { TeamRules, teamRulesOf } from "../teamRules/TeamRules.ts";
 import { withWorkspaceLease } from "../workspace/workspaceLease.ts";
 
 const isDomainEvent = Schema.is(OrchestrationV2DomainEvent);
@@ -206,6 +219,8 @@ function deletedBranchHarness(
     readonly createFailure?: GitCommandError;
     /** The thread's branch; a renamed one by default. */
     readonly branch?: string;
+    /** The project's folder; `/tmp/provider-turn-start-project` when not given. */
+    readonly workspaceRoot?: string;
     /** Earlier runs of the thread, before this one. */
     readonly priorRuns?: ReadonlyArray<{ readonly startedAt: DateTime.Utc | null }>;
     /** The provider thread's native session. */
@@ -335,7 +350,9 @@ function deletedBranchHarness(
         Layer.mock(ProjectService.ProjectService)({
           getById: () =>
             Effect.succeed(
-              Option.some({ workspaceRoot: "/tmp/provider-turn-start-project" } as never),
+              Option.some({
+                workspaceRoot: options.workspaceRoot ?? "/tmp/provider-turn-start-project",
+              } as never),
             ),
         }),
         // The project's event history, read for its former folders.
@@ -817,8 +834,81 @@ it("skips the folder check for a thread that runs in the project folder", async 
   expect(recoveryRead).toHaveBeenCalled();
 });
 
+it("never asks git for a worktree that would sit in the missing project folder", async () => {
+  const parent = NodeFS.mkdtempSync(`${NodeOS.tmpdir()}/turn-start-missing-root-`);
+  try {
+    const root = `${parent}/studio-host`;
+    const { start, createWorktree, pruneWorktrees, recoveryRead } = deletedBranchHarness(
+      `${root}/.worktrees/release-notes`,
+      { workspaceRoot: root, branchIn: [root] },
+    );
+    await Effect.runPromise(Effect.flip(start));
+
+    expect(pruneWorktrees).not.toHaveBeenCalled();
+    expect(createWorktree).not.toHaveBeenCalled();
+    // The start went on, so the session open settles it as a missing thread folder.
+    expect(recoveryRead).toHaveBeenCalled();
+    expect(NodeFS.existsSync(root)).toBe(false);
+  } finally {
+    NodeFS.rmSync(parent, { recursive: true, force: true });
+  }
+});
+
+/** The real runtime policy for a thread that runs in the folder of a stored project. */
+const projectFolderPolicyLayer = (project: {
+  readonly baseDir: string;
+  readonly workspaceRoot: string;
+  readonly coordinatorThreadId?: ThreadId;
+}) =>
+  RuntimePolicy.layerFromProjectStore.pipe(
+    Layer.provide(ServerSettings.layerTest()),
+    Layer.provide(Layer.succeed(ServerConfig.ServerConfig, { baseDir: project.baseDir } as never)),
+    Layer.provide(
+      Layer.succeed(ProviderInstanceRegistry.ProviderInstanceRegistry, {
+        getInstance: () =>
+          Effect.succeed({
+            driverKind: ProviderDriverKind.make("codex"),
+            snapshot: { getSnapshot: Effect.succeed({}) },
+          } as unknown as ProviderInstance),
+        listInstances: Effect.succeed([]),
+        listUnavailable: Effect.succeed([]),
+        streamChanges: Stream.empty,
+        subscribeChanges: Effect.never,
+      }),
+    ),
+    Layer.provide(
+      Layer.mock(ProjectStore.ProjectStoreV2)({
+        get: (projectId) =>
+          Effect.succeed(
+            Option.some({
+              projectId,
+              title: "Release notes",
+              workspaceRoot: project.workspaceRoot,
+              workspaceSettings: {
+                ...DEFAULT_PROJECT_WORKSPACE_SETTINGS,
+                ...(project.coordinatorThreadId === undefined
+                  ? {}
+                  : { coordinatorThreadId: project.coordinatorThreadId }),
+              },
+              defaultModelSelection: null,
+              defaultThreadEnvMode: null,
+              autoPull: false,
+              faviconPath: null,
+              projectIcon: null,
+              scripts: [],
+              createdAt: "2026-12-24T00:00:00.000Z",
+              updatedAt: "2026-12-24T00:00:00.000Z",
+              deletedAt: null,
+            }),
+          ),
+      }),
+    ),
+  );
+
 function makeLocalCommandHarness(input: {
   readonly coordinator?: boolean;
+  /** Real folders: the thread runs in this project's folder, under the real runtime policy. */
+  readonly projectFolder?: { readonly baseDir: string; readonly workspaceRoot: string };
   readonly text: string;
   readonly previousNativeSession?: boolean;
   readonly previousMessages?: ReadonlyArray<string>;
@@ -922,6 +1012,25 @@ function makeLocalCommandHarness(input: {
       interactionMode: "default",
       branch: null,
       worktreePath: null,
+      ...(input.projectFolder === undefined
+        ? {}
+        : {
+            projectId: ProjectId.make("project-1"),
+            title: "Release notes",
+            providerInstanceId: newInstanceId,
+            modelSelection: run.modelSelection,
+            createdBy: "user",
+            creationSource: "web",
+            lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+            forkedFrom: null,
+            createdAt: now,
+            updatedAt: now,
+            archivedAt: null,
+            settledOverride: null,
+            settledAt: null,
+            lastVisitedAt: null,
+            deletedAt: null,
+          }),
     } as OrchestrationV2ThreadProjection["thread"],
     runs: [
       ...(input.previousNativeSession
@@ -1190,6 +1299,14 @@ function makeLocalCommandHarness(input: {
                 } as never)
               : Effect.die("A local command must not open a native session."),
   );
+  /** The folder each session was opened in. */
+  const sessionFolders: Array<string | null> = [];
+  const openSession: ProviderSessionManager.ProviderSessionManagerV2["Service"]["open"] = (
+    opened,
+  ) => {
+    sessionFolders.push(opened.runtimePolicy.cwd);
+    return open();
+  };
   const startRootRun = vi.fn<
     (input: RunExecutionService.RunExecutionServiceV2StartRootRunInput) => Effect.Effect<void>
   >(() =>
@@ -1262,21 +1379,21 @@ function makeLocalCommandHarness(input: {
           ? Layer.succeed(ProjectContextDelivery.ProjectContextDelivery, input.projectContext)
           : Layer.empty,
         Layer.succeed(ServerConfig.ServerConfig, {
-          baseDir: "/tmp/provider-turn-start-data",
+          baseDir: input.projectFolder?.baseDir ?? "/tmp/provider-turn-start-data",
         } as never),
         Layer.mock(ContextHandoffService.ContextHandoffServiceV2)({
           prepareProviderHandoff: () => Effect.die("history read must fail first"),
         }),
         Layer.mock(EventSink.EventSinkV2)({ writeIfRunCurrent }),
         IdAllocator.layer,
-        FileSystem.layerNoop({}),
+        input.projectFolder === undefined ? FileSystem.layerNoop({}) : NodeFileSystem.layer,
         Layer.mock(GitWorkflow.GitWorkflowService)({}),
         Layer.mock(ProjectService.ProjectService)({
           getById: () =>
             Effect.succeed(
               Option.some({
                 id: projection.thread.projectId,
-                workspaceRoot: "/tmp/owned-project",
+                workspaceRoot: input.projectFolder?.workspaceRoot ?? "/tmp/owned-project",
               } as never),
             ),
         }),
@@ -1348,7 +1465,7 @@ function makeLocalCommandHarness(input: {
                   } as never);
                 }),
         }),
-        Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({ open }),
+        Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({ open: openSession }),
         Layer.mock(ProviderAuthService.ProviderAuthService)({ tryHandlePromptCommand }),
         input.realCreditExecution === true
           ? RunExecutionService.layer.pipe(
@@ -1367,22 +1484,28 @@ function makeLocalCommandHarness(input: {
               ),
             )
           : Layer.mock(RunExecutionService.RunExecutionServiceV2)({ startRootRun }),
-        Layer.mock(RuntimePolicy.RuntimePolicyV2)({
-          // The thread is on Full access; the provider does not offer it, so
-          // its policy runs Supervised.
-          resolve: () =>
-            Effect.succeed({
-              runtimeMode: "approval-required",
-              interactionMode: "default",
-              isCoordinator: input.coordinator,
-              cwd: null,
-            } as never),
-        }),
+        input.projectFolder !== undefined
+          ? projectFolderPolicyLayer({
+              ...input.projectFolder,
+              ...(input.coordinator === true ? { coordinatorThreadId: threadId } : {}),
+            })
+          : Layer.mock(RuntimePolicy.RuntimePolicyV2)({
+              // The thread is on Full access; the provider does not offer it, so
+              // its policy runs Supervised.
+              resolve: () =>
+                Effect.succeed({
+                  runtimeMode: "approval-required",
+                  interactionMode: "default",
+                  isCoordinator: input.coordinator,
+                  cwd: null,
+                } as never),
+            }),
       ),
     ),
   );
   return {
     open,
+    sessionFolders,
     resumeThread,
     fallbackEnsureThread,
     nativeStarts,
@@ -1710,6 +1833,64 @@ effectIt.effect("settles on the first attempt when the thread's folder is missin
     });
   }),
 );
+
+const projectFolderCases = (["root", "coordinator"] as const).flatMap((kind) =>
+  (["missing folder", "dangling link"] as const).map((folder) => ({ kind, folder })),
+);
+
+for (const { kind, folder } of projectFolderCases) {
+  effectIt.effect.skipIf(folder === "dangling link" && !symlinksSupported)(
+    `runs a ${kind} thread with a ${folder} in the app folder until the folder is back`,
+    () =>
+      Effect.gen(function* () {
+        const parent = yield* Effect.acquireRelease(
+          Effect.sync(() =>
+            NodeFS.realpathSync(NodeFS.mkdtempSync(`${NodeOS.tmpdir()}/turn-start-folder-`)),
+          ),
+          (dir) => Effect.sync(() => NodeFS.rmSync(dir, { recursive: true, force: true })),
+        );
+        const baseDir = `${parent}/data`;
+        const workspaceRoot = `${parent}/studio-host`;
+        const linkTarget = `${parent}/drive/studio-host`;
+        NodeFS.mkdirSync(baseDir);
+        if (folder === "dangling link") NodeFS.symlinkSync(linkTarget, workspaceRoot);
+        const stored = () => NodeFS.lstatSync(workspaceRoot, { throwIfNoEntry: false })?.ino;
+        const before = stored();
+        const harness = makeLocalCommandHarness({
+          text: "Continue",
+          startsRootRun: true,
+          coordinator: kind === "coordinator",
+          projectFolder: { baseDir, workspaceRoot },
+        });
+        const waiting = harness.projection();
+        const start = harness.start.pipe(
+          Effect.provideService(TeamRules, teamRulesOf(TEAM_RULES_NONE)),
+        );
+
+        yield* start;
+        const appFolder = managedProjectWorkspace(baseDir, "project-1");
+        expect(harness.sessionFolders).toEqual([appFolder]);
+        expect(harness.startRootRun).toHaveBeenCalledOnce();
+        expect(harness.startRootRun.mock.calls[0]?.[0].runtimePolicy).toMatchObject({
+          cwd: appFolder,
+          isCoordinator: kind === "coordinator",
+        });
+        expect(harness.projection().runs.at(-1)?.status).toBe("running");
+        // The stored path is as it was, and what its link names was not made.
+        expect(stored()).toBe(before);
+        expect(NodeFS.existsSync(workspaceRoot)).toBe(false);
+        expect(NodeFS.existsSync(`${parent}/drive`)).toBe(false);
+
+        NodeFS.mkdirSync(folder === "dangling link" ? linkTarget : workspaceRoot, {
+          recursive: true,
+        });
+        harness.editProjection(() => waiting);
+        yield* start;
+        expect(harness.sessionFolders).toEqual([appFolder, workspaceRoot]);
+        expect(harness.startRootRun).toHaveBeenCalledTimes(2);
+      }).pipe(Effect.scoped),
+  );
+}
 
 effectIt.effect("leaves the run starting when a session-open failure will be retried", () =>
   Effect.gen(function* () {

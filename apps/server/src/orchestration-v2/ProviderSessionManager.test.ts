@@ -51,6 +51,7 @@ import * as McpProviderSession from "../mcp/McpProviderSession.ts";
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { encodeClaudeProjectDir } from "../usage/projectFolderSessions.ts";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import * as EventSink from "./EventSink.ts";
 import * as EventStore from "./EventStore.ts";
@@ -344,6 +345,7 @@ function makeProviderAdapter(
     readonly beforeOpen?: (input: {
       readonly providerSessionId: ProviderSessionId;
       readonly initialProviderItemIdentityVersion?: 2;
+      readonly runtimePolicy: ProviderAdapterV2RuntimePolicy;
     }) => Effect.Effect<void>;
     readonly hasPendingBackgroundWork?: Effect.Effect<boolean>;
     readonly reconcileBackgroundWork?: Effect.Effect<void>;
@@ -533,6 +535,7 @@ function layerTest(input: {
   readonly beforeOpen?: (input: {
     readonly providerSessionId: ProviderSessionId;
     readonly initialProviderItemIdentityVersion?: 2;
+    readonly runtimePolicy: ProviderAdapterV2RuntimePolicy;
   }) => Effect.Effect<void>;
   readonly failReleaseEventWrites?: boolean;
   readonly flakyReleaseWrites?: FlakyReleaseWrites;
@@ -558,6 +561,8 @@ function layerTest(input: {
   readonly projectServiceLayer?: Layer.Layer<ProjectService.ProjectService>;
   readonly capacityLayer?: Layer.Layer<StudioCapacity.Capacity>;
   readonly providerRegistryLayer?: Layer.Layer<ProviderRegistry.ProviderRegistry>;
+  /** Names the instances' native home, as the production registry does. */
+  readonly continuationKey?: string;
   /** More provider instances served by the same fake adapter. */
   readonly extraInstanceIds?: ReadonlyArray<ProviderInstanceId>;
   /** Shares one live run registry between the manager and the test. */
@@ -572,7 +577,7 @@ function layerTest(input: {
         : input.failReleaseEventWrites
           ? layerFailingReleaseEventSink
           : layerTestEventSink;
-  const layerRegistry = layerAdapterInstances(
+  const layerAdapters = layerAdapterInstances(
     input.extraInstanceIds ?? [],
     makeProviderAdapter(input.state, {
       sessionDriver: input.sessionDriver ?? CODEX_DRIVER,
@@ -607,6 +612,26 @@ function layerTest(input: {
       ...(input.sessionResource === undefined ? {} : { sessionResource: input.sessionResource }),
     }),
   );
+  const { continuationKey } = input;
+  const layerRegistry =
+    continuationKey === undefined
+      ? layerAdapters
+      : Layer.effect(
+          ProviderAdapterRegistry.ProviderAdapterRegistryV2,
+          Effect.gen(function* () {
+            const adapters = yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2;
+            return ProviderAdapterRegistry.ProviderAdapterRegistryV2.of({
+              ...adapters,
+              getMetadata: () =>
+                Effect.succeed({
+                  driver: CODEX_DRIVER,
+                  continuationKey,
+                  enabled: true,
+                  capabilities: input.capabilities ?? CodexCapabilities,
+                }),
+            });
+          }),
+        ).pipe(Layer.provide(layerAdapters));
   const layerConfiguredMcpRegistry =
     input.pauseResolve === undefined
       ? layerTestMcpRegistry
@@ -5612,7 +5637,7 @@ it.effect.each(["missing", "file"] as const)(
           .pipe(Effect.flip);
         assert.instanceOf(error, ProviderWorkspaceMissingError);
         assert.include(error.message, cwd);
-        assert.include(error.message, "Restore the folder at this path before retrying;");
+        assert.notMatch(error.message, /restore the folder|switching models/i);
         assert.equal((yield* Ref.get(state)).openCount, 0);
         assert.isTrue(Option.isNone(yield* manager.get(providerSessionId)));
         assert.deepEqual(
@@ -5670,6 +5695,327 @@ it.effect(
           before.providerSessions,
         );
       }).pipe(Effect.provide(layerTest({ state, idleTimeoutMs: 60_000 })));
+    }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("names the cause of a workspace it cannot read instead of calling it missing", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const root = yield* fileSystem.makeTempDirectoryScoped();
+    // Two links to each other: the folder's state cannot be told (ELOOP).
+    const cwd = `${root}/project-1`;
+    yield* fileSystem.symlink(`${root}/other`, cwd);
+    yield* fileSystem.symlink(cwd, `${root}/other`);
+    const state = yield* Ref.make(emptyState);
+    yield* Effect.gen(function* () {
+      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const threadId = ThreadId.make("thread-unreadable-workspace");
+      const providerSessionId = yield* idAllocator.allocate.providerSession({
+        providerInstanceId: modelSelection.instanceId,
+        threadId,
+      });
+      const error = yield* manager
+        .open({
+          threadId,
+          providerSessionId,
+          modelSelection,
+          runtimePolicy: { ...runtimePolicy, cwd },
+        })
+        .pipe(Effect.flip);
+      assert.instanceOf(error, ProviderSessionManager.ProviderSessionOpenError);
+      assert.include(String(error.cause), cwd);
+      assert.include(String(error.cause), "ELOOP");
+      assert.equal((yield* Ref.get(state)).openCount, 0);
+    }).pipe(Effect.provide(layerTest({ state, idleTimeoutMs: 60_000 })));
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("treats a workspace below a file as missing", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const root = yield* fileSystem.makeTempDirectoryScoped();
+    yield* fileSystem.writeFileString(`${root}/file`, "not a directory");
+    const cwd = `${root}/file/project-1`;
+    const state = yield* Ref.make(emptyState);
+    yield* Effect.gen(function* () {
+      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const threadId = ThreadId.make("thread-workspace-below-file");
+      const providerSessionId = yield* idAllocator.allocate.providerSession({
+        providerInstanceId: modelSelection.instanceId,
+        threadId,
+      });
+      const error = yield* manager
+        .open({
+          threadId,
+          providerSessionId,
+          modelSelection,
+          runtimePolicy: { ...runtimePolicy, cwd },
+        })
+        .pipe(Effect.flip);
+      assert.instanceOf(error, ProviderWorkspaceMissingError);
+      assert.equal((yield* Ref.get(state)).openCount, 0);
+    }).pipe(Effect.provide(layerTest({ state, idleTimeoutMs: 60_000 })));
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+/** A project folder that can go away and the app-managed folder used meanwhile. */
+const makeRunFolders = Effect.gen(function* () {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const root = yield* fileSystem.realPath(yield* fileSystem.makeTempDirectoryScoped());
+  const projectFolder = `${root}/project-1`;
+  const appFolder = `${root}/app/project-1`;
+  yield* fileSystem.makeDirectory(projectFolder);
+  yield* fileSystem.makeDirectory(appFolder, { recursive: true });
+  const present: ProviderAdapterV2RuntimePolicy = { ...runtimePolicy, cwd: projectFolder };
+  const missing: ProviderAdapterV2RuntimePolicy = {
+    ...runtimePolicy,
+    cwd: appFolder,
+    missingProjectFolder: {
+      path: projectFolder,
+      reason: "deleted",
+      firstMissing: projectFolder,
+      runFolder: appFolder,
+    },
+  };
+  return { root, projectFolder, appFolder, present, missing };
+});
+
+it.effect.each([
+  { name: "exclusive", capabilities: ExclusiveCapabilities, reopens: true },
+  { name: "shared", capabilities: CodexCapabilities, reopens: false },
+])(
+  "ProviderSessionManagerV2 follows the project folder on an idle $name session",
+  ({ capabilities, reopens }) =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const { projectFolder, appFolder, present, missing } = yield* makeRunFolders;
+      const state = yield* Ref.make(emptyState);
+      const openedIn: Array<string | null> = [];
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make("project-folder-idle");
+        const providerSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId,
+        });
+        yield* eventSink.write({
+          events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+        });
+        const open = (policy: ProviderAdapterV2RuntimePolicy) =>
+          manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy: policy });
+
+        yield* open(present);
+        yield* fileSystem.remove(projectFolder, { recursive: true });
+        yield* open(missing);
+        // The state did not change, so the session in the app folder is reused.
+        yield* open(missing);
+        assert.deepEqual(openedIn, reopens ? [projectFolder, appFolder] : [projectFolder]);
+        assert.isFalse(yield* fileSystem.exists(projectFolder));
+
+        yield* fileSystem.makeDirectory(projectFolder);
+        yield* open(present);
+        assert.deepEqual(
+          openedIn,
+          reopens ? [projectFolder, appFolder, projectFolder] : [projectFolder],
+        );
+        assert.equal((yield* Ref.get(state)).closeCount, reopens ? 2 : 0);
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            idleTimeoutMs: 60_000,
+            capabilities,
+            beforeOpen: (input) =>
+              Effect.sync(() => {
+                openedIn.push(input.runtimePolicy.cwd);
+              }),
+          }),
+        ),
+      );
+    }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("ProviderSessionManagerV2 keeps a session whose healthy project folder is a link", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const { root, projectFolder, present, missing } = yield* makeRunFolders;
+    const link = `${root}/linked`;
+    yield* fileSystem.symlink(projectFolder, link);
+    const state = yield* Ref.make(emptyState);
+    yield* Effect.gen(function* () {
+      const eventSink = yield* EventSink.EventSinkV2;
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const now = yield* DateTime.now;
+      const threadId = ThreadId.make("project-folder-linked");
+      const providerSessionId = yield* idAllocator.allocate.providerSession({
+        providerInstanceId: modelSelection.instanceId,
+        threadId,
+      });
+      yield* eventSink.write({
+        events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+      });
+      const open = (policy: ProviderAdapterV2RuntimePolicy) =>
+        manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy: policy });
+
+      yield* open({ ...present, cwd: link });
+      yield* open({ ...present, cwd: link });
+      yield* open(present);
+      assert.equal((yield* Ref.get(state)).openCount, 1);
+      assert.equal((yield* Ref.get(state)).closeCount, 0);
+      yield* open(missing);
+      assert.equal((yield* Ref.get(state)).openCount, 2);
+    }).pipe(
+      Effect.provide(
+        layerTest({ state, idleTimeoutMs: 60_000, capabilities: ExclusiveCapabilities }),
+      ),
+    );
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("ProviderSessionManagerV2 keeps a busy session when the project folder returns", () =>
+  Effect.gen(function* () {
+    const { present, missing } = yield* makeRunFolders;
+    const state = yield* Ref.make(emptyState);
+    const startTurnReached = yield* Deferred.make<void>();
+    yield* Effect.gen(function* () {
+      const eventSink = yield* EventSink.EventSinkV2;
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+      const now = yield* DateTime.now;
+      const threadId = ThreadId.make("project-folder-busy");
+      const providerSessionId = yield* idAllocator.allocate.providerSession({
+        providerInstanceId: modelSelection.instanceId,
+        threadId,
+      });
+      yield* eventSink.write({
+        events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+      });
+      const runtime = yield* manager.open({
+        threadId,
+        providerSessionId,
+        modelSelection,
+        runtimePolicy: missing,
+      });
+      const runId = idAllocator.derive.run({ threadId, ordinal: 1 });
+      const starting = yield* runtime
+        .startTurn({
+          appThread: (yield* projectionStore.getThreadProjection(threadId)).thread,
+          threadId,
+          runId,
+          runOrdinal: 1,
+          providerTurnOrdinal: 1,
+          attemptId: idAllocator.derive.runAttempt({ runId, attemptOrdinal: 1 }),
+          rootNodeId: idAllocator.derive.rootNode({ runId }),
+          providerThread: makeProviderThread({ idAllocator, threadId, providerSessionId, now }),
+          message: {
+            createdBy: "user",
+            creationSource: "web",
+            messageId: yield* idAllocator.allocate.message({ threadId, ordinal: 1 }),
+            text: "Release notes",
+            attachments: [],
+          },
+          modelSelection,
+          runtimePolicy: missing,
+        })
+        .pipe(Effect.forkChild);
+      yield* Deferred.await(startTurnReached);
+
+      const error = yield* manager
+        .open({ threadId, providerSessionId, modelSelection, runtimePolicy: present })
+        .pipe(Effect.flip);
+      assert.instanceOf(error, ProviderSessionManager.ProviderSessionOpenError);
+      assert.include(String(error.cause), "The active turn must finish");
+      assert.notMatch(String(error.cause), /restore/i);
+      assert.equal((yield* Ref.get(state)).closeCount, 0);
+      assert.equal((yield* Ref.get(state)).openCount, 1);
+      yield* Fiber.interrupt(starting);
+    }).pipe(
+      Effect.provide(
+        layerTest({
+          state,
+          idleTimeoutMs: 60_000,
+          capabilities: ExclusiveCapabilities,
+          startTurn: Deferred.succeed(startTurnReached, undefined).pipe(
+            Effect.andThen(Effect.never),
+          ),
+        }),
+      ),
+    );
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect(
+  "ProviderSessionManagerV2 brings a Claude transcript to the app folder and back without a live session",
+  () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const { root, projectFolder, appFolder, present, missing } = yield* makeRunFolders;
+      const home = `${root}/claude-home`;
+      const sessionId = "0b7c2c1e-3f7d-4f4e-9d61-2b7b9a3c1d11";
+      const transcriptIn = (folder: string) =>
+        `${home}/projects/${encodeClaudeProjectDir(folder)}/${sessionId}.jsonl`;
+      yield* fileSystem.makeDirectory(`${home}/projects/${encodeClaudeProjectDir(projectFolder)}`, {
+        recursive: true,
+      });
+      yield* fileSystem.writeFileString(transcriptIn(projectFolder), "before\n");
+      const state = yield* Ref.make(emptyState);
+      const foundAtOpen: Array<string> = [];
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make("project-folder-transcript");
+        const providerSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId,
+        });
+        yield* eventSink.write({
+          events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+        });
+        const open = (policy: ProviderAdapterV2RuntimePolicy, lastCwd: string) =>
+          manager.open({
+            threadId,
+            providerSessionId,
+            modelSelection,
+            runtimePolicy: policy,
+            initialNativeThreadId: sessionId,
+            resumeFromSession: { ...makeProviderSession({ providerSessionId, now }), cwd: lastCwd },
+          });
+
+        yield* open(missing, projectFolder);
+        // A turn in the app folder adds to the copy there.
+        yield* fileSystem.writeFileString(transcriptIn(appFolder), "before\nduring\n");
+        const later = DateTime.toDateUtc(DateTime.makeUnsafe("2100-01-01T00:00:00.000Z"));
+        yield* fileSystem.utimes(transcriptIn(appFolder), later, later);
+        yield* manager.close(providerSessionId);
+
+        yield* open(present, appFolder);
+        assert.deepEqual(foundAtOpen, ["before\n", "before\nduring\n"]);
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            idleTimeoutMs: 60_000,
+            capabilities: ExclusiveCapabilities,
+            continuationKey: `claude:home:${home}`,
+            beforeOpen: (input) =>
+              fileSystem.readFileString(transcriptIn(input.runtimePolicy.cwd ?? "")).pipe(
+                Effect.orElseSucceed(() => "no transcript"),
+                Effect.map((text) => {
+                  foundAtOpen.push(text);
+                }),
+              ),
+          }),
+        ),
+      );
     }).pipe(Effect.provide(NodeServices.layer)),
 );
 

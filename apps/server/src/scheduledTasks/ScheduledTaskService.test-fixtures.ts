@@ -1,3 +1,5 @@
+// @effect-diagnostics nodeBuiltinImport:off
+import * as NodeOS from "node:os";
 import { ProjectId } from "@specweave-studio/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -7,7 +9,8 @@ import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 export const routineProject = (projectId: ProjectId): ProjectStore.ProjectRow => ({
   projectId,
   title: "Synthetic routine project",
-  workspaceRoot: "/synthetic-project",
+  // A folder that is there: a check does not run for a project whose folder is missing.
+  workspaceRoot: NodeOS.tmpdir(),
   defaultModelSelection: null,
   defaultThreadEnvMode: null,
   autoPull: false,

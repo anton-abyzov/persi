@@ -1,5 +1,13 @@
 import { assert, it } from "@effect/vitest";
-import type { OrchestrationV2Run } from "@specweave-studio/contracts";
+import {
+  NodeId,
+  RunId,
+  ThreadId,
+  TurnItemId,
+  type OrchestrationV2Run,
+  type OrchestrationV2TurnItem,
+} from "@specweave-studio/contracts";
+import * as DateTime from "effect/DateTime";
 import {
   failedRunBreakerRefusal,
   isBreakerGuardedQueuedMessage,
@@ -92,6 +100,51 @@ it("starts a new streak at a failed run a person's message started", () => {
   assert.equal(trailingFailedRuns(after(["scheduled-task-message:t:3", "failed"]), messages), 4);
   // Without the messages every failure counts.
   assert.equal(trailingFailedRuns(personFailed), 4);
+});
+
+it("passes over runs that found no folder, without ending the streak", () => {
+  const at = DateTime.makeUnsafe("2026-12-24T12:00:00.000Z");
+  const failures = (...codes: ReadonlyArray<string>) => ({
+    runs: codes.map((_, index) => ({
+      id: `run-${index + 1}`,
+      rootNodeId: `node-${index + 1}`,
+      ordinal: index + 1,
+      status: "failed" as const,
+    })),
+    items: codes.map(
+      (code, index): OrchestrationV2TurnItem => ({
+        id: TurnItemId.make(`item-${index + 1}`),
+        threadId: ThreadId.make("thread-1"),
+        runId: RunId.make(`run-${index + 1}`),
+        nodeId: NodeId.make(`node-${index + 1}`),
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 1,
+        status: "failed",
+        title: null,
+        startedAt: at,
+        completedAt: at,
+        updatedAt: at,
+        type: "error",
+        failure: { class: "validation_error", code, message: "Failed.", retryable: false },
+      }),
+    ),
+  });
+  const refusal = (...codes: ReadonlyArray<string>) => {
+    const { runs: failed, items } = failures(...codes);
+    return failedRunBreakerRefusal(true, failed, [], items);
+  };
+  const folder = "workspace_missing";
+  const provider = "provider_unavailable";
+  assert.isNull(refusal(folder, folder, folder));
+  assert.isNull(refusal(provider, folder, folder, provider));
+  assert.include(refusal(provider, provider, provider, folder), "last 3 runs failed");
+  assert.include(refusal(provider, folder, provider, provider), "last 3 runs failed");
+  // A branch that is gone does not come back by itself.
+  const branch = "workspace_branch_missing";
+  assert.include(refusal(branch, branch, branch), "last 3 runs failed");
 });
 
 it("guards routine fires and provider-open retries, not limit recovery or people", () => {

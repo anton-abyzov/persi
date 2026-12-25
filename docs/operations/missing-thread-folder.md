@@ -44,6 +44,33 @@ If a file sits at the folder's path, **Recreate folder** says so instead: move t
 
 The failed message never reached a model. After a repair, send it again.
 
+## When the project's own folder is missing
+
+A project's folder can go away on its own: it was deleted, or it is a link onto an external drive that is not connected. That never stops the project.
+
+What the app does:
+
+- The coordinator and every thread without a worktree run in the project's app folder, `~/Persi/Projects/<project>` for the installed app. The folder is checked again on every turn.
+- Each turn tells the agent which folder is missing, why, and that repository files are not in the app folder and must not be recreated or cloned there.
+- Routines keep running. A routine's check command does not run in the app folder; it is recorded as deferred.
+- Runs that failed because the folder was missing do not count toward the failure breaker, and a queue held only by such a failure is released on the routine's next tick. A Stop or a Resolve keeps its hold.
+- A thread in a worktree of its own keeps that worktree. A new thread that needs a new worktree is refused until the folder is back.
+- Nothing is created at the missing path or at the target of the link. An empty folder there would hide the drive when it returns.
+
+A folder the app is not allowed to read, or that answers with a disk error, is not missing: the turn fails and names that cause.
+
+The project page names the folder, the reason and the app folder in use, and looks again every 30 seconds. To get back:
+
+| Action          | Use it when                                                                                                                                                              |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Reconnect       | The drive is away. Connect it; the next turn runs in the project folder with the same conversation. **Try again** on the page checks at once.                              |
+| **Relink**      | The folder moved. It opens Project settings at the folder row; choose the new place.                                                                                      |
+| **Clone again** | The folder was deleted. Shown only when the project saved the repository it kept at that path and the parent folder is there, never for a link or a drive that is not connected. |
+
+A failed coordinator or thread offers **Try again**, which sends the message again, and **Relink**. Another model is not offered: it would run in the same folder.
+
+Files made while the folder was away stay in the app folder. Move the ones you want to keep; the app never merges them.
+
 ## Manual recovery from a shell
 
 Use this when the app is not running, or to repair many threads at once.

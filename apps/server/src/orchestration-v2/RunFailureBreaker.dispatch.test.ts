@@ -8,6 +8,7 @@ import {
   ProviderInstanceId,
   ScheduledTaskId,
   ThreadId,
+  TurnItemId,
   type OrchestrationV2Run,
 } from "@specweave-studio/contracts";
 import * as DateTime from "effect/DateTime";
@@ -23,6 +24,7 @@ import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import type { ProviderAdapterV2Shape } from "./ProviderAdapter.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
+import { folderHoldReleaseCommandId } from "./RunFailureBreaker.ts";
 import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
 
 const instanceId = ProviderInstanceId.make("codex");
@@ -92,13 +94,54 @@ const send = (
     });
   });
 
-const finish = (threadId: ThreadId, run: OrchestrationV2Run, status: "failed" | "completed") =>
+const finish = (
+  threadId: ThreadId,
+  run: OrchestrationV2Run,
+  status: "failed" | "completed",
+  failureCode?: string,
+) =>
   Effect.gen(function* () {
     const sink = yield* EventSink.EventSinkV2;
     const now = yield* DateTime.now;
     yield* sink.write({
       commandId: CommandId.make(`${status}:${run.id}`),
       events: [
+        // The error item a run that never started leaves (settleRunBeforeStart).
+        ...(failureCode === undefined
+          ? []
+          : [
+              {
+                id: EventId.make(`error:${run.id}`),
+                type: "turn-item.updated" as const,
+                threadId,
+                runId: run.id,
+                ...(run.rootNodeId === null ? {} : { nodeId: run.rootNodeId }),
+                occurredAt: now,
+                payload: {
+                  id: TurnItemId.make(`error:${run.id}`),
+                  threadId,
+                  runId: run.id,
+                  nodeId: run.rootNodeId,
+                  providerThreadId: run.providerThreadId,
+                  providerTurnId: null,
+                  nativeItemRef: null,
+                  parentItemId: null,
+                  ordinal: 1_000 + run.ordinal,
+                  status: "failed" as const,
+                  title: "Thread folder is missing",
+                  startedAt: now,
+                  completedAt: now,
+                  updatedAt: now,
+                  type: "error" as const,
+                  failure: {
+                    class: "validation_error" as const,
+                    code: failureCode,
+                    message: "The run could not start.",
+                    retryable: false,
+                  },
+                },
+              },
+            ]),
         {
           id: EventId.make(`${status}:${run.id}`),
           type: "run.updated" as const,
@@ -119,11 +162,15 @@ const latestRun = (threadId: ThreadId) =>
   });
 
 // Each fire starts and fails, as the October 21 thread's routine did.
-const failFires = (threadId: ThreadId, count: number) =>
+const failFires = (
+  threadId: ThreadId,
+  count: number,
+  failureCode?: (index: number) => string | undefined,
+) =>
   Effect.gen(function* () {
     for (let index = 0; index < count; index++) {
       yield* send(threadId, fireId(`2026-11-19T0${index}:00:00Z:scheduled`));
-      yield* finish(threadId, yield* latestRun(threadId), "failed");
+      yield* finish(threadId, yield* latestRun(threadId), "failed", failureCode?.(index));
     }
   });
 
@@ -289,4 +336,134 @@ it.effect(
       assert.equal(payload?.status, "queued");
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   30_000,
+);
+
+const FOLDER = "workspace_missing";
+
+it.effect("starts a routine fire after three runs that found no folder, as already stored", () =>
+  Effect.gen(function* () {
+    const threadId = yield* createThread("breaker-folder-streak");
+    yield* failFires(threadId, 3, () => FOLDER);
+    yield* send(threadId, fireId("2026-11-19T04:00:00Z:scheduled"));
+    assert.equal((yield* latestRun(threadId)).status, "starting");
+  }).pipe(Effect.scoped, Effect.provide(layerTest)),
+);
+
+it.effect("stays paused after three provider failures with a folder failure between them", () =>
+  Effect.gen(function* () {
+    const threadId = yield* createThread("breaker-mixed-streak");
+    yield* failFires(threadId, 4, (index) => (index === 1 ? FOLDER : "provider_unavailable"));
+    const refused = yield* Effect.exit(send(threadId, fireId("2026-11-19T05:00:00Z:scheduled")));
+    assert.isTrue(Exit.isFailure(refused));
+    assert.include(String(Exit.isFailure(refused) ? refused.cause : ""), "last 3 runs failed");
+  }).pipe(Effect.scoped, Effect.provide(layerTest)),
+);
+
+/** Fails the thread's running turn on its folder and waits until `queued` is held by it. */
+const failOnFolderHolding = (
+  threadId: ThreadId,
+  running: OrchestrationV2Run,
+  queued: OrchestrationV2Run,
+) =>
+  Effect.gen(function* () {
+    const sink = yield* EventSink.EventSinkV2;
+    const held = yield* sink
+      .stream({ afterSequence: yield* sink.latestSequence(), eventType: "run.updated" })
+      .pipe(
+        Stream.filter(
+          (stored) =>
+            stored.event.type === "run.updated" &&
+            stored.event.payload.id === queued.id &&
+            stored.event.payload.queueHeld === true,
+        ),
+        Stream.take(1),
+        Stream.runDrain,
+        Effect.forkScoped,
+      );
+    yield* finish(threadId, running, "failed", FOLDER);
+    yield* Fiber.join(held);
+  });
+
+const releaseFolderHold = (threadId: ThreadId, runId: string) =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    return yield* orchestrator.dispatch({
+      type: "queue.resume",
+      commandId: CommandId.make(folderHoldReleaseCommandId(runId)),
+      threadId,
+    });
+  });
+
+it.effect("releases a queue that only a missing folder held, in its order", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const threadId = yield* createThread("folder-hold");
+    yield* failFires(threadId, 2, () => "provider_unavailable");
+    yield* send(threadId, fireId("2026-11-19T05:00:00Z:scheduled"));
+    const running = yield* latestRun(threadId);
+    yield* send(threadId, fireId("2026-11-19T06:00:00Z:scheduled"), "queue_after_active");
+    const fire = yield* latestRun(threadId);
+    yield* send(threadId, `message:${threadId}:later`, "queue_after_active");
+    yield* failOnFolderHolding(threadId, running, fire);
+    // An id made for another run releases nothing.
+    assert.isTrue(Exit.isFailure(yield* Effect.exit(releaseFolderHold(threadId, fire.id))));
+    yield* releaseFolderHold(threadId, running.id);
+    const runs = (yield* orchestrator.getThreadProjection(threadId)).runs;
+    assert.equal(runs.find((run) => run.id === fire.id)?.status, "starting");
+    const later = runs.find((run) => run.userMessageId === `message:${threadId}:later`);
+    assert.equal(later?.status, "queued");
+    assert.notEqual(later?.queueHeld, true);
+  }).pipe(Effect.scoped, Effect.provide(layerTest)),
+);
+
+it.effect("never releases a stopped or resolved thread's queue as a folder hold", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const queuedRuns = (threadId: ThreadId) =>
+      orchestrator
+        .getThreadProjection(threadId)
+        .pipe(Effect.map(({ runs }) => runs.filter((run) => run.status === "queued")));
+
+    // Stopped with one message waiting; then a server notice runs ahead and finds no folder.
+    const stopped = yield* createThread("folder-hold-stop");
+    yield* send(stopped, `message:${stopped}:work`);
+    const work = yield* latestRun(stopped);
+    yield* send(stopped, fireId("2026-11-19T07:00:00Z:scheduled"), "queue_after_active");
+    yield* orchestrator.dispatch({
+      type: "run.interrupt",
+      commandId: CommandId.make(`stop:${stopped}`),
+      threadId: stopped,
+      runId: work.id,
+      holdQueue: true,
+    });
+    yield* send(stopped, `message:${stopped}:notice`);
+    const notice = (yield* orchestrator.getThreadProjection(stopped)).runs.find(
+      (run) => run.userMessageId === `message:${stopped}:notice`,
+    )!;
+    assert.equal(notice.status, "starting");
+    yield* finish(stopped, notice, "failed", FOLDER);
+    assert.isTrue(Exit.isFailure(yield* Effect.exit(releaseFolderHold(stopped, notice.id))));
+    assert.deepEqual(
+      (yield* queuedRuns(stopped)).map((run) => run.queueHeld),
+      [true],
+    );
+
+    // Resolved while a missing folder held its queue.
+    const resolved = yield* createThread("folder-hold-resolve");
+    yield* send(resolved, `message:${resolved}:work`);
+    const running = yield* latestRun(resolved);
+    yield* send(resolved, fireId("2026-11-19T08:00:00Z:scheduled"), "queue_after_active");
+    yield* failOnFolderHolding(resolved, running, yield* latestRun(resolved));
+    yield* orchestrator.dispatch({
+      type: "thread.settle",
+      threadId: resolved,
+      directResolve: true,
+      commandId: CommandId.make(`resolve:${resolved}`),
+    });
+    assert.isTrue(Exit.isFailure(yield* Effect.exit(releaseFolderHold(resolved, running.id))));
+    assert.deepEqual(
+      (yield* queuedRuns(resolved)).map((run) => run.queueHeldForResolution),
+      [true],
+    );
+  }).pipe(Effect.scoped, Effect.provide(layerTest)),
 );

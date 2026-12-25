@@ -1,5 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off
 import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
 import { createPendingAttachmentId, resolveAttachmentPath } from "../attachmentStore.ts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as ServerConfig from "../config.ts";
@@ -22,6 +24,7 @@ import {
   type ServerProvider,
   type ServerSettings,
 } from "@specweave-studio/contracts";
+import { symlinksSupported } from "@specweave-studio/shared/testing/symlinks";
 import * as Effect from "effect/Effect";
 import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
@@ -735,6 +738,38 @@ it.effect("says a message was refused for an update instead of that the project 
       expect(failed.code).toBe("operation_failed");
     }).pipe(Effect.provide(Coordinator.layer.pipe(Layer.provideMerge(f.dependencies))));
   }),
+);
+
+it.effect.each(symlinksSupported ? ["deleted", "dead link"] : ["deleted"])(
+  "starts and keeps messaging the coordinator of a project whose folder is missing (%s)",
+  (scenario) =>
+    Effect.gen(function* () {
+      const base = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "coordinator-missing-"));
+      const root = NodePath.join(base, "studio-host");
+      if (scenario === "dead link") NodeFS.symlinkSync(NodePath.join(base, "drive"), root);
+      const f = fixture();
+      // Grok takes no extra folders: the app folder its turn runs in must not count as one.
+      const saved = { instanceId: ProviderInstanceId.make("grok"), model: "grok-model" };
+      const url = "https://github.com/synthetic/service";
+      f.setProviders([readyWithUsage("grok", "grok", 10)]);
+      f.setProject({
+        workspaceRoot: root,
+        workspaceSettings: {
+          ...DEFAULT_PROJECT_WORKSPACE_SETTINGS,
+          coordinatorModelSelection: saved,
+          environment: { additionalFolders: [], repositories: [{ id: "a", url, localPath: null }] },
+        },
+      });
+      // A new service each time: the second message finds the coordinator that already exists.
+      for (const request of [commandId, CommandId.make("request:two")])
+        yield* Effect.gen(function* () {
+          const service = yield* Coordinator.ProjectCoordinatorService;
+          yield* service.send({ projectId: id, commandId: request, prompt: "Next" });
+        }).pipe(Effect.provide(Coordinator.layer), Effect.provide(f.dependencies));
+      expect(f.launches).toHaveLength(1);
+      expect(f.sends.map((message) => message.modelSelection)).toEqual([saved, saved]);
+      expect(NodeFS.readdirSync(base)).toEqual(scenario === "dead link" ? ["studio-host"] : []);
+    }),
 );
 
 it.effect("rejects foreign sources, paused projects and missing model choices before launch", () =>

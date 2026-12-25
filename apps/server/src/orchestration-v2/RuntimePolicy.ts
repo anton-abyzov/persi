@@ -39,7 +39,7 @@ import {
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ServerConfig from "../config.ts";
 import { ensureProjectRuntimeRoot } from "../project/ProjectRuntimeRoot.ts";
-import { resolveRunFolder, type RunFolder } from "../project/ProjectRunFolder.ts";
+import { inspectProjectFolder, resolveRunFolder, type RunFolder } from "../project/ProjectRunFolder.ts";
 import {
   conversationIsNarrow,
   projectKeepsConversationsNarrow,
@@ -372,6 +372,18 @@ export const layerFromProjectStore: Layer.Layer<
                     }),
                 ),
               );
+        // Never a missing project folder: a write there would create it. A thread in its
+        // own worktree is checked here, since only project-folder threads were above.
+        const narrowProjectRoot = coordinatorProject?.workspaceRoot ?? null;
+        const narrowWritableRoot =
+          !narrow || narrowProjectRoot === null || missingProjectFolder !== undefined
+            ? cwd
+            : localProject === null && Option.isSome(serverConfig)
+              ? (yield* Effect.promise(() => inspectProjectFolder(narrowProjectRoot))).kind ===
+                "absent"
+                ? cwd
+                : narrowProjectRoot
+              : narrowProjectRoot;
         return ProviderAdapterV2RuntimePolicy.make({
           ...(repositoryGitHub === undefined ? {} : { repositoryGitHub }),
           runtimeMode: providerRuntimeMode(input.thread.runtimeMode, supportedRuntimeModes),
@@ -411,10 +423,7 @@ export const layerFromProjectStore: Layer.Layer<
             ? {
                 noShell: {
                   // Never the missing path: writes there would create it.
-                  writableRoot:
-                    missingProjectFolder === undefined
-                      ? (coordinatorProject?.workspaceRoot ?? cwd)
-                      : cwd,
+                  writableRoot: narrowWritableRoot,
                 },
               }
             : {}),
