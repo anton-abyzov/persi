@@ -26,9 +26,9 @@ object RemovedMachineScreens {
     fun leaves(machineOnScreen: String?, removed: Set<String>): Boolean = machineOnScreen != null && machineOnScreen in removed
 
     /**
-     * The back stack entries that must close: [closed] so far, still on the stack, plus every
-     * entry in [entries] (entry id to the computer its screen shows) whose computer is in
-     * [removed]. An entry is closed for good: its screen still holds the chat the removal blanked
+     * The back stack entries that must close: [closed] so far, still among [entries], plus every
+     * entry in [entries] (entry id to the computer its screen shows, each screen that came to the
+     * top and may still be on the stack) whose computer is in [removed]. An entry is closed for good: its screen still holds the chat the removal blanked
      * and let go, so it stays closed even when the same computer comes back. Screens opened after
      * that get the fresh chat and stay open.
      */

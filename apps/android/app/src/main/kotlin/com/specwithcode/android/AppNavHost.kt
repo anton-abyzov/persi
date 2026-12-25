@@ -332,12 +332,19 @@ fun AppNavHost(app: AppViewModel, versionName: String, versionCode: Int, onPushP
         // The screens below the top when their computer left, by back stack entry: they close
         // when they come up, also if the same computer was signed back in meanwhile.
         var closedEntries by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(emptyList<String>()) }
+        // Every screen of a computer that came to the top, newest last, as "entry id <tab> computer":
+        // a screen below the top was on top before, so it is here.
+        var shownEntries by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(emptyList<String>()) }
         LaunchedEffect(machineIds, entry?.id) {
             val before = listedMachines
             listedMachines = machineIds
             val removed = RemovedMachineScreens.gone(removedMachines.toSet(), before, machineIds)
             removedMachines = removed.toList()
-            val stack = nav.currentBackStack.value.map { it.id to machineDataOf(it) }
+            val top = entry?.id
+            if (top != null && machineData != null && shownEntries.none { it.startsWith("$top\t") }) {
+                shownEntries = (shownEntries + "$top\t$machineData").takeLast(SHOWN_ENTRIES_KEPT)
+            }
+            val stack = shownEntries.map { it.substringBefore('\t') to it.substringAfter('\t') }
             val closed = RemovedMachineScreens.closedEntries(closedEntries.toSet(), stack, removed)
             closedEntries = closed.toList()
             if (RemovedMachineScreens.leaves(machineData, removed) || entry?.id in closed) nav.goHome()
@@ -699,6 +706,9 @@ fun AppNavHost(app: AppViewModel, versionName: String, versionCode: Int, onPushP
         } }
     }
 }
+
+/** The screens of a computer [AppNavHost] remembers having shown, for closing them after it leaves. */
+private const val SHOWN_ENTRIES_KEPT = 64
 
 private fun NavHostController.goHome() {
     navigate(HomeRoute) {
