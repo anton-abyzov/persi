@@ -48,6 +48,9 @@ const RAW_PALETTE_CLASS =
 const OFF_SCALE_WEIGHT_CLASS =
   /(?<![\w-])font-(?:thin|extralight|light|bold|extrabold|black|\[\d+\])(?![\w-])/g;
 const ARBITRARY_CORNER_CLASS = /(?<![\w-])rounded(?:-[a-z]{1,2})?-\[([\d.]+)(px|rem)\]/g;
+/** What a selector asks of the page root itself: its attributes, classes and states. */
+const PAGE_ROOT =
+  /(?<![\w.#:-])(?:html|body|:root)(?:\[[^\]]*\]|[.#][\w-]+|:[\w-]+(?:\((?:[^()]|\([^()]*\))*\))?)+/g;
 
 function walk(directory: string, extension: RegExp, found: Array<string> = []): Array<string> {
   for (const entry of NodeFS.readdirSync(directory, { withFileTypes: true })) {
@@ -207,6 +210,16 @@ describe("design tokens", () => {
           return px > 4 && px < 15;
         })
         .map((match) => `${component.file} ${match[0]}`),
+    );
+    expect(offenders).toEqual([]);
+  });
+
+  it("never styles the page root by what is inside it", () => {
+    // The browser would restyle the whole window for every element added or removed.
+    const offenders = sheets.flatMap((sheet) =>
+      (sheet.css.replace(/\/\*[\s\S]*?\*\//g, "").match(PAGE_ROOT) ?? [])
+        .filter((selector) => selector.includes(":has("))
+        .map((selector) => `${sheet.file} ${selector}`),
     );
     expect(offenders).toEqual([]);
   });
