@@ -5770,7 +5770,9 @@ final class AgentController {
           .map { LiveElements.pixels($0, map: observation.map) }
       // Blender lists the keys of a running move in the strip along the bottom of its window.
       case .press(let keys, nil) where AgentRules.movesInBlender(keys, bundle: observation.bundleID, role: focus?.role):
-        textArea = observation.windowFrame.map { AgentRules.moveStrip(LiveElements.pixels($0, map: observation.map)) }
+        // The focus there is the window itself; a short look before a key keeps no window frame.
+        textArea = (focus.flatMap { AgentAX(budget: 0.1).frame($0.element) } ?? observation.windowFrame)
+          .map { AgentRules.moveStrip(LiveElements.pixels($0, map: observation.map)) }
       // Another cell: its outline moves inside the grid, and nothing else shows it.
       case .press(let keys, nil) where AgentRules.movesCell(keys) && focus.map({
         LiveElements.takesCells(bundle: observation.bundleID, role: $0.role)
