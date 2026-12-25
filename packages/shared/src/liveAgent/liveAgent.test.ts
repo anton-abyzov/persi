@@ -127,6 +127,7 @@ import {
   VoiceIntent,
   continuesRequest,
   correctionAfterStop,
+  stopPhrase,
   declines,
   endsOpen,
   finishesSentence,
@@ -1041,6 +1042,14 @@ describe("voice intent", () => {
       { type: "stop", utterance: 21 },
     ]);
     expect(voice.onFinal(21, 2, "wait not that one open the other", 3300)).toEqual([]);
+  });
+
+  it("stops on the Cyrillic spelling the local model sometimes writes for Stop", () => {
+    expect(stopPhrase("Стоп.")).toBe("whole");
+    expect(stopPhrase("Стопка бумаги")).toBeNull();
+    expect(correctionAfterStop("Стоп, d4 instead")).toBeNull();
+    expect(declines("Close that tab, стоп.")).toBe(true);
+    expect(declines("Move the стопка")).toBe(false);
   });
 
   it("finds a correction after a stop word in a typed line (t98)", () => {

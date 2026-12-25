@@ -32,4 +32,7 @@ it("names Speech Recognition in the Hear row only while it is needed", () => {
   expect(local.macName).toBe("Microphone");
   expect(local.done).toEqual([]);
   expect(local.pending).toEqual({ name: "microphone", state: "missing" });
+  // The row then names Speech Recognition only as an optional backup.
+  expect(local.localSpeech).toBe(true);
+  expect(apple.localSpeech).toBeUndefined();
 });

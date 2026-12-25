@@ -8,6 +8,7 @@ import {
   LIVE_AGENT_LOCAL_SPEECH,
   LIVE_AGENT_LOCAL_SPEECH_BACKEND,
   type LiveAgentConfig,
+  type LiveAgentPermissionReport,
 } from "@specweave-studio/shared/liveAgent/protocol";
 import { DownloadIcon } from "lucide-react";
 import {
@@ -62,9 +63,10 @@ export const LocalSpeechSeam = createContext<{
   readonly model?: LocalSpeechModel;
 } | null>(null);
 
-/** Whether this build may offer the local model at all; reads no host state. */
-export function useLocalSpeechFlag(): boolean {
+/** Whether this build and the app's `helper` may offer the local model; reads no host state. */
+export function useLocalSpeechFlag(helper: boolean): boolean {
   const seam = useContext(LocalSpeechSeam);
+  if (!helper) return false;
   return seam?.model !== undefined || (seam?.available ?? LIVE_AGENT_LOCAL_SPEECH);
 }
 
@@ -74,16 +76,30 @@ export function choosesLocalSpeech(config: Pick<LiveAgentConfig, "speechBackend"
 }
 
 /**
- * Gives its children the local model when it can work here: the build flag is on and the desktop
- * app runs on an Apple silicon Mac. Otherwise children get null and nothing about the model is
+ * Whether the installed app's helper can run the local model, so a page newer than the app never
+ * offers it. Before the first report nothing is offered, and a saved local choice stays shown.
+ */
+export function helperRunsLocalSpeech(
+  report: Pick<LiveAgentPermissionReport, "localSpeech"> | null,
+  config: Pick<LiveAgentConfig, "speechBackend"> | null,
+): boolean {
+  return report === null ? choosesLocalSpeech(config) : report.localSpeech === true;
+}
+
+/**
+ * Gives its children the local model when it can work here: the build flag is on, the app's helper
+ * can run it and the desktop app runs on an Apple silicon Mac. Otherwise children get null and nothing about the model is
  * read, so the page renders as it did before the model existed.
  */
 export function WithLocalSpeech(props: {
   /** The Mac whose service holds the model; the primary environment when absent. */
   readonly environmentId?: EnvironmentId | null | undefined;
+  /** `helperRunsLocalSpeech`; false gives null. */
+  readonly helper?: boolean;
   readonly children: (model: LocalSpeechModel | null) => ReactNode;
 }) {
   const seam = useContext(LocalSpeechSeam);
+  if (props.helper === false) return <>{props.children(null)}</>;
   if (seam?.model) return <>{props.children(seam.model)}</>;
   if (!(seam?.available ?? LIVE_AGENT_LOCAL_SPEECH)) return <>{props.children(null)}</>;
   return (
@@ -239,6 +255,35 @@ function retry(model: LocalSpeechModel): void {
 const MODEL_NAME = "NVIDIA Parakeet";
 const MODEL_DETAIL = "A local speech model. Your audio never leaves this Mac.";
 
+/** Which on-device choice is recommended on this Mac, and why in one sentence. */
+export interface SpeechRecommendation {
+  /** The local model; otherwise Apple's recognizer. */
+  readonly local: boolean;
+  readonly why: string;
+}
+
+/** The host decides it. Null until it answers, so no mark moves from one row to the other. */
+export function speechRecommendation(model: LocalSpeechModel, tx: Tx): SpeechRecommendation | null {
+  const status = model.status;
+  if (status === null || status.error?.code === "unavailable") return null;
+  switch (status.recommendation) {
+    case "local":
+      return {
+        local: true,
+        why: tx("It made fewer word errors than Apple speech in Persi's tests."),
+      };
+    case "low_memory":
+      return {
+        local: false,
+        why: tx("The local model works best with at least 16 GB of memory, and this Mac has less."),
+      };
+    case "language":
+      return { local: false, why: tx("The local model does not know this Mac's language.") };
+    default:
+      return { local: false, why: tx("It needs no download.") };
+  }
+}
+
 /** The local model as a row of the voice step's model list. */
 export function localSpeechListModel(model: LocalSpeechModel, tx: Tx): SpeechModel {
   const status = model.status;
@@ -307,6 +352,7 @@ export function localSpeechOption(
   readonly hint: string;
   readonly disabled: boolean;
   readonly below: ReactNode;
+  readonly recommendation: SpeechRecommendation | null;
 } {
   const status = model.status;
   const total = status && status.totalBytes > 0 ? speechModelSize(status.totalBytes) : null;
@@ -326,6 +372,7 @@ export function localSpeechOption(
     // unanswered read does not move the choice to Apple's recognizer.
     disabled: !ready && !(status === null && choosesLocalSpeech(config)),
     below: <LocalSpeechModelPanel model={model} inUse={choosesLocalSpeech(config)} />,
+    recommendation: speechRecommendation(model, tx),
   };
 }
 

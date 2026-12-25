@@ -49,6 +49,8 @@ export const VOICE_STOP_PHRASES: readonly string[] = [
   "never mind",
   "nevermind",
   "hold on",
+  // The local model sometimes writes a spoken "Stop" in Cyrillic.
+  "стоп",
 ];
 
 export type VoiceAction =
@@ -115,7 +117,7 @@ const STARTS_OVER =
 
 /** Words that take something back, anywhere in the request: "quit, no, don't", "leave it open". */
 const DECLINES =
-  /\b(?:no|not|don't|dont|do not|never|nevermind|never mind|leave it|keep it|cancel|stop|wait|hold on)\b/;
+  /\b(?:no|not|don't|dont|do not|never|nevermind|never mind|leave it|keep it|cancel|stop|wait|hold on)\b|(?:^| )стоп(?: |$)/u;
 
 /** Whether the words take back or refuse something anywhere, not only at the start. */
 export function declines(text: string): boolean {
@@ -273,7 +275,7 @@ const STOP_FILLER = new Set([
 ]);
 
 /** Stop words that only ever stop: what follows them is never run as a new request. */
-const HARD_STOP_WORDS = new Set(["stop", "cancel", "never", "nevermind"]);
+const HARD_STOP_WORDS = new Set(["stop", "cancel", "never", "nevermind", "стоп"]);
 
 /** The shapes a correction must take: "X instead", "it was X not Y", "I meant X". */
 const CORRECTION_SHAPE =

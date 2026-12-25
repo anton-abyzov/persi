@@ -77,7 +77,12 @@ import {
   type LiveAgentPlanTier,
 } from "@specweave-studio/shared/liveAgent/planStatus";
 import { JarvisSpeechSetup } from "./JarvisSpeechSetup";
-import { choosesLocalSpeech, useLocalSpeechFlag, WithLocalSpeech } from "./LocalSpeechModel";
+import {
+  choosesLocalSpeech,
+  helperRunsLocalSpeech,
+  useLocalSpeechFlag,
+  WithLocalSpeech,
+} from "./LocalSpeechModel";
 import { appleSpeechRole, speechGrantMet, voiceGrantMet } from "./speechAccess";
 import { hasSpeechKey } from "./jarvisSpeech";
 import {
@@ -724,7 +729,8 @@ export function HandsSteps({
   // OpenAI hears with Apple speech only as its backup, so Speech Recognition never holds it back,
   // with a helper that says so (`speechBackup`). An older helper still needs it.
   // Without a saved OpenAI key nothing but Apple speech can hear, so it is required again.
-  const localSpeechFlag = useLocalSpeechFlag();
+  const helperLocalSpeech = helperRunsLocalSpeech(lastReport, config ?? null);
+  const localSpeechFlag = useLocalSpeechFlag(helperLocalSpeech);
   const speechRole = appleSpeechRole(
     speechBackendOf(config ?? null, undefined, localSpeechFlag, undefined, undefined, platform),
     lastReport?.speechBackup === true && !!config && hasSpeechKey(config),
@@ -2892,7 +2898,7 @@ export function HandsSteps({
             }}
           />
         ) : (
-          <WithLocalSpeech environmentId={environmentId}>
+          <WithLocalSpeech environmentId={environmentId} helper={helperLocalSpeech}>
             {(local) => (
               <JarvisSpeechSetup
                 config={config}
@@ -2900,7 +2906,14 @@ export function HandsSteps({
                 busy={busy}
                 live={liveHere}
                 planVoice={planVoiceHere}
-                save={(patch) => void run(() => read(patch))}
+                save={(patch) =>
+                  void run(async () => {
+                    const saved = await read(patch);
+                    // Which permissions voice needs follows the speech choice.
+                    if (saved && patch.speechBackend !== undefined)
+                      await refresh(recheckVersion.current);
+                  })
+                }
               />
             )}
           </WithLocalSpeech>

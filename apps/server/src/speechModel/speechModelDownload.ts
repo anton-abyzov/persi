@@ -16,7 +16,7 @@ import * as NodePath from "node:path";
  */
 export type SpeechModelAsset = {
   readonly file: string;
-  /** Tried in order; a later one only when the earlier one is no longer published. */
+  /** Same bytes from each. Tried in order; a later one only when an earlier one cannot serve. */
   readonly urls: ReadonlyArray<string>;
   readonly sha256: string;
   readonly bytes: number;
@@ -25,6 +25,8 @@ export type SpeechModelAsset = {
 export const PARAKEET_V3_MODEL = "parakeet-v3";
 export const PARAKEET_V3_FOLDER = "parakeet-tdt-0.6b-v3-int8";
 const PARAKEET_V3_REVISION = "47ae16ffe8296c615b38407145d645adf5f9e8c0";
+/** Our copy: the same four files, unchanged, in a release that is never edited. */
+const PARAKEET_V3_COPY = `https://github.com/anton-abyzov/persi-models/releases/download/${PARAKEET_V3_FOLDER}`;
 const PARAKEET_V3_REPO =
   "https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/resolve";
 
@@ -32,9 +34,9 @@ const parakeetAsset = (file: string, bytes: number, sha256: string): SpeechModel
   file,
   bytes,
   sha256,
-  // Only the pinned revision. The branch it came from now holds another encoder of the same size, so
-  // falling back to it would download 653 MB and then discard them.
-  urls: [`${PARAKEET_V3_REPO}/${PARAKEET_V3_REVISION}/${file}`],
+  // Our copy first, then the pinned revision it was made from. Never the branch of that revision: it
+  // now holds another encoder of the same size, so 653 MB would be downloaded and then discarded.
+  urls: [`${PARAKEET_V3_COPY}/${file}`, `${PARAKEET_V3_REPO}/${PARAKEET_V3_REVISION}/${file}`],
 });
 
 /** NVIDIA Parakeet TDT 0.6b v3, int8, in the sherpa-onnx conversion: 671,607,391 bytes. */
@@ -364,6 +366,34 @@ const isNotPublished = (response: Response) =>
   response.status === 410 ||
   NOT_PUBLISHED_CODES.has(response.headers.get("x-error-code") ?? "");
 
+const REFUSED_STATUSES = new Set([401, 403, 429, 451]);
+
+/**
+ * Whether another source may serve what this one could not: not published there, refused (401, 403,
+ * 429, 451), a server error, a failed connection, a stall or a short body. Wrong bytes, a cancel or a full disk
+ * end the download.
+ */
+const triesNextSource = (error: SpeechModelDownloadError): boolean =>
+  error.code === "not_published" ||
+  error.code === "offline" ||
+  error.code === "stalled" ||
+  // The answer ended early or had no body; the partial file continues on the next source.
+  error.code === "failed" ||
+  (error.code === "http" &&
+    (REFUSED_STATUSES.has(error.status ?? 0) || (error.status ?? 0) >= 500));
+
+/**
+ * The error to report when every source failed, most useful first: a server that answered means the
+ * connection works, and "no longer published" is true only when every source said so.
+ */
+const SOURCE_ERRORS: ReadonlyArray<SpeechModelErrorCode> = [
+  "http",
+  "stalled",
+  "offline",
+  "failed",
+  "not_published",
+];
+
 /** The start of `Content-Range: bytes <start>-<end>/<total>`, or null. */
 const contentRangeStart = (response: Response): number | null => {
   const match = /^bytes\s+(\d+)-\d+\/(?:\d+|\*)$/i.exec(
@@ -478,6 +508,9 @@ async function downloadAsset(
     await fetchInto(asset, partial, options, {
       offset: () => offset,
       hash: () => hash,
+      wrote: (bytes) => {
+        offset += bytes;
+      },
       restart,
     });
   }
@@ -499,33 +532,41 @@ async function fetchInto(
   resume: {
     readonly offset: () => number;
     readonly hash: () => NodeCrypto.Hash;
+    /** Moves the offset past bytes now in the partial file, so the next source continues there. */
+    readonly wrote: (bytes: number) => void;
     readonly restart: () => Promise<void>;
   },
 ): Promise<void> {
   const doFetch = options.fetch ?? globalThis.fetch;
   const stallMs = options.stallMs ?? SPEECH_MODEL_STALL_MS;
-  const abort = new AbortController();
-  // Stall and cancel both abort; the first reason set wins.
+  // One per source: a stall ends that source only, a cancel ends them all.
+  let abort = new AbortController();
   let reason: "stalled" | "cancelled" | null = null;
+  let aborted: Promise<never> = new Promise(() => undefined);
+  let stall: ReturnType<typeof setTimeout> | null = null;
+  const stopped = () => new SpeechModelDownloadError(reason ?? "cancelled");
+  // Stall and cancel both abort; the first reason set wins.
   const stop = (why: "stalled" | "cancelled") => {
     reason ??= why;
     abort.abort();
   };
   const onCancel = () => stop("cancelled");
+  const begin = () => {
+    if (stall !== null) clearTimeout(stall);
+    abort = new AbortController();
+    reason = null;
+    const { signal } = abort;
+    aborted = new Promise<never>((_, reject) => {
+      signal.addEventListener("abort", () => reject(stopped()));
+    });
+    aborted.catch(() => undefined);
+    if (options.signal?.aborted) stop("cancelled");
+  };
   options.signal?.addEventListener("abort", onCancel);
-  if (options.signal?.aborted) stop("cancelled");
-  let stall: ReturnType<typeof setTimeout> | null = null;
   const watch = () => {
     if (stall !== null) clearTimeout(stall);
     stall = setTimeout(() => stop("stalled"), stallMs);
   };
-  const aborted = new Promise<never>((_, reject) => {
-    abort.signal.addEventListener("abort", () =>
-      reject(new SpeechModelDownloadError(reason ?? "cancelled")),
-    );
-  });
-  aborted.catch(() => undefined);
-  const stopped = () => new SpeechModelDownloadError(reason ?? "cancelled");
 
   const request = async (url: string, from: number): Promise<Response> => {
     watch();
@@ -544,47 +585,64 @@ async function fetchInto(
     }
   };
 
-  try {
-    for (const url of asset.urls) {
-      if (abort.signal.aborted) throw stopped();
-      let response = await request(url, resume.offset());
-      if (isNotPublished(response)) {
+  const fetchFrom = async (url: string): Promise<void> => {
+    let response = await request(url, resume.offset());
+    if (isNotPublished(response)) {
+      discard(response);
+      throw new SpeechModelDownloadError("not_published");
+    }
+    if (resume.offset() > 0) {
+      if (response.status === 200) {
+        // The server ignored Range and sends the whole file: start over with this body.
+        await resume.restart();
+      } else if (
+        response.status === 416 ||
+        (response.status === 206 && contentRangeStart(response) !== resume.offset())
+      ) {
+        // A range the server cannot serve, or one that does not continue the partial
+        // file: never splice it, start over.
         discard(response);
-        continue;
-      }
-      if (resume.offset() > 0) {
-        if (response.status === 200) {
-          // The server ignored Range and sends the whole file: start over with this body.
-          await resume.restart();
-        } else if (
-          response.status === 416 ||
-          (response.status === 206 && contentRangeStart(response) !== resume.offset())
-        ) {
-          // A range the server cannot serve, or one that does not continue the partial
-          // file: never splice it, start over.
+        await resume.restart();
+        response = await request(url, 0);
+        if (isNotPublished(response)) {
           discard(response);
-          await resume.restart();
-          response = await request(url, 0);
-          if (isNotPublished(response)) {
-            discard(response);
-            continue;
-          }
-        } else if (response.status !== 206) {
-          // Any other error keeps the partial file for the next try.
-          discard(response);
-          throw new SpeechModelDownloadError("http", { status: response.status });
+          throw new SpeechModelDownloadError("not_published");
         }
-      }
-      // Some CDNs answer every request with 206; one that covers the file from byte 0 is the whole body.
-      const wholeFile =
-        response.status === 200 || (response.status === 206 && contentRangeStart(response) === 0);
-      if (resume.offset() === 0 && !wholeFile) {
+      } else if (response.status !== 206) {
+        // Any other error keeps the partial file for the next source or the next try.
         discard(response);
         throw new SpeechModelDownloadError("http", { status: response.status });
       }
-      if (response.body === null) throw new SpeechModelDownloadError("failed");
-      await writeBody(asset, partial, response.body, options, resume, abort, watch, stopped);
-      return;
+    }
+    // Some CDNs answer every request with 206; one that covers the file from byte 0 is the whole body.
+    const wholeFile =
+      response.status === 200 || (response.status === 206 && contentRangeStart(response) === 0);
+    if (resume.offset() === 0 && !wholeFile) {
+      discard(response);
+      throw new SpeechModelDownloadError("http", { status: response.status });
+    }
+    if (response.body === null) throw new SpeechModelDownloadError("failed");
+    await writeBody(asset, partial, response.body, options, resume, abort, watch, stopped);
+  };
+
+  try {
+    const failures: Array<SpeechModelDownloadError> = [];
+    for (const url of asset.urls) {
+      begin();
+      if (abort.signal.aborted) throw stopped();
+      // A connection that failed after the last byte left the whole file here.
+      if (resume.offset() === asset.bytes) return;
+      try {
+        return await fetchFrom(url);
+      } catch (cause) {
+        if (!(cause instanceof SpeechModelDownloadError) || !triesNextSource(cause)) throw cause;
+        failures.push(cause);
+      }
+    }
+    if (resume.offset() === asset.bytes) return;
+    for (const code of SOURCE_ERRORS) {
+      const failure = failures.find((error) => error.code === code);
+      if (failure) throw failure;
     }
     throw new SpeechModelDownloadError("not_published");
   } finally {
@@ -600,7 +658,11 @@ async function writeBody(
   options: {
     readonly report: (phase: SpeechModelProgress["phase"], fileBytes: number) => void;
   },
-  resume: { readonly offset: () => number; readonly hash: () => NodeCrypto.Hash },
+  resume: {
+    readonly offset: () => number;
+    readonly hash: () => NodeCrypto.Hash;
+    readonly wrote: (bytes: number) => void;
+  },
   abort: AbortController,
   watch: () => void,
   stopped: () => SpeechModelDownloadError,
@@ -614,6 +676,8 @@ async function writeBody(
   let written = resume.offset();
   const hash = resume.hash();
   try {
+    // An abort before the listener above was added never reaches it.
+    if (abort.signal.aborted) throw stopped();
     try {
       handle = await NodeFSP.open(partial, written > 0 ? "a" : "w", 0o600);
       await handle.chmod(0o600);
@@ -650,12 +714,15 @@ async function writeBody(
       }
       hash.update(bytes);
       written += bytes.byteLength;
+      resume.wrote(bytes.byteLength);
       options.report("downloading", written);
     }
     // The body ended early without an error; the partial file stays for a resume.
     if (written < asset.bytes) throw new SpeechModelDownloadError("failed");
   } finally {
     abort.signal.removeEventListener("abort", onAbort);
+    // Ends the response when this stopped early; after the whole body it does nothing.
+    reader.cancel().catch(() => undefined);
     // Closed before returning, so a resume never sees a short file.
     await handle?.close();
   }

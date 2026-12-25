@@ -4107,7 +4107,7 @@ export const LIVE_AGENT_CLOUD_SPEECH: boolean = true;
  * recognizer on this Mac on the same generated speech; when false the choice is not shown and a
  * saved choice reads as `apple`.
  */
-export const LIVE_AGENT_LOCAL_SPEECH: boolean = false;
+export const LIVE_AGENT_LOCAL_SPEECH: boolean = true;
 /** The backend id of the local model, also the model id of the download. */
 export const LIVE_AGENT_LOCAL_SPEECH_BACKEND = "parakeet-v3";
 
@@ -5376,6 +5376,11 @@ export interface LiveAgentPermissionReport {
    * Absent from an older helper, which still needs it to listen.
    */
   readonly speechBackup?: boolean;
+  /**
+   * The helper has `localSpeech`, so the local speech model may be offered. Absent when it was built
+   * without the engine and from an older desktop.
+   */
+  readonly localSpeech?: boolean;
   /**
    * What this Mac's System Settings calls the list behind `accessibility`: macOS 27 and later say
    * Device Control and Data Access, older macOS Accessibility. Absent from an older desktop.

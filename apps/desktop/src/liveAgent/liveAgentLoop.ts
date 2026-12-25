@@ -2197,11 +2197,14 @@ export class LiveAgentLoop {
           if (this.#localSpeechNoted) return;
           this.#localSpeechNoted = true;
         }
-        this.#speechNote = speechFallbackText(
+        const note = speechFallbackText(
           event.reason,
           this.#deps.appleSpeech?.() ?? true,
           this.#platform,
         );
+        // A model that failed before the first request is told at once, not with that request.
+        if (LOCAL_SPEECH_FALLBACK.has(event.reason)) return this.speechNote(note);
+        this.#speechNote = note;
         this.#speechNoteUntil = null;
         return;
       }
