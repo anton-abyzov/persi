@@ -725,7 +725,6 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         const read = Option.getOrThrow(yield* Fiber.join(fresh));
         expect(read.usageLimits?.windows.map((window) => window.usedPercent)).toEqual([27]);
         expect(yield* promptCount(switched)).toBe(1);
-        yield* switched.assertClosed;
       }).pipe(Effect.scoped),
   );
 

@@ -216,7 +216,7 @@ describe("lookUpAntigravityAccountEmail", () => {
                   JSON.stringify([
                     entry.message,
                     String(entry.cause),
-                    [...entry.fiber.getRef(References.CurrentLogAnnotations)],
+                    entry.fiber.getRef(References.CurrentLogAnnotations),
                   ]),
                 );
               }),
