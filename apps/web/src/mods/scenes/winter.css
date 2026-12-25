@@ -60,7 +60,8 @@ html:not(.dark) [data-winter-snow] {
   z-index: 11;
   height: 32px;
   overflow: hidden;
-  border-radius: 30px 30px 12px 12px / 24px 24px 12px 12px;
+  border-radius: 30px 30px var(--radius-xl) var(--radius-xl) / 24px 24px var(--radius-xl)
+    var(--radius-xl);
   pointer-events: none;
 }
 
