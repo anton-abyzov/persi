@@ -1002,6 +1002,8 @@ struct AgentObservation {
   var focusOnOtherDisplay = false
   /// A `facts` look (fix 8): no frame, so no effect is planned or pointed on it.
   var frameless = false
+  /// A short look taken before one step, never the picture a plan was made on.
+  var short = false
   /// The app's windows listed in front of `window` in this look's image, with their bounds then,
   /// from the same window list the capture checked. They were on screen when a gesture was
   /// planned on this look, so its window check counts them as no change while they have not moved

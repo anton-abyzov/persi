@@ -4104,6 +4104,24 @@ struct AgentTests {
     expect(key(["return"], send, false, .unknown) == "stale", "nor does Return")
     expect(key(["space"], send, false, .bound(matches: true)) == nil, "the judged button itself may be pressed")
     expect(key(["cmd", "a"], send, false, .unknown) == "stale", "not even a shortcut")
+    // A long answer types many cells from one picture: its short looks never push that picture out.
+    expect(AgentRules.lookToForget([false] + Array(repeating: true, count: 8)) == nil
+           && AgentRules.lookToForget([false] + Array(repeating: true, count: 9)) == 1
+           && AgentRules.lookToForget(Array(repeating: false, count: 9) + [true]) == 0
+           && AgentRules.lookToForget([]) == nil, "short looks and pictures are forgotten apart, oldest first")
+    // Numbers changes its editor as a cell takes text: a focus nobody could read is read again, and
+    // the last answer stands.
+    expect(AgentRules.focusUnsettled(("stale_target", nil)) && AgentRules.focusUnsettled(("refused", "secure_field")),
+           "a focus that is missing, another or unreadable may still be changing")
+    expect(!AgentRules.focusUnsettled(nil) && !AgentRules.focusUnsettled(("refused", "secure_input"))
+           && !AgentRules.focusUnsettled(("refused", "terminal"))
+           && !AgentRules.focusUnsettled(("refused", "credential_field")), "every other answer is final")
+    for (answers, waits, expected) in [([2, 1, 0, 9], 5, 0), ([2, 1, 0], 1, 1), ([0, 1], 5, 0)] {
+      var at = -1, left = waits
+      let answer = AgentRules.settled(read: { at += 1; return answers[at] }, unsettled: { $0 > 0 },
+                                      wait: { left -= 1; return left >= 0 })
+      expect(answer == expected, "reads until settled or out of time: \(answers), \(waits) waits")
+    }
     let card = AgentFocusFacts(pid: 7, role: "AXTextField", name: "Card number", secure: false, editable: true)
     expect(text(card, .unknown) == "stale", "typing after a click is never bound to whatever has focus now")
     // t93: TextEdit's text area answers AXDescription with kAXErrorFailure. The field is still

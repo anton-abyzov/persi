@@ -2486,6 +2486,27 @@ enum AgentRules {
     return nil
   }
 
+  /// The oldest look to forget, by whether each is a short one, oldest first. Every key takes a
+  /// short look, so the two kinds are counted apart: a long answer must not lose its own picture.
+  static func lookToForget(_ short: [Bool]) -> Int? {
+    for kind in [true, false] where short.filter({ $0 == kind }).count > 8 { return short.firstIndex(of: kind) }
+    return nil
+  }
+
+  /// Reads until the answer is settled or `wait` gives up. The last answer stands.
+  static func settled<Answer>(read: () -> Answer, unsettled: (Answer) -> Bool, wait: () -> Bool) -> Answer {
+    var answer = read()
+    while unsettled(answer), wait() { answer = read() }
+    return answer
+  }
+
+  /// A key refused only for where the focus was read to be, which may still be changing. Secure
+  /// input, a terminal and a field that names a credential are final.
+  static func focusUnsettled(_ refusal: (String, String?)?) -> Bool {
+    guard let refusal else { return false }
+    return (refusal.0 == "stale_target" && refusal.1 == nil) || refusal == ("refused", "secure_field")
+  }
+
   /// An editable combo can focus its own named text subfield for insertion. A key
   /// or a different editor cannot inherit the combo's assessment.
   static func sameFacts(now: AgentFocusFacts, assessed: (role: String, name: String)?, exact: Bool) -> Bool {
@@ -3495,7 +3516,7 @@ final class AgentController {
   /// switch that is about to go off and leaves it unrecorded.
   private let labelRestores = DispatchGroup()
   private var observations: [String: AgentObservation] = [:]
-  private var observationOrder: [String] = []
+  private var observationOrder: [(id: String, short: Bool)] = []
   private var observationCount = 0
   private var lastPermissions: AgentPermissionMap = [:]
   private var lastRequest = ProcessInfo.processInfo.systemUptime
@@ -5548,6 +5569,7 @@ final class AgentController {
                                            focusElement: snapshot.focusElement, appName: name, inputs: inputs,
                                            acts: acts, windowFrame: snapshot.windowFrame, workArea: workArea,
                                            focusOnOtherDisplay: snapshot.focusOnOtherDisplay)
+        observation.short = elements == .recheck
         observation.windowTitle = snapshot.window?.title ?? ""
         if let view = frame.view, let id = snapshot.window?.id, let at = view.windows.firstIndex(of: id) {
           // A window whose bounds were not read is not ahead: the check then counts it as a change.
@@ -5594,8 +5616,10 @@ final class AgentController {
 
   private func remember(_ observation: AgentObservation) {
     observations[observation.id] = observation
-    observationOrder.append(observation.id)
-    while observationOrder.count > 8 { observations[observationOrder.removeFirst()] = nil }
+    observationOrder.append((observation.id, observation.short || observation.frameless))
+    while let old = AgentRules.lookToForget(observationOrder.map(\.short)) {
+      observations[observationOrder.remove(at: old).id] = nil
+    }
   }
 
   private func act(_ id: Int, obs: String, command: AgentCommand, dryRun: Bool, actId: String?,

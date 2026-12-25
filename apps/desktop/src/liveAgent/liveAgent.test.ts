@@ -12595,6 +12595,41 @@ describe("opening by name and the progress rule (t80)", () => {
       expect(r.rows[0]?.outcome).not.toBe("done");
     });
 
+    it("waits for a sheet that is changing its editor, and types nowhere else", async () => {
+      const run = async (away: number) => {
+        let short = 0;
+        const grid = { role: "AXScrollArea", name: "", isTextField: true, isSecure: false };
+        const r = openRig({
+          grants: planGrants,
+          answers: {
+            observe: (body) => {
+              const between = (body as { elements?: unknown }).elements === false;
+              if (between) short++;
+              return frameBody({
+                app: { name: "Numbers", bundleId: "com.apple.Numbers", pid: 7 },
+                focused: between && short <= away ? null : grid,
+                elements: [],
+              });
+            },
+            waitChange: (body) => ({
+              changed: true,
+              atTarget: true,
+              t: (body as { after: number }).after + 10,
+            }),
+          },
+          turns: [stream('type "Item"\n'), stream("done\n")],
+        });
+        r.typed("put Item in the first cell");
+        await vi.waitFor(() => {
+          r.advance(130);
+          expect(r.rows).toHaveLength(1);
+        });
+        return r.acts().length;
+      };
+      expect(await run(2)).toBe(1);
+      expect(await run(99)).toBe(0);
+    });
+
     it("reads a number typed around a Tab nobody saw move as one number", async () => {
       const run = async (moves: boolean) => {
         const r = openRig({
@@ -12683,6 +12718,41 @@ describe("opening by name and the progress rule (t80)", () => {
       }
     });
 
+    it("lets text in another field of the same name, or in a later turn, say nothing about Select All", async () => {
+      const twin = { ...field, n: 3, y: 500 };
+      for (const turns of [
+        ['press cmd+a\ntype #3 "Paris"\ndone "Replaced."\n'],
+        ["press cmd+a\n", 'type "Paris"\ndone "Replaced."\n'],
+      ]) {
+        const r = openRig({
+          grants: planGrants,
+          answers: {
+            observe: () =>
+              frameBody({
+                elements: [field, search, twin],
+                focused: {
+                  role: field.role,
+                  name: field.name,
+                  isTextField: true,
+                  isSecure: false,
+                },
+              }),
+            act: () => ({ outcome: "done", t: r.count("act") * 100 }),
+            waitChange: (body) => {
+              const { after } = body as { after: number };
+              return after === 100
+                ? { changed: false, t: after + 10 }
+                : { changed: true, atTarget: true, t: after + 10 };
+            },
+          },
+          turns: turns.map((lines) => stream(lines)),
+        });
+        r.typed("replace the text with Paris");
+        await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+        expect(r.rows[0]?.outcome).not.toBe("done");
+      }
+    });
+
     it("tells the answer it had when the last look settles the open step", async () => {
       const r = openRig({
         grants: planGrants,
@@ -12696,7 +12766,7 @@ describe("opening by name and the progress rule (t80)", () => {
         turns: [
           stream("press #2\n"),
           stream('say "Delta, $300."\ndone "Found it."\n'),
-          stream('done "The results are listed."\n'),
+          stream('say "OK."\ndone "The results are listed."\n'),
         ],
       });
       r.typed("find the airline and price");

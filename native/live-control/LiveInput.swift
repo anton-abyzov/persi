@@ -1305,10 +1305,30 @@ final class LiveInput {
     return ("done", !work.isEmpty)
   }
 
-  /// Key and text facts the input queue reads again just before posting, from one AX object.
+  /// How long a key waits for an app that is still changing its own editor.
+  static let focusSettle: TimeInterval = 0.6
+  typealias KeyGate = (refusal: (String, String?)?, element: AXUIElement?, facts: AgentFocusFacts?)
+
+  /// `readKeyGate`, read again for a moment while the app changes its own editor: Numbers opens one
+  /// when a cell takes text, and until then its focus is missing, another element, or one with no
+  /// readable path to its window, which counts as secure. Nothing is posted meanwhile, and only the
+  /// focus the desktop judged lets the key through.
   private func keyGate(typing: Bool, keys: [String], _ observation: AgentObservation, focus: AgentExpectedFocus?,
-                       pinned: AgentExpectedFocus?, terminalHost: Bool, approved: Bool, _ ax: AgentAX)
-    -> (refusal: (String, String?)?, element: AXUIElement?, facts: AgentFocusFacts?) {
+                       pinned: AgentExpectedFocus?, terminalHost: Bool, approved: Bool, _ token: Int) -> KeyGate {
+    let until = now + Self.focusSettle
+    return AgentRules.settled(read: {
+      self.readKeyGate(typing: typing, keys: keys, observation, focus: focus, pinned: pinned,
+                       terminalHost: terminalHost, approved: approved, AgentAX(budget: 0.3))
+    }, unsettled: { focus != nil && AgentRules.focusUnsettled($0.refusal) }, wait: {
+      guard self.now < until, self.live(token) else { return false }
+      usleep(30_000)
+      return true
+    })
+  }
+
+  /// Key and text facts the input queue reads again just before posting, from one AX object.
+  private func readKeyGate(typing: Bool, keys: [String], _ observation: AgentObservation, focus: AgentExpectedFocus?,
+                           pinned: AgentExpectedFocus?, terminalHost: Bool, approved: Bool, _ ax: AgentAX) -> KeyGate {
     // Keys under secure input can be routed to its holder: refused whoever holds it.
     switch SecureInputHold.now() {
     case .off: break
@@ -1384,9 +1404,19 @@ final class LiveInput {
   /// The focused element, the app and secure input are still as they were before this segment.
   private func stillFocused(_ element: AXUIElement?, pid: pid_t, role: String, name: String,
                             chordWindow: UInt32? = nil) -> Bool {
-    guard let element, !IsSecureEventInputEnabled() else { return false }
-    let ax = AgentAX(budget: 0.3)
-    guard let now = LiveElements.systemFocus(ax), now.facts.pid == pid, !now.facts.secure else { return false }
+    guard let element else { return false }
+    // One answer that could not be read is not a move: an app may be changing its editor.
+    var tries = 0
+    let (read, ax) = AgentRules.settled(read: { () -> ((facts: AgentFocusFacts, element: AXUIElement)?, AgentAX) in
+      let ax = AgentAX(budget: 0.3)
+      return (LiveElements.systemFocus(ax), ax)
+    }, unsettled: { $0.0?.facts.secure ?? true }, wait: {
+      tries += 1
+      guard tries < 4, !IsSecureEventInputEnabled() else { return false }
+      usleep(30_000)
+      return true
+    })
+    guard !IsSecureEventInputEnabled(), let now = read, now.facts.pid == pid, !now.facts.secure else { return false }
     if let chordWindow {
       guard LiveElements.windowID(of: now.element, ax) == chordWindow,
             NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
@@ -1720,10 +1750,10 @@ final class LiveInput {
       }
     case .type(let text):
       let gate = keyGate(typing: true, keys: [], observation, focus: focus, pinned: pinned, terminalHost: terminalHost,
-                         approved: approved, ax)
+                         approved: approved, token)
       if let refusal = gate.refusal { return refusal }
       guard let focused = gate.element, let current = gate.facts else { return ("stale_target", nil) }
-      let insert = LiveElements.takesInsert(focused, role: current.role, ax)
+      let insert = LiveElements.takesInsert(focused, role: current.role, AgentAX(budget: 0.3))
       if let reason = AgentRules.typedText(text, events: !insert) { return ("refused", reason) }
       if simulate { return ("done", insert ? "would_ax_insert" : "would_events") }
       if insert {
@@ -1749,7 +1779,7 @@ final class LiveInput {
         return ("refused", "other_app")
       }
       let gate = keyGate(typing: false, keys: keys, observation, focus: focus, pinned: pinned, terminalHost: terminalHost,
-                         approved: approved, ax)
+                         approved: approved, token)
       if let refusal = gate.refusal { return refusal }
       // A chord someone half typed is already waiting, or a search that did not finish cannot rule
       // it out: the first stroke would be read as its second key. Refused before anything posts,

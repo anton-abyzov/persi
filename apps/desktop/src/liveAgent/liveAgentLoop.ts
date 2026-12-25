@@ -1843,6 +1843,10 @@ function launchedApp(command: AgentCommand): string | undefined {
   }
 }
 
+/** Looks again at a sheet that is changing its own editor, and the time between them. */
+const SHEET_LOOKS = 3;
+const SHEET_LOOK_MS = 120;
+
 /** Two points this close, in screenshot pixels, are the same button. */
 const SAME_SPOT = 24;
 /** How far a small box, such as a passenger picker, reaches from its button. */
@@ -5511,8 +5515,11 @@ export class LiveAgentLoop {
       if (
         (flow === "end" && open.flow === "steer") ||
         // Select All shows nothing by itself: text seen in that field right after it settles it.
+        // `type #n` chooses its own field, and focus may move between turns.
         (open.flow === "choose" &&
           i === index - 1 &&
+          command.verb === "type" &&
+          open.turn === turn &&
           deed &&
           open.deed &&
           intoSame(open.deed, deed)) ||
@@ -6276,7 +6283,8 @@ export class LiveAgentLoop {
       // say it twice. "OK." or "Let me check." is no answer, so the summary is spoken after it.
       const answered = task.steps.length === 0 && this.#told(turn) !== null;
       // The last look settled the steps and only closed the request: the answer came before it.
-      if (!turn.acted && turn.held.length === 0) turn.held.push(...task.answer);
+      if (!turn.acted && task.answer.length > 0 && this.#told(turn) === null)
+        turn.held = [...task.answer];
       await this.#sayHeld(task, turn, gen);
       if (!answered && !task.recoveredScroll)
         await this.#say("result", summary, gen).catch(() => null);
@@ -8120,7 +8128,23 @@ export class LiveAgentLoop {
       // assessment, and the act and its pill are bound to that read, so the helper compares
       // delivery with the focus that was judged, never an older frame's.
       const known = turn.focus;
-      const fresh = await this.#recheck(task, turn, gen, { pointer: !turn.acted, bind: true });
+      const look = () => this.#recheck(task, turn, gen, { pointer: !turn.acted, bind: true });
+      let fresh = await look();
+      // A sheet changes its own editor as a cell takes text, and for a moment names another focus
+      // or none. Nothing is sent until it is back where the step was planned.
+      for (
+        let tries = 0;
+        tries < SHEET_LOOKS &&
+        fresh &&
+        known &&
+        onSheet(obs.app.bundleId, known) &&
+        !sameFocus(fresh.focused, known);
+        tries++
+      ) {
+        await new Promise<void>((resolve) => this.#deps.after(SHEET_LOOK_MS, resolve));
+        if (this.#stale(gen) || task.finished) return;
+        fresh = await look();
+      }
       if (!fresh) return;
       // A combo may focus its own editor. The helper must also prove
       // ancestry, window and the exact editor object before posting.
