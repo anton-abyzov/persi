@@ -164,15 +164,19 @@ describe("OpenCode server config permission for Task children", () => {
       ],
       "deny",
     );
-    // A mode that allows the folder needs no deny.
+    // Full access narrows nothing, so the user's config stays as they wrote
+    // it, their own denies included.
+    const userConfig = JSON.stringify({ permission: { bash: "deny" } });
     const full = openCodeRuntimeEnvironment(
-      { OPENCODE_CONFIG_CONTENT: "{}", HOME: "/home/u" },
+      { OPENCODE_CONFIG_CONTENT: userConfig, HOME: "/home/u" },
       openCodePermissionRules(POLICIES.fullAccess),
     );
-    assert.deepEqual(JSON.parse(full.OPENCODE_CONFIG_CONTENT ?? "null").permission, {
-      "*": "allow",
-      todowrite: "deny",
-    });
+    assert.equal(full.OPENCODE_CONFIG_CONTENT, userConfig);
+    const bare = { HOME: "/home/u" };
+    assert.equal(
+      openCodeRuntimeEnvironment(bare, openCodePermissionRules(POLICIES.fullAccess)),
+      bare,
+    );
     // JSONC it cannot edit stays as the user wrote it; the agents then show it.
     const jsonc = openCodeRuntimeEnvironment({ OPENCODE_CONFIG_CONTENT: "{ x: 1 }" }, rules);
     assert.equal(jsonc.OPENCODE_CONFIG_CONTENT, "{ x: 1 }");

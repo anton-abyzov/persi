@@ -161,12 +161,14 @@ export const openCodeToolOutputGlob = (environment: NodeJS.ProcessEnv) =>
  * server's agents (`openCodeAgentRules`). A mode that does not allow
  * OpenCode's tool-output folder denies it by its exact glob, the one rule
  * that stops OpenCode appending its allow (`agent/agent.ts`); a Task child
- * would otherwise run on that allow.
+ * would otherwise run on that allow. A mode that narrows nothing, Full
+ * access, leaves the user's config as they wrote it.
  */
 export function openCodeRuntimeEnvironment(
   environment: NodeJS.ProcessEnv,
   rules: PermissionRuleset,
 ): NodeJS.ProcessEnv {
+  if (!openCodeRulesWider(undefined, rules)) return environment;
   const toolOutput = openCodeToolOutputGlob(environment);
   const config = openCodeConfigPermission(
     openCodeRuleAction(rules, "external_directory", toolOutput) === "allow"
