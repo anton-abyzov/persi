@@ -11,9 +11,11 @@ import type { EnvironmentId, ProjectId } from "@specweave-studio/contracts";
 
 import {
   listAddToMachineJobs,
+  listAllAddToMachineJobs,
   writeAddToMachineJob,
   type AddToMachineJob,
 } from "../studio/addToMachine";
+import { listPendingConsolidations, writePendingConsolidation } from "../studio/addToMachineCopy";
 import { AddToMachineJobRunner } from "./AddToMachineJobRunner";
 
 const state = vi.hoisted(() => ({
@@ -21,6 +23,8 @@ const state = vi.hoisted(() => ({
   handlers: {} as Record<string, (input: unknown) => unknown>,
   clones: [] as Array<Record<string, unknown>>,
   projects: [] as Array<Record<string, unknown>>,
+  /** What each machine reports of its projects; a test replaces it. */
+  reports: new Map([["m4", { live: true }]]),
   link: { status: "linked" } as Record<string, unknown>,
   linkFails: null as Record<string, unknown> | null,
   toasts: [] as Array<Record<string, unknown>>,
@@ -40,6 +44,7 @@ vi.mock("../state/projectClones", () => ({ useEnvironmentProjectClones: () => st
 vi.mock("../state/entities", () => ({
   useProjects: () => state.projects,
   useAllEnvironmentProjectSnapshotsReady: () => true,
+  useEnvironmentShellReports: () => state.reports,
   readProject: (ref: { environmentId: string; projectId: string }) =>
     state.projects.find(
       (entry) => entry.environmentId === ref.environmentId && entry.id === ref.projectId,
@@ -142,6 +147,7 @@ beforeEach(() => {
   state.toasts = [];
   state.link = { status: "linked" };
   state.linkFails = null;
+  state.reports = new Map([["m4", { live: true }]]);
   localStorage.clear();
 });
 
@@ -151,13 +157,19 @@ afterEach(async () => {
   root = null;
 });
 
+/** Lets the runner's queued work finish. */
+const settle = () => act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+
+async function mountRunner() {
+  root = createRoot(document.createElement("div"));
+  await act(async () => root!.render(<AddToMachineJobRunner />));
+  await settle();
+}
 async function run(projectId: string, phase: string, extra: Partial<AddToMachineJob> = {}) {
   writeAddToMachineJob(job(projectId, extra));
   state.projects = [source, destinationProject(projectId)];
   state.clones = [{ projectId, phase }];
-  root = createRoot(document.createElement("div"));
-  await act(async () => root!.render(<AddToMachineJobRunner />));
-  await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+  await mountRunner();
 }
 const calls = (name: string) => state.calls.filter(([entry]) => entry === name).map(([, v]) => v);
 
@@ -181,7 +193,15 @@ it("waits while the clone runs and leaves a failed clone to the composer", async
   expect(listAddToMachineJobs()).toHaveLength(2);
 });
 
-it("copies ignored files into the clone before linking", async () => {
+it.each([
+  { how: "before linking", projectId: "clone-d", extra: {}, links: 1 },
+  {
+    how: "and never links a separate project",
+    projectId: "clone-separate",
+    extra: { link: false as const },
+    links: 0,
+  },
+])("copies ignored files into the clone $how", async ({ projectId, extra, links }) => {
   let applied = false;
   state.handlers.copyOffer = () => ({
     operationId: "op",
@@ -199,7 +219,7 @@ it("copies ignored files into the clone before linking", async () => {
     applied = true;
     return copyStatus("applying");
   };
-  await run("clone-d", "done", { copyIgnored: true });
+  await run(projectId, "done", { copyIgnored: true, ...extra });
   expect(calls("copyStart")).toEqual([
     {
       environmentId: "mini",
@@ -210,8 +230,30 @@ it("copies ignored files into the clone before linking", async () => {
     },
   ]);
   expect(calls("copyApprove")).toHaveLength(1);
-  expect(calls("linkCopyAsWorkers")).toHaveLength(1);
-  expect(listAddToMachineJobs()).toEqual([]);
+  expect(calls("linkCopyAsWorkers")).toHaveLength(links);
+  expect(listAllAddToMachineJobs()).toEqual([]);
+});
+
+it.each([
+  { state: "applied", links: 1 },
+  { state: "cancelled", links: 0 },
+])("settles a consolidation an earlier tab left $state", async ({ state: left, links }) => {
+  writePendingConsolidation({
+    operationId: `op-${left}`,
+    source: { environmentId: env("m4"), projectId: "app" as ProjectId },
+    destinationEnvironmentId: env("mini"),
+  });
+  state.handlers.copyStatus = () => copyStatus(left);
+  state.projects = [source, destinationProject("clone")];
+  state.clones = [];
+  await mountRunner();
+  expect(calls("linkCopyAsWorkers")).toHaveLength(links);
+  if (links)
+    expect(calls("linkCopyAsWorkers")[0]).toMatchObject({
+      kept: { environmentId: "m4", projectId: "app" },
+      joining: { environmentId: "mini", projectId: "clone" },
+    });
+  expect(listPendingConsolidations()).toEqual([]);
 });
 
 it("asks for a review when linking needs one", async () => {
@@ -257,7 +299,7 @@ describe("after a restart, with no clone snapshot left", () => {
     state.clones = [];
     root = createRoot(document.createElement("div"));
     await act(async () => root!.render(<AddToMachineJobRunner />));
-    await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+    await settle();
   }
 
   it("leaves a clone git has not checked out", async () => {
@@ -297,7 +339,7 @@ describe("when the runner gives up or the app starts again", () => {
   async function mount(Runner: typeof AddToMachineJobRunner = AddToMachineJobRunner) {
     root = createRoot(document.createElement("div"));
     await act(async () => root!.render(<Runner />));
-    await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+    await settle();
   }
 
   it("says so when it drops a job whose project never appeared", async () => {
@@ -315,6 +357,39 @@ describe("when the runner gives up or the app starts again", () => {
           "App was not added to Mini: the project never appeared there. Add it to that machine again from Run on.",
       }),
     ]);
+  });
+
+  it("links a clone started again under the project it gave up on", async () => {
+    writeAddToMachineJob(job("clone-again", stale));
+    state.projects = [source];
+    state.clones = [];
+    await mount();
+    expect(listAddToMachineJobs()).toEqual([]);
+
+    await act(async () => root?.unmount());
+    writeAddToMachineJob(job("clone-again"));
+    state.projects = [source, destinationProject("clone-again")];
+    state.clones = [{ projectId: "clone-again", phase: "done" }];
+    await mount();
+    expect(calls("linkCopyAsWorkers")).toHaveLength(1);
+    expect(listAddToMachineJobs()).toEqual([]);
+  });
+
+  it("keeps a job while its source machine has not sent its projects", async () => {
+    writeAddToMachineJob(job("clone-early"));
+    state.reports = new Map([["m4", { live: false }]]);
+    state.projects = [destinationProject("clone-early")];
+    state.clones = [{ projectId: "clone-early", phase: "done" }];
+    await mount();
+    expect(listAddToMachineJobs()).toHaveLength(1);
+    expect(state.toasts).toEqual([]);
+
+    state.projects = [source, destinationProject("clone-early")];
+    state.reports = new Map([["m4", { live: true }]]);
+    await act(async () => root!.render(<AddToMachineJobRunner key="arrived" />));
+    await settle();
+    expect(calls("linkCopyAsWorkers")).toHaveLength(1);
+    expect(listAddToMachineJobs()).toEqual([]);
   });
 
   it("says so when it drops a job whose source project is gone", async () => {

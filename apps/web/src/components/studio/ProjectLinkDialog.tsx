@@ -4,11 +4,11 @@ import type { EnvironmentProject } from "@specweave-studio/client-runtime/state/
 import { squashAtomCommandFailure } from "@specweave-studio/client-runtime/state/runtime";
 import {
   logicalProjectTitle,
-  repositoryGroupingKeyOf,
   type EnvironmentId,
   type ProjectId,
   type ProjectLinkPreview,
 } from "@specweave-studio/contracts";
+import { repositoryKeyOf } from "@specweave-studio/shared/existingCopy";
 import { useTx } from "../../i18n";
 import { useProjects } from "../../state/entities";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -77,8 +77,6 @@ const STEP_TEXT: Record<Step, string> = {
 
 const keyOf = (project: Pick<EnvironmentProject, "environmentId" | "id">) =>
   `${project.environmentId}:${project.id}`;
-const groupingKey = (project: Pick<EnvironmentProject, "repositoryIdentity">) =>
-  project.repositoryIdentity ? repositoryGroupingKeyOf(project.repositoryIdentity) : null;
 const failureMessage = (cause: unknown) =>
   cause instanceof Error && cause.message ? cause.message : "The link could not finish. Retry it.";
 const errorCode = (cause: unknown) =>
@@ -206,7 +204,7 @@ export function ProjectLinkDialog({
       const likely = candidates.filter(
         (item) =>
           machines.state(item.environmentId) === "ready" &&
-          (looksLikeSameProject(project, item, groupingKey) ||
+          (looksLikeSameProject(project, item, repositoryKeyOf) ||
             (initialCandidate !== null &&
               item.environmentId === initialCandidate.environmentId &&
               item.id === initialCandidate.projectId)),

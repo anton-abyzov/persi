@@ -7,7 +7,7 @@
  * @module copiesElsewhere
  */
 import type { Project, ProjectCopiesElsewhere } from "@specweave-studio/contracts";
-import { sameRepositoryPlace } from "@specweave-studio/shared/existingCopy";
+import { mayBeSameRepositoryPlace } from "@specweave-studio/shared/existingCopy";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
@@ -67,7 +67,7 @@ export const findCopiesElsewhere = Effect.fn("mcp.copiesElsewhere.find")(
     for (const { label, listed } of answers) {
       if (Option.isNone(listed)) continue;
       for (const copy of listed.value) {
-        if (!isOrdinaryCodeProject(copy) || !sameRepositoryPlace(local, copy)) continue;
+        if (!isOrdinaryCodeProject(copy) || !mayBeSameRepositoryPlace(local, copy)) continue;
         const shared = sharedProjectOf(copy);
         // Already one project with this one.
         if (shared !== undefined && shared === own) continue;

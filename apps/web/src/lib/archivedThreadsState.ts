@@ -12,10 +12,12 @@ import type {
   EnvironmentId,
   OrchestrationV2ArchivedShellSnapshot,
 } from "@specweave-studio/contracts";
+import { AsyncResult } from "effect/reactivity";
 import { useCallback, useMemo } from "react";
 
 import { orchestrationEnvironment } from "../state/orchestration";
 import { appAtomRegistry } from "../rpc/atomRegistry";
+import { waitForAtomValue } from "../state/waitForAtomValue";
 
 const presentedArchivedSnapshots = new WeakMap<
   OrchestrationV2ArchivedShellSnapshot,
@@ -48,6 +50,35 @@ const archivedSnapshotsAtom = createArchivedThreadSnapshotsAtomFamily({
 
 export function refreshArchivedThreadsForEnvironment(environmentId: EnvironmentId): void {
   appAtomRegistry.refresh(archivedSnapshotAtom(environmentId));
+}
+
+/** Asks the machine for its archived threads now; null when it fails or does not answer in time. */
+export async function readArchivedThreads(
+  environmentId: EnvironmentId,
+  timeoutMs: number,
+): Promise<OrchestrationV2ArchivedShellSnapshot["threads"] | null> {
+  const atom = archivedSnapshotAtom(environmentId);
+  const release = appAtomRegistry.mount(atom);
+  try {
+    // An answer kept from before could miss a thread archived since.
+    const askedAt = Date.now();
+    appAtomRegistry.refresh(atom);
+    await waitForAtomValue({
+      registry: appAtomRegistry,
+      atom,
+      predicate: (result) =>
+        !result.waiting &&
+        (AsyncResult.isFailure(result) ||
+          (AsyncResult.isSuccess(result) && result.timestamp >= askedAt)),
+      timeoutMs,
+    });
+    const result = appAtomRegistry.get(atom);
+    return AsyncResult.isSuccess(result) && !result.waiting && result.timestamp >= askedAt
+      ? result.value.threads
+      : null;
+  } finally {
+    release();
+  }
 }
 
 export function useArchivedThreadSnapshots(environmentIds: ReadonlyArray<EnvironmentId>): {

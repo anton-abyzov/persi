@@ -133,6 +133,34 @@ describe("a source that is not linked to the destination's project", () => {
     expect(otherProjectOf({ source: laptopE, copy: null, projects: [laptopE] })).toBeNull();
   });
 
+  it("is nothing for a copy added on its own, whose identity lists only itself", () => {
+    const alone = (
+      environmentId: string,
+      id: string,
+      members = [{ environmentId, projectId: id }],
+    ) => {
+      const added = project(environmentId, id, { logical: `logical:${id}` });
+      return {
+        ...added,
+        workspaceSettings: {
+          ...added.workspaceSettings!,
+          logicalProject: { id: `logical:${id}`, members } as never,
+        },
+      };
+    };
+    const source = alone("deskB", "p1");
+    const copy = alone("rackF", "p9");
+    expect(otherProjectOf({ source, copy, projects: [source, copy] })).toBeNull();
+    // The same copy, once it lists another machine's, belongs to that project.
+    const shared = alone("rackF", "p9", [
+      { environmentId: "rackF", projectId: "p9" },
+      { environmentId: "laptopE", projectId: "p4" },
+    ]);
+    expect(otherProjectOf({ source, copy: shared, projects: [source, shared] })).toEqual({
+      mainEnvironmentId: "rackF",
+    });
+  });
+
   it("names the source's own Main: itself when registered on its own, else by role", () => {
     const own = machineHoldings({ source: deskB, machineIds: ["rackF"], projects: [deskB, rackF] });
     expect(own.mainEnvironmentId).toBe("deskB");

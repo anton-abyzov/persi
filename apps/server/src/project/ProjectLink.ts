@@ -123,6 +123,8 @@ import {
 } from "./ProjectLinkStandby.ts";
 import * as ProjectService from "./ProjectService.ts";
 import * as ProjectWorkspaceService from "./ProjectWorkspaceService.ts";
+import { RepositoryIdentityResolver } from "./RepositoryIdentityResolver.ts";
+import { GitVcsDriver } from "../vcs/GitVcsDriver.ts";
 
 /**
  * Links a project with its copy on another machine. Each machine keeps its own coordinator.
@@ -332,6 +334,10 @@ const make = Effect.gen(function* () {
   const memoryHistory = Option.getOrUndefined(
     yield* Effect.serviceOption(LinkedMemoryHistory.LinkedMemoryHistory),
   );
+  const resolver = Option.getOrUndefined(yield* Effect.serviceOption(RepositoryIdentityResolver));
+  const git = Option.getOrUndefined(yield* Effect.serviceOption(GitVcsDriver));
+  // Without both, a folder inside a repository is compared as before: by what it holds.
+  const enclosing = resolver === undefined || git === undefined ? undefined : { resolver, git };
   let membersSync: LinkedMembersSync | undefined;
   const expedite = (projectId: ProjectId) =>
     Effect.suspend(() =>
@@ -463,7 +469,7 @@ const make = Effect.gen(function* () {
       ),
     );
 
-  const fingerprintOf = (workspaceRoot: string) => fingerprintFolder(workspaceRoot);
+  const fingerprintOf = (workspaceRoot: string) => fingerprintFolder(workspaceRoot, enclosing);
   /** The folder a fingerprint reads; a project with no folder has none. */
   const folderOf = (project: Pick<Project, "workspaceRoot">) =>
     project.workspaceRoot === null
@@ -1287,7 +1293,9 @@ function rootSummary(here: RepositoryFingerprint, there: RepositoryFingerprint):
     fingerprint.root === "repository"
       ? (fingerprint.repositories.find((entry) => entry.path === "")?.originKey ??
         "a repository without an origin")
-      : "a folder of repositories";
+      : fingerprint.within !== undefined
+        ? `the folder ${fingerprint.within.place} of ${fingerprint.within.repositoryKey}`
+        : "a folder of repositories";
   return `This copy holds ${root(here)}; the other holds ${root(there)}.`;
 }
 

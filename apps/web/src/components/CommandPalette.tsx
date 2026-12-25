@@ -168,6 +168,16 @@ import {
   type LinkTarget,
 } from "./studio/FolderLinkSuggestion";
 import { ProjectLinkDialog } from "./studio/ProjectLinkDialog";
+import {
+  announceNotChecked,
+  checkFolderCopies,
+  cloneLinkJob,
+  lookForRepositoryCopies,
+  RepositoryCopiesDialog,
+  startCloneWithJob,
+  type RepositoryCopiesRequest,
+  type RepositoryCopy,
+} from "./commandPaletteCopies";
 import { projectPlaces, sameFolder } from "./studio/folderBrowser.logic";
 import {
   defaultProjectMachine,
@@ -201,10 +211,12 @@ import { useMachineNicknames } from "../studio/machineNickname";
 import { isAssistantGroup, projectPickerMembers } from "../studio/projectListVisibility";
 import { useEnvironments, usePrimaryEnvironmentId } from "../state/environments";
 import {
+  readProjects,
   useEnvironmentShellLive,
   useProjects,
   useServerConfigs,
   useThreadShells,
+  waitForEnvironmentShellLive,
   waitForProject,
 } from "../state/entities";
 import { useThreadSearch } from "../state/queries";
@@ -657,6 +669,8 @@ export function CommandPalette({ children }: { children: ReactNode }) {
   const [folderSuggestion, setFolderSuggestion] = useState<FolderLinkSuggestionRequest | null>(
     null,
   );
+  // The repository to clone is a project already; the palette closes for the question.
+  const [repositoryCopies, setRepositoryCopies] = useState<RepositoryCopiesRequest | null>(null);
   // The added folder and the copy it links with, for the link dialog.
   const [linkRequest, setLinkRequest] = useState<{
     readonly project: EnvironmentProject;
@@ -845,6 +859,7 @@ export function CommandPalette({ children }: { children: ReactNode }) {
           openOverlayMode={toggleMode}
           clearOpenIntent={clearOpenIntent}
           onFolderCopies={setFolderSuggestion}
+          onRepositoryCopies={setRepositoryCopies}
         />
       </CommandDialog>
       <ProjectSettingsShortcut />
@@ -854,6 +869,12 @@ export function CommandPalette({ children }: { children: ReactNode }) {
         onClose={() => setFolderSuggestion(null)}
         onLink={(project, candidate) => setLinkRequest({ project, candidate })}
       />
+      {repositoryCopies !== null && (
+        <RepositoryCopiesDialog
+          request={repositoryCopies}
+          onClose={() => setRepositoryCopies(null)}
+        />
+      )}
       {linkRequest !== null && (
         <ProjectLinkDialog
           open
@@ -875,6 +896,7 @@ function CommandPaletteDialog(props: {
   readonly openOverlayMode: (mode: SearchOverlayMode) => void;
   readonly clearOpenIntent: () => void;
   readonly onFolderCopies: (request: FolderLinkSuggestionRequest) => void;
+  readonly onRepositoryCopies: (request: RepositoryCopiesRequest | null) => void;
 }) {
   const composerHandleRef = useComposerHandleContext();
 
@@ -914,6 +936,7 @@ function CommandPaletteDialog(props: {
           openOverlayMode={props.openOverlayMode}
           clearOpenIntent={props.clearOpenIntent}
           onFolderCopies={props.onFolderCopies}
+          onRepositoryCopies={props.onRepositoryCopies}
         />
       )}
     </CommandDialogPopup>
@@ -926,6 +949,7 @@ function OpenCommandPaletteDialog(props: {
   readonly openOverlayMode: (mode: SearchOverlayMode) => void;
   readonly clearOpenIntent: () => void;
   readonly onFolderCopies: (request: FolderLinkSuggestionRequest) => void;
+  readonly onRepositoryCopies: (request: RepositoryCopiesRequest | null) => void;
 }) {
   const navigate = useNavigate();
   const tx = useTx();
@@ -946,7 +970,14 @@ function OpenCommandPaletteDialog(props: {
   );
   const serverConfigs = useServerConfigs();
   const aideSettingSettled = useAideSettingSettled();
-  const { clearOpenIntent, onFolderCopies, openIntent, openOverlayMode, setOpen } = props;
+  const {
+    clearOpenIntent,
+    onFolderCopies,
+    onRepositoryCopies,
+    openIntent,
+    openOverlayMode,
+    setOpen,
+  } = props;
   const [query, setQuery] = useState(openIntent?.kind === "search" ? openIntent.query : "");
   const [linkedThreadSearch, setLinkedThreadSearch] = useState(
     openIntent?.kind === "search" ? openIntent : null,
@@ -1164,6 +1195,14 @@ function OpenCommandPaletteDialog(props: {
   const [isCheckingFolderCopies, setIsCheckingFolderCopies] = useState(false);
   const checkingFolderCopiesRef = useRef(false);
   const [addProjectCloneFlow, setAddProjectCloneFlow] = useState<AddProjectCloneFlow | null>(null);
+  // The clone step on screen now; null once the palette is closed.
+  const shownCloneFlowRef = useRef<AddProjectCloneFlow | null>(null);
+  useLayoutEffect(() => {
+    shownCloneFlowRef.current = addProjectCloneFlow;
+    return () => {
+      shownCloneFlowRef.current = null;
+    };
+  }, [addProjectCloneFlow]);
   // The name step of New project: while set, the palette input is the name.
   const [newProjectFlow, setNewProjectFlow] = useState<{
     readonly environmentId: EnvironmentId;
@@ -3637,6 +3676,36 @@ function OpenCommandPaletteDialog(props: {
     WHITEBOARD_SEARCH_LIMIT,
   );
 
+  // Resolves to null once the project is open, else to why not.
+  const openExistingProject = useCallback(
+    async (existing: EnvironmentProject): Promise<AddProjectFailure | null> => {
+      const latestThread = getLatestThreadForProject(
+        threads.filter((thread) => thread.environmentId === existing.environmentId),
+        existing.id,
+        clientSettings.sidebarThreadSortOrder,
+      );
+      if (latestThread && latestThread.settledOverride !== "settled") {
+        await navigate({
+          to: "/$environmentId/$threadId",
+          params: buildThreadRouteParams(
+            scopeThreadRef(latestThread.environmentId, latestThread.id),
+          ),
+        });
+        return null;
+      }
+      const navigationResult = await settlePromise(() =>
+        handleNewThread(scopeProjectRef(existing.environmentId, existing.id)),
+      );
+      if (navigationResult._tag === "Success") return null;
+      const error = squashAtomCommandFailure(navigationResult);
+      return {
+        title: "Failed to open project",
+        description: error instanceof Error ? error.message : "An error occurred.",
+      };
+    },
+    [clientSettings.sidebarThreadSortOrder, handleNewThread, navigate, threads],
+  );
+
   const handleAddProjectForEnvironment = useCallback(
     async (input: {
       readonly environmentId: EnvironmentId;
@@ -3677,30 +3746,8 @@ function OpenCommandPaletteDialog(props: {
         cwd,
       );
       if (existing) {
-        const latestThread = getLatestThreadForProject(
-          threads.filter((thread) => thread.environmentId === existing.environmentId),
-          existing.id,
-          clientSettings.sidebarThreadSortOrder,
-        );
-        if (latestThread && latestThread.settledOverride !== "settled") {
-          await navigate({
-            to: "/$environmentId/$threadId",
-            params: buildThreadRouteParams(
-              scopeThreadRef(latestThread.environmentId, latestThread.id),
-            ),
-          });
-        } else {
-          const navigationResult = await settlePromise(() =>
-            handleNewThread(scopeProjectRef(existing.environmentId, existing.id)),
-          );
-          if (navigationResult._tag === "Failure") {
-            const error = squashAtomCommandFailure(navigationResult);
-            return {
-              title: "Failed to open project",
-              description: error instanceof Error ? error.message : "An error occurred.",
-            };
-          }
-        }
+        const failure = await openExistingProject(existing);
+        if (failure !== null) return failure;
         rememberRecentFolder(input.environmentId, cwd);
         setOpen(false);
         return null;
@@ -3756,12 +3803,12 @@ function OpenCommandPaletteDialog(props: {
       };
 
       // A copy of a project on another machine is suggested for linking first.
-      // Without a match, or with no machine that can link, nothing changes.
+      // Without a match it is added at once, naming any machine that was not checked.
       if (checkingFolderCopiesRef.current) return null;
       checkingFolderCopiesRef.current = true;
       setIsCheckingFolderCopies(true);
       const folder = { environmentId: input.environmentId, workspaceRoot: cwd, title };
-      const matches = await findFolderCopies(folder).catch(() => []);
+      const { matches, notChecked } = await checkFolderCopies(findFolderCopies, folder);
       checkingFolderCopiesRef.current = false;
       setIsCheckingFolderCopies(false);
       if (matches.length > 0) {
@@ -3784,6 +3831,7 @@ function OpenCommandPaletteDialog(props: {
               }
               return null;
             }
+            announceNotChecked(notChecked);
             return waitForProject(scopeProjectRef(input.environmentId, projectId), 10_000).catch(
               () => null,
             );
@@ -3793,6 +3841,7 @@ function OpenCommandPaletteDialog(props: {
       }
 
       const added = await addFolder();
+      if (typeof added === "string") announceNotChecked(notChecked);
       if (added === "opened") setOpen(false);
       return typeof added === "string" || added.reason === null ? null : failed(added.reason);
     },
@@ -3802,14 +3851,12 @@ function OpenCommandPaletteDialog(props: {
       runFolderCheck,
       environments,
       findFolderCopies,
-      navigate,
       onFolderCopies,
+      openExistingProject,
       primaryEnvironmentId,
       projects,
       providers,
       setOpen,
-      clientSettings.sidebarThreadSortOrder,
-      threads,
     ],
   );
 
@@ -3891,9 +3938,15 @@ function OpenCommandPaletteDialog(props: {
     setIsCreatingNewProject(true);
     setNewProjectFailure(null);
     const attemptKey = newProjectAttemptKey ?? "";
-    try {
+    // Without a form to say a failure in, the create reports it in a toast.
+    const create = async (form: { readonly open: boolean }): Promise<boolean> => {
       const created = await createNewProject({
-        onFailure: (failure) => setNewProjectFailure({ key: attemptKey, failure }),
+        ...(form.open
+          ? {
+              onFailure: (failure: NewProjectFailure) =>
+                setNewProjectFailure({ key: attemptKey, failure }),
+            }
+          : {}),
         environmentId: newProjectFlow.environmentId,
         name: newProjectName,
         kind: newProjectFlow.kind,
@@ -3915,6 +3968,44 @@ function OpenCommandPaletteDialog(props: {
           rememberRecentFolder(newProjectFlow.environmentId, folderChoice.path);
         }
         if (newProjectFlow.kind === "code") newProjectDraft.keep("");
+      }
+      return created;
+    };
+    try {
+      const machineProjects = (all: ReadonlyArray<EnvironmentProject>) =>
+        all.filter((project) => project.environmentId === newProjectFlow.environmentId);
+      // An existing folder becomes the project, so it may be a copy of one elsewhere.
+      const usedFolder =
+        newProjectFlow.kind === "code" &&
+        !newProjectWithoutFolder &&
+        folderChoice.outcome?.kind === "use"
+          ? folderChoice.outcome.path
+          : null;
+      let notChecked: ReadonlyArray<string> = [];
+      if (usedFolder !== null && !findProjectByPath(machineProjects(projects), usedFolder)) {
+        const folder = {
+          environmentId: newProjectFlow.environmentId,
+          workspaceRoot: usedFolder,
+          title: newProjectName,
+        };
+        const checked = await checkFolderCopies(findFolderCopies, folder);
+        notChecked = checked.notChecked;
+        if (checked.matches.length > 0) {
+          setOpen(false);
+          onFolderCopies({
+            folder,
+            matches: checked.matches,
+            addProject: async () => {
+              if (!(await create({ open: false }))) return null;
+              announceNotChecked(checked.notChecked);
+              return findProjectByPath(machineProjects(readProjects()), usedFolder) ?? null;
+            },
+          });
+          return;
+        }
+      }
+      if (await create({ open: true })) {
+        announceNotChecked(notChecked);
         setOpen(false);
       }
     } finally {
@@ -4050,80 +4141,156 @@ function OpenCommandPaletteDialog(props: {
       return;
     }
 
-    // Older servers only offer the blocking clone: the palette has to wait
-    // for git so it can add the project afterwards.
-    if (browseEnvironment?.serverConfig?.environment.capabilities.projectCloneTracking !== true) {
+    const tracksClones =
+      browseEnvironment?.serverConfig?.environment.capabilities.projectCloneTracking === true;
+    // Clones into the folder, linking with `linkWith` once done; false when it did not start.
+    const clone = async (linkWith: RepositoryCopy | null): Promise<boolean> => {
+      // Older servers only offer the blocking clone: the palette has to wait
+      // for git so it can add the project afterwards.
+      if (!tracksClones) {
+        setIsRemoteProjectCloning(true);
+        const cloneResult = await cloneRepository({
+          environmentId: addProjectCloneFlow.environmentId,
+          input: {
+            remoteUrl: addProjectCloneFlow.remoteUrl,
+            destinationPath,
+          },
+        });
+        setIsRemoteProjectCloning(false);
+        if (cloneResult._tag === "Failure") {
+          if (!isAtomCommandInterrupted(cloneResult)) {
+            toastManager.add(
+              stackedThreadToast({
+                type: "error",
+                title: "Clone failed",
+                description: errorMessage(squashAtomCommandFailure(cloneResult)),
+              }),
+            );
+          }
+          return false;
+        }
+        onRepositoryCopies(null);
+        const failure = await handleAddProject(cloneResult.value.cwd);
+        if (failure !== null) toastManager.add(stackedThreadToast({ type: "error", ...failure }));
+        return true;
+      }
+
+      // The server creates the project and clones in the background; progress
+      // shows in a toast and in the draft's composer banner, so the palette
+      // closes as soon as the clone is under way. Only problems found before
+      // git runs (bad destination, unknown repository) come back here.
+      const projectId = newProjectId();
       setIsRemoteProjectCloning(true);
-      const cloneResult = await cloneRepository({
-        environmentId: addProjectCloneFlow.environmentId,
-        input: {
-          remoteUrl: addProjectCloneFlow.remoteUrl,
-          destinationPath,
-        },
-      });
+      const { environmentId, remoteUrl } = addProjectCloneFlow;
+      const startResult = await startCloneWithJob(
+        linkWith === null
+          ? null
+          : cloneLinkJob(linkWith.project, {
+              environmentId,
+              projectId,
+              workspaceRoot: destinationPath,
+            }),
+        () =>
+          startProjectClone({
+            environmentId,
+            input: {
+              projectId,
+              title: linkWith?.project.title ?? inferProjectTitleFromPath(destinationPath),
+              createdAt: new Date().toISOString(),
+              remoteUrl,
+              destinationPath,
+            },
+          }),
+      );
       setIsRemoteProjectCloning(false);
-      if (cloneResult._tag === "Failure") {
-        if (!isAtomCommandInterrupted(cloneResult)) {
+      if (startResult._tag === "Failure") {
+        if (!isAtomCommandInterrupted(startResult)) {
           toastManager.add(
             stackedThreadToast({
               type: "error",
               title: "Clone failed",
-              description: errorMessage(squashAtomCommandFailure(cloneResult)),
+              description: errorMessage(squashAtomCommandFailure(startResult)),
             }),
           );
         }
-        return;
+        return false;
       }
-      await handleAddProject(cloneResult.value.cwd);
-      return;
-    }
-
-    // The server creates the project and clones in the background; progress
-    // shows in a toast and in the draft's composer banner, so the palette
-    // closes as soon as the clone is under way. Only problems found before
-    // git runs (bad destination, unknown repository) come back here.
-    const projectId = newProjectId();
-    setIsRemoteProjectCloning(true);
-    const startResult = await startProjectClone({
-      environmentId: addProjectCloneFlow.environmentId,
-      input: {
-        projectId,
-        title: inferProjectTitleFromPath(destinationPath),
-        createdAt: new Date().toISOString(),
-        remoteUrl: addProjectCloneFlow.remoteUrl,
-        destinationPath,
-      },
-    });
-    setIsRemoteProjectCloning(false);
-    if (startResult._tag === "Failure") {
-      if (!isAtomCommandInterrupted(startResult)) {
+      setOpen(false);
+      onRepositoryCopies(null);
+      const projectRef = scopeProjectRef(environmentId, projectId);
+      // The create event usually lands before this call returns; give the shell
+      // stream a moment so the draft opens with its project resolved instead of
+      // flashing the project picker.
+      await waitForProject(projectRef, 3_000).catch(() => null);
+      const navigationResult = await settlePromise(() => handleNewThread(projectRef));
+      if (navigationResult._tag === "Failure") {
+        const error = squashAtomCommandFailure(navigationResult);
         toastManager.add(
           stackedThreadToast({
             type: "error",
-            title: "Clone failed",
-            description: errorMessage(squashAtomCommandFailure(startResult)),
+            title: "Failed to open project",
+            description: error instanceof Error ? error.message : "An error occurred.",
           }),
         );
       }
-      return;
-    }
-    setOpen(false);
-    const projectRef = scopeProjectRef(addProjectCloneFlow.environmentId, projectId);
-    // The create event usually lands before this call returns; give the shell
-    // stream a moment so the draft opens with its project resolved instead of
-    // flashing the project picker.
-    await waitForProject(projectRef, 3_000).catch(() => null);
-    const navigationResult = await settlePromise(() => handleNewThread(projectRef));
-    if (navigationResult._tag === "Failure") {
-      const error = squashAtomCommandFailure(navigationResult);
-      toastManager.add(
-        stackedThreadToast({
-          type: "error",
-          title: "Failed to open project",
-          description: error instanceof Error ? error.message : "An error occurred.",
-        }),
-      );
-    }
+      return true;
+    };
+
+    // A second project of the same repository is made only when the person asks for it.
+    const look = () =>
+      lookForRepositoryCopies({
+        remoteUrl: addProjectCloneFlow.remoteUrl,
+        destination: addProjectCloneFlow.environmentId,
+        tracksClones,
+        machines: environments.map((environment) => ({
+          environmentId: environment.environmentId,
+          label: nickname(environment.environmentId, environment.label),
+          connected: environment.connection.phase === "connected",
+          supportsLink: environment.serverConfig?.environment.capabilities.equalCoordinators,
+        })),
+        waitForProjects: waitForEnvironmentShellLive,
+        readProjects,
+      });
+    const proceed = async ({
+      found,
+      notChecked,
+    }: Awaited<ReturnType<typeof look>>): Promise<boolean> => {
+      if (found === null) {
+        const started = await clone(null);
+        if (started) announceNotChecked(notChecked, "repository");
+        return started;
+      }
+      const copies: ReadonlyArray<RepositoryCopy> = found === "unchecked" ? [] : found.copies;
+      setOpen(false);
+      onRepositoryCopies({
+        repository:
+          addProjectCloneFlow.repository?.nameWithOwner ??
+          getCloneDirectoryName(addProjectCloneFlow.remoteUrl),
+        destination: nickname(addProjectCloneFlow.environmentId, browseEnvironment?.label),
+        found:
+          found === "unchecked"
+            ? {
+                where: "unchecked",
+                copies: [],
+                checkAgain: async (): Promise<boolean> => proceed(await look()),
+              }
+            : found,
+        open: async (projectId) => {
+          const existing = copies.find(({ project }) => project.id === projectId)?.project;
+          onRepositoryCopies(null);
+          const failure = existing ? await openExistingProject(existing) : null;
+          if (failure !== null) toastManager.add(stackedThreadToast({ type: "error", ...failure }));
+        },
+        clone,
+      });
+      return true;
+    };
+    setIsRemoteProjectCloning(true);
+    const looked = await look();
+    setIsRemoteProjectCloning(false);
+    // The palette was closed or moved on while the machines were asked.
+    if (shownCloneFlowRef.current !== addProjectCloneFlow) return;
+    await proceed(looked);
   }
 
   const remoteProjectContext = useMemo(() => {

@@ -21,6 +21,8 @@ export const orchestratorFeatures = (limits: {
   equalCoordinators: true,
   // A project with no folder links and is added to another machine without a folder (1647).
   optionalProjectFolder: true,
+  // studio_project_link_accept links a folder inside a repository with the same folder there (2038).
+  linkRepositoryFolders: true,
   maxBatchThreads: 20,
   maxLiveChildTasks: limits.maxLiveChildTasks,
   maxDelegationDepth: limits.maxDepth,

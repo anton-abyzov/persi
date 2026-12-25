@@ -1,3 +1,4 @@
+import { isRpcTransportError } from "@specweave-studio/client-runtime/errors";
 import {
   squashAtomCommandFailure,
   type AtomCommandResult,
@@ -67,9 +68,10 @@ export const isCopyError = (cause: unknown, code: string) =>
 export const isAbort = (cause: unknown) =>
   cause instanceof DOMException && cause.name === "AbortError";
 
-/** A machine that was offline or busy; the same step can work later. */
+/** A machine that was offline or busy, or a dropped connection; the same step can work later. */
 export function isTransient(cause: unknown): boolean {
-  if (tagged(cause, "EnvironmentRpcUnavailableError")) return true;
+  if (tagged(cause, "EnvironmentRpcUnavailableError") || isRpcTransportError(cause)) return true;
+  if (tagged(cause, "ThreadListUnavailableError")) return true;
   if (tagged(cause, "FolderCopyError"))
     return codeOf(cause) === "unreachable" || codeOf(cause) === "busy";
   if (tagged(cause, "ProjectLinkError"))
@@ -314,6 +316,63 @@ export function notifyAddToMachineJobs(): void {
     window.dispatchEvent(new Event(ADD_TO_MACHINE_JOBS_EVENT));
   } catch {
     /* No window: nothing listens. */
+  }
+}
+
+/**
+ * A copy into an existing checkout whose link is still due. Stored before Apply, so a
+ * closed tab does not leave the files in place and the project unlinked.
+ */
+export interface PendingConsolidation {
+  readonly operationId: string;
+  readonly source: { readonly environmentId: EnvironmentId; readonly projectId: ProjectId };
+  readonly destinationEnvironmentId: EnvironmentId;
+}
+
+const CONSOLIDATE_PREFIX = "specwithcode:add-to-machine-consolidate:";
+
+function parseConsolidation(value: string | null): PendingConsolidation | null {
+  try {
+    const saved = JSON.parse(value ?? "null") as PendingConsolidation | null;
+    return typeof saved?.operationId === "string" &&
+      typeof saved.source?.environmentId === "string" &&
+      typeof saved.source.projectId === "string" &&
+      typeof saved.destinationEnvironmentId === "string"
+      ? saved
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+export function listPendingConsolidations(): PendingConsolidation[] {
+  const pending: PendingConsolidation[] = [];
+  try {
+    for (let index = 0; index < localStorage.length; index += 1) {
+      const key = localStorage.key(index);
+      if (!key?.startsWith(CONSOLIDATE_PREFIX)) continue;
+      const saved = parseConsolidation(localStorage.getItem(key));
+      if (saved) pending.push(saved);
+    }
+  } catch {
+    /* Without storage there is nothing to resume. */
+  }
+  return pending;
+}
+
+export function writePendingConsolidation(pending: PendingConsolidation): void {
+  try {
+    localStorage.setItem(`${CONSOLIDATE_PREFIX}${pending.operationId}`, JSON.stringify(pending));
+  } catch {
+    /* The open dialog still links; only a reload cannot resume it. */
+  }
+}
+
+export function clearPendingConsolidation(operationId: string): void {
+  try {
+    localStorage.removeItem(`${CONSOLIDATE_PREFIX}${operationId}`);
+  } catch {
+    /* Nothing stored. */
   }
 }
 

@@ -1184,6 +1184,8 @@ export const OrchestratorMcpCapabilitiesResult = Schema.Struct({
     projectCreateSpecweave: Schema.optional(Schema.Boolean),
     /** A link leaves both coordinators active (1390). Older machines omit it. */
     equalCoordinators: Schema.optional(Schema.Boolean),
+    /** Links a folder inside a repository with the same folder there (2038). Older machines omit it. */
+    linkRepositoryFolders: Schema.optional(Schema.Boolean),
     maxBatchThreads: Schema.Number,
     /** Most unfinished delegate_task children one parent run may hold at once. */
     maxLiveChildTasks: Schema.optional(Schema.Number),

@@ -87,6 +87,18 @@ describe("matchRemoteProject", () => {
     expect(result).toEqual({ match: "identity", projectId: "web-there", title: "web-there" });
   });
 
+  it("reads a record without its repository root as that root for a worker, and as a possible copy", () => {
+    const { rootPath: _unknown, ...rootless } = identity("github.com/acme/app", "/b/app");
+    const there = project("rootless", "/b/app", rootless as RepositoryIdentity);
+    const remote = [{ ...there, deletedAt: null }] as unknown as Project[];
+    expect(matchRemoteProject({ local, remote })).toMatchObject({
+      match: "identity",
+      projectId: "rootless",
+    });
+    // Unknown is never "no copy": it is offered as a possible one, for the person to choose.
+    expect(unlinkedRemoteCopies({ local, remote }).map((copy) => copy.id)).toEqual(["rootless"]);
+  });
+
   it("groups a fork by its own remote", () => {
     const fork = project(
       "fork",
@@ -442,6 +454,8 @@ describe("unlinkedRemoteCopies", () => {
         copy("check", { origin: "automated" }),
         copy("personal", { kind: "personal" }),
         copy("elsewhere", {}, "/home/b/code/app/packages/x"),
+        // Its place in the repository cannot be read, so it may be a copy.
+        copy("unplaced", {}, "/home/b/other"),
         {
           ...copy("deleted"),
           deletedAt: "2026-11-01T00:00:00.000Z",
@@ -459,7 +473,7 @@ describe("unlinkedRemoteCopies", () => {
         }),
       ],
     });
-    expect(found.map((entry) => entry.id)).toEqual(["same", "other-case"]);
+    expect(found.map((entry) => entry.id)).toEqual(["same", "other-case", "unplaced"]);
   });
 
   it("finds nothing for a project without a known place in its repository", () => {

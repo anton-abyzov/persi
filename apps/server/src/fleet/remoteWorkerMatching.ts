@@ -16,9 +16,9 @@ import {
 import { coordinatorSourceTitle } from "@specweave-studio/shared/coordinatorReplySources";
 import type { StudioFleetWorkers } from "@specweave-studio/contracts/studioFleet";
 import {
+  mayBeSameRepositoryPlace,
   repositoryKeyOf,
   repositoryPlaceOf,
-  sameRepositoryPlace,
   sameRepositoryPlaceKey,
 } from "@specweave-studio/shared/existingCopy";
 import { studioThreadLinkLabel } from "@specweave-studio/shared/studioThreadLinks";
@@ -53,10 +53,19 @@ export interface MatchableProject {
   readonly repositoryIdentity?: RepositoryIdentity | null | undefined;
 }
 
-/** Where a project sits inside its repository: "" at the root, null when unknown or folderless. */
-export function repositoryRelativePath(project: MatchableProject): string | null {
-  return repositoryPlaceOf(project);
-}
+/**
+ * `sameRepositoryPlaceKey`, with a project whose record names no repository root read as
+ * that root, so a worker still finds it. For routing only: linking never accepts that.
+ */
+const workerPlaceKey = (project: MatchableProject): string | null =>
+  project.repositoryIdentity &&
+  project.workspaceRoot !== null &&
+  repositoryPlaceOf(project) === null
+    ? sameRepositoryPlaceKey({
+        workspaceRoot: project.workspaceRoot,
+        repositoryIdentity: { ...project.repositoryIdentity, rootPath: project.workspaceRoot },
+      })
+    : sameRepositoryPlaceKey(project);
 
 export type RemoteProjectMatch = OrchestratorMcpMachineProject & {
   /** Why nothing matched, in words an agent can act on. */
@@ -172,14 +181,9 @@ export function matchRemoteProject(input: {
       reason:
         "This project has no repository identity to match by; pass machineProjectId or set the project's worker machine project.",
     };
-  // Looser than `sameRepositoryPlace` on purpose: a worker still finds a project whose
-  // record names no repository root, read as the root. Linking never accepts that.
-  const localPath = repositoryRelativePath(input.local) ?? "";
+  const localPlace = workerPlaceKey(input.local);
   const candidates = input.remote.filter(
-    (project) =>
-      project.workspaceRoot !== null &&
-      repositoryKeyOf(project) === localKey &&
-      (repositoryRelativePath(project) ?? "") === localPath,
+    (project) => localPlace !== null && workerPlaceKey(project) === localPlace,
   );
   if (candidates.length === 1)
     return { match: "identity", projectId: candidates[0]!.id, title: candidates[0]!.title };
@@ -203,7 +207,8 @@ export const canMatchRemoteCopies = (local: MatchableProject): boolean =>
  * Projects on another machine that are separate copies of `local`'s repository, not yet
  * part of any shared project: the same repository and place in it, a code project that
  * is not deleted, archived, automated or personal, an identity naming only itself, and
- * a coordinator binding no link, handoff or unlink ever wrote.
+ * a coordinator binding no link, handoff or unlink ever wrote. One whose place in the
+ * repository is unknown is listed too: it may be a copy, so the caller asks about it.
  * Each one shows as a second project with the same name until it is linked. Resemblance
  * only finds the candidate; linking it still runs the link flow, which compares both
  * folders before anything changes.
@@ -229,7 +234,7 @@ export function unlinkedRemoteCopies<P extends Project>(input: {
       (binding.operationId !== undefined || binding.epoch !== 0 || binding.state !== "active")
     )
       return false;
-    return sameRepositoryPlace(input.local, project);
+    return mayBeSameRepositoryPlace(input.local, project);
   });
 }
 

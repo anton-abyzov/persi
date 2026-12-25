@@ -52,10 +52,10 @@ const checkout = (rootPath: string) =>
     },
     rootPath,
   }) as RepositoryIdentity;
-const checkoutHere = (id: string) =>
+const checkoutHere = (id: string, place = "") =>
   projectFixture(ProjectId.make(id), {
     title: id,
-    workspaceRoot: `/Users/example/${id}`,
+    workspaceRoot: `/Users/example/${id}${place}`,
     repositoryIdentity: checkout(`/Users/example/${id}`),
   });
 
@@ -87,6 +87,12 @@ const setup = (
     };
     /** Projects here; the folder M1 registers is then a checkout of pinball-stats. */
     readonly projectsHere?: ReadonlyArray<ReturnType<typeof projectFixture>>;
+    /** Where in its checkout the folder M1 registers sits, such as "/apps/web". */
+    readonly m1Place?: string;
+    /** M1 links a folder inside a repository. */
+    readonly m1LinksFolders?: boolean;
+    /** Git cannot say whether a folder here is tracked. */
+    readonly gitFails?: boolean;
     /** M1 refuses the link. */
     readonly linkFails?: boolean;
   } = {},
@@ -94,6 +100,7 @@ const setup = (
   const calls: RemoteCall[] = [];
   const localCreates: string[] = [];
   const linked: string[] = [];
+  const prepared: string[] = [];
   const member = (environmentId: string, projectId: ProjectId) => ({
     environmentId: EnvironmentId.make(environmentId),
     projectId,
@@ -147,6 +154,7 @@ const setup = (
                   equalCoordinators: true,
                   ...(options.m1Specweave ? { projectCreateSpecweave: true } : {}),
                   ...(options.m1NoFolder ? { projectCreateNoFolder: true } : {}),
+                  ...(options.m1LinksFolders ? { linkRepositoryFolders: true } : {}),
                 },
           });
         if (input.tool === "studio_project_create") {
@@ -154,7 +162,7 @@ const setup = (
           return Effect.succeed({
             ...projectFixture(remoteProjectId, {
               title: String(input.arguments.title),
-              workspaceRoot: "/home/example/Projects/pinball-stats",
+              workspaceRoot: `/home/example/Projects/pinball-stats${options.m1Place ?? ""}`,
               ...(options.projectsHere === undefined
                 ? {}
                 : { repositoryIdentity: checkout("/home/example/Projects/pinball-stats") }),
@@ -213,8 +221,9 @@ const setup = (
       }),
     }),
     Layer.mock(ProjectLink.ProjectLink)({
-      prepare: (input) =>
-        Effect.succeed({
+      prepare: (input) => {
+        prepared.push(input.projectId);
+        return Effect.succeed({
           operationId: input.operationId,
           kept: member("env-m4", input.projectId),
           logicalProject,
@@ -226,7 +235,8 @@ const setup = (
             truncated: false,
           },
           adopted: false,
-        }),
+        });
+      },
       commit: (input) => {
         linked.push(`${input.projectId}+${input.joining.projectId}`);
         return Effect.succeed({
@@ -259,7 +269,19 @@ const setup = (
           ),
         ),
     }),
-    Layer.mock(GitVcsDriver.GitVcsDriver)({}),
+    Layer.mock(GitVcsDriver.GitVcsDriver)({
+      // Every folder here is tracked by the repository around it.
+      execute: () =>
+        options.gitFails
+          ? Effect.fail(new Error("Git failed.") as never)
+          : Effect.succeed({
+              exitCode: 0,
+              stdout: "package.json\n",
+              stderr: "",
+              stdoutTruncated: false,
+              stderrTruncated: false,
+            } as never),
+    }),
     Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
     NodeServices.layer,
     ServerConfig.layerTest(process.cwd(), { prefix: "studio-create-on-machine-" }).pipe(
@@ -280,7 +302,7 @@ const setup = (
       ),
       Effect.map((results) => results.at(-1)?.result as unknown as Record<string, unknown>),
     );
-  return { create, calls, localCreates, localInputs, linked };
+  return { create, calls, localCreates, localInputs, linked, prepared };
 };
 
 describe("studio_project_create on another machine", () => {
@@ -428,6 +450,23 @@ describe("studio_project_create of an existing folder on another machine", () =>
       expect(separate.linked).toEqual([]);
       // Only this side knows the option; the machine is never sent it.
       expect(separate.calls[1]!.arguments).not.toHaveProperty("separate");
+    });
+  });
+
+  it.effect("links a folder inside a repository only where M1 can, before writing here", () => {
+    const inside = { projectsHere: [checkoutHere("here", "/apps/web")], m1Place: "/apps/web" };
+    const current = setup({ ...inside, m1LinksFolders: true });
+    const older = setup(inside);
+    const unknown = setup({ ...inside, m1LinksFolders: true, gitFails: true });
+    return Effect.gen(function* () {
+      expect(yield* current.create(params)).toMatchObject({ linked: true, linkedTo: "here" });
+      const refused = yield* older.create(params);
+      expect(refused).toMatchObject({ id: remoteProjectId, linked: false });
+      expect(String(refused.linkHint)).toContain("Update Persi on M1");
+      expect(older.prepared).toEqual([]);
+      // Not known to be tracked here, so not known to be the same work.
+      expect(yield* unknown.create(params)).not.toHaveProperty("linked");
+      expect(unknown.prepared).toEqual([]);
     });
   });
 

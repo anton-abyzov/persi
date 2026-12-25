@@ -29,11 +29,24 @@ const copy = (
 describe("existingCopyOn", () => {
   const source = copy("s", "/Users/a/app", repo("/Users/a/app"), "logical-app");
 
-  it("never matches a record whose repository root is unknown", () => {
-    // A stale record of a subfolder (no root recorded) is not the source's root checkout.
+  it("asks about a record whose repository root is unknown, and never reads it as no copy", () => {
+    // It may be a stale record of a subfolder, so it is not taken for the root checkout either.
     const { rootPath: _unknown, ...noRoot } = repo("/home/b/app");
     const stale = copy("stale", "/home/b/app/packages/web", noRoot as RepositoryIdentity);
-    expect(existingCopyOn({ source, candidates: [stale] })).toEqual({ kind: "none" });
+    expect(existingCopyOn({ source, candidates: [stale] })).toEqual({
+      kind: "several",
+      copies: [stale],
+    });
+    const same = copy("r", "/home/b/app", repo("/home/b/app"));
+    expect(existingCopyOn({ source, candidates: [same, stale] })).toMatchObject({
+      kind: "several",
+      copies: [{ id: "r" }, { id: "stale" }],
+    });
+    const other = {
+      ...stale,
+      repositoryIdentity: { ...stale.repositoryIdentity!, canonicalKey: "github.com/acme/other" },
+    };
+    expect(existingCopyOn({ source, candidates: [other] })).toEqual({ kind: "none" });
   });
 
   it("takes the linked copy before any same-repository checkout", () => {

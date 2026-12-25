@@ -41,6 +41,7 @@ import * as ProjectHandlers from "./handlers.ts";
 import { ProjectToolkit } from "./tools.ts";
 
 const projectId = ProjectId.make("project");
+const assistantId = ProjectId.make("assistant");
 const callerId = ThreadId.make("coordinator");
 const providerInstanceId = ProviderInstanceId.make("codex");
 const M1 = { id: "m1", label: "M1", environmentId: EnvironmentId.make("env-m1") };
@@ -102,16 +103,32 @@ const setup = (
     readonly untracked?: boolean;
     /** The project's folder is a tracked folder below its repository's root. */
     readonly insideRepository?: boolean;
+    /** M1 runs a version from before a folder inside a repository could be linked. */
+    readonly m1CannotLinkFolders?: boolean;
+    /** Where Git says this project's repository is, when its folder is not under it. */
+    readonly repositoryRoot?: string;
+    /** The default branch of the remote does not hold the folder, or the remote does not answer. */
+    readonly defaultBranch?: "lacks-folder" | "unreachable";
+    /** The link's own reading of `origin` here, when it is not the URL that is cloned. */
+    readonly originKeyHere?: null;
+    /** M1 refuses to register the clone. */
+    readonly createFails?: boolean;
     /** Other projects here, beside the one the tests add. */
     readonly otherProjects?: ReadonlyArray<ReturnType<typeof projectFixture>>;
     readonly notesHere?: ReadonlyArray<string>;
     /** Memory note names of the copy on M1; "unreadable" for an answer in another shape. */
     readonly m1Notes?: ReadonlyArray<string> | "unreadable";
+    /** The calling thread is the personal assistant's, in a project of its own. */
+    readonly assistantCaller?: boolean;
+    /** Git cannot say whether the project's folder is tracked. */
+    readonly gitFails?: boolean;
+    /** The project here has no folder. */
+    readonly noFolder?: boolean;
   } = {},
 ) => {
   const caller = {
     id: callerId,
-    projectId,
+    projectId: options.assistantCaller ? assistantId : projectId,
     providerInstanceId,
     modelSelection: { instanceId: providerInstanceId, model: "gpt-5" },
     runtimeMode: "full-access",
@@ -128,14 +145,14 @@ const setup = (
     workspaceRoot: "/Users/example/Projects/widgets",
     repositoryIdentity: options.noRemote
       ? null
-      : options.m1Projects === undefined
-        ? forkIdentity
-        : ({
-            ...forkIdentity,
-            rootPath: (options.untracked ?? options.insideRepository)
+      : ({
+          ...forkIdentity,
+          rootPath:
+            options.repositoryRoot ??
+            ((options.untracked ?? options.insideRepository)
               ? "/Users/example/Projects"
-              : "/Users/example/Projects/widgets",
-          } as RepositoryIdentity),
+              : "/Users/example/Projects/widgets"),
+        } as RepositoryIdentity),
     workspaceSettings: {
       ...DEFAULT_PROJECT_WORKSPACE_SETTINGS,
       coordinatorThreadId: callerId,
@@ -198,7 +215,11 @@ const setup = (
     proxy: (input) =>
       Effect.suspend((): Effect.Effect<Record<string, unknown>, OrchestratorMcpFailure> => {
         // What the machine says of itself is asked before a link, and is no step of the work.
-        if (input.tool !== "orchestrator_capabilities")
+        // The search for a copy is recorded only by a test that says what M1 has.
+        if (
+          input.tool !== "orchestrator_capabilities" &&
+          (input.tool !== "studio_project_list" || options.m1Projects !== undefined)
+        )
           calls.push({ tool: input.tool, arguments: input.arguments });
         if (input.tool === "studio_project_list")
           return options.listFails
@@ -251,6 +272,10 @@ const setup = (
             machine: M1,
           });
         }
+        if (input.tool === "studio_project_create" && options.createFails)
+          return Effect.fail(
+            new OrchestratorMcpFailure({ code: "orchestration_error", message: "M1: No." }),
+          );
         if (input.tool === "studio_project_create")
           return Effect.succeed({
             ...projectFixture(ProjectId.make("remote-widgets"), {
@@ -320,7 +345,12 @@ const setup = (
         }
         // The other machine says it keeps its coordinator when a copy there joins a project.
         if (input.tool === "orchestrator_capabilities")
-          return Effect.succeed({ features: { equalCoordinators: !options.m1CannotLink } });
+          return Effect.succeed({
+            features: {
+              equalCoordinators: !options.m1CannotLink,
+              ...(options.m1CannotLinkFolders ? {} : { linkRepositoryFolders: true }),
+            },
+          });
         if (input.tool === "studio_project_memory_list") {
           const names = options.m1Notes ?? [];
           return Effect.succeed(
@@ -369,7 +399,18 @@ const setup = (
     }),
     Layer.mock(ThreadLaunch.ThreadLaunchService)({}),
     Layer.mock(Project.ProjectService)({
-      getById: (id) => Effect.succeed(id === projectId ? Option.some(project) : Option.none()),
+      getById: (id) =>
+        Effect.succeed(
+          id === projectId
+            ? Option.some(options.noFolder ? { ...project, workspaceRoot: null } : project)
+            : id === assistantId
+              ? Option.some(
+                  projectFixture(assistantId, {
+                    workspaceSettings: { ...DEFAULT_PROJECT_WORKSPACE_SETTINGS, kind: "personal" },
+                  }),
+                )
+              : Option.none(),
+        ),
       snapshot: Effect.succeed({
         projects: [project, ...(options.otherProjects ?? [])],
         updatedAt: "2026-10-09T00:00:00Z",
@@ -383,6 +424,23 @@ const setup = (
     }),
     Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/projects" }),
     Layer.mock(ProjectLink.ProjectLink)({
+      fingerprint: () =>
+        Effect.succeed({
+          workspaceRoot: "/Users/example/Projects/widgets",
+          fingerprint: {
+            root: "repository" as const,
+            repositories: [
+              {
+                path: "",
+                originKey:
+                  options.originKeyHere === null ? null : "github.com/example-fork/widgets",
+                worktrees: 0,
+              },
+            ],
+            skippedLinks: 0,
+            truncated: false,
+          },
+        }),
       prepare: (input) => {
         linkCalls.push({ step: "prepare", input });
         return Effect.succeed({
@@ -411,14 +469,26 @@ const setup = (
       },
     }),
     Layer.mock(GitVcsDriver.GitVcsDriver)({
-      execute: () =>
-        Effect.succeed({
+      execute: ({ args }) => {
+        if (options.gitFails) return Effect.fail(new Error("Git failed.") as never);
+        return Effect.succeed({
           exitCode: 0,
-          stdout: options.untracked ? "" : "README.md\n",
+          stdout: args.includes("ls-remote")
+            ? options.defaultBranch === "unreachable"
+              ? ""
+              : `${"a".repeat(40)}\tHEAD\n`
+            : args.includes("ls-tree")
+              ? options.defaultBranch === "lacks-folder"
+                ? ""
+                : `040000 tree ${"b".repeat(40)}\twidgets\n`
+              : options.untracked
+                ? ""
+                : "README.md\n",
           stderr: "",
           stdoutTruncated: false,
           stderrTruncated: false,
-        } as never),
+        } as never);
+      },
     }),
     Layer.succeed(TeamRules, teamRulesOf({ status: "none" })),
     Layer.mock(MachineHandoff.MachineHandoff)({
@@ -841,6 +911,7 @@ describe("add-to-machine helpers", () => {
       expect(calls.map((entry) => entry.tool)).toEqual([
         "studio_project_list",
         "studio_thread_list",
+        "studio_project_memory_list",
         "studio_project_link_accept",
       ]);
       expect(linkCalls.map((entry) => entry.step)).toEqual(["prepare", "commit"]);
@@ -864,6 +935,7 @@ describe("add-to-machine helpers", () => {
       expect(calls.map((entry) => entry.tool)).toEqual([
         "studio_project_list",
         "studio_thread_list",
+        "studio_project_memory_list",
       ]);
       expect(calls[1]?.arguments).toMatchObject({
         projectId: "m1-widgets",
@@ -878,6 +950,135 @@ describe("add-to-machine helpers", () => {
       expect(String(result.message)).toContain('linkExisting:"m1-widgets"');
       expect(String(result.message)).not.toContain("coordinator");
       expect(String(result.message)).not.toContain("studio_thread_launch");
+    });
+  });
+
+  it.effect("leaves a copy with notes, a goal or instructions of its own, or unread ones", () => {
+    const withSettings = (settings: Record<string, unknown>) => ({
+      ...m1Widgets("m1-widgets"),
+      workspaceSettings: { ...DEFAULT_PROJECT_WORKSPACE_SETTINGS, ...settings },
+    });
+    const plain = [m1Widgets("m1-widgets")];
+    const cases = [
+      [{ m1Projects: plain, m1Notes: ["repositories.md", "plan.md"] }, "memory notes of its own"],
+      [{ m1Projects: plain, m1Notes: "unreadable" }, "memory notes could not be read"],
+      [{ m1Projects: [withSettings({ goal: "Ship it" })] }, "a goal of its own"],
+      [{ m1Projects: [withSettings({ instructions: "Use tabs" })] }, "instructions of its own"],
+    ] as const;
+    const machineNoteOnly = setup({ m1Projects: plain, m1Notes: ["repositories.md"] });
+    return Effect.gen(function* () {
+      for (const [options, reason] of cases) {
+        const { add, calls, linkCalls } = setup(options);
+        const refused = yield* add({ machine: "M1", projectId });
+        expect(refused).toMatchObject({ code: "project_unavailable_on_machine" });
+        expect(String(refused.message)).toContain(reason);
+        expect(String(refused.message)).toContain('linkExisting:"m1-widgets"');
+        expect(linkCalls).toEqual([]);
+        expect(calls.map((entry) => entry.tool)).not.toContain("studio_project_clone");
+      }
+      expect(yield* machineNoteOnly.add({ machine: "M1", projectId })).toMatchObject({
+        projectId: "m1-widgets",
+        linked: true,
+      });
+    });
+  });
+
+  it.effect("asks about a copy whose place in the repository is unknown", () => {
+    const { rootPath: _unknown, ...noRoot } = m1Widgets("m1-widgets").repositoryIdentity!;
+    const m1Projects = [{ ...m1Widgets("m1-widgets"), repositoryIdentity: noRoot }];
+    const asked = setup({ m1Projects });
+    const named = setup({ m1Projects });
+    return Effect.gen(function* () {
+      const refused = yield* asked.add({ machine: "M1", projectId });
+      expect(refused).toMatchObject({ code: "invalid_request" });
+      expect(String(refused.message)).toContain("m1-widgets");
+      expect(String(refused.message)).toContain("linkExisting");
+      expect(asked.calls.map((entry) => entry.tool)).toEqual(["studio_project_list"]);
+      expect(
+        yield* named.add({ machine: "M1", projectId, linkExisting: "m1-widgets" }),
+      ).toMatchObject({ projectId: "m1-widgets", linked: true });
+    });
+  });
+
+  it.effect("clones no URL that M1 already has as a project, even with no project here", () => {
+    const params = {
+      machine: "M1",
+      cloneUrl: "https://github.com/example/gadgets.git",
+      destinationPath: "~/gadgets-2",
+    };
+    const gadgets = (workspaceRoot: string, rootPath?: string) =>
+      projectFixture(ProjectId.make("m1-gadgets"), {
+        workspaceRoot,
+        repositoryIdentity: {
+          canonicalKey: "github.com/example/gadgets",
+          locator: {
+            source: "git-remote",
+            remoteName: "origin",
+            remoteUrl: "https://github.com/example/gadgets.git",
+          },
+          ...(rootPath === undefined ? {} : { rootPath }),
+        },
+      });
+    const root = gadgets("/srv/gadgets", "/srv/gadgets");
+    const cases = [
+      [{ m1Projects: [root] }, 'machineProjectId:"m1-gadgets"'],
+      [{ m1Projects: [gadgets("/srv/gadgets")] }, 'machineProjectId:"m1-gadgets"'],
+      [{ m1Projects: [], listFails: true }, "M1 is offline."],
+    ] as const;
+    const separate = setup({ m1Projects: [root] });
+    const folderOfIt = setup({ m1Projects: [gadgets("/srv/gadgets/docs", "/srv/gadgets")] });
+    return Effect.gen(function* () {
+      for (const [options, reason] of cases) {
+        const { add, calls } = setup(options);
+        const refused = yield* add(params);
+        expect(refused).toMatchObject({ code: "invalid_request" });
+        expect(String(refused.message)).toContain(reason);
+        expect(String(refused.message)).toContain("separate:true");
+        expect(calls.map((entry) => entry.tool)).toEqual(["studio_project_list"]);
+      }
+      expect(yield* separate.add({ ...params, separate: true })).toMatchObject({ separate: true });
+      expect(yield* folderOfIt.add(params)).toMatchObject({ projectId: "remote-widgets" });
+    });
+  });
+
+  it.effect("never lets the personal assistant change the machines of another project", () => {
+    const cloneUrl = "https://github.com/example-fork/widgets";
+    const cases = [
+      [{ m1Projects: [] }, { projectId }],
+      [{ m1Projects: [m1Widgets("m1-widgets")] }, { projectId }],
+      [{ m1Projects: [] }, { cloneUrl }],
+      [{ noRemote: true }, { projectId }],
+      [{ noFolder: true }, { projectId }],
+    ] as const;
+    const own = setup({ assistantCaller: true });
+    return Effect.gen(function* () {
+      for (const [options, params] of cases) {
+        const world = setup({ ...options, assistantCaller: true });
+        const refused = yield* world.add({ machine: "M1", ...params });
+        expect(refused).toMatchObject({ code: "capability_denied" });
+        expect([...world.calls, ...world.handoffCalls, ...world.linkCalls]).toEqual([]);
+      }
+      expect(
+        yield* own.add({
+          machine: "M1",
+          cloneUrl: "https://github.com/example/gadgets",
+          separate: true,
+        }),
+      ).toMatchObject({ separate: true });
+    });
+  });
+
+  it.effect("adds nothing when Git cannot say whether the folder is tracked", () => {
+    const { add, calls, handoffCalls } = setup({
+      insideRepository: true,
+      gitFails: true,
+      m1Projects: [],
+    });
+    return Effect.gen(function* () {
+      const refused = yield* add({ machine: "M1", projectId });
+      expect(refused).toMatchObject({ code: "invalid_request" });
+      expect(String(refused.message)).toContain("could not be checked. Nothing was added there.");
+      expect([...calls, ...handoffCalls]).toEqual([]);
     });
   });
 
@@ -993,8 +1194,23 @@ describe("add-to-machine helpers", () => {
         }),
       ],
     });
+    const unplaced = setup({
+      m1Projects: [],
+      otherProjects: [
+        projectFixture(ProjectId.make("second"), {
+          workspaceRoot: "/Users/example/widgets-2",
+          repositoryIdentity: forkIdentity,
+        }),
+      ],
+    });
     const separate = setup({ m1Projects: [m1Widgets("m1-widgets")] });
     return Effect.gen(function* () {
+      // One checkout here, and a project that may be another: neither is guessed.
+      const ambiguous = yield* unplaced.add({ machine: "M1", cloneUrl });
+      expect(ambiguous).toMatchObject({ code: "invalid_request" });
+      expect(String(ambiguous.message)).toContain("(second,");
+      expect(String(ambiguous.message)).toContain(`(${projectId},`);
+      expect(unplaced.calls).toEqual([]);
       expect(yield* one.add({ machine: "M1", cloneUrl })).toMatchObject({
         projectId: "m1-widgets",
         linked: true,
@@ -1162,19 +1378,82 @@ describe("add-to-machine helpers", () => {
     });
   });
 
-  it.effect("adds nothing for a folder inside a repository unless it stays separate", () => {
-    const refused = setup({ insideRepository: true, m1Projects: [] });
-    const separate = setup({ insideRepository: true, m1Projects: [] });
+  it.effect("clones the repository for a folder inside it, and links that folder there", () => {
+    const { add, calls, linkCalls } = setup({ insideRepository: true, m1Projects: [] });
+    return Effect.gen(function* () {
+      const result = yield* add({ machine: "M1", projectId });
+      expect(calls.map((entry) => entry.tool)).toEqual([
+        "studio_project_list",
+        "studio_project_clone",
+        "studio_project_create",
+        "studio_project_link_accept",
+      ]);
+      // The clone is the repository; the project there is the folder in it.
+      expect(calls[1]?.arguments).toMatchObject({ destinationPath: "~/Projects" });
+      expect(calls[2]?.arguments).toMatchObject({
+        workspaceRoot: "/home/example/Projects/widgets/widgets",
+      });
+      expect(linkCalls.map((entry) => entry.step)).toEqual(["prepare", "commit"]);
+      expect(result).toMatchObject({ projectId: "remote-widgets", linked: true });
+    });
+  });
+
+  it.effect("clones nothing it could not register or link there", () => {
+    const cases = [
+      [{ insideRepository: true, defaultBranch: "lacks-folder" }, "Push widgets to the default"],
+      [{ insideRepository: true, defaultBranch: "unreachable" }, "could not be checked"],
+      [{ repositoryRoot: "/srv/checkout" }, "could not be read"],
+      [{ originKeyHere: null }, "set origin to that URL"],
+    ] as const;
+    return Effect.gen(function* () {
+      for (const [options, reason] of cases) {
+        const { add, calls, linkCalls } = setup({ ...options, m1Projects: [] });
+        const refused = yield* add({ machine: "M1", projectId });
+        expect(refused).toMatchObject({ code: "invalid_request" });
+        expect(String(refused.message)).toContain("Nothing was added there.");
+        expect(String(refused.message)).toContain(reason);
+        expect(calls.map((entry) => entry.tool)).not.toContain("studio_project_clone");
+        expect(linkCalls).toEqual([]);
+      }
+    });
+  });
+
+  it.effect("names the clone and the folder in it when M1 does not register it", () => {
+    const { add } = setup({ insideRepository: true, m1Projects: [], createFails: true });
+    return Effect.gen(function* () {
+      const message = String((yield* add({ machine: "M1", projectId })).message);
+      expect(message).toContain("The clone is at /home/example/Projects/widgets on M1");
+      expect(message).toContain("add /home/example/Projects/widgets/widgets as a project");
+    });
+  });
+
+  it.effect("changes nothing on either side when an older M1 cannot link such a folder", () => {
+    const older = { insideRepository: true, m1CannotLinkFolders: true } as const;
+    const refused = setup({ ...older, m1Projects: [] });
+    const copyThere = setup({
+      ...older,
+      m1Projects: [
+        {
+          ...m1Widgets("m1-widgets"),
+          repositoryIdentity: { ...forkIdentity, rootPath: "/home/example/Projects" },
+        },
+      ],
+    });
+    const separate = setup({ ...older, m1Projects: [] });
     return Effect.gen(function* () {
       const result = yield* refused.add({ machine: "M1", projectId });
       expect(result).toMatchObject({ code: "invalid_request" });
-      expect(String(result.message)).toContain("separate:true");
+      expect(String(result.message)).toContain("Update Persi on M1");
       expect(refused.calls.map((entry) => entry.tool)).toEqual(["studio_project_list"]);
+      // A copy that is already there is named, and no identity is written here for it.
+      const unlinked = yield* copyThere.add({ machine: "M1", projectId });
+      expect(unlinked).toMatchObject({ code: "project_unavailable_on_machine" });
+      expect(String(unlinked.message)).toContain("Update Persi on M1");
+      expect(copyThere.linkCalls).toEqual([]);
       expect(yield* separate.add({ machine: "M1", projectId, separate: true })).toMatchObject({
         linked: false,
         separate: true,
       });
-      // The clone is the repository; the project there is the folder in it.
       expect(separate.calls.map((entry) => entry.arguments)).toMatchObject([
         { destinationPath: "~/Projects" },
         { workspaceRoot: expect.stringMatching(/\/widgets$/u) },
