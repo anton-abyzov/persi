@@ -138,45 +138,51 @@ const checkSheltered = async (name, selector) => {
 };
 
 /**
- * Watches the cut in the snow layer on every frame while `move` runs: how long, at worst, some
- * part of the message box stood outside it, and whether it is covered once things are still.
+ * Watches the cut in the snow layer after every frame while `move` runs: the longest run of frames
+ * in which some part of the message box stood outside it, and how many flakes were over it then.
  */
 const followed = async (selector, move) => {
   await page.evaluate(
     ([snow, box]) => {
-      const watch = { frames: 0, open: 0, worstMs: 0, since: null, moved: 0, last: "", on: true };
+      const watch = { frames: 0, run: 0, worst: 0, flakesOver: 0, moved: 0, last: "", on: true };
       const look = () => {
         const layer = document.querySelector(snow);
         const part = [...document.querySelectorAll(box)].find((e) => e.getClientRects().length > 0);
         if (layer && part) {
           const at = part.getBoundingClientRect();
-          const holes = [
-            ...layer.style.clipPath.matchAll(/M(-?\d+) (-?\d+)H(-?\d+)V(-?\d+)H-?\d+Z/g),
-          ]
-            .map((hole) => hole.slice(1).map(Number))
-            .filter(([left]) => left !== -99);
-          const covered = holes.some(
-            ([left, top, right, bottom]) =>
-              left <= at.left + 1 &&
-              top <= at.top + 1 &&
-              right >= at.right - 1 &&
-              bottom >= at.bottom - 1,
-          );
-          const now = performance.now();
+          // Five numbers draw the whole page, then five draw each hole.
+          const numbers = (layer.style.clipPath.match(/-?\d+(\.\d+)?/g) ?? []).map(Number);
+          watch.covered = false;
+          for (let i = 5; i + 4 < numbers.length; i += 5) {
+            const [left, top, right, bottom] = numbers.slice(i, i + 4);
+            if (
+              left <= at.left + 0.5 &&
+              top <= at.top + 0.5 &&
+              right >= at.right - 0.5 &&
+              bottom >= at.bottom - 0.5
+            )
+              watch.covered = true;
+          }
           watch.frames++;
           const place = [at.left, at.top, at.right, at.bottom].map(Math.round).join();
           if (place !== watch.last) watch.moved++;
           watch.last = place;
-          watch.covered = covered;
-          if (covered) watch.since = null;
-          else {
-            watch.open++;
-            watch.since ??= now;
-            watch.worstMs = Math.max(watch.worstMs, Math.round(now - watch.since));
+          watch.run = watch.covered ? 0 : watch.run + 1;
+          watch.worst = Math.max(watch.worst, watch.run);
+          if (!watch.covered) {
+            const over = [...layer.children].filter((flake) => {
+              const f = flake.getBoundingClientRect();
+              return (
+                f.right > at.left && f.left < at.right && f.bottom > at.top && f.top < at.bottom
+              );
+            });
+            watch.flakesOver = Math.max(watch.flakesOver, over.length);
           }
         }
-        // After the frame, so the cut made in that frame counts.
-        if (watch.on) requestAnimationFrame(() => setTimeout(look));
+        // Right after the frame, so the cut made for that frame counts.
+        const after = new MessageChannel();
+        after.port1.onmessage = look;
+        if (watch.on) requestAnimationFrame(() => after.port2.postMessage(0));
       };
       window.verifyWatch = watch;
       look();
@@ -184,11 +190,11 @@ const followed = async (selector, move) => {
     [SNOW, selector],
   );
   await move();
-  await page.waitForTimeout(900);
+  await page.waitForTimeout(700);
   return page.evaluate(() => {
-    const { frames, open, worstMs, moved, covered } = window.verifyWatch;
+    const { frames, worst, flakesOver, moved, covered } = window.verifyWatch;
     window.verifyWatch.on = false;
-    return { frames, moves: moved - 1, uncoveredFrames: open, worstMs, covered };
+    return { frames, moves: moved - 1, worstUncoveredFrames: worst, flakesOver, covered };
   });
 };
 /** The setting as another open window would change it. */
@@ -207,10 +213,10 @@ const checkSurface = async (name, url, selector, editor) => {
   await page.locator(selector).filter({ visible: true }).first().waitFor();
   await page.locator(SNOW).waitFor({ state: "attached" });
   await page.waitForTimeout(1_000);
-  const follows = (what, seen, mustMove = true) =>
+  const follows = (what, seen, { mustMove = true, frames = 0 } = {}) =>
     check(
       `${name}, ${what}: the cut follows the message box`,
-      seen.covered === true && seen.worstMs <= 600 && (!mustMove || seen.moves > 0),
+      seen.covered === true && seen.worstUncoveredFrames <= frames && (!mustMove || seen.moves > 0),
       seen,
     );
 
@@ -221,6 +227,8 @@ const checkSurface = async (name, url, selector, editor) => {
       for (const width of [1180, 1040, 900, 760, 620, 480, 390, 700, 1000, 1280])
         await page.setViewportSize({ width, height: 900 - Math.round((1280 - width) / 8) });
     }),
+    // The new size can be read just before the frame that shows it.
+    { frames: 1 },
   );
   for (const [size, width, height] of [
     ["desktop", 1440, 900],
@@ -265,7 +273,10 @@ const checkSurface = async (name, url, selector, editor) => {
       await page.waitForTimeout(90);
     }
   };
-  follows("scrolling", await followed(selector, wheel), scroller.holdsMessageBox);
+  follows("scrolling", await followed(selector, wheel), {
+    mustMove: scroller.holdsMessageBox,
+    frames: 1,
+  });
   const scrolled = await page.locator("[data-verify-pane]").evaluate((pane) => pane.scrollTop);
   check(`${name}: it was scrolled`, scrolled > 0, { scrolled });
   await page.locator("[data-verify-pane]").evaluate((pane) => {
@@ -280,7 +291,7 @@ const checkSurface = async (name, url, selector, editor) => {
   await page.setViewportSize({ width: 1100, height: 820 });
   await setSnowflakes(true);
   await page.locator(SNOW).waitFor({ state: "attached" });
-  follows("turned off and on", await followed(selector, async () => {}), false);
+  follows("turned off and on", await followed(selector, async () => {}), { mustMove: false });
   await checkSheltered(`${name}, turned off and on`, selector);
   const input = page.locator(editor).filter({ visible: true }).first();
   await input.click();
@@ -296,16 +307,31 @@ const checkSurface = async (name, url, selector, editor) => {
   await checkSheltered(`${name}, a long message`, selector);
   await page.keyboard.press("ControlOrMeta+a");
   await page.keyboard.press("Backspace");
-  follows(
-    "pushed by something beside it",
-    await followed(selector, () =>
-      page.evaluate((box) => {
-        const part = [...document.querySelectorAll(box)].find((e) => e.getClientRects().length > 0);
-        part.style.translate = "0 -90px";
-      }, selector),
-    ),
-  );
-  await checkSheltered(`${name}, pushed aside`, selector);
+  // Moves that send no resize, scroll or transition event. A flake may show over the box for one
+  // frame when only a style sheet changed, and never when the page's content did.
+  const shift = (how) =>
+    followed(selector, async () => {
+      for (const y of [-90, 0, -60, 0, -90]) {
+        await page.evaluate(
+          ([box, way, by]) => {
+            const part = [...document.querySelectorAll(box)].find(
+              (e) => e.getClientRects().length > 0,
+            );
+            if (way === "content") part.style.translate = `0 ${by}px`;
+            else {
+              window.verifySheet ??= new CSSStyleSheet();
+              document.adoptedStyleSheets = [window.verifySheet];
+              window.verifySheet.replaceSync(`${box} { translate: 0 ${by}px !important; }`);
+            }
+          },
+          [selector, how, y],
+        );
+        await page.waitForTimeout(350);
+      }
+    });
+  follows("moved by a change to the page, without an event", await shift("content"));
+  await checkSheltered(`${name}, moved without an event`, selector);
+  follows("moved by a style sheet alone", await shift("sheet"), { frames: 1 });
   // A composer that shows only a question or an approval has no settled snow at all.
   await page.goto(url);
   await page.locator(selector).filter({ visible: true }).first().waitFor();

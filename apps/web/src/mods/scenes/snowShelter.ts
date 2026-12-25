@@ -3,7 +3,11 @@
  *
  * A composer can float over the messages, so it has no ground of its own that would hide a flake.
  * The snow layer is cut out around each composer instead. The cut is measured when something
- * moves and twice a second, never on every frame.
+ * moves, never on every frame and never on a timer.
+ *
+ * A change to the page's content, a change of size, a scroll or a transition is cut in the frame
+ * that shows it. A composer moved without any of those, as by a change to a style sheet, is
+ * noticed after that one frame and cut in the next.
  */
 import { type RefObject, useLayoutEffect } from "react";
 
@@ -16,8 +20,8 @@ export interface ShelterBox {
 
 /** Unchanged frames after which a moving composer counts as settled. */
 const SETTLED_FRAMES = 12;
-/** How soon a move that no event tells about is noticed. */
-const LOOK_AGAIN_MS = 500;
+/** A percent apart: how far a composer has to leave its pinned box before the browser says so. */
+const LEAVES_ITS_BOX = Array.from({ length: 101 }, (_, percent) => percent / 100);
 
 /** Each composer on the page, whatever it shows: a message, a question or an approval. */
 const shelters = new Set<Element>();
@@ -99,24 +103,60 @@ export function useShelteredSnow(layer: RefObject<HTMLElement | null>): void {
     let frame = 0;
     let unchanged = 0;
     let last = "";
+    let pins: IntersectionObserver[] = [];
+    const unpin = () => {
+      for (const pin of pins) pin.disconnect();
+      pins = [];
+    };
     const cut = () => {
       const next = measureShelters();
       unchanged = next === last ? unchanged + 1 : 0;
       last = next;
-      if (layer.current) layer.current.style.clipPath = next;
+      if (unchanged === 0 && layer.current) layer.current.style.clipPath = next;
     };
     // A composer that slides to its place moves for some frames after the change.
     const follow = () => {
       frame = 0;
       cut();
       if (unchanged < SETTLED_FRAMES) frame = window.requestAnimationFrame(follow);
+      else pin();
     };
-    const remeasure = () => {
+    const moved = () => {
+      cut();
       unchanged = 0;
       if (frame === 0) frame = window.requestAnimationFrame(follow);
     };
-    // Whatever moves a composer resizes it or something around it.
-    const sizes = new ResizeObserver(remeasure);
+    const look = () => {
+      if (measureShelters() !== last) moved();
+    };
+    // Something beside a composer can push it without resizing anything around it. Such a change to
+    // the page is looked at once, right before the frame that shows it.
+    const changes = new MutationObserver(() => {
+      if (frame !== 0) return;
+      frame = window.requestAnimationFrame(() => {
+        frame = 0;
+        look();
+      });
+    });
+    // For any move left, each settled composer is watched through a window of exactly its own box.
+    const pin = () => {
+      unpin();
+      const { clientWidth, clientHeight } = document.documentElement;
+      for (const composer of shelters) {
+        const box = composer.getBoundingClientRect();
+        if (box.width === 0 || box.height === 0) continue;
+        const inset = [box.top, clientWidth - box.right, clientHeight - box.bottom, box.left];
+        const watch = new IntersectionObserver(look, {
+          root: document,
+          rootMargin: inset.map((side) => `${-Math.floor(side)}px`).join(" "),
+          threshold: LEAVES_ITS_BOX,
+        });
+        watch.observe(composer);
+        pins.push(watch);
+      }
+    };
+    // Tells before the frame is painted, so what is cut here is in time.
+    const sizes = new ResizeObserver(moved);
     const observe = () => {
       sizes.disconnect();
       for (const composer of shelters) {
@@ -124,22 +164,24 @@ export function useShelteredSnow(layer: RefObject<HTMLElement | null>): void {
           sizes.observe(part);
         }
       }
-      cut();
-      remeasure();
+      moved();
     };
     const holdsComposer = (event: Event) => {
       const { target } = event;
       if (!(target instanceof Node)) return;
       for (const composer of shelters) {
-        if (target.contains(composer)) return remeasure();
+        if (target.contains(composer)) return moved();
       }
     };
     observe();
     listeners.add(observe);
-    // What stands beside a composer can push it without resizing anything around it.
-    const lookAgain = window.setInterval(() => {
-      if (measureShelters() !== last) remeasure();
-    }, LOOK_AGAIN_MS);
+    changes.observe(document.body, {
+      subtree: true,
+      childList: true,
+      characterData: true,
+      attributes: true,
+      attributeFilter: ["class", "style", "hidden"],
+    });
     const moves = ["scroll", "transitionrun", "transitionend", "animationstart", "animationend"];
     for (const move of moves) {
       document.addEventListener(move, holdsComposer, { capture: true, passive: true });
@@ -147,7 +189,8 @@ export function useShelteredSnow(layer: RefObject<HTMLElement | null>): void {
     return () => {
       listeners.delete(observe);
       sizes.disconnect();
-      window.clearInterval(lookAgain);
+      changes.disconnect();
+      unpin();
       window.cancelAnimationFrame(frame);
       for (const move of moves)
         document.removeEventListener(move, holdsComposer, { capture: true });
