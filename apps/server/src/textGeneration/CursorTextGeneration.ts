@@ -16,7 +16,10 @@ import {
 import * as TextGenerationOperations from "./TextGenerationOperations.ts";
 import { cursorSdkModelSelection } from "../provider/cursorSdkModel.ts";
 import { redactProviderFailureText } from "../orchestration-v2/ProviderFailure.ts";
-import { cursorSdkErrorInCause } from "../orchestration-v2/Adapters/cursorFailure.ts";
+import {
+  cursorSandboxUnsupported,
+  cursorSdkErrorInCause,
+} from "../orchestration-v2/Adapters/cursorFailure.ts";
 import type { CursorAuth } from "../provider/CursorAuth.ts";
 
 const CURSOR_TIMEOUT_MS = 180_000;
@@ -44,24 +47,6 @@ function cursorThrownDetail(cause: unknown): string {
   return message
     ? `Cursor SDK text generation failed: ${redactProviderFailureText(message).slice(0, 500)}`
     : "Cursor SDK text generation failed.";
-}
-
-/**
- * The SDK throws this when `sandboxOptions.enabled` is set and local sandboxing
- * is unavailable. That happens on hosts that cannot launch `cursorsandbox`, and
- * also after an unsandboxed run caches "unsupported" for the process.
- */
-function cursorSandboxUnsupported(cause: unknown): boolean {
-  const seen = new Set<object>();
-  let current = cause;
-  while (typeof current === "object" && current !== null && !seen.has(current)) {
-    seen.add(current);
-    if (current instanceof Error && current.message.includes("sandboxing is not supported")) {
-      return true;
-    }
-    current = Reflect.get(current, "cause");
-  }
-  return false;
 }
 
 /**

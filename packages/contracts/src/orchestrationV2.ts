@@ -797,6 +797,14 @@ export const ORCHESTRATION_V2_PROVIDER_UNAVAILABLE_FAILURE_CODE = "provider_unav
 export const ORCHESTRATION_V2_PROVIDER_OPEN_FAILED_FAILURE_CODE = "provider_open_failed";
 
 /**
+ * Failure code on a `provider_error` whose provider cannot sandbox commands on
+ * this machine, so it cannot start a turn that asks before running them. Only
+ * that kind of turn fails: Full access turns on the same provider still run,
+ * so this never marks the provider unavailable.
+ */
+export const ORCHESTRATION_V2_SANDBOX_UNSUPPORTED_FAILURE_CODE = "provider_sandbox_unsupported";
+
+/**
  * Failure code on a `provider_error` whose native session history can no
  * longer be replayed to the model (for example Gemini rejecting a restored
  * conversation whose tool calls lost their thought signatures). The native
