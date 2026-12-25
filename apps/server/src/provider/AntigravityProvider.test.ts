@@ -13,6 +13,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -675,15 +676,16 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         const after = yield* makeHarness({ savedUsage: saved.store });
         yield* after.initialize;
         // The registry learns of it from the stream, not from asking.
-        const published = yield* Stream.toPull(
-          after.provider.snapshot.streamChanges.pipe(
-            Stream.filter((snapshot) => snapshot.usageLimits !== undefined),
-          ),
+        const published = yield* after.provider.snapshot.streamChanges.pipe(
+          Stream.filter((snapshot) => snapshot.usageLimits !== undefined),
+          Stream.runHead,
+          Effect.forkScoped,
         );
+        yield* Effect.yieldNow;
         // A snapshot publishes when it differs from the last, check time included.
         yield* TestClock.adjust("1 second");
         yield* after.provider.restoreSavedUsage;
-        const shown = (yield* published)[0]!;
+        const shown = Option.getOrThrow(yield* Fiber.join(published));
         expect(shown.usageLimits).toEqual(reading);
         expect(shown.checkedAt).not.toBe(reading.checkedAt);
         // The saved sign-in was replaced without a sign-in finishing here: the
