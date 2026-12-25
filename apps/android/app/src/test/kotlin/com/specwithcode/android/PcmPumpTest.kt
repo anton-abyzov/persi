@@ -97,4 +97,43 @@ class PcmPumpTest {
         assertNotEquals(Thread.currentThread(), microphone.releasedOn)
         assertEquals(listOf("sink closed", "source stopped", "source released"), events.toList())
     }
+
+    /** A microphone whose read fails at once, as an `AudioRecord` that lost its input does. */
+    private inner class FailingMicrophone : PcmSource {
+        val released = CountDownLatch(1)
+        override fun read(samples: ShortArray, count: Int): Int = -3
+        override fun stop() { events += "source stopped" }
+        override fun release() {
+            events += "source released"
+            released.countDown()
+        }
+    }
+
+    /** A recognizer that closed its pipe first: every write fails. */
+    private inner class ClosedSink : PcmSink {
+        override fun write(bytes: ByteArray, length: Int) = false
+        override fun close() { events += "sink closed" }
+    }
+
+    /** S7: the read fails first; the turn's later stop never stops the microphone the pump released. */
+    @Test
+    fun aFailedReadThenStopStopsAndReleasesTheMicrophoneOnce() {
+        val microphone = FailingMicrophone()
+        val pump = PcmPump(microphone, ClosedSink(), blockSize = 320) { _, _ -> }
+        pump.start()
+        assertTrue("the pump never released the microphone", microphone.released.await(5, TimeUnit.SECONDS))
+        pump.stop()
+        assertEquals(listOf("source stopped", "source released", "sink closed"), events.toList())
+    }
+
+    /** S7: the recognizer closed the pipe first; the later stop finds the microphone already let go. */
+    @Test
+    fun aClosedPipeThenStopStopsAndReleasesTheMicrophoneOnce() {
+        val microphone = Microphone()
+        val pump = PcmPump(microphone, ClosedSink(), blockSize = 320) { _, _ -> }
+        pump.start()
+        assertTrue("the pump never released the microphone", microphone.released.await(5, TimeUnit.SECONDS))
+        pump.stop()
+        assertEquals(listOf("source stopped", "source released", "sink closed"), events.toList())
+    }
 }
