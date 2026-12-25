@@ -145,6 +145,7 @@ describe("buildRuntimeInstructions", () => {
     expect(instructions).toContain("specweave-studio checks run -- <command>");
     expect(instructions).toContain("specweave-studio checks copy <repository> --ref <ref>");
     expect(instructions).toContain("Never clone the repository per thread");
+    expect(instructions).toContain("builds in your own checkout with `--lane render`");
     // Every turn carries it.
     expect(
       STUDIO_HEAVY_CHECKS_INSTRUCTIONS.replaceAll(/<\/?heavy_checks>/g, "")
@@ -329,13 +330,14 @@ describe("buildRuntimeInstructions", () => {
     // Chart selection and a complete portable fence example (1868, December 14, 2026) add ~110 tokens.
     // The explainer viewer rule added about 35 (December 24, 2026): 6,184.
     // The media generation rule added about 100 (December 25, 2026): 6,588.
+    // The render lane of the heavy-check gate added about 18 (2043, December 25, 2026): 6,668.
     for (const responseStyle of ["concise", "detailed"] as const) {
       const instructions = buildRuntimeInstructions({
         harness: "Claude Code",
         model: "claude-opus-5-5",
         responseStyle,
       });
-      expect(instructions.length).toBeLessThanOrEqual(6_620);
+      expect(instructions.length).toBeLessThanOrEqual(6_690);
     }
   });
 
