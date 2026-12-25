@@ -21,6 +21,9 @@ export const MIN_MEMORY_AVAILABLE_RATIO = 0.05;
 /** Sustained 5-minute load per core threshold (non-Windows hosts). */
 export const HIGH_LOAD_5M_PER_CORE = 0.85;
 
+/** A short sample should defer placement only when almost no CPU time is idle. */
+const SATURATED_CPU = 0.98;
+
 /**
  * Soft cap on concurrent actively-running threads for a machine given its
  * logical CPU core count. Clamped to [4, 12] so small VPS hosts still allow
@@ -81,6 +84,12 @@ export function evaluateMachineLoad(
 
   if (sample.load5mPerCore !== undefined && sample.load5mPerCore >= HIGH_LOAD_5M_PER_CORE) {
     busyReasons.push(`high CPU load (${sample.load5mPerCore.toFixed(2)}/core)`);
+  } else if (
+    sample.cpuUtilization !== undefined &&
+    sample.cpuUtilization >= SATURATED_CPU &&
+    sample.cpuUtilization <= 1
+  ) {
+    busyReasons.push(`CPU ${Math.round(sample.cpuUtilization * 100)}% busy`);
   }
 
   if (effectiveActiveRuns >= runCap) {

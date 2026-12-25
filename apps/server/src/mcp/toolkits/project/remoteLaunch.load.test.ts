@@ -22,6 +22,7 @@ import * as ServerConfig from "../../../config.ts";
 import { IosSimulatorSupport } from "../../../device/iosSimulatorSupport.ts";
 import { XcodeBuildSupport } from "../../../device/xcodeBuildSupport.ts";
 import * as ServerEnvironment from "../../../environment/ServerEnvironment.ts";
+import { evaluateMachineLoad } from "../../../fleet/machineLoadPolicy.ts";
 import { formatBusyMachineNote } from "../../../fleet/thisMachineLoad.ts";
 import * as RemoteWorkers from "../../../fleet/RemoteWorkers.ts";
 import * as WorkGrants from "../../../fleet/WorkGrants.ts";
@@ -448,6 +449,26 @@ describe("studio_thread_launch load-based skipping (Skip and say why)", () => {
           }),
         });
       }),
+  );
+
+  it.effect("avoids a saturated CPU before the load average rises unless explicitly pinned", () =>
+    Effect.gen(function* () {
+      const env = setup({
+        workerMachines: ["local", "m1"],
+        loads: {
+          local: evaluateMachineLoad({ ...freeLoad(), cpuUtilization: 0.99 }),
+          m1: freeLoad(),
+        },
+      });
+      const automatic = yield* env.launch({ title: "Check changes" });
+      expect(automatic.placement).toMatchObject({
+        machine: "M1",
+        note: expect.stringContaining("99%"),
+      });
+      const pinned = yield* env.launch({ title: "Check local files", machine: "local" });
+      expect(pinned.placement).toMatchObject({ machine: "this machine", reason: "explicit" });
+      expect(env.localLaunches).toHaveLength(1);
+    }),
   );
 
   it.effect("never skips an explicitly named busy machine", () =>

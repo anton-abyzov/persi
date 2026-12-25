@@ -455,6 +455,44 @@ describe("FleetWorkerGrants", () => {
     },
   );
 
+  it.effect(
+    "warns after a failed renewal while the grant still works and recovers on retry",
+    () => {
+      const base = fakeMachine({ sessionTokens: true });
+      let offline = false;
+      const machine = {
+        ...base,
+        fetcher: (async (input, init) => {
+          if (offline) throw new TypeError("offline");
+          return base.fetcher(input, init);
+        }) as typeof fetch,
+      };
+      return Effect.gen(function* () {
+        yield* setNow(NOW);
+        const grants = yield* FleetWorkerGrants.FleetWorkerGrants;
+        yield* grants.allow({ machineId: "m1", access: "auto" });
+        const original = yield* grants.credential("m1");
+        yield* setNow(NOW + Duration.toMillis(Duration.days(25)));
+        offline = true;
+        // A failed request for different access says nothing about the current renewal.
+        const change = yield* grants.allow({ machineId: "m1", access: "full-access" });
+        expect(change).toMatchObject({ status: "allowed", access: "auto", problem: "unreachable" });
+        yield* grants.renewDue;
+        expect(yield* grants.status("m1")).toMatchObject({
+          status: "expiring",
+          renewable: true,
+          problem: "unreachable",
+        });
+        expect(yield* grants.credential("m1")).toEqual(original);
+        offline = false;
+        yield* TestClock.adjust(Duration.seconds(61));
+        yield* grants.renewDue;
+        expect(yield* grants.status("m1")).toMatchObject({ status: "allowed", problem: null });
+        expect(base.renewed()).toBe(1);
+      }).pipe(Effect.provide(makeLayer({ machine })));
+    },
+  );
+
   it.effect("shows a grant without a management token as expiring in its last week", () => {
     const machine = fakeMachine();
     const { managementToken: _dropped, ...withoutToken } = target;
