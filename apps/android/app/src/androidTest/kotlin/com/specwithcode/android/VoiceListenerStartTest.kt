@@ -22,6 +22,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -114,6 +115,44 @@ class VoiceListenerStartTest {
                 assertEquals("", heard)
                 assertEquals("a recognizer started for a cancelled phrase", 0, starts)
                 assertFalse("the cancelled phrase left a recognizer open", listener.isOpen)
+            }
+        }
+    }
+
+    /**
+     * Round 3 disposition 6: a stopped memo still holds its recorder after Talk's wait for it.
+     * No recognizer opens over it: the phrase is refused with the microphone-busy notice.
+     */
+    @Test
+    fun aMemoThatDoesNotLetGoInTimeOpensNoRecognizer() {
+        InstrumentationRegistry.getInstrumentation().uiAutomation
+            .grantRuntimePermission(context.packageName, Manifest.permission.RECORD_AUDIO)
+        val listener = AndroidVoiceListener(context)
+        listener.recognitionAvailable = { true }
+        var starts = 0
+        listener.startRecognizer = { _, _ -> starts += 1 }
+        val letGo = CountDownLatch(1)
+        val memo = object : VoiceMemoRecorder {
+            override fun start(onLimit: () -> Unit): Boolean = true
+            override fun stop(): ByteArray? = null
+            override fun stopLater(): () -> ByteArray? = { letGo.await(); null }
+            override fun discard() {}
+        }
+        runBlocking {
+            withContext(Dispatchers.Main) {
+                MemoStop.finish(memo, this@runBlocking, Dispatchers.IO) {}
+                // The memo lets go in the end, also when a check fails, so the test always finishes.
+                try {
+                    val result = runCatching { withTimeout(4_000) { listener.listen("en-US", emptyList()) } }
+                    val refusal = result.exceptionOrNull()
+                    assertTrue("the phrase was not refused: $result", refusal is VoiceListenException)
+                    assertEquals(VoiceListenException.Reason.MicrophoneBusy, (refusal as VoiceListenException).reason)
+                    assertEquals("a recognizer started while the memo held the microphone", 0, starts)
+                    assertFalse(listener.isOpen)
+                } finally {
+                    letGo.countDown()
+                    listener.cancel()
+                }
             }
         }
     }

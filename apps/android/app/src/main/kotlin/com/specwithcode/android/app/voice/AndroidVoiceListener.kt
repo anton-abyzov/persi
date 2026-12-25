@@ -85,11 +85,13 @@ class AndroidVoiceListener(private val context: Context, private val capture: Sc
             throw VoiceListenException(VoiceListenException.Reason.Unavailable)
         }
         // A voice memo this Talk tap stopped lets go of its recorder before the recognizer opens.
-        // Its capture already ended at the tap, so one that takes longer does not hold Talk back.
         val asked = cancels
-        MemoStop.released(MEMO_RELEASE_WAIT_MS)
+        val released = MemoStop.released(MEMO_RELEASE_WAIT_MS)
         // Cancelled during that wait: the phrase ends empty and no recognizer opens.
         if (cancels != asked) return ""
+        // Still not let go after the wait: no recognizer opens over the memo's recorder, and the
+        // turn ends with the notice that the microphone is busy, as a live start refuses then.
+        if (!released) throw VoiceListenException(VoiceListenException.Reason.MicrophoneBusy)
         return suspendCancellableCoroutine { continuation ->
             waiting = continuation
             phrase = VoicePhrase(SystemClock.elapsedRealtime())

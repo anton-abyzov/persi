@@ -33,6 +33,9 @@ class VoiceListenException(val reason: Reason) : Exception(reason.message) {
     enum class Reason(val message: String) {
         NotAllowed("Allow the microphone and speech recognition for Persi in Settings."),
         Unavailable("Speech recognition is not available right now."),
+
+        /** A voice memo still holds the microphone after the wait for it to let go: no recognizer opens over it. */
+        MicrophoneBusy("The microphone on this phone is still busy. Try again in a moment."),
     }
 }
 
