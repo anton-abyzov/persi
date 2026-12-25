@@ -103,6 +103,20 @@ Focused coverage: `ProjectionSettlement.test.ts`, `ThreadSettlementService.test.
 `runtimeLayer.test.ts`, `AgentAwarenessRelay.test.ts`, `GitVcsDriverCore.test.ts`,
 `ThreadStatusIndicators.subscriptions.test.tsx`, and `desktopLocal.test.ts`.
 
+## Old renders in the web client
+
+V8 gives all functions made in one render a single shared object with every variable any of them
+names. A callback that React keeps from an earlier render therefore keeps the lists of that render
+and its other callbacks, which keep renders older still. The web build breaks this chain:
+[`scopeFreeCallbacks.ts`](../../apps/web/vite/scopeFreeCallbacks.ts) runs after the React Compiler
+and lets module-level functions make the kept callbacks, each with only the variables it names. The
+dev server goes without this step, so measure the client's memory on a build. In a component that
+the compiler skips, a kept callback still holds its render when it names a function made without
+`useCallback`.
+
+In a heap snapshot, old renders show as many copies of one `system / Context` with dozens of
+variables. `scopeFreeCallbacks.test.ts` renders a page 200 times and allows 5 renders in memory.
+
 ## Load benchmark across versions
 
 `vp run bench:load` measures one build end to end: it seeds a throwaway state directory under
