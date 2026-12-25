@@ -20,7 +20,7 @@ import type {
   UsageLimitSourceSnapshots,
 } from "@specweave-studio/contracts";
 import { maskedAccountText } from "@specweave-studio/shared/accountIdentity";
-import { accountMaskNumbers } from "@specweave-studio/shared/maskEmail";
+import { accountMaskNumbers, EMAIL_MASK, maskEmail } from "@specweave-studio/shared/maskEmail";
 import { openModelPresetById } from "@specweave-studio/shared/openModelPresets";
 import { isPerTokenProvider } from "@specweave-studio/shared/providerFallback";
 import {
@@ -31,6 +31,8 @@ import {
 import {
   collectLimitAccounts,
   collectUnreportedLimitAccounts,
+  limitsNotice,
+  remainingPercent,
 } from "@specweave-studio/shared/usageLimits";
 import type {
   MachineShare,
@@ -45,7 +47,12 @@ import {
   type ProviderGroupSource,
   providerGroupOf,
 } from "../subscriptions/providerGroups";
-import { type SubscriptionRow, subscriptionRows } from "../subscriptions/subscriptionRows";
+import {
+  isAtLimit,
+  refusesUse,
+  type SubscriptionRow,
+  subscriptionRows,
+} from "../subscriptions/subscriptionRows";
 import {
   accountProviderKeyResolver,
   driverOfProviderKey,
@@ -59,6 +66,8 @@ import {
 export const OLD_READING_MS = 60 * 60_000;
 /** Two readings of one weekly limit report its reset this close together. */
 const SAME_RESET_MS = 5 * 60_000;
+/** Sources round one limit's use differently by this much. */
+const ROUNDING_PERCENT = 1;
 
 /**
  * - `account`: the provider named it. Only these are counted as accounts.
@@ -102,6 +111,8 @@ export interface AccountMachine {
    * so it is counted there and nothing says how much was this one's.
    */
   readonly useCountedElsewhere: boolean;
+  /** The machine has use of this provider that no record names an account for, maybe this one's. */
+  readonly useUnnamed: boolean;
   /** Null when no report says what the machine used. */
   readonly use: ShareTotals | null;
   readonly state: MachineReadState | undefined;
@@ -113,6 +124,10 @@ export interface AccountLimits {
   readonly machines: readonly string[];
   /** The machine or hub whose reading is shown. */
   readonly readOn: string | null;
+  /** Where the last read of it failed, so the reading shown is another machine's. */
+  readonly failedOn: readonly string[];
+  /** Where the account is at a limit that the reading shown says nothing about. */
+  readonly refusedOn: readonly string[];
   readonly old: boolean;
 }
 
@@ -121,6 +136,7 @@ export interface UnreadLimits {
   readonly plan: string | null;
   readonly machines: readonly string[];
   readonly message: string;
+  readonly refusedOn: readonly string[];
 }
 
 export type AttentionReason = "atLimit" | "oldReading" | "noReading" | "outOfReach" | "notNamed";
@@ -152,10 +168,14 @@ export interface UsageAccount {
   /** Distinct subscriptions reported for the address; 1 when nothing tells them apart. */
   readonly subscriptions: number;
   /** Why no limits show; null when some do or none are expected. */
-  readonly noLimits: { readonly message: string; readonly failed: boolean } | null;
+  readonly noLimits: {
+    readonly message: string;
+    readonly failed: boolean;
+    readonly refusedOn: readonly string[];
+  } | null;
   /** Null when no machine that holds it sent a report. */
   readonly use: ShareTotals | null;
-  /** Some machine that holds it sent no report, or only an old one: the use is a minimum. */
+  /** Some machine that holds it sent no report, an old one or use without a name: a minimum. */
   readonly usePartial: boolean;
   /** Some use was matched by who is signed in now, not by a record from the time. */
   readonly useInferred: boolean;
@@ -242,6 +262,7 @@ interface SignIn {
   readonly presentationId: string;
 }
 
+type LimitDriver = ServerProvider["driver"];
 type LimitPresentationMap = Parameters<typeof collectLimitAccounts>[0];
 type Presentation = LimitPresentationMap extends ReadonlyMap<EnvironmentId, infer P> ? P : never;
 
@@ -283,6 +304,25 @@ const timeOf = (value: string | null | undefined) => {
 /** A registry agent can carry the name a person gave it, which may hold an address. */
 const safeLabel = (label: string) => maskedAccountText(label) ?? "Other registry agents";
 
+/**
+ * Machine names safe to print, by id. A nickname is free text and may hold an
+ * address, also inside other words; two that mask alike get a number.
+ */
+export function safeMachineNames(
+  machines: readonly { readonly machineId: string; readonly name: string }[],
+): ReadonlyMap<string, string> {
+  const mask = (name: string) => name.replace(/\S+@\S*/g, (word) => maskEmail(word) ?? EMAIL_MASK);
+  const lookalikes = new Map<string, Set<string>>();
+  for (const { name } of machines) if (mask(name) !== name) addTo(lookalikes, mask(name), name);
+  return new Map(
+    machines.map(({ machineId, name }) => {
+      const masked = mask(name);
+      const alike = [...(lookalikes.get(masked) ?? [])].toSorted();
+      return [machineId, alike.length > 1 ? `${masked} #${alike.indexOf(name) + 1}` : masked];
+    }),
+  );
+}
+
 function markOf(source: ProviderGroupSource): Mark {
   const group = providerGroupOf(source);
   return {
@@ -315,6 +355,16 @@ function whoOf(auth: { readonly email?: string | undefined; readonly login?: str
   return { email, login: login?.includes("@") ? null : login };
 }
 
+/** Only these put a plan in the sign-in's label; the others name the way of signing in. */
+const PLAN_IN_LABEL: ReadonlySet<string> = new Set(["claudeAgent", "codex", "muse"]);
+/** Claude's label is a status message beside these. */
+const STATUS_LABEL: ReadonlySet<string> = new Set([
+  "subscription-auth-unverified",
+  "status-check-failed",
+]);
+const labelIsPlan = ({ driver, auth }: Pick<ServerProvider, "driver" | "auth">) =>
+  PLAN_IN_LABEL.has(String(driver)) && !STATUS_LABEL.has(auth.type ?? "");
+
 type Seen =
   | { readonly kind: "signIn"; readonly signIn: SignIn }
   | { readonly kind: "signedOut" | "notChecked" | "off"; readonly mark: Mark };
@@ -343,6 +393,11 @@ function seeProvider(machine: AccountMachineSource, provider: ServerProvider): S
     ? auth.status === "authenticated"
     : provider.lastKnownAuth === undefined && provider.status !== "error";
   const recorded = usageAccountKey(known);
+  const byInstance = `${provider.driver}:instance:${provider.instanceId}`;
+  const account = !local && !perToken;
+  // Without a plan in it, the label would read as a second subscription.
+  const { label, ...unlabelled } = auth;
+  const shown: typeof auth = account && !labelIsPlan(known) ? unlabelled : auth;
   return {
     kind: "signIn",
     signIn: {
@@ -356,7 +411,7 @@ function seeProvider(machine: AccountMachineSource, provider: ServerProvider): S
       kind: local ? "local" : perToken ? "apiKey" : "account",
       ...who,
       tokens,
-      plan: provider.usageLimits?.planLabel?.trim() || auth.label?.trim() || null,
+      plan: provider.usageLimits?.planLabel?.trim() || shown.label?.trim() || null,
       checkedAt: timeOf(provider.checkedAt),
       limits: provider.usageLimits,
       useKeys: openModel
@@ -365,14 +420,17 @@ function seeProvider(machine: AccountMachineSource, provider: ServerProvider): S
             // Under a Claude address the use is Claude's to claim, not the vendor's.
             ...(recorded.includes(":instance:") ? [recorded] : []),
           ]
-        : [recorded],
+        : // The machine names no account in its records until a sign-in is confirmed.
+          auth.status === "unknown" && who.login !== null
+          ? unique([recorded, byInstance])
+          : [recorded],
       filedUnder: openModel && !recorded.includes(":instance:") ? recorded : null,
       presentationId: machine.machineId,
       presentation: {
         entry: { target: { label: machine.name } },
         connection: { phase: machine.connected ? "connected" : "disconnected" },
         // Without its own name: the limit notices print it, and it may hold an address.
-        serverConfig: { providers: [{ ...known, displayName: undefined }] },
+        serverConfig: { providers: [{ ...known, auth: shown, displayName: undefined }] },
       },
     },
   };
@@ -502,58 +560,203 @@ function resolveIdentities(signIns: readonly SignIn[]) {
   return { identify, named };
 }
 
-/** Groups an account's sign-ins by subscription, so two quotas are never read as one. */
-function splitSubscriptions(signIns: readonly SignIn[], now: number) {
-  const byKey = new Map<string, SignIn[]>();
-  const unkeyed: SignIn[] = [];
-  for (const signIn of signIns) {
-    const key = subscriptionOf(signIn.limits);
-    if (key === null) unkeyed.push(signIn);
-    else byKey.set(key, [...(byKey.get(key) ?? []), signIn]);
+/** "ChatGPT Pro Subscription" and "Pro 5x" name one plan; "Max" and "Team" are two. */
+const PLAN_NOISE = new Set(["claude", "chatgpt", "codex", "subscription", "plan", "account"]);
+const planWords = (plan: string) =>
+  new Set(
+    plan
+      .toLowerCase()
+      .split(/[^a-z0-9]+/)
+      .filter((word) => word !== "" && !PLAN_NOISE.has(word)),
+  );
+const oneInOther = (a: ReadonlySet<string>, b: ReadonlySet<string>) =>
+  [...a].every((word) => b.has(word)) || [...b].every((word) => a.has(word));
+
+type LimitWindow = ServerProviderUsageLimits["windows"][number];
+
+const isRead = (signIn: SignIn) =>
+  signIn.limits !== undefined && limitsNotice(signIn.limits) === null;
+
+/**
+ * Whether two readings can be of one quota. Use only grows until a limit resets, so
+ * a later reading with less use, or with another reset while the earlier one still
+ * runs, is of another quota or follows an early reset. Either way both must show:
+ * the newer one would hide what is spent. `same` needs a shared reset with nothing
+ * against it; `unknown` is all a reading without a comparable limit can say.
+ */
+function compareReadings(
+  a: ServerProviderUsageLimits,
+  b: ServerProviderUsageLimits,
+  now: number,
+): "same" | "conflict" | "unknown" {
+  const [aAt, bAt] = [timeOf(a.checkedAt) ?? 0, timeOf(b.checkedAt) ?? 0];
+  if (aAt === bAt) {
+    const [one, other] = [compareInOrder(a, b, now), compareInOrder(b, a, now)];
+    return one === "conflict" ? one : other;
   }
-  // Two versions of a CLI can describe one subscription differently. A weekly limit
-  // that turns over at the same moment is the same limit.
-  const weeklyResets = (group: readonly SignIn[]) =>
-    group.flatMap((signIn) =>
-      (signIn.limits?.windows ?? []).flatMap((window) => {
-        const at = window.kind === "weekly" ? timeOf(window.resetsAt) : null;
-        return at !== null && at > now ? [{ id: window.id, at }] : [];
-      }),
-    );
-  const sameReset = (a: readonly SignIn[], b: readonly SignIn[]) => {
-    const resets = weeklyResets(b);
-    return weeklyResets(a).some((seen) =>
-      resets.some((reset) => reset.id === seen.id && Math.abs(reset.at - seen.at) <= SAME_RESET_MS),
-    );
-  };
+  return aAt < bAt ? compareInOrder(a, b, now) : compareInOrder(b, a, now);
+}
+
+function compareInOrder(
+  older: ServerProviderUsageLimits,
+  newer: ServerProviderUsageLimits,
+  now: number,
+): "same" | "conflict" | "unknown" {
+  const resetOf = (window: LimitWindow) => timeOf(window.resetsAt);
+  const live = (window: LimitWindow) => (resetOf(window) ?? Infinity) > now;
+  // A hub sends no spending status, so its silence does not lift a block.
+  if (refusesUse(older, now) && !refusesUse(newer, now)) return "conflict";
+  let same = false;
+  for (const before of older.windows.filter(live)) {
+    const spent = before.usedPercent >= 100;
+    const after = newer.windows.find((window) => window.id === before.id && live(window));
+    if (after === undefined) {
+      if (spent) return "conflict";
+      continue;
+    }
+    const fell =
+      after.usedPercent < before.usedPercent - ROUNDING_PERCENT ||
+      (spent && after.usedPercent < 100);
+    const [from, to] = [resetOf(before), resetOf(after)];
+    if (from === null || to === null) {
+      if (spent && fell) return "conflict";
+      continue;
+    }
+    if (fell) return "conflict";
+    if (Math.abs(from - to) <= SAME_RESET_MS) {
+      // Two unused limits can share a reset by moving with the clock.
+      if (before.usedPercent > 0 || after.usedPercent > 0) same = true;
+      continue;
+    }
+    // Only an unused limit's reset moves, and only later.
+    if (before.usedPercent > 0 || to < from) return "conflict";
+  }
+  return same ? "same" : "unknown";
+}
+
+/** Sign-ins read as one subscription so far. */
+interface SubscriptionGroup {
+  readonly signIns: readonly SignIn[];
+  /** The keys the provider sent; none for a usage hub or a failed first read. */
+  readonly keys: ReadonlySet<string>;
+  /** The freshest reading of each key, hub account or sign-in in the group. */
+  readonly readings: readonly ServerProviderUsageLimits[];
+}
+
+/**
+ * Groups an account's sign-ins by subscription, so two quotas are never read as one.
+ * Doubt keeps readings apart, and no step depends on the order of the machines.
+ */
+function splitSubscriptions(input: readonly SignIn[], now: number) {
+  const orderOf = (signIn: SignIn) => `${signIn.presentationId}\u0000${signIn.instanceId}`;
+  const signIns = input.toSorted((a, b) => (orderOf(a) < orderOf(b) ? -1 : 1));
+
+  // A machine out of reach with no reading may only remember an earlier plan.
+  const plansOf = (group: SubscriptionGroup) =>
+    group.signIns.flatMap((signIn) => {
+      const known = signIn.status === "in" || isRead(signIn);
+      const words = planWords((known && signIn.plan) || "");
+      return words.size > 0 ? [words] : [];
+    });
+  const samePlan = (a: SubscriptionGroup, b: SubscriptionGroup) =>
+    plansOf(a).some((x) => plansOf(b).some((y) => oneInOther(x, y)));
   // A Codex pool is the workspace itself, so two of them are never one subscription.
-  const poolsOf = (group: readonly SignIn[]) =>
-    new Set(group.flatMap((signIn) => signIn.limits?.quotaPoolId ?? []));
-  const otherPool = (a: readonly SignIn[], b: readonly SignIn[]) => {
+  const poolsOf = (group: SubscriptionGroup) =>
+    new Set(group.signIns.flatMap((signIn) => signIn.limits?.quotaPoolId ?? []));
+  const otherPool = (a: SubscriptionGroup, b: SubscriptionGroup) => {
     const [left, right] = [poolsOf(a), poolsOf(b)];
     return left.size > 0 && right.size > 0 && ![...left].some((pool) => right.has(pool));
   };
-  const groups: SignIn[][] = [];
-  for (const candidate of byKey.values()) {
-    const same = groups.find(
-      (group) => !otherPool(group, candidate) && sameReset(group, candidate),
-    );
-    if (same) same.push(...candidate);
-    else groups.push([...candidate]);
+  const otherSubscription = (a: SubscriptionGroup, b: SubscriptionGroup) =>
+    otherPool(a, b) || (plansOf(a).length > 0 && plansOf(b).length > 0 && !samePlan(a, b));
+  const compared = (a: SubscriptionGroup, b: SubscriptionGroup) =>
+    a.readings.flatMap((x) => b.readings.map((y) => compareReadings(x, y, now)));
+
+  type Rule = (a: SubscriptionGroup, b: SubscriptionGroup) => boolean;
+  const apart: Rule = (a, b) => otherSubscription(a, b) || compared(a, b).includes("conflict");
+  // Two versions of a CLI can key one subscription differently, so two keys may be
+  // one, but only when the readings themselves say so.
+  const sameReading: Rule = (a, b) => compared(a, b).includes("same");
+  const twoKeys: Rule = (a, b) => a.keys.size > 0 && b.keys.size > 0;
+
+  /** Joins linked groups, unless two of them cannot be one: then none of them is guessed. */
+  const join = (groups: readonly SubscriptionGroup[], linked: Rule): SubscriptionGroup[] => {
+    const left = new Set(groups);
+    const joined: SubscriptionGroup[] = [];
+    for (const first of groups) {
+      if (!left.delete(first)) continue;
+      const cluster = [first];
+      for (const member of cluster)
+        for (const other of left)
+          if (!apart(member, other) && linked(member, other)) {
+            left.delete(other);
+            cluster.push(other);
+          }
+      const fits = cluster.every((a, index) =>
+        cluster
+          .slice(index + 1)
+          .every((b) => !apart(a, b) && (!twoKeys(a, b) || sameReading(a, b))),
+      );
+      if (!fits) joined.push(...cluster);
+      else
+        joined.push({
+          signIns: cluster.flatMap((group) => group.signIns),
+          keys: new Set(cluster.flatMap((group) => [...group.keys])),
+          readings: cluster.flatMap((group) => group.readings),
+        });
+    }
+    return joined;
+  };
+
+  // One key, or one file of one hub, is one subscription whatever its readings say.
+  const known = new Map<string, SignIn[]>();
+  for (const signIn of signIns) {
+    const key = subscriptionOf(signIn.limits);
+    const id = key ? `key:${key}` : signIn.hub ? `hub:${signIn.instanceId}` : orderOf(signIn);
+    known.set(id, [...(known.get(id) ?? []), signIn]);
   }
-  if (groups.length === 0) return { groups: [unkeyed], subscriptions: 1 };
-  if (groups.length === 1) return { groups: [[...groups[0]!, ...unkeyed]], subscriptions: 1 };
-  // One that turns over with exactly one of them read that one. Which subscription the
-  // others read is not known, so they stay apart and uncounted.
-  const apart: SignIn[] = [];
-  const joined = unkeyed.map((signIn) => {
-    const matches = groups.filter((group) => sameReset(group, [signIn]));
-    return { signIn, group: matches.length === 1 ? matches[0]! : apart };
+  let groups = [...known.values()].map((members): SubscriptionGroup => {
+    const freshest = members
+      .filter(isRead)
+      .toSorted((a, b) => (timeOf(b.limits?.checkedAt) ?? 0) - (timeOf(a.limits?.checkedAt) ?? 0));
+    const key = subscriptionOf(members[0]!.limits);
+    return {
+      signIns: members,
+      keys: new Set(key ? [key] : []),
+      readings: freshest.slice(0, 1).flatMap((signIn) => signIn.limits ?? []),
+    };
   });
-  for (const { signIn, group } of joined) group.push(signIn);
+  // The strongest evidence first: the reading, then the plan, then nothing against it.
+  groups = join(groups, sameReading);
+  groups = join(groups, (a, b) => !twoKeys(a, b) && samePlan(a, b));
+  groups = join(groups, (a, b) => !twoKeys(a, b));
+  // What fits several subscriptions and was never read says so once.
+  const unread: Rule = (a, b) =>
+    [a, b].every((group) => group.keys.size === 0 && group.readings.length === 0);
+  groups = join(groups, unread);
+
+  // Readings that disagree do not prove a second subscription: a limit can be reset early.
+  const rank = (group: SubscriptionGroup) =>
+    group.keys.size > 0 ? 0 : group.readings.length > 0 ? 1 : 2;
+  const ranked = groups.toSorted((a, b) => rank(a) - rank(b));
+  // The most groups that all differ from each other: one that fits two known plans
+  // must not stand in for both.
+  const differs = ranked.map((a) => ranked.map((b) => twoKeys(a, b) || otherSubscription(a, b)));
+  let most = 1;
+  const count = (counted: number, left: readonly number[]) => {
+    most = Math.max(most, counted);
+    left.forEach((group, index) => {
+      if (counted + left.length - index <= most) return;
+      count(
+        counted + 1,
+        left.slice(index + 1).filter((other) => differs[group]![other]),
+      );
+    });
+  };
+  count(0, [...ranked.keys()]);
   return {
-    groups: apart.length > 0 ? [...groups, apart] : groups,
-    subscriptions: groups.length,
+    groups: ranked.map((group) => group.signIns),
+    subscriptions: most,
   };
 }
 
@@ -589,6 +792,56 @@ const unique = <T>(values: readonly (T | null | undefined)[]): T[] => [
   ...new Set(values.filter((value): value is T => value !== null && value !== undefined)),
 ];
 
+const isFailed = (signIn: SignIn) => signIn.limits?.unavailable?.reason === "probeFailed";
+/** The last lookup gave nothing, but an earlier reading is kept beside it. */
+const isKept = ({ limits }: SignIn) =>
+  limits?.unavailable !== undefined &&
+  (limits.windows.length > 0 || limits.ordinaryUsageAllowed === false);
+
+/**
+ * When the refusal in force was last seen. Running out of credits has its own time,
+ * which counts only when the provider names a limit reached.
+ */
+function refusedAt(limits: ServerProviderUsageLimits | undefined): number {
+  const denied = limits?.ordinaryUsageAllowed === false || limits?.spendControlReached === true;
+  const seen = [
+    denied ? timeOf(limits?.nativeDenialObservedAt) : null,
+    limits?.rateLimitReachedType ? timeOf(limits.nativeCreditDenialObservedAt) : null,
+  ].flatMap((at) => at ?? []);
+  return seen.length > 0 ? Math.max(...seen) : (timeOf(limits?.checkedAt) ?? 0);
+}
+
+/**
+ * Where these sign-ins are at a limit that no reading shows: a refusal can come
+ * without percentages, and a lookup that gives nothing leaves the last state. Only
+ * a later reading of the same subscription by a machine lifts it.
+ */
+function refusedOn(signIns: readonly SignIn[], now: number): string[] {
+  const lifted = ({ limits }: SignIn) => {
+    const key = subscriptionOf(limits);
+    const since = refusedAt(limits);
+    return signIns.some(
+      (other) =>
+        key !== null &&
+        other.hub === null &&
+        isRead(other) &&
+        subscriptionOf(other.limits) === key &&
+        (timeOf(other.limits?.checkedAt) ?? 0) > since,
+    );
+  };
+  return unique(
+    signIns
+      .filter(
+        (signIn) =>
+          signIn.limits !== undefined &&
+          !isRead(signIn) &&
+          isAtLimit({ driver: signIn.mark.driver as LimitDriver, limits: signIn.limits }, now) &&
+          !lifted(signIn),
+      )
+      .map(placeOf),
+  );
+}
+
 function limitsOf(signIns: readonly SignIn[], now: number): AccountLimits | null {
   // One subscription can still pool under two keys (an email here, only a login there).
   const row = subscriptionRows(
@@ -600,19 +853,43 @@ function limitsOf(signIns: readonly SignIn[], now: number): AccountLimits | null
     (a, b) => (b.checkedAt ?? 0) - (a.checkedAt ?? 0) || Number(a.offline) - Number(b.offline),
   )[0];
   if (row === undefined) return null;
-  const source = signIns.find(
-    (signIn) => row.checkedAt !== null && timeOf(signIn.limits?.checkedAt) === row.checkedAt,
+  // Only a sign-in that was read can be the source; several may share its time.
+  const sources = signIns.filter(
+    (signIn) =>
+      isRead(signIn) &&
+      row.checkedAt !== null &&
+      timeOf(signIn.limits?.checkedAt) === row.checkedAt,
   );
+  const source =
+    sources.find((signIn) =>
+      row.windows.every((shown) =>
+        signIn.limits?.windows.some(
+          (window) => window.id === shown.id && remainingPercent(window) === shown.leftPercent,
+        ),
+      ),
+    ) ?? sources[0];
+  const readOn = source ? placeOf(source) : null;
   return {
-    row,
+    // The plan that came with the reading: an earlier one may be from before an upgrade.
+    row: { ...row, plan: source?.plan ?? row.plan },
     machines: unique(signIns.map((signIn) => signIn.machine?.name)),
-    readOn: source ? placeOf(source) : null,
+    readOn,
+    // On the machine that was read, the sign-in that failed is named too.
+    failedOn: unique(
+      signIns
+        .filter((signIn) => isFailed(signIn) || isKept(signIn))
+        .map((signIn) => {
+          const place = placeOf(signIn);
+          return place === readOn && signIn.instance ? `${place} (${signIn.instance})` : place;
+        }),
+    ),
+    refusedOn: refusedOn(signIns, now),
     old: row.checkedAt === null || now - row.checkedAt > OLD_READING_MS,
   };
 }
 
 /** Why these sign-ins show no limits. */
-function noLimitsOf(signIns: readonly SignIn[], provider: string) {
+function noLimitsOf(signIns: readonly SignIn[], provider: string, now: number) {
   const message = collectUnreportedLimitAccounts(presentationsOf(signIns), [], {
     drivers: "all",
     driverLabel: () => provider,
@@ -620,7 +897,8 @@ function noLimitsOf(signIns: readonly SignIn[], provider: string) {
   return {
     // A provider's own words can name the account.
     message: maskedAccountText(message) ?? "No limit reading from any machine.",
-    failed: signIns.some((signIn) => signIn.limits?.unavailable?.reason === "probeFailed"),
+    failed: signIns.some((signIn) => isFailed(signIn) || isKept(signIn)),
+    refusedOn: refusedOn(signIns, now),
   };
 }
 
@@ -662,7 +940,13 @@ export function buildAccountsOverview(input: {
   readonly share: MachineShare;
   readonly now: number;
 }): AccountsOverview {
-  const { machines, share, now } = input;
+  const { share, now } = input;
+  const names = safeMachineNames(input.machines);
+  const machines = input.machines.map((machine) => ({
+    ...machine,
+    name: names.get(machine.machineId) ?? machine.name,
+  }));
+  const givenNames = new Map(input.machines.map(({ machineId, name }) => [machineId, name]));
   const machineById = new Map(machines.map((machine) => [machine.machineId, machine]));
   const marks = new Map<string, Mark>();
   const signIns = new Map<string, SignIn[]>();
@@ -760,6 +1044,8 @@ export function buildAccountsOverview(input: {
       if (signIn.email) draft.rawName = signIn.email;
       draft.signIns.push(signIn);
       if (!signIn.machine) continue;
+      // It may be any account the machine used, so none of those is signed out for certain.
+      if (kind === "unnamed") signInUnknown.add(`${signIn.machine.machineId}\u0000${key}`);
       if (signIn.filedUnder) {
         draft.countedElsewhere.add(signIn.machine.machineId);
         sharedKeys.add(`${signIn.machine.machineId}\u0000${signIn.filedUnder}`);
@@ -814,7 +1100,12 @@ export function buildAccountsOverview(input: {
         machine.machineId,
         plus(draft.use.get(machine.machineId) ?? ZERO, machine.total),
       );
-      if (subscription.identity === "current") draft.inferred = true;
+      if (
+        subscription.identity === "current" ||
+        // The instance may have had another sign-in at the time.
+        (draft.kind === "account" && subscription.accountKey.includes(":instance:"))
+      )
+        draft.inferred = true;
       if (sharedKeys.has(`${machine.machineId}\u0000${subscription.accountKey}`))
         draft.includesApiKey = true;
     }
@@ -824,6 +1115,11 @@ export function buildAccountsOverview(input: {
     }
   }
 
+  const useUnnamed = new Set(
+    [...drafts.values()]
+      .filter((draft) => draft.kind === "unattributed")
+      .flatMap(({ mark, use }) => [...use.keys()].map((id) => `${id}\u0000${mark.key}`)),
+  );
   const numbers = accountMaskNumbers([...drafts.values()].map((draft) => draft.rawName));
   const finish = (draft: Draft, index: number): UsageAccount => {
     const { kind, mark } = draft;
@@ -838,21 +1134,26 @@ export function buildAccountsOverview(input: {
         .filter((signIn) => signIn.machine?.machineId === machineId)
         .toSorted((a, b) => STATUS_ORDER[a.status] - STATUS_ORDER[b.status]);
       const best = here[0];
+      const pair = `${machineId}\u0000${mark.key}`;
+      const unnamed = best !== undefined && useUnnamed.has(pair);
       return {
         machineId,
         name: machine?.name ?? machineId,
         signIn: best?.status ?? null,
-        signInUnknown: !best && signInUnknown.has(`${machineId}\u0000${mark.key}`),
+        signInUnknown:
+          !best && (signInUnknown.has(pair) || (kind === "unattributed" && instances.has(pair))),
         checkedAt: best && best.status !== "in" ? best.checkedAt : null,
         signIns: here.length,
         instances:
-          (instances.get(`${machineId}\u0000${mark.key}`) ?? 0) > 1
-            ? unique(here.map((signIn) => signIn.instance))
-            : [],
+          (instances.get(pair) ?? 0) > 1 ? unique(here.map((signIn) => signIn.instance)) : [],
         useCountedElsewhere: draft.countedElsewhere.has(machineId) && !draft.use.has(machineId),
+        useUnnamed: unnamed,
         use:
           draft.use.get(machineId) ??
-          (machine && reportCovers(machine, mark.driver) && !draft.countedElsewhere.has(machineId)
+          (!unnamed &&
+          machine &&
+          reportCovers(machine, mark.driver) &&
+          !draft.countedElsewhere.has(machineId)
             ? ZERO
             : null),
         state: machine?.state,
@@ -873,24 +1174,40 @@ export function buildAccountsOverview(input: {
             .map(({ group }) => ({
               plan: maskedAccountText(unique(group.map((signIn) => signIn.plan))[0]),
               machines: unique(group.map(placeOf)),
-              ...noLimitsOf(group, mark.label),
+              ...noLimitsOf(group, mark.label, now),
             }));
     const usePartial = rows.some(
-      (row) => row.use === null || (row.state !== undefined && useFromLastReport(row.state)),
+      (row) =>
+        row.use === null ||
+        row.useUnnamed ||
+        (row.state !== undefined && useFromLastReport(row.state)),
     );
-    const noLimits = holding && limits.length === 0 ? noLimitsOf(draft.signIns, mark.label) : null;
+    const noLimits =
+      holding && limits.length === 0 ? noLimitsOf(draft.signIns, mark.label, now) : null;
     const signedIn = rows.filter((row) => row.signIn !== null);
     const reachable =
       signedIn.some((row) => row.signIn === "in") ||
       draft.signIns.some((signIn) => signIn.hub !== null && signIn.status === "in");
     const attention: AttentionReason[] = [];
-    if (limits.some((entry) => entry.row.atLimit)) attention.push("atLimit");
+    if (
+      limits.some((entry) => entry.row.atLimit) ||
+      [...limits, ...missing, ...(noLimits ? [noLimits] : [])].some(
+        (entry) => entry.refusedOn.length > 0,
+      )
+    )
+      attention.push("atLimit");
     if (limits.some((entry) => entry.old)) attention.push("oldReading");
-    if (noLimits?.failed || missing.some((entry) => entry.failed)) attention.push("noReading");
+    if (
+      noLimits?.failed ||
+      missing.some((entry) => entry.failed) ||
+      limits.some((entry) => entry.failedOn.length > 0)
+    )
+      attention.push("noReading");
     if (draft.signIns.length > 0 && !reachable) attention.push("outOfReach");
     if (kind === "unnamed") attention.push("notNamed");
     const plans = unique([
       ...limits.map((entry) => entry.row.plan),
+      ...missing.map((entry) => entry.plan),
       // A plan only an unread sign-in names still shows, unless a reading already names one.
       ...(limits.some((entry) => entry.row.plan) ? [] : draft.signIns.map((signIn) => signIn.plan)),
     ]).flatMap((plan) => maskedAccountText(plan) ?? []);
@@ -917,7 +1234,12 @@ export function buildAccountsOverview(input: {
       hubs,
       hubMachineIds: unique(draft.signIns.map((signIn) => signIn.hubMachineId)),
       limits,
-      unread: missing.map(({ plan, machines: on, message }) => ({ plan, machines: on, message })),
+      unread: missing.map(({ plan, machines: on, message, refusedOn: refused }) => ({
+        plan,
+        machines: on,
+        message,
+        refusedOn: refused,
+      })),
       subscriptions: holding ? split.subscriptions : 1,
       noLimits,
       use,
@@ -932,7 +1254,7 @@ export function buildAccountsOverview(input: {
         mark.label,
         ...plans,
         ...hubs,
-        ...rows.flatMap((row) => [row.name, ...row.instances]),
+        ...rows.flatMap((row) => [row.name, givenNames.get(row.machineId), ...row.instances]),
       ]
         .filter(Boolean)
         .join("\n")

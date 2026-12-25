@@ -9,6 +9,7 @@
  */
 import type { ServerProvider, UsageResetPeriod } from "@specweave-studio/contracts";
 import { expiringQuota } from "@specweave-studio/shared/expiringQuota";
+import { usageDeniesTurn } from "@specweave-studio/shared/providerFallback";
 import {
   type LimitAccount,
   type UnreportedLimitAccount,
@@ -170,14 +171,36 @@ export function windowAmounts(
 }
 
 /** Cursor's combined percentage of its two pools, not a quota of its own. */
-const isCursorOverall = (account: LimitAccount, windowId: string) =>
+const isCursorOverall = (account: Pick<LimitAccount, "driver">, windowId: string) =>
   String(account.driver) === "cursor" && windowId === "totalPercentUsed";
 
-function atLimitOf(limits: LimitAccount["limits"], windows: readonly SubscriptionWindow[]) {
-  if (limits.ordinaryUsageAllowed === false || limits.spendControlReached === true) return true;
+/**
+ * The provider refuses use now, whatever the windows say. A refusal ends with its
+ * own reset, or with the spent windows it came with; a spend control has no reset.
+ * The same lapse as `providerUsageReading`.
+ */
+export function refusesUse(limits: LimitAccount["limits"], now: number): boolean {
+  if (!usageDeniesTurn({ usageLimits: limits } as ServerProvider)) return false;
+  if (limits.spendControlReached === true) return true;
+  const until = parseTime(limits.nativeDenialResetsAt);
+  if (until !== null) return until > now;
+  const spent = limits.windows.filter((window) => window.usedPercent >= 100);
+  return spent.length === 0 || spent.some((window) => isLiveWindow(window, now));
+}
+
+/** Also true of the last state kept beside a failed read. */
+export function isAtLimit(account: Pick<LimitAccount, "driver" | "limits">, now: number): boolean {
+  const { limits } = account;
   return (
-    limits.ordinaryUsageAllowed !== true &&
-    windows.some((window) => window.accountWide && window.spent)
+    refusesUse(limits, now) ||
+    (limits.ordinaryUsageAllowed !== true &&
+      limits.windows.some(
+        (window) =>
+          window.usedPercent >= 100 &&
+          isLiveWindow(window, now) &&
+          windowModelScope(window) === null &&
+          !isCursorOverall(account, window.id),
+      ))
   );
 }
 
@@ -353,7 +376,7 @@ export function subscriptionRows(
             }
           : null,
       lastLoss: lastLossOf(account, accountKey, periods),
-      atLimit: atLimitOf(account.limits, windows),
+      atLimit: isAtLimit(account, now),
       note: noteOf(account, reported !== null && reported > now),
     };
   });

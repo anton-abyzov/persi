@@ -485,11 +485,16 @@ export function UsagePage({
     setPreferences(nextPreferences);
     saveUsagePagePreferences(nextPreferences);
   };
+  // Accounts shows every machine that shares an account, also those the filter leaves out.
+  const limitsMachineIds: ReadonlySet<string> =
+    showingAccounts || selectedEnvironmentIds === null
+      ? new Set(presentations.keys())
+      : selectedEnvironmentIds;
   const refreshLimits = async (automatic = false, afterPending = false) => {
     try {
       await Promise.all(
         Array.from(presentations, ([environmentId, presentation]) => {
-          if (selectedEnvironmentIds !== null && !selectedEnvironmentIds.has(environmentId)) return;
+          if (!limitsMachineIds.has(environmentId)) return;
           if (presentation.connection.phase === "connected" && presentation.serverConfig !== null) {
             return refreshUsageLimits(
               environmentId,
@@ -595,7 +600,7 @@ export function UsagePage({
       ([environmentId, presentation]) =>
         presentation.connection.phase === "connected" &&
         presentation.serverConfig !== null &&
-        (selectedEnvironmentIds === null || selectedEnvironmentIds.has(environmentId)),
+        limitsMachineIds.has(environmentId),
     )
     .map(([environmentId]) => environmentId)
     .sort()

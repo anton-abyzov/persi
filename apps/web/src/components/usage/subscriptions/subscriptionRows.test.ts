@@ -394,6 +394,18 @@ describe("subscriptionsSummary", () => {
     });
   });
 
+  it("counts a named limit reached as a limit until its spent window resets, unless use is allowed", () => {
+    const reached = { rateLimitReachedType: "workspace_member_credits_depleted" };
+    const atLimit = (limits: Parameters<typeof account>[4]) =>
+      rows([account("g", codex, "g@x.dev", "m4", limits)])[0]!.atLimit;
+    expect(atLimit({ windows: [weekly(20, DAY)], ...reached })).toBe(true);
+    expect(atLimit({ windows: [], ordinaryUsageAllowed: null, ...reached })).toBe(true);
+    expect(atLimit({ windows: [weekly(20, DAY)], ordinaryUsageAllowed: true, ...reached })).toBe(
+      false,
+    );
+    expect(atLimit({ windows: [weekly(100, -HOUR)], ...reached })).toBe(false);
+  });
+
   it("names no reset for a row whose spent window has no reset time, not a shorter window's", () => {
     const { resetsAt: _unknown, ...spentWeekly } = weekly(100, DAY);
     const list = rows([
