@@ -307,16 +307,23 @@ class VoiceSessionState {
         ) {
             stoppedLooking = false
         }
+        // A reply found by this turn's own message id answers the words this turn sent: it was
+        // not there before they went, and its row shows that the send ran.
+        val ownAnswer = speaks && ours && update.answersOwn == true && update.replyId != null
         if (!seenFirst && update.isLoaded) {
             seenFirst = true
-            // What was already there when the chat opened is never read out.
-            handledReplyId = update.replyId
-            update.replyId?.let { settledReplyIds += it }
+            // What was already there when the chat opened is never read out; this turn's own
+            // answer, already in the first picture of a chat that loaded late, still is.
+            if (!ownAnswer) {
+                handledReplyId = update.replyId
+                update.replyId?.let { settledReplyIds += it }
+            }
         }
         // A reply only counts as new against a chat that had loaded.
         val newReply = ours && before?.isLoaded == true && update.replyId != before.replyId
+        val wasAwaiting = awaitingRun
         // A run with a message queued behind it answers an earlier one (a stopped turn's, say).
-        if (awaitingRun && ((update.isRunning && !update.hasQueued) || newReply || update.approval != null || update.problem != null)) awaitingRun = false
+        if (awaitingRun && ((update.isRunning && !update.hasQueued) || newReply || ownAnswer || update.approval != null || update.problem != null)) awaitingRun = false
         if (update.problem != null) {
             problem = update.problem
         } else if ((update.isRunning && !stoppedLooking) || newReply || (before?.problem != null && problem == before.problem)) {
@@ -326,7 +333,7 @@ class VoiceSessionState {
         // A stale picture reads "not running" for a run it no longer sees. Only a live one ends it:
         // a reply being written, or this turn's run seen working with its answer still to come.
         replyCutOff = if (update.synchronized) false else replyCutOff ||
-            ((update.replyStreaming || answerPending) && (before?.isRunning == true || awaitingRun))
+            ((update.replyStreaming || answerPending) && (before?.isRunning == true || wasAwaiting))
         var effect: Effect? = null
         // A reply that comes with a request waits: it is read once the request is answered. Only a
         // finished reply on a live picture is read or passed over: a fragment never settles its id.

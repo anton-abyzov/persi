@@ -265,6 +265,76 @@ class VoiceTalkOwnershipTest {
         assertTrue(parts.holds.holds.isEmpty())
     }
 
+    /** Starts B on a chat whose first picture has not loaded, as an unopened coordinator chat. */
+    private fun TestScope.askBUnloaded(): OwnedTalk {
+        val parts = ownedTalk(speaker = FakeSpeaker())
+        parts.link.chat = VoiceConversation(isLoaded = false, revision = 1)
+        parts.recognizer.phrases += "And now?"
+        backgroundScope.launch { parts.talk.talk() }
+        runCurrent()
+        assertEquals(listOf("And now?"), parts.link.delivered)
+        return parts
+    }
+
+    /**
+     * Round 4, R2: the chat's first loaded picture already shows B's own row and the start of
+     * its answer. That answer is this turn's, not one that was there before: the whole answer
+     * is read once the chat shows it under the same id.
+     */
+    @Test fun aFirstPictureWithThisTurnsStreamingAnswerStillReadsIt() = runTest {
+        val parts = askBUnloaded()
+        parts.link.push(VoiceConversation.of(chat(user("ub", "And now?", "m-b"), answer("rb", "The build", streaming = true), running = true), 2, "m-b"))
+        runCurrent()
+        assertTrue(parts.speaker.spoken.isEmpty(), "a fragment was read: ${parts.speaker.spoken}")
+        assertEquals(VoicePhase.Thinking, parts.talk.phase)
+        parts.link.push(VoiceConversation.of(chat(user("ub", "And now?", "m-b"), answer("rb", "The build is green.", streaming = false)), 3, "m-b"))
+        runCurrent()
+        assertEquals(listOf("The build is green."), parts.speaker.spoken, "this turn's own answer was passed over")
+        parts.speaker.finish()
+        settle(5_000)
+        assertFalse(parts.talk.isRunning)
+    }
+
+    /** R2 with the first loaded picture already showing B's finished answer: it is read at once, with no wait. */
+    @Test fun aFirstPictureWithThisTurnsFinishedAnswerReadsItAtOnce() = runTest {
+        val parts = askBUnloaded()
+        parts.link.push(VoiceConversation.of(chat(user("ub", "And now?", "m-b"), answer("rb", "The build is green.", streaming = false)), 2, "m-b"))
+        runCurrent()
+        assertEquals(listOf("The build is green."), parts.speaker.spoken, "this turn's own answer was passed over")
+        parts.speaker.finish()
+        settle(5_000)
+        assertFalse(parts.talk.isRunning, "the turn still waits in ${parts.talk.phase}")
+        assertTrue(parts.holds.holds.isEmpty())
+    }
+
+    /** R2 with a first picture from a dropped stream: the start of B's answer neither ends the turn nor is read. */
+    @Test fun aStaleFirstPictureWithThisTurnsAnswerKeepsWaiting() = runTest {
+        val parts = askBUnloaded()
+        val streaming = chat(user("ub", "And now?", "m-b"), answer("rb", "The build", streaming = true), running = true)
+        parts.link.push(VoiceConversation.of(streaming.copy(isStale = true), 2, "m-b"))
+        runCurrent()
+        settle(5_000)
+        assertTrue(parts.talk.isRunning, "the stale first picture ended the turn")
+        assertEquals(VoicePhase.Thinking, parts.talk.phase)
+        assertTrue(parts.speaker.spoken.isEmpty(), "a fragment was read: ${parts.speaker.spoken}")
+        parts.link.push(VoiceConversation.of(chat(user("ub", "And now?", "m-b"), answer("rb", "The build is green.", streaming = false)), 3, "m-b"))
+        runCurrent()
+        assertEquals(listOf("The build is green."), parts.speaker.spoken)
+        parts.talk.stop()
+        settle()
+    }
+
+    /** R2: an answer that was there before this turn's words, in the first loaded picture, is still never read. */
+    @Test fun aFirstPictureWithAnEarlierAnswerOnlyIsNotRead() = runTest {
+        val parts = askBUnloaded()
+        parts.link.push(VoiceConversation.of(chat(user("ub", "And now?", "m-b", UserMessageState.Sending)), 2, "m-b"))
+        runCurrent()
+        assertTrue(parts.speaker.spoken.isEmpty(), "an earlier answer was read: ${parts.speaker.spoken}")
+        assertEquals(VoicePhase.Thinking, parts.talk.phase)
+        parts.talk.stop()
+        settle()
+    }
+
     /**
      * The desktop's X lands just before B's own row and is answered first, then B's row is
      * echoed under the machine's id. X's answer is not read as B's; B's is.
