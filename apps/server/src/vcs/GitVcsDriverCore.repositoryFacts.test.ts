@@ -107,14 +107,26 @@ it.layer(layerTest)("GitVcsDriver repository facts", (it) => {
         assert.deepStrictEqual(again, { value: ["refs/heads/main", remote, "origin"], calls: [] });
 
         // Git refuses a worktree without a readable HEAD, so its repository's settings do not count.
-        const head = `${cwd}/.git/worktrees/linked/HEAD`;
+        const gitDir = `${cwd}/.git/worktrees/linked`;
         const fileSystem = yield* FileSystem.FileSystem;
-        const intact = yield* fileSystem.readFileString(head);
-        for (const broken of ["", "broken\n"]) {
-          yield* fileSystem.writeFileString(head, broken);
+        for (const [file, broken] of [
+          [`${gitDir}/HEAD`, ""],
+          [`${gitDir}/HEAD`, "broken\n"],
+          [`${gitDir}/HEAD`, "ref:\vrefs/heads/main\n"],
+          [`${gitDir}/commondir`, "../.. \n"],
+          [`${worktree}/.git`, `gitdir: ${gitDir} \n`],
+        ] as const) {
+          const intact = yield* fileSystem.readFileString(file);
+          yield* fileSystem.writeFileString(file, broken);
           assert.strictEqual(yield* driver.readConfigValue(worktree, "remote.origin.url"), null);
+          yield* fileSystem.writeFileString(file, intact);
         }
-        yield* fileSystem.writeFileString(head, intact);
+        const elsewhere = `${yield* makeTmpDir()}/HEAD`;
+        yield* fileSystem.rename(`${gitDir}/HEAD`, elsewhere);
+        yield* fileSystem.symlink(elsewhere, `${gitDir}/HEAD`);
+        assert.strictEqual(yield* driver.readConfigValue(worktree, "remote.origin.url"), null);
+        yield* fileSystem.remove(`${gitDir}/HEAD`);
+        yield* fileSystem.rename(elsewhere, `${gitDir}/HEAD`);
 
         // Whose folders git trusts is its own call, path by path, so it is asked every time.
         const user = process.geteuid!();

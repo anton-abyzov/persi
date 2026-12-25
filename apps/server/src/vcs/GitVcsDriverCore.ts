@@ -1079,7 +1079,10 @@ const resolveFrom = (folder: string, target: string) =>
   target.startsWith("/") ? target : `${folder}/${target}`;
 
 /** What git accepts in a `HEAD`: a branch, or a commit. */
-const GIT_HEAD = /^(?:ref:\s*refs\/|[0-9a-fA-F]{40})/u;
+const GIT_HEAD = /^(?:ref:[ \t\r\n]*refs\/|[0-9a-fA-F]{40})/u;
+
+/** A path git keeps in a file of its own ends at the line break. A space before it is a part of the name. */
+const pathInFile = (text: string) => text.replace(/[\r\n]+$/u, "");
 
 /**
  * The stamp of the config file of the repository rooted at `cwd`. Null wherever git may answer
@@ -1094,25 +1097,27 @@ const repositoryConfigStamp = async (cwd: string): Promise<FileStamp | null> => 
   if (!entry.isDirectory()) {
     const pointer = entry.isFile() ? await NodeFSP.readFile(dotGit, "utf8") : "";
     if (!pointer.startsWith("gitdir: ")) return null;
-    gitDir = resolveFrom(cwd, pointer.slice("gitdir: ".length).trimEnd());
+    gitDir = resolveFrom(cwd, pathInFile(pointer.slice("gitdir: ".length)));
   }
   const commonDir = await NodeFSP.readFile(`${gitDir}/commondir`, "utf8").then(
-    (target) => resolveFrom(gitDir, target.trimEnd()),
+    (target) => resolveFrom(gitDir, pathInFile(target)),
     (cause: NodeJS.ErrnoException) => {
       if (cause.code === "ENOENT") return gitDir;
       throw cause;
     },
   );
-  const [stamp, worktreeSettings, head, folder, gitFolder] = await Promise.all([
+  const [stamp, worktreeSettings, headEntry, head, folder, gitFolder] = await Promise.all([
     fileStamp(`${commonDir}/config`),
     fileStamp(`${gitDir}/config.worktree`),
+    NodeFSP.lstat(`${gitDir}/HEAD`),
     NodeFSP.readFile(`${gitDir}/HEAD`, "utf8"),
     NodeFSP.stat(cwd),
-    NodeFSP.lstat(gitDir),
+    NodeFSP.stat(gitDir),
   ]);
   const user = process.geteuid?.();
   const ownedByUser = [entry, folder, gitFolder].every(({ uid }) => uid === user);
-  return ownedByUser && worktreeSettings === null && GIT_HEAD.test(head) ? stamp : null;
+  const usableHead = headEntry.isFile() && GIT_HEAD.test(head);
+  return ownedByUser && worktreeSettings === null && usableHead ? stamp : null;
 };
 
 const GIT_CONFIG_LIST_ARGS = ["config", "--list", "--show-scope", "--show-origin", "-z"];
@@ -1228,6 +1233,7 @@ export const makeGitConfigReader = Effect.fn("makeGitConfigReader")(function* (
     Effect.map(([system, global, list]) => {
       // Exit 1 says there is none. Git before 2.42 does not know these names.
       if (system.exitCode > 1 || global.exitCode > 1 || list.exitCode !== 0) return null;
+      if (list.stdoutTruncated) return null;
       const named = `${system.stdout}\n${global.stdout}`.split("\n").filter(Boolean);
       // Apple's git reads one more file, which only shows up here.
       const listed = parseGitConfigList(list.stdout)
