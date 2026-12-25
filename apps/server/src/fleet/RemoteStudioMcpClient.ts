@@ -55,6 +55,8 @@ export const REMOTE_TOOL_ALLOWLIST = [
   "studio_project_clone",
   "studio_project_create",
   "studio_project_link_accept",
+  // Linking a copy that has history: its note names are compared first, read only.
+  "studio_project_memory_list",
   // A project with no Git remote: its folder is copied there, step by step.
   "studio_folder_copy_receive",
   "studio_thread_launch",

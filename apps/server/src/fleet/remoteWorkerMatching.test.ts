@@ -434,6 +434,10 @@ describe("unlinkedRemoteCopies", () => {
       local,
       remote: [
         copy("same"),
+        {
+          ...copy("other-case"),
+          repositoryIdentity: identity("GitHub.com/Acme/App", "/home/b/code/app"),
+        } as unknown as Project,
         copy("archived", { archived: true }),
         copy("check", { origin: "automated" }),
         copy("personal", { kind: "personal" }),
@@ -455,7 +459,7 @@ describe("unlinkedRemoteCopies", () => {
         }),
       ],
     });
-    expect(found.map((entry) => entry.id)).toEqual(["same"]);
+    expect(found.map((entry) => entry.id)).toEqual(["same", "other-case"]);
   });
 
   it("finds nothing for a project without a known place in its repository", () => {

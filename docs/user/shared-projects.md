@@ -5,8 +5,9 @@ name, one coordinator and one list of threads. Each machine keeps its own
 folder, provider sign-ins and files. Nothing is copied between machines except
 what the steps below say.
 
-Two projects that point at the same repository are not shared just because
-they match. You link them yourself, once, from either machine.
+Adding a project to another machine links the new copy for you. Two projects that
+were added on their own are not shared just because they point at the same
+repository. You link them once, from either machine, or ask an agent to.
 
 ## Roles
 
@@ -22,6 +23,26 @@ hover its row to see each machine and what its copy does, for example
 
 **Settings > Projects > Project > Machines** lists every copy with its machine, folder and
 role.
+
+## Add a project to another machine
+
+Adding a project to another machine links the copy there by default, whether you
+do it in the app or an agent does it for you. The project stays one row in the
+sidebar.
+
+**When the copy already has threads.** An agent links it only when you ask it to.
+It then calls `studio_project_add_to_machine` with `linkExisting` set to that
+copy's project id. If both copies have a note with the same name, the agent stops
+and changes nothing. Use **Link…** in the app instead, where you choose what to
+keep for each note. Routines on a copy an agent links keep running on their own
+machine.
+
+**To keep a project separate.** Tell the agent, which passes `separate: true`.
+In the sidebar, choose **Not the same project** on the row's menu to stop the
+offer to link.
+
+**When every copy is on other machines.** The sidebar still offers **Link**. The
+copies join the one that changed most recently.
 
 ## Link two copies
 
