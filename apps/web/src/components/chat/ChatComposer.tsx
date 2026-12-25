@@ -4058,11 +4058,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   // Sync refs back to parent
   // ------------------------------------------------------------------
   // Also when the draft changes to another one holding the same text: the ref may be
-  // ahead of the prompt by what was typed since the last render.
-  useEffect(() => {
+  // ahead of the prompt by what was typed since the last render. Set as the render
+  // commits: a key typed after that puts its text in the ref, and an effect running
+  // later would put this render's older prompt back over it.
+  useLayoutEffect(() => {
     promptRef.current = prompt;
-    setComposerCursor((existing) => clampCollapsedComposerCursor(prompt, existing));
   }, [prompt, promptRef, composerDraftTargetKey]);
+  useEffect(() => {
+    setComposerCursor((existing) => clampCollapsedComposerCursor(prompt, existing));
+  }, [prompt, composerDraftTargetKey]);
 
   useEffect(() => {
     if (composerSubmissionError === null) return;

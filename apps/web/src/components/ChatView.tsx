@@ -12727,6 +12727,8 @@ export default function ChatView(props: ChatViewProps) {
       if (draft?.prompt !== expected || promptRef.current !== expected) return;
       forkInFlight.current = true;
       void onForkFromRun(forkTarget, (outcome) => {
+        // The fork answered: a key typed while it ran is an edit, and the draft keeps it.
+        flushComposerTyping();
         const action = forkDraftAction(outcome, {
           draft,
           currentDraft: useComposerDraftStore.getState().getComposerDraft(composerDraftTarget),
@@ -13174,6 +13176,9 @@ export default function ChatView(props: ChatViewProps) {
     sendOptions?: { readonly skipClaudeShip?: boolean },
   ) => {
     e?.preventDefault();
+    // A send that no key or click started (a resend, a held send) may find the last
+    // typed characters still with the editor: the draft read below must hold them.
+    flushComposerTyping();
     // `/away`, `/back`, `$away` and `$back` act on the machine, not a thread: they open Hand off
     // (or Bring back) from any draft, before a project check or thread creation.
     const awayCommand =
@@ -14255,12 +14260,17 @@ export default function ChatView(props: ChatViewProps) {
             .getState()
             .getComposerDraft(composerDraftTarget);
           const submittedSelections = multipleModelSelectionsRef.current;
-          canRestoreDraft = () =>
-            currentRouteThreadKeyRef.current === routeThreadKey &&
-            composerSendGenerationRef.current === sendGeneration &&
-            useComposerDraftStore.getState().getComposerDraft(composerDraftTarget) ===
-              clearedDraftSnapshot &&
-            multipleModelSelectionsRef.current === submittedSelections;
+          canRestoreDraft = () => {
+            // A start fails on its own time: a key typed since the clear is a newer draft.
+            flushComposerTyping();
+            return (
+              currentRouteThreadKeyRef.current === routeThreadKey &&
+              composerSendGenerationRef.current === sendGeneration &&
+              useComposerDraftStore.getState().getComposerDraft(composerDraftTarget) ===
+                clearedDraftSnapshot &&
+              multipleModelSelectionsRef.current === submittedSelections
+            );
+          };
           setThreadError(threadIdForSend, null);
           clearThreadAnswerProblem(threadIdForSend);
           const starts = Promise.all(
@@ -15380,6 +15390,8 @@ export default function ChatView(props: ChatViewProps) {
       });
       return;
     }
+    // The reply was read from the draft with every typed key in it; so is this.
+    flushComposerTyping();
     const store = useComposerDraftStore.getState();
     const sentDraft = store.getComposerDraft(composerDraftTarget);
     const clearSentDraft = () => {
@@ -15916,6 +15928,8 @@ export default function ChatView(props: ChatViewProps) {
     if (step === "send") {
       const held = heldSend;
       void onSendRef.current(undefined, held.dispatchMode, held.submissionIntent).then(() => {
+        // A key typed while the send ran is an edit: the draft compared below holds it.
+        flushComposerTyping();
         // A held send never ends without a word, whatever `onSend` decided.
         if (
           heldSendWentNowhere({

@@ -494,7 +494,9 @@ export async function durableThreadDraftSentElsewhere(
   target: ComposerThreadTarget,
 ): Promise<"send" | "sent-elsewhere" | "edited"> {
   const storeKey = composerTargetKey(target);
-  const state = useComposerDraftStore.getState();
+  // Typing the editor still holds came before this check: it is part of what is sent,
+  // not an edit made while the host answered.
+  const state = settledComposerDraftStore();
   const before = state.draftsByThreadKey[storeKey];
   const durable = durableTargetForStoreKey(
     storeKey,

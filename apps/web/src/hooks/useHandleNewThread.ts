@@ -21,6 +21,7 @@ import {
   type DraftThreadState,
   useComposerDraftStore,
 } from "../composerDraftStore";
+import { flushComposerTyping } from "../composerTypingRelease";
 import { newDraftId, newThreadId } from "../lib/utils";
 import {
   deriveLogicalProjectKeyFromSettings,
@@ -104,6 +105,9 @@ export function useNewThreadHandler() {
       // prepared checkout, a task to write — addresses that one rather than looking the project
       // up again and finding whichever draft it happens to hold.
     ): Promise<{ draftId: DraftId; threadId: ThreadId } | null> => {
+      // Some callers get here after an await, not from a key or a click: a draft the
+      // person has just begun typing in must not look empty and be reused.
+      flushComposerTyping();
       const projects = readProjects();
       // Read when a chat is opened: provider checks must not render every caller.
       const environmentServerConfigs = appAtomRegistry.get(environmentServerConfigsAtom);

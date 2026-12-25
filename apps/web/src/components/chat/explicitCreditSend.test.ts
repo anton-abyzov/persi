@@ -477,6 +477,7 @@ describe("actual callback integration", () => {
       route = vi.fn(),
       prompt = { current: "Keep this project draft" };
     const callback = executable(viewSource, declaration(viewSource, "onSend").initializer, {
+      flushComposerTyping: vi.fn(),
       projectDraftSendGuard: { preventSend: () => false },
       usageLimitsOffered: false,
       appCommandsOffered: false,
