@@ -206,6 +206,7 @@ describe("who owns a worktree no chat pass decides", () => {
       );
       yield* f.sweep;
       const forOneFolder = f.seen.statements;
+      expect(forOneFolder).toBeGreaterThan(0);
       expect(yield* f.fs.exists(owned)).toBe(true);
 
       // A `.git` file makes a candidate; with an owner no Git command runs in it.
