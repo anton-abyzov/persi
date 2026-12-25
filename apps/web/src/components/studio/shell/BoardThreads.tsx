@@ -18,7 +18,7 @@ import {
 } from "@specweave-studio/client-runtime/state/projectAttention";
 import type { EnvironmentThreadShell } from "@specweave-studio/client-runtime/state/shell";
 import {
-  buildThreadDependencyGraph,
+  createThreadDependencyGraph,
   classifyCanonicalThreadStatus,
   type CanonicalThreadState,
 } from "@specweave-studio/client-runtime/state/thread-status-engine";
@@ -284,16 +284,17 @@ export function useBoardThreads(input: {
   const nickname = useMachineNicknames();
   const identity = useMachineIdentities();
   const delegationMap = useMemo(() => delegation?.(now), [delegation, now]);
+  const [dependencyGraph] = useState(createThreadDependencyGraph);
   const dependencies = useMemo(
     () =>
-      buildThreadDependencyGraph({
+      dependencyGraph({
         roots: threads,
         shells: allShells ?? threads,
         coordinatorIds,
         unreachable,
         nowMs: now,
       }),
-    [threads, allShells, coordinatorIds, unreachable, now],
+    [dependencyGraph, threads, allShells, coordinatorIds, unreachable, now],
   );
   const joined = useMemo(() => {
     const labels = new Map<string, string>();

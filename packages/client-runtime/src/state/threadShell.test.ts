@@ -201,7 +201,7 @@ describe("v2 thread shell lists", () => {
     }
   });
 
-  it("preserves project memberships on updates and keeps the same thread separate per environment", () => {
+  it("keeps a project's list on updates elsewhere and the same thread separate per environment", () => {
     const harness = makeHarness([environmentId, remoteEnvironmentId]);
     const otherThread = {
       ...v2ThreadShell,
@@ -210,14 +210,12 @@ describe("v2 thread shell lists", () => {
     };
     const snapshot = { ...v2ShellSnapshot, threads: [v2ThreadShell, otherThread] };
     harness.registry.set(harness.snapshotAtom(environmentId), snapshot);
-    const membershipAtom = harness.threads.environmentThreadRefsByProjectAtom(environmentId);
     const listAtom = harness.threads.threadShellsForProjectRefsAtom([
       { environmentId: remoteEnvironmentId, projectId: v2ThreadShell.projectId },
       { environmentId, projectId: v2ThreadShell.projectId },
     ]);
     const disposeList = harness.registry.mount(listAtom);
     try {
-      const membership = harness.registry.get(membershipAtom);
       const before = harness.registry.get(listAtom);
       expect(before).toHaveLength(2);
       expect(before[0]).not.toBe(before[1]);
@@ -230,7 +228,6 @@ describe("v2 thread shell lists", () => {
         ...snapshot,
         threads: [v2ThreadShell, { ...otherThread, title: "Changed elsewhere" }],
       });
-      expect(harness.registry.get(membershipAtom)).toBe(membership);
       expect(harness.registry.get(listAtom)).toBe(before);
 
       harness.registry.set(harness.snapshotAtom(environmentId), {

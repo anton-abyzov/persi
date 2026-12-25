@@ -25,6 +25,7 @@ import {
   threadDependencyWait,
   type AttentionRoot,
 } from "./projectAttention.ts";
+import { createThreadAnswers, isShownInsideParent, threadKeyOf } from "./threadAnswers.ts";
 import { threadLostWork, type ThreadDelegationState } from "./threadDelegation.ts";
 import {
   detectOomFailure,
@@ -37,7 +38,7 @@ import {
   isThreadPaused,
   type LifecycleSummaryEvaluation,
 } from "./threadLifecycleStatus.ts";
-import { hasOwnDependencySource, parentKeyOf, threadKeyOf } from "./threadStatusCache.ts";
+import { hasOwnDependencySource } from "./threadStatusCache.ts";
 
 export {
   detectOomFailure,
@@ -889,17 +890,6 @@ function dependencyTargetDetail(
   return null;
 }
 
-function defaultIsSubagent(
-  shell: EnvironmentThreadShell,
-  coordinatorIds: ReadonlySet<string>,
-): boolean {
-  const parent = shell.lineage?.parentThreadId ?? null;
-  if (parent === null) return false;
-  if (shell.source?.purpose === "advisor") return true;
-  if (shell.lineage?.relationshipToParent !== "subagent") return false;
-  return !parent.startsWith("project-coordinator:") && !coordinatorIds.has(parent);
-}
-
 const EMPTY_COORDINATORS: ReadonlySet<string> = new Set();
 
 export const EMPTY_DEPENDENCY_SUMMARY: ThreadDependencySummary = Object.freeze({
@@ -910,6 +900,25 @@ export const EMPTY_DEPENDENCY_SUMMARY: ThreadDependencySummary = Object.freeze({
   summaryLabel: null,
 });
 
+export interface ThreadDependencyGraphInput {
+  readonly roots: readonly EnvironmentThreadShell[];
+  readonly shells: readonly EnvironmentThreadShell[];
+  readonly coordinatorIds?: ReadonlySet<string> | undefined;
+  readonly unreachable?: ReadonlySet<string> | undefined;
+  readonly nowMs: number;
+}
+
+const sameNode = (left: ThreadDependencyNode, right: ThreadDependencyNode) =>
+  (Object.keys(left) as (keyof ThreadDependencyNode)[]).every((key) => left[key] === right[key]);
+/** Everything else in a summary is read from its nodes. */
+const sameSummary = (left: ThreadDependencySummary, right: ThreadDependencySummary) =>
+  left === right ||
+  (left.nodes.length === right.nodes.length &&
+    left.nodes.every((node, index) => sameNode(node, right.nodes[index]!)));
+
+const settledTimestamp = (t: EnvironmentThreadShell) =>
+  t.latestRun?.completedAt ?? t.settledAt ?? t.archivedAt ?? null;
+
 /**
  * Builds a cycle-safe multi-hop dependency graph for each listed root thread
  * across all loaded shells:
@@ -918,58 +927,22 @@ export const EMPTY_DEPENDENCY_SUMMARY: ThreadDependencySummary = Object.freeze({
  * - thread -> pending workflows & background tasks
  * - thread -> active watched pull requests
  * - thread -> explicit reported waits (CI, review, merge)
+ *
+ * A list that asks on every update keeps one of these: it works out again only
+ * the graphs that read a thread the update replaced.
  */
-export function buildThreadDependencyGraph(input: {
-  readonly roots: readonly EnvironmentThreadShell[];
-  readonly shells: readonly EnvironmentThreadShell[];
-  readonly coordinatorIds?: ReadonlySet<string> | undefined;
-  readonly unreachable?: ReadonlySet<string> | undefined;
-  readonly nowMs: number;
-}): Map<string, ThreadDependencySummary> {
-  const coordinatorIds = input.coordinatorIds ?? EMPTY_COORDINATORS;
-  const childrenByParent = new Map<string, EnvironmentThreadShell[]>();
-  for (const shell of input.shells) {
-    if (shell.deletedAt !== null || !defaultIsSubagent(shell, coordinatorIds)) continue;
-    const pKey = parentKeyOf(shell);
-    const list = childrenByParent.get(pKey);
-    if (list) list.push(shell);
-    else childrenByParent.set(pKey, [shell]);
-  }
-
-  // Few threads wait on a peer, so the shells are indexed only once one does.
-  let byEnvAndId: Map<string, EnvironmentThreadShell> | null = null;
-  const byIdUnique = new Map<string, EnvironmentThreadShell | null>();
-  const resolvePeerShell = (
-    from: EnvironmentThreadShell,
-    waitThreadId: string,
-  ): EnvironmentThreadShell | undefined => {
-    if (byEnvAndId === null) {
-      byEnvAndId = new Map();
-      for (const shell of input.shells) {
-        if (shell.deletedAt !== null) continue;
-        byEnvAndId.set(threadKeyOf(shell), shell);
-        byIdUnique.set(shell.id, byIdUnique.has(shell.id) ? null : shell);
-      }
-    }
-    const sameEnv = byEnvAndId.get(shellKey(from.environmentId, waitThreadId));
-    return sameEnv ?? byIdUnique.get(waitThreadId) ?? undefined;
-  };
-  const settledTimestamp = (t: EnvironmentThreadShell) =>
-    t.latestRun?.completedAt ?? t.settledAt ?? t.archivedAt ?? null;
-  const targetDetail = (t: EnvironmentThreadShell, s: DependencyNodeStatus) =>
-    dependencyTargetDetail(t, s, input.unreachable, input.nowMs);
-
-  const result = new Map<string, ThreadDependencySummary>();
-
-  for (const root of input.roots) {
+export function createThreadDependencyGraph() {
+  const graph = createThreadAnswers<ThreadDependencySummary>((root, around, input) => {
+    const { coordinatorIds } = input;
+    const { childrenOf, peerOf: resolvePeerShell } = around;
+    const targetDetail = (t: EnvironmentThreadShell, s: DependencyNodeStatus) =>
+      dependencyTargetDetail(t, s, input.unreachable, input.nowMs);
     const rootKey = threadKeyOf(root);
     if (
       input.unreachable?.has(root.environmentId) ||
-      (!childrenByParent.has(rootKey) && !hasOwnDependencySource(root))
-    ) {
-      result.set(rootKey, EMPTY_DEPENDENCY_SUMMARY);
-      continue;
-    }
+      (childrenOf(rootKey).length === 0 && !hasOwnDependencySource(root))
+    )
+      return EMPTY_DEPENDENCY_SUMMARY;
 
     const nodes: ThreadDependencyNode[] = [];
     const visitedThreads = new Set<string>([rootKey]);
@@ -1021,8 +994,7 @@ export function buildThreadDependencyGraph(input: {
       }
 
       // 2. Direct nested subagents on the same environment
-      const children = childrenByParent.get(currentKey) ?? [];
-      for (const child of children) {
+      for (const child of childrenOf(currentKey)) {
         representedChildIds.add(child.id);
         const childKey = threadKeyOf(child);
         if (visitedThreads.has(childKey)) continue;
@@ -1333,10 +1305,7 @@ export function buildThreadDependencyGraph(input: {
 
     walk(root, rootKey, 1);
 
-    if (nodes.length === 0) {
-      result.set(rootKey, EMPTY_DEPENDENCY_SUMMARY);
-      continue;
-    }
+    if (nodes.length === 0) return EMPTY_DEPENDENCY_SUMMARY;
 
     // Promote intermediate nodes whose descendants are still active so
     // multi-hop chains (Root -> Worker B -> Subagent C) preserve every hop.
@@ -1374,17 +1343,27 @@ export function buildThreadDependencyGraph(input: {
     const primaryChain = buildPrimaryChain(activeNodes, normalizedNodes, rootKey);
     const summaryLabel = formatDependencySummary(activeNodes, primaryChain);
 
-    result.set(rootKey, {
+    return {
       nodes: normalizedNodes,
       activeNodes,
       primaryChain,
       activeCount: activeNodes.length,
       summaryLabel,
+    };
+  }, sameSummary);
+  return ({ roots, shells, coordinatorIds, unreachable, nowMs }: ThreadDependencyGraphInput) =>
+    graph({
+      threads: roots,
+      shells,
+      coordinatorIds: coordinatorIds ?? EMPTY_COORDINATORS,
+      unreachable,
+      nowMs,
     });
-  }
-
-  return result;
 }
+
+/** One graph from scratch (createThreadDependencyGraph). */
+export const buildThreadDependencyGraph = (input: ThreadDependencyGraphInput) =>
+  createThreadDependencyGraph()(input);
 
 /**
  * Picks the deepest active chain starting from `rootKey` so rows can render
@@ -1464,7 +1443,7 @@ export function activeDelegatedParentKeys(
   }
   const activeParents = new Set<string>();
   for (const shell of shells) {
-    if (shell.deletedAt !== null || !defaultIsSubagent(shell, coordinatorIds)) continue;
+    if (shell.deletedAt !== null || !isShownInsideParent(shell, coordinatorIds)) continue;
     const parentId = shell.lineage.parentThreadId;
     if (!parentId) continue;
     const parent = byKey.get(shellKey(shell.environmentId, parentId));
@@ -1485,7 +1464,7 @@ export function activeDelegatedParentKeys(
       visited.add(pKey);
       activeParents.add(pKey);
       const ancestor = byKey.get(pKey);
-      if (!ancestor || !defaultIsSubagent(ancestor, coordinatorIds)) break;
+      if (!ancestor || !isShownInsideParent(ancestor, coordinatorIds)) break;
       cursorParentId = ancestor.lineage.parentThreadId ?? null;
       hops += 1;
     }
@@ -1493,9 +1472,10 @@ export function activeDelegatedParentKeys(
   return activeParents;
 }
 
+export { threadKeyOf } from "./threadAnswers.ts";
 export {
   createThreadStatusCache,
-  threadKeyOf,
+  sameDelegation,
   type CachedThreadStatusInput,
 } from "./threadStatusCache.ts";
 export {

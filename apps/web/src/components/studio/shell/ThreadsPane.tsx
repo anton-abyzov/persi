@@ -6,7 +6,7 @@ import type { DesignSummary, EnvironmentId, ThreadId } from "@specweave-studio/c
 import type { StudioFleetRemoteWorker } from "@specweave-studio/contracts/studioFleet";
 import type { EnvironmentThreadShell } from "@specweave-studio/client-runtime/state/shell";
 import {
-  buildThreadDependencyGraph,
+  createThreadDependencyGraph,
   resolveIdleReason,
   threadKeyOf,
   type CanonicalThreadStatus,
@@ -605,17 +605,26 @@ export function ThreadsPane(props: {
   if (unplannedOnly && unplannedAnswered && unplannedCount === 0) setUnplannedOnly(false);
   const showUnplannedOnly = unplannedOnly && unplannedCount > 0;
   // Multi-hop dependency graph (peer waits, subagents, workflows, PR watches, background tasks).
+  const [dependencyGraph] = useState(createThreadDependencyGraph);
   const dependencies = useMemo(
     () =>
       props.dependencies ??
-      buildThreadDependencyGraph({
+      dependencyGraph({
         roots: allThreads,
         shells: props.allShells ?? allThreads,
         coordinatorIds: props.coordinatorIds,
         unreachable,
         nowMs: now,
       }),
-    [props.dependencies, allThreads, props.allShells, props.coordinatorIds, unreachable, now],
+    [
+      dependencyGraph,
+      props.dependencies,
+      allThreads,
+      props.allShells,
+      props.coordinatorIds,
+      unreachable,
+      now,
+    ],
   );
   // The status a thread is listed under. Asked per thread where it is shown: only the
   // timeline shows every thread at once.

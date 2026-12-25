@@ -18,6 +18,7 @@ import {
 } from "@specweave-studio/shared/projectAttention";
 import { presentThreadShell, threadRunHealth } from "@specweave-studio/client-runtime/state/models";
 import { liveShellThreads } from "@specweave-studio/client-runtime/state/shell";
+import { replacedPlaces } from "@specweave-studio/client-runtime/state/thread-answers";
 import { useAtomValue } from "@effect/atom-react";
 import {
   isProviderNativeSubagentThread,
@@ -308,7 +309,27 @@ interface NotificationState {
   readonly completion: number | null;
   /** The run that went quiet for longer than its work explains, once per run. */
   readonly stalled: string | null;
+  /** Its run is open, so it can go quiet with time alone. */
+  readonly atWork: boolean;
 }
+
+/** What one pass over a machine's threads leaves for the next; threads by their place. */
+interface AlertPass {
+  readonly threads: readonly OrchestrationV2ThreadShell[];
+  readonly minute: number;
+  /** The coordinators every thread was last judged by. */
+  readonly coordinatorIds: ReadonlyMap<ProjectId, string>;
+  /** Threads with something to raise or a question whose lead may settle it. */
+  readonly raising: Set<number>;
+  readonly atWork: Set<number>;
+  /** Where each thread stands, once one was looked up. */
+  readonly places: ReadonlyMap<string, number> | undefined;
+}
+
+const sameCoordinators = (
+  left: ReadonlyMap<ProjectId, string>,
+  right: ReadonlyMap<ProjectId, string>,
+) => left.size === right.size && [...left].every(([project, id]) => right.get(project) === id);
 
 function EnvironmentNotifications({
   environmentId,
@@ -410,6 +431,7 @@ function EnvironmentNotifications({
   const peekedSubagentId =
     openPeek?.environmentId === environmentId ? openPeek.subagentThreadId : null;
   const previous = useRef(new Map<ThreadId, NotificationState>());
+  const lastPass = useRef<AlertPass | null>(null);
   // The person is looking at the thread (or its host) now, so its question needs no card.
   // A host's pane lists its waiting subagents, so their toasts close with it.
   useEffect(() => {
@@ -444,6 +466,7 @@ function EnvironmentNotifications({
   useEffect(() => {
     if (previousConnection.current !== connected) {
       previous.current.clear();
+      lastPass.current = null;
       nativeRefusals.current.clear();
       previousConnection.current = connected;
     }
@@ -452,25 +475,52 @@ function EnvironmentNotifications({
       // Keep the baseline during a disconnect so missed transitions are observed on reconnect.
       return;
     }
+    // An update replaces the threads it changed where they stand. Then only those are looked
+    // at, the ones with something to raise and, on a new minute, the ones at work. Every
+    // thread is when one came, went or moved, or when a coordinator was named by the minute.
+    const last = lastPass.current;
+    const newMinute = last?.minute !== nowMinute;
+    const newCoordinators =
+      last !== null && newMinute && !sameCoordinators(last.coordinatorIds, coordinatorIds.current);
+    const replaced =
+      last === null || newCoordinators ? null : replacedPlaces(last.threads, threads);
+    const kept = replaced === null ? null : last;
+    const due =
+      replaced === null || kept === null
+        ? null
+        : [...new Set([...replaced, ...kept.raising, ...(newMinute ? kept.atWork : [])])].toSorted(
+            (left, right) => left - right,
+          );
+    const raising = kept?.raising ?? new Set<number>();
+    const atWork = kept?.atWork ?? new Set<number>();
+    /** The threads looked at in this pass that can still raise something. */
     const next = new Map<ThreadId, NotificationState>();
+    const keep = (place: number, state: NotificationState) => {
+      next.set(state.raw.id, state);
+      if (state.actions.length > 0 || state.raw.pendingRuntimeRequest !== null) raising.add(place);
+      if (state.atWork) atWork.add(place);
+    };
     // Made when a changed thread asks for another one: most updates look nobody up.
-    let byId: ReadonlyMap<string, (typeof threads)[number]> | undefined;
+    let places = kept?.places;
     const threadById = (id: string) =>
-      (byId ??= new Map(threads.map((rawThread) => [rawThread.id, rawThread]))).get(id);
+      threads[(places ??= new Map(threads.map(({ id }, place) => [id, place]))).get(id) ?? -1];
     const trackBaselineAbsence = hasTrackedNotificationEpisodes();
     const endedEpisodes: Array<{ readonly scope: string; readonly revision: string }> = [];
-    for (const rawThread of threads) {
+    for (const place of due ?? threads.keys()) {
+      const rawThread = threads[place]!;
+      raising.delete(place);
+      atWork.delete(place);
       const prior = previous.current.get(rawThread.id);
       // Navigation may retry a request suppressed while its thread was on screen.
       // Quiet, unchanged shells have no actions to retry. Recheck on the minute
       // for stalls, and always reconsider a question when its lead may have changed.
       if (
         prior?.raw === rawThread &&
-        prior.observedMinute === nowMinute &&
+        (prior.observedMinute === nowMinute || !(prior.atWork || newCoordinators)) &&
         prior.actions.length === 0 &&
         rawThread.pendingRuntimeRequest === null
       ) {
-        next.set(rawThread.id, prior);
+        keep(place, prior);
         continue;
       }
       // A provider's own subagents are part of their parent's turn. A worker a
@@ -564,7 +614,7 @@ function EnvironmentNotifications({
             ? prior.stalled
             : null
         : null;
-      next.set(thread.id, {
+      keep(place, {
         raw: rawThread,
         observedMinute: nowMinute,
         alertTag,
@@ -572,6 +622,7 @@ function EnvironmentNotifications({
         actions,
         completion,
         stalled,
+        atWork: health !== null,
       });
       if (prior?.attention && prior.attention !== attention) onWithdraw(prior.alertTag, null);
       const priorAlertTag = prior?.alertTag ?? alertTag;
@@ -1066,8 +1117,11 @@ function EnvironmentNotifications({
     if (endedEpisodes.length > 0) {
       void endNotificationEpisodesBatch(endedEpisodes);
     }
-    for (const [id, priorState] of previous.current) {
-      if (next.has(id)) continue;
+    const known = previous.current;
+    for (const id of due === null ? [...known.keys()] : due.map((place) => threads[place]!.id)) {
+      const priorState = known.get(id);
+      if (priorState === undefined || next.has(id)) continue;
+      known.delete(id);
       if (priorState.alertTag === `${environmentId}:${id}`) {
         onWithdraw(priorState.alertTag);
       } else {
@@ -1078,7 +1132,17 @@ function EnvironmentNotifications({
         }
       }
     }
-    previous.current = next;
+    if (due === null) previous.current = next;
+    else for (const [id, state] of next) known.set(id, state);
+    lastPass.current = {
+      threads,
+      minute: nowMinute,
+      coordinatorIds:
+        last === null || newCoordinators ? new Map(coordinatorIds.current) : last.coordinatorIds,
+      raising,
+      atWork,
+      places,
+    };
     // From here on this window knows what is new, so the desktop shell may
     // pick it to raise alerts. Until then a window that is ready keeps them.
     isNotificationOwner();
