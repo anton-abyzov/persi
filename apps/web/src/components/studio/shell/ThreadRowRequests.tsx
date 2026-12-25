@@ -1,27 +1,22 @@
-import type { ProjectAttention } from "@specweave-studio/client-runtime/state/projectAttention";
-import type { EnvironmentThreadShell } from "@specweave-studio/client-runtime/state/shell";
 import type { EnvironmentId, ThreadId } from "@specweave-studio/contracts";
-import type { AttentionReason } from "@specweave-studio/shared/projectAttention";
+import type { AttentionReason, ProjectAction } from "@specweave-studio/shared/projectAttention";
 
-import { attentionActionWord, attentionRootOf } from "../../../studio/shellModel";
+import { attentionActionWord } from "../../../studio/shellModel";
 
 /** Under a thread's row: what its subagents ask the person, each opening where it is answered. */
 export function ThreadRowRequests(props: {
-  attention: ProjectAttention | undefined;
-  thread: EnvironmentThreadShell;
+  requests: readonly ProjectAction[];
   onOpen: (id: ThreadId, environmentId: EnvironmentId, reason: AttentionReason) => void;
 }) {
-  const { thread } = props;
-  const root = attentionRootOf(props.attention, thread);
-  const children = root?.actions.filter((action) => action.threadId !== thread.id) ?? [];
-  if (!children.length) return null;
+  const { requests } = props;
+  if (!requests.length) return null;
   return (
     <details className="w-full px-4 pb-2 text-xs" data-attention-requests>
       <summary className="cursor-pointer">
-        {children.length} {children.length === 1 ? "request" : "requests"} from subagents
+        {requests.length} {requests.length === 1 ? "request" : "requests"} from subagents
       </summary>
       <ul>
-        {children.map((request) => (
+        {requests.map((request) => (
           <li key={request.key}>
             <button
               type="button"

@@ -5,6 +5,7 @@ import {
   createEnvironmentPresentationAtoms,
   createEnvironmentSummaryAtoms,
   type EnvironmentFacts,
+  type ServerConfigFacts,
 } from "@specweave-studio/client-runtime/state/presentation";
 import type { EnvironmentId } from "@specweave-studio/contracts";
 import { Atom } from "effect/reactivity";
@@ -72,4 +73,11 @@ export function useEnvironmentPresentation(
     isReady: catalog.isReady,
     presentation,
   };
+}
+
+/** One machine's config without its provider status (`WithoutProviders`). */
+export function useServerConfigFacts(
+  environmentId: EnvironmentId | null,
+): ServerConfigFacts | null {
+  return useAtomValue(environmentFacts.configFactsAtom(environmentId));
 }

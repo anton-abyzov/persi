@@ -150,9 +150,10 @@ export function createEnvironmentFactsAtoms(input: {
   ) => Atom.Atom<EnvironmentPresentation | null>;
   readonly serverConfigValueAtom: (environmentId: EnvironmentId) => Atom.Atom<ServerConfig | null>;
 }) {
-  const configFactsAtom = Atom.family((environmentId: EnvironmentId) =>
+  const configFactsAtom = Atom.family((environmentId: EnvironmentId | null) =>
     Atom.make((get): ServerConfigFacts | null => {
-      const config = get(input.serverConfigValueAtom(environmentId));
+      const config =
+        environmentId === null ? null : get(input.serverConfigValueAtom(environmentId));
       if (config === null) return null;
       const { providers: _providers, usageLimitSources: _usageLimitSources, ...facts } = config;
       return facts;
@@ -198,7 +199,7 @@ export function createEnvironmentFactsAtoms(input: {
     Atom.withEquality<ReadonlyMap<EnvironmentId, ServerConfigFacts>>(mapsEqual),
     Atom.withLabel("environment-config-facts-by-id"),
   );
-  return { factsAtom, factsByIdAtom, configFactsByIdAtom };
+  return { configFactsAtom, factsAtom, factsByIdAtom, configFactsByIdAtom };
 }
 
 export interface EnvironmentConnectionSummary {

@@ -3,7 +3,6 @@ import {
   AuthFilesystemReadScope,
   AuthOrchestrationOperateScope,
 } from "@specweave-studio/contracts";
-import { useAtomValue } from "@effect/atom-react";
 import {
   COMPOSER_CONTEXT_CLIPBOARD_MIME,
   encodeComposerContextClipboardHtml,
@@ -240,7 +239,7 @@ import { useRightPanelStore } from "../rightPanelStore";
 import { openFileInFront, stepOutOfViewerOverlay, viewerOverlayInFront } from "~/lib/openInFront";
 import { InViewerOverlay, type ViewerFileTarget } from "~/viewerOverlayStore";
 import { readThreadShell, useProjects } from "../state/entities";
-import { serverEnvironment } from "../state/server";
+import { useServerConfigFacts } from "../state/presentation";
 import { shellEnvironment } from "../state/shell";
 import { assetEnvironment } from "../state/assets";
 import { readEnvironmentScope, usePreparedConnection, useEnvironmentScope } from "../state/session";
@@ -2821,7 +2820,7 @@ function useChatMarkdownState({
     },
     [createAssetUrl, cwd, environmentId, expandMedia, preparedConnection, threadRef],
   );
-  const serverConfig = useAtomValue(serverEnvironment.configValueAtom(environmentId));
+  const serverConfig = useServerConfigFacts(environmentId);
   const projects = useProjects();
   const availableEditors = serverConfig?.availableEditors ?? [];
   const [preferredEditor] = usePreferredEditor(availableEditors);

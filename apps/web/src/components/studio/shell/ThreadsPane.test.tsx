@@ -33,11 +33,12 @@ vi.mock("../../handoff/HandoffBadge", () => ({
   HandoffRowAction: () => null,
   HandoffRowBadge: () => null,
 }));
+const drawnBadge = vi.hoisted(() => vi.fn((_props: { readonly thread: unknown }) => null));
 vi.mock("./ModelBadge", () => ({
   ModelBadgeMark: (props: { instanceId: string; provider: string }) => (
     <span data-agent-mark={props.provider} data-instance={props.instanceId} />
   ),
-  ThreadModelBadge: () => null,
+  ThreadModelBadge: drawnBadge,
   useProviderEntriesByEnvironment: () => new Map(),
 }));
 
@@ -662,6 +663,23 @@ describe("a held queue alone", () => {
     expect(container.querySelector(".sws-threads-head [role=status]")!.textContent).toContain(
       "Nothing needs you",
     );
+  });
+});
+
+describe("an update of the thread list", () => {
+  it("redraws only the thread that changed", () => {
+    const threads = ["one", "two", "three"].map((id) => thread(id, id));
+    render(false, threads);
+    drawnBadge.mockClear();
+    // Every machine's list arrives as new objects; one thread in it is really different.
+    render(
+      false,
+      threads.map((item) => ({ ...item, title: item.title === "two" ? "renamed" : item.title })),
+    );
+    expect(drawnBadge.mock.calls.map(([props]) => props.thread)).toEqual([
+      expect.objectContaining({ title: "renamed" }),
+    ]);
+    expect(container.textContent).toContain("renamed");
   });
 });
 
