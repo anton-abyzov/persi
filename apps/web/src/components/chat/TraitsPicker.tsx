@@ -19,6 +19,7 @@ import {
   isClaudeUltrathinkPrompt,
   normalizeModelSlug,
 } from "@specweave-studio/shared/model";
+import { claudeFastElsewhere } from "@specweave-studio/shared/claudeFastMode";
 import { findEffortDescriptor } from "@specweave-studio/shared/effortLevel";
 import { Fragment, lazy, memo, Suspense, useCallback } from "react";
 import {
@@ -49,6 +50,7 @@ import {
 } from "./EffortGlyph";
 import { useComposerMenuState } from "./useComposerMenuState";
 import { getTraitsSpeedDisplay, TraitsSpeedIcon } from "./TraitsSpeed";
+import { ClaudeFastUnavailableSection } from "./ClaudeFastAvailability";
 import { CodexSpeedAvailability, CodexUnavailableSpeedSection } from "./CodexSpeedAvailability";
 import type { ModelPickerEffort } from "./ModelPickerEffortStrip";
 
@@ -298,6 +300,8 @@ function getTraitsSectionVisibility(input: {
           ({ slug, capabilities }) =>
             slug === input.model && capabilities?.unavailableSpeed !== undefined,
         )) ||
+      (input.provider === "claudeAgent" &&
+        claudeFastElsewhere(input.models, input.model) !== undefined) ||
       (selected.modelIsUnavailable && selected.descriptors.length > 0),
   };
 }
@@ -517,6 +521,9 @@ export const TraitsMenuContent = memo(function TraitsMenuContentImpl({
     provider === "codex"
       ? models.find(({ slug }) => slug === model)?.capabilities?.unavailableSpeed
       : undefined;
+  // A Claude model without Fast mode says so, and names the models that have it.
+  const claudeFastOfferedOn =
+    provider === "claudeAgent" ? claudeFastElsewhere(models, model) : undefined;
   const updateDescriptors = (nextDescriptors: ReadonlyArray<ProviderOptionDescriptor>) => {
     updateModelOptions(buildProviderOptionSelectionsFromDescriptors(nextDescriptors));
   };
@@ -756,6 +763,16 @@ export const TraitsMenuContent = memo(function TraitsMenuContentImpl({
         <CodexUnavailableSpeedSection
           speed={unavailableSpeed}
           separated={selectDescriptors.length > 0}
+        />
+      ) : null}
+      {claudeFastOfferedOn ? (
+        <ClaudeFastUnavailableSection
+          modelName={
+            models.find(({ slug, aliases }) => slug === model || aliases?.includes(model ?? ""))
+              ?.name ?? (model as string)
+          }
+          offeredOn={claudeFastOfferedOn}
+          separated={descriptors.length > 0}
         />
       ) : null}
       {threadRef ? (

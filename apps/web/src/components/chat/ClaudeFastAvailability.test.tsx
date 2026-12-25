@@ -1,0 +1,60 @@
+import { ProviderDriverKind, type ServerProviderModel } from "@specweave-studio/contracts";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it } from "vite-plus/test";
+
+import { Menu, MenuPopup, MenuTrigger } from "../ui/menu";
+import { ClaudeFastUnavailableSection } from "./ClaudeFastAvailability";
+import { shouldRenderTraitsControls } from "./TraitsPicker";
+
+const FAST = { id: "fastMode", label: "Fast Mode", type: "boolean" as const };
+const model = (slug: string, name: string, fast: boolean): ServerProviderModel => ({
+  slug,
+  name,
+  isCustom: false,
+  capabilities: { optionDescriptors: fast ? [FAST] : [] },
+});
+const models = [
+  model("claude-opus-5-6", "Claude Opus 5.6", false),
+  model("claude-fable-5-2", "Claude Fable 5.2", true),
+  model("claude-opus-5-5", "Claude Opus 5.5", true),
+];
+const input = {
+  models,
+  model: "claude-opus-5-6",
+  prompt: "",
+  modelOptions: [],
+  planModeEnabled: false,
+};
+
+describe("Fast mode on a Claude model without it", () => {
+  it("says the model has none and names the models that do, on a row that cannot be chosen", () => {
+    const html = renderToStaticMarkup(
+      <Menu open>
+        <MenuTrigger />
+        <MenuPopup>
+          <ClaudeFastUnavailableSection
+            modelName="Claude Opus 5.6"
+            offeredOn={["Claude Fable 5.2", "Claude Opus 5.5"]}
+            separated
+          />
+        </MenuPopup>
+      </Menu>,
+    );
+    expect(html).toContain("data-claude-fast-unavailable");
+    expect(html).toContain("Not available on this model");
+    expect(html).toContain("Anthropic does not offer Fast mode for Opus 5.6.");
+    expect(html).toContain("To use it, switch this thread to one of: Fable 5.2, Opus 5.5.");
+    expect(html).toMatch(/aria-disabled="true"|data-disabled/);
+  });
+
+  it("opens the menu for a Claude model whose only entry is that note", () => {
+    const claude = ProviderDriverKind.make("claudeAgent");
+    expect(shouldRenderTraitsControls({ ...input, provider: claude })).toBe(true);
+    expect(
+      shouldRenderTraitsControls({ ...input, provider: claude, models: [models[0]!] }),
+    ).toBe(false);
+    expect(
+      shouldRenderTraitsControls({ ...input, provider: ProviderDriverKind.make("opencode") }),
+    ).toBe(false);
+  });
+});

@@ -10,7 +10,7 @@ import type {
  * plan's included usage.
  */
 export const CLAUDE_FAST_MODE_DESCRIPTION =
-  "Up to 2.5x faster. Costs more per token and is paid from usage credits, not your plan.";
+  "Up to 2.5x faster. Costs more per token and is paid from usage credits, not your plan. On a subscription, turn usage credits on first at claude.ai Settings > Usage.";
 
 type FastProvider = Pick<ServerProvider, "instanceId" | "driver" | "models">;
 
@@ -92,4 +92,25 @@ export function withoutRowClaudeFast<S extends ModelSelection>(
   if (!claudeFastOn(selection)) return selection;
   const provider = providers.find(({ instanceId }) => instanceId === selection.instanceId);
   return provider?.driver === "claudeAgent" ? withClaudeFast(selection, false) : selection;
+}
+
+/**
+ * The names of a Claude provider's models that offer Fast mode, for a `model`
+ * of that provider that does not: what the options menu names instead of
+ * leaving the section out. Undefined when the model offers Fast itself, is not
+ * among `models`, or no model offers it (an older CLI, another vendor's models
+ * behind the Claude harness), so nothing is claimed that the rows do not show.
+ * It reads descriptors and never adds one: nothing here can turn Fast on.
+ */
+export function claudeFastElsewhere(
+  models: FastProvider["models"],
+  model: string | null | undefined,
+): ReadonlyArray<string> | undefined {
+  if (!model) return undefined;
+  const own = models.find(({ slug, aliases }) => slug === model || aliases?.includes(model));
+  if (!own || claudeFastDescriptor(own.capabilities?.optionDescriptors)) return undefined;
+  const names = models
+    .filter((entry) => claudeFastDescriptor(entry.capabilities?.optionDescriptors))
+    .map(({ name }) => name);
+  return names.length > 0 ? names : undefined;
 }

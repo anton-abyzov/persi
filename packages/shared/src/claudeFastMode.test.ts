@@ -6,6 +6,7 @@ import {
 } from "@specweave-studio/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
+import { claudeFastElsewhere, fitClaudeFast } from "./claudeFastMode.ts";
 import { fitModelSpeed, withTrackEntrySpeed } from "./codexSpeed.ts";
 
 const claude = ProviderInstanceId.make("claudeAgent");
@@ -48,5 +49,40 @@ describe("Claude Fast on a track row", () => {
     expect(fitModelSpeed(row, providers).options).toEqual([{ id: "effort", value: "high" }]);
     const plain = on("claude-opus-5-6");
     expect(withTrackEntrySpeed(plain, row, providers)).toBe(plain);
+  });
+});
+
+describe("a Claude model without Fast", () => {
+  const models = [
+    fastModel("claude-opus-5-6", false),
+    { ...fastModel("claude-fable-5-2", true), name: "Claude Fable 5.2" },
+    { ...fastModel("claude-opus-5-5", true), name: "Claude Opus 5.5", aliases: ["opus-5-5"] },
+    fastModel("claude-haiku-5-5", false),
+  ];
+
+  it("names the models that offer it", () => {
+    expect(claudeFastElsewhere(models, "claude-opus-5-6")).toEqual([
+      "Claude Fable 5.2",
+      "Claude Opus 5.5",
+    ]);
+    expect(claudeFastElsewhere(models, "claude-haiku-5-5")).toHaveLength(2);
+  });
+
+  it("says nothing for a model that offers it, an unknown model or no model", () => {
+    expect(claudeFastElsewhere(models, "claude-opus-5-5")).toBeUndefined();
+    expect(claudeFastElsewhere(models, "opus-5-5")).toBeUndefined();
+    expect(claudeFastElsewhere(models, "claude-opus-9")).toBeUndefined();
+    expect(claudeFastElsewhere(models, null)).toBeUndefined();
+  });
+
+  it("says nothing when no model of the provider offers it", () => {
+    const none = [fastModel("deepseek-flash", false), fastModel("deepseek-v4-pro", false)];
+    expect(claudeFastElsewhere(none, "deepseek-flash")).toBeUndefined();
+  });
+
+  it("offers nothing: a saved Fast is still dropped from that model", () => {
+    const saved = on("claude-opus-5-6", [fast]);
+    expect(claudeFastElsewhere(providers[0]!.models, "claude-opus-5-6")).toEqual(["claude-opus-5-5"]);
+    expect(fitClaudeFast(saved, providers).options).toBeUndefined();
   });
 });
