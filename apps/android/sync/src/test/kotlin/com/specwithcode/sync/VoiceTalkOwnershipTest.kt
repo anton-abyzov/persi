@@ -94,6 +94,33 @@ class VoiceTalkOwnershipTest {
         assertEquals(parts.events.count { it == "began" }, parts.events.count { it == "ended" })
     }
 
+    /**
+     * Round 4, R3: Stop after the words started out and before their run showed. The next turn
+     * on the same seat hears nothing and no picture comes: it ends, with its service and hold,
+     * instead of waiting in Thinking for the stopped turn's run.
+     */
+    @Test fun aStopBeforeTheRunShowsLeavesNoWaitForTheNextTurn() = runTest {
+        val parts = ownedTalk()
+        parts.link.socket = CompletableDeferred()
+        parts.recognizer.phrases += "What changed?"
+        backgroundScope.launch { parts.talk.talk() }
+        runCurrent()
+        assertEquals(VoicePhase.Thinking, parts.talk.phase)
+        parts.talk.stop()
+        settle()
+        assertFalse(parts.talk.isRunning)
+        // The next turn hears no words (no match) and the chat does not change.
+        parts.recognizer.phrases += ""
+        backgroundScope.launch { parts.talk.talk() }
+        settle(5_000)
+        assertFalse(parts.talk.isRunning, "the silent turn still runs in ${parts.talk.phase}")
+        assertFalse(parts.serviceOn, "the microphone service stayed on")
+        assertTrue(parts.holds.holds.isEmpty(), "the engine hold stayed: ${parts.holds.holds}")
+        assertEquals(VoicePhase.Ready, parts.talk.phase)
+        assertTrue(parts.link.delivered.isEmpty())
+        assertEquals(parts.events.count { it == "began" }, parts.events.count { it == "ended" })
+    }
+
     /** R8: the microphone service refused: the turn ends before anything listens, and nothing is thrown at the caller. */
     @Test fun aRefusedMicrophoneServiceEndsTheTurnBeforeItListens() = runTest {
         val parts = ownedTalk()

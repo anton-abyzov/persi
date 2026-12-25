@@ -296,6 +296,7 @@ class PersiVoiceController(
         asked = false
         askedAfter = null
         state.closed()
+        phases.value = state.phase
         waiting?.cancel()
         waiting = null
         if (opened) link.close()
@@ -308,6 +309,7 @@ class PersiVoiceController(
         asked = false
         askedAfter = null
         state.closed()
+        phases.value = state.phase
         waiting?.cancel()
         waiting = null
         listener.cancel()

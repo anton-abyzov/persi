@@ -478,8 +478,9 @@ class VoiceTalk(
         }
         // The recognizer and the voice stop only where they run: a live turn never touched them.
         controller?.takeIf { it.isBusy }?.interrupt()
-        val phase = controller?.phase ?: VoicePhase.Ready
+        // Closing settles the phase: the ended turn shows no wait it no longer owns.
         controller?.closeTurn()
+        val phase = controller?.phase ?: VoicePhase.Ready
         if (isRunning) {
             mutableState.update { it.copy(isRunning = false, phase = phase, live = null) }
             hooks.ended()

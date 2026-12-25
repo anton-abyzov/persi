@@ -406,9 +406,20 @@ class VoiceSessionState {
         settle()
     }
 
-    /** The turn closed: an answer it still waited for is no longer this phone's to wait for. */
+    /**
+     * The turn closed: nothing it waited for is this phone's to wait for any more. Every per-turn
+     * flag goes (the run wait, the cut-off stream, the pending answer, the open microphone, the
+     * draft), and the last picture's "running" is not shown again until the chat moves on, so
+     * the next turn on the same seat starts from Ready and never inherits a wait.
+     */
     fun closed() {
+        awaitingRun = false
         answerPending = false
+        replyCutOff = false
+        isListening = false
+        draft = null
+        stoppedLooking = true
+        settle()
     }
 
     fun speechFinished() {
