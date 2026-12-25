@@ -261,7 +261,8 @@ for (const theme of ["light", "dark"]) {
       );
       if (cases.length !== 4) problems.push(`${tag}: ${cases.length} narrow cases, expected 4`);
       for (const box of cases) {
-        for (const text of box.spills) problems.push(`${tag}: ${box.name} "${text}" leaves the panel`);
+        for (const text of box.spills)
+          problems.push(`${tag}: ${box.name} "${text}" leaves the panel`);
         if (box.labels.length !== 4)
           problems.push(`${tag}: ${box.name} shows ${box.labels.length} labels, expected 4`);
         for (const label of box.labels) {

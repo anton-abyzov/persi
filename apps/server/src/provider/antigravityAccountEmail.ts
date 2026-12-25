@@ -146,7 +146,9 @@ export const lookUpAntigravityAccountEmail = (
         Effect.flatMap(HttpClientResponse.filterStatusOk),
         Effect.flatMap(HttpClientResponse.schemaBodyJson(TokenResponse)),
         Effect.timeout(HTTP_TIMEOUT),
-        Effect.tapError((error) => logLookupFailure("token", antigravityLookupFailureReason(error))),
+        Effect.tapError((error) =>
+          logLookupFailure("token", antigravityLookupFailureReason(error)),
+        ),
       );
     const user = yield* client
       .execute(

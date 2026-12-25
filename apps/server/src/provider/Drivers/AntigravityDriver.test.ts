@@ -520,7 +520,9 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
       scopes: ["https://www.googleapis.com/auth/userinfo.email"],
     });
   const TOKEN_FILE = "antigravity-acp/acp_token.json";
-  const promptCount = (h: { readonly readRequests: Effect.Effect<ReadonlyArray<{ method: string }>, unknown> }) =>
+  const promptCount = (h: {
+    readonly readRequests: Effect.Effect<ReadonlyArray<{ method: string }>, unknown>;
+  }) =>
     h.readRequests.pipe(
       Effect.map(
         (requests) => requests.filter((request) => request.method === "session/prompt").length,

@@ -38,7 +38,10 @@ export interface AntigravitySavedUsage {
     { readonly key: string; readonly limits: ServerProviderUsageLimits } | undefined
   >;
   /** Keeps a reading taken while `key` was the sign-in, if it still is. */
-  readonly write: (key: string | undefined, limits: ServerProviderUsageLimits) => Effect.Effect<void>;
+  readonly write: (
+    key: string | undefined,
+    limits: ServerProviderUsageLimits,
+  ) => Effect.Effect<void>;
 }
 
 export const makeAntigravitySavedUsage = Effect.fn("makeAntigravitySavedUsage")(function* (input: {
@@ -58,7 +61,11 @@ export const makeAntigravitySavedUsage = Effect.fn("makeAntigravitySavedUsage")(
     if (limits.windows.length === 0) return undefined;
     const readAt = Date.parse(limits.checkedAt);
     const now = yield* Clock.currentTimeMillis;
-    if (!Number.isFinite(readAt) || readAt > now || now - readAt > ANTIGRAVITY_SAVED_USAGE_MAX_AGE_MS) {
+    if (
+      !Number.isFinite(readAt) ||
+      readAt > now ||
+      now - readAt > ANTIGRAVITY_SAVED_USAGE_MAX_AGE_MS
+    ) {
       return undefined;
     }
     // The sign-in may have changed while the file was read.

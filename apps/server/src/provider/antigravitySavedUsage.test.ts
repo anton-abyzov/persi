@@ -97,20 +97,22 @@ describe("Antigravity saved usage", () => {
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
-  it.effect("drops a reading older than the longest window, one from the future and a broken file", () =>
-    Effect.gen(function* () {
-      const h = yield* makeStore();
-      yield* h.store.write("sign-in-one", reading);
-      yield* TestClock.setTime(Date.parse(READ_AT) + ANTIGRAVITY_SAVED_USAGE_MAX_AGE_MS + 1);
-      expect(yield* h.store.read).toBeUndefined();
-      yield* TestClock.setTime(Date.parse(READ_AT) - 60_000);
-      expect(yield* h.store.read).toBeUndefined();
-      yield* TestClock.setTime(Date.parse(READ_AT) + 60_000);
-      expect(yield* h.store.read).toBeDefined();
-      yield* h.fs.writeFileString(h.file, '{"key":"sign-in-one","usageLimits":{"windows":"no"}}');
-      expect(yield* h.store.read).toBeUndefined();
-      yield* h.fs.writeFileString(h.file, "not json");
-      expect(yield* h.store.read).toBeUndefined();
-    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  it.effect(
+    "drops a reading older than the longest window, one from the future and a broken file",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeStore();
+        yield* h.store.write("sign-in-one", reading);
+        yield* TestClock.setTime(Date.parse(READ_AT) + ANTIGRAVITY_SAVED_USAGE_MAX_AGE_MS + 1);
+        expect(yield* h.store.read).toBeUndefined();
+        yield* TestClock.setTime(Date.parse(READ_AT) - 60_000);
+        expect(yield* h.store.read).toBeUndefined();
+        yield* TestClock.setTime(Date.parse(READ_AT) + 60_000);
+        expect(yield* h.store.read).toBeDefined();
+        yield* h.fs.writeFileString(h.file, '{"key":"sign-in-one","usageLimits":{"windows":"no"}}');
+        expect(yield* h.store.read).toBeUndefined();
+        yield* h.fs.writeFileString(h.file, "not json");
+        expect(yield* h.store.read).toBeUndefined();
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 });

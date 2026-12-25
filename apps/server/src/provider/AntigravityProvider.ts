@@ -576,7 +576,10 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       if (state.restoredUsage === undefined) return state;
       const { restoredUsage: _restored, ...rest } = state;
       const { usageLimits: _usage, ...draft } = state.draft;
-      return { ...rest, draft: { ...draft, checkedAt: updatedAt } } satisfies AntigravityProviderState;
+      return {
+        ...rest,
+        draft: { ...draft, checkedAt: updatedAt },
+      } satisfies AntigravityProviderState;
     });
   });
 
