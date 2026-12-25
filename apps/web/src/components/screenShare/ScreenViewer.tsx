@@ -59,16 +59,22 @@ import {
   type ScreenViewerModel,
 } from "./screenViewer.logic";
 
-/** Puts one frame on the canvas, with the machine's pointer where the frame says it is; false when nothing was drawn. */
+/** Puts one frame on the canvas, with the machine's pointer where the frame says it is; false when nothing was drawn, as when the view let the canvas go (`owned`) meanwhile. */
 export async function paintScreenFrame(
   canvas: HTMLCanvasElement | null,
   header: ScreenShareFrameHeader,
   jpeg: Uint8Array,
+  owned: () => boolean = () => true,
 ): Promise<boolean> {
   if (canvas === null) return false;
   const bitmap = await createImageBitmap(
     new Blob([jpeg as Uint8Array<ArrayBuffer>], { type: "image/jpeg" }),
   );
+  // The view ended while the frame was read: its picture stays gone (2034).
+  if (!owned()) {
+    bitmap.close();
+    return false;
+  }
   if (canvas.width !== header.width) canvas.width = header.width;
   if (canvas.height !== header.height) canvas.height = header.height;
   const context = canvas.getContext("2d");

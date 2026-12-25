@@ -270,7 +270,7 @@ export class ScreenViewerWindows {
   }
 
   closeAll(): void {
+    // Each entry leaves on its own "closed": a window slow to close is still tracked (2034).
     for (const window of this.windows.values()) if (!window.isDestroyed()) window.close();
-    this.windows.clear();
   }
 }
