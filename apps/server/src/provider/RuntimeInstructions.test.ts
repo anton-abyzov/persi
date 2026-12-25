@@ -1,3 +1,7 @@
+// @effect-diagnostics nodeBuiltinImport:off -- The agent eval reader runs as a plain Node script.
+import * as NodeChildProcess from "node:child_process";
+import * as NodeUrl from "node:url";
+
 import { describe, expect, it } from "vite-plus/test";
 import {
   buildRuntimeInstructions,
@@ -415,4 +419,24 @@ it("names deleting a cloud project or account where an agent asks and where it c
   expect(chromeClick).toContain("shows the user a confirm card");
   const computerClick = ComputerToolkit.tools.computer_click.description ?? "";
   expect(computerClick).toContain("Ask the user with ask_user before a click that deletes");
+});
+
+// scripts/studio-agent-eval sends agents this text without installing the app,
+// so it rebuilds it from the source file. A block added to
+// buildRuntimeInstructions must be added to runtimeInstructions in lib.mjs.
+it("the agent eval reads the same text a Full access Claude thread receives", () => {
+  const lib = new URL("../../../../scripts/studio-agent-eval/lib.mjs", import.meta.url);
+  const source = NodeUrl.fileURLToPath(new URL("./RuntimeInstructions.ts", import.meta.url));
+  const fromEval = NodeChildProcess.execFileSync(
+    process.execPath,
+    [
+      "--input-type=module",
+      "-e",
+      `import fs from "node:fs"; import { runtimeInstructions } from ${JSON.stringify(lib.href)}; process.stdout.write(runtimeInstructions(fs.readFileSync(${JSON.stringify(source)}, "utf8")));`,
+    ],
+    { encoding: "utf8" },
+  );
+  expect(fromEval).toBe(
+    buildRuntimeInstructions({ harness: "Claude Code", fullAccessDecisions: true }),
+  );
 });
