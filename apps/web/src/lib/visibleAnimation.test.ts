@@ -156,38 +156,44 @@ describe("observeVisibleAnimation", () => {
   it("rests its lights ten seconds after another app comes to the front", () => {
     vi.useFakeTimers();
     const light = animationElement();
-    attach(light.element);
+    const detachLight = attach(light.element);
     observers[0]!.report(light.element, true);
-    expect(light.name()).toBe("");
-
-    // The focus moved into a frame of this window: the document still has it.
-    view.dispatchEvent(new Event("blur"));
     vi.advanceTimersByTime(20_000);
     expect(light.name()).toBe("");
 
+    // No event says so: the focus was inside a frame of this window when the person left.
     page.hasFocus = () => false;
-    view.dispatchEvent(new Event("blur"));
-    vi.advanceTimersByTime(9_999);
+    vi.advanceTimersByTime(9_000);
     expect(light.name()).toBe("");
-    vi.advanceTimersByTime(1);
+    vi.advanceTimersByTime(2_000);
     expect(light.name()).toBe("none");
+
+    // The last light goes and another comes while the person is still away.
+    detachLight?.();
+    expect(light.name()).toBe("");
+    expect(vi.getTimerCount()).toBe(0);
     const late = animationElement();
     attach(late.element);
-    observers[0]!.report(late.element, true);
+    observers[1]!.report(late.element, true);
     expect(late.name()).toBe("none");
 
-    page.hasFocus = () => true;
+    // Back in the window itself, then back inside a frame.
     view.dispatchEvent(new Event("focus"));
-    expect(light.name()).toBe("");
+    expect(late.name()).toBe("");
+    vi.advanceTimersByTime(12_000);
+    expect(late.name()).toBe("none");
+    page.hasFocus = () => true;
+    vi.advanceTimersByTime(1_000);
     expect(late.name()).toBe("");
 
     // Back within ten seconds: nothing stopped.
     page.hasFocus = () => false;
-    view.dispatchEvent(new Event("blur"));
     vi.advanceTimersByTime(5_000);
-    view.dispatchEvent(new Event("focus"));
-    vi.advanceTimersByTime(20_000);
-    expect(light.name()).toBe("");
+    page.hasFocus = () => true;
+    vi.advanceTimersByTime(1_000);
+    page.hasFocus = () => false;
+    vi.advanceTimersByTime(8_000);
+    expect(late.name()).toBe("");
   });
 
   it("keeps unknown visibility static when IntersectionObserver is unavailable", () => {

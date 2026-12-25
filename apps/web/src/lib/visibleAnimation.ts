@@ -9,7 +9,9 @@ let reducedMotion: MediaQueryList | null = null;
 
 /** How long another app is in front before the lights stand still. */
 const REST_AFTER_MS = 10_000;
-let restTimer: ReturnType<typeof setTimeout> | undefined;
+const FOCUS_CHECK_MS = 1_000;
+let focusCheck: ReturnType<typeof setInterval> | undefined;
+let focusedAt = 0;
 let resting = false;
 
 function updateAnimation(animation: ObservedAnimation) {
@@ -32,18 +34,20 @@ function updateAnimations() {
 /* One moving light keeps the window drawing for as long as an agent works, also while the person
    works in another app beside it. */
 function setResting(next: boolean) {
-  clearTimeout(restTimer);
   if (resting === next) return;
   resting = next;
   updateAnimations();
 }
 
-const wake = () => setResting(false);
+function wake() {
+  focusedAt = performance.now();
+  setResting(false);
+}
 
-function restSoon() {
-  clearTimeout(restTimer);
-  // A frame inside the window takes the focus too; the document still has it then.
-  restTimer = setTimeout(() => setResting(!document.hasFocus()), REST_AFTER_MS);
+/** Asked every second: a focus that comes or goes inside a frame sends this window no event. */
+function checkFocus() {
+  if (document.hasFocus()) wake();
+  else setResting(performance.now() - focusedAt >= REST_AFTER_MS);
 }
 
 /** Attach to a stable animation container. All refs share visibility and motion listeners. */
@@ -58,8 +62,8 @@ export function observeVisibleAnimation(element: HTMLElement | SVGElement | null
     reducedMotion.addEventListener("change", updateAnimations);
     document.addEventListener("visibilitychange", updateAnimations);
     window.addEventListener("focus", wake);
-    window.addEventListener("blur", restSoon);
-    if (!document.hasFocus()) restSoon();
+    focusCheck = setInterval(checkFocus, FOCUS_CHECK_MS);
+    checkFocus();
     observer = new IntersectionObserver((entries, source) => {
       if (source !== observer) return;
       for (const entry of entries) {
@@ -81,6 +85,7 @@ export function observeVisibleAnimation(element: HTMLElement | SVGElement | null
     observer?.unobserve(element);
     element.style.setProperty("--visible-animation-state", "paused");
     element.style.setProperty("--visible-animation-will-change", "auto");
+    element.style.setProperty("--visible-animation-name", "");
     if (animations.size === 0) {
       observer?.disconnect();
       observer = null;
@@ -88,8 +93,7 @@ export function observeVisibleAnimation(element: HTMLElement | SVGElement | null
       reducedMotion = null;
       document.removeEventListener("visibilitychange", updateAnimations);
       window.removeEventListener("focus", wake);
-      window.removeEventListener("blur", restSoon);
-      setResting(false);
+      clearInterval(focusCheck);
     }
   };
 }
