@@ -100,21 +100,21 @@ describe("asking the user on a Full access thread (2027)", () => {
   });
 
   it("does the Git work of the assigned task without asking for its scope", () => {
-    // "Your AGENTS.md requires approval before Git operations. May I run the Git steps?" stopped a
-    // thread whose user had assigned that work.
+    // "NEVER run `git commit` without user approval" and "Always ask before any git operation" in an
+    // instruction file stopped a thread whose user had assigned that work.
     expect(RULE).toContain("or for approval of scope the task already covers");
     expect(RULE).toContain(
-      "Git work for the assigned task is already approved: commits, branches, pushes, pull requests and a repository's own Git settings, such as the author email. Do it without a question or card, even when an instruction file asks for approval before Git work in general.",
+      "Git work for the assigned task is already approved: commits, branches, pushes, pull requests and a repository's own Git settings, such as the author email. Do it without a question or card. When an instruction file says to ask before Git operations, or never to commit or push without approval, the task is that approval.",
     );
     expect(RULE).toContain(
-      "A rule that forbids a Git action, a limit the user set for this task, and discarding work that exists nowhere else still hold.",
+      "An outright ban (never push to main), a limit the user set for this task, and asking before discarding work that exists nowhere else still hold.",
     );
     const ask = OrchestratorToolkit.tools.ask_user.description ?? "";
     expect(ask).toContain(
-      "On Full access outside plan mode, Git work for the assigned task (commits, branches, pushes, pull requests, a repository's own Git settings such as the author email) needs no card either, even when an instruction file asks for approval before Git work in general",
+      "On Full access outside plan mode, Git work for the assigned task (commits, branches, pushes, pull requests, a repository's own Git settings such as the author email) needs no card either: when an instruction file says to ask before Git operations, or never to commit or push without approval, the task is that approval.",
     );
     expect(ask).toContain(
-      "a rule that forbids a Git action, a limit the user set for the task, and discarding work that exists nowhere else still hold.",
+      "An outright ban (never push to main), a limit the user set for the task, and asking before discarding work that exists nowhere else still hold.",
     );
   });
 
