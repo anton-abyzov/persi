@@ -7,6 +7,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -145,18 +146,15 @@ fun AppNavHost(app: AppViewModel, versionName: String, versionCode: Int, onPushP
     val phone by app.phone.collectAsStateWithLifecycle()
     // The first screen depends on the saved sign-in and the saved pairings, both read off the main
     // thread after this first composes: wait for them, so a paired phone never shows Welcome first.
-    // Chosen once per session, read from that session's own state.
+    // Chosen once per session ([AppViewModel.startScreens]). Collected without the lifecycle: the
+    // updates end once Home or Welcome is chosen, and a restart on resume would choose again.
     val start: Any? = key("start", session) {
-        val loaded by session.model.state.collectAsStateWithLifecycle()
-        val chosen = remember { arrayOfNulls<Any>(1) }
-        if (chosen[0] == null) {
-            chosen[0] = when (AppViewModel.startScreen(loaded, session.isSample, signIn.signedIn, signIn.known)) {
-                com.specwithcode.android.app.StartScreen.Home -> HomeRoute
-                com.specwithcode.android.app.StartScreen.Welcome -> WelcomeRoute
-                com.specwithcode.android.app.StartScreen.Waiting -> null
-            }
+        val screens = remember { app.startScreens(session) }
+        when (screens.updates.collectAsState(screens.first).value) {
+            com.specwithcode.android.app.StartScreen.Home -> HomeRoute
+            com.specwithcode.android.app.StartScreen.Welcome -> WelcomeRoute
+            com.specwithcode.android.app.StartScreen.Waiting -> null
         }
-        chosen[0]
     }
     if (start == null) {
         Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background))

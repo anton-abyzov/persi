@@ -9,7 +9,11 @@ import com.specwithcode.sync.FixtureScenario
 import com.specwithcode.sync.TimelineDetail
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.transformWhile
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.StateFlow
@@ -280,6 +284,22 @@ class AppViewModel(
         }
     }
 
+    /**
+     * The first screen of [session], chosen once: [StartScreens.first] for the first frame, then
+     * [StartScreens.updates] until the saved sign-in and the saved pairings are read. Once it is
+     * Home or Welcome it stays for the session's life, whatever the sign-in or machines do next.
+     */
+    fun startScreens(session: AppSession): StartScreens {
+        val first = startScreen(session.model.value, session.isSample, signIn.value.signedIn, signIn.value.known)
+        if (first != StartScreen.Waiting) return StartScreens(first, emptyFlow())
+        val updates = combine(session.model.state, signIn) { state, sign -> startScreen(state, session.isSample, sign.signedIn, sign.known) }
+            .transformWhile { start ->
+                emit(start)
+                start == StartScreen.Waiting
+            }
+        return StartScreens(first, updates)
+    }
+
     companion object {
         /** Whether the app opens on the home screen rather than welcome. */
         fun startsAtHome(state: AppState, isSample: Boolean, signedIn: Boolean): Boolean =
@@ -304,3 +324,6 @@ class AppViewModel(
 
 /** What [AppViewModel.startScreen] opens with; [Waiting] shows the background alone. */
 enum class StartScreen { Waiting, Welcome, Home }
+
+/** A session's start: [first] until [updates] says otherwise; [updates] ends with Home or Welcome. */
+class StartScreens(val first: StartScreen, val updates: Flow<StartScreen>)
