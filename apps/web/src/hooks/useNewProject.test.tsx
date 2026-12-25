@@ -23,7 +23,8 @@ vi.mock("../studio/projectWorkspace", () => ({ projectWorkspace: { specweaveAnsw
 vi.mock("../state/projects", () => ({ projectEnvironment: { createNew: "create" } }));
 vi.mock("../state/sourceControl", () => ({ sourceControlEnvironment: {} }));
 vi.mock("../state/entities", () => ({
-  useProjects: () => [{ id: "ec" }],
+  readProjects: () => [{ id: "ec" }],
+  readEnvironmentShellLive: (id: string) => id === "m4",
   waitForProject: state.waitForProject,
 }));
 vi.mock("../state/environments", () => ({
@@ -81,8 +82,14 @@ it("asks each machine for fingerprints, reporting which ones can link", async ()
   expect(call.folder).toBe(folder);
   expect(call.projects).toEqual([{ id: "ec" }]);
   expect(call.machines).toEqual([
-    { environmentId: "m4", label: "M4MAX", connected: true, supportsLink: true },
-    { environmentId: "m1", label: "M1Max", connected: false, supportsLink: undefined },
+    { environmentId: "m4", label: "M4MAX", connected: true, supportsLink: true, projectsLive: true },
+    {
+      environmentId: "m1",
+      label: "M1Max",
+      connected: false,
+      supportsLink: undefined,
+      projectsLive: false,
+    },
   ]);
   const fingerprint = { root: "folder", repositories: [], skippedLinks: 0, truncated: false };
   state.fingerprint.mockResolvedValueOnce({

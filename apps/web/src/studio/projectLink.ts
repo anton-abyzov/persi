@@ -37,6 +37,8 @@ import {
 } from "@specweave-studio/shared/linkedPairSync";
 import { sameRepositoryPlaceKey } from "@specweave-studio/shared/existingCopy";
 import { connectionAtomRuntime } from "../connection/runtime";
+import { readAddToMachineJob } from "./addToMachine";
+import { joiningCopyHasThreads } from "./joiningThreads";
 import type { LinkReason } from "./linkRefusals";
 import { isProjectFolder } from "./projectMachineFolders";
 import { isOrdinaryProjectChoice, type ScratchRootLookup } from "./projectListVisibility";
@@ -319,6 +321,16 @@ export function looksLikeSameProject(
   );
 }
 
+/** How two folders inside repositories compare; null when either is not one. */
+function withinSummary(here: RepositoryFingerprint, there: RepositoryFingerprint): string | null {
+  if (here.within === undefined || there.within === undefined) return null;
+  if (here.within.repositoryKey !== there.within.repositoryKey)
+    return "Folders of different repositories";
+  return here.within.place === there.within.place
+    ? "Same folder of the same repository"
+    : "Different folders of one repository";
+}
+
 /** "Root repository and 28 of 36 repositories match", or why not. */
 export function fingerprintSummary(
   here: RepositoryFingerprint,
@@ -334,13 +346,22 @@ export function fingerprintSummary(
       : here.root === "folder" && there.root === "folder"
         ? "Both are folders of repositories"
         : "One folder is a repository, the other is not";
+  const place = withinSummary(here, there);
+  // Neither folder has to hold a repository of its own, so an empty count says nothing.
+  if (place !== null && total === 0)
+    return {
+      score: comparison.score,
+      rootMatches: comparison.rootMatches,
+      summary: `${place}.`,
+      shared: comparison.shared,
+    };
   const shared = `${comparison.shared} of ${total} ${total === 1 ? "repository" : "repositories"} match`;
   const missing =
     comparison.missingHere.length > 0 ? `, ${comparison.missingHere.length} missing here` : "";
   return {
     score: comparison.score,
     rootMatches: comparison.rootMatches,
-    summary: `${root}; ${shared}${missing}.`,
+    summary: `${place ?? root}; ${shared}${missing}.`,
     shared: comparison.shared,
   };
 }
@@ -765,7 +786,7 @@ export interface LinkCommands {
 
 export type CopyLinkOutcome =
   | { readonly status: "linked" }
-  /** Linking needs the person: a refusal, a different repository or notes to merge. */
+  /** Linking needs the person: a refusal, another repository, or a copy with work of its own. */
   | {
       readonly status: "review";
       /** In English, for a place that is not translated yet. */
@@ -779,10 +800,36 @@ const refused = (text: string, values?: Record<string, string>): CopyLinkOutcome
   return { status: "review", reason: linkReasonEnglish(words), words };
 };
 
+/** The repository list each machine writes for itself; it is not a person's note. */
+const REPOSITORY_NOTE = "repositories.md";
+
+/**
+ * Whether the joining copy was in use on its own: threads, notes the kept copy lacks, or
+ * a goal or instructions of its own. A clone "Add to another machine" just made is not:
+ * its job is still stored, and work started on it meanwhile belongs to this project.
+ * Throws a transient error while that machine's threads are not known.
+ */
+async function hasOwnHistory(
+  kept: ProjectLinkPreview,
+  joining: ProjectLinkPreview,
+  rows: ReadonlyArray<NoteMergeRow>,
+): Promise<boolean> {
+  const { environmentId, projectId } = joining.member;
+  const job = readAddToMachineJob(environmentId, projectId);
+  if (job !== null && job.link !== false) return false;
+  if (joining.lastCoordinatorActivityAt !== null) return true;
+  if (rows.some((row) => row.kind === "copy" && row.name !== REPOSITORY_NOTE)) return true;
+  for (const field of ["goal", "instructions"] as const)
+    if (joining[field].trim() !== "" && joining[field] !== kept[field]) return true;
+  // Every project has a coordinator thread; its use is the activity checked above.
+  return joiningCopyHasThreads(joining.member);
+}
+
 /**
  * Links a fresh copy as a member that runs workers, with the coordinator staying
  * on the kept copy. Choosing "Copy files only" is the consent; anything that needs
- * a choice (notes that differ, a refusal) is left to the link dialog.
+ * a choice (a copy with threads, notes or a goal of its own, notes that differ, a
+ * refusal) is left to the link dialog.
  */
 export async function linkCopyAsWorkers(
   commands: LinkCommands,
@@ -829,6 +876,14 @@ export async function linkCopyAsWorkers(
   const rows = noteMergeRows(kept.notes, joining.notes);
   if (joining.notesTruncated || rows.some((row) => row.kind === "conflict"))
     return refused("Project notes differ on {machine}.", { machine: input.joiningLabel });
+  // A copy already in this project is only being finished or updated.
+  const joined =
+    kept.logicalProject !== null && joining.logicalProject?.id === kept.logicalProject.id;
+  if (!joined && (await hasOwnHistory(kept, joining, rows)))
+    return refused(
+      "The copy on {machine} has threads, notes or a goal of its own. Review the link to choose what to keep.",
+      { machine: input.joiningLabel },
+    );
   const storageKey = projectLinkStorageKey(kept.member, joining.member);
   const operationId = readPendingOperation(storageKey) ?? input.newOperationId();
   writePendingOperation(storageKey, operationId);

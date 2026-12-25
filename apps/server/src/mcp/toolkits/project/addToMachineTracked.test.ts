@@ -9,7 +9,7 @@ import * as Path from "effect/Path";
 import * as ServerConfig from "../../../config.ts";
 import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
 import * as VcsProcess from "../../../vcs/VcsProcess.ts";
-import { projectFolderIsTracked } from "./addToMachineTracked.ts";
+import { placeInRepository, projectFolderIsTracked, withRealFolder } from "./addToMachineTracked.ts";
 
 const layer = GitVcsDriver.layer.pipe(
   Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "studio-tracked-folder-" })),
@@ -41,6 +41,14 @@ it.live("tells a folder its repository tracks from one that only sits inside it"
     expect(yield* isTracked(path.join(root, "untracked"))).toBe(false);
     expect(yield* isTracked(path.join(root, "ignored"))).toBe(false);
     expect(yield* isTracked(root)).toBe(true);
+    // A project folder that is a link into the checkout sits where the link leads.
+    const link = path.join(yield* fs.makeTempDirectoryScoped({ prefix: "linked-" }), "web");
+    yield* fs.symlink(path.join(root, "tracked"), link);
+    const repositoryIdentity = { rootPath: root } as RepositoryIdentity;
+    const place = (workspaceRoot: string) =>
+      withRealFolder({ workspaceRoot, repositoryIdentity }).pipe(Effect.map(placeInRepository));
+    expect(yield* place(link)).toBe("tracked");
+    expect(yield* place(path.dirname(link))).toBeNull();
     // Git cannot be asked in a folder that is gone: read as tracked, as before.
     expect(yield* isTracked(path.join(root, "gone"))).toBe(true);
   }).pipe(Effect.scoped, Effect.provide(layer)),

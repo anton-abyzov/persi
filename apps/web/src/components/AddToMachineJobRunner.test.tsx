@@ -23,6 +23,8 @@ const state = vi.hoisted(() => ({
   handlers: {} as Record<string, (input: unknown) => unknown>,
   clones: [] as Array<Record<string, unknown>>,
   projects: [] as Array<Record<string, unknown>>,
+  /** What each machine reports of its projects; a test replaces it. */
+  reports: new Map([["m4", { live: true }]]),
   link: { status: "linked" } as Record<string, unknown>,
   linkFails: null as Record<string, unknown> | null,
   toasts: [] as Array<Record<string, unknown>>,
@@ -42,6 +44,7 @@ vi.mock("../state/projectClones", () => ({ useEnvironmentProjectClones: () => st
 vi.mock("../state/entities", () => ({
   useProjects: () => state.projects,
   useAllEnvironmentProjectSnapshotsReady: () => true,
+  useEnvironmentShellReports: () => state.reports,
   readProject: (ref: { environmentId: string; projectId: string }) =>
     state.projects.find(
       (entry) => entry.environmentId === ref.environmentId && entry.id === ref.projectId,
@@ -144,6 +147,7 @@ beforeEach(() => {
   state.toasts = [];
   state.link = { status: "linked" };
   state.linkFails = null;
+  state.reports = new Map([["m4", { live: true }]]);
   localStorage.clear();
 });
 
@@ -350,6 +354,39 @@ describe("when the runner gives up or the app starts again", () => {
           "App was not added to Mini: the project never appeared there. Add it to that machine again from Run on.",
       }),
     ]);
+  });
+
+  it("links a clone started again under the project it gave up on", async () => {
+    writeAddToMachineJob(job("clone-again", stale));
+    state.projects = [source];
+    state.clones = [];
+    await mount();
+    expect(listAddToMachineJobs()).toEqual([]);
+
+    await act(async () => root?.unmount());
+    writeAddToMachineJob(job("clone-again"));
+    state.projects = [source, destinationProject("clone-again")];
+    state.clones = [{ projectId: "clone-again", phase: "done" }];
+    await mount();
+    expect(calls("linkCopyAsWorkers")).toHaveLength(1);
+    expect(listAddToMachineJobs()).toEqual([]);
+  });
+
+  it("keeps a job while its source machine has not sent its projects", async () => {
+    writeAddToMachineJob(job("clone-early"));
+    state.reports = new Map([["m4", { live: false }]]);
+    state.projects = [destinationProject("clone-early")];
+    state.clones = [{ projectId: "clone-early", phase: "done" }];
+    await mount();
+    expect(listAddToMachineJobs()).toHaveLength(1);
+    expect(state.toasts).toEqual([]);
+
+    state.projects = [source, destinationProject("clone-early")];
+    state.reports = new Map([["m4", { live: true }]]);
+    await act(async () => root!.render(<AddToMachineJobRunner key="arrived" />));
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(calls("linkCopyAsWorkers")).toHaveLength(1);
+    expect(listAddToMachineJobs()).toEqual([]);
   });
 
   it("says so when it drops a job whose source project is gone", async () => {

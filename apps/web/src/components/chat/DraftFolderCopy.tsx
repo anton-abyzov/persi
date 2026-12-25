@@ -4,7 +4,7 @@ import { useMemo, useState } from "react";
 
 import { useScratchProject } from "../../hooks/useScratchProject";
 import { useTx } from "../../i18n";
-import { useProjects } from "../../state/entities";
+import { useEnvironmentShellLive, useProjects } from "../../state/entities";
 import { usableCopy } from "../../studio/addToMachine";
 import {
   isOrdinaryProjectChoice,
@@ -57,6 +57,8 @@ function possibleCopies(
 }
 
 type Step =
+  /** The machine has not sent its projects, so a copy there would not be seen yet. */
+  | { readonly kind: "wait" }
   | { readonly kind: "ask" }
   | { readonly kind: "copy" }
   | { readonly kind: "link"; readonly target: ProjectLinkTarget };
@@ -83,6 +85,7 @@ export function DraftFolderCopy({
   readonly onLinked?: (target: ProjectLinkTarget) => void;
 }) {
   const projects = useProjects();
+  const projectsListed = useEnvironmentShellLive(machine);
   const { scratchWorkspaceRootFor } = useScratchProject();
   const request = useMemo<MachineHandoffOpenRequest>(
     () => ({ mode: "copy", seq, machine }),
@@ -92,20 +95,23 @@ export function DraftFolderCopy({
     // A copy already on its way there opens as it is.
     const pending = readPendingCopy(folderCopyStorageKey(project.environmentId, project.id));
     if (pending && !pending.cancelled && pending.environmentId === machine) return { kind: "copy" };
+    if (!projectsListed) return { kind: "wait" };
     return possibleCopies(project, machine, projects, scratchWorkspaceRootFor).length > 0
       ? { kind: "ask" }
       : { kind: "copy" };
   };
   // Decided once per pick: the copy itself adds a project there, which must not bring the
-  // question up over the running copy.
+  // question up over the running copy. A step that waits is decided when the list arrives.
   const [state, setState] = useState(() => ({ request, step: firstStep() }));
   let step = state.step;
-  if (state.request !== request) {
+  if (state.request !== request || (step.kind === "wait" && projectsListed)) {
     step = firstStep();
     setState({ request, step });
   }
   // A project with no folder has nothing to copy.
   if (!hasProjectFolder(project)) return null;
+  if (step.kind === "wait")
+    return <CheckingProjectsDialog project={project} machine={machine} onClose={onClose} />;
   if (step.kind === "ask")
     return (
       <AlreadyThereDialog
@@ -152,6 +158,52 @@ export function DraftFolderCopy({
   );
 }
 
+function useMachineName(machine: EnvironmentId): string {
+  const tx = useTx();
+  const { environments } = useNamedEnvironments();
+  return (
+    environments.find((item) => item.environmentId === machine)?.label ?? tx("the other machine")
+  );
+}
+
+/** Shown until the machine has sent its projects; nothing is copied before that. */
+function CheckingProjectsDialog({
+  project,
+  machine,
+  onClose,
+}: {
+  readonly project: EnvironmentProject;
+  readonly machine: EnvironmentId;
+  readonly onClose: () => void;
+}) {
+  const tx = useTx();
+  const name = useMachineName(machine);
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+    >
+      <DialogPopup data-testid="folder-copy-checking">
+        <DialogHeader>
+          <DialogTitle className="wrap-anywhere">
+            {tx("Add {title} to {name}", { title: project.title, name })}
+          </DialogTitle>
+          <DialogDescription role="status">
+            {tx("Checking which projects {machine} already has…", { machine: name })}
+          </DialogDescription>
+        </DialogHeader>
+        <DialogFooter>
+          <Button variant="outline" onClick={onClose}>
+            {tx("Cancel")}
+          </Button>
+        </DialogFooter>
+      </DialogPopup>
+    </Dialog>
+  );
+}
+
 /** The question itself. Copying the folder still links the new copy, as it always did. */
 function AlreadyThereDialog({
   project,
@@ -169,11 +221,9 @@ function AlreadyThereDialog({
   readonly onClose: () => void;
 }) {
   const tx = useTx();
-  const { environments } = useNamedEnvironments();
   const [selected, setSelected] = useState("");
   const chosen = copies.find((item) => item.id === selected);
-  const name =
-    environments.find((item) => item.environmentId === machine)?.label ?? tx("the other machine");
+  const name = useMachineName(machine);
   return (
     <Dialog
       open

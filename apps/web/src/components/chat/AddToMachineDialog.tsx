@@ -89,6 +89,8 @@ export interface AddToMachineDialogProps {
   readonly onOpenChange: (open: boolean) => void;
   readonly source: EnvironmentProject;
   readonly destinationEnvironmentId: EnvironmentId;
+  /** "Add as a separate project" was already chosen: opens there, not on the copies. */
+  readonly initialSeparate?: boolean;
   readonly onAdded: (target: {
     readonly environmentId: EnvironmentId;
     readonly projectId: ProjectId;
@@ -170,6 +172,7 @@ export function remoteAccessMessage(machine: string, detail: string | null): str
 function AddToMachineBody({
   source,
   destinationEnvironmentId: destination,
+  initialSeparate = false,
   onAdded,
   setGuard,
   close,
@@ -212,7 +215,7 @@ function AddToMachineBody({
   const [childBusy, setChildBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // Chosen by the person: the clone becomes a project of its own and is never linked.
-  const [separate, setSeparate] = useState(false);
+  const [separate, setSeparate] = useState(initialSeparate);
   // A clone request with no answer: it may have started, so a retry asks for the same project.
   const unanswered = useRef<{ readonly projectId: ProjectId; readonly folder: string } | null>(
     null,
@@ -235,15 +238,20 @@ function AddToMachineBody({
       : tx("Update Persi on {machine} to link projects.", {
           machine: capabilities?.projectLink === true ? sourceName : destName,
         });
-  const place = repositoryPlaceOf(source) ?? "";
+  // Null when it cannot be worked out, which is not the same as the repository's root.
+  const place = repositoryPlaceOf(source);
   const cloneLinkProblem =
     linkProblem ??
     (place === ""
       ? null
-      : tx(
-          "This project is the folder {folder} inside a repository. A clone adds the whole repository, so it cannot be linked.",
-          { folder: place },
-        ));
+      : place === null
+        ? tx(
+            "Persi cannot tell which folder of its repository this project is, so a copy cannot be linked.",
+          )
+        : tx(
+            "This project is the folder {folder} inside a repository. A clone adds the whole repository, so it cannot be linked.",
+            { folder: place },
+          ));
   /** A separate project never takes over a checkout that is already there. */
   const planFor = (result: SourceControlInspectDestinationResult): DestinationPlan => {
     const next = destinationPlan(result);
@@ -499,7 +507,7 @@ function AddToMachineBody({
 
   const consolidate = () =>
     run(async (signal) => {
-      if (scan.state !== "ready" || !offerRef.current) return;
+      if (scan.state !== "ready" || !offerRef.current || cloneLinkProblem !== null) return;
       const checked = await precheck();
       if (!checked || checked.plan.kind !== "consolidate" || copyAppeared()) return;
       offerRef.current.destinationStarted = true;
@@ -568,7 +576,13 @@ function AddToMachineBody({
   const primary =
     plan?.kind === "consolidate" ? (
       <Button
-        disabled={locked || !ready || !projectsListed || !linkSupported || scan.state !== "ready"}
+        disabled={
+          locked ||
+          !ready ||
+          !projectsListed ||
+          cloneLinkProblem !== null ||
+          scan.state !== "ready"
+        }
         onClick={() => void consolidate()}
       >
         {tx("Link and consolidate")}
@@ -647,7 +661,7 @@ function AddToMachineBody({
               disabled={locked}
               inspectionError={current && "error" in current ? current.error : null}
               plan={plan}
-              linkSupported={linkSupported}
+              canLink={cloneLinkProblem === null}
               copyIgnored={copyIgnored}
               onCopyIgnoredChange={setCopyIgnored}
               scan={scan}
@@ -676,7 +690,7 @@ function AddToMachineBody({
             />
           )}
 
-          {!blocker && !separate && cloneLinkProblem && plan?.kind !== "consolidate" && (
+          {!blocker && !separate && cloneLinkProblem && (
             <p role="alert" className="text-sm text-destructive-foreground">
               {cloneLinkProblem}
             </p>
@@ -793,7 +807,8 @@ function SetupFields(props: {
   readonly disabled: boolean;
   readonly inspectionError: string | null;
   readonly plan: ReturnType<typeof destinationPlan> | null;
-  readonly linkSupported: boolean;
+  /** False when the reason is shown below the fields. */
+  readonly canLink: boolean;
   readonly copyIgnored: boolean;
   readonly onCopyIgnoredChange: (on: boolean) => void;
   readonly scan: Scan;
@@ -893,9 +908,9 @@ function SetupFields(props: {
         )}
         {plan?.kind === "consolidate" && (
           <p className="text-muted-foreground text-xs" data-slot="add-consolidate">
-            {props.linkSupported
+            {props.canLink
               ? `That folder is already a checkout of this repository. Link and consolidate brings your changes from ${props.sourceName} into it, shows you a preview first, and can be undone.`
-              : `That folder is already a checkout of this repository, but linking needs a newer Persi on both machines.`}
+              : `That folder is already a checkout of this repository.`}
           </p>
         )}
       </div>

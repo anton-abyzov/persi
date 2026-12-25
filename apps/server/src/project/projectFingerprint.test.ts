@@ -254,6 +254,13 @@ describe("compareFingerprints", () => {
     // The same clone inside both does not make two places one.
     expect(matches(inside("apps/web", mono, nested), inside("apps/api", mono, nested))).toBe(false);
     expect(matches(inside("apps/web"), inside("apps/web", "github.com/team/other"))).toBe(false);
+    // Nor does it make folders of two repositories one.
+    expect(
+      matches(
+        inside("apps/web", mono, nested),
+        inside("apps/web", "github.com/team/other", nested),
+      ),
+    ).toBe(false);
     // An older machine does not say, so the folders compare by what they hold, as before.
     expect(matches(inside("apps/web"), older)).toBe(false);
     const olderNested = { ...older, repositories: nested };

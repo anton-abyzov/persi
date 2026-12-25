@@ -44,7 +44,8 @@ import { workGrantOf } from "../../workGrantAccess.ts";
 import { fleetPrincipalOf } from "../orchestrator/remote.ts";
 import { AGENT_CLONE_TIMEOUT_MS } from "./agentClone.ts";
 import { addFolderlessProjectToMachine } from "./addFolderlessToMachine.ts";
-import { withTrackedRepository } from "./addToMachineTracked.ts";
+import { cloneWouldNotLink, folderMissingFromClone } from "./addToMachineClone.ts";
+import { placeInRepository, withRealFolder, withTrackedRepository } from "./addToMachineTracked.ts";
 
 export interface AddToMachineInput {
   readonly machine: string;
@@ -141,7 +142,10 @@ export const isOrdinaryCodeProject = (project: Project) => {
   );
 };
 
-/** The ordinary code projects here with a folder, with their repositories, that the caller may read. */
+/**
+ * The ordinary code projects here with a folder, with their repositories, that the caller
+ * may read. Folder links are resolved, so each one's place in its repository is known.
+ */
 export const localCodeProjects = Effect.fn("mcp.addToMachine.localCodeProjects")(function* (
   callerProjectId: ProjectId | undefined,
 ) {
@@ -156,7 +160,11 @@ export const localCodeProjects = Effect.fn("mcp.addToMachine.localCodeProjects")
       Effect.orElseSucceed(() => false),
     );
     if (readable)
-      found.push(yield* withRepository({ ...project, workspaceRoot: project.workspaceRoot }));
+      found.push(
+        yield* withRealFolder(
+          yield* withRepository({ ...project, workspaceRoot: project.workspaceRoot }),
+        ),
+      );
   }
   return found;
 });
@@ -170,9 +178,16 @@ const localProjectOfUrl = Effect.fn("mcp.addToMachine.localProjectOfUrl")(functi
   callerProjectId: ProjectId | undefined,
 ) {
   const key = normalizeGitRemoteUrl(cloneUrl).toLowerCase();
-  const matches = (yield* localCodeProjects(callerProjectId)).filter(
-    (project) => repositoryKeyOf(project) === key && repositoryPlaceOf(project) === "",
+  const ofRepository = (yield* localCodeProjects(callerProjectId)).filter(
+    (project) => repositoryKeyOf(project) === key,
   );
+  const matches = ofRepository.filter((project) => repositoryPlaceOf(project) === "");
+  // One of these may be the checkout itself, so "none here" would be a guess.
+  const unplaced = ofRepository.filter((project) => repositoryPlaceOf(project) === null);
+  if (matches.length === 0 && unplaced.length > 0)
+    return yield* invalid(
+      `Where these projects here sit in this repository could not be read: ${unplaced.map(namedProject).join(", ")}. Nothing was added there. Pass projectId for the one it belongs to instead of cloneUrl, or separate:true to keep the project there on its own.`,
+    );
   if (matches.length > 1)
     return yield* invalid(
       `${matches.length} projects here are checkouts of this repository: ${matches.map(namedProject).join(", ")}. Pass projectId for the one it belongs to instead of cloneUrl, or separate:true to keep the project there on its own.`,
@@ -200,7 +215,10 @@ const readCloneUrl = Effect.fn("mcp.addToMachine.readCloneUrl")(function* (proje
   );
   // No remote another machine could clone (or no Git at all): the folder is copied instead.
   return {
-    project: placed,
+    // Its folder as the user wrote it, which the folder there is named after.
+    project: { ...placed, workspaceRoot },
+    // Null when it cannot be told, which is never read as the repository's root.
+    place: placeInRepository(placed),
     cloneUrl: placed.repositoryIdentity == null ? null : cloneUrlOf(placed.repositoryIdentity),
   };
 });
@@ -287,7 +305,7 @@ export const addProjectToMachine = Effect.fn("mcp.addProjectToMachine")(function
   const linkedTo = ofUrl === undefined ? {} : { linkedTo: ofUrl.id };
   // A tracked folder below the repository's root: the clone holds the whole repository,
   // and the project there is that folder in it.
-  const place = source === undefined ? "" : (repositoryPlaceOf(source.project) ?? "");
+  const place = source === undefined ? "" : source.place;
   if (source !== undefined && input.linkExisting !== undefined) {
     // Linking a copy with history brings its notes into this project: not the assistant's
     // to do to another project (1687).
@@ -359,6 +377,10 @@ export const addProjectToMachine = Effect.fn("mcp.addProjectToMachine")(function
         next: `Launch there with studio_thread_launch {machine:"${machine.label}", machineProjectId:"${existing.copy.id}"}.`,
       };
   }
+  if (place === null)
+    return yield* invalid(
+      `Where ${source?.project.workspaceRoot} sits in its repository could not be read, so ${machine.label} was not checked for a copy of it. Nothing was added there. Ask the user to attach the folder by its real path, inside the repository, then try again.`,
+    );
   // Asked before anything is made there: a machine that cannot link would be left with
   // a project of its own that every machine lists a second time.
   if (source !== undefined && !separate && !(yield* peerRunsEqualCoordinators(remote, machine)))
@@ -380,6 +402,18 @@ export const addProjectToMachine = Effect.fn("mcp.addProjectToMachine")(function
     return yield* invalid(
       `${folderLinkNeedsUpdate(machine)} Nothing was added there. This project is the folder ${place} of its repository. Pass separate:true only when the user wants that folder there as a project of its own.`,
     );
+  // Asked before the clone too: one that lacks the folder, or that the link would not
+  // recognise, would be left there with no project or as a second one.
+  const identity = source?.project.repositoryIdentity;
+  if (source !== undefined && identity != null) {
+    const refusal =
+      place !== ""
+        ? yield* folderMissingFromClone(identity, place)
+        : separate
+          ? undefined
+          : yield* cloneWouldNotLink({ projectId: source.project.id, identity, cloneUrl });
+    if (refusal !== undefined) return yield* invalid(refusal);
+  }
   const sourceRoot =
     place === "" ? source?.project.workspaceRoot : source?.project.repositoryIdentity?.rootPath;
   const destinationPath =
@@ -425,12 +459,13 @@ export const addProjectToMachine = Effect.fn("mcp.addProjectToMachine")(function
           () =>
             new OrchestratorMcpFailure({
               code: "orchestration_error",
-              message: `${machine.label} cloned the repository but sent an answer this machine could not read.`,
+              message: `${machine.label} cloned the repository to ${destinationPath} but sent an answer this machine could not read, so no project was made of it there.`,
             }),
         ),
       ),
     ),
   );
+  const projectFolder = folderIn(cloned.cwd, place);
   const title = input.title ?? source?.project.title ?? repositoryNameOf(cloneUrl);
   const created = yield* remote
     .proxy({
@@ -438,7 +473,7 @@ export const addProjectToMachine = Effect.fn("mcp.addProjectToMachine")(function
       tool: "studio_project_create",
       arguments: {
         title,
-        workspaceRoot: folderIn(cloned.cwd, place),
+        workspaceRoot: projectFolder,
         // A check's project stays a check's project there; a folder guess is never saved.
         ...(source?.project.workspaceSettings?.origin === "automated"
           ? { origin: "automated" }
@@ -451,7 +486,7 @@ export const addProjectToMachine = Effect.fn("mcp.addProjectToMachine")(function
         (error) =>
           new OrchestratorMcpFailure({
             code: error.code,
-            message: `${error.message} The clone is at ${cloned.cwd} on ${machine.label}; ask the user to add that folder as a project there.`,
+            message: `${error.message} The clone is at ${cloned.cwd} on ${machine.label}; ask the user to add ${place === "" ? "that folder" : projectFolder} as a project there.`,
           }),
       ),
       Effect.flatMap((answer) =>
@@ -460,7 +495,7 @@ export const addProjectToMachine = Effect.fn("mcp.addProjectToMachine")(function
             () =>
               new OrchestratorMcpFailure({
                 code: "orchestration_error",
-                message: `${machine.label} registered the project but sent an answer this machine could not read. studio_machine_list shows its projects there.`,
+                message: `${machine.label} registered the project at ${projectFolder} but sent an answer this machine could not read. studio_machine_list shows its projects there.`,
               }),
           ),
         ),
@@ -471,7 +506,7 @@ export const addProjectToMachine = Effect.fn("mcp.addProjectToMachine")(function
       sourceId: source.project.id,
       machine,
       // Created at the clone, so a copy that came back without a folder is still there.
-      copy: { id: created.id, workspaceRoot: created.workspaceRoot ?? cloned.cwd },
+      copy: { id: created.id, workspaceRoot: created.workspaceRoot ?? projectFolder },
       place,
       first: yield* linkCopy({ sourceId: source.project.id, machine, copyId: created.id, place }),
     });
@@ -694,7 +729,7 @@ export const linkExistingCopy = Effect.fn("mcp.addToMachine.linkExistingCopy")(f
     sourceId: project.id,
     machine: input.machine,
     copyId: copy.id,
-    place: repositoryPlaceOf(project) ?? "",
+    place: placeInRepository(project),
   });
   return (
     outcome.linked
@@ -830,7 +865,7 @@ const linkNamedCopy = Effect.fn("mcp.addToMachine.linkNamedCopy")(function* (inp
       sourceId: project.id,
       machine,
       copy: outcome.copy,
-      place: repositoryPlaceOf(project) ?? "",
+      place: placeInRepository(yield* withRealFolder(project)),
       first: { linked: false, problem: outcome.problem },
     });
   const routines = yield* enabledRoutinesOn(machine, copyId);
@@ -877,7 +912,7 @@ const linkedOrFail = Effect.fn("mcp.addToMachine.linkedOrFail")(function* (input
   readonly sourceId: ProjectId;
   readonly machine: OrchestratorMcpMachineRef;
   readonly copy: { readonly id: ProjectId; readonly workspaceRoot: string };
-  readonly place?: string | undefined;
+  readonly place?: string | null | undefined;
   readonly first: LinkOutcome;
 }) {
   if (input.first.linked) return;
@@ -940,8 +975,8 @@ export const linkCopy = Effect.fn("mcp.addToMachine.linkCopy")(function* (input:
   readonly sourceId: ProjectId;
   readonly machine: OrchestratorMcpMachineRef;
   readonly copyId: ProjectId;
-  /** Where the project here sits in its repository; "" or absent at the root. */
-  readonly place?: string | undefined;
+  /** Where the project here sits in its repository; "" or absent at the root, null unknown. */
+  readonly place?: string | null | undefined;
 }) {
   const unlinked = (reason: string): LinkOutcome => ({
     linked: false,
@@ -955,7 +990,11 @@ export const linkCopy = Effect.fn("mcp.addToMachine.linkCopy")(function* (input:
   if (!(yield* peerRunsEqualCoordinators(remote, input.machine)))
     return unlinked(`Update Persi on ${input.machine.label} to link projects.`);
   // Asked before prepare writes an identity here that the older machine would then refuse.
-  if (input.place && !(yield* peerLinksRepositoryFolders(remote, input.machine)))
+  if (
+    input.place !== undefined &&
+    input.place !== "" &&
+    !(yield* peerLinksRepositoryFolders(remote, input.machine))
+  )
     return unlinked(folderLinkNeedsUpdate(input.machine));
   const linked = Effect.gen(function* () {
     const prepared = yield* link.prepare({

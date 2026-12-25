@@ -6,10 +6,14 @@ import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 
 const state = vi.hoisted(() => ({
   projects: [] as any[],
+  live: true,
   handoff: null as any,
   link: null as any,
 }));
-vi.mock("../../state/entities", () => ({ useProjects: () => state.projects }));
+vi.mock("../../state/entities", () => ({
+  useProjects: () => state.projects,
+  useEnvironmentShellLive: () => state.live,
+}));
 vi.mock("../../hooks/useScratchProject", () => ({
   useScratchProject: () => ({ scratchWorkspaceRootFor: (id: string) => `/scratch/${id}` }),
 }));
@@ -76,6 +80,7 @@ beforeEach(() => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   localStorage.clear();
   state.projects = [source];
+  state.live = true;
   state.handoff = null;
   state.link = null;
   onClose.mockClear();
@@ -109,6 +114,18 @@ it("asks before copying when a project there could be this one, and links the pi
   expect(shown("[data-copy-review]")).toBe(false);
   await act(async () => state.link.onLinked());
   expect(onLinked).toHaveBeenCalledWith({ environmentId: "m1", projectId: "other" });
+});
+
+it("waits for the machine's projects before deciding there is nothing to link", async () => {
+  state.live = false;
+  await render();
+  expect(shown('[data-testid="folder-copy-checking"]')).toBe(true);
+  expect(shown("[data-copy-review]")).toBe(false);
+  state.projects = [...state.projects, project("m1", "other")];
+  state.live = true;
+  await render();
+  expect(document.body.textContent).toContain("/m1/other");
+  expect(shown("[data-copy-review]")).toBe(false);
 });
 
 it("copies the folder only once the person says none of them is this project", async () => {

@@ -145,6 +145,24 @@ export function useEnvironmentShellLive(environmentId: string | null): boolean {
   );
 }
 
+/** Reads the same outside React. */
+export function readEnvironmentShellLive(environmentId: EnvironmentId): boolean {
+  return appAtomRegistry.get(environmentShellLiveAtom(environmentId));
+}
+
+/** Resolves true once the machine's list is synchronized, false when it is not in time. */
+export function waitForEnvironmentShellLive(
+  environmentId: EnvironmentId,
+  timeoutMs: number,
+): Promise<boolean> {
+  return waitForAtomValue({
+    registry: appAtomRegistry,
+    atom: environmentShellLiveAtom(environmentId),
+    predicate: (live) => live,
+    timeoutMs,
+  });
+}
+
 const environmentShellLoadedAtom = Atom.family((environmentId: EnvironmentId) =>
   Atom.map(environmentShell.stateValueAtom(environmentId), (shell) =>
     Option.isSome(shell.snapshot),

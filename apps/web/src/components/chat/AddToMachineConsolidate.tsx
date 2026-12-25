@@ -22,6 +22,7 @@ import {
   copyApplied,
   type CopyCommands,
   isAbort,
+  isTransient,
   messageOf,
   pollCopy,
   unwrap,
@@ -127,12 +128,18 @@ export function AddToMachineConsolidate(props: {
       keptLabel: sourceName,
       joiningLabel: destName,
       newOperationId: randomUUID,
-    }).catch((cause: unknown) => ({
-      status: "review" as const,
-      reason: messageOf(cause, "Linking stopped."),
-    }));
+    }).then(
+      (settled) => {
+        // Linked, or left to the person: the next app start must not link it on its own.
+        clearPendingConsolidation(operationId);
+        return settled;
+      },
+      (cause: unknown) => {
+        if (!isTransient(cause)) clearPendingConsolidation(operationId);
+        return { status: "review" as const, reason: messageOf(cause, "Linking stopped.") };
+      },
+    );
     if (outcome.status === "linked") {
-      clearPendingConsolidation(operationId);
       // The menu selects the project next, so it must be in the store first.
       await waitForProject(scopeProjectRef(destination, projectId), 10_000).catch(() => null);
     }

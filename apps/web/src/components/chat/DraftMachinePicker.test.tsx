@@ -697,4 +697,6 @@ it("lists several unlinked copies to link, and adds a third only as a separate p
   await click("M1Has 2 copies");
   await click("Add as a separate project");
   expect(document.querySelector("[data-add-dialog]")?.getAttribute("data-add-dialog")).toBe(m1);
+  // Chosen here, so the dialog does not ask for it again.
+  expect(runtime.dialogs.add.initialSeparate).toBe(true);
 });

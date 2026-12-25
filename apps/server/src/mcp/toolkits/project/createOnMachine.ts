@@ -16,7 +16,7 @@ import {
   ProjectStruct,
   ProjectCreateToolResultFields,
 } from "@specweave-studio/contracts";
-import { sameRepositoryPlace } from "@specweave-studio/shared/existingCopy";
+import { repositoryPlaceOf, sameRepositoryPlace } from "@specweave-studio/shared/existingCopy";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -200,7 +200,12 @@ const linkRegisteredThere = Effect.fn("mcp.createOnMachine.linkRegisteredThere")
         linked: false,
         linkHint: `Not linked: ${namedProject(match)} here is the same repository. Ask the user to link them in the sidebar (the project's menu > Link…).`,
       };
-    const outcome = yield* linkCopy({ sourceId: match.id, machine, copyId: created.id });
+    const outcome = yield* linkCopy({
+      sourceId: match.id,
+      machine,
+      copyId: created.id,
+      place: repositoryPlaceOf(match) ?? "",
+    });
     return outcome.linked
       ? { linked: true, linkedTo: match.id }
       : {

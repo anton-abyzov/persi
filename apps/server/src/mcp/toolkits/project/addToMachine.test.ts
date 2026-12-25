@@ -104,6 +104,14 @@ const setup = (
     readonly insideRepository?: boolean;
     /** M1 runs a version from before a folder inside a repository could be linked. */
     readonly m1CannotLinkFolders?: boolean;
+    /** Where Git says this project's repository is, when its folder is not under it. */
+    readonly repositoryRoot?: string;
+    /** The default branch of the remote does not hold the folder, or the remote does not answer. */
+    readonly defaultBranch?: "lacks-folder" | "unreachable";
+    /** The link's own reading of `origin` here, when it is not the URL that is cloned. */
+    readonly originKeyHere?: null;
+    /** M1 refuses to register the clone. */
+    readonly createFails?: boolean;
     /** Other projects here, beside the one the tests add. */
     readonly otherProjects?: ReadonlyArray<ReturnType<typeof projectFixture>>;
     readonly notesHere?: ReadonlyArray<string>;
@@ -130,14 +138,14 @@ const setup = (
     workspaceRoot: "/Users/example/Projects/widgets",
     repositoryIdentity: options.noRemote
       ? null
-      : options.m1Projects === undefined
-        ? forkIdentity
-        : ({
-            ...forkIdentity,
-            rootPath: (options.untracked ?? options.insideRepository)
+      : ({
+          ...forkIdentity,
+          rootPath:
+            options.repositoryRoot ??
+            ((options.untracked ?? options.insideRepository)
               ? "/Users/example/Projects"
-              : "/Users/example/Projects/widgets",
-          } as RepositoryIdentity),
+              : "/Users/example/Projects/widgets"),
+        } as RepositoryIdentity),
     workspaceSettings: {
       ...DEFAULT_PROJECT_WORKSPACE_SETTINGS,
       coordinatorThreadId: callerId,
@@ -200,7 +208,11 @@ const setup = (
     proxy: (input) =>
       Effect.suspend((): Effect.Effect<Record<string, unknown>, OrchestratorMcpFailure> => {
         // What the machine says of itself is asked before a link, and is no step of the work.
-        if (input.tool !== "orchestrator_capabilities")
+        // The search for a copy is recorded only by a test that says what M1 has.
+        if (
+          input.tool !== "orchestrator_capabilities" &&
+          (input.tool !== "studio_project_list" || options.m1Projects !== undefined)
+        )
           calls.push({ tool: input.tool, arguments: input.arguments });
         if (input.tool === "studio_project_list")
           return options.listFails
@@ -253,6 +265,10 @@ const setup = (
             machine: M1,
           });
         }
+        if (input.tool === "studio_project_create" && options.createFails)
+          return Effect.fail(
+            new OrchestratorMcpFailure({ code: "orchestration_error", message: "M1: No." }),
+          );
         if (input.tool === "studio_project_create")
           return Effect.succeed({
             ...projectFixture(ProjectId.make("remote-widgets"), {
@@ -390,6 +406,23 @@ const setup = (
     }),
     Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/projects" }),
     Layer.mock(ProjectLink.ProjectLink)({
+      fingerprint: () =>
+        Effect.succeed({
+          workspaceRoot: "/Users/example/Projects/widgets",
+          fingerprint: {
+            root: "repository" as const,
+            repositories: [
+              {
+                path: "",
+                originKey:
+                  options.originKeyHere === null ? null : "github.com/example-fork/widgets",
+                worktrees: 0,
+              },
+            ],
+            skippedLinks: 0,
+            truncated: false,
+          },
+        }),
       prepare: (input) => {
         linkCalls.push({ step: "prepare", input });
         return Effect.succeed({
@@ -418,10 +451,20 @@ const setup = (
       },
     }),
     Layer.mock(GitVcsDriver.GitVcsDriver)({
-      execute: () =>
+      execute: ({ args }) =>
         Effect.succeed({
           exitCode: 0,
-          stdout: options.untracked ? "" : "README.md\n",
+          stdout: args.includes("ls-remote")
+            ? options.defaultBranch === "unreachable"
+              ? ""
+              : `${"a".repeat(40)}\tHEAD\n`
+            : args.includes("ls-tree")
+              ? options.defaultBranch === "lacks-folder"
+                ? ""
+                : `040000 tree ${"b".repeat(40)}\twidgets\n`
+              : options.untracked
+                ? ""
+                : "README.md\n",
           stderr: "",
           stdoutTruncated: false,
           stderrTruncated: false,
@@ -1186,6 +1229,35 @@ describe("add-to-machine helpers", () => {
       });
       expect(linkCalls.map((entry) => entry.step)).toEqual(["prepare", "commit"]);
       expect(result).toMatchObject({ projectId: "remote-widgets", linked: true });
+    });
+  });
+
+  it.effect("clones nothing it could not register or link there", () => {
+    const cases = [
+      [{ insideRepository: true, defaultBranch: "lacks-folder" }, "Push widgets to the default"],
+      [{ insideRepository: true, defaultBranch: "unreachable" }, "could not be checked"],
+      [{ repositoryRoot: "/srv/checkout" }, "could not be read"],
+      [{ originKeyHere: null }, "set origin to that URL"],
+    ] as const;
+    return Effect.gen(function* () {
+      for (const [options, reason] of cases) {
+        const { add, calls, linkCalls } = setup({ ...options, m1Projects: [] });
+        const refused = yield* add({ machine: "M1", projectId });
+        expect(refused).toMatchObject({ code: "invalid_request" });
+        expect(String(refused.message)).toContain("Nothing was added there.");
+        expect(String(refused.message)).toContain(reason);
+        expect(calls.map((entry) => entry.tool)).not.toContain("studio_project_clone");
+        expect(linkCalls).toEqual([]);
+      }
+    });
+  });
+
+  it.effect("names the clone and the folder in it when M1 does not register it", () => {
+    const { add } = setup({ insideRepository: true, m1Projects: [], createFails: true });
+    return Effect.gen(function* () {
+      const message = String((yield* add({ machine: "M1", projectId })).message);
+      expect(message).toContain("The clone is at /home/example/Projects/widgets on M1");
+      expect(message).toContain("add /home/example/Projects/widgets/widgets as a project");
     });
   });
 

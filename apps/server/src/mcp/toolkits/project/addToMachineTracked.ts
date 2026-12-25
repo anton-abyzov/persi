@@ -1,3 +1,4 @@
+// @effect-diagnostics nodeBuiltinImport:off - a project folder is resolved as Git resolves the repository root
 /**
  * Whether a project's folder belongs to the repository around it. A folder that only
  * sits inside a checkout, untracked or ignored, has that repository's identity but none
@@ -5,7 +6,10 @@
  *
  * @module addToMachineTracked
  */
+import { realpath } from "node:fs/promises";
+
 import { type Project, repositoryRelativePathOf } from "@specweave-studio/contracts";
+import { repositoryPlaceOf } from "@specweave-studio/shared/existingCopy";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
@@ -41,8 +45,41 @@ export const projectFolderIsTracked = Effect.fn("mcp.addToMachine.projectFolderI
   },
 );
 
-/** The project as copies are searched for it: an untracked folder has no repository. */
+type PlacedFolder = Pick<Project, "workspaceRoot" | "repositoryIdentity">;
+
+/**
+ * The project with its folder's links resolved, the way Git names the repository root.
+ * A folder linked into a checkout has no place in it as written. Unchanged when the real
+ * path cannot be read or says no more.
+ */
+export const withRealFolder = <P extends PlacedFolder>(project: P): Effect.Effect<P> => {
+  const { workspaceRoot } = project;
+  if (workspaceRoot === null || !project.repositoryIdentity?.rootPath)
+    return Effect.succeed(project);
+  return Effect.promise(() => realpath(workspaceRoot).catch(() => workspaceRoot)).pipe(
+    Effect.map((real) => {
+      const resolved = { ...project, workspaceRoot: real };
+      return repositoryPlaceOf(resolved) === null ? project : resolved;
+    }),
+  );
+};
+
+/**
+ * Where the project sits in its repository: "" at the root and for a project with no
+ * repository. Null is unknown, which is never the root.
+ */
+export const placeInRepository = (project: PlacedFolder): string | null =>
+  project.repositoryIdentity ? repositoryPlaceOf(project) : "";
+
+/**
+ * The project as copies are searched for it: its folder with links resolved, and an
+ * untracked folder has no repository.
+ */
 export const withTrackedRepository = <P extends Project>(project: P): Effect.Effect<P> =>
-  projectFolderIsTracked(project).pipe(
-    Effect.map((tracked) => (tracked ? project : { ...project, repositoryIdentity: null })),
+  withRealFolder(project).pipe(
+    Effect.flatMap((placed) =>
+      projectFolderIsTracked(placed).pipe(
+        Effect.map((tracked) => (tracked ? placed : { ...placed, repositoryIdentity: null })),
+      ),
+    ),
   );

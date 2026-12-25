@@ -148,7 +148,7 @@ describe("folder link suggestion", () => {
     expect(onClose).not.toHaveBeenCalled();
     request = { ...request, addProject: vi.fn(async () => added) };
     await render();
-    await click(button("Add without linking"));
+    await click(button("Add as a separate project"));
     expect(request.addProject).toHaveBeenCalledOnce();
     expect(onClose).toHaveBeenCalledOnce();
     expect(onLink).not.toHaveBeenCalled();

@@ -141,6 +141,8 @@ export function DraftMachinePicker(props: Props) {
   const [addTarget, setAddTarget] = useState<{
     readonly source: EnvironmentProject;
     readonly environmentId: EnvironmentId;
+    /** Chosen beside the copies there: the dialog does not ask again. */
+    readonly separate: boolean;
   } | null>(null);
   // No Git remote: the folder copy review instead of a clone with nothing to clone from.
   const [copyTarget, setCopyTarget] = useState<{
@@ -614,14 +616,14 @@ export function DraftMachinePicker(props: Props) {
   }
 
   /** Puts the project on a machine as another copy: a clone, or a folder copy with no remote. */
-  function addThere(project: EnvironmentProject, environmentId: EnvironmentId) {
+  function addThere(project: EnvironmentProject, environmentId: EnvironmentId, separate: boolean) {
     if (addToMachineRoute(project) === "copy")
       setCopyTarget((previous) => ({
         source: project,
         environmentId,
         seq: (previous?.seq ?? 0) + 1,
       }));
-    else setAddTarget({ source: project, environmentId });
+    else setAddTarget({ source: project, environmentId, separate });
   }
 
   /** An unlinked copy, by title and folder; choosing it opens the link dialog on it. */
@@ -685,7 +687,7 @@ export function DraftMachinePicker(props: Props) {
         <MenuItem
           closeOnClick={false}
           disabled={pending || locked}
-          onClick={() => closeMenuFor(() => addThere(project, environmentId))}
+          onClick={() => closeMenuFor(() => addThere(project, environmentId, true))}
         >
           <PlusIcon aria-hidden />
           {tx("Add as a separate project")}
@@ -726,7 +728,7 @@ export function DraftMachinePicker(props: Props) {
                         project,
                         candidate: { environmentId, projectId: copy.id },
                       })
-                    : addThere(project, environmentId),
+                    : addThere(project, environmentId, false),
                 );
               },
             }),
@@ -1013,6 +1015,7 @@ export function DraftMachinePicker(props: Props) {
             }}
             source={addTarget.source}
             destinationEnvironmentId={addTarget.environmentId}
+            initialSeparate={addTarget.separate}
             onAdded={(target) => {
               setAddTarget(null);
               void select(target);

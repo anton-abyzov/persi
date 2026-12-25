@@ -208,7 +208,7 @@ afterEach(async () => {
 
 const settle = () => act(async () => new Promise((resolve) => setTimeout(resolve, 350)));
 
-async function render(from: EnvironmentProject = source) {
+async function render(from: EnvironmentProject = source, initialSeparate?: boolean) {
   root = createRoot(container);
   await act(async () =>
     root!.render(
@@ -217,6 +217,7 @@ async function render(from: EnvironmentProject = source) {
         onOpenChange={onOpenChange}
         source={from}
         destinationEnvironmentId={"mini" as EnvironmentId}
+        {...(initialSeparate === undefined ? {} : { initialSeparate })}
         onAdded={onAdded}
       />,
     ),
@@ -434,14 +435,25 @@ it.each([
   {
     how: "is refused",
     link: async () => ({ status: "review", reason: "The two notes could not be merged." }),
+    kept: 0,
   },
   {
     how: "throws",
     link: async () => {
       throw new Error("The two notes could not be merged.");
     },
+    kept: 0,
   },
-])("keeps for the machine menu why the link $how after consolidating", async ({ link }) => {
+  {
+    how: "gets no answer",
+    link: async () => {
+      throw Object.assign(new Error("The two notes could not be merged."), {
+        _tag: "EnvironmentRpcUnavailableError",
+      });
+    },
+    kept: 1,
+  },
+])("says why the link $how after consolidating; left to retry: $kept", async ({ link, kept }) => {
   state.link = link;
   try {
     await applyAndLink();
@@ -449,6 +461,8 @@ it.each([
     expect(refusalsKept()).toEqual([
       { text: "The two notes could not be merged.", verbatim: true },
     ]);
+    // Left for the next app start only when nothing was decided.
+    expect(listPendingConsolidations()).toHaveLength(kept);
   } finally {
     state.link = async () => ({ status: "linked" });
     resetLinkRefusalsForTest();
@@ -550,6 +564,18 @@ it("clones beside a copy only as a separate project, whose job never links", asy
   });
 });
 
+it("opens on the separate project when that was already chosen, with a way back", async () => {
+  state.projects = [source, copyThere("one"), copyThere("two")];
+  await render(source, true);
+  expect(button("Link it")).toBeNull();
+  await act(async () => button("Back")!.click());
+  expect(button("Link it")).not.toBeNull();
+  await act(async () => button("Add as a separate project")!.click());
+  await settle();
+  await act(async () => button("Add as a separate project")!.click());
+  expect(calls("startProjectClone")).toHaveLength(1);
+});
+
 it("shows a copy that appeared after the dialog opened instead of cloning", async () => {
   state.handlers.checkRemoteAccess = () => {
     state.projects = [source, copyThere("existing")];
@@ -568,6 +594,24 @@ it("makes no clone it cannot link unless it is a separate project", async () => 
   expect(button("Clone to Mini")!.disabled).toBe(true);
   await act(async () => button("Add as a separate project")!.click());
   expect(button("Add as a separate project")!.disabled).toBe(false);
+});
+
+it.each([
+  {
+    how: "is a folder inside its repository",
+    workspaceRoot: "/Users/me/Projects/app/apps/web",
+    says: "This project is the folder apps/web inside a repository.",
+  },
+  {
+    how: "is at no known place in its repository",
+    workspaceRoot: "/Users/me/linked-app",
+    says: "Persi cannot tell which folder of its repository this project is",
+  },
+])("does not consolidate a project that $how", async ({ workspaceRoot, says }) => {
+  state.handlers.inspectDestination = () => inspected("repository", true);
+  await render({ ...source, workspaceRoot } as EnvironmentProject);
+  expect(text()).toContain(says);
+  expect(button("Link and consolidate")!.disabled).toBe(true);
 });
 
 it.each([

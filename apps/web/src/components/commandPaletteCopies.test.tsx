@@ -9,6 +9,7 @@ import { listAddToMachineJobs } from "../studio/addToMachine";
 import {
   cloneLinkJob,
   findRepositoryCopies,
+  lookForRepositoryCopies,
   RepositoryCopiesDialog,
   startCloneWithJob,
   type RepositoryCopiesRequest,
@@ -104,6 +105,41 @@ describe("findRepositoryCopies", () => {
   });
 });
 
+describe("lookForRepositoryCopies", () => {
+  const look = (known: ReadonlyArray<string>, projects: ReadonlyArray<EnvironmentProject> = []) =>
+    lookForRepositoryCopies({
+      remoteUrl: "git@github.com:Acme/App.git",
+      destination: env("m1"),
+      tracksClones: true,
+      machines: [machine("m1"), machine("studio-host")],
+      waitForProjects: async (id) => known.includes(id),
+      readProjects: () => projects,
+    });
+
+  it("never reads a list that has not arrived as no copy", async () => {
+    // Not even a copy elsewhere starts a clone where one may already be.
+    expect((await look(["studio-host"], [project("studio-host", "app")])).found).toBe("unchecked");
+    expect(await look(["m1"])).toEqual({ found: null, notChecked: ["studio-host"] });
+    expect(await look(["m1", "studio-host"])).toEqual({ found: null, notChecked: [] });
+  });
+
+  it("reads the projects only after the lists arrived", async () => {
+    const listed: EnvironmentProject[] = [];
+    const looked = await lookForRepositoryCopies({
+      remoteUrl: "git@github.com:Acme/App.git",
+      destination: env("m1"),
+      tracksClones: true,
+      machines: [machine("m1")],
+      waitForProjects: async () => {
+        listed.push(project("m1", "app"));
+        return true;
+      },
+      readProjects: () => listed,
+    });
+    expect(looked.found).toMatchObject({ where: "here", copies: [{ project: { id: "app" } }] });
+  });
+});
+
 describe("startCloneWithJob", () => {
   const job = cloneLinkJob(project("studio-host", "app"), {
     environmentId: env("m1"),
@@ -175,6 +211,26 @@ describe("RepositoryCopiesDialog", () => {
     expect(request.clone).toHaveBeenLastCalledWith(copy);
     await click("Add as a separate project");
     expect(request.clone).toHaveBeenLastCalledWith(null);
+  });
+
+  it("clones to an unchecked machine only as a separate project", async () => {
+    const checkAgain = vi.fn(async () => true);
+    const clone = vi.fn<RepositoryCopiesRequest["clone"]>(async () => true);
+    const request: RepositoryCopiesRequest = {
+      repository: "acme/app",
+      destination: "m1",
+      found: { where: "unchecked", copies: [], checkAgain },
+      open: vi.fn(async () => undefined),
+      clone,
+    };
+    await act(async () =>
+      root.render(<RepositoryCopiesDialog request={request} onClose={vi.fn()} />),
+    );
+    await click("Check again");
+    expect(checkAgain).toHaveBeenCalledOnce();
+    expect(clone).not.toHaveBeenCalled();
+    await click("Add as a separate project");
+    expect(clone).toHaveBeenCalledExactlyOnceWith(null);
   });
 
   it("opens the project already there without cloning", async () => {

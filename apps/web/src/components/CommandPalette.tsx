@@ -172,7 +172,7 @@ import {
   announceNotChecked,
   checkFolderCopies,
   cloneLinkJob,
-  findRepositoryCopies,
+  lookForRepositoryCopies,
   RepositoryCopiesDialog,
   startCloneWithJob,
   type RepositoryCopiesRequest,
@@ -216,6 +216,7 @@ import {
   useProjects,
   useServerConfigs,
   useThreadShells,
+  waitForEnvironmentShellLive,
   waitForProject,
 } from "../state/entities";
 import { useThreadSearch } from "../state/queries";
@@ -1194,6 +1195,14 @@ function OpenCommandPaletteDialog(props: {
   const [isCheckingFolderCopies, setIsCheckingFolderCopies] = useState(false);
   const checkingFolderCopiesRef = useRef(false);
   const [addProjectCloneFlow, setAddProjectCloneFlow] = useState<AddProjectCloneFlow | null>(null);
+  // The clone step on screen now; null once the palette is closed.
+  const shownCloneFlowRef = useRef<AddProjectCloneFlow | null>(null);
+  useLayoutEffect(() => {
+    shownCloneFlowRef.current = addProjectCloneFlow;
+    return () => {
+      shownCloneFlowRef.current = null;
+    };
+  }, [addProjectCloneFlow]);
   // The name step of New project: while set, the palette input is the name.
   const [newProjectFlow, setNewProjectFlow] = useState<{
     readonly environmentId: EnvironmentId;
@@ -4228,37 +4237,60 @@ function OpenCommandPaletteDialog(props: {
     };
 
     // A second project of the same repository is made only when the person asks for it.
-    const found = findRepositoryCopies({
-      remoteUrl: addProjectCloneFlow.remoteUrl,
-      destination: addProjectCloneFlow.environmentId,
-      tracksClones,
-      machines: environments.map((environment) => ({
-        environmentId: environment.environmentId,
-        label: nickname(environment.environmentId, environment.label),
-        connected: environment.connection.phase === "connected",
-        supportsLink: environment.serverConfig?.environment.capabilities.projectLink,
-      })),
-      projects,
-    });
-    if (found === null) {
-      await clone(null);
-      return;
-    }
-    setOpen(false);
-    onRepositoryCopies({
-      repository:
-        addProjectCloneFlow.repository?.nameWithOwner ??
-        getCloneDirectoryName(addProjectCloneFlow.remoteUrl),
-      destination: nickname(addProjectCloneFlow.environmentId, browseEnvironment?.label),
+    const look = () =>
+      lookForRepositoryCopies({
+        remoteUrl: addProjectCloneFlow.remoteUrl,
+        destination: addProjectCloneFlow.environmentId,
+        tracksClones,
+        machines: environments.map((environment) => ({
+          environmentId: environment.environmentId,
+          label: nickname(environment.environmentId, environment.label),
+          connected: environment.connection.phase === "connected",
+          supportsLink: environment.serverConfig?.environment.capabilities.projectLink,
+        })),
+        waitForProjects: waitForEnvironmentShellLive,
+        readProjects,
+      });
+    const proceed = async ({
       found,
-      open: async (projectId) => {
-        const existing = found.copies.find(({ project }) => project.id === projectId)?.project;
-        onRepositoryCopies(null);
-        const failure = existing ? await openExistingProject(existing) : null;
-        if (failure !== null) toastManager.add(stackedThreadToast({ type: "error", ...failure }));
-      },
-      clone,
-    });
+      notChecked,
+    }: Awaited<ReturnType<typeof look>>): Promise<boolean> => {
+      if (found === null) {
+        const started = await clone(null);
+        if (started) announceNotChecked(notChecked, "repository");
+        return started;
+      }
+      const copies: ReadonlyArray<RepositoryCopy> = found === "unchecked" ? [] : found.copies;
+      setOpen(false);
+      onRepositoryCopies({
+        repository:
+          addProjectCloneFlow.repository?.nameWithOwner ??
+          getCloneDirectoryName(addProjectCloneFlow.remoteUrl),
+        destination: nickname(addProjectCloneFlow.environmentId, browseEnvironment?.label),
+        found:
+          found === "unchecked"
+            ? {
+                where: "unchecked",
+                copies: [],
+                checkAgain: async (): Promise<boolean> => proceed(await look()),
+              }
+            : found,
+        open: async (projectId) => {
+          const existing = copies.find(({ project }) => project.id === projectId)?.project;
+          onRepositoryCopies(null);
+          const failure = existing ? await openExistingProject(existing) : null;
+          if (failure !== null) toastManager.add(stackedThreadToast({ type: "error", ...failure }));
+        },
+        clone,
+      });
+      return true;
+    };
+    setIsRemoteProjectCloning(true);
+    const looked = await look();
+    setIsRemoteProjectCloning(false);
+    // The palette was closed or moved on while the machines were asked.
+    if (shownCloneFlowRef.current !== addProjectCloneFlow) return;
+    await proceed(looked);
   }
 
   const remoteProjectContext = useMemo(() => {

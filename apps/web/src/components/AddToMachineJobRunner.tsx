@@ -16,7 +16,12 @@ import { AsyncResult } from "effect/reactivity";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { randomUUID } from "~/lib/utils";
-import { readProject, useAllEnvironmentProjectSnapshotsReady, useProjects } from "~/state/entities";
+import {
+  readProject,
+  useAllEnvironmentProjectSnapshotsReady,
+  useEnvironmentShellReports,
+  useProjects,
+} from "~/state/entities";
 import { useEnvironment, useEnvironments } from "~/state/environments";
 import { useEnvironmentProjectClones } from "~/state/projectClones";
 import { sourceControlEnvironment } from "~/state/sourceControl";
@@ -67,7 +72,8 @@ const CLONE_DONE_RETENTION_MS = 30_000;
 /**
  * One pass per job per page load: a failure waits for a reload instead of
  * retrying in a loop. It lives in memory only, so the next app start in this
- * browser runs every job still in localStorage again.
+ * browser runs every job still in localStorage again. A job is remembered with the
+ * time it was made: a clone started again under the same project is new work.
  */
 const attempted = new Set<string>();
 
@@ -233,6 +239,7 @@ function DestinationJobs({
   );
   const delivered = AsyncResult.isSuccess(stream);
   const projects = useProjects();
+  const reports = useEnvironmentShellReports();
   const projectsReady = useAllEnvironmentProjectSnapshotsReady();
   const { environments } = useEnvironments();
   const names = useMachineNicknames();
@@ -261,7 +268,7 @@ function DestinationJobs({
       next = Math.min(next, Math.max(ms, 0));
     };
     for (const job of jobs) {
-      const key = addToMachineJobKey(job.destination.environmentId, job.destination.projectId);
+      const key = `${addToMachineJobKey(job.destination.environmentId, job.destination.projectId)}@${job.createdAt}`;
       if (attempted.has(key)) continue;
       const clone = clones.find((entry) => entry.projectId === job.destination.projectId);
       // ChatView offers Retry and Remove for a failed or cancelled clone.
@@ -292,13 +299,19 @@ function DestinationJobs({
           continue;
         }
       }
+      // A source that is not listed is gone only once its machine's list is current.
+      const sourceListed = projects.some(
+        (project) =>
+          project.environmentId === job.source.environmentId && project.id === job.source.projectId,
+      );
+      if (!sourceListed && reports.get(job.source.environmentId)?.live !== true) continue;
       attempted.add(key);
       void runJob(job, { verify: !clone, ...latest.current });
     }
     if (!Number.isFinite(next)) return;
     const timer = setTimeout(() => setNow(Date.now()), next);
     return () => clearTimeout(timer);
-  }, [jobs, clones, delivered, projects, projectsReady, environmentId, now]);
+  }, [jobs, clones, delivered, projects, projectsReady, reports, environmentId, now]);
 
   return null;
 }

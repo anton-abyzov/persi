@@ -71,6 +71,7 @@ export const isAbort = (cause: unknown) =>
 /** A machine that was offline or busy, or a dropped connection; the same step can work later. */
 export function isTransient(cause: unknown): boolean {
   if (tagged(cause, "EnvironmentRpcUnavailableError") || isRpcTransportError(cause)) return true;
+  if (tagged(cause, "ThreadListUnavailableError")) return true;
   if (tagged(cause, "FolderCopyError"))
     return codeOf(cause) === "unreachable" || codeOf(cause) === "busy";
   if (tagged(cause, "ProjectLinkError"))

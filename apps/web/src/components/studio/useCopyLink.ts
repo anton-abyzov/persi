@@ -17,7 +17,8 @@ export type CopyLinkState = CopyLinkOutcome | { readonly status: "linking" } | n
  * coordinator stays here. The link runs once the copy is done, and the pointer records it.
  * A copy shared with a project this one is not linked to (`otherProjectOf`) is left alone:
  * copying files into it never relinks it, and the done screen says nothing was linked. An
- * ordinary copy that was added there on its own is linked. The watcher that finishes a copy
+ * ordinary copy that was added there on its own is linked when it is unused; one with threads,
+ * notes or a goal of its own asks for a review instead. The watcher that finishes a copy
  * after the dialog closes gets the same answer from the copy's machine (`already_shared`).
  */
 export function useCopyLink({

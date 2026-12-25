@@ -42,6 +42,8 @@ Two independent projects for the same work, one per machine, become one project 
 
 Agents run the same prepare, accept and commit steps through `studio_project_add_to_machine`. Adding a project links the copy by default; a copy that already has threads is linked only when `linkExisting` names it, and `separate: true` keeps a project on its own. Which copy is a candidate is decided by `sameRepositoryPlace` in `packages/shared/src/existingCopy.ts`, for the server and the app.
 
+A fingerprint's optional `within` (`{ repositoryKey, place }`) names the repository a tracked folder sits in, below its root, so `apps/web` links with `apps/web` of the same repository and never with `apps/api`.
+
 Each step is idempotent by state, and project command IDs include the project revision, so retrying the same operation never applies a step twice. A missing step 4 leaves the joining copy deferring to the kept coordinator, which keeps sending safe; the UI offers Finish linking. Remote workers then use the copy because `isLogicalProjectBinding` holds in both directions.
 
 `projectLink.unlink` with `side: "member"` gives the member a fresh identity and an active epoch-0 binding (`unlink`, the only non-handoff path from relinquished to active), copying the kept notes it lacks; `side: "coordinator"` removes the member from the kept identity (`remove-member`). Every ownership update names its mode, and `ownershipRejection` in `ProjectCommands.ts` refuses any other transition. Servers without the `projectLink` capability are reported as needing an update.

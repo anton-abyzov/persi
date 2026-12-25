@@ -28,7 +28,7 @@ const machines: FolderCopyMachine[] = [
   { environmentId: id("m4"), label: "M4MAX", connected: true, supportsLink: true },
   { environmentId: id("old"), label: "Old Mac", connected: true, supportsLink: undefined },
   { environmentId: id("off"), label: "Away", connected: false, supportsLink: true },
-];
+].map((machine) => ({ ...machine, projectsLive: machine.connected }));
 
 function project(
   environmentId: string,
@@ -109,6 +109,34 @@ describe("folderCopyTargets", () => {
       limit: 3,
     });
     expect(targets.map((item) => item.id)).toEqual(["copy-8", "copy-7", "copy-6"]);
+  });
+
+  it("matches a folder inside a repository only with the same place in it", () => {
+    const at = (projectId: string, place: string) =>
+      project("m4", projectId, {
+        title: "web",
+        workspaceRoot: `/work/${projectId}${place}`,
+        repositoryIdentity: {
+          canonicalKey: "github.com/Team/mono",
+          locator: {
+            source: "git-remote",
+            remoteName: "origin",
+            remoteUrl: "https://github.com/Team/mono",
+          },
+          rootPath: `/work/${projectId}`,
+        } as EnvironmentProject["repositoryIdentity"],
+      });
+    const targets = folderCopyTargets({
+      folder: { ...folder, workspaceRoot: "/Users/a/mono/apps/web", title: "web" },
+      fingerprint: {
+        ...fingerprint("folder", []),
+        within: { repositoryKey: "github.com/team/mono", place: "apps/web" },
+      },
+      machines,
+      // The other two have the folder's title, and still are other work.
+      projects: [at("same", "/apps/web"), at("api", "/apps/api"), at("root", "")],
+    });
+    expect(targets.map((item) => item.id)).toEqual(["same"]);
   });
 });
 
@@ -192,13 +220,16 @@ describe("findFolderCopies", () => {
     const onNotChecked = vi.fn();
     const result = await findFolderCopies({
       folder: { ...folder, onNotChecked },
-      machines: machines.filter((machine) => machine.environmentId !== "m4"),
+      // Connected, but its projects have not arrived: not the same as having no copy.
+      machines: machines.map((machine) =>
+        machine.environmentId === "m4" ? { ...machine, projectsLive: false } : machine,
+      ),
       projects: [project("old", "sw-easychamp")],
       read,
     });
     expect(result).toEqual([]);
     expect(read).not.toHaveBeenCalled();
-    expect(onNotChecked).toHaveBeenCalledExactlyOnceWith(["Old Mac", "Away"]);
+    expect(onNotChecked).toHaveBeenCalledExactlyOnceWith(["M4MAX", "Old Mac", "Away"]);
   });
 
   it("skips an empty or unreadable folder without asking other machines", async () => {
@@ -211,6 +242,22 @@ describe("findFolderCopies", () => {
     });
     expect(result).toEqual([]);
     expect(read).toHaveBeenCalledTimes(1);
+  });
+
+  it("finds the same folder of a repository although neither side holds one", async () => {
+    const inside = {
+      ...fingerprint("folder", []),
+      within: { repositoryKey: "github.com/team/mono", place: "apps/web" },
+    };
+    const result = await findFolderCopies({
+      folder,
+      machines,
+      projects: [project("m4", "web", { origin: "github.com/team/mono" })],
+      read: async () => inside,
+    });
+    expect(result.map((match) => match.candidate.summary)).toEqual([
+      "Same folder of the same repository.",
+    ]);
   });
 
   it("leaves out a machine that fails and still returns the others", async () => {
