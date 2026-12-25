@@ -118,12 +118,12 @@ function listVariables(program: Program): void {
       if (path.getFunctionParent()) path.scope.registerBinding("const", path.get("id"), path);
     },
     // An assignment through a type: `count!++`, `(rows as Row[]) = next`, `[first!] = rows`.
-    // Every name in the target counts, also one that is only read there.
+    // Every variable in the target counts, also one that is only read there.
     "AssignmentExpression|UpdateExpression|ForXStatement"(path) {
       const target = path.get(path.isUpdateExpression() ? "argument" : "left") as NodePath;
       if (!target.isTypeScript() && !target.isPattern()) return;
       target.traverse({
-        Identifier: ({ node, scope }) => scope.getBinding(node.name)?.reassign(path),
+        ReferencedIdentifier: ({ node, scope }) => scope.getBinding(node.name)?.reassign(path),
       });
     },
   });

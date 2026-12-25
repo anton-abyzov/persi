@@ -73,6 +73,18 @@ export function AssignedInPattern() {
   return <Answer of={() => (keep("a"), read())} />;
 }
 
+export function NamedLikeProperty({ early = "a", kit = "b" }) {
+  const pick = useCallback((from) => {
+    const box = {};
+    let picked;
+    ({ early: picked } = from);
+    [box.kit] = [picked];
+    return box.kit;
+  }, []);
+  const read = useCallback(() => early + kit, [early, kit]);
+  return <Answer of={() => pick({ early: read() })} />;
+}
+
 export function AssignedInLoop() {
   let last = "";
   const reads = [];
@@ -240,6 +252,7 @@ describe.each([
       AssignedLater: "ready",
       AssignedInCallback: "2",
       AssignedInPattern: "a",
+      NamedLikeProperty: "ab",
       AssignedInLoop: "b,b",
       CalledAbove: "set.set.!",
       NamesArguments: "3",
