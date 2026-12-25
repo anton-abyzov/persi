@@ -78,6 +78,11 @@ internal class SessionHub(private val engine: LiveEngine) {
         val knownAtSend: Set<String>?,
         /** The photos' local previews, shown until the machine's copy arrives. */
         val attachments: List<TranscriptAttachment> = emptyList(),
+        /**
+         * For a coordinator send: the id the machine derives for its message from the project and
+         * the command (`coordinator-send:<project>:<command>`, a photo send adds `:<fingerprint>`).
+         */
+        val echoId: String? = null,
     )
 
     private inner class Controller(val session: ChatSession, val sync: ThreadSync = ThreadSync()) {
@@ -910,7 +915,7 @@ internal class SessionHub(private val engine: LiveEngine) {
                 session?.suggestion?.begin(sendId)
                 session?.update { state -> state.copy(lastError = null, promptSuggestion = session.suggestion.visible) }
                 controller?.let {
-                    if (!again) it.pending += PendingMessage(messageId, body, known, images.map { image -> image.transcriptAttachment })
+                    if (!again) it.pending += PendingMessage(messageId, body, known, images.map { image -> image.transcriptAttachment }, coordinatorEchoId(target, commandId))
                     render(it)
                 }
                 Prepared(
@@ -1314,6 +1319,19 @@ internal class SessionHub(private val engine: LiveEngine) {
         /** The echoes a chat remembers for [ChatState.sentEchoes]. */
         const val ECHOES_KEPT = 32
 
+        /** How the machine begins the id of a message `projects.coordinatorSend` stored. */
+        const val COORDINATOR_SEND_PREFIX = "coordinator-send:"
+
+        /** The id the machine gives a coordinator send's message under [commandId]; null for a thread. */
+        fun coordinatorEchoId(target: ChatTarget, commandId: String): String? {
+            val projectId = when (target) {
+                is ChatTarget.Aide -> target.project.projectId
+                is ChatTarget.Project -> target.project.projectId
+                else -> return null
+            }
+            return "$COORDINATOR_SEND_PREFIX$projectId:$commandId"
+        }
+
         /** The message id a send under [utteranceId] gets: the utterance's UUID, or null for any other id (a random one then). */
         fun utteranceMessageId(utteranceId: String?): String? =
             utteranceId?.let { runCatching { java.util.UUID.fromString(it) }.getOrNull() }?.toString()?.lowercase()
@@ -1334,12 +1352,19 @@ internal class SessionHub(private val engine: LiveEngine) {
                 val index = if (known == null) {
                     echoes.indexOfFirst { it.messageId == message.messageId }
                 } else {
-                    // No message id comes back from a coordinator send, so the text and the photos'
-                    // names (unique per send) must both match: another device's photo-only message
-                    // has the same empty text but not these names.
-                    echoes.indexOfFirst {
-                        it.messageId !in known && it.text.trim() == message.text &&
-                            it.attachmentNames == message.attachments.map { a -> a.name }
+                    // A coordinator send's message id is derived from its command: the same words
+                    // another device sent at the same moment are another command's message.
+                    val echo = message.echoId
+                    val derived = if (echo == null) -1 else echoes.indexOfFirst { it.messageId == echo || it.messageId.startsWith("$echo:") }
+                    if (derived >= 0) derived else {
+                        // Otherwise the text and the photos' names (unique per send) must both
+                        // match: another device's photo-only message has the same empty text but
+                        // not these names. A message another command sent is never this one.
+                        echoes.indexOfFirst {
+                            it.messageId !in known && it.text.trim() == message.text &&
+                                it.attachmentNames == message.attachments.map { a -> a.name } &&
+                                !(echo != null && it.messageId.startsWith(COORDINATOR_SEND_PREFIX))
+                        }
                     }
                 }
                 if (index >= 0) {
