@@ -295,6 +295,7 @@ class PersiVoiceController(
         turn += 1
         asked = false
         askedAfter = null
+        state.closed()
         waiting?.cancel()
         waiting = null
         if (opened) link.close()
@@ -306,6 +307,7 @@ class PersiVoiceController(
         turn += 1
         asked = false
         askedAfter = null
+        state.closed()
         waiting?.cancel()
         waiting = null
         listener.cancel()

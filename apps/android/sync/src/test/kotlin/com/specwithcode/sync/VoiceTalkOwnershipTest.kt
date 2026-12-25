@@ -272,4 +272,33 @@ class VoiceTalkOwnershipTest {
         parts.talk.stop()
         settle()
     }
+
+    /**
+     * S3 with no reply being written at the drop: B's run is in a tool call, with no answer row
+     * yet, or has written a finished interim line. The stale picture does not end the turn, the
+     * interim line is not read, and the whole answer is read once the chat is live again.
+     */
+    @Test fun aDroppedStreamDuringAToolCallStillReadsTheAnswer() = runTest {
+        val cases = mapOf(
+            "no answer row yet" to chat(user("ub", "And now?", "m-b"), running = true),
+            "a finished interim line" to chat(user("ub", "And now?", "m-b"), answer("ri", "Let me check the repo.", streaming = false), running = true),
+        )
+        for ((name, working) in cases) {
+            val parts = askB()
+            parts.link.push(VoiceConversation.of(working, 2, "m-b"))
+            runCurrent()
+            parts.link.push(VoiceConversation.of(working.copy(isStale = true), 3, "m-b"))
+            runCurrent()
+            settle(5_000)
+            assertTrue(parts.talk.isRunning, "$name: the dropped stream ended the turn")
+            assertEquals(VoicePhase.Thinking, parts.talk.phase, "$name: the turn still waits for the answer")
+            assertTrue(parts.speaker.spoken.isEmpty(), "$name: read before the answer: ${parts.speaker.spoken}")
+            val done = chat(user("ub", "And now?", "m-b"), answer("ri", "Let me check the repo.", streaming = false), answer("rb", "The build is green.", streaming = false))
+            parts.link.push(VoiceConversation.of(done, 4, "m-b"))
+            runCurrent()
+            assertEquals(listOf("The build is green."), parts.speaker.spoken, name)
+            parts.talk.stop()
+            settle()
+        }
+    }
 }

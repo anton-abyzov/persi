@@ -264,6 +264,12 @@ class VoiceSessionState {
     var replyCutOff: Boolean = false
         private set
 
+    /**
+     * This turn's words went and its answer was neither read nor known to be missing: a stream
+     * that drops while the run works (a tool call, a finished interim line) leaves it unanswered.
+     */
+    private var answerPending = false
+
     /** The chat's computer is not connected: nothing sent now can run yet. */
     val isOffline: Boolean get() = conversation?.isLoaded == true && conversation?.machineOnline == false
 
@@ -305,8 +311,10 @@ class VoiceSessionState {
             // The chat moved on: what went wrong before is no longer the news.
             problem = null
         }
-        // A stale picture reads "not running" for a run it no longer sees. Only a live one ends it.
-        replyCutOff = if (update.synchronized) false else replyCutOff || (update.replyStreaming && (before?.isRunning == true || awaitingRun))
+        // A stale picture reads "not running" for a run it no longer sees. Only a live one ends it:
+        // a reply being written, or this turn's run seen working with its answer still to come.
+        replyCutOff = if (update.synchronized) false else replyCutOff ||
+            ((update.replyStreaming || answerPending) && (before?.isRunning == true || awaitingRun))
         var effect: Effect? = null
         // A reply that comes with a request waits: it is read once the request is answered. Only a
         // finished reply on a live picture is read or passed over: a fragment never settles its id.
@@ -320,9 +328,12 @@ class VoiceSessionState {
             settledReplyIds += id
             if (speaks) {
                 isSpeaking = true
+                answerPending = false
                 effect = Effect.Speak(text, id)
             }
         }
+        // A live picture with this turn's run over and nothing read: no answer is coming.
+        if (update.synchronized && (!update.isRunning || update.ownRunOver) && !awaitingRun) answerPending = false
         // A request covers the screen: the microphone does not stay open behind it.
         if (update.approval != null) isListening = false
         if (update.approval != null && isSpeaking) {
@@ -368,6 +379,7 @@ class VoiceSessionState {
         said = text
         problem = null
         awaitingRun = true
+        answerPending = true
         stoppedLooking = false
         return stopSpeech()
     }
@@ -375,6 +387,7 @@ class VoiceSessionState {
     /** The message or the answer was refused. */
     fun failed(message: String) {
         awaitingRun = false
+        answerPending = false
         problem = message
         settle()
     }
@@ -382,10 +395,16 @@ class VoiceSessionState {
     /** The turn looked for a reply long enough and stops: no more Thinking on an old picture. */
     fun gaveUp(message: String) {
         awaitingRun = false
+        answerPending = false
         replyCutOff = false
         stoppedLooking = true
         problem = message
         settle()
+    }
+
+    /** The turn closed: an answer it still waited for is no longer this phone's to wait for. */
+    fun closed() {
+        answerPending = false
     }
 
     fun speechFinished() {

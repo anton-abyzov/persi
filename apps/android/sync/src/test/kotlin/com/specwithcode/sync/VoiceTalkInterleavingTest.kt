@@ -28,7 +28,7 @@ import kotlin.test.fail
 class VoiceTalkInterleavingTest {
     enum class Running { OpeningBuiltIn, Listening, ListeningWithCard, Sending, Thinking, Speaking, LiveWaitingForMicrophone, LiveOpening, LiveRunning, AskWaiting, AskThinking }
 
-    enum class Event { Stop, TapBuiltIn, TapLive, Ask, RelayEnded, SendFailsLate, SendSucceedsLate, OldReplyLate, ServiceRefused }
+    enum class Event { Stop, TapBuiltIn, TapLive, Ask, RelayEnded, SendFailsLate, SendSucceedsLate, OldReplyLate, ServiceRefused, StreamDropped }
 
     private class Case(val running: Running, val event: Event) {
         val problems = mutableListOf<String>()
@@ -45,6 +45,9 @@ class VoiceTalkInterleavingTest {
 
     /** Where a Talk tap only stops the turn (1886 AC-03): listening, still opening, or live. */
     private val stopsOnTap = setOf(Running.OpeningBuiltIn, Running.Listening, Running.ListeningWithCard, Running.LiveWaitingForMicrophone, Running.LiveOpening, Running.LiveRunning)
+
+    /** Where R's words went and its answer is still to come. */
+    private val waitsForAnswer = setOf(Running.Thinking, Running.AskThinking)
 
     /** Whether [event] in [running] ends R: Stop, anything new, or the relay ending a live R. */
     private fun ends(running: Running, event: Event): Boolean = when (event) {
@@ -155,6 +158,17 @@ class VoiceTalkInterleavingTest {
             }
             Event.SendSucceedsLate -> link.socket?.complete(Unit)
             Event.OldReplyLate -> link.answer(pRow, "p-reply", P_REPLY)
+            // R's run shows, works in a tool call with no answer yet, and the chat's stream drops
+            // while the socket stays up.
+            Event.StreamDropped -> {
+                link.running = true
+                link.redraw()
+                runCurrent()
+                link.stale = true
+                link.redraw()
+                runCurrent()
+                settle(5_000)
+            }
             Event.ServiceRefused -> {
                 talk.hooks = VoiceTalk.Hooks(
                     began = normalHooks.began,
@@ -176,6 +190,9 @@ class VoiceTalkInterleavingTest {
         }
         val rEnded = ends(case.running, case.event)
         if (rEnded && case.event == Event.Stop && talk.isRunning) case.problems += "still running after Stop"
+        // A dropped stream is no answer: a turn whose words went keeps waiting for its own.
+        val waitsThroughDrop = case.event == Event.StreamDropped && case.running in waitsForAnswer
+        if (waitsThroughDrop && !talk.isRunning) case.problems += "a dropped stream ended R before its answer"
 
         // Everything late: the last microphone lets go, held sends fail, both answers arrive, the
         // old microphones deliver frames.
@@ -186,6 +203,9 @@ class VoiceTalkInterleavingTest {
         if (case.running == Running.LiveWaitingForMicrophone && !ownerBeforeRelease && parts.microphones > 0) {
             case.problems += "a microphone opened for a turn that ended while it waited"
         }
+        // The stream catches up: the chat is live again and the run is over.
+        link.stale = false
+        link.running = false
         link.answer = VoiceReply.refused(LATE_REFUSAL)
         link.socket?.complete(Unit)
         runCurrent()
@@ -203,6 +223,7 @@ class VoiceTalkInterleavingTest {
 
         val spoken = parts.speaker.spoken.drop(spokenBefore)
         if (P_REPLY in parts.speaker.spoken) case.problems += "P's answer was read"
+        if (waitsThroughDrop && R_LATE_REPLY !in spoken) case.problems += "R's answer after a dropped stream was never read"
         // A new question shares the socket R's words waited for: the refusal that comes back late
         // for it is its own, not R's.
         val allowed = if (rEnded) setOfNotNull(LATE_REFUSAL.takeIf { case.event == Event.Ask }) else ownTexts

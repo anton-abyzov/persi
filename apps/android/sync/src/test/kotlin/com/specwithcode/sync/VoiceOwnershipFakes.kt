@@ -66,6 +66,12 @@ class SocketLink : PersiVoiceLink {
 
     /** An open approval or question card in Persi's chat, drawn in every picture while set. */
     var approval: VoiceApproval? = null
+
+    /** The run works now, as the chat last saw it live. */
+    var running = false
+
+    /** The chat's stream dropped while the socket stays up: the picture reads "not running". */
+    var stale = false
     val rows = mutableListOf<Pair<String, String>>()
     private var latest: Triple<String?, String, String>? = null
     private var revision = 1
@@ -84,6 +90,8 @@ class SocketLink : PersiVoiceLink {
             replyAnswersLatest = if (reply == null) rows.isEmpty() else reply.first == rows.lastOrNull()?.first,
             tracksMessages = true,
             approval = approval,
+            isRunning = running && !stale,
+            synchronized = !stale,
         )
     }
 
@@ -107,6 +115,9 @@ class SocketLink : PersiVoiceLink {
         latest = Triple(row, id, text)
         push(picture())
     }
+
+    /** The chat as it is now, pushed again (a run that starts, a stream that drops). */
+    fun redraw() = push(picture())
 
     override fun close() {}
 
