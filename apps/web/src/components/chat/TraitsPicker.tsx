@@ -49,6 +49,7 @@ import {
 } from "./EffortGlyph";
 import { useComposerMenuState } from "./useComposerMenuState";
 import { getTraitsSpeedDisplay, TraitsSpeedIcon } from "./TraitsSpeed";
+import { ClaudeFastUnavailableSection, claudeFastNote } from "./ClaudeFastAvailability";
 import { CodexSpeedAvailability, CodexUnavailableSpeedSection } from "./CodexSpeedAvailability";
 import type { ModelPickerEffort } from "./ModelPickerEffortStrip";
 
@@ -517,6 +518,8 @@ export const TraitsMenuContent = memo(function TraitsMenuContentImpl({
     provider === "codex"
       ? models.find(({ slug }) => slug === model)?.capabilities?.unavailableSpeed
       : undefined;
+  // A Claude model without Fast mode says so, and names the models that have it.
+  const claudeFast = claudeFastNote(provider, models, model);
   const updateDescriptors = (nextDescriptors: ReadonlyArray<ProviderOptionDescriptor>) => {
     updateModelOptions(buildProviderOptionSelectionsFromDescriptors(nextDescriptors));
   };
@@ -757,6 +760,9 @@ export const TraitsMenuContent = memo(function TraitsMenuContentImpl({
           speed={unavailableSpeed}
           separated={selectDescriptors.length > 0}
         />
+      ) : null}
+      {claudeFast ? (
+        <ClaudeFastUnavailableSection {...claudeFast} separated={descriptors.length > 0} />
       ) : null}
       {threadRef ? (
         <Suspense fallback={null}>
