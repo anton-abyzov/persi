@@ -398,7 +398,6 @@ it.effect("releases a queue that only a missing folder held, in its order", () =
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
     const threadId = yield* createThread("folder-hold");
-    yield* failFires(threadId, 2, () => "provider_unavailable");
     yield* send(threadId, fireId("2026-11-19T05:00:00Z:scheduled"));
     const running = yield* latestRun(threadId);
     yield* send(threadId, fireId("2026-11-19T06:00:00Z:scheduled"), "queue_after_active");

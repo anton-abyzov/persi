@@ -1305,7 +1305,7 @@ function makeLocalCommandHarness(input: {
     opened,
   ) => {
     sessionFolders.push(opened.runtimePolicy.cwd);
-    return open();
+    return (open as unknown as typeof openSession)(opened);
   };
   const startRootRun = vi.fn<
     (input: RunExecutionService.RunExecutionServiceV2StartRootRunInput) => Effect.Effect<void>

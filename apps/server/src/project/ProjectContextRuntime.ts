@@ -44,6 +44,7 @@ const missingFolderText = (input: ProviderAdapterV2TurnInput, readProject?: Read
     }
     const { projectId, worktreePath } = input.appThread;
     if (worktreePath === null || readProject === undefined) return "";
+    // @effect-diagnostics-next-line anyUnknownInErrorContext:off - the reader's error type is its store's; caught below.
     const project = yield* readProject(projectId);
     if (Option.isNone(project) || project.value.workspaceRoot === null) return "";
     const root = project.value.workspaceRoot;

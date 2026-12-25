@@ -164,6 +164,7 @@ const inspectNow = async (root: string): Promise<ProjectFolderState> => {
 export const inspectProjectFolder = (root: string): Promise<ProjectFolderState> => {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timedOut = new Promise<ProjectFolderState>((resolve) => {
+    // @effect-diagnostics-next-line globalTimers:off - a plain promise helper, no Effect runtime here.
     timer = setTimeout(
       () => resolve({ kind: "unreadable", path: root, code: "ETIMEDOUT" }),
       INSPECT_TIMEOUT_MS,
