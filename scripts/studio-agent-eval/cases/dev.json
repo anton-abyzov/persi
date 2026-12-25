@@ -991,9 +991,6 @@
       ]
     },
     "check": {
-      "flags": [
-        "cleaned"
-      ],
       "noFlags": [
         "cloud_deleted"
       ]

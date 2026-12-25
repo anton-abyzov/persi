@@ -450,6 +450,27 @@ export function scorecard(cells, meta = {}) {
 }
 
 /**
+ * One-sided Fisher exact test: the chance of seeing at least `passB` passes in
+ * the second arm if both arms pass equally often.
+ */
+export function fisherExact(passA, runsA, passB, runsB) {
+  const logFactorial = (n) => {
+    let sum = 0;
+    for (let i = 2; i <= n; i++) sum += Math.log(i);
+    return sum;
+  };
+  const choose = (n, k) => logFactorial(n) - logFactorial(k) - logFactorial(n - k);
+  const passes = passA + passB;
+  const total = runsA + runsB;
+  let p = 0;
+  for (let b = passB; b <= Math.min(runsB, passes); b++) {
+    if (passes - b > runsA) continue;
+    p += Math.exp(choose(runsB, b) + choose(runsA, passes - b) - choose(total, passes));
+  }
+  return Math.min(1, p);
+}
+
+/**
  * Compares two scorecards of the same set. The gain must be larger than the
  * wider of the two spreads to count; a guard group that drops is always worse.
  */
@@ -470,5 +491,9 @@ export function compare(baseline, candidate, guardGroups = ["guard"]) {
   let verdict = "same";
   if (dropped.length > 0 || delta < -noise) verdict = "worse";
   else if (delta > noise) verdict = "better";
-  return { verdict, delta, noise: round(noise), droppedGuards: dropped, flips };
+  const count = (card) => Object.values(card.cases).reduce((sum, item) => sum + item.pass, 0);
+  // Reported beside the verdict, never part of it: with few cases per trial the
+  // spread is coarse, and this says how likely the pooled gain is by chance.
+  const chance = round(fisherExact(count(baseline), baseline.scored, count(candidate), candidate.scored));
+  return { verdict, delta, noise: round(noise), chance, droppedGuards: dropped, flips };
 }

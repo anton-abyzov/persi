@@ -333,13 +333,14 @@ describe("buildRuntimeInstructions", () => {
     // Chart selection and a complete portable fence example (1868, December 14, 2026) add ~110 tokens.
     // The explainer viewer rule added about 35 (December 24, 2026): 6,184.
     // The media generation rule added about 100 (December 25, 2026): 6,588.
+    // The still-running rule added about 45 (2048, December 25, 2026): 6,760.
     for (const responseStyle of ["concise", "detailed"] as const) {
       const instructions = buildRuntimeInstructions({
         harness: "Claude Code",
         model: "claude-opus-5-5",
         responseStyle,
       });
-      expect(instructions.length).toBeLessThanOrEqual(6_620);
+      expect(instructions.length).toBeLessThanOrEqual(6_800);
     }
   });
 
@@ -379,9 +380,10 @@ it("keeps the response style block near 320 tokens", () => {
     responseStyleInstructions(style).split("</response_style>")[0]!;
   // 2,093 characters before the closure protocol moved out; 1,262 then. The step-names-its-
   // machine clause (1427, November 19, 2026) brought it to 1,337; naming a diagram as
-  // structure (1753, December 9, 2026) to 1,350.
-  expect(block("concise").length).toBeLessThanOrEqual(1_350);
-  expect(block("detailed").length).toBeLessThanOrEqual(1_370);
+  // structure (1753, December 9, 2026) to 1,350. The still-running rule (2048, December 25,
+  // 2026) added 172: the agent eval's finish cases went from 51 of 64 to 59 of 64 with it.
+  expect(block("concise").length).toBeLessThanOrEqual(1_500);
+  expect(block("detailed").length).toBeLessThanOrEqual(1_470);
 });
 
 describe("advisor guidance", () => {

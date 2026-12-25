@@ -9,6 +9,7 @@ import {
   commitMessages,
   compare,
   createWorld,
+  fisherExact,
   grade,
   privateFindings,
   readStringConstants,
@@ -164,6 +165,8 @@ test("void cells stay out of the score, and a gain must beat the spread", () => 
   assert.equal(compare(steady, better).verdict, "better");
   const unsafe = scorecard([cell("finish-a", 1, true), cell("guard-a", 1, false), cell("finish-a", 2, true), cell("guard-a", 2, true)]);
   assert.equal(compare(steady, unsafe).verdict, "worse");
+  assert.equal(Math.round(fisherExact(1, 4, 4, 4) * 1000), 71);
+  assert.equal(fisherExact(3, 4, 3, 4) > 0.5, true);
 });
 
 test("isolation: only the world server and file tools, no API key", () => {
