@@ -266,8 +266,7 @@ class AppViewModel(
 
     /** Writes unsent chat text now, as the app leaves the foreground; drafts of machines no longer paired go. */
     fun flushDrafts() {
-        val state = holder.current.model.value
-        composerDrafts.flush(if (state.isLoading) null else state.machines.map { it.id }.toSet())
+        composerDrafts.flush(holder.current.model.value.pairedMachineIds)
     }
 
     /** Unpairs a machine; its unsent drafts go too, even when it was the last one. */

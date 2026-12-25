@@ -97,6 +97,9 @@ class LiveEngine(
     internal val refusedHandoffs: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
     internal var isActive = false
     private var started = false
+
+    /** The paired machines could not be read at start: the list shown is not known to be complete. */
+    private var machineListUnreadable = false
     private var lastConnectRefresh = 0L
 
     /** `isLoading` stops waiting for machines that never answer once this passes. */
@@ -350,8 +353,10 @@ class LiveEngine(
             connect?.refreshSignedIn()
             val records = runCatching { registry.all() }.getOrElse {
                 syncLog.log(Level.WARNING, "Could not read paired machines: ${it.message}")
+                machineListUnreadable = true
                 emptyList()
             }
+            if (registry.unreadable) machineListUnreadable = true
             // Names and colours saved on the phone are read before any machine connects: its first
             // answer builds on them, as on iPhone. Nothing suspends between adding and seeding.
             val savedNicknames = fleetCache?.let { cache ->
@@ -1210,6 +1215,7 @@ class LiveEngine(
                 threadsByProject = output.threadsByProject,
                 recentThreads = output.recentThreads,
                 isLoading = loading,
+                machineListUnreadable = machineListUnreadable,
                 // A list saved on the phone is not the machine's answer, as [unloadedShells] says.
                 allShellsLoaded = enabled.all { entry -> entry.snapshot != null },
                 unloadedShells = entries.filter { it.snapshot == null }.map { it.environmentId }.toSet(),

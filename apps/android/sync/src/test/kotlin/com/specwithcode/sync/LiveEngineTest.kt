@@ -1562,6 +1562,25 @@ class LiveEngineTest {
         val dismissed = eventually { FleetCache(File(dir, "fleet")).dismissed().takeIf { it == setOf("env-gone") } }
         assertEquals(setOf("env-gone"), dismissed)
     }
+    /** A machine list that could not be read says nothing about which machines are left, so no draft goes. */
+    @Test
+    fun anUnreadableMachineListNamesNoPairedMachines(): Unit = runBlocking {
+        // A directory where the file belongs: reading it fails, as a passing storage error would.
+        File(dir, "machines.json").mkdirs()
+        val (_, model) = start(direct = false)
+        val state = eventually { model.value.takeIf { !it.isLoading } }
+        assertTrue(state.machines.isEmpty())
+        assertNull(state.pairedMachineIds)
+    }
+
+    /** No machine list yet (a new install) is a list that loaded with nothing in it. */
+    @Test
+    fun aMissingMachineListNamesNoMachineLeft(): Unit = runBlocking {
+        val (_, model) = start(direct = false)
+        val state = eventually { model.value.takeIf { !it.isLoading } }
+        assertEquals(emptySet(), state.pairedMachineIds)
+    }
+
     @Test
     fun connectRediscoveryWaitsForARemovalInProgress(): Unit = runBlocking {
         val cache = FleetCache(File(dir, "fleet"))

@@ -250,7 +250,8 @@ class ComposerDrafts(
 
     /**
      * Writes pending text now, as the app leaves the foreground. With [paired] (the machines
-     * known once their list has loaded; callers pass null while it loads) drafts of other
+     * known once their list has loaded; callers pass null while it loads or when it could not be
+     * read, [com.specwithcode.sync.AppState.pairedMachineIds]) drafts of other
      * machines are forgotten, all of them when none is left.
      */
     fun flush(paired: Set<String>? = null) {
