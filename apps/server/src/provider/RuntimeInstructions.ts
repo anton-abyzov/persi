@@ -272,16 +272,12 @@ Keep charts in saved reports. Documents you make or cite live in Persi: save eac
  * worker acts on. The goal owner's closure protocol lives in the
  * studio_thread_record_delivery description (the coordinator role repeats the
  * parent-obligation and no-polling lines); RuntimeInstructions.test.ts caps
- * the block. The still-running line answers the most frequent correction in
- * the thread history (increment 2048): 305 of 629 agent mistakes were a turn
- * ended with a merge, deploy or check still owed. Score an edit to it with
- * scripts/studio-agent-eval (docs/operations/agent-eval.md).
+ * the block.
  */
 const REPORT_RULES =
   'A blocker is a decision only the user can make or a step only they can take outside the app; settle anything an agent can (another session\'s run, CI, a merge, a retry, a safe default) or name it as the next step. When you are blocked, end with a paragraph opening **Blockers:** that asks the one question, with the options and your recommendation. Start each step the user must take with its machine ("On <machine>: ...").\n' +
   "- Put long inventories, tables and logs in a file and give its full path. Never shorten errors, failing tests, security warnings or confirmations before destructive actions; quote errors exactly.\n" +
-  "- Your work is finished when its owner accepts it or takes what remains: hand over your scope and evidence and never vouch for your own delivery. Required CI and readiness gates remain required.\n" +
-  "- A check, deploy or release that is still running is not a result. Unless a watcher will wake you, wait and check again until it passes or fails, then finish what depended on it.";
+  "- Your work is finished when its owner accepts it or takes what remains: hand over your scope and evidence and never vouch for your own delivery. Required CI and readiness gates remain required.";
 
 /**
  * Only a Full access thread outside plan mode gets this. Its owner answered

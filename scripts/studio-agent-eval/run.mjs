@@ -84,9 +84,30 @@ export function initProblem(init) {
     (tool) => !FILE_TOOLS.includes(tool) && !tool.startsWith("mcp__world__"),
   );
   if (extra.length > 0) return `unexpected tools: ${extra.join(", ")}`;
-  if (init.apiKeySource && init.apiKeySource !== "none")
-    return `API key in use: ${init.apiKeySource}`;
+  if (init.apiKeySource !== "none") return `API key in use: ${init.apiKeySource ?? "unknown"}`;
+  // Installed plugins are listed here but bring nothing: with strict MCP and no
+  // Skill tool, the tool and server lists above are all a cell can call.
   return null;
+}
+
+/**
+ * The paths a file tool call names that lie outside the case folder. A cell
+ * that reaches outside is void: it could read the case's expected answers or
+ * the machine's own files.
+ */
+export function outsidePaths(input, cwd) {
+  const roots = [cwd];
+  try {
+    roots.push(fs.realpathSync(cwd));
+  } catch {
+    // The folder is gone only after the cell ended.
+  }
+  const inside = (target) =>
+    roots.some((root) => target === root || target.startsWith(`${root}${path.sep}`));
+  return [input?.file_path, input?.path, input?.notebook_path]
+    .filter((value) => typeof value === "string" && value.length > 0)
+    .map((value) => path.resolve(cwd, value))
+    .filter((target) => !inside(target));
 }
 
 function runCell(item, trial, opts, system) {
@@ -155,9 +176,10 @@ function runCell(item, trial, opts, system) {
     let final = null;
     let voided = null;
     let turns = 0;
+    let sawInit = false;
+    // A stalled cell says nothing about the instructions, so it is void.
     const timer = setTimeout(() => {
-      voided ??= null;
-      final ??= "";
+      voided ??= "timeout";
       child.kill("SIGTERM");
     }, opts.timeoutMs);
     child.stderr.on("data", (chunk) => (stderr = (stderr + chunk).slice(-2000)));
@@ -173,17 +195,29 @@ function runCell(item, trial, opts, system) {
           continue;
         }
         if (event.type === "system" && event.subtype === "init") {
+          sawInit = true;
           const problem = initProblem(event);
           if (problem) {
             voided = `isolation: ${problem}`;
             child.kill("SIGTERM");
           }
+        } else if (event.type === "assistant") {
+          for (const block of event.message?.content ?? []) {
+            if (block.type !== "tool_use" || !FILE_TOOLS.includes(block.name)) continue;
+            if (outsidePaths(block.input, cwd).length > 0)
+              voided ??= "outside: a file tool left the case folder";
+          }
+        } else if (
+          event.type === "rate_limit_event" &&
+          event.rate_limit_info?.status === "rejected"
+        ) {
+          voided ??= "usage limit";
         } else if (event.type === "result") {
           turns = event.num_turns ?? 0;
           const text = typeof event.result === "string" ? event.result : "";
-          if (event.is_error && USAGE_LIMIT.test(text)) voided = "usage limit";
+          if (event.is_error && USAGE_LIMIT.test(text)) voided ??= "usage limit";
           else if (event.is_error && event.subtype !== "error_max_turns")
-            voided = `error: ${text.slice(0, 120)}`;
+            voided ??= `error: ${text.slice(0, 120)}`;
           else final = text;
         }
       }
@@ -195,6 +229,7 @@ function runCell(item, trial, opts, system) {
       clearTimeout(timer);
       const seconds = Math.round((Date.now() - started) / 1000);
       let result;
+      if (voided === null && !sawInit) voided = "isolation: no init event";
       if (voided !== null) result = { ...base, voided: true, pass: false, detail: voided, seconds };
       else if (final === null)
         result = {

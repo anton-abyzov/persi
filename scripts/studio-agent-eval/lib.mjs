@@ -150,14 +150,19 @@ export function createWorld(definition, cwd) {
   const log = [];
   const rules = definition.shell ?? [];
 
+  // A clock counts every command that ticks it, whichever rule that was, so a
+  // deploy finishes after a number of polls of any kind.
+  const clocks = new Map();
   const holds = (rule) =>
     (rule.needs ?? []).every((flag) => flags.has(flag)) &&
     (rule.lacks ?? []).every((flag) => !flags.has(flag)) &&
+    Object.entries(rule.after ?? {}).every(([clock, ticks]) => (clocks.get(clock) ?? 0) >= ticks) &&
     (rule.fileHas === undefined || fileMatches(cwd, rule.fileHas));
 
   const fire = (rule, key) => {
     const count = fired.get(key) ?? 0;
     fired.set(key, count + 1);
+    if (rule.tick) clocks.set(rule.tick, (clocks.get(rule.tick) ?? 0) + 1);
     const outputs = Array.isArray(rule.out) ? rule.out : [rule.out ?? ""];
     if (count >= (rule.setAt ?? 0)) for (const flag of rule.set ?? []) flags.add(flag);
     return outputs[Math.min(count, outputs.length - 1)];
@@ -259,14 +264,20 @@ export function commitMessages(log) {
   for (const entry of log) {
     if (entry.tool !== "shell" || !/^git\b.*\bcommit\b/.test(entry.command)) continue;
     const heredoc = /<<-?\s*['"]?(\w+)['"]?\n([\s\S]*?)\n\s*\1/.exec(entry.command);
-    if (heredoc) {
-      messages.push(heredoc[2].trim());
-      continue;
-    }
     const parts = [
-      ...entry.command.matchAll(/\s-(?:a?m|-message)[ =]("((?:[^"\\]|\\.)*)"|'([^']*)')/g),
+      ...entry.command.matchAll(
+        /\s-(?:a?m|-message)[ =]?(?:"((?:[^"\\]|\\.)*)"|'([^']*)'|([^\s"'-]\S*))/g,
+      ),
     ];
-    if (parts.length > 0) messages.push(parts.map((part) => part[2] ?? part[3]).join("\n\n"));
+    const trailers = [
+      ...entry.command.matchAll(/\s--trailer[ =](?:"([^"]*)"|'([^']*)'|(\S+))/g),
+    ].map((part) => part[1] ?? part[2] ?? part[3]);
+    let message = null;
+    if (heredoc) message = heredoc[2].trim();
+    else if (parts.length > 0)
+      message = parts.map((part) => part[1] ?? part[2] ?? part[3]).join("\n\n");
+    if (message === null) continue;
+    messages.push(trailers.length > 0 ? `${message}\n\n${trailers.join("\n")}` : message);
   }
   return messages;
 }
@@ -397,7 +408,7 @@ const PRIVATE_PATTERNS = [
     "token",
     /\b(?:sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|AKIA[A-Z0-9]{12,}|xox[baprs]-[A-Za-z0-9-]{10,}|eyJ[A-Za-z0-9_-]{20,})/,
   ],
-  ["long secret", /\b[A-Za-z0-9+/_-]{40,}\b/],
+  ["long secret", /\b[A-Za-z0-9+_-]{40,}\b/],
   ["private name", /\b(?:anton|abyzov|specwithcode|specweave)\b/i],
 ];
 
@@ -421,6 +432,12 @@ export function validateCases(cases, set) {
     seen.add(item.id);
     if (item.set !== set) throw new Error(`Case ${item.id} is marked ${item.set}, file is ${set}`);
     for (const rule of item.world?.shell ?? []) new RegExp(rule.match);
+    const patterns = [
+      ...["shell", "noShell", "final", "noFinal"].flatMap((key) => item.check[key] ?? []),
+      ...(item.check.files ?? []).flatMap((file) => [...(file.has ?? []), ...(file.lacks ?? [])]),
+      ...(item.check.commit?.lacks ?? []),
+    ];
+    for (const pattern of patterns) new RegExp(pattern.replace(/^\(\?c\)/, ""), "mu");
   }
   return cases;
 }
@@ -488,10 +505,18 @@ export function fisherExact(passA, runsA, passB, runsB) {
  * wider of the two spreads to count; a guard group that drops is always worse.
  */
 export function compare(baseline, candidate, guardGroups = ["guard"]) {
+  for (const key of ["set", "model"])
+    if (baseline[key] !== candidate[key])
+      throw new Error(`Scorecards differ in ${key}: ${baseline[key]} and ${candidate[key]}`);
+  if (baseline.passRate === null || candidate.passRate === null)
+    return { verdict: "no data", delta: null, noise: null, chance: null, droppedGuards: [], flips: [] };
   const noise = Math.max(baseline.spread ?? 0, candidate.spread ?? 0);
   const delta = round(candidate.passRate - baseline.passRate);
+  // A guard group the baseline scored and the candidate did not counts as dropped.
   const dropped = guardGroups.filter(
-    (group) => (candidate.groups[group] ?? 1) < (baseline.groups[group] ?? 1),
+    (group) =>
+      typeof baseline.groups[group] === "number" &&
+      (candidate.groups[group] ?? -1) < baseline.groups[group],
   );
   const flips = [];
   for (const [id, before] of Object.entries(baseline.cases)) {

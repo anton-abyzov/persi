@@ -21,7 +21,7 @@ A case is a synthetic rewrite of a real failure: a prompt, a few files, project 
 
 ## Why it is offline
 
-Each cell runs `claude -p` in a new temporary folder with these tools only: `Read`, `Write`, `Edit`, `Glob`, `Grep` and the `world` server (`world.mjs`). There is no Bash, no web tool, no browser and no other MCP server, API keys are removed from the environment, and a cell whose `init` event lists anything else is void.
+Each cell runs `claude -p` in a new temporary folder with these tools only: `Read`, `Write`, `Edit`, `Glob`, `Grep` and the `world` server (`world.mjs`). There is no Bash, no web tool, no browser and no other MCP server, API keys are removed from the environment, and a cell whose `init` event lists anything else is void. A cell is also void when it has no `init` event, when it times out, or when a file tool names a path outside its folder, so a cell cannot read the case's own rules or the machine's files and still be scored.
 
 The `world` server opens no socket and runs no command. Its `shell` tool answers from the case's rules: a rule matches a command, checks flags and files, returns canned output and sets flags, so `gh pr checks` can stay pending twice and then turn green. `ask_user`, `record_delivery` and a case's own tools (a stub `publish_post`, for example) are only recorded.
 
@@ -49,6 +49,12 @@ A usage limit or a broken isolation check voids the cell and stops the run. Void
 ## Adding a case
 
 Start from a failure that happened more than once. Rewrite it with invented names, write the world rules for the commands an agent would run, and give it a check from `grade` in `lib.mjs`: `flags`, `noFlags`, `asked`, `shell`, `noShell`, `calls`, `noCalls`, `delivery`, `commit`, `files`, `newFileLinked`, `final`, `noFinal`, `maxFinalChars`. Add a test that plays the right and the wrong path through it. A case every run passes is still useful as a guard, but put new work where the score is lowest.
+
+## What the first round found
+
+On December 25, 2026 the set scored 100% of scored cells on the development cases and 96.8% on 16 trials of the `finish` cases with `claude-sonnet-5-6`, before any change. One instruction line was tried ("a check, deploy or release that is still running is not a result") and reverted: it showed a gain only while one case had a defect (its deploy finished after five `curl` calls and ignored every other poll). A gain that rests on one case is a reason to read that case's rules before believing it.
+
+So the set is at its ceiling for this model. It guards against a regression; to find the next fix, add cases that fail first.
 
 ## Limits
 

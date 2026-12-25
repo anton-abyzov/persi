@@ -333,14 +333,13 @@ describe("buildRuntimeInstructions", () => {
     // Chart selection and a complete portable fence example (1868, December 14, 2026) add ~110 tokens.
     // The explainer viewer rule added about 35 (December 24, 2026): 6,184.
     // The media generation rule added about 100 (December 25, 2026): 6,588.
-    // The still-running rule added about 45 (2048, December 25, 2026): 6,760.
     for (const responseStyle of ["concise", "detailed"] as const) {
       const instructions = buildRuntimeInstructions({
         harness: "Claude Code",
         model: "claude-opus-5-5",
         responseStyle,
       });
-      expect(instructions.length).toBeLessThanOrEqual(6_800);
+      expect(instructions.length).toBeLessThanOrEqual(6_620);
     }
   });
 
@@ -380,10 +379,9 @@ it("keeps the response style block near 320 tokens", () => {
     responseStyleInstructions(style).split("</response_style>")[0]!;
   // 2,093 characters before the closure protocol moved out; 1,262 then. The step-names-its-
   // machine clause (1427, November 19, 2026) brought it to 1,337; naming a diagram as
-  // structure (1753, December 9, 2026) to 1,350. The still-running rule (2048, December 25,
-  // 2026) added 172: the agent eval's finish cases went from 51 of 64 to 59 of 64 with it.
-  expect(block("concise").length).toBeLessThanOrEqual(1_500);
-  expect(block("detailed").length).toBeLessThanOrEqual(1_470);
+  // structure (1753, December 9, 2026) to 1,350.
+  expect(block("concise").length).toBeLessThanOrEqual(1_350);
+  expect(block("detailed").length).toBeLessThanOrEqual(1_370);
 });
 
 describe("advisor guidance", () => {
@@ -429,16 +427,18 @@ it("names deleting a cloud project or account where an agent asks and where it c
 it("the agent eval reads the same text a Full access Claude thread receives", () => {
   const lib = new URL("../../../../scripts/studio-agent-eval/lib.mjs", import.meta.url);
   const source = NodeUrl.fileURLToPath(new URL("./RuntimeInstructions.ts", import.meta.url));
-  const fromEval = NodeChildProcess.execFileSync(
-    process.execPath,
-    [
-      "--input-type=module",
-      "-e",
-      `import fs from "node:fs"; import { runtimeInstructions } from ${JSON.stringify(lib.href)}; process.stdout.write(runtimeInstructions(fs.readFileSync(${JSON.stringify(source)}, "utf8")));`,
-    ],
-    { encoding: "utf8" },
-  );
-  expect(fromEval).toBe(
+  const fromEval = (decisions: boolean) =>
+    NodeChildProcess.execFileSync(
+      process.execPath,
+      [
+        "--input-type=module",
+        "-e",
+        `import fs from "node:fs"; import { runtimeInstructions } from ${JSON.stringify(lib.href)}; process.stdout.write(runtimeInstructions(fs.readFileSync(${JSON.stringify(source)}, "utf8"), "Claude Code", { decisions: ${decisions} }));`,
+      ],
+      { encoding: "utf8" },
+    );
+  expect(fromEval(true)).toBe(
     buildRuntimeInstructions({ harness: "Claude Code", fullAccessDecisions: true }),
   );
+  expect(fromEval(false)).toBe(buildRuntimeInstructions({ harness: "Claude Code" }));
 });
