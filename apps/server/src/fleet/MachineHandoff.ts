@@ -37,7 +37,6 @@ import {
   type Project,
   ProjectId,
   ProjectWorkspaceError,
-  projectTrustsCheckoutSettings,
   MessageId,
   ThreadId,
   type CardAnswerProvenance,
@@ -99,6 +98,7 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import { readConnectOrigin } from "../cloud/config.ts";
 import * as ServerConfig from "../config.ts";
+import { checkoutSettingsTrusted } from "../project/checkoutRemote.ts";
 import { isScratchWorkspaceRoot } from "../project/scratchProject.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
@@ -684,7 +684,7 @@ const make = Effect.gen(function* () {
           sourceConnectUrl,
           sourceMachine,
           title: current.workspaceSettings?.logicalProject?.title ?? current.title,
-          untrustedCheckout: !projectTrustsCheckoutSettings(current.workspaceSettings),
+          untrustedCheckout: !checkoutSettingsTrusted(current),
         });
       }),
     );
@@ -1579,7 +1579,7 @@ const make = Effect.gen(function* () {
                 initialLogicalProject: metadata.logicalProject,
                 initialCoordinatorBinding: incomingBinding,
                 // A copy of an untrusted checkout stays untrusted.
-                untrustedCheckout: !projectTrustsCheckoutSettings(current.workspaceSettings),
+                untrustedCheckout: !checkoutSettingsTrusted(current),
               }),
               "launch_failed",
             );

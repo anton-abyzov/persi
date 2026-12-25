@@ -1,8 +1,8 @@
-import { type ProjectMutation, projectTrustsCheckoutSettings } from "@specweave-studio/contracts";
+import type { ProjectMutation } from "@specweave-studio/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
-import { folderInClonedRepository } from "./checkoutRemote.ts";
+import { checkoutSettingsTrusted, folderInClonedRepository } from "./checkoutRemote.ts";
 import type { ProjectFolderService } from "./ProjectFolderChange.ts";
 import { namesFolderlessProject } from "./ProjectRuntimeRoot.ts";
 import { ProjectFolderChangeError, type ProjectService } from "./ProjectService.ts";
@@ -15,7 +15,22 @@ type ProjectMutations = Pick<
   readonly changeFolder?: ProjectFolderService["Service"]["change"];
   /** Absent with `changeFolder`. */
   readonly detachFolder?: ProjectFolderService["Service"]["detach"];
+  /**
+   * Whether the closest owner of a folder (a project root or live thread
+   * worktree) is untrusted; checkoutUntrustedForCwd. Absent, every folder a
+   * judged caller names counts as untrusted.
+   */
+  readonly folderOwnerUntrusted?: (folder: string) => Effect.Effect<boolean>;
 };
+
+/**
+ * Whether a judged caller's folder must start untrusted: a clone, however it
+ * was made, or a folder inside a project the person does not trust.
+ */
+const judgedFolderUntrusted = (projects: ProjectMutations, folder: string) =>
+  folderInClonedRepository(folder)
+    ? Effect.succeed(true)
+    : (projects.folderOwnerUntrusted ?? (() => Effect.succeed(true)))(folder);
 
 /** The same folder, ignoring surrounding spaces and trailing separators. */
 function sameRoot(left: string, right: string): boolean {
@@ -53,9 +68,25 @@ export const projectMutationOperation = Effect.fn("projectMutationOperation")(fu
   mutation: ProjectMutation,
   /** The temporary agent session making the call, if any; see TemporaryProjects. */
   temporarySessionId?: string,
+  /**
+   * Whether the caller is not the person's own app session: a temporary token,
+   * the CLI (live or offline, `workspace apply` too) or an MCP client. Its
+   * clones start untrusted and its other folders undecided (`sessionJudgesClones`).
+   */
+  judgedCaller: boolean = temporarySessionId !== undefined,
 ) {
   switch (mutation.type) {
-    case "project.create":
+    case "project.create": {
+      const judged = judgedCaller && mutation.workspaceRoot !== null;
+      // A clone a judged caller registers starts untrusted, as with
+      // studio_project_create, and any other folder it names is undecided, so
+      // it turns untrusted if it becomes a clone later. A person's own app
+      // session decides for itself.
+      const trust = !judged
+        ? {}
+        : (yield* judgedFolderUntrusted(projects, mutation.workspaceRoot!))
+          ? { untrustedCheckout: true }
+          : { checkoutTrustUndecided: true };
       return yield* projects.create({
         ...(temporarySessionId === undefined ? {} : { temporarySessionId }),
         commandId: mutation.commandId,
@@ -71,14 +102,9 @@ export const projectMutationOperation = Effect.fn("projectMutationOperation")(fu
           : { defaultModelSelection: mutation.defaultModelSelection }),
         ...(mutation.scripts === undefined ? {} : { scripts: mutation.scripts }),
         ...(mutation.origin === undefined ? {} : { origin: mutation.origin }),
-        // A clone a temporary agent token registers starts untrusted, as with
-        // studio_project_create; a person's own session decides for itself.
-        ...(temporarySessionId !== undefined &&
-        mutation.workspaceRoot !== null &&
-        folderInClonedRepository(mutation.workspaceRoot)
-          ? { untrustedCheckout: true }
-          : {}),
+        ...trust,
       });
+    }
 
     case "project.update": {
       // Which list a project sits in, how loudly it alerts, which files a copy treats
@@ -154,19 +180,16 @@ export const projectMutationOperation = Effect.fn("projectMutationOperation")(fu
           reason: "folder_missing",
           detail: "Start Persi to change a project's folder.",
         });
-      // A temporary agent token cannot point a trusted project at a clone; only a
-      // person can trust a clone's agent settings.
-      if (temporarySessionId !== undefined && folderInClonedRepository(mutation.workspaceRoot)) {
+      // A judged caller cannot point a trusted project at a clone, or at a
+      // folder inside an untrusted project; only a person can trust those.
+      if (judgedCaller && (yield* judgedFolderUntrusted(projects, mutation.workspaceRoot))) {
         const current = yield* projects.getById(mutation.projectId);
-        if (
-          Option.isNone(current) ||
-          projectTrustsCheckoutSettings(current.value.workspaceSettings)
-        )
+        if (Option.isNone(current) || checkoutSettingsTrusted(current.value))
           return yield* new ProjectFolderChangeError({
             projectId: mutation.projectId,
             reason: "folder_protected",
             detail:
-              "A temporary agent session cannot move a trusted project into a cloned folder. Ask the person to move it in Settings > Projects > Project.",
+              "An agent session, a temporary token or the CLI cannot move a trusted project into a cloned or untrusted folder. Ask the person to move it in Settings > Projects > Project.",
           });
       }
       const changed = yield* projects.changeFolder({

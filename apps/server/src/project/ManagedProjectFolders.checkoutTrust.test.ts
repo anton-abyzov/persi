@@ -38,10 +38,19 @@ it.effect("saves an existing folder untrusted when the caller judges it a clone"
         for (const repo of [clone, own])
           yield* fs.makeDirectory(path.join(repo, ".git"), { recursive: true });
         const asked: string[] = [];
-        const untrustedIfBound = (folder: string) => {
-          asked.push(folder);
-          return folder === clone;
-        };
+        const untrustedIfBound = (folder: string) =>
+          Effect.sync(() => {
+            asked.push(folder);
+            return folder === clone;
+          });
+        const undecided = (id: Parameters<typeof projects.getById>[0]) =>
+          projects
+            .getById(id)
+            .pipe(
+              Effect.map(
+                (found) => Option.getOrThrow(found).workspaceSettings?.checkoutTrustUndecided,
+              ),
+            );
         const cloned = yield* folders.createNamedProject({
           name: "Clone",
           parentPath: clone,
@@ -49,18 +58,21 @@ it.effect("saves an existing folder untrusted when the caller judges it a clone"
         });
         assert.isTrue(cloned.existing);
         assert.isFalse(yield* trustOf(cloned.projectId));
+        assert.isUndefined(yield* undecided(cloned.projectId));
         const kept = yield* folders.createNamedProject({
           name: "Own",
           parentPath: own,
           untrustedIfBound,
         });
         assert.isTrue(yield* trustOf(kept.projectId));
+        // Nobody chose: it turns untrusted if it becomes a clone later.
+        assert.isTrue(yield* undecided(kept.projectId));
         assert.deepEqual(asked, [clone, own]);
         // A project the folder already has keeps the trust it was given.
         const again = yield* folders.createNamedProject({
           name: "Own",
           parentPath: own,
-          untrustedIfBound: () => true,
+          untrustedIfBound: () => Effect.succeed(true),
         });
         assert.equal(again.projectId, kept.projectId);
         assert.isTrue(yield* trustOf(kept.projectId));
@@ -79,11 +91,16 @@ it.effect("leaves a folder the create makes trusted: nothing in it came from a c
         const made = yield* folders.createNamedProject({
           name: "Fresh",
           parentPath: baseDir,
-          untrustedIfBound: () => true,
+          untrustedIfBound: () => Effect.succeed(true),
         });
         assert.notEqual(made.existing, true);
         const project = Option.getOrThrow(yield* projects.getById(made.projectId));
         assert.isTrue(projectTrustsCheckoutSettings(project.workspaceSettings));
+        // An agent's new folder is undecided; the person's own is not marked.
+        assert.isTrue(project.workspaceSettings?.checkoutTrustUndecided);
+        const own = yield* folders.createNamedProject({ name: "Mine", parentPath: baseDir });
+        const mine = Option.getOrThrow(yield* projects.getById(own.projectId));
+        assert.isUndefined(mine.workspaceSettings?.checkoutTrustUndecided);
       }),
     ),
   ),

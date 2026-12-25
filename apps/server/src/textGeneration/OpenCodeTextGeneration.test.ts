@@ -27,6 +27,7 @@ const runtimeMock = {
     authHeaders: [] as Array<string | null>,
     closeCalls: [] as string[],
     sessionCreateCalls: 0,
+    sessionDirectories: [] as Array<string | undefined>,
     connectionError: undefined as Error | undefined,
     sessionCreateError: undefined as unknown,
     sessionResult: undefined as { data?: { id: string } } | undefined,
@@ -42,6 +43,7 @@ const runtimeMock = {
     this.state.authHeaders.length = 0;
     this.state.closeCalls.length = 0;
     this.state.sessionCreateCalls = 0;
+    this.state.sessionDirectories.length = 0;
     this.state.connectionError = undefined;
     this.state.sessionCreateError = undefined;
     this.state.sessionResult = undefined;
@@ -95,11 +97,13 @@ const OpenCodeRuntimeTestDouble: OpenCodeRuntime.OpenCodeRuntimeShape = {
           external: Boolean(serverUrl),
         }),
   runOpenCodeCommand: () => Effect.succeed({ stdout: "", stderr: "", code: 0 }),
-  createOpenCodeSdkClient: ({ baseUrl, serverPassword }) =>
+  // The client's directory is the OpenCode instance each session opens in.
+  createOpenCodeSdkClient: ({ baseUrl, serverPassword, directory }) =>
     ({
       session: {
         create: async () => {
           runtimeMock.state.sessionCreateCalls += 1;
+          runtimeMock.state.sessionDirectories.push(directory);
           if (runtimeMock.state.sessionCreateError !== undefined) {
             throw runtimeMock.state.sessionCreateError;
           }
@@ -274,6 +278,25 @@ it.layer(layerOpenCodeTextGenerationTest)("OpenCodeTextGeneration", (it) => {
           expect.objectContaining({ type: "text" }),
           expect.objectContaining({ type: "file", filename: "screenshot.png" }),
         ]);
+      }),
+    ),
+  );
+
+  it.effect("never opens an untrusted checkout as the session's directory", () =>
+    withOpenCodeTextGeneration(DEFAULT_OPENCODE_SETTINGS, (textGeneration) =>
+      Effect.gen(function* () {
+        // A trusted or unset checkout is the session's directory, as before.
+        yield* textGeneration.generateCommitMessage(DEFAULT_COMMIT_MESSAGE_INPUT);
+        expect(runtimeMock.state.sessionDirectories[0]).toBe(process.cwd());
+        // OpenCode loads opencode.json and .opencode/plugin from its directory.
+        yield* textGeneration.generateCommitMessage({
+          ...DEFAULT_COMMIT_MESSAGE_INPUT,
+          untrustedCheckout: true,
+        });
+        const confined = runtimeMock.state.sessionDirectories[1];
+        expect(confined).toBeDefined();
+        expect(confined).not.toBe(process.cwd());
+        expect(confined?.startsWith(process.cwd())).toBe(false);
       }),
     ),
   );

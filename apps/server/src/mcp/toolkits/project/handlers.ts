@@ -96,7 +96,7 @@ import {
 } from "../../workGrantAccess.ts";
 import { receiveAgentCopy } from "../../../fleet/folderTransfer/agentCopy.ts";
 import { agentClone } from "./agentClone.ts";
-import { agentRegisteredFolderUntrusted } from "./agentRegistrationTrust.ts";
+import { agentRegistrationJudge } from "./agentRegistrationTrust.ts";
 import { addProjectToMachine } from "./addToMachine.ts";
 import {
   createProjectOnMachine,
@@ -1629,7 +1629,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
               // An existing clone it binds starts untrusted, as with workspaceRoot.
               ...(input.kind === "personal"
                 ? {}
-                : { untrustedIfBound: agentRegisteredFolderUntrusted }),
+                : { untrustedIfBound: yield* agentRegistrationJudge }),
             })
             .pipe(Effect.mapError(createFailure));
           const project = yield* projects
@@ -1704,8 +1704,11 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
             ...(input.defaultModelSelection == null
               ? {}
               : { initialWorkerModelSelection: input.defaultModelSelection }),
-            // A clone, by studio_project_clone or any other route, starts untrusted.
-            ...(agentRegisteredFolderUntrusted(workspaceRoot) ? { untrustedCheckout: true } : {}),
+            // A clone, by studio_project_clone or any other route, or a folder in an
+            // untrusted project starts untrusted; any other folder is undecided.
+            ...((yield* (yield* agentRegistrationJudge)(workspaceRoot))
+              ? { untrustedCheckout: true }
+              : { checkoutTrustUndecided: true }),
           })
           .pipe(
             // A folder that is already a project returns that project; nothing is made.

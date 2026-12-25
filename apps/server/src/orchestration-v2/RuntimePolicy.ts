@@ -20,7 +20,6 @@ import {
   ProjectId,
   ProviderInstanceId,
   resolveAgentInstructions,
-  projectTrustsCheckoutSettings,
   type RuntimeMode,
   withServiceInstructions,
 } from "@specweave-studio/contracts";
@@ -39,6 +38,11 @@ import {
 } from "./ProviderAdapter.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import { checkoutTrustCoversDriver } from "./checkoutTrustSessions.ts";
+import {
+  checkoutUntrustedForCwd,
+  isInsideFolder,
+  projectSettingsUntrustedOf,
+} from "./checkoutTrustForCwd.ts";
 import * as ServerConfig from "../config.ts";
 import { ensureProjectRuntimeRoot } from "../project/ProjectRuntimeRoot.ts";
 import {
@@ -336,10 +340,18 @@ export const layerFromProjectStore: Layer.Layer<
         // "Trust this checkout's agent settings" off: Cursor, Claude and Gemini
         // load none of the checkout's own agent settings. A project that could
         // not be read is treated as untrusted, like the narrow check above.
-        const checkoutUntrusted = projectSettingsUntrustedOf({
-          project: coordinatorProject,
-          failed: threadFolderProjectRead.failed,
-        });
+        // The closest owner of the folder counts too (AC-04): a trusted
+        // project's thread in an untrusted project's checkout, or in another
+        // worktree of its repository, loads none of that checkout's settings.
+        const checkoutUntrusted =
+          projectSettingsUntrustedOf({
+            project: coordinatorProject,
+            failed: threadFolderProjectRead.failed,
+          }) ||
+          (yield* checkoutUntrustedForCwd(
+            cwd,
+            Option.isSome(serverConfig) ? serverConfig.value.baseDir : undefined,
+          ).pipe(Effect.provideService(ProjectStore.ProjectStoreV2, projects)));
         // Set only for drivers that act on it, so a trust change leaves others' sessions alone.
         const projectSettingsUntrusted = checkoutUntrusted && checkoutTrustCoversDriver(driver);
         // Folder trust can start local programs. Exclude conversations the
@@ -414,28 +426,7 @@ export const layerFromProjectStore: Layer.Layer<
   }),
 );
 
-/**
- * Whether agents must leave the checkout's own agent settings unloaded: its
- * project turned the switch off, or the project could not be read. No
- * project (a folder no project owns) is trusted, as before the switch.
- */
-export function projectSettingsUntrustedOf(read: {
-  readonly project: Pick<ProjectStore.ProjectRow, "workspaceSettings"> | null;
-  readonly failed: boolean;
-}): boolean {
-  return (
-    read.failed ||
-    (read.project !== null && !projectTrustsCheckoutSettings(read.project.workspaceSettings))
-  );
-}
-
-/** Whether `candidate` is `folder` or below it, by path text on either separator. */
-export function isInsideFolder(folder: string, candidate: string): boolean {
-  const base = folder.replace(/[\\/]+$/u, "");
-  return (
-    candidate === base || candidate.startsWith(`${base}/`) || candidate.startsWith(`${base}\\`)
-  );
-}
+export { isInsideFolder, projectSettingsUntrustedOf } from "./checkoutTrustForCwd.ts";
 
 export function layerWithOverride(
   override: RuntimePolicyV2Override,

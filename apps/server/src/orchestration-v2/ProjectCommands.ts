@@ -106,6 +106,8 @@ export interface ProjectCreateCommand {
   readonly origin?: ProjectOrigin;
   /** Internal: Persi cloned the folder from a URL; never from a client payload. */
   readonly untrustedCheckout?: boolean;
+  /** Internal: an agent, token or the CLI registered a folder that was no clone. */
+  readonly checkoutTrustUndecided?: boolean;
   /** Internal: the sample this project is made as (1398); never from a client payload. */
   readonly sample?: string;
   /** Internal: the sample's guide facts at creation (1398). */
@@ -807,6 +809,10 @@ export function planProjectCommand(input: {
             ...(command.origin ? { origin: command.origin } : {}),
             // A clone from a URL loads none of its own agent settings until the person trusts it.
             ...(command.untrustedCheckout === true ? { trustCheckoutSettings: false } : {}),
+            // Nobody chose: turns untrusted if the folder becomes a clone.
+            ...(command.untrustedCheckout !== true && command.checkoutTrustUndecided === true
+              ? { checkoutTrustUndecided: true }
+              : {}),
             ...(command.sample ? { sample: command.sample } : {}),
             ...(command.firstFeatureGuide ? { firstFeatureGuide: command.firstFeatureGuide } : {}),
           },
@@ -912,8 +918,10 @@ export function planProjectCommand(input: {
         firstFeatureGuide: _guide,
         sharedSettingsUpdatedAt: _sharedStamp,
         reachCardAnswered: _reachAnswered,
+        checkoutTrustUndecided: _undecided,
         ...settingsPatch
       } = (command.workspaceSettings ?? {}) as ProjectWorkspacePatch & {
+        checkoutTrustUndecided?: unknown;
         sharedSettingsUpdatedAt?: unknown;
         logicalProject?: unknown;
         coordinatorBinding?: unknown;
@@ -988,6 +996,9 @@ export function planProjectCommand(input: {
         settingsPatch.assistantAccess === undefined
       )
         delete (workspaceSettings as { assistantAccess?: boolean }).assistantAccess;
+      // The person set the checkout trust switch, so it is decided now.
+      if (workspaceSettings !== undefined && settingsPatch.trustCheckoutSettings !== undefined)
+        delete (workspaceSettings as { checkoutTrustUndecided?: boolean }).checkoutTrustUndecided;
       if (command.scripts !== undefined) {
         // Persisted IDs predate shortcut validation. Let users edit or remove them
         // without allowing another invalid ID to enter the project.

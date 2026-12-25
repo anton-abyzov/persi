@@ -32,6 +32,7 @@ import {
   sanitizePrTitle,
   sanitizeThreadTitle,
 } from "./TextGenerationUtils.ts";
+import { inEmptyFolder } from "./untrustedCheckoutFolder.ts";
 
 export type Operation = keyof TextGeneration.TextGeneration["Service"];
 
@@ -109,8 +110,20 @@ const EvalCasesOutput = Schema.Struct({
 const trustOf = (input: TextGeneration.CheckoutTrustInput) =>
   input.untrustedCheckout === true ? { untrustedCheckout: true } : {};
 
-/** The text generation service over `run`. `name` prefixes each operation's span. */
-export function fromRunner(name: string, run: Runner): TextGeneration.TextGeneration["Service"] {
+/**
+ * The text generation service over `runner`. `name` prefixes each operation's
+ * span. A request for an untrusted checkout runs in an empty folder unless
+ * the provider `honoursCheckoutTrust` itself (Claude loads only user settings).
+ */
+export function fromRunner(
+  name: string,
+  runner: Runner,
+  options?: { readonly honoursCheckoutTrust?: boolean },
+): TextGeneration.TextGeneration["Service"] {
+  const run: Runner = (request) =>
+    request.untrustedCheckout !== true || options?.honoursCheckoutTrust === true
+      ? runner(request)
+      : inEmptyFolder(request.operation, (cwd) => runner({ ...request, cwd }));
   const generateCommitMessage: TextGeneration.TextGeneration["Service"]["generateCommitMessage"] =
     Effect.fn(`${name}.generateCommitMessage`)(function* (input) {
       const generated = yield* run({

@@ -28,6 +28,8 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as RuntimeLayer from "../orchestration-v2/runtimeLayer.ts";
+import { folderOwnerUntrustedHere } from "../orchestration-v2/checkoutTrustForCwd.ts";
+import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProjectEnrichmentService from "../project/ProjectEnrichmentService.ts";
 import * as ProjectFaviconResolver from "../project/ProjectFaviconResolver.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
@@ -245,6 +247,8 @@ const layerProjectCliRuntime = RuntimeLayer.layerProjectService.pipe(
     ),
   ),
   Layer.provideMerge(WorkspacePaths.layer),
+  // The project rows, so a folder inside an untrusted project starts untrusted.
+  Layer.provideMerge(ProjectStore.layer),
   // Offline only; refuses if a service has started since (liveServiceOwner.ts).
   Layer.provideMerge(SqlitePersistence.layerConfigOutsideService),
 );
@@ -457,9 +461,19 @@ const runProjectMutation = Effect.fn("runProjectMutation")(function* (
     return yield* Effect.gen(function* () {
       const snapshot = yield* getOfflineSnapshot();
       const projects = yield* ProjectService.ProjectService;
+      const folderOwnerUntrusted = yield* folderOwnerUntrustedHere.pipe(
+        Effect.provideService(ServerConfig.ServerConfig, config),
+      );
       const output = yield* run({
         snapshot,
-        dispatch: (command) => projectMutationOperation(projects, command).pipe(Effect.asVoid),
+        // The CLI is not the app: its clones start untrusted (AC-04).
+        dispatch: (command) =>
+          projectMutationOperation(
+            { ...projects, folderOwnerUntrusted },
+            command,
+            undefined,
+            true,
+          ).pipe(Effect.asVoid),
         mode: "offline",
       });
       yield* Console.log(output);

@@ -53,7 +53,7 @@ export function checkoutTrustUpdates(
 }
 
 const DESCRIPTION =
-  "On, Cursor, Claude and Gemini load the agent settings this checkout carries: its rules files (AGENTS.md, CLAUDE.md, .cursor/rules), hooks and project MCP servers. Off, they load none of them, Claude also leaves out your own MCP servers, and Cursor also leaves out your own Cursor plugins. Claude Agent and Cursor from the ACP Registry do not start while it is off. A project Persi clones from a URL starts off, as does a cloned folder an agent adds as a project. Other agents, such as Codex and OpenCode, use their own trust settings. A change applies to an idle thread on its next message.";
+  "On, Cursor, Claude and Gemini load the agent settings this checkout carries: its rules files (AGENTS.md, CLAUDE.md, .cursor/rules), hooks and project MCP servers. Off, they load none of them, Claude also leaves out your own MCP servers, and Cursor also leaves out your own Cursor plugins. Claude Agent and Cursor from the ACP Registry do not start while it is off. A project Persi clones from a URL starts off, as does a cloned folder an agent adds as a project. Codex uses its own trust settings; OpenCode and other agents have none, so their own sessions are not covered. Titles, commit messages and other text written by any other agent are written in an empty folder while it is off. A change applies to an idle thread on its next message.";
 
 export interface ProjectCheckoutTrustSettingsViewProps {
   readonly members: ReadonlyArray<CheckoutTrustMember>;

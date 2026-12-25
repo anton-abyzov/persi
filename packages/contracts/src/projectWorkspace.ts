@@ -267,6 +267,13 @@ export const ProjectWorkspaceSettings = Schema.Struct({
    * file in the repository, which could otherwise trust itself.
    */
   trustCheckoutSettings: Schema.optionalKey(Schema.Boolean),
+  /**
+   * Server-managed: an agent, a temporary token or the CLI registered the
+   * project while its folder was no clone, so the person never chose. Read
+   * as untrusted once the folder becomes a clone. Cleared when the person
+   * sets the switch; no settings patch can set it.
+   */
+  checkoutTrustUndecided: Schema.optionalKey(Schema.Boolean),
 });
 export type ProjectWorkspaceSettings = typeof ProjectWorkspaceSettings.Type;
 /** Whether agents may load the agent settings a project's checkout carries. */

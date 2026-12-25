@@ -5,11 +5,9 @@
  * carries `untrustedCheckout`, so Gemini is started as a session would be.
  * Logout runs in the server's own folder and is left alone.
  */
-import {
-  type ProjectWorkspaceSettings,
-  projectTrustsCheckoutSettings,
-} from "@specweave-studio/contracts";
+import type { ProjectWorkspaceSettings } from "@specweave-studio/contracts";
 
+import { checkoutSettingsTrusted } from "../../project/checkoutRemote.ts";
 import type { ProviderInstance } from "../ProviderDriver.ts";
 
 type Manager = NonNullable<ProviderInstance["acpSessionManagement"]>;
@@ -17,9 +15,12 @@ type Manager = NonNullable<ProviderInstance["acpSessionManagement"]>;
 /** `manager` for calls in `project`'s folder. No project, or a trusted one: unchanged. */
 export const withCheckoutTrust = (
   manager: Manager,
-  project?: { readonly workspaceSettings?: ProjectWorkspaceSettings | null | undefined },
+  project?: {
+    readonly workspaceRoot?: string | null | undefined;
+    readonly workspaceSettings?: ProjectWorkspaceSettings | null | undefined;
+  },
 ): Manager =>
-  project === undefined || projectTrustsCheckoutSettings(project.workspaceSettings)
+  project === undefined || checkoutSettingsTrusted(project)
     ? manager
     : {
         ...manager,

@@ -44,7 +44,10 @@ const project = (trustCheckoutSettings?: boolean) =>
       : { workspaceSettings: { revision: 1, trustCheckoutSettings } }),
   }) as unknown as Project;
 
-const recording = (current: Project = project()) => {
+const recording = (
+  current: Project = project(),
+  ownerUntrusted: (folder: string) => boolean = () => false,
+) => {
   const calls: Array<Record<string, unknown>> = [];
   const record = (input: unknown) =>
     Effect.sync(() => {
@@ -60,6 +63,7 @@ const recording = (current: Project = project()) => {
       delete: record,
       changeFolder: (input: unknown) => record(input).pipe(Effect.map((p) => ({ project: p }))),
       detachFolder: record,
+      folderOwnerUntrusted: (folder: string) => Effect.succeed(ownerUntrusted(folder)),
     } as unknown as Parameters<typeof projectMutationOperation>[0],
   };
 };
@@ -118,5 +122,76 @@ it.effect("a temporary agent token cannot move a trusted project into a cloned f
     const untrusted = recording(project(false));
     yield* projectMutationOperation(untrusted.projects, move(clone), "temporary-session");
     assert.strictEqual(untrusted.calls[0]?.workspaceRoot, clone);
+  }),
+);
+
+it.effect("the CLI and other judged callers register a cloned folder untrusted", () =>
+  Effect.gen(function* () {
+    // `specweave-studio project add`, live (the CLI's credential) or offline.
+    const { calls, projects } = recording();
+    yield* projectMutationOperation(projects, create(clone), undefined, true);
+    assert.isTrue(calls[0]?.untrustedCheckout);
+    assert.isFalse("temporarySessionId" in (calls[0] ?? {}));
+    // A folder that is no clone is registered undecided, never untrusted.
+    yield* projectMutationOperation(projects, create(plain), undefined, true);
+    assert.isFalse("untrustedCheckout" in (calls[1] ?? {}));
+    assert.isTrue(calls[1]?.checkoutTrustUndecided);
+    // The person's own app session registers exactly as before.
+    yield* projectMutationOperation(projects, create(plain), undefined, false);
+    yield* projectMutationOperation(projects, create(clone));
+    assert.isFalse("untrustedCheckout" in (calls[2] ?? {}));
+    assert.isFalse("checkoutTrustUndecided" in (calls[2] ?? {}));
+    assert.isFalse("untrustedCheckout" in (calls[3] ?? {}));
+    assert.isFalse("checkoutTrustUndecided" in (calls[3] ?? {}));
+  }),
+);
+
+it.effect("a judged caller registers a folder inside an untrusted project untrusted", () =>
+  Effect.gen(function* () {
+    // A subfolder of an untrusted project, after `git init` in it: no remote.
+    const inner = NodePath.join(plain, "inner");
+    NodeFS.mkdirSync(NodePath.join(inner, ".git"), { recursive: true });
+    NodeFS.writeFileSync(NodePath.join(inner, ".git", "config"), "[core]\n\tbare = false\n");
+    const { calls, projects } = recording(project(), (folder) => folder === inner);
+    yield* projectMutationOperation(projects, create(inner), "temporary-session");
+    assert.isTrue(calls[0]?.untrustedCheckout);
+    yield* projectMutationOperation(projects, create(inner), undefined, true);
+    assert.isTrue(calls[1]?.untrustedCheckout);
+    // The person's own session is not judged.
+    yield* projectMutationOperation(projects, create(inner));
+    assert.isFalse("untrustedCheckout" in (calls[2] ?? {}));
+    // Nor can a judged caller move a trusted project there.
+    const moved = recording(project(), (folder) => folder === inner);
+    const refused = yield* projectMutationOperation(
+      moved.projects,
+      move(inner),
+      "temporary-session",
+    ).pipe(Effect.flip);
+    assert.strictEqual((refused as { _tag?: string })._tag, "ProjectFolderChangeError");
+    const cliRefused = yield* projectMutationOperation(
+      moved.projects,
+      move(clone),
+      undefined,
+      true,
+    ).pipe(Effect.flip);
+    assert.strictEqual((cliRefused as { _tag?: string })._tag, "ProjectFolderChangeError");
+    assert.deepEqual(moved.calls, []);
+  }),
+);
+
+it.effect("a judged caller with no owner check counts the folder untrusted", () =>
+  Effect.gen(function* () {
+    const { calls, projects } = recording();
+    const { folderOwnerUntrusted: _omitted, ...withoutCheck } = projects as unknown as Record<
+      string,
+      unknown
+    >;
+    yield* projectMutationOperation(
+      withoutCheck as unknown as Parameters<typeof projectMutationOperation>[0],
+      create(plain),
+      undefined,
+      true,
+    );
+    assert.isTrue(calls[0]?.untrustedCheckout);
   }),
 );

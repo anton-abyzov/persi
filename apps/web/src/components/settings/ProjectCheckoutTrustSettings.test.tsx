@@ -90,7 +90,10 @@ describe("ProjectCheckoutTrustSettingsView", () => {
     expect(html).toContain("hooks");
     expect(html).toContain("project MCP servers");
     expect(html).toContain("your own MCP servers");
-    expect(html).toContain("use their own trust settings");
+    expect(html).toContain("Codex uses its own trust settings");
+    // OpenCode has no workspace trust: the text must not say it does.
+    expect(html).not.toContain("OpenCode, use their own trust settings");
+    expect(html).toContain("Titles, commit messages and other text written by any other agent");
     // Over ACP, Claude Agent and Cursor cannot be kept from the checkout's settings.
     expect(html).toContain("Claude Agent and Cursor from the ACP Registry do not start");
     expect(html).toContain("a cloned folder an agent adds as a project");

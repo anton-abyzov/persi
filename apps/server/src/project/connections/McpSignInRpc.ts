@@ -10,6 +10,7 @@
  * keeps its own MCP entries and sign-ins, which neither the matrix nor this
  * check shows.
  */
+import { checkoutSettingsTrusted } from "../checkoutRemote.ts";
 import { runtimeRootOf } from "../ProjectRuntimeRoot.ts";
 import * as NodeChildProcess from "node:child_process";
 import { ServerConfig } from "../../config.ts";
@@ -24,7 +25,6 @@ import {
   type McpSignInEntry,
   type McpSignInTool,
   type ProjectId,
-  projectTrustsCheckoutSettings,
 } from "@specweave-studio/contracts";
 import { HostProcessEnvironment, HostProcessPlatform } from "@specweave-studio/shared/hostProcess";
 import { resolveSpawnCommand } from "@specweave-studio/shared/shell";
@@ -229,7 +229,7 @@ export const layerHandlers = WsMcpSignInRpcGroup.middleware(RpcInstrumentation).
                     Effect.map((root) => ({
                       ...home,
                       folder: root ?? home.folder,
-                      untrusted: !projectTrustsCheckoutSettings(project.value.workspaceSettings),
+                      untrusted: !checkoutSettingsTrusted(project.value),
                     })),
                   ),
             ),

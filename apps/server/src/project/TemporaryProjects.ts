@@ -12,6 +12,7 @@ import * as Schedule from "effect/Schedule";
 import type * as Scope from "effect/Scope";
 
 import { MCP_CLIENT_SUBJECT } from "../auth/EnvironmentAuth.ts";
+import { LOCAL_CLI_CREDENTIAL_SUBJECT } from "../auth/LocalCliCredential.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as AuthSessions from "../persistence/AuthSessions.ts";
 import { forkParked } from "../serverActivation.ts";
@@ -40,6 +41,29 @@ export function isTemporaryAgentSession(session: Pick<SessionRecord, "subject" |
     session.client.label !== PROJECT_CLI_SESSION_LABEL
   );
 }
+
+/**
+ * Sessions that are not the person in the app but can register projects: the
+ * credential the service publishes for this machine's CLI (`project add`,
+ * `workspace apply`), which any process in an agent's shell can read, tokens
+ * from `auth session issue`, and MCP clients.
+ */
+const CLONE_JUDGED_SUBJECTS: ReadonlySet<string> = new Set([
+  LOCAL_CLI_CREDENTIAL_SUBJECT,
+  "cli-issued-session",
+  MCP_CLIENT_SUBJECT,
+]);
+
+/**
+ * Whether a session's project creates and folder moves are judged for checkout
+ * trust (AC-04 exempts only a folder the person adds in the app): a clone
+ * starts untrusted and any other folder undecided. Scripts and agents (bots)
+ * count too.
+ */
+export const sessionJudgesClones = (session: {
+  readonly subject: string;
+  readonly clientDeviceType?: string | undefined;
+}): boolean => session.clientDeviceType === "bot" || CLONE_JUDGED_SUBJECTS.has(session.subject);
 
 /** The session id to record on a project the given session creates, if temporary. */
 export const temporarySessionIdFor = Effect.fn("TemporaryProjects.temporarySessionIdFor")(

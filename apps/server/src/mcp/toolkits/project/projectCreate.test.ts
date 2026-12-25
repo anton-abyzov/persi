@@ -19,6 +19,7 @@ import * as NodeOS from "node:os";
 
 import * as ServerConfig from "../../../config.ts";
 import { nodePath as NodePath } from "../../../nodePath.ts";
+import * as ProjectStore from "../../../orchestration-v2/ProjectStore.ts";
 import * as ThreadLaunch from "../../../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ManagedProjectFolders from "../../../project/ManagedProjectFolders.ts";
@@ -48,6 +49,8 @@ const setup = (
     readonly folderFails?: ManagedProjectFolders.NamedProjectFolderError;
     readonly publishFails?: SourceControlRepositoryError;
     readonly commitError?: string;
+    /** Projects already here, for the closest-owner check of a registered folder. */
+    readonly projectRows?: ReadonlyArray<ProjectStore.ProjectRow>;
   } = {},
 ) => {
   const named: NamedInput[] = [];
@@ -88,6 +91,14 @@ const setup = (
     }),
     Layer.mock(ThreadLaunch.ThreadLaunchService)({}),
     Layer.mock(Project.ProjectService)({
+      listShells: () =>
+        Effect.succeed(
+          (options.projectRows ?? []).map((row) => ({
+            id: row.projectId,
+            workspaceRoot: row.workspaceRoot,
+            workspaceSettings: row.workspaceSettings,
+          })) as never,
+        ),
       create: (input) => {
         registrations.push(input);
         return input.workspaceRoot === registered.workspaceRoot && input.workspaceRoot !== null
@@ -361,6 +372,39 @@ describe("studio_project_create and checkout trust", () => {
       yield* create({ title: "Clone", workspaceRoot: clone });
       yield* create({ title: "Plain", workspaceRoot: plain });
       expect(registrations.map((input) => input.untrustedCheckout)).toEqual([true, undefined]);
+      // Nobody chose for the plain folder: it turns untrusted if it becomes a clone.
+      expect(registrations.map((input) => input.checkoutTrustUndecided)).toEqual([undefined, true]);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("registers a subfolder of an untrusted project untrusted, after git init too", () =>
+    Effect.gen(function* () {
+      const { plain } = yield* cloneAndPlain;
+      const fs = yield* FileSystem.FileSystem;
+      const app = NodePath.join(plain, "app");
+      // `git init app`: the closest .git names no remote.
+      yield* fs.makeDirectory(NodePath.join(app, ".git"), { recursive: true });
+      yield* fs.writeFileString(NodePath.join(app, ".git", "config"), "[core]\n\tbare = false\n");
+      const untrustedRow = {
+        projectId: "project:untrusted-parent",
+        workspaceRoot: plain,
+        deletedAt: null,
+        workspaceSettings: { trustCheckoutSettings: false },
+      } as unknown as ProjectStore.ProjectRow;
+      const { create, registrations } = setup({ projectRows: [untrustedRow] });
+      yield* create({ title: "App", workspaceRoot: app });
+      expect(registrations[0]?.untrustedCheckout).toBe(true);
+      // The same folder under a trusted project registers as before.
+      const trusted = setup({
+        projectRows: [
+          {
+            ...untrustedRow,
+            workspaceSettings: { trustCheckoutSettings: true },
+          } as unknown as ProjectStore.ProjectRow,
+        ],
+      });
+      yield* trusted.create({ title: "App", workspaceRoot: app });
+      expect(trusted.registrations[0]?.untrustedCheckout).toBeUndefined();
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
@@ -370,8 +414,8 @@ describe("studio_project_create and checkout trust", () => {
       const { create, named } = setup({ existingFolder: true });
       yield* create({ title: "Clone", parentPath: clone });
       const judge = named[0]?.untrustedIfBound;
-      expect(judge?.(clone)).toBe(true);
-      expect(judge?.(plain)).toBe(false);
+      expect(judge === undefined ? undefined : yield* judge(clone)).toBe(true);
+      expect(judge === undefined ? undefined : yield* judge(plain)).toBe(false);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 });

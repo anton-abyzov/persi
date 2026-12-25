@@ -296,6 +296,7 @@ import {
 } from "./project/TracksLaunch.ts";
 import * as ManagedProjectFolders from "./project/ManagedProjectFolders.ts";
 import { projectMutationOperation, touchesPersonOnlySettings } from "./project/ProjectMutation.ts";
+import { folderOwnerUntrustedHere } from "./orchestration-v2/checkoutTrustForCwd.ts";
 import * as ProjectActionRequests from "./project/ProjectActionRequests.ts";
 import { ProjectFolderService } from "./project/ProjectFolderChange.ts";
 import * as ProjectSetupScriptRunner from "./project/ProjectSetupScriptRunner.ts";
@@ -2448,19 +2449,23 @@ const layerWsRpc = (
         return Stream.concat(rpcInitialItems([{ kind: "snapshot" as const, snapshot }]), live);
       });
 
+      const folderOwnerUntrusted = yield* folderOwnerUntrustedHere;
       const mutateProject = Effect.fn("ws.projects.mutate")(function* (mutation: ProjectMutation) {
+        const temporarySessionId = touchesPersonOnlySettings(mutation)
+          ? yield* TemporaryProjects.temporarySessionIdFor(currentSessionId).pipe(
+              Effect.provideService(SqlClient.SqlClient, sql),
+            )
+          : undefined;
         const result = yield* projectMutationOperation(
           {
             ...projectService,
             changeFolder: projectFolders.change,
             detachFolder: projectFolders.detach,
+            folderOwnerUntrusted,
           },
           mutation,
-          touchesPersonOnlySettings(mutation)
-            ? yield* TemporaryProjects.temporarySessionIdFor(currentSessionId).pipe(
-                Effect.provideService(SqlClient.SqlClient, sql),
-              )
-            : undefined,
+          temporarySessionId,
+          temporarySessionId !== undefined || TemporaryProjects.sessionJudgesClones(currentSession),
         );
         if (mutation.type === "project.delete")
           yield* projectCloneTracker.discard(mutation.projectId);

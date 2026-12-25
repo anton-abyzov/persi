@@ -20,7 +20,8 @@ import * as ServerRuntimeStartup from "../serverRuntimeStartup.ts";
 import { ProjectFolderService } from "./ProjectFolderChange.ts";
 import * as ProjectService from "./ProjectService.ts";
 import { projectMutationOperation, touchesPersonOnlySettings } from "./ProjectMutation.ts";
-import { temporarySessionIdFor } from "./TemporaryProjects.ts";
+import { folderOwnerUntrustedHere } from "../orchestration-v2/checkoutTrustForCwd.ts";
+import { sessionJudgesClones, temporarySessionIdFor } from "./TemporaryProjects.ts";
 
 export const failProjectMutation = Effect.fn("environment.projects.failMutation")(function* (
   cause:
@@ -84,6 +85,7 @@ export const layer = HttpApiBuilder.group(
     const projects = yield* ProjectService.ProjectService;
     const folders = yield* ProjectFolderService;
     const startup = yield* ServerRuntimeStartup.ServerRuntimeStartup;
+    const folderOwnerUntrusted = yield* folderOwnerUntrustedHere;
 
     return handlers
       .handle(
@@ -102,12 +104,20 @@ export const layer = HttpApiBuilder.group(
         Effect.fn("environment.projects.mutate")(function* (args) {
           yield* annotateEnvironmentRequest(args.endpoint.name);
           const session = yield* requireEnvironmentScope(AuthOrchestrationOperateScope);
+          const temporarySessionId = touchesPersonOnlySettings(args.payload)
+            ? yield* temporarySessionIdFor(session.sessionId)
+            : undefined;
           const operation = projectMutationOperation(
-            { ...projects, changeFolder: folders.change, detachFolder: folders.detach },
+            {
+              ...projects,
+              changeFolder: folders.change,
+              detachFolder: folders.detach,
+              folderOwnerUntrusted,
+            },
             args.payload,
-            touchesPersonOnlySettings(args.payload)
-              ? yield* temporarySessionIdFor(session.sessionId)
-              : undefined,
+            temporarySessionId,
+            // The CLI (`project add`, `workspace apply`) and agents are judged; the app is not.
+            temporarySessionId !== undefined || sessionJudgesClones(session),
           );
           return yield* startup
             .enqueueCommand(operation)

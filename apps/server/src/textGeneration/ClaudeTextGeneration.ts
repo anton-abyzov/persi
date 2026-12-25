@@ -304,5 +304,8 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
     );
   });
 
-  return TextGenerationOperations.fromRunner("ClaudeTextGeneration", runClaudeJson);
+  // Claude runs in the checkout with only user settings (`--setting-sources user`).
+  return TextGenerationOperations.fromRunner("ClaudeTextGeneration", runClaudeJson, {
+    honoursCheckoutTrust: true,
+  });
 });

@@ -4,8 +4,16 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import { afterAll, assert, it } from "@effect/vitest";
+import { ProjectId } from "@specweave-studio/contracts";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 
-import { agentRegisteredFolderUntrusted } from "./agentRegistrationTrust.ts";
+import * as ProjectStore from "../../../orchestration-v2/ProjectStore.ts";
+import {
+  agentRegisteredFolderIsClone,
+  agentRegisteredFolderUntrusted,
+} from "./agentRegistrationTrust.ts";
 
 const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "agent-registration-trust-"));
 afterAll(() => NodeFS.rmSync(root, { recursive: true, force: true }));
@@ -43,19 +51,19 @@ const broken = folder("broken");
 write(NodePath.join(broken, ".git"), "gitdir: /nowhere/at/all\n");
 
 it("starts a folder an agent registers untrusted when it is a clone from anywhere", () => {
-  assert.isTrue(agentRegisteredFolderUntrusted(clone));
-  assert.isTrue(agentRegisteredFolderUntrusted(`${clone}/`));
-  assert.isTrue(agentRegisteredFolderUntrusted(NodePath.join(clone, "packages", "app")));
-  assert.isTrue(agentRegisteredFolderUntrusted(worktree));
+  assert.isTrue(agentRegisteredFolderIsClone(clone));
+  assert.isTrue(agentRegisteredFolderIsClone(`${clone}/`));
+  assert.isTrue(agentRegisteredFolderIsClone(NodePath.join(clone, "packages", "app")));
+  assert.isTrue(agentRegisteredFolderIsClone(worktree));
   // A repository whose config cannot be read counts as a clone.
-  assert.isTrue(agentRegisteredFolderUntrusted(broken));
+  assert.isTrue(agentRegisteredFolderIsClone(broken));
 });
 
 it("leaves a folder with no remote, or no repository, trusted", () => {
-  assert.isFalse(agentRegisteredFolderUntrusted(local));
-  assert.isFalse(agentRegisteredFolderUntrusted(plain));
+  assert.isFalse(agentRegisteredFolderIsClone(local));
+  assert.isFalse(agentRegisteredFolderIsClone(plain));
   // A folder studio_project_create is to make.
-  assert.isFalse(agentRegisteredFolderUntrusted(NodePath.join(plain, "not-yet")));
+  assert.isFalse(agentRegisteredFolderIsClone(NodePath.join(plain, "not-yet")));
 });
 
 it("judges a link by the folder it points to", () => {
@@ -63,13 +71,64 @@ it("judges a link by the folder it points to", () => {
   const links = folder("links");
   const intoClone = NodePath.join(links, "work-link");
   NodeFS.symlinkSync(NodePath.join(clone, "packages", "app"), intoClone);
-  assert.isTrue(agentRegisteredFolderUntrusted(intoClone));
-  assert.isTrue(agentRegisteredFolderUntrusted(NodePath.join(intoClone, "src")));
+  assert.isTrue(agentRegisteredFolderIsClone(intoClone));
+  assert.isTrue(agentRegisteredFolderIsClone(NodePath.join(intoClone, "src")));
   // A link to a plain folder or a repository with no remote stays trusted.
   const toPlain = NodePath.join(links, "plain-link");
   NodeFS.symlinkSync(plain, toPlain);
-  assert.isFalse(agentRegisteredFolderUntrusted(toPlain));
+  assert.isFalse(agentRegisteredFolderIsClone(toPlain));
   const toLocal = NodePath.join(links, "local-link");
   NodeFS.symlinkSync(local, toLocal);
-  assert.isFalse(agentRegisteredFolderUntrusted(toLocal));
+  assert.isFalse(agentRegisteredFolderIsClone(toLocal));
 });
+
+it("counts a repository made with git init inside a clone as the clone", () => {
+  // `git init app` in a clone's subfolder: the closest .git names no remote.
+  const inner = folder("clone", "app");
+  write(NodePath.join(inner, ".git", "config"), "[core]\n\tbare = false\n");
+  assert.isTrue(agentRegisteredFolderIsClone(inner));
+  assert.isTrue(agentRegisteredFolderIsClone(NodePath.join(inner, "src")));
+  // A repository with no remote inside a plain folder stays trusted.
+  const own = folder("plain", "own");
+  write(NodePath.join(own, ".git", "config"), "[core]\n\tbare = false\n");
+  assert.isFalse(agentRegisteredFolderIsClone(own));
+});
+
+// Projects already registered: an untrusted one with no remote of its own
+// (a handoff copy, a clone whose remote was removed) and a trusted one.
+const untrustedCopy = folder("untrusted-copy");
+const trustedHome = folder("trusted-home");
+const unsetHome = folder("unset-home");
+const row = (id: string, workspaceRoot: string, trustCheckoutSettings?: boolean) =>
+  ({
+    projectId: ProjectId.make(id),
+    workspaceRoot,
+    deletedAt: null,
+    workspaceSettings: trustCheckoutSettings === undefined ? null : { trustCheckoutSettings },
+  }) as unknown as ProjectStore.ProjectRow;
+const rows = [
+  row("untrusted-copy", untrustedCopy, false),
+  row("trusted-home", trustedHome, true),
+  row("unset-home", unsetHome),
+];
+const stores = Layer.mock(ProjectStore.ProjectStoreV2)({
+  list: () => Effect.succeed(rows),
+  findActiveByWorkspaceRoot: (root) =>
+    Effect.succeed(Option.fromUndefinedOr(rows.find((r) => r.workspaceRoot === root))),
+});
+
+it.effect("starts a subfolder of an untrusted project untrusted, git init or not", () =>
+  Effect.gen(function* () {
+    const app = folder("untrusted-copy", "app");
+    assert.isTrue(yield* agentRegisteredFolderUntrusted(app));
+    write(NodePath.join(app, ".git", "config"), "[core]\n\tbare = false\n");
+    assert.isTrue(yield* agentRegisteredFolderUntrusted(app));
+    assert.isTrue(yield* agentRegisteredFolderUntrusted(NodePath.join(app, "not-yet")));
+    // A trusted or unset project's subfolder, and a folder no project owns, as before.
+    assert.isFalse(yield* agentRegisteredFolderUntrusted(folder("trusted-home", "app")));
+    assert.isFalse(yield* agentRegisteredFolderUntrusted(folder("unset-home", "app")));
+    assert.isFalse(yield* agentRegisteredFolderUntrusted(folder("nobody", "app")));
+    // A clone stays untrusted whoever owns its parent.
+    assert.isTrue(yield* agentRegisteredFolderUntrusted(clone));
+  }).pipe(Effect.provide(stores)),
+);
