@@ -48,6 +48,7 @@ export class ScreenShareLock {
   private readonly deps: ScreenShareSessionDeps;
   private readonly host: SessionHost;
   private readonly devices = new Map<string, Attempts>();
+  private readonly capsLock = new WeakSet<Session>();
   private readonly lockedSeen = new WeakSet<Session>();
   private readonly probes = new WeakMap<Session, symbol>();
   private readonly pending = new Set<PendingResult>();
@@ -189,6 +190,7 @@ export class ScreenShareLock {
                   : s.stillLocked
                     ? "still_locked"
                     : "locked",
+              ...(this.capsLock.has(s) ? { capsLock: true as const } : {}),
               picture: !!s.lockPicture && this.pictureAllowed(s),
               ...(until ? { pausedUntil: until } : {}),
             },
@@ -242,6 +244,7 @@ export class ScreenShareLock {
   private success(s: Session, origin = s) {
     const link = s.control.link;
     if (!link || this.host.current() !== s || s.control.mode !== "on") return;
+    this.capsLock.delete(s);
     s.stillLocked = false;
     s.unlocking = false;
     if (!s.showingLocked && this.relock.armed(s)) return;
@@ -417,6 +420,7 @@ export class ScreenShareLock {
       }
       if (!this.event(s.sid, "unlock_tried")) return this.host.fault(s);
       a.lastUnlock = s.lastHeard;
+      this.capsLock.delete(s);
       s.unlocking = true;
       this.host.release(s);
       this.host.refresh(s);
@@ -451,6 +455,7 @@ export class ScreenShareLock {
           result.reason === "caps_lock" ||
           result.reason === "busy"
         ) {
+          if (result.reason === "caps_lock" && s.control.link === link) this.capsLock.add(s);
           this.event(s.sid, "unlock_failed");
           if (this.host.current() === s) this.host.refresh(s);
         } else this.failure(s, a);
@@ -478,6 +483,7 @@ export class ScreenShareLock {
     this.clearProbe(s);
     this.resetPicture(s);
     s.lockAllowed = false;
+    this.capsLock.delete(s);
     delete s.lockGate;
     s.unlocking = false;
     return kept;

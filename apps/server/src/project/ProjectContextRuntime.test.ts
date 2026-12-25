@@ -1,3 +1,8 @@
+// @effect-diagnostics nodeBuiltinImport:off - real project folders and links on disk.
+import * as NodeFSP from "node:fs/promises";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+
 import { assert, it } from "@effect/vitest";
 import {
   MessageId,
@@ -8,8 +13,10 @@ import {
   ThreadId,
   ProviderDriverKind,
 } from "@specweave-studio/contracts";
+import { symlinksSupported } from "@specweave-studio/shared/testing/symlinks";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import { restartCancelledBackgroundWorkNote } from "../orchestration-v2/RestartBackgroundNote.ts";
 import * as Persistence from "../persistence/Sqlite.ts";
@@ -22,10 +29,12 @@ import {
 } from "../orchestration-v2/ProviderAdapter.ts";
 import { withProjectContext } from "./ProjectContextRuntime.ts";
 import { makeProjectContextHooks } from "./ProjectContextHooks.ts";
+import { inspectProjectFolder } from "./ProjectRunFolder.ts";
 
 const turn = (text = "Please implement the change."): ProviderAdapterV2TurnInput =>
   ({
-    appThread: { projectId: ProjectId.make("project") },
+    appThread: { projectId: ProjectId.make("project"), worktreePath: null },
+    runtimePolicy: { cwd: "/work" },
     threadId: ThreadId.make("thread"),
     runId: RunId.make("run"),
     modelSelection: { instanceId: ProviderInstanceId.make("claude-account"), model: "model-a" },
@@ -393,6 +402,140 @@ it.effect("keeps mixed-provider native identity independent from model settings"
     });
     assert.deepEqual(identities[0], identities[1]);
   }),
+);
+
+const tempFolder = Effect.acquireRelease(
+  Effect.promise(() => NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "studio-missing-folder-"))),
+  (dir) => Effect.promise(() => NodeFSP.rm(dir, { recursive: true, force: true })),
+);
+
+/** A turn of a root thread, with the policy its folder gives it now. */
+const rootTurn = (root: string, runFolder: string, text?: string) =>
+  Effect.promise(() => inspectProjectFolder(root)).pipe(
+    Effect.map((state): ProviderAdapterV2TurnInput => {
+      if (state.kind !== "absent")
+        return {
+          ...turn(text),
+          runtimePolicy: { cwd: root } as ProviderAdapterV2TurnInput["runtimePolicy"],
+        };
+      const { kind: _kind, ...fact } = state;
+      return {
+        ...turn(text),
+        runtimePolicy: {
+          cwd: runFolder,
+          missingProjectFolder: { ...fact, runFolder },
+        } as ProviderAdapterV2TurnInput["runtimePolicy"],
+      };
+    }),
+  );
+
+/** A session that records its turns, for a project whose shared context has nothing new. */
+const recording = (
+  driver: string,
+  readProject?: Parameters<typeof withProjectContext>[2],
+  prepared = "",
+) => {
+  const received: ProviderAdapterV2TurnInput[] = [];
+  const start = (input: ProviderAdapterV2TurnInput) =>
+    Effect.sync(() => {
+      received.push(input);
+    });
+  const runtime = withProjectContext(
+    {
+      driver: ProviderDriverKind.make(driver),
+      startTurn: start,
+      compactThread: start,
+    } as unknown as ProviderAdapterV2SessionRuntime,
+    {
+      prepare: () => Effect.succeed({ text: prepared, accepted: Effect.void }),
+      restore: () => Effect.succeed("memory"),
+    },
+    readProject,
+  );
+  return { received, runtime };
+};
+
+it.effect("tells every turn the project folder is missing, until it is back (2033)", () =>
+  Effect.gen(function* () {
+    const dir = yield* tempFolder;
+    const root = NodePath.join(dir, "studio-host");
+    const runFolder = NodePath.join(dir, "app", "project-1");
+    const { received, runtime } = recording("claudeAgent");
+    yield* runtime.startTurn(yield* rootTurn(root, runFolder));
+    yield* runtime.startTurn(yield* rootTurn(root, runFolder));
+    yield* Effect.promise(() => NodeFSP.mkdir(root));
+    yield* runtime.startTurn(yield* rootTurn(root, runFolder));
+    for (const input of received.slice(0, 2)) {
+      assert.include(input.message.text, `Project folder ${root} is missing.`);
+      assert.include(input.message.text, `app folder ${runFolder}`);
+      assert.include(input.message.text, "do not recreate, clone or pretend to read them");
+      assert.isTrue(
+        input.message.text.endsWith("\n\nCurrent user message:\nPlease implement the change."),
+      );
+      // A compaction inside the turn must not lose it.
+      assert.include(yield* input.projectContext!.restore, runFolder);
+    }
+    assert.equal(received[2]!.message.text, "Please implement the change.");
+    assert.equal(yield* received[2]!.projectContext!.restore, "memory");
+  }),
+);
+
+it.effect("tells commands and restarted turns too, without changing a command (2033)", () =>
+  Effect.gen(function* () {
+    const dir = yield* tempFolder;
+    const root = NodePath.join(dir, "studio-host");
+    const runFolder = NodePath.join(dir, "app");
+    const codex = recording("codex", undefined, "snapshot");
+    yield* codex.runtime.startTurn(yield* rootTurn(root, runFolder, "/goal Release notes"));
+    const restarted = {
+      ...(yield* rootTurn(root, runFolder, "Continue.")),
+      restartContinuationOfRunId: RunId.make("prior"),
+    };
+    yield* codex.runtime.startTurn(restarted);
+    yield* codex.runtime.compactThread!(yield* rootTurn(root, runFolder, "/compact"));
+    assert.deepEqual(
+      codex.received.map((input) => input.message.text),
+      ["/goal Release notes", "Continue.", "/compact"],
+    );
+    const beside = codex.received.map((input) => input.projectContext!.nativeCommandText);
+    assert.isTrue(beside[0]!.startsWith("snapshot\n\n"));
+    assert.include(beside[0]!, runFolder);
+    // Codex resumes with no input text, so the note cannot ride on the message.
+    assert.include(beside[1]!, runFolder);
+    assert.isUndefined(beside[2]);
+    const claude = recording("claudeAgent");
+    yield* claude.runtime.startTurn(restarted);
+    assert.include(claude.received[0]!.message.text, runFolder);
+  }),
+);
+
+it.effect.skipIf(!symlinksSupported)(
+  "tells a worktree thread its project folder is a dead link, and only then (2033)",
+  () =>
+    Effect.gen(function* () {
+      const dir = yield* tempFolder;
+      const root = NodePath.join(dir, "studio-host");
+      const target = NodePath.join(dir, "drive", "studio-host");
+      const worktreePath = NodePath.join(dir, "worktree");
+      yield* Effect.promise(() => NodeFSP.symlink(target, root));
+      let workspaceRoot: string | null = root;
+      const { received, runtime } = recording("claudeAgent", () =>
+        Effect.sync(() => Option.some({ workspaceRoot })),
+      );
+      const input = { ...turn(), appThread: { ...turn().appThread, worktreePath } };
+      yield* runtime.startTurn(input);
+      yield* Effect.promise(() => NodeFSP.mkdir(target, { recursive: true }));
+      yield* runtime.startTurn(input);
+      workspaceRoot = null;
+      yield* runtime.startTurn(input);
+      const [missing, back, noFolder] = received.map((entry) => entry.message.text);
+      assert.include(missing!, root);
+      assert.include(missing!, target);
+      assert.include(missing!, `own worktree ${worktreePath}`);
+      assert.notInclude(missing!, "app folder");
+      assert.equal(back, "Please implement the change.");
+      assert.equal(noFolder, "Please implement the change.");
+    }),
 );
 
 it("Claude hooks avoid startup duplication and reload memory after compaction", async () => {

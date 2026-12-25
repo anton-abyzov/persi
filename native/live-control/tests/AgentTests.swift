@@ -114,6 +114,7 @@ struct AgentTests {
       gestures(folder)
       labelsAndChords(folder)
       lostTapReleases()
+      localSpeech()
     }
     print("Agent mode checks passed (\(checks) checks)")
   }
@@ -1524,6 +1525,129 @@ struct AgentTests {
     expect(outer == 1 && inner == 1 && stopping == 1 && flushed == 1 && change == 1, "nothing answers twice")
   }
 
+  /// Approvals and messages in the bar: every point of their buttons takes a click, nothing but a
+  /// physical click answers, the bar keeps off the step, and a project message stays as it is.
+  /// Offscreen: the panel is laid out and never ordered.
+  @MainActor static func barReview() {
+    let companion = LiveCompanion()
+    let limit = String(repeating: "x", count: AgentRules.confirmTextLimit)
+    let step = AgentRules.preview(.typeElement(2, limit), target: (role: "AXTextArea", name: "Body"), app: "Mail")
+    var answers: [String] = []
+    func reaches(_ button: NSView, _ name: String) {
+      let box = button.convert(button.bounds, to: nil).insetBy(dx: 1, dy: 1)
+      for point in [CGPoint(x: box.minX, y: box.minY), CGPoint(x: box.maxX, y: box.minY),
+                    CGPoint(x: box.minX, y: box.maxY), CGPoint(x: box.maxX, y: box.maxY)] {
+        expect(companion.barHit(point) === button, "a click at the corner of \(name) reaches it")
+      }
+    }
+    func nothingAnswers(_ button: LocalButton) {
+      button.performClick(nil)
+      expect(!button.accessibilityPerformPress() && button.keyEquivalent.isEmpty && !button.acceptsFirstResponder,
+             "no accessibility press, key or focus")
+      let now = ProcessInfo.processInfo.systemUptime
+      for key in ["\r", " ", "\u{3}"] {
+        let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: now,
+                                     windowNumber: companion.barWindow.windowNumber, context: nil, characters: key,
+                                     charactersIgnoringModifiers: key, isARepeat: false, keyCode: key == " " ? 49 : 36)!
+        _ = companion.barWindow.performKeyEquivalent(with: event)
+      }
+      let centre = button.convert(CGPoint(x: button.bounds.midX, y: button.bounds.midY), to: nil)
+      for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+        let event = NSEvent.mouseEvent(with: type, location: centre, modifierFlags: [], timestamp: now + 1,
+                                       windowNumber: companion.barWindow.windowNumber, context: nil, eventNumber: 9,
+                                       clickCount: 1, pressure: 1)!
+        if type == .leftMouseDown { button.mouseDown(with: event) } else { button.mouseUp(with: event) }
+      }
+      companion.setPartial("approve send yes", utterance: 1)
+      _ = companion.routeSpeech("approve send yes", utterance: 1, final: true)
+      expect(answers.isEmpty && companion.reviewing, "only a physical click answers")
+    }
+
+    let area = NSScreen.main?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1024, height: 768)
+    // A step under the place where the bar sits: the bar opens clear of it.
+    let bar = companion.barFrame
+    let control = CGRect(x: bar.midX - 60, y: bar.minY - 40, width: 120, height: 60)
+    companion.confirm(text: "Type the reply", note: "Nothing is sent yet.", detail: step, seconds: 30,
+                      near: CGPoint(x: control.midX, y: control.midY), around: control) { answers.append($0) }
+    expect(companion.confirming && !companion.barFrame.intersects(control), "the bar moves off the step")
+    expect(!companion.barWindow.isVisible, "no window is ordered here")
+    if let buttons = companion.reviewButtons {
+      reaches(buttons.action, "Approve")
+      reaches(buttons.cancel, "Cancel")
+      nothingAnswers(buttons.action)
+      let labels = (buttons.action.superview?.subviews ?? []).compactMap { $0 as? NSTextField }
+      expect(labels.contains { $0.stringValue == step
+        && $0.sizeThatFits(CGSize(width: $0.frame.width, height: 10_000)).height <= $0.frame.height + 1 },
+             "the bar grows to show the whole step")
+      let place = buttons.action.convert(buttons.action.bounds, to: nil)
+      companion.setState("waiting", label: "A much longer line than before, to see if the button moves", transcript: nil, recipient: nil)
+      expect(buttons.action.convert(buttons.action.bounds, to: nil) == place, "a new status line never moves Approve")
+      buttons.cancel.performClick(nil)
+    }
+    expect(answers == ["cancel"] && !companion.reviewing, "Cancel answers once")
+
+    // Wherever the step is, on any display, the open bar is beside it.
+    for offset: CGFloat in [-1600, 0, 1512] {
+      let screen = CGRect(x: offset, y: -200, width: 1280, height: 768)
+      for x in stride(from: screen.minX, through: screen.maxX - 160, by: 160) {
+        for y in stride(from: screen.minY, through: screen.maxY - 48, by: 90) {
+          let target = CGRect(x: x, y: y, width: 160, height: 48)
+          let placed = companion.place(on: screen, CGRect(x: screen.midX - 270, y: screen.maxY - 240, width: 540, height: 240),
+                                       clear: [target])
+          expect(screen.contains(placed) && !placed.intersects(target), "the bar never covers the step")
+        }
+      }
+    }
+    expect(area.contains(companion.barFrame), "the bar is back on its display")
+
+    answers = []
+    for editable in [true, false] {
+      companion.handoff(text: "Check the failing test.\nDo not merge.", destination: "Persi \u{00B7} Search",
+                        editable: editable) { answer, _ in answers.append(answer) }
+      expect(companion.handingOff && companion.messageBox?.isEditable == editable,
+             editable ? "a message to the assistant can be edited" : "a project message is read-only")
+      if let buttons = companion.reviewButtons {
+        reaches(buttons.action, "Send")
+        nothingAnswers(buttons.action)
+      }
+      companion.dismissHandoff()
+      expect(answers == ["cancel"], "a dismissed message is not sent")
+      answers = []
+    }
+
+    // The field grows with the draft to four lines and no further; a review keeps the draft.
+    companion.openInput()
+    companion.draft("Open Mail")
+    let one = companion.fieldHeight
+    companion.draft(String(repeating: "Open the release notes and read them. ", count: 3))
+    let some = companion.fieldHeight
+    companion.draft(String(repeating: "Open the release notes and read them. ", count: 40))
+    let most = companion.fieldHeight
+    expect(one > 0 && some > one * 1.5 && most > some && most <= one * 4 + 1, "the field grows to four lines")
+    companion.confirm(text: "Press Send", detail: "Press button", seconds: 5, near: nil) { _ in }
+    expect(companion.fieldHeight == 0 && companion.hasDraft, "a review takes the row and keeps the draft")
+    companion.dismissConfirm()
+    expect(companion.fieldHeight == most, "the draft comes back")
+
+    // The chip shows only what the desktop sent, and a pick only asks the desktop.
+    var picks: [String] = []
+    var settings = 0
+    companion.onChoose = { picks.append("\($0)=\($1)") }
+    companion.onOpenSettings = { settings += 1 }
+    expect(companion.chipMenu().items.isEmpty, "no list, no menu")
+    companion.setOptions(CompanionOptions(model: "Model A", speed: "Faster",
+      models: [CompanionOption(id: "a", label: "Model A", on: true), CompanionOption(id: "vendor:b", label: "Model B", on: false)],
+      speeds: [CompanionOption(id: "faster", label: "Faster", on: true)]))
+    let menu = companion.chipMenu()
+    expect(menu.items.map(\.title) == ["Model", "Model A", "Model B", "Speed", "Faster", "", "Settings\u{2026}"]
+           && menu.items.filter { $0.state == .on }.map(\.title) == ["Model A", "Faster"], "the menu is the desktop's list")
+    menu.performActionForItem(at: 2)
+    menu.performActionForItem(at: 6)
+    expect(picks == ["model=vendor:b"] && settings == 1, "a pick carries the desktop's id")
+    companion.setOptions(CompanionOptions(model: "Model C", speed: nil, models: [], speeds: []))
+    expect(companion.chipMenu().items.map(\.title) == ["Model: Model C", "", "Settings\u{2026}"], "nothing to choose is read-only")
+  }
+
   /// The separate text window lives in this helper's process: looks, the window list under a
   /// point and guide clicks leave it out, it follows the recordings setting, and it never takes
   /// the keyboard. Dragging it is neither a guide hit nor the target.
@@ -1540,6 +1664,7 @@ struct AgentTests {
       let offered = AgentController.helloCapabilities(speech: speech)
       expect(offered.contains("textWindow") && offered.contains("recordable"), "hello offers the text window")
       expect(offered.contains("showInput"), "hello offers Show the bar")
+      expect(offered.contains("inlineReview") && offered.contains("barOptions"), "hello offers the bar's reviews and chip")
       expect(offered.contains("files"), "hello offers opening a file in a code editor")
       expect(offered.allSatisfy { AgentWire.allCapabilities.contains($0) },
              "hello offers only capabilities the contract lists")
@@ -1623,6 +1748,7 @@ struct AgentTests {
     }
     OverlaySharing.set(shown: false)
     textWindow()
+    barReview()
     // The one filter every look and wait uses is built from the rule, and nothing that captures,
     // hit-tests or takes over reads a window's sharing type.
     let sources = "native/live-control/"
@@ -2285,6 +2411,125 @@ struct AgentTests {
       && AgentTyping.overdue(elapsed: loopMs / 1000 + 0.001, plan: plan),
            "the loop stops once the plan's worst case is spent, before the tail")
   }
+
+  /// A model that loads when asked and answers when the test says, in place of the real one.
+  final class FakeModel: LoadedSpeechBackend {
+    final class Segment: SpeechSegment {
+      let queue: DispatchQueue, events: SpeechSegmentEvents, after: Double
+      init(_ queue: DispatchQueue, _ events: SpeechSegmentEvents, after: Double) {
+        self.queue = queue
+        self.events = events
+        self.after = after
+      }
+      func append(_ buffer: AVAudioPCMBuffer) {}
+      func endAudio() {
+        if after < 0 { queue.async { [events] in events.failed(false) }; return }
+        queue.asyncAfter(deadline: .now() + after) { [events] in events.result("open notes", true) }
+      }
+      func cancel() {}
+    }
+    let id = "parakeet-v3"
+    var ready = true
+    let finalLimit = 6.0
+    /// The load fails while a segment is open, as when a model file is damaged.
+    var failsLoading = false
+    var onFailed: (() -> Void)?
+    var prepared = 0, opened = 0
+    func prepare() { prepared += 1 }
+    func segment(on queue: DispatchQueue, preroll: [AVAudioPCMBuffer], events: SpeechSegmentEvents) -> SpeechSegment? {
+      opened += 1
+      return Segment(queue, events, after: failsLoading ? -1 : 2.3)
+    }
+  }
+
+  /// The local model chosen at hello, over the helper's real request path. No microphone: the
+  /// listener takes a generated tone.
+  @MainActor static func localSpeech() {
+    func until(_ what: String, _ seconds: Double = 8, _ condition: () -> Bool) {
+      let end = Date().addingTimeInterval(seconds)
+      while !condition(), Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+      expect(condition(), "timed out waiting: " + what)
+    }
+    let status = LiveAgentSpeech.speechStatus
+    LiveAgentSpeech.speechStatus = { .denied }
+    var pair: [Int32] = [0, 0]
+    expect(socketpair(AF_UNIX, SOCK_STREAM, 0, &pair) == 0, "local speech socket pair")
+    _ = fcntl(pair[1], F_SETFL, O_NONBLOCK)
+    let model = FakeModel()
+    let controller = AgentController(channel: AgentChannel(descriptor: pair[0]))
+    controller.makeLocalSpeech = { _ in model }
+    controller.begin()
+    var text = ""
+    let count = { (word: String) -> Int in
+      var bytes = [UInt8](repeating: 0, count: 65536)
+      while case let read = recv(pair[1], &bytes, bytes.count, 0), read > 0 {
+        text += String(decoding: bytes[..<read], as: UTF8.self)
+      }
+      return text.components(separatedBy: word).count - 1
+    }
+    let hello = #"{"id":1,"op":"hello","version":\#(AgentWire.version),"mode":"guide","speechBackend":"parakeet-v3","speechModel":"/model"}"# + "\n"
+    _ = hello.withCString { Darwin.send(pair[1], $0, strlen($0), 0) }
+    until("hello") { count("\"capabilities\"") == 1 }
+    expect(model.prepared == 0 && LiveAgentSpeech.chosen === model && LiveAgentSpeech.fallback == nil,
+           "hello, all a settings probe sends, never loads the model")
+
+    // A final 2.3 s after the audio ended still counts with the local model, and only with it.
+    expect(AppleSpeechBackend().finalLimit == 2 && LiveAgentSpeech.finalLimit == 6, "only the local model may answer late")
+    let format = AVAudioFormat(standardFormatWithSampleRate: 16000, channels: 1)!
+    LiveAgentSpeech.fixtureAudio = (0..<16).map { index in
+      let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 1024)!
+      buffer.frameLength = 1024
+      for i in 0..<1024 { buffer.floatChannelData![0][i] = index < 7 ? 0 : Float(sin(Double(i) * 0.3)) * 0.3 }
+      return buffer
+    }
+    let listener = LiveAgentSpeech()
+    var finals: [String] = []
+    listener.onFinal = { _, _, words, _ in finals.append(words) }
+    listener.start()
+    expect(model.prepared == 1, "listening loads the model")
+    until("a late final") { !finals.isEmpty }
+    expect(finals == ["open notes"], "a final 2.3 s late is delivered: \(finals)")
+
+    // The load fails after hello: said once, and Apple's recognizer has the next utterance.
+    model.onFailed?()
+    model.onFailed?()
+    listener.chosenFailed()
+    until("Apple's recognizer takes over") { listener.queue.sync { listener.backend === listener.apple } }
+    RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+    expect(count("\"speechFallback\"") == 1 && count("\"model_failed\"") == 1 && LiveAgentSpeech.usesApple,
+           "one fallback event after hello: \(text)")
+    expect(LiveAgentSpeech.finalLimit == 2, "Apple's timing is back with it")
+    listener.stop()
+
+    // The load fails while a voice check hears its first words: the check goes on listening.
+    let broken = FakeModel()
+    broken.failsLoading = true
+    LiveAgentSpeech.choose(broken)
+    LiveAgentSpeech.speechStatus = { .authorized }
+    let check = AgentVoiceCheck(inline: "silent")
+    var signals: [String] = [], ended = false
+    check.onSignal = { if let signal = $0 as? String { signals.append(signal) } }
+    check.show { ended = true }
+    until("the check hears its first words") { broken.opened == 1 }
+    // Without a recognizer on this Mac the check ends with that reason instead.
+    let recognizer = LiveAgentSpeech.appleReady
+    LiveAgentSpeech.fallBack("model_failed")
+    check.chosenFailed()
+    RunLoop.main.run(until: Date().addingTimeInterval(1.5))
+    expect(ended == !recognizer && !signals.contains("missed"), "a failed model never ends a voice check as missed: \(signals)")
+    check.finish()
+    LiveAgentSpeech.fixtureAudio = nil
+    LiveAgentSpeech.onFallback = nil
+    LiveAgentSpeech.choose(nil)
+    LiveAgentSpeech.speechStatus = status
+    localSpeechController = controller
+
+    expect(AgentRules.overtaken(spokeUntil: 10, typedAt: 11) && !AgentRules.overtaken(spokeUntil: 12, typedAt: 11)
+      && !AgentRules.overtaken(spokeUntil: 10, typedAt: nil) && !AgentRules.overtaken(spokeUntil: nil, typedAt: 11),
+           "late words never replace a request typed after them")
+  }
+  /// Kept: a controller that goes away closes its channel, which ends this process.
+  @MainActor static var localSpeechController: AgentController?
 
   static func speech() {
     // The local model decodes the growing clip. These are decodes measured on generated clips.
@@ -4014,12 +4259,6 @@ struct AgentTests {
     expect(!AgentRules.reviewable(.type(limit + "y")) && !AgentRules.reviewable(.typeElement(2, limit + "y")),
            "longer text is never put on a pill")
     expect(AgentRules.reviewable(.pressElement(1)), "steps without text can be approved")
-    let lines = CompanionConfirm.detailLines(AgentRules.preview(.typeElement(2, limit + ""),
-                                                                target: (role: "AXTextArea", name: "Body"), app: "Mail"))
-    expect(lines >= 2 && lines <= CompanionConfirm.maxDetailLines
-      && lines * CompanionConfirm.charactersPerLine
-      >= AgentRules.preview(.typeElement(2, limit), target: (role: "AXTextArea", name: "Body"), app: "Mail").count,
-      "the pill grows to show the whole step")
     expect(AgentRules.preview(.press(["cmd", "return"]), target: nil, app: "Mail") == "Press cmd+return in Mail",
            "keys")
     expect(AgentRules.preview(.pressElement(1), target: nil, app: "Mail")
@@ -4359,9 +4598,40 @@ struct AgentTests {
   /// TEST_LABEL_SKIPS of testRuns.ts.
   static let testSkips = ["test-explorer-tree", "xterm"]
 
+  /// A native leaf precedes Electron's web area in both the cold and published trees.
+  /// macOS can reject index zero for an empty array even when its count is readable.
+  static func electronChildren() {
+    let leaf = LabelNode("AXButton")
+    let cold = LabelNode("AXWindow", [leaf, LabelNode("AXWebArea")])
+    let warm = LabelNode("AXWindow", [leaf, LabelNode("AXWebArea", [LabelNode("AXGroup")])])
+    func probe(_ root: LabelNode, count: Int? = 0, error: AXError = .illegalArgument) -> AgentFound {
+      AgentLabels.webContent(root, role: { .value($0.role as CFString) }, children: { node, limit in
+        guard let children = node.children else { return nil }
+        if children.isEmpty {
+          return AgentAX.childList(error, values: nil, count: { count })
+        }
+        return AgentAX.childList(.success, values: Array(children.prefix(limit))) {
+          fatalError("a successful range needs no count")
+        }
+      }, expired: { false })
+    }
+    let start = AgentElectronAccess.step(mine: nil) {
+      AgentElectronAccess.probe { _ in probe(cold) }
+    }
+    expect(start == .set, "a confirmed empty AXChildren must not prevent Electron activation")
+    expect(probe(warm) == .found, "a published web area is reachable past the empty button")
+    expect(AgentElectronAccess.step(mine: nil) { probe(warm) } == .leave,
+           "another client's published tree stays untouched")
+    for failed in [probe(cold, count: nil), probe(cold, count: 1), probe(cold, error: .cannotComplete)] {
+      expect(failed == .unknown && AgentElectronAccess.step(mine: nil) { failed } == .leave,
+             "an unreadable or nonempty list never proves it is safe to switch")
+    }
+  }
+
   /// Capabilities `labels` and `chords`: the wire mirrors, the walk over a window shaped after VS
   /// Code's (a failing test run), and when the second stroke of a chord may post.
   @MainActor static func labelsAndChords(_ folder: String) {
+    electronChildren()
     let protocolText = source(folder, "protocol.ts")
     let numbers: [(String, Int)] = [
       ("LIVE_AGENT_MAX_LABEL_MARKS", AgentWire.maxLabelMarks), ("LIVE_AGENT_MAX_LABEL_FLAGS", AgentWire.maxLabelFlags),

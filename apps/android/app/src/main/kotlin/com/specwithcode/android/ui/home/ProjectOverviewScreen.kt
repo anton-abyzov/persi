@@ -1,5 +1,11 @@
 package com.specwithcode.android.ui.home
 
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -78,11 +84,19 @@ fun ProjectOverviewScreen(
     project: ProjectRef,
     state: AppState,
     host: RowActionHost?,
-    onBack: () -> Unit,
+    /** Null beside the coordinator in the wide column, where the list is a pane with no Back. */
+    onBack: (() -> Unit)?,
     onOpenThread: (ThreadRef) -> Unit,
+    /** The machines' message matches for the thread search. */
+    searchContent: suspend (String) -> List<com.specwithcode.sync.ThreadContentMatch> = { emptyList() },
+    dictationLanguage: () -> String = { "" },
+    /** Pull to refresh asks these machines to come back. */
+    onWake: (Set<String>) -> Unit = {},
+    /** First in the list for a project: its coordinator's machine is unreachable. */
+    coordinatorBanner: @Composable () -> Unit = {},
 ) {
     val summary = state.project(project)
-    val isAssistant = summary?.kind == ProjectKind.Personal
+    val isAssistant = summary?.kind == ProjectKind.Personal || state.isAideSeat(project)
     var searching by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
     // Groups whose fold the person flipped from its default, by group name, so a reordered group file needs no change here.
@@ -94,9 +108,15 @@ fun ProjectOverviewScreen(
     val machines = remember(state, summary, all) { summary?.let { state.threadMachines(it, all) } ?: emptyList() }
     val picked = machine?.takeIf { name -> machines.any { it.id == name } }
     // An open search field with nothing typed is not a search: only a typed query narrows and opens.
-    val groups = remember(all, picked, query, searching) {
-        ThreadGroups.of(picked?.let { name -> all.filter { it.runsOn(name) } } ?: all, if (searching) query else "")
+    val finder = rememberFinder(searchContent)
+    LaunchedEffect(query, searching) { finder.search.queryChanged(if (searching) query else "") }
+    val answer by finder.search.answer.collectAsState()
+    val groups = remember(all, picked, query, searching, answer) {
+        ThreadGroups.of(picked?.let { name -> all.filter { it.runsOn(name) } } ?: all, if (searching) query else "", if (searching) answer.content else emptyList())
     }
+    val lines = remember(state, project, machines.size) { com.specwithcode.sync.OverviewLines.of(project, state, machines.size) }
+    var refreshing by remember { mutableStateOf(false) }
+    val refreshScope = rememberCoroutineScope()
     val typed = if (searching) query else ""
     // The search field is the list's first row: bring it into view when search opens from further down.
     val listState = rememberLazyListState()
@@ -109,8 +129,12 @@ fun ProjectOverviewScreen(
             TopAppBar(
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = Weave.colors.canvas),
                 navigationIcon = {
-                    IconButton(onClick = onBack, modifier = Modifier.testTag("overview.back")) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                    LeadingWithSidebar {
+                        if (onBack != null) {
+                            IconButton(onClick = onBack, modifier = Modifier.testTag("overview.back")) {
+                                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                            }
+                        }
                     }
                 },
                 title = {
@@ -123,7 +147,10 @@ fun ProjectOverviewScreen(
                     IconButton(
                         onClick = {
                             searching = !searching
-                            if (!searching) query = ""
+                            if (!searching) {
+                                query = ""
+                                finder.close()
+                            }
                         },
                         modifier = Modifier.testTag("overview.search"),
                     ) {
@@ -136,13 +163,36 @@ fun ProjectOverviewScreen(
             )
         },
     ) { padding ->
+        // Pulling wakes the project's machine, and for a linked Persi every seat's.
+        PullToRefreshBox(
+            isRefreshing = refreshing,
+            onRefresh = {
+                refreshing = true
+                onWake(lines.wakeMachines)
+                refreshScope.launch {
+                    delay(600)
+                    refreshing = false
+                }
+            },
+            modifier = Modifier.fillMaxSize().padding(padding),
+        ) {
         LazyColumn(
-            Modifier.fillMaxSize().padding(padding).testTag("overview.list"),
+            Modifier.fillMaxSize().testTag("overview.list"),
             state = listState,
             contentPadding = PaddingValues(start = WeaveSpacing.gutter, end = WeaveSpacing.gutter, bottom = WeaveSpacing.s8),
         ) {
+            // As the iPhone: the search field, the coordinator banner, the machine filter,
+            // "Catching up", then the offline seats' lines.
             if (searching) {
-                item("search") { OverviewSearchField(query, { query = it }, noun) }
+                item("search") {
+                    OverviewSearchField(query, { query = it }, noun) {
+                        FinderMic(finder, { query }, { query = it }, dictationLanguage)
+                    }
+                }
+                item("search.error") { FinderMicError(finder) }
+            }
+            if (lines.showsCoordinatorBanner) {
+                item("coordinator.banner") { coordinatorBanner() }
             }
             if (showsMachine) {
                 item("machines") {
@@ -163,9 +213,14 @@ fun ProjectOverviewScreen(
                     }
                 }
             }
-            state.machine(project.environmentId)?.takeIf { it.isStale }?.let { stale ->
+            lines.catchingUp?.let { line ->
                 item("stale") {
-                    Banner("Catching up with ${stale.displayName}. $noun may be a little behind for a moment.", Tone.Neutral, Modifier.padding(vertical = WeaveSpacing.s2))
+                    Banner(line, Tone.Neutral, Modifier.padding(vertical = WeaveSpacing.s2))
+                }
+            }
+            lines.offlineSeats.forEachIndexed { index, line ->
+                item("percy.offline/$index") {
+                    Text(line, style = MaterialTheme.typography.bodyMedium, color = Weave.colors.muted, modifier = Modifier.padding(vertical = WeaveSpacing.s2).testTag("percy.offline-seat"))
                 }
             }
             if (groups.isEmpty) {
@@ -218,6 +273,12 @@ fun ProjectOverviewScreen(
                     }
                 }
             }
+            lines.sameOnEachMachine?.let { line ->
+                item("percy.same") {
+                    Text(line, style = MaterialTheme.typography.bodySmall, color = Weave.colors.muted, modifier = Modifier.padding(vertical = WeaveSpacing.s3).testTag("percy.same-on-each-machine"))
+                }
+            }
+        }
         }
     }
 }
@@ -261,11 +322,15 @@ private fun FoldLine(
 private fun OverviewRow(thread: ThreadSummary, host: RowActionHost?, showsMachine: Boolean, onOpen: () -> Unit) {
     val note = thread.overviewNote(showsMachine)
     val shown = thread.copy(preview = listOfNotNull(note, thread.age()).joinToString(" · ").ifEmpty { null })
-    ActionThreadRow(shown, host, showProject = false, tagPrefix = "overview.thread", onOpen = onOpen)
+    val namesMachine = showsMachine || thread.placement.runsOn != null || thread.isUnknown
+    ActionThreadRow(
+        shown, host, showProject = false, tagPrefix = "overview.thread",
+        machineColor = if (namesMachine) thread.placement.ownerColor else null, onOpen = onOpen,
+    )
 }
 
 @Composable
-private fun OverviewSearchField(query: String, onQuery: (String) -> Unit, noun: String) {
+private fun OverviewSearchField(query: String, onQuery: (String) -> Unit, noun: String, mic: @Composable () -> Unit = {}) {
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
     OutlinedTextField(
@@ -273,6 +338,7 @@ private fun OverviewSearchField(query: String, onQuery: (String) -> Unit, noun: 
         onValueChange = onQuery,
         placeholder = { Text("Search ${noun.lowercase()}") },
         leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+        trailingIcon = mic,
         singleLine = true,
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search, autoCorrectEnabled = false),
         modifier = Modifier.fillMaxWidth().padding(vertical = WeaveSpacing.s2).focusRequester(focus).testTag("overview.searchField"),

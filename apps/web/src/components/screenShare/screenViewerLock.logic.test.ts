@@ -15,12 +15,14 @@ import {
   reduceScreenViewer as step,
   screenViewerCanAct,
   screenViewerCanRequestControl,
+  screenViewerControlWords,
   screenViewerTextReady,
   type ScreenViewerEvent,
   type ScreenViewerModel,
 } from "./screenViewer.logic";
 import {
   screenViewerLockHint,
+  screenViewerUnlockExpiry,
   screenViewerLockWords,
   screenViewerOffersLeaveUnlocked,
   screenViewerRelockWords,
@@ -366,4 +368,105 @@ it("keeps login input outside the remote keyboard area and clears the field on s
     host.remove();
     vi.unstubAllGlobals();
   }
+});
+
+describe("away details from the host", () => {
+  it("retains the cause through the separate locked placard and replaces it on a fresh live state", () => {
+    const available = { ...live, features: [...plain, "lock_screen_available"] };
+    const hints = new Set();
+    for (const lockScreenWhy of [
+      "no_control_grant",
+      "no_unlock_grant",
+      "not_linked",
+      "not_app",
+    ] as const) {
+      const sent = step(start().model, state({ ...available, lockScreenWhy })).model;
+      expect(screenViewerLockHint(sent)).toBeNull();
+      const locked = step(sent, state({ phase: "locked" })).model;
+      const hint = screenViewerLockHint(locked);
+      expect(hint).toContain("{machine}");
+      if (lockScreenWhy === "no_control_grant")
+        expect(hint).toBe(
+          "Control of {machine} from this device has ended. At {machine}, unlocked, request control from here and choose Always allow with Can unlock ticked.",
+        );
+      hints.add(hint);
+      const reset = step(locked, state(available)).model;
+      expect(screenViewerLockHint(step(reset, state({ phase: "locked" })).model)).not.toBe(hint);
+    }
+    expect(hints.size).toBe(4);
+  });
+
+  it("distinguishes every control refusal without changing the refusal reason", () => {
+    const requested = step(start().model, { t: "request_control" }).model;
+    const messages = new Set();
+    for (const why of [
+      "locked_no_grant",
+      "hard_lock",
+      "relock_pending",
+      "helper_blocked",
+      "live_control_busy",
+      "store_unwritable",
+      "not_opted_in",
+    ]) {
+      const result = step(
+        requested,
+        record(records.control, { mode: "viewing", reason: "unavailable", why }),
+      ).model;
+      expect(result.control.reason).toBe("unavailable");
+      const message = screenViewerControlWords(result.control);
+      expect(message).toContain("{machine}");
+      messages.add(message);
+    }
+    expect(messages.size).toBe(7);
+  });
+
+  it("warns strictly below a week and stops claiming access at expiry or on older state", () => {
+    const until = now + 7 * 86_400_000;
+    const grant = {
+      ...live,
+      viewEndsAt: until + 100,
+      controlEndsAt: until,
+      unlockEndsAt: until + 500,
+    };
+    const model = step(start().model, state(grant)).model;
+    expect(screenViewerUnlockExpiry(model, now)).toEqual({ until, warn: false });
+    expect(screenViewerUnlockExpiry(model, now + 1)).toEqual({ until, warn: true });
+    expect(screenViewerUnlockExpiry(model, until)).toBeNull();
+    expect(screenViewerUnlockExpiry(step(model, state(live)).model, now)).toBeNull();
+    expect(screenViewerUnlockExpiry(step(start(false).model, state(grant)).model, now)).toBeNull();
+  });
+});
+
+it("distinguishes a missing view grant on a locked host and a Caps Lock refusal", () => {
+  const ended = step(
+    start().model,
+    state({ phase: "ended", reason: "denied", why: "locked_no_grant" }),
+  ).model;
+  expect(ended.phase).toMatchObject({
+    kind: "ended",
+    end: { kind: "reason", why: "locked_no_grant" },
+  });
+  const model = control(start().model);
+  const atLock = step(
+    model,
+    state({ ...live, lockScreen: { state: "locked", picture: false, capsLock: true } }),
+  ).model;
+  expect(screenViewerLockWords(atLock, now)?.status).toBe("Caps Lock is on at {machine}.");
+});
+
+import { expiryObserver, readExpiry } from "./screenShareExpiry";
+
+it("dates machine-list observations, isolates each device, and clears stale access", () => {
+  const observer = expiryObserver("host");
+  const until = now + 8 * 86_400_000;
+  const granted = step(start().model, state({ ...live, unlockEndsAt: until })).model;
+  observer.identify("device");
+  observer.observe(granted, now);
+  expect(readExpiry("host", "other", now)).toBeNull();
+  expect(readExpiry("other", "device", now)).toBeNull();
+  expect(readExpiry("host", "device", now)).toEqual({ until, checked: now, warn: false });
+  expect(readExpiry("host", "device", until - 1)?.warn).toBe(true);
+  expect(readExpiry("host", "device", until)).toBeNull();
+  observer.observe(step(granted, state(live)).model, now + 1);
+  expect(readExpiry("host", "device", now + 1)).toBeNull();
 });

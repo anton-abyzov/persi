@@ -2,7 +2,6 @@ import { RouterProvider } from "@tanstack/react-router";
 
 import { FeatureSlot, lazyFeature } from "./components/LazyFeature";
 import { QuitHoldOverlay } from "./components/QuitHoldOverlay";
-import { AppAtomRegistryProvider } from "./rpc/atomRegistry";
 import type { AppRouter } from "./router";
 import { isElectron } from "./env";
 
@@ -12,13 +11,13 @@ const ElectronBrowserHost = lazyFeature<object>(() =>
 );
 
 /**
- * Owns renderer-wide providers. The Electron browser host intentionally sits
- * outside the router so its webviews survive route transitions, but it must
- * share the same atom registry as routed UI.
+ * The app itself. The Electron browser host intentionally sits outside the
+ * router so its webviews survive route transitions. The entry provides the one
+ * atom registry both share.
  */
 export function AppRoot({ router }: { readonly router: AppRouter }) {
   return (
-    <AppAtomRegistryProvider>
+    <>
       <RouterProvider router={router} />
       {isElectron ? (
         <FeatureSlot feature={ElectronBrowserHost} placement="overlay" quiet>
@@ -26,6 +25,6 @@ export function AppRoot({ router }: { readonly router: AppRouter }) {
         </FeatureSlot>
       ) : null}
       <QuitHoldOverlay />
-    </AppAtomRegistryProvider>
+    </>
   );
 }

@@ -2,6 +2,82 @@ import type { Messages } from "./en";
 
 /** Japanese. "スレッド" for thread, "プロバイダー" for provider, "フォールバック" for fallback. */
 export const ja: Messages = {
+  "Check that Persi opens at sign-in.": "サインイン時に Persi が開くことを確認してください。",
+  "Keep the lid open if this Mac has one.": "ノート型 Mac の場合は蓋を開けたままにしてください。",
+  "Check whether macOS logs you out after inactivity.":
+    "操作しない状態が続くと macOS からログアウトされるか確認してください。",
+  "Caps Lock is on at {machine}.": "{machine} で Caps Lock がオンになっています。",
+  "Someone at {machine} must unlock it and allow this device to view the screen.":
+    "{machine} の前にいる人がロックを解除し、このデバイスからの画面の表示を許可する必要があります。",
+  "Control of {machine} from this device has ended. At {machine}, unlocked, request control from here and choose Always allow with Can unlock ticked.":
+    "このデバイスからの {machine} の操作期限が切れました。{machine} でロックを解除し、ここから操作をリクエストして、現地で「ロック解除を許可」にチェックを入れ「常に許可」を選んでください。",
+  "Someone at {machine} must unlock it and turn on Can unlock for this device in Screen sharing settings.":
+    "現地で {machine} のロックを解除し、画面共有の設定でこのデバイスの「ロック解除を許可」をオンにしてください。",
+  "Someone at {machine} must unlock it and verify this device’s link.":
+    "現地で {machine} のロックを解除し、このデバイスとのリンクを確認してください。",
+  "Use the Persi desktop app. Someone at {machine} must unlock it and approve this device.":
+    "Persi デスクトップアプリを使用してください。現地で {machine} のロックを解除し、このデバイスを承認する必要があります。",
+  "Someone at {machine} must unlock it and check this device in Settings > Machines > Screen sharing.":
+    "現地で {machine} のロックを解除し、「設定 > マシン > 画面共有」でこのデバイスを確認してください。",
+  "Someone at {machine} must unlock it and approve control.":
+    "現地で {machine} のロックを解除し、操作を承認してください。",
+  "Someone must unlock this screen at {machine}.":
+    "この画面は {machine} で直接ロックを解除する必要があります。",
+  "Wait for {machine} to lock again, then retry.":
+    "{machine} が再びロックされてからもう一度お試しください。",
+  "Someone at {machine} must check the control helper.":
+    "現地で {machine} の操作用ヘルパーを確認してください。",
+  "Control of {machine} is busy. Try again shortly.":
+    "{machine} の操作機能は使用中です。しばらくしてからもう一度お試しください。",
+  "Someone at {machine} must restore write access to the screen sharing file.":
+    "現地で {machine} の画面共有ファイルへの書き込み権限を復元してください。",
+  "Reconnect in the Persi desktop app to request lock-screen access to {machine}.":
+    "Persi デスクトップアプリで再接続し、{machine} のロック画面へのアクセスをリクエストしてください。",
+  "Remote unlock of {machine} works until {date}":
+    "{machine} のリモートロック解除は {date} まで可能です",
+  "Less than 7 days left.": "残り 7 日未満です。",
+  "Keep screen sharing on and Persi connected.":
+    "画面共有をオンにし、Persi の接続を維持してください。",
+  "Check that sharing settings can be read and saved.":
+    "共有設定の読み込みと保存ができるか確認してください。",
+  "Allow Screen Recording for Persi.": "Persi に画面収録を許可してください。",
+  "Allow Persi in {permission}.": "「{permission}」で Persi を許可してください。",
+  "Check lock screen support in the installed app.":
+    "インストール済みアプリがロック画面に対応しているか確認してください。",
+  "Verify the link to {device}.": "{device} とのリンクを確認してください。",
+  "Always allow viewing from {device}.": "{device} からの表示を常に許可してください。",
+  "Always allow control from {device}.": "{device} からの操作を常に許可してください。",
+  "Turn on Can unlock for {device}.": "{device} の「ロック解除を許可」をオンにしてください。",
+  "Lock this Mac and test unlocking from {device}.":
+    "この Mac をロックし、{device} からロック解除できるか試してください。",
+  "Check for Persi app updates.": "Persi アプリの更新を確認してください。",
+  "Check for Persi service updates.": "Persi サービスの更新を確認してください。",
+  "Keep this Mac plugged in.": "この Mac を電源に接続したままにしてください。",
+  "Prevent automatic sleep on AC power.": "電源接続時の自動スリープを防いでください。",
+  "Plan for local sign-in after a FileVault restart.":
+    "FileVault 有効時の再起動後は現地でログインする準備をしてください。",
+  "Check when macOS updates can restart this Mac.":
+    "macOS の更新でこの Mac が再起動するタイミングを確認してください。",
+  "Require a password immediately after locking.": "ロック直後にパスワードを要求してください。",
+  "Up to date": "最新",
+  Held: "保留中",
+  Failed: "失敗",
+  "Waiting for quiet": "アイドル状態を待機中",
+  Unknown: "不明",
+  Pass: "正常",
+  Review: "要確認",
+  "Ready while away": "外出前の確認",
+  "Remote unlock from {device} works until {date}":
+    "{device} からのリモートロック解除の期限は {date} です",
+  "On this Mac: {step}": "この Mac で：{step}",
+  "Since {date}": "{date} から",
+  "Last unlocked {date}": "最終ロック解除：{date}",
+  "Until {date}": "{date} まで",
+  "Allowing control with this box unchecked removes any previous permission to unlock this Mac.":
+    "この項目をオフにして操作を許可すると、このMacのロック解除に関する以前の許可が取り消されます。",
+  "Persi couldn’t save Can unlock. Check this device in Screen sharing settings.":
+    "Persiはロック解除の許可を保存できませんでした。画面共有の設定でこのデバイスを確認してください。",
+  "Last checked {date}": "最終確認 {date}",
   "common.sentenceSpace": "",
   "settings.language.title": "言語",
   "settings.language.description":

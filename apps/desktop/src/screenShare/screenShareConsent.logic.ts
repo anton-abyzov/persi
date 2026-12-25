@@ -22,6 +22,7 @@ import {
 
 import { namedViewerOf as who, viewerName } from "./screenShareViewerName.logic.ts";
 import type { ScreenShareSessionDeps, ScreenSharePromptView } from "./screenShareSession.deps.ts";
+import type { ControlPromptView } from "./screenShareWindows.logic.ts";
 import type { Session } from "./screenShareSessionState.ts";
 /** After the system's dialog ended without a person, how long before another may be put up. */
 export const AUTHENTICATE_PAUSE_MS = 3_000;
@@ -33,7 +34,7 @@ interface ConsentOwner {
   goLive(session: Session): void;
   sendControl(session: Session, state: ScreenShareControlState): void;
   sendState(session: Session, state: ScreenShareSessionState): void;
-  end(session: Session, reason: ScreenShareEndReason): void;
+  end(session: Session, reason: ScreenShareEndReason, why?: "locked_no_grant"): void;
   start(session: Session, unlock: boolean): Promise<void>;
   changed(thumbprint: string, on: boolean): void;
 }
@@ -41,6 +42,17 @@ interface ConsentOwner {
 /** All choices that can grant access share one system authentication dialog. */
 export class ScreenShareConsent {
   private version = 0;
+  private promptVersion = 0;
+  private dismissNotice?: () => void;
+
+  private showPrompt(view: ControlPromptView) {
+    // An old notice must never dismiss a later request.
+    this.promptVersion++;
+    this.dismissNotice?.();
+    delete this.dismissNotice;
+    this.deps.prompt.show(view);
+  }
+
   private readonly deps: ScreenShareSessionDeps;
   private readonly owner: ConsentOwner;
 
@@ -120,7 +132,7 @@ export class ScreenShareConsent {
     session.cancelStage = this.deps.after(SCREEN_SHARE_PROMPT_MS, () =>
       this.owner.end(session, "prompt_timeout"),
     );
-    this.deps.prompt.show({ ...this.promptOf(session), stage: "code", expiresAt });
+    this.showPrompt({ ...this.promptOf(session), stage: "code", expiresAt });
     this.owner.sendState(session, { phase: "needs_code", triesLeft: session.codeTriesLeft });
   }
 
@@ -208,12 +220,15 @@ export class ScreenShareConsent {
       session.outcome = "allowed_by_grant";
       return this.owner.goLive(session);
     }
+    // Proof succeeded, but nobody has seen a prompt. Stay in proof so there is no strike.
+    if (this.deps.capture.lockState?.() === "locked")
+      return this.owner.end(session, "denied", "locked_no_grant");
     session.phase = "prompt";
     const expiresAt = this.deps.now() + SCREEN_SHARE_PROMPT_MS;
     session.cancelStage = this.deps.after(SCREEN_SHARE_PROMPT_MS, () =>
       this.owner.end(session, "prompt_timeout"),
     );
-    this.deps.prompt.show({ ...this.promptOf(session), stage: "ask", expiresAt });
+    this.showPrompt({ ...this.promptOf(session), stage: "ask", expiresAt });
     this.owner.sendState(session, { phase: "waiting_for_approval" });
     this.deps.changed();
   }
@@ -253,7 +268,7 @@ export class ScreenShareConsent {
     control.cancelAsk = this.deps.after(SCREEN_SHARE_PROMPT_MS, () =>
       this.refuseControl(session, "prompt_timeout", true),
     );
-    this.deps.prompt.show({
+    this.showPrompt({
       sid: session.sid,
       ...who(session.device),
       ...(claimedLabel === undefined ? {} : { claimedLabel }),
@@ -298,7 +313,19 @@ export class ScreenShareConsent {
     control.cancelAsk?.();
     delete control.cancelAsk;
     this.deps.prompt.hide();
-    return this.owner.start(session, unlock);
+    const prompt = this.promptVersion;
+    const attempt = control.attempt + 1;
+    await this.owner.start(session, unlock);
+    // A control save failure downgrades this attempt to one session and skips
+    // grantWithControl. Never replace a newer prompt with the old result.
+    if (
+      unlock &&
+      this.owner.current() === session &&
+      prompt === this.promptVersion &&
+      control.attempt === attempt &&
+      control.outcome === "allowed_once"
+    )
+      this.unlockSaveFailed(session);
   }
 
   refuseControl(session: Session, reason: ScreenShareControlReason, strike: boolean): void {
@@ -334,8 +361,22 @@ export class ScreenShareConsent {
     });
   }
 
+  private unlockSaveFailed(session: Session) {
+    const duration = 15_000;
+    this.showPrompt({
+      sid: session.sid,
+      ...who(session.device),
+      stage: "ask",
+      kind: "control",
+      unlockSaveFailed: true,
+      expiresAt: this.deps.now() + duration,
+    });
+    this.dismissNotice = this.deps.after(duration, () => this.deps.prompt.hide());
+  }
+
   grantWithControl(session: Session) {
-    if (!this.deps.store.addUnlockGrant(session.device.thumbprint)) return;
+    if (!this.deps.store.addUnlockGrant(session.device.thumbprint))
+      return this.unlockSaveFailed(session);
     this.deps.store.appendLockEvent(
       session.sid,
       "unlock_grant_added",

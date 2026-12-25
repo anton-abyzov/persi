@@ -61,3 +61,6 @@ __pycache__/
 
 # Generated brand avatars (vp run brand:rollout)
 /dist/
+
+# Written into a checkout by a provider harness at run time; never part of the app.
+/skills/system/

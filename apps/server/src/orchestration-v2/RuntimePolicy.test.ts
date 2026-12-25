@@ -1,3 +1,8 @@
+// @effect-diagnostics nodeBuiltinImport:off -- a turn's project folder must be a real one.
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+
 import { assert, it } from "@effect/vitest";
 import {
   DEFAULT_PROJECT_WORKSPACE_SETTINGS,
@@ -29,6 +34,15 @@ import {
   TEAM_RULES_NONE,
   type TeamRulesState,
 } from "@specweave-studio/shared/teamRules";
+
+/** Real folders: a project folder that is not there sends the turn to the app folder. */
+const dataFolder = NodeFS.realpathSync(
+  NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "runtime-policy-")),
+);
+const projectRoot = NodePath.join(dataFolder, "project-root");
+const scratchRoot = NodePath.join(dataFolder, "scratch");
+const fixtureRoot = NodePath.join(dataFolder, "check-fixture");
+for (const folder of [projectRoot, scratchRoot, fixtureRoot]) NodeFS.mkdirSync(folder);
 
 const projectId = ProjectId.make("project:runtime-policy");
 const temporaryProjectId = ProjectId.make("project:temporary");
@@ -102,7 +116,7 @@ const providerInstanceFor = (instanceId: ProviderInstanceId) =>
 const layerTest = RuntimePolicy.layerFromProjectStore.pipe(
   Layer.provide(
     Layer.succeed(ServerConfig.ServerConfig, {
-      baseDir: "/persi-data",
+      baseDir: dataFolder,
     } as ServerConfig.ServerConfig["Service"]),
   ),
   Layer.provideMerge(
@@ -136,10 +150,10 @@ const layerTest = RuntimePolicy.layerFromProjectStore.pipe(
                 title: "Project",
                 workspaceRoot:
                   id === scratchProjectId
-                    ? "/persi-data/scratch"
+                    ? scratchRoot
                     : id === fixtureProjectId
-                      ? "/tmp/check"
-                      : "/project-root",
+                      ? fixtureRoot
+                      : projectRoot,
                 defaultModelSelection: null,
                 defaultThreadEnvMode: null,
                 autoPull: false,
@@ -161,7 +175,15 @@ const layerTest = RuntimePolicy.layerFromProjectStore.pipe(
                             id === scratchProjectId ? ("user" as const) : ("automated" as const),
                         },
                       }
-                    : {}),
+                    : id === fixtureProjectId
+                      ? {}
+                      : {
+                          // A temporary folder alone would read as a check's project.
+                          workspaceSettings: {
+                            ...DEFAULT_PROJECT_WORKSPACE_SETTINGS,
+                            origin: "user" as const,
+                          },
+                        }),
                 ...(id === personalProjectId
                   ? {
                       workspaceSettings: {
@@ -292,7 +314,7 @@ it.layer(layerTest)("RuntimePolicyV2", (it) => {
         thread: makeThread({ now, worktreePath: null }),
         modelSelection,
       });
-      assert.equal(resolved.cwd, "/project-root");
+      assert.equal(resolved.cwd, projectRoot);
       assert.isUndefined(resolved.userProjectRoot);
       assert.isTrue(resolved.manualWorktreesBlocked);
       assert.equal(
@@ -320,7 +342,7 @@ it.layer(layerTest)("RuntimePolicyV2", (it) => {
         },
       });
       const resolved = yield* policy.resolve({ thread, modelSelection });
-      assert.equal(resolved.cwd, "/project-root");
+      assert.equal(resolved.cwd, projectRoot);
       assert.isFalse(resolved.manualWorktreesBlocked);
       yield* settings.updateSettings({
         projectSettingsOverrides: {
@@ -370,7 +392,7 @@ it.layer(layerTest)("RuntimePolicyV2", (it) => {
       assert.equal(resolved.cwd, "/project-worktree");
       assert.isUndefined(resolved.userProjectRoot);
       // No worktree guard; its git refuses commits in the project folder's clones instead.
-      assert.equal(resolved.manualWorktreesBlocked, "/project-root");
+      assert.equal(resolved.manualWorktreesBlocked, projectRoot);
       assert.match(resolved.agentInstructions ?? "", /Environment rule[\s\S]*Project rule/);
     }),
   );
@@ -391,7 +413,7 @@ it.layer(layerTest)("RuntimePolicyV2", (it) => {
               modelSelection: { instanceId: registryInstanceId, model: "gemini-test" },
             })
             .pipe(Effect.map((resolved) => resolved.userProjectRoot));
-        assert.equal(yield* trust(projectId), "/project-root");
+        assert.equal(yield* trust(projectId), projectRoot);
         for (const id of [
           scratchProjectId,
           automatedProjectId,
@@ -403,7 +425,7 @@ it.layer(layerTest)("RuntimePolicyV2", (it) => {
         }
         assert.isUndefined(yield* trust(projectId, true));
         assert.isUndefined(yield* trust(projectId, false, "/different"));
-        assert.isUndefined(yield* trust(unreadableProjectId, false, "/project-root"));
+        assert.isUndefined(yield* trust(unreadableProjectId, false, projectRoot));
       }),
   );
 
@@ -415,7 +437,7 @@ it.layer(layerTest)("RuntimePolicyV2", (it) => {
         policy.resolve({ thread, modelSelection: { instanceId, model: "claude-test" } });
 
       const conversation = makeThread({ now, worktreePath: null, projectId: personalProjectId });
-      assert.deepEqual((yield* resolve(conversation)).noShell, { writableRoot: "/project-root" });
+      assert.deepEqual((yield* resolve(conversation)).noShell, { writableRoot: projectRoot });
 
       // A conversation bound to another checkout still writes only in the
       // assistant's own folder; the checkout cannot widen the boundary.
@@ -426,7 +448,7 @@ it.layer(layerTest)("RuntimePolicyV2", (it) => {
       });
       const resolvedBound = yield* resolve(bound);
       assert.equal(resolvedBound.cwd, "/elsewhere/checkout");
-      assert.deepEqual(resolvedBound.noShell, { writableRoot: "/project-root" });
+      assert.deepEqual(resolvedBound.noShell, { writableRoot: projectRoot });
 
       // A delegated worker keeps its shell and files.
       const worker = makeThread({

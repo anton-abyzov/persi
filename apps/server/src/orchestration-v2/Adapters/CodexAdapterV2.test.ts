@@ -70,6 +70,7 @@ import * as ServerConfig from "../../config.ts";
 import * as McpProviderSession from "../../mcp/McpProviderSession.ts";
 import type { EventNdjsonLogger } from "../../provider/EventNdjsonLogger.ts";
 import * as ProviderEventLoggers from "../../provider/ProviderEventLoggers.ts";
+import { specweaveAgentScope } from "../../provider/RuntimeInstructions.ts";
 import * as IdAllocator from "../IdAllocator.ts";
 import * as EffectWorker from "../EffectWorker.ts";
 import * as Orchestrator from "../Orchestrator.ts";
@@ -511,6 +512,59 @@ describe("CodexAdapterV2 runtime policy", () => {
     }),
   );
 
+  it.effect(
+    "sends the asking rule on Full access outside plan mode, with or without the tools",
+    () =>
+      Effect.gen(function* () {
+        const runtimeContext = (
+          runtimeMode: "approval-required" | "auto-accept-edits" | "auto" | "full-access",
+          interactionMode: "default" | "plan",
+          hasStudioMcp: boolean,
+        ) =>
+          CodexAdapterV2.buildCodexTurnStartParams({
+            nativeThreadId: "native-full-access-decisions",
+            codexInput: [{ type: "text", text: "fix the bug" }],
+            runtimePolicy: { runtimeMode, interactionMode, cwd: null, responseStyle: "concise" },
+            modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+            hasStudioMcp,
+          }).pipe(
+            Effect.map((params) => params.additionalContext?.studio_code_runtime?.value ?? ""),
+          );
+        for (const hasStudioMcp of [true, false]) {
+          assert.include(
+            yield* runtimeContext("full-access", "default", hasStudioMcp),
+            "<decisions>",
+          );
+          assert.notInclude(
+            yield* runtimeContext("full-access", "plan", hasStudioMcp),
+            "<decisions>",
+          );
+          for (const mode of ["approval-required", "auto-accept-edits", "auto"] as const)
+            assert.notInclude(yield* runtimeContext(mode, "default", hasStudioMcp), "<decisions>");
+        }
+      }),
+  );
+
+  it.effect("points Codex at the question card on Full access only", () =>
+    Effect.gen(function* () {
+      const modeText = (runtimeMode: "approval-required" | "full-access") =>
+        CodexAdapterV2.buildCodexTurnStartParams({
+          nativeThreadId: "native-mode-text",
+          codexInput: [{ type: "text", text: "fix the bug" }],
+          runtimePolicy: { runtimeMode, interactionMode: "default", cwd: null },
+          modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+          hasStudioMcp: true,
+        }).pipe(
+          Effect.map((params) => params.collaborationMode?.settings.developer_instructions ?? ""),
+        );
+      const card = "use `ask_user` when it is listed";
+      assert.include(yield* modeText("full-access"), card);
+      const supervised = yield* modeText("approval-required");
+      assert.notInclude(supervised, card);
+      assert.include(supervised, "ask the user directly with a concise plain-text question");
+    }),
+  );
+
   it.effect("sends the advisor guidance only with the studio-code tools and the advisor on", () =>
     Effect.gen(function* () {
       const advisorContext = (input: { advisorGuidance?: string; hasStudioMcp: boolean }) =>
@@ -731,6 +785,8 @@ describe("CodexAdapterV2 process spawning", () => {
             "shell_environment_policy.set.SPECWEAVE_STUDIO_THREAD_ID": "thread-codex-mcp",
             "shell_environment_policy.set.SPECWEAVE_TOOL": "codex",
             "shell_environment_policy.set.SPECWEAVE_MODEL": "",
+            "shell_environment_policy.set.SPECWEAVE_AGENT_SCOPE":
+              specweaveAgentScope("thread-codex-mcp"),
             mcp_servers: {
               "studio-code": {
                 url: "http://127.0.0.1:43123/mcp",
@@ -742,6 +798,37 @@ describe("CodexAdapterV2 process spawning", () => {
           },
         },
       );
+    } finally {
+      McpProviderSession.clearMcpProviderSession(threadId);
+    }
+  });
+
+  it("attaches its own instance's credential after the thread switched to another provider", () => {
+    const threadId = ThreadId.make("thread-codex-mcp-switch");
+    const session = (instance: string, token: string) => ({
+      environmentId: EnvironmentId.make("environment-codex-mcp"),
+      threadId,
+      providerSessionId: `mcp-session-${instance}`,
+      providerInstanceId: ProviderInstanceId.make(instance),
+      endpoint: "http://127.0.0.1:43123/mcp",
+      authorizationHeader: `Bearer ${token}`,
+      browserToolsAvailable: true,
+    });
+    McpProviderSession.setMcpProviderSession(session("codex", "codex-token"));
+    // Prepared last: a lookup without an instance would now hand Codex this one.
+    McpProviderSession.setMcpProviderSession(session("claudeAgent", "claude-token"));
+    try {
+      const authorization = (providerInstanceId?: ProviderInstanceId) =>
+        (
+          CodexAdapterV2.codexThreadRuntimeParams({
+            threadId,
+            ...(providerInstanceId === undefined ? {} : { providerInstanceId }),
+          }).config.mcp_servers as
+            | { readonly "studio-code": { readonly http_headers: { Authorization: string } } }
+            | undefined
+        )?.["studio-code"].http_headers.Authorization;
+      assert.equal(authorization(ProviderInstanceId.make("codex")), "Bearer codex-token");
+      assert.equal(authorization(ProviderInstanceId.make("codex-work")), undefined);
     } finally {
       McpProviderSession.clearMcpProviderSession(threadId);
     }
@@ -828,6 +915,8 @@ describe("CodexAdapterV2 process spawning", () => {
         'shell_environment_policy.set.SPECWEAVE_TOOL="codex"',
         "-c",
         'shell_environment_policy.set.SPECWEAVE_MODEL=""',
+        "-c",
+        `shell_environment_policy.set.SPECWEAVE_AGENT_SCOPE="${specweaveAgentScope("thread-launch-args")}"`,
       ];
       assert.deepEqual(spawnedArgs, [
         ["app-server", "--strict-config", "-c", "model_reasoning_summary=detailed", ...identity],
@@ -2793,6 +2882,9 @@ describe("CodexAdapterV2 post-settle continuation", () => {
               "thread-inject-thread-not-loaded",
             "shell_environment_policy.set.SPECWEAVE_TOOL": "codex",
             "shell_environment_policy.set.SPECWEAVE_MODEL": "",
+            "shell_environment_policy.set.SPECWEAVE_AGENT_SCOPE": specweaveAgentScope(
+              "thread-inject-thread-not-loaded",
+            ),
           },
         },
       ]);

@@ -34,14 +34,14 @@ export type ThreadResolveTarget = Pick<
 export function useThreadResolveBlockedReason(
   machineLabels?: ReadonlyMap<string, string>,
 ): (thread: ThreadResolveTarget) => string | null {
-  const { environments, isReady } = useEnvironments();
+  const { environments, isReady } = useEnvironments({ providers: false });
   const environmentIds = useMemo(
     () => environments.map((environment) => environment.environmentId),
     [environments],
   );
   // Every row of every machine reads the same grants, which the sidebar's rows already hold.
   const access = useEnvironmentsScopeAccess(environmentIds, AuthOrchestrationOperateScope);
-  const configs = useServerConfigs();
+  const configs = useServerConfigs({ providers: false });
   const reach = useHostReachStates();
   return useCallback(
     (thread) => {

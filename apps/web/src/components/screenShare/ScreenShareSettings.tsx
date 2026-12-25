@@ -17,6 +17,7 @@ import { EyeIcon, ShieldAlertIcon } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 
 import { useTx } from "../../i18n";
+import { ScreenShareAwayCard } from "./ScreenShareAwayCard";
 import {
   formatDayAwareTimestamp,
   formatRelativeTimeLabel,
@@ -643,6 +644,11 @@ export function ScreenShareSettingsView({
             </ul>
           )}
         </div>
+
+        {state.away &&
+          state.controlGrants?.map((grant) => (
+            <ScreenShareAwayCard key={grant.thumbprint} state={state} grant={grant} />
+          ))}
 
         <div className={`space-y-2 ${ROW}`} data-screen-share-sessions="">
           <p className="text-xs font-medium text-foreground">{tx("Recent sessions")}</p>

@@ -270,6 +270,12 @@ describe("Use worktrees recommendation", () => {
     expect(state.update).toHaveBeenLastCalledWith({ defaultThreadEnvMode: "worktree" });
   });
 
+  it("says when another account on this computer has a project in the folder", () => {
+    state.scope = "project";
+    state.folderCheck = { ...layout({}), otherAccounts: { using: 1, unknown: 0 } };
+    renderUseWorktrees();
+    expect(text()).toContain("Another Persi account on this computer uses this folder");
+  });
 });
 
 const provider = (instanceId: string, driver: string, displayName: string, models: unknown[]) => ({

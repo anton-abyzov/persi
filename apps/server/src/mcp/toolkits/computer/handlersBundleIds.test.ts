@@ -25,6 +25,7 @@ import * as ServerConfig from "../../../config.ts";
 import { TeamRules, teamRulesOf } from "../../../teamRules/TeamRules.ts";
 import * as McpHttpServer from "../../McpHttpServer.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
+import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as McpToolAccessTestkit from "../../McpToolAccess.testkit.ts";
 import * as OrchestratorMcpService from "../../OrchestratorMcpService.ts";
 import type { AccessRequestCardInput } from "../../OrchestratorMcpService.ts";
@@ -173,9 +174,14 @@ const harness = (input: {
           return Effect.succeed(result);
       }
     });
+  // Card-enforcement tests run in auto mode; Full access card suppression is covered in handlers.test.ts.
+  const autoThreadsLayer = Layer.mock(ThreadManagement.ThreadManagementService)({
+    getThreadShell: (id) =>
+      Effect.succeed(McpToolAccessTestkit.liveThreadShell(id, { runtimeMode: "auto" })),
+  });
   const layer = McpHttpServer.layerComputerToolkit.pipe(
     Layer.provideMerge(McpServer.McpServer.layer),
-    Layer.provideMerge(McpToolAccessTestkit.liveThreadsLayer),
+    Layer.provideMerge(autoThreadsLayer),
     Layer.provideMerge(McpToolAccessTestkit.noProjectsLayer),
     Layer.provideMerge(
       Layer.mock(ComputerUseBroker.ComputerUseBroker)({

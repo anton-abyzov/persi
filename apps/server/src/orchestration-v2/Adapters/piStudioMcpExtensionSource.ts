@@ -11,6 +11,7 @@
 import { studioOrchestrationInstructionsForRole } from "../../provider/StudioOrchestrationInstructions.ts";
 import {
   STUDIO_CONCISE_RESPONSE_STYLE_INSTRUCTIONS,
+  STUDIO_FULL_ACCESS_DECISIONS_INSTRUCTIONS,
   STUDIO_DETAILED_RESPONSE_STYLE_INSTRUCTIONS,
   STUDIO_CLOUD_RESOURCES_INSTRUCTIONS,
   STUDIO_HEADLESS_INSTRUCTIONS,
@@ -24,10 +25,14 @@ export const STUDIO_MCP_BEARER_ENV = "STUDIO_MCP_BEARER_TOKEN";
 export const STUDIO_PI_RUNTIME_MODE_ENV = "STUDIO_PI_RUNTIME_MODE";
 /** The response style this session started with: "concise" (default) or "detailed". */
 export const STUDIO_PI_RESPONSE_STYLE_ENV = "STUDIO_PI_RESPONSE_STYLE";
+/** "1" while the thread takes recommended options (`takesRecommendedOptions`), empty otherwise. */
+export const STUDIO_PI_FULL_ACCESS_DECISIONS_ENV = "STUDIO_PI_FULL_ACCESS_DECISIONS";
+/** Follows the style in the command below while the thread takes recommended options. */
+export const PI_FULL_ACCESS_DECISIONS_ARGUMENT = "take-recommended";
 /**
  * Name of the extension command that gives the running process another response
- * style. The adapter sends it between turns, before a prompt whose style differs;
- * it runs at once and starts no agent. The name is random per process, so no chat
+ * style or asking rule. The adapter sends it between turns, before a prompt that
+ * needs another one; it runs at once and starts no agent. The name is random per process, so no chat
  * message can call it.
  */
 export const STUDIO_PI_RESPONSE_STYLE_COMMAND_ENV = "STUDIO_PI_RESPONSE_STYLE_COMMAND";
@@ -58,10 +63,13 @@ const ORCHESTRATION_INSTRUCTIONS = ${JSON.stringify(studioOrchestrationInstructi
 const COORDINATOR_ORCHESTRATION_INSTRUCTIONS = ${JSON.stringify(studioOrchestrationInstructionsForRole(true).trim())};
 const COORDINATOR_ENV = ${JSON.stringify(STUDIO_PI_COORDINATOR_ENV)};
 const RESPONSE_STYLE_ENV = ${JSON.stringify(STUDIO_PI_RESPONSE_STYLE_ENV)};
+const FULL_ACCESS_DECISIONS_ENV = ${JSON.stringify(STUDIO_PI_FULL_ACCESS_DECISIONS_ENV)};
+const FULL_ACCESS_DECISIONS_ARGUMENT = ${JSON.stringify(PI_FULL_ACCESS_DECISIONS_ARGUMENT)};
 const RESPONSE_STYLE_COMMAND_ENV = ${JSON.stringify(STUDIO_PI_RESPONSE_STYLE_COMMAND_ENV)};
 const ADVISOR_GUIDANCE_ENV = ${JSON.stringify(STUDIO_PI_ADVISOR_GUIDANCE_ENV)};
 const CONCISE_RESPONSE_STYLE = ${JSON.stringify(STUDIO_CONCISE_RESPONSE_STYLE_INSTRUCTIONS)};
 const DETAILED_RESPONSE_STYLE = ${JSON.stringify(STUDIO_DETAILED_RESPONSE_STYLE_INSTRUCTIONS)};
+const FULL_ACCESS_DECISIONS = ${JSON.stringify(STUDIO_FULL_ACCESS_DECISIONS_INSTRUCTIONS)};
 const HEADLESS_INSTRUCTIONS = ${JSON.stringify(STUDIO_HEADLESS_INSTRUCTIONS)};
 const CLOUD_RESOURCES_INSTRUCTIONS = ${JSON.stringify(STUDIO_CLOUD_RESOURCES_INSTRUCTIONS)};
 const MEDIA_INSTRUCTIONS = ${JSON.stringify(STUDIO_MEDIA_INSTRUCTIONS)};
@@ -304,9 +312,11 @@ export default async function studioMcpExtension(pi: ExtensionAPI) {
   const responseStyleCommand = env(RESPONSE_STYLE_COMMAND_ENV);
   if (responseStyleCommand !== undefined) {
     pi.registerCommand(responseStyleCommand, {
-      description: "Set by Persi when the thread's reply style changes.",
+      description: "Set by Persi when the thread's reply style or asking rule changes.",
       handler: async (args) => {
-        process.env[RESPONSE_STYLE_ENV] = args.trim();
+        const [style = "", decisions] = args.trim().split(" ");
+        process.env[RESPONSE_STYLE_ENV] = style;
+        process.env[FULL_ACCESS_DECISIONS_ENV] = decisions === FULL_ACCESS_DECISIONS_ARGUMENT ? "1" : "";
       },
     });
   }
@@ -323,6 +333,7 @@ export default async function studioMcpExtension(pi: ExtensionAPI) {
     systemPrompt: [
       event.systemPrompt,
       responseStyleInstructions(),
+      ...(env(FULL_ACCESS_DECISIONS_ENV) === "1" ? [FULL_ACCESS_DECISIONS] : []),
       MEDIA_INSTRUCTIONS,
       HEADLESS_INSTRUCTIONS,
       CLOUD_RESOURCES_INSTRUCTIONS,

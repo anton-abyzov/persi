@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { AccountHub } from "./AccountHub.ts";
+import { AccountHub, type AccountHubDependencies, type AccountProcessExit } from "./AccountHub.ts";
 import { initialAccountEntries, type AccountEntries } from "./accountEntries.ts";
 import type { ChildMessage, HubMessage } from "./hubProtocol.ts";
 
@@ -29,10 +29,12 @@ const listOf = (...entries: ReadonlyArray<AccountEntries["entries"][number]>): A
 class FakeProcess {
   readonly sent: Array<HubMessage> = [];
   private listener: (raw: unknown) => void = () => undefined;
-  private exitListener: (code: number | null) => void = () => undefined;
+  private exitListener: (exit: AccountProcessExit) => void = () => undefined;
   behaviour: { ready: boolean; shows: boolean; stops: boolean };
   killed = false;
   readonly id: string;
+  readonly pid = 4242;
+  output = "";
   constructor(id: string, behaviour: FakeProcess["behaviour"]) {
     this.id = id;
     this.behaviour = behaviour;
@@ -41,8 +43,8 @@ class FakeProcess {
   say(message: ChildMessage) {
     this.listener(message);
   }
-  exit(code: number | null) {
-    this.exitListener(code);
+  exit(code: number | null, signal: string | null = null) {
+    this.exitListener({ code, signal });
   }
   send = (message: HubMessage) => {
     this.sent.push(message);
@@ -52,9 +54,10 @@ class FakeProcess {
   onMessage = (listener: (raw: unknown) => void) => {
     this.listener = listener;
   };
-  onExit = (listener: (code: number | null) => void) => {
+  onExit = (listener: (exit: AccountProcessExit) => void) => {
     this.exitListener = listener;
   };
+  errorTail = () => this.output;
   kill = () => {
     this.killed = true;
     this.exit(null);
@@ -68,6 +71,7 @@ function harness(
   initial: AccountEntries = initialAccountEntries,
   signOutMs = 30,
   othersAllowed?: () => Promise<boolean>,
+  extra: Partial<AccountHubDependencies> = {},
 ) {
   const processes: Array<FakeProcess> = [];
   const behaviour = { ready: true, shows: true, stops: true };
@@ -83,6 +87,7 @@ function harness(
   };
   const forgetSignIn = vi.fn(async (_id: string) => undefined);
   const serverGone = vi.fn(async (_id: string) => undefined as void);
+  const log = vi.fn();
   let ids = 1;
   const hub = new AccountHub({
     initial,
@@ -101,7 +106,7 @@ function harness(
       return created;
     },
     own,
-    log: () => undefined,
+    log,
     ...(othersAllowed === undefined ? {} : { othersAllowed }),
     limits: {
       readyMs: 30,
@@ -109,14 +114,17 @@ function harness(
       stopMs: 30,
       idleMs: 30,
       restartDelayMs: 5,
-      restarts: 1,
+      restarts: 2,
+      relaunches: 3,
+      crashWindowMs: 1_000,
       warmUpMs: 1,
       signOutMs,
       serviceCheckMs: 5,
     },
+    ...extra,
   });
   const last = () => saved[saved.length - 1]!;
-  return { hub, processes, behaviour, own, saved, last, forgetSignIn, serverGone };
+  return { hub, processes, behaviour, own, saved, last, forgetSignIn, serverGone, log };
 }
 
 describe("AccountHub", () => {
@@ -408,5 +416,136 @@ describe("AccountHub", () => {
     expect(hub.stateFor("b").extraAccount).toBe(true);
     expect(hub.stateFor("main").extraAccount).toBeUndefined();
     await hub.stopAll();
+  });
+
+  it("quits the whole app when an account asks, and starts none again after the stop", async () => {
+    vi.useFakeTimers();
+    const { hub, processes, own } = harness(
+      listOf(entry("main", "u1"), entry("b", "u2"), entry("c", "u3")),
+    );
+    await hub.startSignedIn();
+    processes[0]!.say({ _tag: "request", request: 7, body: { _tag: "quit-all" } });
+    await vi.waitFor(() =>
+      expect(processes[0]!.sent).toContainEqual({
+        _tag: "response",
+        request: 7,
+        response: { _tag: "done" },
+      }),
+    );
+    expect(own.quit).toHaveBeenCalledOnce();
+    // The hub's own quit then stops every account.
+    await hub.stopAll();
+    expect(processes.map((process) => process.tags().includes("stop"))).toEqual([true, true]);
+    await vi.advanceTimersByTimeAsync(1_000);
+    await hub.startSignedIn();
+    expect(processes).toHaveLength(2);
+  });
+
+  it("logs every start and exit, with the error output only for one nobody asked for", async () => {
+    const { hub, processes, log } = harness(listOf(entry("main", "u1"), entry("b", "u2")));
+    await hub.startSignedIn();
+    expect(log).toHaveBeenCalledWith("account process started", { account: "b", pid: 4242 });
+    processes[0]!.output = "Trace/breakpoint trap";
+    processes[0]!.exit(null, "SIGTRAP");
+    expect(log).toHaveBeenCalledWith(
+      "account process ended",
+      expect.objectContaining({
+        account: "b",
+        pid: 4242,
+        code: null,
+        signal: "SIGTRAP",
+        expected: false,
+        uptimeMs: expect.any(Number),
+        stderrTail: "Trace/breakpoint trap",
+      }),
+      "warning",
+    );
+    await vi.waitFor(() => expect(processes).toHaveLength(2));
+    processes[1]!.output = "not wanted";
+    await hub.stopAll();
+    const ended = log.mock.calls.filter(([message]) => message === "account process ended");
+    expect(ended.at(-1)).toEqual([
+      "account process ended",
+      expect.objectContaining({ account: "b", code: 0, signal: null, expected: true }),
+      undefined,
+    ]);
+    expect(ended.at(-1)![1]).not.toHaveProperty("stderrTail");
+  });
+
+  it("leaves an account closed after repeated exits until the person chooses it", async () => {
+    vi.useFakeTimers();
+    const { hub, processes, own } = harness(listOf(entry("main", "u1"), entry("b", "u2")));
+    await hub.switchTo("b");
+    // Being shown does not clear the count; a clean exit nobody asked for counts too.
+    processes[0]!.exit(0);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(processes).toHaveLength(2);
+    await hub.switchTo("b");
+    expect(processes[1]!.tags()).toContain("show");
+    processes[1]!.exit(1);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(processes).toHaveLength(2);
+    expect(hub.stateFor("main").accounts[1]).toMatchObject({ id: "b", stopped: "crashed" });
+    expect(own.publish.mock.lastCall?.[0].accounts[1]).toMatchObject({ stopped: "crashed" });
+    // Neither the start of signed-in accounts nor a reveal brings it back.
+    await hub.startSignedIn();
+    await hub.reveal();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(processes).toHaveLength(2);
+    expect(await hub.handle("main", { _tag: "switch", accountId: "b" })).toEqual({
+      _tag: "switched",
+      result: "ok",
+    });
+    expect(processes).toHaveLength(3);
+    expect(hub.stateFor("main").accounts[1]?.stopped).toBeUndefined();
+  });
+
+  it("keeps restarting an account whose exits are far apart, and bounds a relaunch loop", async () => {
+    vi.useFakeTimers();
+    const { hub, processes } = harness(listOf(entry("main", "u1"), entry("b", "u2")));
+    await hub.startSignedIn();
+    for (let exit = 0; exit < 3; exit += 1) {
+      processes.at(-1)!.exit(1);
+      await vi.advanceTimersByTimeAsync(1_500);
+    }
+    expect(processes).toHaveLength(4);
+    expect(hub.stateFor("main").accounts[1]?.stopped).toBeUndefined();
+    for (let exit = 0; exit < 3; exit += 1) {
+      processes.at(-1)!.exit(75);
+      await vi.advanceTimersByTimeAsync(10);
+    }
+    expect(processes).toHaveLength(6);
+    expect(hub.stateFor("main").accounts[1]?.stopped).toBe("crashed");
+  });
+
+  it("copies this computer's name to a new account once, and adds it when the copy fails", async () => {
+    const seedNewAccount = vi.fn(async (_input: { id: string; from: string }) => {
+      throw new Error("disk full");
+    });
+    const environmentIdOf = vi.fn(async (id: string) => `env-${id}`);
+    const { hub, processes } = harness(listOf(entry("main", "u1")), 30, undefined, {
+      seedNewAccount,
+      environmentIdOf,
+    });
+    expect(await hub.handle("main", { _tag: "add" })).toEqual({ _tag: "switched", result: "ok" });
+    expect(seedNewAccount).toHaveBeenCalledExactlyOnceWith({ id: processes[0]!.id, from: "main" });
+    // Each account's own server id is published, for the machine list.
+    expect(hub.stateFor("main").accounts[0]).toMatchObject({ environmentId: "env-main" });
+  });
+
+  it("reads the main account's server id again when it was not written at first", async () => {
+    let written: string | null = null;
+    const { hub, own } = harness(listOf(entry("main", "u1")), 30, undefined, {
+      environmentIdOf: async () => written,
+    });
+    await Promise.resolve();
+    expect(hub.stateFor("main").accounts[0]?.environmentId).toBeUndefined();
+    written = "env-main";
+    await hub.restore();
+    await vi.waitFor(() =>
+      expect(own.publish.mock.lastCall?.[0].accounts[0]).toMatchObject({
+        environmentId: "env-main",
+      }),
+    );
   });
 });

@@ -77,7 +77,12 @@ import {
   type LiveAgentPlanTier,
 } from "@specweave-studio/shared/liveAgent/planStatus";
 import { JarvisSpeechSetup } from "./JarvisSpeechSetup";
-import { choosesLocalSpeech, useLocalSpeechFlag, WithLocalSpeech } from "./LocalSpeechModel";
+import {
+  choosesLocalSpeech,
+  helperRunsLocalSpeech,
+  useLocalSpeechFlag,
+  WithLocalSpeech,
+} from "./LocalSpeechModel";
 import { appleSpeechRole, speechGrantMet, voiceGrantMet } from "./speechAccess";
 import { hasSpeechKey } from "./jarvisSpeech";
 import {
@@ -150,8 +155,9 @@ import {
 } from "./liveAgentBridge";
 
 /**
- * The setup in order: welcome, model, access, voice, review. `sample` is an inner page of the
- * review's More options, where a spoken reply can be tried.
+ * The setup in order: welcome, model, access, review. A step with nothing left to do is skipped:
+ * the model when the ChatGPT plan answers, access when everything is allowed. `voice` is opened
+ * from the review, and `sample` is an inner page of its More options, for trying a spoken reply.
  */
 type Page = "welcome" | "model" | "access" | "voice" | "review" | "sample";
 /** The last page shows the summary, or one of its choices in its place. */
@@ -178,6 +184,8 @@ const OFFERED: readonly Preset[] = LIVE_AGENT_VISION_MODELS.filter((p) => !p.ret
   (a, b) => Number(b.recommended) - Number(a.recommended),
 );
 const PLAN = "codex-plan";
+/** How long a first setup waits for the plan check before it shows the model page. */
+const PLAN_SETUP_WAIT_MS = 5_000;
 const OPENAI_KEYS_URL = "https://platform.openai.com/api-keys";
 const FIRST_SHORTCUTS = ["Control+Alt+H", "Control+Alt+K", "Control+Alt+J"];
 const dollars = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
@@ -495,9 +503,9 @@ export function HandsSteps({
   // While a resumed window finds its step, Welcome is not shown, not even for a frame.
   const [resuming, setResuming] = useState(resume);
   const resumed = useRef(false);
-  // A resumed window that skipped Welcome also skips the steps already done: a saved model and
-  // allowed access go on to the last page, not to access and the voice step again.
-  const shortened = useRef(false);
+  // A first setup on a Mac with a working ChatGPT plan: the plan is saved with its recommended
+  // speed without a page to click through. The last page names it, with Change beside it.
+  const [settingUp, setSettingUp] = useState(false);
   // Why a resumed window opened, while the setup still says so.
   const [why, setWhy] = useState<LiveAgentStatusReason | null>(null);
   const pageMotion = usePageMotion(page);
@@ -647,11 +655,20 @@ export function HandsSteps({
   // run is shown too. A build without the check never names it.
   const planWorks = config?.provider === "codex-plan" && status?.reason !== "codex_unavailable";
   const planOffered = !!bridge.planStatus || planWorks;
+  // Only where the model page would open on the plan: another provider picked before stays.
+  const firstPlan =
+    !!config &&
+    (config.provider === "openai" || config.provider === "codex-plan") &&
+    !config.model &&
+    nothingConnected(config, false) &&
+    !!bridge.planStatus;
   // The plan is checked on the model page, and on the summary for a saved plan, so a returning
   // person with a reached limit is told when steps can run instead of "Ready when you are".
   const plan = usePlanStatus(
     bridge,
     ((page === "model" && choice === PLAN) ||
+      // Read ahead, so a first setup does not wait for it after the click. It sends no screen.
+      (page === "welcome" && firstPlan) ||
       (page === "review" && config?.provider === "codex-plan")) &&
       !!bridge.planStatus,
   );
@@ -712,7 +729,8 @@ export function HandsSteps({
   // OpenAI hears with Apple speech only as its backup, so Speech Recognition never holds it back,
   // with a helper that says so (`speechBackup`). An older helper still needs it.
   // Without a saved OpenAI key nothing but Apple speech can hear, so it is required again.
-  const localSpeechFlag = useLocalSpeechFlag();
+  const helperLocalSpeech = helperRunsLocalSpeech(lastReport, config ?? null);
+  const localSpeechFlag = useLocalSpeechFlag(helperLocalSpeech);
   const speechRole = appleSpeechRole(
     speechBackendOf(config ?? null, undefined, localSpeechFlag, undefined, undefined, platform),
     lastReport?.speechBackup === true && !!config && hasSpeechKey(config),
@@ -1041,7 +1059,10 @@ export function HandsSteps({
       reason === "consent_required" ||
       reason === "no_decision_key" ||
       reason === "no_decision_price";
-    if (!modelSaved) return go("model");
+    if (!modelSaved) {
+      setSettingUp(firstPlan);
+      return go("model");
+    }
     await openAccess(true);
   }
   /**
@@ -1080,7 +1101,6 @@ export function HandsSteps({
       return;
     }
     setWhy(reason ?? null);
-    shortened.current = true;
     void run(async () => {
       if (toModel) go("model");
       else await openAccess(true);
@@ -1455,7 +1475,7 @@ export function HandsSteps({
       )
     ) {
       if (changing) return openReview();
-      await openAccess(shortened.current);
+      await openAccess(true);
     } else if (next.status.reason)
       setError(
         statusReasonText(
@@ -1503,6 +1523,22 @@ export function HandsSteps({
     }
     return afterSave(await read());
   }
+  // A plan that answers is saved at once; any other answer shows the model page, which says what
+  // to do. A save that failed shows it too, with its error.
+  useEffect(() => {
+    if (!settingUp) return;
+    // A check that takes long goes on in view, where another model can be chosen meanwhile.
+    const late = setTimeout(() => setSettingUp(false), PLAN_SETUP_WAIT_MS);
+    return () => clearTimeout(late);
+  }, [settingUp]);
+  useEffect(() => {
+    if (!settingUp || busy || plan.check.kind === "idle" || plan.check.kind === "checking") return;
+    if (page !== "model" || choice !== PLAN || planShown?.state !== "ready")
+      return setSettingUp(false);
+    void run(choosePlan).finally(() => {
+      if (active.current) setSettingUp(false);
+    });
+  }, [settingUp, busy, plan.check, page, choice]);
   async function chooseModel() {
     if (!setup) return;
     if (choice === PLAN) return choosePlan();
@@ -1628,7 +1664,6 @@ export function HandsSteps({
       setListed(null);
       // Everything is read again from the first page, so nothing earlier is offered as Back.
       trail.current = [];
-      shortened.current = false;
       go("welcome", { back: true });
       if (await read()) setError(tx("Setup changed. Review the new choices before starting."));
       return;
@@ -1733,7 +1768,9 @@ export function HandsSteps({
           <span className="text-sm font-semibold">{tx("Microphone")}</span>
           <p className="mt-0.5 text-compact text-muted-foreground">
             {granted
-              ? tx("Off now. It listens only while you try the mic or after your shortcut.")
+              ? tx(
+                  "Off now. With voice on, the mic stays on between requests. Click the mic to turn it off.",
+                )
               : state === "restricted"
                 ? tx("Blocked by this PC’s administrator. You can type your requests.")
                 : pendingPane === "microphone" || state === "denied"
@@ -2861,7 +2898,7 @@ export function HandsSteps({
             }}
           />
         ) : (
-          <WithLocalSpeech environmentId={environmentId}>
+          <WithLocalSpeech environmentId={environmentId} helper={helperLocalSpeech}>
             {(local) => (
               <JarvisSpeechSetup
                 config={config}
@@ -2869,7 +2906,14 @@ export function HandsSteps({
                 busy={busy}
                 live={liveHere}
                 planVoice={planVoiceHere}
-                save={(patch) => void run(() => read(patch))}
+                save={(patch) =>
+                  void run(async () => {
+                    const saved = await read(patch);
+                    // Which permissions voice needs follows the speech choice.
+                    if (saved && patch.speechBackend !== undefined)
+                      await refresh(recheckVersion.current);
+                  })
+                }
               />
             )}
           </WithLocalSpeech>
@@ -2930,7 +2974,7 @@ export function HandsSteps({
   // Each grant makes the voice ring pulse once.
   const grants = page === "access" ? access.allowed : 0;
   const leftAligned = page === "model" || page === "review" || page === "voice";
-  if (resuming)
+  if (resuming || settingUp)
     return (
       <div ref={pageMotion} className="flex min-h-0 flex-1 flex-col">
         <div data-slot="hands-body" className="min-h-0 flex-1 overflow-y-auto pb-8">
@@ -3165,9 +3209,7 @@ export function HandsSteps({
           (access.ready ? (
             <Button
               disabled={busy}
-              onClick={() =>
-                shortened.current && backTo?.page !== "voice" ? void run(openReview) : go("voice")
-              }
+              onClick={() => (backTo?.page === "voice" ? go("voice") : void run(openReview))}
             >
               {access.all ? tx("Continue") : tx("Continue without Hear")}
             </Button>
@@ -3224,8 +3266,8 @@ export function HandsSteps({
             >
               {hearAllowed
                 ? consent
-                  ? tx("Listen once")
-                  : tx("Agree and listen once")
+                  ? tx("Keep the mic on")
+                  : tx("Agree and keep the mic on")
                 : consent
                   ? tx("Start with typing")
                   : tx("Agree and start with typing")}
@@ -3234,9 +3276,15 @@ export function HandsSteps({
         {page === "review" && !editing && (
           <p id={startHint} className="w-full text-right text-xs text-muted-foreground">
             {hearAllowed
-              ? tx(
-                  "The mic turns off after one request or 8 seconds without speech. Press your shortcut to speak again, or click the mic to keep listening.",
-                )
+              ? onWindows
+                ? tx(
+                    "The mic stays on between requests. Click the mic or press {keys} while listening to turn it off. Stop ends the session.",
+                    { keys: shortcutKeys },
+                  )
+                : tx(
+                    "The mic stays on between requests. To turn it off, click the mic, press Esc or press {keys} while listening. It turns off after 2 minutes of inactivity. Stop ends the session.",
+                    { keys: shortcutKeys },
+                  )
               : tx("The mic stays off. Type your request in the bar at the top of your screen.")}
           </p>
         )}

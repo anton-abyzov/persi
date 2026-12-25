@@ -16,7 +16,8 @@ export interface QuickAnswer {
 
 const COURTESY =
   /^(?:(?:hey|ok(?:ay)?|so|um+|uh+)[, ]+)*(?:persi[, ]+)?(?:(?:please|(?:can|could|would) you(?! hear me\b))\s+)?(?:(?:tell me|let me know)\s+)?/i;
-const TRAILING = /(?:[, ]+(?:please|persi|right now|now))*[\s.!?]*$/i;
+const ENDINGS = ["please", "persi", "right now", "now"];
+const TRAILING = new RegExp(`(?:[, ]+(?:${ENDINGS.join("|")}))*[\\s.!?]*$`, "i");
 
 function plain(text: string): string {
   return text
@@ -30,8 +31,50 @@ function plain(text: string): string {
 }
 
 // Keep the subject in "can you hear me" so "please hear me" stays a request.
-const HEARING =
-  /^(?:(?:can|could|would|do) you hear me|is the (?:mic|microphone) (?:working|on)|are you (?:there|listening))$/i;
+const HEARING = [
+  "can you hear me",
+  "could you hear me",
+  "would you hear me",
+  "do you hear me",
+  "is the mic working",
+  "is the microphone working",
+  "is the mic on",
+  "is the microphone on",
+  "are you there",
+  "are you listening",
+];
+
+// COURTESY strips "can you" until "hear me" is complete. Keep the remaining
+// fragment and unfinished lead-ins local too, without treating them as answers.
+const HEARING_STARTS = [
+  ...HEARING,
+  "hear me",
+  "hey",
+  "okay",
+  "so",
+  "um",
+  "uh",
+  "persi",
+  "please",
+  "tell me",
+  "let me know",
+];
+
+/** Partial speech can stop mid-word, even in "right now" after a complete question. */
+export function couldBeMicCheck(text: string): boolean {
+  if (text.length > 200) return false;
+  const words = plain(text)
+    .toLowerCase()
+    .replace(/[, ]+$/, "");
+  if (HEARING_STARTS.some((phrase) => phrase.startsWith(words))) return true;
+  const tail = /[, ]+(right \w+|\w+)$/.exec(words);
+  return (
+    tail !== null &&
+    ENDINGS.some((ending) => ending.startsWith(tail[1]!)) &&
+    HEARING.includes(plain(words.slice(0, tail.index)))
+  );
+}
+
 /** The mic check's answer for speech: the wording the setup voice check uses. */
 export const HEARING_TEXT = "Yes, I can hear you.";
 /** The same question typed: typed words say nothing about the microphone. */
@@ -302,7 +345,7 @@ export function quickAnswer(text: string, now: Date): QuickAnswer | null {
   if (typeof text !== "string" || text.length > 200 || /[\r\n]/.test(text)) return null;
   const s = plain(text);
   if (!s) return null;
-  if (HEARING.test(s)) return { kind: "hearing", text: HEARING_TEXT };
+  if (HEARING.includes(s.toLowerCase())) return { kind: "hearing", text: HEARING_TEXT };
   if (CLOCK.test(s)) return { kind: "clock", text: clockText(now) };
   if (DATE.test(s)) return { kind: "date", text: dateText(now) };
   if (FRONT_APP.test(s)) return { kind: "frontApp", text: "" };

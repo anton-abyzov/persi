@@ -2,9 +2,14 @@ import { act } from "react";
 import { create, type ReactTestInstance } from "react-test-renderer";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-const search = vi.hoisted(() => ({ targetId: null as string | null, scroll: vi.fn() }));
+const search = vi.hoisted(() => ({
+  targetId: null as string | null,
+  scroll: vi.fn(),
+  handled: vi.fn(),
+}));
 vi.mock("./settingsLayout", () => ({
   useSettingsSearchTargetId: () => search.targetId,
+  useSettingsSearchTargetHandled: () => search.handled,
   scrollToSettingsTarget: search.scroll,
 }));
 
@@ -41,6 +46,7 @@ async function mount(openFor = false) {
 beforeEach(() => {
   search.targetId = null;
   search.scroll.mockClear();
+  search.handled.mockClear();
 });
 
 describe("Another account, or no Connect", () => {
@@ -75,6 +81,7 @@ describe("Another account, or no Connect", () => {
     const elsewhere = await mount();
     expect(elsewhere.details().props.open).toBe(false);
     expect(search.scroll).not.toHaveBeenCalled();
+    expect(search.handled).not.toHaveBeenCalled();
     await elsewhere.unmount();
     for (const id of ids) {
       search.targetId = id;
@@ -85,6 +92,9 @@ describe("Another account, or no Connect", () => {
       await view.unmount();
     }
     expect(search.scroll).toHaveBeenCalledTimes(2);
+    // The rows inside are plain ids, so the fold ends each jump it landed: left in the
+    // address, the jump would reopen the fold later and a repeat of it would do nothing.
+    expect(search.handled).toHaveBeenCalledTimes(2);
   });
 
   it("opens when the jump arrives after the page is already shown", async () => {

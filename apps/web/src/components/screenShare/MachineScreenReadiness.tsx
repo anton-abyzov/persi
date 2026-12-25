@@ -8,7 +8,10 @@
 import type { EnvironmentId } from "@specweave-studio/contracts";
 import { useEffect, useState } from "react";
 
-import { useTx } from "../../i18n";
+import { readExpiry } from "./screenShareExpiry";
+import { readStoredBrowserDpopKey } from "../../cloud/dpop";
+import * as Effect from "effect/Effect";
+import { useTx, useT, useLocale } from "../../i18n";
 import { useServerConfigs } from "../../state/entities";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
@@ -145,5 +148,51 @@ export function MachineScreenReadiness({
         setAsking(false);
       });
   };
-  return <MachineScreenReadinessView answer={answer} machine={name} asking={asking} onAsk={ask} />;
+  return (
+    <>
+      <MachineScreenReadinessView answer={answer} machine={name} asking={asking} onAsk={ask} />
+      {answer !== "refused" && (
+        <LastExpiry key={environmentId} environmentId={environmentId} machine={name} />
+      )}
+    </>
+  );
+}
+
+function LastExpiry({ environmentId, machine }: { environmentId: EnvironmentId; machine: string }) {
+  const t = useT();
+  const locale = useLocale();
+  const [expiry, setExpiry] = useState<ReturnType<typeof readExpiry>>(null);
+  useEffect(() => {
+    if (!window.desktopBridge?.screenShare) return;
+    let generation = 0;
+    const refresh = () => {
+      const current = ++generation;
+      void Effect.runPromise(readStoredBrowserDpopKey())
+        .catch(() => null)
+        .then((device) => {
+          if (current === generation)
+            setExpiry(device ? readExpiry(environmentId, device.thumbprint, Date.now()) : null);
+        });
+    };
+    refresh();
+    const timer = setInterval(refresh, 60_000);
+    window.addEventListener("focus", refresh);
+    return () => {
+      generation++;
+      clearInterval(timer);
+      window.removeEventListener("focus", refresh);
+    };
+  }, [environmentId]);
+  if (!expiry) return null;
+  const date = (ms: number) =>
+    new Date(ms).toLocaleString(locale, { dateStyle: "medium", timeStyle: "short" });
+  return (
+    <p
+      className={expiry.warn ? "text-xs text-warning-foreground" : "text-xs text-muted-foreground"}
+    >
+      {t("Remote unlock of {machine} works until {date}", { machine, date: date(expiry.until) })}{" "}
+      {expiry.warn && t("Less than 7 days left.")}{" "}
+      {t("Last checked {date}", { date: date(expiry.checked) })}
+    </p>
+  );
 }

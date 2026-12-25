@@ -41,15 +41,25 @@ import androidx.compose.ui.res.painterResource
 import com.specwithcode.android.R
 import com.specwithcode.android.app.SignInState
 import com.specwithcode.android.ui.components.Banner
+import com.specwithcode.android.ui.connect.ConnectSignInButtons
+import com.specwithcode.transport.ConnectError
 import com.specwithcode.android.ui.components.Tone
 import com.specwithcode.android.ui.theme.Weave
 import com.specwithcode.android.ui.theme.WeaveRadius
 import com.specwithcode.android.ui.theme.WeaveSize
 import com.specwithcode.android.ui.theme.WeaveSpacing
 
+/** The iPhone's signed-out welcome line, with "computers" and "phone" for Macs and iPhone. */
+/** What the app is for, as the iPhone's pairing welcome says it. */
+const val WELCOME_TALK_LINE = "Talk to Persi, follow your projects and answer approvals while you're away from your desk."
+
+const val WELCOME_SIGN_IN_TEXT =
+    "Sign in with the same Persi account as on your computer. Your computers appear here, wherever you are. " +
+        "Every phone you sign in on gets the same computers."
+
 /** First launch: sign in with Connect, pair with a code, or look around with sample data. */
 @Composable
-fun WelcomeScreen(signIn: SignInState, onSignIn: () -> Unit, onPair: () -> Unit, onSampleData: () -> Unit) {
+fun WelcomeScreen(signIn: SignInState, onSignIn: (String) -> Unit, onPair: () -> Unit, onSampleData: () -> Unit) {
     val colors = Weave.colors
     Box(Modifier.fillMaxSize().background(colors.canvas).statusBarsPadding().navigationBarsPadding(), contentAlignment = Alignment.Center) {
         Column(
@@ -85,29 +95,25 @@ fun WelcomeScreen(signIn: SignInState, onSignIn: () -> Unit, onPair: () -> Unit,
                 color = colors.muted,
                 textAlign = TextAlign.Center,
             )
+            // The iPhone's welcome line, now that Talk is on this phone too.
             Text(
-                "Follow your projects, answer approvals and keep work moving on your computers, from your phone.",
+                WELCOME_TALK_LINE,
                 style = MaterialTheme.typography.bodyLarge,
                 color = colors.muted,
                 textAlign = TextAlign.Center,
+                modifier = Modifier.testTag("welcome.talkLine"),
             )
             Spacer(Modifier.heightIn(min = WeaveSpacing.s4))
-            Button(
-                onClick = onSignIn,
-                enabled = !signIn.busy,
-                modifier = Modifier.fillMaxWidth().heightIn(min = WeaveSize.minTap).testTag("welcome.signIn"),
-                shape = RoundedCornerShape(WeaveRadius.lg),
-            ) {
-                if (signIn.busy) CircularProgressIndicator(Modifier.size(18.dp).padding(end = 4.dp), strokeWidth = 2.dp, color = colors.onIris)
-                Text(if (signIn.busy) "Signing in…" else "Sign in with Persi")
-            }
             Text(
-                "Use the same account as on your computer. Works from anywhere.",
-                style = MaterialTheme.typography.bodySmall,
+                if (signIn.wasRemoved) ConnectError.DEVICE_REMOVED_MESSAGE else WELCOME_SIGN_IN_TEXT,
+                style = MaterialTheme.typography.bodyMedium,
                 color = colors.muted,
                 textAlign = TextAlign.Center,
+                modifier = Modifier.testTag("welcome.signInText"),
             )
+            Box(Modifier.testTag("welcome.signIn")) { ConnectSignInButtons(signIn, onSignIn, tagPrefix = "welcome.signIn") }
             signIn.error?.let { Banner(it, Tone.Fail, Modifier.testTag("welcome.error")) }
+            signIn.notice?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = colors.muted, textAlign = TextAlign.Center) }
             OutlinedButton(
                 onClick = onPair,
                 modifier = Modifier.fillMaxWidth().heightIn(min = WeaveSize.minTap).testTag("welcome.pair"),

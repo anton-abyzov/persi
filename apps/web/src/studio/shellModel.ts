@@ -4,7 +4,10 @@ import {
 } from "@specweave-studio/client-runtime/state/projectAttention";
 import {
   classifyCanonicalThreadStatus,
+  createThreadStatusCache,
   formatRunFailureReason,
+  threadKeyOf,
+  type CanonicalThreadStatus,
   type ThreadDependencySummary,
 } from "@specweave-studio/client-runtime/state/thread-status-engine";
 import { openModelPresetById } from "@specweave-studio/shared/openModelPresets";
@@ -403,6 +406,18 @@ export function threadGroupHeading(group: string): string {
 
 const STATUS_GROUP_ORDER: readonly ProjectThreadGroup[] = PROJECT_THREAD_GROUPS;
 
+/** `ask`, with its answer kept for each thread: several lists ask about the same threads. */
+export function askedOncePerThread(
+  ask: (thread: EnvironmentThreadShell) => boolean,
+): (thread: EnvironmentThreadShell) => boolean {
+  const answers = new Map<EnvironmentThreadShell, boolean>();
+  return (thread) => {
+    let answer = answers.get(thread);
+    if (answer === undefined) answers.set(thread, (answer = ask(thread)));
+    return answer;
+  };
+}
+
 /**
  * The sidebar's chats: live sessions that are not an orchestrator, narrowed by
  * the saved filter, sorted, then cut into the chosen groups. A group with no
@@ -514,9 +529,9 @@ export type ThreadPaneGroup = {
 const attentionRootIndexes = new WeakMap<ProjectAttention, Map<string, AttentionRoot>>();
 
 /** A thread's attention root, from an index built once per attention result. */
-function attentionRootOf(
+export function attentionRootOf(
   attention: ProjectAttention | undefined,
-  thread: Pick<EnvironmentThreadShell, "environmentId" | "id">,
+  thread: EnvironmentThreadShell,
 ): AttentionRoot | undefined {
   if (!attention) return undefined;
   let index = attentionRootIndexes.get(attention);
@@ -524,12 +539,45 @@ function attentionRootOf(
     index = new Map();
     // First wins, as `find` did.
     for (const root of attention.roots) {
-      const key = `${root.thread.environmentId}:${root.thread.id}`;
+      const key = threadKeyOf(root.thread);
       if (!index.has(key)) index.set(key, root);
     }
     attentionRootIndexes.set(attention, index);
   }
-  return index.get(`${thread.environmentId}:${thread.id}`);
+  return index.get(threadKeyOf(thread));
+}
+
+/** What the Threads pane knows about its threads beside their own shells, by `environmentId:threadId`. */
+export interface PaneStatusContext {
+  readonly unreachable?: ReadonlySet<string> | undefined;
+  readonly attention?: ProjectAttention | undefined;
+  readonly runningSubagents?: ReadonlyMap<string, number> | undefined;
+  readonly delegation?: ReadonlyMap<string, ThreadDelegationState> | undefined;
+  readonly dependencies?: ReadonlyMap<string, ThreadDependencySummary> | undefined;
+  readonly nowMs?: number | undefined;
+}
+
+const paneStatuses = createThreadStatusCache();
+/**
+ * The status the pane lists a thread under. Its groups, header line, rows and
+ * timeline all ask for the same one, and it is worked out again only when the
+ * thread or something it depends on changed.
+ */
+export function paneThreadStatus(
+  thread: EnvironmentThreadShell,
+  context: PaneStatusContext,
+  root: AttentionRoot | undefined = attentionRootOf(context.attention, thread),
+): CanonicalThreadStatus {
+  const key = threadKeyOf(thread);
+  return paneStatuses({
+    thread,
+    hostOffline: context.unreachable?.has(thread.environmentId) ?? false,
+    attentionRoot: root,
+    delegation: context.delegation?.get(key),
+    runningSubagents: context.runningSubagents?.get(key),
+    dependencies: context.dependencies?.get(key),
+    nowMs: context.nowMs ?? Date.now(),
+  });
 }
 
 /** Keep the lifecycle discoverable, including empty resolved history. */
@@ -549,19 +597,7 @@ export function buildThreadPaneGroups(
   /** Clock timestamp for evaluating snooze and receipt freshness. */
   nowMs?: number,
 ): ThreadPaneGroup[] {
-  const groupOf = (thread: EnvironmentThreadShell): ProjectThreadGroup => {
-    const key = `${thread.environmentId}:${thread.id}`;
-    const root = attentionRootOf(attention, thread);
-    return classifyCanonicalThreadStatus({
-      thread,
-      hostOffline: unreachable?.has(thread.environmentId) ?? false,
-      attentionRoot: root,
-      delegation: delegation?.get(key),
-      runningSubagents: runningSubagents?.get(key),
-      dependencies: dependencies?.get(key),
-      nowMs,
-    }).group;
-  };
+  const context = { unreachable, attention, runningSubagents, delegation, dependencies, nowMs };
   const needle = query.trim().toLowerCase();
   const compare =
     sortBy === "model"
@@ -585,7 +621,7 @@ export function buildThreadPaneGroups(
   };
   for (const thread of threads) {
     if (needle !== "" && !thread.title.toLowerCase().includes(needle)) continue;
-    rows[groupOf(thread)].push(thread);
+    rows[paneThreadStatus(thread, context).group].push(thread);
   }
   return PROJECT_THREAD_GROUPS.map((group) => ({ group, threads: rows[group].sort(compare) }));
 }
@@ -654,6 +690,7 @@ export function threadsSummary(
   /** Current timestamp (ms) for evaluating lifecycle receipt currency. */
   nowMs?: number,
 ): string {
+  const context = { unreachable, attention, runningSubagents, delegation, dependencies, nowMs };
   const summarizeThreads = (
     list: readonly EnvironmentThreadShell[],
     rootLookup: (t: EnvironmentThreadShell) => AttentionRoot | undefined,
@@ -662,17 +699,8 @@ export function threadsSummary(
     let waiting = 0;
     let threadOnlyWaits = 0;
     for (const thread of list) {
-      const key = `${thread.environmentId}:${thread.id}`;
       const root = rootLookup(thread);
-      const group = classifyCanonicalThreadStatus({
-        thread,
-        hostOffline: unreachable?.has(thread.environmentId) ?? false,
-        attentionRoot: root,
-        delegation: delegation?.get(key),
-        runningSubagents: runningSubagents?.get(key),
-        dependencies: dependencies?.get(key),
-        nowMs,
-      }).group;
+      const { group } = paneThreadStatus(thread, context, root);
       if (group === "Working") working += 1;
       else if (group === "Waiting") {
         waiting += 1;
@@ -696,16 +724,7 @@ export function threadsSummary(
       if (root.working) sawWorkingRoot = true;
       const thread = root.thread as EnvironmentThreadShell | undefined;
       if (thread) {
-        const key = `${thread.environmentId}:${thread.id}`;
-        const group = classifyCanonicalThreadStatus({
-          thread,
-          hostOffline: unreachable?.has(thread.environmentId) ?? false,
-          attentionRoot: root,
-          delegation: delegation?.get(key),
-          runningSubagents: runningSubagents?.get(key),
-          dependencies: dependencies?.get(key),
-          nowMs,
-        }).group;
+        const { group } = paneThreadStatus(thread, context, root);
         if (group === "Working") working += 1;
         else if (group === "Waiting") {
           waiting += 1;

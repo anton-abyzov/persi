@@ -13,11 +13,11 @@ import {
   type ThreadId,
   type ThreadIncrementProgress,
 } from "@specweave-studio/contracts";
-import { useAtomValue } from "@effect/atom-react";
-import { Atom } from "effect/reactivity";
-import { useEffect, useMemo, useRef } from "react";
+import { useAtomRefresh, useAtomSubscribe, useAtomValue } from "@effect/atom-react";
+import { AsyncResult, Atom } from "effect/reactivity";
+import { useCallback, useEffect, useMemo, useRef } from "react";
 
-import { useEnvironmentQuery } from "../state/query";
+import { answerAtom } from "../state/queryAnswer";
 import { useEnvironmentScope, useEnvironmentScopeAccess } from "../state/session";
 import { projectWorkspace } from "./projectWorkspace";
 
@@ -38,6 +38,8 @@ export const incrementLinkRevisionAtom = Atom.make(0).pipe(
 );
 const EMPTY = new Map<string, ThreadIncrementProgress>();
 const NO_THREADS: ReadonlySet<string> = new Set();
+type ProgressQuery = ReturnType<typeof projectWorkspace.threadIncrementProgress>;
+const NO_QUERY: ProgressQuery = Atom.make(AsyncResult.initial(false));
 
 /** What one progress query says about its threads. */
 export interface ThreadIncrementState {
@@ -72,6 +74,8 @@ const PENDING_STATE: ThreadIncrementState = {
  */
 export function makeProgressRefreshGate(options: {
   readonly refresh: () => void;
+  /** While the page is hidden nobody sees the answer, so a refresh owed waits for `resume`. */
+  readonly hidden?: () => boolean;
   readonly periodMs?: number;
   readonly now?: () => number;
 }) {
@@ -96,7 +100,7 @@ export function makeProgressRefreshGate(options: {
   const flush = () => {
     if (timer !== undefined) clearTimeout(timer);
     timer = undefined;
-    if (wanted === "none" || pending) return;
+    if (wanted === "none" || pending || options.hidden?.()) return;
     const wait = wanted === "now" ? 0 : lastRefreshAt + effectivePeriod() - now();
     if (wait > 0) timer = setTimeout(flush, wait);
     else run();
@@ -130,6 +134,8 @@ export function makeProgressRefreshGate(options: {
       pending = next;
       flush();
     },
+    /** The page is visible again. */
+    resume: flush,
     dispose: () => {
       if (timer !== undefined) clearTimeout(timer);
       timer = undefined;
@@ -176,21 +182,37 @@ export function useThreadIncrementState(input: ThreadIncrementQueryInput): Threa
     // Keyed by the joined ids, so a new array with the same ids keeps the query.
     [canRead, wantsRead, input.environmentId, input.projectId, idsKey],
   );
-  const query = useEnvironmentQuery(atom);
-  const { refresh, isPending } = query;
+  // The page renders for a new answer; the gate alone hears that a read started or ended.
+  const query = atom ?? NO_QUERY;
+  const answer = useAtomValue(answerAtom(query));
+  const refresh = useAtomRefresh(query);
   const gate = useMemo(
-    () => (atom === null ? null : makeProgressRefreshGate({ refresh })),
+    () =>
+      atom === null
+        ? null
+        : makeProgressRefreshGate({
+            refresh,
+            hidden: () => document.visibilityState !== "visible",
+          }),
     [atom, refresh],
   );
   useEffect(() => () => gate?.dispose(), [gate]);
-  useEffect(() => gate?.setPending(isPending), [gate, isPending]);
+  useAtomSubscribe(
+    query,
+    useCallback((result) => gate?.setPending(result.waiting), [gate]),
+    { immediate: true },
+  );
 
   useEffect(() => {
     if (gate === null) return;
     const timer = window.setInterval(() => {
       if (document.visibilityState === "visible") gate.tick();
     }, REFRESH_MS);
-    return () => window.clearInterval(timer);
+    document.addEventListener("visibilitychange", gate.resume);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", gate.resume);
+    };
   }, [gate]);
 
   // Only a change in activity or in a hand-made link refreshes; the first read happens on mount.
@@ -205,11 +227,11 @@ export function useThreadIncrementState(input: ThreadIncrementQueryInput): Threa
     else if (previous.activityKey !== activityKey) gate.activity();
   }, [gate, activityKey, linkRevision]);
 
-  const answered = atom === null ? !(wantsRead && !canRead && accessUnknown) : query.data !== null;
+  const answered = atom === null ? !(wantsRead && !canRead && accessUnknown) : answer !== null;
   return useMemo(() => {
     if (!answered) return PENDING_STATE;
-    const threads = query.data?.threads ?? [];
-    const unplanned = query.data?.unplanned ?? [];
+    const threads = answer?.threads ?? [];
+    const unplanned = answer?.unplanned ?? [];
     if (threads.length === 0 && unplanned.length === 0) return EMPTY_STATE;
     return {
       progress:
@@ -217,7 +239,7 @@ export function useThreadIncrementState(input: ThreadIncrementQueryInput): Threa
       unplanned: unplanned.length === 0 ? NO_THREADS : new Set<string>(unplanned),
       answered: true,
     };
-  }, [answered, query.data]);
+  }, [answered, answer]);
 }
 
 /**

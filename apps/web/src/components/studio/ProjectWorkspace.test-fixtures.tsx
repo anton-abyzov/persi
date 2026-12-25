@@ -359,6 +359,25 @@ vi.mock("../../state/environments", () => ({
       },
     ],
   }),
+  useEnvironmentIdentities: () => [
+    ...[...state.recoveryHosts, ...state.pairedHosts].map((environmentId) => ({
+      environmentId,
+      label: environmentId,
+    })),
+    { environmentId: "host", label: "Test host" },
+  ],
+  useMachinePlaces: () =>
+    [...state.recoveryHosts, ...state.pairedHosts, "host"].map((environmentId) => ({
+      environmentId,
+      label: environmentId === "host" ? "Test host" : environmentId,
+      desktopLocal: false,
+      wsl: false,
+    })),
+  useConnectedEnvironmentIds: () => [
+    ...state.recoveryHosts,
+    ...state.pairedHosts.filter((environmentId) => !state.offlineHosts.includes(environmentId)),
+    ...(state.connected && !state.offlineHosts.includes("host") ? ["host"] : []),
+  ],
   usePrimaryEnvironmentId: () => (state.primaryRegistered ? "primary" : null),
   usePrimaryEnvironment: () =>
     state.primaryRegistered
@@ -634,6 +653,7 @@ vi.mock("@effect/atom-react", async () => ({
   useAtomValue: (atom: unknown) =>
     atom === serverConfigFixture.atom ? serverConfigFixture.configs : [],
   useAtomRefresh: () => state.shellRefresh,
+  useAtomSubscribe: () => {},
 }));
 vi.mock("../../state/filesystem", () => ({
   filesystemEnvironment: { browse: (input: unknown) => input },
@@ -655,8 +675,12 @@ vi.mock("../../hooks/useMediaQuery", () => ({
   useMediaQuery: (query: unknown) =>
     typeof query === "string" && query.includes("pointer: coarse") ? state.coarse : state.phone,
 }));
+// Components read the settings through a subscription: a compiled parent keeps an
+// unchanged child, so `render` has to tell the readers that `state` may have changed.
+const settingsReaders = vi.hoisted(() => new Set<() => void>());
 vi.mock("../../hooks/useSettings", async () => {
   const { DEFAULT_SERVER_SETTINGS } = await import("@specweave-studio/contracts");
+  const { useEffect, useReducer } = await import("react");
   return {
     useAideEnabled: () => false,
     useEnvironmentSettings: () => DEFAULT_SERVER_SETTINGS,
@@ -675,6 +699,11 @@ vi.mock("../../hooks/useSettings", async () => {
         sidebarProjectGroupingOverrides: Record<string, never>;
       }) => unknown,
     ) => {
+      const [, readAgain] = useReducer((reads: number) => reads + 1, 0);
+      useEffect(() => {
+        settingsReaders.add(readAgain);
+        return () => void settingsReaders.delete(readAgain);
+      }, []);
       const settings = {
         sendShortcut: state.sendShortcut,
         projectCoordinatorMachines: state.savedMachines,
@@ -833,6 +862,7 @@ vi.mock("./ProjectWorkspaceSettings", () => ({
     <div data-settings-tab={props.initialTab} data-settings-row={props.initialRow ?? ""} />
   ),
 }));
+vi.mock("./SharedFolderNotice", () => ({ SharedFolderNotice: () => null }));
 vi.mock("../../studio/useProjectFolderHealth", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../studio/useProjectFolderHealth")>();
   return {
@@ -884,6 +914,8 @@ vi.mock("../../studio/fleet", () => ({
     loaded: true,
   }),
   useStudioFleet: () => ({ snapshot: null, loading: false, failed: false, refresh: () => {} }),
+  usePrimaryFleetSnapshot: () => null,
+  usePrimaryFleetPending: () => false,
 }));
 vi.mock("./shell/LibraryPane", () => ({ LibraryPane: () => <p>Library pane</p> }));
 // The handoff dialog reads the source checkout's git status; these surfaces never open it.
@@ -1142,7 +1174,10 @@ function repoFile(relative: string): Promise<string> {
 }
 
 async function render() {
-  await act(async () => root.render(<ProjectWorkspace projectKey="atlas" />));
+  await act(async () => {
+    root.render(<ProjectWorkspace projectKey="atlas" />);
+    for (const readAgain of settingsReaders) readAgain();
+  });
 }
 async function openFirstThread() {
   const row = container.querySelector<HTMLButtonElement>(".sws-thread-open");

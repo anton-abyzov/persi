@@ -26,7 +26,7 @@ import * as Schema from "effect/Schema";
 /**
  * What every process an extra account's server starts must carry: the home, so the
  * `specweave-studio` CLI an agent runs reaches this account's server and not the main one's,
- * and the marker, so other homes' cleanup leaves the process alone. Empty for the main
+ * and the marker, so the process list names the account it belongs to. Empty for the main
  * account, so a one-account computer starts its processes exactly as before.
  */
 export function accountHomeEnvironment(baseDir: string): Readonly<Record<string, string>> {
@@ -38,7 +38,7 @@ export function accountHomeEnvironment(baseDir: string): Readonly<Record<string,
 /**
  * Sets this server's own environment to its home before anything is spawned, so every child
  * inherits it. What the main account's server inherited from another account's shell is
- * dropped: the marker would make the other home's sweep treat main's work as its own, and
+ * dropped: the marker would list main's work under the other account, and
  * that home in STUDIO_HOME would send main's CLI calls to the other account's server.
  */
 export function applyAccountHomeEnvironment(

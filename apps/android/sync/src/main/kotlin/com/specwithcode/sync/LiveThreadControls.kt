@@ -30,7 +30,7 @@ import kotlin.coroutines.cancellation.CancellationException
 // increment read (`IncrementProgress.swift`) and withheld tool output (`orchestration.getTurnItem`).
 
 internal const val HANDED_OFF_REASON = "This copy was handed off. Open the continued thread on its machine to send messages."
-internal const val AIDE_STAYS_ON_MACHINE = "Persi's chats stay on their machine. Each machine has its own Persi."
+internal const val AIDE_STAYS_ON_MACHINE = AideLink.CHAT_STAYS_ON_ITS_MACHINE
 
 @Serializable
 internal data class PhoneHandoffSnapshot(val threads: List<State> = emptyList(), val incoming: List<Incoming> = emptyList()) {

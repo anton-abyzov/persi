@@ -1,3 +1,4 @@
+import { ENV, makeDevice, rig, SID } from "./screenShareSession.testkit.ts";
 import {
   SCREEN_SHARE_AUDIT_LIMIT,
   SCREEN_SHARE_COOLDOWN_WINDOW_MS,
@@ -170,6 +171,83 @@ describe("ScreenShareStore", () => {
     expect(unsealed.supported).toBe(false);
     expect(unsealed.enabled).toBe(false);
     expect(unsealed.setEnabled(true)).toBe(false);
+  });
+
+  it.each(["read", "unseal"] as const)("preserves grants across a transient %s failure", (step) => {
+    const { io, file } = disk();
+    const first = new ScreenShareStore(io);
+    first.setEnabled(true);
+    first.addGrant(DEVICE);
+    const original = file.bytes;
+    let failing = true;
+    const backups = new Map<number, Uint8Array | null>();
+    const store = new ScreenShareStore({
+      ...io,
+      read: () => {
+        if (failing && step === "read") throw new Error("disk busy");
+        return io.read();
+      },
+      unseal: (bytes) => {
+        if (failing && step === "unseal") throw new Error("key unavailable");
+        return io.unseal(bytes);
+      },
+      backupUnreadable: (timestamp) => backups.set(timestamp, file.bytes),
+    });
+    expect(store.storeHealthy).toBe(false);
+    expect(backups.get(io.now())).toEqual(original);
+    expect(store.setEnabled(false)).toBe(false);
+    expect(store.addGrant({ ...DEVICE, thumbprint: "other" })).toBe(false);
+    expect(
+      store.recordAudit({
+        id: "refusal",
+        at: "2026-11-25T12:00:00Z",
+        label: DEVICE.label,
+        shortId: DEVICE.shortId,
+        mode: "view",
+        outcome: "refused",
+      }),
+    ).toBe(false);
+    expect(file.bytes).toBe(original);
+    expect(store.retryRead()).toBe(false);
+    failing = false;
+    expect(store.retryRead()).toBe(true);
+    expect(store.enabled).toBe(true);
+    expect(store.hasGrant("t1")).toBe(true);
+    expect(file.bytes).toBe(original);
+    expect(new ScreenShareStore(io).hasGrant("t1")).toBe(true);
+    expect(store.setEnabled(true)).toBe(true);
+    expect(store.storeHealthy).toBe(true);
+    expect(store.machineKey).toEqual(first.machineKey);
+    expect(store.hasGrant("t1")).toBe(true);
+    expect(store.hasGrant("other")).toBe(false);
+    expect(store.audit).toEqual([]);
+  });
+
+  it("cannot replace a broken file until its backup succeeds and sharing is switched on", () => {
+    const { io, file } = disk();
+    const original = io.seal("invalid");
+    file.bytes = original;
+    let allowBackup = false;
+    const backups: (Uint8Array | null)[] = [];
+    const store = new ScreenShareStore({
+      ...io,
+      backupUnreadable: () => {
+        if (!allowBackup) throw new Error("disk full");
+        backups.push(file.bytes);
+      },
+    });
+    expect(store.setEnabled(true)).toBe(false);
+    expect(file.bytes).toBe(original);
+    expect(store.storeHealthy).toBe(false);
+    allowBackup = true;
+    file.failWrites = true;
+    expect(store.setEnabled(true)).toBe(false);
+    expect(store.storeHealthy).toBe(false);
+    expect(file.bytes).toBe(original);
+    file.failWrites = false;
+    expect(store.setEnabled(true)).toBe(true);
+    expect(backups).toEqual([original]);
+    expect(new ScreenShareStore(io).enabled).toBe(true);
   });
 
   it("does not turn on when the write fails", () => {
@@ -819,4 +897,94 @@ describe("ScreenShareStore and Can unlock (1958, AC-75)", () => {
     expect(store.audit.find((entry) => entry.id === "s6")?.lock).toHaveLength(2);
     expect(store.appendLockEvent("missing", "relocked", "2026-11-25T12:11:00.000Z")).toBe(false);
   });
+});
+
+describe("view renewal for an approved device", () => {
+  const day = 86_400_000;
+  function setup() {
+    const d = disk();
+    let writes = 0;
+    const store = new ScreenShareStore({
+      ...d.io,
+      write: (bytes) => {
+        writes++;
+        d.io.write(bytes);
+      },
+    });
+    store.addGrant(DEVICE);
+    return { ...d, store, writes: () => writes };
+  }
+  it("renews only this device's control and unlock together on day 29 through day 58", () => {
+    const { store, advance, io, writes } = setup();
+    for (const thumbprint of ["t1", "other"]) {
+      store.addControlGrant({ ...DEVICE, thumbprint });
+      store.addUnlockGrant(thumbprint);
+    }
+    const before = writes();
+    advance(29 * day);
+    store.touchGrant("t1");
+    expect(store.touchDeviceGrants("t1", io.now())).toBe(true);
+    expect(writes()).toBe(before + 2);
+    advance(59_999);
+    expect(store.touchDeviceGrants("t1", io.now())).toBe(false);
+    expect(writes()).toBe(before + 2);
+    advance(29 * day);
+    const reopened = new ScreenShareStore(io);
+    expect(reopened.controlGrants.map((g) => g.thumbprint)).toEqual(["t1"]);
+    expect(reopened.unlockGrants.map((g) => g.thumbprint)).toEqual(["t1"]);
+  });
+  it("never revives a missing, expired or removed control grant", () => {
+    const { store, advance, io } = setup();
+    expect(store.touchDeviceGrants("t1", io.now())).toBe(false);
+    store.addControlGrant(DEVICE);
+    store.addUnlockGrant("t1");
+    advance(31 * day);
+    store.addGrant(DEVICE);
+    expect(store.touchDeviceGrants("t1", io.now())).toBe(false);
+    expect(store.hasUnlockGrant("t1")).toBe(false);
+    store.addControlGrant(DEVICE);
+    advance(day);
+    store.removeGrant("t1");
+    expect(store.touchDeviceGrants("t1", io.now())).toBe(false);
+  });
+  it("renews live control without reviving an expired unlock", () => {
+    const { store, advance, io } = setup();
+    store.addControlGrant(DEVICE);
+    store.addUnlockGrant("t1");
+    advance(20 * day);
+    store.touchControlGrant("t1");
+    store.touchGrant("t1");
+    advance(11 * day);
+    expect(store.touchDeviceGrants("t1", io.now())).toBe(true);
+    expect(store.hasUnlockGrant("t1")).toBe(false);
+  });
+});
+
+it("refuses a viewer without auditing over a sealed file that temporarily cannot open", async () => {
+  const { io, file } = disk();
+  const original = new ScreenShareStore(io);
+  original.setEnabled(true);
+  original.addGrant(DEVICE);
+  const bytes = file.bytes;
+  let locked = true;
+  let writes = 0;
+  const stored = new ScreenShareStore({
+    ...io,
+    unseal: (data) => {
+      if (locked) throw new Error("temporarily unavailable");
+      return io.unseal(data);
+    },
+    write: () => {
+      writes++;
+    },
+  });
+  const r = rig({ stored, enabled: false });
+  r.sessions.opened(SID, ENV, (await makeDevice()).device);
+  expect(r.closes).toEqual([{ sid: SID, reason: "off" }]);
+  expect(writes).toBe(0);
+  expect(file.bytes).toBe(bytes);
+  locked = false;
+  expect(stored.retryRead()).toBe(true);
+  expect(stored.hasGrant("t1")).toBe(true);
+  expect(stored.audit).toEqual([]);
 });

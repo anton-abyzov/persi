@@ -30,7 +30,7 @@ describe("parseJarvisAssistantIntent", () => {
     const intent = parseJarvisAssistantIntent("how do I make the font bigger?");
     expect(intent).toEqual({ kind: "font_how_to", direction: "bigger" });
     expect(isMutatingAssistantIntent(intent!)).toBe(false);
-    expect(parseJarvisAssistantIntent("How can I make the text smaller?")).toEqual({
+    expect(parseJarvisAssistantIntent("How can I make the text smaller? !")).toEqual({
       kind: "font_how_to",
       direction: "smaller",
     });
@@ -85,6 +85,26 @@ describe("parseJarvisAssistantIntent", () => {
     });
     expect(isNavigationAssistantIntent({ kind: "open_appearance" })).toBe(true);
     expect(isMutatingAssistantIntent({ kind: "open_appearance" })).toBe(false);
+  });
+
+  it.each([
+    "set font size to 20",
+    "make the font bigger",
+    "make the font smaller",
+    "make it bigger",
+    "make it smaller",
+    "reset font size",
+    "zoom in",
+    "zoom out",
+    "reset zoom",
+    "open appearance settings",
+    "open persi jarvis settings",
+  ])("rejects %s as a command when its punctuation includes a question mark", (command) => {
+    expect(parseJarvisAssistantIntent(`${command}!`)).not.toBeNull();
+    for (const suffix of ["?!", "!?", "?.", "? !", ".?!..."]) {
+      const question = command + suffix;
+      expect(parseJarvisAssistantIntent(question), question).toBeNull();
+    }
   });
 
   it("never mutates on questions, quoted commands, multiline prompts, or project work", () => {

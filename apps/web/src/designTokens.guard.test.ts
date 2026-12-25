@@ -89,10 +89,42 @@ function declarations(
   return found;
 }
 
+/**
+ * What each selector asks of the page root itself, such as `html[data-x]:not(.y)`. A nested
+ * rule counts with the selector around it in place of its `&`.
+ */
+function pageRootParts(css: string): Array<string> {
+  const around = [""];
+  const parts: Array<string> = [];
+  const pieces = css.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{};]*)([{};])/g);
+  for (const [, text = "", end] of pieces) {
+    if (end === "}") around.pop();
+    if (end !== "{") continue;
+    const outer = around.at(-1) ?? "";
+    const own = text.trim();
+    const nested = own.includes("&") ? own.replaceAll("&", outer) : `${outer} ${own}`;
+    const selector = own.startsWith("@") ? outer : nested;
+    around.push(selector);
+    for (const { index } of selector.matchAll(/(?<![\w.#:"'=-])(?:html|body|:root)(?![\w-])/g)) {
+      let at = index;
+      for (let depth = 0; at < selector.length; at += 1) {
+        const char = selector.charAt(at);
+        if (depth === 0 && /[\s,>+~)]/.test(char)) break;
+        if (char === "(" || char === "[") depth += 1;
+        if (char === ")" || char === "]") depth -= 1;
+      }
+      parts.push(selector.slice(index, at));
+    }
+  }
+  return parts;
+}
+
 describe("design tokens", () => {
-  const sheets = walk(sourceRoot, /\.css$/)
-    .map((path) => ({ file: relative(path), css: NodeFS.readFileSync(path, "utf8") }))
-    .filter((sheet) => sheet.file !== TOKEN_SHEET);
+  const allSheets = walk(sourceRoot, /\.css$/).map((path) => ({
+    file: relative(path),
+    css: NodeFS.readFileSync(path, "utf8"),
+  }));
+  const sheets = allSheets.filter((sheet) => sheet.file !== TOKEN_SHEET);
   const components = walk(sourceRoot, /\.tsx?$/)
     .filter((path) => !/\.test\.tsx?$/.test(path))
     .map((path) => ({ file: relative(path), source: NodeFS.readFileSync(path, "utf8") }));
@@ -207,6 +239,16 @@ describe("design tokens", () => {
           return px > 4 && px < 15;
         })
         .map((match) => `${component.file} ${match[0]}`),
+    );
+    expect(offenders).toEqual([]);
+  });
+
+  it("never styles the page root by what is inside it", () => {
+    // The browser would restyle the whole window for every element added or removed.
+    const offenders = allSheets.flatMap((sheet) =>
+      pageRootParts(sheet.css)
+        .filter((part) => part.includes(":has("))
+        .map((part) => `${sheet.file} ${part}`),
     );
     expect(offenders).toEqual([]);
   });

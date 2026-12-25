@@ -49,6 +49,7 @@ private struct GlobalSettingsRoot: View {
       .padding(.top, WeaveSpacing.s4)
       .padding(.bottom, WeaveSpacing.s8)
     }
+    .scrollDismissesKeyboard(.interactively)
     .screenChrome {
       ScreenHeader {
         CloseButton()
@@ -537,6 +538,7 @@ private struct ReplyVoiceEditor: View {
         }
       }
       .disabled(busy)
+      .scrollDismissesKeyboard(.interactively)
       .navigationTitle("ElevenLabs voice for replies")
       #if os(iOS)
       .navigationBarTitleDisplayMode(.inline)

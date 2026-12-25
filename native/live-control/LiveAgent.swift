@@ -53,7 +53,7 @@ enum AgentWire {
                              "handoff", "apps", "folders", "openContext", "focusFrame", "facts", "waitTarget",
                              "micWatch", "quiet", "recordable", "listen", "textWindow", "cloudSpeech",
                              "localSpeech", "speechBackup", "labels", "chords", "files", "showInput", "windowTargets",
-                             "talkShortcut", "confirmNote", "micStop"]
+                             "talkShortcut", "confirmNote", "micStop", "inlineReview", "barOptions"]
   static let withheld = ["secure_input", "locked", "persi_front", "denied_app", "no_permission", "no_display",
                          "no_frame", "stopped", "other_app", "shared_app_away"]
   static let actOutcomes = ["done", "refused", "stale_target", "unknown_effect", "stopped"]
@@ -66,7 +66,9 @@ enum AgentWire {
                             "pipe_closed", "permission_revoked", "idle_timeout", "error"]
   static let ops = ["hello", "permissions", "start", "observe", "act", "waitChange", "fly", "ink", "confirm",
                     "handoff", "say", "state", "cancel", "apps", "folders", "facts", "recordable", "listen", "textWindow", "speechKey",
-                    "labels", "showInput", "windowTargets", "selectWindow"]
+                    "labels", "showInput", "windowTargets", "selectWindow", "options"]
+  static let maxBarOptions = 16
+  static let barChoices = ["model", "speed"]
   // t83 gestures: kept in their own lists, as protocol.ts keeps them, and joined where read.
   static let gestureCapabilities = ["drag", "draw", "inkText", "inkPath", "inkStay", "place", "hitTest", "windowFrame"]
   static let gestureOps = ["hitTest"]
@@ -1177,7 +1179,8 @@ struct AgentRequest {
     /// `colour`: the ink set colour of a point, highlight, circle or arrow; text and path carry their own.
     case ink(obs: String, ink: AgentInk, target: Int?, colour: String? = nil)
     case confirm(obs: String, text: String, seconds: Int, x: Int?, y: Int?, action: AgentCommand?, note: String? = nil)
-    case handoff(text: String, destination: String)
+    /// `editable` false (capability `inlineReview`): the text can only be sent or cancelled as it is.
+    case handoff(text: String, destination: String, editable: Bool = true)
     case say(text: String, speak: Bool, windowQuestion: Bool = false)
     case state(state: String, label: String?, transcript: String?, recipient: String?)
     case cancel(generation: Int)
@@ -1204,6 +1207,8 @@ struct AgentRequest {
     case speechKeyUnavailable
     /// A "Show the bar" click in Persi: the field takes the keyboard; `hold` keeps replies up.
     case showInput(hold: Bool, card: CGRect? = nil)
+    /// Capability `barOptions`: what the bar's model and speed chip shows. Display only.
+    case options(CompanionOptions)
     case windowTargets
     case selectWindow(ticket: Int, target: UInt32?, larger: Bool)
     /// Capability `labels`: the named nodes under `marks` in a test host's front window. A node
@@ -1244,6 +1249,7 @@ struct AgentRequest {
     case .heard: return "heard"
     case .labels, .labelsEnd: return "labels"
     case .showInput: return "showInput"
+    case .options: return "options"
     case .windowTargets: return "windowTargets"
     case .selectWindow: return "selectWindow"
     }
@@ -1310,9 +1316,10 @@ struct AgentRequest {
       }
       if let action { result["action"] = action.json }
       if let note { result["note"] = note }
-    case .handoff(let text, let destination):
+    case .handoff(let text, let destination, let editable):
       result["text"] = text
       result["destination"] = destination
+      if !editable { result["editable"] = false }
     case .say(let text, let speak, let question):
       if question { result["windowQuestion"] = true }
       result["text"] = text
@@ -1364,6 +1371,14 @@ struct AgentRequest {
     case .showInput(let hold, let card):
       result["hold"] = hold
       if let card { result["card"] = ["x": Int(card.minX), "y": Int(card.minY), "w": Int(card.width), "h": Int(card.height)] }
+    case .options(let options):
+      func list(_ values: [CompanionOption]) -> [AgentJSONObject] {
+        values.map { ["id": $0.id, "label": $0.label, "on": $0.on] }
+      }
+      result["model"] = options.model
+      if let speed = options.speed { result["speed"] = speed }
+      result["models"] = list(options.models)
+      result["speeds"] = list(options.speeds)
     case .windowTargets: break
     case .selectWindow(let ticket, let target, let larger):
       result["ticket"] = ticket
@@ -1385,6 +1400,20 @@ struct AgentRequest {
     let names = list.compactMap { AgentJSON.label($0, 100) }
     guard names.count == list.count, Set(names).count == names.count else { return nil }
     return names
+  }
+
+  /// A list of the bar's menu, as `barOptions` in protocol.ts reads it.
+  static func barOptions(_ value: Any?) -> [CompanionOption]? {
+    typealias J = AgentJSON
+    guard let list = value as? [Any], list.count <= AgentWire.maxBarOptions else { return nil }
+    let options = list.compactMap { raw -> CompanionOption? in
+      guard let item = raw as? AgentJSONObject, J.keys(item, ["id", "label", "on"]), let id = J.label(item["id"], 100),
+            let label = J.label(item["label"], 100), let on = J.bool(item["on"]) else { return nil }
+      return CompanionOption(id: id, label: label, on: on)
+    }
+    guard options.count == list.count, Set(options.map(\.id)).count == list.count,
+          options.filter(\.on).count <= 1 else { return nil }
+    return options
   }
 
   /// Mirror of `readRequest`.
@@ -1500,10 +1529,11 @@ struct AgentRequest {
       return make(.confirm(obs: obs, text: text, seconds: seconds, x: coord(v["x"]), y: coord(v["y"]),
                            action: AgentCommand.read(v["action"]), note: v["note"] as? String))
     case "handoff":
-      guard J.keys(v, ["id", "op", "text", "destination"]),
+      guard J.keys(v, ["id", "op", "text", "destination"], ["editable"]),
+            J.optional(v["editable"], { J.bool($0) == false }),
             let text = J.prose(v["text"], AgentWire.maxHandoffText),
             let destination = J.label(v["destination"], 100) else { return nil }
-      return make(.handoff(text: text, destination: destination))
+      return make(.handoff(text: text, destination: destination, editable: v["editable"] == nil))
     case "say":
       guard J.keys(v, ["id", "op", "text", "speak"], ["windowQuestion"]),
             v["windowQuestion"] == nil || J.bool(v["windowQuestion"]) == true,
@@ -1559,6 +1589,11 @@ struct AgentRequest {
             let x = J.int(box["x"], -100_000, 100_000), let y = J.int(box["y"], -100_000, 100_000),
             let w = J.int(box["w"], 1, 100_000), let h = J.int(box["h"], 1, 100_000) else { return nil }
       return make(.showInput(hold: hold, card: CGRect(x: x, y: y, width: w, height: h)))
+    case "options":
+      guard J.keys(v, ["id", "op", "model", "models", "speeds"], ["speed"]), let model = J.label(v["model"], 100),
+            J.optional(v["speed"], { J.label($0, 40) != nil }),
+            let models = barOptions(v["models"]), let speeds = barOptions(v["speeds"]) else { return nil }
+      return make(.options(CompanionOptions(model: model, speed: v["speed"] as? String, models: models, speeds: speeds)))
     case "windowTargets": return J.keys(v, ["id", "op"]) ? make(.windowTargets) : nil
     case "selectWindow":
       guard J.keys(v, ["id", "op", "ticket", "target"]), let ticket = J.int(v["ticket"], 1, AgentWire.maxID)
@@ -1743,7 +1778,7 @@ enum AgentMessages {
         J.keys(item, ["app", "windowId", "more"]) && frontApp(item["app"]) && J.bool(item["more"]) != nil
           && J.int(item["windowId"], 1, Int(UInt32.max)) != nil
       }
-    case "showInput": return J.keys(v, ["id", "op", "shown"]) && J.bool(v["shown"]) != nil
+    case "showInput", "options": return J.keys(v, ["id", "op", "shown"]) && J.bool(v["shown"]) != nil
     case "recordable": return J.keys(v, ["id", "op", "on"]) && J.bool(v["on"]) != nil
     case "textWindow", "heard": return J.keys(v, ["id", "op", "visible"]) && J.bool(v["visible"]) != nil
     case "speechKey", "voicePlay", "voiceStop": return J.keys(v, ["id", "op", "ok"]) && J.bool(v["ok"]) == true
@@ -1917,6 +1952,10 @@ enum AgentMessages {
       return !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     case "speaking", "mute": return J.keys(v, ["event", "on"]) && J.bool(v["on"]) != nil
     case "textWindow": return J.keys(v, ["event", "visible"]) && J.bool(v["visible"]) != nil
+    case "choose":
+      return J.keys(v, ["event", "kind", "choice"]) && J.oneOf(AgentWire.barChoices, v["kind"]) != nil
+        && J.label(v["choice"], 100) != nil
+    case "openSettings": return J.keys(v, ["event"])
     case "mode": return J.keys(v, ["event", "mode"]) && J.oneOf(AgentWire.modes, v["mode"]) != nil
     case "permissions": return J.keys(v, ["event", "permissions"]) && permissions(v["permissions"])
     case "takeover", "idle": return J.keys(v, ["event"])
@@ -2748,6 +2787,13 @@ enum AgentRules {
     return [["event": "speechFallback", "from": cloud, "reason": reason], final]
   }
 
+  /// The local model may answer seconds late. Speech that ended before a request was typed is older
+  /// than that request, so its words must not replace it.
+  static func overtaken(spokeUntil: Double?, typedAt: Double?) -> Bool {
+    guard let spokeUntil, let typedAt else { return false }
+    return spokeUntil < typedAt
+  }
+
   static func audioEndMsAgo(spokeUntil: Double?, now: Double) -> Int? {
     guard let spokeUntil, spokeUntil.isFinite, now.isFinite else { return nil }
     let ms = max(0, ((now - spokeUntil) * 1000).rounded())
@@ -3202,7 +3248,7 @@ final class AgentVoiceCheck {
       self.finish()
     }
     input.onFinal = { [weak self, weak input] _, _, words, _ in
-      guard let self, let input, self.mic === input else { return }
+      guard let self, let input, self.mic === input, !self.cutByFailure(words) else { return }
       self.endMic()
       let result = Self.scene(words)
       if result != "missed" { self.onSignal?(VoiceCheckHearing.said(words)) }
@@ -3219,6 +3265,8 @@ final class AgentVoiceCheck {
 
   nonisolated static let heardReply = "Yes, I can hear you. Click Stop to finish."
   private var mic: LiveAgentSpeech?
+  /// The model failed and Apple's recognizer took over; no final has come since.
+  private var changedRecognizer = false
   private var promptID = 0
   private var done: (() -> Void)?
   private var speaking = false
@@ -3306,6 +3354,7 @@ final class AgentVoiceCheck {
     input.onFinal = { [weak self, weak input] number, _, words, _ in
       guard let self, let input, self.mic === input else { return }
       self.panel.endDictation(number, empty: words.isEmpty)
+      guard !self.cutByFailure(words) else { return }
       self.endMic()
       self.panel.setPartial(AgentText.line(words, max: 180))
       let answer = ReplyAdjustment.parse(words, hasReply: true).map { self.panel.adjustReply($0) } ?? Self.answer(words)
@@ -3322,9 +3371,26 @@ final class AgentVoiceCheck {
     input.start()
   }
 
+  /// The local model failed to load: this check goes on with Apple's recognizer too.
+  func chosenFailed() {
+    guard let mic else { return }
+    changedRecognizer = true
+    let again = now + VoiceCheckHearing.longest
+    listenUntil = inline == nil ? min(until, max(listenUntil, again)) : again
+    mic.chosenFailed()
+  }
+
+  /// The empty final of the utterance the failed model was hearing: nothing was heard yet, so the
+  /// check goes on listening. Only the first final after the change can be that one.
+  private func cutByFailure(_ words: String) -> Bool {
+    defer { changedRecognizer = false }
+    return changedRecognizer && words.isEmpty
+  }
+
   private func endMic() {
     let input = mic
     mic = nil
+    changedRecognizer = false
     input?.stop()
     if inline == nil { panel.voiceDisabled() }
   }
@@ -3418,6 +3484,8 @@ final class AgentController {
   private var confirmPid: pid_t?
   /// The last act's element and a hash of its value and title just before it (fix 1).
   private var actBaseline: AgentElementValue.Baseline?
+  /// When the last typed request was sent.
+  private var typedAt: Double?
   /// Why each ended utterance ended, until its final goes out.
   private var utteranceEnds: [Int: String] = [:]
   /// Apps the person brought forward, newest first: where `observe` yields to when Persi is in front.
@@ -3454,6 +3522,14 @@ final class AgentController {
   private var speechTraces: [Int: SpeechTrace] = [:]
   /// CloudSpeechTests points the link at a local server and supplies permission snapshots.
   var makeSpeechLink: (DispatchQueue) -> OpenAISpeechLink = { OpenAISpeechLink(queue: $0) }
+  /// The local speech model in this folder, nil when it is not built or not there. Tests hand in a fake.
+  var makeLocalSpeech: (String) -> LoadedSpeechBackend? = { model in
+    #if LIVE_LOCAL_SPEECH
+    return LocalSpeechBackend.installed(model) ? LocalSpeechBackend(directory: model) : nil
+    #else
+    return nil
+    #endif
+  }
   /// GPT-Live voice (1953): set at hello when the desktop chose it. Its player sounds the reply
   /// chunks; LiveVoiceTests hands in a silent output.
   private var voicePlayer: VoicePlayer?
@@ -3633,6 +3709,9 @@ final class AgentController {
       }
     }
     companion.onTyped = { [weak self] text, hasReply in self?.typed(text, hasReply: hasReply) }
+    // The bar's chip only asks: the desktop checks the id against the list it sent.
+    companion.onChoose = { [weak self] kind, id in self?.emit(["event": "choose", "kind": kind, "choice": id]) }
+    companion.onOpenSettings = { [weak self] in self?.emit(["event": "openSettings"]) }
     companion.onMode = { [weak self] chosen in self?.choose(chosen) }
     companion.onSpeaking = { [weak self] speaking in
       guard let self else { return }
@@ -3820,6 +3899,12 @@ final class AgentController {
       companion.setShowsHeard(visible)
       textWindow.setShowsRequest(visible)
       reply(id, op, ["visible": visible])
+      return
+    }
+    // Display only: the model and speed the bar's chip shows, and what its menu offers.
+    if case .options(let options) = request.body, phase != .hello {
+      companion.setOptions(options)
+      reply(id, op, ["shown": true])
       return
     }
     // Display only too: Settings may change the text window at any time; it shows in a session.
@@ -4089,7 +4174,8 @@ final class AgentController {
             && $0.height <= CGFloat(observation.map.frameHeight) * 0.4 ? $0 : nil }
           .map { observation.map.appKit($0, primaryHeight: AgentDisplays.primaryHeight) }
       }
-      guard !companion.confirming else {
+      // The bar shows one review at a time.
+      guard !companion.reviewing else {
         fail(id, "confirm", "busy")
         return
       }
@@ -4112,13 +4198,13 @@ final class AgentController {
         }
         self.reply(id, "confirm", ["answer": answer])
       }
-    case .handoff(let text, let destination):
-      guard !companion.handingOff else {
+    case .handoff(let text, let destination, let editable):
+      guard !companion.reviewing else {
         fail(id, "handoff", "busy")
         return
       }
       pending[id] = Pending(op: "handoff") { [weak self] in self?.companion.dismissHandoff() }
-      companion.handoff(text: text, destination: destination) { [weak self] answer, edited in
+      companion.handoff(text: text, destination: destination, editable: editable) { [weak self] answer, edited in
         self?.reply(id, "handoff", ["answer": answer, "text": edited])
       }
     case .say(let text, let voice, let question):
@@ -4412,20 +4498,18 @@ final class AgentController {
       LiveAgentSpeech.choose(nil)
       return nil
     }
-    #if LIVE_LOCAL_SPEECH
-    if backend == LocalSpeechBackend.name, let model, model.hasPrefix("/"), LocalSpeechBackend.installed(model) {
-      let local = LocalSpeechBackend(directory: model)
+    if backend == "parakeet-v3", let model, model.hasPrefix("/"), let local = makeLocalSpeech(model) {
       // Apple's recognizer takes over at once, also in a session already listening for this model.
       local.onFailed = { [weak self, weak local] in
         guard let local, LiveAgentSpeech.chosen === local else { return }
         LiveAgentSpeech.fallBack("model_failed")
         self?.speech.chosenFailed()
+        self?.practice?.chosenFailed()
       }
+      // It loads when a session or a voice check starts: a settings probe sends only hello.
       LiveAgentSpeech.choose(local)
-      local.prepare()
       return nil
     }
-    #endif
     let reason = backend == "parakeet-v3" && Self.localSpeechBuilt ? "model_missing" : "not_built"
     LiveAgentSpeech.choose(MissingSpeechBackend(id: backend))
     LiveAgentSpeech.fallBack(reason)
@@ -4447,10 +4531,13 @@ final class AgentController {
     capabilities += ["labels", "chords"]
     // files: `openFile` in a code editor, and a code editor's document in the observe window.
     capabilities.append("files")
-    // confirmNote: the approval card shows what the step does, or why it asks, under its title.
+    // confirmNote: the approval shows what the step does, or why it asks, under its title.
     capabilities += ["showInput", "windowTargets", "talkShortcut", "confirmNote"]
     // micStop: the talk shortcut toggles a mic that stays on, and `listen` off may say why.
     capabilities.append("micStop")
+    // inlineReview: approvals and messages show in the bar, and a message may be read-only.
+    // barOptions: the bar's model and speed chip.
+    capabilities += ["inlineReview", "barOptions"]
     // t83: drag, draw, text and path ink that can stay, window places, the drop hit test and the
     // window frame. Held keys, insert and zoom are not in this helper.
     // 1953 liveVoice: GPT-Live microphone frames, its reply player and half duplex. heard: the
@@ -4731,7 +4818,7 @@ final class AgentController {
   }
 
   /// The open utterance's audio ends now; every open utterance's final runs, then the mic turns
-  /// off with `reason`. A drain that never comes still turns it off, after the 2 s expiry.
+  /// off with `reason`. A drain that never comes still turns it off, a second after the expiry.
   private func finishThenEnd(_ reason: MicStatus) {
     turn.owe(reason)
     speech.finishOpen()
@@ -4744,7 +4831,7 @@ final class AgentController {
       }
     }
     owedStop = work
-    DispatchQueue.main.asyncAfter(deadline: .now() + 3, execute: work)
+    DispatchQueue.main.asyncAfter(deadline: .now() + LiveAgentSpeech.finalLimit + 1, execute: work)
   }
 
   private func endVoice(_ reason: MicStatus = .off) {
@@ -4921,6 +5008,7 @@ final class AgentController {
     companion.sharedAppName = selected?.name
     capture.pin(selected)
     if selected == nil { AgentAppIndex.shared.start() }
+    LiveAgentSpeech.prepareChosen()
     prepareStart(id, recipients: recipients, retries: 1)
   }
 
@@ -5823,7 +5911,9 @@ final class AgentController {
                            spokeUntil: Double?) {
     guard phase == .running, listeningEnabled else { return }
     guard LiveAgentSpeech.authorized else { checkPermissions(); return }
-    let words = AgentText.line(JarvisTerms.correct(text, final: kind == "final"), max: AgentWire.maxText)
+    let overtaken = kind == "final" && !LiveAgentSpeech.usesApple
+      && AgentRules.overtaken(spokeUntil: spokeUntil, typedAt: typedAt)
+    let words = overtaken ? "" : AgentText.line(JarvisTerms.correct(text, final: kind == "final"), max: AgentWire.maxText)
     let stamp = now
     if kind == "partial", !words.isEmpty {
       lastRequest = stamp
@@ -5845,7 +5935,7 @@ final class AgentController {
     // and an empty request keeps the last one shown.
     if !held { textWindow.setRequest(clean) }
     if kind == "partial" { companion.setPartial(words, utterance: utterance) } else {
-      companion.endDictation(utterance, empty: words.isEmpty)
+      companion.endDictation(utterance, empty: words.isEmpty && !overtaken)
       if !words.isEmpty { lastRequest = now }
       if let change { adjustReply(change, words: words) }
       if starts { newRequest() }
@@ -5931,6 +6021,7 @@ final class AgentController {
       return
     }
     newRequest()
+    typedAt = now
     textWindow.setRequest(text)
     // The keys that typed this request went to this helper's panel: no quiet interval.
     takeover.forgive()

@@ -40,6 +40,15 @@ export interface EnvironmentShellState {
   readonly error: Option.Option<string>;
 }
 
+/**
+ * A machine's threads, or projects, while its list is live; null until then. The reducer
+ * keeps both lists until one of their rows changes, so a reader of these skips the rest.
+ */
+export const liveShellThreads = (state: EnvironmentShellState) =>
+  state.status === "live" && Option.isSome(state.snapshot) ? state.snapshot.value.threads : null;
+export const liveShellProjects = (state: EnvironmentShellState) =>
+  state.status === "live" && Option.isSome(state.snapshot) ? state.snapshot.value.projects : null;
+
 const EMPTY_SHELL_STATE: EnvironmentShellState = {
   snapshot: Option.none(),
   status: "empty",
@@ -255,11 +264,17 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
       }
       // A late delta can advance the cursor but cannot clear a replay timeout.
       const unconfirmed = waiting === "replay" && Option.isSome(initial.error);
-      next = {
-        snapshot: Option.some(nextSnapshot),
-        status: unconfirmed ? "cached" : waiting ? "synchronizing" : "live",
-        error: unconfirmed ? initial.error : Option.none(),
-      };
+      const status = unconfirmed ? "cached" : waiting ? "synchronizing" : "live";
+      const error = unconfirmed ? initial.error : Option.none();
+      // An item that says nothing new must not look like a change to every reader.
+      if (
+        Option.getOrNull(next.snapshot) === nextSnapshot &&
+        next.status === status &&
+        Option.getOrNull(next.error) === Option.getOrNull(error)
+      ) {
+        continue;
+      }
+      next = { snapshot: Option.some(nextSnapshot), status, error };
     }
     if (next === initial) return;
     yield* Ref.set(awaitingCompletion, waiting);

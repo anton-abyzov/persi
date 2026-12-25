@@ -39,6 +39,7 @@ import {
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ServerConfig from "../config.ts";
 import { ensureProjectRuntimeRoot } from "../project/ProjectRuntimeRoot.ts";
+import { resolveRunFolder, type RunFolder } from "../project/ProjectRunFolder.ts";
 import {
   conversationIsNarrow,
   projectKeepsConversationsNarrow,
@@ -192,29 +193,45 @@ export const layerFromProjectStore: Layer.Layer<
               )
             : null;
         // A project with no folder runs in its app-managed folder, made now if needed;
-        // never in the home folder or wherever the server process happens to be.
-        const cwd =
+        // never in the home folder or wherever the server process happens to be. So does
+        // a project whose folder is not there now (2033): the stored path is checked on
+        // every turn and never created, so work returns to it once it is back.
+        const resolveError = (cause: unknown) =>
+          new RuntimePolicyResolveError({
+            projectId: input.thread.projectId,
+            providerInstanceId: input.modelSelection.instanceId,
+            cause,
+          });
+        const runFolder: RunFolder | null =
           localProject === null
-            ? worktreePath!
-            : localProject.workspaceRoot !== null
-              ? localProject.workspaceRoot
-              : yield* managedRuntimeRoot(localProject.projectId).pipe(
-                  Effect.mapError(
-                    (cause) =>
-                      new RuntimePolicyResolveError({
-                        projectId: input.thread.projectId,
-                        providerInstanceId: input.modelSelection.instanceId,
-                        cause,
-                      }),
+            ? null
+            : localProject.workspaceRoot === null
+              ? {
+                  cwd: yield* managedRuntimeRoot(localProject.projectId).pipe(
+                    Effect.mapError(resolveError),
                   ),
-                );
+                }
+              : Option.isNone(serverConfig)
+                ? { cwd: localProject.workspaceRoot }
+                : yield* Effect.tryPromise({
+                    try: () =>
+                      resolveRunFolder(serverConfig.value.baseDir, {
+                        id: localProject.projectId,
+                        workspaceRoot: localProject.workspaceRoot,
+                      }),
+                    catch: (cause) => resolveError(String(cause)),
+                  });
+        const cwd = runFolder === null ? worktreePath! : runFolder.cwd;
+        const missingProjectFolder = runFolder?.missingProjectFolder;
         // Every provider turn passes here, whichever entry point started it, so
         // this is where Team rules hold. Refused, never lowered silently: the
         // message says what to change and the stored mode stays as it was.
         const driver =
           instance?.driverKind ??
           teamRulesInstanceDriver(settings, input.modelSelection.instanceId);
-        const folderRules = yield* teamRulesForFolder(cwd);
+        // The project's own folder even while it is missing: the app folder has no
+        // remotes, and reading it would drop the project's rules and the machine's zones.
+        const folderRules = yield* teamRulesForFolder(missingProjectFolder?.path ?? cwd);
         const teamRulesRefusal =
           teamRulesTurnRefusal(folderRules, {
             runtimeMode: input.thread.runtimeMode,
@@ -357,6 +374,26 @@ export const layerFromProjectStore: Layer.Layer<
                     }),
                 ),
               );
+        // Never a missing project folder: a write there would create it. A thread in its
+        // own worktree is checked here, since only project-folder threads were above.
+        const narrowProjectRoot = coordinatorProject?.workspaceRoot ?? null;
+        const narrowWritableRoot =
+          !narrow || narrowProjectRoot === null || missingProjectFolder !== undefined
+            ? cwd
+            : localProject === null && Option.isSome(serverConfig) && coordinatorProject
+              ? // The assistant's app folder, never the bound checkout: a missing project
+                // folder must not widen the boundary to a repository (1687 AC-05).
+                yield* Effect.tryPromise({
+                  try: () =>
+                    resolveRunFolder(serverConfig.value.baseDir, {
+                      id: coordinatorProject.projectId,
+                      workspaceRoot: narrowProjectRoot,
+                    }),
+                  catch: (cause) => resolveError(String(cause)),
+                }).pipe(
+                  Effect.map((folder) => folder.missingProjectFolder?.runFolder ?? narrowProjectRoot),
+                )
+              : narrowProjectRoot;
         return ProviderAdapterV2RuntimePolicy.make({
           ...(repositoryGitHub === undefined ? {} : { repositoryGitHub }),
           runtimeMode: providerRuntimeMode(input.thread.runtimeMode, supportedRuntimeModes),
@@ -393,8 +430,14 @@ export const layerFromProjectStore: Layer.Layer<
           // The boundary is the assistant's own folder even when the thread
           // carries another checkout, so a bound worktree never widens it.
           ...(narrow
-            ? { noShell: { writableRoot: coordinatorProject?.workspaceRoot ?? cwd } }
+            ? {
+                noShell: {
+                  // Never the missing path: writes there would create it.
+                  writableRoot: narrowWritableRoot,
+                },
+              }
             : {}),
+          ...(missingProjectFolder === undefined ? {} : { missingProjectFolder }),
         });
       }),
     });

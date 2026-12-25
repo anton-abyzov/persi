@@ -35,6 +35,18 @@ interface ConnectAccount {
     /** Opens the hosted sign-in. Throws when it fails or is cancelled. */
     suspend fun signIn()
 
+    /** Signs in with one provider (`google`, `github`); accounts with one way in ignore it. */
+    suspend fun signIn(provider: String) = signIn()
+
+    /** The signed-in person's name, when the account has one. */
+    fun displayName(): String? = null
+
+    /**
+     * Asks the account service whether the session is really over, after the relay refused it.
+     * True only when it is; it then forgets the session. A failure to ask keeps the session.
+     */
+    suspend fun confirmSessionEnded(): Boolean = !isSignedIn()
+
     suspend fun signOut()
 
     /** A relay JWT for the current session; null when signed out. */
@@ -58,7 +70,12 @@ class ConnectRuntime(
     internal val subjects: ConnectSubjectStore = InMemoryConnectSubjectStore(),
     /** Runs after every sign-out, e.g. to clear the account's notifications. */
     private val onSignedOut: () -> Unit = {},
+    /** Why the last session ended, kept across launches. */
+    flags: ConnectFlagStore = InMemoryConnectFlagStore(),
 ) {
+    /** A removal, a refused session and when each computer was last checked (`LiveConnectSession.kt`). */
+    val session = ConnectSessionState(flags)
+
     internal fun signedOut() = runCatching { onSignedOut() }
     val relay = RelayClient(config, { account.sessionToken(it) }, keys, transport, deviceId = deviceId)
     val authorizer = ConnectAuthorizer(relay, credentials, http, deviceId, clientLabel)
@@ -81,9 +98,10 @@ class ConnectRuntime(
 }
 
 /** Signs in to Connect, then lists the account's machines and connects to them. */
-suspend fun LiveEngine.connectSignIn() {
+suspend fun LiveEngine.connectSignIn(provider: String? = null) {
     val runtime = connect ?: throw SyncError.SendBlocked("Persi remote access is not set up in this build.")
-    runtime.account.signIn()
+    if (provider == null) runtime.account.signIn() else runtime.account.signIn(provider)
+    runtime.noteSignedIn()
     // Reading the account touches encrypted storage: never on the caller's (main) thread.
     withContext(Dispatchers.IO) {
         runtime.refreshSignedIn()
@@ -101,6 +119,7 @@ suspend fun LiveEngine.connectSignIn() {
 suspend fun LiveEngine.connectSignOut() {
     val runtime = connect ?: return
     var connectOnly = emptyList<String>()
+    runtime.noteSigningOut()
     val directRecords = try {
         // Stops notifications to this phone while the session can still say so, after any
         // refresh still applying its results; none applies after this.
@@ -151,6 +170,7 @@ suspend fun LiveEngine.refreshConnect(throwing: Boolean = false) {
         withContext(engineDispatcher) { publish() }
         return
     }
+    runtime.session.flags.wasSignedIn = true
     val generation = runtime.push.generation
     val environments = try {
         runtime.relay.environments()
@@ -161,10 +181,13 @@ suspend fun LiveEngine.refreshConnect(throwing: Boolean = false) {
         if (e is ConnectError.SignedOut || (e is TransportException.Connect && e.error is ConnectError.SignedOut)) runtime.refreshSignedIn()
         // Removed on another phone, or the session was revoked: finish signing out here.
         connectHandleRemoval(e)
+        // Refused though the account may still hold the session: ask it before signing out.
+        if (isSessionRefused(e)) connectSessionRejected()
         if (!runtime.isSignedIn()) connectFinishEndedSession()
         if (throwing) throw SyncError.wrap(e)
         return
     }
+    runtime.session.setNotice(null)
     // A sign-out or account deletion since the list was asked for: its machines stay gone.
     runtime.push.applyLock.withLock {
         if (generation != runtime.push.generation || runtime.push.signingOut || !runtime.account.isSignedIn()) return
@@ -178,6 +201,8 @@ suspend fun LiveEngine.refreshConnect(throwing: Boolean = false) {
     }
     // Listed in "Your phones" and, with a token, notified.
     connectRegisterThisPhone()
+    // Offline rows say when the relay last checked; a computer it sees online connects now.
+    refreshConnectStatuses(environments.map { it.environmentId })
 }
 
 /**
@@ -186,8 +211,21 @@ suspend fun LiveEngine.refreshConnect(throwing: Boolean = false) {
  */
 internal suspend fun LiveEngine.connectFinishEndedSession() {
     val runtime = connect ?: return
-    if (runtime.push.signingOut || (runtime.push.userId == null && runtime.subjects.read() == null)) return
+    if (runtime.push.signingOut) return
+    // Asked before the sign-out drops this phone's key. Unanswered: finish on a later refresh.
+    // One check at a time: a refresh overlapping one still waiting for the relay waits for its
+    // answer, rather than reading the cleared flag as "nothing to ask" and signing out without one.
+    val removed = runtime.session.endedCheck.withLock { connectSessionEnded() } ?: return
+    // One step under the lock, so two refreshes that both see the session end sign out once.
+    val claimed = runtime.push.applyLock.withLock {
+        if (runtime.push.signingOut || (runtime.push.userId == null && runtime.subjects.read() == null)) return@withLock false
+        runtime.push.signingOut = true
+        true
+    }
+    if (!claimed) return
     syncLog.log(Level.INFO, "The Connect session ended; signing out")
+    // The relay refuses a removed phone's unregistration; it already dropped it.
+    if (removed) connectForgetRegistration()
     connectSignOut()
 }
 

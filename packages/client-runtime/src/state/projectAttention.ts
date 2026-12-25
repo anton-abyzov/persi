@@ -421,6 +421,50 @@ export interface ProjectAttention {
   readonly staleCount: number;
   readonly label: string;
 }
+type RemoteWorkers = AttentionMember["remoteWorkers"];
+const sameRemoteWorkers = (left: RemoteWorkers, right: RemoteWorkers) =>
+  left === right ||
+  (left !== undefined &&
+    right !== undefined &&
+    left.length === right.length &&
+    left.every((worker, index) => {
+      const other = right[index]!;
+      return (
+        worker.environmentId === other.environmentId &&
+        worker.remoteThreadId === other.remoteThreadId &&
+        worker.state === other.state &&
+        // The follower's status says when a worker waits on the person (1863).
+        worker.lastStatus === other.lastStatus &&
+        worker.title === other.title &&
+        worker.reachable === other.reachable &&
+        worker.machineLabel === other.machineLabel
+      );
+    }));
+
+/** Whether two readings say the same about every member, so the earlier one can stand. */
+export function sameAttentionMembers(
+  left: readonly AttentionMember[],
+  right: readonly AttentionMember[],
+): boolean {
+  return (
+    left === right ||
+    (left.length === right.length &&
+      left.every((member, index) => {
+        const other = right[index]!;
+        return (
+          member === other ||
+          (member.environmentId === other.environmentId &&
+            member.projectId === other.projectId &&
+            member.coordinatorThreadId === other.coordinatorThreadId &&
+            member.freshness === other.freshness &&
+            member.includeUserRoots === other.includeUserRoots &&
+            member.remoteWorkersComplete === other.remoteWorkersComplete &&
+            sameRemoteWorkers(member.remoteWorkers, other.remoteWorkers))
+        );
+      }))
+  );
+}
+
 /** The strings one thread is looked up by. A shell object never changes, so they are made once. */
 interface AttentionThreadKeys {
   readonly identity: string;
@@ -428,10 +472,10 @@ interface AttentionThreadKeys {
   readonly environmentThread: string;
   readonly parent: string | null;
 }
-const memberKey = (environmentId: string, projectId: string) =>
+export const attentionMemberKey = (environmentId: string, projectId: string) =>
   `${environmentId}\u0000${projectId}`;
 const threadKeys = new WeakMap<EnvironmentThreadShell, AttentionThreadKeys>();
-function keysOf(thread: EnvironmentThreadShell): AttentionThreadKeys {
+export function attentionKeysOf(thread: EnvironmentThreadShell): AttentionThreadKeys {
   let keys = threadKeys.get(thread);
   if (keys === undefined) {
     const parentId = attentionLeadThreadId(thread);
@@ -441,7 +485,7 @@ function keysOf(thread: EnvironmentThreadShell): AttentionThreadKeys {
         projectId: thread.projectId,
         threadId: thread.id,
       }),
-      member: memberKey(thread.environmentId, thread.projectId),
+      member: attentionMemberKey(thread.environmentId, thread.projectId),
       environmentThread: `${thread.environmentId}\u0000${thread.id}`,
       parent: parentId ? `${thread.environmentId}\u0000${parentId}` : null,
     };
@@ -479,7 +523,7 @@ function indexThreads(threads: readonly EnvironmentThreadShell[]): AttentionThre
   }
   const byKey = new Map<string, EnvironmentThreadShell>();
   for (const t of threads) {
-    byKey.set(keysOf(t).identity, t);
+    byKey.set(attentionKeysOf(t).identity, t);
   }
   const activeThreads: EnvironmentThreadShell[] = [];
   const uniqueByEnvironmentThread = new Map<string, EnvironmentThreadShell | null>();
@@ -487,7 +531,7 @@ function indexThreads(threads: readonly EnvironmentThreadShell[]): AttentionThre
     if (thread.archivedAt == null && thread.deletedAt == null) {
       activeThreads.push(thread);
     }
-    const key = keysOf(thread).environmentThread;
+    const key = attentionKeysOf(thread).environmentThread;
     if (uniqueByEnvironmentThread.has(key)) {
       uniqueByEnvironmentThread.set(key, null);
     } else {
@@ -526,8 +570,10 @@ export function aggregateProjectAttention(input: {
    */
   readonly nowMs?: number | undefined;
 }): ProjectAttention {
-  const members = new Map(input.members.map((m) => [memberKey(m.environmentId, m.projectId), m]));
-  const keyOf = (t: EnvironmentThreadShell) => keysOf(t).identity;
+  const members = new Map(
+    input.members.map((m) => [attentionMemberKey(m.environmentId, m.projectId), m]),
+  );
+  const keyOf = (t: EnvironmentThreadShell) => attentionKeysOf(t).identity;
   const { activeThreads, uniqueByEnvironmentThread } = indexThreads(input.threads);
   const roots = new Map<
     string,
@@ -543,7 +589,7 @@ export function aggregateProjectAttention(input: {
     }
   >();
   for (const thread of input.roots) {
-    const member = members.get(keysOf(thread).member);
+    const member = members.get(attentionKeysOf(thread).member);
     if (!member || thread.archivedAt != null || thread.deletedAt != null) continue;
     const key = keyOf(thread);
     roots.set(key, {
@@ -563,7 +609,7 @@ export function aggregateProjectAttention(input: {
   const staleRoots = new Set<string>();
   const representedThreads = new Set<string>();
   for (const thread of activeThreads) {
-    const initialMember = members.get(keysOf(thread).member);
+    const initialMember = members.get(attentionKeysOf(thread).member);
     let current = thread;
     let visited: Set<string> | undefined;
     let root = roots.get(keyOf(current));
@@ -583,7 +629,7 @@ export function aggregateProjectAttention(input: {
         break;
       }
       visited.add(key);
-      const parentKey = keysOf(current).parent;
+      const parentKey = attentionKeysOf(current).parent;
       const parent = parentKey
         ? (uniqueByEnvironmentThread.get(parentKey) ?? undefined)
         : undefined;
@@ -600,9 +646,9 @@ export function aggregateProjectAttention(input: {
     }
     if (!root || (!roots.has(keyOf(thread)) && thread.lineage?.relationshipToParent !== "subagent"))
       continue;
-    representedThreads.add(keysOf(thread).environmentThread);
-    const member = members.get(keysOf(root.thread).member)!;
-    const leadKey = keysOf(thread).parent;
+    representedThreads.add(attentionKeysOf(thread).environmentThread);
+    const member = members.get(attentionKeysOf(root.thread).member)!;
+    const leadKey = attentionKeysOf(thread).parent;
     const lead = leadKey ? (uniqueByEnvironmentThread.get(leadKey) ?? undefined) : undefined;
     const question = subagentQuestionWait(thread, lead, member.coordinatorThreadId);
     const observation = inheritRootSettlement(

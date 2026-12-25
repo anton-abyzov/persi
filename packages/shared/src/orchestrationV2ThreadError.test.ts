@@ -243,4 +243,20 @@ describe("providerFailureDisplayTitle", () => {
       ).toBe("Thread folder is missing");
     }
   });
+
+  it("names the project folder when that is the folder that is gone", () => {
+    const failure = { class: "validation_error", code: "workspace_missing" } as const;
+    const stored =
+      "This thread's workspace folder no longer exists or is not a directory: /projects/release-notes.";
+    expect(providerFailureDisplayTitle({ ...failure, message: stored, projectFolder: true })).toBe(
+      "Project folder is missing",
+    );
+    expect(
+      providerFailureDisplayTitle({
+        ...failure,
+        message:
+          'Project folder /projects/release-notes is a link to /Volumes/Example Drive/release-notes, and the drive "Example Drive" is not connected.',
+      }),
+    ).toBe("Project folder is missing");
+  });
 });

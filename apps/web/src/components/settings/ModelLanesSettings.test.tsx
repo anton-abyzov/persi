@@ -30,7 +30,7 @@ vi.mock("../../state/environments", () => ({
   usePrimaryEnvironment: () => ({ environmentId: "mac" }),
   usePrimaryEnvironmentId: () => null,
 }));
-vi.mock("../../state/server", () => ({ EMPTY_SERVER_PROVIDERS: [] }));
+vi.mock("../../state/server", () => ({ EMPTY_SERVER_PROVIDERS: [], serverEnvironment: {} }));
 vi.mock("./SettingsScopeContext", () => ({
   useSettingsScope: () => ({
     scope: { kind: "project", environmentIds: ["mac"] },

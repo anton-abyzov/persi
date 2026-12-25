@@ -186,7 +186,8 @@ class CommandEncodeTest {
     }
 
     @Test fun methodNames() {
-        assertEquals(22, RpcMethod.entries.size)
+        assertEquals(23, RpcMethod.entries.size)
+        assertTrue(RpcMethod.OrchestrationSearchThreads.tag == "orchestration.searchThreads" && !RpcMethod.OrchestrationSearchThreads.isStream)
         assertTrue(RpcMethod.SubscribeDeviceState.tag == "subscribeDeviceState" && RpcMethod.SubscribeDeviceState.isStream)
         assertEquals("orchestration.subscribeShell", RpcMethod.SubscribeShell.tag)
         assertEquals("projects.mutate", RpcMethod.ProjectsMutate.tag)
@@ -217,5 +218,19 @@ class CommandEncodeTest {
             encodeToJSON(ThreadMetadataUpdateCommand("c", "t", branch = Nullable.Null)),
         )
         assertFalse(ServerSettingsPatch(defaultModelSelection = Nullable.Null).isEmpty)
+    }
+}
+
+class SpokenSendEncodeTest {
+    /** A typed send leaves `spoken` out, so an older machine sees exactly the payload it knows. */
+    @Test fun spokenIsSentOnlyWhenSet() {
+        val typed = encodeToJSON(CoordinatorSendInput(projectId = "p", commandId = "c", prompt = "Ship it"))
+        assertEquals(obj("projectId" to JsonPrimitive("p"), "commandId" to JsonPrimitive("c"), "prompt" to JsonPrimitive("Ship it")), typed)
+
+        val spoken = encodeToJSON(
+            CoordinatorSendInput(projectId = "p", commandId = "c", prompt = "Ship it", spoken = SpokenOrigin("phone", "en", SpokenOrigin.Reply.Short)),
+        )
+        assertEquals(obj("surface" to JsonPrimitive("phone"), "locale" to JsonPrimitive("en"), "reply" to JsonPrimitive("short")), spoken["spoken"])
+        assertEquals(JsonPrimitive("full"), encodeToJSON(SpokenOrigin("watch", reply = SpokenOrigin.Reply.Full))["reply"])
     }
 }

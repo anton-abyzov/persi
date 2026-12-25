@@ -340,6 +340,8 @@ export const ACTION_CHORD_KEYS: Readonly<Record<string, ReadonlyArray<string>>> 
   next_window: ["MetaLeft", "Backquote"],
   previous_window: ["MetaLeft", "ShiftLeft", "Backquote"],
   app_windows: ["ControlLeft", "ArrowDown"],
+  space_left: ["ControlLeft", "ArrowLeft"],
+  space_right: ["ControlLeft", "ArrowRight"],
 };
 
 /** The key a `text` event is posted on: the helper posts its characters on virtual key 0 (`postText`). */
@@ -588,7 +590,11 @@ export type ScreenControlStart =
    * `exited`, on a failure after the process was spawned (1519 security review round 3): settles
    * once that process really exited. Until then it is waited on like any other helper's exit.
    */
-  | { readonly kind: "unavailable"; readonly exited?: Promise<void> };
+  | {
+      readonly kind: "unavailable";
+      readonly why?: "live_control_busy";
+      readonly exited?: Promise<void>;
+    };
 
 /** Every `UnlockReason`, so a helper's reason is read only when this app knows it. */
 const UNLOCK_REASONS = {

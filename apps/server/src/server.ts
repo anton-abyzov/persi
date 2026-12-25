@@ -226,6 +226,7 @@ import * as WebhookRoute from "./scheduledTasks/webhookRoute.ts";
 import * as FolderTransferRoute from "./fleet/folderTransferRoute.ts";
 import * as FleetTargets from "./fleet/FleetTargets.ts";
 import * as MachineDefaultName from "./fleet/MachineDefaultName.ts";
+import * as MachineIdentitySeed from "./fleet/MachineIdentitySeed.ts";
 import * as ClaudeOwnerSync from "./fleet/ClaudeOwnerSync.ts";
 import * as MachineNicknameSync from "./fleet/MachineNicknameSync.ts";
 import * as SharedModelSetupSync from "./fleet/SharedModelSetupSync.ts";
@@ -880,6 +881,8 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   ),
   // A machine nobody named yet takes the chip in its computer name ("M5").
   MachineDefaultName.layer.pipe(Layer.provide(FleetTargets.layer)),
+  // A new account on this computer takes its name, color and icon from the one it was added from.
+  MachineIdentitySeed.layer,
   // Asks Studio Connect to deliver webhooks it held while this environment was offline.
   HeldHooksWaker.layer,
   InactiveThreadArchive.layerStart.pipe(
@@ -917,7 +920,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   Layer.effectDiscard(LaunchedWorkerWake.start),
   // Tells a thread when its command was ended for passing the agent memory limit,
   // and stops programs that idle or finished threads left running.
-  Layer.effectDiscard(AgentProcessWatchers.start),
+  Layer.effectDiscard(AgentProcessWatchers.start).pipe(Layer.provide(ProjectionStoreV2.layer)),
   // Starts the background checks of whether iOS Simulators and Xcode builds run here, which machines report to each other.
   Layer.effectDiscard(
     Effect.map(HostProcessPlatform, (platform) => {

@@ -22,6 +22,7 @@ import * as DiskSpaceMonitor from "../../observability/DiskSpaceMonitor.ts";
 import * as ProjectStore from "../../orchestration-v2/ProjectStore.ts";
 import * as OrchestrationEventStore from "../../persistence/OrchestrationEventStore.ts";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
+import { layerPrivateHome } from "../../workspace/privateHome.testkit.ts";
 import { openKnowledgeIndex, PENDING_REVISION } from "./knowledgeIndex.ts";
 import * as ProjectKnowledge from "./ProjectKnowledge.ts";
 
@@ -35,6 +36,7 @@ const stack = <A>(prefix: string, extra: Layer.Layer<A> = Layer.empty as Layer.L
     ),
     Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix })),
     Layer.provide(extra),
+    Layer.provideMerge(layerPrivateHome),
     Layer.provide(NodeServices.layer),
   );
 

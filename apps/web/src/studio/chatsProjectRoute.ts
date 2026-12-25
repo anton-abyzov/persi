@@ -7,7 +7,7 @@ import { chatsProjectRoute, type ChatsProjectRoute } from "./chatsProjectRoute.l
 /** Whether `/projects/$projectKey` names a "No project" folder; the route then leaves for Overview. */
 export function useChatsProjectRoute(projectKey: string): ChatsProjectRoute {
   const groups = useSettingsProjectGroups();
-  const configs = useServerConfigs();
+  const configs = useServerConfigs({ providers: false });
   return chatsProjectRoute({
     group: findProjectGroup(groups, projectKey),
     scratchRootFor: (environmentId) => {

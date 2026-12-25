@@ -38,6 +38,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
@@ -98,6 +99,27 @@ class ViewModelTest {
         assertNull(vm.ui.value.error)
     }
 
+    /**
+     * As the iPhone router's `sendsInFlight`: a send is counted by the app, not the screen, so it
+     * still holds a Persi seat while another screen covers its chat, until a moment after it went out.
+     */
+    @Test fun aSendIsCountedByTheAppUntilAMomentAfterItWentOut() = runTest(dispatcher) {
+        val model = fixtureModel()
+        val sends = com.specwithcode.android.app.SendsInFlight()
+        val target = ChatTarget.Thread(release)
+        val vm = make(ChatViewModel::class) { ChatViewModel(model, target, sendsInFlight = sends) }
+        advanceUntilIdle()
+        vm.setDraft("Ship it")
+        advanceUntilIdle()
+        vm.send()
+        dispatcher.scheduler.runCurrent()
+        assertEquals(1, sends.state.value[target])
+        advanceTimeBy(com.specwithcode.sync.PersiRouting.SEND_SETTLE_MILLIS / 2)
+        assertEquals(1, sends.state.value[target], "the send still holds while its reply can start")
+        advanceUntilIdle()
+        assertNull(sends.state.value[target])
+    }
+
     @Test fun approvingResolvesTheCard() = runTest(dispatcher) {
         val model = fixtureModel()
         val vm = make(ChatViewModel::class) { ChatViewModel(model, ChatTarget.Thread(release)) }
@@ -117,8 +139,9 @@ class ViewModelTest {
         val vm = make(ChatViewModel::class) { ChatViewModel(model, ChatTarget.Thread(release)) }
         advanceUntilIdle()
         assertTrue(vm.ui.value.showsStop)
-        assertTrue(vm.ui.value.canStop)
         vm.setDraft("Also update the changelog")
+        advanceUntilIdle()
+        assertFalse(vm.ui.value.showsStop, "Typing turns Stop back into Send, which queues")
         vm.send()
         advanceUntilIdle()
         val queued = vm.ui.value.chat.rows.last { it.kind is Kind.User }.kind as Kind.User
@@ -138,7 +161,10 @@ class ViewModelTest {
         advanceUntilIdle()
         assertNotNull(vm.ui.value.chat.sendBlockedReason)
         assertFalse(vm.ui.value.canSend)
-        assertEquals(vm.ui.value.chat.sendBlockedReason, vm.ui.value.notice)
+        assertFalse(vm.ui.value.canAttach)
+        // Typing stays on: the draft is kept and the reason shows above the field.
+        assertEquals("hello", vm.ui.value.draft)
+        assertNotNull(vm.ui.value.composerLine)
     }
 
     @Test fun pairingBuildsTheManualLink() = runTest(dispatcher) {

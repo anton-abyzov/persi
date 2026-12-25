@@ -11,6 +11,7 @@
  * and in this browser's copy.
  */
 import { useAtomValue } from "@effect/atom-react";
+import type { Atom } from "effect/reactivity";
 import { EMPTY_SIDEBAR_PROJECT_ORDER, SidebarProjectOrder } from "@specweave-studio/contracts";
 import * as Schema from "effect/Schema";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -68,11 +69,14 @@ export function effectiveProjectOrder(
 type OrderMember = Parameters<typeof deriveUnlinkedProjectKey>[0];
 const NO_GROUPS: ReadonlyArray<LinkedOrderGroup<OrderMember>> = [];
 
+const savedOrder = (
+  config: Atom.Type<typeof primaryServerConfigAtom>,
+): SidebarProjectOrder | null => config?.settings?.sidebarProjectOrder ?? null;
+
 export function useSidebarProjectOrder(
   groups: ReadonlyArray<LinkedOrderGroup<OrderMember>> = NO_GROUPS,
 ): readonly [SidebarProjectOrder, (next: SidebarProjectOrder) => void] {
-  const hostOrder: SidebarProjectOrder | null =
-    useAtomValue(primaryServerConfigAtom)?.settings?.sidebarProjectOrder ?? null;
+  const hostOrder: SidebarProjectOrder | null = useAtomValue(primaryServerConfigAtom, savedOrder);
   const updatePrimarySettings = useUpdatePrimarySettings();
   const [localOrder, setLocalOrder] = useLocalStorage(
     LOCAL_ORDER_KEY,

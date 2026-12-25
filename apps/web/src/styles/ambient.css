@@ -2,10 +2,12 @@
    controls, the resize rail and machine identity stripes in their own layers. */
 @media (min-width: 48rem) and (not (forced-colors: active)) and (not (prefers-contrast: more)) and (not (prefers-reduced-transparency: reduce)) {
   @supports (background: color-mix(in srgb, white, transparent)) {
-    html[data-ambient-glow]:not([data-quick-ask="true"]):is(
+    /* SidebarInset sets data-app-pane. With `:has()` here instead, the browser restyles
+       the whole window whenever an element is added or removed anywhere in it. */
+    html[data-ambient-glow][data-app-pane]:not([data-quick-ask="true"]):is(
         :not([data-theme-id]),
         [data-theme-id=""]
-      ):has([data-slot="sidebar-inset"]) {
+      ) {
       --ambient-strength: 55%;
       --ambient-paper: color-mix(in srgb, var(--background) 92%, var(--primary-foreground));
       --ambient-rail: color-mix(in srgb, var(--sidebar) 90%, var(--primary-foreground));

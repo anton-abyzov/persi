@@ -49,6 +49,26 @@ import * as WorkspaceSensitivePaths from "./WorkspaceSensitivePaths.ts";
 type SnapshotReadMode = "snapshot-html" | "snapshot-image";
 const PROJECT_READ_FILE_MAX_BYTES = 1024 * 1024;
 
+/** Why a save into a workspace whose folder is not there is refused. */
+export class MissingWorkspaceFolderError extends Error {
+  constructor(cwd: string) {
+    super(
+      `The project folder ${cwd} is missing, so nothing was saved. Reconnect or relink the project folder, then save again.`,
+    );
+    this.name = "MissingWorkspaceFolderError";
+  }
+}
+
+/** The refusal's own words when a save failed because the project folder is missing. */
+export const missingWorkspaceFolderRefusalOf = (error: unknown): string | null => {
+  for (let current = error, depth = 0; depth < 4; depth += 1) {
+    if (current instanceof MissingWorkspaceFolderError) return current.message;
+    if (typeof current !== "object" || current === null || !("cause" in current)) return null;
+    current = (current as { readonly cause: unknown }).cause;
+  }
+  return null;
+};
+
 export class WorkspaceFileSystemOperationError extends Schema.TaggedError<WorkspaceFileSystemOperationError>()(
   "WorkspaceFileSystemOperationError",
   {
@@ -72,6 +92,7 @@ export class WorkspaceFileSystemOperationError extends Schema.TaggedError<Worksp
   },
 ) {
   override get message(): string {
+    if (this.cause instanceof MissingWorkspaceFolderError) return this.cause.message;
     return `Workspace file operation '${this.operation}' failed at '${this.operationPath}' for resolved path '${this.resolvedPath}' (requested as '${this.relativePath}' in '${this.workspaceRoot}').`;
   }
 }
@@ -160,6 +181,10 @@ const isMissingPathError = (error: unknown) => {
   const code = (error as NodeJS.ErrnoException | null)?.code;
   return code === "ENOENT" || code === "ENOTDIR";
 };
+
+/** A folder that cannot be read is not missing: the write then names the real cause. */
+const workspaceFolderIsMissing = (cwd: string): Promise<boolean> =>
+  NodeFSP.stat(cwd).then((stats) => !stats.isDirectory(), isMissingPathError);
 
 /**
  * Where a write to `target` would really land: follows a symlinked file (dangling
@@ -753,6 +778,18 @@ export const make = Effect.gen(function* () {
       ))
     ) {
       return yield* sensitivePathError(input, target.absolutePath, "write-file");
+    }
+    // Saving makes missing folders on the way, and never the project folder itself: an
+    // empty one there would hide a returning drive or shadow the repository.
+    if (yield* Effect.promise(() => workspaceFolderIsMissing(input.cwd))) {
+      return yield* new WorkspaceFileSystemOperationError({
+        workspaceRoot: input.cwd,
+        relativePath: input.relativePath,
+        resolvedPath: target.absolutePath,
+        operationPath: input.cwd,
+        operation: "make-directory",
+        cause: new MissingWorkspaceFolderError(input.cwd),
+      });
     }
     // The caller holds one file open (a live session): a link on the way that was pointed at
     // another file since is caught here, on the destination this write goes to.

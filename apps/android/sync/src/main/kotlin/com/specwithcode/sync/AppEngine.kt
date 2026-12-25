@@ -75,6 +75,24 @@ interface AppEngine {
 
     suspend fun setupAide(): ProjectRef
 
+    /**
+     * Chooses the machine a linked Persi ([link] is its `logicalProject.id`) opens on from this
+     * phone, kept across launches; null goes back to automatic. An offline seat can be chosen:
+     * Persi answers from another machine until it is back (1989).
+     */
+    fun chooseAideSeat(seat: ProjectRef?, link: String) {}
+
+    /** Continuations whose answer may have been lost, by snapshot; the live engine keeps them on the phone. */
+    val personalContinuationRequests: PersonalContinuationRequests get() = sharedContinuationRequests
+
+    /** What continuing a linked Persi's conversation on another machine would copy (1872). */
+    suspend fun previewPersonalContinuation(route: PersonalContinuationRoute): PersonalContinuationPreview =
+        throw SyncError.SendBlocked(PersonalContinuation.UPDATE_BOTH)
+
+    /** Copies the conversation into a new topic on the route's destination, under [requestId]. */
+    suspend fun sendPersonalContinuation(route: PersonalContinuationRoute, preview: PersonalContinuationPreview, requestId: String): PersonalContinuationReceipt =
+        throw SyncError.SendBlocked(PersonalContinuation.UPDATE_BOTH)
+
     suspend fun loadProjectSettings(project: ProjectRef): ProjectSettingsDraft
 
     suspend fun saveProjectSettings(draft: ProjectSettingsDraft, project: ProjectRef)
@@ -177,7 +195,77 @@ interface AppEngine {
      */
     fun setPushToken(token: String?) {}
 
+    /**
+     * Sends words from an utterance with its own id (a voice or notification reply). The machine's
+     * command and message ids come from [utteranceId], so the same utterance delivered twice runs
+     * once. [spoken] marks words said aloud: a coordinator on a machine that knows spoken sends
+     * gets them alone with where they were said; anything else gets the written voice note.
+     */
+    suspend fun send(text: String, utteranceId: String?, spoken: SpokenSend?, target: ChatTarget) {
+        send(spoken?.written(text.trim()) ?: text, target = target)
+    }
+
+    /** Answers a question card by question id, on the thread that asked. */
+    suspend fun answerQuestions(answers: Map<String, com.specwithcode.wire.UserInputAnswer>, requestId: String, target: ChatTarget): Unit =
+        throw SyncError.SendBlocked("Answer this question in the message box.")
+
+    /**
+     * Threads whose own messages match [text], from every online machine (`orchestration.searchThreads`).
+     * Each match names only the threads of the machine that answered; a machine without the
+     * method adds nothing. Fewer than two characters finds nothing.
+     */
+    suspend fun searchThreadContent(text: String): List<ThreadContentMatch> = emptyList()
+
+    /** Sends a recorded voice or video memo for the machine to answer; [consent] must be given (1810). */
+    suspend fun analyzeRecording(data: ByteArray, mime: String, target: ChatTarget, consent: Boolean): RecordingAnalysis =
+        throw SyncError.SendBlocked("Recorded memos can't be sent from this connection.")
+
+    // Voice (1690, 1886). Each call names the computer it goes to: the voice machine
+    // ([VoiceMachinePicker]) or the seat that received the question ([EnginePersiLink]).
+
+    /** `voice.status` on one computer: what it can do for this phone's voice now. */
+    suspend fun voiceStatus(environmentId: String): VoiceStatusAnswer = VoiceStatusAnswer.None
+
+    /**
+     * The computer's ElevenLabs reading of [text] as MP3 (`voice.synthesize`), or null when it
+     * reads replies in no voice of its own ([ComputerVoice.uses]). Throws when a call fails;
+     * [ComputerVoiceSpeaker] then reads the reply in the system voice.
+     */
+    suspend fun synthesizeReply(text: String, environmentId: String): ByteArray? = null
+
+    /** The voice calls on one computer, for a GPT-Live turn relayed through it; null where there are none (sample data). */
+    fun voiceRpc(environmentId: String): VoiceRpc? = null
+
+    /** One utterance to the computer's ElevenLabs Scribe (`voice.transcribe`): the words it heard. */
+    suspend fun transcribe(request: com.specwithcode.wire.VoiceTranscribeRequest, environmentId: String): String? = null
+
+    /** The computer's reply voice (`ServerSettings.voice`). */
+    suspend fun loadReplyVoice(machineId: String): com.specwithcode.wire.ReplyVoiceSettings =
+        throw SyncError.SendBlocked(ReplyVoiceText.readFailed(""))
+
+    /** Saves one reply-voice field on the computer and returns what it saved. */
+    suspend fun saveReplyVoice(edit: com.specwithcode.wire.ReplyVoiceEdit, machineId: String): com.specwithcode.wire.ReplyVoiceSettings =
+        throw SyncError.SendBlocked(ReplyVoiceText.updateFailed(""))
+
+    /**
+     * Reads the machine's model catalog again, then the project's settings, keeping nothing
+     * stale: an explicit refresh recovers from an empty catalog at startup.
+     */
+    suspend fun reloadCoordinatorSettings(project: ProjectRef): ProjectSettingsDraft = loadProjectSettings(project)
+
+    /** The thread a chat shows: the thread itself, or the project's coordinator thread. */
+    fun shownThread(target: ChatTarget): ThreadRef? = when (target) {
+        is ChatTarget.Thread -> target.thread
+        is ChatTarget.Project -> ThreadRef(target.environmentId, com.specwithcode.wire.ProjectShell.defaultCoordinatorThreadId(target.project.projectId))
+        is ChatTarget.Aide -> ThreadRef(target.environmentId, com.specwithcode.wire.ProjectShell.defaultCoordinatorThreadId(target.project.projectId))
+    }
+
+    /** Saves only the coordinator's model and options, with the draft's revision. */
+    suspend fun saveCoordinatorModel(draft: ProjectSettingsDraft, project: ProjectRef) = saveProjectSettings(draft, project)
+
     // Not ported yet from iOS (each keeps its iOS name so the port is a fill-in):
     // archivedThreadLinkMachines, connectSignIn / connectSignOut / connectPhones and the rest of
     // Persi.
 }
+
+private val sharedContinuationRequests = PersonalContinuationRequests()

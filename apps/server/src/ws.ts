@@ -44,6 +44,7 @@ import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
 import { withReadSnapshot } from "@specweave-studio/shared/nodeSqliteClient";
 import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
+import * as Equal from "effect/Equal";
 import * as Exit from "effect/Exit";
 import * as DateTime from "effect/DateTime";
 import * as Clock from "effect/Clock";
@@ -257,6 +258,7 @@ import * as ProviderMaintenance from "./provider/providerMaintenance.ts";
 import * as ProviderMaintenanceRunner from "./provider/providerMaintenanceRunner.ts";
 import * as ProviderAuthService from "./provider/ProviderAuthService.ts";
 import { makeProviderInstallation } from "./provider/providerInstallation.ts";
+import { withProviderStatusPatches } from "./provider/providerStatusPatches.ts";
 import * as ServerSelfUpdate from "./cloud/selfUpdate.ts";
 import * as ServiceUpdatePreparation from "./serviceUpdate/ServiceUpdatePreparation.ts";
 import * as ServerLifecycleEvents from "./serverLifecycleEvents.ts";
@@ -2724,7 +2726,13 @@ const layerWsRpc = (
                       new OrchestrationV2ThreadLaunchError({
                         commandId: input.commandId,
                         projectId: input.projectId,
-                        message: "Failed to launch thread",
+                        // A missing project folder is said in full: it names the way back.
+                        message:
+                          cause.operation === "resolve-repository" &&
+                          typeof cause.cause === "string" &&
+                          cause.cause.startsWith("Project folder ")
+                            ? cause.cause
+                            : "Failed to launch thread",
                         cause,
                       }),
                     ServerRuntimeStartupError: (cause) =>
@@ -3496,7 +3504,9 @@ const layerWsRpc = (
           workspaceFileSystem.writeFile(input).pipe(
             Effect.mapError((cause) => {
               // A sheet, whiteboard or form outside every project: the writer's own words.
-              const refusal = officeWriteRefusalOf(cause);
+              const refusal =
+                officeWriteRefusalOf(cause) ??
+                WorkspaceFileSystem.missingWorkspaceFolderRefusalOf(cause);
               return refusal === null
                 ? new ProjectWriteFileError({
                     cwd: input.cwd,
@@ -3872,9 +3882,9 @@ const layerWsRpc = (
                     ]),
                     updates,
                   ),
-                Stream.changesWith(
-                  (previous, next) => JSON.stringify(previous) === JSON.stringify(next),
-                ),
+                // Most of the list is the same objects as before, so this reads
+                // only what moved instead of writing out megabytes twice.
+                Stream.changesWith((previous, next) => Equal.equals(previous, next)),
                 Stream.drop(1),
                 Stream.map((payload) => ({
                   version: 1 as const,
@@ -3930,10 +3940,13 @@ const layerWsRpc = (
                 ),
               );
 
-              return Stream.concat(
+              const events = Stream.concat(
                 rpcInitialItems([{ version: 1 as const, type: "snapshot" as const, config }]),
                 withLateEditorConfig(config, liveUpdates, externalLauncher, diskSpace.changes),
               );
+              return input.providerStatusPatches === true
+                ? withProviderStatusPatches(events)
+                : events;
             }),
           ),
         [WS_METHODS.subscribeServerLifecycle]: (_input) =>

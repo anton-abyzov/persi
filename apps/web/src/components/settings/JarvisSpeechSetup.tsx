@@ -32,6 +32,7 @@ import {
   localSpeechMissing,
   LocalSpeechMissingNote,
   retryLocalSpeech,
+  speechRecommendation,
   type LocalSpeechModel,
 } from "./LocalSpeechModel";
 import { SpeechKeyWhy } from "./SpeechKeyWhy";
@@ -59,8 +60,16 @@ export function JarvisSpeechSetup({
   const [draft, setDraft] = useState("");
   const backend = speechBackendOf(config, LIVE_AGENT_CLOUD_SPEECH, !!local, live, planVoice);
   const missing = local && localSpeechMissing(config, local);
-  const models: SpeechModel[] = [MAC_SPEECH_MODEL];
-  if (local) models.push(localSpeechListModel(local, tx));
+  const advice = local && speechRecommendation(local, tx);
+  const models: SpeechModel[] = [
+    advice && !advice.local ? { ...MAC_SPEECH_MODEL, recommended: advice.why } : MAC_SPEECH_MODEL,
+  ];
+  if (local) {
+    const row = localSpeechListModel(local, tx);
+    // The recommended one comes first.
+    if (advice?.local) models.unshift({ ...row, recommended: advice.why });
+    else models.push(row);
+  }
   if (LIVE_AGENT_CLOUD_SPEECH) {
     models.push({
       id: "openai-realtime",
@@ -121,7 +130,7 @@ export function JarvisSpeechSetup({
       {usesSpeechKey(backend) && (
         <>
           <p className="text-sm text-muted-foreground">{speechKeySource(config, tx)}</p>
-          <SpeechKeyWhy config={config} />
+          {backend === "openai-realtime" && <SpeechKeyWhy config={config} />}
           {!hasSpeechKey(config) && (
             <form
               className="grid gap-1.5"

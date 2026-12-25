@@ -16,6 +16,7 @@ import { applyAccountHomeEnvironment } from "../accountHome.ts";
 import { untilAppIsGone } from "../accountParentWatch.ts";
 import * as ServerConfig from "../config.ts";
 import * as ExternalLauncher from "../process/externalLauncher.ts";
+import { applyProcessOwner } from "../processOwner.ts";
 import { runServer } from "../server.ts";
 import { buildPairingUrl } from "../startupAccess.ts";
 import {
@@ -45,6 +46,7 @@ const runServerCommand = (
     const logLevel = yield* GlobalFlag.LogLevel;
     const config = yield* resolveServerConfig(flags, logLevel, options);
     applyAccountHomeEnvironment(config.baseDir);
+    applyProcessOwner(config.stateDir);
     return yield* untilAppIsGone(
       runServer.pipe(Effect.provideService(ServerConfig.ServerConfig, config)),
       config,

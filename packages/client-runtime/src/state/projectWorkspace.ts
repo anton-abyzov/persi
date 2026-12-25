@@ -40,6 +40,13 @@ export function createProjectWorkspaceAtoms<R, E>(
       staleTimeMs: 15_000,
       idleTtlMs: 30_000,
     }),
+    // Read-only: computer use readiness on that machine, without a prompt (1715).
+    computerUseReadiness: createEnvironmentGuardedRpcQueryAtomFamily(runtime, {
+      label: "computer-use:readiness",
+      tag: WS_METHODS.computerUseReadiness,
+      staleTimeMs: 0,
+      idleTtlMs: 30_000,
+    }),
     browserExtensionPairing: createEnvironmentRpcCommand(runtime, {
       label: "browser-extension:pairing",
       tag: WS_METHODS.browserExtensionPairing,

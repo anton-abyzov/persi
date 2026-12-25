@@ -246,7 +246,11 @@ describe("one owner for the rescue of a helper that went away (major 1)", () => 
     r.control.onExit?.();
     await viewer.drain();
     expect(r.control.orphaned).toEqual([]);
-    expect(viewer.controls.at(-1)).toEqual({ mode: "viewing", reason: "unavailable" });
+    expect(viewer.controls.at(-1)).toEqual({
+      mode: "viewing",
+      reason: "unavailable",
+      why: "helper_blocked",
+    });
   });
 
   it("an older link: the session still lets go of what it holds", async () => {
@@ -458,7 +462,11 @@ describe("fixes review round 3: updates, idle and teardown", () => {
     exit.resolve();
     await r.sessions.controlGone();
     await viewer.drain();
-    expect(viewer.controls).toContainEqual({ mode: "viewing", reason: "unavailable" });
+    expect(viewer.controls).toContainEqual({
+      mode: "viewing",
+      reason: "unavailable",
+      why: "live_control_busy",
+    });
     await vi.waitFor(() => expect(r.banners.at(-1)?.controlling).toBeUndefined());
     // Once it is gone, control starts again.
     await send(viewer, r, SCREEN_SHARE_RECORD.controlRequest, {});
@@ -474,7 +482,11 @@ describe("fixes review round 3: updates, idle and teardown", () => {
     await viewer.tell(SCREEN_SHARE_RECORD.controlRequest, {});
     await r.sessions.answerPrompt(SID, "always");
     await viewer.drain();
-    expect(viewer.controls.at(-1)).toEqual({ mode: "viewing", reason: "unavailable" });
+    expect(viewer.controls.at(-1)).toEqual({
+      mode: "viewing",
+      reason: "unavailable",
+      why: "helper_blocked",
+    });
     expect(r.sessions.status().busy).toBe(true);
     r.sessions.stop();
     await vi.waitFor(() => expect(r.closes).toHaveLength(1));
@@ -494,7 +506,11 @@ describe("fixes review round 3: updates, idle and teardown", () => {
     await vi.waitFor(() => expect(r.control.orphaned).toEqual([{ keys: ["KeyA"], buttons: [] }]));
     expect(r.sessions.status().busy).toBe(true);
     await viewer.tell(SCREEN_SHARE_RECORD.controlRequest, {});
-    expect(viewer.controls.at(-1)).toEqual({ mode: "viewing", reason: "unavailable" });
+    expect(viewer.controls.at(-1)).toEqual({
+      mode: "viewing",
+      reason: "unavailable",
+      why: "live_control_busy",
+    });
     expect(r.control.starts).toBe(1);
     rescue.resolve(true);
     await r.sessions.controlGone();
@@ -532,7 +548,11 @@ describe("fixes review round 3: updates, idle and teardown", () => {
     r.control.onExit?.();
     await viewer.drain();
     await viewer.tell(SCREEN_SHARE_RECORD.controlRequest, {});
-    expect(viewer.controls.at(-1)).toEqual({ mode: "viewing", reason: "unavailable" });
+    expect(viewer.controls.at(-1)).toEqual({
+      mode: "viewing",
+      reason: "unavailable",
+      why: "live_control_busy",
+    });
     expect(r.control.starts).toBe(1);
     rescue.resolve();
     await r.sessions.controlGone();

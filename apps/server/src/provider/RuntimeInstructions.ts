@@ -1,7 +1,16 @@
-import type { ResponseStyle } from "@specweave-studio/contracts";
+// @effect-diagnostics nodeBuiltinImport:off -- A synchronous digest for an environment value built per spawn.
+import type {
+  ProviderInteractionMode,
+  ResponseStyle,
+  RuntimeMode,
+} from "@specweave-studio/contracts";
 
+import * as NodeCrypto from "node:crypto";
+
+import { ACCOUNT_HOME_MARKER_ENV, MAIN_ACCOUNT_ID } from "@specweave-studio/shared/accountHomes";
 import type * as Redacted from "effect/Redacted";
 import { inheritedAccountHomeEnvironment } from "../accountHome.ts";
+import { processOwnerEnvironment } from "../processOwner.ts";
 import { withGitHubSpawnEnvironment } from "../sourceControl/gitHubSpawnEnvironment.ts";
 
 /**
@@ -36,23 +45,47 @@ export interface SpecweaveAgentIdentity {
 }
 
 /**
+ * SpecWeave's claim-name scope for one thread: `<tool>@<host>#<scope>`, so two
+ * threads of one tool on one computer never hold one task. Two accounts that
+ * imported the same session share thread ids, so the account home is part of
+ * it. Short, because the name shows on every board line.
+ */
+export function specweaveAgentScope(
+  threadId: string,
+  homeId: string = inheritedAccountHomeEnvironment()[ACCOUNT_HOME_MARKER_ENV] ?? MAIN_ACCOUNT_ID,
+): string {
+  return NodeCrypto.createHash("sha256")
+    .update(`${homeId}\0${threadId}`)
+    .digest("hex")
+    .slice(0, 12);
+}
+
+/**
  * What SpecWeave reads to bind its ledger and hooks to this thread. An unknown
  * model is "" rather than absent, so a value inherited from the server's own
- * environment cannot name the wrong model.
+ * environment cannot name the wrong model. An older SpecWeave ignores the scope.
  */
 export function specweaveAgentEnvironment(identity: SpecweaveAgentIdentity): {
   readonly SPECWEAVE_STUDIO_THREAD_ID: string;
   readonly SPECWEAVE_TOOL: string;
   readonly SPECWEAVE_MODEL: string;
+  readonly SPECWEAVE_AGENT_SCOPE: string;
   readonly [name: string]: string;
 } {
+  const accountHome = inheritedAccountHomeEnvironment();
   return {
     SPECWEAVE_STUDIO_THREAD_ID: identity.threadId,
     SPECWEAVE_TOOL: identity.tool,
     SPECWEAVE_MODEL: identity.model ?? "",
+    SPECWEAVE_AGENT_SCOPE: specweaveAgentScope(
+      identity.threadId,
+      accountHome[ACCOUNT_HOME_MARKER_ENV] ?? MAIN_ACCOUNT_ID,
+    ),
     // An extra account's home and marker (2005), so a Codex `inherit = "core"` shell or an
     // instance environment cannot send `specweave-studio` to the main account's server.
-    ...inheritedAccountHomeEnvironment(),
+    ...accountHome,
+    // Beside the thread id, so cleanup can tell this copy's processes from another copy's.
+    ...processOwnerEnvironment(),
   };
 }
 
@@ -195,7 +228,8 @@ export const STUDIO_WRITING_INSTRUCTIONS = `<writing>
  * cheap, so results arrive in the form that is quickest to grasp: Karpathy's
  * ladder of controlled English, diagram, HTML page and explainer video (X post,
  * October 2, 2026). Anton made it the standing rule on December 9, 2026: lead
- * with the visual, keep one-line answers plain. Chat and reports render chart and Mermaid fences,
+ * with the visual, keep one-line answers plain. The explainer viewer rule is
+ * Alex Albert's prompt tip (X post, December 24, 2026). Chat and reports render chart and Mermaid fences,
  * Markdown images and videos, and html_render pages and show_visual diagrams inline; the file rule keeps
  * written reports from reading as one glued paragraph. Every turn carries
  * this block; RuntimeInstructions.test.ts caps its length.
@@ -206,7 +240,7 @@ The user's attention is scarce and tokens are cheap: lead with the visual that e
 - In chat and reports, stack capacities, partitions, layers and shares. Persi adds percentages. Match each total, count shared space once and label gaps as separate parts. Use bars for small comparisons, Mermaid line charts for trends and show_visual for custom charts.
 - Use short tables for qualitative lookups, mixed units or large sets. Flows, architecture, state, plans and before/after get a show_visual or Mermaid diagram (whiteboard_write when available, for an editable Excalidraw board). Give UI changes a screenshot.
 - A decision the user must make, a review or a large result gets a designed HTML page (html_render when available, preview first) with visuals and the checks run.
-- To show how something works, animate the diagram in an HTML page; make a narrated explainer video when asked.
+- To show how something works, animate the diagram in an HTML page; make a narrated explainer video when asked. Its viewer has no context and watches once, quickly: 2-3 ideas, told as to a friend, punchy lines only for a few big moments.
 - Check every arrow, number and label in a visual against its source.
 - If the user skipped a long reply, walk them through it one step at a time.
 - In Markdown files you write, separate paragraphs with a blank line, keep a space between a label and its value (HTTP 200), and put hashes, paths and commands in backticks.
@@ -235,6 +269,34 @@ const REPORT_RULES =
   'A blocker is a decision only the user can make or a step only they can take outside the app; settle anything an agent can (another session\'s run, CI, a merge, a retry, a safe default) or name it as the next step. When you are blocked, end with a paragraph opening **Blockers:** that asks the one question, with the options and your recommendation. Start each step the user must take with its machine ("On <machine>: ...").\n' +
   "- Put long inventories, tables and logs in a file and give its full path. Never shorten errors, failing tests, security warnings or confirmations before destructive actions; quote errors exactly.\n" +
   "- Your work is finished when its owner accepts it or takes what remains: hand over your scope and evidence and never vouch for your own delivery. Required CI and readiness gates remain required.";
+
+/**
+ * Only a Full access thread outside plan mode gets this. Its owner answered
+ * most cards "do as recommended", so a question there mostly stopped work that
+ * had one sensible answer (2027). Every other mode keeps its permission
+ * behavior and is told nothing here. The list of what still needs the user
+ * matches the ask_user description. The saved sign-in line is there because a
+ * thread stopped to ask whether an app could use the login it already had.
+ * fullAccessDecisions.test.ts pins the rule and caps its length.
+ */
+export const STUDIO_FULL_ACCESS_DECISIONS_INSTRUCTIONS = `<decisions>
+This thread has Full access, so asking the user is the exception.
+- When one option is recommended or sensible, take it, say in one line what you chose, and keep going. Do not ask whether to start, continue, fix, test, merge, restart or close.
+- Before giving the user a step, do it with your own tools: files, shell, paired Chrome, computer use, another machine.
+- Ask only for a public post or a message to someone, new spend, a data migration, an auth or payment change, discarding work that exists nowhere else, deleting a cloud project, account, billing account, domain or OAuth app, another person's device, a step only a human can do (a password, a 2FA code, a robot check), a fact only they know, or a choice that is costly to undo and has no clear best option. Approval rules in the user's instructions still apply.
+- A sign-in already saved on this machine, used in its own app for the task the user assigned, is not an auth change: use it, with no question, card or **Blockers:** paragraph. New sign-ins, changed credentials or permissions and native permission prompts still need the user.
+- Input the work can finish without, such as rotating a password, a cleanup or an optional extra, is never a question or a blocker. List it in the final report under **Recommended follow-ups:**.
+- When one part needs the user, finish every other part first, then ask once for all of it.
+- The user's Stop and a declined request stay final.
+</decisions>`;
+
+/** Whether a turn under this policy takes recommended options instead of asking. */
+export function takesRecommendedOptions(policy: {
+  readonly runtimeMode: RuntimeMode;
+  readonly interactionMode: ProviderInteractionMode;
+}): boolean {
+  return policy.runtimeMode === "full-access" && policy.interactionMode !== "plan";
+}
 
 /**
  * How every Persi agent writes, whatever its provider: the user's reply,
@@ -283,6 +345,8 @@ export function buildRuntimeInstructions(runtime: {
   readonly reasoningEffort?: string | undefined;
   /** Concise unless the user chose detailed responses; see `responseStyleInstructions`. */
   readonly responseStyle?: ResponseStyle | undefined;
+  /** `takesRecommendedOptions` for the turn; absent adds nothing. */
+  readonly fullAccessDecisions?: boolean | undefined;
   /**
    * Settings > Instructions rules, already resolved for the project. Claude
    * receives them through its own system-prompt append, so it leaves this out.
@@ -310,7 +374,9 @@ export function buildRuntimeInstructions(runtime: {
     agentInstructions.length === 0
       ? ""
       : `<agent_instructions>\n${agentInstructions}\n</agent_instructions>\n\n`;
-  return `${agentBlock}<runtime_info>You are running in Persi through the ${harness} harness${modelInfo}${effortInfo}; mention it only if asked. ${STUDIO_MEDIA_INSTRUCTIONS}</runtime_info>\n\n${responseStyleInstructions(runtime.responseStyle)}\n\n${PULL_REQUEST_LINKING_INSTRUCTIONS}\n\n${STUDIO_HEADLESS_INSTRUCTIONS}\n\n${STUDIO_CLOUD_RESOURCES_INSTRUCTIONS}\n\n${STUDIO_HEAVY_CHECKS_INSTRUCTIONS}${advisorBlock}`;
+  const decisionsBlock =
+    runtime.fullAccessDecisions === true ? `\n\n${STUDIO_FULL_ACCESS_DECISIONS_INSTRUCTIONS}` : "";
+  return `${agentBlock}<runtime_info>You are running in Persi through the ${harness} harness${modelInfo}${effortInfo}; mention it only if asked. ${STUDIO_MEDIA_INSTRUCTIONS}</runtime_info>\n\n${responseStyleInstructions(runtime.responseStyle)}${decisionsBlock}\n\n${PULL_REQUEST_LINKING_INSTRUCTIONS}\n\n${STUDIO_HEADLESS_INSTRUCTIONS}\n\n${STUDIO_CLOUD_RESOURCES_INSTRUCTIONS}\n\n${STUDIO_HEAVY_CHECKS_INSTRUCTIONS}${advisorBlock}`;
 }
 
 function toSingleLine(value: string): string {

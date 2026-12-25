@@ -13,6 +13,7 @@ import {
   RelayEnvironmentMintResponseProofPayload,
 } from "@specweave-studio/contracts/relay";
 import { describe, expect, it } from "@effect/vitest";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import {
   RELAY_HEALTH_RESPONSE_TYP,
@@ -35,6 +36,7 @@ import * as EnvironmentLinks from "./EnvironmentLinks.ts";
 import * as RelayConfiguration from "../Config.ts";
 import * as EnvironmentConnector from "./EnvironmentConnector.ts";
 import * as ManagedEndpointAllocations from "./ManagedEndpointAllocations.ts";
+import { RELAY_RESPONSE_MARGIN_MS, RelayRequestDeadlineAt } from "../requestDeadline.ts";
 
 const cloudKeyPair = NodeCrypto.generateKeyPairSync("ed25519", {
   privateKeyEncoding: { format: "pem", type: "pkcs8" },
@@ -599,6 +601,24 @@ describe("EnvironmentConnector", () => {
     }).pipe(Effect.provide(Layer.merge(TestClock.layer(), layerConnectorTest(execute))));
   });
 
+  // Setup used up the request: the probe gets no time and the relay still
+  // answers with an offline status before its own deadline.
+  it.effect("gives the health probe only the time left in the request", () => {
+    const execute = () => Effect.never as Effect.Effect<HttpClientResponse.HttpClientResponse>;
+    return Effect.gen(function* () {
+      const connector = yield* EnvironmentConnector.EnvironmentConnector;
+      const deadlineAt = (yield* Clock.currentTimeMillis) + RELAY_RESPONSE_MARGIN_MS;
+      const result = yield* connector
+        .status({ userId: "user_123", environmentId: "env-connector-test" })
+        .pipe(Effect.provideService(RelayRequestDeadlineAt, deadlineAt));
+
+      expect(result).toMatchObject({
+        status: "offline",
+        error: "Managed endpoint health request timed out.",
+      });
+    }).pipe(Effect.provide(Layer.merge(TestClock.layer(), layerConnectorTest(execute))));
+  });
+
   it.effect("reports a released tunnel as the reason an environment is offline", () => {
     const execute = (request: HttpClientRequest.HttpClientRequest) =>
       Effect.succeed(
@@ -928,6 +948,38 @@ describe("EnvironmentConnector", () => {
         expect(result.failure).toMatchObject({
           environmentId: "env-connector-test",
           timeoutMs: EnvironmentConnector.ENVIRONMENT_MINT_REQUEST_TIMEOUT_MS,
+        });
+      }
+    }).pipe(Effect.provide(Layer.merge(TestClock.layer(), layerConnectorTest(execute))));
+  });
+
+  // Setup used up the request: the mint request is not sent, and the relay
+  // answers with its own timed-out connect before its deadline.
+  it.effect("does not send a mint request with no time left in the request", () => {
+    let sent = 0;
+    const execute = () =>
+      Effect.sync(() => {
+        sent += 1;
+      }).pipe(Effect.andThen(Effect.never as Effect.Effect<HttpClientResponse.HttpClientResponse>));
+
+    return Effect.gen(function* () {
+      const connector = yield* EnvironmentConnector.EnvironmentConnector;
+      const deadlineAt = (yield* Clock.currentTimeMillis) + RELAY_RESPONSE_MARGIN_MS;
+      const result = yield* connector
+        .connect({
+          userId: "user_123",
+          environmentId: "env-connector-test",
+          clientProofKeyThumbprint: "client-proof-key-thumbprint",
+        })
+        .pipe(Effect.provideService(RelayRequestDeadlineAt, deadlineAt), Effect.result);
+
+      expect(sent).toBe(0);
+      expect(Result.isFailure(result)).toBe(true);
+      if (Result.isFailure(result)) {
+        expect(result.failure).toMatchObject({
+          _tag: "EnvironmentMintRequestTimedOut",
+          environmentId: "env-connector-test",
+          timeoutMs: 0,
         });
       }
     }).pipe(Effect.provide(Layer.merge(TestClock.layer(), layerConnectorTest(execute))));

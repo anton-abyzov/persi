@@ -137,7 +137,7 @@ struct StatusDependencies {
     switch LifecycleEvaluation.evaluate(thread, now: now) {
     case .needsYou?: return .needsYou
     case .stopped?: return .stopped
-    case .unknown?, .expired?, .superseded?: return .unknown
+    case .unknown?: return .unknown
     case .waitingObligation?, .waitingGate?: return .waiting
     default: break
     }

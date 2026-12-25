@@ -48,13 +48,7 @@ export function RemoteWorkerCards({
   return <RemoteWorkerCardList workers={visible} placement="pane" onDismiss={handleDismiss} />;
 }
 
-/** These workers' cards, each opening its thread when this browser reaches that machine. */
-export function RemoteWorkerCardList({
-  workers,
-  onOpenThread,
-  onDismiss,
-  placement = "conversation",
-}: {
+interface RemoteWorkerCardListProps {
   workers: ReadonlyArray<StudioFleetRemoteWorker>;
   /** In the Threads pane every card spans the list as one row; in a conversation it fits its words. */
   placement?: "pane" | "conversation";
@@ -62,7 +56,23 @@ export function RemoteWorkerCardList({
   onOpenThread?: (threadId: ThreadId, environmentId: EnvironmentId) => void;
   /** Stops following a paused_auth remote worker; omitted when the session lacks operate scope. */
   onDismiss?: ((workerId: string) => Promise<void> | void) | undefined;
-}) {
+}
+
+/**
+ * These workers' cards, each opening its thread when this browser reaches that machine.
+ * A conversation has one list under every message, nearly all of them empty: an empty
+ * one must not follow every machine's threads.
+ */
+export function RemoteWorkerCardList(props: RemoteWorkerCardListProps) {
+  return props.workers.length === 0 ? null : <RemoteWorkerCardItems {...props} />;
+}
+
+function RemoteWorkerCardItems({
+  workers,
+  onOpenThread,
+  onDismiss,
+  placement = "conversation",
+}: RemoteWorkerCardListProps) {
   const threads = useThreadShells();
   const bootstrapped = useAllEnvironmentShellsBootstrapped();
   const { openThread } = useOpenThread();
@@ -72,7 +82,6 @@ export function RemoteWorkerCardList({
     const machineLabel = nickname(worker.environmentId, worker.machineLabel);
     return machineLabel === worker.machineLabel ? worker : { ...worker, machineLabel };
   });
-  if (named.length === 0) return null;
   return (
     <ul
       className="sws-thread-cards"

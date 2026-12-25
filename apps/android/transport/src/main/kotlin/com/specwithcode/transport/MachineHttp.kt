@@ -57,6 +57,7 @@ class OkHttpTransport(val client: OkHttpClient = defaultClient()) : HttpTranspor
             .followRedirects(false)
             .followSslRedirects(false)
             .retryOnConnectionFailure(false)
+            .addInterceptor(PhoneUserAgent.interceptor)
             .build()
     }
 }
@@ -295,17 +296,17 @@ class MachineHttp(
             .addPathSegment(threadId).addPathSegment(suffix).query(null).fragment(null).build()
 
     /**
-     * Posts bytes to a signed URL the machine issued. The token in the path is the credential,
-     * so this works on any route.
+     * Posts [body] to a signed URL the machine issued, on its own origin, and returns the
+     * machine's reply. The token in the path is the credential, so this works on any route.
      */
-    suspend fun uploadSigned(body: ByteArray, contentType: String, relativeUrl: String, httpBase: String, timeoutMillis: Long = 120_000) {
+    suspend fun uploadSigned(body: ByteArray, contentType: String, relativeUrl: String, httpBase: String, timeoutMillis: Long = 120_000): ByteArray {
         if (!relativeUrl.startsWith("/") || relativeUrl.startsWith("//")) throw TransportException.InvalidAddress(relativeUrl)
         val base = httpBase.toHttpBase()
         val url = base.resolve(relativeUrl) ?: throw TransportException.InvalidAddress(relativeUrl)
         // The parser reads `/\host` as another authority: the bytes go only to the machine's own origin.
         if (url.scheme != base.scheme || url.host != base.host || url.port != base.port) throw TransportException.InvalidAddress(relativeUrl)
         val request = Request.Builder().url(url).post(body.toRequestBody(contentType.toMediaType())).build()
-        perform(request, timeoutMillis, authenticated = false)
+        return perform(request, timeoutMillis, authenticated = false)
     }
 
     /**

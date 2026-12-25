@@ -13,6 +13,7 @@ import {
   syncDocumentWindowControlsOverlayClass,
 } from "./lib/windowControlsOverlay";
 import { AppRoot } from "./AppRoot";
+import { AppAtomRegistryProvider } from "./rpc/atomRegistry";
 import { whenLocaleReady } from "./i18n";
 import { applyPlatform, platformOf } from "./lib/platformConventions";
 import { reloadOnceForChunkLoadError } from "./lib/chunkReloadGuard";
@@ -118,11 +119,15 @@ export const startup = Promise.all([
       },
     }).render(
       <React.StrictMode>
-        {ManagedAuthShell && clerkPublishableKey ? (
-          <ManagedAuthShell publishableKey={clerkPublishableKey}>{app}</ManagedAuthShell>
-        ) : (
-          app
-        )}
+        {/* Around the sign-in shell too: it reads and changes the same machines as
+            the app, and in a registry of its own it opened every connection twice. */}
+        <AppAtomRegistryProvider>
+          {ManagedAuthShell && clerkPublishableKey ? (
+            <ManagedAuthShell publishableKey={clerkPublishableKey}>{app}</ManagedAuthShell>
+          ) : (
+            app
+          )}
+        </AppAtomRegistryProvider>
       </React.StrictMode>,
     );
   })

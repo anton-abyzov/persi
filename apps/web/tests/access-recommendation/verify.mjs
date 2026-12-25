@@ -216,6 +216,22 @@ for (const theme of ["light", "dark"]) {
     if (added?.[1] !== "Profile 1") fail(`chrome profiles ${at}`, `opened in ${added?.[1]}`);
     await rowShot("browser", "chrome-setup-profiles");
 
+    // Your iPhone: opened, the row says whose passcode prompt and whose EU limit it is.
+    await ready("mac=allowed&iphone=ready");
+    await page
+      .locator('[data-access-row="iphone"]')
+      .getByRole("button", { name: "Show", exact: true })
+      .click();
+    const iphone = await page.locator('[data-access-row="iphone"]').innerText();
+    for (const text of [
+      "Apple may ask for your iPhone's passcode the first time. Persi never asks for it.",
+      "Apple does not offer iPhone Mirroring in the EU.",
+    ])
+      if (!iphone.includes(text)) fail(`iphone ${at}`, `missing "${text}"`);
+    for (const problem of await layout(page, '[data-access-row="iphone"]'))
+      fail(`iphone ${at}`, problem);
+    await rowShot("iphone", "iphone-open");
+
     // Mac apps: every state, and Allow opens the existing checklist.
     for (const kind of ["not-allowed", "partly", "needs-reopening", "could-not-check", "allowed"]) {
       await ready(`mac=${kind}`);

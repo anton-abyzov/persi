@@ -16,15 +16,19 @@ import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
+import { HttpClient, HttpClientResponse } from "effect/http";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as BackgroundPolicy from "../../background/BackgroundPolicy.ts";
 import * as ServerConfig from "../../config.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import * as AntigravityInstallation from "../AntigravityInstallation.ts";
+import { GOOGLE_TOKEN_URL, GOOGLE_USERINFO_URL } from "../antigravityAccountEmail.ts";
 import {
   ANTIGRAVITY_CLI_SIGN_IN_MESSAGE,
   ANTIGRAVITY_CLI_SIGN_OUT_MESSAGE,
@@ -381,6 +385,13 @@ const layerTest = ServerConfig.layerTest(process.cwd(), {
   ),
   Layer.provideMerge(ModelManifest.layerTest),
   Layer.provideMerge(IdAllocator.layer),
+  // No test here reaches a network: an unexpected request fails loudly.
+  Layer.provideMerge(
+    Layer.succeed(
+      HttpClient.HttpClient,
+      HttpClient.make((request) => Effect.die(`Unexpected request to ${request.url}`)),
+    ),
+  ),
 );
 
 it.layer(layerTest)("AntigravityDriver", (it) => {
@@ -404,6 +415,64 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         ).toHaveLength(2);
         yield* h.assertClosed;
       }).pipe(Effect.scoped),
+  );
+
+  it.effect.skipIf(windowsHost)("names the Google account of the instance's saved sign-in", () =>
+    Effect.gen(function* () {
+      const requested: Array<string> = [];
+      const google = HttpClient.make((request) =>
+        Effect.sync(() => {
+          requested.push(request.url);
+          return HttpClientResponse.fromWeb(
+            request,
+            new Response(
+              JSON.stringify(
+                request.url === GOOGLE_TOKEN_URL
+                  ? { access_token: "fixture-access-token" }
+                  : { email: "person@example.com", email_verified: true },
+              ),
+            ),
+          );
+        }),
+      );
+      const h = yield* makeHarness({ enabled: true, usageFixture: true }).pipe(
+        Effect.provideService(HttpClient.HttpClient, google),
+      );
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const config = yield* ServerConfig.ServerConfig;
+      // A fixture sign-in in this test's own state folder; no real credential.
+      const { profile } = yield* resolveAntigravityInstanceDirectories(
+        config.stateDir,
+        h.instance.instanceId,
+      );
+      yield* fs.makeDirectory(path.join(profile, "antigravity-acp"), { recursive: true });
+      yield* fs.writeFileString(
+        path.join(profile, "antigravity-acp", "acp_token.json"),
+        JSON.stringify({
+          client_id: "fixture-client",
+          client_secret: "fixture-client-secret",
+          refresh_token: "fixture-refresh-token",
+          token_uri: GOOGLE_TOKEN_URL,
+          scopes: ["https://www.googleapis.com/auth/userinfo.email"],
+        }),
+      );
+      const named = yield* h.instance.snapshot.streamChanges.pipe(
+        Stream.filter((snapshot) => snapshot.auth.email !== undefined),
+        Stream.runHead,
+        Effect.forkScoped,
+      );
+      yield* h.refresh();
+      const snapshot = Option.getOrThrow(yield* Fiber.join(named));
+      expect(snapshot.auth).toMatchObject({
+        status: "authenticated",
+        email: "person@example.com",
+      });
+      // A second session finds the answer stored and asks nobody.
+      yield* h.refresh();
+      expect(requested).toEqual([GOOGLE_TOKEN_URL, GOOGLE_USERINFO_URL]);
+      yield* h.assertClosed;
+    }).pipe(Effect.scoped),
   );
 
   it.effect.skipIf(windowsHost)(
@@ -734,7 +803,9 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         expect(windows).toHaveLength(4);
         // Each group binds only to its own members; the Gemini names gain the
         // session's slugs.
-        expect(windows.find((window) => window.id === "Gemini%20Models/gemini-5h")).toMatchObject({
+        expect(
+          windows.find((window) => window.id === "Gemini%20Models/Five%20Hour%20Limit%20Remaining"),
+        ).toMatchObject({
           kind: "session",
           usedPercent: 8,
           resetsAt: "2031-03-03T02:15:00.000Z",
@@ -745,7 +816,9 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
           ]),
         });
         expect(
-          windows.find((window) => window.id === "Claude%20and%20GPT%20models/3p-5h"),
+          windows.find(
+            (window) => window.id === "Claude%20and%20GPT%20models/Five%20Hour%20Limit%20Remaining",
+          ),
         ).toMatchObject({
           usedPercent: 100,
           modelIds: ["Claude Opus 5.5", "Claude Sonnet 5.5"],

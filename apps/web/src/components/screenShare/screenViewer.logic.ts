@@ -54,6 +54,7 @@ import { screenShareCodeMatches } from "@specweave-studio/shared/screenShareChan
 import * as Schema from "effect/Schema";
 import {
   screenViewerCanUnlock,
+  screenViewerRefusalHint,
   screenViewerLockInput,
   screenViewerLockOf,
   screenViewerLockOptIn,
@@ -76,7 +77,11 @@ export const SCREEN_VIEWER_CLOSE_SIGNED_OUT = 4401;
 
 /** Why a view is over, when the machine did not say so in its own words. */
 export type ScreenViewerEnd =
-  | { readonly kind: "reason"; readonly reason: ScreenShareEndReason }
+  | {
+      readonly kind: "reason";
+      readonly reason: ScreenShareEndReason;
+      readonly why?: "locked_no_grant";
+    }
   /** The machine answered with another key than the one saved on this device. */
   | { readonly kind: "machine_key_changed" }
   /** The server named a different machine than the one whose card was pressed. */
@@ -109,6 +114,10 @@ export type ScreenViewerPhase =
     }
   | {
       readonly kind: "live";
+      readonly lockScreenWhy?: Extract<ScreenShareSessionState, { phase: "live" }>["lockScreenWhy"];
+      readonly viewEndsAt?: number;
+      readonly controlEndsAt?: number;
+      readonly unlockEndsAt?: number;
       readonly displays: ReadonlyArray<ScreenShareDisplay>;
       readonly displayId: string;
       /** Epoch milliseconds at which the machine ends the session. */
@@ -234,6 +243,7 @@ export interface ScreenViewerControl {
   readonly text?: true;
   /** Back to viewing: why. */
   readonly reason?: ScreenShareControlReason;
+  readonly why?: Extract<ScreenShareControlState, { mode: "viewing" }>["why"];
 }
 
 export interface ScreenViewerViewport {
@@ -428,15 +438,19 @@ export const screenViewerCanAct = (model: ScreenViewerModel): boolean =>
   model.control.mode === "controlling" &&
   model.phase.features.includes(SCREEN_SHARE_FEATURES.actions);
 
-/**
- * 1975: whether this view may send this action now. A window action goes only to a machine that
- * names `window_keys`: an older one drops it without a reply, so nothing would be seen to happen.
- */
-export const screenViewerCanSendAction = (model: ScreenViewerModel, name: string): boolean =>
-  screenViewerCanAct(model) &&
-  model.phase.kind === "live" &&
-  (!SCREEN_SHARE_WINDOW_ACTION_NAMES.includes(name) ||
-    model.phase.features.includes(SCREEN_SHARE_FEATURES.windowKeys));
+/** The same capability check drives the bar, the menu and the final send. */
+export const screenViewerCanSendAction = (model: ScreenViewerModel, name: string): boolean => {
+  if (!screenViewerCanAct(model) || model.phase.kind !== "live") return false;
+  if (name === "space_left" || name === "space_right")
+    return (
+      model.control.blocked !== "locked" &&
+      model.phase.features.includes(SCREEN_SHARE_FEATURES.spaceKeys)
+    );
+  return (
+    !SCREEN_SHARE_WINDOW_ACTION_NAMES.includes(name) ||
+    model.phase.features.includes(SCREEN_SHARE_FEATURES.windowKeys)
+  );
+};
 
 const actionSend = (action: ScreenShareAction): ScreenViewerEffect => ({
   t: "send",
@@ -504,7 +518,11 @@ function onState(
   const { phase } = model;
   switch (state.phase) {
     case "ended":
-      return ended(model, { kind: "reason", reason: state.reason });
+      return ended(model, {
+        kind: "reason",
+        reason: state.reason,
+        ...(state.why ? { why: state.why } : {}),
+      });
     case "waiting_for_approval":
       return phase.kind === "connecting"
         ? stay({ ...model, phase: { kind: "waiting_for_approval" } })
@@ -601,6 +619,10 @@ function onState(
             displays: state.displays,
             displayId: state.displayId,
             endsAt: state.endsAt,
+            ...(state.lockScreenWhy === undefined ? {} : { lockScreenWhy: state.lockScreenWhy }),
+            ...(state.viewEndsAt === undefined ? {} : { viewEndsAt: state.viewEndsAt }),
+            ...(state.controlEndsAt === undefined ? {} : { controlEndsAt: state.controlEndsAt }),
+            ...(state.unlockEndsAt === undefined ? {} : { unlockEndsAt: state.unlockEndsAt }),
             locked: placard,
             lockScreen,
             relock: screenViewerRelockOf(model, state, features),
@@ -679,6 +701,7 @@ function onRecord(
           : {
               mode: "viewing",
               requested: true,
+              ...(state.why === undefined ? {} : { why: state.why }),
               ...(state.reason === undefined ? {} : { reason: state.reason }),
             };
     const next: ScreenViewerModel = { ...model, control };
@@ -1082,7 +1105,10 @@ export const screenViewerEndWords = (
           end.reason === "viewer_ended" || end.reason === "stopped_at_machine"
             ? "The view has ended"
             : "The screen is not being shown",
-        detail: REASON_WORDS[end.reason],
+        detail:
+          end.why === "locked_no_grant"
+            ? "Someone at {machine} must unlock it and allow this device to view the screen."
+            : REASON_WORDS[end.reason],
       };
     case "machine_key_changed":
       return {
@@ -1240,7 +1266,9 @@ export const screenViewerControlWords = (control: ScreenViewerControl): string |
     case "no_permission":
       return "{machine} cannot be controlled yet: turn on Persi there, in System Settings > Privacy & Security > {permission}.";
     case "unavailable":
-      return "Control is not available on {machine} right now.";
+      return (
+        screenViewerRefusalHint(control.why) ?? "Control is not available on {machine} right now."
+      );
     case "asked_too_often":
       return "Control was asked for too often. Try again later.";
     default:
@@ -1263,6 +1291,8 @@ export const SCREEN_VIEWER_KEY_MENU = [
   { name: "next_window", label: "Next window (Command+`)" },
   { name: "previous_window", label: "Previous window (Command+Shift+`)" },
   { name: "app_windows", label: "App windows (Control+Down Arrow)" },
+  { name: "space_left", label: "Space to the left (Control+Left Arrow)" },
+  { name: "space_right", label: "Space to the right (Control+Right Arrow)" },
   { name: "force_quit", label: "Force Quit (Command+Option+Escape)" },
   { name: "screenshot", label: "Screenshot (Command+Shift+5)" },
   { name: "menu_bar", label: "Menu bar (Control+F2)" },
@@ -1278,10 +1308,7 @@ export const screenViewerKeyItems = (
   readonly buttons: ReadonlyArray<(typeof SCREEN_VIEWER_KEY_BUTTONS)[number]>;
   readonly menu: ReadonlyArray<(typeof SCREEN_VIEWER_KEY_MENU)[number]>;
 } => {
-  const windows =
-    model.phase.kind === "live" && model.phase.features.includes(SCREEN_SHARE_FEATURES.windowKeys);
-  const offered = (item: { readonly name: string }) =>
-    windows || !SCREEN_SHARE_WINDOW_ACTION_NAMES.includes(item.name);
+  const offered = (item: { readonly name: string }) => screenViewerCanSendAction(model, item.name);
   return {
     buttons: SCREEN_VIEWER_KEY_BUTTONS.filter(offered),
     menu: SCREEN_VIEWER_KEY_MENU.filter(offered),

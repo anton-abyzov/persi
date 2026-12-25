@@ -16,7 +16,7 @@ import {
 
 export const SCREEN_SHARE_PROMPT_SIZE = { width: 460, height: 268 } as const;
 /** 1958: the control prompt also carries the Can unlock box and its sentence. */
-export const SCREEN_SHARE_CONTROL_PROMPT_SIZE = { width: 460, height: 372 } as const;
+export const SCREEN_SHARE_CONTROL_PROMPT_SIZE = { width: 460, height: 426 } as const;
 /** The prompt window is reused for both kinds, so its size follows the kind it shows. */
 export const promptSize = (kind: ScreenSharePromptView["kind"]) =>
   kind === "control" ? SCREEN_SHARE_CONTROL_PROMPT_SIZE : SCREEN_SHARE_PROMPT_SIZE;
@@ -114,7 +114,55 @@ const page = (title: string, style: string, body: string, data: Record<string, s
     .map(([name, value]) => `data-${name}="${escapeHtml(value)}"`)
     .join(" ")}>${body}</body></html>`;
 
-export const promptHtml = (view: ScreenSharePromptView): string => {
+// This native window has no renderer bridge. Match the system language.
+const consentCopy = {
+  en: [
+    "Allowing control with this box unchecked removes any previous permission to unlock this Mac.",
+    "Persi couldn’t save Can unlock. Check this device in Screen sharing settings.",
+  ],
+  de: [
+    "Wenn du die Steuerung ohne dieses Häkchen erlaubst, entziehst du die bisherige Berechtigung zum Entsperren dieses Mac.",
+    "Persi konnte die Berechtigung zum Entsperren nicht speichern. Prüfe das Gerät in den Einstellungen für die Bildschirmfreigabe.",
+  ],
+  es: [
+    "Si permites el control sin marcar esta casilla, se revocará cualquier permiso anterior para desbloquear este Mac.",
+    "Persi no pudo guardar el permiso de desbloqueo. Revisa el dispositivo en los ajustes de Compartir pantalla.",
+  ],
+  fr: [
+    "Si vous autorisez le contrôle sans cocher cette case, toute autorisation antérieure de déverrouiller ce Mac sera retirée.",
+    "Persi n’a pas pu enregistrer l’autorisation de déverrouillage. Vérifiez cet appareil dans les réglages du partage d’écran.",
+  ],
+  ja: [
+    "この項目をオフにして操作を許可すると、このMacのロック解除に関する以前の許可が取り消されます。",
+    "Persiはロック解除の許可を保存できませんでした。画面共有の設定でこのデバイスを確認してください。",
+  ],
+  ko: [
+    "이 상자를 선택하지 않고 제어를 허용하면 이 Mac의 기존 잠금 해제 권한이 취소됩니다.",
+    "Persi에서 잠금 해제 권한을 저장하지 못했습니다. 화면 공유 설정에서 이 기기를 확인하세요.",
+  ],
+  pt: [
+    "Se permitir o controle sem marcar esta opção, qualquer permissão anterior para desbloquear este Mac será revogada.",
+    "O Persi não conseguiu salvar a permissão de desbloqueio. Verifique o dispositivo nos ajustes de compartilhamento de tela.",
+  ],
+  ru: [
+    "Если разрешить управление без этого флажка, прежнее разрешение на разблокировку этого Mac будет отменено.",
+    "Persi не удалось сохранить разрешение на разблокировку. Проверьте устройство в настройках общего доступа к экрану.",
+  ],
+  zh: [
+    "不勾选此框就允许控制，将撤销此前授予的解锁此 Mac 的权限。",
+    "Persi 无法保存解锁权限。请在屏幕共享设置中检查此设备。",
+  ],
+} as const;
+const localCopy = () => {
+  const language = new Intl.Locale(Intl.DateTimeFormat().resolvedOptions().locale).language;
+  return Object.hasOwn(consentCopy, language)
+    ? consentCopy[language as keyof typeof consentCopy]
+    : consentCopy.en;
+};
+
+export type ControlPromptView = ScreenSharePromptView & { readonly unlockSaveFailed?: true };
+
+export const promptHtml = (view: ControlPromptView): string => {
   const who = viewerHtml(view);
   const claimed = claimedHtml(view);
   const code =
@@ -122,6 +170,14 @@ export const promptHtml = (view: ScreenSharePromptView): string => {
       ? ""
       : `<p class="soft">${view.stage === "code" ? "Type this code on that device:" : "First time from this device. After you allow, type this code on it:"}</p>
 <p id="code" aria-label="Code ${escapeHtml(view.code.split("").join(" "))}">${escapeHtml(formatCode(view.code))}</p>`;
+  if (view.kind === "control" && view.unlockSaveFailed) {
+    return page(
+      "Persi",
+      CONTROL_PROMPT_STYLE,
+      `<main id="panel" role="alert"><h1>${who}</h1><p class="warning">${localCopy()[1]}</p></main>`,
+      { window: "prompt", sid: view.sid },
+    );
+  }
   if (view.kind === "control") return controlPromptHtml(view, who, claimed);
   const actions =
     view.stage === "ask"
@@ -161,6 +217,9 @@ p { margin: 0; }
 .gap { flex: 1; }
 .primary { background: var(--accent); color: #fff; }
 .check { display: flex; align-items: center; gap: 8px; margin-top: 4px; font-weight: 500; }
+#panel[role="alert"] { height: auto; }
+.warning { color: var(--warn); }
+.check:has(input:checked) ~ .warning { display: none; }
 .check input { margin: 0; width: 14px; height: 14px; accent-color: var(--accent); }
 ${DOT_STYLE}`;
 
@@ -178,6 +237,7 @@ const controlPromptHtml = (view: ScreenSharePromptView, who: string, claimed: st
 <p class="soft">It could click, scroll and press keys here, now and later, with nobody at this Mac. It can type anywhere, password fields included. A banner stays on screen while it controls, with Stop.</p>
 ${claimed}<label class="check"><input type="checkbox" id="canUnlock" checked aria-describedby="canUnlockNote"> Can unlock this Mac</label>
 <p class="soft small" id="canUnlockNote">${SCREEN_SHARE_UNLOCK_SENTENCE}</p>
+<p class="warning small" role="alert">${localCopy()[0]}</p>
 <div id="actions"><button id="deny">Deny</button><span class="gap"></span><button id="always" class="primary">Always allow control</button></div>
 <p class="soft small">Allowing asks for Touch ID or your password. <span id="left"></span></p>
 </main>`,

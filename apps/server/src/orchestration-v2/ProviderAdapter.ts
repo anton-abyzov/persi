@@ -117,6 +117,22 @@ export const ProviderAdapterV2RuntimePolicy = Schema.Struct({
    * providers that can enforce it (`providerEnforcesNoShell`).
    */
   noShell: Schema.optional(Schema.Struct({ writableRoot: Schema.String })),
+  /**
+   * The project's attached folder is not there now (deleted, or a link onto a drive that
+   * is not connected), so this turn runs in the project's app-managed folder: `cwd` is
+   * `runFolder`. Absent when the folder is there, when the project has none, and for a
+   * thread in its own worktree. See `ProjectRunFolder.ts`.
+   */
+  missingProjectFolder: Schema.optional(
+    Schema.Struct({
+      path: Schema.String,
+      reason: Schema.Literals(["deleted", "dangling_link", "not_a_folder"]),
+      linkTarget: Schema.optional(Schema.String),
+      firstMissing: Schema.optional(Schema.String),
+      volume: Schema.optional(Schema.String),
+      runFolder: Schema.String,
+    }),
+  ),
 });
 export type ProviderAdapterV2RuntimePolicy = typeof ProviderAdapterV2RuntimePolicy.Type;
 
@@ -489,6 +505,8 @@ export interface ProviderAdapterV2EnsureThreadInput {
   readonly runtimePolicy: ProviderAdapterV2RuntimePolicy;
   readonly providerSessionId?: ProviderSessionId;
   readonly existingProviderThread?: OrchestrationV2ProviderThread;
+  /** The native session a fresh one replaces, so the adapter can wind it down. */
+  readonly replacedNativeThreadRef?: OrchestrationV2ProviderThread["nativeThreadRef"];
 }
 
 export interface ProviderAdapterV2ProjectContext {
@@ -581,6 +599,12 @@ export interface ProviderAdapterV2ForkThreadInput {
   readonly ownerNodeId?: NodeId;
   readonly modelSelection?: ModelSelection;
   readonly runtimePolicy?: ProviderAdapterV2RuntimePolicy;
+  /**
+   * The source is a session imported from the provider's own history, forked
+   * at head into the same row. An adapter whose program forks on its first
+   * turn may only bind the new id here and fork then.
+   */
+  readonly importedSession?: true;
 }
 
 export interface ProviderAdapterV2EventSubscription {

@@ -83,8 +83,8 @@ const PLAN_STATES = {
   api_key: ["Signed in with an API key", "bills per use", "codex login"],
   untested_version: [
     "Untested Codex version",
-    "Codex 0.180.0 has not been tested with Persi Jarvis",
-    "It was tested with 0.177.3, 0.177.4, 0.178.0 and 0.179.0",
+    "Codex 0.181.0 has not been tested with Persi Jarvis",
+    "It was tested with 0.177.3, 0.177.4, 0.178.0, 0.179.0 and 0.180.0",
     "Choose another model, or check again after a Persi update",
   ],
   no_model: ["Model not offered", "does not offer GPT-6.1 Terra"],
@@ -94,7 +94,7 @@ const PLAN_STATES = {
 const LOCAL_NOT_PUBLISHED =
   "This model is no longer published where the app expects it. Update Persi to download it.";
 const START =
-  /^(Continue|Agree and listen once|Listen once|(?:Agree and start|Start) with typing)$/;
+  /^(Continue|Agree and keep the mic on|Keep the mic on|(?:Agree and start|Start) with typing)$/;
 const failures = [];
 const notes = [];
 const timings = [];
@@ -203,7 +203,7 @@ for (const pass of ["light", "dark", "reduced"].filter((p) => !only[0] || only.i
     };
     const changeModel = async () => {
       await dialog.getByRole("button", { name: "Change" }).nth(0).click();
-      await dialog.getByText("Choose a model").waitFor();
+      await dialog.getByRole("heading", { name: "Choose a model" }).waitFor();
     };
     const count = async (where, want) => {
       const got = await dialog
@@ -598,7 +598,7 @@ for (const pass of ["light", "dark", "reduced"].filter((p) => !only[0] || only.i
     await shot("02h-access-after-setup", ["Screen Recording"]);
 
     const chooseRoute = async (route, query = "") => {
-      await open("fresh", query);
+      await open("fresh", `&plan=signed_out${query}`);
       await button("Turn on Persi Jarvis").click();
       await radio(route).click();
     };
@@ -644,9 +644,9 @@ for (const pass of ["light", "dark", "reduced"].filter((p) => !only[0] || only.i
       "It read the number in the test picture.",
     ]);
     await continueModel.click();
-    await dialog.getByText("All set on this Mac").waitFor();
+    await dialog.getByText("Ready when you are").waitFor();
     await button("Back").click();
-    await dialog.getByText("Choose a model").waitFor();
+    await dialog.getByRole("heading", { name: "Choose a model" }).waitFor();
     await checkGate("keep verified server", true);
     await shot("55d-saved-checked", ["Saved", "It read the number in the last test picture."]);
     const savedModel = await modelField.inputValue();
@@ -760,7 +760,7 @@ for (const pass of ["light", "dark", "reduced"].filter((p) => !only[0] || only.i
     }
 
     // A first setup: no key yet.
-    await open("fresh");
+    await open("fresh", "&plan=signed_out");
     await shot("01-welcome", [
       "Welcome to Persi Jarvis",
       "Try the mic",
@@ -803,13 +803,12 @@ for (const pass of ["light", "dark", "reduced"].filter((p) => !only[0] || only.i
       );
     await starLink("the first page");
     await button("Turn on Persi Jarvis").click();
-    await dialog.getByText("Choose a model").waitFor();
+    await dialog.getByRole("heading", { name: "Choose a model" }).waitFor();
     // With nothing connected the plan comes first; the key path is one click away.
     await dialog.getByText("Connect a model first").waitFor();
     await radio("GPT-6.1 Terra").click();
     await shot("05-model-no-key", [
       "Your ChatGPT plan",
-      "Uses Codex, signed in with ChatGPT",
       "GPT-6.1 Terra",
       "Recommended",
       "GPT-6.3 Astra",
@@ -823,9 +822,9 @@ for (const pass of ["light", "dark", "reduced"].filter((p) => !only[0] || only.i
     await radio("GPT-6.1 Terra").click();
     await dialog.getByPlaceholder("Paste your OpenAI API key").fill("sk-fixture-not-real");
     await button("Continue").click();
-    await dialog.getByText("All set on this Mac").waitFor();
-    await shot("08-access-after-model", ["3 of 3 allowed"]);
-    await button("Continue").click();
+    // Access is already allowed, so the summary is next; its Change opens the voice step.
+    await dialog.getByText("Ready when you are").waitFor();
+    await dialog.locator('[data-return="change-voice"]').click();
     await dialog.getByText("Talk to Persi Jarvis").waitFor();
     await shot(
       "09-voice",
@@ -933,7 +932,9 @@ for (const pass of ["light", "dark", "reduced"].filter((p) => !only[0] || only.i
       "Text replies only",
       "Billed to your OpenAI API account",
       "types a password or submits a sign-in",
-      "Agree and listen once",
+      "Agree and keep the mic on",
+      "The mic stays on between requests.",
+      "2 minutes of inactivity",
     ]);
     await page.keyboard.press("Control+Alt+KeyK");
     await checkTestOnly();
@@ -1094,7 +1095,7 @@ for (const pass of ["light", "dark", "reduced"].filter((p) => !only[0] || only.i
     await toReview();
     await shot("26-review-jev-key", [
       "OpenRouter gets your request and each step as text",
-      "Agree and listen once",
+      "Agree and keep the mic on",
     ]);
 
     // Probe the summary itself, including a grant revoked after the access step.
@@ -1106,10 +1107,16 @@ for (const pass of ["light", "dark", "reduced"].filter((p) => !only[0] || only.i
         window.dispatchEvent(new Event("focus"));
       }, value);
     const checkStart = async (name, disabled) => {
-      if ((await button(/^Agree and (listen once|start with typing)$/).isDisabled()) !== disabled)
+      if (
+        (await button(/^Agree and (keep the mic on|start with typing)$/).isDisabled()) !== disabled
+      )
         failures.push(`${name} ${pass} ${width}: incorrect Start availability`);
     };
-    await shot("26a-granted", ["Agree and listen once"], ["Allow access", "Open System Settings"]);
+    await shot(
+      "26a-granted",
+      ["Agree and keep the mic on"],
+      ["Allow access", "Open System Settings"],
+    );
     await checkStart("granted", false);
     for (const [change, expected] of [
       ["denied", ["Screen Recording", "Open System Settings"]],
@@ -1158,11 +1165,11 @@ for (const pass of ["light", "dark", "reduced"].filter((p) => !only[0] || only.i
     }
 
     // The first shortcut belongs to another app.
-    await open("taken");
+    await open("taken", "&plan=signed_out");
     await button("Turn on Persi Jarvis").click();
     await shot("27-shortcut-taken", ["Control + Option + H is taken", "Change"]);
     await button("Control + Option + K").click();
-    await dialog.getByText("Choose a model").waitFor();
+    await dialog.getByRole("heading", { name: "Choose a model" }).waitFor();
 
     await open("configured", "&lost=1");
     await shot("27a-saved-taken", ["Control + Option + H is taken", "Change"]);
@@ -1182,7 +1189,13 @@ for (const pass of ["light", "dark", "reduced"].filter((p) => !only[0] || only.i
     for (const [state, expect] of Object.entries(PLAN_STATES)) {
       await open("fresh", `&plan=${state}`);
       await button("Turn on Persi Jarvis").click();
-      await dialog.getByText("Choose a model").waitFor();
+      // A plan that is ready is set up at once, with no page to click through.
+      if (state === "ready") {
+        await dialog.getByText("Ready when you are").waitFor();
+        await shot("30a-plan-one-click", ["Your ChatGPT plan", "Agree and keep the mic on"]);
+        await button("Back").click();
+      }
+      await dialog.getByRole("heading", { name: "Choose a model" }).waitFor();
       await radio("Your ChatGPT plan").click();
       await dialog.locator(`[data-plan-state=${state}]`).waitFor();
       await shot(
@@ -1205,14 +1218,13 @@ for (const pass of ["light", "dark", "reduced"].filter((p) => !only[0] || only.i
     // said plainly.
     await open("fresh", "&plan=ready");
     await button("Turn on Persi Jarvis").click();
-    await dialog.getByText("Choose a model").waitFor();
+    await dialog.getByText("Ready when you are").waitFor();
+    await button("Back").click();
+    await dialog.getByRole("heading", { name: "Choose a model" }).waitFor();
     await radio("Your ChatGPT plan").click();
     await dialog.locator("[data-plan-state=ready]").waitFor();
-    // A first plan setup starts on the recommended Faster and says so before Continue saves it.
-    await shot("35a-plan-chosen-summary", [
-      "Model and speed: GPT-6.1 Terra, Faster",
-      "Faster is recommended for a new setup and is saved with Continue.",
-    ]);
+    // The first setup saved the recommended Faster.
+    await shot("35a-plan-chosen-summary", ["Model and speed: GPT-6.1 Terra, Faster"]);
     await dialog.locator("[data-plan-choice-open]").click();
     const choice = dialog.locator("[data-plan-choice]");
     await choice.waitFor();
@@ -1264,12 +1276,8 @@ for (const pass of ["light", "dark", "reduced"].filter((p) => !only[0] || only.i
     await button("Done").click();
     await dialog.getByText("Model and speed: GPT-6.3 Astra, Faster").waitFor();
     await button("Continue").click();
-    await dialog.getByText("All set on this Mac").waitFor();
-    await button("Continue").click();
-    await dialog.getByText("Talk to Persi Jarvis").waitFor();
-    await button("Continue").click();
     await dialog.getByText("Ready when you are").waitFor();
-    await shot("37-review-plan-new-model", ["Your ChatGPT plan", "Agree and listen once"]);
+    await shot("37-review-plan-new-model", ["Your ChatGPT plan", "Agree and keep the mic on"]);
 
     // Check again picks up a sign-in made in Terminal.
     await open("fresh", "&plan=signed_out&planfix=1");
@@ -1279,10 +1287,6 @@ for (const pass of ["light", "dark", "reduced"].filter((p) => !only[0] || only.i
     await dialog.getByRole("button", { name: "Check again" }).click();
     await dialog.locator("[data-plan-state=ready]").waitFor();
     await shot("31-plan-checked-again", ["Codex is signed in with ChatGPT"]);
-    await button("Continue").click();
-    await dialog.getByText("All set on this Mac").waitFor();
-    await button("Continue").click();
-    await dialog.getByText("Talk to Persi Jarvis").waitFor();
     await button("Continue").click();
     await dialog.getByText("Ready when you are").waitFor();
     await shot(
@@ -1295,10 +1299,6 @@ for (const pass of ["light", "dark", "reduced"].filter((p) => !only[0] || only.i
     await button("Turn on Persi Jarvis").click();
     await radio("Your ChatGPT plan").click();
     await dialog.locator("[data-plan-state=limit_reached]").waitFor();
-    await button("Continue").click();
-    await dialog.getByText("All set on this Mac").waitFor();
-    await button("Continue").click();
-    await dialog.getByText("Talk to Persi Jarvis").waitFor();
     await button("Continue").click();
     await dialog.getByText("Ready after").waitFor();
     await shot(
@@ -1314,7 +1314,7 @@ for (const pass of ["light", "dark", "reduced"].filter((p) => !only[0] || only.i
     await shot("33-model-plan-saved", ["Your ChatGPT plan", "Saved"], ["OpenAI API key"]);
 
     // Keyboard only, from the first page to the last.
-    await open("fresh");
+    await open("fresh", "&plan=signed_out");
     // Enter on the first button reads the settings again until they have loaded.
     await dialog
       .getByRole("button", { name: "Try the mic" })
@@ -1322,7 +1322,7 @@ for (const pass of ["light", "dark", "reduced"].filter((p) => !only[0] || only.i
       .waitFor();
     if (await tabTo("Turn on Persi Jarvis")) {
       await page.keyboard.press("Enter");
-      await dialog.getByText("Choose a model").waitFor();
+      await dialog.getByRole("heading", { name: "Choose a model" }).waitFor();
       if (await tabTo("GPT-6.3 Astra")) {
         await page.keyboard.press("Enter");
         // Checked at once: a pick lost to a late focus move would only show on the last page.
@@ -1339,19 +1339,9 @@ for (const pass of ["light", "dark", "reduced"].filter((p) => !only[0] || only.i
       await shot("40-keyboard-model", ["GPT-6.3 Astra"]);
       if (await tabTo("Continue")) {
         await page.keyboard.press("Enter");
-        await dialog.getByText("All set on this Mac").waitFor();
-        await shot("41-keyboard-access");
-        if (await tabTo("Continue")) {
-          await page.keyboard.press("Enter");
-          await dialog.getByText("Talk to Persi Jarvis").waitFor();
-          await shot("42-keyboard-voice");
-          if (await tabTo("Continue")) {
-            await page.keyboard.press("Enter");
-            await dialog.getByText("Ready when you are").waitFor();
-            await tabTo("Agree and listen once");
-            await shot("43-keyboard-review", ["GPT-6.3 Astra"]);
-          }
-        }
+        await dialog.getByText("Ready when you are").waitFor();
+        await tabTo("Agree and keep the mic on");
+        await shot("43-keyboard-review", ["GPT-6.3 Astra"]);
       }
     }
     // Keyboard only on access: every Allow is reachable and each grant ticks.
@@ -1407,6 +1397,13 @@ for (const pass of ["light", "dark", "reduced"].filter((p) => !only[0] || only.i
       await shot(`60-voice-local-${model}`, expected, ["Cloud", "cloud", "Skip", ...refuse]);
       if ((await dialog.locator("[data-speech-model]").count()) !== 3)
         failures.push(`voice local ${model} ${pass} ${width}: not three models listed`);
+      const first = dialog.locator("[data-speech-model]").first();
+      if (
+        (await first.getAttribute("data-speech-model")) !== "parakeet-v3" ||
+        (await dialog.locator('[data-mark="recommended"]').count()) !== 1 ||
+        !(await first.locator('[data-mark="recommended"]').count())
+      )
+        failures.push(`voice local ${model} ${pass} ${width}: Parakeet is not the one recommended`);
       if (
         model === "failed" &&
         !(await row.locator(".text-error-foreground", { hasText: LOCAL_NOT_PUBLISHED }).count())
@@ -1419,6 +1416,15 @@ for (const pass of ["light", "dark", "reduced"].filter((p) => !only[0] || only.i
         await shot(`60-voice-local-in-use`, ["In use"], ["Download"]);
       }
     }
+    // A Mac with too little memory: Apple speech carries the mark, and the reason is said.
+    await open("configured", "&perm=3&localmodel=absent&localadvice=low_memory");
+    await toReview();
+    await dialog.locator('[data-return="change-voice"]').click();
+    await dialog
+      .locator('[data-speech-model="apple-on-device"] [data-mark="recommended"]')
+      .waitFor();
+    await dialog.locator('[data-speech-model="parakeet-v3"]').scrollIntoViewIfNeeded();
+    await shot("61-voice-local-low-memory", ["Recommended", "at least 16 GB of memory"]);
     // Voice permission rows on the welcome page (1955, M3-02): a row stays once listed and says
     // what macOS allows, apart from whether the microphone is open or has no input.
     const voiceStatus = (name) =>

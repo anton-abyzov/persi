@@ -187,7 +187,7 @@ describe("a Codex older than every tested release", () => {
   it("is a plain release below the oldest tested one, or a pre-release of it", () => {
     for (const version of ["0.177.2", "0.176.1", "0.99.0", "0.177.3-alpha.1"])
       expect(planCodexOlderThanTested(version), version).toBe(true);
-    for (const version of ["0.177.3", "0.177.4-alpha.1", "0.178.0", "0.180.0", "1.0.0"])
+    for (const version of ["0.177.3", "0.177.4-alpha.1", "0.178.0", "0.181.0", "1.0.0"])
       expect(planCodexOlderThanTested(version), version).toBe(false);
   });
 
@@ -200,10 +200,10 @@ describe("a Codex older than every tested release", () => {
     expect(describePlanState("untested_version", undefined, "0.176.1").next).toContain(
       "Update Codex",
     );
-    expect(describePlanState("untested_version", undefined, "0.180.0").next).not.toContain(
+    expect(describePlanState("untested_version", undefined, "0.181.0").next).not.toContain(
       "Update Codex",
     );
-    expect(describePlanState("untested_version", undefined, "0.180.0").next).toContain(
+    expect(describePlanState("untested_version", undefined, "0.181.0").next).toContain(
       "Check again",
     );
   });

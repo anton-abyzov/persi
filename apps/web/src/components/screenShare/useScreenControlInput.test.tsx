@@ -64,6 +64,15 @@ it("takes keys only from the armed, focused picture and restores DOM input after
     onEvent(focus, { t: "armed" });
     chord(focus, "Tab");
     chord(focus, "Space");
+    // The tap reports the modifier separately. A macOS shortcut may have no DOM key event.
+    const edge = (code: string, down: boolean) =>
+      onEvent(focus, { t: "key", code, down, repeat: false, caps: false });
+    edge("ControlLeft", true);
+    for (const arrow of ["ArrowLeft", "ArrowRight"]) {
+      edge(arrow, true);
+      edge(arrow, false);
+    }
+    edge("ControlLeft", false);
     chord("stale-focus", "KeyA");
     onEvent(focus, { t: "disarmed" });
     dom("KeyB", true);
@@ -82,6 +91,12 @@ it("takes keys only from the armed, focused picture and restores DOM input after
       ["Tab", false],
       ["Space", true],
       ["Space", false],
+      ["ControlLeft", true],
+      ["ArrowLeft", true],
+      ["ArrowLeft", false],
+      ["ArrowRight", true],
+      ["ArrowRight", false],
+      ["ControlLeft", false],
       ["KeyB", true],
       ["KeyB", false],
     ]);

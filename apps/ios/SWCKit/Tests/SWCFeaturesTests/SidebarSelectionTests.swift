@@ -562,14 +562,39 @@ struct SidebarSelectionTests {
     #expect(router.root == .aide(seat.ref))
   }
 
-  @Test func newChatOpensAideWithComposerFocus() throws {
+  /// New chat opens Persi and only asks for the keyboard: the chat grants it
+  /// when the conversation is empty on a phone-width screen.
+  @Test func newChatOpensAideAndAsksItsChatForFocus() throws {
     let model = model()
     let router = AppRouter()
     router.isDrawerOpen = true
     router.startNewChat(in: model)
     let aide = ChatTarget.aide(try #require(model.aide).ref)
     #expect(router.root == aide)
-    #expect(router.pendingComposerFocus == aide)
+    #expect(router.composerFocusRequest?.target == aide)
+    #expect(router.composerFocusRequest?.reason == .newChat)
     #expect(!router.isDrawerOpen)
+
+    // Going anywhere else withdraws it, so it cannot raise the keyboard later.
+    let resigns = router.keyboardResign
+    router.push(.overview(try #require(model.projects.first).ref))
+    #expect(router.composerFocusRequest == nil)
+    #expect(router.keyboardResign != resigns)
+  }
+
+  /// Opening a chat from a row is for reading: every keyboard on screen is
+  /// put away, also one held by the coordinator in the column beside it.
+  @Test func selectingARowPutsKeyboardsAway() throws {
+    let model = model()
+    let router = AppRouter()
+    let aide = ChatTarget.aide(try #require(model.aide).ref)
+    router.open(aide)
+    router.keyboardOwner = KeyboardOwner(target: aide, inColumn: true)
+    let resigns = router.keyboardResign
+    // The same chat again changes no screen, and still counts.
+    router.select(.chat(aide))
+    #expect(router.keyboardResign != resigns)
+    #expect(router.keyboardOwner == nil)
+    #expect(router.composerFocusRequest == nil)
   }
 }

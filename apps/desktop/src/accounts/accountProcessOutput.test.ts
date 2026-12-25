@@ -1,0 +1,524 @@
+// @effect-diagnostics nodeBuiltinImport:off -- Real files in a temporary folder.
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+
+import { makeAccountProcessOutput } from "./accountProcessOutput.ts";
+
+const dirs: Array<string> = [];
+afterEach(() => {
+  for (const dir of dirs.splice(0)) NodeFS.rmSync(dir, { recursive: true, force: true });
+});
+
+describe("an account process's error output", () => {
+  it("is redacted, capped with two older files, and its end is kept for the trace", () => {
+    const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "account-output-"));
+    dirs.push(dir);
+    const home = NodePath.join(dir, "home", "someone");
+    const filePath = NodePath.join(dir, "logs", "account-n2.stderr.log");
+    const output = makeAccountProcessOutput({
+      filePath,
+      homeDir: home,
+      limits: { maxBytes: 200, flushMs: 60_000 },
+    });
+    output.started(11);
+    output.write(`opened ${home}/project/file.txt\n`);
+    output.write("Authorization: Bearer abcdefghijklmnopqrstuvwxyz0123456789\n");
+    const tail = output.tail();
+    expect(tail).toContain("opened");
+    expect(tail).not.toContain(home);
+    expect(tail).not.toContain("abcdefghijklmnopqrstuvwxyz0123456789");
+    expect(NodeFS.readFileSync(filePath, "utf8")).toContain("--- start pid=11");
+    for (let line = 0; line < 40; line += 1) {
+      output.write(`line ${line} ${"x".repeat(40)}\n`);
+      output.tail();
+    }
+    const files = NodeFS.readdirSync(NodePath.dirname(filePath)).toSorted();
+    expect(files).toEqual([
+      "account-n2.stderr.log",
+      "account-n2.stderr.log.1",
+      "account-n2.stderr.log.2",
+    ]);
+    for (const file of files) {
+      expect(NodeFS.statSync(NodePath.join(dir, "logs", file)).size).toBeLessThanOrEqual(200);
+    }
+  });
+
+  it("redacts a token and keeps a character that arrive split across two batches", async () => {
+    vi.useFakeTimers();
+    const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "account-output-"));
+    dirs.push(dir);
+    const filePath = NodePath.join(dir, "account-n3.stderr.log");
+    const output = makeAccountProcessOutput({ filePath, homeDir: null, limits: { flushMs: 10 } });
+    const euro = Buffer.from("€");
+    output.write(Buffer.concat([Buffer.from("cost "), euro.subarray(0, 1)]));
+    output.write(
+      Buffer.concat([euro.subarray(1), Buffer.from("\nAuthorization: Bearer abcdefghij")]),
+    );
+    await vi.advanceTimersByTimeAsync(20);
+    output.write("klmnopqrstuvwxyz0123456789\n");
+    await vi.advanceTimersByTimeAsync(20);
+    output.flush();
+    vi.useRealTimers();
+    const text = NodeFS.readFileSync(filePath, "utf8");
+    expect(text).toContain("cost €\n");
+    expect(text).not.toContain("0123456789");
+  });
+
+  it("holds an unfinished line with no timer, so a token split by a long pause is redacted", async () => {
+    vi.useFakeTimers();
+    const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "account-output-"));
+    dirs.push(dir);
+    const filePath = NodePath.join(dir, "account-n4.stderr.log");
+    const output = makeAccountProcessOutput({ filePath, homeDir: null, limits: { flushMs: 10 } });
+    output.write("whole line\nkey sk-");
+    await vi.advanceTimersByTimeAsync(20);
+    expect(NodeFS.readFileSync(filePath, "utf8")).toBe("whole line\n");
+    // Only a fragment is held: nothing wakes the app until more output or the exit.
+    expect(vi.getTimerCount()).toBe(0);
+    await vi.advanceTimersByTimeAsync(60 * 60_000);
+    expect(NodeFS.readFileSync(filePath, "utf8")).toBe("whole line\n");
+    output.write("syntheticexample123456\n");
+    await vi.advanceTimersByTimeAsync(20);
+    const tail = output.tail();
+    vi.useRealTimers();
+    const text = NodeFS.readFileSync(filePath, "utf8");
+    expect(text).toContain("key <redacted-key>\n");
+    expect(text).not.toContain("syntheticexample123456");
+    expect(tail).toContain("<redacted-key>");
+    expect(tail).not.toContain("syntheticexample123456");
+  });
+
+  it("replaces a line that outgrows the memory limit with a mark and hides its rest", () => {
+    const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "account-output-"));
+    dirs.push(dir);
+    const filePath = NodePath.join(dir, "account-n5.stderr.log");
+    const output = makeAccountProcessOutput({
+      filePath,
+      homeDir: null,
+      limits: { flushMs: 60_000, pendingBytes: 64 },
+    });
+    output.write("before\nword word word Bearer abcdefghij");
+    output.write("klmnopqrstuvwxyz0123456789 more");
+    output.write(" and its end\nnext line\n");
+    const tail = output.tail();
+    const text = NodeFS.readFileSync(filePath, "utf8");
+    for (const written of [text, tail]) {
+      expect(written).toContain("before\n");
+      expect(written).toContain("before\n[line cut]\nnext line");
+      expect(written).not.toContain("word");
+      expect(written).not.toContain("abcdefghij");
+      expect(written).not.toContain("0123456789");
+      expect(written).not.toContain("its end");
+    }
+  });
+
+  it("hides a line too long to redact whole, in the file and in the trace end", async () => {
+    vi.useFakeTimers();
+    try {
+      const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "account-output-"));
+      dirs.push(dir);
+      const home = NodePath.join(dir, "home", "someone");
+      const filePath = NodePath.join(dir, "account-n6.stderr.log");
+      const output = makeAccountProcessOutput({ filePath, homeDir: home });
+      // The token and the home path each straddle the end of one redaction read.
+      output.write(`before\n${" ".repeat(8_189)}sk-`);
+      await vi.advanceTimersByTimeAsync(1_000);
+      output.write("syntheticexample123456\n");
+      output.write(`${" ".repeat(8_192 - home.length + 4)}${home}/project\nlast\n`);
+      const tail = output.tail();
+      const text = NodeFS.readFileSync(filePath, "utf8");
+      for (const written of [text, tail]) {
+        expect(written).toContain("characters hidden]\nlast");
+        expect(written).not.toContain("syntheticexample123456");
+        expect(written).not.toContain("sk-");
+        expect(written).not.toContain("someone");
+      }
+      expect(text).toContain("before\n[line of 8214 characters hidden]\n");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("writes nothing of a long cut line", () => {
+    const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "account-output-"));
+    dirs.push(dir);
+    const filePath = NodePath.join(dir, "account-n7.stderr.log");
+    const output = makeAccountProcessOutput({
+      filePath,
+      homeDir: null,
+      limits: { flushMs: 60_000, pendingBytes: 9_000 },
+    });
+    output.write(`${" ".repeat(8_189)}sk-syntheticexample123456 word `);
+    output.write(`${"x".repeat(2_000)} end\nnext line\n`);
+    const tail = output.tail();
+    const text = NodeFS.readFileSync(filePath, "utf8");
+    for (const written of [text, tail]) {
+      expect(written).toContain("[line cut]\n");
+      expect(written).toContain("next line");
+      expect(written).not.toContain("syntheticexample123456");
+      expect(written).not.toContain(" end");
+    }
+  });
+  it("redacts a coloured credential, also one split across two writes", () => {
+    const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "account-output-"));
+    dirs.push(dir);
+    const filePath = NodePath.join(dir, "account-n8.stderr.log");
+    const output = makeAccountProcessOutput({
+      filePath,
+      homeDir: null,
+      limits: { flushMs: 60_000 },
+    });
+    output.write("\u001B[31msk-syntheticexample123456\u001B[0m\n");
+    output.write("\u001B[1mAuthorization: \u001B[33mBearer abcdefghijklmnop");
+    output.write("qrstuvwxyz0123456789\u001B[0m\n\u001B[32mAKIAIOSFODNN7EXAMPLE\u001B[0m\nlast\n");
+    const tail = output.tail();
+    const text = NodeFS.readFileSync(filePath, "utf8");
+    for (const written of [text, tail]) {
+      expect(written).toContain("last");
+      expect(written).not.toContain("syntheticexample123456");
+      expect(written).not.toContain("abcdefghijklmnopqrstuvwxyz0123456789");
+      expect(written).not.toContain("AKIAIOSFODNN7EXAMPLE");
+      expect(written).not.toContain("[31m");
+    }
+  });
+
+  it("keeps a restarted process's lines apart from the late end of the one before", () => {
+    const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "account-output-"));
+    dirs.push(dir);
+    const filePath = NodePath.join(dir, "account-n9.stderr.log");
+    const output = makeAccountProcessOutput({
+      filePath,
+      homeDir: null,
+      limits: { flushMs: 60_000 },
+    });
+    const first = output.started(1);
+    first.write("first is ending Bearer abcdefghij");
+    const second = output.started(2);
+    second.write("sk-");
+    // The first process's pipe closes late, and something still holding it writes on.
+    first.write("klmnopqrstuvwxyz0123456789\n");
+    first.close();
+    first.write("after the close sk-latesyntheticexample1234\n");
+    first.flush();
+    second.write("syntheticexample123456\nsecond goes on\n");
+    const tail = second.tail();
+    const text = NodeFS.readFileSync(filePath, "utf8");
+    expect(text).toContain("--- start pid=1");
+    expect(text).toContain("--- start pid=2");
+    expect(text).toContain("first is ending");
+    expect(tail).not.toContain("first is ending");
+    for (const written of [text, tail]) {
+      expect(written).toContain("second goes on");
+      expect(written).not.toContain("syntheticexample123456");
+      expect(written).not.toContain("abcdefghij");
+      expect(written).not.toContain("0123456789");
+      expect(written).not.toContain("after the close");
+    }
+  });
+  it("hides a redrawn line that holds a credential and keeps the lines after a title", () => {
+    const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "account-output-"));
+    dirs.push(dir);
+    const filePath = NodePath.join(dir, "account-n10.stderr.log");
+    const output = makeAccountProcessOutput({
+      filePath,
+      homeDir: null,
+      limits: { flushMs: 60_000 },
+    });
+    // The cursor goes back to the first column: the key starts a word, or continues one.
+    output.write("loading\u001B[2K\u001B[1G\u001B[31msk-syntheticexample123456\u001B[0m\n");
+    output.write("loading\u001B[2K\u001B[1GBearer abcdefghijklmnopqr\n");
+    output.write("sk-synthetic\u001B[Kexample123456\rdone\r\n");
+    output.write("progress 1\u001B[2K\u001B[1Gprogress 2\r\n");
+    // A title takes no column, between an erase that starts a word and the rest of it.
+    output.write("loading\u001B[2K\u001B[1GBea\u001B]0;status\u0007rer abcdefghijklmnopqr\n");
+    output.write("loading\rsk-\u001B[?25lsyntheticexample123456\u001B[?25h\n");
+    output.write("before\n\u001B]0;complete title\u009C\nafter the title\n");
+    output.write("\u001B]0;a title that never ends\nfatal: final failure");
+    const tail = output.tail();
+    const text = NodeFS.readFileSync(filePath, "utf8");
+    for (const written of [text, tail]) {
+      expect(written).not.toContain("syntheticexample123456");
+      expect(written).not.toContain("sk-synthetic");
+      expect(written).not.toContain("example123456");
+      expect(written).not.toContain("abcdefghijklmnopqr");
+      expect(written).not.toContain("\u001B");
+      expect(written).not.toContain("rer ");
+      expect(written).not.toContain("progress");
+      const hidden = "[line with terminal control codes hidden]\n";
+      expect(written).toContain(`before\n${hidden}after the title\n${hidden}fatal: final failure`);
+    }
+  });
+  it("ends one process's unfinished last line before the next one's mark and lines", () => {
+    const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "account-output-"));
+    dirs.push(dir);
+    const filePath = NodePath.join(dir, "account-n11.stderr.log");
+    const output = makeAccountProcessOutput({
+      filePath,
+      homeDir: null,
+      limits: { flushMs: 60_000 },
+    });
+    const first = output.started(1);
+    first.write("old fatal");
+    const second = output.started(2);
+    second.write("new fatal\n");
+    first.close();
+    second.close();
+    const third = output.started(3);
+    third.write("third fatal");
+    expect(third.tail()).toBe("third fatal");
+    output.started(4);
+    const lines = NodeFS.readFileSync(filePath, "utf8").split("\n");
+    expect(lines).toContain("old fatal");
+    expect(lines).toContain("new fatal");
+    expect(lines).toContain("third fatal");
+    expect(lines.filter((line) => line.startsWith("--- start pid="))).toHaveLength(4);
+  });
+  it("hides a coloured line whole and redacts a scheme padded to a column", async () => {
+    vi.useFakeTimers();
+    try {
+      const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "account-output-"));
+      dirs.push(dir);
+      const filePath = NodePath.join(dir, "account-n12.stderr.log");
+      const output = makeAccountProcessOutput({ filePath, homeDir: null });
+      const first = output.started(1);
+      // A colour change between a label and a key leaves no word boundary once removed.
+      first.write("error\u001B[");
+      await vi.advanceTimersByTimeAsync(1_000);
+      output.started(2).close();
+      first.write("31msk-syntheticexample123456\u001B[0m\n");
+      first.write("request\u001B[32mBea\u001B[33mrer abcdefghijklmnopqr\u001B[0m\n");
+      first.write(`eight Bearer${" ".repeat(8)}abcdefghijklmnopqr\n`);
+      first.write(`nine Bearer${" ".repeat(4)}`);
+      await vi.advanceTimersByTimeAsync(1_000);
+      first.write(`${" ".repeat(5)}abcdefghijklmnopqr\n`);
+      first.write(`tabs token${"\t".repeat(9)}abcdefghijklmnopqr\nlast\n`);
+      const tail = first.tail();
+      const text = NodeFS.readFileSync(filePath, "utf8");
+      for (const written of [text, tail]) {
+        expect(written).not.toContain("syntheticexample123456");
+        expect(written).not.toContain("abcdefghijklmnopqr");
+        expect(written).not.toContain("request");
+        expect(written).toContain("eight Bearer <redacted>\n");
+        expect(written).toContain("nine Bearer <redacted>\n");
+        expect(written).toContain("tabs token <redacted>\nlast");
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it("redacts each line by itself, so a heading never takes the next line's name", () => {
+    const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "account-output-"));
+    dirs.push(dir);
+    const filePath = NodePath.join(dir, "account-n13.stderr.log");
+    const output = makeAccountProcessOutput({
+      filePath,
+      homeDir: null,
+      limits: { flushMs: 60_000 },
+    });
+    output.write("Error refreshing token:\nCookie: sid=synthetic_sid_99; csrf=synthetic_csrf_99\n");
+    output.write('Error refreshing token:\n  "api_key": "synthetic_key_value_99"\n');
+    output.write("missing password=\nsecret = synthetic_pw_value_99\n\nlast\n");
+    const tail = output.tail();
+    const text = NodeFS.readFileSync(filePath, "utf8");
+    for (const written of [text, tail]) {
+      expect(written).toContain("Error refreshing token:\n");
+      expect(written).toContain("\n\nlast");
+      expect(written).not.toContain("synthetic_sid_99");
+      expect(written).not.toContain("synthetic_csrf_99");
+      expect(written).not.toContain("synthetic_key_value_99");
+      expect(written).not.toContain("synthetic_pw_value_99");
+    }
+  });
+
+  it("writes whole lines before a cut, and nothing of a quoted value that is cut", () => {
+    const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "account-output-"));
+    dirs.push(dir);
+    const filePath = NodePath.join(dir, "account-n14.stderr.log");
+    const output = makeAccountProcessOutput({
+      filePath,
+      homeDir: null,
+      limits: { flushMs: 60_000, pendingBytes: 400 },
+    });
+    // Whole lines fill the limit; the short unfinished line after them is not cut.
+    output.write("ok line\n".repeat(40));
+    output.write('{"Cookie":"sid=alpha12345678; csrf=beta987654321; x=1');
+    output.write(`23"}\n${"y".repeat(120)}\n`);
+    // One line that itself outgrows the limit, cut inside a quoted value.
+    output.write(`{"password":"firstword secondsecret999 ${"a".repeat(300)}`);
+    output.write("a".repeat(200));
+    output.write('aaaaaaa"}\nafter the cut\n');
+    // The rest of a cut line stays hidden across a flush of the open stream.
+    output.write(`Authorization: Bearer ${"b".repeat(300)}`);
+    output.write("b".repeat(200));
+    output.flush();
+    output.write("LEAKED_TAIL_12345\nlast\n");
+    const tail = output.tail();
+    const text = NodeFS.readFileSync(filePath, "utf8");
+    expect(text).toContain('{"Cookie":<redacted>}\n');
+    for (const written of [text, tail]) {
+      expect(written).toContain("[line cut]\nafter the cut\n");
+      expect(written).toContain("last");
+      expect(written).not.toContain("beta987654321");
+      expect(written).not.toContain("secondsecret999");
+      expect(written).not.toContain("firstword");
+      expect(written).not.toContain("LEAKED_TAIL_12345");
+      expect(written).not.toContain("bbbb");
+    }
+  });
+  it("hides an unfinished quoted value at exit and a value on the line after its name", () => {
+    const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "account-output-"));
+    dirs.push(dir);
+    const filePath = NodePath.join(dir, "account-n15.stderr.log");
+    const output = makeAccountProcessOutput({ filePath, homeDir: null });
+    const first = output.started(1);
+    first.write('Caused by:\n    at start (main.js:1:1)\n{"api_key":\n');
+    // The value arrives in a later write than its name.
+    first.flush();
+    first.write('  "synthetic_value_99"}\nstill shown\n');
+    // The process ends inside a quoted value.
+    first.write('{"password":"firstword secondsecret999');
+    first.close();
+    const tail = first.tail();
+    const text = NodeFS.readFileSync(filePath, "utf8");
+    for (const written of [text, tail]) {
+      expect(written).toContain("Caused by:\n    at start (main.js:1:1)\n");
+      expect(written).toContain("[line after a field name hidden]\nstill shown\n");
+      expect(written).toContain("still shown\n[line with an unclosed quote hidden]");
+      expect(written).not.toContain("synthetic_value_99");
+      expect(written).not.toContain("firstword");
+      expect(written).not.toContain("secondsecret999");
+    }
+  });
+
+  it("keeps split fields private across blank lines, hidden lines and flushes", () => {
+    const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "account-output-"));
+    dirs.push(dir);
+    const filePath = NodePath.join(dir, "account.stderr.log");
+    const stream = makeAccountProcessOutput({ filePath, homeDir: null }).started(1);
+    stream.write('{"api_key"\n');
+    stream.flush();
+    stream.write('  : "split_value_99"}\n{"password"\n  :\n\n');
+    stream.flush();
+    stream.write(' "delayed_value_99"}\n');
+    stream.write('\u001b[31m"api_key":\u001b[0m\n "coloured_value_99"\n');
+    stream.write(" ".repeat(8_192) + '"api_key":\n "long_value_99"\n');
+    stream.write('probevalue1234567 "api_key":\n  \u001b[0m\n "next_value_99"\n');
+    stream.write("can't start the worker\n");
+    stream.close();
+    for (const written of [NodeFS.readFileSync(filePath, "utf8"), stream.tail()]) {
+      expect(written).not.toContain("_value_99");
+      expect(written).toContain("can't start the worker");
+    }
+  });
+
+  it("remembers a field at the end of a discarded line, even across a cut", () => {
+    const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "account-output-"));
+    dirs.push(dir);
+    const filePath = NodePath.join(dir, "account.stderr.log");
+    const stream = makeAccountProcessOutput({
+      filePath,
+      homeDir: null,
+      limits: { pendingBytes: 64 },
+    }).started(1);
+    stream.write("x".repeat(58) + ' "api_');
+    stream.write('key":   ');
+    stream.flush();
+    stream.write('\n  "cut_value_99"\n');
+    stream.write("x".repeat(100) + ' "api_key":\n');
+    stream.write('\n  "dropped_value_99"\n');
+    stream.write("x".repeat(55) + ' "token":');
+    stream.write('"first\nmultiline_value_99\nend"\n');
+    stream.write("x".repeat(41) + " Authorization: Bea");
+    stream.write("rer\nscheme_value_99\nnormal error\n");
+    stream.close();
+    for (const written of [NodeFS.readFileSync(filePath, "utf8"), stream.tail()]) {
+      expect(written).not.toContain("_value_99");
+      expect(written).toContain("normal error");
+    }
+  });
+
+  it.each([
+    ['password="'.padEnd(63, "a") + "\\", '"x\nprivate_marker99\nend"\nlast\n'],
+    ['password="'.padEnd(64, "a") + "\n", 'one\nprivate_marker99\nend"\nlast\n'],
+    ["loading\u001b[2K\u001b[1GBearer\n", "private_marker99\nlast\n"],
+    ["password=\u001b[31m'first\n", "one\nprivate_marker99'\nlast\n"],
+    ["Bearer\u0007\n", "private_marker99\nlast\n"],
+    ["password=".padStart(61, " ") + "\u001b[3", "1m'first\none\nprivate_marker99'\nlast\n"],
+    ["password=\u001b[31m'first".padEnd(64, "x") + "\n", "one\nprivate_marker99'\nlast\n"],
+  ])("preserves quoting and scheme context across discarded output (%#)", (first, second) => {
+    const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "account-output-"));
+    dirs.push(dir);
+    const filePath = NodePath.join(dir, "account.stderr.log");
+    const stream = makeAccountProcessOutput({
+      filePath,
+      homeDir: null,
+      limits: { pendingBytes: 64 },
+    }).started(1);
+    stream.write(first);
+    stream.write(second);
+    stream.close();
+    for (const written of [NodeFS.readFileSync(filePath, "utf8"), stream.tail()]) {
+      expect(written).not.toContain("private_marker99");
+      expect(written).toContain("last");
+    }
+  });
+
+  it("protects fields outside the shared redactor's space and length limits", () => {
+    const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "account-output-"));
+    dirs.push(dir);
+    const filePath = NodePath.join(dir, "account.stderr.log");
+    const stream = makeAccountProcessOutput({ filePath, homeDir: null }).started(1);
+    stream.write("password         = padded_value_99\n");
+    stream.write("Bearer\u00a0scheme_value_99\n");
+    stream.write("Cookie: a=" + "a ".repeat(2_001) + "sid=long_value_99\n");
+    stream.write("still running\n");
+    stream.close();
+    for (const written of [NodeFS.readFileSync(filePath, "utf8"), stream.tail()]) {
+      expect(written).not.toContain("_value_99");
+      expect(written).toContain("still running");
+    }
+  });
+
+  it.each([
+    '{"password":"firstword \\"secondsecret999',
+    '{"password":"firstword \\"secondsecret999\\" more"}',
+    "password='firstword secondsecret999",
+    "password='firstword \\'secondsecret999",
+    '{"password":"firstword\nsecondsecret999"}',
+  ])("hides ambiguous quoted output at exit (%#)", (line) => {
+    const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "account-output-"));
+    dirs.push(dir);
+    const filePath = NodePath.join(dir, "account.stderr.log");
+    const stream = makeAccountProcessOutput({ filePath, homeDir: null }).started(1);
+    stream.write("startup failed\n" + line);
+    stream.close();
+    for (const written of [NodeFS.readFileSync(filePath, "utf8"), stream.tail()]) {
+      expect(written).toContain("startup failed");
+      expect(written).not.toContain("firstword");
+      expect(written).not.toContain("secondsecret999");
+    }
+  });
+
+  it("keeps the files within their size when markers outgrow what was read", () => {
+    const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "account-output-"));
+    dirs.push(dir);
+    const filePath = NodePath.join(dir, "account-n16.stderr.log");
+    const maxBytes = 64 * 1024;
+    const output = makeAccountProcessOutput({
+      filePath,
+      homeDir: null,
+      limits: { maxBytes, flushMs: 60_000 },
+    });
+    // Three bytes a line in, a marker of 42 a line out.
+    for (let batch = 0; batch < 8; batch += 1) output.write("\u001BX\n".repeat(8_192));
+    output.flush();
+    const files = NodeFS.readdirSync(dir);
+    expect(files.length).toBeGreaterThan(1);
+    for (const file of files) {
+      expect(NodeFS.statSync(NodePath.join(dir, file)).size).toBeLessThanOrEqual(maxBytes);
+    }
+  });
+});

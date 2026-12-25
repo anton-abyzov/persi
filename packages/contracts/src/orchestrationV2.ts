@@ -1164,6 +1164,12 @@ export const OrchestrationV2ProviderThreadNativeMetadata = Schema.Struct({
   updatedAt: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
   /** Version 2 scopes provider-derived item ids by provider instance. */
   itemIdentityVersion: Schema.optional(Schema.Literal(2)),
+  /**
+   * The imported session this native session forks. Kept until a turn on
+   * the fork completes, so until then every start forks again or resumes the
+   * fork, and the original is never resumed or written.
+   */
+  forkSourceNativeId: Schema.optional(TrimmedNonEmptyString),
 });
 export type OrchestrationV2ProviderThreadNativeMetadata =
   typeof OrchestrationV2ProviderThreadNativeMetadata.Type;
@@ -2446,6 +2452,12 @@ export const OrchestrationV2PendingRuntimeRequestSummary = Schema.Struct({
   unreadablePage: Schema.optional(Schema.Boolean),
   /** True when this summary stands in for a pending `secret_request` turn item. */
   secretRequest: Schema.optional(Schema.Boolean),
+  /**
+   * True when only the person may accept this question card, though its id
+   * carries no person-only prefix: a Codex MCP tool approval asked as a question.
+   * A worker's such card then waits on the person, not its lead.
+   */
+  personOnly: Schema.optional(Schema.Boolean),
 });
 export type OrchestrationV2PendingRuntimeRequestSummary =
   typeof OrchestrationV2PendingRuntimeRequestSummary.Type;

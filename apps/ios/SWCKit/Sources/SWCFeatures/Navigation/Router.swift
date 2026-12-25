@@ -64,7 +64,11 @@ final class AppRouter {
   let main = StackNavigator()
   /// The chat at the root of the main stack. nil means the default landing.
   var root: ChatTarget? {
-    didSet { if root != oldValue { navigated() } }
+    didSet {
+      guard root != oldValue else { return }
+      keyboardOwner = nil
+      navigated()
+    }
   }
   /// Remembers the root and its thread across launches. nil in tests and
   /// sample data, so they never write it.
@@ -130,7 +134,10 @@ final class AppRouter {
     self.lastOpenedStore = lastOpenedStore
     self.coordinatorPicks = coordinatorPicks
     self.model = model
-    main.onChange = { [weak self] in self?.navigated() }
+    main.onChange = { [weak self] in
+      self?.dismissKeyboards()
+      self?.navigated()
+    }
   }
   var isDrawerOpen = false {
     didSet { if !isDrawerOpen { isDrawerSearching = false } }
@@ -184,13 +191,17 @@ final class AppRouter {
   /// Picks the panes from the switch.
   func choosePanes(_ panes: WidePanes, in model: AppModel) {
     collapsedBeside = panes == .column ? sidebarSelection(in: model) : nil
+    if panes == .detail { withdrawColumnKeyboard() }
     widePanes = panes
   }
   /// Beside an open thread, the wide column holds the thread's coordinator
   /// rather than the project's threads. The person's last choice stays.
   var showsCoordinatorBeside = UserDefaults.standard.object(forKey: AppRouter.coordinatorBesideKey) == nil
     || UserDefaults.standard.bool(forKey: AppRouter.coordinatorBesideKey) {
-    didSet { UserDefaults.standard.set(showsCoordinatorBeside, forKey: AppRouter.coordinatorBesideKey) }
+    didSet {
+      UserDefaults.standard.set(showsCoordinatorBeside, forKey: AppRouter.coordinatorBesideKey)
+      if !showsCoordinatorBeside { withdrawColumnKeyboard() }
+    }
   }
   static let coordinatorBesideKey = "swc.coordinatorBeside"
   /// The machine picked in the column's switcher. It changes only the column,
@@ -205,14 +216,18 @@ final class AppRouter {
   @ObservationIgnored var sendSettle: Duration = .seconds(3)
   /// The person went back to all projects. Opening a chat ends it, so the
   /// column and the screen beside it are always about the same project.
-  var sidebarShowsAllProjects = false
+  var sidebarShowsAllProjects = false {
+    didSet { if sidebarShowsAllProjects { withdrawColumnKeyboard() } }
+  }
   /// The machine chip chosen in the wide list; nil shows every machine.
   var sidebarMachine: String?
   /// The thread a link opened directly. Nothing opened it, so the root chat
   /// says nothing about whose coordinator belongs beside it.
   private var linkedThread: ThreadRef?
   /// Search replaces the drawer list. Closing the drawer ends it.
-  var isDrawerSearching = false
+  var isDrawerSearching = false {
+    didSet { if isDrawerSearching { withdrawColumnKeyboard() } }
+  }
   /// The drawer leaves the view tree when it closes; where its list was
   /// scrolled and which parts were unfolded live here, so opening it again
   /// shows the list as it was left instead of folded at the top.
@@ -262,8 +277,33 @@ final class AppRouter {
   var appearanceOverride: AppearancePreference?
   /// Waits until the model has data, then opens the screen.
   var pendingLaunchRoute: LaunchRoute?
-  /// The chat whose composer takes focus when it appears.
-  var pendingComposerFocus: ChatTarget?
+  /// Asks a chat's composer to take focus; the chat grants it or drops it
+  /// (`ComposerFocusPolicy`). Going to another screen withdraws it.
+  var composerFocusRequest: ComposerFocusRequest?
+  /// Goes up when the person goes to another screen. Every chat on screen
+  /// then puts its software keyboard away, so one raised in the column never
+  /// stays up over the thread opened beside it.
+  private(set) var keyboardResign = 0
+  /// The chat whose composer the person focused; see `KeyboardOwner`.
+  @ObservationIgnored var keyboardOwner: KeyboardOwner?
+  /// Counts focus claims, so an offer that ran out never ends a later claim.
+  @ObservationIgnored var keyboardClaim = 0
+  /// The person hid or replaced the column: a keyboard its chat held is not
+  /// on offer to the pane a fold would mount.
+  private func withdrawColumnKeyboard() {
+    if keyboardOwner?.inColumn == true { keyboardOwner = nil }
+  }
+  /// When the app went to the background. On the router, since a fold while
+  /// away replaces the chat that would have remembered it.
+  @ObservationIgnored var leftAt: Date?
+
+  /// Navigation is for reading: no keyboard, and no focus still on its way,
+  /// outlives it.
+  func dismissKeyboards() {
+    if composerFocusRequest != nil { composerFocusRequest = nil }
+    keyboardOwner = nil
+    keyboardResign &+= 1
+  }
   /// A device viewer a launch argument opens over its thread.
   var pendingDeviceViewer: DeviceViewerRoute?
 
@@ -273,6 +313,7 @@ final class AppRouter {
   }
 
   func openExact(_ target: ChatTarget) {
+    dismissKeyboards()
     sidebarShowsAllProjects = false
     linkedThread = nil
     if target.threadRef == nil { chosenCoordinator = nil } else { isDetailCollapsed = false }
@@ -434,14 +475,16 @@ final class AppRouter {
   }
 
   /// Shows the coordinator a thread came from. On a wide screen it is
-  /// already in the column beside the thread: the column comes back if hidden
-  /// and its composer takes focus. Otherwise the stack goes back to it if it is underneath, or
-  /// it opens at the root.
+  /// already in the column beside the thread: the column comes back if
+  /// hidden, and the keyboard stays down unless a hardware one is attached.
+  /// Otherwise the stack goes back to it if it is underneath, or it opens at
+  /// the root.
   func returnToCoordinator(from ref: ThreadRef, on nav: StackNavigator, wide: Bool, in model: AppModel) {
     guard let coordinator = coordinator(returningFrom: ref, in: model) else { return }
     if wide, nav === main, besideCoordinator(in: model) == coordinator {
       if widePanes == .detail { choosePanes(.both, in: model) }
-      pendingComposerFocus = coordinator
+      dismissKeyboards()
+      composerFocusRequest = ComposerFocusRequest(target: coordinator, reason: .threadLine)
       return
     }
     if let index = nav.path.lastIndex(of: .chat(coordinator)) {
@@ -458,7 +501,10 @@ final class AppRouter {
   /// Opens a thread from a chat, unless it is already the one on screen: a
   /// coordinator's transcript now sits beside the threads it links to.
   func pushThread(_ ref: ThreadRef, on nav: StackNavigator, in model: AppModel) {
-    if nav === main, sidebarSelection(in: model) == .chat(.thread(ref)) { return }
+    if nav === main, sidebarSelection(in: model) == .chat(.thread(ref)) {
+      dismissKeyboards()
+      return
+    }
     if nav === main {
       sidebarShowsAllProjects = false
       isDetailCollapsed = false
@@ -556,7 +602,10 @@ final class AppRouter {
   /// unless one of its chats is already there.
   func showProject(_ project: ProjectRef, in model: AppModel) {
     sidebarShowsAllProjects = false
-    guard followedProject(in: model) != project else { return }
+    guard followedProject(in: model) != project else {
+      dismissKeyboards()
+      return
+    }
     open(.project(project))
   }
 
@@ -570,8 +619,9 @@ final class AppRouter {
     }
   }
 
-  /// Opens Persi, or the composer of the current project when there is no
-  /// Persi, with the composer focused.
+  /// Opens Persi, or the coordinator of the current project when there is no
+  /// Persi. The composer takes focus only in a conversation with nothing in
+  /// it yet, on a phone-width screen (`ComposerFocusPolicy`).
   func startNewChat(in model: AppModel) {
     let target: ChatTarget?
     if let seat = openAideSeat(in: model) {
@@ -590,8 +640,10 @@ final class AppRouter {
       isDrawerOpen = false
       return
     }
-    pendingComposerFocus = target
     open(target)
+    // `open` may show the machine remembered for a project, so ask the chat
+    // that is on screen.
+    composerFocusRequest = ComposerFocusRequest(target: root ?? target, reason: .newChat)
   }
 
   func showError(_ error: any Error) {
@@ -784,6 +836,8 @@ final class AppRouter {
   private func openLink(to ref: ThreadRef) {
     sidebarShowsAllProjects = false
     linkedThread = ref
+    // The path may already be this thread, which reports no change.
+    dismissKeyboards()
     main.path = [.chat(.thread(ref))]
   }
 

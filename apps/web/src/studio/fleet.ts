@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { useEffect, useRef } from "react";
+import { useEffect } from "react";
 import { executeAtomQuery } from "@specweave-studio/client-runtime/state/runtime";
 import {
   AuthAccessReadScope,
@@ -18,6 +18,7 @@ import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { useServerConfigs } from "../state/entities";
 import { environmentPresentations } from "../state/presentation";
+import { answerAtom, sameJson } from "../state/queryAnswer";
 import { environmentSession, readEnvironmentScope, readPreparedConnection } from "../state/session";
 import type { ConnectDevicesApproveResult } from "@specweave-studio/contracts/connectDevices";
 import type {
@@ -163,6 +164,31 @@ const fleetWorkerCapabilityAtom = Atom.family((environmentId: EnvironmentId) =>
 const fleetRetainsWorkersAtom = Atom.family((environmentId: EnvironmentId) =>
   Atom.make((get) => fleetRetainsWorkers(get(fleetAtom(environmentId)))),
 );
+const steadyFleet = (snapshot: StudioFleetSnapshot | null) =>
+  snapshot && {
+    ...snapshot,
+    observedAt: null,
+    localLoad: null,
+    machines: snapshot.machines.map((machine) => ({ ...machine, load: null })),
+  };
+// The list is read every ten seconds, and most answers differ only in the time of
+// the read and in the load numbers.
+const fleetSnapshotAtom = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make((get) => Option.getOrNull(AsyncResult.value(get(fleetAtom(environmentId))))).pipe(
+    Atom.withEquality<StudioFleetSnapshot | null>(
+      (left, right) => left === right || sameJson(steadyFleet(left), steadyFleet(right)),
+    ),
+    Atom.withLabel(`studio-fleet-snapshot:${environmentId}`),
+  ),
+);
+const NO_FLEET_SNAPSHOT = Atom.make<StudioFleetSnapshot | null>(null);
+const fleetPendingAtom = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make((get) => {
+    const result = get(fleetAtom(environmentId));
+    return result.waiting && Option.getOrNull(AsyncResult.value(result)) === null;
+  }),
+);
+const NOT_PENDING = Atom.make(false);
 // Null stands for "no primary machine yet", so pages can call the hook unconditionally.
 const workGrantsAtom = Atom.family((environmentId: EnvironmentId | null) =>
   connectionAtomRuntime
@@ -234,51 +260,60 @@ export function remoteWorkersLoaded(
   return snapshot !== null && !fleetRunsWorkers(snapshot);
 }
 
-/** Workers this project's coordinator started on other machines, as this server last saw them. */
+const NO_REMOTE_WORKERS: StudioFleetRemoteWorkersResult["workers"] = [];
+const remoteWorkersLoadedAtom = Atom.family((key: string) => {
+  const { environmentId } = JSON.parse(key) as { environmentId: EnvironmentId };
+  return Atom.make((get) =>
+    remoteWorkersLoaded(get(remoteWorkersAtom(key)), get(fleetAtom(environmentId))),
+  );
+});
+
+/**
+ * Workers this project's coordinator started on other machines, as this server
+ * last saw them. The same list until a worker changes.
+ */
 export function useProjectRemoteWorkers(environmentId: EnvironmentId, projectId: ProjectId) {
-  const atom = remoteWorkersAtom(JSON.stringify({ environmentId, projectId }));
-  const result = useAtomValue(atom);
-  const fleet = useAtomValue(fleetAtom(environmentId));
+  const key = JSON.stringify({ environmentId, projectId });
+  const answer = useAtomValue(answerAtom(remoteWorkersAtom(key)));
   return {
-    workers: Option.getOrNull(AsyncResult.value(result))?.workers ?? [],
+    workers: answer?.workers ?? NO_REMOTE_WORKERS,
     /** The first answer is in, so an empty list means none rather than not yet known. */
-    loaded: remoteWorkersLoaded(result, fleet),
+    loaded: useAtomValue(remoteWorkersLoadedAtom(key)),
   };
 }
 
 /**
  * The primary server's fleet list, or null without a primary or before it
- * loads. The same object until its content changes: the list is read every
- * ten seconds, and effects that depend on it should run on changes only.
+ * loads. The same object until something other than a load number changes, so a
+ * page that reads it does not render on every poll. Take {@link useStudioFleet}
+ * to show the load, or that a read is running or has failed.
  */
 export function usePrimaryFleetSnapshot(primaryEnvironmentId: EnvironmentId | null) {
-  // The fleet atom needs an id; one that matches no environment reads as no fleet.
-  const fleet = useStudioFleet(primaryEnvironmentId ?? ("" as EnvironmentId));
-  const next = primaryEnvironmentId === null ? null : fleet.snapshot;
-  const kept = useRef<{
-    readonly raw: typeof next;
-    readonly key: string;
-    readonly snapshot: typeof next;
-  }>({ raw: null, key: "null", snapshot: null });
-  if (kept.current.raw !== next) {
-    // observedAt changes on every read and is the one field nobody acts on.
-    const key = JSON.stringify(next === null ? null : { ...next, observedAt: "" });
-    kept.current = {
-      raw: next,
-      key,
-      snapshot: kept.current.key === key ? kept.current.snapshot : next,
-    };
-  }
-  return kept.current.snapshot;
+  const snapshot = useAtomValue(
+    primaryEnvironmentId === null ? NO_FLEET_SNAPSHOT : fleetSnapshotAtom(primaryEnvironmentId),
+  );
+  useNotedFleetMachines(snapshot);
+  return snapshot;
+}
+
+/** The primary server's fleet list is being read and none has arrived yet. */
+export function usePrimaryFleetPending(primaryEnvironmentId: EnvironmentId | null): boolean {
+  return useAtomValue(
+    primaryEnvironmentId === null ? NOT_PENDING : fleetPendingAtom(primaryEnvironmentId),
+  );
+}
+
+/** Machines known only from a fleet list still count when colors are dealt out. */
+function useNotedFleetMachines(snapshot: StudioFleetSnapshot | null) {
+  useEffect(() => {
+    if (snapshot) noteFleetMachines(snapshot.machines);
+  }, [snapshot]);
 }
 
 export function useStudioFleet(environmentId: EnvironmentId) {
   const result = useAtomValue(fleetAtom(environmentId));
   const snapshot = Option.getOrNull(AsyncResult.value(result));
-  // Machines known only from this list still count when colors are dealt out.
-  useEffect(() => {
-    if (snapshot) noteFleetMachines(snapshot.machines);
-  }, [snapshot]);
+  useNotedFleetMachines(snapshot);
   return {
     snapshot,
     loading: result.waiting,

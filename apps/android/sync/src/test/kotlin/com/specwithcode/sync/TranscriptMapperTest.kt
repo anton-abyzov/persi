@@ -63,7 +63,8 @@ class TranscriptMapperTest {
                 if (count >= 6) TranscriptRow.Kind.User("Proceed.") else null,
                 if (count >= 7) TranscriptRow.Kind.Notice("On m4: Sign in.") else null,
                 if (count >= 8) TranscriptRow.Kind.User("View activity") else null,
-                if (count >= 9) TranscriptRow.Kind.User("Confirm it.") else null,
+                // Without a machine name resolver a legacy reply keeps its stored text, as on iOS.
+                if (count >= 9) TranscriptRow.Kind.User("Regarding thread thread-id on machine m1 (Task):\n\nConfirm it.") else null,
             )
             for (running in listOf(true, false)) {
                 assertEquals(expected, TranscriptFolding.conversation(source, TimelineDetail.Concise, running).map { it.kind })
@@ -87,7 +88,9 @@ class TranscriptMapperTest {
             val record = base.messages.first().copy(id = "wake", createdBy = ActorKind.Agent, notification = note)
             val projection = base.copy(runs = emptyList(), messages = listOf(record), visibleTurnItems = listOf(row))
             val source = TranscriptMapper.rows(projection, "env")
-            assertTrue(TranscriptFolding.conversation(source, TimelineDetail.Concise, false).isEmpty())
+            // A routine summary hides; any other summary shows as a notice, never as the wake prompt.
+            val shown = TranscriptFolding.conversation(source, TimelineDetail.Concise, false).map { it.kind }
+            assertEquals(if (summary == "Internal status") listOf(TranscriptRow.Kind.Notice(summary)) else emptyList(), shown)
             assertEquals(source, TranscriptFolding.conversation(source, TimelineDetail.Verbose, false))
             if (summary != "Internal status") {
                 val notice = row.copy(item = row.item.copy(content = TurnItem.Content.NotificationContent(note)))
@@ -276,7 +279,7 @@ class TranscriptMapperTest {
 
     @Test fun subagentErrorAndNotices() {
         assertEquals(TranscriptRow.Kind.Subagent("Audit the API", ThreadRef("env", "thr_child"), isRunning = true), kind("ti_sub"))
-        assertEquals(TranscriptRow.Kind.Error("Usage limit reached"), kind("ti_err"))
+        assertEquals(TranscriptRow.Kind.Error("Usage limit reached", isUsageLimit = true, resetAt = "2026-10-18T09:00:00Z"), kind("ti_err"))
         assertEquals(TranscriptRow.Kind.Notice("Context compacted"), kind("ti_notice"))
         assertEquals(TranscriptRow.Kind.Notice("Audit finished"), kind("ti_note"))
     }

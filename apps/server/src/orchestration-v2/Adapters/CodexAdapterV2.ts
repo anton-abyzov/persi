@@ -133,6 +133,8 @@ import {
   buildCodexDeveloperInstructions,
 } from "../../provider/CodexDeveloperInstructions.ts";
 import {
+  awaitCodexElicitationTurn,
+  codexElicitationTurnWithoutTurnId,
   describeMcpElicitation,
   studioMcpToolApprovalAutoResponse,
   toMcpElicitationResponse,
@@ -152,6 +154,7 @@ import {
 } from "../../provider/ClaudeMcpElicitation.ts";
 import { isClaudeTurnWithoutPerson } from "../../provider/ClaudeMcpUrlElicitation.ts";
 import { randomUuidV4 } from "../RandomUuid.ts";
+import { codexUnturnedNativeRequestId } from "../CodexToolApprovalQuestion.ts";
 import {
   materializeCodexShadowHome,
   resolveCodexHomeLayout,
@@ -167,6 +170,8 @@ import {
   withHeadlessBrowserEnvironment,
   codexShellEnvironmentArgs,
   responseStyleInstructions,
+  STUDIO_FULL_ACCESS_DECISIONS_INSTRUCTIONS,
+  takesRecommendedOptions,
   codexThreadShellEnvironmentConfig,
   withSpecweaveAgentEnvironment,
 } from "../../provider/RuntimeInstructions.ts";
@@ -836,7 +841,10 @@ export function buildCodexTurnStartParams(input: {
     const developerInstructions =
       input.hasStudioMcp !== true
         ? undefined
-        : buildCodexDeveloperInstructions(input.runtimePolicy.interactionMode);
+        : buildCodexDeveloperInstructions(
+            input.runtimePolicy.interactionMode,
+            takesRecommendedOptions(input.runtimePolicy),
+          );
     const additionalContext =
       input.hasStudioMcp === true
         ? buildCodexAdditionalContext(
@@ -844,6 +852,7 @@ export function buildCodexTurnStartParams(input: {
               model: input.modelSelection.model,
               reasoningEffort: effort ?? "medium",
               responseStyle: input.runtimePolicy.responseStyle,
+              fullAccessDecisions: takesRecommendedOptions(input.runtimePolicy),
               agentInstructions: input.runtimePolicy.agentInstructions,
               advisorGuidance: input.runtimePolicy.advisorGuidance,
               isCoordinator: input.runtimePolicy.isCoordinator,
@@ -853,12 +862,18 @@ export function buildCodexTurnStartParams(input: {
               device: input.deviceToolsAvailable ?? false,
             },
           )
-        : input.runtimePolicy.responseStyle === undefined
+        : // RuntimePolicy.resolve always sets a style, so a live turn never skips this.
+          input.runtimePolicy.responseStyle === undefined
           ? undefined
           : {
               studio_code_runtime: {
                 kind: "application" as const,
-                value: responseStyleInstructions(input.runtimePolicy.responseStyle),
+                value: [
+                  responseStyleInstructions(input.runtimePolicy.responseStyle),
+                  ...(takesRecommendedOptions(input.runtimePolicy)
+                    ? [STUDIO_FULL_ACCESS_DECISIONS_INSTRUCTIONS]
+                    : []),
+                ].join("\n\n"),
               },
             };
     const collaborationMode: CodexSchema.ClientRequest__CollaborationMode | undefined =
@@ -1569,6 +1584,12 @@ export function isCodexThreadStoreFailure(
 
 export function codexThreadRuntimeParams(input: {
   readonly threadId: ThreadId | null;
+  /**
+   * This adapter's provider instance: the thread's studio-code credential is
+   * read for it alone, so a lingering Codex runtime after a provider switch
+   * never carries another instance's credential (1715).
+   */
+  readonly providerInstanceId?: ProviderInstanceId;
   readonly modelSelection?: { readonly model: string };
   readonly runtimePolicy?: ProviderAdapterV2RuntimePolicy;
   /** The app-server's environment, which the GitHub variables are numbered against. */
@@ -1611,7 +1632,9 @@ export function codexThreadRuntimeParams(input: {
           ),
         };
   const mcpSession =
-    input.threadId === null ? undefined : McpProviderSession.readMcpProviderSession(input.threadId);
+    input.threadId === null
+      ? undefined
+      : McpProviderSession.readMcpProviderSession(input.threadId, input.providerInstanceId);
   return {
     ...(input.runtimePolicy?.cwd == null ? {} : { cwd: input.runtimePolicy.cwd }),
     ...(input.modelSelection === undefined ? {} : { model: input.modelSelection.model }),
@@ -3820,6 +3843,7 @@ export function makeCodexAdapterV2(adapterOptions: CodexAdapterV2Options): Provi
                             // The parent turn's policy, so a child reloaded here
                             // keeps its parent's worktree guard and shell.
                             ...codexThreadRuntimeParams({
+                              providerInstanceId: adapterOptions.instanceId,
                               threadId: input.context.projectionThreadId,
                               environment: adapterOptions.environment,
                               runtimePolicy: input.context.input.runtimePolicy,
@@ -6176,22 +6200,28 @@ export function makeCodexAdapterV2(adapterOptions: CodexAdapterV2Options): Provi
           Effect.gen(function* () {
             // Codex sends unset schema keys as null; every reader sees them dropped (1520).
             const payload = withoutNullSchemaKeys(rawPayload);
-            const context =
-              payload.turnId === undefined || payload.turnId === null
-                ? undefined
-                : yield* awaitActiveTurn(payload.turnId);
-            if (context === undefined) {
-              // No turn holds a notice; the log is the only record.
-              yield* Effect.logWarning(
-                "Declined an MCP elicitation without an active Codex turn context.",
-                { serverName: payload.serverName, mode: payload.mode },
-              );
-              return {
-                action: "decline",
-              } satisfies CodexSchema.McpServerElicitationRequestResponse;
-            }
+            // Persi's own tools never wait on a turn.
             const studioToolResponse = studioMcpToolApprovalAutoResponse(payload);
             if (studioToolResponse !== undefined) return studioToolResponse;
+            const context =
+              payload.turnId === undefined || payload.turnId === null
+                ? yield* awaitCodexElicitationTurn(
+                    Effect.map(Ref.get(activeTurns), (turns) =>
+                      codexElicitationTurnWithoutTurnId(payload.threadId, turns.values()),
+                    ),
+                    Effect.map(Ref.get(pendingRootTurns), (pending) =>
+                      pending.has(payload.threadId),
+                    ),
+                  )
+                : yield* awaitActiveTurn(payload.turnId);
+            if (context === undefined) {
+              // Nobody can answer, so nobody refused; the log is the only record.
+              yield* Effect.logWarning(
+                "Cancelled an MCP elicitation without an active Codex turn context.",
+                { serverName: payload.serverName, mode: payload.mode },
+              );
+              return { action: "cancel" } satisfies CodexSchema.McpServerElicitationRequestResponse;
+            }
 
             // Forms with a required field and no default, and links, use the
             // shipped cards; what cannot be shown is answered with a notice (1520).
@@ -6261,10 +6291,15 @@ export function makeCodexAdapterV2(adapterOptions: CodexAdapterV2Options): Provi
               );
             }
 
-            const nativeRequestId =
+            const askedId =
               payload.mode === "url"
                 ? payload.elicitationId
                 : `mcp-elicitation:${payload.serverName}`;
+            // Without a turn id only the person may accept it (2026 review round 4).
+            const nativeRequestId =
+              payload.turnId === undefined || payload.turnId === null
+                ? codexUnturnedNativeRequestId(askedId)
+                : askedId;
             const described = describeMcpElicitation(payload);
             const artifacts = yield* buildApprovalRequestArtifacts({
               context,
@@ -7288,6 +7323,7 @@ export function makeCodexAdapterV2(adapterOptions: CodexAdapterV2Options): Provi
                       threadId: nativeThreadId,
                       excludeTurns: true,
                       ...codexThreadRuntimeParams({
+                        providerInstanceId: adapterOptions.instanceId,
                         environment: adapterOptions.environment,
                         threadId: turn?.threadId ?? appThreadId,
                         ...(turn?.modelSelection === undefined
@@ -7391,7 +7427,10 @@ export function makeCodexAdapterV2(adapterOptions: CodexAdapterV2Options): Provi
                     ),
                     Effect.orElseSucceed(() => null),
                   );
-            const mcpSession = McpProviderSession.readMcpProviderSession(turnInput.threadId);
+            const mcpSession = McpProviderSession.readMcpProviderSession(
+              turnInput.threadId,
+              adapterOptions.instanceId,
+            );
             const baseTurnStartParams = yield* buildCodexTurnStartParams({
               nativeThreadId: threadId,
               ...(turnInput.projectAdditionalDirectories === undefined
@@ -7732,6 +7771,7 @@ export function makeCodexAdapterV2(adapterOptions: CodexAdapterV2Options): Provi
                 client.request(
                   "thread/start",
                   codexThreadRuntimeParams({
+                    providerInstanceId: adapterOptions.instanceId,
                     environment: adapterOptions.environment,
                     threadId: threadInput.threadId,
                     modelSelection: threadInput.modelSelection,
@@ -7767,6 +7807,7 @@ export function makeCodexAdapterV2(adapterOptions: CodexAdapterV2Options): Provi
                 threadId: nativeThreadId,
                 excludeTurns: true,
                 ...codexThreadRuntimeParams({
+                  providerInstanceId: adapterOptions.instanceId,
                   environment: adapterOptions.environment,
                   threadId: threadInput.threadId ?? threadInput.providerThread.appThreadId,
                   ...(threadInput.modelSelection === undefined
@@ -8876,6 +8917,7 @@ export function makeCodexAdapterV2(adapterOptions: CodexAdapterV2Options): Provi
                   threadId,
                   excludeTurns: true,
                   ...codexThreadRuntimeParams({
+                    providerInstanceId: adapterOptions.instanceId,
                     environment: adapterOptions.environment,
                     threadId: threadInput.providerThread.appThreadId,
                     modelSelection: input.modelSelection,
@@ -8927,6 +8969,7 @@ export function makeCodexAdapterV2(adapterOptions: CodexAdapterV2Options): Provi
                       ? {}
                       : { lastTurnId: boundary.lastTurnId }),
                     ...codexThreadRuntimeParams({
+                      providerInstanceId: adapterOptions.instanceId,
                       environment: adapterOptions.environment,
                       threadId: threadInput.targetThreadId,
                       ...(threadInput.modelSelection === undefined

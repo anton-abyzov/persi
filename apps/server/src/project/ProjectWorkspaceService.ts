@@ -114,6 +114,7 @@ import { resolveProjectSettings } from "@specweave-studio/shared/projectSettings
 import * as ServerSettings from "../serverSettings.ts";
 import * as WritingStyle from "../writingStyle/WritingStyleService.ts";
 import { projectUsesWorktrees } from "../mcp/toolkits/project/launchWorkspace.ts";
+import { inspectProjectFolder } from "./ProjectRunFolder.ts";
 import { managedProjectWorkspace, runtimeRootOf } from "./ProjectRuntimeRoot.ts";
 import { peekProjectRepositories, warmProjectRepositories } from "./ProjectRepositoryDiscovery.ts";
 import {
@@ -1046,6 +1047,9 @@ const make = Effect.gen(function* () {
       const files = yield* summaries(projectId);
       const view = yield* knowledgeView(projectId);
       const folder = project.workspaceRoot;
+      // Read now, never cached: the snapshot must not present a missing folder as usable.
+      const folderState =
+        folder === null ? null : yield* Effect.promise(() => inspectProjectFolder(folder));
       const discovery =
         folder === null
           ? null
@@ -1142,6 +1146,7 @@ const make = Effect.gen(function* () {
                     ),
                   }
                 : {}),
+              ...(folderState?.kind === "absent" ? { missingFolder: folderState } : {}),
               environment: settings.environment,
               discovery,
               usesWorktrees,

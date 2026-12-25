@@ -32,7 +32,12 @@ vi.mock("../state/environments", () => ({
   readEnvironments: () => fixture.machines,
 }));
 vi.mock("../state/session", () => ({
-  readEnvironmentScope: (id: string) => fixture.access.get(id) === "granted",
+  useEnvironmentsWithScope: (machines: ReadonlyArray<FakeMachine>) =>
+    new Set(
+      machines
+        .map((machine) => machine.environmentId)
+        .filter((id) => fixture.access.get(id) === "granted"),
+    ),
   readEnvironmentScopeAccess: (id: string) => fixture.access.get(id) ?? "unknown",
   awaitEnvironmentScope: fixture.awaitScope,
 }));

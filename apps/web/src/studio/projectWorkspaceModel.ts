@@ -228,6 +228,30 @@ export function prepareProjectMarkdown(
   return linkPlainThreadMentions(linked, threads);
 }
 
+const preparedText = new WeakMap<
+  object,
+  {
+    readonly source: string;
+    readonly threads: readonly unknown[];
+    readonly known: readonly unknown[];
+    readonly text: string;
+  }
+>();
+
+/** prepareProjectMarkdown, kept with the message until its words or the threads it may name change. */
+export function prepareMessageMarkdown(
+  message: object,
+  source: string,
+  threads: Parameters<typeof prepareProjectMarkdown>[1],
+  known: NonNullable<Parameters<typeof prepareProjectMarkdown>[2]>,
+): string {
+  const kept = preparedText.get(message);
+  if (kept?.source === source && kept.threads === threads && kept.known === known) return kept.text;
+  const text = prepareProjectMarkdown(source, threads, known);
+  preparedText.set(message, { source, threads, known, text });
+  return text;
+}
+
 type HostPhase = EnvironmentConnectionPresentation["phase"] | undefined;
 
 type HostConnection = {

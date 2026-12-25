@@ -1144,11 +1144,10 @@ export function resolveSidebarThreadStatus(
     if (lifecycleEval?.kind === "waiting_obligation" || lifecycleEval?.kind === "waiting_gate") {
       return "waiting";
     }
-    if (
-      lifecycleEval?.kind === "unknown" ||
-      lifecycleEval?.kind === "expired" ||
-      lifecycleEval?.kind === "superseded"
-    ) {
+    // An expired or superseded delivery record counts as no record: the row
+    // falls through to its real state below. Only a current record whose
+    // obligation is of kind "unknown" stays Unknown.
+    if (lifecycleEval?.kind === "unknown") {
       return "unknown";
     }
   }

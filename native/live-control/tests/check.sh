@@ -101,6 +101,8 @@ case "${1:-all}" in
     # Opt-in, never part of all: needs the sherpa-onnx library (node scripts/stage-mac-local-speech.ts)
     # and a downloaded model. Clips go through LiveAgentSpeech and the local model in place of
     # the microphone tap and Apple's recognizer. Nothing is opened, shown, sent or run.
+    # PERSI_LOCALSPEECH_ROUNDS=20 repeats each clip and PERSI_LOCALSPEECH_PAIRED=1 runs Apple's
+    # recognizer on each clip too; both end in a count of right, lost and wrong per clip.
     sherpa=${PERSI_SHERPA_DIR:-$root/apps/desktop/build/sherpa-onnx}
     model=${PERSI_PARAKEET_DIR:?Set PERSI_PARAKEET_DIR to the folder with the downloaded Parakeet v3 model}
     header="$sherpa/include/sherpa-onnx/c-api/c-api.h"
@@ -113,6 +115,14 @@ case "${1:-all}" in
     say scroll-down-16k 16000 "Scroll down"
     say stop-24k 24000 "Stop"
     perl -e 'srand(7); for my $c (["silence.wav", 0, 32000, 0], ["noise.wav", 8000, 32000, 16000]) { my ($name, $lead, $noise, $tail) = @$c; my $pcm = (pack("v", 0) x $lead) . join("", map { pack("s<", int(rand(8000)) - 4000) } 1..$noise) . (pack("v", 0) x $tail); $pcm = pack("v", 0) x $noise if $name eq "silence.wav"; open(my $f, ">:raw", "$ARGV[0]/$name") or die $!; print $f "RIFF", pack("V", 36 + length $pcm), "WAVEfmt ", pack("VvvVVvv", 16, 1, 1, 16000, 32000, 2, 16), "data", pack("V", length $pcm), $pcm; close $f }' "$clips"
+    # The same words in a room: low, steady noise 15 and 10 dB under the speech, 1.5 s before and after it.
+    say room-calendar 48000 "Open Calendar"
+    say room-stop 48000 "Stop"
+    perl -e 'srand(11); my $dir = $ARGV[0]; for my $clip ("calendar", "stop") { open(my $in, "<:raw", "$dir/room-$clip.wav") or die $!; local $/; my $wav = <$in>; $wav =~ /data(....)/s or die "no data in room-$clip.wav"; my @speech = unpack("s<*", substr($wav, $+[0], unpack("V", $1)));
+      my $top = 0; for (@speech) { $top = abs($_) if abs($_) > $top } my ($sum, $count) = (0, 0); for (@speech) { if (abs($_) > $top / 20) { $sum += $_ ** 2; $count++ } } my $loud = sqrt($sum / $count);
+      for my $under (15, 10) { my ($low, $power, @noise) = (0, 0); for (1 .. @speech + 144000) { $low = 0.97 * $low + rand(2) - 1; push @noise, $low; $power += $low ** 2 } my $gain = $loud / 10 ** ($under / 20) / sqrt($power / @noise);
+        my $pcm = ""; for my $i (0 .. $#noise) { my $s = $noise[$i] * $gain; $s += $speech[$i - 72000] if $i >= 72000 && $i - 72000 < @speech; $s = 32767 if $s > 32767; $s = -32768 if $s < -32768; $pcm .= pack("s<", int($s)) }
+        open(my $f, ">:raw", "$dir/room-$clip-${under}db.wav") or die $!; print $f "RIFF", pack("V", 36 + length $pcm), "WAVEfmt ", pack("VvvVVvv", 16, 1, 1, 48000, 96000, 2, 16), "data", pack("V", length $pcm), $pcm; close $f } }' "$clips"
     libraries=()
     for library in "$sherpa"/lib/*.a; do
       case $library in *portaudio*|*cxx-api*) ;; *) libraries+=(-Xlinker "$library") ;; esac
@@ -121,9 +131,24 @@ case "${1:-all}" in
       -import-objc-header "$header" "${libraries[@]}" -lc++ -framework Accelerate \
       "${panel[@]}" "${agent[@]}" "$src/tests/LocalSpeechAudio.swift" -o "$out"
     [[ -z ${PERSI_LOCALSPEECH_BIN:-} ]] || cp "$out" "$PERSI_LOCALSPEECH_BIN"
-    "$out" "$model" "${PERSI_LOCALSPEECH_EVENTS:--}" "$clips/open-safari-24k.wav=open safari" \
+    options=(--rounds "${PERSI_LOCALSPEECH_ROUNDS:-1}")
+    [[ ${PERSI_LOCALSPEECH_PAIRED:-} != 1 ]] || options+=(--paired)
+    "$out" "${options[@]}" "$model" "${PERSI_LOCALSPEECH_EVENTS:--}" "$clips/open-safari-24k.wav=open safari" \
       "$clips/open-calendar-48k.wav=open calendar" "$clips/scroll-down-16k.wav=scroll down" \
-      "$clips/stop-24k.wav=stop" "$clips/silence.wav=" "$clips/noise.wav="
+      "$clips/stop-24k.wav=stop" "$clips/silence.wav=" "$clips/noise.wav=" \
+      "$clips/room-calendar-15db.wav=open calendar" "$clips/room-calendar-10db.wav=open calendar" \
+      "$clips/room-stop-15db.wav=stop" "$clips/room-stop-10db.wav=stop"
+    if [[ ${#options[@]} == 2 && ${options[1]} == 1 ]]; then
+      # Decodes that take over 2.2 s, past the limit for Apple's recognizer: finals come late, in order, and none is lost.
+      say two-commands 24000 "Stop. [[slnc 900]] Open Calendar"
+      "$out" --delay 2.2 "$model" - "$clips/stop-24k.wav=stop" "$clips/open-calendar-48k.wav=open calendar" \
+        "$clips/two-commands.wav=stop open calendar"
+      # The first final is still behind its own partial when the second command ends.
+      say quick-commands 24000 "Please [[slnc 250]] stop [[slnc 600]] Safari"
+      "$out" --delay 2.2 "$model" - "$clips/quick-commands.wav=please stop safari"
+      # The model cannot load once listening starts: one fallback, and Apple's recognizer hears.
+      "$out" --load-fails "$model" - "$clips/open-calendar-48k.wav=open calendar"
+    fi
     [[ -n ${2:-} ]] || rm -rf "$clips"
     ;;
   bench)
@@ -159,7 +184,8 @@ case "${1:-all}" in
     ;;
   agent)
     shipped "$out.helper"
-    "${compiler[@]}" -target "$agent_host" -parse-as-library "${panel[@]}" "${agent[@]}" \
+    # The fixture flag only lets the speech checks take generated buffers in place of the microphone.
+    "${compiler[@]}" -target "$agent_host" -D LIVE_SPEECH_FIXTURE -parse-as-library "${panel[@]}" "${agent[@]}" \
       "$src/tests/AgentTests.swift" "$src/tests/ListenTurnTests.swift" "$src/tests/GestureTests.swift" -o "$out"
     "$out" packages/shared/src/liveAgent
     ;;
@@ -207,7 +233,7 @@ case "${1:-all}" in
     check_idle
     helper "$out.helper" -D PERSI_FIXTURE_DIAGNOSTICS
     "${compiler[@]}" -target "$agent_host" -D PERSI_LIVE_FIXTURE "$src/tests/AgentFixtureApp.swift" -parse-as-library -o "$out.fixture"
-    "${compiler[@]}" -target "$agent_host" -parse-as-library "${panel[@]}" "${agent[@]}" \
+    "${compiler[@]}" -target "$agent_host" -D LIVE_SPEECH_FIXTURE -parse-as-library "${panel[@]}" "${agent[@]}" \
       "$src/tests/AgentTests.swift" "$src/tests/ListenTurnTests.swift" "$src/tests/GestureTests.swift" -o "$out"
     # Only the live fixture needs a LaunchServices identity. Two copies of
     # the same disposable app let us test a split without moving any user app.
@@ -305,7 +331,9 @@ case "${1:-all}" in
     done
     if [[ ${#linked[@]} == 2 ]]; then
       xcrun lipo -create "${linked[@]}" -output "$out"
-      xcrun lipo "$out" -verify_arch arm64 x86_64
+      # Newer lipo versions take one architecture per call.
+      xcrun lipo "$out" -verify_arch arm64
+      xcrun lipo "$out" -verify_arch x86_64
       xcrun lipo "$out" -info
     else
       xcrun lipo "${linked[0]}" -info

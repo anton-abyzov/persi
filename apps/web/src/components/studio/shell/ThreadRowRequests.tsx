@@ -3,7 +3,7 @@ import type { EnvironmentThreadShell } from "@specweave-studio/client-runtime/st
 import type { EnvironmentId, ThreadId } from "@specweave-studio/contracts";
 import type { AttentionReason } from "@specweave-studio/shared/projectAttention";
 
-import { attentionActionWord } from "../../../studio/shellModel";
+import { attentionActionWord, attentionRootOf } from "../../../studio/shellModel";
 
 /** Under a thread's row: what its subagents ask the person, each opening where it is answered. */
 export function ThreadRowRequests(props: {
@@ -12,9 +12,7 @@ export function ThreadRowRequests(props: {
   onOpen: (id: ThreadId, environmentId: EnvironmentId, reason: AttentionReason) => void;
 }) {
   const { thread } = props;
-  const root = props.attention?.roots.find(
-    (root) => root.thread.id === thread.id && root.thread.environmentId === thread.environmentId,
-  );
+  const root = attentionRootOf(props.attention, thread);
   const children = root?.actions.filter((action) => action.threadId !== thread.id) ?? [];
   if (!children.length) return null;
   return (

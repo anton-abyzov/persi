@@ -52,9 +52,12 @@ WebSocket request -> command -> pure orchestrator -> events -> atomic sink (even
 | Project call on macOS       | `node node_modules/vite-plus/bin/vp test run apps/desktop/src/window/ProjectCall.test.ts`                                |
 | Persi Jarvis model checks   | `node node_modules/vite-plus/bin/vp test run apps/server/src/liveAgent/LiveAgentRouteCheck.test.ts`                      |
 | Persi Jarvis local speech   | `bash native/live-control/tests/check.sh localspeech`                                                                    |
+| Remote Mac viewer, headless | `node apps/web/tests/screen-viewer-keys/verify.mjs <absolute-evidence-directory>`                                        |
 | Live Control on macOS       | `bash native/live-control/tests/check.sh all`                                                                            |
 | Machine resources           | `node node_modules/vite-plus/bin/vp test run apps/server/src/resourceTelemetry apps/web/src/components/machineResources` |
 | Live Control stage timings  | `bash native/live-control/tests/check.sh bench`                                                                          |
+
+Build the remote Mac viewer fixture first with `node node_modules/vite-plus/bin/vp build --config apps/web/tests/screen-viewer-keys/vite.config.ts`. Set `STUDIO_TEST_CHROMIUM` to the headless Chromium executable.
 
 For the Jarvis Guide browser test, set `STUDIO_TEST_HEADLESS_SHELL` to the headless Chromium executable and `JARVIS_EVIDENCE` to a private folder for the screenshot.
 

@@ -103,6 +103,9 @@ object WeaveSize {
 
     /** Card and table outlines. */
     val hairline = 0.5.dp
+
+    /** The avatar beside a chat's title (the iPhone's `WeaveSize.titleTile`). */
+    val titleTile = 27.dp
 }
 
 val LocalWeaveColors = staticCompositionLocalOf { WeaveColors.Light }

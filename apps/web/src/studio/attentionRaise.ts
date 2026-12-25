@@ -1,6 +1,6 @@
 import { raisesAttention } from "@specweave-studio/client-runtime/state/projectAttention";
 import type { EnvironmentId } from "@specweave-studio/contracts";
-import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useSyncExternalStore } from "react";
 
 import { backgroundActivityClientId } from "../lib/backgroundActivityReporter";
 import {
@@ -85,6 +85,47 @@ export type AttentionRaise = (
   ownerMachineId: string,
 ) => boolean;
 
+let shared: { readonly key: string; readonly raises: AttentionRaise } | null = null;
+/**
+ * One rule for every surface that counts, so they can share what they counted by
+ * it. It is asked of every thread, and the client id takes a storage read, so that
+ * is read here once. `targetsVersion` changes with any machine's elected device.
+ */
+function attentionRule(
+  ownEnvironmentId: EnvironmentId | null,
+  environmentIds: readonly EnvironmentId[],
+  unreachableEnvironmentIds: ReadonlySet<string>,
+  targetsVersion: number,
+): AttentionRaise {
+  const clientId = backgroundActivityClientId();
+  const key = JSON.stringify([
+    ownEnvironmentId,
+    environmentIds,
+    [...unreachableEnvironmentIds],
+    targetsVersion,
+    clientId,
+  ]);
+  if (shared?.key !== key)
+    shared = {
+      key,
+      raises: (thread, ownerMachineId) =>
+        raisesAttention({
+          ownEnvironmentId,
+          ownerMachineId,
+          isTarget: isNotificationTarget(
+            cachedNotificationTarget(thread.environmentId as EnvironmentId),
+            clientId,
+          ),
+          ownerReachable: ownerMachineReachable(
+            ownerMachineId,
+            environmentIds,
+            unreachableEnvironmentIds,
+          ),
+        }),
+    };
+  return shared.raises;
+}
+
 /**
  * The raise rule for this app: it counts an item when its own machine owns
  * it, or when it is the device the serving machine elected. Until a machine's
@@ -109,22 +150,8 @@ export function useAttentionRaise(): AttentionRaise {
   // With one machine there is nobody else to defer to, so nothing is read.
   useEffect(() => holdTargetPolling(environmentIds), [environmentIds]);
 
-  return useCallback<AttentionRaise>(
-    (thread, ownerMachineId) =>
-      raisesAttention({
-        ownEnvironmentId,
-        ownerMachineId,
-        isTarget: isNotificationTarget(
-          cachedNotificationTarget(thread.environmentId as EnvironmentId),
-          backgroundActivityClientId(),
-        ),
-        ownerReachable: ownerMachineReachable(
-          ownerMachineId,
-          environmentIds,
-          unreachableEnvironmentIds,
-        ),
-      }),
-    // oxlint-disable-next-line react/memo-dependencies -- `version` changes whenever a machine's elected device does
+  return useMemo(
+    () => attentionRule(ownEnvironmentId, environmentIds, unreachableEnvironmentIds, version),
     [ownEnvironmentId, environmentIds, unreachableEnvironmentIds, version],
   );
 }

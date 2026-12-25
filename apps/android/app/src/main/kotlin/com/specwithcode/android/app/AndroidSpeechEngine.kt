@@ -86,6 +86,11 @@ class AndroidSpeechEngine(private val context: Context) : SpeechEngine {
             .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
             .putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, context.packageName)
         if (language.isNotEmpty()) intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, language)
+        // The words people say to Persi most, as the iPhone's contextual strings; punctuation added.
+        if (Build.VERSION.SDK_INT >= 33) {
+            intent.putStringArrayListExtra(RecognizerIntent.EXTRA_BIASING_STRINGS, arrayListOf("Persi", "SpecWeave", "SpecWithCode", "coordinator", "increment"))
+            intent.putExtra(RecognizerIntent.EXTRA_ENABLE_FORMATTING, RecognizerIntent.FORMATTING_OPTIMIZE_QUALITY)
+        }
         startedAt = SystemClock.elapsedRealtime()
         recognizer.startListening(intent)
     }

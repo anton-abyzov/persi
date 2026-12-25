@@ -1,15 +1,18 @@
 package com.specwithcode.android.ui.components
 
 import com.specwithcode.android.ui.components.markdown.MarkdownChart
+import com.specwithcode.android.ui.components.markdown.MarkdownDocument
 import com.specwithcode.android.ui.components.markdown.MarkdownImageSource
 import com.specwithcode.android.ui.components.markdown.MarkdownMedia
+import com.specwithcode.android.ui.components.markdown.MarkdownProperty
 
 /**
  * The block-level Markdown reader for replies, ported from the iPhone's `MarkdownParser.swift`:
  * headings (ATX and setext), paragraphs, pictures lifted out of paragraphs, nested lists with task
- * markers, nested quotes, fenced code, tables, rules and closed ```` ```mermaid ```` fences as
- * diagrams. Inline syntax inside each block is read by [inline]. Pure Kotlin, so it is unit tested
- * on the JVM. An unclosed fence (a reply still streaming) runs to the end as code.
+ * markers, nested quotes, fenced code, tables, rules, closed ```` ```mermaid ```` fences as
+ * diagrams, and opening frontmatter as a title and a property card. Inline syntax inside each block
+ * is read by [inline]. Pure Kotlin, so it is unit tested on the JVM. An unclosed fence (a reply
+ * still streaming) runs to the end as code.
  */
 object MarkdownParser {
     sealed interface Block {
@@ -27,6 +30,9 @@ object MarkdownParser {
         data class Diagram(val source: String) : Block
         data class Chart(val chart: MarkdownChart) : Block
         data object Rule : Block
+
+        /** The flat frontmatter a reply opened with, as a property card. */
+        data class Properties(val items: List<MarkdownProperty>) : Block
     }
 
     data class ListItem(
@@ -49,6 +55,7 @@ object MarkdownParser {
         val italic: Boolean = false,
         val code: Boolean = false,
         val url: String? = null,
+        val strike: Boolean = false,
     )
 
     /** How many quotes deep the parser goes; deeper quotes stay text, so a line of ">" cannot exhaust the stack. */
@@ -65,8 +72,19 @@ object MarkdownParser {
     }
 
     fun parse(markdown: String): List<Block> {
-        val text = if (markdown.contains('\r')) markdown.replace("\r\n", "\n").replace('\r', '\n') else markdown
-        return Parser(text.split('\n'), depth = 0).parseBlocks()
+        var text = if (markdown.contains('\r')) markdown.replace("\r\n", "\n").replace('\r', '\n') else markdown
+        val head = mutableListOf<Block>()
+        // A reply or file that opens with frontmatter shows its title and a property card, never a
+        // rule and one heading made of every key.
+        if (text.startsWith("---") || text.startsWith("\uFEFF---")) {
+            val document = MarkdownDocument.parse(text)
+            if (document.hasFrontmatter || document.body != text) {
+                document.title?.let { head += Block.Heading(1, it) }
+                if (document.properties.isNotEmpty()) head += Block.Properties(document.properties)
+                text = document.body
+            }
+        }
+        return head + Parser(text.split('\n'), depth = 0).parseBlocks()
     }
 
     private class Parser(val lines: List<String>, val depth: Int) {
@@ -424,6 +442,24 @@ object MarkdownParser {
                         continue
                     }
                 }
+                c == '<' -> {
+                    val end = text.indexOf('>', i + 1)
+                    val target = if (end > i) angleAutolink(text.substring(i + 1, end)) else null
+                    if (target != null) {
+                        emit(Span(text.substring(i + 1, end), url = target))
+                        i = end + 1
+                        continue
+                    }
+                }
+                text.startsWith("~~", i) -> {
+                    val end = text.indexOf("~~", i + 2)
+                    // `~~ a ~~` stays text: the markers must hug their words.
+                    if (end > i + 2 && !text[i + 2].isWhitespace() && !text[end - 1].isWhitespace()) {
+                        for (span in inline(text.substring(i + 2, end))) emit(span.copy(strike = true))
+                        i = end + 2
+                        continue
+                    }
+                }
                 c == '[' -> {
                     val close = text.indexOf("](", i + 1)
                     // Parentheses belong to the URL inside an angle-bracketed target.
@@ -471,6 +507,74 @@ object MarkdownParser {
         return out
     }
 
-    /** Characters a backslash may escape in a table cell or a paragraph (`\|` in a cell is common). */
-    private const val ESCAPABLE = "\\`*_{}[]()#+-.!|<>"
+    /** Characters a backslash may escape: any ASCII punctuation, as in CommonMark (`\|` in a cell is common). */
+    private const val ESCAPABLE = "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~"
+
+    private val angleUri = Regex("^[A-Za-z][A-Za-z0-9+.-]{1,31}:[^\\s<>]*$")
+    private val angleEmail = Regex("^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$")
+
+    /**
+     * The target of a CommonMark autolink, `<https://example.com>` or `<me@example.com>`, or null
+     * when the brackets hold anything else and stay text. Which targets open is decided later, as
+     * for any link.
+     */
+    private fun angleAutolink(inner: String): String? = when {
+        angleUri.matches(inner) -> inner
+        angleEmail.matches(inner) -> "mailto:$inner"
+        else -> null
+    }
+
+    private val bareLink = Regex(
+        "(?i)(?<![\\w@.\\-/])(?:https?://|www\\.)[^\\s<>\"`]+" +
+            "|(?<![\\w/])mailto:[^\\s<>\"`]+" +
+            "|(?<![\\w/])tel:\\+?[0-9][0-9-]*" +
+            "|(?<![\\w.+\\-/@])[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\\.[A-Za-z0-9-]+)*\\.[A-Za-z]{2,}",
+    )
+
+    /**
+     * Bare web, mail and phone addresses in plain [spans], as the iPhone's link detector finds them:
+     * each becomes its own span with a link, `www.` getting `http://` and an email `mailto:`. Code
+     * and text that is already a link are left alone. Trailing punctuation stays text, and so does a
+     * closing bracket the address did not open.
+     */
+    fun autolinked(spans: List<Span>): List<Span> = spans.flatMap { span ->
+        if (span.code || span.url != null) return@flatMap listOf(span)
+        val out = mutableListOf<Span>()
+        var last = 0
+        for (match in bareLink.findAll(span.text)) {
+            val found = trimmedLink(match.value)
+            if (found.isEmpty()) continue
+            val start = match.range.first
+            if (start < last) continue
+            if (start > last) out += span.copy(text = span.text.substring(last, start))
+            val target = when {
+                found.startsWith("www.", ignoreCase = true) -> "http://$found"
+                found.contains("://") || found.startsWith("mailto:", ignoreCase = true) || found.startsWith("tel:", ignoreCase = true) -> found
+                else -> "mailto:$found"
+            }
+            out += span.copy(text = found, url = target)
+            last = start + found.length
+        }
+        if (last == 0) return@flatMap listOf(span)
+        if (last < span.text.length) out += span.copy(text = span.text.substring(last))
+        out
+    }
+
+    /** A detected address without the punctuation that ends the sentence around it. */
+    private fun trimmedLink(raw: String): String {
+        var end = raw.length
+        while (end > 0) {
+            val c = raw[end - 1]
+            val unbalanced = when (c) {
+                ')' -> raw.substring(0, end).count { it == '(' } < raw.substring(0, end).count { it == ')' }
+                ']' -> raw.substring(0, end).count { it == '[' } < raw.substring(0, end).count { it == ']' }
+                else -> false
+            }
+            if (c in ".,;:!?'\"*_~" || unbalanced) end-- else break
+        }
+        val text = raw.substring(0, end)
+        // A scheme or "www." with nothing after it is not an address.
+        val rest = text.substringAfter("://", text).removePrefix("www.").removePrefix("WWW.")
+        return if (rest.isEmpty() || text.endsWith(":")) "" else text
+    }
 }

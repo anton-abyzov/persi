@@ -211,6 +211,13 @@ export interface LimitAccount {
     readonly input: ProviderConsumeResetCreditInput;
   } | null;
   readonly limits: ServerProviderUsageLimits;
+  /**
+   * The provider names no account for this sign-in (no email, login digest or
+   * key fingerprint), so it is one machine's reading and is never pooled with
+   * another: it may be an account listed beside it. An open model is not one:
+   * it is its own key on its own machine.
+   */
+  readonly unidentified?: true;
   /** When the reading that supplied `limits.resetCredits` was taken; it may be older than `limits`. */
   readonly creditsCheckedAt?: string | undefined;
 }
@@ -311,26 +318,24 @@ export function collectLimitAccounts(
     for (const provider of providersWithLimits(presentation.serverConfig?.providers ?? [])) {
       if (!provider.usageLimits || limitsNotice(provider.usageLimits) !== null) continue;
       // An open model keys per machine: two machines' `claudeAgent_deepseek` are separate keys.
-      merge(
-        (provider.openModelPreset ? null : providerAccountKey(provider)) ??
-          `${environmentId}:${provider.instanceId}`,
-        {
-          key: `${environmentId}:${provider.instanceId}`,
-          driver: provider.driver,
-          ...(provider.openModelPreset ? { openModelPreset: provider.openModelPreset } : {}),
-          displayName: provider.displayName?.trim() || null,
-          iconUrl: provider.iconUrl,
-          email: provider.auth.email,
-          login: provider.auth.login,
-          plan: provider.auth.label,
-          accentColor: provider.accentColor,
-          environments: [{ environmentId, label }],
-          sourceLabel: null,
-          offline,
-          redeem: { environmentId, input: { instanceId: provider.instanceId } },
-          limits: provider.usageLimits,
-        },
-      );
+      const identity = provider.openModelPreset ? null : providerAccountKey(provider);
+      merge(identity ?? `${environmentId}:${provider.instanceId}`, {
+        key: `${environmentId}:${provider.instanceId}`,
+        ...(identity === null && !provider.openModelPreset ? { unidentified: true } : {}),
+        driver: provider.driver,
+        ...(provider.openModelPreset ? { openModelPreset: provider.openModelPreset } : {}),
+        displayName: provider.displayName?.trim() || null,
+        iconUrl: provider.iconUrl,
+        email: provider.auth.email,
+        login: provider.auth.login,
+        plan: provider.auth.label,
+        accentColor: provider.accentColor,
+        environments: [{ environmentId, label }],
+        sourceLabel: null,
+        offline,
+        redeem: { environmentId, input: { instanceId: provider.instanceId } },
+        limits: provider.usageLimits,
+      });
     }
   }
   // Every hub account, including those a native instance also knows: the hub
@@ -1042,31 +1047,42 @@ export function sameUsageLimitCommandCoverage(
   return before.size === after.size && [...before].every((driver) => after.has(driver));
 }
 
+const offeringUsageLimits = new WeakMap<ServerProvider, ServerProvider>();
+
+/** The provider with the command in every catalog. One copy per provider, shared by every client. */
+function withUsageLimitsCommand(provider: ServerProvider): ServerProvider {
+  const made = offeringUsageLimits.get(provider);
+  if (made !== undefined) return made;
+  const commands = (items: readonly ServerProviderSlashCommand[]) => [
+    ...items.filter((command) => command.name !== USAGE_LIMITS_COMMAND.name),
+    USAGE_LIMITS_COMMAND,
+  ];
+  const offering: ServerProvider = {
+    ...provider,
+    slashCommands: commands(provider.slashCommands),
+    ...(provider.workspaceSnapshots
+      ? {
+          workspaceSnapshots: provider.workspaceSnapshots.map((snapshot) => ({
+            ...snapshot,
+            slashCommands: commands(snapshot.slashCommands),
+          })),
+        }
+      : {}),
+  };
+  offeringUsageLimits.set(provider, offering);
+  return offering;
+}
+
 /** Advertise on workspace catalogs too, which replace the global command list. */
 export function withUsageLimitsCommands(
   providers: readonly ServerProvider[],
   sources: UsageLimitSourceSnapshots,
 ): ServerProvider[] {
-  return providers.map((provider) => {
-    if (!hasProviderUsageLimits(provider.driver, providers, sources, provider.openModelPreset))
-      return provider;
-    const commands = (items: readonly ServerProviderSlashCommand[]) => [
-      ...items.filter((command) => command.name !== USAGE_LIMITS_COMMAND.name),
-      USAGE_LIMITS_COMMAND,
-    ];
-    return {
-      ...provider,
-      slashCommands: commands(provider.slashCommands),
-      ...(provider.workspaceSnapshots
-        ? {
-            workspaceSnapshots: provider.workspaceSnapshots.map((snapshot) => ({
-              ...snapshot,
-              slashCommands: commands(snapshot.slashCommands),
-            })),
-          }
-        : {}),
-    };
-  });
+  return providers.map((provider) =>
+    hasProviderUsageLimits(provider.driver, providers, sources, provider.openModelPreset)
+      ? withUsageLimitsCommand(provider)
+      : provider,
+  );
 }
 
 /** A point-in-time report; never refreshes or guesses which pooled account serves a turn. */

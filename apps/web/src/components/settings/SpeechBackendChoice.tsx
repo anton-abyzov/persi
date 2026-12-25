@@ -53,10 +53,11 @@ import {
   retryLocalSpeech,
   useHostSpeechModel,
   type LocalSpeechModel,
+  type SpeechRecommendation,
 } from "./LocalSpeechModel";
 import { SettingsRow } from "./settingsLayout";
 import { SpeechKeyWhy } from "./SpeechKeyWhy";
-import { speechModelSize } from "./SpeechModelList";
+import { RecommendedBadge, speechModelSize } from "./SpeechModelList";
 
 type Tx = (phrase: string, values?: Record<string, string>) => string;
 
@@ -282,7 +283,8 @@ type SpeechBackendChoiceProps = {
   readonly planCheck?: { readonly view: PlanVoiceCheckView; readonly check: () => void };
   /**
    * More options after "On this Mac", such as the local model where it can work. Each `below`
-   * shows under the choice, outside the radio labels.
+   * shows under the choice, outside the radio labels. `recommendation` marks this option, which
+   * then comes first, or "On this Mac".
    */
   readonly extra?: ReadonlyArray<{
     readonly value: string;
@@ -290,6 +292,7 @@ type SpeechBackendChoiceProps = {
     readonly hint: string;
     readonly disabled?: boolean;
     readonly below?: ReactNode;
+    readonly recommendation?: SpeechRecommendation | null;
   }>;
   /**
    * The helper's platform. Absent or "macos" renders the Mac row exactly as before; "windows"
@@ -349,9 +352,19 @@ function MacSpeechChoice(props: SpeechBackendChoiceProps) {
   const planTalking = backend === LIVE_AGENT_PLAN_VOICE_BACKEND;
   const keyed = cloud || live;
   const [apple, ...others] = BACKENDS;
+  const advice = extra.find((option) => option.recommendation)?.recommendation ?? null;
+  const recommended = <Option extends { readonly hint: string }>(option: Option, marked: boolean) =>
+    marked && advice
+      ? { ...option, hint: `${tx(option.hint)} ${advice.why}`, badge: <RecommendedBadge /> }
+      : option;
+  const onMac = [
+    recommended(apple!, advice?.local === false),
+    ...extra.map(({ below: _below, recommendation, ...option }) =>
+      recommended(option, recommendation?.local === true),
+    ),
+  ];
   const options = [
-    apple!,
-    ...extra.map(({ below: _below, ...option }) => option),
+    ...(advice?.local ? onMac.toReversed() : onMac),
     ...(cloud ? others : []),
     ...(live ? [LIVE_VOICE] : []),
     // Shown only while this build offers it; chosen only after its check passed on this Mac.
@@ -466,7 +479,7 @@ function MacSpeechChoice(props: SpeechBackendChoiceProps) {
           className="max-w-xl space-y-1 px-3 pb-3 text-xs leading-normal text-muted-foreground sm:px-4"
         >
           <p>{speechKeySource(props.config, tx)}</p>
-          <SpeechKeyWhy config={props.config} />
+          {openai ? <SpeechKeyWhy config={props.config} /> : null}
           {talking ? <p>{liveVoiceMinimum(tx)}</p> : null}
           {talking && !props.config.speak ? (
             // Offered here, where GPT-Live was chosen, and changed only by this click.

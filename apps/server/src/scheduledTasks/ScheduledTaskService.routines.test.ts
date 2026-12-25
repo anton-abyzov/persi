@@ -1,3 +1,7 @@
+// @effect-diagnostics nodeBuiltinImport:off - project folders that come and go on a real disk.
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
 import { assert, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import {
@@ -30,7 +34,10 @@ import {
   replaceEarlyBriefingIfUnchanged,
 } from "../project/AideBriefingSetup.ts";
 import * as Service from "./ScheduledTaskService.ts";
+import { insertRun } from "./ScheduledTaskService.providerGate.testkit.ts";
 import { routineProject } from "./ScheduledTaskService.test-fixtures.ts";
+import * as ServerConfig from "../config.ts";
+import { folderHoldReleaseCommandId } from "../orchestration-v2/RunFailureBreaker.ts";
 
 // A fictional household: nothing here names a real person, account or folder.
 const TAX_PREP = {
@@ -80,6 +87,12 @@ const harness = Effect.gen(function* () {
       readonly raisedBy?: CardAnswerProvenance;
     }>,
     modeSetFails: false,
+    /** The project's folder, when a test takes it away; null is one that is there. */
+    projectRoot: null as string | null,
+    /** The app's data folder, read when the service is built; null has none. */
+    baseDir: null as string | null,
+    /** The queue releases asked for; each one starts and ends what was held. */
+    queueResumes: [] as Array<string>,
     /** Runs once, on the next thread read: a save that lands in the middle of a run. */
     onShell: null as Effect.Effect<void> | null,
     /** The scheduler's due pass, captured when the service registers it. */
@@ -97,6 +110,7 @@ const harness = Effect.gen(function* () {
           Effect.succeed(
             Option.some({
               ...routineProject(id),
+              ...(state.projectRoot === null ? {} : { workspaceRoot: state.projectRoot }),
               ...(state.narrowProject
                 ? {
                     workspaceSettings: {
@@ -160,19 +174,35 @@ const harness = Effect.gen(function* () {
         dispatch: (command) =>
           state.modeSetFails
             ? (Effect.fail(new ScheduledTaskError({ message: "Dispatch refused." })) as never)
-            : Effect.sync(() => {
-                if (command.type === "thread.runtime-mode.set") {
-                  state.modeSets.push({
-                    threadId: command.threadId,
-                    runtimeMode: command.runtimeMode,
-                    ...(command.raisedBy === undefined ? {} : { raisedBy: command.raisedBy }),
-                  });
-                  state.threadMode = command.runtimeMode;
-                }
-                return {} as never;
-              }),
+            : command.type === "queue.resume"
+              ? sql`UPDATE orchestration_v2_projection_runs SET status = 'completed',
+                  completed_at = '1970-01-01T00:00:00.000Z',
+                  payload_json = json_set(payload_json, '$.queueHeld', json('false'))
+                WHERE thread_id = ${command.threadId} AND status = 'queued'`.pipe(
+                  Effect.andThen(
+                    Effect.sync(() => {
+                      state.queueResumes.push(command.commandId);
+                      return {} as never;
+                    }),
+                  ),
+                  Effect.orDie,
+                )
+              : Effect.sync(() => {
+                  if (command.type === "thread.runtime-mode.set") {
+                    state.modeSets.push({
+                      threadId: command.threadId,
+                      runtimeMode: command.runtimeMode,
+                      ...(command.raisedBy === undefined ? {} : { raisedBy: command.raisedBy }),
+                    });
+                    state.threadMode = command.runtimeMode;
+                  }
+                  return {} as never;
+                }),
       }),
       Layer.mock(SecretRequests.SecretRequests)({}),
+      state.baseDir === null
+        ? Layer.empty
+        : Layer.succeed(ServerConfig.ServerConfig, { baseDir: state.baseDir } as never),
       Layer.mock(ProcessRunner.ProcessRunner)({
         run: () =>
           Effect.sync(() => {
@@ -992,4 +1022,126 @@ it.effect("refuses a narrow project's check at fire time, running no shell", () 
       }),
     );
   }).pipe(Effect.provide(Sqlite.layerMemory)),
+);
+
+/** A private folder for one test, with a path in it that is not there yet. */
+const scratchFolder = Effect.acquireRelease(
+  Effect.sync(() => {
+    const folder = NodeFS.realpathSync(
+      NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "routine-folder-")),
+    );
+    return { folder, missing: NodePath.join(folder, "studio-host") };
+  }),
+  ({ folder }) => Effect.sync(() => NodeFS.rmSync(folder, { recursive: true, force: true })),
+);
+const EVERY_MINUTE = { schedule: { type: "interval", everyMs: 60_000 } };
+
+it.effect("defers a check while the project folder is missing, and runs it once it is back", () =>
+  Effect.gen(function* () {
+    const { state, run, sql } = yield* harness;
+    const { missing } = yield* scratchFolder;
+    state.projectRoot = missing;
+    const tick = sql`UPDATE scheduled_tasks SET next_run_at = '1970-01-01T00:00:00.000Z'`.pipe(
+      Effect.andThen(Effect.suspend(() => state.due)),
+    );
+    yield* run((service) =>
+      Effect.gen(function* () {
+        yield* service.upsert(taskInput({ ...EVERY_MINUTE, check: { command: "ls" } }));
+        yield* tick;
+        const reason = `Project folder ${missing} is missing, so the check did not run`;
+        const deferred = (yield* service.list()).tasks[0]!;
+        assert.include(deferred.lastRunError ?? "", reason);
+        assert.notEqual(deferred.lastRunStatus, "failed");
+        assert.equal(deferred.runCount, 0);
+        assert.isAbove(Date.parse(deferred.nextRunAt!), 0);
+        const asked = yield* Effect.flip(runNow(service, "while-missing"));
+        assert.include(asked.message, reason);
+        assert.equal(state.checkRuns, 0);
+        assert.equal(state.launches.length, 0);
+        assert.isFalse(NodeFS.existsSync(missing));
+
+        NodeFS.mkdirSync(missing);
+        yield* tick;
+        assert.equal(state.checkRuns, 1);
+        assert.equal(state.launches.length, 1);
+        assert.isNull((yield* service.list()).tasks[0]!.lastRunError);
+      }),
+    );
+  }).pipe(Effect.scoped, Effect.provide(Sqlite.layerMemory)),
+);
+
+it.effect("releases a queue a missing folder held once its thread has a folder to run in", () =>
+  Effect.gen(function* () {
+    const { state, run, sql } = yield* harness;
+    const { folder, missing } = yield* scratchFolder;
+    const threadId = "routine-thread-1";
+    // The project's folder stays away throughout: its threads run in the app's folder.
+    state.projectRoot = missing;
+    state.baseDir = NodePath.join(folder, "app-data");
+    const tick = sql`UPDATE scheduled_tasks SET next_run_at = '1970-01-01T00:00:00.000Z'`.pipe(
+      Effect.andThen(Effect.suspend(() => state.due)),
+    );
+    const setWorktree = (path: string | null) =>
+      sql`UPDATE orchestration_v2_projection_threads
+        SET payload_json = ${JSON.stringify({ worktreePath: path })} WHERE thread_id = ${threadId}`;
+    yield* run((service) =>
+      Effect.gen(function* () {
+        yield* service.upsert(taskInput(EVERY_MINUTE));
+        yield* runNow(service, "first");
+        for (const ordinal of [1, 2, 3])
+          yield* insertRun({
+            runId: `run-${ordinal}`,
+            threadId,
+            ordinal,
+            instanceId: "claudeAgent",
+            status: "failed",
+            completedAt: `1970-01-01T00:00:00.00${ordinal}Z`,
+            userMessageId: `fire-${ordinal}`,
+            failure: { class: "validation_error", code: "workspace_missing", message: "Gone." },
+          });
+        yield* insertRun({
+          runId: "run-held",
+          threadId,
+          ordinal: 4,
+          instanceId: "claudeAgent",
+          status: "queued",
+          completedAt: null,
+          userMessageId: "release-notes",
+        });
+        const holdFor = (field: string, value: boolean) =>
+          sql`UPDATE orchestration_v2_projection_runs
+            SET payload_json = json_set(payload_json, ${field}, json(${String(value)}))
+            WHERE run_id = 'run-held'`;
+        yield* holdFor("$.queueHeld", true);
+        const before = (yield* service.list()).tasks[0]!;
+        const staysHeld = Effect.gen(function* () {
+          yield* tick;
+          assert.deepEqual(state.queueResumes, []);
+          assert.equal(state.sent.length, 0);
+          // Not a failed run: the tick waits.
+          const task = (yield* service.list()).tasks[0]!;
+          assert.equal(task.lastRunStatus, before.lastRunStatus);
+          assert.equal(task.runCount, before.runCount);
+        });
+
+        // Its own worktree is gone, whatever the project's folder does.
+        yield* setWorktree(NodePath.join(folder, "worktree"));
+        yield* staysHeld;
+        // A Resolve hold is a person's, with a folder to run in or not.
+        yield* setWorktree(null);
+        yield* holdFor("$.queueHeldForResolution", true);
+        yield* staysHeld;
+        // So is a Stop, which the orchestrator reads under its lock and refuses.
+        yield* holdFor("$.queueHeldForResolution", false);
+        state.modeSetFails = true;
+        yield* staysHeld;
+
+        state.modeSetFails = false;
+        yield* tick;
+        assert.deepEqual(state.queueResumes, [folderHoldReleaseCommandId("run-3")]);
+        assert.equal(state.sent.length, 1);
+        assert.isFalse(NodeFS.existsSync(missing));
+      }),
+    );
+  }).pipe(Effect.scoped, Effect.provide(Sqlite.layerMemory)),
 );

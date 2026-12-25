@@ -294,6 +294,8 @@ function displayText(text: string, units: number) {
   return text.slice(0, units).replace(/[\uD800-\uDFFF]/gu, "");
 }
 
+const isLoaded = (config: unknown): boolean => config !== null;
+
 export function useVoiceCall(
   ask: (text: string, signal: AbortSignal) => Promise<string | null>,
   coordinatorProblem: string | null = null,
@@ -303,7 +305,7 @@ export function useVoiceCall(
   const allowed = useClientSettings((settings) => settings.voiceCallsAllowed);
   const environmentId = usePrimaryEnvironmentId();
   const voice = usePrimarySettings((settings) => settings.voice);
-  const settingsLoaded = useAtomValue(primaryServerConfigAtom) !== null;
+  const settingsLoaded = useAtomValue(primaryServerConfigAtom, isLoaded);
   // Read at speaking time, so a call picks up the voice saved just before it.
   // A call listens in the language dictation does: the one chosen in Settings, else the computer's.
   const language = useClientSettings((settings) => settings.dictationLanguage);

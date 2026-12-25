@@ -19,6 +19,7 @@ import {
   canonicalStateToGroup,
   extractLifecycleThreadRefs,
   classifyCanonicalThreadStatus,
+  createThreadStatusCache,
   detectOomFailure,
   formatRunFailureReason,
   hasReportedDependencyWait,
@@ -1148,18 +1149,27 @@ describe("threadStatusEngine", () => {
       rootCause: "Waiting for 6-hour release train",
     });
 
-    // 6. Expired & superseded receipts -> Unknown (evaluated client-side against nowMs)
+    // 6. Expired & superseded delivery records count as no record: the thread shows its
+    //    real state (here Finished, not ready to resolve) and carries a record note.
     const expiredReceipt = makeThread({
       lifecycleSummary: {
         ...baseSummary,
         validUntil: "2026-12-18T16:45:00.000Z",
       },
     });
-    expect(classifyCanonicalThreadStatus({ thread: expiredReceipt, nowMs: NOW })).toMatchObject({
-      state: "unknown",
-      group: "Unknown",
-      label: "Receipt expired",
+    const expiredStatus = classifyCanonicalThreadStatus({ thread: expiredReceipt, nowMs: NOW });
+    expect(expiredStatus).toMatchObject({
+      state: "finished",
+      group: "Finished",
+      readyToResolve: false,
+      label: "Finished, not resolved",
+      recordNote: {
+        kind: "expired",
+        reportedBy: "thread:worker-1",
+        text: "Delivery record by thread:worker-1 has expired. It no longer applies.",
+      },
     });
+    expect(expiredStatus.idleReason?.kind).toBe("unverified_finished");
 
     const supersededRun = makeThread({
       latestRun: {
@@ -1172,11 +1182,25 @@ describe("threadStatusEngine", () => {
       },
       lifecycleSummary: baseSummary,
     });
-    expect(classifyCanonicalThreadStatus({ thread: supersededRun, nowMs: NOW })).toMatchObject({
-      state: "unknown",
-      group: "Unknown",
-      label: "Receipt superseded",
+    const supersededStatus = classifyCanonicalThreadStatus({ thread: supersededRun, nowMs: NOW });
+    expect(supersededStatus).toMatchObject({
+      state: "finished",
+      group: "Finished",
+      readyToResolve: false,
+      recordNote: {
+        kind: "superseded",
+        reportedBy: "thread:worker-1",
+        text: "Delivery record from an earlier turn, by thread:worker-1. It no longer applies.",
+      },
     });
+    expect(supersededStatus.idleReason?.kind).not.toBe("ready_to_resolve");
+    expect(resolveIdleReason(supersededRun, undefined, NOW).kind).toBe("unverified_finished");
+    expect(resolveIdleReason(expiredReceipt, undefined, NOW).kind).toBe("unverified_finished");
+
+    // 6a. A current, verified record still has no recordNote.
+    expect(
+      classifyCanonicalThreadStatus({ thread: makeThread(), nowMs: NOW }).recordNote,
+    ).toBeNull();
 
     // 7. Pending goal obligations persist across runs and past validUntil
     const openGoal = makeThread({
@@ -1410,5 +1434,46 @@ describe("threadStatusEngine", () => {
     });
     expect(supersededResult.state).toBe("waiting");
     expect(supersededResult.group).toBe("Waiting");
+  });
+});
+
+describe("createThreadStatusCache", () => {
+  const thread = makeThread({ snoozedUntil: "2026-12-18T17:10:00.000Z" });
+  const child = { threadId: "child" as ThreadId, title: "Child" };
+  const base = {
+    thread,
+    delegation: { working: [child], stalled: [], unread: [] },
+    dependencies: { activeCount: 1, summaryLabel: "Waiting for CI" },
+    nowMs: NOW,
+  } as unknown as Parameters<ReturnType<typeof createThreadStatusCache>>[0];
+
+  // Every list pass builds these maps anew, so equal content must not count as a change.
+  it.each([
+    [
+      "equal content in new objects",
+      {
+        delegation: { working: [{ ...child }], stalled: [], unread: [] },
+        dependencies: { ...base.dependencies },
+      },
+      1,
+    ],
+    ["a clock tick inside the window", { nowMs: NOW + 9 * 60_000 }, 1],
+    ["the snooze running out", { nowMs: NOW + 10 * 60_000 }, 2],
+    ["a clock set back before the kept window", { nowMs: NOW + 10 * 60_000, later: NOW }, 3],
+    ["a changed shell", { thread: { ...thread, title: "Renamed" } }, 2],
+    ["a child that finished", { delegation: { working: [], stalled: [], unread: [child] } }, 2],
+    ["another wait", { dependencies: { activeCount: 1, summaryLabel: "Waiting for review" } }, 2],
+    ["its machine going offline", { hostOffline: true }, 2],
+  ])("%s", (_, { later, ...change }: Record<string, unknown>, calls) => {
+    let classified = 0;
+    const statusOf = createThreadStatusCache((input) => {
+      classified += 1;
+      return classifyCanonicalThreadStatus(input);
+    });
+    statusOf(base);
+    const next = { ...base, ...change } as typeof base;
+    expect(statusOf(next)).toEqual(classifyCanonicalThreadStatus(next));
+    if (later !== undefined) statusOf({ ...base, nowMs: later as number });
+    expect(classified).toBe(calls);
   });
 });

@@ -10,8 +10,8 @@
  * - A form with a required field and no default shows the form card. The
  *   person's Submit goes back as `accept` with the checked content.
  * - A link passes `checkMcpElicitationUrl` and shows the link card. "I'm done,
- *   continue" goes back as a bare `accept`. A link that fails the check, or one
- *   asked in a turn without a person, is declined with a notice.
+ *   continue" goes back as a bare `accept`. A link that fails the check is
+ *   declined, and one asked in a turn without a person cancelled, with a notice.
  * - A form the card cannot show is cancelled with a notice, and one that asks
  *   for a secret is declined with a notice.
  * - Cards offer only Decline and Cancel. Their requests carry
@@ -71,11 +71,7 @@ import {
   undeliveredAnswerNotice,
   unreadableFormNotice,
 } from "./ClaudeMcpElicitation.ts";
-import {
-  urlElicitationResult,
-  urlRefusedNotice,
-  urlUnattendedNotice,
-} from "./ClaudeMcpUrlElicitation.ts";
+import { urlElicitationResult, urlRefusedNotice } from "./ClaudeMcpUrlElicitation.ts";
 import {
   followsOnlyReadMcpElicitationRules,
   isYesNoMcpElicitationForm,
@@ -89,6 +85,13 @@ type CodexElicitationResponse = EffectCodexSchema.McpServerElicitationRequestRes
 const DRIVER = ProviderDriverKind.make("codex");
 const DECLINE: CodexElicitationResponse = { action: "decline" };
 const CANCEL: CodexElicitationResponse = { action: "cancel" };
+
+/**
+ * A link nobody can open in this turn is cancelled, not declined: nobody
+ * refused it, and a server may keep a decline as a lasting denial.
+ */
+export const codexUrlUnattendedNotice = (serverName: string) =>
+  `${serverName} asked you to open a link, but this turn runs without you, so it was cancelled.`;
 
 /** The native id of a card's request: unique per request, never chosen by the server. */
 export const codexCardNativeRequestId = (serverName: string, uniqueId: string) =>
@@ -140,7 +143,7 @@ export function planCodexMcpElicitation(
         notice: urlRefusedNotice(serverName, checked.reason),
       };
     if (options.withoutPerson)
-      return { type: "answer", response: DECLINE, notice: urlUnattendedNotice(serverName) };
+      return { type: "answer", response: CANCEL, notice: codexUrlUnattendedNotice(serverName) };
     return {
       type: "card",
       elicitation: { serverName, mode: "url", message, url: checked.link.url },

@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
@@ -28,6 +29,8 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.specwithcode.android.ui.home.AdaptiveLayout
 import com.specwithcode.android.ui.home.HomeScreen
+import com.specwithcode.android.ui.home.NavigationColumn
+import com.specwithcode.android.ui.home.RootRouter
 import com.specwithcode.android.ui.home.ProjectSidebar
 import com.specwithcode.android.ui.home.RowActionHost
 import com.specwithcode.android.ui.home.SidebarActions
@@ -36,8 +39,11 @@ import com.specwithcode.android.ui.theme.WeaveTheme
 import com.specwithcode.sync.AppModel
 import com.specwithcode.sync.AppearancePreference
 import com.specwithcode.sync.FixtureEngine
+import com.specwithcode.sync.MemoryPhonePreferences
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -65,9 +71,10 @@ class HomeLayoutSmokeTest {
             openDrawer()
             compose.onNodeWithTag("drawer.search").performClick()
             compose.waitUntilExactlyOneExists(hasTestTag("drawer.searchField"), timeoutMillis = 5_000)
-            // Blank: the prompt shows above every project.
-            compose.waitUntilExactlyOneExists(hasTestTag("drawer.searchHint") and hasText("Type a project or thread name."), timeoutMillis = 5_000)
+            // Blank: every project is listed and no prompt shows, as on the iPhone; the prompt
+            // only stands in for an empty list.
             compose.waitUntilAtLeastOneExists(hasTestTag("search.project.specweave"), timeoutMillis = 5_000)
+            compose.onAllNodes(hasTestTag("drawer.searchHint")).assertCountEquals(0)
             compose.onNodeWithTag("drawer.searchField").performTextInput("zzz-nothing")
             compose.waitUntilExactlyOneExists(hasTestTag("drawer.searchHint") and hasText("No matches for “zzz-nothing”."), timeoutMillis = 5_000)
             compose.onNodeWithTag("drawer.searchCancel").performClick()
@@ -153,18 +160,26 @@ class HomeLayoutSmokeTest {
                 compose.onNodeWithTag("home.newThread").performClick()
                 compose.waitUntilExactlyOneExists(hasTestTag("newThread.input"), timeoutMillis = 5_000)
                 compose.onNodeWithTag("newThread.input").performTextInput("Unsent draft")
+                // Beside an open thread the column holds its coordinator; "All projects" brings the list back.
+                fun showProjects() {
+                    if (compose.onAllNodes(hasTestTag("sidebar.all-projects")).fetchSemanticsNodes().isNotEmpty()) compose.onNodeWithTag("sidebar.all-projects").performClick()
+                    compose.waitUntilDoesNotExist(hasTestTag("sidebar.all-projects"), timeoutMillis = 5_000)
+                }
                 fun openFromSidebar(query: String, id: String) {
+                    showProjects()
                     if (compose.onAllNodes(hasTestTag("drawer.searchField")).fetchSemanticsNodes().isEmpty()) compose.onNodeWithTag("drawer.search").performClick()
                     compose.waitUntilExactlyOneExists(hasTestTag("drawer.searchField"), timeoutMillis = 5_000)
                     compose.onNodeWithTag("drawer.searchField").performTextClearance()
                     compose.onNodeWithTag("drawer.searchField").performTextInput(query)
                     compose.waitUntilExactlyOneExists(hasTestTag("search.thread.$id"), timeoutMillis = 5_000)
                     compose.onNodeWithTag("search.thread.$id").performClick()
-                    compose.waitUntilExactlyOneExists(hasTestTag("chat.transcript"), timeoutMillis = 10_000)
+                    // The thread, and its coordinator's chat in the column when it has one.
+                    compose.waitUntilAtLeastOneExists(hasTestTag("chat.transcript"), timeoutMillis = 10_000)
                 }
                 openFromSidebar("release", "t-release")
                 openFromSidebar("ledger", "t-ledger")
                 // The chats replaced the new thread's screen; opening it again brings its words back.
+                showProjects()
                 compose.onNodeWithTag("drawer.searchCancel").performClick()
                 compose.waitUntilDoesNotExist(hasTestTag("drawer.searchField"), timeoutMillis = 5_000)
                 compose.waitForIdle()
@@ -244,5 +259,49 @@ class WideLayoutTest {
         compose.waitUntilExactlyOneExists(hasTestTag("sidebar"), timeoutMillis = 5_000)
         compose.onNodeWithTag("home.settings").performClick()
         compose.waitUntil(timeoutMillis = 5_000) { settingsOpened == 1 }
+    }
+
+    @Test fun aTabletHidesTheSidebarAndBringsItBackFromTheScreen() {
+        val preferences = MemoryPhonePreferences()
+        val router = RootRouter(preferences, live = false)
+        val model = AppModel(FixtureEngine(scope = CoroutineScope(Dispatchers.Main)).apply { latencyMs = 0; streamDelayMs = 0 })
+        compose.setContent {
+            WeaveTheme(AppearancePreference.Light) {
+                Box(Modifier.requiredSize(900.dp, 800.dp)) {
+                    val sidebar = rememberSidebarState()
+                    val host = RowActionHost(model.engine, CoroutineScope(Dispatchers.Main))
+                    val actions = SidebarActions({}, {}, {}, null)
+                    AdaptiveLayout(
+                        showsSidebar = true,
+                        sidebar = {
+                            NavigationColumn(router, model.value, threadCoordinator = null, beside = null, sidebar = { onHide ->
+                                ProjectSidebar(model.value, sidebar, actions, host, machineChips = true, onHide = onHide)
+                            }) {}
+                        },
+                        collapsed = router.sidebarCollapsed,
+                        onShowSidebar = router::showSidebar,
+                    ) {
+                        HomeScreen(
+                            state = model.value, isSample = true, onOpenChat = {}, onNewThread = {}, onMachines = {}, onSettings = {},
+                            onExitSample = {}, sidebar = sidebar, host = host,
+                        )
+                    }
+                }
+            }
+        }
+        compose.waitUntilExactlyOneExists(hasTestTag("sidebar.collapse"), timeoutMillis = 5_000)
+        compose.waitUntilDoesNotExist(hasTestTag("chrome.show-sidebar"), timeoutMillis = 2_000)
+        compose.onNodeWithTag("sidebar.collapse").performClick()
+        // The column is gone; the screen brings it back instead of opening a drawer.
+        compose.waitUntilDoesNotExist(hasTestTag("sidebar"), timeoutMillis = 5_000)
+        compose.waitUntilExactlyOneExists(hasTestTag("chrome.show-sidebar"), timeoutMillis = 5_000)
+        compose.waitUntilDoesNotExist(hasTestTag("home.drawer"), timeoutMillis = 2_000)
+        compose.onNodeWithTag("thread.list").assertIsDisplayed()
+        assertTrue("the hidden column was not remembered", RootRouter(preferences, live = false).sidebarCollapsed)
+        compose.onNodeWithTag("chrome.show-sidebar").performClick()
+        compose.waitUntilExactlyOneExists(hasTestTag("sidebar"), timeoutMillis = 5_000)
+        compose.onNodeWithTag("drawer.projects").assertIsDisplayed()
+        compose.waitUntilDoesNotExist(hasTestTag("chrome.show-sidebar"), timeoutMillis = 2_000)
+        assertFalse(RootRouter(preferences, live = false).sidebarCollapsed)
     }
 }

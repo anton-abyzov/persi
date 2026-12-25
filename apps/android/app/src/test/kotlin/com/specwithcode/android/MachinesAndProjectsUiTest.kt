@@ -4,7 +4,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
-import com.specwithcode.android.ui.linked.OrchestratorChoices
+import com.specwithcode.sync.CoordinatorSwitcher
 import com.specwithcode.android.ui.machines.AddDeviceCopy
 import com.specwithcode.android.ui.machines.AddDeviceKind
 import com.specwithcode.android.ui.machines.expiryText
@@ -20,6 +20,7 @@ import com.specwithcode.sync.MachineSettings
 import com.specwithcode.sync.MachineStatus
 import com.specwithcode.sync.MachineSummary
 import com.specwithcode.sync.ProjectMember
+import com.specwithcode.sync.ProjectIcon
 import com.specwithcode.sync.ProjectRef
 import com.specwithcode.sync.ProjectSettingsDraft
 import com.specwithcode.sync.RuntimeModeChoice
@@ -80,6 +81,21 @@ class MachinesAndProjectsUiTest {
         assertEquals("SpecWeave core", saved.title)
         assertTrue(saved.paused)
         assertEquals(engine.loadProjectSettings(specweave).savedCoordinator, vm.ui.value.draft!!.coordinatorChoices.last())
+    }
+
+    @Test fun aPickedIconSavesWithTheProject() = runTest(dispatcher) {
+        val (model, engine) = fixture()
+        val vm = settingsViewModel(engine, specweave)
+        advanceUntilIdle()
+        val listed = model.project(specweave)!!.icon
+        // The icon it already has changes nothing.
+        vm.pickIcon(listed, listed)
+        assertFalse(vm.ui.value.isDirty)
+        vm.pickIcon(ProjectIcon.Symbol("flask-conical", "teal"), listed)
+        assertTrue(vm.ui.value.canSave)
+        vm.save()
+        advanceUntilIdle()
+        assertEquals(ProjectIcon.Symbol("flask-conical", "teal"), model.project(specweave)!!.icon)
     }
 
     @Test fun projectSettingsBlankNameCannotSave() = runTest(dispatcher) {
@@ -153,13 +169,15 @@ class MachinesAndProjectsUiTest {
     @Test fun machineNoticeFollowsTheIphoneOrder() {
         val base = MachineSummary("m", "Office Mac", MachineStatus.Connected, tokenDaysLeft = 30)
         assertNull(base.notice())
-        assertEquals("Paused on this phone", base.copy(isDisconnected = true, status = MachineStatus.Offline).notice()?.title)
-        assertEquals("Office Mac is offline", base.copy(status = MachineStatus.Offline).notice()?.title)
+        assertEquals("Disconnected on this phone", base.copy(isDisconnected = true, status = MachineStatus.Offline).notice()?.title)
+        assertEquals("Office Mac is unavailable", base.copy(status = MachineStatus.Offline).notice()?.title)
+        // Inside the connecting grace, offline only means "no socket yet": no recovery notice.
+        assertNull(base.copy(status = MachineStatus.Offline, isSettling = true).notice())
         val expiring = base.copy(tokenDaysLeft = 2).notice()!!
         assertEquals("Pair again soon", expiring.title)
         assertTrue(expiring.pairAgain)
-        assertEquals("Pair again", base.copy(status = MachineStatus.NeedsRepair).notice()?.title)
-        assertEquals("Turned off by team rules", base.copy(teamRulesRefusal = "Phones are off.").notice()?.title)
+        assertEquals("Connection needs attention", base.copy(status = MachineStatus.NeedsRepair).notice()?.title)
+        assertEquals("Turned off by team rules", base.copy(status = MachineStatus.Offline, teamRulesRefusal = "Phones are off.").notice()?.title)
         assertEquals("in 2 days", expiryText(2))
         assertEquals("today", expiryText(0))
         assertEquals("Unknown", expiryText(null))
@@ -180,13 +198,13 @@ class MachinesAndProjectsUiTest {
             ProjectMember(ProjectRef("box", "p9"), "build box", machineOnline = false, folder = "/work/app"),
             ProjectMember(ProjectRef("m4", "p3"), "M4", machineOnline = true, folder = "/src/app-2"),
         )
-        val choices = OrchestratorChoices.choices(members, current)
+        val choices = CoordinatorSwitcher.choices(members, current)
         assertEquals(listOf("box", "m4", "m4"), choices.map { it.ref.environmentId })
         assertEquals(current, choices[1].ref)
-        assertEquals("M4 · app", OrchestratorChoices.title(choices[1], choices))
-        assertEquals("build box", OrchestratorChoices.title(choices[0], choices))
-        assertEquals("Offline", OrchestratorChoices.detail(choices[0]))
-        assertEquals("Online", OrchestratorChoices.detail(choices[1]))
-        assertEquals("Coordinator", OrchestratorChoices.detail(members[0]))
+        assertEquals("M4 · app", CoordinatorSwitcher.title(choices[1], choices))
+        assertEquals("build box", CoordinatorSwitcher.title(choices[0], choices))
+        assertEquals("Offline", CoordinatorSwitcher.detail(choices[0]))
+        assertEquals("Online", CoordinatorSwitcher.detail(choices[1]))
+        assertEquals("Coordinator", CoordinatorSwitcher.detail(members[0]))
     }
 }

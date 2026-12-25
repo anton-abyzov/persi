@@ -33,6 +33,8 @@ import {
 export interface ScreenShareStoreIo {
   /** The file's bytes, or null when there is none. Throws when it cannot be read. */
   readonly read: () => Uint8Array | null;
+  /** Copies the sealed file without replacing any existing backup. Throws on failure. */
+  readonly backupUnreadable?: (timestamp: number) => void;
   readonly write: (bytes: Uint8Array) => void;
   /** Whether the operating system's encryption is there at all. */
   readonly canSeal: () => boolean;
@@ -225,6 +227,7 @@ const parseStored = (text: string): Stored | null => {
 export class ScreenShareStore {
   private state: Stored;
   private healthy: boolean;
+  private backedUp = false;
   /** False after a change could not be written, until one can be again. */
   private writable = true;
   private readonly io: ScreenShareStoreIo;
@@ -250,13 +253,27 @@ export class ScreenShareStore {
     };
   }
 
+  // Leave the original in place: the system key or the disk may be temporarily unavailable.
+  private unreadable() {
+    if (!this.backedUp && this.io.backupUnreadable) {
+      try {
+        this.io.backupUnreadable(this.io.now());
+        this.backedUp = true;
+      } catch {
+        // A failed backup must never authorize replacing the only copy.
+        this.writable = false;
+      }
+    }
+    return { state: this.fresh(), healthy: false };
+  }
+
   private load(): { readonly state: Stored; readonly healthy: boolean } {
     if (!this.io.canSeal()) return { state: this.fresh(), healthy: false };
     let bytes: Uint8Array | null;
     try {
       bytes = this.io.read();
     } catch {
-      return { state: this.fresh(), healthy: false };
+      return this.unreadable();
     }
     // No file yet is the ordinary first run.
     if (bytes === null) return { state: this.fresh(), healthy: true };
@@ -266,11 +283,16 @@ export class ScreenShareStore {
     } catch {
       // Falls through: a file that does not open is treated as no file, and said so.
     }
-    return { state: this.fresh(), healthy: false };
+    return this.unreadable();
   }
 
   /** Writes the next state. When it cannot be written nothing changes: off stays off. */
   private save(next: Stored): boolean {
+    if (!this.healthy) return false;
+    return this.persist(next);
+  }
+
+  private persist(next: Stored): boolean {
     if (!this.io.canSeal()) return false;
     try {
       this.io.write(this.io.seal(JSON.stringify(next)));
@@ -306,8 +328,31 @@ export class ScreenShareStore {
     return this.state.machineKey;
   }
 
+  /** Recover a previously authenticated state without creating or replacing a file. */
+  retryRead(): boolean {
+    if (this.healthy || !this.io.canSeal()) return false;
+    try {
+      const bytes = this.io.read();
+      if (bytes === null) return false;
+      const stored = parseStored(this.io.unseal(bytes));
+      if (!stored) return false;
+      this.state = stored;
+      this.healthy = true;
+      this.writable = true;
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   setEnabled(enabled: boolean): boolean {
-    return this.save({ ...this.state, enabled });
+    if (this.healthy) return this.save({ ...this.state, enabled });
+    // Only the host's authenticated switch-on can recover a failed load. Retry
+    // first so a transient failure cannot discard the original key and grants.
+    if (!enabled || !this.io.canSeal()) return false;
+    const retry = this.load();
+    if (!retry.healthy && !this.backedUp) return false;
+    return this.persist({ ...retry.state, enabled });
   }
 
   private liveGrants(): ReadonlyArray<ScreenShareGrant> {
@@ -349,7 +394,7 @@ export class ScreenShareStore {
   /**
    * The device opened again: its grants show the name it has now, on both
    * lists. Nothing else about a grant changes, least of all when it was last
-   * used: viewing does not keep a control grant alive. True when nothing
+   * used. Grant renewal is handled separately. True when nothing
    * needed writing or it was written.
    */
   refreshGrantNames(thumbprint: string, device: KeptViewer): boolean {
@@ -418,6 +463,30 @@ export class ScreenShareStore {
       unlockGrants: this.liveUnlockGrants(controlGrants).filter(
         (grant) => grant.thumbprint !== device.thumbprint,
       ),
+    });
+  }
+
+  /** One atomic write, after the authenticated view starts. Never recreate a removed grant. */
+  touchDeviceGrants(thumbprint: string, viewedAt: number): boolean {
+    const same = (g: { thumbprint: string }) => g.thumbprint === thumbprint;
+    const control = this.liveControlGrants();
+    const unlock = this.liveUnlockGrants(control);
+    const held = control.find(same);
+    if (!held || !this.hasGrant(thumbprint) || Date.parse(held.grantedAt) > viewedAt) return false;
+    const canUnlock = unlock.find(same);
+    const due = (grant: ScreenShareUnlockGrant) =>
+      Date.parse(grant.grantedAt) <= viewedAt && viewedAt - Date.parse(grant.lastUsedAt) >= 60_000;
+    if (!due(held) && !(canUnlock && due(canUnlock))) return false;
+    const renew = <T extends ScreenShareUnlockGrant>(grant: T): T =>
+      same(grant) &&
+      Date.parse(grant.lastUsedAt) < viewedAt &&
+      Date.parse(grant.grantedAt) <= viewedAt
+        ? { ...grant, lastUsedAt: new Date(viewedAt).toISOString() }
+        : grant;
+    return this.save({
+      ...this.state,
+      controlGrants: control.map(renew),
+      unlockGrants: unlock.map(renew),
     });
   }
 

@@ -12,10 +12,10 @@ import { isEditableFocused } from "../lib/editableFocus";
 import { isTerminalFocused } from "../lib/terminalFocus";
 import { isModelPickerOpen } from "../modelPickerVisibility";
 import {
+  readThreadShells,
   useEnvironmentShellLive,
   useProjects,
   useServerConfigs,
-  useThreadShells,
 } from "../state/entities";
 import { useEnvironments, usePrimaryEnvironmentId } from "../state/environments";
 import { primaryServerKeybindingsAtom } from "../state/server";
@@ -53,7 +53,6 @@ import { stackedThreadToast } from "./ui/toastHelpers";
 export function NextNeedsYouShortcut() {
   const tx = useTx();
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
-  const allThreads = useThreadShells();
   const projectGroups = useSettingsProjectGroups();
   const aideEnabled = useAideEnabled();
   const raises = useAttentionRaise();
@@ -79,7 +78,7 @@ export function NextNeedsYouShortcut() {
     },
   });
   const unreachable = useUnreachableHosts();
-  const configs = useServerConfigs();
+  const configs = useServerConfigs({ providers: false });
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const savedMachines = useClientSettings((settings) => settings.projectCoordinatorMachines);
 
@@ -124,7 +123,7 @@ export function NextNeedsYouShortcut() {
     string | null,
   ];
   const projects = useProjects();
-  const { environments } = useEnvironments();
+  const { environments } = useEnvironments({ providers: false });
   const pageGroup = projectKey === null ? undefined : findProjectGroup(projectGroups, projectKey);
   const savedChoice: string | undefined = pageGroup
     ? savedMachines?.[pageGroup.projectKey]
@@ -164,10 +163,12 @@ export function NextNeedsYouShortcut() {
     ],
   );
 
-  const waiting = useMemo(
+  // Read when the keys are pressed: this component is always mounted, and a list kept
+  // ready would be sorted again on every thread update.
+  const readWaiting = useCallback(
     () =>
       needsYouThreads({
-        threads: threadsVisibleWithAide(allThreads, activeMembers.all, aideEnabled),
+        threads: threadsVisibleWithAide(readThreadShells(), activeMembers.all, aideEnabled),
         hiddenMemberKeys: activeMembers.hidden,
         unreachable,
         coordinators: new Map(
@@ -177,7 +178,7 @@ export function NextNeedsYouShortcut() {
           ]),
         ),
       }),
-    [activeMembers, aideEnabled, allThreads, coordinatorOf, unreachable],
+    [activeMembers, aideEnabled, coordinatorOf, unreachable],
   );
 
   // The item the last press opened: a folded subagent's pane moves the link to its host.
@@ -206,6 +207,7 @@ export function NextNeedsYouShortcut() {
       if (command !== "thread.nextNeedsYou") return;
       event.preventDefault();
       event.stopPropagation();
+      const waiting = readWaiting();
       const currentKey = currentNeedsYouKey({
         routeThread: routeThreadRef,
         paneThreadId: paneThread,
@@ -241,9 +243,9 @@ export function NextNeedsYouShortcut() {
     paneThread,
     paneThreadEnvironment,
     raises,
+    readWaiting,
     routeThreadRef,
     tx,
-    waiting,
   ]);
 
   return null;

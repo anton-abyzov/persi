@@ -36,6 +36,23 @@ it("refusals and exceptions can retry", async () => {
   for (let i = 0; i < 4; i++) await deliverNotificationOnce("event", deliver);
   expect(deliver).toHaveBeenCalledTimes(3);
 });
+it("leaves the stored history alone for an event this window already handled", async () => {
+  const deliver = vi.fn().mockResolvedValue(true);
+  await deliverNotificationOnce("a:t:r1", deliver);
+  const read = vi.spyOn(window.localStorage, "getItem");
+  await deliverNotificationOnce("a:t:r1", deliver);
+  expect(read).not.toHaveBeenCalled();
+  // A second caller still waits for a delivery that is running and can be refused.
+  let refuse = (_delivered: boolean) => {};
+  const first = deliverNotificationOnce(
+    "a:t:r2",
+    () => new Promise((resolve) => (refuse = resolve)),
+  );
+  refuse(false);
+  await first;
+  await deliverNotificationOnce("a:t:r2", deliver);
+  expect(deliver).toHaveBeenCalledTimes(2);
+});
 it("skips JSON.parse when localStorage is unchanged between checks and re-parses when another tab updates it", async () => {
   const deliver = vi.fn().mockResolvedValue(true);
   await deliverNotificationOnce("a:t:r1", deliver);

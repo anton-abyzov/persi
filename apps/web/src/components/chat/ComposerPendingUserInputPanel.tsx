@@ -58,7 +58,9 @@ import {
  */
 export type QuestionTextRenderer = (text: string, variant: "question" | "description") => ReactNode;
 
-const renderPlainQuestionText: QuestionTextRenderer = (text) => text;
+// Plain text keeps its line breaks, as the Markdown renderer does.
+const renderPlainQuestionText: QuestionTextRenderer = (text) =>
+  text.includes("\n") ? <span className="whitespace-pre-line">{text}</span> : text;
 
 interface PendingUserInputPanelProps {
   pendingUserInputs: PendingUserInput[];
@@ -810,7 +812,13 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
                                 "min-w-0 flex-1 truncate [&_:not([data-link-favicon],[data-link-favicon]_*)]:inline",
                           )}
                         >
-                          {renderText(presented.description, "description")}
+                          {renderText(
+                            // A line break would grow the one-line row past its clip.
+                            expanded
+                              ? presented.description
+                              : presented.description.replace(/\s*\n+\s*/g, " "),
+                            "description",
+                          )}
                         </div>
                       ) : null}
                     </div>

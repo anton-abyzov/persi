@@ -26,6 +26,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -137,7 +138,7 @@ internal fun MarkdownChartView(chart: MarkdownChart) {
                     Text(row.label, style = type.bodyMedium, color = colors.ink)
                 }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(WeaveSpacing.s2)) {
-                    Text(row.amount, style = numericStyle, color = colors.ink)
+                    Text(row.amount, style = numericStyle.copy(fontWeight = FontWeight.Medium), color = colors.ink)
                     row.share?.let {
                         Text(it, Modifier.widthIn(min = shareWidth), style = numericStyle, color = colors.muted, textAlign = TextAlign.End)
                     }

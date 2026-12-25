@@ -34,6 +34,7 @@ import {
   type LiveAgentSpeechBackend,
   type LiveAgentStatus,
   type LiveAgentStatusReason,
+  LIVE_AGENT_LOCAL_SPEECH,
 } from "@specweave-studio/shared/liveAgent/protocol";
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 
@@ -107,7 +108,7 @@ import {
 import { SpeechBackendChoice, usePlanVoiceCheck } from "./SpeechBackendChoice";
 import { JarvisJobsGlance, type JarvisGlanceRow } from "./JarvisJobsGlance";
 import { jarvisModelRoles } from "./jarvisModelRoles";
-import { localSpeechOption, WithLocalSpeech } from "./LocalSpeechModel";
+import { helperRunsLocalSpeech, localSpeechOption, WithLocalSpeech } from "./LocalSpeechModel";
 import { voiceGrantMet } from "./speechAccess";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
 
@@ -399,11 +400,16 @@ function LiveAgentControls({
     if (read.ok) {
       setConfig(read.value);
       if (read.value.enabled) await refreshPermissions();
+      else if (LIVE_AGENT_LOCAL_SPEECH) {
+        // Off, only whether this app can run the local model is needed. The read asks for nothing.
+        const report = await bridge.permissions();
+        if (alive.current && report.ok) receivePermissions(report.value);
+      }
     } else {
       setLoadFailed(true);
       setError(errorText(read.error));
     }
-  }, [bridge, errorText, refreshPermissions, refreshStatus]);
+  }, [bridge, errorText, receivePermissions, refreshPermissions, refreshStatus]);
 
   useEffect(() => {
     // oxlint-disable-next-line react/set-state-in-effect -- state changes only after the bridge answers.
@@ -509,7 +515,10 @@ function LiveAgentControls({
         setClaudeDraft(null);
         if (result.value.provider === "anthropic") setChoosingClaude(false);
         if (patch.model !== undefined) setDiscovery("idle");
-        if (patch.enabled === true && !practiceOpen.current && !refreshAfterPractice.current)
+        // Which permissions voice needs follows the speech choice.
+        const rereads =
+          patch.enabled === true || (patch.speechBackend !== undefined && result.value.enabled);
+        if (rereads && !practiceOpen.current && !refreshAfterPractice.current)
           await refreshPermissions();
         await refreshStatus();
         return true;
@@ -920,7 +929,7 @@ function LiveAgentControls({
           </Button>
         </div>
       ) : null}
-      <WithLocalSpeech>
+      <WithLocalSpeech helper={helperRunsLocalSpeech(permissions, config)}>
         {(local) => (
           <>
             {config.enabled ? (
@@ -1705,7 +1714,8 @@ function VoiceIntroduction(props: {
       {missing.length ? (
         <div className="mx-auto mt-4 grid max-w-sm gap-2 text-left text-sm">
           <p>
-            {onWindows
+            {/* With the local speech model only the microphone is needed, as on a PC. */}
+            {onWindows || props.report?.permissions.speech === "notRequired"
               ? tx("Allow the microphone to practice. You can also skip voice and type.")
               : tx("Allow both to practice. You can also skip voice and type.")}
           </p>
@@ -1770,11 +1780,14 @@ function VoiceIntroduction(props: {
       </p>
       {props.enabled ? (
         <p className="mt-4 border-t border-border/50 pt-3 text-sm">
-          {tx("After setup, press {shortcut} to type or, with voice access, say one request.", {
-            shortcut: onWindows
-              ? platformShortcut(props.shortcut, "windows")
-              : props.shortcut.replace("Alt", "Option"),
-          })}{" "}
+          {tx(
+            "After setup, press {shortcut} to open the bar. With voice access, the mic stays on between requests. Click the mic to turn it off.",
+            {
+              shortcut: onWindows
+                ? platformShortcut(props.shortcut, "windows")
+                : props.shortcut.replace("Alt", "Option"),
+            },
+          )}{" "}
           <span className="font-medium">{tx("Try “{sample}”", { sample })}</span>
         </p>
       ) : null}
@@ -1793,6 +1806,8 @@ export function ChoiceRow<Value extends string>(props: {
     readonly label: string;
     readonly hint: string;
     readonly disabled?: boolean;
+    /** A mark beside the label, such as Recommended. */
+    readonly badge?: ReactNode;
   }>;
   readonly disabled: boolean;
   readonly onChange: (value: Value) => void;
@@ -1832,7 +1847,10 @@ export function ChoiceRow<Value extends string>(props: {
                 className="mt-0.5"
               />
               <span className="grid gap-0.5">
-                <span className="text-sm font-medium">{option.label}</span>
+                <span className="flex flex-wrap items-center gap-x-2 text-sm font-medium">
+                  {option.label}
+                  {option.badge}
+                </span>
                 <span className="text-xs text-muted-foreground">{option.hint}</span>
               </span>
             </label>
