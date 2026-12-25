@@ -13,6 +13,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -607,7 +608,7 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
     const store: AntigravitySavedUsage = {
       signInKey: Effect.sync(() => signIn.key),
       read: Effect.sync(() =>
-        signIn.key !== undefined && kept.entry?.key === signIn.key ? kept.entry.limits : undefined,
+        signIn.key !== undefined && kept.entry?.key === signIn.key ? kept.entry : undefined,
       ),
       write: (key, limits) =>
         Effect.sync(() => {
@@ -662,6 +663,65 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         const kept = yield* after.provider.snapshot.getSnapshot;
         expect(kept.auth.status).toBe("authenticated");
         expect(kept.usageLimits).toEqual(reading);
+      }),
+    ),
+  );
+
+  it.effect("a restored reading is published, and dropped when the sign-in is replaced", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const signIn = { key: "sign-in-one" as string | undefined };
+        const { saved, reading } = yield* readBeforeRestart(signIn);
+        yield* TestClock.adjust("2 hours");
+        const after = yield* makeHarness({ savedUsage: saved.store });
+        yield* after.initialize;
+        // The registry learns of it from the stream, not from asking.
+        const published = yield* after.provider.snapshot.streamChanges.pipe(
+          Stream.filter((snapshot) => snapshot.usageLimits !== undefined),
+          Stream.runHead,
+          Effect.forkScoped,
+        );
+        yield* Effect.yieldNow;
+        yield* after.provider.restoreSavedUsage;
+        const shown = Option.getOrThrow(yield* Fiber.join(published));
+        expect(shown.usageLimits).toEqual(reading);
+        expect(shown.checkedAt).not.toBe(reading.checkedAt);
+        // The saved sign-in was replaced without a sign-in finishing here: the
+        // first session is another account's and shows none of the old quota.
+        signIn.key = "sign-in-two";
+        yield* after.provider.onSessionStarted(planAccount);
+        const unread = (yield* after.provider.snapshot.getSnapshot).usageLimits;
+        expect(unread?.windows).toEqual([]);
+        expect(unread?.unavailable).toBeUndefined();
+      }),
+    ),
+  );
+
+  it.effect("an agent that cannot report quota is not marked unread by an ordinary session", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const h = yield* makeHarness();
+        yield* h.initialize;
+        yield* h.provider.onSessionStarted(
+          started,
+          undefined,
+          Effect.succeed({ quotaNote: "This agent cannot report quota." }),
+        );
+        const unsupported = (yield* h.provider.snapshot.getSnapshot).usageLimits;
+        expect(unsupported?.unavailable?.reason).toBe("unsupported");
+        yield* h.provider.onSessionStarted(started);
+        expect((yield* h.provider.snapshot.getSnapshot).usageLimits).toEqual(unsupported);
+        // An updated agent may report it, so it is unread again.
+        yield* h.provider.onSessionStarted({
+          ...started,
+          initializeResult: {
+            ...initializeResult,
+            agentInfo: { ...initializeResult.agentInfo, version: "agy_acp_server_next" },
+          },
+        });
+        const unread = (yield* h.provider.snapshot.getSnapshot).usageLimits;
+        expect(unread?.windows).toEqual([]);
+        expect(unread?.unavailable).toBeUndefined();
       }),
     ),
   );

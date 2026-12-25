@@ -88,7 +88,7 @@ import { makeAntigravityAdapterV2 } from "../../orchestration-v2/Adapters/Antigr
 import { makeAcpNativeLoggerFactory } from "../acp/AcpNativeLogging.ts";
 import { ProviderDriverError } from "../Errors.ts";
 import { makeAntigravityProvider } from "../AntigravityProvider.ts";
-import { makeAntigravitySavedUsage } from "../antigravitySavedUsage.ts";
+import { antigravitySavedUsageKey, makeAntigravitySavedUsage } from "../antigravitySavedUsage.ts";
 import * as ProviderEventLoggers from "../ProviderEventLoggers.ts";
 import * as ModelManifest from "../ModelManifest.ts";
 import {
@@ -218,9 +218,20 @@ export const AntigravityDriver: ProviderDriver<AntigravitySettings, AntigravityD
       const savedUsage = accountEmail
         ? yield* makeAntigravitySavedUsage({
             path: path.join(profileDirectory, "persi-usage.json"),
-            // A token left in the profile says nothing once the CLI runs.
+            // A token left in the profile says nothing once the CLI runs. One
+            // sign-in reaches a personal plan and a project's, so both name it.
             signInKey: Effect.suspend(() =>
               runtimeLauncher === "bundle" ? accountEmail.signInKey : Effect.succeed(undefined),
+            ).pipe(
+              Effect.map((hash) =>
+                hash === undefined
+                  ? undefined
+                  : antigravitySavedUsageKey(hash, [
+                      auth.authMethod,
+                      auth.gcpProject ?? "",
+                      auth.gcpLocation ?? "",
+                    ]),
+              ),
             ),
           }).pipe(Effect.provideService(FileSystem.FileSystem, fileSystem))
         : undefined;
@@ -796,14 +807,23 @@ export const AntigravityDriver: ProviderDriver<AntigravitySettings, AntigravityD
           : snapshot.auth.status === "unknown" && savedUsage
             ? savedUsage.signInKey.pipe(Effect.map((key) => key !== undefined))
             : Effect.succeed(false);
-      const refreshUsage = Effect.suspend(() => {
-        if (!enabled || !antigravityAuthUsesBrowser(auth.authMethod)) return Effect.void;
-        return catalogLock.withPermits(1)(
+      const refreshUsage = Effect.gen(function* () {
+        if (!enabled || !antigravityAuthUsesBrowser(auth.authMethod)) return;
+        // A read that just ran, or is running, answers this demand: do not wait for it.
+        if ((yield* Clock.currentTimeMillis) - lastCatalogReadAt < ANTIGRAVITY_USAGE_FRESH_MS) {
+          return;
+        }
+        yield* catalogLock.withPermits(1)(
           Effect.gen(function* () {
             const snapshot = yield* provider.snapshot.getSnapshot;
             if (!(yield* mayReadUsage(snapshot))) return;
             const nowMs = yield* Clock.currentTimeMillis;
-            if (nowMs - lastCatalogReadAt < ANTIGRAVITY_USAGE_FRESH_MS) return;
+            // A sign-in no session has confirmed is asked as rarely as an unasked read.
+            const wait =
+              snapshot.auth.status === "authenticated"
+                ? ANTIGRAVITY_USAGE_FRESH_MS
+                : ANTIGRAVITY_USAGE_UNASKED_MS;
+            if (nowMs - lastCatalogReadAt < wait) return;
             yield* markCatalogRead;
             yield* readCatalogNow().pipe(Effect.ignore);
           }),
@@ -840,7 +860,8 @@ export const AntigravityDriver: ProviderDriver<AntigravitySettings, AntigravityD
           );
         });
       // The reading saved for this sign-in shows until something newer is read.
-      yield* Effect.forkIn(provider.restoreSavedUsage, scope);
+      // Two small files are read; nothing is launched and nothing is asked.
+      yield* provider.restoreSavedUsage;
 
       return {
         instanceId,

@@ -5,7 +5,9 @@
  * none until something asked again. The reading is stored in the profile under
  * the one-way hash of the sign-in it was read for, and given back only to that
  * same sign-in: another account, or one that cannot be named, gets nothing and
- * is read fresh. The file holds percentages and reset times, never a credential.
+ * is read fresh. The sign-in method and project are part of the name, since one
+ * sign-in can reach a personal plan and a project's. The file holds percentages
+ * and reset times, never a credential.
  */
 import { ServerProviderUsageLimits } from "@specweave-studio/contracts";
 import * as Clock from "effect/Clock";
@@ -24,11 +26,17 @@ const Stored = Schema.fromJsonString(
 const decodeStored = Schema.decodeUnknownOption(Stored);
 const encodeStored = Schema.encodeSync(Stored);
 
+/** Names a sign-in as used by one method and project. No part of it is a credential. */
+export const antigravitySavedUsageKey = (signInHash: string, method: ReadonlyArray<string>) =>
+  [signInHash, ...method.map((part) => encodeURIComponent(part))].join("|");
+
 export interface AntigravitySavedUsage {
-  /** The hash of the sign-in in use now, or undefined when it cannot be named. */
+  /** The name of the sign-in in use now, or undefined when it cannot be named. */
   readonly signInKey: Effect.Effect<string | undefined>;
   /** The reading saved for the sign-in in use now, with the time it was read. */
-  readonly read: Effect.Effect<ServerProviderUsageLimits | undefined>;
+  readonly read: Effect.Effect<
+    { readonly key: string; readonly limits: ServerProviderUsageLimits } | undefined
+  >;
   /** Keeps a reading taken while `key` was the sign-in, if it still is. */
   readonly write: (key: string | undefined, limits: ServerProviderUsageLimits) => Effect.Effect<void>;
 }
@@ -54,7 +62,7 @@ export const makeAntigravitySavedUsage = Effect.fn("makeAntigravitySavedUsage")(
       return undefined;
     }
     // The sign-in may have changed while the file was read.
-    return (yield* input.signInKey) === key ? limits : undefined;
+    return (yield* input.signInKey) === key ? { key, limits } : undefined;
   }).pipe(Effect.catchCause(() => Effect.succeed(undefined)));
 
   const write: AntigravitySavedUsage["write"] = (key, limits) =>

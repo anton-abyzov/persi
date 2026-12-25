@@ -8,6 +8,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import {
   ANTIGRAVITY_SAVED_USAGE_MAX_AGE_MS,
+  antigravitySavedUsageKey,
   makeAntigravitySavedUsage,
 } from "./antigravitySavedUsage.ts";
 
@@ -41,14 +42,29 @@ const makeStore = Effect.fn("makeSavedUsageTestStore")(function* (minutesAfterRe
 });
 
 describe("Antigravity saved usage", () => {
+  it("names one sign-in differently for each method and project it is used with", () => {
+    const personal = antigravitySavedUsageKey("hash", ["oauth-personal", "", ""]);
+    expect(antigravitySavedUsageKey("hash", ["oauth-personal", "", ""])).toBe(personal);
+    for (const other of [
+      antigravitySavedUsageKey("hash", ["oauth-business", "", ""]),
+      antigravitySavedUsageKey("hash", ["oauth-personal", "project-a", ""]),
+      antigravitySavedUsageKey("hash", ["oauth-personal", "", "region-a"]),
+      antigravitySavedUsageKey("other", ["oauth-personal", "", ""]),
+      antigravitySavedUsageKey("hash", ["oauth-personal|x", "", ""]),
+    ]) {
+      expect(other).not.toBe(personal);
+    }
+  });
+
   it.effect("gives a restart the reading of the same sign-in, with the time it was read", () =>
     Effect.gen(function* () {
       const h = yield* makeStore();
       yield* h.store.write("sign-in-one", reading);
       const restored = yield* h.store.read;
-      expect(restored?.checkedAt).toBe(READ_AT);
-      expect(restored?.planLabel).toBe("Example Plan");
-      expect(restored?.windows.map((window) => window.usedPercent)).toEqual([27]);
+      expect(restored?.key).toBe("sign-in-one");
+      expect(restored?.limits.checkedAt).toBe(READ_AT);
+      expect(restored?.limits.planLabel).toBe("Example Plan");
+      expect(restored?.limits.windows.map((window) => window.usedPercent)).toEqual([27]);
       expect(yield* h.fs.readFileString(h.file)).toContain('"key":"sign-in-one"');
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
@@ -77,7 +93,7 @@ describe("Antigravity saved usage", () => {
       h.signIn.key = "sign-in-one";
       yield* h.store.write("sign-in-one", reading);
       yield* h.store.write("sign-in-one", { ...reading, windows: [] });
-      expect((yield* h.store.read)?.windows).toHaveLength(1);
+      expect((yield* h.store.read)?.limits.windows).toHaveLength(1);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 

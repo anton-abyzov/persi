@@ -28,7 +28,12 @@ import * as BackgroundPolicy from "../../background/BackgroundPolicy.ts";
 import * as ServerConfig from "../../config.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import * as AntigravityInstallation from "../AntigravityInstallation.ts";
-import { GOOGLE_TOKEN_URL, GOOGLE_USERINFO_URL } from "../antigravityAccountEmail.ts";
+import {
+  antigravitySavedSignIn,
+  GOOGLE_TOKEN_URL,
+  GOOGLE_USERINFO_URL,
+} from "../antigravityAccountEmail.ts";
+import { antigravitySavedUsageKey } from "../antigravitySavedUsage.ts";
 import {
   ANTIGRAVITY_CLI_SIGN_IN_MESSAGE,
   ANTIGRAVITY_CLI_SIGN_OUT_MESSAGE,
@@ -127,6 +132,8 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
       /** What `agy usage --json` prints and its exit code. */
       readonly usage?: { readonly output: string; readonly exitCode?: number };
     };
+    /** Files a previous server left in the instance's profile, written before it starts. */
+    readonly profileFiles?: Readonly<Record<string, string>>;
   } = {},
 ) {
   const fs = yield* FileSystem.FileSystem;
@@ -304,6 +311,11 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
       return handle;
     }),
   );
+  for (const [name, contents] of Object.entries(options.profileFiles ?? {})) {
+    const file = path.join(profileDirectory, name);
+    yield* fs.makeDirectory(path.dirname(file), { recursive: true });
+    yield* fs.writeFileString(file, contents);
+  }
   const instance = yield* AntigravityDriver.create({
     instanceId,
     displayName: "Google test account",
@@ -498,54 +510,62 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
       }).pipe(Effect.scoped),
   );
 
+  // A fixture sign-in for a test's own state folder; no real credential.
+  const fixtureToken = (refreshToken = "fixture-refresh-token") =>
+    JSON.stringify({
+      client_id: "fixture-client",
+      client_secret: "fixture-client-secret",
+      refresh_token: refreshToken,
+      token_uri: GOOGLE_TOKEN_URL,
+      scopes: ["https://www.googleapis.com/auth/userinfo.email"],
+    });
+  const TOKEN_FILE = "antigravity-acp/acp_token.json";
+  const promptCount = (h: { readonly readRequests: Effect.Effect<ReadonlyArray<{ method: string }>, unknown> }) =>
+    h.readRequests.pipe(
+      Effect.map(
+        (requests) => requests.filter((request) => request.method === "session/prompt").length,
+      ),
+    );
+
   it.effect.skipIf(windowsHost)(
     "after a restart a view that opens reads quota in the background, at most each half hour",
     () =>
       Effect.gen(function* () {
         const h = yield* makeHarness({ enabled: true, usageFixture: true });
-        const prompts = h.readRequests.pipe(
-          Effect.map(
-            (requests) => requests.filter((request) => request.method === "session/prompt").length,
-          ),
-        );
+        const prompts = promptCount(h);
         const readStaleUsage = h.instance.readStaleUsage!;
-        const windowsShown = (count: number) =>
+        // The next reading with quota in it, other than the one read at `after`.
+        const nextReading = (after?: string) =>
           h.instance.snapshot.streamChanges.pipe(
             Stream.filter(
               (snapshot) =>
                 snapshot.usageLimits?.windows.length === 1 &&
-                snapshot.usageLimits.checkedAt !== undefined,
+                snapshot.usageLimits.checkedAt !== after,
             ),
-            Stream.take(count),
-            Stream.runDrain,
+            Stream.runHead,
             Effect.forkScoped,
           );
         // No session has run and no sign-in can be named: nothing is asked.
         yield* readStaleUsage;
         yield* h.instance.refreshUsage!;
         expect(h.launches).toEqual([]);
-        // A fixture sign-in in this test's own state folder; no real credential.
         yield* h.fs.makeDirectory(h.path.join(h.profileDirectory, "antigravity-acp"), {
           recursive: true,
         });
-        yield* h.fs.writeFileString(
-          h.path.join(h.profileDirectory, "antigravity-acp", "acp_token.json"),
-          JSON.stringify({
-            client_id: "fixture-client",
-            client_secret: "fixture-client-secret",
-            refresh_token: "fixture-refresh-token",
-            token_uri: GOOGLE_TOKEN_URL,
-            scopes: ["https://www.googleapis.com/auth/userinfo.email"],
-          }),
-        );
-        const first = yield* windowsShown(1);
+        yield* h.fs.writeFileString(h.path.join(h.profileDirectory, TOKEN_FILE), fixtureToken());
+        const first = yield* nextReading();
         yield* readStaleUsage;
         yield* Fiber.join(first);
-        // Reads take turns: this returns once the background read has finished.
-        yield* h.instance.refreshUsage!;
         expect(yield* prompts).toBe(1);
         const shown = (yield* h.instance.snapshot.getSnapshot).usageLimits;
         expect(shown?.windows.map((window) => window.usedPercent)).toEqual([27]);
+        // A reading that is not old yet asks for nothing, however often a view
+        // opens. The model refresh takes its turn after any read they started.
+        yield* TestClock.adjust("20 minutes");
+        yield* readStaleUsage;
+        yield* readStaleUsage;
+        yield* h.refresh();
+        expect(yield* prompts).toBe(2);
         // The reading is kept for a restart under the sign-in's hash, never the sign-in.
         const stored = yield* h.fs.readFileString(
           h.path.join(h.profileDirectory, "persi-usage.json"),
@@ -553,22 +573,159 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         expect(stored).toContain('"usedPercent":27');
         expect(stored).not.toContain("fixture-refresh-token");
         expect(stored).not.toContain("fixture-client-secret");
-        // A reading that is not old yet asks for nothing, however often a view opens.
-        yield* TestClock.adjust("20 minutes");
-        yield* readStaleUsage;
-        yield* readStaleUsage;
-        yield* h.instance.refreshUsage!;
-        const asked = yield* prompts;
-        expect(asked).toBe(2);
         // An old one is read again once, not once per view.
         yield* TestClock.adjust("31 minutes");
-        const again = yield* windowsShown(1);
+        const aged = (yield* h.instance.snapshot.getSnapshot).usageLimits?.checkedAt;
+        const again = yield* nextReading(aged);
         yield* Effect.all([readStaleUsage, readStaleUsage], { concurrency: "unbounded" });
         yield* Fiber.join(again);
+        yield* TestClock.adjust("6 minutes");
         yield* readStaleUsage;
-        yield* h.instance.refreshUsage!;
-        expect(yield* prompts).toBe(asked + 1);
+        yield* h.refresh();
+        expect(yield* prompts).toBe(4);
         yield* h.assertClosed;
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect.skipIf(windowsHost)(
+    "a quota read nobody asked for that fails is not tried again for half an hour",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness({
+          enabled: true,
+          usageFixture: true,
+          profileFiles: { [TOKEN_FILE]: fixtureToken() },
+        });
+        const readStaleUsage = h.instance.readStaleUsage!;
+        h.controls.failResolution = true;
+        // The model refresh fails too; it takes its turn after a read that began.
+        const settle = h.refresh().pipe(Effect.ignore);
+        const began = Effect.gen(function* () {
+          const entered = yield* Deferred.make<void>();
+          h.controls.beforeAcquire = Deferred.succeed(entered, undefined).pipe(Effect.asVoid);
+          return Deferred.await(entered).pipe(
+            Effect.tap(() => Effect.sync(() => (h.controls.beforeAcquire = Effect.void))),
+          );
+        });
+        const first = yield* began;
+        yield* readStaleUsage;
+        yield* first;
+        yield* settle;
+        expect(h.acquisitions.length).toBe(2);
+        yield* TestClock.adjust("10 minutes");
+        yield* readStaleUsage;
+        yield* readStaleUsage;
+        yield* settle;
+        // Only the model refresh itself tried again.
+        expect(h.acquisitions.length).toBe(3);
+        yield* TestClock.adjust("31 minutes");
+        const second = yield* began;
+        yield* readStaleUsage;
+        yield* second;
+        yield* settle;
+        expect(h.acquisitions.length).toBe(5);
+        expect((yield* h.instance.snapshot.getSnapshot).usageLimits?.windows ?? []).toEqual([]);
+      }).pipe(Effect.scoped),
+  );
+
+  const savedReading = (refreshToken: string, checkedAt: string) => {
+    const signIn = antigravitySavedSignIn(fixtureToken(refreshToken));
+    const config = AntigravityDriver.defaultConfig();
+    return JSON.stringify({
+      key: antigravitySavedUsageKey(signIn!.key, [
+        config.authMethod,
+        config.gcpProject ?? "",
+        config.gcpLocation ?? "",
+      ]),
+      usageLimits: {
+        checkedAt,
+        planLabel: "Example Plan",
+        windows: [
+          {
+            id: "Sample%20Group/Weekly%20Limit%20Remaining",
+            kind: "weekly",
+            label: "Sample Group: Weekly",
+            modelScope: "Sample Group",
+            usedPercent: 55,
+            windowDurationMins: 10080,
+          },
+        ],
+      },
+    });
+  };
+  const SAVED_AT = "1970-01-01T00:00:00.000Z";
+
+  it.effect.skipIf(windowsHost)(
+    "a restarted server shows the quota saved for the same sign-in, with the time it was read",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.adjust("3 hours");
+        const h = yield* makeHarness({
+          enabled: true,
+          usageFixture: true,
+          profileFiles: {
+            [TOKEN_FILE]: fixtureToken(),
+            "persi-usage.json": savedReading("fixture-refresh-token", SAVED_AT),
+          },
+        });
+        const restored = yield* h.instance.snapshot.getSnapshot;
+        expect(restored.auth.status).toBe("unknown");
+        expect(restored.usageLimits?.checkedAt).toBe(SAVED_AT);
+        expect(restored.usageLimits?.windows.map((window) => window.usedPercent)).toEqual([55]);
+        // Nothing was launched or asked to show it.
+        expect(h.launches).toEqual([]);
+        expect(yield* promptCount(h)).toBe(0);
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect.skipIf(windowsHost)(
+    "a restarted server shows no saved quota for another sign-in, an unnamed one or another method",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.adjust("3 hours");
+        for (const [profileFiles, config] of [
+          // The account was switched while the server was down.
+          [
+            {
+              [TOKEN_FILE]: fixtureToken("another-refresh-token"),
+              "persi-usage.json": savedReading("fixture-refresh-token", SAVED_AT),
+            },
+            {},
+          ],
+          // No sign-in to name.
+          [{ "persi-usage.json": savedReading("fixture-refresh-token", SAVED_AT) }, {}],
+          // The same sign-in pointed at a project: a different plan's quota.
+          [
+            {
+              [TOKEN_FILE]: fixtureToken(),
+              "persi-usage.json": savedReading("fixture-refresh-token", SAVED_AT),
+            },
+            { gcpProject: "fixture-project" },
+          ],
+        ] as const) {
+          const h = yield* makeHarness({ enabled: true, usageFixture: true, profileFiles, config });
+          expect((yield* h.instance.snapshot.getSnapshot).usageLimits).toBeUndefined();
+          expect(h.launches).toEqual([]);
+        }
+        // Switched account: the first view reads the new account fresh.
+        const switched = yield* makeHarness({
+          enabled: true,
+          usageFixture: true,
+          profileFiles: {
+            [TOKEN_FILE]: fixtureToken("another-refresh-token"),
+            "persi-usage.json": savedReading("fixture-refresh-token", SAVED_AT),
+          },
+        });
+        const fresh = yield* switched.instance.snapshot.streamChanges.pipe(
+          Stream.filter((snapshot) => snapshot.usageLimits?.windows.length === 1),
+          Stream.runHead,
+          Effect.forkScoped,
+        );
+        yield* switched.instance.readStaleUsage!;
+        const read = Option.getOrThrow(yield* Fiber.join(fresh));
+        expect(read.usageLimits?.windows.map((window) => window.usedPercent)).toEqual([27]);
+        expect(yield* promptCount(switched)).toBe(1);
+        yield* switched.assertClosed;
       }).pipe(Effect.scoped),
   );
 

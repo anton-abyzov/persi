@@ -197,10 +197,11 @@ interface AntigravityProviderState {
    */
   readonly availableModels?: AvailableModels;
   /**
-   * The quota shown was saved before a restart for this same sign-in and no
-   * session has confirmed it yet. Cleared by the first session and with the account.
+   * The quota shown was saved before a restart, and this names the sign-in it
+   * was saved for. No session has confirmed it yet. Cleared by the first
+   * session and with the account.
    */
-  readonly restoredUsage?: true;
+  readonly restoredUsage?: string;
 }
 
 interface AntigravityProviderOptions {
@@ -429,9 +430,9 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
   ) {
     const before = yield* SubscriptionRef.get(metadata);
     const catalogRead = readCatalog ? ++latestCatalogRead : undefined;
-    // A reading is saved for the sign-in it was read under, named before the read.
-    const signInKey =
-      readCatalog && options.savedUsage ? yield* options.savedUsage.signInKey : undefined;
+    // A reading is saved for the sign-in it was read under, named before the
+    // read. A restored one is kept only while that same sign-in is in use.
+    const signInKey = options.savedUsage ? yield* options.savedUsage.signInKey : undefined;
     const catalog = readCatalog ? yield* readCatalog : undefined;
     const planLabel = antigravityPlanLabel(started.sessionSetupResult._meta);
     const supportsTextGeneration = yield* options.supportsTextGeneration;
@@ -451,7 +452,8 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       // A reading restored after a restart belongs to this sign-in although
       // no session has authenticated yet.
       const previous =
-        (draft.auth.status === "authenticated" || state.restoredUsage === true) &&
+        (draft.auth.status === "authenticated" ||
+          (state.restoredUsage !== undefined && state.restoredUsage === signInKey)) &&
         (!planLabel || planLabel === draft.usageLimits?.planLabel)
           ? draft.usageLimits
           : undefined;
@@ -478,7 +480,12 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
         : previous?.windows.length
           ? previous
           : catalog === undefined
-            ? { checkedAt: updatedAt, windows: [] }
+            ? // The same agent that could not report quota still cannot: it is
+              // not asked again until it is updated or the account changes.
+              previous?.unavailable?.reason === "unsupported" &&
+              draft.version === (started.initializeResult.agentInfo?.version || draft.version)
+              ? previous
+              : { checkedAt: updatedAt, windows: [] }
             : (observed ??
               makeUnavailableUsageLimits({
                 checkedAt: updatedAt,
@@ -547,6 +554,8 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     if ((yield* SubscriptionRef.get(metadata)).authRevision !== 0) return;
     const saved = yield* options.savedUsage.read;
     if (!saved) return;
+    // A new check time makes the change publish; the reading keeps its own time.
+    const updatedAt = DateTime.formatIso(yield* DateTime.now);
     yield* SubscriptionRef.update(metadata, (state) =>
       state.authRevision !== 0 ||
       state.draft.auth.status !== "unknown" ||
@@ -554,19 +563,20 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
         ? state
         : ({
             ...state,
-            restoredUsage: true,
-            draft: { ...state.draft, usageLimits: saved },
+            restoredUsage: saved.key,
+            draft: { ...state.draft, usageLimits: saved.limits, checkedAt: updatedAt },
           } satisfies AntigravityProviderState),
     );
   });
 
   /** The sign-in in use is not the one the restored reading was saved for. */
   const dropRestoredUsage = Effect.fn("AntigravityProvider.dropRestoredUsage")(function* () {
+    const updatedAt = DateTime.formatIso(yield* DateTime.now);
     yield* SubscriptionRef.update(metadata, (state) => {
-      if (state.restoredUsage !== true) return state;
+      if (state.restoredUsage === undefined) return state;
       const { restoredUsage: _restored, ...rest } = state;
       const { usageLimits: _usage, ...draft } = state.draft;
-      return { ...rest, draft } satisfies AntigravityProviderState;
+      return { ...rest, draft: { ...draft, checkedAt: updatedAt } } satisfies AntigravityProviderState;
     });
   });
 
