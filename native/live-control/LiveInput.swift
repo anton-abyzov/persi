@@ -2342,7 +2342,6 @@ final class LiveInput {
     let frame: CGRect
     let goal: CGRect
     let moves: Bool
-    let behind: Bool
   }
 
   /// The standard windows of an app that can be moved: not minimized, full screen or modal.
@@ -2416,7 +2415,7 @@ final class LiveInput {
       let fractions = AgentWindowSlots.fractions(target.slot) ?? AgentWindowSlots.keep(frame, from: visible[current])
       let goal = AgentWindowSlots.rect(fractions, in: visible[goalDisplay])
       windows.append(PlaceWindow(app: app, window: window, id: id, frame: frame, goal: goal,
-                                 moves: goalDisplay != current, behind: behind))
+                                 moves: goalDisplay != current))
     }
     // Goal frames that overlap on one display are refused whole, `same` slots included.
     for i in windows.indices {
@@ -2440,16 +2439,15 @@ final class LiveInput {
       guard !target.app.isTerminated, AgentAX.pid(target.window) == pid else { why = "app"; return nil }
       let ax = AgentAX(budget: 0.22)
       var frame: CGRect?
-      var seen: UInt32?
+      // The id was bound once above. Between two writes this window may cover another of its app.
       let lookup = { () -> UInt32? in
         frame = ax.frame(target.window)
-        seen = frame.flatMap { LiveElements.windowID(pid: pid, frame: $0, behind: target.behind) }
-        return seen
+        return frame.flatMap { LiveElements.windowStill(target.id, pid: pid, frame: $0) ? target.id : nil }
       }
       let matches = settling ? AgentLayout.sameWindow(target.id, live: control, lookup: lookup) : lookup() == target.id
       guard matches else {
         let size = frame.map { "\(Int($0.width))x\(Int($0.height))" } ?? "none"
-        why = seen == nil ? "window_unlisted ax=\(size) settling=\(settling)" : "window_other ax=\(size)"
+        why = "window_unlisted ax=\(size) settling=\(settling)"
         return nil
       }
       guard ax.bool(target.window, kAXMinimizedAttribute) != true,

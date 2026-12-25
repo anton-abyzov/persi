@@ -4033,6 +4033,13 @@ struct AgentTests {
     expect(LiveElements.pickWindow(stacked, pid: 7, frame: maximized, fullScreen: false, behind: true) == nil
       && LiveElements.pickWindow(Array(stacked.dropLast()), pid: 7, frame: maximized, fullScreen: false, behind: true) == 47,
            "a window named by its title is never taken for the one in front of it")
+    // Notes (47) is resized over 48 before it moves right: it keeps the id it was bound to.
+    let left = CGRect(x: 0, y: 40, width: 800, height: 960)
+    let moving = [AgentWindowRow(id: 46, pid: 7, layer: 0, bounds: CGRect(x: 300, y: 200, width: 500, height: 400)),
+                  AgentWindowRow(id: 47, pid: 7, layer: 0, bounds: left), AgentWindowRow(id: 48, pid: 7, layer: 0, bounds: left)]
+    expect(LiveElements.sameFrame(moving, pid: 7, frame: left).map(\.id) == [47, 48]
+      && LiveElements.sameFrame(moving, pid: 8, frame: left).isEmpty
+      && LiveElements.sameFrame(moving, pid: 7, frame: maximized).isEmpty, "a window that covers another keeps its own id")
     // t93: Chromium browsers need AXEnhancedUserInterface to publish the page; Electron is left alone.
     expect(AgentWebAccess.chromium(executable: "Google Chrome", frameworks: ["Google Chrome Framework.framework"])
            && AgentWebAccess.chromium(executable: "Microsoft Edge", frameworks: ["Microsoft Edge Framework.framework"]),
