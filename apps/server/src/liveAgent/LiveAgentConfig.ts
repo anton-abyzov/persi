@@ -9,6 +9,8 @@
  * recordings) keeps the version: it changes nothing a grant or consent covers, so a running
  * session goes on and the desktop applies it to the open windows.
  * Changing the provider, endpoint, model or decision model clears consent: the recipients change.
+ * One exception: another model within the same ChatGPT plan. The screen still goes to ChatGPT, so
+ * only the version moves (running grants end) and the consent stays.
  * Changing the provider, endpoint or model also clears the prices: they were the old model's.
  *
  * The OpenAI Decisions check has its own key, bound to OpenAI, so a non-OpenAI planner and the
@@ -457,8 +459,12 @@ export function applyPatch(
       : next;
   const withUrl =
     decided.provider === "openai-compatible" ? decided : { ...decided, baseUrl: "" as const };
+  // On the ChatGPT plan every model has the same recipient. Any other field still asks again.
+  const samePlan = current.provider === "codex-plan" && withUrl.provider === "codex-plan";
   const changed = CONSENT_FIELDS.some(
-    (field) => consentValue(withUrl, field, platform) !== consentValue(current, field, platform),
+    (field) =>
+      !(samePlan && field === "model") &&
+      consentValue(withUrl, field, platform) !== consentValue(current, field, platform),
   );
   const repriced = PRICE_FIELDS.some((field) => withUrl[field] !== current[field]);
   if (

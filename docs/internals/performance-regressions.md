@@ -103,6 +103,44 @@ Focused coverage: `ProjectionSettlement.test.ts`, `ThreadSettlementService.test.
 `runtimeLayer.test.ts`, `AgentAwarenessRelay.test.ts`, `GitVcsDriverCore.test.ts`,
 `ThreadStatusIndicators.subscriptions.test.tsx`, and `desktopLocal.test.ts`.
 
+## Old renders in the web client
+
+V8 gives all functions made in one render a single shared object with every variable any of them
+names. A callback that React keeps from an earlier render therefore keeps the lists of that render
+and its other callbacks, which keep renders older still. The web build breaks this chain:
+[`scopeFreeCallbacks.ts`](../../apps/web/vite/scopeFreeCallbacks.ts) runs after the React Compiler
+and lets module-level functions make the kept callbacks, each with only the variables it names. The
+dev server goes without this step, so measure the client's memory on a build. In a component that
+the compiler skips, a kept callback still holds its render when it names a function made without
+`useCallback`.
+
+In a heap snapshot, old renders show as many copies of one `system / Context` with dozens of
+variables. `scopeFreeCallbacks.test.ts` renders a page 200 times and allows 5 renders in memory.
+
+## Garbage collection in the window
+
+V8 tunes a page for a small heap. Once the window does little else, that shows: on a project with
+5,000 threads, collections were half of the work of a hidden window's main thread.
+[`DESKTOP_WINDOW_ENGINE_ARGUMENT`](../../apps/desktop/src/electron/ElectronProtocol.ts) gives
+Persi's windows room: V8 keeps at least 32 MB for new objects, and the heap may double before the
+next full collection.
+
+| CPU of the window process, 3 minutes of updates | V8's defaults | With the settings |
+| ----------------------------------------------- | ------------- | ----------------- |
+| Window visible                                  | 110 ms per s  | 76 ms per s       |
+| Window hidden, simulated                        | 104 ms per s  | 50 ms per s       |
+
+The process held 48 to 64 MB more memory in those runs.
+
+- Measure the CPU of the whole process. Helper threads do part of the marking.
+- Measure a hidden window too. Chromium ranks it as best effort, and V8 then collects after 30%
+  growth and marks on the main thread. `--js-flags="--efficiency-mode --memory-saver-mode"`
+  simulates both in headless Chromium, as in the table. It leaves out the collections that V8's
+  memory reducer can add when a real window goes out of sight.
+- V8 stops reading the settings at the first name it does not know. After an Electron update,
+  compare traces of a hidden window with and without them: small collections (`MinorGC`) should
+  almost disappear, 20 against none in 20 seconds on Electron 44.10.1.
+
 ## Load benchmark across versions
 
 `vp run bench:load` measures one build end to end: it seeds a throwaway state directory under

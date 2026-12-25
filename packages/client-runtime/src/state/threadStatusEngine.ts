@@ -25,6 +25,7 @@ import {
   threadDependencyWait,
   type AttentionRoot,
 } from "./projectAttention.ts";
+import { createThreadAnswers, isShownInsideParent, threadKeyOf } from "./threadAnswers.ts";
 import { threadLostWork, type ThreadDelegationState } from "./threadDelegation.ts";
 import {
   detectOomFailure,
@@ -35,7 +36,9 @@ import {
   formatRunFailureReason,
   GATE_LABELS,
   isThreadPaused,
+  type LifecycleSummaryEvaluation,
 } from "./threadLifecycleStatus.ts";
+import { hasOwnDependencySource } from "./threadStatusCache.ts";
 
 export {
   detectOomFailure,
@@ -110,8 +113,6 @@ export type IdleReasonKind =
   | "planned"
   | "paused"
   | "unknown"
-  | "expired_receipt"
-  | "superseded_receipt"
   | "ready_to_resolve"
   | "unread_results"
   | "unverified_finished"
@@ -208,6 +209,28 @@ export interface CanonicalThreadStatus {
   readonly ownWorking: boolean;
   /** True when the thread waits on another thread, subagent, workflow, CI, PR watch, or recorded obligation. */
   readonly waitingOnDependencies: boolean;
+  /** Non-blocking note for an expired or superseded delivery record; never changes the state. */
+  readonly recordNote: ThreadRecordNote | null;
+}
+
+/** A delivery record that no longer applies. Status ignores it and shows this note. */
+export interface ThreadRecordNote {
+  readonly kind: "expired" | "superseded";
+  readonly reportedBy: string;
+  readonly text: string;
+}
+
+/** Note for a superseded or expired delivery record, null for any other evaluation. */
+export function lifecycleRecordNote(
+  lifecycle: LifecycleSummaryEvaluation | null | undefined,
+): ThreadRecordNote | null {
+  if (lifecycle?.kind !== "superseded" && lifecycle?.kind !== "expired") return null;
+  const reportedBy = lifecycle.summary.reportedBy;
+  const text =
+    lifecycle.kind === "superseded"
+      ? `Delivery record from an earlier turn, by ${reportedBy}. It no longer applies.`
+      : `Delivery record by ${reportedBy} has expired. It no longer applies.`;
+  return { kind: lifecycle.kind, reportedBy, text };
 }
 
 const MAX_DEPENDENCY_DEPTH = 8;
@@ -471,6 +494,7 @@ function makeStatus(
     readonly waitLabel?: string | null;
     readonly ownWorking?: boolean;
     readonly waitingOnDependencies?: boolean;
+    readonly recordNote?: ThreadRecordNote | null;
   },
 ): CanonicalThreadStatus {
   return {
@@ -485,6 +509,7 @@ function makeStatus(
     waitLabel: fields.waitLabel ?? null,
     ownWorking: fields.ownWorking ?? false,
     waitingOnDependencies: fields.waitingOnDependencies ?? false,
+    recordNote: fields.recordNote ?? null,
   };
 }
 
@@ -500,9 +525,12 @@ function makeStatus(
  * 6. Held queue -> stopped
  * 7. Active own turn -> working
  * 8. Stopped/interrupted run (without live background/child wait) -> stopped (Stop preserved)
- * 9. Persisted lifecycleSummary (goal obligations, current receipt obligations/gates,
- *    expired/superseded receipts) -> needs_you (strictly needsUserOutput === true),
- *    stopped, unknown, or waiting (with owner, rootCause, waitLabel)
+ * 9. Persisted lifecycleSummary (goal obligations, current delivery record obligations/gates)
+ *    -> needs_you (strictly needsUserOutput === true), stopped, unknown (current record with
+ *    an "unknown" obligation), or waiting (with owner, rootCause, waitLabel). An expired or
+ *    superseded delivery record counts as no record: it never decides the state, never proves
+ *    delivery and never marks ready to resolve. Steps 10-14 decide the state and carry
+ *    recordNote (lifecycleRecordNote) so surfaces can show that the record no longer applies.
  * 10. Live dependencies or recorded lifecycle waits -> waiting
  * 11. Stalled delegation / lost background work -> failed
  * 12. Snoozed -> paused (group Planned)
@@ -641,24 +669,7 @@ export function classifyCanonicalThreadStatus(
       idleReason: { kind: "unknown", label: "Unknown", detail },
     });
   }
-  if (lifecycle?.kind === "expired") {
-    const detail = `Recorded by ${lifecycle.summary.reportedBy}. Delivery evidence expired and needs a fresh check.`;
-    return makeStatus("unknown", {
-      label: "Receipt expired",
-      detail,
-      owner: lifecycle.summary.reportedBy,
-      idleReason: { kind: "expired_receipt", label: "Receipt expired", detail },
-    });
-  }
-  if (lifecycle?.kind === "superseded") {
-    const detail = `Recorded for an earlier turn by ${lifecycle.summary.reportedBy}. Record fresh evidence or resolve when verified.`;
-    return makeStatus("unknown", {
-      label: "Receipt superseded",
-      detail,
-      owner: lifecycle.summary.reportedBy,
-      idleReason: { kind: "superseded_receipt", label: "Receipt superseded", detail },
-    });
-  }
+  const recordNote = lifecycleRecordNote(lifecycle);
 
   const hasRecordedWait =
     lifecycle?.kind === "waiting_obligation" || lifecycle?.kind === "waiting_gate";
@@ -712,6 +723,7 @@ export function classifyCanonicalThreadStatus(
       rootCause,
       waitLabel,
       waitingOnDependencies: true,
+      recordNote,
     });
   }
 
@@ -721,6 +733,7 @@ export function classifyCanonicalThreadStatus(
       label: reason.label,
       detail: reason.detail,
       idleReason: reason,
+      recordNote,
     });
   }
 
@@ -730,6 +743,7 @@ export function classifyCanonicalThreadStatus(
       label: reason.label,
       detail: reason.detail,
       idleReason: reason,
+      recordNote,
     });
   }
 
@@ -739,15 +753,21 @@ export function classifyCanonicalThreadStatus(
       label: reason.label,
       detail: reason.detail,
       idleReason: reason,
+      recordNote,
     });
   }
 
-  const reason = resolveIdleReason(thread, delegation, nowMs);
+  const idle = resolveIdleReason(thread, delegation, nowMs);
+  const reason =
+    recordNote !== null && idle.kind === "unverified_finished"
+      ? { ...idle, detail: "Latest run finished. Review or resolve when ready." }
+      : idle;
   return makeStatus("finished", {
     label: reason.label,
     detail: reason.detail,
     readyToResolve: reason.kind === "ready_to_resolve",
     idleReason: reason,
+    recordNote,
   });
 }
 
@@ -807,12 +827,7 @@ function classifyDependencyShellStatus(
     const lifecycle = evaluateLifecycleSummary(thread, nowMs);
     if (lifecycle?.kind === "needs_you") return "needs_you";
     if (lifecycle?.kind === "stopped") return "stopped";
-    if (
-      lifecycle?.kind === "unknown" ||
-      lifecycle?.kind === "expired" ||
-      lifecycle?.kind === "superseded"
-    )
-      return "unknown";
+    if (lifecycle?.kind === "unknown") return "unknown";
     if (lifecycle?.kind === "waiting_obligation" || lifecycle?.kind === "waiting_gate")
       return "waiting";
   }
@@ -863,8 +878,6 @@ function dependencyTargetDetail(
     if (unreachable?.has(target.environmentId)) return "Machine offline.";
     const tl = evaluateLifecycleSummary(target, nowMs);
     if (tl?.kind === "unknown") return formatObligationDetail(tl.obligation);
-    if (tl?.kind === "expired") return "Delivery evidence expired.";
-    if (tl?.kind === "superseded") return "Delivery evidence superseded by a newer turn.";
     return "Status unknown.";
   }
   if (rawStatus === "completed") {
@@ -877,17 +890,6 @@ function dependencyTargetDetail(
   return null;
 }
 
-function defaultIsSubagent(
-  shell: EnvironmentThreadShell,
-  coordinatorIds: ReadonlySet<string>,
-): boolean {
-  const parent = shell.lineage?.parentThreadId ?? null;
-  if (parent === null) return false;
-  if (shell.source?.purpose === "advisor") return true;
-  if (shell.lineage?.relationshipToParent !== "subagent") return false;
-  return !parent.startsWith("project-coordinator:") && !coordinatorIds.has(parent);
-}
-
 const EMPTY_COORDINATORS: ReadonlySet<string> = new Set();
 
 export const EMPTY_DEPENDENCY_SUMMARY: ThreadDependencySummary = Object.freeze({
@@ -898,6 +900,25 @@ export const EMPTY_DEPENDENCY_SUMMARY: ThreadDependencySummary = Object.freeze({
   summaryLabel: null,
 });
 
+export interface ThreadDependencyGraphInput {
+  readonly roots: readonly EnvironmentThreadShell[];
+  readonly shells: readonly EnvironmentThreadShell[];
+  readonly coordinatorIds?: ReadonlySet<string> | undefined;
+  readonly unreachable?: ReadonlySet<string> | undefined;
+  readonly nowMs: number;
+}
+
+const sameNode = (left: ThreadDependencyNode, right: ThreadDependencyNode) =>
+  (Object.keys(left) as (keyof ThreadDependencyNode)[]).every((key) => left[key] === right[key]);
+/** Everything else in a summary is read from its nodes. */
+const sameSummary = (left: ThreadDependencySummary, right: ThreadDependencySummary) =>
+  left === right ||
+  (left.nodes.length === right.nodes.length &&
+    left.nodes.every((node, index) => sameNode(node, right.nodes[index]!)));
+
+const settledTimestamp = (t: EnvironmentThreadShell) =>
+  t.latestRun?.completedAt ?? t.settledAt ?? t.archivedAt ?? null;
+
 /**
  * Builds a cycle-safe multi-hop dependency graph for each listed root thread
  * across all loaded shells:
@@ -906,56 +927,22 @@ export const EMPTY_DEPENDENCY_SUMMARY: ThreadDependencySummary = Object.freeze({
  * - thread -> pending workflows & background tasks
  * - thread -> active watched pull requests
  * - thread -> explicit reported waits (CI, review, merge)
+ *
+ * A list that asks on every update keeps one of these: it works out again only
+ * the graphs that read a thread the update replaced.
  */
-export function buildThreadDependencyGraph(input: {
-  readonly roots: readonly EnvironmentThreadShell[];
-  readonly shells: readonly EnvironmentThreadShell[];
-  readonly coordinatorIds?: ReadonlySet<string> | undefined;
-  readonly unreachable?: ReadonlySet<string> | undefined;
-  readonly nowMs: number;
-}): Map<string, ThreadDependencySummary> {
-  const coordinatorIds = input.coordinatorIds ?? EMPTY_COORDINATORS;
-  const byEnvAndId = new Map<string, EnvironmentThreadShell>();
-  const byIdUnique = new Map<string, EnvironmentThreadShell | null>();
-  const childrenByParent = new Map<string, EnvironmentThreadShell[]>();
-
-  for (const shell of input.shells) {
-    if (shell.deletedAt !== null) continue;
-    const key = shellKey(shell.environmentId, shell.id);
-    byEnvAndId.set(key, shell);
-    if (byIdUnique.has(shell.id)) byIdUnique.set(shell.id, null);
-    else byIdUnique.set(shell.id, shell);
-
-    if (defaultIsSubagent(shell, coordinatorIds)) {
-      const parentId = shell.lineage.parentThreadId!;
-      const pKey = shellKey(shell.environmentId, parentId);
-      const list = childrenByParent.get(pKey);
-      if (list) list.push(shell);
-      else childrenByParent.set(pKey, [shell]);
-    }
-  }
-
-  const resolvePeerShell = (
-    from: EnvironmentThreadShell,
-    waitThreadId: string,
-  ): EnvironmentThreadShell | undefined => {
-    const sameEnv = byEnvAndId.get(shellKey(from.environmentId, waitThreadId));
-    if (sameEnv) return sameEnv;
-    return byIdUnique.get(waitThreadId) ?? undefined;
-  };
-  const settledTimestamp = (t: EnvironmentThreadShell) =>
-    t.latestRun?.completedAt ?? t.settledAt ?? t.archivedAt ?? null;
-  const targetDetail = (t: EnvironmentThreadShell, s: DependencyNodeStatus) =>
-    dependencyTargetDetail(t, s, input.unreachable, input.nowMs);
-
-  const result = new Map<string, ThreadDependencySummary>();
-
-  for (const root of input.roots) {
-    const rootKey = shellKey(root.environmentId, root.id);
-    if (input.unreachable?.has(root.environmentId)) {
-      result.set(rootKey, EMPTY_DEPENDENCY_SUMMARY);
-      continue;
-    }
+export function createThreadDependencyGraph() {
+  const graph = createThreadAnswers<ThreadDependencySummary>((root, around, input) => {
+    const { coordinatorIds } = input;
+    const { childrenOf, peerOf: resolvePeerShell } = around;
+    const targetDetail = (t: EnvironmentThreadShell, s: DependencyNodeStatus) =>
+      dependencyTargetDetail(t, s, input.unreachable, input.nowMs);
+    const rootKey = threadKeyOf(root);
+    if (
+      input.unreachable?.has(root.environmentId) ||
+      (childrenOf(rootKey).length === 0 && !hasOwnDependencySource(root))
+    )
+      return EMPTY_DEPENDENCY_SUMMARY;
 
     const nodes: ThreadDependencyNode[] = [];
     const visitedThreads = new Set<string>([rootKey]);
@@ -963,7 +950,7 @@ export function buildThreadDependencyGraph(input: {
 
     const walk = (current: EnvironmentThreadShell, parentNodeKey: string, depth: number) => {
       if (depth > MAX_DEPENDENCY_DEPTH) return;
-      const currentKey = shellKey(current.environmentId, current.id);
+      const currentKey = threadKeyOf(current);
       const representedChildIds = new Set<string>();
 
       // 1. Explicit peer-thread wait (`activeWork.waitThreadId`)
@@ -1007,10 +994,9 @@ export function buildThreadDependencyGraph(input: {
       }
 
       // 2. Direct nested subagents on the same environment
-      const children = childrenByParent.get(currentKey) ?? [];
-      for (const child of children) {
+      for (const child of childrenOf(currentKey)) {
         representedChildIds.add(child.id);
-        const childKey = shellKey(child.environmentId, child.id);
+        const childKey = threadKeyOf(child);
         if (visitedThreads.has(childKey)) continue;
         visitedThreads.add(childKey);
         const status = classifyDependencyShellStatus(
@@ -1319,10 +1305,7 @@ export function buildThreadDependencyGraph(input: {
 
     walk(root, rootKey, 1);
 
-    if (nodes.length === 0) {
-      result.set(rootKey, EMPTY_DEPENDENCY_SUMMARY);
-      continue;
-    }
+    if (nodes.length === 0) return EMPTY_DEPENDENCY_SUMMARY;
 
     // Promote intermediate nodes whose descendants are still active so
     // multi-hop chains (Root -> Worker B -> Subagent C) preserve every hop.
@@ -1360,17 +1343,27 @@ export function buildThreadDependencyGraph(input: {
     const primaryChain = buildPrimaryChain(activeNodes, normalizedNodes, rootKey);
     const summaryLabel = formatDependencySummary(activeNodes, primaryChain);
 
-    result.set(rootKey, {
+    return {
       nodes: normalizedNodes,
       activeNodes,
       primaryChain,
       activeCount: activeNodes.length,
       summaryLabel,
+    };
+  }, sameSummary);
+  return ({ roots, shells, coordinatorIds, unreachable, nowMs }: ThreadDependencyGraphInput) =>
+    graph({
+      threads: roots,
+      shells,
+      coordinatorIds: coordinatorIds ?? EMPTY_COORDINATORS,
+      unreachable,
+      nowMs,
     });
-  }
-
-  return result;
 }
+
+/** One graph from scratch (createThreadDependencyGraph). */
+export const buildThreadDependencyGraph = (input: ThreadDependencyGraphInput) =>
+  createThreadDependencyGraph()(input);
 
 /**
  * Picks the deepest active chain starting from `rootKey` so rows can render
@@ -1450,7 +1443,7 @@ export function activeDelegatedParentKeys(
   }
   const activeParents = new Set<string>();
   for (const shell of shells) {
-    if (shell.deletedAt !== null || !defaultIsSubagent(shell, coordinatorIds)) continue;
+    if (shell.deletedAt !== null || !isShownInsideParent(shell, coordinatorIds)) continue;
     const parentId = shell.lineage.parentThreadId;
     if (!parentId) continue;
     const parent = byKey.get(shellKey(shell.environmentId, parentId));
@@ -1471,7 +1464,7 @@ export function activeDelegatedParentKeys(
       visited.add(pKey);
       activeParents.add(pKey);
       const ancestor = byKey.get(pKey);
-      if (!ancestor || !defaultIsSubagent(ancestor, coordinatorIds)) break;
+      if (!ancestor || !isShownInsideParent(ancestor, coordinatorIds)) break;
       cursorParentId = ancestor.lineage.parentThreadId ?? null;
       hops += 1;
     }
@@ -1479,6 +1472,12 @@ export function activeDelegatedParentKeys(
   return activeParents;
 }
 
+export { threadKeyOf } from "./threadAnswers.ts";
+export {
+  createThreadStatusCache,
+  sameDelegation,
+  type CachedThreadStatusInput,
+} from "./threadStatusCache.ts";
 export {
   buildDependencyTimeline,
   type DependencyTimelineEdge,

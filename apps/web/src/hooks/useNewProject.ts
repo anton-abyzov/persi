@@ -34,7 +34,7 @@ import { isThisMachineTarget } from "../connection/desktopLocal";
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
 import { requestMachineToolInstall } from "~/components/machineTools/machineToolInstallRequest";
 import { useNamedEnvironments } from "~/components/settings/useNamedEnvironments";
-import { useProjects, waitForProject } from "~/state/entities";
+import { readEnvironmentShellLive, readProjects, waitForProject } from "~/state/entities";
 import { projectEnvironment } from "~/state/projects";
 import { projectWorkspace } from "~/studio/projectWorkspace";
 import { sourceControlEnvironment } from "~/state/sourceControl";
@@ -412,12 +412,11 @@ export function useNewProject() {
 
 /**
  * Add folder: finds copies of the folder on other connected machines that can
- * link. Resolves to no matches at once when no such machine is connected, and
- * leaves out any machine that fails or is slow; it never links on its own.
+ * link. Resolves to no matches at once when no such machine is connected, and leaves
+ * out any machine that fails, is slow or has not sent its projects; it never links on its own.
  */
 export function useFindFolderCopies() {
   const { environments } = useNamedEnvironments();
-  const projects = useProjects();
   const readFingerprint = useAtomCommand(projectLink.fingerprint, {
     reportFailure: false,
     reportDefect: false,
@@ -431,13 +430,15 @@ export function useFindFolderCopies() {
           label: environment.label,
           connected: environment.connection.phase === "connected",
           supportsLink: environment.serverConfig?.environment.capabilities.projectLink,
+          projectsLive: readEnvironmentShellLive(environment.environmentId),
         })),
-        projects,
+        // Read with the machines, so a list is never older than what says it is current.
+        projects: readProjects(),
         read: async (environmentId, input) => {
           const result = await readFingerprint({ environmentId, input });
           return result._tag === "Success" ? result.value.fingerprint : null;
         },
       }),
-    [environments, projects, readFingerprint],
+    [environments, readFingerprint],
   );
 }

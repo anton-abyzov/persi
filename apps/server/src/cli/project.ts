@@ -6,6 +6,7 @@ import {
   type ProjectFolderCheckInput,
   type ProjectMutation,
   type ProjectSnapshot,
+  ProjectCopiesElsewhere,
   ProjectId,
 } from "@specweave-studio/contracts";
 import * as Console from "effect/Console";
@@ -28,6 +29,8 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as RuntimeLayer from "../orchestration-v2/runtimeLayer.ts";
+import { folderOwnerUntrustedHere } from "../orchestration-v2/checkoutTrustForCwd.ts";
+import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProjectEnrichmentService from "../project/ProjectEnrichmentService.ts";
 import * as ProjectFaviconResolver from "../project/ProjectFaviconResolver.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
@@ -39,8 +42,15 @@ import * as StudioProjectFileLoader from "../project/StudioProjectFileLoader.ts"
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import { type CliAuthLocationFlags, projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
 import { type LiveServiceAccess, liveServiceAccess } from "./liveService.ts";
-import { withStudioMcp } from "./studioMcpClient.ts";
-import { listProjects, printJson, reportToolErrors, table, toolFlags } from "./toolCommand.ts";
+import { type StudioMcpSession, withStudioMcp } from "./studioMcpClient.ts";
+import {
+  isRecord,
+  listProjects,
+  printJson,
+  reportToolErrors,
+  table,
+  toolFlags,
+} from "./toolCommand.ts";
 
 type ProjectMutationTarget = {
   readonly id: ProjectId;
@@ -245,6 +255,8 @@ const layerProjectCliRuntime = RuntimeLayer.layerProjectService.pipe(
     ),
   ),
   Layer.provideMerge(WorkspacePaths.layer),
+  // The project rows, so a folder inside an untrusted project starts untrusted.
+  Layer.provideMerge(ProjectStore.layer),
   // Offline only; refuses if a service has started since (liveServiceOwner.ts).
   Layer.provideMerge(SqlitePersistence.layerConfigOutsideService),
 );
@@ -457,9 +469,19 @@ const runProjectMutation = Effect.fn("runProjectMutation")(function* (
     return yield* Effect.gen(function* () {
       const snapshot = yield* getOfflineSnapshot();
       const projects = yield* ProjectService.ProjectService;
+      const folderOwnerUntrusted = yield* folderOwnerUntrustedHere.pipe(
+        Effect.provideService(ServerConfig.ServerConfig, config),
+      );
       const output = yield* run({
         snapshot,
-        dispatch: (command) => projectMutationOperation(projects, command).pipe(Effect.asVoid),
+        // The CLI is not the app: its clones start untrusted (AC-04).
+        dispatch: (command) =>
+          projectMutationOperation(
+            { ...projects, folderOwnerUntrusted },
+            command,
+            undefined,
+            true,
+          ).pipe(Effect.asVoid),
         mode: "offline",
       });
       yield* Console.log(output);
@@ -475,6 +497,46 @@ const runProjectMutation = Effect.fn("runProjectMutation")(function* (
   );
 });
 
+const decodeCopiesAnswer = Schema.decodeUnknownOption(
+  Schema.Struct({
+    copiesElsewhere: Schema.optional(ProjectCopiesElsewhere),
+    linkHint: Schema.optional(Schema.String),
+  }),
+);
+
+/**
+ * Where else the project just added already is, one line per copy, then the call that
+ * links them. Asked of the running app through its own studio_project_create, which
+ * answers for a folder that is already a project and makes nothing. The session may be
+ * another machine's (SPECWITHCODE_MCP_URL), where that call would register the folder,
+ * so it is made only where the new project is found.
+ */
+export const copiesElsewhereLines = Effect.fn("cli.project.copiesElsewhereLines")(function* (
+  session: Pick<StudioMcpSession, "callTool">,
+  added: { readonly projectId: ProjectId; readonly title: string; readonly workspaceRoot: string },
+) {
+  const found = yield* session.callTool("studio_project_read", { projectId: added.projectId });
+  if (!isRecord(found) || found.id !== added.projectId) return [];
+  const answer = Option.getOrUndefined(
+    decodeCopiesAnswer(
+      yield* session.callTool("studio_project_create", {
+        title: added.title,
+        workspaceRoot: added.workspaceRoot,
+      }),
+    ),
+  );
+  return [
+    ...(answer?.copiesElsewhere?.copies ?? []).map(
+      (copy) =>
+        `${copy.machine} already has this repository as ${copy.title} (${copy.projectId}) at ${copy.workspaceRoot}.`,
+    ),
+    ...(answer?.linkHint === undefined ? [] : [answer.linkHint]),
+  ];
+});
+
+/** Listing other machines' projects takes up to 5 seconds, plus the sign-in and two calls. */
+const COPIES_ELSEWHERE_TIMEOUT = Duration.seconds(15);
+
 const projectAddCommand = Command.make("add", {
   ...projectLocationFlags,
   workspaceRoot: Argument.String("path").pipe(
@@ -483,42 +545,67 @@ const projectAddCommand = Command.make("add", {
   title: Flag.String("title").pipe(Flag.withDescription("Optional project title."), Flag.optional),
 }).pipe(
   Command.withDescription("Add a project."),
-  Command.withHandler((flags) =>
-    runProjectMutation(
-      flags,
-      Effect.fn("projectAddMutation")(function* ({
-        snapshot,
-        dispatch,
-      }: {
-        readonly snapshot: ProjectSnapshot;
-        readonly dispatch: (
-          command: ProjectCliDispatchCommand,
-        ) => Effect.Effect<void, Error, FileSystem.FileSystem | HttpClient.HttpClient | Path.Path>;
-      }) {
-        const workspaceRoot = yield* normalizeWorkspaceRootForProjectCommand(flags.workspaceRoot);
-        const existingProject = snapshot.projects.find(
-          (project) => project.deletedAt === null && project.workspaceRoot === workspaceRoot,
-        );
-        if (existingProject) {
-          return yield* new ProjectAlreadyExistsError({
-            operation: "addProject",
-            projectId: existingProject.id,
+  Command.withHandler(
+    Effect.fn("cli.project.add")(function* (flags) {
+      // Set once the running app has the project; offline there is no fleet to ask.
+      const live: { added?: Parameters<typeof copiesElsewhereLines>[1] } = {};
+      yield* runProjectMutation(
+        flags,
+        Effect.fn("projectAddMutation")(function* ({
+          snapshot,
+          dispatch,
+          mode,
+        }: {
+          readonly snapshot: ProjectSnapshot;
+          readonly dispatch: (
+            command: ProjectCliDispatchCommand,
+          ) => Effect.Effect<
+            void,
+            Error,
+            FileSystem.FileSystem | HttpClient.HttpClient | Path.Path
+          >;
+          readonly mode: ProjectCommandExecutionMode;
+        }) {
+          const workspaceRoot = yield* normalizeWorkspaceRootForProjectCommand(flags.workspaceRoot);
+          const existingProject = snapshot.projects.find(
+            (project) => project.deletedAt === null && project.workspaceRoot === workspaceRoot,
+          );
+          if (existingProject) {
+            return yield* new ProjectAlreadyExistsError({
+              operation: "addProject",
+              projectId: existingProject.id,
+              workspaceRoot,
+            });
+          }
+
+          const title = yield* resolveProjectTitle(
+            workspaceRoot,
+            Option.getOrUndefined(flags.title),
+          );
+          const projectId = ProjectId.make(yield* projectCommandUuid);
+          yield* dispatch({
+            type: "project.create",
+            commandId: CommandId.make(yield* projectCommandUuid),
+            projectId,
+            title,
             workspaceRoot,
           });
-        }
-
-        const title = yield* resolveProjectTitle(workspaceRoot, Option.getOrUndefined(flags.title));
-        const projectId = ProjectId.make(yield* projectCommandUuid);
-        yield* dispatch({
-          type: "project.create",
-          commandId: CommandId.make(yield* projectCommandUuid),
-          projectId,
-          title,
-          workspaceRoot,
-        });
-        return `Added project ${projectId} (${title}) at ${workspaceRoot}.`;
-      }),
-    ),
+          if (mode === "live") live.added = { projectId, title, workspaceRoot };
+          return `Added project ${projectId} (${title}) at ${workspaceRoot}.`;
+        }),
+      );
+      const { added } = live;
+      if (added === undefined) return;
+      const lines = yield* withStudioMcp(
+        { baseDir: flags.baseDir, url: Option.none(), token: Option.none(), access: Option.none() },
+        (session) => copiesElsewhereLines(session, added),
+      ).pipe(
+        Effect.timeout(COPIES_ELSEWHERE_TIMEOUT),
+        // The project is added either way; this only says where else it is.
+        Effect.orElseSucceed((): ReadonlyArray<string> => []),
+      );
+      for (const line of lines) yield* Console.log(line);
+    }),
   ),
 );
 

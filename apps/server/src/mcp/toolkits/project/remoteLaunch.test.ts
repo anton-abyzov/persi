@@ -307,6 +307,8 @@ const setup = (
           total: (options.m1CopyThreads ?? []).length,
           includeArchived: true,
         });
+      if (input.tool === "studio_project_memory_list")
+        return Effect.succeed({ files: [], totalFiles: 0 });
       if (input.tool === "studio_project_link_accept") {
         const joined = {
           environmentId: M1.environmentId,
@@ -1169,6 +1171,7 @@ it.effect(
       expect(out.proxied).toEqual([
         "studio_project_list",
         "studio_thread_list",
+        "studio_project_memory_list",
         "studio_project_link_accept",
       ]);
       expect(out.remoteLaunches).toHaveLength(2);
@@ -1247,7 +1250,7 @@ it.effect("links an unlinked copy a machineProjectId names before launching in i
   });
 });
 
-it.effect("never sends a launch for an unlinked copy back to add_to_machine", () => {
+it.effect("names the linkExisting call for an unlinked copy that has history", () => {
   const out = setup({
     sharedWithCopiesOnM1: [m1Copy("m1-widgets")],
     m1CopyThreads: [{ threadId: "thread-on-m1" }],
@@ -1262,8 +1265,8 @@ it.effect("never sends a launch for an unlinked copy back to add_to_machine", ()
     expect(refused).toMatchObject({ code: "project_unavailable_on_machine" });
     expect(String(refused.message)).toContain("m1-widgets");
     expect(String(refused.message)).toContain("Link…");
-    expect(String(refused.message)).toContain("Do not call studio_project_add_to_machine");
-    expect(String(refused.message)).not.toContain("call studio_project_add_to_machine {machine");
+    // A plain add would find this same copy again; only the call that names it links it.
+    expect(String(refused.message)).toContain('linkExisting:"m1-widgets"');
     expect(out.linkSteps).toEqual([]);
   });
 });

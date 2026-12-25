@@ -5,6 +5,7 @@ import {
   aggregateProjectAttention,
   threadBackgroundWait,
   threadDependencyWait,
+  isLeadHandledPendingRequest,
   observeProjectThread,
   subagentQuestionWait,
   type AttentionMember,
@@ -1205,6 +1206,30 @@ describe("a worker's subagent question goes to its lead", () => {
       expect(result.count).toBe(1);
       expect(result.roots[0]?.actions).toMatchObject([{ threadId: sub.id, reason: "input" }]);
     }
+  });
+
+  it("keeps a Codex MCP tool approval question on a nested subagent with the person (2026)", () => {
+    // The server refuses the lead's Allow on this card, so it is never the lead's to settle.
+    const skills = worker("skills", ran("13:47:29", "13:47:34"));
+    const laneB = child("lane-b", "skills", ran("09:28:58", null));
+    const codex = child("codex-tool", "lane-b", {
+      ...ran("09:19:22", null),
+      hasPendingUserInput: true,
+      source: {
+        creationSource: "mcp",
+        pendingRuntimeRequest: {
+          id: "codex-question-1",
+          kind: "user_input",
+          personOnly: true,
+          createdAt: null,
+        },
+      },
+    } as unknown as Partial<EnvironmentThreadShell>);
+    expect(isLeadHandledPendingRequest(codex.source?.pendingRuntimeRequest)).toBe(false);
+    expect(subagentQuestionWait(codex, laneB)).toBeNull();
+    const result = aggregate(skills, laneB, codex);
+    expect(result.count).toBe(1);
+    expect(result.roots[0]?.actions).toMatchObject([{ threadId: "codex-tool", reason: "input" }]);
   });
 
   it("suppresses proposed plans and advisor asks on nested subagents", () => {

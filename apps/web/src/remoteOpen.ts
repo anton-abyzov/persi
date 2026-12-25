@@ -97,7 +97,7 @@ export function resolveRemoteOpenState(input: {
 }
 
 export function useRemoteOpenResolution(environmentId: EnvironmentId | null): RemoteOpenResolution {
-  const { presentation } = useEnvironmentPresentation(environmentId);
+  const { presentation } = useEnvironmentPresentation(environmentId, { providers: false });
 
   return useMemo(() => {
     if (presentation === null) {

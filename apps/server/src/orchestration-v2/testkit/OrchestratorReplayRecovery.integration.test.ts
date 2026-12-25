@@ -87,6 +87,7 @@ const readCursorTranscript = Effect.fn("readCursorRecoveryTranscript")(function*
     materializeReplayTranscriptRuntimeInstructions(transcript, {
       driver: ProviderDriverKind.make("cursor"),
       model: CURSOR_MODEL_SELECTION.model,
+      fullAccessDecisions: true,
     }),
   );
 });

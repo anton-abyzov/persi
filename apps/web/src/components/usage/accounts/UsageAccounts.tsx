@@ -150,8 +150,10 @@ function MachineLine({
     machine.signIns > 1 ? count(machine.signIns, "sign-in") : null,
     machine.instances.length > 0 ? machine.instances.join(", ") : null,
     machine.useCountedElsewhere ? "its use is counted with the account at this address" : null,
+    machine.useUnnamed ? "some use here names no account" : null,
     use === null &&
     !machine.useCountedElsewhere &&
+    !machine.useUnnamed &&
     state &&
     state.kind !== "reading" &&
     state.kind !== "outOfReach"
@@ -214,11 +216,21 @@ function SubscriptionTitle({
   );
 }
 
+/** A limit reached that no percentage shows. */
+function RefusedLine({ places }: { readonly places: readonly string[] }) {
+  return places.length > 0 ? (
+    <span className="text-destructive-foreground [overflow-wrap:anywhere]" data-reading="refused">
+      At a limit, reported by {machineList(places)}
+    </span>
+  ) : null;
+}
+
 function UnreadBlock({ unread }: { readonly unread: UnreadLimits }) {
   return (
     <div className="flex min-w-0 flex-col gap-1" data-account-unread>
       <SubscriptionTitle plan={unread.plan} machines={unread.machines} />
       <span className="text-muted-foreground [overflow-wrap:anywhere]">{unread.message}</span>
+      <RefusedLine places={unread.refusedOn} />
     </div>
   );
 }
@@ -261,6 +273,12 @@ function LimitsBlock({
         {limits.readOn ? ` on ${limits.readOn}` : ""}
         {row.offline ? ", now out of reach" : ""}
       </span>
+      {limits.failedOn.length > 0 ? (
+        <span className="text-warning-foreground [overflow-wrap:anywhere]" data-reading="failed">
+          Limits not read on {machineList(limits.failedOn)}
+        </span>
+      ) : null}
+      <RefusedLine places={limits.refusedOn} />
     </div>
   );
 }
@@ -327,17 +345,23 @@ function AccountRow({
         ) : null}
       </div>
       <div className="flex min-w-0 flex-col gap-2.5">
-        {account.limits.map((limits) => (
-          <LimitsBlock key={limits.row.key} limits={limits} account={account} now={now} />
+        {account.limits.map((limits, index) => (
+          <LimitsBlock
+            key={`${index} ${limits.row.key}`}
+            limits={limits}
+            account={account}
+            now={now}
+          />
         ))}
-        {account.unread.map((unread) => (
-          <UnreadBlock key={`${unread.plan ?? ""} ${unread.machines.join(" ")}`} unread={unread} />
+        {account.unread.map((unread, index) => (
+          <UnreadBlock key={`${index} ${unread.machines.join(" ")}`} unread={unread} />
         ))}
         {account.noLimits ? (
           <span className="text-muted-foreground [overflow-wrap:anywhere]" data-no-limits>
             {account.noLimits.message}
           </span>
         ) : null}
+        <RefusedLine places={account.noLimits?.refusedOn ?? []} />
       </div>
       <div className="flex min-w-0 flex-col gap-2">
         <span className="text-foreground" data-account-use data-use-tokens={account.use?.tokens}>

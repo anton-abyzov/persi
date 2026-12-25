@@ -12,8 +12,10 @@ import {
   type ProjectCoordinatorReplica,
   ProjectId,
   ProjectLinkError,
+  type RepositoryIdentity,
   ThreadId,
 } from "@specweave-studio/contracts";
+import { normalizeGitRemoteUrl } from "@specweave-studio/shared/git";
 import { expect } from "@effect/vitest";
 import * as Cause from "effect/Cause";
 import type * as Context from "effect/Context";
@@ -42,6 +44,8 @@ import { emptyMemoryHistory, type MemoryHistoryState } from "./linkedMemoryMerge
 import * as ProjectLink from "./ProjectLink.ts";
 import * as ProjectService from "./ProjectService.ts";
 import * as ProjectWorkspaceService from "./ProjectWorkspaceService.ts";
+import { RepositoryIdentityResolver } from "./RepositoryIdentityResolver.ts";
+import { GitVcsDriver } from "../vcs/GitVcsDriver.ts";
 
 /**
  * Two machines' ProjectLink services over in-memory projects, notes, replicas
@@ -96,6 +100,8 @@ export function machine(environment: string) {
   const ownedRoutines = new Map<string, Array<{ id: string; title: string }>>();
   /** Memory version histories by project (LinkedMemoryHistory). */
   const memoryHistory = new Map<string, MemoryHistoryState>();
+  /** Tracked folders below a repository's root, as this machine's Git reports them. */
+  const insideRepositories = new Map<string, RepositoryIdentity>();
   const toRow = (project: Project): ProjectRow =>
     ({
       projectId: project.id,
@@ -189,6 +195,12 @@ export function machine(environment: string) {
               }),
           }),
         ),
+        Layer.succeed(RepositoryIdentityResolver, {
+          resolve: (cwd) => Effect.sync(() => insideRepositories.get(cwd) ?? null),
+        }),
+        Layer.succeed(GitVcsDriver, {
+          execute: () => Effect.succeed({ stdout: "README.md\n" }),
+        } as unknown as GitVcsDriver["Service"]),
         Layer.succeed(CoordinatorRearmStore.CoordinatorRearmStore, rearm.service),
         Layer.succeed(WorkerEpochStore.WorkerEpochStore, {
           get: (id) => Effect.sync(() => epochs.get(id)),
@@ -371,6 +383,18 @@ export function machine(environment: string) {
     projects.set(id, project);
     return project;
   };
+  /** A project that is the tracked folder `place` of a checkout of `origin`. */
+  const addInside = (id: string, origin: string, place: string) => {
+    const rootPath = checkout(origin);
+    const folder = NodePath.join(rootPath, place);
+    NodeFS.mkdirSync(folder, { recursive: true });
+    insideRepositories.set(folder, {
+      canonicalKey: normalizeGitRemoteUrl(origin),
+      locator: { source: "git-remote", remoteName: "origin", remoteUrl: origin },
+      rootPath,
+    });
+    return add(id, folder);
+  };
   const member = (id: string): LogicalProjectMember => ({
     environmentId,
     projectId: ProjectId.make(id),
@@ -398,6 +422,7 @@ export function machine(environment: string) {
     runUnchecked,
     fails,
     add,
+    addInside,
     member,
   };
 }

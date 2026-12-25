@@ -568,6 +568,137 @@ it.effect("skips setup scripts when the project keeps conversations narrow", () 
   }),
 );
 
+/** A folder of this test's own, with a path in it where the project folder would be. */
+const missingProjectRoot = Effect.map(
+  Effect.acquireRelease(
+    Effect.sync(() =>
+      NodeFS.realpathSync(
+        NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "launch-missing-folder-")),
+      ),
+    ),
+    (dir) => Effect.sync(() => NodeFS.rmSync(dir, { recursive: true, force: true })),
+  ),
+  (dir) => NodePath.join(dir, "studio-host"),
+);
+
+it.effect("launches in the project folder while that folder is missing, without setup", () =>
+  Effect.gen(function* () {
+    const root = yield* missingProjectRoot;
+    const harness = makeHarness({
+      withFileSystem: true,
+      project: { ...project, workspaceRoot: root } as never,
+    });
+    yield* Effect.gen(function* () {
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      const launched = yield* launches.launch(
+        launchInput({
+          command: "command:launch:missing-root",
+          thread: "thread:launch:missing-root",
+          message: "Release notes",
+        }),
+      );
+      yield* waitUntil(() =>
+        threads
+          .getThreadProjection(launched.threadId)
+          .pipe(Effect.map((projection) => projection.runs[0]?.status !== "preparing")),
+      );
+      const projection = yield* threads.getThreadProjection(launched.threadId);
+      assert.notEqual(projection.runs[0]?.status, "failed");
+      assert.isNull(projection.thread.worktreePath);
+      assert.equal(harness.runSetup.mock.calls.length, 0);
+      assert.isFalse(NodeFS.existsSync(root));
+    }).pipe(Effect.provide(harness.layer));
+  }).pipe(Effect.scoped),
+);
+
+it.effect("refuses a worktree of a missing project folder before creating the thread", () =>
+  Effect.gen(function* () {
+    const root = yield* missingProjectRoot;
+    const harness = makeHarness({
+      withFileSystem: true,
+      project: { ...project, workspaceRoot: root } as never,
+    });
+    yield* Effect.gen(function* () {
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      const error = yield* launches
+        .launch(
+          launchInput({
+            command: "command:launch:missing-worktree",
+            thread: "thread:launch:missing-worktree",
+            message: "Release notes",
+            workspace: { type: "worktree", baseRef: "main" },
+          }),
+        )
+        .pipe(Effect.flip);
+      assert.equal(error.operation, "resolve-repository");
+      assert.equal(
+        error.cause,
+        `Project folder ${root} is missing. A new worktree is made from it. Reconnect or relink the project folder, or start the thread in the project folder.`,
+      );
+      assert.equal(
+        yield* threads.getThreadShell(ThreadId.make("thread:launch:missing-worktree")),
+        null,
+      );
+      assert.equal(harness.createWorktree.mock.calls.length, 0);
+      assert.isFalse(NodeFS.existsSync(root));
+    }).pipe(Effect.provide(harness.layer));
+  }).pipe(Effect.scoped),
+);
+
+it.effect("still makes a worktree of a named repository outside the missing project folder", () =>
+  Effect.gen(function* () {
+    const root = yield* missingProjectRoot;
+    const repository = NodePath.join(NodePath.dirname(root), "release-notes");
+    const worktree = NodePath.join(NodePath.dirname(root), "worktrees", "release-notes");
+    NodeFS.mkdirSync(NodePath.join(repository, ".git"), { recursive: true });
+    const created = yield* Deferred.make<void>();
+    const harness = makeHarness({
+      withFileSystem: true,
+      project: {
+        ...project,
+        workspaceRoot: root,
+        workspaceSettings: {
+          ...DEFAULT_PROJECT_WORKSPACE_SETTINGS,
+          environment: {
+            additionalFolders: [],
+            repositories: [
+              {
+                id: "release-notes",
+                url: "https://github.com/acme/release-notes",
+                localPath: repository,
+              },
+            ],
+          },
+        },
+      } as never,
+      createWorktree: (input) =>
+        Effect.sync(() => {
+          NodeFS.mkdirSync(worktree, { recursive: true });
+          return {
+            worktree: { path: worktree, refName: input.newRefName, headSha: "abc" },
+          } as never;
+        }).pipe(Effect.tap(() => Deferred.succeed(created, undefined))),
+    });
+    yield* Effect.gen(function* () {
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      yield* launches.launch(
+        launchInput({
+          command: "command:launch:missing-root-elsewhere",
+          thread: "thread:launch:missing-root-elsewhere",
+          message: "Release notes",
+          workspace: { type: "worktree", baseRef: "main", repository: "release-notes" },
+        }),
+      );
+      // The launch looks at real folders first, which on a busy machine outlasts `waitUntil`.
+      yield* Deferred.await(created);
+      assert.equal(harness.createWorktree.mock.calls[0]?.[0].cwd, repository);
+      assert.isFalse(NodeFS.existsSync(root));
+    }).pipe(Effect.provide(harness.layer));
+  }).pipe(Effect.scoped),
+);
+
 // An agent's launch in a narrow project holds to enforcing providers,
 // whatever routing resolved; a person's identical launch stays their
 // choice (1687 AC-05, round 7).

@@ -56,7 +56,7 @@ class LiveTalkSmokeTest {
             app.graph.voice.sampleLive = { relay }
             app.graph.sessions.switchTo(EngineMode.Sample(FixtureScenario.Empty), persist = false)
         }
-        val scenario = ActivityScenario.launch<MainActivity>(Intent(app, MainActivity::class.java).putExtra(MainActivity.EXTRA_FIXTURE, "default"))
+        val scenario = ActivityScenario.launch<MainActivity>(Intent(app, MainActivity::class.java).putExtra(MainActivity.EXTRA_FIXTURE, "default").putExtra(MainActivity.EXTRA_HARDWARE_KEYBOARD, "no"))
         onMain { app.graph.voice.chooseEngine(VoiceEngineChoice.GptLive) }
         return scenario
     }

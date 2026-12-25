@@ -20,12 +20,11 @@ import {
   revealInFileExplorerLabelForOs,
 } from "~/components/preview/fileExplorerLabel";
 import { readLocalApi } from "./localApi";
-import { serverEnvironment } from "./state/server";
+import { useServerConfigFacts } from "./state/presentation";
 import { shellEnvironment } from "./state/shell";
 import { useAtomCommand } from "./state/use-atom-command";
 import { resolvePathLinkTarget } from "./terminal-links";
 import { toastManager } from "./components/ui/toast";
-import { useAtomValue } from "@effect/atom-react";
 
 export type FileContextMenuAction =
   | "reveal-in-folder"
@@ -128,7 +127,7 @@ export function buildFileContextMenuItems(input: {
 /** Builds and dispatches the file context menu for one environment's files. */
 export function useFileContextMenu(environmentId: EnvironmentId | null) {
   const openInEditor = useAtomCommand(shellEnvironment.openInEditor, { reportFailure: false });
-  const serverConfig = useAtomValue(serverEnvironment.configValueAtom(environmentId));
+  const serverConfig = useServerConfigFacts(environmentId);
 
   return useMemo(() => {
     const availableEditors = serverConfig?.availableEditors ?? [];

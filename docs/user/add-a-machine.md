@@ -73,7 +73,9 @@ Joining by hand takes the same four steps:
    choose **Sign in to Persi** and turn on **Persi remote access**. On a server without the desktop app, run `specwithcode connect`.
    Only the worker needs Connect: the main machine does not have to be signed
    in to Connect or to the same account. The worker accepts the line only from
-   the main machine whose environment ID you enter when you make it.
+   the main machine whose environment ID you enter when you make it. With both
+   machines on the same Tailscale network you can skip this step: the line
+   then uses Tailscale.
 2. On the worker, make an invitation line for your main machine's environment
    ID. It starts with `swc-machine-`. **Add a machine** on the main machine
    shows that ID in its steps.

@@ -150,7 +150,7 @@ export function FolderLinkSuggestionDialog({
         </DialogPanel>
         <DialogFooter>
           <Button variant="outline" disabled={busy !== null} onClick={onAddOnly}>
-            {busy === "add" ? "Adding" : "Add without linking"}
+            {busy === "add" ? "Adding" : "Add as a separate project"}
           </Button>
           <Button disabled={busy !== null} onClick={() => onLink(match)}>
             {busy === "link" ? "Adding" : "Link"}
@@ -225,7 +225,7 @@ function errorText(error: unknown): string {
 
 /**
  * Shows the suggestion for one added folder. "Link" adds the project (once) and
- * hands it to `onLink` with the chosen copy; "Add without linking" only adds it.
+ * hands it to `onLink` with the chosen copy; "Add as a separate project" only adds it.
  */
 export function FolderLinkSuggestion({
   request,

@@ -3,9 +3,10 @@
  * `specweave-studio checks`: run full lint, typecheck and test suites one at
  * a time on this machine, in one reusable verification copy.
  *
- * - `checks run [--label TEXT] [--wait-timeout 10m] [--expect-ref COMMIT] -- <command...>` takes
+ * - `checks run [--label TEXT] [--lane NAME] [--wait-timeout 10m] [--expect-ref COMMIT] -- <command...>` takes
  *   the machine-wide heavy-check gate, runs the command with this terminal's
- *   input and output, and exits with the command's exit code.
+ *   input and output, and exits with the command's exit code. `--lane render`
+ *   queues renders and engine builds in a gate of their own.
  * - `checks status [--json]` prints who holds the gate and who waits.
  * - `checks copy <path-or-url> [--ref REF]` prints the path of the
  *   repository's verification copy, moved to REF, with dependencies
@@ -37,10 +38,14 @@ import { baseDirFlag } from "./config.ts";
 import { resolveHome } from "./db.ts";
 import {
   describeHolder,
+  HEAVY_CHECK_DEFAULT_LANE,
   HEAVY_CHECK_DIR_ENV,
   heavyCheckPaths,
   type HeavyCheckRecord,
+  insideAnyHeavyCheckLane,
   insideHeavyCheckGate,
+  isHeavyCheckLane,
+  listHeavyCheckLanes,
   parseWaitTimeout,
   readHolder,
   readQueue,
@@ -64,12 +69,16 @@ export const CHECKS_COPY_EXIT_BUSY = 3;
 export const CHECKS_RECEIPT_DIR_ENV = "SPECWITHCODE_CHECKS_RECEIPT_DIR";
 
 /** The lock folder every instance on this machine shares. */
-export function machineHeavyCheckPaths(env: NodeJS.ProcessEnv = process.env) {
+export function machineHeavyCheckPaths(
+  env: NodeJS.ProcessEnv = process.env,
+  lane: string = HEAVY_CHECK_DEFAULT_LANE,
+) {
   const override = env[HEAVY_CHECK_DIR_ENV]?.trim();
   return heavyCheckPaths(
     override
       ? NodePath.resolve(override)
       : NodePath.join(studioDefaultHome(NodeOS.homedir()), "locks"),
+    lane,
   );
 }
 
@@ -412,6 +421,12 @@ const runCommand = Command.make("run", {
     ),
     Flag.optional,
   ),
+  lane: Flag.String("lane").pipe(
+    Flag.withDescription(
+      "Queue in a gate of its own instead of the one for lint, typecheck and test suites, for example render for renders, game-engine builds and simulations. One command runs at a time per lane.",
+    ),
+    Flag.optional,
+  ),
   expectRef: Flag.String("expect-ref").pipe(
     Flag.withDescription(
       "Refuse to run unless the current checkout is at this full commit ID when the gate is acquired.",
@@ -436,6 +451,12 @@ const runCommand = Command.make("run", {
       const expectedRef = Option.getOrUndefined(flags.expectRef)?.toLowerCase();
       if (expectedRef !== undefined && !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(expectedRef))
         return yield* fail(CHECKS_EXIT_USAGE, "checks run: --expect-ref takes a full commit ID.");
+      const lane = Option.getOrElse(flags.lane, () => HEAVY_CHECK_DEFAULT_LANE);
+      if (!isHeavyCheckLane(lane))
+        return yield* fail(
+          CHECKS_EXIT_USAGE,
+          "checks run: --lane takes a short lowercase name, for example render.",
+        );
       let waitTimeoutMs: number | undefined;
       if (Option.isSome(flags.waitTimeout)) {
         const parsed = parseWaitTimeout(flags.waitTimeout.value);
@@ -449,6 +470,21 @@ const runCommand = Command.make("run", {
       const { home } = yield* resolveHome(flags.baseDir);
       const argv = flags.command.map(String);
       const runCwd = process.cwd();
+      // The verification copy changes only under the default lane: `checks copy`
+      // and the dependency cleanup look at that lock alone.
+      if (findManagedVerificationCopyForCwd(runCwd, home) !== null) {
+        const checksLane = machineHeavyCheckPaths();
+        if (lane !== HEAVY_CHECK_DEFAULT_LANE)
+          return yield* fail(
+            CHECKS_EXIT_USAGE,
+            `checks run: --lane ${lane} cannot run inside the verification copy, which only the default lane may change. Run it in your own checkout.`,
+          );
+        if (insideAnyHeavyCheckLane(checksLane.dir) && !insideHeavyCheckGate(checksLane))
+          return yield* fail(
+            CHECKS_EXIT_USAGE,
+            "checks run: a command that holds another lane cannot run inside the verification copy. Start it outside that command.",
+          );
+      }
       let managedCopy: string | null = null;
       let beforeSnapshot: GitReceiptSnapshot | null = null;
       // Uninterruptible: on Ctrl-C the signal goes to the command, and the gate is released when it exits.
@@ -456,7 +492,7 @@ const runCommand = Command.make("run", {
         Effect.promise(async () => {
           try {
             const result = await runUnderHeavyCheckGate({
-              paths: machineHeavyCheckPaths(),
+              paths: machineHeavyCheckPaths(process.env, lane),
               command: argv,
               cwd: runCwd,
               label: Option.getOrNull(flags.label),
@@ -508,7 +544,9 @@ const ticketLine = (ticket: ReturnType<typeof readQueue>[number], index: number)
 
 const statusCommand = Command.make("status", {
   json: Flag.Boolean("json").pipe(
-    Flag.withDescription("Print one JSON object: lockFile, holder (or null) and queue."),
+    Flag.withDescription(
+      "Print one JSON object: lockFile, holder (or null) and queue of the default lane, and lanes for the others in use.",
+    ),
     Flag.withDefault(false),
   ),
 }).pipe(
@@ -518,9 +556,24 @@ const statusCommand = Command.make("status", {
       const paths = machineHeavyCheckPaths();
       const holder = readHolder(paths);
       const queue = readQueue(paths);
+      // Other lanes appear only while someone holds or waits for them.
+      const lanes = listHeavyCheckLanes(paths.dir)
+        .filter((lane) => lane !== HEAVY_CHECK_DEFAULT_LANE)
+        .map((lane) => {
+          const lanePaths = heavyCheckPaths(paths.dir, lane);
+          return {
+            lane,
+            lockFile: lanePaths.lockFile,
+            holder: readHolder(lanePaths),
+            queue: readQueue(lanePaths),
+          };
+        })
+        .filter((entry) => entry.holder !== null || entry.queue.length > 0);
       if (flags.json) {
-        // @effect-diagnostics-next-line preferSchemaOverJson:off - one output line, like `worktree owners --json`.
-        yield* Console.log(JSON.stringify({ lockFile: paths.lockFile, holder, queue }));
+        yield* Console.log(
+          // @effect-diagnostics-next-line preferSchemaOverJson:off - one output line, like `worktree owners --json`.
+          JSON.stringify({ lockFile: paths.lockFile, holder, queue, lanes }),
+        );
         return;
       }
       yield* Console.log(
@@ -530,6 +583,12 @@ const statusCommand = Command.make("status", {
             : `Held by ${describeHolder(holder)}.`,
           queue.length === 0 ? "Nobody is waiting." : `Waiting, in order:`,
           ...queue.map(ticketLine),
+          ...lanes.flatMap((entry) => [
+            entry.holder === null
+              ? `Lane ${entry.lane}: free.`
+              : `Lane ${entry.lane}: held by ${describeHolder(entry.holder)}.`,
+            ...entry.queue.map(ticketLine),
+          ]),
         ].join("\n"),
       );
     }),

@@ -87,6 +87,7 @@ import {
   SCREEN_SHARE_SET_LOGIN_CHANNEL,
   SCREEN_SHARE_SET_UNLOCK_CHANNEL,
   SCREEN_SHARE_BEGIN_VIEW_CHANNEL,
+  SCREEN_SHARE_END_VIEWS_EVENT,
   SCREEN_SHARE_END_VIEW_CHANNEL,
   SCREEN_SHARE_NOTE_VIEW_CHANNEL,
   SCREEN_SHARE_OPEN_VIEWER_CHANNEL,
@@ -249,7 +250,22 @@ export const installScreenShare = Effect.fn("desktop.ipc.installScreenShare")(fu
     openExternal: (url) =>
       void runWindowEffect(electronShell.openExternal(url).pipe(Effect.ignore)),
     // 1884: checked again once the window exists, so an agent start meanwhile wins.
-    blocked: () => liveControlGate.agentRunning,
+    // 2034: and while views are being closed for Jarvis, so a window being made cannot outlast it.
+    blocked: () => liveControlGate.agentRunning || screenViewing.closing,
+  });
+  // 2034: Persi Jarvis starts here while this app shows another machine. Viewer windows close; a
+  // view inside an app window is asked to end, and its page ends it as its End button would.
+  screenViewing.closeWith((asked, left) => {
+    viewerWindows.closeAll();
+    for (const { owner, tokens } of asked) {
+      const contents = Electron.webContents.fromId(owner);
+      if (tokens.length > 0 && contents !== undefined && !contents.isDestroyed())
+        contents.send(SCREEN_SHARE_END_VIEWS_EVENT, {
+          tokens,
+          // What is left of the one wait: closing the windows above used some of it.
+          before: Date.now() + left(),
+        });
+    }
   });
   // A page that reloads or whose process ends loses its views; one that closes loses everything.
   const watched = new Set<number>();
@@ -276,7 +292,10 @@ export const installScreenShare = Effect.fn("desktop.ipc.installScreenShare")(fu
             event === undefined ? undefined : Electron.webContents.fromId(event.sender.id);
           if (contents === undefined) return "invalid" as const;
           // 1884: Ask Persi captures this screen; another machine's picture stays off it.
-          if (liveControlGate.agentRunning && !screenViewing.holds(contents.id, input.token))
+          if (
+            (liveControlGate.agentRunning || screenViewing.closing) &&
+            !screenViewing.holds(contents.id, input.token)
+          )
             return "busy" as const;
           watch(contents);
           // The receipt kept from the start: replaced by what the page notes as the view goes on.
@@ -350,8 +369,9 @@ export const installScreenShare = Effect.fn("desktop.ipc.installScreenShare")(fu
       handler: (input, event) =>
         event !== undefined && viewerWindows.owns(event.sender.id)
           ? Effect.succeed("invalid" as const)
-          : // 1884: no new viewer window while Ask Persi captures this screen.
-            liveControlGate.agentRunning
+          : // 1884: no new viewer window while Ask Persi captures this screen, or (2034) while
+            // views close so it can start.
+            liveControlGate.agentRunning || screenViewing.closing
             ? Effect.succeed("busy" as const)
             : Effect.promise(() => viewerWindows.open(input.environmentId, input.name)),
     }),

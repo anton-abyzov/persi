@@ -143,7 +143,7 @@ struct LocalSpeechLevels {
 /// NVIDIA Parakeet TDT 0.6b v3 (int8) through sherpa-onnx, inside this process. Audio never
 /// leaves it and nothing is written to disk. One decode runs at a time, on its own queue.
 @available(macOS 14, *)
-final class LocalSpeechBackend: SpeechBackend {
+final class LocalSpeechBackend: LoadedSpeechBackend {
   static let name = "parakeet-v3"
   static let files = ["encoder.int8.onnx", "decoder.int8.onnx", "joiner.int8.onnx", "tokens.txt"]
 
@@ -151,13 +151,27 @@ final class LocalSpeechBackend: SpeechBackend {
 
   let id = LocalSpeechBackend.name
   let directory: String
-  /// Main thread. The model could not load; the caller falls back.
+  /// On a busy Mac a final can wait for the decode before it and take seconds itself: it comes
+  /// late, not never. Each decode gets this long, counted from the end of the one before it.
+  let finalLimit = 7.5
+  /// The slowest load measured, 12.8 s at a load average of 130 on 18 cores, and two slow decodes fit.
+  let finalBound = 20.0
+  #if LIVE_SPEECH_FIXTURE
+  /// The least seconds a decode takes, to stand in for a busy Mac.
+  static var fixtureDelay = 0.0
+  #endif
   var onFailed: (() -> Void)?
-  /// The person is waiting on these words, and "stop" must not queue behind a build: the model's
-  /// own threads are made on this queue and take its priority.
+  /// The person is waiting on these words, and "stop" must not queue behind a build. The decode
+  /// runs at this priority; the extra threads the model makes were measured at the default one.
   fileprivate let work = DispatchQueue(label: "persi.agent.speech.local", qos: .userInteractive)
   private let lock = NSLock()
   private var current = State.idle
+  /// Segments whose audio ended and whose final is still to come.
+  private var owed = 0
+  /// Seconds the last decode took.
+  private var took = 0.0
+  /// When the model finished loading or a decode last returned.
+  private var answered: Double?
   /// Decode queue.
   private var recognizer: OpaquePointer?
   private static let trace = Logger(subsystem: "dev.persi.jarvis", category: "speech")
@@ -176,9 +190,40 @@ final class LocalSpeechBackend: SpeechBackend {
     return current
   }
 
+  /// No partial starts while the model loads or a final waits: the one decode queue is in order, so
+  /// a partial would only delay the final, and a newer utterance's partial would reach the desktop
+  /// first and close the utterance the final belongs to.
+  fileprivate var holdsPartials: Bool {
+    lock.lock()
+    defer { lock.unlock() }
+    return current == .loading || owed > 0
+  }
+
+  /// The Mac is busy and decodes are slow: one started in mid-speech would still run when the
+  /// audio ends, and the final would wait for it. Only the decode at a quiet is worth its time.
+  fileprivate var slow: Bool {
+    lock.lock()
+    defer { lock.unlock() }
+    return took > 1
+  }
+
+  /// A load counts as work all along: words spoken during it are decoded once it ends.
+  var answeredAt: Double? {
+    lock.lock()
+    defer { lock.unlock() }
+    return current == .loading ? ProcessInfo.processInfo.systemUptime : answered
+  }
+
+  fileprivate func owe(_ change: Int) {
+    lock.lock()
+    owed += change
+    lock.unlock()
+  }
+
   private func set(_ state: State) {
     lock.lock()
     current = state
+    if state == .ready { answered = ProcessInfo.processInfo.systemUptime }
     lock.unlock()
   }
 
@@ -195,12 +240,13 @@ final class LocalSpeechBackend: SpeechBackend {
 
   var ready: Bool { state != .failed && Self.installed(directory) }
 
-  /// Main thread. Loads the model ahead of the first words; about a second.
+  /// Main thread. Loads the model ahead of the first words; about a second. Audio that comes
+  /// sooner is kept by its segment and decoded once the model is there.
   func prepare() {
     guard state == .idle else { return }
     guard Self.installed(directory) else {
       set(.failed)
-      onFailed?()
+      DispatchQueue.main.async { self.onFailed?() }
       return
     }
     set(.loading)
@@ -230,9 +276,9 @@ final class LocalSpeechBackend: SpeechBackend {
     config.model_config.tokens = UnsafePointer(strings[3])
     config.model_config.model_type = UnsafePointer(strings[4])
     config.model_config.provider = UnsafePointer(strings[5])
-    // Half the cores, between 2 and 8: measured on an 18-core Mac, 8 threads decode 20 s of
-    // speech in 1.1 s and 4 threads in 1.8 s.
-    config.model_config.num_threads = Int32(max(2, min(8, ProcessInfo.processInfo.activeProcessorCount / 2)))
+    // Measured on a busy 18-core Mac: 4 threads decode a short command as fast as 8 (median 229 and
+    // 289 ms) and leave the rest of the Mac alone.
+    config.model_config.num_threads = Int32(max(2, min(4, ProcessInfo.processInfo.activeProcessorCount / 2)))
     config.decoding_method = UnsafePointer(strings[6])
     recognizer = SherpaOnnxCreateOfflineRecognizer(&config)
     return recognizer != nil
@@ -241,6 +287,21 @@ final class LocalSpeechBackend: SpeechBackend {
   /// Decode queue. Nil when the model is not loaded.
   fileprivate func decode(_ samples: [Float]) -> String? {
     guard let recognizer else { return nil }
+    let began = ProcessInfo.processInfo.systemUptime
+    defer {
+      lock.lock()
+      let now = ProcessInfo.processInfo.systemUptime
+      took = now - began
+      answered = now
+      lock.unlock()
+    }
+    #if LIVE_SPEECH_FIXTURE
+    // Runs before the lines above: a decode the Mac already slowed is not slowed twice.
+    defer {
+      let left = Self.fixtureDelay - (ProcessInfo.processInfo.systemUptime - began)
+      if left > 0 { Thread.sleep(forTimeInterval: left) }
+    }
+    #endif
     guard !samples.isEmpty, let stream = SherpaOnnxCreateOfflineStream(recognizer) else { return "" }
     defer { SherpaOnnxDestroyOfflineStream(stream) }
     samples.withUnsafeBufferPointer {
@@ -267,12 +328,28 @@ final class LocalSpeechBackend: SpeechBackend {
 private final class LocalSpeechSegment: SpeechSegment {
   /// A partial decode this often while audio arrives.
   static let every = 0.3
-  /// Speech this long is committed up to a pause, so no decode grows past a few seconds: the
-  /// caller gives up on a final that takes 2 s.
+  /// Speech this long is committed up to a pause, so no decode grows past a few seconds and the
+  /// final comes soon after the audio ends.
   static let commitAfter = 5 * 16000
   static let commitForce = 9 * 16000
 
   private enum Job { case partial, commit(Int), final }
+
+  /// Set once a segment is closed, so a decode still in the queue costs nothing.
+  private final class Closed {
+    private let lock = NSLock()
+    private var on = false
+    var isSet: Bool {
+      lock.lock()
+      defer { lock.unlock() }
+      return on
+    }
+    func set() {
+      lock.lock()
+      on = true
+      lock.unlock()
+    }
+  }
 
   private let backend: LocalSpeechBackend
   private let queue: DispatchQueue
@@ -285,6 +362,11 @@ private final class LocalSpeechSegment: SpeechSegment {
   private var busy = false
   private var ended = false
   private var done = false
+  private let closed = Closed()
+  /// The samples a commit now running takes away.
+  private var committing = 0
+  /// The audio ended and the backend counts this segment's final as owed.
+  private var owes = false
   /// The newest decode of the uncommitted audio: its text and how many samples it covered.
   private var last: (text: String, count: Int)?
   private var before: String?
@@ -302,7 +384,7 @@ private final class LocalSpeechSegment: SpeechSegment {
   }
 
   deinit {
-    timer?.cancel()
+    close()
   }
 
   func append(_ buffer: AVAudioPCMBuffer) {
@@ -321,38 +403,64 @@ private final class LocalSpeechSegment: SpeechSegment {
     ended = true
     timer?.cancel()
     timer = nil
-    if !busy { finish() }
+    // Also while a decode runs: it can add nothing to one that already heard every sound.
+    if let heard { deliver(heard); return }
+    owes = true
+    backend.owe(1)
+    // Queued now, also behind a running decode of this segment: waiting for that one to return
+    // would let the next utterance's final go first, and the desktop would drop this one.
+    run(.final)
   }
 
-  func cancel() {
+  func cancel() { close() }
+
+  /// Nothing more is reported.
+  private func close() {
     done = true
+    closed.set()
     timer?.cancel()
     timer = nil
+    if owes { backend.owe(-1) }
+    owes = false
   }
 
   private func tick() {
     guard !done, !ended, samples.count > decodedCount else { return }
+    // Long speech still decodes, or it would never be committed.
+    if backend.slow, !levels.tailQuiet(), samples.count < Self.commitAfter { return }
     run(.partial)
   }
 
-  /// The last decode heard every sound of the segment, so its text is the final.
-  private func finish() {
-    if let last, last.count >= min(samples.count, levels.loudEnd + 1600) {
-      deliver(last.text)
-    } else {
-      run(.final)
-    }
+  /// The last decode's text when it heard every sound of the segment and 100 ms after it, so its
+  /// last word is whole and it can be the final. A decode that missed sound is never a final: it
+  /// could read "Stop" for "Stopwatch".
+  private var heard: String? {
+    guard let last, last.count >= min(samples.count, max(levels.loudEnd, levels.voiceEnd) + 1600) else { return nil }
+    return last.text
   }
 
   private func run(_ job: Job) {
-    guard !busy, !done else { return }
-    busy = true
+    guard !done else { return }
     let audio: [Float]
-    if case .commit(let cut) = job { audio = Array(samples[..<cut]) } else { audio = samples }
+    switch job {
+    case .partial:
+      guard !busy, !backend.holdsPartials else { return }
+      audio = samples
+    case .commit(let cut):
+      guard !busy else { return }
+      committing = cut
+      audio = Array(samples[..<cut])
+    case .final:
+      audio = Array(samples[committing...])
+    }
+    busy = true
     let quiet = levels.tailQuiet()
-    backend.work.async { [backend, queue] in
+    backend.work.async { [backend, queue, closed] in
+      guard !closed.isSet else { return }
       let text = backend.decode(audio)
-      queue.async { [weak self] in self?.decoded(job, text, count: audio.count, quiet: quiet) }
+      // Handled before the next decode starts: a final queued behind this one is then skipped when
+      // this one already heard everything. The speech queue never waits for the decode queue.
+      queue.sync { [weak self] in self?.decoded(job, text, count: audio.count, quiet: quiet) }
     }
   }
 
@@ -360,9 +468,7 @@ private final class LocalSpeechSegment: SpeechSegment {
     busy = false
     guard !done else { return }
     guard let text else {
-      done = true
-      timer?.cancel()
-      timer = nil
+      close()
       events.failed(true)
       return
     }
@@ -373,6 +479,7 @@ private final class LocalSpeechSegment: SpeechSegment {
     case .commit(let cut):
       if !text.isEmpty { committed.append(text) }
       samples.removeFirst(cut)
+      committing = 0
       levels.drop(cut)
       last = nil
       before = nil
@@ -386,7 +493,8 @@ private final class LocalSpeechSegment: SpeechSegment {
       if !ended, !shown.isEmpty { events.result(AgentText.line(whole, max: AgentWire.maxText), false) }
     }
     if ended {
-      finish()
+      // The final is already queued; it is skipped when this decode heard everything.
+      if let heard { deliver(heard) }
       return
     }
     if samples.count >= Self.commitAfter,
@@ -398,7 +506,7 @@ private final class LocalSpeechSegment: SpeechSegment {
   }
 
   private func deliver(_ text: String) {
-    done = true
+    close()
     let whole = (committed + [text]).filter { !$0.isEmpty }.joined(separator: " ")
     events.result(AgentText.line(whole, max: AgentWire.maxText), true)
   }

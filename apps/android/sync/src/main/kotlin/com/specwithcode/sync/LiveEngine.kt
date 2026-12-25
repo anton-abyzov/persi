@@ -97,6 +97,9 @@ class LiveEngine(
     internal val refusedHandoffs: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
     internal var isActive = false
     private var started = false
+
+    /** The paired machines could not be read at start: the list shown is not known to be complete. */
+    private var machineListUnreadable = false
     private var lastConnectRefresh = 0L
 
     /** `isLoading` stops waiting for machines that never answer once this passes. */
@@ -185,7 +188,7 @@ class LiveEngine(
         /** [settings] came over the current socket. */
         var settingsLive = false
 
-        /** Bumped each time settings are adopted, so a call answered with older ones is dropped. */
+        /** Bumped each time adopted settings change, so a call answered with older ones is dropped. */
         var settingsGeneration = 0
 
         /** The socket whose config was last read (or failed to read): settings calls wait for it. */
@@ -350,8 +353,10 @@ class LiveEngine(
             connect?.refreshSignedIn()
             val records = runCatching { registry.all() }.getOrElse {
                 syncLog.log(Level.WARNING, "Could not read paired machines: ${it.message}")
+                machineListUnreadable = true
                 emptyList()
             }
+            if (registry.unreadable) machineListUnreadable = true
             // Names and colours saved on the phone are read before any machine connects: its first
             // answer builds on them, as on iPhone. Nothing suspends between adding and seeding.
             val savedNicknames = fleetCache?.let { cache ->
@@ -370,15 +375,24 @@ class LiveEngine(
             runCatching { loadFleetCache() }.onFailure { syncLog.log(Level.WARNING, "Could not read the fleet cache: ${it.message}") }
             // Counted before anything suspends: a [setActive] running while this start reads the
             // device key must not see a refresh that is long overdue and start a second one.
-            if (connect != null) lastConnectRefresh = System.currentTimeMillis()
+            val startedListing = System.currentTimeMillis()
+            if (connect != null) lastConnectRefresh = startedListing
             started = true
             publish()
             if (connect != null) {
                 thisPhoneShortId = loadThisPhoneShortId()
                 publish()
             }
-            if (connect != null) refreshConnect()
+            if (connect != null) listConnect(startedListing, 0L)
         }
+    }
+
+    /**
+     * Lists the Connect computers counted at [stamp]. A list the relay did not give is not counted,
+     * so the next return to the front asks again, as on the iPhone; a later count is left alone.
+     */
+    private suspend fun listConnect(stamp: Long, previous: Long) {
+        if (!refreshConnect() && lastConnectRefresh == stamp) lastConnectRefresh = previous
     }
 
     override fun setActive(active: Boolean) {
@@ -406,11 +420,13 @@ class LiveEngine(
             // Back in front with sockets that stayed open: they may have stalled unnoticed, so
             // the lists and open chats catch up from where they were.
             if (active && wasActive) resyncLive()
-            // Coming back to the foreground also picks up machines added to the Connect account.
+            // Coming back to the foreground also picks up machines added to or dropped from the
+            // Connect account after a minute, and notices at once a session that ended meanwhile.
             val now = System.currentTimeMillis()
-            if (active && started && connect?.isSignedIn() == true && now - lastConnectRefresh > CONNECT_REFRESH_MILLIS) {
+            if (active && started && connect != null && connectForegroundRefreshDue(lastConnectRefresh, now)) {
+                val previous = lastConnectRefresh
                 lastConnectRefresh = now
-                refreshConnect()
+                listConnect(now, previous)
             }
         }
     }
@@ -1199,6 +1215,7 @@ class LiveEngine(
                 threadsByProject = output.threadsByProject,
                 recentThreads = output.recentThreads,
                 isLoading = loading,
+                machineListUnreadable = machineListUnreadable,
                 // A list saved on the phone is not the machine's answer, as [unloadedShells] says.
                 allShellsLoaded = enabled.all { entry -> entry.snapshot != null },
                 unloadedShells = entries.filter { it.snapshot == null }.map { it.environmentId }.toSet(),
@@ -1224,10 +1241,8 @@ class LiveEngine(
     }
 
     companion object {
-        private const val CONNECT_REFRESH_MILLIS = 5 * 60_000L
-
         /** A live thread list is saved on the phone at most this often. */
-        internal const val SHELL_SAVE_INTERVAL_MILLIS = 60_000L
+        internal const val SHELL_SAVE_INTERVAL_MILLIS = 120_000L
 
         /** A machine is asked for its fleet roster at most this often. */
         internal const val FLEET_LINK_INTERVAL_MILLIS = 10 * 60_000L

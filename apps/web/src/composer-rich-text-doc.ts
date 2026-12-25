@@ -574,6 +574,22 @@ export function serializeEditorDoc(doc: ProseMirrorNode): RichDocMap {
   };
 }
 
+const readDocs = new WeakMap<ProseMirrorNode, RichDocMap>();
+
+/**
+ * `serializeEditorDoc`, worked out once per document. A document never changes, and
+ * one keystroke asks for the same one several times (the marker plugin, the typed
+ * text, the report to the composer). The result is shared: never change it.
+ */
+export function readEditorDoc(doc: ProseMirrorNode): RichDocMap {
+  let map = readDocs.get(doc);
+  if (map === undefined) {
+    map = serializeEditorDoc(doc);
+    readDocs.set(doc, map);
+  }
+  return map;
+}
+
 function lastRunEnd(map: RichDocMap, space: "collapsed" | "md"): number {
   const last = map.runs[map.runs.length - 1];
   if (!last) return 0;

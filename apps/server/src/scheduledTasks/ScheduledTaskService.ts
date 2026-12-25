@@ -11,6 +11,7 @@ import { currentTeamRules, teamRulesForThread } from "../teamRules/TeamRules.ts"
 import {
   CommandId,
   MessageId,
+  ORCHESTRATION_V2_WORKSPACE_MISSING_FAILURE_CODE,
   ScheduledTask,
   ScheduledTaskError,
   ScheduledTaskId,
@@ -57,7 +58,15 @@ import { projectKeepsConversationsNarrow } from "../project/assistantNarrowMode.
 import * as ProcessRunner from "../processRunner.ts";
 import { routineTrack } from "./ScheduledTaskRouting.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
-import { checkedPrompt, isModelPinned, runScheduledTaskCheck } from "./ScheduledTaskCheck.ts";
+import * as ServerConfig from "../config.ts";
+import { folderHoldReleaseCommandId } from "../orchestration-v2/RunFailureBreaker.ts";
+import { inspectProjectFolder, resolveRunFolder } from "../project/ProjectRunFolder.ts";
+import {
+  checkedPrompt,
+  isModelPinned,
+  missingFolderReason,
+  runScheduledTaskCheck,
+} from "./ScheduledTaskCheck.ts";
 import { dispatchFailureReason, reasonLine } from "./dispatchFailureReason.ts";
 import { githubGuardSaveProblem, normalizeGithubGuard } from "./githubPullRequestGuard.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
@@ -296,6 +305,10 @@ export const layer = Layer.effect(
     // Optional: without settings a fire whose provider cannot take it waits, never moves.
     const serverSettings = Option.getOrUndefined(
       yield* Effect.serviceOption(ServerSettings.ServerSettingsService),
+    );
+    // Optional: without it only a project's own folder can end a folder hold.
+    const serverConfig = Option.getOrUndefined(
+      yield* Effect.serviceOption(ServerConfig.ServerConfig),
     );
     // assertTaskAdmission reads Persi's switch from here.
     const withAideSetting = <A, E, R>(admission: Effect.Effect<A, E, R>) =>
@@ -851,6 +864,99 @@ export const layer = Layer.effect(
       return { ...task, nextRunAt: next, updatedAt: iso(now) };
     });
 
+    const projectOf = (task: Pick<ScheduledTask, "projectId">) =>
+      projects.get(task.projectId).pipe(
+        Effect.map(Option.getOrUndefined),
+        Effect.orElseSucceed(() => undefined),
+      );
+
+    /**
+     * Why this fire waits for the project's folder, or null. Only a check and a
+     * new worktree need that folder itself; a turn runs without it.
+     */
+    const folderWait = (task: ScheduledTask): Effect.Effect<string | null> => {
+      const strategy = task.workspaceStrategy;
+      const makesWorktree =
+        task.threadId === null &&
+        strategy.type === "worktree" &&
+        strategy.repository === undefined &&
+        strategy.repositories === undefined;
+      const runsCheck = task.check != null && processRunner !== undefined;
+      if (!runsCheck && !makesWorktree) return Effect.succeed(null);
+      return projectOf(task).pipe(
+        Effect.flatMap((project) =>
+          Effect.promise(() =>
+            missingFolderReason(
+              project?.workspaceRoot,
+              runsCheck ? "the check did not run" : "a new worktree could not be made",
+            ),
+          ),
+        ),
+      );
+    };
+
+    /**
+     * Releases the queue of a thread whose last run found no folder, once there
+     * is one to run in. Resume it is not: the breaker still judges what starts,
+     * and the orchestrator refuses it over a Stop or a Resolve hold.
+     */
+    const releaseFolderHold = (task: ScheduledTask): Effect.Effect<void> =>
+      Effect.gen(function* () {
+        if (task.threadId === null || (yield* updateHold.isHeld)) return;
+        const threadId = ThreadId.make(task.threadId);
+        // The latest executed run, as latestExecutedRun picks it.
+        const [failed] = yield* sql<{ run_id: string; worktree_path: string | null }>`
+          SELECT run.run_id, json_extract(t.payload_json, '$.worktreePath') AS worktree_path
+          FROM orchestration_v2_projection_threads t
+          JOIN orchestration_v2_projection_runs run ON run.run_id = (
+            SELECT latest.run_id FROM orchestration_v2_projection_runs latest
+            WHERE latest.thread_id = t.thread_id AND latest.status <> 'queued'
+              AND NOT (latest.status = 'cancelled'
+                AND json_extract(latest.payload_json, '$.startedAt') IS NULL)
+            ORDER BY latest.completed_at IS NULL DESC, latest.completed_at DESC,
+              latest.ordinal DESC
+            LIMIT 1
+          )
+          WHERE t.thread_id = ${threadId} AND run.status = 'failed'
+            AND EXISTS (SELECT 1 FROM orchestration_v2_projection_runs held
+              WHERE held.thread_id = t.thread_id AND held.status = 'queued'
+                AND json_extract(held.payload_json, '$.queueHeld') = 1)
+            AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_runs kept
+              WHERE kept.thread_id = t.thread_id AND kept.status = 'queued'
+                AND json_extract(kept.payload_json, '$.queueHeldForResolution') = 1)
+            AND EXISTS (SELECT 1 FROM orchestration_v2_projection_turn_items item
+              WHERE item.run_id = run.run_id AND item.type = 'error'
+                AND json_extract(item.payload_json, '$.failure.code') =
+                  ${ORCHESTRATION_V2_WORKSPACE_MISSING_FAILURE_CODE})`;
+        if (failed === undefined || (yield* threadHold(task)) !== null) return;
+        const project = yield* projectOf(task);
+        if (project === undefined) return;
+        const usable = yield* Effect.tryPromise(async () => {
+          const folder =
+            failed.worktree_path ??
+            (serverConfig === undefined
+              ? project.workspaceRoot
+              : (
+                  await resolveRunFolder(serverConfig.baseDir, {
+                    id: project.projectId,
+                    workspaceRoot: project.workspaceRoot,
+                  })
+                ).cwd);
+          return folder !== null && (await inspectProjectFolder(folder)).kind === "present";
+        });
+        if (!usable) return;
+        yield* threadManagement.dispatch({
+          type: "queue.resume",
+          commandId: CommandId.make(folderHoldReleaseCommandId(failed.run_id)),
+          threadId,
+        });
+      }).pipe(
+        // Debug: a hold that is not the app's to release answers so on every tick.
+        Effect.catch((cause) =>
+          Effect.logDebug("A routine thread's folder hold stays", { taskId: task.id, cause }),
+        ),
+      );
+
     const runTask = Effect.fn("ScheduledTaskService.runTask")(function* (
       task: ScheduledTask,
       trigger: "scheduled" | "manual" | "webhook",
@@ -999,12 +1105,22 @@ export const layer = Layer.effect(
                   ),
             ),
           );
+        yield* releaseFolderHold(active);
         const blockedThread = yield* dispatchHold(active.threadId);
         if (blockedThread !== null) {
           if (trigger === "scheduled") return active;
           const reason = blockedThread.kind === "rest" ? blockedThread.note : blockedThread.reason;
           if (webhook !== undefined) return yield* new WebhookDeliverySkipped({ reason });
           return yield* taskError(reason, { taskId: active.id });
+        }
+        // Moves on to its next time with the reason, like a run at rest: nothing
+        // ran, so it is neither a failed run nor a counted one.
+        const waitsForFolder = yield* folderWait(active);
+        if (waitsForFolder !== null) {
+          if (trigger === "scheduled") return yield* restRun(active, waitsForFolder, startedAt);
+          if (webhook !== undefined)
+            return yield* new WebhookDeliverySkipped({ reason: waitsForFolder });
+          return yield* taskError(waitsForFolder, { taskId: active.id });
         }
         yield* markRunning(active, startedAtIso);
         yield* Ref.set(admitted, true);
@@ -2076,6 +2192,7 @@ export const layer = Layer.effect(
         }
         // A manual click cannot silently release Stop or reserve a command
         // that cannot start. The dispatch checks again under the thread gate.
+        yield* releaseFolderHold(task);
         if (task.threadId !== null) {
           const reason = yield* routineInFlight(
             task,
@@ -2090,6 +2207,8 @@ export const layer = Layer.effect(
         }
         // Code may not raise the routine's existing thread to Full access (1550 AC-10).
         yield* refuseOwnThreadRaise(task, options?.ranBy, threadManagement);
+        const waitsForFolder = yield* folderWait(task);
+        if (waitsForFolder !== null) return yield* taskError(waitsForFolder, { taskId: task.id });
         // Before the receipt below: nothing is written while an update is in progress.
         yield* refuseWhileUpdating(task.id);
         if (input.commandId !== undefined) {

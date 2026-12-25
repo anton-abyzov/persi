@@ -3,14 +3,23 @@ import {
   squashAtomCommandFailure,
   type AtomCommandResult,
 } from "@specweave-studio/client-runtime/state/runtime";
-import type { EnvironmentId, ThreadId } from "@specweave-studio/contracts";
+import { scopeThreadRef } from "@specweave-studio/client-runtime/environment";
+import {
+  ORCHESTRATION_V2_WORKSPACE_MISSING_FAILURE_CODE,
+  type EnvironmentId,
+  type ThreadId,
+} from "@specweave-studio/contracts";
 import { isWorkspaceMissingFailureCode } from "@specweave-studio/shared/orchestrationV2ThreadError";
 import { useMemo } from "react";
 
-import { threadEnvironment } from "../../state/threads";
+import { newMessageId } from "../../lib/utils";
+import { appAtomRegistry } from "../../rpc/atomRegistry";
+import { useThreadShell } from "../../state/entities";
+import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { vcsEnvironment } from "../../state/vcs";
+import { useAttachProjectFolder } from "../studio/AttachFolderEmptyState";
 import type {
   WorkspaceMissingRecoveryActions,
   WorkspaceRecoveryOutcome,
@@ -39,7 +48,8 @@ function failedOutcome(
  * The recovery actions for a run that failed because the thread's folder is
  * gone. Undefined for any other failure, or when the thread can't be changed
  * from this connection. A repair releases the held queue; the failed message
- * itself never reached a provider, so the user sends it again.
+ * itself never reached a provider, so the user sends it again. In the project's own
+ * folder Try again sends it for them: the app has a folder for it to run in.
  */
 export function useWorkspaceMissingRecovery(input: {
   readonly environmentId: EnvironmentId;
@@ -68,6 +78,9 @@ export function useWorkspaceMissingRecovery(input: {
   const updateMetadata = useOrchestrationCommand(threadEnvironment.updateMetadata, {
     reportFailure: false,
   });
+  const startTurn = useOrchestrationCommand(threadEnvironment.startTurn, {
+    reportFailure: false,
+  });
   const {
     environmentId,
     threadId,
@@ -81,6 +94,18 @@ export function useWorkspaceMissingRecovery(input: {
     resolveThread,
     resumeHeldQueue: resumeQueue,
   } = input;
+  const inProjectFolder =
+    enabled &&
+    worktreePath === null &&
+    failureCode === ORCHESTRATION_V2_WORKSPACE_MISSING_FAILURE_CODE;
+  const threadRef = useMemo(
+    () => (inProjectFolder && threadId !== null ? scopeThreadRef(environmentId, threadId) : null),
+    [inProjectFolder, environmentId, threadId],
+  );
+  const projectId = useThreadShell(threadRef)?.projectId ?? null;
+  const relink = useAttachProjectFolder(
+    projectId === null ? null : { environmentId, id: projectId },
+  );
   return useMemo(() => {
     if (!enabled || threadId === null || failureCode === null) return undefined;
     if (!isWorkspaceMissingFailureCode(failureCode)) return undefined;
@@ -95,12 +120,47 @@ export function useWorkspaceMissingRecovery(input: {
         };
       }
     };
+    const tryAgain = async (): Promise<WorkspaceRecoveryOutcome> => {
+      const projection = appAtomRegistry.get(
+        environmentThreadDetails.threadAtom(scopeThreadRef(environmentId, threadId)),
+      )?.projection;
+      const runId = projection?.turnItems.find((item) => item.id === failureItemId)?.runId;
+      const run = projection?.runs.find((candidate) => candidate.id === runId);
+      const message = projection?.messages.find((candidate) => candidate.id === run?.userMessageId);
+      if (projection === undefined || message === undefined)
+        return resumeHeldQueue(`Queue released. ${SEND_AGAIN}`);
+      // Sent as the person's own message, so the server releases the held queue with it.
+      const result = await startTurn({
+        environmentId,
+        input: {
+          threadId,
+          message: {
+            messageId: newMessageId(),
+            role: "user",
+            text: message.text,
+            attachments: message.attachments,
+            ...(message.context === undefined ? {} : { context: message.context }),
+          },
+          runtimeMode: projection.thread.runtimeMode,
+          interactionMode: projection.thread.interactionMode,
+          dispatchMode: "start",
+        },
+      });
+      return failedOutcome(result) ?? { ok: true, message: "Sent again." };
+    };
     return {
       threadId,
       failureItemId,
       code: failureCode,
       branch,
       projectFolder,
+      ...(inProjectFolder
+        ? {
+            inProjectFolder,
+            onTryAgain: tryAgain,
+            ...(projectFolder !== null && relink !== null ? { onRelink: relink } : {}),
+          }
+        : {}),
       ...(canWriteSourceControl && worktreePath !== null && branch !== null
         ? {
             onRecreate: async () => {
@@ -155,5 +215,8 @@ export function useWorkspaceMissingRecovery(input: {
     restoreWorkspace,
     updateMetadata,
     resumeQueue,
+    inProjectFolder,
+    relink,
+    startTurn,
   ]);
 }

@@ -7,6 +7,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -87,6 +88,7 @@ import com.specwithcode.android.ui.welcome.WelcomeScreen
 import com.specwithcode.sync.ChatTarget
 import com.specwithcode.sync.ProjectRef
 import com.specwithcode.sync.ThreadRef
+import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 
 @Serializable data object WelcomeRoute
@@ -142,8 +144,19 @@ fun AppNavHost(app: AppViewModel, versionName: String, versionCode: Int, onPushP
     NotificationPermissionRequest(enabled = signIn.signedIn && !session.isSample, onResult = onPushPermission)
     val details by app.timelineDetail.state.collectAsStateWithLifecycle()
     val phone by app.phone.collectAsStateWithLifecycle()
-    // The first screen depends on the saved sign-in, read off the main thread: wait for it.
-    if (!signIn.known && !session.isSample) {
+    // The first screen depends on the saved sign-in and the saved pairings, both read off the main
+    // thread after this first composes: wait for them, so a paired phone never shows Welcome first.
+    // Chosen once per session ([AppViewModel.startScreens]). Collected without the lifecycle: the
+    // updates end once Home or Welcome is chosen, and a restart on resume would choose again.
+    val start: Any? = key("start", session) {
+        val screens = remember { app.startScreens(session) }
+        when (screens.updates.collectAsState(screens.first).value) {
+            com.specwithcode.android.app.StartScreen.Home -> HomeRoute
+            com.specwithcode.android.app.StartScreen.Welcome -> WelcomeRoute
+            com.specwithcode.android.app.StartScreen.Waiting -> null
+        }
+    }
+    if (start == null) {
         Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background))
         return
     }
@@ -152,18 +165,49 @@ fun AppNavHost(app: AppViewModel, versionName: String, versionCode: Int, onPushP
         val model = session.model
         val state by model.state.collectAsStateWithLifecycle()
         val nav = rememberNavController()
-        val start: Any = remember { if (AppViewModel.startsAtHome(model.value, session.isSample, signIn.signedIn)) HomeRoute else WelcomeRoute }
         val deepLink by app.pendingDeepLink.collectAsStateWithLifecycle()
         // Landing, the last chat after a cold start, coordinator defaults and Persi's seat.
         val root = com.specwithcode.android.ui.home.rememberRootRouter(session, session.isSample, if (session.isSample) session.samplePreferences else app.phonePreferences)
         val navPlace = com.specwithcode.android.ui.home.rememberNavPlace(nav)
         com.specwithcode.android.ui.home.RootEffects(nav, root, model, state, navPlace, app.composerDrafts, app.sendsInFlight, deepLinkWaiting = deepLink != null)
         val talk = com.specwithcode.android.ui.voice.rememberTalkStarter()
+        // The "Ask a question" shortcut's prompt, open until asked or cancelled.
+        var askingQuestion by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+        val talkHost = com.specwithcode.android.ui.voice.LocalTalk.current
+        if (askingQuestion && talkHost != null) {
+            com.specwithcode.android.ui.voice.AskQuestionDialog(onAsk = talkHost::askQuestion, onDismiss = { askingQuestion = false })
+        }
+        // A Talk link from another app: Talk is ready over whatever screen is open, and only a tap starts it.
+        var talkReady by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+        if (talkReady && talk != null) {
+            com.specwithcode.android.ui.voice.TalkReadyDialog(
+                onTalk = {
+                    talkReady = false
+                    talk(com.specwithcode.android.ui.voice.TalkRequest.Talk)
+                },
+                onDismiss = { talkReady = false },
+            )
+        }
+        // Talk needs a microphone. The launcher's Talk shortcut is fixed in the app, so on a device
+        // without one it stays, and a Talk link says why nothing listens instead of doing nothing.
+        val hasMicrophone = com.specwithcode.android.app.voice.rememberHasMicrophone()
+        // Outlives the link's own effect, which ends as soon as the link is handled.
+        val toasts = androidx.compose.runtime.rememberCoroutineScope()
+        fun talkLink(open: () -> Unit) {
+            val link = com.specwithcode.android.app.voice.MicrophoneFeature.talkLink(talkHost?.needsMicrophone ?: true, hasMicrophone)
+            if (link == com.specwithcode.android.app.voice.MicrophoneFeature.TalkLink.Start) {
+                open()
+            } else {
+                toasts.launch { root.toast.showSnackbar(com.specwithcode.android.app.voice.MicrophoneFeature.MISSING) }
+            }
+        }
         LaunchedEffect(deepLink) {
             when (val link = deepLink) {
-                // Talk runs over whatever screen is open, as the iPhone's link does.
-                DeepLink.Talk -> talk?.invoke(com.specwithcode.android.ui.voice.TalkRequest.Talk)
+                // The launcher shortcut's Talk runs over whatever screen is open.
+                DeepLink.Talk -> if (talk != null) talkLink { talk(com.specwithcode.android.ui.voice.TalkRequest.Talk) }
+                DeepLink.TalkReady -> talkLink { talkReady = true }
                 DeepLink.WhatNeedsMe -> talk?.invoke(com.specwithcode.android.ui.voice.TalkRequest.WhatNeedsMe)
+                DeepLink.AskQuestion -> askingQuestion = true
                 is DeepLink.Pair -> nav.navigate(PairRoute(link = link.link)) { launchSingleTop = true }
                 is DeepLink.Thread -> nav.navigate(ChatRoute("thread", link.environmentId, link.threadId)) { launchSingleTop = true }
                 // A notification about several threads: home, unless still on the welcome screen.
@@ -192,6 +236,13 @@ fun AppNavHost(app: AppViewModel, versionName: String, versionCode: Int, onPushP
         val host = remember(model) { RowActionHost(model.engine, app.viewModelScope) }
         val entry by nav.currentBackStackEntryAsState()
         val destination = entry?.destination
+        // Navigation is for reading: going to another screen puts every software keyboard away, also
+        // one the coordinator in the column holds, as the iPhone's `dismissKeyboards`.
+        val navFocus = androidx.compose.ui.platform.LocalFocusManager.current
+        val navHardwareKeyboard = com.specwithcode.android.ui.chat.hardwareKeyboardAttached()
+        androidx.compose.runtime.LaunchedEffect(entry?.id) {
+            if (com.specwithcode.android.ui.chat.ComposerFocusPolicy.resignsOnNavigation(navHardwareKeyboard)) navFocus.clearFocus()
+        }
         val showsSidebar = destination != null && !destination.hasRoute<WelcomeRoute>() && !destination.hasRoute<PairRoute>() && !destination.hasRoute<DeviceViewerRoute>()
         // A sidebar tap replaces what the detail shows, on top of Home.
         // The sidebar replaces the screen beside it. A new thread's unsent words are kept by
@@ -284,6 +335,45 @@ fun AppNavHost(app: AppViewModel, versionName: String, versionCode: Int, onPushP
             else -> null
         }
         val showsRequests = requestsWaiting.isNotEmpty() && requests.shown(requestIds, state.machines).isNotEmpty()
+        // A removed computer's screens close: its chat, threads, project settings, new thread
+        // or device stream go Home instead of showing what the phone no longer holds.
+        fun machineDataOf(shown: androidx.navigation.NavBackStackEntry?): String? {
+            val place = shown?.destination ?: return null
+            return when {
+                place.hasRoute<ChatRoute>() -> shown.toRoute<ChatRoute>().environmentId
+                place.hasRoute<ProjectThreadsRoute>() -> shown.toRoute<ProjectThreadsRoute>().environmentId
+                place.hasRoute<ProjectSettingsRoute>() -> shown.toRoute<ProjectSettingsRoute>().environmentId
+                place.hasRoute<NewThreadRoute>() -> shown.toRoute<NewThreadRoute>().environmentId
+                place.hasRoute<DeviceViewerRoute>() -> shown.toRoute<DeviceViewerRoute>().machineId
+                else -> null
+            }
+        }
+        val machineData = machineDataOf(entry)
+        // Also a screen that was below Settings when its computer left (sign-out, account
+        // deletion, this phone removed): it closes when Back brings it to the top.
+        val machineIds = state.machines.map { it.id }.toSet()
+        var listedMachines by remember { mutableStateOf(machineIds) }
+        var removedMachines by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(emptyList<String>()) }
+        // The screens below the top when their computer left, by back stack entry: they close
+        // when they come up, also if the same computer was signed back in meanwhile.
+        var closedEntries by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(emptyList<String>()) }
+        // Every screen of a computer that came to the top, newest last, as "entry id <tab> computer":
+        // a screen below the top was on top before, so it is here.
+        var shownEntries by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(emptyList<String>()) }
+        LaunchedEffect(machineIds, entry?.id) {
+            val before = listedMachines
+            listedMachines = machineIds
+            val removed = RemovedMachineScreens.gone(removedMachines.toSet(), before, machineIds)
+            removedMachines = removed.toList()
+            val top = entry?.id
+            if (top != null && machineData != null && shownEntries.none { it.startsWith("$top\t") }) {
+                shownEntries = (shownEntries + "$top\t$machineData").takeLast(SHOWN_ENTRIES_KEPT)
+            }
+            val stack = shownEntries.map { it.substringBefore('\t') to it.substringAfter('\t') }
+            val closed = RemovedMachineScreens.closedEntries(closedEntries.toSet(), stack, removed)
+            closedEntries = closed.toList()
+            if (RemovedMachineScreens.leaves(machineData, removed) || entry?.id in closed) nav.goHome()
+        }
         val banner: (@Composable () -> Unit)? = if (!showsApproval && !showsRequests) null else {
             {
                 androidx.compose.foundation.layout.Column {
@@ -319,6 +409,16 @@ fun AppNavHost(app: AppViewModel, versionName: String, versionCode: Int, onPushP
                         // thread stays. With no thread open the column holds the root chat, so
                         // the pick replaces it, as on the iPhone.
                         links = chatLinks(target, beside = navPlace.current is ChatTarget.Thread),
+                        // The title opens the project's settings, and "Connection options" the machine, as in the main chat.
+                        onOpenProjectSettings = ((target as? ChatTarget.Project)?.project ?: (target as? ChatTarget.Aide)?.project)?.let { project ->
+                            {
+                                val opened = LinkedProjectState.settingsTarget(project, model.engine, state)
+                                nav.navigate(ProjectSettingsRoute(opened.environmentId, opened.projectId))
+                            }
+                        },
+                        onConnectionOptions = { nav.navigate(MachineRoute(target.environmentId)) },
+                        inColumn = true,
+                        threadBeside = navPlace.current is ChatTarget.Thread,
                     )
                 },
             )
@@ -349,6 +449,7 @@ fun AppNavHost(app: AppViewModel, versionName: String, versionCode: Int, onPushP
                 HomeScreen(
                     state = state,
                     isSample = session.isSample,
+                    onDrawerOpenChange = { root.homeDrawerOpen = it },
                     onOpenChat = { nav.navigate(ChatRoute.of(root.opening(it, model.value))) },
                     onNewThread = { nav.navigate(NewThreadRoute(it?.environmentId, it?.projectId)) },
                     onMachines = { nav.navigate(MachinesRoute) },
@@ -482,7 +583,7 @@ fun AppNavHost(app: AppViewModel, versionName: String, versionCode: Int, onPushP
                     if (top?.id == entry.id) below[0] = nav.previousBackStackEntry?.destination?.hasRoute<HomeRoute>() == true
                     val overHome = below[0] == true
                     val isRoot = root.isRootChat(target, overHome)
-                    com.specwithcode.android.ui.home.RootChatFrame(isRoot, state, sidebar, sidebarActions, host, selected = drawerSelected) { onMenu ->
+                    com.specwithcode.android.ui.home.RootChatFrame(isRoot, state, sidebar, sidebarActions, host, selected = drawerSelected, onDrawerOpens = root::dismissFocusRequest) { onMenu ->
                     ChatScreen(
                         onMenu = onMenu,
                         showsBack = !isRoot,
@@ -509,6 +610,7 @@ fun AppNavHost(app: AppViewModel, versionName: String, versionCode: Int, onPushP
                         onOpenCoordinator = { coordinator ->
                             val route = ChatRoute.of(coordinator)
                             if (!nav.popBackStack(route, inclusive = false)) nav.navigate(route)
+                            root.coordinatorLineOpened(coordinator)
                         },
                         onOpenProjectSettings = chatProject?.let { project ->
                             {
@@ -518,6 +620,7 @@ fun AppNavHost(app: AppViewModel, versionName: String, versionCode: Int, onPushP
                         },
                         onConnectionOptions = { nav.navigate(MachineRoute(target.environmentId)) },
                         focusComposer = root.focuses(target),
+                        focusReason = root.focusReason(target) ?: com.specwithcode.android.ui.chat.ComposerFocusReason.NewChat,
                         onComposerFocused = { root.focusTaken(target) },
                         focusIsFresh = { root.focusIsFresh(target) },
                         state = state,
@@ -628,6 +731,9 @@ fun AppNavHost(app: AppViewModel, versionName: String, versionCode: Int, onPushP
         } }
     }
 }
+
+/** The screens of a computer [AppNavHost] remembers having shown, for closing them after it leaves. */
+private const val SHOWN_ENTRIES_KEPT = 64
 
 private fun NavHostController.goHome() {
     navigate(HomeRoute) {

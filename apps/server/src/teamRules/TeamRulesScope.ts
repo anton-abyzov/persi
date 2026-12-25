@@ -79,7 +79,18 @@ const runGit: TeamRulesGitRun = (cwd, args, timeoutMs) =>
     );
   });
 
-const NOT_A_REPOSITORY = /not a git repository|inside a git repository|cannot change to/iu;
+/**
+ * A plain folder. Git names a path after "not a git repository:" only when the folder
+ * points at a repository it cannot find, such as a worktree whose repository went
+ * missing: that folder still holds the repository's files, so its read fails instead.
+ */
+const NOT_A_REPOSITORY = /inside a git repository|not a git repository \(or any/iu;
+/**
+ * A folder that is not there is not "no repository": its remotes cannot be read, so the
+ * last rules read for it stay, and a machine with zones holds it rather than let a
+ * project whose folder went missing run outside them.
+ */
+const FOLDER_MISSING = /cannot change to/iu;
 const REMOTE_URL_LINE = /^remote\.(.+)\.url\s+(.*)$/iu;
 
 /**
@@ -96,6 +107,8 @@ export async function readTeamRulesFolder(
   const config = await git(["config", "--local", "--get-regexp", "^remote\\..*\\.url$"]);
   if (config.code === 1) return { kind: "read", remotes: [], repository: undefined };
   if (config.code !== 0) {
+    if (FOLDER_MISSING.test(config.stderr))
+      return { kind: "failed", reason: "This folder is not there, so its rules could not be read." };
     return NOT_A_REPOSITORY.test(config.stderr)
       ? { kind: "read", remotes: [], repository: undefined }
       : { kind: "failed", reason: "Git could not read this folder." };

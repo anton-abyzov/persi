@@ -231,7 +231,7 @@ export function switchInstrumentation() {
 }
 
 /** Waits until no long task ran in the last `quietMs` (at least `minMs`, at most `maxMs`). */
-async function settle(page, { minMs = 300, quietMs = 250, maxMs = 3_000 } = {}) {
+export async function settle(page, { minMs = 300, quietMs = 250, maxMs = 3_000 } = {}) {
   await page.evaluate(
     async ({ minMs, quietMs, maxMs }) => {
       const started = performance.now();
@@ -247,7 +247,7 @@ async function settle(page, { minMs = 300, quietMs = 250, maxMs = 3_000 } = {}) 
   );
 }
 
-function rowLocator(page, title) {
+export function rowLocator(page, title) {
   return page.locator(".sws-side-row-label").getByText(title, { exact: true }).first();
 }
 

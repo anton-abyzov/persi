@@ -56,11 +56,13 @@ import {
   nativeArtifact,
   type ThreadArtifact,
   type ThreadArtifactKind,
+  type ThreadCreatedFile,
   type ThreadFileArtifact,
   type ThreadRenderArtifact,
   fileArtifact,
 } from "~/threadArtifacts";
 import { fileLinkMetaAtPath, mayBeDirectory, type MarkdownFileLinkMeta } from "~/markdown-links";
+import { sameShallow, useStableValue } from "../useStableValue";
 import { Button } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Tip } from "../studio/shell/Tip";
@@ -219,6 +221,41 @@ function useNativeArtifacts(
   return candidates.length > 0 && resolved?.scope === scope ? resolved.refs : NO_NATIVE_ARTIFACTS;
 }
 
+/** A tool call as the thread state holds it: the same object until the call changes. */
+function keptByItem<T>(read: (item: OrchestrationV2TurnItem) => T) {
+  const known = new WeakMap<OrchestrationV2TurnItem, { readonly value: T }>();
+  return (item: OrchestrationV2TurnItem): T => {
+    let kept = known.get(item);
+    if (kept === undefined) known.set(item, (kept = { value: read(item) }));
+    return kept.value;
+  };
+}
+
+/** The files a finished tool call wrote. */
+const createdFilesOf = keptByItem((item): ReadonlyArray<ThreadCreatedFile> => {
+  if (item.type !== "file_change" || item.status !== "completed") return [];
+  const paths = item.changes?.length
+    ? item.changes.flatMap((change) =>
+        /^(?:delete|remove)/i.test(change.operation) ? [] : [change.path],
+      )
+    : [item.fileName];
+  return paths.map((path) => ({ path, itemId: item.id }));
+});
+
+/** The page a finished tool call published with `html_render`. */
+const publishedPageOf = keptByItem((item): ThreadRenderArtifact | null => {
+  if (item.type !== "dynamic_tool" || item.status !== "completed") return null;
+  const render = htmlRenderFromToolItem(item);
+  if (!render) return null;
+  return {
+    key: `render:${render.attachmentId}`,
+    kind: "html",
+    name: htmlRenderFileName(render.title),
+    attachmentId: render.attachmentId,
+    messageId: item.id,
+  };
+});
+
 /**
  * Everything a thread produced or pointed at: the files, pages, documents and
  * links its replies name, the pages it published with `html_render`, and the
@@ -233,37 +270,20 @@ export function useThreadArtifacts(
   const messages = thread?.projection.messages;
   const turnItems = thread?.projection.turnItems;
   const natives = useNativeArtifacts(threadRef, turnItems);
-  const authored = useMemo(() => {
-    const replies = (messages ?? [])
-      .filter((message) => message.role === "assistant")
-      .map((message) => ({ id: message.id, text: message.text }));
-    const createdFiles = (turnItems ?? []).flatMap((item) =>
-      item.type === "file_change" && item.status === "completed"
-        ? (item.changes?.length
-            ? item.changes.flatMap((change) =>
-                /^(?:delete|remove)/i.test(change.operation) ? [] : [change.path],
-              )
-            : [item.fileName]
-          ).map((path) => ({ path, itemId: item.id }))
-        : [],
-    );
-    const fromText = collectThreadArtifacts(replies, cwd, createdFiles);
-    const renders: ThreadRenderArtifact[] = [];
-    for (const item of turnItems ?? []) {
-      if (item.type !== "dynamic_tool" || item.status !== "completed") continue;
-      const render = htmlRenderFromToolItem(item);
-      if (!render) continue;
-      renders.push({
-        key: `render:${render.attachmentId}`,
-        kind: "html",
-        name: htmlRenderFileName(render.title),
-        attachmentId: render.attachmentId,
-        messageId: item.id,
-      });
-    }
+  const nativePages = useMemo(() => natives.map(nativeArtifact), [natives]);
+  const listed = useMemo(() => {
+    const replies = (messages ?? []).filter((message) => message.role === "assistant");
+    const files = (turnItems ?? []).flatMap((item) => createdFilesOf(item));
+    const renders = (turnItems ?? []).flatMap((item) => publishedPageOf(item) ?? []);
     // Before the replies, so a reply's own mention of the page's URL lists as this entry.
-    return [...renders.reverse(), ...natives.map(nativeArtifact), ...fromText];
-  }, [cwd, messages, natives, turnItems]);
+    return [
+      ...renders.toReversed(),
+      ...nativePages,
+      ...collectThreadArtifacts(replies, cwd, files),
+    ];
+  }, [cwd, messages, nativePages, turnItems]);
+  // Most events of a running thread name nothing new: the same list keeps its checks and rows.
+  const authored = useStableValue(listed, sameShallow);
   return useSettledArtifacts(authored, threadRef, cwd);
 }
 

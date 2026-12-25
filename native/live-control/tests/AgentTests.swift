@@ -114,6 +114,7 @@ struct AgentTests {
       gestures(folder)
       labelsAndChords(folder)
       lostTapReleases()
+      localSpeech()
     }
     print("Agent mode checks passed (\(checks) checks)")
   }
@@ -1280,6 +1281,20 @@ struct AgentTests {
     expect(LiveInput.isTagged(LiveInput.tag(7)) && !LiveInput.isTagged(7), "tag")
   }
 
+  /// Whether dark ink in `rect` on a white patch counts as a change beside a control.
+  static func changedBeside(_ rect: CGRect) -> Bool {
+    let patch = { (ink: CGRect?) -> GuidePatch in
+      let context = CGContext(data: nil, width: 128, height: 128, bitsPerComponent: 8, bytesPerRow: 0,
+                              space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+      context.setFillColor(CGColor(gray: 1, alpha: 1))
+      context.fill(CGRect(x: 0, y: 0, width: 128, height: 128))
+      context.setFillColor(CGColor(gray: 0, alpha: 1))
+      if let ink { context.fill(ink) }
+      return GuidePatch(context.makeImage()!, CGRect(x: 0, y: 0, width: 128, height: 128))!
+    }
+    return patch(rect).changed(from: patch(nil), columns: GuidePatch.besideColumns)
+  }
+
   static func takeover() {
     var guide = GuideClick()
     let row = CGRect(x: 50, y: 100, width: 600, height: 30)
@@ -1524,6 +1539,129 @@ struct AgentTests {
     expect(outer == 1 && inner == 1 && stopping == 1 && flushed == 1 && change == 1, "nothing answers twice")
   }
 
+  /// Approvals and messages in the bar: every point of their buttons takes a click, nothing but a
+  /// physical click answers, the bar keeps off the step, and a project message stays as it is.
+  /// Offscreen: the panel is laid out and never ordered.
+  @MainActor static func barReview() {
+    let companion = LiveCompanion()
+    let limit = String(repeating: "x", count: AgentRules.confirmTextLimit)
+    let step = AgentRules.preview(.typeElement(2, limit), target: (role: "AXTextArea", name: "Body"), app: "Mail")
+    var answers: [String] = []
+    func reaches(_ button: NSView, _ name: String) {
+      let box = button.convert(button.bounds, to: nil).insetBy(dx: 1, dy: 1)
+      for point in [CGPoint(x: box.minX, y: box.minY), CGPoint(x: box.maxX, y: box.minY),
+                    CGPoint(x: box.minX, y: box.maxY), CGPoint(x: box.maxX, y: box.maxY)] {
+        expect(companion.barHit(point) === button, "a click at the corner of \(name) reaches it")
+      }
+    }
+    func nothingAnswers(_ button: LocalButton) {
+      button.performClick(nil)
+      expect(!button.accessibilityPerformPress() && button.keyEquivalent.isEmpty && !button.acceptsFirstResponder,
+             "no accessibility press, key or focus")
+      let now = ProcessInfo.processInfo.systemUptime
+      for key in ["\r", " ", "\u{3}"] {
+        let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: now,
+                                     windowNumber: companion.barWindow.windowNumber, context: nil, characters: key,
+                                     charactersIgnoringModifiers: key, isARepeat: false, keyCode: key == " " ? 49 : 36)!
+        _ = companion.barWindow.performKeyEquivalent(with: event)
+      }
+      let centre = button.convert(CGPoint(x: button.bounds.midX, y: button.bounds.midY), to: nil)
+      for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+        let event = NSEvent.mouseEvent(with: type, location: centre, modifierFlags: [], timestamp: now + 1,
+                                       windowNumber: companion.barWindow.windowNumber, context: nil, eventNumber: 9,
+                                       clickCount: 1, pressure: 1)!
+        if type == .leftMouseDown { button.mouseDown(with: event) } else { button.mouseUp(with: event) }
+      }
+      companion.setPartial("approve send yes", utterance: 1)
+      _ = companion.routeSpeech("approve send yes", utterance: 1, final: true)
+      expect(answers.isEmpty && companion.reviewing, "only a physical click answers")
+    }
+
+    let area = NSScreen.main?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1024, height: 768)
+    // A step under the place where the bar sits: the bar opens clear of it.
+    let bar = companion.barFrame
+    let control = CGRect(x: bar.midX - 60, y: bar.minY - 40, width: 120, height: 60)
+    companion.confirm(text: "Type the reply", note: "Nothing is sent yet.", detail: step, seconds: 30,
+                      near: CGPoint(x: control.midX, y: control.midY), around: control) { answers.append($0) }
+    expect(companion.confirming && !companion.barFrame.intersects(control), "the bar moves off the step")
+    expect(!companion.barWindow.isVisible, "no window is ordered here")
+    if let buttons = companion.reviewButtons {
+      reaches(buttons.action, "Approve")
+      reaches(buttons.cancel, "Cancel")
+      nothingAnswers(buttons.action)
+      let labels = (buttons.action.superview?.subviews ?? []).compactMap { $0 as? NSTextField }
+      expect(labels.contains { $0.stringValue == step
+        && $0.sizeThatFits(CGSize(width: $0.frame.width, height: 10_000)).height <= $0.frame.height + 1 },
+             "the bar grows to show the whole step")
+      let place = buttons.action.convert(buttons.action.bounds, to: nil)
+      companion.setState("waiting", label: "A much longer line than before, to see if the button moves", transcript: nil, recipient: nil)
+      expect(buttons.action.convert(buttons.action.bounds, to: nil) == place, "a new status line never moves Approve")
+      buttons.cancel.performClick(nil)
+    }
+    expect(answers == ["cancel"] && !companion.reviewing, "Cancel answers once")
+
+    // Wherever the step is, on any display, the open bar is beside it.
+    for offset: CGFloat in [-1600, 0, 1512] {
+      let screen = CGRect(x: offset, y: -200, width: 1280, height: 768)
+      for x in stride(from: screen.minX, through: screen.maxX - 160, by: 160) {
+        for y in stride(from: screen.minY, through: screen.maxY - 48, by: 90) {
+          let target = CGRect(x: x, y: y, width: 160, height: 48)
+          let placed = companion.place(on: screen, CGRect(x: screen.midX - 270, y: screen.maxY - 240, width: 540, height: 240),
+                                       clear: [target])
+          expect(screen.contains(placed) && !placed.intersects(target), "the bar never covers the step")
+        }
+      }
+    }
+    expect(area.contains(companion.barFrame), "the bar is back on its display")
+
+    answers = []
+    for editable in [true, false] {
+      companion.handoff(text: "Check the failing test.\nDo not merge.", destination: "Persi \u{00B7} Search",
+                        editable: editable) { answer, _ in answers.append(answer) }
+      expect(companion.handingOff && companion.messageBox?.isEditable == editable,
+             editable ? "a message to the assistant can be edited" : "a project message is read-only")
+      if let buttons = companion.reviewButtons {
+        reaches(buttons.action, "Send")
+        nothingAnswers(buttons.action)
+      }
+      companion.dismissHandoff()
+      expect(answers == ["cancel"], "a dismissed message is not sent")
+      answers = []
+    }
+
+    // The field grows with the draft to four lines and no further; a review keeps the draft.
+    companion.openInput()
+    companion.draft("Open Mail")
+    let one = companion.fieldHeight
+    companion.draft(String(repeating: "Open the release notes and read them. ", count: 3))
+    let some = companion.fieldHeight
+    companion.draft(String(repeating: "Open the release notes and read them. ", count: 40))
+    let most = companion.fieldHeight
+    expect(one > 0 && some > one * 1.5 && most > some && most <= one * 4 + 1, "the field grows to four lines")
+    companion.confirm(text: "Press Send", detail: "Press button", seconds: 5, near: nil) { _ in }
+    expect(companion.fieldHeight == 0 && companion.hasDraft, "a review takes the row and keeps the draft")
+    companion.dismissConfirm()
+    expect(companion.fieldHeight == most, "the draft comes back")
+
+    // The chip shows only what the desktop sent, and a pick only asks the desktop.
+    var picks: [String] = []
+    var settings = 0
+    companion.onChoose = { picks.append("\($0)=\($1)") }
+    companion.onOpenSettings = { settings += 1 }
+    expect(companion.chipMenu().items.isEmpty, "no list, no menu")
+    companion.setOptions(CompanionOptions(model: "Model A", speed: "Faster",
+      models: [CompanionOption(id: "a", label: "Model A", on: true), CompanionOption(id: "vendor:b", label: "Model B", on: false)],
+      speeds: [CompanionOption(id: "faster", label: "Faster", on: true)]))
+    let menu = companion.chipMenu()
+    expect(menu.items.map(\.title) == ["Model", "Model A", "Model B", "Speed", "Faster", "", "Settings\u{2026}"]
+           && menu.items.filter { $0.state == .on }.map(\.title) == ["Model A", "Faster"], "the menu is the desktop's list")
+    menu.performActionForItem(at: 2)
+    menu.performActionForItem(at: 6)
+    expect(picks == ["model=vendor:b"] && settings == 1, "a pick carries the desktop's id")
+    companion.setOptions(CompanionOptions(model: "Model C", speed: nil, models: [], speeds: []))
+    expect(companion.chipMenu().items.map(\.title) == ["Model: Model C", "", "Settings\u{2026}"], "nothing to choose is read-only")
+  }
+
   /// The separate text window lives in this helper's process: looks, the window list under a
   /// point and guide clicks leave it out, it follows the recordings setting, and it never takes
   /// the keyboard. Dragging it is neither a guide hit nor the target.
@@ -1540,6 +1678,7 @@ struct AgentTests {
       let offered = AgentController.helloCapabilities(speech: speech)
       expect(offered.contains("textWindow") && offered.contains("recordable"), "hello offers the text window")
       expect(offered.contains("showInput"), "hello offers Show the bar")
+      expect(offered.contains("inlineReview") && offered.contains("barOptions"), "hello offers the bar's reviews and chip")
       expect(offered.contains("files"), "hello offers opening a file in a code editor")
       expect(offered.allSatisfy { AgentWire.allCapabilities.contains($0) },
              "hello offers only capabilities the contract lists")
@@ -1623,6 +1762,7 @@ struct AgentTests {
     }
     OverlaySharing.set(shown: false)
     textWindow()
+    barReview()
     // The one filter every look and wait uses is built from the rule, and nothing that captures,
     // hit-tests or takes over reads a window's sharing type.
     let sources = "native/live-control/"
@@ -1850,6 +1990,63 @@ struct AgentTests {
     detail.watch(AgentInk.arrow(x1: 308, y1: 208, x2: 100, y2: 100).guideArea)
     detail.add(AgentFrame(image: dark, t: 500, map: tiny), grid: grid(10), admitted: true, epoch: 0)
     expect(detail.change(after: 410, epoch: 0) == .pending, "a change away from the arrow tip is not target evidence")
+    // "+" beside a count: the button stays the same and the digit left of it changes.
+    let plus = CGRect(x: 511, y: 496, width: 26, height: 26)
+    let beside = GuidePatch.beside(plus)
+    expect(beside?.contains(CGRect(x: 488, y: 502, width: 10, height: 14)) == true
+      && beside.map { $0.width <= 128 && $0.height <= 128 && $0.contains(plus) } == true
+      && GuidePatch.beside(CGRect(x: 0, y: 0, width: 600, height: 30)) == nil, "the pixels beside a small control, unscaled")
+    expect(changedBeside(CGRect(x: 40, y: 40, width: 7, height: 10)) && !changedBeside(CGRect(x: 40, y: 40, width: 2, height: 16)),
+           "a digit beside the control is a change and a caret is not")
+    // Beside a control: a change that stays is a sign once nothing larger came, a blinking one never.
+    let spot = CGRect(x: 280, y: 180, width: 60, height: 60)
+    let button = CGRect(x: 281, y: 181, width: 8, height: 8)
+    for (second, expected) in [(lit, FrameStore.Change.atTarget(1100)), (dark, .pending)] {
+      var near = FrameStore()
+      near.add(AgentFrame(image: dark, t: 1000, map: tiny), grid: grid(10), admitted: true, epoch: 0)
+      near.watch(spot, columns: GuidePatch.besideColumns, beside: button)
+      near.add(AgentFrame(image: lit, t: 1100, map: tiny), grid: grid(10), admitted: true, epoch: 0)
+      expect(near.change(after: 1050, epoch: 0, nowMs: 1200) == .pending, "a small change beside a control waits for a larger one")
+      near.add(AgentFrame(image: lit, t: 1450, map: tiny), grid: grid(10), admitted: true, epoch: 0)
+      near.add(AgentFrame(image: second, t: 1600, map: tiny), grid: grid(10), admitted: true, epoch: 0)
+      expect(near.change(after: 1050, epoch: 0, nowMs: 1750) == expected, "a mark beside a control counts only when it stays")
+    }
+    // A press highlight that is gone at once, and a change nobody saw a later picture of.
+    for (after, late) in [([1200.0, 1450, 1600], dark), ([], dark)] {
+      var flash = FrameStore()
+      flash.add(AgentFrame(image: dark, t: 1000, map: tiny), grid: grid(10), admitted: true, epoch: 0)
+      flash.watch(spot, columns: GuidePatch.besideColumns, beside: button)
+      flash.add(AgentFrame(image: lit, t: 1100, map: tiny), grid: grid(10), admitted: true, epoch: 0)
+      for t in after { flash.add(AgentFrame(image: late, t: t, map: tiny), grid: grid(10), admitted: true, epoch: 0) }
+      expect(flash.change(after: 1050, epoch: 0, nowMs: 1800) == .pending, "a flash beside a control proves nothing")
+    }
+    var pressed = FrameStore()
+    pressed.add(AgentFrame(image: dark, t: 1000, map: tiny), grid: grid(10), admitted: true, epoch: 0)
+    pressed.watch(spot, columns: GuidePatch.besideColumns, beside: spot)
+    for t in [1100.0, 1450, 1600] {
+      pressed.add(AgentFrame(image: lit, t: t, map: tiny), grid: grid(10), admitted: true, epoch: 0)
+    }
+    expect(pressed.change(after: 1050, epoch: 0, nowMs: 1800) == .pending, "the control's own look is no sign beside it")
+    expect(["tab", "return", "down"].allSatisfy { AgentRules.movesCell([$0]) } && AgentRules.movesCell(["shift", "tab"])
+      && !AgentRules.movesCell(["cmd", "return"]) && !AgentRules.movesCell(["delete"]), "the keys that choose another cell")
+    expect(AgentRules.systemMessage(bundle: "com.apple.coreservices.uiagent")
+      && !AgentRules.systemMessage(bundle: "com.apple.finder") && !AgentRules.systemMessage(bundle: nil), "a message of macOS itself")
+    expect(LiveElements.windowOnly == ["com.apple.garageband10"], "a window stands in for the focus only where it was measured")
+    // A page's field and its suggestions: 1 page, 2 field, 3 list, 4 suggestion, 5 another field.
+    let above = [2: 1, 3: 1, 4: 3, 5: 1], kinds = [1: "AXWebArea", 2: "AXComboBox", 3: "AXList", 4: "AXStaticText", 5: "AXTextField"]
+    let owner = { (lists: [Int: [Int]], from: Int) in
+      LiveElements.listField(of: from, role: { kinds[$0] }, parent: { above[$0] },
+                             children: { node in above.filter { $0.value == node }.keys.sorted() },
+                             lists: { lists[$0] ?? [] }, same: ==)
+    }
+    expect(owner([2: [3]], 4) == 2 && owner([5: [3]], 4) == 5, "a marked suggestion stands for the field that owns its list")
+    expect(owner([:], 4) == nil && owner([2: [5]], 4) == nil, "a list no field owns changes no focus")
+    expect(LiveElements.takesCells(bundle: "com.apple.Numbers", role: "AXScrollArea")
+      && !LiveElements.takesCells(bundle: "com.apple.Numbers", role: "AXButton")
+      && !LiveElements.takesCells(bundle: "com.apple.finder", role: "AXScrollArea"), "only a sheet's grid takes typed text")
+    expect(LiveInput.unread(("refused", "unknown_target"), attempted: false)
+      && !LiveInput.unread(("refused", "unknown_target"), attempted: true)
+      && !LiveInput.unread(("refused", "unjudged_control"), attempted: false), "only an unread check is tried again")
     detail.watch(nil, localOnly: true)
     detail.add(AgentFrame(image: lit, t: 600, map: tiny), grid: grid(200), admitted: true, epoch: 0)
     expect(detail.change(after: 550, epoch: 0) == .pending, "a global repaint never proves typing")
@@ -2027,6 +2224,48 @@ struct AgentTests {
            "a regular helper inside a protected bundle is never brought forward")
     expect(AgentYieldRules.target(recent: [1, 2], windowOrder: [1, 2, 5], candidates: apps, finder: 9) == 9
       && AgentYieldRules.target(recent: [], windowOrder: [], candidates: apps, finder: nil) == nil, "else Finder")
+    // 2035: Persi fills its own full screen Space, so no other app has a window on screen. The app
+    // used last is on another Space: Finder has no window here either, and every look failed.
+    expect(AgentYieldRules.target(recent: [1, 2, 6, 5, 4, 3], windowOrder: [1], candidates: withQuick, finder: 9,
+                                  elsewhere: [2, 3, 4, 5, 6]) == 4, "else the last used ordinary app on another Space")
+    expect(AgentYieldRules.target(recent: [4, 3], windowOrder: [1, 3], candidates: apps, finder: 9, elsewhere: [4]) == 3,
+           "an app on this Space comes before one on another")
+    expect(AgentYieldRules.target(recent: [4], windowOrder: [1], candidates: apps, finder: 9) == 9
+      && AgentYieldRules.target(recent: [], windowOrder: [1], candidates: apps, finder: 9, elsewhere: [3, 4]) == 9,
+           "no window anywhere, or no known order: Finder")
+    expect(AgentYieldRules.target(recent: [4], windowOrder: [1], candidates: apps, finder: 9, shared: [4],
+                                  elsewhere: [4]) == nil, "with one app shared, never a trip to another Space")
+    expect(AgentYieldRules.target(recent: [4, 3], windowOrder: [1], candidates: apps, finder: 9, elsewhere: [3, 4],
+                                  excluded: [4]) == 3
+      && AgentYieldRules.target(recent: [4, 3], windowOrder: [4, 3], candidates: apps, finder: 9, excluded: [4]) == 3,
+           "a background holder of secure input, or an app whose window did not come, is passed over")
+    expect(AgentYieldRules.target(recent: [4], windowOrder: [1], candidates: apps, finder: 9, elsewhere: [4],
+                                  excluded: [4, 9]) == nil, "Finder is passed over the same way")
+    expect(!AgentYieldRules.substantial(CGSize(width: 64, height: 64))
+      && !AgentYieldRules.substantial(CGSize(width: 500, height: 500))
+      && AgentYieldRules.substantial(CGSize(width: 1116, height: 458)), "placeholder windows are no reason to go there")
+    expect(AgentYieldRules.arrival(alive: true, shownAt: 10, switchedAt: 10.25, now: 10.3, until: 11) == .finish(true)
+      && AgentYieldRules.arrival(alive: true, shownAt: nil, switchedAt: 10.25, now: 10.3, until: 11) == .wait,
+           "macOS says when the Space has arrived; its window must be there too")
+    expect(AgentYieldRules.arrival(alive: true, shownAt: nil, now: 10, until: 11) == .wait
+      && AgentYieldRules.arrival(alive: true, shownAt: 10, now: 10.5, until: 11) == .wait
+      && AgentYieldRules.arrival(alive: true, shownAt: 10.5, now: 11.21, until: 11) == .finish(true)
+      && AgentYieldRules.arrival(alive: true, shownAt: nil, now: 11, until: 11) == .finish(false)
+      && AgentYieldRules.arrival(alive: false, shownAt: 10, now: 12, until: 11) == .finish(false),
+           "the look waits for the Space to stop sliding, never for a window that does not come")
+    func windowless(shared: Bool = false, _ sampled: Int?, _ shows: Bool, _ since: Double?, last: Bool = false) -> Bool {
+      AgentObserveRetry.windowless(shared: shared, sampledWindows: sampled, showsNow: shows, sinceLaunch: since, lastTry: last)
+    }
+    expect(windowless(0, false, nil) && windowless(0, false, 60), "an app with nothing on screen is not missing")
+    expect(!windowless(1, false, 60) && !windowless(0, true, 60) && !windowless(nil, false, 60)
+      && !windowless(1, true, 60, last: true), "a picture that lacks a window of the front app is never used")
+    expect(!windowless(0, false, 1) && windowless(0, false, 1, last: true), "an app still opening gets its tries first")
+    expect(!windowless(shared: true, 0, false, 60, last: true), "never with one app shared")
+    let printed = "ASN:0x0-0x4b04b-\"Google_Chrome\": ASN:0x0-0x2d02d-\"Persi\": ASN:0x0-0x17017-\"Finder\": "
+    expect(AgentAppOrder.serials(printed) == ["ASN:0x0-0x4b04b", "ASN:0x0-0x2d02d", "ASN:0x0-0x17017"]
+      && AgentAppOrder.serials("[ NULL ]").isEmpty, "the system's order is read front to back")
+    expect(AgentAppOrder.pids("  pid = 2152 !cgs type=1\n\"pid\"=710\n pid = 0 \n") == [2152, 710],
+           "process ids are read in order, in either form macOS prints")
     // Review neon-39 finding 6: Stop, a cancel or a takeover during the wait ends it at once; the
     // Launch Services reopen at 300 ms never runs after that.
     expect(AgentYieldRules.step(alive: true, inFront: false, now: 10.3, until: 11.5, terminated: false, reopened: false)
@@ -2041,6 +2280,8 @@ struct AgentTests {
     var recent = AgentRecentApps()
     for pid: pid_t in [3, 4, 3, 7] { recent.activated(pid) }
     expect(recent.pids == [7, 3, 4], "newest first, each once")
+    recent.seed([4, 9, 3, 8])
+    expect(recent.pids == [7, 3, 4, 9, 8], "the order from before the start comes behind what was seen since")
     for pid in 100..<140 { recent.activated(pid_t(pid)) }
     expect(recent.pids.count == 32 && recent.pids.first == 139, "bounded")
     let frame: AgentJSONObject = ["id": 1, "op": "observe", "obs": "o1", "frame": ["jpeg": "AAAA", "width": 1, "height": 1],
@@ -2285,6 +2526,181 @@ struct AgentTests {
       && AgentTyping.overdue(elapsed: loopMs / 1000 + 0.001, plan: plan),
            "the loop stops once the plan's worst case is spent, before the tail")
   }
+
+  /// A model that loads when asked and answers when the test says, in place of the real one.
+  final class FakeModel: LoadedSpeechBackend {
+    final class Segment: SpeechSegment {
+      let queue: DispatchQueue, events: SpeechSegmentEvents, after: Double
+      var onEnded: (() -> Void)?
+      init(_ queue: DispatchQueue, _ events: SpeechSegmentEvents, after: Double) {
+        self.queue = queue
+        self.events = events
+        self.after = after
+      }
+      func append(_ buffer: AVAudioPCMBuffer) {}
+      func endAudio() {
+        onEnded?()
+        if after < 0 { queue.async { [events] in events.failed(false) }; return }
+        queue.asyncAfter(deadline: .now() + after) { [events] in events.result("open notes", true) }
+      }
+      func cancel() {}
+    }
+    let id = "parakeet-v3"
+    var ready = true
+    var finalLimit = 6.0, finalBound = 6.0, after = 2.3
+    var answeredAt: Double?
+    /// Speech queue: the last segment's audio ended.
+    var audioEnded = false
+    /// The load fails while a segment is open, as when a model file is damaged.
+    var failsLoading = false
+    var onFailed: (() -> Void)?
+    var prepared = 0, opened = 0
+    func prepare() { prepared += 1 }
+    func segment(on queue: DispatchQueue, preroll: [AVAudioPCMBuffer], events: SpeechSegmentEvents) -> SpeechSegment? {
+      opened += 1
+      let segment = Segment(queue, events, after: failsLoading ? -1 : after)
+      segment.onEnded = { [weak self] in self?.audioEnded = true }
+      return segment
+    }
+  }
+
+  /// The local model chosen at hello, over the helper's real request path. No microphone: the
+  /// listener takes a generated tone.
+  @MainActor static func localSpeech() {
+    func until(_ what: String, _ seconds: Double = 8, _ condition: () -> Bool) {
+      let end = Date().addingTimeInterval(seconds)
+      while !condition(), Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+      expect(condition(), "timed out waiting: " + what)
+    }
+    let status = LiveAgentSpeech.speechStatus
+    LiveAgentSpeech.speechStatus = { .denied }
+    var pair: [Int32] = [0, 0]
+    expect(socketpair(AF_UNIX, SOCK_STREAM, 0, &pair) == 0, "local speech socket pair")
+    _ = fcntl(pair[1], F_SETFL, O_NONBLOCK)
+    let model = FakeModel()
+    let controller = AgentController(channel: AgentChannel(descriptor: pair[0]))
+    controller.makeLocalSpeech = { _ in model }
+    controller.begin()
+    var text = ""
+    let count = { (word: String) -> Int in
+      var bytes = [UInt8](repeating: 0, count: 65536)
+      while case let read = recv(pair[1], &bytes, bytes.count, 0), read > 0 {
+        text += String(decoding: bytes[..<read], as: UTF8.self)
+      }
+      return text.components(separatedBy: word).count - 1
+    }
+    let hello = #"{"id":1,"op":"hello","version":\#(AgentWire.version),"mode":"guide","speechBackend":"parakeet-v3","speechModel":"/model"}"# + "\n"
+    _ = hello.withCString { Darwin.send(pair[1], $0, strlen($0), 0) }
+    until("hello") { count("\"capabilities\"") == 1 }
+    expect(model.prepared == 0 && LiveAgentSpeech.chosen === model && LiveAgentSpeech.fallback == nil,
+           "hello, all a settings probe sends, never loads the model")
+
+    // A final 2.3 s after the audio ended still counts with the local model, and only with it.
+    expect(AppleSpeechBackend().finalLimit == 2 && LiveAgentSpeech.finalLimit == 6, "only the local model may answer late")
+    let format = AVAudioFormat(standardFormatWithSampleRate: 16000, channels: 1)!
+    LiveAgentSpeech.fixtureAudio = (0..<16).map { index in
+      let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 1024)!
+      buffer.frameLength = 1024
+      for i in 0..<1024 { buffer.floatChannelData![0][i] = index < 7 ? 0 : Float(sin(Double(i) * 0.3)) * 0.3 }
+      return buffer
+    }
+    let listener = LiveAgentSpeech()
+    var finals: [String] = []
+    listener.onFinal = { _, _, words, _ in finals.append(words) }
+    listener.start()
+    expect(model.prepared == 1, "listening loads the model")
+    until("a late final") { !finals.isEmpty }
+    expect(finals == ["open notes"], "a final 2.3 s late is delivered: \(finals)")
+
+    // A final that waits behind other work: the limit counts from the last piece of work, up to the bound.
+    for (after, works, words) in [(1.6, 1, "open notes"), (1.6, 0, ""), (3.5, 9, "")] {
+      let busy = FakeModel()
+      (busy.finalLimit, busy.finalBound, busy.after) = (1, 2.5, after)
+      LiveAgentSpeech.choose(busy)
+      let queued = LiveAgentSpeech()
+      var got: [String] = []
+      queued.onFinal = { _, _, words, _ in got.append(words) }
+      queued.start()
+      until("the audio ends") { queued.queue.sync { busy.audioEnded } }
+      let ended = ProcessInfo.processInfo.systemUptime
+      var worked = 0
+      while got.isEmpty, ProcessInfo.processInfo.systemUptime < ended + 5 {
+        if worked < works, ProcessInfo.processInfo.systemUptime > ended + 0.8 * Double(worked + 1) {
+          queued.queue.sync { busy.answeredAt = ProcessInfo.processInfo.systemUptime }
+          worked += 1
+        }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+      }
+      expect(got == [words], "a final after \(after) s behind \(works) pieces of work: \(got)")
+      queued.stop()
+    }
+    LiveAgentSpeech.choose(model)
+
+    // The load fails after hello: said once, and Apple's recognizer has the next utterance.
+    model.onFailed?()
+    model.onFailed?()
+    listener.chosenFailed()
+    until("Apple's recognizer takes over") { listener.queue.sync { listener.backend === listener.apple } }
+    RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+    expect(count("\"speechFallback\"") == 1 && count("\"model_failed\"") == 1 && LiveAgentSpeech.usesApple,
+           "one fallback event after hello: \(text)")
+    expect(LiveAgentSpeech.finalLimit == 2, "Apple's timing is back with it")
+    listener.stop()
+
+    // The mic is turned off while words are still due, then the model fails: it turns off now, and
+    // Apple's recognizer never opens it again. A click that ends an utterance is dated.
+    for fails in [true, false] {
+      let slow = FakeModel()
+      (slow.finalLimit, slow.finalBound, slow.after) = (4, 5, fails ? 4 : 0.6)
+      LiveAgentSpeech.choose(slow)
+      let closing = LiveAgentSpeech()
+      var drained = 0, said: [String] = [], finished: [Double] = []
+      closing.onDrained = { drained += 1 }
+      closing.onFinal = { _, _, words, _ in said.append(words) }
+      closing.onFinish = { _, at in finished.append(at) }
+      closing.start()
+      until("the first words") { slow.opened == 1 }
+      let asked = ProcessInfo.processInfo.systemUptime
+      closing.finishOpen()
+      closing.queue.sync {}
+      if fails { closing.chosenFailed() }
+      until("the mic turns off") { drained > 0 }
+      let took = ProcessInfo.processInfo.systemUptime - asked
+      RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+      expect(drained == 1 && closing.finishing && (!fails || took < 2), "the mic turns off once, at once after a failure: \(drained), \(took) s")
+      if !fails { expect(said == ["open notes"] && finished.count == 1 && finished[0] >= asked, "finished words are dated: \(said) \(finished)") }
+      closing.stop()
+    }
+
+    // The load fails while a voice check hears its first words: the check goes on listening.
+    let broken = FakeModel()
+    broken.failsLoading = true
+    LiveAgentSpeech.choose(broken)
+    LiveAgentSpeech.speechStatus = { .authorized }
+    let check = AgentVoiceCheck(inline: "silent")
+    var signals: [String] = [], ended = false
+    check.onSignal = { if let signal = $0 as? String { signals.append(signal) } }
+    check.show { ended = true }
+    until("the check hears its first words") { broken.opened == 1 }
+    // Without a recognizer on this Mac the check ends with that reason instead.
+    let recognizer = LiveAgentSpeech.appleReady
+    LiveAgentSpeech.fallBack("model_failed")
+    check.chosenFailed()
+    RunLoop.main.run(until: Date().addingTimeInterval(1.5))
+    expect(ended == !recognizer && !signals.contains("missed"), "a failed model never ends a voice check as missed: \(signals)")
+    check.finish()
+    LiveAgentSpeech.fixtureAudio = nil
+    LiveAgentSpeech.onFallback = nil
+    LiveAgentSpeech.choose(nil)
+    LiveAgentSpeech.speechStatus = status
+    localSpeechController = controller
+
+    expect(AgentRules.overtaken(spokeUntil: 10, typedAt: 11) && !AgentRules.overtaken(spokeUntil: 12, typedAt: 11)
+      && !AgentRules.overtaken(spokeUntil: 10, typedAt: nil) && !AgentRules.overtaken(spokeUntil: nil, typedAt: 11),
+           "late words never replace a request typed after them")
+  }
+  /// Kept: a controller that goes away closes its channel, which ends this process.
+  @MainActor static var localSpeechController: AgentController?
 
   static func speech() {
     // The local model decodes the growing clip. These are decodes measured on generated clips.
@@ -3688,6 +4104,24 @@ struct AgentTests {
     expect(key(["return"], send, false, .unknown) == "stale", "nor does Return")
     expect(key(["space"], send, false, .bound(matches: true)) == nil, "the judged button itself may be pressed")
     expect(key(["cmd", "a"], send, false, .unknown) == "stale", "not even a shortcut")
+    // A long answer types many cells from one picture: its short looks never push that picture out.
+    expect(AgentRules.lookToForget([false] + Array(repeating: true, count: 8)) == nil
+           && AgentRules.lookToForget([false] + Array(repeating: true, count: 9)) == 1
+           && AgentRules.lookToForget(Array(repeating: false, count: 9) + [true]) == 0
+           && AgentRules.lookToForget([]) == nil, "short looks and pictures are forgotten apart, oldest first")
+    // Numbers changes its editor as a cell takes text: a focus nobody could read is read again, and
+    // the last answer stands.
+    expect(AgentRules.focusUnsettled(("stale_target", nil)) && AgentRules.focusUnsettled(("refused", "secure_field")),
+           "a focus that is missing, another or unreadable may still be changing")
+    expect(!AgentRules.focusUnsettled(nil) && !AgentRules.focusUnsettled(("refused", "secure_input"))
+           && !AgentRules.focusUnsettled(("refused", "terminal"))
+           && !AgentRules.focusUnsettled(("refused", "credential_field")), "every other answer is final")
+    for (answers, waits, expected) in [([2, 1, 0, 9], 5, 0), ([2, 1, 0], 1, 1), ([0, 1], 5, 0)] {
+      var at = -1, left = waits
+      let answer = AgentRules.settled(read: { at += 1; return answers[at] }, unsettled: { $0 > 0 },
+                                      wait: { left -= 1; return left >= 0 })
+      expect(answer == expected, "reads until settled or out of time: \(answers), \(waits) waits")
+    }
     let card = AgentFocusFacts(pid: 7, role: "AXTextField", name: "Card number", secure: false, editable: true)
     expect(text(card, .unknown) == "stale", "typing after a click is never bound to whatever has focus now")
     // t93: TextEdit's text area answers AXDescription with kAXErrorFailure. The field is still
@@ -3733,10 +4167,35 @@ struct AgentTests {
            "another app's window or a panel layer never counts")
     expect(LiveElements.pickWindow([AgentWindowRow(id: 46, pid: 7, layer: 0, bounds: chromeAX)], pid: 7, frame: chromeAX,
                                    fullScreen: false) == 46, "an equal frame matches as before")
+    // 2035: two maximized Chrome windows share a frame. Without an id every step on them was refused.
+    let maximized = CGRect(x: 0, y: 45, width: 1512, height: 875)
+    let stacked = [AgentWindowRow(id: 49, pid: 7, layer: 0, bounds: CGRect(x: 1215, y: 80, width: 270, height: 58)),
+                   AgentWindowRow(id: 50, pid: 8, layer: 0, bounds: maximized),
+                   AgentWindowRow(id: 47, pid: 7, layer: 0, bounds: maximized),
+                   AgentWindowRow(id: 48, pid: 7, layer: 0, bounds: maximized)]
+    expect(LiveElements.pickWindow(stacked, pid: 7, frame: maximized, fullScreen: false) == 47,
+           "of two windows with one frame, the front one")
+    expect(LiveElements.pickWindow(stacked, pid: 7, frame: maximized, fullScreen: false, behind: true) == nil
+      && LiveElements.pickWindow(Array(stacked.dropLast()), pid: 7, frame: maximized, fullScreen: false, behind: true) == 47,
+           "a window named by its title is never taken for the one in front of it")
+    // Notes (47) is resized over 48 before it moves right: it keeps the id it was bound to.
+    let left = CGRect(x: 0, y: 40, width: 800, height: 960)
+    let moving = [AgentWindowRow(id: 46, pid: 7, layer: 0, bounds: CGRect(x: 300, y: 200, width: 500, height: 400)),
+                  AgentWindowRow(id: 47, pid: 7, layer: 0, bounds: left), AgentWindowRow(id: 48, pid: 7, layer: 0, bounds: left)]
+    expect(LiveElements.sameFrame(moving, pid: 7, frame: left).map(\.id) == [47, 48]
+      && LiveElements.sameFrame(moving, pid: 8, frame: left).isEmpty
+      && LiveElements.sameFrame(moving, pid: 7, frame: maximized).isEmpty, "a window that covers another keeps its own id")
     // t93: Chromium browsers need AXEnhancedUserInterface to publish the page; Electron is left alone.
     expect(AgentWebAccess.chromium(executable: "Google Chrome", frameworks: ["Google Chrome Framework.framework"])
            && AgentWebAccess.chromium(executable: "Microsoft Edge", frameworks: ["Microsoft Edge Framework.framework"]),
            "a Chromium browser ships its own framework")
+    expect(AgentWebAccess.hostsWeb(schemes: ["viber"], executable: "Viber", frameworks: ["QtWebEngineCore.framework"]),
+           "a Qt app with a web engine may hold a page")
+    expect(AgentWebAccess.hostsWeb(schemes: ["HTTPS"], executable: "firefox", frameworks: [])
+      && AgentWebAccess.hostsWeb(schemes: [], executable: "Code", frameworks: ["Electron Framework.framework"])
+      && AgentWebAccess.hostsWeb(schemes: [], executable: "Spotify", frameworks: ["Chromium Embedded Framework.framework"])
+      && !AgentWebAccess.hostsWeb(schemes: ["garageband"], executable: "GarageBand", frameworks: ["MAAudio.framework"]),
+      "no focus means the window has it only in an app without a web engine")
     expect(!AgentWebAccess.chromium(executable: "Code", frameworks: ["Electron Framework.framework", "Code Helper.app"])
            && !AgentWebAccess.chromium(executable: "Electron", frameworks: ["Electron Framework.framework"])
            && !AgentWebAccess.chromium(executable: "TextEdit", frameworks: []),
@@ -4014,12 +4473,6 @@ struct AgentTests {
     expect(!AgentRules.reviewable(.type(limit + "y")) && !AgentRules.reviewable(.typeElement(2, limit + "y")),
            "longer text is never put on a pill")
     expect(AgentRules.reviewable(.pressElement(1)), "steps without text can be approved")
-    let lines = CompanionConfirm.detailLines(AgentRules.preview(.typeElement(2, limit + ""),
-                                                                target: (role: "AXTextArea", name: "Body"), app: "Mail"))
-    expect(lines >= 2 && lines <= CompanionConfirm.maxDetailLines
-      && lines * CompanionConfirm.charactersPerLine
-      >= AgentRules.preview(.typeElement(2, limit), target: (role: "AXTextArea", name: "Body"), app: "Mail").count,
-      "the pill grows to show the whole step")
     expect(AgentRules.preview(.press(["cmd", "return"]), target: nil, app: "Mail") == "Press cmd+return in Mail",
            "keys")
     expect(AgentRules.preview(.pressElement(1), target: nil, app: "Mail")
@@ -4084,6 +4537,31 @@ struct AgentTests {
     expect(LiveInput.steps([{ .success }, { .failure }], live: { _ in true }) == ("unknown_effect", true),
            "a failed later step is uncertain")
     expect(LiveInput.steps([{ .success }, { .success }], live: { _ in true }) == ("done", true), "both steps")
+    // A press on Create in a cold app: it opens the document and answers seconds later.
+    expect(AgentRules.movesInBlender(["g"], bundle: "org.blenderfoundation.blender", role: "AXWindow")
+      && !AgentRules.movesInBlender(["g"], bundle: "com.apple.Safari", role: "AXWindow")
+      && !AgentRules.movesInBlender(["cmd", "s"], bundle: "org.blenderfoundation.blender", role: "AXWindow"),
+      "only Blender's own keys watch its strip")
+    let strip = AgentRules.moveStrip(CGRect(x: 0, y: 40, width: 1280, height: 740))
+    expect(strip.minY >= 760 && strip.maxY <= 780 && strip.minX == 448, "only the strip itself, never what is drawn above it")
+    var clipboard = [7, 7, 8]
+    expect(LiveInput.sawCopy(from: 7, count: { clipboard.count > 1 ? clipboard.removeFirst() : clipboard[0] }, wait: {}),
+           "a clipboard that changes shortly after Cmd+C shows the copy")
+    var copyWaits = 0
+    expect(!LiveInput.sawCopy(from: 7, count: { 7 }, wait: { copyWaits += 1 }) && copyWaits == 30, "nothing selected copies nothing, and the wait ends")
+    expect(LiveInput.copies(["cmd", "c"]) && !LiveInput.copies(["cmd", "shift", "c"]) && !LiveInput.copies(["cmd", "v"]), "only Cmd+C is a copy")
+    expect(LiveInput.writeSeconds(started: 10, now: 10.5) == 1
+      && LiveInput.writeSeconds(started: 10, now: 10 + LiveInput.actSeconds - 0.5) == 0.5
+      && LiveInput.writeSeconds(started: 10, now: 10 + LiveInput.actSeconds) == nil, "no write lasts past the act's own time")
+    var waits = 0
+    expect(LiveInput.steps([{ .cannotComplete }], live: { _ in true }, handled: { waits += 1; return true }) == ("done", true)
+      && LiveInput.steps([{ .cannotComplete }], live: { _ in true }, handled: { waits += 1; return false }) == ("unknown_effect", true)
+      && waits == 2, "a late answer is waited for, and an app that never answers stays uncertain")
+    expect(LiveInput.steps([{ .failure }], live: { _ in true }, handled: { waits += 1; return true }) == ("unknown_effect", true)
+      && waits == 2, "an error the app gave is never waited away")
+    ran = []
+    let lateFocus = LiveInput.steps([{ .cannotComplete }, { ran.append(2); return .success }], live: { $0 == 0 }, handled: { true })
+    expect(lateFocus == ("stopped", true) && ran.isEmpty, "a late first step is checked again before the next one")
     // Round 2, H1 "secure input between AX steps": the focus setter turns secure input on; the
     // text write never runs, and the act is uncertain because focus already moved.
     var secure = false

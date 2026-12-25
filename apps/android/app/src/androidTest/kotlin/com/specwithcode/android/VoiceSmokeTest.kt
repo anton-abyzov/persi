@@ -55,14 +55,15 @@ class VoiceSmokeTest {
 
     private fun onMain(block: () -> Unit) = InstrumentationRegistry.getInstrumentation().runOnMainSync(block)
 
-    private fun launch(): ActivityScenario<MainActivity> {
+    /** [recorder] is the memo recorder every sheet gets; a new fake per sheet without one. */
+    private fun launch(recorder: VoiceMemoRecorder? = null): ActivityScenario<MainActivity> {
         onMain {
             app.graph.sessions.switchTo(EngineMode.Sample(FixtureScenario.Empty), persist = false)
-            app.graph.memoParts = MemoParts(recorder = { _: Context -> FakeRecorder() }, transcriber = { _: Context -> MemoTranscriber { _, _ -> "Words heard on this phone" } })
+            app.graph.memoParts = MemoParts(recorder = { _: Context -> recorder ?: FakeRecorder() }, transcriber = { _: Context -> MemoTranscriber { _, _ -> "Words heard on this phone" } })
         }
         // The microphone is granted so the fake recorder starts without a system dialog.
         InstrumentationRegistry.getInstrumentation().uiAutomation.grantRuntimePermission(app.packageName, android.Manifest.permission.RECORD_AUDIO)
-        return ActivityScenario.launch(Intent(app, MainActivity::class.java).putExtra(MainActivity.EXTRA_FIXTURE, "default"))
+        return ActivityScenario.launch(Intent(app, MainActivity::class.java).putExtra(MainActivity.EXTRA_FIXTURE, "default").putExtra(MainActivity.EXTRA_HARDWARE_KEYBOARD, "no"))
     }
 
     @After fun restoreParts() = onMain { app.graph.memoParts = MemoParts() }
@@ -150,6 +151,32 @@ class VoiceSmokeTest {
             compose.waitUntil(timeoutMillis = 10_000) {
                 compose.onAllNodes(hasTestTag("composer.input").and(hasText("Words heard on this phone", substring = true))).fetchSemanticsNodes().isNotEmpty()
             }
+        }
+    }
+
+    /** Leaving the app while a voice memo records stops the recorder; the partial memo waits for review, as on the iPhone when its recording stops. */
+    @Test fun aVoiceMemoStopsWhenTheAppLeavesTheFrontAndKeepsWhatWasRecorded() {
+        val recorder = FakeRecorder()
+        launch(recorder).use { scenario ->
+            compose.waitUntilExactlyOneExists(hasTestTag("thread.list"), timeoutMillis = 15_000)
+            compose.onNodeWithTag("thread.list").performScrollToNode(hasTestTag("thread.row.t-release"))
+            compose.onNodeWithTag("thread.row.t-release").performClick()
+            compose.waitUntilExactlyOneExists(hasTestTag("composer.attach"), timeoutMillis = 10_000)
+            compose.onNodeWithTag("composer.attach").performClick()
+            compose.waitUntilExactlyOneExists(hasTestTag("composer.attach.memo"), timeoutMillis = 5_000)
+            compose.onNodeWithTag("composer.attach.memo").performClick()
+            compose.waitUntilExactlyOneExists(hasTestTag("memo.recordVoice"), timeoutMillis = 5_000)
+            compose.onNodeWithTag("memo.recordVoice").performClick()
+            compose.waitUntilExactlyOneExists(hasTestTag("memo.stop"), timeoutMillis = 5_000)
+            check(recorder.running)
+            // Home: the activity stops.
+            scenario.moveToState(androidx.lifecycle.Lifecycle.State.CREATED)
+            check(!recorder.running) { "the recorder still runs with the app in the background" }
+            scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
+            // The partial memo is picked for review: its size and the consent switch.
+            compose.waitUntilExactlyOneExists(hasTestTag("memo.consent"), timeoutMillis = 5_000)
+            compose.onNode(hasText("48 KB")).assertExists()
+            compose.onNodeWithTag("memo.stop").assertDoesNotExist()
         }
     }
 }

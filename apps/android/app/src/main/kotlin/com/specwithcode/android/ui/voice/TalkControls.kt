@@ -1,7 +1,11 @@
 package com.specwithcode.android.ui.voice
 
 import android.Manifest
+import androidx.compose.animation.core.animateFloat
+import android.content.Context
 import android.content.pm.PackageManager
+import android.os.Build
+import androidx.core.content.edit
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -51,7 +55,9 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.specwithcode.android.app.voice.MicrophoneFeature
 import com.specwithcode.android.app.voice.TalkMicrophone
+import com.specwithcode.android.app.voice.rememberHasMicrophone
 import com.specwithcode.android.app.voice.TalkUi
 import com.specwithcode.android.app.voice.VoiceTalkHost
 import com.specwithcode.android.ui.components.Banner
@@ -90,18 +96,30 @@ fun rememberTalkStarter(): ((TalkRequest) -> Unit)? {
     val host = LocalTalk.current ?: return null
     val context = LocalContext.current
     val latest by rememberUpdatedState(host)
-    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) latest.talk() else latest.microphoneDenied()
+    fun microphoneGranted() = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+    // The microphone and, once, the notification that carries Stop; the turn needs only the first.
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { answers ->
+        val microphone = answers[Manifest.permission.RECORD_AUDIO] ?: microphoneGranted()
+        if (microphone || !TalkMicrophone.asksFirst(latest.needsMicrophone, granted = false)) latest.talk() else latest.microphoneDenied()
     }
     return remember(host, permission) {
         { request ->
             when (request) {
                 TalkRequest.WhatNeedsMe -> host.askWhatNeedsMe()
                 TalkRequest.Talk -> {
-                    val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+                    val prefs = context.getSharedPreferences(TALK_PREFS, Context.MODE_PRIVATE)
+                    val asks = TalkMicrophone.permissions(
+                        needsMicrophone = host.needsMicrophone,
+                        microphoneGranted = microphoneGranted(),
+                        notificationsAreAsked = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU,
+                        notificationsGranted = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+                            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED,
+                        notificationsAskedBefore = prefs.getBoolean(NOTIFICATIONS_ASKED, false),
+                    )
                     // A running turn is stopped by the same tap, with or without the microphone.
-                    if (!host.ui.value.isRunning && TalkMicrophone.asksFirst(host.needsMicrophone, granted)) {
-                        permission.launch(Manifest.permission.RECORD_AUDIO)
+                    if (!host.ui.value.isRunning && asks.isNotEmpty()) {
+                        if (Manifest.permission.POST_NOTIFICATIONS in asks) prefs.edit { putBoolean(NOTIFICATIONS_ASKED, true) }
+                        permission.launch(asks.toTypedArray())
                     } else {
                         host.talk()
                     }
@@ -111,17 +129,23 @@ fun rememberTalkStarter(): ((TalkRequest) -> Unit)? {
     }
 }
 
+private const val TALK_PREFS = "talk"
+private const val NOTIFICATIONS_ASKED = "notifications_asked"
+
 /**
  * Talk to Persi by voice, beside Persi's row (1690). The microphone glyph turns to a waveform in
  * the accent colour while a turn runs; its state description is the turn's phase.
  */
 @Composable
 fun PersiTalkButton(tag: String, modifier: Modifier = Modifier) {
+    val host = LocalTalk.current ?: return
     val ui = rememberTalkUi() ?: return
-    if (!ui.available) return
+    val hasMicrophone = rememberHasMicrophone()
+    val canListen = MicrophoneFeature.canListen(host.needsMicrophone, hasMicrophone)
+    if (!MicrophoneFeature.talkShown(ui.available, host.needsMicrophone, hasMicrophone, ui.isRunning)) return
     val start = rememberTalkStarter() ?: return
     IconButton(
-        onClick = { start(TalkRequest.Talk) },
+        onClick = { TalkTaps.talkButton(ui.isRunning, canListen, stop = host::stop) { start(TalkRequest.Talk) } },
         modifier = modifier
             .size(WeaveSize.minTap)
             .semantics {
@@ -130,14 +154,55 @@ fun PersiTalkButton(tag: String, modifier: Modifier = Modifier) {
             }
             .testTag(tag),
     ) {
-        Icon(
-            if (ui.isRunning) TalkIcons.Waveform else TalkIcons.Mic,
-            contentDescription = null,
-            tint = if (ui.isRunning) Weave.colors.iris else Weave.colors.muted,
-            modifier = Modifier.size(20.dp),
-        )
+        if (ui.isRunning) {
+            ListeningWaveform(Weave.colors.iris, animating = ui.animatesWaveform, modifier = Modifier.size(20.dp))
+        } else {
+            Icon(TalkIcons.Mic, contentDescription = null, tint = Weave.colors.muted, modifier = Modifier.size(20.dp))
+        }
     }
 }
+
+/**
+ * The waveform glyph. While [animating] its bars light one after another, as the iPhone's
+ * `.symbolEffect(.variableColor.iterative)`; still with animations off, as Reduce Motion keeps it.
+ * Drawn bar by bar through the colour's alpha, so no layer is composited offscreen.
+ */
+@Composable
+internal fun ListeningWaveform(color: androidx.compose.ui.graphics.Color, animating: Boolean, modifier: Modifier = Modifier) {
+    val still = com.specwithcode.android.ui.chat.animationsOff()
+    val lit = if (animating && !still) {
+        val transition = androidx.compose.animation.core.rememberInfiniteTransition(label = "waveform")
+        val step by transition.animateFloat(
+            initialValue = 0f,
+            targetValue = WAVEFORM_BARS.size.toFloat(),
+            animationSpec = androidx.compose.animation.core.infiniteRepeatable(
+                androidx.compose.animation.core.tween(WAVEFORM_BARS.size * 180, easing = androidx.compose.animation.core.LinearEasing),
+            ),
+            label = "waveformStep",
+        )
+        step.toInt().coerceAtMost(WAVEFORM_BARS.size - 1)
+    } else null
+    androidx.compose.foundation.Canvas(modifier) {
+        val unit = size.minDimension / 24f
+        WAVEFORM_BARS.forEachIndexed { index, (x, top, bottom) ->
+            val alpha = if (lit == null || index == lit) 1f else 0.35f
+            drawRect(
+                color = color.copy(alpha = color.alpha * alpha),
+                topLeft = androidx.compose.ui.geometry.Offset(x * unit, top * unit),
+                size = androidx.compose.ui.geometry.Size(2f * unit, (bottom - top) * unit),
+            )
+        }
+    }
+}
+
+/** The bars of [TalkIcons.Waveform] on its 24-unit grid: left edge, top, bottom. */
+private val WAVEFORM_BARS = listOf(
+    Triple(3f, 10f, 14f),
+    Triple(7f, 6f, 18f),
+    Triple(11f, 2f, 22f),
+    Triple(15f, 6f, 18f),
+    Triple(19f, 10f, 14f),
+)
 
 /**
  * Persi's voice, one tap from Talk (1886 AC-13): shown with GPT-Live chosen and voices listed. It
@@ -147,7 +212,9 @@ fun PersiTalkButton(tag: String, modifier: Modifier = Modifier) {
 fun PersiVoiceMenu(tag: String, modifier: Modifier = Modifier) {
     val host = LocalTalk.current ?: return
     val ui = rememberTalkUi() ?: return
-    if (!ui.available || !ui.showsVoiceMenu) return
+    // The voice is Talk's: no Talk, no menu.
+    // GPT-Live voices need the microphone, so a running typed question does not bring the menu back.
+    if (!MicrophoneFeature.talkShown(ui.available, host.needsMicrophone, rememberHasMicrophone(), isRunning = false) || !ui.showsVoiceMenu) return
     var open by remember { mutableStateOf(false) }
     Box(modifier) {
         IconButton(
@@ -205,18 +272,20 @@ fun PersiVoiceMenu(tag: String, modifier: Modifier = Modifier) {
 }
 
 /**
- * The composer's "Talk live with Persi" in every chat while Persi is on. It stops dictation first;
- * while a turn runs it reads "End live talk" and the same tap rules apply.
+ * The composer's "Talk live with Persi" in every chat while Persi is on. It stops dictation first.
+ * While a turn runs it reads "End live talk" and ends the turn, whatever phase it is in
+ * ([TalkTaps.composer]).
  */
 @Composable
 fun ComposerTalkButton(onBeforeTalk: () -> Unit, modifier: Modifier = Modifier) {
+    val host = LocalTalk.current ?: return
     val ui = rememberTalkUi() ?: return
-    if (!ui.available) return
+    if (!MicrophoneFeature.talkShown(ui.available, host.needsMicrophone, rememberHasMicrophone(), ui.isRunning)) return
     val start = rememberTalkStarter() ?: return
     IconButton(
         onClick = {
             onBeforeTalk()
-            start(TalkRequest.Talk)
+            TalkTaps.composer(ui.isRunning, stop = host::stop) { start(TalkRequest.Talk) }
         },
         modifier = modifier
             .padding(bottom = 4.dp)
@@ -307,7 +376,8 @@ fun LiveTalkPanel(modifier: Modifier = Modifier) {
                 }
             }
             if (live == LivePhase.Speaking) {
-                TextButton(onClick = { host.talk() }, modifier = Modifier.heightIn(min = WeaveSize.minTap).testTag("live.interrupt")) {
+                // Barge-in, and only that: the reply stops and the session keeps listening.
+                TextButton(onClick = { host.interruptReply() }, modifier = Modifier.heightIn(min = WeaveSize.minTap).testTag("live.interrupt")) {
                     Text(TalkLabels.STOP_REPLY)
                 }
             }
@@ -315,6 +385,26 @@ fun LiveTalkPanel(modifier: Modifier = Modifier) {
                 Text(TalkLabels.END, color = Weave.colors.fail)
             }
         }
+    }
+}
+
+/**
+ * What the Talk controls do when tapped. A control that says End or Stop ends the turn through
+ * Stop in every phase; only "Stop reply" in the live panel interrupts and keeps listening.
+ */
+object TalkTaps {
+    /** The composer's control: "End live talk" while a turn runs ends it; otherwise it starts one. */
+    fun composer(isRunning: Boolean, stop: () -> Unit, start: () -> Unit) {
+        if (isRunning) stop() else start()
+    }
+
+    /**
+     * Talk beside Persi's row: a tap follows the turn's own tap rules, except where no turn can
+     * hear (no microphone). There a running turn is a question read aloud, and the tap stops it
+     * rather than end it and open a microphone the device does not have.
+     */
+    fun talkButton(isRunning: Boolean, canListen: Boolean, stop: () -> Unit, start: () -> Unit) {
+        if (isRunning && !canListen) stop() else start()
     }
 }
 

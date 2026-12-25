@@ -2,11 +2,14 @@ import {
   EnvironmentId,
   MessageId,
   type OrchestrationV2ThreadProjection,
+  type OrchestratorMcpListScheduledTasksResult,
   type OrchestrationV2ThreadShell,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
   RunId,
+  ScheduledTaskId,
+  type ScheduledTaskListResult,
   type ServerProvider,
   ThreadId,
   TurnItemId,
@@ -15,6 +18,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import { describe, expect, it } from "vite-plus/test";
 
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
@@ -192,6 +196,27 @@ const catalog: ReadonlyArray<ServerProvider> = catalogShape.map(([id, count]) =>
   skills: [],
 })) as unknown as ReadonlyArray<ServerProvider>;
 
+/** 40 routines with 6,000-character prompts: 240 KB whole, like one busy machine's list. */
+const routines = Array.from({ length: 40 }, (_, index) => ({
+  id: `routine-${index}`,
+  title: `Routine ${index}`,
+  prompt: `${index}:`.padEnd(6_000, "p"),
+  enabled: true,
+  projectId,
+  threadId: null,
+  createdBy: "agent",
+  runtimeMode: "full-access",
+  interactionMode: "default",
+  schedule: { type: "manual" },
+  nextRunAt: null,
+  lastRunStatus: "never",
+})) as unknown as ScheduledTaskListResult["tasks"];
+const otherProjectId = ProjectId.make("project-result-budget-other");
+const allRoutines = [
+  ...routines,
+  { ...routines[0]!, id: "routine-elsewhere", projectId: otherProjectId },
+] as unknown as ScheduledTaskListResult["tasks"];
+
 const layer = OrchestratorMcpService.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
@@ -214,9 +239,13 @@ const layer = OrchestratorMcpService.layer.pipe(
           get: (id) => Effect.succeed({ instanceId: id } as unknown as ProviderAdapterV2Shape),
         }),
       ),
-      Layer.mock(ProjectService.ProjectService)({}),
+      Layer.mock(ProjectService.ProjectService)({
+        getById: () => Effect.succeed(Option.none()),
+      } satisfies Partial<ProjectService.ProjectService["Service"]>),
       Layer.mock(SecretRequests.SecretRequests)({}),
-      Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+      Layer.mock(ScheduledTaskService.ScheduledTaskService)({
+        list: () => Effect.succeed({ tasks: allRoutines }),
+      } satisfies Partial<ScheduledTaskService.ScheduledTaskService["Service"]>),
       NodeCrypto.layer,
     ),
   ),
@@ -369,6 +398,81 @@ describe("MCP result byte budget", () => {
         }
         expect(options).toHaveLength(145);
         expect(options.every((value) => Array.isArray(value) && value.length === 3)).toBe(true);
+      }),
+    ));
+
+  it("list_scheduled_tasks previews prompts for a thread and serves one task whole", () =>
+    run(
+      Effect.gen(function* () {
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        const listed = yield* service.listScheduledTasks(scope, {});
+        expect(bytes(listed)).toBeLessThanOrEqual(BUDGET_BYTES);
+        expect(listed.tasks).toHaveLength(40);
+        expect(listed.total).toBe(40);
+        expect(listed.nextCursor).toBeNull();
+        expect(listed.tasks[0]?.prompt.length).toBeLessThan(400);
+        expect(listed.tasks[0]?.prompt.startsWith("[preview 300/6000] ")).toBe(true);
+        expect(listed.tasks[0]?.promptChars).toBe(6_000);
+
+        const one = yield* service.listScheduledTasks(scope, {
+          scheduledTaskId: listed.tasks[7]!.scheduledTaskId,
+        });
+        expect(one.tasks).toHaveLength(1);
+        expect(one.tasks[0]?.prompt).toHaveLength(6_000);
+        expect(one.tasks[0]?.promptChars).toBeUndefined();
+
+        // Whole prompts page within the budget and reach every routine once.
+        const seen: Array<string> = [];
+        let cursor: number | null = 0;
+        while (cursor !== null) {
+          const page: OrchestratorMcpListScheduledTasksResult = yield* service.listScheduledTasks(
+            scope,
+            { fullPrompts: true, cursor },
+          );
+          expect(bytes(page)).toBeLessThanOrEqual(BUDGET_BYTES);
+          expect(page.tasks.every((task) => task.prompt.length === 6_000)).toBe(true);
+          seen.push(...page.tasks.map((task) => task.scheduledTaskId));
+          cursor = page.nextCursor ?? null;
+        }
+        expect(seen).toEqual(listed.tasks.map((task) => task.scheduledTaskId));
+      }),
+    ));
+
+  it("finds one task by id in another project and refuses its preview as a new prompt", () =>
+    run(
+      Effect.gen(function* () {
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        const elsewhere = yield* service.listScheduledTasks(scope, {
+          scheduledTaskId: ScheduledTaskId.make("routine-elsewhere"),
+        });
+        expect(elsewhere.tasks.map((task) => task.projectId)).toEqual([otherProjectId]);
+        expect(elsewhere.tasks[0]?.prompt).toHaveLength(6_000);
+        // The calling project's own list still leaves it out.
+        const own = yield* service.listScheduledTasks(scope, {});
+        expect(own.tasks.some((task) => task.projectId === otherProjectId)).toBe(false);
+
+        const preview = own.tasks[3]!;
+        const refused = yield* service
+          .updateScheduledTask(scope, {
+            scheduledTaskId: preview.scheduledTaskId,
+            prompt: `${preview.prompt} Also post the result.`,
+          })
+          .pipe(Effect.flip);
+        expect(refused.code).toBe("invalid_request");
+        expect(refused.message).toContain("list_scheduled_tasks {scheduledTaskId}");
+      }),
+    ));
+
+  it("list_scheduled_tasks stays whole and unpaged for a caller that is not a thread", () =>
+    run(
+      Effect.gen(function* () {
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        const client = { ...scope, thread: undefined } as McpInvocationScope;
+        const listed = yield* service.listScheduledTasks(client, {});
+        expect(listed.tasks).toHaveLength(41);
+        expect(listed.tasks.every((task) => task.prompt.length === 6_000)).toBe(true);
+        expect(listed.nextCursor).toBeUndefined();
+        expect(listed.total).toBeUndefined();
       }),
     ));
 });

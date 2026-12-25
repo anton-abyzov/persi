@@ -722,7 +722,9 @@ export const checkAcpRegistryProviderReadiness = Effect.fn(
         }
       : inspected.success,
   });
-  return inspected._tag === "Success" && inspected.success.status === "ready"
+  // Rules that refuse the agent leave nobody to ask, so the check ends here.
+  const refused = teamRulesDriverRefusal(yield* currentTeamRules, "acpRegistry") !== null;
+  return !refused && inspected._tag === "Success" && inspected.success.status === "ready"
     ? {
         ...snapshot,
         message: "Checking ACP authentication, models, and commands in the background...",
@@ -1035,7 +1037,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
             Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
           )
         : Effect.succeed({ environment: processEnvironment, missing: undefined });
-      const enrichProvider = (baseSnapshot: ServerProvider) =>
+      const enrichProvider = ({ probing: _asked, ...baseSnapshot }: ServerProvider) =>
         Effect.all([refreshProviderListedModels, copilotEnvironment]).pipe(
           Effect.flatMap(([listed, { environment, missing }]) =>
             // Never probe as another account: say which one is missing instead.
@@ -1386,7 +1388,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
         orchestrationAdapter,
         textGeneration: makeUnsupportedTextGeneration(),
         acpSessionManagement: {
-          listSessions: ({ cwd, cursor }) =>
+          listSessions: ({ cwd, cursor, untrustedCheckout }) =>
             copilotEnvironment.pipe(
               Effect.flatMap(({ environment, missing }) =>
                 missing !== undefined
@@ -1399,12 +1401,13 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
                         settings: effectiveConfig,
                         cwd,
                         environment,
+                        untrustedCheckout,
                         ...(cursor === undefined ? {} : { cursor }),
                       }),
                     ),
               ),
             ),
-          deleteSession: ({ cwd, sessionId }) =>
+          deleteSession: ({ cwd, sessionId, untrustedCheckout }) =>
             copilotEnvironment.pipe(
               Effect.flatMap(({ environment, missing }) =>
                 missing !== undefined
@@ -1417,21 +1420,23 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
                         settings: effectiveConfig,
                         cwd,
                         environment,
+                        untrustedCheckout,
                         sessionId,
                       }),
                     ),
               ),
             ),
-          listProviders: (cwd) =>
+          listProviders: (cwd, options) =>
             provideAcpManagementServices(
               listAcpRegistryProviders({
                 instanceId,
                 settings: effectiveConfig,
                 cwd,
                 environment: processEnvironment,
+                untrustedCheckout: options?.untrustedCheckout,
               }),
             ),
-          setProvider: ({ cwd, providerId, apiType, baseUrl, headers }) =>
+          setProvider: ({ cwd, providerId, apiType, baseUrl, headers, untrustedCheckout }) =>
             refuseAcpEndpointByTeamRules
               .pipe(
                 Effect.andThen(
@@ -1441,6 +1446,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
                       settings: effectiveConfig,
                       cwd,
                       environment: processEnvironment,
+                      untrustedCheckout,
                       providerId,
                       apiType,
                       baseUrl,
@@ -1450,13 +1456,14 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
                 ),
               )
               .pipe(Effect.tap(() => liveSnapshotSemaphore.withPermit(invalidateEnrichmentCache))),
-          disableProvider: ({ cwd, providerId }) =>
+          disableProvider: ({ cwd, providerId, untrustedCheckout }) =>
             provideAcpManagementServices(
               disableAcpRegistryProvider({
                 instanceId,
                 settings: effectiveConfig,
                 cwd,
                 environment: processEnvironment,
+                untrustedCheckout,
                 providerId,
               }),
             ).pipe(Effect.tap(() => liveSnapshotSemaphore.withPermit(invalidateEnrichmentCache))),

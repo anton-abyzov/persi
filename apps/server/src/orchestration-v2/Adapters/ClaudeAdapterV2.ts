@@ -127,6 +127,7 @@ import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
 import { resolveAttachmentPath } from "../../attachmentStore.ts";
@@ -191,6 +192,7 @@ import { mcpToolPresentation, normalizeMcpText } from "../../provider/McpToolPre
 import {
   withHeadlessBrowserEnvironment,
   withSpecweaveAgentEnvironment,
+  takesRecommendedOptions,
 } from "../../provider/RuntimeInstructions.ts";
 import { withManualWorktreeGuard } from "../../provider/ManualWorktreeGuard.ts";
 import * as McpProviderSession from "../../mcp/McpProviderSession.ts";
@@ -210,6 +212,7 @@ import {
 } from "../ProviderAdapterDriver.ts";
 import { type BackgroundWorkReport, backgroundWorkNotification } from "../Notification.ts";
 import { retryTreeEnd, spawnOwnedProcess } from "../../process/ownedProcessTree.ts";
+import { ProviderProcessSupervisor } from "../../process/ProviderProcessSupervisor.ts";
 import {
   beginStopTeardown,
   holdFailedStopTeardown,
@@ -916,6 +919,23 @@ export const layerQueryRunner: Layer.Layer<
               "Remove --sdk-url from the provider launch arguments to connect Persi tools privately.",
             ),
         });
+        // The same nice value as the other providers' runtimes, and the same sweep of what
+        // the CLI leaves running. Linux then gives the tools the CLI runs (builds, tests)
+        // less CPU than this server when cores run out; macOS gives a nice value little
+        // weight. The reservation lives until the tree is ended; on Windows it does nothing.
+        // A failure here never fails the launch.
+        const supervision = yield* Scope.make();
+        let supervisionClosed = false;
+        // Forked, so the end of the tree (and the folder change waiting on it) never waits
+        // on the supervisor's own sweep of what the CLI left.
+        const closeSupervision = Effect.suspend(() => {
+          supervisionClosed = true;
+          return Scope.close(supervision, Exit.void);
+        }).pipe(Effect.ignore, Effect.forkDetach, Effect.asVoid);
+        const superviseProviderProcess = yield* (yield* ProviderProcessSupervisor).reserve.pipe(
+          Effect.provideService(Scope.Scope, supervision),
+        );
+        const runSupervision = Effect.runForkWith(yield* Effect.context<never>());
         const queryRuntime = yield* Effect.try({
           try: () =>
             query({
@@ -930,19 +950,26 @@ export const layerQueryRunner: Layer.Layer<
                     input.options.env?.[CLAUDE_STUDIO_MCP_AUTHORIZATION_ENV],
                   );
                   owned = spawnOwnedProcess(spawnOptions);
+                  try {
+                    if (!supervisionClosed) {
+                      runSupervision(superviseProviderProcess(owned.child.pid));
+                    }
+                  } catch {
+                    // The CLI runs at normal priority.
+                  }
                   return owned.child;
                 },
               },
             }),
           catch: (cause) => queryRunnerError(cause, "query"),
-        });
+        }).pipe(Effect.tapError(() => closeSupervision));
         // Once the CLI's output ends, what it left running is ended before the stream
         // reports its end, so the run settles only after that; the folder change also
         // waits on it while it runs. When processes survive it, or the process table
         // could not be read, the folder change keeps waiting while it is tried again.
         const endOwnedTree = Effect.suspend(() => {
           const spawned: ReturnType<typeof spawnOwnedProcess> | null = owned;
-          if (spawned === null) return Effect.void;
+          if (spawned === null) return closeSupervision;
           const { tree, child, stderrTail } = spawned;
           const exitedBadly =
             child.exitCode !== null && child.exitCode !== 0 && stderrTail().trim().length > 0;
@@ -1003,6 +1030,7 @@ export const layerQueryRunner: Layer.Layer<
                 );
               }),
             );
+            yield* closeSupervision;
           });
         });
         // prepareTurn may open the process before any active turn exists.
@@ -1266,6 +1294,7 @@ export function makeClaudeQueryOptions(input: {
    */
   readonly sharedSystemPromptCache?: boolean | undefined;
   readonly responseStyle?: ResponseStyle | undefined;
+  readonly fullAccessDecisions?: boolean | undefined;
   readonly subagentPromptFileContents?: string | undefined;
   /** Ask the SDK for a suggested next prompt after each reply. */
   readonly promptSuggestions?: boolean;
@@ -1317,6 +1346,8 @@ export function makeClaudeQueryOptions(input: {
    * hand a later session hooks, commands or tools.
    */
   readonly noShell?: boolean | undefined;
+  /** The project's checkout is untrusted: user settings only, as under `noShell`. */
+  readonly untrustedCheckout?: boolean | undefined;
 }): ClaudeAgentSdkQueryOptions {
   const compiledSelection = compileClaudeModelSelection(
     input.modelSelection,
@@ -1382,6 +1413,7 @@ export function makeClaudeQueryOptions(input: {
     offersUltracode: compiledSelection.offersUltracode,
     agentInstructions: input.agentInstructions,
     responseStyle: input.responseStyle,
+    fullAccessDecisions: input.fullAccessDecisions,
     advisorGuidance: claudeSessionAdvisorGuidance({
       advisorGuidance: input.advisorGuidance,
       hasStudioTools: input.mcpServers !== undefined,
@@ -1405,6 +1437,7 @@ export function makeClaudeQueryOptions(input: {
     input.agentSecretDeny === undefined
       ? mergedWorkflowSettings
       : withClaudeAgentSecretDenySettings(mergedWorkflowSettings, input.agentSecretDeny);
+  const userSettingsOnly = input.noShell === true || input.untrustedCheckout === true;
   const options: ClaudeAgentSdkQueryOptions = {
     model: compiledSelection.apiModelId,
     tools: claudeAgentSdkQueryToolsForSdk(selectedTools),
@@ -1416,8 +1449,8 @@ export function makeClaudeQueryOptions(input: {
     includePartialMessages: true,
     // A predicted next prompt after each reply, nearly free on the parent's cache.
     ...(input.promptSuggestions === true ? { promptSuggestions: true } : {}),
-    settingSources: input.noShell === true ? ["user"] : ["user", "project", "local"],
-    ...(input.noShell === true ? { strictMcpConfig: true } : {}),
+    settingSources: userSettingsOnly ? ["user"] : ["user", "project", "local"],
+    ...(userSettingsOnly ? { strictMcpConfig: true } : {}),
     ...(compiledSelection.effort === undefined
       ? {}
       : {
@@ -2333,6 +2366,8 @@ export function claudeEffectiveQueryPolicyKey(
     readonly agentInstructions?: string | undefined;
     readonly claudeWorkflowMode?: ClaudeWorkflowMode | undefined;
     readonly responseStyle?: ResponseStyle | undefined;
+    /** Part of the system prompt, so a change of access or plan mode reopens the process. */
+    readonly fullAccessDecisions?: boolean | undefined;
     readonly subagentPromptFileContents?: string | undefined;
     /** The git shim is in the process environment, so turning Use worktrees on reopens it. */
     readonly manualWorktreesBlocked?: boolean | string | undefined;
@@ -2350,6 +2385,7 @@ export function claudeEffectiveQueryPolicyKey(
     advisorGuidance: context?.advisorGuidance,
     // Only present when true, so worker keys stay what they were.
     ...(context?.isCoordinator === true ? { isCoordinator: true } : {}),
+    ...(context?.fullAccessDecisions === true ? { fullAccessDecisions: true } : {}),
     manualWorktreesBlocked: context?.manualWorktreesBlocked ?? false,
     claudeWorkflowMode: context?.claudeWorkflowMode ?? "on-request",
     responseStyle: context?.responseStyle ?? "concise",
@@ -8948,6 +8984,7 @@ export function makeClaudeAdapterV2(
               mcpOverrides,
               {
                 ...turnInput.runtimePolicy,
+                fullAccessDecisions: takesRecommendedOptions(turnInput.runtimePolicy),
                 subagentPromptFileContents,
                 advisorGuidance: claudeSessionAdvisorGuidance({
                   advisorGuidance: turnInput.runtimePolicy.advisorGuidance,
@@ -9192,6 +9229,7 @@ export function makeClaudeAdapterV2(
             sharedSystemPromptCache:
               turnInput.appThread.lineage.relationshipToParent === "subagent",
             responseStyle: turnInput.runtimePolicy.responseStyle,
+            fullAccessDecisions: takesRecommendedOptions(turnInput.runtimePolicy),
             subagentPromptFileContents,
             promptSuggestions: yield* (
               adapterOptions.promptSuggestions?.wanted ?? Effect.succeed(false)
@@ -9237,6 +9275,7 @@ export function makeClaudeAdapterV2(
             advisorGuidance: turnInput.runtimePolicy.advisorGuidance,
             promptCacheTtl,
             noShell: turnInput.runtimePolicy.noShell !== undefined,
+            untrustedCheckout: turnInput.runtimePolicy.projectSettingsUntrusted === true,
           });
           const querySession = yield* queryRunner
             .open({

@@ -4,6 +4,7 @@ import {
   isProviderNativeSubagentThread,
   type OrchestrationV2ServerCommand,
   type OrchestrationV2ThreadShell,
+  type ServerSettings as ServerSettingsValue,
 } from "@specweave-studio/contracts";
 import { isPersonalAssistantProject } from "@specweave-studio/shared/personalAssistant";
 import { resolveProjectSettings } from "@specweave-studio/shared/projectSettings";
@@ -225,7 +226,10 @@ const make = Effect.gen(function* () {
       }
       return false;
     });
-  const check = (command: ArchiveCommand) =>
+  const check = (
+    command: ArchiveCommand,
+    { current, drafted }: { readonly current: ServerSettingsValue; readonly drafted: boolean },
+  ) =>
     Effect.gen(function* () {
       const thread = yield* projections.getThreadShell(command.threadId);
       if (
@@ -253,11 +257,7 @@ const make = Effect.gen(function* () {
         )
       )
         return yield* refuse("Project is protected");
-      const preferences = resolveProjectSettings(
-        yield* settings.getSettings,
-        thread.projectId,
-        project.value,
-      ).settings;
+      const preferences = resolveProjectSettings(current, thread.projectId, project.value).settings;
       const now = yield* Clock.currentTimeMillis;
       const overflow = command.inactive.reason === "overflow";
       if (
@@ -346,12 +346,16 @@ const make = Effect.gen(function* () {
         )
       )
         return yield* refuse("A Stop or unanswered request is protected");
-      if (
-        yield* Effect.tryPromise(() =>
-          hasProtectedDraft(config.composerDraftsDir, `thread:${thread.id}`),
-        )
-      )
-        return yield* refuse("Saved draft is protected");
+      if (drafted) return yield* refuse("Saved draft is protected");
+    });
+  // Files are read before the transaction: it holds the lock every read and write in the app
+  // needs. The draft lease keeps the draft as it was read until the archive ends.
+  const readFiles = (command: ArchiveCommand) =>
+    Effect.all({
+      current: settings.getSettings,
+      drafted: Effect.tryPromise(() =>
+        hasProtectedDraft(config.composerDraftsDir, `thread:${command.threadId}`),
+      ),
     });
   return InactiveThreadArchiveGuard.of({
     protect: (command, effect) =>
@@ -362,7 +366,10 @@ const make = Effect.gen(function* () {
             Effect.tryPromise(() =>
               acquireDraftLease(config.composerDraftsDir, `thread:${command.threadId}`),
             ),
-            () => sql.withTransaction(check(command).pipe(Effect.andThen(effect))),
+            () =>
+              Effect.flatMap(readFiles(command), (files) =>
+                sql.withTransaction(check(command, files).pipe(Effect.andThen(effect))),
+              ),
             (release) => Effect.sync(release),
           ),
         )

@@ -16,28 +16,41 @@ import {
   type ProjectId,
   type SourceControlInspectDestinationResult,
 } from "@specweave-studio/contracts";
+import { repositoryPlaceOf } from "@specweave-studio/shared/existingCopy";
 import { ArrowRightIcon } from "lucide-react";
 import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 
 import { newProjectId, randomUUID } from "~/lib/utils";
-import { waitForProject } from "~/state/entities";
+import {
+  readProjects,
+  useEnvironmentShellLive,
+  useProjects,
+  waitForProject,
+} from "~/state/entities";
 import { useEnvironment } from "~/state/environments";
 import { sourceControlEnvironment } from "~/state/sourceControl";
 import { useAtomCommand } from "~/state/use-atom-command";
 import {
+  alternateFolder,
+  clearAddToMachineJob,
   cloneUrlFor,
   cloneUrlsFor,
+  copiesOnMachine,
   defaultDestinationFolder,
   destinationPlan,
   IGNORED_FILES_NOTE,
+  linkSidesProblem,
   writeAddToMachineJob,
+  type AddToMachineJob,
   type CloneProtocol,
+  type DestinationPlan,
 } from "~/studio/addToMachine";
 import {
   addCopySelection,
   cancelCopy,
   isAbort,
   isCopyError,
+  isTransient,
   messageOf,
   notifyAddToMachineJobs,
   offerAndScan,
@@ -67,6 +80,7 @@ import { Radio, RadioGroup } from "../ui/radio-group";
 import { RemoteFolderBrowser } from "../studio/RemoteFolderBrowser";
 import { DestinationReadiness } from "../machineTools/DestinationReadiness";
 import { AddToMachineConsolidate } from "./AddToMachineConsolidate";
+import { AddToMachineCopies } from "./AddToMachineCopies";
 import { useSecretsGate } from "../studio/useSecretsGate";
 
 const INSPECT_DEBOUNCE_MS = 300;
@@ -76,6 +90,8 @@ export interface AddToMachineDialogProps {
   readonly onOpenChange: (open: boolean) => void;
   readonly source: EnvironmentProject;
   readonly destinationEnvironmentId: EnvironmentId;
+  /** "Add as a separate project" was already chosen: opens there, not on the copies. */
+  readonly initialSeparate?: boolean;
   readonly onAdded: (target: {
     readonly environmentId: EnvironmentId;
     readonly projectId: ProjectId;
@@ -91,6 +107,8 @@ interface CloseGuard {
 /**
  * Run on → Add to another machine (AC-03..AC-08): clone the project's repository
  * onto a machine that lacks it, or link and consolidate a checkout already there.
+ * A machine that already has the project is asked to link that copy; another project
+ * there is made only by choosing "Add as a separate project".
  */
 export function AddToMachineDialog(props: AddToMachineDialogProps) {
   const guard = useRef<CloseGuard>({ busy: false, onClose: null });
@@ -155,6 +173,7 @@ export function remoteAccessMessage(machine: string, detail: string | null): str
 function AddToMachineBody({
   source,
   destinationEnvironmentId: destination,
+  initialSeparate = false,
   onAdded,
   setGuard,
   close,
@@ -173,9 +192,6 @@ function AddToMachineBody({
   const capabilities = destinationEnvironment?.serverConfig?.environment.capabilities;
   const connected = destinationEnvironment?.serverConfig != null;
   const checksSupported = capabilities?.cloneDestinationChecks === true;
-  const linkSupported =
-    capabilities?.projectLink === true &&
-    sourceEnvironment?.serverConfig?.environment.capabilities.projectLink === true;
 
   const urls = useMemo(
     () => (source.repositoryIdentity ? cloneUrlsFor(source.repositoryIdentity) : null),
@@ -196,6 +212,56 @@ function AddToMachineBody({
   const [busy, setBusy] = useState(false);
   const [childBusy, setChildBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Chosen by the person: the clone becomes a project of its own and is never linked.
+  const [separate, setSeparate] = useState(initialSeparate);
+  // A clone request with no answer: it may have started, so a retry asks for the same project.
+  const unanswered = useRef<{ readonly projectId: ProjectId; readonly folder: string } | null>(
+    null,
+  );
+
+  const projects = useProjects();
+  const projectsListed = useEnvironmentShellLive(destination);
+  const found = useMemo(
+    () => copiesOnMachine({ source, environmentId: destination, projects }),
+    [source, destination, projects],
+  );
+  // The clone made here joins that list too, so a running or started one keeps its view.
+  const copiesShown =
+    connected && found.kind !== "none" && !separate && !busy && stage.kind === "setup";
+  // Known before anything is made there: an unlinked clone would be listed as a second project.
+  const linkBlocked = linkSidesProblem([
+    { label: destName, capabilities },
+    {
+      label: sourceName,
+      capabilities: sourceEnvironment?.serverConfig?.environment.capabilities,
+    },
+  ]);
+  const linkProblem = linkBlocked && tx(linkBlocked.text, linkBlocked.values);
+  // Null when it cannot be worked out, which is not the same as the repository's root.
+  const place = repositoryPlaceOf(source);
+  const cloneLinkProblem =
+    linkProblem ??
+    (place === ""
+      ? null
+      : place === null
+        ? tx(
+            "Persi cannot tell which folder of its repository this project is, so a copy cannot be linked.",
+          )
+        : tx(
+            "This project is the folder {folder} inside a repository. A clone adds the whole repository, so it cannot be linked.",
+            { folder: place },
+          ));
+  /** A separate project never takes over a checkout that is already there. */
+  const planFor = (result: SourceControlInspectDestinationResult): DestinationPlan => {
+    const next = destinationPlan(result);
+    return separate && next.kind === "consolidate"
+      ? {
+          kind: "refuse",
+          reason: tx("That folder is already a checkout of this repository."),
+          suggestion: alternateFolder(result.path),
+        }
+      : next;
+  };
 
   const checkRemoteAccess = useAtomCommand(sourceControlEnvironment.checkRemoteAccess, {
     reportFailure: false,
@@ -231,7 +297,7 @@ function AddToMachineBody({
 
   const folderPath = folder.trim();
   const inspectionKey = JSON.stringify([folderPath, remoteUrl]);
-  const ready = connected && checksSupported && remoteUrl !== null;
+  const ready = connected && checksSupported && remoteUrl !== null && !copiesShown;
 
   useEffect(() => {
     if (!ready || folderPath === "" || remoteUrl === null) return;
@@ -305,7 +371,7 @@ function AddToMachineBody({
 
   const current = inspection?.key === inspectionKey ? inspection : null;
   const result = current && "result" in current ? current.result : null;
-  const plan = result ? destinationPlan(result) : null;
+  const plan = result ? planFor(result) : null;
   const secretFiles = scan.state === "ready" ? scan.summary.secretFiles : [];
   const extrasBlocked = scan.state === "failed";
   const secretCandidates = receivableSecretFiles(
@@ -361,14 +427,39 @@ function AddToMachineBody({
       }),
     );
     setInspection({ key: inspectionKey, result: inspected });
-    return { remoteUrl, inspected, plan: destinationPlan(inspected) };
+    return { remoteUrl, inspected, plan: planFor(inspected) };
   };
+
+  /** Asked again at click time: another window may have added the project meanwhile. */
+  const copyAppeared = () =>
+    copiesOnMachine({ source, environmentId: destination, projects: readProjects() }).kind !==
+    "none";
 
   const clone = () =>
     run(async () => {
       const checked = await precheck();
       if (!checked || checked.plan.kind !== "clone") return;
-      const projectId = newProjectId();
+      // The copy is shown instead.
+      if (!separate && copyAppeared()) return;
+      const workspaceRoot = checked.inspected.path;
+      const retried = unanswered.current?.folder === workspaceRoot ? unanswered.current : null;
+      const projectId = retried?.projectId ?? newProjectId();
+      const job: AddToMachineJob = {
+        version: 1,
+        source: {
+          environmentId: source.environmentId,
+          projectId: source.id,
+          workspaceRoot: source.workspaceRoot,
+        },
+        destination: { environmentId: destination, projectId, workspaceRoot },
+        copyIgnored: copyIgnored && !extrasBlocked,
+        secrets: extrasBlocked ? [] : secrets,
+        createdAt: new Date().toISOString(),
+        ...(separate ? { link: false as const } : {}),
+      };
+      // Stored before the request: a tab closed before the answer still gets its clone linked.
+      if (!separate || job.copyIgnored || job.secrets.length > 0) writeAddToMachineJob(job);
+      else clearAddToMachineJob(destination, projectId);
       const started = await startProjectClone({
         environmentId: destination,
         input: {
@@ -376,31 +467,32 @@ function AddToMachineBody({
           title: source.title,
           createdAt: new Date().toISOString(),
           remoteUrl: checked.remoteUrl,
-          destinationPath: checked.inspected.path,
+          destinationPath: workspaceRoot,
         },
       });
       if (started._tag === "Failure") {
-        if (!isAtomCommandInterrupted(started))
-          setError(messageOf(squashAtomCommandFailure(started), "The clone could not start."));
+        const cause = squashAtomCommandFailure(started);
+        if (isAtomCommandInterrupted(started) || isTransient(cause)) {
+          unanswered.current = { projectId, folder: workspaceRoot };
+          notifyAddToMachineJobs();
+          setError(
+            separate
+              ? tx("{machine} did not answer. If the clone started, it appears in the sidebar.", {
+                  machine: destName,
+                })
+              : tx(
+                  "{machine} did not answer. If the clone started, Persi links it when {machine} is back.",
+                  { machine: destName },
+                ),
+          );
+          return;
+        }
+        // A refused retry says nothing about the first request, which may have started.
+        if (!retried) clearAddToMachineJob(destination, projectId);
+        setError(messageOf(cause, "The clone could not start."));
         return;
       }
       setStage({ kind: "started" });
-      writeAddToMachineJob({
-        version: 1,
-        source: {
-          environmentId: source.environmentId,
-          projectId: source.id,
-          workspaceRoot: source.workspaceRoot,
-        },
-        destination: {
-          environmentId: destination,
-          projectId,
-          workspaceRoot: checked.inspected.path,
-        },
-        copyIgnored: copyIgnored && !extrasBlocked,
-        secrets: extrasBlocked ? [] : secrets,
-        createdAt: new Date().toISOString(),
-      });
       notifyAddToMachineJobs();
       try {
         await waitForProject(scopeProjectRef(destination, projectId), 10_000);
@@ -414,9 +506,9 @@ function AddToMachineBody({
 
   const consolidate = () =>
     run(async (signal) => {
-      if (scan.state !== "ready" || !offerRef.current) return;
+      if (scan.state !== "ready" || !offerRef.current || cloneLinkProblem !== null) return;
       const checked = await precheck();
-      if (!checked || checked.plan.kind !== "consolidate") return;
+      if (!checked || checked.plan.kind !== "consolidate" || copyAppeared()) return;
       offerRef.current.destinationStarted = true;
       const status = await startCopy(commands, {
         offer: scan.offer,
@@ -459,10 +551,37 @@ function AddToMachineBody({
       />
     );
 
+  if (copiesShown)
+    return (
+      <AddToMachineCopies
+        source={source}
+        sourceName={sourceName}
+        destName={destName}
+        title={title}
+        found={found}
+        linkProblem={linkProblem}
+        onUse={(projectId) => {
+          setGuard({ onClose: () => onAdded({ environmentId: destination, projectId }) });
+          close();
+        }}
+        onSeparate={() => {
+          setError(null);
+          setSeparate(true);
+        }}
+        onCancel={close}
+      />
+    );
+
   const primary =
     plan?.kind === "consolidate" ? (
       <Button
-        disabled={locked || !ready || !linkSupported || scan.state !== "ready"}
+        disabled={
+          locked ||
+          !ready ||
+          !projectsListed ||
+          cloneLinkProblem !== null ||
+          scan.state !== "ready"
+        }
         onClick={() => void consolidate()}
       >
         {tx("Link and consolidate")}
@@ -475,11 +594,14 @@ function AddToMachineBody({
           !ready ||
           plan?.kind !== "clone" ||
           capabilities?.projectCloneTracking !== true ||
+          (!separate && (!projectsListed || cloneLinkProblem !== null)) ||
           scan.state === "scanning"
         }
         onClick={() => void clone()}
       >
-        {renderRich(tx("Clone to {destName}"), { destName: destName })}
+        {separate
+          ? tx("Add as a separate project")
+          : renderRich(tx("Clone to {destName}"), { destName: destName })}
       </Button>
     );
 
@@ -492,7 +614,9 @@ function AddToMachineBody({
         <DialogDescription>
           {renderRich(
             tx(
-              "{destName} gets its own checkout. Preparing it does not start work or move this thread. The coordinator stays on {sourceName}.",
+              separate
+                ? "{destName} gets its own checkout as a separate project. It is not linked to {sourceName}."
+                : "{destName} gets its own checkout. Preparing it does not start work or move this thread. The coordinator stays on {sourceName}.",
             ),
             { destName: destName, sourceName: sourceName },
           )}
@@ -536,7 +660,7 @@ function AddToMachineBody({
               disabled={locked}
               inspectionError={current && "error" in current ? current.error : null}
               plan={plan}
-              linkSupported={linkSupported}
+              canLink={cloneLinkProblem === null}
               copyIgnored={copyIgnored}
               onCopyIgnoredChange={setCopyIgnored}
               scan={scan}
@@ -565,6 +689,17 @@ function AddToMachineBody({
             />
           )}
 
+          {!blocker && !separate && cloneLinkProblem && (
+            <p role="alert" className="text-sm text-destructive-foreground">
+              {cloneLinkProblem}
+            </p>
+          )}
+          {!blocker && !separate && !projectsListed && (
+            <p role="status" className="text-muted-foreground text-xs">
+              {tx("Checking which projects {machine} already has…", { machine: destName })}
+            </p>
+          )}
+
           {!blocker && <DestinationReadiness environmentId={destination} machineName={destName} />}
 
           {stage.kind === "started" && !error && (
@@ -588,9 +723,34 @@ function AddToMachineBody({
       </DialogPanel>
       {stage.kind === "setup" && (
         <DialogFooter variant="bare">
-          <Button variant="outline" disabled={busy} onClick={close}>
-            {tx("Cancel")}
-          </Button>
+          {separate ? (
+            <Button
+              variant="outline"
+              disabled={busy}
+              onClick={() => {
+                setError(null);
+                setSeparate(false);
+              }}
+            >
+              {tx("Back")}
+            </Button>
+          ) : (
+            <Button variant="outline" disabled={busy} onClick={close}>
+              {tx("Cancel")}
+            </Button>
+          )}
+          {!separate && !blocker && cloneLinkProblem && (
+            <Button
+              variant="outline"
+              disabled={busy}
+              onClick={() => {
+                setError(null);
+                setSeparate(true);
+              }}
+            >
+              {tx("Add as a separate project")}
+            </Button>
+          )}
           {primary}
         </DialogFooter>
       )}
@@ -646,7 +806,8 @@ function SetupFields(props: {
   readonly disabled: boolean;
   readonly inspectionError: string | null;
   readonly plan: ReturnType<typeof destinationPlan> | null;
-  readonly linkSupported: boolean;
+  /** False when the reason is shown below the fields. */
+  readonly canLink: boolean;
   readonly copyIgnored: boolean;
   readonly onCopyIgnoredChange: (on: boolean) => void;
   readonly scan: Scan;
@@ -746,9 +907,9 @@ function SetupFields(props: {
         )}
         {plan?.kind === "consolidate" && (
           <p className="text-muted-foreground text-xs" data-slot="add-consolidate">
-            {props.linkSupported
+            {props.canLink
               ? `That folder is already a checkout of this repository. Link and consolidate brings your changes from ${props.sourceName} into it, shows you a preview first, and can be undone.`
-              : `That folder is already a checkout of this repository, but linking needs a newer Persi on both machines.`}
+              : `That folder is already a checkout of this repository.`}
           </p>
         )}
       </div>

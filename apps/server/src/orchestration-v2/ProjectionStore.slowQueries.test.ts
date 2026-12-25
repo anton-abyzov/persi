@@ -18,6 +18,7 @@ import * as Tracer from "effect/Tracer";
 import Migration0074 from "../persistence/Migrations/074_ShellReadIndexes.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { selectBackgroundBusyThreads } from "../serviceUpdate/ServiceUpdateBackgroundWork.ts";
+import { UNFINISHED_RUNS_SQL } from "../serviceUpdate/ServiceUpdatePreparation.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import {
   PREVIOUS_ACTIVE_LOCATION_FILTER,
@@ -739,7 +740,24 @@ it.effect(
       );
       assert.lengthOf(resultPages, Math.ceil(sizes.threads / 128));
       assert.include(resultPages[0]!, "child.deleted_at IS NULL");
+      // The next three repeat for as long as the app is open: none may read every
+      // thread, or the rows of finished runs.
+      const [liveRuns] = yield* capture(store.getRecoveryThreadIds("live-runs"));
+      const [limitRecovery] = yield* capture(
+        store.getLimitRecoveryCandidates({
+          now: yield* DateTime.now,
+          autoResume: true,
+          snooze: true,
+        }),
+      );
+      const unfinishedRuns = `SELECT run_id FROM orchestration_v2_projection_runs WHERE ${UNFINISHED_RUNS_SQL}`;
       const checkRecovery = Effect.gen(function* () {
+        assert.include(
+          yield* plan(liveRuns!),
+          "orchestration_v2_projection_runs_recovery_idx (status=?)",
+        );
+        assert.match(yield* plan(limitRecovery!), /^SEARCH t USING INDEX \S+ \(thread_id=\?\)$/m);
+        assert.notMatch(yield* plan(unfinishedRuns), /^SCAN orchestration_v2_projection_runs$/m);
         const runtimePlan = yield* plan(runtime!);
         assert.include(runtimePlan, "orchestration_v2_projection_runs_recovery_idx");
         assert.notMatch(runtimePlan, /^SCAN orchestration_v2_projection_runs$/m);

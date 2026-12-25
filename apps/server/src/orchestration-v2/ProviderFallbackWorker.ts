@@ -2747,14 +2747,15 @@ export const makeSweep = Effect.gen(function* () {
           localStep,
           windowKey: usageWindowKey(provider, at, model),
           // A thread on a track asks a machine only once that track is out here (1390).
-          track: limitHandoffTrackState({
-            thread: current,
-            rule,
-            providers: own,
-            nowMs: at,
-            limited: limitedNow,
-            heldSources: heldNow,
-          }),
+          track: () =>
+            limitHandoffTrackState({
+              thread: current,
+              rule,
+              providers: own,
+              nowMs: at,
+              limited: limitedNow,
+              heldSources: heldNow,
+            }),
         });
       };
       // A parked chain moves to no other machine by itself either: its card's

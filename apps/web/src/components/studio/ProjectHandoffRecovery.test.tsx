@@ -3,7 +3,10 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 import { ProjectHandoffRecovery } from "./ProjectHandoffRecovery";
-import { machineHandoffStorageKey } from "../../studio/machineHandoffPending";
+import {
+  machineHandoffStorageKey,
+  storePendingMachineHandoff,
+} from "../../studio/machineHandoffPending";
 
 const state = vi.hoisted(() => ({
   prepare: vi.fn(),
@@ -120,6 +123,14 @@ it("keeps an unavailable source discoverable using the original pointer and does
   expect(state.prepare).not.toHaveBeenCalled();
   expect(state.receive).not.toHaveBeenCalled();
   expect(localStorage.getItem(key)).not.toBeNull();
+});
+
+it("goes when the handoff dialog drops its pointer, with nothing else to render it", async () => {
+  localStorage.setItem(key, JSON.stringify({ operationId, targetKey: "m1:original-anchor" }));
+  await render([]);
+  expect(finishButton()).toBeDefined();
+  await act(async () => storePendingMachineHandoff(key, null));
+  expect(finishButton()).toBeUndefined();
 });
 
 it("retries the same published operation after an ambiguous launch, then acknowledges its receipt without launching again", async () => {

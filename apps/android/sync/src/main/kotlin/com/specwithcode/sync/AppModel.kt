@@ -27,6 +27,11 @@ data class AppState(
     val recentThreads: List<ThreadSummary> = emptyList(),
     /** True until every enabled machine has answered once (or failed). */
     val isLoading: Boolean = true,
+    /**
+     * The machines saved on this phone could not be read when the app opened, so [machines] may
+     * miss some: none is known to be gone until the next launch reads them.
+     */
+    val machineListUnreadable: Boolean = false,
     /** False while a paired machine's projects and threads have not arrived yet. */
     val allShellsLoaded: Boolean = true,
     /**
@@ -47,6 +52,12 @@ data class AppState(
     /** Each known machine's colour by environment id: the one picked for it, else its default. */
     val machineColors: Map<String, com.specwithcode.wire.MachineColor> = emptyMap(),
 ) {
+    /**
+     * The machines on this phone once their list has loaded and could be read, else null: drafts
+     * of machines not in it go, all of them when it is empty.
+     */
+    val pairedMachineIds: Set<String>? get() = if (isLoading || machineListUnreadable) null else machines.map { it.id }.toSet()
+
     /** The devices [thread] has open on its machine. */
     fun deviceSessions(thread: ThreadRef): List<DeviceSessionSummary> =
         devices[thread.environmentId]?.sessions(thread.threadId) ?: emptyList()
@@ -177,6 +188,17 @@ class AppModel(val engine: AppEngine) {
     /** The session already made for a target, open or not; null when no screen asked for one yet. */
     fun cachedSession(target: ChatTarget): ChatSession? = sessions[target]
 
+    /**
+     * A computer was removed from this phone (Remove, sign-out, this phone removed from the
+     * account): every chat of it, open or only kept, forgets what it showed, and a screen still
+     * holding one sees that the computer is no longer paired. The next visit starts from nothing.
+     */
+    fun forgetMachineSessions(environmentId: String) {
+        for (target in sessions.keys.filter { it.environmentId == environmentId }) {
+            sessions.remove(target)?.update { ChatSession.forgotten() }
+        }
+    }
+
     /** The shared session for a target; screens call [openSession] when they appear. */
     fun session(target: ChatTarget): ChatSession = sessions.getOrPut(target) {
         val state = value
@@ -253,6 +275,12 @@ data class ChatState(
     val machineLastSeenAt: java.time.Instant? = null,
     /** A thread chat's project title. */
     val projectTitle: String? = null,
+    /**
+     * Messages sent from this phone that the machine has echoed: this phone's message id to the
+     * machine's id for the same message (a coordinator send gets a new one there). A voice turn
+     * finds its own row with it.
+     */
+    val sentEchoes: Map<String, String> = emptyMap(),
 ) {
     /** The machine is offline and not still on its first attempt. */
     val showsMachineOffline: Boolean get() = !machineOnline && !machineSettling
@@ -294,6 +322,16 @@ class ChatSession(val id: ChatTarget, title: String, subtitle: String, machineLa
     val sendBlockedReason: String? get() = value.sendBlockedReason
 
     companion object {
+        /** What a chat of a removed computer shows: nothing of its transcript, title or draft state, only why. */
+        fun forgotten(): ChatState = ChatState(
+            title = "",
+            subtitle = "",
+            machineLabel = "",
+            machineOnline = false,
+            isLoaded = true,
+            loadError = SyncError.UnknownMachine.message,
+        )
+
         /** The line under a thread's title. A chat with Persi stays on the machine it was started on, so it names that machine. */
         fun threadSubtitle(projectTitle: String, machine: String, isPersonal: Boolean): String =
             if (isPersonal && machine.isNotEmpty()) "$projectTitle · $machine" else projectTitle

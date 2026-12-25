@@ -135,10 +135,14 @@ export function DraftMachinePicker(props: Props) {
   const { scratchWorkspaceRootFor, openScratchProject } = useScratchProject();
   const [open, setOpen] = useState(false);
   const [choosingEnvironmentId, setChoosingEnvironmentId] = useState<EnvironmentId | null>(null);
-  const [view, setView] = useState<"machines" | "add" | "other" | "rename">("machines");
+  const [view, setView] = useState<"machines" | "add" | "copies" | "other" | "rename">("machines");
+  // The machine whose several copies are listed, for the person to pick the one to link.
+  const [copiesOn, setCopiesOn] = useState<EnvironmentId | null>(null);
   const [addTarget, setAddTarget] = useState<{
     readonly source: EnvironmentProject;
     readonly environmentId: EnvironmentId;
+    /** Chosen beside the copies there: the dialog does not ask again. */
+    readonly separate: boolean;
   } | null>(null);
   // No Git remote: the folder copy review instead of a clone with nothing to clone from.
   const [copyTarget, setCopyTarget] = useState<{
@@ -401,6 +405,7 @@ export function DraftMachinePicker(props: Props) {
 
   function closeMenuFor(action: () => void) {
     setOpen(false);
+    setChoosingEnvironmentId(null);
     setView("machines");
     action();
   }
@@ -610,6 +615,87 @@ export function DraftMachinePicker(props: Props) {
     );
   }
 
+  /** Puts the project on a machine as another copy: a clone, or a folder copy with no remote. */
+  function addThere(project: EnvironmentProject, environmentId: EnvironmentId, separate: boolean) {
+    if (addToMachineRoute(project) === "copy")
+      setCopyTarget((previous) => ({
+        source: project,
+        environmentId,
+        seq: (previous?.seq ?? 0) + 1,
+      }));
+    else setAddTarget({ source: project, environmentId, separate });
+  }
+
+  /** An unlinked copy, by title and folder; choosing it opens the link dialog on it. */
+  function linkCopyRow(project: EnvironmentProject, copy: EnvironmentProject) {
+    return (
+      <MenuItem
+        key={`link:${copy.id}`}
+        closeOnClick={false}
+        disabled={pending || locked}
+        onClick={() =>
+          closeMenuFor(() =>
+            setLinkTarget({
+              project,
+              candidate: { environmentId: copy.environmentId, projectId: copy.id },
+            }),
+          )
+        }
+      >
+        <Link2Icon aria-hidden />
+        <span className="min-w-0 flex-1">
+          <span className="block truncate">{copy.title}</span>
+          <span
+            className="block truncate text-xs text-muted-foreground"
+            title={copy.workspaceRoot ?? undefined}
+          >
+            {copy.workspaceRoot}
+          </span>
+        </span>
+        <span className="shrink-0 text-xs text-muted-foreground">{tx("Link")}</span>
+      </MenuItem>
+    );
+  }
+
+  /** Several copies there: the person picks which to link. Another one is its own choice. */
+  function copiesView(
+    project: EnvironmentProject,
+    { environmentId, candidates }: RunOnMachineGroups["addable"][number],
+  ) {
+    const name = nameOf(environmentId, environmentById.get(environmentId)?.label);
+    return (
+      <>
+        <MenuGroup>
+          <MenuItem
+            closeOnClick={false}
+            onClick={() => {
+              setCopiesOn(null);
+              setView("add");
+            }}
+          >
+            <ArrowLeftIcon aria-hidden /> {tx("Machines")}
+          </MenuItem>
+          <MenuGroupLabel>
+            {tx("{there} has this project in {n} folders. Pick one.", {
+              there: name,
+              n: String(candidates.length),
+            })}
+          </MenuGroupLabel>
+          {candidates.map((copy) => linkCopyRow(project, copy))}
+        </MenuGroup>
+        <MenuSeparator />
+        <MenuItem
+          closeOnClick={false}
+          disabled={pending || locked}
+          onClick={() => closeMenuFor(() => addThere(project, environmentId, true))}
+        >
+          <PlusIcon aria-hidden />
+          {tx("Add as a separate project")}
+        </MenuItem>
+      </>
+    );
+  }
+
   function addView(project: EnvironmentProject, addable: RunOnMachineGroups["addable"]) {
     return (
       <MenuGroup>
@@ -617,7 +703,7 @@ export function DraftMachinePicker(props: Props) {
         <MenuGroupLabel>
           {renderRich(tx("Add {title} to"), { title: project.title })}
         </MenuGroupLabel>
-        {addable.flatMap(({ environmentId, copy }) => {
+        {addable.flatMap(({ environmentId, copy, candidates }) => {
           const environment = environmentById.get(environmentId);
           if (!environment) return [];
           return [
@@ -626,23 +712,25 @@ export function DraftMachinePicker(props: Props) {
               // AC-02: the path can be long, so "Link" sits apart and never truncates.
               usableText: copy
                 ? `Has a copy at ${copy.workspaceRoot}`
-                : ADD_ROUTE_TEXT[addToMachineRoute(project)],
-              usableAction: copy ? "Link" : undefined,
-              onChoose: () =>
+                : candidates.length > 0
+                  ? `Has ${candidates.length} copies`
+                  : ADD_ROUTE_TEXT[addToMachineRoute(project)],
+              usableAction: copy || candidates.length > 0 ? "Link" : undefined,
+              onChoose: () => {
+                if (!copy && candidates.length > 0) {
+                  setCopiesOn(environmentId);
+                  setView("copies");
+                  return;
+                }
                 closeMenuFor(() =>
                   copy
                     ? setLinkTarget({
                         project,
                         candidate: { environmentId, projectId: copy.id },
                       })
-                    : addToMachineRoute(project) === "copy"
-                      ? setCopyTarget((previous) => ({
-                          source: project,
-                          environmentId,
-                          seq: (previous?.seq ?? 0) + 1,
-                        }))
-                      : setAddTarget({ source: project, environmentId }),
-                ),
+                    : addThere(project, environmentId, false),
+                );
+              },
             }),
           ];
         })}
@@ -723,6 +811,9 @@ export function DraftMachinePicker(props: Props) {
 
   function projectsView(environment: EnvironmentPresentation) {
     const name = nameOf(environment.environmentId, environment.label);
+    // The draft's project is there, only not linked: said and offered before any other choice.
+    const there = groups?.addable.find((item) => item.environmentId === environment.environmentId);
+    const unlinked = there ? (there.copy ? [there.copy] : there.candidates) : [];
     return (
       <MenuGroup>
         <MenuItem
@@ -735,8 +826,21 @@ export function DraftMachinePicker(props: Props) {
           <ArrowLeftIcon aria-hidden /> {tx("Machines")}
         </MenuItem>
         <MenuGroupLabel>{renderRich(tx("Project on {name}"), { name: name })}</MenuGroupLabel>
+        {!destinationReason && runOnProject && unlinked.length > 0 && (
+          <>
+            <p role="status" className="px-2 py-2 text-sm text-muted-foreground">
+              {tx("{title} is on {name}, but it is not linked. Link it, or choose a project.", {
+                title: runOnProject.title,
+                name,
+              })}
+            </p>
+            {unlinked.map((copy) => linkCopyRow(runOnProject, copy))}
+            <MenuSeparator />
+          </>
+        )}
         {!destinationReason &&
           runOnProject &&
+          unlinked.length === 0 &&
           !destinationProjects.some(
             (project) =>
               deriveLogicalProjectKeyFromSettings(project, grouping) ===
@@ -785,6 +889,10 @@ export function DraftMachinePicker(props: Props) {
     );
   }
 
+  // Gone once the copies are linked or removed meanwhile; the list of machines shows then.
+  const severalThere = groups?.addable.find(
+    (item) => item.environmentId === copiesOn && item.candidates.length > 0,
+  );
   const activeKind = resolveEnvironmentMachineKind(activeEnvironment?.serverConfig ?? null);
   // The Run on chip wears the target machine's color before anything is sent.
   const activeIdentity = useMachineIdentity(
@@ -868,8 +976,10 @@ export function DraftMachinePicker(props: Props) {
         >
           {choosingEnvironment
             ? projectsView(choosingEnvironment)
-            : view === "add" && runOnProject && groups
-              ? addView(runOnProject, groups.addable)
+            : (view === "add" || view === "copies") && runOnProject && groups
+              ? view === "copies" && severalThere
+                ? copiesView(runOnProject, severalThere)
+                : addView(runOnProject, groups.addable)
               : view === "other"
                 ? otherView()
                 : view === "rename"
@@ -905,6 +1015,7 @@ export function DraftMachinePicker(props: Props) {
             }}
             source={addTarget.source}
             destinationEnvironmentId={addTarget.environmentId}
+            initialSeparate={addTarget.separate}
             onAdded={(target) => {
               setAddTarget(null);
               void select(target);
@@ -924,6 +1035,7 @@ export function DraftMachinePicker(props: Props) {
             machine={copyTarget.environmentId}
             seq={copyTarget.seq}
             onClose={() => setCopyTarget(null)}
+            onLinked={(target) => void select(target)}
           />
         </FeatureSlot>
       )}

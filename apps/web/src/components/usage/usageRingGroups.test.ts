@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { ringGroups } from "./usageRingGroups";
+import { rememberedRingWindow, ringGroups, splitWindowTitle } from "./usageRingGroups";
 
 const antigravity = [
   {
@@ -79,5 +79,69 @@ describe("ringGroups", () => {
       { id: "b", kind: "other", label: "Bucket", modelScope: "Model" },
     ]).flatMap((group) => group.rings.map((ring) => ring.label));
     expect(new Set(labels).size).toBe(labels.length);
+  });
+});
+
+describe("rememberedRingWindow", () => {
+  const layout = (driver: string, windows: ReadonlyArray<{ kind: string; id: string }>) =>
+    ringGroups(windows.map((window) => rememberedRingWindow(driver, window))).map(
+      (group) => [group.scope, group.rings.map((ring) => ring.label)] as const,
+    );
+
+  it("lays an account nothing reports now out as its live card was", () => {
+    // The history keeps a window's kind and id only: two sessions and two weeklies.
+    const remembered = antigravity.map(({ kind, id }) => ({ kind, id }));
+    expect(layout("antigravity", remembered)).toEqual(
+      ringGroups(antigravity).map((group) => [group.scope, group.rings.map((ring) => ring.label)]),
+    );
+    expect(layout("antigravity", remembered)).toEqual([
+      ["Claude and GPT models", ["5-hour", "Weekly"]],
+      ["Gemini Models", ["5-hour", "Weekly"]],
+    ]);
+  });
+
+  it("keeps the kind's name for a window whose id names no group", () => {
+    expect(
+      layout("claudeAgent", [
+        { kind: "session", id: "five_hour" },
+        { kind: "weekly", id: "seven_day" },
+        { kind: "weekly", id: "seven_day_fable" },
+      ]),
+    ).toEqual([[null, ["Session", "Weekly", "Model weekly"]]]);
+    // Only Antigravity's ids are a group and a bucket name.
+    expect(layout("codex", [{ kind: "weekly", id: "a/b" }])).toEqual([[null, ["Weekly"]]]);
+    expect(layout("antigravity", [{ kind: "weekly", id: "%E0%A4%A/x" }])).toEqual([
+      [null, ["Weekly"]],
+    ]);
+  });
+
+  it("never repeats a name, whatever the history holds", () => {
+    const names = layout("antigravity", [
+      { kind: "session", id: "old-a" },
+      { kind: "session", id: "old-b" },
+      { kind: "weekly", id: "old-c" },
+      { kind: "weekly", id: "old-d" },
+    ]).flatMap(([, labels]) => labels);
+    expect(names).toEqual(["Session", "Session 2", "Weekly", "Weekly 2"]);
+  });
+});
+
+describe("splitWindowTitle", () => {
+  it("keeps the name apart from the group, so a narrow label never hides it", () => {
+    expect(
+      [
+        "Claude and GPT models: 5-hour",
+        "Claude and GPT models: weekly",
+        "Gemini Models: 5-hour",
+        "Gemini Models: weekly",
+      ].map((title) => splitWindowTitle(title).name),
+    ).toEqual(["5-hour", "weekly", "5-hour", "weekly"]);
+    expect(splitWindowTitle("Gemini Models: weekly").group).toBe("Gemini Models");
+  });
+
+  it("leaves a title with no group whole", () => {
+    expect(splitWindowTitle("Fable weekly")).toEqual({ group: null, name: "Fable weekly" });
+    expect(splitWindowTitle("Odd: ")).toEqual({ group: null, name: "Odd: " });
+    expect(splitWindowTitle("  : weekly")).toEqual({ group: null, name: "  : weekly" });
   });
 });

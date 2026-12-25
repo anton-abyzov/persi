@@ -48,7 +48,10 @@ export function remoteFailure(
       return failure("machine_not_authorized", `${reason} ${allowWorkersStep(here, label)}`);
     }
     case "unreachable":
-      return failure("machine_unreachable", `${label} is unavailable right now.`);
+      return failure(
+        "machine_unreachable",
+        `${label} is unavailable right now. Repeat the call only after studio_machine_list with fresh:true shows it connected.`,
+      );
     case "identity_mismatch":
       return failure(
         "machine_identity_mismatch",

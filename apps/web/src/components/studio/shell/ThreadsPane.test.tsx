@@ -2,6 +2,7 @@
 import type { EnvironmentThreadShell } from "@specweave-studio/client-runtime/state/shell";
 import type { EnvironmentId, ThreadId } from "@specweave-studio/contracts";
 import type { StudioFleetRemoteWorker } from "@specweave-studio/contracts/studioFleet";
+import * as DateTime from "effect/DateTime";
 import { act, createRef } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
@@ -10,6 +11,7 @@ vi.mock("@tanstack/react-router", () => ({ useRouter: () => ({ navigate: vi.fn()
 vi.mock("../../../env", () => ({ isElectron: false }));
 vi.mock("../../../state/environments", () => ({
   useEnvironments: () => ({ environments: [] }),
+  useEnvironmentIdentities: () => [],
   usePrimaryEnvironmentId: () => "host",
 }));
 vi.mock("../../../studio/machineNickname", () => ({
@@ -32,11 +34,12 @@ vi.mock("../../handoff/HandoffBadge", () => ({
   HandoffRowAction: () => null,
   HandoffRowBadge: () => null,
 }));
+const drawnBadge = vi.hoisted(() => vi.fn((_props: { readonly thread: unknown }) => null));
 vi.mock("./ModelBadge", () => ({
   ModelBadgeMark: (props: { instanceId: string; provider: string }) => (
     <span data-agent-mark={props.provider} data-instance={props.instanceId} />
   ),
-  ThreadModelBadge: () => null,
+  ThreadModelBadge: drawnBadge,
   useProviderEntriesByEnvironment: () => new Map(),
 }));
 
@@ -661,6 +664,24 @@ describe("a held queue alone", () => {
     expect(container.querySelector(".sws-threads-head [role=status]")!.textContent).toContain(
       "Nothing needs you",
     );
+  });
+});
+
+describe("an update of the thread list", () => {
+  it("redraws only the thread that changed", () => {
+    // Every machine's list arrives as new objects.
+    const listed = (titles: string[]) =>
+      ["one", "two", "three"].map((id, index) => ({
+        ...thread(id, titles[index]!),
+        source: { createdAt: DateTime.makeUnsafe("2026-11-10T00:00:00Z") } as never,
+      }));
+    render(false, listed(["one", "two", "three"]));
+    drawnBadge.mockClear();
+    render(false, listed(["one", "renamed", "three"]));
+    expect(drawnBadge.mock.calls.map(([props]) => props.thread)).toEqual([
+      expect.objectContaining({ title: "renamed" }),
+    ]);
+    expect(container.textContent).toContain("renamed");
   });
 });
 
@@ -1321,4 +1342,35 @@ describe("a row's own menu and pin", () => {
       ]);
     });
   });
+});
+
+it("reads each attention root a few times per render, not once for every thread listed", () => {
+  const threads = Array.from({ length: 120 }, (_, index) => thread(`t${index}`, `Thread ${index}`));
+  const attention = aggregateProjectAttention({
+    members: [
+      {
+        environmentId: "host",
+        projectId: "aide",
+        coordinatorThreadId: "coordinator",
+        freshness: "live",
+        includeUserRoots: true,
+      },
+    ],
+    roots: threads,
+    threads,
+  } as never);
+  let reads = 0;
+  const roots = attention.roots.map((entry) =>
+    Object.defineProperty({ ...entry }, "thread", {
+      enumerable: true,
+      get: () => {
+        reads++;
+        return entry.thread;
+      },
+    }),
+  );
+  expect(roots).toHaveLength(threads.length);
+  render(false, threads, false, { attention: { ...attention, roots } });
+  expect(container.querySelectorAll("[data-thread-id]").length).toBeGreaterThan(0);
+  expect(reads).toBeLessThanOrEqual(roots.length * 10);
 });

@@ -682,31 +682,60 @@ struct AgentFrame {
   }
 }
 
-/// Only the last Guide mark gets a detailed comparison. Keep a small
+/// Only the last Guide mark or acted area gets a detailed comparison. Keep a small
 /// grayscale patch, never a second full-resolution screen or a disk image.
 struct GuidePatch {
   let pixels: [UInt8]
+  let width: Int
 
-  init?(_ image: CGImage, _ rect: CGRect) {
+  /// `without`: a part that never counts, such as a button that lights up while it is pressed.
+  init?(_ image: CGImage, _ rect: CGRect, limit: Int = GuidePatch.limit, without: CGRect? = nil) {
     let clip = rect.intersection(CGRect(x: 0, y: 0, width: image.width, height: image.height)).integral
     guard !clip.isNull, !clip.isEmpty, let part = image.cropping(to: clip) else { return nil }
-    let width = min(part.width, 128), height = min(part.height, 128)
+    let width = min(part.width, limit), height = min(part.height, limit)
     guard let ctx = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
                               bytesPerRow: width, space: CGColorSpaceCreateDeviceGray(),
                               bitmapInfo: CGImageAlphaInfo.none.rawValue), let data = ctx.data else { return nil }
     ctx.draw(part, in: CGRect(x: 0, y: 0, width: width, height: height))
+    if let without {
+      let sx = CGFloat(width) / clip.width, sy = CGFloat(height) / clip.height
+      ctx.setFillColor(gray: 0, alpha: 1)
+      // The context counts rows from the bottom.
+      ctx.fill(CGRect(x: (without.minX - clip.minX) * sx, y: (clip.maxY - without.maxY) * sy,
+                      width: without.width * sx, height: without.height * sy).integral)
+    }
     pixels = Array(UnsafeBufferPointer(start: data.assumingMemoryBound(to: UInt8.self), count: width * height))
+    self.width = width
   }
 
-  func changed(from before: GuidePatch) -> Bool {
-    guard pixels.count == before.pixels.count else { return false }
+  /// `columns`: how many pixel columns the change must touch, so a blinking caret is not one.
+  func changed(from before: GuidePatch, columns: Int = 1) -> Bool {
+    guard pixels.count == before.pixels.count, width == before.width else { return false }
     var count = 0
-    for (a, b) in zip(pixels, before.pixels) where abs(Int(a) - Int(b)) >= 32 {
+    var touched = Set<Int>()
+    for (index, (a, b)) in zip(pixels, before.pixels).enumerated() where abs(Int(a) - Int(b)) >= 32 {
       count += 1
-      if count >= 4 { return true }
+      touched.insert(index % width)
+      if count >= 4 && touched.count >= columns { return true }
     }
     return false
   }
+
+  /// The pixels beside a pressed control: the count next to "+" changes, the "+" itself does not.
+  /// Kept within the patch size, so nothing is scaled down and a single digit still counts.
+  static func beside(_ control: CGRect) -> CGRect? {
+    guard !control.isNull, control.width <= 96, control.height <= 96 else { return nil }
+    return control.insetBy(dx: -min(48, (128 - control.width) / 2), dy: -min(16, (128 - control.height) / 2))
+  }
+
+  static let limit = 128
+  /// A sheet's whole grid, fine enough for the digits in one cell.
+  static let gridLimit = 640
+  /// A caret in a field beside the control is at most this wide less one.
+  static let besideColumns = 4
+  /// Moving to another cell redraws an outline this wide at least; the last letter of what was
+  /// typed just before does not.
+  static let outlineColumns = 24
 }
 
 /// The newest frame and recent luma grids, in memory only. A frame that arrives while capture is
@@ -725,19 +754,28 @@ struct FrameStore {
   private(set) var epoch = 0
   private var guideArea: CGRect?
   private var localOnly = false
+  private var columns = 1
+  private var limit = GuidePatch.limit
+  /// Set for a watch beside a control: the control itself, which never counts there.
+  private var control: CGRect?
   private var patches: [(t: Double, patch: GuidePatch)] = []
 
-  mutating func watch(_ area: CGRect?, localOnly: Bool = false) {
+  mutating func watch(_ area: CGRect?, localOnly: Bool = false, columns: Int = 1, limit: Int = GuidePatch.limit,
+                      beside control: CGRect? = nil) {
     self.localOnly = localOnly
+    self.columns = columns
+    self.limit = limit
+    self.control = control
     guideArea = area
     patches.removeAll()
     if let newest { sample(newest) }
   }
 
   private mutating func sample(_ frame: AgentFrame) {
-    guard let guideArea, let patch = GuidePatch(frame.image, guideArea) else { return }
+    guard let guideArea, let patch = GuidePatch(frame.image, guideArea, limit: limit, without: control) else { return }
     patches.append((frame.t, patch))
-    if patches.count > 600 { patches.removeFirst() }
+    // The first one is what the rest compare with, so it stays. Large ones are kept briefly.
+    if patches.count > (limit > GuidePatch.limit ? 90 : 600) { patches.remove(at: 1) }
   }
 
   /// What a change wait may say. `lost`: the frames it compares with were dropped, so it knows
@@ -750,6 +788,8 @@ struct FrameStore {
     case lost
     case pending
   }
+
+  static let besideMs: Double = 600
 
   /// Ends the epoch: every cached frame goes, and every sample read before now is refused.
   mutating func invalidate() {
@@ -795,10 +835,12 @@ struct FrameStore {
   /// `after` in this epoch to compare with; without one it cannot prove anything.
   /// `region`: the acted area in the frame pixels of a look of that size (fix 1). It is compared
   /// only on frames of the same size; the earliest change wins and a tie counts as the region.
-  func change(after: Double, epoch started: Int, region: (rect: CGRect, width: Int, height: Int)? = nil) -> Change {
+  func change(after: Double, epoch started: Int, region: (rect: CGRect, width: Int, height: Int)? = nil,
+              nowMs: Double = .infinity) -> Change {
     guard started == epoch, let base = recent.last(where: { $0.t <= after }) else { return .lost }
-    if let prior = patches.last(where: { $0.t <= after }),
-       let t = patches.first(where: { $0.t > after && $0.patch.changed(from: prior.patch) })?.t {
+    let beside = control != nil
+    if !beside, let prior = patches.last(where: { $0.t <= after }),
+       let t = patches.first(where: { $0.t > after && $0.patch.changed(from: prior.patch, columns: columns) })?.t {
       return .atTarget(t)
     }
     // An insertion needs evidence inside the field. Another window repainting
@@ -815,6 +857,21 @@ struct FrameStore {
     let whole = recent.first(where: { $0.t > after && $0.grid.changed(from: base.grid) })?.t
     if let near, whole.map({ near <= $0 }) ?? true { return .region(near) }
     if let whole { return .changed(whole) }
+    // The weakest sign: a few pixels beside the control. Anything larger may still follow, so it
+    // counts only once nothing larger came for a moment.
+    if beside, let prior = patches.last(where: { $0.t <= after }),
+       let t = patches.first(where: { $0.t > after && $0.patch.changed(from: prior.patch, columns: columns) })?.t,
+       nowMs >= t + Self.besideMs {
+      // It counts only when it stays. A flash is gone again half way, and a spinner or a running
+      // clock keeps moving by itself. A still screen sends no pictures: then the newest one,
+      // confirmed as still current, is what the screen shows.
+      let half = t + Self.besideMs / 2
+      guard let newest, newest.t >= half, let settled = patches.last(where: { $0.t <= half }),
+            settled.patch.changed(from: prior.patch, columns: columns),
+            !patches.contains(where: { $0.t > settled.t && $0.patch.changed(from: settled.patch) })
+      else { return .pending }
+      return .atTarget(t)
+    }
     return .pending
   }
 }
@@ -945,6 +1002,8 @@ struct AgentObservation {
   var focusOnOtherDisplay = false
   /// A `facts` look (fix 8): no frame, so no effect is planned or pointed on it.
   var frameless = false
+  /// A short look taken before one step, never the picture a plan was made on.
+  var short = false
   /// The app's windows listed in front of `window` in this look's image, with their bounds then,
   /// from the same window list the capture checked. They were on screen when a gesture was
   /// planned on this look, so its window check counts them as no change while they have not moved
@@ -1011,6 +1070,19 @@ enum AgentObserveRetry {
   static func permanent(frontExcluded: Bool, reason: String) -> Bool {
     frontExcluded && reason == "front_not_included"
   }
+
+  /// Seconds after its launch in which an app with no window may still be opening its first one.
+  static let launching: TimeInterval = 5
+
+  /// Whether a picture without the front app is still a true one: the app has nothing on screen, so
+  /// nothing of it is missing. Finder in front of another app's full screen Space is the usual case.
+  /// macOS leaves such an app out of the list a filter is built from, so no rebuild ever adds it.
+  /// An app that only just started gets the remaining tries first. Never with one app shared.
+  static func windowless(shared: Bool, sampledWindows: Int?, showsNow: Bool, sinceLaunch: TimeInterval?,
+                         lastTry: Bool) -> Bool {
+    guard !shared, sampledWindows == 0, !showsNow else { return false }
+    return lastTry || (sinceLaunch ?? launching) >= launching
+  }
 }
 
 /// What `observe` may yield from (wire `yield`).
@@ -1029,6 +1101,59 @@ struct AgentRecentApps {
     pids.removeAll { $0 == pid }
     pids.insert(pid, at: 0)
     if pids.count > 32 { pids.removeLast(pids.count - 32) }
+  }
+
+  /// The order from before this helper started, behind everything seen since.
+  mutating func seed(_ older: [pid_t]) {
+    for pid in older where !pids.contains(pid) && pids.count < 32 { pids.append(pid) }
+  }
+}
+
+/// The order in which apps were last in front, as macOS keeps it. A helper that just started has seen
+/// no activation yet, so its first look would not know which app the person came from.
+enum AgentAppOrder {
+  private static let tool = "/usr/bin/lsappinfo"
+
+  /// Serial numbers in the order printed by `lsappinfo visibleProcessList`. Pure.
+  static func serials(_ text: String) -> [String] {
+    matches("ASN:0x[0-9a-fA-F]+-0x[0-9a-fA-F]+", in: text)
+  }
+
+  /// Process ids in the order printed by `lsappinfo info -only pid <serials>`. Pure.
+  static func pids(_ text: String) -> [pid_t] {
+    matches("pid\"?\\s*=\\s*[0-9]+", in: text).compactMap { pid_t($0.drop { !$0.isNumber }) }.filter { $0 > 0 }
+  }
+
+  /// Newest first; empty when the tool is missing, slow or prints something else. Never on the main queue.
+  static func read() -> [pid_t] {
+    dispatchPrecondition(condition: .notOnQueue(.main))
+    let found = Array(serials(run(["visibleProcessList"])).prefix(32))
+    return found.isEmpty ? [] : pids(run(["info", "-only", "pid"] + found))
+  }
+
+  private static func matches(_ pattern: String, in text: String) -> [String] {
+    guard let expression = try? NSRegularExpression(pattern: pattern) else { return [] }
+    return expression.matches(in: text, range: NSRange(text.startIndex..., in: text)).compactMap {
+      Range($0.range, in: text).map { String(text[$0]) }
+    }
+  }
+
+  private static func run(_ arguments: [String]) -> String {
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: tool)
+    process.arguments = arguments
+    let output = Pipe()
+    process.standardInput = FileHandle.nullDevice
+    process.standardOutput = output
+    process.standardError = FileHandle.nullDevice
+    guard (try? process.run()) != nil else { return "" }
+    // Killed, not asked: a tool that ignores a request to end would hold this thread for good.
+    let limit = DispatchWorkItem { if process.isRunning { kill(process.processIdentifier, SIGKILL) } }
+    DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 1, execute: limit)
+    let data = output.fileHandleForReading.readDataToEndOfFile()
+    process.waitUntilExit()
+    limit.cancel()
+    return process.terminationStatus == 0 ? String(decoding: data, as: UTF8.self) : ""
   }
 }
 
@@ -1067,15 +1192,71 @@ enum AgentYieldRules {
   }
 
   /// The most recently used ordinary app with a window on screen: not Persi, not protected and a
-  /// regular app. Then the on-screen window order, front to back. Else Finder.
-  static func target(recent: [pid_t], windowOrder: [pid_t], candidates: [pid_t: Candidate], finder: pid_t?, shared: Set<pid_t>? = nil)
-    -> pid_t? {
+  /// regular app. Then the on-screen window order, front to back. Then, when Persi fills its own
+  /// full screen Space, the most recently used app with a window `elsewhere`: bringing it forward
+  /// shows its Space. Else Finder.
+  static func target(recent: [pid_t], windowOrder: [pid_t], candidates: [pid_t: Candidate], finder: pid_t?,
+                     shared: Set<pid_t>? = nil, elsewhere: Set<pid_t> = [], excluded: Set<pid_t> = []) -> pid_t? {
     let onScreen = Set(windowOrder)
-    let eligible = { (pid: pid_t) -> Bool in
-      guard shared?.contains(pid) != false, let c = candidates[pid], onScreen.contains(pid) else { return false }
+    // `excluded`: apps no picture may show now, a background holder of secure input among them, and
+    // apps that already failed to come for this look.
+    let ordinary = { (pid: pid_t) -> Bool in
+      guard !excluded.contains(pid), shared?.contains(pid) != false, let c = candidates[pid] else { return false }
       return !c.host && c.regular && !c.protected && !AgentPolicy.isDenied(c.bundle)
     }
-    return recent.first(where: eligible) ?? windowOrder.first(where: eligible) ?? (shared == nil ? finder : nil)
+    let shown = { (pid: pid_t) -> Bool in onScreen.contains(pid) && ordinary(pid) }
+    if let pid = recent.first(where: shown) ?? windowOrder.first(where: shown) { return pid }
+    guard shared == nil else { return nil }
+    // Finder is no exception: it can hold secure input, or have failed to come, like any other app.
+    return recent.first { elsewhere.contains($0) && ordinary($0) }
+      ?? finder.flatMap { excluded.contains($0) ? nil : $0 }
+  }
+
+  /// One check for the windows of an app that was on another Space. `shownAt`: when its first window
+  /// was on screen, nil while none is. The Space slides in for a moment after that, and a picture taken then is off.
+  /// `switchedAt`: when macOS said the Space changed, which it does as the slide ends (measured:
+  /// listed at 125 ms, last large change at 360 ms, said at 381 ms). Without it a fixed wait.
+  static func arrival(alive: Bool, shownAt: Double?, switchedAt: Double? = nil, now: Double, until: Double) -> Step {
+    guard alive else { return .finish(false) }
+    if let shownAt { return switchedAt != nil || now - shownAt >= arrivalSettle ? .finish(true) : .wait }
+    // No window came: it is minimized, or macOS is set not to switch Spaces. Try the next app.
+    return now >= until ? .finish(false) : .wait
+  }
+
+  static let arrivalWait = 0.6
+  /// Seconds after the request in which another app may still be tried.
+  static let nextTargetWithin = 1.6
+  /// The longest a first look waits for the order of use read at the start.
+  static let orderWait = 0.4
+  static let arrivalSettle = 0.7
+
+  /// Whether a window that is not on this Space is one a person would know: not the small or 500 by
+  /// 500 placeholders that apps keep off screen. Pure.
+  static func substantial(_ size: CGSize) -> Bool {
+    size.width >= 200 && size.height >= 150 && size != CGSize(width: 500, height: 500)
+  }
+
+  /// Apps with an ordinary window that is not on screen now: on another Space, hidden or minimized.
+  static func elsewhere() -> Set<pid_t> {
+    guard let rows = CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID)
+      as? [[String: Any]] else { return [] }
+    return Set(rows.compactMap { row -> pid_t? in
+      guard row[kCGWindowLayer as String] as? Int == 0, (row[kCGWindowAlpha as String] as? Double ?? 1) > 0,
+            row[kCGWindowIsOnscreen as String] as? Bool != true,
+            let bounds = row[kCGWindowBounds as String] as? NSDictionary,
+            let rect = CGRect(dictionaryRepresentation: bounds), substantial(rect.size) else { return nil }
+      return row[kCGWindowOwnerPID as String] as? pid_t
+    })
+  }
+
+  /// Whether a process has anything on screen now, on any display and any layer.
+  static func shows(_ pid: pid_t) -> Bool {
+    // Unreadable counts as showing: a picture is then never called complete without proof.
+    guard let rows = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]]
+    else { return true }
+    return rows.contains {
+      $0[kCGWindowOwnerPID as String] as? pid_t == pid && ($0[kCGWindowAlpha as String] as? Double ?? 1) > 0
+    }
   }
 
   /// The foremost ordinary window of each app. Titles and document paths never enter a proposal.
@@ -1799,7 +1980,7 @@ final class LiveCapture: NSObject, SCStreamOutput, SCStreamDelegate {
       // up the learner's wait. Compare from the click or key, never before it.
       let action = waiter.actionTime?()
       let change = snapshot.change(after: max(waiter.after, action ?? waiter.after), epoch: waiter.epoch,
-                                   region: waiter.region)
+                                   region: waiter.region, nowMs: stamp)
       let answer = { (value: FrameStore.Change) in answers.append { waiter.done(value, stamp) } }
       if waiter.actionTime != nil && action == nil && change != .lost {
         if time >= waiter.deadline { answer(.pending); return false }
@@ -1819,9 +2000,10 @@ final class LiveCapture: NSObject, SCStreamOutput, SCStreamDelegate {
     }
   }
 
-  func watchGuide(_ area: CGRect?, localOnly: Bool = false) {
+  func watchGuide(_ area: CGRect?, localOnly: Bool = false, columns: Int = 1, limit: Int = GuidePatch.limit,
+                  beside control: CGRect? = nil) {
     lock.lock()
-    store.watch(area, localOnly: localOnly)
+    store.watch(area, localOnly: localOnly, columns: columns, limit: limit, beside: control)
     lock.unlock()
   }
 

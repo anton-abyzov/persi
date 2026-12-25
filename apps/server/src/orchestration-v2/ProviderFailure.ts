@@ -294,6 +294,9 @@ function causeMessage(cause: unknown): string | undefined {
         // name the real reason, such as a native status check that timed out.
         case "ProviderSetupError":
           return stringField(cause, "detail") ?? message;
+        // An adapter's own text for a turn its machine cannot sandbox.
+        case "ProviderSandboxUnsupportedError":
+          return stringField(cause, "detail") ?? message;
         case "ProviderAdapterProtocolError":
           if (isPreviousTurnActiveFailure(cause)) return PREVIOUS_TURN_ACTIVE_FAILURE_MESSAGE;
           break;

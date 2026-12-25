@@ -19,7 +19,6 @@ import {
   type SubagentEntry,
   listedRunningSubagents,
   listedThreadDelegation,
-  runningSubagentCount,
   workingSubagentEntryCount,
   subagentEntryLabel,
   subagentHostThread,
@@ -66,6 +65,23 @@ const nested = shell("nested", "native", {
 });
 const all = [shell(COORDINATOR, null), worker, native, nested];
 const lookup = (id: string) => all.find((thread) => thread.id === id);
+/** One thread's count in the list; `projected` are its own records, loaded while it is open. */
+const runningSubagentCount = (
+  shells: EnvironmentThreadShell[],
+  parent: EnvironmentThreadShell,
+  projected?: Parameters<typeof threadSubagentEntries>[0]["projected"],
+  unreachable?: ReadonlySet<string>,
+) =>
+  listedRunningSubagents({
+    threads: [parent],
+    shells,
+    coordinatorIds: new Set(),
+    unreachable,
+    selected: projected ? parent : null,
+    selectedEntries: projected
+      ? threadSubagentEntries({ parent, shells, projected, unreachable })
+      : [],
+  }).get(`${parent.environmentId}:${parent.id}`) ?? 0;
 
 describe("one shell list asked about several threads", () => {
   const second = shell("second", COORDINATOR);
@@ -296,7 +312,7 @@ describe("thread subagents", () => {
     expect(status("runless")).toBe("interrupted");
     expect(runningSubagentCount([...all, stopped, limited, live, runless], worker)).toBe(2);
     expect(
-      runningSubagentCount([...all, stopped, limited, live, runless], worker, undefined, [
+      runningSubagentCount([...all, stopped, limited, live, runless], worker, [
         record("stopped"),
         record("limited"),
         record("live"),
@@ -378,7 +394,7 @@ describe("thread subagents", () => {
         // Popover rows and the peek header use the same label.
         expect(entries.map(subagentEntryLabel)).toEqual(row.labels);
         // The list row and its group count from the same verdict as the popover.
-        const count = runningSubagentCount(shells, parent, undefined, projected, unreachable);
+        const count = runningSubagentCount(shells, parent, projected, unreachable);
         expect(count).toBe(workingSubagentEntryCount(entries));
         // An idle parent never reads "Working"; what it waits on is threadDelegationWords'.
         expect(withRunningSubagents(null, count)).toBeNull();
@@ -470,12 +486,12 @@ describe("thread subagents", () => {
       const shells = [parent, child];
       const projected = [record("c", "running")] as never;
       expect(threadSubagentEntries({ parent, shells, projected })[0]!.status).toBe("running");
-      expect(runningSubagentCount(shells, parent, undefined, projected)).toBe(1);
+      expect(runningSubagentCount(shells, parent, projected)).toBe(1);
       const away = new Set(["env"]);
       const [entry] = threadSubagentEntries({ parent, shells, projected, unreachable: away });
       expect(entry!.status).toBe("unknown");
       expect(subagentStatusTone(entry!.status)).toBe("idle");
-      expect(runningSubagentCount(shells, parent, undefined, projected, away)).toBe(0);
+      expect(runningSubagentCount(shells, parent, projected, away)).toBe(0);
     });
   });
 });
@@ -559,11 +575,6 @@ it("excludes other-thread projection records and duplicate child identities", ()
     childThreadId: "new",
     shellLoaded: false,
   });
-  expect(
-    runningSubagentCount([worker, own, other], worker, new Set(), [
-      { ...record("unloaded-running", "new"), status: "running" },
-    ] as never),
-  ).toBe(0);
 });
 
 it("keeps completed ancestors above active descendants and collapses only older whole branches", () => {
@@ -890,28 +901,4 @@ describe("a listed thread whose own run is over", () => {
       tip: "Results not read: Wordmark",
     });
   });
-});
-
-it("returns 0 immediately from runningSubagentCount when a parent has no child shells or backed projected records", () => {
-  const lone = shell("lone", COORDINATOR);
-  const unrelated = shell("other", COORDINATOR);
-  expect(runningSubagentCount([lone, unrelated], lone)).toBe(0);
-  expect(
-    runningSubagentCount([lone, unrelated], lone, undefined, [
-      {
-        id: "runless",
-        childThreadId: null,
-        threadId: "lone",
-        title: "Starting",
-        prompt: "",
-        status: "running",
-        origin: "provider_native",
-        providerInstanceId: "codex",
-        model: null,
-        result: null,
-        startedAt: null,
-        completedAt: null,
-      } as never,
-    ]),
-  ).toBe(0);
 });

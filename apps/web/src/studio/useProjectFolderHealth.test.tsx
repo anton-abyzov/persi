@@ -16,10 +16,13 @@ vi.mock("../state/environments", () => ({
 }));
 
 import {
+  MISSING_RECHECK_MS,
   projectFolderHealth,
   RECHECK_AFTER_MS,
   resetProjectFolderChecksForTests,
+  useMissingProjectFolderWatch,
   useProjectFolderHealth,
+  type MissingProjectFolderWatch,
   type ProjectFolderHealth,
 } from "./useProjectFolderHealth";
 
@@ -192,6 +195,56 @@ describe("useProjectFolderHealth", () => {
     await render(project("/w/moved"));
     expect(health()).toBe("unknown");
     await act(async () => settle({ _tag: "Success", value: folderCheck() }));
+    expect(health()).toBe("ok");
+  });
+});
+
+describe("useMissingProjectFolderWatch", () => {
+  let watch: MissingProjectFolderWatch;
+  function Notice() {
+    const shown = useProjectFolderHealth(project());
+    watch = useMissingProjectFolderWatch(project(), shown === "missing");
+    return shown;
+  }
+  const missing = { reason: "dangling_link", volume: "Example Drive" } as const;
+  const gone = {
+    _tag: "Success",
+    value: folderCheck({ targetExists: false, layout: undefined, missing }),
+  };
+  const mount = () =>
+    act(async () => {
+      renderer = create(<Notice />);
+    });
+  const pass = (ms: number) => act(async () => vi.advanceTimersByTimeAsync(ms));
+
+  it("looks for a missing folder on its own and stops once it is back", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+    state.check.mockResolvedValue(gone);
+    await mount();
+    expect(watch.missing).toEqual(missing);
+    expect(state.check).toHaveBeenCalledTimes(1);
+    await pass(MISSING_RECHECK_MS);
+    expect(state.check).toHaveBeenCalledTimes(2);
+    // A check that fails says nothing about the folder: the notice stays and looks again.
+    state.check.mockResolvedValueOnce({ _tag: "Failure", cause: new Error("down") });
+    await pass(MISSING_RECHECK_MS);
+    expect(health()).toBe("missing");
+    state.check.mockResolvedValue({ _tag: "Success", value: folderCheck() });
+    await pass(MISSING_RECHECK_MS);
+    expect(health()).toBe("ok");
+    expect(watch.missing).toBeNull();
+    expect(state.check).toHaveBeenCalledTimes(4);
+    await pass(5 * MISSING_RECHECK_MS);
+    expect(state.check).toHaveBeenCalledTimes(4);
+  });
+
+  it("checks at once on Try again, though the cached answer is fresh", async () => {
+    state.check.mockResolvedValueOnce(gone);
+    await mount();
+    expect(health()).toBe("missing");
+    state.check.mockResolvedValueOnce({ _tag: "Success", value: folderCheck() });
+    await act(async () => void (await watch.recheck()));
+    expect(state.check).toHaveBeenCalledTimes(2);
     expect(health()).toBe("ok");
   });
 });

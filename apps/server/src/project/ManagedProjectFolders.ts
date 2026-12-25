@@ -267,6 +267,12 @@ export class ManagedProjectFolders extends Context.Service<
        */
       readonly specweaveOnlyIfNew?: boolean | undefined;
       readonly sample?: "first-feature" | undefined;
+      /**
+       * Set for an agent's create: an existing folder bound as a new project
+       * starts untrusted when this says so, and any other project it makes is
+       * marked `checkoutTrustUndecided`, so it turns untrusted if it becomes a clone.
+       */
+      readonly untrustedIfBound?: ((workspaceRoot: string) => Effect.Effect<boolean>) | undefined;
     }) => Effect.Effect<
       {
         readonly projectId: ProjectId;
@@ -900,6 +906,7 @@ const make = Effect.gen(function* () {
     name: string,
     workspaceRoot: string,
     specweave: boolean,
+    untrustedIfBound: ((workspaceRoot: string) => Effect.Effect<boolean>) | undefined,
   ) {
     const owner = yield* projects
       .getByWorkspaceRoot(workspaceRoot)
@@ -922,6 +929,11 @@ const make = Effect.gen(function* () {
         title: name,
         kind: "code",
         workspaceRoot,
+        ...(untrustedIfBound === undefined
+          ? {}
+          : (yield* untrustedIfBound(workspaceRoot))
+            ? { untrustedCheckout: true }
+            : { checkoutTrustUndecided: true }),
       })
       .pipe(Effect.mapError((cause) => new NamedProjectCreateError({ workspaceRoot, cause })));
     return {
@@ -1047,6 +1059,7 @@ const make = Effect.gen(function* () {
             input.name,
             existing.value,
             input.specweave === true && input.specweaveOnlyIfNew !== true,
+            input.untrustedIfBound,
           );
         }
       }
@@ -1098,6 +1111,8 @@ const make = Effect.gen(function* () {
         title: name,
         ...(input.kind === undefined ? {} : { kind: input.kind }),
         workspaceRoot,
+        // An agent's new folder: nothing in it came from a clone yet.
+        ...(input.untrustedIfBound === undefined ? {} : { checkoutTrustUndecided: true }),
         ...(startedAt === undefined
           ? {}
           : {

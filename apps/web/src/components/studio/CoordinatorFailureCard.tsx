@@ -1,3 +1,4 @@
+import { useParams } from "@tanstack/react-router";
 import { Check, Copy } from "lucide";
 import { RotateCcwIcon, TriangleAlertIcon } from "lucide-react";
 
@@ -6,11 +7,13 @@ import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 
 import { useClientSettings } from "../../hooks/useSettings";
 import {
+  coordinatorFailureActions,
   coordinatorFailureResetAt,
   coordinatorFailureText,
   type CoordinatorFixAction,
 } from "../../studio/coordinatorFailure";
 import type { CoordinatorTurnFailure } from "../../studio/coordinatorTurnState";
+import { requestProjectSettings } from "../../studio/projectSettingsRequests";
 import { useNowUntil } from "../chat/UsageLimitRecoveryBanner";
 import { Button } from "../ui/button";
 
@@ -69,6 +72,31 @@ export function CoordinatorFixButton({
   );
 }
 
+/** Opens the settings of the project page this card is on, at its Project folder row. */
+function RelinkProjectFolderButton() {
+  const projectKey = useParams({
+    strict: false,
+    select: (params) => params.projectKey ?? null,
+  });
+  if (projectKey === null) return null;
+  return (
+    <Button
+      type="button"
+      variant="outline"
+      size="sm"
+      data-coordinator-relink=""
+      onClick={() =>
+        requestProjectSettings(projectKey, Date.now(), {
+          tab: "environment",
+          row: "project-folder",
+        })
+      }
+    >
+      Relink…
+    </Button>
+  );
+}
+
 /** "The coordinator did not answer.": why in one sentence, the fix, a retry, and the run's ID to copy. */
 export function CoordinatorFailureCard({
   failure,
@@ -96,6 +124,7 @@ export function CoordinatorFailureCard({
   const resetAt = coordinatorFailureResetAt(failure);
   // Ticks while the reset is ahead, so "in 1d 9h" stays true.
   const nowMs = useNowUntil(resetAt ? Date.parse(resetAt) : Number.NaN);
+  const actions = coordinatorFailureActions(failure, Boolean(onSwitchModel));
   const text = coordinatorFailureText({
     failure,
     machineLabel,
@@ -137,9 +166,10 @@ export function CoordinatorFailureCard({
               onClick={onRetry}
             >
               <RotateCcwIcon aria-hidden />
-              {retrying ? "Checking and retrying…" : "Retry last message"}
+              {retrying ? "Checking and retrying…" : actions.retryLabel}
             </Button>
-            {onSwitchModel ? (
+            {actions.relink ? <RelinkProjectFolderButton /> : null}
+            {actions.switchModel ? (
               <Button
                 type="button"
                 variant="outline"

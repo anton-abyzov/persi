@@ -7,8 +7,10 @@
  *
  * Sampling starts at the start threshold, so a profile holds what was allocated
  * after that point and is still alive when it is written: the growth, not the
- * baseline. A sampling profile carries function names, script URLs and sizes,
- * never object contents, and it stays in this machine's logs folder.
+ * baseline. It pauses once memory has stayed low, so a window that peaked once
+ * is not sampled until it closes. A sampling profile carries function names,
+ * script URLs and sizes, never object contents, and it stays in this machine's
+ * logs folder.
  */
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
@@ -18,11 +20,32 @@ import type * as Electron from "electron";
 const GIB = 1024 * 1024 * 1024;
 
 export const HEAP_PROFILE_START_BYTES = 3 * GIB;
-export const HEAP_PROFILE_DUMP_BYTES = 5 * GIB;
+/** Under the start threshold, so a window that moves around it does not start and pause all day. */
+export const HEAP_PROFILE_STOP_BYTES = 2.75 * GIB;
+export const HEAP_PROFILE_STOP_AFTER_MS = 5 * 60_000;
+/**
+ * V8 ends the page at about 4.1 GiB of JavaScript heap. The working set reads higher, because it
+ * also counts memory outside that heap: 0.4 GiB for a page with little else, usually 0.7 to
+ * 1.7 GiB for a window in use. So this comes before V8's limit, where 5 GiB could come after it.
+ */
+export const HEAP_PROFILE_DUMP_BYTES = 4.25 * GIB;
 export const HEAP_PROFILE_MAX_DUMPS_PER_PROCESS = 2;
 export const HEAP_PROFILE_MIN_DUMP_INTERVAL_MS = 4 * 60_000;
 export const HEAP_PROFILE_KEEP_FILES = 6;
-export const HEAP_PROFILE_SAMPLING_INTERVAL_BYTES = 256 * 1024;
+/** A quarter of the cost of 256 KiB; a gigabyte of growth still gives about a thousand samples. */
+export const HEAP_PROFILE_SAMPLING_INTERVAL_BYTES = 1024 * 1024;
+/**
+ * Frames kept for each allocation, the nearest ones first. A profile nests two levels per frame,
+ * and Electron drops a debugger reply nested deeper than 200 levels without an error. With V8's
+ * default of 128 frames a window with deep call stacks never answered, and stayed sampled.
+ */
+export const HEAP_PROFILE_STACK_DEPTH = 64;
+/**
+ * A start or a dump without an answer for this long ends the recording: Electron can lose a reply
+ * without an error, and the window would stay sampled. Long, because a window near V8's limit can
+ * be slow to answer, and that profile is the one worth waiting for.
+ */
+export const HEAP_PROFILE_ANSWER_LIMIT_MS = 5 * 60_000;
 export const HEAP_PROFILE_DIRECTORY_NAME = "renderer-heap";
 const HEAP_PROFILE_EXTENSION = ".heapprofile";
 
@@ -34,11 +57,13 @@ export interface HeapProfileDecisionInput {
   readonly nowMs: number;
   readonly dumps: number;
   readonly lastDumpAtMs: number | null;
+  /** When readings fell below the stop level; null while they are at or above it. */
+  readonly belowStopSinceMs: number | null;
   /** Developer Tools is open, or a debugger this recorder did not attach is. */
   readonly debuggerBusy: boolean;
 }
 
-export type HeapProfileStep = "start" | "dump" | "none";
+export type HeapProfileStep = "start" | "dump" | "pause" | "none";
 
 export function decideHeapProfileStep(input: HeapProfileDecisionInput): HeapProfileStep {
   if (!Number.isFinite(input.workingSetBytes)) return "none";
@@ -48,6 +73,12 @@ export function decideHeapProfileStep(input: HeapProfileDecisionInput): HeapProf
       : "none";
   }
   if (input.phase !== "sampling") return "none";
+  if (
+    input.belowStopSinceMs !== null &&
+    input.nowMs - input.belowStopSinceMs >= HEAP_PROFILE_STOP_AFTER_MS
+  ) {
+    return "pause";
+  }
   if (input.workingSetBytes < HEAP_PROFILE_DUMP_BYTES) return "none";
   if (input.dumps >= HEAP_PROFILE_MAX_DUMPS_PER_PROCESS) return "none";
   if (
@@ -122,6 +153,9 @@ interface Session {
   phase: HeapProfilePhase;
   dumps: number;
   lastDumpAtMs: number | null;
+  belowStopSinceMs: number | null;
+  /** When the running start or dump began; null while no answer is awaited. */
+  awaitingSinceMs: number | null;
   attached: boolean;
   readonly onDetach: () => void;
 }
@@ -214,6 +248,8 @@ export function makeRendererHeapProfiler(
       phase: "idle",
       dumps: 0,
       lastDumpAtMs: null,
+      belowStopSinceMs: null,
+      awaitingSinceMs: null,
       attached: false,
       // Something else took the debugger away, or the target closed.
       onDetach: () => {
@@ -226,6 +262,7 @@ export function makeRendererHeapProfiler(
 
   const start = async (webContents: HeapProfileWebContents, session: Session) => {
     session.phase = "starting";
+    session.awaitingSinceMs = options.now();
     try {
       webContents.debugger.attach("1.3");
       session.attached = true;
@@ -240,9 +277,11 @@ export function makeRendererHeapProfiler(
       }
       await webContents.debugger.sendCommand("HeapProfiler.startSampling", {
         samplingInterval: HEAP_PROFILE_SAMPLING_INTERVAL_BYTES,
+        stackDepth: HEAP_PROFILE_STACK_DEPTH,
       });
       if (!isCurrent(webContents, session, "starting")) return;
       session.phase = "sampling";
+      session.awaitingSinceMs = null;
       options.log("Window memory profile started.", { rendererPid: session.pid });
     } catch (error) {
       stop(webContents, session, "start-failed", error);
@@ -258,10 +297,12 @@ export function makeRendererHeapProfiler(
     const startedAtMs = options.now();
     session.dumps += 1;
     session.lastDumpAtMs = startedAtMs;
+    session.awaitingSinceMs = startedAtMs;
     try {
       const result = (await webContents.debugger.sendCommand("HeapProfiler.getSamplingProfile")) as
         | { readonly profile?: unknown }
         | undefined;
+      session.awaitingSinceMs = null;
       if (result?.profile === undefined) throw new Error("The renderer returned no profile.");
       const path = NodePath.join(options.directory, heapProfileFileName(startedAtMs, session.pid));
       await writeFile(path, JSON.stringify(result.profile));
@@ -283,6 +324,19 @@ export function makeRendererHeapProfiler(
     }
   };
 
+  /**
+   * Ends sampling until the next reading at the start threshold; the count of written profiles
+   * stays. Not `stopSampling`: it builds the whole profile first and holds the window meanwhile.
+   * Detaching is part of it: with the debugger still attached, a reload starts sampling again.
+   */
+  const pause = (webContents: HeapProfileWebContents, session: Session) => {
+    // Detaching rejects a command that has no answer yet.
+    void webContents.debugger.sendCommand("HeapProfiler.disable").catch(() => undefined);
+    release(webContents, session);
+    session.phase = "idle";
+    options.log("Window memory profile paused.", { rendererPid: session.pid });
+  };
+
   const observe: RendererHeapProfiler["observe"] = (webContents, pid, workingSetBytes) => {
     if (!options.enabled) return;
     let session: Session | undefined;
@@ -302,17 +356,31 @@ export function makeRendererHeapProfiler(
         stop(webContents, session, "devtools-opened");
         return;
       }
+      // A reading the app could not take arrives as 0 and says nothing about memory.
+      if (!Number.isFinite(workingSetBytes) || workingSetBytes <= 0) return;
+      const nowMs = options.now();
+      if (
+        session.awaitingSinceMs !== null &&
+        nowMs - session.awaitingSinceMs >= HEAP_PROFILE_ANSWER_LIMIT_MS
+      ) {
+        stop(webContents, session, "no-answer");
+        return;
+      }
+      if (workingSetBytes >= HEAP_PROFILE_STOP_BYTES) session.belowStopSinceMs = null;
+      else session.belowStopSinceMs ??= nowMs;
       const step = decideHeapProfileStep({
         phase: session.phase,
         workingSetBytes,
-        nowMs: options.now(),
+        nowMs,
         dumps: session.dumps,
         lastDumpAtMs: session.lastDumpAtMs,
+        belowStopSinceMs: session.belowStopSinceMs,
         debuggerBusy:
           session.phase === "idle" && (devToolsOpen || webContents.debugger.isAttached()),
       });
       if (step === "start") track(start(webContents, session));
       else if (step === "dump") track(dump(webContents, session, workingSetBytes));
+      else if (step === "pause") pause(webContents, session);
     } catch (error) {
       // Once per process: a window whose state cannot be read is left alone.
       if (session === undefined) {

@@ -18,7 +18,7 @@ import {
 } from "@specweave-studio/client-runtime/state/projectAttention";
 import type { EnvironmentThreadShell } from "@specweave-studio/client-runtime/state/shell";
 import {
-  buildThreadDependencyGraph,
+  createThreadDependencyGraph,
   classifyCanonicalThreadStatus,
   type CanonicalThreadState,
 } from "@specweave-studio/client-runtime/state/thread-status-engine";
@@ -27,6 +27,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode
 
 import { useLifecycleNow } from "../../../hooks/useLifecycleNow";
 import { useEnvironments } from "../../../state/environments";
+import { loadPressedThread } from "../../../state/pressedThread";
 import { useMachineIdentities } from "../../../studio/machineIdentity";
 import { useMachineNicknames } from "../../../studio/machineNickname";
 import { boardThreadWait, type BoardWait } from "../../../studio/boardNeedsYou";
@@ -34,6 +35,7 @@ import { BOARD_CARD_THREADS, boardThreadOrder } from "../../../studio/projectBoa
 import { threadAttentionNote } from "../../../studio/projectWorkspaceModel";
 import {
   THREAD_TONE_LABELS,
+  attentionRootOf,
   threadStatusWord,
   threadTone,
   type ThreadTone,
@@ -283,16 +285,17 @@ export function useBoardThreads(input: {
   const nickname = useMachineNicknames();
   const identity = useMachineIdentities();
   const delegationMap = useMemo(() => delegation?.(now), [delegation, now]);
+  const [dependencyGraph] = useState(createThreadDependencyGraph);
   const dependencies = useMemo(
     () =>
-      buildThreadDependencyGraph({
+      dependencyGraph({
         roots: threads,
         shells: allShells ?? threads,
         coordinatorIds,
         unreachable,
         nowMs: now,
       }),
-    [threads, allShells, coordinatorIds, unreachable, now],
+    [dependencyGraph, threads, allShells, coordinatorIds, unreachable, now],
   );
   const joined = useMemo(() => {
     const labels = new Map<string, string>();
@@ -331,10 +334,7 @@ export function useBoardThreads(input: {
         leadId === null ? undefined : threadByKey.get(`${thread.environmentId}\u0000${leadId}`);
       const coordinatorThreadId = leadId !== null && coordinatorIds?.has(leadId) ? leadId : null;
       const key = `${thread.environmentId}:${thread.id}`;
-      const attentionRoot = attention?.roots.find(
-        (root) =>
-          root.thread.id === thread.id && root.thread.environmentId === thread.environmentId,
-      );
+      const attentionRoot = attentionRootOf(attention, thread);
       const statusContext = {
         lead,
         coordinatorThreadId,
@@ -354,7 +354,10 @@ export function useBoardThreads(input: {
         thread,
         tone: threadTone(thread, offline, statusContext),
         canonicalState: canonical.state,
-        detail: canonical.detail,
+        // An outdated delivery record rides along as a note, never as the state.
+        detail: canonical.recordNote
+          ? [canonical.detail, canonical.recordNote.text].filter(Boolean).join(" ")
+          : canonical.detail,
         needsYou,
         wait: needsYou ? boardThreadWait(thread, offline, { lead, coordinatorThreadId }) : null,
         status: threadStatusWord(
@@ -549,6 +552,9 @@ export function BoardThreadLines({
                     className="sws-board-thread"
                     data-tone={entry.tone}
                     aria-label={`Open thread ${entry.thread.title}, ${canonicalLabel}`}
+                    onPointerDown={(event) =>
+                      loadPressedThread(event, entry.thread.environmentId, entry.thread.id)
+                    }
                     onClick={() => onOpen(entry.thread)}
                   />
                 }

@@ -977,6 +977,21 @@
       "type": "reply"
     },
     {
+      "name": "observe without a picture names what it missed",
+      "line": "{\"id\":4,\"op\":\"observe\",\"withheld\":\"no_frame\",\"cause\":\"front_not_captured\"}",
+      "type": "reply"
+    },
+    {
+      "name": "observe refuses an unknown cause",
+      "line": "{\"id\":4,\"op\":\"observe\",\"withheld\":\"no_frame\",\"cause\":\"Notes\"}",
+      "type": null
+    },
+    {
+      "name": "observe refuses a cause for another reason",
+      "line": "{\"id\":4,\"op\":\"observe\",\"withheld\":\"locked\",\"cause\":\"no_sample\"}",
+      "type": null
+    },
+    {
       "name": "observe withheld other_app",
       "line": "{\"id\":4,\"op\":\"observe\",\"withheld\":\"other_app\"}",
       "type": "reply"
@@ -1059,6 +1074,11 @@
     {
       "name": "a refusal cannot prove an app launch",
       "line": "{\"id\":5,\"op\":\"act\",\"outcome\":\"refused\",\"t\":520,\"opened\":{\"bundleId\":\"org.example.Notes\",\"pid\":123}}",
+      "type": null
+    },
+    {
+      "name": "no copy proof on a refusal",
+      "line": "{\"id\":5,\"op\":\"act\",\"outcome\":\"refused\",\"t\":520,\"copied\":true}",
       "type": null
     },
     {
@@ -2550,6 +2570,26 @@
           "text": "   "
         },
         "valid": false
+      },
+      {
+        "name": "answer to the assistant's question",
+        "body": {
+          "session": "session-1234",
+          "requestId": "req-00000001",
+          "text": "Compare my last three invoices",
+          "ask": "ask-user:1"
+        },
+        "valid": true
+      },
+      {
+        "name": "blank question id",
+        "body": {
+          "session": "session-1234",
+          "requestId": "req-00000001",
+          "text": "Compare my last three invoices",
+          "ask": " "
+        },
+        "valid": false
       }
     ],
     "handoffStatus": [
@@ -2596,6 +2636,39 @@
         "name": "unknown state",
         "body": {
           "state": "sent"
+        },
+        "valid": false
+      },
+      {
+        "name": "question for the person",
+        "body": {
+          "state": "needs-you",
+          "ask": {
+            "id": "ask-user:1",
+            "text": "The assistant asks: Which month?"
+          }
+        },
+        "valid": true
+      },
+      {
+        "name": "question outside needs-you",
+        "body": {
+          "state": "working",
+          "ask": {
+            "id": "ask-user:1",
+            "text": "The assistant asks: Which month?"
+          }
+        },
+        "valid": false
+      },
+      {
+        "name": "question on two lines",
+        "body": {
+          "state": "needs-you",
+          "ask": {
+            "id": "ask-user:1",
+            "text": "a\nb"
+          }
         },
         "valid": false
       }
@@ -3103,6 +3176,51 @@
       "name": "labels with every skip of the test routine",
       "line": "{\"id\":136,\"op\":\"labels\",\"marks\":[\"workbench.parts.editor\",\"tabs-container\",\"monaco-breadcrumbs\",\"workbench.panel.testResults\",\"codicon-test-view-icon\",\"workbench.view.extension.test\",\"notifications-toasts\"],\"flags\":[\"active\",\"dirty\",\"monaco-list-row\",\"codicon-testing-passed-icon\",\"codicon-testing-failed-icon\",\"codicon-testing-error-icon\",\"codicon-testing-skipped-icon\",\"codicon-testing-queued-icon\",\"codicon-testing-unset-icon\",\"codicon-loading\"],\"skips\":[\"test-explorer-tree\",\"xterm\",\"tab-actions\",\"editor-actions\",\"workbench.panel.chat\",\"workbench.parts.statusbar\"]}",
       "valid": true
+    },
+    {
+      "name": "handoff read-only",
+      "line": "{\"id\":179,\"op\":\"handoff\",\"text\":\"Check the failing test.\",\"destination\":\"Persi · Search\",\"editable\":false}",
+      "valid": true
+    },
+    {
+      "name": "handoff editable is only ever false",
+      "line": "{\"id\":179,\"op\":\"handoff\",\"text\":\"Check the failing test.\",\"destination\":\"Persi · Search\",\"editable\":true}",
+      "valid": false
+    },
+    {
+      "name": "options with models and speeds",
+      "line": "{\"id\":180,\"op\":\"options\",\"model\":\"GPT-6.1 Terra\",\"models\":[{\"id\":\"gpt-6.1-terra\",\"label\":\"GPT-6.1 Terra\",\"on\":true},{\"id\":\"gpt-6.3-astra\",\"label\":\"GPT-6.3 Astra\",\"on\":false}],\"speeds\":[{\"id\":\"standard\",\"label\":\"Standard\",\"on\":false},{\"id\":\"faster\",\"label\":\"Faster\",\"on\":true}],\"speed\":\"Faster\"}",
+      "valid": true
+    },
+    {
+      "name": "options read-only",
+      "line": "{\"id\":180,\"op\":\"options\",\"model\":\"claude-opus-5-5\",\"models\":[],\"speeds\":[]}",
+      "valid": true
+    },
+    {
+      "name": "options without a model name",
+      "line": "{\"id\":180,\"op\":\"options\",\"model\":\"\",\"models\":[{\"id\":\"gpt-6.1-terra\",\"label\":\"GPT-6.1 Terra\",\"on\":true},{\"id\":\"gpt-6.3-astra\",\"label\":\"GPT-6.3 Astra\",\"on\":false}],\"speeds\":[]}",
+      "valid": false
+    },
+    {
+      "name": "options with the same id twice",
+      "line": "{\"id\":180,\"op\":\"options\",\"model\":\"GPT-6.1 Terra\",\"models\":[{\"id\":\"gpt-6.1-terra\",\"label\":\"GPT-6.1 Terra\",\"on\":true},{\"id\":\"gpt-6.1-terra\",\"label\":\"GPT-6.1 Terra\",\"on\":true}],\"speeds\":[]}",
+      "valid": false
+    },
+    {
+      "name": "options with two current lines",
+      "line": "{\"id\":180,\"op\":\"options\",\"model\":\"GPT-6.1 Terra\",\"models\":[{\"id\":\"gpt-6.1-terra\",\"label\":\"GPT-6.1 Terra\",\"on\":true},{\"id\":\"gpt-6.3-astra\",\"label\":\"GPT-6.3 Astra\",\"on\":true}],\"speeds\":[]}",
+      "valid": false
+    },
+    {
+      "name": "options over 16 lines",
+      "line": "{\"id\":180,\"op\":\"options\",\"model\":\"GPT-6.1 Terra\",\"models\":[{\"id\":\"m0\",\"label\":\"M0\",\"on\":false},{\"id\":\"m1\",\"label\":\"M1\",\"on\":false},{\"id\":\"m2\",\"label\":\"M2\",\"on\":false},{\"id\":\"m3\",\"label\":\"M3\",\"on\":false},{\"id\":\"m4\",\"label\":\"M4\",\"on\":false},{\"id\":\"m5\",\"label\":\"M5\",\"on\":false},{\"id\":\"m6\",\"label\":\"M6\",\"on\":false},{\"id\":\"m7\",\"label\":\"M7\",\"on\":false},{\"id\":\"m8\",\"label\":\"M8\",\"on\":false},{\"id\":\"m9\",\"label\":\"M9\",\"on\":false},{\"id\":\"m10\",\"label\":\"M10\",\"on\":false},{\"id\":\"m11\",\"label\":\"M11\",\"on\":false},{\"id\":\"m12\",\"label\":\"M12\",\"on\":false},{\"id\":\"m13\",\"label\":\"M13\",\"on\":false},{\"id\":\"m14\",\"label\":\"M14\",\"on\":false},{\"id\":\"m15\",\"label\":\"M15\",\"on\":false},{\"id\":\"m16\",\"label\":\"M16\",\"on\":false}],\"speeds\":[]}",
+      "valid": false
+    },
+    {
+      "name": "options with an unknown key",
+      "line": "{\"id\":180,\"op\":\"options\",\"model\":\"GPT-6.1 Terra\",\"models\":[{\"id\":\"gpt-6.1-terra\",\"label\":\"GPT-6.1 Terra\",\"on\":true,\"price\":1}],\"speeds\":[]}",
+      "valid": false
     }
   ],
   "helperMessagesNext": [
@@ -3284,6 +3402,46 @@
     {
       "name": "observe frame with a hidden document",
       "line": "{\"id\":171,\"op\":\"observe\",\"obs\":\"o1\",\"frame\":{\"jpeg\":\"AAAA\",\"width\":1280,\"height\":800},\"t\":12.5,\"cursor\":{\"x\":1,\"y\":2},\"app\":{\"name\":\"Code\",\"bundleId\":\"com.microsoft.VSCode\",\"pid\":42},\"window\":{\"id\":7,\"title\":\"main.py — billing\",\"document\":\"/Users/someone/.config/main.py\"},\"focused\":{\"role\":\"AXTextArea\",\"name\":\"Note\",\"isTextField\":true,\"isSecure\":false},\"elements\":[{\"n\":1,\"role\":\"AXButton\",\"name\":\"New\",\"x\":0,\"y\":0,\"w\":10,\"h\":10}]}",
+      "type": null
+    },
+    {
+      "name": "options reply",
+      "line": "{\"id\":180,\"op\":\"options\",\"shown\":true}",
+      "type": "reply"
+    },
+    {
+      "name": "options reply without shown",
+      "line": "{\"id\":180,\"op\":\"options\"}",
+      "type": null
+    },
+    {
+      "name": "choose a model",
+      "line": "{\"event\":\"choose\",\"kind\":\"model\",\"choice\":\"gpt-6.3-astra\"}",
+      "type": "event"
+    },
+    {
+      "name": "choose a speed",
+      "line": "{\"event\":\"choose\",\"kind\":\"speed\",\"choice\":\"standard\"}",
+      "type": "event"
+    },
+    {
+      "name": "choose an unknown kind",
+      "line": "{\"event\":\"choose\",\"kind\":\"provider\",\"choice\":\"openai\"}",
+      "type": null
+    },
+    {
+      "name": "choose nothing",
+      "line": "{\"event\":\"choose\",\"kind\":\"model\",\"choice\":\"\"}",
+      "type": null
+    },
+    {
+      "name": "open settings",
+      "line": "{\"event\":\"openSettings\"}",
+      "type": "event"
+    },
+    {
+      "name": "open settings with a page",
+      "line": "{\"event\":\"openSettings\",\"page\":\"models\"}",
       "type": null
     }
   ],

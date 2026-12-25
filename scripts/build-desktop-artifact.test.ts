@@ -2691,7 +2691,6 @@ it.effect(
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const root = yield* fs.makeTempDirectoryScoped({ prefix: "mac-voice-helper-" });
-      // The shipped switch is off, and only PERSI_LOCAL_SPEECH_BUILD=1 turns a build on.
       assert.isFalse(macLocalSpeechBuildEnabled(false, {}));
       assert.isFalse(macLocalSpeechBuildEnabled(false, { PERSI_LOCAL_SPEECH_BUILD: "0" }));
       assert.isTrue(macLocalSpeechBuildEnabled(false, { PERSI_LOCAL_SPEECH_BUILD: "1" }));
@@ -2717,8 +2716,8 @@ it.effect(
           destinationDirectory: path.join(root, `voice-${String(localSpeech)}`),
           arch: "arm64",
           verbose: false,
-          // Off is the release default: no explicit switch and no developer override.
-          ...(localSpeech ? { localSpeech } : {}),
+          // On is the release default: no explicit switch and no developer override.
+          ...(localSpeech ? {} : { localSpeech }),
           localSpeechRunner: async (command, args) => {
             downloads.push(command);
             const output = args[args.indexOf("-o") + 1];
@@ -2732,18 +2731,18 @@ it.effect(
       };
       const override = process.env.PERSI_LOCAL_SPEECH_BUILD;
       delete process.env.PERSI_LOCAL_SPEECH_BUILD;
-      const off = yield* build(false).pipe(
+      const off = yield* build(false);
+      assert.deepStrictEqual(off.downloads, []);
+      assert.strictEqual(off.swiftc.length, 2);
+      assert.ok(off.swiftc.every((args) => !args.includes("LIVE_LOCAL_SPEECH")));
+      // On, staging runs and a hash mismatch still fails the build before any compile.
+      const on = yield* Effect.flip(build(true)).pipe(
         Effect.ensuring(
           Effect.sync(() => {
             if (override !== undefined) process.env.PERSI_LOCAL_SPEECH_BUILD = override;
           }),
         ),
       );
-      assert.deepStrictEqual(off.downloads, []);
-      assert.strictEqual(off.swiftc.length, 2);
-      assert.ok(off.swiftc.every((args) => !args.includes("LIVE_LOCAL_SPEECH")));
-      // On, staging runs and a hash mismatch still fails the build before any compile.
-      const on = yield* Effect.flip(build(true));
       assert.instanceOf(on.error, MacLocalSpeechStagingError);
       assert.include(on.error.message, "SHA-256");
       assert.deepStrictEqual(on.downloads, ["curl", "curl"]);

@@ -4,6 +4,8 @@ const KEY = accountScopedName("specwithcode.notifications.events.v1");
 const TTL = 7 * 24 * 60 * 60 * 1_000;
 const LIMIT = 2_000;
 const memory = new Map<string, number>();
+/** Keys whose delivery is still running, so it can still be refused and retried. */
+const reserved = new Set<string>();
 let lastRaw: string | null | undefined;
 
 function read(now: number): Map<string, number> {
@@ -36,11 +38,16 @@ export async function deliverNotificationOnce(
   key: string,
   deliver: () => Promise<boolean>,
 ): Promise<void> {
+  // An open request asks again on every thread update. One this window already
+  // handled needs neither the lock nor the stored history.
+  const handledAt = memory.get(key);
+  if (handledAt !== undefined && !reserved.has(key) && Date.now() - handledAt <= TTL) return;
   const run = async () => {
     const history = read(Date.now());
     if (history.has(key)) return;
     // Reserve before awaiting native delivery, also for multiple calls in this renderer.
     history.set(key, Date.now());
+    reserved.add(key);
     try {
       if (!(await deliver())) {
         history.delete(key);
@@ -58,6 +65,8 @@ export async function deliverNotificationOnce(
       }
     } catch {
       history.delete(key);
+    } finally {
+      reserved.delete(key);
     }
   };
   if (typeof navigator !== "undefined" && navigator.locks) {
@@ -69,5 +78,6 @@ export async function deliverNotificationOnce(
 
 export function __resetNotificationHistoryForTests() {
   memory.clear();
+  reserved.clear();
   lastRaw = undefined;
 }

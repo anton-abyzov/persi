@@ -783,11 +783,13 @@ pub fn ink_fits(ink: &Ink, width: f64, height: f64) -> bool {
 // ---------------------------------------------------------------------------------------------
 // Observations
 
-/// The last [`KEEP_LOOKS`] observations by id (`o1`, `o2`, ...).
+/// The last [`KEEP_LOOKS`] observations of each kind by id (`o1`, `o2`, ...). Every key takes a
+/// short look, so those are counted apart: a long answer must not lose the picture it was
+/// planned on.
 #[derive(Debug)]
 pub struct Looks<T> {
     next: u64,
-    kept: VecDeque<(String, T)>,
+    kept: VecDeque<(String, bool, T)>,
 }
 
 impl<T> Default for Looks<T> {
@@ -800,18 +802,25 @@ impl<T> Default for Looks<T> {
 }
 
 impl<T> Looks<T> {
-    pub fn add(&mut self, look: T) -> String {
+    /// `short`: taken before one step, never the picture a plan was made on.
+    pub fn add(&mut self, look: T, short: bool) -> String {
         self.next += 1;
         let id = format!("o{}", self.next);
-        self.kept.push_back((id.clone(), look));
-        while self.kept.len() > KEEP_LOOKS {
-            self.kept.pop_front();
+        self.kept.push_back((id.clone(), short, look));
+        let same: Vec<usize> = (0..self.kept.len())
+            .filter(|&at| self.kept[at].1 == short)
+            .collect();
+        if same.len() > KEEP_LOOKS {
+            self.kept.remove(same[0]);
         }
         id
     }
 
     pub fn get(&self, id: &str) -> Option<&T> {
-        self.kept.iter().find(|(k, _)| k == id).map(|(_, v)| v)
+        self.kept
+            .iter()
+            .find(|(k, _, _)| k == id)
+            .map(|(_, _, v)| v)
     }
 
     pub fn clear(&mut self) {
@@ -2459,7 +2468,7 @@ mod win {
         /// pointer or key step (`facts_only`).
         pub fn keep_facts_look(&mut self, display: Display, front: Front, inputs: u64) -> String {
             let map = display.frame_map();
-            self.looks.add(Look {
+            let look = Look {
                 display,
                 map,
                 table: None,
@@ -2468,7 +2477,8 @@ mod win {
                 created: Instant::now(),
                 displays: self.shared.hub.displays.load(Ordering::SeqCst),
                 facts_only: true,
-            })
+            };
+            self.looks.add(look, true)
         }
 
         /// The posting gate and the guard every SendInput batch of the running request reads,
@@ -3002,7 +3012,7 @@ mod win {
                 .unwrap_or_default();
             let focused = self.focused_json(focused.as_ref());
             let reply_front = front.clone();
-            let obs = self.looks.add(Look {
+            let look = Look {
                 display,
                 map,
                 table,
@@ -3011,7 +3021,9 @@ mod win {
                 created: Instant::now(),
                 displays: self.shared.hub.displays.load(Ordering::SeqCst),
                 facts_only: false,
-            });
+            };
+            let short = request.get("elements") == Some(&Value::Bool(false));
+            let obs = self.looks.add(look, short);
             Some(json!({
                 "id": id,
                 "op": "observe",
@@ -4084,12 +4096,17 @@ mod tests {
     #[test]
     fn keeps_eight_looks_and_ages_them() {
         let mut looks = Looks::default();
-        let ids: Vec<String> = (0..10).map(|n| looks.add(n)).collect();
+        let ids: Vec<String> = (0..10).map(|n| looks.add(n, false)).collect();
         assert_eq!(ids[0], "o1");
         assert_eq!(looks.get("o1"), None);
         assert_eq!(looks.get("o2"), None);
         assert_eq!(looks.get("o3"), Some(&2));
         assert_eq!(looks.get("o10"), Some(&9));
+        // A long answer's short looks never push its picture out, and are forgotten themselves.
+        let short: Vec<String> = (10..20).map(|n| looks.add(n, true)).collect();
+        assert_eq!(looks.get("o10"), Some(&9));
+        assert_eq!(looks.get(&short[1]), None);
+        assert_eq!(looks.get(&short[2]), Some(&12));
         looks.clear();
         assert_eq!(looks.get("o10"), None);
         assert!(!stale(Duration::from_secs(119), true));

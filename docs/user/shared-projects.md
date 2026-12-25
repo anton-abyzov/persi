@@ -5,8 +5,11 @@ name, one coordinator and one list of threads. Each machine keeps its own
 folder, provider sign-ins and files. Nothing is copied between machines except
 what the steps below say.
 
-Two projects that point at the same repository are not shared just because
-they match. You link them yourself, once, from either machine.
+Adding a project to another machine links the new copy for you. When Persi finds
+that the project is already there, it offers to link that copy instead of making
+another. Two projects that were added on their own are not shared just because
+they point at the same repository. You link them once, from either machine, or
+ask an agent to.
 
 ## Roles
 
@@ -22,6 +25,59 @@ hover its row to see each machine and what its copy does, for example
 
 **Settings > Projects > Project > Machines** lists every copy with its machine, folder and
 role.
+
+## Add a project to another machine
+
+Adding a project to another machine links the copy there by default, whether you
+do it in the app or an agent does it for you. The project stays one row in the
+sidebar.
+
+**What each screen does.** Each one looks for an existing copy first.
+
+- **Add to another machine.** If the machine already has the project, the dialog
+  shows that copy and offers **Link it**. If it has several, you pick one. A copy
+  that is already linked gets **Open it**. If the machine has none, the dialog
+  clones the repository and links the clone.
+- **Copy files.** When the copy is done, Persi links it. If the folder you copied
+  into is a project with threads, notes, a goal or instructions of its own, Persi
+  does not link it. It says why and offers **Link…**, where you choose what to
+  keep. A project with no Git remote cannot be recognised, so when you add one
+  under **Run on**, Persi first asks **Already there? Link one**.
+- **Run on, under a new message.** **Add to another machine…** shows **Link**
+  beside a machine that has a copy. With several copies it lists their folders
+  and you pick one. If you choose the machine under **Another project or no
+  project**, the unlinked copy is offered above the other projects.
+- **Clone, in the command palette.** If the machine you clone to already has the
+  repository, Persi offers **Open it**. If another connected machine has it, Persi
+  offers **Clone and link**.
+- **New project and Add folder, in the command palette.** If the folder you use
+  matches a project on another machine, Persi offers **Link**. If a machine could
+  not be asked, a notice names it.
+
+**Add as a separate project.** Choose this when you want two projects. The new
+project is not linked, and the app never links it later without your click.
+
+**A folder inside a repository.** The same folder of the same repository links,
+for example `apps/web` on both machines. `apps/web` and `apps/api` are different
+projects and never link. Both machines need a version of Persi that can do this.
+An agent cannot link such a folder to a machine with an older version, even when
+both folders hold the same nested repository: update Persi there first.
+**Add to another machine** in the app cannot clone such a folder and link it yet:
+ask an agent to add it, or add the folder there yourself and link it.
+
+**When the copy already has threads.** An agent links it only when you ask it to.
+It then calls `studio_project_add_to_machine` with `linkExisting` set to that
+copy's project id. If both copies have a note with the same name, the agent stops
+and changes nothing. Use **Link…** in the app instead, where you choose what to
+keep for each note. Routines on a copy an agent links keep running on their own
+machine.
+
+**To keep a project separate.** Choose **Add as a separate project**, or tell the
+agent, which passes `separate: true`. In the sidebar, choose **Not the same
+project** on the row's menu to stop the offer to link.
+
+**When every copy is on other machines.** The sidebar still offers **Link**. The
+copies join the one that changed most recently.
 
 ## Link two copies
 
@@ -65,8 +121,9 @@ example an EasyChamp folder on the M4 and another on the M3.
      every such note has a choice.
    - The kept copy keeps its own goal and instructions. The other copy's text is
      shown so you can copy anything you need into them.
-   - Routines the other copy runs are listed, because they stop running:
-     a project's routines run only on the coordinator's machine.
+   - Routines the other copy runs are listed. For each one, pick **Move to
+     <machine>** (the default), **Keep on <machine>**, where it keeps running, or
+     **Leave off**. A webhook routine always stays on its own machine.
 6. Confirm and choose **Link, keep coordinator on <machine>**. The dialog ends on
    **Projects linked**; choose **Done**.
 
@@ -79,7 +136,7 @@ example an EasyChamp folder on the M4 and another on the M3.
 | Threads               | Not moved. Each thread stays on the machine that ran it and keeps running there; the project lists them together.                                                                                                                                                                                                                                                                                                                        |
 | Project memory        | Merged both ways. Notes only one copy had go to the other. For a note both had with different text, both machines end up with what you chose: the kept machine's text, the other machine's text, or both (the second as `<name>-<machine>.md`). If the review says the other copy has more notes than one link can carry, the notes it did not list are merged afterwards by the regular sync, which keeps both texts where they differ. |
 | Goal and instructions | The kept copy's stay in force. The other copy's text is not merged; it is shown in the review so you can copy from it, and stays stored on that machine, where it applies again if that copy ever takes the coordinator over.                                                                                                                                                                                                            |
-| Routines              | The kept copy's keep running. The other copy's stop: they stay listed on that machine, where you can turn them off or delete them, and are not moved. Create the ones you still need on the coordinator's machine.                                                                                                                                                                                                                       |
+| Routines              | The kept copy's keep running. Each of the other copy's does what you chose in the review: it moves to the kept machine, keeps running where it is, or is turned off. A webhook routine stays on its own machine.                                                                                                                                                                                                                         |
 | Settings              | Each machine keeps its own project settings (folder, models, access). Nothing is overwritten.                                                                                                                                                                                                                                                                                                                                            |
 | Files                 | Not copied or changed. To bring an older folder up to date, use **Copy to another machine…** and pick the existing folder: it shows what differs and asks before touching uncommitted changes. If you keep what is there, the newer commits arrive on a branch named `swc/from-<machine>/<branch>` for you to merge; your branch, edits and untracked files are left as they are.                                                        |
 
@@ -120,10 +177,12 @@ is back.
 When you add a folder on one machine, the app reads which repositories it holds
 (a root repository or a plain folder of repositories, nested repositories,
 linked worktrees counted under their main repository, folder links skipped) and
-compares it with the projects on your other connected machines. When one
-matches, it suggests **Link as a copy of <project> on <machine>**, with the match
-summary and the repositories missing here, each with **Clone from origin**. The
-app never links or clones without your click.
+compares it with the projects on your other connected machines. A folder inside a
+repository matches the same folder of that repository. When one matches, it
+suggests **Link as a copy of <project> on <machine>**, with the match summary and
+the repositories missing here, each with **Clone from origin**. **Add as a
+separate project** adds the folder without linking it. The app never links or
+clones without your click.
 
 ## Unlink a copy
 

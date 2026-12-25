@@ -44,6 +44,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import type { CheckoutTrustMove } from "../orchestration-v2/ProjectCommands.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
@@ -67,6 +68,7 @@ import {
   normalizeProjectEnvironment,
 } from "./ProjectEnvironmentPaths.ts";
 import * as ProjectService from "./ProjectService.ts";
+import { inspectProjectFolder } from "./ProjectRunFolder.ts";
 import { CHAT_FOLDER_REFUSAL, isScratchWorkspaceRoot } from "./scratchProject.ts";
 import * as ServerConfig from "../config.ts";
 import { otherHomesUsingFolder } from "../accountLivePaths.ts";
@@ -87,6 +89,8 @@ export interface ProjectFolderChangeInput {
   readonly confirmPlanningImpact?: boolean;
   /** Internal: the approval card that asked for this change, see ProjectUpdateInput. */
   readonly approvalRequestId?: RuntimeRequestId;
+  /** Internal: who moves it, for checkout trust; see ProjectUpdateInput. */
+  readonly checkoutTrustMove?: CheckoutTrustMove;
 }
 
 export interface ProjectFolderChangeResult {
@@ -553,6 +557,48 @@ export const make = Effect.gen(function* () {
       };
     });
 
+  /**
+   * Why the project's own folder is not there, and where its threads run meanwhile.
+   * Reads only. A clone is offered only where it cannot hide a folder that may come back:
+   * the folder itself was deleted, its parent is there, and the project saved the
+   * repository it kept at that path.
+   */
+  const missingFolder = Effect.fn("ProjectFolderService.missingFolder")(function* (
+    project: Project,
+    root: string,
+  ) {
+    const state = yield* Effect.promise(() => inspectProjectFolder(root));
+    if (state.kind !== "absent") return undefined;
+    const { kind: _kind, path: _path, ...fact } = state;
+    const folder = path.resolve(root);
+    let cloneUrl: string | undefined;
+    if (
+      fact.reason === "deleted" &&
+      fact.volume === undefined &&
+      fact.firstMissing !== undefined &&
+      path.resolve(fact.firstMissing) === folder &&
+      // An unmounted drive can leave its mount point behind as an empty folder: a clone
+      // there would be hidden when the drive returns.
+      !/^\/(?:Volumes|mnt|media|run\/media)(?:\/|$)/u.test(folder)
+    ) {
+      // A saved checkout path is canonical; the project folder may be spelled through a link.
+      const parent = yield* fs
+        .realPath(path.dirname(folder))
+        .pipe(Effect.orElseSucceed(() => path.dirname(folder)));
+      const spellings = [folder, path.join(parent, path.basename(folder))];
+      cloneUrl = project.workspaceSettings?.environment.repositories.find(
+        ({ localPath }) => localPath !== null && spellings.includes(path.resolve(localPath)),
+      )?.url;
+    }
+    return {
+      ...fact,
+      ...(Option.isSome(serverConfig)
+        ? { runFolder: managedProjectWorkspace(serverConfig.value.baseDir, project.id) }
+        : {}),
+      ...(cloneUrl === undefined ? {} : { cloneUrl }),
+    } satisfies ProjectFolderCheck["missing"];
+  });
+
   const check: ProjectFolderService["Service"]["check"] = Effect.fn("ProjectFolderService.check")(
     function* (input) {
       const project = yield* projects.getById(input.projectId).pipe(
@@ -713,6 +759,8 @@ export const make = Effect.gen(function* () {
           { concurrency: 4 },
         ),
       );
+      const missing =
+        unchanged && !normalized.exists ? yield* missingFolder(project, currentRoot) : undefined;
       return {
         projectId: project.id,
         currentRoot,
@@ -768,6 +816,7 @@ export const make = Effect.gen(function* () {
           ? {}
           : { otherAccounts: { using: others.using.length, unknown: others.unknown.length } }),
         ...(refusal === undefined ? {} : { refusal }),
+        ...(missing === undefined ? {} : { missing }),
         ...(nestedProjects === null ? {} : { nestedProjects }),
         ...(usable && !unchanged ? { targetEmpty: yield* isEmptyFolder(normalized.root) } : {}),
         ...(usable
@@ -952,6 +1001,9 @@ export const make = Effect.gen(function* () {
         projectId: input.projectId,
         workspaceRoot: checked.targetRoot,
         ...(staying.length === 0 ? {} : { threadsStayingInPlace: new Map(staying) }),
+        ...(input.checkoutTrustMove === undefined
+          ? {}
+          : { checkoutTrustMove: input.checkoutTrustMove }),
         ...(input.approvalRequestId === undefined
           ? {}
           : { approvalRequestId: input.approvalRequestId }),

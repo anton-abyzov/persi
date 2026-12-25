@@ -526,7 +526,7 @@ export const ko: PhraseCatalog = {
     "스레드가 시작된 후에도 입력창 아래에 브랜치와 워크트리 컨트롤을 유지합니다.",
   "Keep every chat's raw event log (replay detail) this many days. Older activity folds into the chat itself: messages, steps, titles and pull request links stay readable. Chats linked to another machine or still working are never folded. 7 days by default.":
     "각 채팅의 원시 이벤트 로그(재생용 세부 정보)를 이 일수 동안 보관합니다. 그보다 오래된 활동은 채팅 자체로 합쳐지며, 메시지, 단계, 제목, 풀 리퀘스트 링크는 계속 읽을 수 있습니다. 다른 컴퓨터에 연결되었거나 아직 작업 중인 채팅은 합쳐지지 않습니다. 기본값은 7일입니다.",
-  "Link Persi on the other machine": "다른 컴퓨터에서 Persi를 연결하세요",
+  "Make the other machine reachable": "다른 컴퓨터에 연결할 수 있게 하세요",
   "Make a join line there": "그곳에서 참여용 줄을 만드세요",
   "Mark the app folder here when it passes this size, or when a part of it grows by 10 GB or more between checks. The size is checked every six hours. A notice appears only when the disk itself runs low.":
     "앱 폴더가 이 크기를 넘거나, 그중 일부가 확인 사이에 10GB 이상 커지면 여기에 표시합니다. 크기는 6시간마다 확인합니다. 알림은 디스크 자체의 공간이 부족할 때만 나타납니다.",
@@ -1651,8 +1651,8 @@ export const ko: PhraseCatalog = {
     "문자열에 이 컴퓨터의 Persi 주소가 담겨 있어 주 컴퓨터가 어디서든 접근할 수 있습니다. 여기서 Connect를 연결하면 자동으로 업데이트됩니다. 주 컴퓨터는 로그인할 필요가 없습니다.",
   "Persi is linked on this machine, so you can make the line now. No sign-in is needed in this window.":
     "이 컴퓨터에 Persi가 연결되어 있어 지금 문자열을 만들 수 있습니다. 이 창에서 로그인할 필요는 없습니다.",
-  "Your main machine can then start work here. The line carries this machine’s Persi address, so link Connect here first. After that, the main machine’s own keys reach this machine; no one needs to stay signed in.":
-    "그러면 주 컴퓨터가 여기서 작업을 시작할 수 있습니다. 문자열에 이 컴퓨터의 Persi 주소가 담기므로 먼저 여기서 Connect를 연결하세요. 그 후에는 주 컴퓨터의 자체 키로 이 컴퓨터에 접근하며, 누구도 로그인 상태를 유지할 필요가 없습니다.",
+  "Your main machine can then start work here. The line carries this machine’s Persi address, its Tailscale address, or both, so turn on Persi remote access or Tailscale here first. After that, the main machine’s own keys reach this machine; no one needs to stay signed in.":
+    "그러면 주 컴퓨터가 여기서 작업을 시작할 수 있습니다. 문자열에 이 컴퓨터의 Persi 주소나 Tailscale 주소, 또는 둘 다 담기므로 먼저 여기서 Persi 원격 액세스나 Tailscale을 켜세요. 그 후에는 주 컴퓨터의 자체 키로 이 컴퓨터에 접근하며, 누구도 로그인 상태를 유지할 필요가 없습니다.",
   "Search fonts…": "글꼴 검색…",
   "No fonts found.": "글꼴이 없습니다.",
   "Hidden account": "숨겨진 계정",
@@ -2820,15 +2820,16 @@ export const ko: PhraseCatalog = {
   "Without its window, run this command on that machine instead:":
     "창이 없다면 대신 그 컴퓨터에서 이 명령을 실행하세요:",
   "join line command": "참여 명령",
-  "It works once, within an hour.": "한 시간 안에 한 번만 사용할 수 있습니다.",
+  "A line with a Persi address works once, within an hour. A Tailscale-only line stays valid longer, so treat it like a password.":
+    "Persi 주소가 담긴 줄은 한 시간 안에 한 번만 사용할 수 있습니다. Tailscale만 쓰는 줄은 더 오래 유효하니 비밀번호처럼 다루세요.",
   "Invitation from the other machine": "다른 컴퓨터에서 온 초대",
   "swc-machine-…": "swc-machine-…",
   "Add machine": "컴퓨터 추가",
   "Adding a Linux server you rent? Start with the {a}.":
     "임대한 Linux 서버를 추가하나요? {a}부터 시작하세요.",
   "Linux worker guide": "Linux 워커 가이드",
-  "Link Persi here first, then make a line to paste on your main machine.":
-    "먼저 여기에서 Persi를 연결한 다음, 메인 컴퓨터에 붙여 넣을 줄을 만드세요.",
+  "Make a line here to paste on your main machine. This machine needs Persi remote access or Tailscale first.":
+    "주 컴퓨터에 붙여 넣을 줄을 여기에서 만드세요. 이 컴퓨터에는 먼저 Persi 원격 액세스나 Tailscale이 필요합니다.",
   "Make a join line": "참여 줄 만들기",
   "Turn Auto off": "Auto 끄기",
   "Long audio is transcribed first (speech to text), the transcript is split into chunks that fit the model's context, and the cheaper model works through the chunks. Auto never sends audio to a model that cannot hear it.":
@@ -3573,6 +3574,10 @@ export const ko: PhraseCatalog = {
   "Not set: follows the Claude workflow mode": "설정 안 됨: Claude 워크플로 모드를 따름",
   "Ultrafast mode on": "Ultrafast 모드 켜짐",
   "Fast mode on": "빠른 모드 켜짐",
+  "Fast Mode": "빠른 모드",
+  "Not available on this model": "이 모델에서는 사용할 수 없음",
+  "Anthropic does not offer Fast mode for {model}.": "Anthropic은 {model}에 빠른 모드를 제공하지 않습니다.",
+  "To use it, switch to one of: {models}.": "사용하려면 다음 모델 중 하나로 바꾸세요: {models}.",
   "Turning into project...": "프로젝트로 전환하는 중...",
   "Now a project": "이제 프로젝트입니다",
   "Turn into project": "프로젝트로 전환",
@@ -3807,8 +3812,10 @@ export const ko: PhraseCatalog = {
   "{label} is not authenticated on this server. Sign in or configure credentials using the {tool} tool on the server host to enable change request features.":
     "{label}이(가) 이 서버에서 인증되지 않았습니다. 변경 요청 기능을 사용하려면 서버 호스트에서 {tool} 도구로 로그인하거나 자격 증명을 구성하세요.",
   "Could not verify {label}. {detail}": "{label}을(를) 확인할 수 없습니다. {detail}",
-  "Open Settings > Machines > Persi remote access there, or run this command. Any Connect account works. This machine does not need to be signed in.":
-    "그곳에서 설정 > 머신 > Persi 원격 액세스를 열거나 이 명령을 실행하세요. 어떤 Connect 계정이든 됩니다. 이 머신은 로그인할 필요가 없습니다.",
+  "Turn on Persi remote access there under Settings > Machines, or run this command. Any Connect account works, and this machine does not need to be signed in.":
+    "그곳에서 설정 > 머신의 Persi 원격 액세스를 켜거나 이 명령을 실행하세요. 어떤 Connect 계정이든 되며, 이 머신은 로그인할 필요가 없습니다.",
+  "Both machines on the same Tailscale network? You can skip this step: the join line uses Tailscale instead.":
+    "두 컴퓨터가 같은 Tailscale 네트워크에 있나요? 이 단계는 건너뛰어도 됩니다. 참여용 줄이 대신 Tailscale을 사용합니다.",
   "There, choose Join one of your machines under Settings > Machines and enter this machine’s ID:":
     "그곳에서 설정 > 머신의 내 컴퓨터 중 하나에 연결를 선택하고 이 머신의 ID를 입력하세요:",
   "Picks the model for this project's delegated workers by what the task needs: routine work such as translation, transcripts or a first animation draft can run on a cheaper model, while final code, review and design stay on a strong one. A model named for a thread always wins. Decided by rules, without a model call.":

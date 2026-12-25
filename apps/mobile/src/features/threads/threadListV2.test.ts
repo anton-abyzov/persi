@@ -2409,7 +2409,67 @@ describe("Working section beta", () => {
         obligations: [],
       },
     });
-    expect(resolveThreadListV2Status(expiredOb, { nowMs })).toBe("unknown");
+    // An expired delivery record counts as no record: the row falls through to
+    // its real state and keeps only a secondary note.
+    expect(resolveThreadListV2Status(expiredOb, { nowMs })).toBe("ready");
+    expect(resolveThreadListV2StatusDetail(expiredOb, { nowMs })).toBe(
+      "Delivery record by coordinator has expired. It no longer applies.",
+    );
+    expect(
+      resolveThreadListV2StatusDetail(
+        { ...expiredOb, reportedWait: "Waiting on release bot" },
+        { nowMs },
+      ),
+    ).toBe("Waiting on release bot");
+
+    const supersededOb = makeThread({
+      id: ThreadId.make("mob-superseded"),
+      title: "Superseded record",
+      latestRun: { ...completedRun, runId: RunId.make("run-2") },
+      lifecycleSummary: {
+        ...baseSummary,
+        obligationCount: 1,
+        obligations: [
+          {
+            kind: "dependency",
+            reason: "Confirm cutover",
+            owner: "owner",
+            nextEvent: "User confirmation",
+            needsUserOutput: true,
+          },
+        ],
+      },
+    });
+    expect(resolveThreadListV2Status(supersededOb, { nowMs })).toBe("ready");
+    expect(resolveThreadListV2StatusDetail(supersededOb, { nowMs })).toBe(
+      "Delivery record from an earlier turn, by coordinator. It no longer applies.",
+    );
+    expect(
+      resolveThreadListV2Status(
+        { ...supersededOb, snoozedUntil: "2026-06-02T13:00:00.000Z" },
+        { nowMs },
+      ),
+    ).toBe("paused");
+
+    const unknownOb = makeThread({
+      id: ThreadId.make("mob-unknown-ob"),
+      title: "Unknown obligation",
+      latestRun: completedRun,
+      lifecycleSummary: {
+        ...baseSummary,
+        obligationCount: 1,
+        obligations: [
+          {
+            kind: "unknown",
+            reason: "Machine offline",
+            owner: "build-host",
+            nextEvent: "Machine reconnects",
+            needsUserOutput: false,
+          },
+        ],
+      },
+    });
+    expect(resolveThreadListV2Status(unknownOb, { nowMs })).toBe("unknown");
 
     const stoppedThread = makeThread({
       id: ThreadId.make("mob-stopped"),

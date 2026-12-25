@@ -681,7 +681,7 @@ describe("native shells and explicit instance selection", () => {
     });
   });
 
-  it("surfaces non-owner usage-limit failures, recorded obligations, and expired receipts in Overview", () => {
+  it("surfaces non-owner usage-limit failures, recorded obligations, and expired delivery records in Overview", () => {
     const at = Date.parse("2026-12-18T12:00:00.000Z");
     const handedOffLimited = shell({
       id: "handed-off-limit" as never,
@@ -774,7 +774,17 @@ describe("native shells and explicit instance selection", () => {
     expect(views.find((v) => v.thread.id === "ob-wait")?.stateDetail).toContain(
       "Wait for merge checks",
     );
-    expect(views.find((v) => v.thread.id === "expired-1")?.state).toBe("Receipt expired");
+    // An expired delivery record counts as no record: the row shows its real
+    // state (finished, not ready to resolve) and carries the note in its detail.
+    const expired = views.find((v) => v.thread.id === "expired-1");
+    expect(expired?.state).toBe("Ready");
+    expect(expired?.state).not.toContain("Receipt");
+    expect(expired?.stateDetail).toBe(
+      "Delivery record by worker has expired. It no longer applies.",
+    );
+    expect(views.find((v) => v.thread.id === "ob-wait")?.stateDetail).not.toContain(
+      "no longer applies",
+    );
   });
 });
 

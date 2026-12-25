@@ -5,9 +5,20 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { compareFingerprints } from "@specweave-studio/contracts";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { afterEach, describe, expect, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 
-import { originUrlFromConfig, scanRepositoryFingerprint } from "./projectFingerprint.ts";
+import * as ServerConfig from "../config.ts";
+import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import * as VcsProcess from "../vcs/VcsProcess.ts";
+import {
+  fingerprintFolder,
+  originUrlFromConfig,
+  scanRepositoryFingerprint,
+} from "./projectFingerprint.ts";
+import * as RepositoryIdentityResolver from "./RepositoryIdentityResolver.ts";
 
 const folders: string[] = [];
 afterEach(() => {
@@ -91,6 +102,40 @@ describe("scanRepositoryFingerprint", () => {
       truncated: false,
     });
   });
+});
+
+describe("fingerprintFolder", () => {
+  const layerGit = Layer.mergeAll(
+    RepositoryIdentityResolver.layer,
+    GitVcsDriver.layer.pipe(
+      Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "studio-fingerprint-" })),
+      Layer.provideMerge(VcsProcess.layer),
+    ),
+  ).pipe(Layer.provideMerge(NodeServices.layer));
+
+  it.live("names the repository around a folder only when it tracks that folder", () =>
+    Effect.gen(function* () {
+      const enclosing = {
+        resolver: yield* RepositoryIdentityResolver.RepositoryIdentityResolver,
+        git: yield* GitVcsDriver.GitVcsDriver,
+      };
+      const root = scratch();
+      repository(root, "git@github.com:Team/Mono.git");
+      for (const folder of ["apps/web", "notes"]) {
+        mkdirSync(join(root, folder), { recursive: true });
+        writeFileSync(join(root, folder, "file.txt"), "text\n");
+      }
+      git(root, "add", "apps/web");
+      const within = (folder: string) =>
+        fingerprintFolder(folder, enclosing).pipe(Effect.map((found) => found.within));
+      expect(yield* within(join(root, "apps/web"))).toEqual({
+        repositoryKey: "github.com/team/mono",
+        place: "apps/web",
+      });
+      expect(yield* within(join(root, "notes"))).toBeUndefined();
+      expect(yield* within(root)).toBeUndefined();
+    }).pipe(Effect.provide(layerGit)),
+  );
 });
 
 describe("a local-only repository", () => {
@@ -184,6 +229,44 @@ describe("compareFingerprints", () => {
       compareFingerprints(folder("github.com/a/a"), folder("github.com/b/b")).rootMatches,
     ).toBe(false);
     expect(compareFingerprints(folder("github.com/a/a"), umbrella).rootMatches).toBe(false);
+  });
+  it("matches one tracked folder of a repository with the same folder of it, and no other", () => {
+    const inside = (
+      place: string,
+      repositoryKey = "github.com/team/mono",
+      repositories: Array<ReturnType<typeof entry>> = [],
+    ) => ({
+      root: "folder" as const,
+      repositories,
+      skippedLinks: 0,
+      truncated: false,
+      within: { repositoryKey, place },
+    });
+    const { within: _older, ...older } = inside("apps/web");
+    const matches = (
+      here: Parameters<typeof compareFingerprints>[0],
+      there: Parameters<typeof compareFingerprints>[1],
+    ) => compareFingerprints(here, there).rootMatches;
+    const nested = [entry("vendor/lib", "github.com/team/lib")];
+    const mono = "github.com/team/mono";
+    expect(matches(inside("apps/web"), inside("apps/web"))).toBe(true);
+    expect(matches(inside("apps/web"), inside("apps/api"))).toBe(false);
+    // The same clone inside both does not make two places one.
+    expect(matches(inside("apps/web", mono, nested), inside("apps/api", mono, nested))).toBe(false);
+    expect(matches(inside("apps/web"), inside("apps/web", "github.com/team/other"))).toBe(false);
+    // Nor does it make folders of two repositories one.
+    expect(
+      matches(
+        inside("apps/web", mono, nested),
+        inside("apps/web", "github.com/team/other", nested),
+      ),
+    ).toBe(false);
+    // An older machine, or a plain folder, names no place: what they hold does not decide it.
+    expect(matches(inside("apps/web"), older)).toBe(false);
+    const olderNested = { ...older, repositories: nested };
+    expect(matches(inside("apps/web", mono, nested), olderNested)).toBe(false);
+    expect(matches(olderNested, inside("apps/web", mono, nested))).toBe(false);
+    expect(matches(inside("apps/web"), umbrella)).toBe(false);
   });
 });
 

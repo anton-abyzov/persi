@@ -114,6 +114,7 @@ import { resolveProjectSettings } from "@specweave-studio/shared/projectSettings
 import * as ServerSettings from "../serverSettings.ts";
 import * as WritingStyle from "../writingStyle/WritingStyleService.ts";
 import { projectUsesWorktrees } from "../mcp/toolkits/project/launchWorkspace.ts";
+import { inspectProjectFolder } from "./ProjectRunFolder.ts";
 import { managedProjectWorkspace, runtimeRootOf } from "./ProjectRuntimeRoot.ts";
 import { peekProjectRepositories, warmProjectRepositories } from "./ProjectRepositoryDiscovery.ts";
 import {
@@ -171,6 +172,10 @@ export class ProjectWorkspaceService extends Context.Service<
     readonly readMemoryFiles: (input: {
       projectId: ProjectId;
     }) => Effect.Effect<ReadonlyArray<ProjectMemoryFile>, ProjectWorkspaceError>;
+    /** Ordered [name, revision] pairs as JSON, without materializing note bodies. */
+    readonly readMemoryRevisions: (
+      projectId: ProjectId,
+    ) => Effect.Effect<string, ProjectWorkspaceError>;
     /**
      * Counts an agent's read of a memory file on this machine, which ranks
      * knowledge search. Never fails and never syncs.
@@ -826,6 +831,18 @@ const make = Effect.gen(function* () {
         return yield* refuseChatMemory(projectId);
       return yield* sql<ProjectMemoryFile>`SELECT name, content, revision, updated_at AS "updatedAt", byte_length AS "byteLength" FROM project_memory WHERE project_id = ${projectId} ORDER BY name`;
     }).pipe(mapProjectFailure(projectId, "memory.read"));
+  const readMemoryRevisions = (projectId: ProjectId) =>
+    Effect.gen(function* () {
+      if (isChatProject(yield* requireProject(projectId)))
+        return yield* refuseChatMemory(projectId);
+      // The live rows include deletions by absence. Recreating the same name
+      // advances its revision because project_memory_revisions survives deletion.
+      const [row] = yield* sql<{ revisions: string }>`
+        SELECT json_group_array(json_array(name, revision)) AS revisions
+        FROM (SELECT name, revision FROM project_memory WHERE project_id = ${projectId} ORDER BY name)
+      `;
+      return row!.revisions;
+    }).pipe(mapProjectFailure(projectId, "memory.read"));
   const writeMemory = (input: ProjectMemoryWriteInput) =>
     sql
       .withTransaction(
@@ -1046,6 +1063,9 @@ const make = Effect.gen(function* () {
       const files = yield* summaries(projectId);
       const view = yield* knowledgeView(projectId);
       const folder = project.workspaceRoot;
+      // Read now, never cached: the snapshot must not present a missing folder as usable.
+      const folderState =
+        folder === null ? null : yield* Effect.promise(() => inspectProjectFolder(folder));
       const discovery =
         folder === null
           ? null
@@ -1142,6 +1162,7 @@ const make = Effect.gen(function* () {
                     ),
                   }
                 : {}),
+              ...(folderState?.kind === "absent" ? { missingFolder: folderState } : {}),
               environment: settings.environment,
               discovery,
               usesWorktrees,
@@ -1383,6 +1404,7 @@ const make = Effect.gen(function* () {
     readMemory,
     noteMemoryRead,
     readMemoryFiles,
+    readMemoryRevisions,
     writeMemory: (input) =>
       admission
         .withLock(input.projectId, writeMemoryRemembered(input))

@@ -63,28 +63,47 @@ describe("projects and Persi's own cost", () => {
   });
 
   it("lists busy projects with their work status and drops idle silent ones", () => {
+    const { totals } = hotThreadSummary;
     const rows = projectRows({
+      totals,
       topProjects: [project("Atlas", 4.2, 2), project("", 0.4, 0), project("Quiet", 0, 0)],
     });
     expect(rows.map((row) => [row.label, row.detail, row.cpu])).toEqual([
       ["Atlas", "3 threads · 2 working · 12 processes", "4.2 cores"],
       ["Untitled project", "3 threads · idle · 12 processes", "0.40 cores"],
     ]);
-    expect(projectRows({})).toEqual([]);
+    // 4.2 and 0.4 of 18 cores, 2 of 128 GB.
+    expect(rows.map((row) => [row.cpuShare, row.memoryShare])).toEqual([
+      ["23%", "2%"],
+      ["2%", "2%"],
+    ]);
+    expect(projectRows({ totals })).toEqual([]);
+    expect(projectRows(hotThreadSummary).map((row) => [row.label, row.cpuShare])).toEqual([
+      ["Lighthouse Run", "69%"],
+      ["my-app", "20%"],
+    ]);
   });
 
-  it("states what Persi itself uses", () => {
+  it("states what Persi itself uses, as a share of the machine and in cores and GB", () => {
     const usage = { cpuCores: 0, memoryBytes: 0 };
+    const byKind = {
+      thread: usage,
+      app: usage,
+      system: usage,
+      persi: { cpuCores: 0.54, memoryBytes: 3.2 * GIB },
+    };
     expect(
       persiOverhead({
-        byKind: {
-          thread: usage,
-          app: usage,
-          system: usage,
-          persi: { cpuCores: 0.54, memoryBytes: 3.2 * GIB },
-        },
+        cpuCount: 18,
+        memoryTotalBytes: 128 * GIB,
+        memoryUsedBytes: 40 * GIB,
+        byKind,
       }),
-    ).toBe("Persi itself: 0.54 cores · 3.2 GB RAM");
+    ).toBe("Persi itself: 3% of CPU · 3% of RAM (0.54 cores · 3.2 GB)");
+    // A machine whose size is unknown has no share.
+    expect(persiOverhead({ cpuCount: 0, memoryTotalBytes: 0, memoryUsedBytes: 0, byKind })).toBe(
+      "Persi itself: 0.54 cores · 3.2 GB RAM",
+    );
   });
 });
 

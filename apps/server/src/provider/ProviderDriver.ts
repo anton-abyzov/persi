@@ -98,6 +98,8 @@ export interface ProviderInstance {
   readonly snapshot: ServerProviderShape;
   readonly snapshotForCwd?: (
     cwd: string,
+    /** `untrustedCheckout`: the folder's project does not trust its agent settings. */
+    options?: { readonly untrustedCheckout?: boolean },
   ) => Effect.Effect<ProviderWorkspaceSnapshot, ProviderDriverError>;
   readonly refreshModels?: () => Effect.Effect<void, ProviderDriverError>;
   /**
@@ -130,26 +132,32 @@ export interface ProviderInstance {
   readonly textGeneration: TextGeneration["Service"];
   readonly auth?: ProviderAuthController;
   readonly acpSessionManagement?: {
+    // `untrustedCheckout`: the person does not trust the checkout at `cwd`.
     readonly listSessions: (input: {
       readonly cwd: string;
       readonly cursor?: string;
+      readonly untrustedCheckout?: boolean;
     }) => Effect.Effect<AcpRegistryListSessionsResult, AcpRegistryOperationError>;
     readonly logout: (cwd: string) => Effect.Effect<void, AcpRegistryOperationError>;
     readonly deleteSession: (input: {
       readonly cwd: string;
       readonly sessionId: string;
+      readonly untrustedCheckout?: boolean;
     }) => Effect.Effect<void, AcpRegistryOperationError>;
     readonly listProviders: (
       cwd: string,
+      options?: { readonly untrustedCheckout?: boolean },
     ) => Effect.Effect<AcpRegistryListProvidersResult, AcpRegistryOperationError>;
     readonly setProvider: (
       input: Omit<AcpRegistrySetProviderInput, "instanceId" | "projectId"> & {
         readonly cwd: string;
+        readonly untrustedCheckout?: boolean;
       },
     ) => Effect.Effect<void, AcpRegistryOperationError>;
     readonly disableProvider: (input: {
       readonly cwd: string;
       readonly providerId: string;
+      readonly untrustedCheckout?: boolean;
     }) => Effect.Effect<void, AcpRegistryOperationError>;
   };
 }

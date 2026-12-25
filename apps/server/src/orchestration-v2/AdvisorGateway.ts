@@ -1,4 +1,7 @@
-import type { OrchestrationV2ProviderFailure } from "@specweave-studio/contracts";
+import {
+  ORCHESTRATION_V2_SANDBOX_UNSUPPORTED_FAILURE_CODE,
+  type OrchestrationV2ProviderFailure,
+} from "@specweave-studio/contracts";
 
 const CODE = "advisor_gateway_502";
 const PREFIX = "Agent execution error: ";
@@ -44,4 +47,20 @@ export function advisorGatewayFailure(
 
 export function isAdvisorGatewayFailure(failure: OrchestrationV2ProviderFailure | null): boolean {
   return failure?.class === "provider_error" && failure.code === CODE;
+}
+
+/**
+ * The provider cannot sandbox commands here. A consult always asks before
+ * running commands, so every consult on that provider fails the same way.
+ */
+export function isAdvisorSandboxFailure(failure: OrchestrationV2ProviderFailure | null): boolean {
+  return (
+    failure?.class === "provider_error" &&
+    failure.code === ORCHESTRATION_V2_SANDBOX_UNSUPPORTED_FAILURE_CODE
+  );
+}
+
+/** A failure of the advisor's source, not of the consult: the next source may answer. */
+export function isAdvisorSourceFailure(failure: OrchestrationV2ProviderFailure | null): boolean {
+  return isAdvisorGatewayFailure(failure) || isAdvisorSandboxFailure(failure);
 }

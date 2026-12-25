@@ -1,3 +1,7 @@
+// @effect-diagnostics nodeBuiltinImport:off -- The agent eval reader runs as a plain Node script.
+import * as NodeChildProcess from "node:child_process";
+import * as NodeUrl from "node:url";
+
 import { describe, expect, it } from "vite-plus/test";
 import {
   buildRuntimeInstructions,
@@ -10,6 +14,7 @@ import {
   STUDIO_CONCISE_RESPONSE_STYLE_INSTRUCTIONS,
   STUDIO_DETAILED_RESPONSE_STYLE_INSTRUCTIONS,
   STUDIO_HEAVY_CHECKS_INSTRUCTIONS,
+  STUDIO_MEDIA_GENERATION_INSTRUCTIONS,
   STUDIO_PRESENTATION_INSTRUCTIONS,
   STUDIO_REPORTS_INSTRUCTIONS,
   STUDIO_WRITING_INSTRUCTIONS,
@@ -144,12 +149,24 @@ describe("buildRuntimeInstructions", () => {
     expect(instructions).toContain("specweave-studio checks run -- <command>");
     expect(instructions).toContain("specweave-studio checks copy <repository> --ref <ref>");
     expect(instructions).toContain("Never clone the repository per thread");
+    expect(instructions).toContain("builds in your own checkout with `--lane render`");
     // Every turn carries it.
     expect(
       STUDIO_HEAVY_CHECKS_INSTRUCTIONS.replaceAll(/<\/?heavy_checks>/g, "")
         .trim()
         .split(/\s+/).length,
     ).toBeLessThan(60);
+  });
+
+  it("sends media generation and long renders to a connected server, in a short block", () => {
+    const media = STUDIO_MEDIA_GENERATION_INSTRUCTIONS;
+    expect(media).toContain("When a connected MCP server can");
+    expect(media).toContain("only when no connected server can do the job, and say so");
+    expect(media).toContain("prefer an idle machine the user approved");
+    // Vendor-neutral: one server is named once, as an example.
+    expect(media.match(/Higgsfield/g)).toHaveLength(1);
+    expect(media.length).toBeLessThanOrEqual(420);
+    expect(buildRuntimeInstructions({ harness: "Codex" })).toContain(media);
   });
 
   it("keeps known model and effort metadata on one line", () => {
@@ -316,13 +333,15 @@ describe("buildRuntimeInstructions", () => {
     // Visual-first presentation and controlled-English writing added about 75 (1753, December 9, 2026): 5,625.
     // Chart selection and a complete portable fence example (1868, December 14, 2026) add ~110 tokens.
     // The explainer viewer rule added about 35 (December 24, 2026): 6,184.
+    // The media generation rule added about 100 (December 25, 2026): 6,588.
+    // The render lane of the heavy-check gate added about 18 (2043, December 25, 2026): 6,668.
     for (const responseStyle of ["concise", "detailed"] as const) {
       const instructions = buildRuntimeInstructions({
         harness: "Claude Code",
         model: "claude-opus-5-5",
         responseStyle,
       });
-      expect(instructions.length).toBeLessThanOrEqual(6_220);
+      expect(instructions.length).toBeLessThanOrEqual(6_690);
     }
   });
 
@@ -402,4 +421,26 @@ it("names deleting a cloud project or account where an agent asks and where it c
   expect(chromeClick).toContain("shows the user a confirm card");
   const computerClick = ComputerToolkit.tools.computer_click.description ?? "";
   expect(computerClick).toContain("Ask the user with ask_user before a click that deletes");
+});
+
+// scripts/studio-agent-eval sends agents this text without installing the app,
+// so it rebuilds it from the source file. A block added to
+// buildRuntimeInstructions must be added to runtimeInstructions in lib.mjs.
+it("the agent eval reads the same text a Full access Claude thread receives", () => {
+  const lib = new URL("../../../../scripts/studio-agent-eval/lib.mjs", import.meta.url);
+  const source = NodeUrl.fileURLToPath(new URL("./RuntimeInstructions.ts", import.meta.url));
+  const fromEval = (decisions: boolean) =>
+    NodeChildProcess.execFileSync(
+      process.execPath,
+      [
+        "--input-type=module",
+        "-e",
+        `import fs from "node:fs"; import { runtimeInstructions } from ${JSON.stringify(lib.href)}; process.stdout.write(runtimeInstructions(fs.readFileSync(${JSON.stringify(source)}, "utf8"), "Claude Code", { decisions: ${decisions} }));`,
+      ],
+      { encoding: "utf8" },
+    );
+  expect(fromEval(true)).toBe(
+    buildRuntimeInstructions({ harness: "Claude Code", fullAccessDecisions: true }),
+  );
+  expect(fromEval(false)).toBe(buildRuntimeInstructions({ harness: "Claude Code" }));
 });

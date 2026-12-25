@@ -42,6 +42,21 @@ export function resolveStorage(storage: Partial<StateStorage> | null | undefined
   return isStateStorage(storage) ? storage : createMemoryStorage();
 }
 
+const beforeDeferredWrites = new Set<() => void>();
+
+/**
+ * Runs `run` right before any deferred storage writes its value. A record
+ * that must never be older than a deferred value on disk (the composer
+ * draft edit log, which restore compares with the host copy) writes itself
+ * here, so a crash after the deferred write still finds it at least as new.
+ */
+export function onBeforeDeferredWrite(run: () => void): () => void {
+  beforeDeferredWrites.add(run);
+  return () => {
+    beforeDeferredWrites.delete(run);
+  };
+}
+
 /** Keep the latest value and serialize it when the debounce fires or `flush` runs. */
 export function createDeferredStorage<TValue>(
   baseStorage: Partial<StateStorage> | null | undefined,
@@ -51,6 +66,13 @@ export function createDeferredStorage<TValue>(
   const resolvedStorage = resolveStorage(baseStorage);
   const debouncedSetItem = new Debouncer(
     (name: string, value: TValue) => {
+      for (const run of beforeDeferredWrites) {
+        try {
+          run();
+        } catch {
+          // A failed hook must not stop this write.
+        }
+      }
       resolvedStorage.setItem(name, serialize(value));
     },
     { wait: debounceMs },

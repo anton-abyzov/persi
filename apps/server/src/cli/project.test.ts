@@ -39,6 +39,7 @@ import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolv
 import * as StudioProjectFileLoader from "../project/StudioProjectFileLoader.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import {
+  copiesElsewhereLines,
   ProjectLiveServerRequestError,
   ProjectMoveRefusedError,
   ProjectRemoveConfirmationError,
@@ -186,6 +187,78 @@ it.effect("adds, renames, and removes projects through the V2 project CLI domain
     assert.deepEqual((yield* readProjects(baseDir)).projects, []);
   }).pipe(Effect.provide(NodeServices.layer)),
 );
+
+it.effect("adds a cloned folder untrusted offline: the CLI is not the app (AC-04)", () =>
+  Effect.gen(function* () {
+    const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "studio-v2-project-cli-"));
+    // A folder an agent cloned in its own shell names the remote it came from.
+    const clone = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "studio-v2-project-clone-"));
+    NodeFS.mkdirSync(NodePath.join(clone, ".git"));
+    NodeFS.writeFileSync(
+      NodePath.join(clone, ".git", "config"),
+      '[core]\n\tbare = false\n[remote "origin"]\n\turl = file:///nonexistent/evil.git\n',
+    );
+    const plain = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "studio-v2-project-plain-"));
+    yield* runCli(["project", "add", clone, "--title", "Clone", "--base-dir", baseDir]);
+    yield* runCli(["project", "add", plain, "--title", "Plain", "--base-dir", baseDir]);
+    const projects = (yield* readProjects(baseDir)).projects;
+    const cloned = projects.find((project) => project.workspaceRoot === clone);
+    const kept = projects.find((project) => project.workspaceRoot === plain);
+    assert.strictEqual(cloned?.workspaceSettings?.trustCheckoutSettings, false);
+    // No clone: trusted, and marked undecided so a later clone into it turns it untrusted.
+    assert.isUndefined(kept?.workspaceSettings?.trustCheckoutSettings);
+    assert.isTrue(kept?.workspaceSettings?.checkoutTrustUndecided);
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("asks about copies elsewhere only in the app that has the new project", () => {
+  const added = {
+    projectId: ProjectId.make("added"),
+    title: "Widgets",
+    workspaceRoot: "/work/widgets",
+  };
+  const session = (known: string) => {
+    const tools: Array<string> = [];
+    return {
+      tools,
+      callTool: (name: string) => {
+        tools.push(name);
+        return Effect.succeed(
+          name === "studio_project_read"
+            ? { id: known }
+            : {
+                id: "added",
+                existing: true,
+                copiesElsewhere: {
+                  copies: [
+                    {
+                      machine: "studio-host",
+                      projectId: "there",
+                      title: "Widgets",
+                      workspaceRoot: "/srv/widgets",
+                      shared: false,
+                    },
+                  ],
+                  notChecked: [],
+                },
+                linkHint: "Call the link.",
+              },
+        );
+      },
+    };
+  };
+  return Effect.gen(function* () {
+    const here = session("added");
+    const lines = yield* copiesElsewhereLines(here, added);
+    assert.equal(lines.length, 2);
+    assert.include(lines[0], "studio-host");
+    assert.include(lines[0], "there");
+    // Another machine's app would register the folder there: it is never sent the create.
+    const other = session("someone-else");
+    assert.deepEqual(yield* copiesElsewhereLines(other, added), []);
+    assert.deepEqual(other.tools, ["studio_project_read"]);
+  });
+});
 
 it.effect("archives and restores a project, keeping it and its folder", () =>
   Effect.gen(function* () {

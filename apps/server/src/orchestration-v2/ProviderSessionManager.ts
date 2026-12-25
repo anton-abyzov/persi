@@ -59,6 +59,7 @@ import {
 import { ProviderWorkspaceMissingError } from "../provider/Errors.ts";
 import * as StudioCapacity from "../studio/Capacity.ts";
 import { creditAdmissionOptions } from "./manualCreditRuntime.ts";
+import { inspectProjectFolder } from "../project/ProjectRunFolder.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as McpProviderSession from "../mcp/McpProviderSession.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
@@ -80,12 +81,14 @@ import {
 import {
   claudeHomeFromContinuationKey,
   claudeHomesDiffer,
+  relocateClaudeTranscript,
   transferClaudeTranscript,
 } from "../provider/Drivers/ClaudeTranscriptTransfer.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as RunLiveness from "./RunLiveness.ts";
 import { sessionScopedRuntimeRequestThreadId } from "./SessionScopedRuntimeRequests.ts";
+import { CHECKOUT_TRUST_BUSY, sessionPolicyChange } from "./checkoutTrustSessions.ts";
 
 const DEFAULT_IDLE_TIMEOUT_MS = DEFAULT_PROVIDER_SESSION_IDLE_MINUTES * 60 * 1000;
 const DEFAULT_MAX_IDLE_PIN_MS = 4 * 60 * 60 * 1000;
@@ -282,6 +285,10 @@ export class ProviderSessionManagerV2 extends Context.Service<
 interface LiveSessionEntry {
   readonly repositoryFingerprint: string | undefined;
   readonly runtimeMode: ProviderAdapterV2RuntimePolicy["runtimeMode"];
+  /** Whether the session opened without the checkout's own agent settings. */
+  readonly projectSettingsUntrusted: boolean;
+  /** The missing project folder this session opened without; it runs in the app folder. */
+  readonly missingProjectFolderPath: string | undefined;
   readonly attachedThreadIds: ReadonlySet<ThreadId>;
   /**
    * Threads whose detach left this exclusive session without attachments.
@@ -408,6 +415,39 @@ export const layerWithOptions = (
         },
         Effect.catchCause((cause) =>
           Effect.logWarning("orchestration-v2.provider-session.native-thread-carry-failed", {
+            cause,
+          }),
+        ),
+      );
+      /**
+       * Claude Code versions differ in whether they find a session that ran in
+       * another folder, so its newest transcript is copied to the folder this
+       * session opens in. Failure is logged, not raised, as above.
+       */
+      const relocateNativeThread = Effect.fn("ProviderSessionManager.relocateNativeThread")(
+        function* (input: {
+          readonly threadId: ThreadId;
+          readonly nativeThreadId: string;
+          readonly instanceId: ProviderInstanceId;
+          readonly toCwd: string;
+        }) {
+          if (registry.getMetadata === undefined) return;
+          const metadata = yield* registry.getMetadata(input.instanceId);
+          const home = claudeHomeFromContinuationKey(metadata.continuationKey);
+          if (home === null) return;
+          const result = yield* relocateClaudeTranscript({
+            home,
+            sessionId: input.nativeThreadId,
+            toCwd: input.toCwd,
+          }).pipe(Effect.provideService(FileSystem.FileSystem, fileSystem));
+          yield* Effect.logInfo("orchestration-v2.provider-session.native-thread-relocated", {
+            threadId: input.threadId,
+            nativeThreadId: input.nativeThreadId,
+            status: result.status,
+          });
+        },
+        Effect.catchCause((cause) =>
+          Effect.logWarning("orchestration-v2.provider-session.native-thread-relocate-failed", {
             cause,
           }),
         ),
@@ -2466,17 +2506,57 @@ export const layerWithOptions = (
               if (cwd !== null) {
                 const workspaceIsDirectory = yield* fileSystem.stat(cwd).pipe(
                   Effect.map((stat) => stat.type === "Directory"),
-                  Effect.catch((error) => Effect.succeed(error.reason._tag !== "NotFound")),
+                  Effect.orElseSucceed(() => false),
                 );
                 if (!workspaceIsDirectory) {
-                  return yield* new ProviderWorkspaceMissingError({
-                    threadId: input.threadId,
-                    cwd,
-                  });
+                  const folder = yield* Effect.promise(() => inspectProjectFolder(cwd));
+                  if (folder.kind === "absent")
+                    return yield* new ProviderWorkspaceMissingError({
+                      threadId: input.threadId,
+                      cwd,
+                    });
+                  if (folder.kind === "unreadable")
+                    return yield* new ProviderSessionOpenError({
+                      instanceId: input.modelSelection.instanceId,
+                      providerSessionId: input.providerSessionId,
+                      cause: `Persi cannot read the folder ${cwd} (${folder.code}). Check its permissions and the drive it is on, then try again.`,
+                    });
                 }
               }
               const key = sessionKey(input.providerSessionId);
               let existing = (yield* Ref.get(sessions)).get(key);
+              // A process keeps the folder it started in, so it is replaced when
+              // the project folder goes missing or returns. The state is compared,
+              // not the path: a linked root names one folder two ways. Shared
+              // sessions take the folder per thread or turn. Before the checks
+              // below: the folder also decides the repository login.
+              const missingProjectFolderPath = input.runtimePolicy.missingProjectFolder?.path;
+              if (
+                existing &&
+                !existing.supportsMultipleProviderThreads &&
+                existing.missingProjectFolderPath !== missingProjectFolderPath
+              ) {
+                // Background agents and unread wake output count as busy: they are not cut.
+                if (!(yield* entryBusy(existing)))
+                  yield* releaseEntry({
+                    providerSessionId: input.providerSessionId,
+                    reason: "manual_shutdown",
+                    detail:
+                      missingProjectFolderPath === undefined
+                        ? "The project folder is back."
+                        : "The project folder is missing.",
+                    onlyIfIdleGeneration: existing.idleGeneration,
+                    gracefulSubscribers: true,
+                  });
+                existing = (yield* Ref.get(sessions)).get(key);
+                if (existing)
+                  return yield* new ProviderSessionOpenError({
+                    instanceId: input.modelSelection.instanceId,
+                    providerSessionId: input.providerSessionId,
+                    cause:
+                      "The folder this thread runs in changed. Work still running in this session must finish before it can restart there.",
+                  });
+              }
               // A process that can serve no more turns (Codex after a sign-in
               // to another account outside it) starts none; it is replaced
               // once nothing runs on it, so other threads' work is not cut.
@@ -2528,19 +2608,28 @@ export const layerWithOptions = (
               }
               // A provider that applies the access mode per turn (Codex, OpenCode 2)
               // takes the new mode on its next turn; only one that fixes it for the
-              // whole session is restarted to pick it up.
+              // whole session is restarted to pick it up. Checkout trust is fixed
+              // the same way (Cursor, Claude and Gemini load settings at start).
+              const policyChange = existing && sessionPolicyChange(existing, input.runtimePolicy);
               if (
                 existing &&
-                existing.runtimeMode !== input.runtimePolicy.runtimeMode &&
+                policyChange &&
                 !existing.runtime.providerSession.capabilities.sessions
                   .supportsRuntimeModeSwitchInSession
               ) {
-                if (existing.busyTurns.size > 0)
+                // A mode change waits for turns, as before; a trust change for background work too.
+                if (
+                  policyChange === "runtime_mode"
+                    ? existing.busyTurns.size > 0
+                    : yield* entryBusy(existing)
+                )
                   return yield* new ProviderSessionOpenError({
                     instanceId: input.modelSelection.instanceId,
                     providerSessionId: input.providerSessionId,
                     cause:
-                      "Project permissions changed. The active turn must finish before this session can restart.",
+                      policyChange === "runtime_mode"
+                        ? "Project permissions changed. The active turn must finish before this session can restart."
+                        : CHECKOUT_TRUST_BUSY,
                   });
                 yield* releaseEntry({
                   providerSessionId: input.providerSessionId,
@@ -2611,6 +2700,22 @@ export const layerWithOptions = (
                   nativeThreadId: input.initialNativeThreadId,
                   fromInstanceId: input.nativeThreadFromInstanceId,
                   toInstanceId: input.modelSelection.instanceId,
+                });
+              }
+              // Decided from the recorded folder, not the live entry: an idle
+              // release or a restart usually comes between two folder states.
+              if (
+                cwd !== null &&
+                input.initialNativeThreadId !== undefined &&
+                (missingProjectFolderPath !== undefined ||
+                  input.nativeThreadFromInstanceId !== undefined ||
+                  (input.resumeFromSession !== undefined && input.resumeFromSession.cwd !== cwd))
+              ) {
+                yield* relocateNativeThread({
+                  threadId: input.threadId,
+                  nativeThreadId: input.initialNativeThreadId,
+                  instanceId: input.modelSelection.instanceId,
+                  toCwd: cwd,
                 });
               }
               const prepared = yield* prepareMcpSession(
@@ -2700,6 +2805,8 @@ export const layerWithOptions = (
               const entry: LiveSessionEntry = {
                 repositoryFingerprint,
                 runtimeMode: input.runtimePolicy.runtimeMode,
+                projectSettingsUntrusted: input.runtimePolicy.projectSettingsUntrusted === true,
+                missingProjectFolderPath,
                 attachedThreadIds: new Set([input.threadId]),
                 loadedProviderThreadKeyByThread: new Map(),
                 mcpCredentialIdByThread:

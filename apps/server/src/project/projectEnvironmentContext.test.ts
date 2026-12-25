@@ -78,6 +78,40 @@ describe("projectEnvironmentContext", () => {
     );
     expect(text).not.toContain("never-cloned");
   });
+
+  it("marks a missing project folder unusable and lists nothing in it (2033)", () => {
+    const input = {
+      kind: "code",
+      workspaceRoot: root,
+      environment: { additionalFolders: [], repositories: [] },
+      // Found while the folder was still there.
+      discovery: discovery(),
+      usesWorktrees: false,
+    };
+    const missingFolder = {
+      path: root,
+      reason: "dangling_link",
+      linkTarget: "/Volumes/Archive/umb",
+      firstMissing: "/Volumes/Archive",
+      volume: "Archive",
+    } as const;
+    const text = projectEnvironmentContext({ ...input, missingFolder });
+    // One JSON line: no switch line and no repository list from the dead folder.
+    const locations = JSON.parse(text);
+    expect(locations.workspaceRoot).toBe(root);
+    expect(locations.missingFolder).toContain("/Volumes/Archive/umb");
+    expect(locations.missingFolder).toContain("Do not use workspaceRoot until it is back.");
+
+    const folderless = {
+      ...input,
+      workspaceRoot: null,
+      managedWorkspaceRoot: "/app/project-1",
+      discovery: null,
+    };
+    const noFolder = projectEnvironmentContext(folderless);
+    expect(JSON.parse(noFolder).noFolder).toContain("/app/project-1");
+    expect(projectEnvironmentContext({ ...folderless, missingFolder })).toBe(noFolder);
+  });
 });
 
 describe("worktreeSwitchLine", () => {

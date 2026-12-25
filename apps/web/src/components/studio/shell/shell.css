@@ -321,19 +321,6 @@ html.dark[data-theme-id=""] [data-app-sidebar] {
   border-radius: 50%;
   background: var(--success);
 }
-.sws-model-state-dot[data-pulse] {
-  animation: sws-model-state-pulse 1.6s ease-in-out infinite;
-}
-@keyframes sws-model-state-pulse {
-  50% {
-    opacity: 0.4;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .sws-model-state-dot[data-pulse] {
-    animation: none;
-  }
-}
 .sws-model-state-full,
 .sws-model-state-short {
   min-width: 0;
@@ -2000,9 +1987,6 @@ html.dark[data-theme-id]:not([data-theme-id=""])
   line-height: 1.4;
   color: var(--muted-foreground);
 }
-.sws-coordinator-working .sws-dot[data-tone="working"] {
-  animation: sws-working-pulse 1.4s ease-in-out infinite;
-}
 .sws-coordinator-working-label {
   min-width: 0;
   overflow: hidden;
@@ -2012,37 +1996,6 @@ html.dark[data-theme-id]:not([data-theme-id=""])
 .sws-coordinator-working-time {
   flex: none;
   font-variant-numeric: tabular-nums;
-}
-@keyframes sws-working-pulse {
-  0%,
-  100% {
-    opacity: 1;
-  }
-  50% {
-    opacity: 0.35;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .sws-coordinator-working .sws-dot {
-    animation: none;
-  }
-}
-
-/* Results only: a status-only reply to a worker wake, folded to one line. */
-.sws-checked-wake {
-  margin: 6px 0;
-  font-size: var(--text-compact);
-  line-height: 1.45;
-  color: var(--muted-foreground);
-}
-.sws-checked-wake > summary {
-  cursor: pointer;
-  width: fit-content;
-  border-radius: 4px;
-}
-.sws-checked-wake > summary:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: 2px;
 }
 
 /* Verbose timeline detail: one turn's steps under its answer. */
@@ -4067,9 +4020,6 @@ html.dark[data-theme-id]:not([data-theme-id=""])
 .sws-reply-source:focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: 2px;
-}
-.sws-checked-wake .sws-reply-sources {
-  margin: 0;
 }
 .sws-reply-source:disabled {
   cursor: default;

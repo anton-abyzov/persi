@@ -55,7 +55,10 @@ import {
 } from "../../provider/Drivers/CursorSkills.ts";
 import { mergeProviderInstanceEnvironment } from "../../provider/ProviderInstanceEnvironment.ts";
 import { studioOrchestrationPromptForFirstRun } from "../../provider/StudioOrchestrationInstructions.ts";
-import { buildRuntimeInstructions } from "../../provider/RuntimeInstructions.ts";
+import {
+  buildRuntimeInstructions,
+  takesRecommendedOptions,
+} from "../../provider/RuntimeInstructions.ts";
 import * as IdAllocator from "../IdAllocator.ts";
 import { makeProviderFailure } from "../ProviderFailure.ts";
 import { turnScopedSelectionTransition } from "../ProviderSelectionTransition.ts";
@@ -75,6 +78,7 @@ import {
   subagentThreadTitle,
 } from "../SubagentProjection.ts";
 import * as CursorAgentSdk from "./CursorAgentSdk.ts";
+import { refuseUntrustedCheckoutSandbox } from "./cursorCheckoutSandbox.ts";
 import {
   cursorRunErrorFailure,
   cursorThrownFailure,
@@ -220,6 +224,7 @@ export function cursorRuntimeInstructions(input: {
     harness: "Cursor",
     model: input.model,
     responseStyle: input.runtimePolicy.responseStyle,
+    fullAccessDecisions: takesRecommendedOptions(input.runtimePolicy),
     agentInstructions: input.runtimePolicy.agentInstructions,
     advisorGuidance: input.hasStudioMcp ? input.runtimePolicy.advisorGuidance : undefined,
   });
@@ -314,11 +319,14 @@ function nativeThreadId(providerThread: OrchestrationV2ProviderThread): string {
 
 /**
  * Every Cursor settings layer the Cursor CLI loads: project and user rules,
- * skills, hooks, and MCP servers, team and MDM admin policy, and account
- * plugins. The SDK loads none of them when `settingSources` is omitted.
- * Sandbox policy files are read either way, and hooks can only deny or ask
- * (which local SDK runs reject), so these layers do not loosen the sandbox or
- * approval mode Studio sets.
+ * skills, hooks, and MCP servers, team and MDM admin policy, and plugins. The
+ * "plugins" layer covers the account's plugins, `~/.cursor/plugins` and the
+ * plugins a checkout names in `.cursor/settings.json`, which the SDK can fetch
+ * from any git URL and whose MCP servers it starts without approval. The SDK
+ * loads none of them when `settingSources` is omitted. Sandbox policy files are
+ * read either way, and hooks can only deny or ask (which local SDK runs
+ * reject), so these layers do not loosen the sandbox or approval mode Studio
+ * sets.
  */
 const CURSOR_AGENT_SETTING_SOURCES = [
   "project",
@@ -344,7 +352,14 @@ export function makeCursorAgentOptions(input: {
     local: {
       ...(input.runtimePolicy.cwd === null ? {} : { cwd: input.runtimePolicy.cwd }),
       autoReview: policy.autoReview,
-      settingSources: [...CURSOR_AGENT_SETTING_SOURCES],
+      // An untrusted checkout's rules, hooks, MCP servers and plugins stay
+      // unloaded. The SDK has no switch that keeps the person's own plugins
+      // and skips the checkout's, so those stay unloaded there too.
+      settingSources: CURSOR_AGENT_SETTING_SOURCES.filter(
+        (source) =>
+          input.runtimePolicy.projectSettingsUntrusted !== true ||
+          (source !== "project" && source !== "plugins"),
+      ),
       sandboxOptions: {
         enabled: policy.sandboxEnabled,
       },
@@ -2182,6 +2197,8 @@ export function makeCursorAdapterV2(
           readonly runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
           readonly agentId?: string;
         }) {
+          const { runtimePolicy } = openInput;
+          yield* refuseUntrustedCheckoutSandbox({ fileSystem, path, runtimePolicy });
           // The SDK replaces its workspace lease (including user and project
           // servers) on a send-time MCP override. Reopen only when the thread's
           // credential changes, e.g. after a change in tool permissions.

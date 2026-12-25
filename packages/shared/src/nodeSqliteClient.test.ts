@@ -644,3 +644,52 @@ it.effect("reports the wait for a busy writer apart from the statement's own tim
     assert.isAtLeast(warnings[0]![1].waitMs as number, 40);
   }),
 );
+
+it.effect("names the transaction that keeps the writer while a statement waits for it", () =>
+  Effect.gen(function* () {
+    const warned = yield* Deferred.make<readonly [string, Record<string, unknown>]>();
+    const captureLogs = Logger.make(({ logLevel, message }) => {
+      if (logLevel === "Warn")
+        Deferred.doneUnsafe(
+          warned,
+          Effect.succeed(message as readonly [string, Record<string, unknown>]),
+        );
+    });
+    yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const entered = yield* Deferred.make<void>();
+      const go = yield* Deferred.make<void>();
+      yield* Effect.acquireRelease(
+        Effect.sync(() => vi.useFakeTimers({ toFake: ["performance"] })),
+        () => Effect.sync(() => vi.useRealTimers()),
+      );
+      const holder = yield* Deferred.succeed(entered, undefined).pipe(
+        Effect.andThen(Deferred.await(go)),
+        Effect.withSpan("reading settings"),
+        sql.withTransaction,
+        Effect.withSpan("archive sweep"),
+        Effect.forkChild,
+      );
+      yield* Deferred.await(entered);
+      yield* Effect.sync(() => vi.advanceTimersByTime(10_000));
+      const waiter = yield* sql`SELECT 2 AS two`.pipe(Effect.forkChild);
+      // Logged while the transaction still holds the writer.
+      const [text, fields] = yield* Deferred.await(warned);
+      assert.strictEqual(text, "SQLite transaction still holds the writer");
+      assert.deepEqual(fields, {
+        heldMs: 10_000,
+        spans: ["reading settings", "sql.transaction", "archive sweep"],
+      });
+      yield* Deferred.succeed(go, undefined);
+      yield* Fiber.join(holder);
+      assert.deepEqual(yield* Fiber.join(waiter), [{ two: 2 }]);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          SqliteClient.layer({ filename: ":memory:" }),
+          Logger.layer([captureLogs], { mergeWithExisting: false }),
+        ),
+      ),
+    );
+  }),
+);

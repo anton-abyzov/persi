@@ -27,6 +27,7 @@ import type {
   OrchestratorV2ScenarioResult,
   OrchestratorV2ScenarioStep,
 } from "../OrchestratorScenario.ts";
+import { takesRecommendedOptions } from "../../../provider/RuntimeInstructions.ts";
 import * as IdAllocator from "../../IdAllocator.ts";
 import type { RuntimePolicyV2Override } from "../../RuntimePolicy.ts";
 
@@ -317,6 +318,14 @@ export interface OrchestratorFixtureInput {
    */
   readonly workspaceFiles?: Readonly<Record<string, string>>;
   readonly steps: ReadonlyArray<OrchestratorFixtureInputStep>;
+}
+
+/** Whether a fixture's thread carries the Full access asking rule in its prompts. */
+export function fixtureTakesRecommendedOptions(input: OrchestratorFixtureInput): boolean {
+  return takesRecommendedOptions({
+    runtimeMode: input.runtimeMode ?? "full-access",
+    interactionMode: input.interactionMode ?? "default",
+  });
 }
 
 export interface ProviderOrchestratorReplayVariant {

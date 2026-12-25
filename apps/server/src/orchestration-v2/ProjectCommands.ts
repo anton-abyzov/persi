@@ -104,11 +104,65 @@ export interface ProjectCreateCommand {
   readonly temporarySessionId?: string;
   /** Set for a project a check or agent makes for itself; see projectOrigin. */
   readonly origin?: ProjectOrigin;
+  /** Internal: Persi cloned the folder from a URL; never from a client payload. */
+  readonly untrustedCheckout?: boolean;
+  /** Internal: an agent, token or the CLI registered a folder that was no clone. */
+  readonly checkoutTrustUndecided?: boolean;
   /** Internal: the sample this project is made as (1398); never from a client payload. */
   readonly sample?: string;
   /** Internal: the sample's guide facts at creation (1398). */
   readonly firstFeatureGuide?: FirstFeatureGuide;
 }
+
+/**
+ * A folder move's effect on "Trust this checkout's agent settings" (AC-04):
+ * a judged caller's move of an untrusted project, or into a clone or an
+ * untrusted owner, turns the switch off ("untrusted"); any other judged move
+ * leaves the project undecided and drops an earlier "on", which the person
+ * gave the old checkout ("undecided"); the person's own move settles an
+ * undecided project ("person"). A switch value in the same patch wins.
+ */
+export type CheckoutTrustMove = "untrusted" | "undecided" | "person";
+
+/** A checkout trust field a folder move can write or remove. */
+type CheckoutTrustField = "trustCheckoutSettings" | "checkoutTrustUndecided";
+
+/**
+ * The checkout trust fields a folder move writes over `previous` and the ones
+ * it removes; undefined when it changes nothing.
+ */
+const checkoutTrustAfterMove = (
+  move: CheckoutTrustMove | undefined,
+  previous: {
+    readonly trustCheckoutSettings?: boolean | undefined;
+    readonly checkoutTrustUndecided?: boolean | undefined;
+  },
+):
+  | {
+      readonly set: {
+        readonly trustCheckoutSettings?: false;
+        readonly checkoutTrustUndecided?: true;
+      };
+      readonly remove: CheckoutTrustField;
+    }
+  | undefined => {
+  const off = previous.trustCheckoutSettings === false;
+  const undecided = previous.checkoutTrustUndecided === true;
+  switch (move) {
+    case "untrusted":
+      return off && !undecided
+        ? undefined
+        : { set: { trustCheckoutSettings: false }, remove: "checkoutTrustUndecided" };
+    case "undecided":
+      return off || (undecided && previous.trustCheckoutSettings === undefined)
+        ? undefined
+        : { set: { checkoutTrustUndecided: true }, remove: "trustCheckoutSettings" };
+    case "person":
+      return undecided ? { set: {}, remove: "checkoutTrustUndecided" } : undefined;
+    case undefined:
+      return undefined;
+  }
+};
 
 export interface ProjectMetaUpdateCommand {
   /** Server-only ownership transition, never read from an ordinary settings patch. */
@@ -140,6 +194,8 @@ export interface ProjectMetaUpdateCommand {
    * "declined" only records the answer. Never read from a settings patch.
    */
   readonly assistantReach?: "accepted" | "declined";
+  /** Internal: who moved the folder, and what it does to checkout trust; see CheckoutTrustMove. */
+  readonly checkoutTrustMove?: CheckoutTrustMove;
   readonly type: "project.meta.update";
   readonly commandId: CommandId;
   readonly projectId: ProjectId;
@@ -803,6 +859,12 @@ export function planProjectCommand(input: {
               ? { temporarySessionId: command.temporarySessionId }
               : {}),
             ...(command.origin ? { origin: command.origin } : {}),
+            // A clone from a URL loads none of its own agent settings until the person trusts it.
+            ...(command.untrustedCheckout === true ? { trustCheckoutSettings: false } : {}),
+            // Nobody chose: turns untrusted if the folder becomes a clone.
+            ...(command.untrustedCheckout !== true && command.checkoutTrustUndecided === true
+              ? { checkoutTrustUndecided: true }
+              : {}),
             ...(command.sample ? { sample: command.sample } : {}),
             ...(command.firstFeatureGuide ? { firstFeatureGuide: command.firstFeatureGuide } : {}),
           },
@@ -908,8 +970,10 @@ export function planProjectCommand(input: {
         firstFeatureGuide: _guide,
         sharedSettingsUpdatedAt: _sharedStamp,
         reachCardAnswered: _reachAnswered,
+        checkoutTrustUndecided: _undecided,
         ...settingsPatch
       } = (command.workspaceSettings ?? {}) as ProjectWorkspacePatch & {
+        checkoutTrustUndecided?: unknown;
         sharedSettingsUpdatedAt?: unknown;
         logicalProject?: unknown;
         coordinatorBinding?: unknown;
@@ -939,11 +1003,16 @@ export function planProjectCommand(input: {
           "These shared settings are not newer than this machine's; nothing was changed.",
         );
       const sharedStamp = shared.stamp;
+      const moveTrust = checkoutTrustAfterMove(
+        settingsPatch.trustCheckoutSettings === undefined ? command.checkoutTrustMove : undefined,
+        previousSettings,
+      );
       const workspaceSettings =
         sharedStamp !== undefined ||
         command.workspaceSettings ||
         command.coordinatorThreadId ||
         command.assistantReach ||
+        moveTrust !== undefined ||
         command.ownership ||
         guideChanged ||
         renamedIdentity ||
@@ -962,6 +1031,7 @@ export function planProjectCommand(input: {
                 : command.assistantReach === "declined"
                   ? { reachCardAnswered: true }
                   : {}),
+              ...moveTrust?.set,
               ...(renamedIdentity ? { logicalProject: renamedIdentity } : {}),
               ...(iconSeedTitle === undefined ? {} : { iconSeedTitle }),
               ...(guideChanged ? { firstFeatureGuide: nextGuide } : {}),
@@ -984,6 +1054,14 @@ export function planProjectCommand(input: {
         settingsPatch.assistantAccess === undefined
       )
         delete (workspaceSettings as { assistantAccess?: boolean }).assistantAccess;
+      // A folder move's checkout trust: the field it replaces goes.
+      if (workspaceSettings !== undefined && moveTrust !== undefined)
+        delete (workspaceSettings as Partial<Record<CheckoutTrustField, boolean>>)[
+          moveTrust.remove
+        ];
+      // The person set the checkout trust switch, so it is decided now.
+      if (workspaceSettings !== undefined && settingsPatch.trustCheckoutSettings !== undefined)
+        delete (workspaceSettings as { checkoutTrustUndecided?: boolean }).checkoutTrustUndecided;
       if (command.scripts !== undefined) {
         // Persisted IDs predate shortcut validation. Let users edit or remove them
         // without allowing another invalid ID to enter the project.

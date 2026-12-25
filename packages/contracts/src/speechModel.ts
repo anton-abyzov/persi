@@ -46,6 +46,13 @@ export const SpeechModelStatusError = Schema.Struct({
 });
 export type SpeechModelStatusError = typeof SpeechModelStatusError.Type;
 
+/**
+ * Whether the local model is the recommended on-device choice on the host: `local`, or why Apple's
+ * recognizer is: `low_memory` or a system `language` the model does not know.
+ */
+export const SpeechModelRecommendation = Schema.Literals(["local", "low_memory", "language"]);
+export type SpeechModelRecommendation = typeof SpeechModelRecommendation.Type;
+
 export const SpeechModelStatus = Schema.Struct({
   model: SpeechModelId,
   state: SpeechModelState,
@@ -56,6 +63,8 @@ export const SpeechModelStatus = Schema.Struct({
   /** Absolute folder on the host, so the desktop app and the page can show it. */
   directory: Schema.String,
   error: Schema.NullOr(SpeechModelStatusError),
+  /** Absent from an older host, on a PC and where the model is not offered. */
+  recommendation: Schema.optionalKey(SpeechModelRecommendation),
 });
 export type SpeechModelStatus = typeof SpeechModelStatus.Type;
 

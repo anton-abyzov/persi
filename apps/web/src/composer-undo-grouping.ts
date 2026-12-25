@@ -46,6 +46,35 @@ function changeKindOf(tr: Transaction): ComposerChangeKind | null {
 }
 
 /**
+ * True for a change that only types or deletes text inside one block: no chip, no
+ * split or join of blocks, no paste, cut, drop, undo or redo. The composer may report
+ * such a change after the frame that shows it; every other change is reported at once.
+ */
+export function isTypedTextChange(tr: Transaction): boolean {
+  if (!tr.docChanged || isHistoryTransaction(tr) || tr.getMeta("uiEvent") != null) return false;
+  for (let index = 0; index < tr.steps.length; index++) {
+    const step = tr.steps[index];
+    if (!(step instanceof ReplaceStep)) return false;
+    const { content, openStart, openEnd } = step.slice;
+    if (openStart !== 0 || openEnd !== 0) return false;
+    for (let child = 0; child < content.childCount; child++) {
+      if (!content.child(child).isText) return false;
+    }
+    if (step.to === step.from) continue;
+    const before = tr.docs[index]!;
+    const start = before.resolve(step.from);
+    if (!start.parent.isTextblock || step.to > start.end()) return false;
+    let textOnly = true;
+    before.nodesBetween(step.from, step.to, (node) => {
+      if (node.isInline && !node.isText) textOnly = false;
+      return textOnly;
+    });
+    if (!textOnly) return false;
+  }
+  return true;
+}
+
+/**
  * Closes the current undo step before `tr` when its kind of change differs
  * from the last one, or when it is a one-off change such as a paste or a
  * store rewrite, and returns the kind to remember for the next transaction.

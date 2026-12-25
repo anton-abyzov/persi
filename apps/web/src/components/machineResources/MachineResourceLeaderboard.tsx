@@ -34,7 +34,7 @@ import { AccountBreakdown } from "./AccountBreakdown";
 import { OwnerActions, useCanActOnMachine } from "./OwnerActions";
 import { OwnerProcessTree } from "./OwnerProcessTree";
 import { diskState } from "./machineResources.work";
-import { DiskMeter, ResourceLegend, ResourceMeter } from "./ResourceMeter";
+import { DiskMeter, ResourceMeter, ShareLine } from "./ResourceMeter";
 
 const EMPTY_PROCESSES: ReadonlyArray<MachineResourceProcess> = [];
 
@@ -132,7 +132,6 @@ export function MachineResourceLeaderboardView(props: MachineResourceLeaderboard
             <ResourceMeter meter={meterFromTotals(snapshot, "memory")} />
             <LeaderboardDisk totals={snapshot.totals} />
           </div>
-          <ResourceLegend />
           <MinutePeaks snapshot={snapshot} sort={sort} />
           <AccountBreakdown snapshot={snapshot} sort={sort} />
           <div className="mr-lb-chips" role="group" aria-label="Show">
@@ -171,7 +170,7 @@ export function MachineResourceLeaderboardView(props: MachineResourceLeaderboard
                   </td>
                 </tr>
               ) : null}
-              {rows.map(({ owner, share, flagged }) => {
+              {rows.map(({ owner, share, cpuShare, memoryShare, flagged }) => {
                 const ownerProcesses = processes.get(owner.id) ?? EMPTY_PROCESSES;
                 const hasActions = ownerActionItems(owner, ownerProcesses, props.canAct).length > 0;
                 const participants =
@@ -238,7 +237,7 @@ export function MachineResourceLeaderboardView(props: MachineResourceLeaderboard
                           ))}
                           <span>{detail.text}</span>
                         </span>
-                        {share >= 0.01 ? (
+                        {share >= 0.005 ? (
                           <span
                             className="mr-lb-share mr-seg"
                             data-kind={ownerSeries(owner.kind)}
@@ -248,8 +247,14 @@ export function MachineResourceLeaderboardView(props: MachineResourceLeaderboard
                         ) : null}
                       </td>
                       <td className="mr-lb-r mr-num mr-lb-procs">{owner.processCount}</td>
-                      <td className="mr-lb-r mr-num">{formatCoreValue(owner.cpuCores)}</td>
-                      <td className="mr-lb-r mr-num">{formatGigabyteValue(owner.memoryBytes)}</td>
+                      <td className="mr-lb-r mr-num">
+                        {formatCoreValue(owner.cpuCores)}
+                        <ShareLine share={cpuShare} />
+                      </td>
+                      <td className="mr-lb-r mr-num">
+                        {formatGigabyteValue(owner.memoryBytes)}
+                        <ShareLine share={memoryShare} />
+                      </td>
                     </tr>
                     {open ? (
                       <OwnerProcessTree

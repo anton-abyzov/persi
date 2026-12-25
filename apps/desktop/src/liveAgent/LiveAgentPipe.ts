@@ -113,6 +113,7 @@ export function replyTimeoutMs(request: HelperRequestBody): number {
     case "listen":
     case "windowTargets":
     case "showInput":
+    case "options":
     case "recordable":
     case "textWindow":
     case "heard":

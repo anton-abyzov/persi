@@ -446,6 +446,34 @@ describe("dedupeShellEnrichment", () => {
       }),
   );
 
+  it.effect("drops a refresh once every root in it was sent, however the roots are grouped", () =>
+    Effect.gen(function* () {
+      const other = { ...project, id: ProjectId.make("project-b"), workspaceRoot: "/workspace/b" };
+      const renamed = { ...other, title: "Renamed" };
+      const refresh = (...projects: ReadonlyArray<typeof project>) => ({
+        kind: "snapshot" as const,
+        snapshot: { ...emptyShellSnapshot, projects },
+        resolvedRepositoryIdentityRoots: projects.map((entry) => entry.workspaceRoot),
+      });
+      const items = yield* Stream.make(
+        refresh(project),
+        refresh(other),
+        refresh(project, other),
+        refresh(other),
+        refresh(project, renamed),
+        refresh(project),
+        refresh(renamed, project),
+        refresh(other),
+      ).pipe(dedupeShellEnrichment, Stream.runCollect);
+      expect(items).toEqual([
+        refresh(project),
+        refresh(other),
+        refresh(project, renamed),
+        refresh(other),
+      ]);
+    }),
+  );
+
   it.effect("keeps authoritative snapshots and invalidates metadata after project deltas", () =>
     Effect.gen(function* () {
       const removed = { kind: "project.removed" as const, projectId: project.id, sequence: 2 };

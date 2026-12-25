@@ -21,10 +21,16 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import { resolveProjectSettings } from "@specweave-studio/shared/projectSettings";
 
+import * as ServerConfig from "../config.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as DiskSpaceMonitor from "../observability/DiskSpaceMonitor.ts";
+import {
+  missingFolderHandoffRefusal,
+  missingProjectFolderFact,
+} from "../orchestration-v2/ThreadLaunchFolder.ts";
 import { projectRepositoryCheckouts } from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import { describeMissingProjectFolder } from "../project/ProjectRunFolder.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import { NARROW_PROJECT_WORKTREE_MESSAGE } from "../project/assistantAccess.ts";
@@ -84,6 +90,13 @@ const make = Effect.gen(function* () {
   const declared = yield* DeclaredRepositories.DeclaredRepositories;
   const fileSystem = yield* Effect.serviceOption(FileSystem.FileSystem);
   const diskSpace = yield* Effect.serviceOption(DiskSpaceMonitor.DiskSpaceMonitor);
+  const serverConfig = yield* Effect.serviceOption(ServerConfig.ServerConfig);
+
+  // As for turns, a layer built without the app's data folder leaves the root unchecked.
+  const missingFolderOf = (project: { readonly workspaceRoot: string }) =>
+    Option.isNone(serverConfig)
+      ? Effect.succeed(undefined)
+      : Effect.promise(() => missingProjectFolderFact(project.workspaceRoot));
 
   // Serializes handoffs per thread: two concurrent calls could otherwise both
   // pass the worktreePath === null check and each create a worktree, leaving
@@ -219,6 +232,10 @@ const make = Effect.gen(function* () {
         `path must be an absolute filesystem path, got '${input.path}'. A relative path would be created relative to the project workspace but stored verbatim as the thread's worktree binding.`,
       );
     }
+
+    const missingFolder = yield* missingFolderOf(project);
+    if (missingFolder !== undefined)
+      return yield* failure("invalid_request", missingFolderHandoffRefusal(missingFolder));
 
     // The repo check runs regardless of whether baseRef was supplied, so a
     // non-repository workspace fails with an actionable error instead of an
@@ -597,6 +614,8 @@ const make = Effect.gen(function* () {
     const resolved = resolveProjectSettings(settings, project.id, project);
     if (Option.isNone(fileSystem))
       return yield* failure("operation_failed", "This server cannot reach its file system.");
+    // A repository kept elsewhere can still be added; one in the missing folder cannot.
+    const missingFolder = yield* missingFolderOf(project);
     const storage = Option.isNone(diskSpace)
       ? null
       : Option.getOrNull(yield* diskSpace.value.current);
@@ -618,7 +637,14 @@ const make = Effect.gen(function* () {
       Effect.provideService(FileSystem.FileSystem, fileSystem.value),
       Effect.provideService(Path.Path, path),
       Effect.provideService(GitWorkflowService.GitWorkflowService, gitWorkflow),
-      Effect.mapError((refusal) => failure(refusal.code, refusal.message)),
+      Effect.mapError((refusal) =>
+        failure(
+          refusal.code,
+          missingFolder === undefined || refusal.code !== "invalid_request"
+            ? refusal.message
+            : `${describeMissingProjectFolder(missingFolder)} ${refusal.message}`,
+        ),
+      ),
     );
     yield* vcsStatusBroadcaster
       .refreshStatus(added.repositoryPath)

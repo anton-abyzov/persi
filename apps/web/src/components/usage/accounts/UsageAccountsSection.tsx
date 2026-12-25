@@ -6,7 +6,7 @@ import type { EnvironmentUsageStatus } from "../../../state/usage";
 import type { SharePeriod } from "../machines/machineShareView";
 import { useMachineReports } from "../machines/useMachineReports";
 import { UsageAccounts } from "./UsageAccounts";
-import { buildAccountsOverview } from "./accountsModel";
+import { buildAccountsOverview, safeMachineNames } from "./accountsModel";
 
 /**
  * Usage > Accounts with live data. It reads every machine, whatever the page
@@ -66,10 +66,11 @@ export function UsageAccountsSection({
       }),
     [inputs, presentations, machineStates, sinceDay, untilDay, now],
   );
+  const names = useMemo(() => safeMachineNames(inputs), [inputs]);
   const named = (kinds: readonly string[]) =>
     inputs
       .filter((input) => kinds.includes(machineStates.get(input.machineId)?.kind ?? ""))
-      .map((input) => input.name);
+      .map((input) => names.get(input.machineId) ?? input.name);
   return (
     <UsageAccounts
       overview={overview}

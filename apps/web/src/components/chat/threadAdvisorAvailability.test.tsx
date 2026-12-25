@@ -2,12 +2,18 @@ import { act, create } from "react-test-renderer";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 const state = vi.hoisted(() => ({
-  shell: null as null | { source: { purpose?: "advisor" } },
+  shell: null as null | { title: string; source: { purpose?: "advisor" } },
   capability: true as boolean | undefined,
   settings: {} as object | null,
 }));
 
-vi.mock("../../state/entities", () => ({ useThreadShell: () => state.shell }));
+// The hook selects fields of the live shell atom; the selector runs on the test's shell.
+vi.mock("@effect/atom-react", () => ({
+  useAtomValue: (_atom: unknown, select: (shell: unknown) => unknown) => select(state.shell),
+}));
+vi.mock("../../state/threads", () => ({
+  environmentThreadShells: { threadShellAtom: () => ({}) },
+}));
 vi.mock("../../state/environments", () => ({
   useEnvironment: () => ({
     serverConfig: {
@@ -36,7 +42,7 @@ function available(ref: typeof threadRef | null): boolean {
 }
 
 beforeEach(() => {
-  state.shell = { source: {} };
+  state.shell = { title: "Thread", source: {} };
   state.capability = true;
   state.settings = {};
 });
@@ -51,11 +57,11 @@ describe("useThreadAdvisorRowAvailable", () => {
     state.capability = undefined;
     expect(available(threadRef)).toBe(false);
     state.capability = true;
-    state.shell = { source: { purpose: "advisor" } };
+    state.shell = { title: "Thread", source: { purpose: "advisor" } };
     expect(available(threadRef)).toBe(false);
     state.shell = null;
     expect(available(threadRef)).toBe(false);
-    state.shell = { source: {} };
+    state.shell = { title: "Thread", source: {} };
     state.settings = null;
     expect(available(threadRef)).toBe(false);
   });

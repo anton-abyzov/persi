@@ -28,6 +28,8 @@ import {
   type HeavyCheckRecord,
   processStartTime,
   readHolder,
+  releaseHeavyCheckLock,
+  tryAcquireHeavyCheckLock,
 } from "./heavyCheckLock.ts";
 import { VERIFICATION_INSTALL_COMMAND_ENV } from "./verificationCopy.ts";
 
@@ -194,6 +196,116 @@ describe("specweave-studio checks", () => {
           );
         }),
       ),
+  );
+
+  it.effect("run takes a lane of its own and refuses a lane name it cannot use", () =>
+    withRoot((root) =>
+      Effect.gen(function* () {
+        // The default lane is held; a render does not wait for it.
+        holdGate(root);
+        const marker = NodePath.join(root, "rendered");
+        const code = yield* runCli(root, [
+          "checks",
+          "run",
+          "--lane",
+          "render",
+          "--wait-timeout",
+          "5s",
+          "--",
+          process.execPath,
+          "-e",
+          `require("node:fs").writeFileSync(${JSON.stringify(marker)}, "")`,
+        ]);
+        assert.strictEqual(code, 0);
+        assert.isTrue(NodeFS.existsSync(marker));
+        const bad = yield* runCli(root, [
+          "checks",
+          "run",
+          "--lane",
+          "Not A Lane",
+          "--",
+          process.execPath,
+          "-e",
+          "",
+        ]);
+        assert.strictEqual(bad, CHECKS_EXIT_USAGE);
+        assert.include(
+          (yield* TestConsole.errorLines).join("\n"),
+          "--lane takes a short lowercase",
+        );
+      }),
+    ),
+  );
+
+  it.effect("run refuses another lane inside the verification copy", () =>
+    withRoot((root) =>
+      Effect.gen(function* () {
+        const fixture = fixtureRepository(root);
+        assert.strictEqual(
+          yield* runCli(
+            root,
+            ["checks", "copy", fixture.source, "--base-dir", fixture.home],
+            fixture.env,
+          ),
+          0,
+        );
+        const copy = String((yield* TestConsole.logLines)[0]);
+        const marker = NodePath.join(root, "rendered");
+        const previous = process.cwd();
+        process.chdir(copy);
+        const code = yield* runCli(
+          root,
+          [
+            "checks",
+            "run",
+            "--lane",
+            "render",
+            "--base-dir",
+            fixture.home,
+            "--",
+            process.execPath,
+            "-e",
+            `require("node:fs").writeFileSync(${JSON.stringify(marker)}, "")`,
+          ],
+          fixture.env,
+        ).pipe(Effect.ensuring(Effect.sync(() => process.chdir(previous))));
+        assert.strictEqual(code, CHECKS_EXIT_USAGE);
+        assert.isFalse(NodeFS.existsSync(marker));
+        assert.include(
+          (yield* TestConsole.errorLines).join("\n"),
+          "cannot run inside the verification copy",
+        );
+      }),
+    ),
+  );
+
+  it.effect("status lists a lane that is held", () =>
+    withRoot((root) =>
+      Effect.gen(function* () {
+        const render = heavyCheckPaths(NodePath.join(root, "locks"), "render");
+        const record = tryAcquireHeavyCheckLock({
+          paths: render,
+          label: "shot 12",
+          command: ["blender", "-b"],
+        });
+        assert.isNotNull(record);
+        assert.strictEqual(yield* runCli(root, ["checks", "status"]), 0);
+        assert.strictEqual(yield* runCli(root, ["checks", "status", "--json"]), 0);
+        const lines = (yield* TestConsole.logLines).map(String);
+        assert.include(lines[0], "The heavy-check gate is free");
+        assert.include(lines[0], 'Lane render: held by shot 12 ("blender -b")');
+        const json = JSON.parse(lines[1]!) as {
+          holder: HeavyCheckRecord | null;
+          lanes: ReadonlyArray<{ lane: string; holder: HeavyCheckRecord | null }>;
+        };
+        assert.isNull(json.holder);
+        assert.deepStrictEqual(
+          json.lanes.map((entry) => [entry.lane, entry.holder?.id]),
+          [["render", record!.id]],
+        );
+        releaseHeavyCheckLock(render, record!.id);
+      }),
+    ),
   );
 
   it.effect("run refuses a wait timeout it cannot read", () =>

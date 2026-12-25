@@ -1,4 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off -- The helper's fd 3 is a Node duplex socket.
+import { LIVE_AGENT_HARD_TURNS } from "@specweave-studio/shared/liveAgent/progress";
 import { answerWindow, visibleTutorialCard } from "./liveAgentWindows.ts";
 import { windowRequest } from "@specweave-studio/shared/liveAgent/instantCommands";
 import { parallelRequest, pendingWatch, watchPhotoBooth } from "./liveRequests.ts";
@@ -62,6 +63,12 @@ const {
   GUIDE_WAIT_MS,
   ENDING_FALLBACK,
   endingText,
+  ANSWER_KEPT_TEXT,
+  ANSWER_LONG_TEXT,
+  ASSISTANT_ASK_TTL_MS,
+  HANDOFF_ASKS_TEXT,
+  HANDOFF_MAX_MS,
+  HANDOFF_LATE_TEXT,
   HANDOFF_POLL_MS,
   LiveAgentLoop,
   MOMENTARY_RETRY_MS,
@@ -69,7 +76,13 @@ const {
   NOTHING_DONE_FEEDBACK,
   NOTHING_DONE_TEXT,
   OPEN_PEEK_MS,
+  OPEN_PROOF_MS,
+  OPEN_WINDOW_MS,
+  NO_WINDOW_YET_TEXT,
   SCROLL_END_TEXT,
+  SYSTEM_MESSAGE_TEXT,
+  seenText,
+  stoppedText,
   UNSURE_TEXT,
   CONFIRM_SPEECH_TEXT,
   CONFIRM_TIMEOUT_TEXT,
@@ -488,6 +501,7 @@ const stream =
 
 const defaults: Record<HelperReplyOp, Answer> = {
   hello: () => helloReply(0),
+  options: () => ({ shown: true }),
   permissions: () => ({ permissions: granted }),
   start: () => ({ started: true }),
   observe: () => frameBody(),
@@ -531,7 +545,6 @@ function loopRig(
     grants?: (clock: { now: number }) => LoopGrants;
     openSettings?: () => Promise<void>;
     appControl?: LoopDeps["appControl"];
-    modelChanged?: (message: string) => void;
     server?: (base: LoopServer) => LoopServer;
     installedApp?: (name: string) => Promise<boolean>;
     capabilities?: readonly LiveAgentCapability[];
@@ -590,7 +603,6 @@ function loopRig(
         },
       },
       server,
-      ...(options.modelChanged ? { modelChanged: options.modelChanged } : {}),
       ...(options.openSettings ? { openSettings: options.openSettings } : {}),
       ...(options.appControl ? { appControl: options.appControl } : {}),
       ...(options.installedApp ? { installedApp: options.installedApp } : {}),
@@ -1090,9 +1102,7 @@ describe("local Jarvis requests", () => {
       };
       const saving = Promise.withResolvers<unknown>();
       const planChoose = vi.fn(() => saving.promise);
-      const modelChanged = vi.fn();
       const r = loopRig("act", {
-        modelChanged,
         grants: () => ({
           grant: { ...grant, provider: "codex-plan", model },
           check: async () => true,
@@ -1124,16 +1134,14 @@ describe("local Jarvis requests", () => {
       );
       if (overtaken) r.typed("Who are you?");
       saving.resolve({ ok: true, value: { ...status, model: fastest } });
-      await vi.waitFor(() =>
-        expect(modelChanged).toHaveBeenCalledExactlyOnceWith(
-          expect.stringContaining("terra at Faster"),
-        ),
-      );
+      await flush();
       if (!overtaken)
-        expect(r.sent.at(-1)).toMatchObject({
-          op: "say",
-          text: expect.stringContaining("terra at Faster"),
-        });
+        await vi.waitFor(() =>
+          expect(r.sent.at(-1)).toMatchObject({
+            op: "say",
+            text: expect.stringMatching(/terra at Faster\.$/),
+          }),
+        );
       expect(r.turnRequests).toHaveLength(0);
     },
   );
@@ -2527,6 +2535,311 @@ describe("the turn loop", () => {
     ]);
   });
 
+  it("says once that the assistant has a question, and still brings its answer", async () => {
+    const states = ["needs-you", "needs-you", "working"] as const;
+    let polls = 0;
+    const r = loopRig("act", {
+      answers: { handoff: () => ({ answer: "send", text: "Compare my invoices" }) },
+      turns: [stream('ask persi "Compare my invoices"\n')],
+      server: (base) => ({
+        ...base,
+        handoff: vi.fn(async () => ({ ok: true, value: { state: "working" } }) as const),
+        handoffStatus: vi.fn(async () => {
+          const state = states[polls++];
+          return state
+            ? ({ ok: true, value: { state } } as const)
+            : ({ ok: true, value: { state: "done", answer: "March is higher." } } as const);
+        }),
+      }),
+    });
+    r.typed("compare my invoices");
+    await vi.waitFor(() => expect(r.server.handoff).toHaveBeenCalledTimes(1));
+    await flush();
+    for (let i = 0; i < 4; i++) {
+      r.advance(HANDOFF_POLL_MS);
+      await flush();
+    }
+    await vi.waitFor(() => expect(r.count("say")).toBe(2));
+    expect(r.sent.flatMap((body) => (body.op === "say" ? [body.text] : []))).toEqual([
+      HANDOFF_ASKS_TEXT,
+      "March is higher.",
+    ]);
+  });
+
+  const askingRig = (
+    answer: () => object,
+    next: TurnScript = stream("done\n"),
+    more: Parameters<typeof loopRig>[1] = {},
+  ) => {
+    let state: object = { state: "needs-you", ask: { id: "ask-1", text: "Which month?" } };
+    const r = loopRig("act", {
+      ...more,
+      answers: { ...more.answers, handoff: answer },
+      turns: [stream('ask persi "Compare my invoices"\n'), next],
+      server: (base) => ({
+        ...base,
+        handoff: vi.fn(async (request: { readonly ask?: string }) => {
+          if (request.ask) state = { state: "done", answer: "March is higher." };
+          return { ok: true, value: { state: "queued" } } as const;
+        }),
+        handoffStatus: vi.fn(async () => ({ ok: true, value: state }) as never),
+      }),
+    });
+    return {
+      r,
+      said: () => r.sent.flatMap((body) => (body.op === "say" ? [body.text] : [])),
+      async poll() {
+        r.advance(HANDOFF_POLL_MS);
+        await flush();
+      },
+    };
+  };
+
+  it("sends the next words back as the answer to the assistant's question, after a click", async () => {
+    const pills = [
+      Promise.resolve({ answer: "send", text: "Compare my invoices" }),
+      Promise.withResolvers<object>(),
+    ] as const;
+    let shown = 0;
+    const { r, said, poll } = askingRig(() => (shown++ === 0 ? pills[0] : pills[1].promise));
+    r.typed("compare my invoices");
+    await vi.waitFor(() => expect(r.server.handoff).toHaveBeenCalledTimes(1));
+    await poll();
+    await poll();
+    expect(said()).toEqual(["Which month?"]);
+    const turns = r.count("observe");
+    r.typed("March, please");
+    await vi.waitFor(() => expect(r.count("handoff")).toBe(2));
+    await flush();
+    expect(r.server.handoff).toHaveBeenCalledTimes(1);
+    pills[1].resolve({ answer: "send", text: "March" });
+    await vi.waitFor(() => expect(r.server.handoff).toHaveBeenCalledTimes(2));
+    expect(r.server.handoff).toHaveBeenLastCalledWith({
+      session: grant.session,
+      requestId: "request-0001",
+      text: "March",
+      ask: "ask-1",
+    });
+    expect(r.count("observe")).toBe(turns);
+    await flush();
+    await poll();
+    await vi.waitFor(() => expect(said()).toEqual(["Which month?", "March is higher."]));
+  });
+
+  it("sends nothing after Cancel, and the next words are an ordinary request", async () => {
+    let shown = 0;
+    const { r, said, poll } = askingRig(() =>
+      shown++ === 0
+        ? { answer: "send", text: "Compare my invoices" }
+        : { answer: "cancel", text: "" },
+    );
+    r.typed("compare my invoices");
+    await vi.waitFor(() => expect(r.server.handoff).toHaveBeenCalledTimes(1));
+    await poll();
+    r.typed("scroll down a bit in this list");
+    await vi.waitFor(() => expect(said()).toContain(ANSWER_KEPT_TEXT));
+    await flush();
+    const looks = r.count("observe");
+    r.typed("scroll down a bit in this list");
+    await vi.waitFor(() => expect(r.count("observe")).toBeGreaterThan(looks));
+    expect(r.count("handoff")).toBe(2);
+    expect(r.server.handoff).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the question through a failed status read, and says it once", async () => {
+    const { r, said, poll } = askingRig(() => ({ answer: "send", text: "March" }));
+    r.typed("compare my invoices");
+    await vi.waitFor(() => expect(r.server.handoff).toHaveBeenCalledTimes(1));
+    await poll();
+    const status = vi.mocked(r.server.handoffStatus);
+    status.mockResolvedValueOnce({ ok: false, error: "unavailable" } as never);
+    await poll();
+    status.mockRejectedValueOnce(new Error("offline"));
+    await poll();
+    await poll();
+    expect(said()).toEqual(["Which month?"]);
+    r.typed("March");
+    await vi.waitFor(() => expect(r.server.handoff).toHaveBeenCalledTimes(2));
+  });
+
+  it("closes the question on a stop, and takes No as its answer only while nothing runs", async () => {
+    const asked = async (running?: TurnScript, more?: Parameters<typeof loopRig>[1]) => {
+      const rig = askingRig(() => ({ answer: "send", text: "No" }), running, more);
+      rig.r.typed("compare my invoices");
+      await vi.waitFor(() => expect(rig.r.server.handoff).toHaveBeenCalledTimes(1));
+      await vi.waitFor(() => expect(rig.r.rows).toHaveLength(1));
+      if (running) {
+        rig.r.typed("scroll down a bit in this list");
+        await vi.waitFor(() => expect(rig.r.turnRequests).toHaveLength(2));
+      }
+      await rig.poll();
+      expect(rig.said()).toContain("Which month?");
+      return rig;
+    };
+    const stopped = await asked();
+    stopped.r.typed("stop");
+    stopped.r.typed("scroll down a bit in this list");
+    await vi.waitFor(() => expect(stopped.r.rows).toHaveLength(2));
+    expect(stopped.r.count("handoff")).toBe(1);
+
+    const refused = await asked();
+    refused.r.typed("No");
+    await vi.waitFor(() => expect(refused.r.server.handoff).toHaveBeenCalledTimes(2));
+    expect(refused.r.server.handoff).toHaveBeenLastCalledWith(
+      expect.objectContaining({ ask: "ask-1", text: "No" }),
+    );
+
+    // Spoken: the stop word lands on partial speech, before the whole sentence is known.
+    const spoken = await asked();
+    const words = { utterance: 1, text: "no, only April" };
+    spoken.r.loop.handle({ event: "partial", ...words, revision: 1, text: "no" });
+    spoken.r.advance(400);
+    await flush();
+    spoken.r.loop.handle({ event: "final", ...words, revision: 2 });
+    await vi.waitFor(() => expect(spoken.r.server.handoff).toHaveBeenCalledTimes(2));
+    expect(spoken.r.sent.filter((body) => body.op === "handoff").at(-1)).toMatchObject({
+      text: "no, only April",
+    });
+
+    // Muted before the words were final: nothing said then is sent or shown.
+    const muted = await asked();
+    muted.r.loop.handle({ event: "partial", utterance: 1, revision: 1, text: "no" });
+    muted.r.loop.handle({ event: "mute", on: true });
+    muted.r.loop.handle({ event: "final", utterance: 1, revision: 2, text: "no, only April" });
+    await flush();
+    expect(muted.r.count("handoff")).toBe(1);
+
+    // After the question expired, or with another stop word, "no" only stops.
+    for (const [wait, text] of [
+      [ASSISTANT_ASK_TTL_MS, "no, don't close that tab"],
+      [0, "no, stop"],
+    ] as const) {
+      for (const event of ["typed", "final"] as const) {
+        const { r } = await asked();
+        r.advance(wait);
+        await flush();
+        if (event === "typed") r.typed(text);
+        else r.loop.handle({ event, utterance: 1, revision: 1, text });
+        await flush();
+        expect(r.count("handoff"), `${event}: ${text}`).toBe(1);
+        expect(r.turnRequests, `${event}: ${text}`).toHaveLength(1);
+        r.typed("scroll down a bit in this list");
+        await vi.waitFor(() => expect(r.rows).toHaveLength(2));
+        expect(r.count("handoff"), `${event}: ${text}`).toBe(1);
+      }
+    }
+
+    // The question runs out while its "no" is still being spoken: no look and no plan start.
+    const expiring = await asked();
+    expiring.r.advance(ASSISTANT_ASK_TTL_MS - 1_000);
+    const looks = expiring.r.count("observe");
+    const held = { utterance: 1, revision: 1, text: "no, don't close that tab" };
+    expiring.r.loop.handle({ event: "partial", ...held });
+    expiring.r.advance(1_000);
+    await flush();
+    expiring.r.loop.handle({ event: "final", ...held, revision: 2 });
+    await flush();
+    expect(expiring.r.count("observe")).toBe(looks);
+    expect(expiring.r.turnRequests).toHaveLength(1);
+    expect(expiring.r.count("handoff")).toBe(1);
+
+    // It runs out between the two reads of the clock for the same words: they only stop.
+    let tick = 0;
+    const edge = await asked(undefined, {
+      grants: (clock) => ({
+        get grant() {
+          clock.now += tick;
+          return grant;
+        },
+        check: async () => true,
+      }),
+    });
+    edge.r.advance(ASSISTANT_ASK_TTL_MS - 1);
+    tick = 1;
+    edge.r.loop.handle({ event: "final", ...held });
+    tick = 0;
+    await flush();
+    expect(edge.r.turnRequests).toHaveLength(1);
+    expect(edge.r.count("handoff")).toBe(1);
+
+    // A question this Mac asked later is the one "no" turns down.
+    const windows = ["Notes", "Calendar"].map((name, index) => ({
+      app: { name, bundleId: `com.example.${name}`, pid: 40 + index },
+      windowId: 8 + index,
+      more: false,
+    }));
+    const local = await asked(undefined, {
+      capabilities: ["focusFrame", "windowTargets", "showInput"],
+      answers: { windowTargets: () => ({ persi: true, reply: true, windows }) },
+    });
+    local.r.typed("Make it bigger");
+    await vi.waitFor(() => expect(local.r.rows).toHaveLength(2));
+    expect(local.r.rows[1]?.outcome).toBe("asked");
+    local.r.typed("no");
+    await flush();
+    expect(local.r.count("handoff")).toBe(1);
+
+    // A correction of the request that runs is never the answer.
+    const busy = await asked(() => new Promise<never>(() => {}));
+    busy.r.typed("no, click Save instead");
+    await vi.waitFor(() => expect(busy.r.turnRequests).toHaveLength(3));
+    expect(busy.r.count("handoff")).toBe(1);
+  });
+
+  it("says that an answer is too long for the bar instead of cutting it", async () => {
+    const { r, said, poll } = askingRig(() => ({ answer: "send", text: "Compare my invoices" }));
+    r.typed("compare my invoices");
+    await vi.waitFor(() => expect(r.server.handoff).toHaveBeenCalledTimes(1));
+    await poll();
+    r.typed("March and April. ".repeat(150));
+    await vi.waitFor(() => expect(said()).toContain(ANSWER_LONG_TEXT));
+    expect(r.count("handoff")).toBe(1);
+  });
+
+  it("stops asking for the answer after the time limit when every status read fails", async () => {
+    const { r, said, poll } = askingRig(() => ({ answer: "send", text: "Compare my invoices" }));
+    vi.mocked(r.server.handoffStatus).mockResolvedValue({ ok: false } as never);
+    r.typed("compare my invoices");
+    await vi.waitFor(() => expect(r.server.handoff).toHaveBeenCalledTimes(1));
+    await poll();
+    r.advance(HANDOFF_MAX_MS);
+    await flush();
+    await poll();
+    expect(said()).toContain(HANDOFF_LATE_TEXT);
+    const reads = vi.mocked(r.server.handoffStatus).mock.calls.length;
+    await poll();
+    expect(r.server.handoffStatus).toHaveBeenCalledTimes(reads);
+  });
+
+  it("waits past the request's time limit while the person edits the answer", async () => {
+    const pill = Promise.withResolvers<object>();
+    let shown = 0;
+    const { r, poll } = askingRig(() =>
+      shown++ === 0 ? { answer: "send", text: "Compare my invoices" } : pill.promise,
+    );
+    r.typed("compare my invoices");
+    await vi.waitFor(() => expect(r.server.handoff).toHaveBeenCalledTimes(1));
+    await poll();
+    r.typed("March");
+    await vi.waitFor(() => expect(r.count("handoff")).toBe(2));
+    r.advance(130_000);
+    await flush();
+    pill.resolve({ answer: "send", text: "March" });
+    await vi.waitFor(() => expect(r.server.handoff).toHaveBeenCalledTimes(2));
+  });
+
+  it("never takes words said long after the question as its answer", async () => {
+    const { r, poll } = askingRig(() => ({ answer: "send", text: "Compare my invoices" }));
+    r.typed("compare my invoices");
+    await vi.waitFor(() => expect(r.server.handoff).toHaveBeenCalledTimes(1));
+    await poll();
+    r.advance(ASSISTANT_ASK_TTL_MS);
+    await flush();
+    r.typed("scroll down a bit in this list");
+    await vi.waitFor(() => expect(r.rows).toHaveLength(2));
+    expect(r.count("handoff")).toBe(1);
+  });
+
   const confirmedVerbs = (r: ReturnType<typeof loopRig>) =>
     r.sent.flatMap((body) =>
       body.op === "act" ? [body.command.verb] : body.op === "confirm" ? ["confirm"] : [],
@@ -3559,35 +3872,46 @@ describe("review round 2 fixes in the turn loop", () => {
     expect(acts).toEqual(["scroll"]);
   });
 
-  it("asks risk checks one at a time, so the service's single check lane never refuses one (H7)", async () => {
-    let inFlight = 0;
-    let most = 0;
-    const decide = vi.fn(async (request: { command: string }) => {
-      most = Math.max(most, ++inFlight);
-      // Stays in flight for a few turns of the queue, long enough for a second call to overlap.
-      for (let tick = 0; tick < 20; tick++) await Promise.resolve();
-      inFlight--;
-      return { command: request.command, score: 0.1 };
-    });
-    const r = loopRig("act", {
-      grants: () => ({ grant: { ...grant, decider: "planner" }, check: async () => true }),
-      server: (base) => ({ ...base, decide }),
-      answers: {
-        observe: () =>
-          frameBody({
-            elements: [
-              { n: 4, role: "AXButton", name: "Archive", x: 0, y: 0, w: 9, h: 9 },
-              { n: 5, role: "AXButton", name: "Flag", x: 20, y: 0, w: 9, h: 9 },
-            ],
-          }),
-      },
-      turns: [stream("press #4\npress #5\ndone\n")],
-    });
-    r.typed("archive and flag it");
-    await vi.waitFor(() => expect(r.rows).toHaveLength(1));
-    expect(decide).toHaveBeenCalledTimes(2);
-    expect(most).toBe(1);
-  });
+  it.each([
+    ["one at a time where a check is paid for", "openai", 1],
+    ["three side by side on the ChatGPT plan", "codex-plan", 3],
+  ] as const)(
+    "asks risk checks %s, so the service never refuses one (H7)",
+    async (_, provider, lanes) => {
+      let inFlight = 0;
+      let most = 0;
+      const decide = vi.fn(async (request: { command: string }) => {
+        most = Math.max(most, ++inFlight);
+        // Stays in flight for a few turns of the queue, long enough for a second call to overlap.
+        for (let tick = 0; tick < 20; tick++) await Promise.resolve();
+        inFlight--;
+        return { command: request.command, score: 0.1 };
+      });
+      const r = loopRig("act", {
+        grants: () => ({
+          grant: { ...grant, provider, decider: "planner" },
+          check: async () => true,
+        }),
+        server: (base) => ({ ...base, decide }),
+        answers: {
+          observe: () =>
+            frameBody({
+              elements: [
+                { n: 4, role: "AXButton", name: "Archive", x: 0, y: 0, w: 9, h: 9 },
+                { n: 5, role: "AXButton", name: "Flag", x: 20, y: 0, w: 9, h: 9 },
+                { n: 6, role: "AXButton", name: "Label", x: 40, y: 0, w: 9, h: 9 },
+                { n: 7, role: "AXButton", name: "Snooze", x: 60, y: 0, w: 9, h: 9 },
+              ],
+            }),
+        },
+        turns: [stream("press #4\npress #5\npress #6\npress #7\ndone\n")],
+      });
+      r.typed("archive and flag it");
+      await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+      expect(decide).toHaveBeenCalledTimes(4);
+      expect(most).toBe(lanes);
+    },
+  );
 
   it("scores typed text against the field it lands in (M-05)", async () => {
     const decide = vi.fn(async (request: { command: string }) => ({
@@ -3941,8 +4265,8 @@ describe("code review 2 fixes in the turn loop", () => {
     expect(scrolls.rows[0]).toMatchObject({ outcome: "unverified" });
     expect(says(scrolls)).not.toContain("Scrolled.");
 
-    // Even the very same click retried and seen to change the screen ends unverified: the
-    // ledger keeps the refusal for the whole request.
+    // The person moved the mouse, so the first click never ran. The very same click, tried again
+    // and seen to change the screen, makes that good.
     const same = refusedThen([
       stream("click 610 615\n"),
       stream("click 610 615\n"),
@@ -3950,8 +4274,8 @@ describe("code review 2 fixes in the turn loop", () => {
     ]);
     same.typed("search for it");
     await vi.waitFor(() => expect(same.rows).toHaveLength(1));
-    expect(same.rows[0]).toMatchObject({ outcome: "unverified" });
-    expect(says(same)).toEqual([UNSURE_TEXT]);
+    expect(same.rows[0]).toMatchObject({ outcome: "done" });
+    expect(says(same)).toEqual(["Searched."]);
 
     // A clean request still says its words once the change is seen.
     const clean = loopRig("act", {
@@ -4037,7 +4361,12 @@ describe("code review 2 fixes in the turn loop", () => {
       answers: {
         act: () => ({ outcome: "done", t: 20, opened: identity }),
         waitChange: () => ({ changed: false, t: 30 }),
-        observe: () => frameBody(++looks > 1 ? { t: 50, app: { name: "Notas", ...identity } } : {}),
+        observe: () =>
+          frameBody(
+            ++looks > 1
+              ? { t: 50, app: { name: "Notas", ...identity }, window: { id: 5, title: "Notes" } }
+              : {},
+          ),
       },
       turns: [stream('open "Notes"\n'), stream('done "Opened Notes."\n')],
     });
@@ -4059,7 +4388,7 @@ describe("code review 2 fixes in the turn loop", () => {
       });
       duplicate.typed("open Notes");
       // t93: the open looks again for a few seconds before it gives up.
-      for (let i = 0; i < 40 && duplicate.rows.length === 0; i++) {
+      for (let i = 0; i < 60 && duplicate.rows.length === 0; i++) {
         await flush();
         duplicate.advance(OPEN_PEEK_MS);
       }
@@ -4522,6 +4851,11 @@ describe("code review 2 fixes in the turn loop", () => {
     ["press #1", "Settings…", "General", [1], [1, 2], "done"],
     ["press #1", "Settings…", "Other", [1], [1, 2], "unverified"],
     ["press #1", "Export…", "Export as PDF", [1], [1, 2], "done"],
+    ["press cmd+n", "", "Choose a Project", [1], [1, 2], "done"],
+    // Any other window may be an error message: it proves nothing.
+    ["press cmd+n", "", "Unable to create", [1], [1, 2], "unverified"],
+    ["press #1", "Create", "Unable to create", [1], [1, 2], "unverified"],
+    ["press #1", "Choose", "Create New Track", [1], [1, 2], "unverified"],
   ] as const)(
     "proves %s from its own window transition to %s %s",
     async (line, name, title, oldIds, newIds, outcome) => {
@@ -4542,7 +4876,7 @@ describe("code review 2 fixes in the turn loop", () => {
             return { changed: false, lost: true, t: 30 };
           },
         },
-        turns: [stream(line + "\ndone\n")],
+        turns: [stream(line + "\ndone\n"), stream("done\n")],
       });
       r.typed("edit this document and then open Preview");
       await vi.waitFor(() => expect(r.rows).toHaveLength(1));
@@ -5286,9 +5620,37 @@ describe("the owner's first real test, replayed offline", () => {
     await vi.waitFor(() => expect(empty.rows).toHaveLength(1));
     expect(said(empty)).toEqual([WITHHELD_TEXT.no_frame]);
     expect(WITHHELD_TEXT.no_frame).not.toMatch(/permission|allow|screen recording/i);
+    expect(r.rows[0]).toMatchObject({ noFrame: ["unknown"] });
+    expect(empty.rows[0]).toMatchObject({ withheld: "no_frame", noFrame: ["unknown", "unknown"] });
     expect(WITHHELD_TEXT.persi_front).not.toMatch(/switch/i);
     // Never a step to pick a window first: the person names the app instead.
     expect(WITHHELD_TEXT.persi_front).not.toMatch(/\b(?:click|select)\b/i);
+  });
+
+  it("names what every look missed in the timings row, a recovered and a pre-step look too (2035)", async () => {
+    let looks = 0;
+    const r = loopRig("act", {
+      answers: {
+        observe: () => {
+          looks++;
+          if (looks === 1) return { withheld: "no_frame", cause: "front_not_captured" };
+          if (looks === 2) return frameBody();
+          return { withheld: "no_frame", cause: "no_sample" };
+        },
+      },
+      turns: [stream("click 3\n"), stream("done\n")],
+    });
+    r.typed("press save");
+    await vi.waitFor(() => expect(looks).toBe(1));
+    r.advance(NO_FRAME_RETRY_MS);
+    await vi.waitFor(() => expect(looks).toBeGreaterThan(2));
+    await vi.waitFor(() => {
+      r.advance(1_000);
+      expect(r.rows.some((row) => row.scope === "request")).toBe(true);
+    });
+    const row = r.rows.find((item) => item.scope === "request");
+    expect(row?.noFrame?.slice(0, 2)).toEqual(["front_not_captured", "no_sample"]);
+    r.loop.close();
   });
 
   it("says plainly when Persi stays in front, without sending him elsewhere", async () => {
@@ -6823,7 +7185,7 @@ describe("t106: stale steps, unanswered pills and unknown effects", () => {
   const canvas = { id: 9, title: "Canvas", frame: { x: 0, y: 0, w: 1280, h: 800 } };
 
   it("scores a retried model step on the new look, and asks when the check is silent (H1)", async () => {
-    const supprimer = { ...tab, n: 4, role: "AXButton", name: "Supprimer" };
+    const supprimer = { ...tab, n: 4, role: "AXButton", name: "Ta bort" };
     // The first look scores the step harmless; the retry's own score decides on the new look.
     for (const later of [1, null] as const) {
       let acts = 0;
@@ -6969,6 +7331,8 @@ function helperWire(
     readonly stopOnCancel?: HelperEvent;
     /** What `hello` offers beyond capture and recordable. */
     readonly capabilities?: readonly LiveAgentCapability[];
+    /** An event in the same write as the `hello` reply, before the desktop asks to start. */
+    readonly afterHello?: HelperEvent;
   } = {},
 ) {
   const received: HelperRequest[] = [];
@@ -6988,6 +7352,7 @@ function helperWire(
               "listen",
               ...(helper.capabilities ?? []),
             ]),
+            helper.afterHello,
           );
         if (request.op === "listen") reply({ id: request.id, op: "listen", listening: request.on });
         if (request.op === "recordable")
@@ -9632,8 +9997,9 @@ describe("a session on this Mac", () => {
       localSpeech: boolean,
       afterStart?: HelperEvent,
       permissions: LiveAgentPermissions = granted,
+      helper: Parameters<typeof helperWire>[3] = { capabilities: ["localSpeech"] },
     ) => {
-      wire = helperWire(cancel.promise, afterStart, permissions);
+      wire = helperWire(cancel.promise, afterStart, permissions, helper);
       child.stdio[3] = wire.socket;
       vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
       const sessions = new LiveAgentSessions({
@@ -9749,7 +10115,8 @@ describe("a session on this Mac", () => {
       cancel.resolve();
       await flush();
       child.emit("close", 0);
-      await reading.catch(() => undefined);
+      // Settings offers the local model from this report.
+      expect(await reading).toMatchObject({ ok: true, value: { localSpeech: true } });
     });
 
     it("marks a model that failed to load, says so once, and keeps listening on this Mac", async () => {
@@ -9791,6 +10158,61 @@ describe("a session on this Mac", () => {
       expect(sessions.running).toBe(true);
       sessions.stop();
       cancel.resolve();
+    });
+
+    it("shows one note for a model that failed between hello and start", async () => {
+      const failed = {
+        event: "speechFallback",
+        from: "parakeet-v3",
+        reason: "model_failed",
+      } as const;
+      // The helper may say it again once the session runs: still one note.
+      const sessions = await begin(true, failed, granted, {
+        capabilities: ["localSpeech"],
+        afterHello: failed,
+      });
+      const labels = wire.received.flatMap((request) =>
+        request.op === "state" && request.label ? [request.label] : [],
+      );
+      expect(labels).toEqual([speechFallbackText("model_failed")]);
+      sessions.stop();
+      cancel.resolve();
+    });
+
+    it("shows the note when the model failed before start and the helper never repeats it", async () => {
+      const sessions = await begin(true, undefined, granted, {
+        capabilities: ["localSpeech"],
+        afterHello: { event: "speechFallback", from: "parakeet-v3", reason: "model_failed" },
+      });
+      const labels = wire.received.flatMap((request) =>
+        request.op === "state" && request.label ? [request.label] : [],
+      );
+      expect(labels).toEqual([speechFallbackText("model_failed")]);
+      sessions.stop();
+      cancel.resolve();
+    });
+
+    it("stops asking for the local model once a helper shows it was built without it", async () => {
+      const next = async () => {
+        cancel.resolve();
+        await flush();
+        child.emit("close", 0);
+        await flush();
+        cancel = Promise.withResolvers<void>();
+      };
+      const sessions = await begin(true, undefined, granted, {});
+      expect(hello()).toMatchObject({ speechBackend: "parakeet-v3" });
+      expect(sessions.running).toBe(true);
+      sessions.stop();
+      await next();
+      wire = helperWire(cancel.promise, undefined, granted, {});
+      child.stdio[3] = wire.socket;
+      const reading = sessions.permissions();
+      await flush();
+      expect(Object.hasOwn(hello(), "speechBackend")).toBe(false);
+      await next();
+      expect(await reading).toMatchObject({ ok: true });
+      expect((await reading) as object).not.toHaveProperty("value.localSpeech");
     });
 
     it("asks for Speech Recognition when the recognizer on this Mac may not take over", async () => {
@@ -10387,7 +10809,12 @@ describe("opening by name and the progress rule (t80)", () => {
       options.answers?.observe
         ? (options.answers.observe(body) as ReturnType<typeof frameBody>)
         : opened
-          ? frameBody({ t: 40, app: opened, obs: "obs-2" })
+          ? frameBody({
+              t: 40,
+              app: opened,
+              obs: "obs-2",
+              window: { id: 5, title: opened.name },
+            })
           : frameBody({ app: { name: "Safari", bundleId: "com.apple.Safari", pid: 7 } });
     const r = loopRig("act", {
       capabilities: ALL,
@@ -10530,7 +10957,7 @@ describe("opening by name and the progress rule (t80)", () => {
       });
       r.typed("Open Calendar");
       await flush();
-      r.advance(7000);
+      r.advance(OPEN_PROOF_MS + 1_000);
       await flush();
       expect(r.acts()).toHaveLength(1);
       expect(r.rows[0]?.outcome).toBe("unverified");
@@ -11072,7 +11499,10 @@ describe("opening by name and the progress rule (t80)", () => {
       tried: ["press", "press"],
       refusals: ["terminal_focus_unknown", "terminal_focus_unknown"],
     });
-    expect(r.turnRequests.map((turn) => turn.of)).toEqual([12, 12]);
+    expect(r.turnRequests.map((turn) => turn.of)).toEqual([
+      LIVE_AGENT_HARD_TURNS,
+      LIVE_AGENT_HARD_TURNS,
+    ]);
   });
 
   describe("one repeat stops only the same refusal on the same target (1884 review)", () => {
@@ -11163,11 +11593,13 @@ describe("opening by name and the progress rule (t80)", () => {
     let n = 0;
     const r = openRig({
       answers: { observe: () => frameBody({ window: { id: ++n, title: "Step" } }) },
-      turns: Array.from({ length: 14 }, (_, i) => stream(`scroll 10 10 0 ${i + 1}\n`)),
+      turns: Array.from({ length: LIVE_AGENT_HARD_TURNS + 2 }, (_, i) =>
+        stream(`scroll 10 10 0 ${i + 1}\n`),
+      ),
     });
     r.typed("keep scrolling through every page of this report slowly");
     await vi.waitFor(() => expect(r.rows).toHaveLength(1), { timeout: 5_000 });
-    expect(r.turnRequests).toHaveLength(12);
+    expect(r.turnRequests).toHaveLength(LIVE_AGENT_HARD_TURNS);
     expect(r.rows[0]).toMatchObject({ outcome: "budget", ended: "turn_limit" });
     expect(r.says().join(" ")).toContain("I scrolled, but the rest isn't done.");
   });
@@ -11621,6 +12053,1162 @@ describe("opening by name and the progress rule (t80)", () => {
     expect(waits.at(-1)).toMatchObject({ obs: "obs-1", element: 1 });
   });
 
+  describe("one open model turn, and steps that change nothing", () => {
+    const plan = { ...grant, provider: "codex-plan" as const, decider: "planner" as const };
+    const planGrants = () => ({ grant: plan, check: async () => true });
+    const field = { n: 1, role: "AXTextField", name: "From", x: 10, y: 10, w: 200, h: 30 };
+    const search = { n: 2, role: "AXButton", name: "Search", x: 10, y: 60, w: 80, h: 30 };
+    const form = () => frameBody({ elements: [field, search], focused: null });
+
+    it("runs a harmless step with no risk check, and asks the check for the rest", async () => {
+      const decide = vi.fn(async (request: { command: string }) => ({
+        command: request.command,
+        score: 0.1,
+      }));
+      const r = openRig({
+        grants: planGrants,
+        server: (base) => ({ ...base, decide }),
+        answers: {
+          observe: () =>
+            frameBody({
+              elements: [search, { ...field, n: 3, role: "AXButton", name: "Archive" }],
+            }),
+        },
+        turns: [stream("press #2\npress #3\ndone\n")],
+      });
+      r.typed("tidy up this list");
+      await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+      expect(decide.mock.calls.map(([request]) => request.command)).toEqual(["press #3"]);
+    });
+
+    it("says a macOS message is in the way, and never tries that spot twice by itself", async () => {
+      const r = openRig({
+        grants: planGrants,
+        answers: {
+          observe: form,
+          act: () => ({ outcome: "stale_target", reason: "system_message", t: 20 }),
+        },
+        turns: [stream("press #2\n"), stream("done\n")],
+      });
+      r.typed("search this page");
+      await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+      expect(r.acts()).toHaveLength(1);
+      expect(r.turnRequests[1]?.feedback).toContain("macOS message");
+      expect(r.sent.filter((x) => x.op === "say").at(-1)).toMatchObject({
+        text: SYSTEM_MESSAGE_TEXT,
+      });
+      expect(r.rows[0]?.outcome).not.toBe("done");
+    });
+
+    it("fills a sheet's cells in one answer, with no look or question between them", async () => {
+      const r = openRig({
+        grants: planGrants,
+        answers: {
+          observe: () =>
+            frameBody({
+              app: { bundleId: "com.apple.Numbers", name: "Numbers", pid: 7 },
+              focused: { role: "AXScrollArea", name: "", isTextField: true, isSecure: false },
+              elements: [],
+            }),
+          waitChange: () => ({ changed: true, atTarget: true, t: 30 }),
+        },
+        turns: [
+          stream(
+            'click 20 20\ntype "Household 2026"\npress tab\ntype "1200"\npress return\nclick 20 40\ntype "Rent"\n',
+          ),
+          stream('done "Filled in."\n'),
+        ],
+      });
+      r.typed("put Item and Cost in the first row. Do not save it.");
+      await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+      expect(r.acts()).toHaveLength(7);
+      expect(r.count("confirm")).toBe(0);
+      // A click may choose the cell that is chosen already: its text is what counts. Each key between cells is seen to work too, or the next text could land in the wrong one.
+      expect(r.count("waitChange")).toBe(5);
+      expect(r.turnRequests).toHaveLength(2);
+      expect(r.rows[0]).toMatchObject({ outcome: "done" });
+    });
+
+    it("types over a field whose text was selected already, in one answer", async () => {
+      let from = 20;
+      const r = openRig({
+        grants: planGrants,
+        answers: {
+          observe: () =>
+            frameBody({
+              elements: [search],
+              focused: { ...textFocus("From"), role: "AXComboBox" },
+            }),
+          act: (body) => ({
+            outcome: "done",
+            t: (body as { command: { verb: string } }).command.verb === "type" ? (from = 60) : 20,
+          }),
+          waitChange: () =>
+            from === 60 ? { changed: true, atTarget: true, t: 90 } : { changed: false, t: 30 },
+        },
+        turns: [stream('press cmd+a\ntype "Tampa"\ndone "Tampa is the origin."\n')],
+      });
+      r.typed("fly from Tampa");
+      await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+      expect(r.acts()).toHaveLength(2);
+      expect(r.rows[0]).toMatchObject({ outcome: "done" });
+    });
+
+    it("looks again after a harmless step that changed nothing, and goes on", async () => {
+      let waits = 0;
+      let cut = false;
+      const r = openRig({
+        grants: planGrants,
+        answers: {
+          observe: form,
+          // The first press shows nothing, then or later.
+          waitChange: (body) => ({
+            changed: (body as { timeoutMs: number }).timeoutMs > 0 && ++waits > 1,
+            t: 30,
+          }),
+        },
+        turns: [
+          async (onChunk, signal) => {
+            onChunk({ t: "text", v: "press #2\npress #2\n" });
+            for (let tick = 0; tick < 200; tick++) await Promise.resolve();
+            cut = signal.aborted;
+            return { ok: true, end: { t: "end", reason: "stop" } };
+          },
+          stream('press #2\ndone "Searched."\n'),
+        ],
+      });
+      r.typed("search this page");
+      await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+      // The step behind the quiet one never ran on the old screen.
+      expect(r.acts()).toHaveLength(2);
+      expect(r.turnRequests[1]?.feedback).toContain("no visible change");
+      // The stream ends by itself, so the model turn stays open, under one request id.
+      expect(cut).toBe(false);
+      const ids = r.turnRequests.map((turn) => turn.request);
+      expect(ids[0]).toMatch(/^[A-Za-z0-9_-]{1,64}$/);
+      expect(new Set(ids).size).toBe(1);
+      expect(r.rows[0]).toMatchObject({ outcome: "done" });
+    });
+
+    it("looks again after a checked step that changed nothing, and asks before the same one again", async () => {
+      const add = { ...field, n: 3, role: "AXButton", name: "Add adult" };
+      const other = { ...field, n: 4, y: 500, role: "AXButton", name: "Cabin class" };
+      const cards: string[] = [];
+      let waits = 0;
+      const r = openRig({
+        capabilities: ["confirmNote"],
+        grants: planGrants,
+        server: (base) => ({
+          ...base,
+          decide: async (request) => ({ command: request.command, score: 0.1 }),
+        }),
+        answers: {
+          observe: () => frameBody({ elements: [search, add, other], focused: null }),
+          // The first press shows nothing, then or later; the ones after it do.
+          waitChange: (body) => ({
+            changed: (body as { timeoutMs: number }).timeoutMs > 0 && ++waits > 1,
+            t: 30,
+          }),
+          confirm: (body) => {
+            cards.push(String((body as { note?: string }).note));
+            return { answer: "cancel" };
+          },
+        },
+        turns: [stream("press #3\n"), stream("press #4\n"), stream("press #3\n"), stream("done\n")],
+      });
+      r.typed("set up this search for three people");
+      await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+      expect(r.turnRequests[1]?.feedback).toContain("no visible change");
+      expect(r.acts()).toHaveLength(2);
+      expect(cards).toEqual(["Asking because it may already have worked."]);
+    });
+
+    const twoButtons = (first: string, second: string) => () =>
+      frameBody({
+        elements: [
+          search,
+          { ...field, n: 3, role: "AXButton", name: first },
+          { ...field, n: 4, x: 700, y: 500, role: "AXButton", name: second },
+        ],
+        focused: null,
+      });
+    const lowRisk = {
+      server: (base: LoopServer) => ({
+        ...base,
+        decide: async (request: { command: string }) => ({ command: request.command, score: 0.1 }),
+      }),
+    };
+
+    it("asks before the same button by another verb, and calls no unseen step a success", async () => {
+      let waits = 0;
+      const r = openRig({
+        grants: planGrants,
+        ...lowRisk,
+        answers: {
+          observe: twoButtons("Create", "Cabin class"),
+          waitChange: (body) => ({
+            changed: (body as { timeoutMs: number }).timeoutMs > 0 && ++waits > 1,
+            t: 30,
+          }),
+          confirm: () => ({ answer: "cancel" }),
+        },
+        turns: [stream("press #3\n"), stream(`click ${field.x + 2} ${field.y + 2}\n`)],
+      });
+      r.typed("make one for me");
+      await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+      expect(r.count("confirm")).toBe(1);
+      expect(r.acts()).toHaveLength(1);
+
+      waits = 0;
+      const later = openRig({
+        grants: planGrants,
+        ...lowRisk,
+        answers: {
+          observe: twoButtons("Create", "Cabin class"),
+          waitChange: (body) => ({
+            changed: (body as { timeoutMs: number }).timeoutMs > 0 && ++waits > 1,
+            t: 30,
+          }),
+        },
+        turns: [stream("press #3\n"), stream('press #4\ndone "Created it."\n'), stream("done\n")],
+      });
+      later.typed("make one for me");
+      await vi.waitFor(() => expect(later.rows).toHaveLength(1));
+      expect(later.rows[0]).toMatchObject({ outcome: "unverified" });
+      expect(later.says()).not.toContain("Created it.");
+    });
+
+    it("credits a slow app whose effect shows only on the next look", async () => {
+      const r = openRig({
+        grants: planGrants,
+        ...lowRisk,
+        answers: {
+          observe: twoButtons("Create", "Cabin class"),
+          waitChange: (body) => ({
+            ...((body as { timeoutMs: number }).timeoutMs === 0
+              ? { changed: true, atTarget: true }
+              : { changed: false }),
+            t: 30,
+          }),
+        },
+        turns: [stream("press #3\n"), stream('done "Created it."\n')],
+      });
+      r.typed("make one for me");
+      await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+      expect(r.rows[0]).toMatchObject({ outcome: "done" });
+    });
+
+    it("never counts an approved step that missed as done by an unrelated one", async () => {
+      const r = openRig({
+        grants: planGrants,
+        ...lowRisk,
+        answers: {
+          observe: twoButtons("Delete", "Cabin class"),
+          confirm: () => ({ answer: "approve" }),
+          act: (body) =>
+            (body as { command: { n?: number } }).command.n === 3
+              ? { outcome: "stale_target", reason: "target_not_hit", t: 20 }
+              : { outcome: "done", t: 20 },
+          waitChange: () => ({ changed: true, t: 30 }),
+        },
+        turns: [stream("press #3\n"), stream('press #4\ndone "Deleted it."\n')],
+      });
+      r.typed("tidy up");
+      await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+      expect(r.rows[0]).toMatchObject({ outcome: "unverified" });
+    });
+
+    it("asks for Return on a window that names no control", async () => {
+      const r = openRig({
+        grants: planGrants,
+        ...lowRisk,
+        answers: {
+          observe: () =>
+            frameBody({
+              focused: { role: "AXWindow", name: "Export", isTextField: false, isSecure: false },
+            }),
+          confirm: () => ({ answer: "cancel" }),
+        },
+        turns: [stream("press return\n")],
+      });
+      r.typed("finish this");
+      await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+      expect(r.count("confirm")).toBe(1);
+      expect(r.acts()).toHaveLength(0);
+    });
+
+    it("ends well after a step whose target moved, once a later step worked", async () => {
+      let acts = 0;
+      const r = openRig({
+        grants: planGrants,
+        answers: {
+          observe: form,
+          act: () =>
+            ++acts <= 2
+              ? { outcome: "stale_target", reason: "target_not_hit", t: 20 }
+              : { outcome: "done", t: 20 },
+          waitChange: () => ({ changed: true, t: 30 }),
+        },
+        turns: [stream("press #2\n"), stream('press #2\ndone "Searched."\n')],
+      });
+      r.typed("search this page");
+      await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+      expect(r.rows[0]).toMatchObject({ outcome: "done" });
+    });
+
+    it("never calls a harmless step that changed nothing a success on the model's word", async () => {
+      const r = openRig({
+        grants: planGrants,
+        answers: { observe: form, waitChange: () => ({ changed: false, t: 30 }) },
+        turns: [stream("press #2\n"), stream('done "Searched."\n'), stream("done\n")],
+      });
+      r.typed("search this page");
+      await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+      expect(r.turnRequests[2]?.feedback).toContain('Not confirmed on this Mac: press "Search"');
+      expect(r.rows[0]).toMatchObject({ outcome: "unverified" });
+      expect(r.says()).toEqual([UNSURE_TEXT]);
+    });
+
+    it("tells what a new picture shows, and calls no unseen step done", async () => {
+      const r = openRig({
+        grants: planGrants,
+        answers: { observe: form, waitChange: () => ({ changed: false, t: 30 }) },
+        turns: [
+          stream("press #2\n"),
+          stream('done "Searched."\n'),
+          stream('done "The results are listed."\n'),
+        ],
+      });
+      r.typed("search this page");
+      await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+      expect(r.count("observe")).toBeGreaterThanOrEqual(3);
+      expect(r.rows[0]).toMatchObject({ outcome: "unverified" });
+      expect(r.says()).toEqual([seenText("The results are listed.")]);
+    });
+
+    it("still tells what it sees when the look led to one more step that was seen to work", async () => {
+      let presses = 0;
+      const run = async (last: string) => {
+        presses = 0;
+        const r = openRig({
+          grants: planGrants,
+          answers: {
+            observe: form,
+            // Only the first press shows nothing; the one after the look is seen.
+            waitChange: () =>
+              ++presses === 1 ? { changed: false, t: 30 } : { changed: true, t: 60 },
+          },
+          turns: [
+            stream("press #2\n"),
+            stream('done "Searched."\n'),
+            stream("press #1\n"),
+            stream(last),
+          ],
+        });
+        r.typed("search this page");
+        await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+        return r;
+      };
+      const proven = await run('done "The results are listed."\n');
+      expect(proven.rows[0]).toMatchObject({ outcome: "unverified" });
+      expect(proven.says()).toEqual([seenText("The results are listed.")]);
+      // Without saying what is seen, only the doubt is left.
+      expect((await run("done\n")).says()).toEqual([UNSURE_TEXT]);
+    });
+
+    it("tells the answer it had after the last look, and drops it when more was done", async () => {
+      let presses = 0;
+      const run = async (...rest: string[]) => {
+        presses = 0;
+        const r = openRig({
+          grants: planGrants,
+          answers: {
+            observe: form,
+            waitChange: () =>
+              ++presses === 1 ? { changed: false, t: 30 } : { changed: true, t: 60 },
+          },
+          turns: [
+            stream("press #2\n"),
+            stream('say "Delta, $300."\ndone "Found it."\n'),
+            ...rest.map((lines) => stream(lines)),
+          ],
+        });
+        r.typed("find the airline and price");
+        await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+        expect(r.rows[0]).toMatchObject({ outcome: "unverified" });
+        return r.says();
+      };
+      expect(await run('done "The results are listed."\n')).toEqual([seenText("Delta, $300.")]);
+      expect(await run("press #1\n", 'done "Now $280 is listed."\n')).toEqual([
+        seenText("Now $280 is listed."),
+      ]);
+    });
+
+    it("says nothing was done when nothing ran, however often the planner calls it done", async () => {
+      for (const [line, act] of [
+        ['type "Paris"\n', undefined],
+        ["press #2\n", { outcome: "stale_target", reason: "system_message", t: 20 }],
+        ['type "Ite\n', undefined],
+      ] as const) {
+        const r = openRig({
+          grants: planGrants,
+          answers: {
+            observe: () =>
+              frameBody({
+                elements: [field, search],
+                focused: { role: "AXWindow", name: "", isTextField: false, isSecure: false },
+              }),
+            ...(act ? { act: () => act } : {}),
+          },
+          turns: [stream(line), stream('done "Typed."\n'), stream('done "Typed."\n')],
+        });
+        r.typed("fill this in");
+        await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+        expect(r.rows[0]?.outcome).not.toBe("done");
+        expect(r.says().join(" ")).not.toContain("Typed");
+      }
+    });
+
+    it("tells why it stopped while a step is unconfirmed, never as a success", async () => {
+      const r = openRig({
+        grants: planGrants,
+        answers: { observe: form, waitChange: () => ({ changed: false, t: 30 }) },
+        turns: [stream("press #2\n"), stream('say "The page is unavailable."\n')],
+      });
+      r.typed("search this page");
+      await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+      expect(r.rows[0]).toMatchObject({ outcome: "asked" });
+      expect(r.says()).toEqual([stoppedText("The page is unavailable.")]);
+    });
+
+    it("lets text in one field prove nothing about another of the same name", async () => {
+      const twin = { ...field, n: 3, y: 500 };
+      const r = openRig({
+        grants: planGrants,
+        answers: {
+          observe: () => frameBody({ elements: [field, search, twin] }),
+          confirm: () => ({ answer: "approve" }),
+          act: () => ({ outcome: "done", t: r.count("act") === 1 ? 20 : 40 }),
+          waitChange: (body) =>
+            // Seen only in the second field, and only for its own write.
+            (body as { after: number }).after >= 40
+              ? { changed: true, atTarget: true, t: 60 }
+              : { changed: false, t: 30 },
+        },
+        turns: [stream('type #1 "Paris"\n'), stream('type #3 "Paris"\ndone "Finished."\n')],
+      });
+      r.typed("fill both fields");
+      await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+      expect(r.rows[0]?.outcome).not.toBe("done");
+    });
+
+    it("asks before a page opens again while its browser is still starting, whatever is in front", async () => {
+      let app = { name: "Safari", bundleId: "com.apple.Safari", pid: 5 };
+      const r = openRig({
+        grants: planGrants,
+        answers: {
+          observe: () => frameBody({ app }),
+          act: () => {
+            app = { name: "Notes", bundleId: "com.apple.Notes", pid: 12 };
+            return {
+              outcome: "stale_target",
+              reason: "still_opening",
+              t: 20,
+              opened: { bundleId: "com.google.Chrome", pid: 8 },
+            };
+          },
+          waitChange: () => ({ changed: false, t: 30 }),
+          confirm: () => ({ answer: "cancel" }),
+        },
+        turns: [stream('visit "https://example.com"\n'), stream('visit "https://example.com"\n')],
+      });
+      r.typed("open example.com and read it to me");
+      await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+      expect(r.count("act")).toBe(1);
+      expect(r.count("confirm")).toBe(1);
+    });
+
+    it("asks before the same text goes in again after a Tab that was not seen to move", async () => {
+      const r = openRig({
+        grants: planGrants,
+        answers: {
+          observe: () =>
+            frameBody({
+              app: { name: "Numbers", bundleId: "com.apple.Numbers", pid: 7 },
+              focused: { role: "AXScrollArea", name: "", isTextField: true, isSecure: false },
+              elements: [],
+            }),
+          waitChange: () => ({ changed: false, t: 30 }),
+          confirm: () => ({ answer: "cancel" }),
+        },
+        turns: [stream('type "Item"\n'), stream("press tab\n"), stream('type "Item"\n')],
+      });
+      r.typed("put Item in the first two cells");
+      await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+      expect(r.acts()).toHaveLength(2);
+      expect(r.count("confirm")).toBe(1);
+    });
+
+    it("keeps an approved step approved through its second try", async () => {
+      let tries = 0;
+      const r = openRig({
+        grants: planGrants,
+        server: (base) => ({
+          ...base,
+          decide: async ({ command }: { command: string }) => ({
+            command,
+            score: ++tries === 1 ? 0.95 : 0.1,
+          }),
+        }),
+        answers: {
+          observe: twoButtons("Create", "Cabin class"),
+          confirm: () => ({ answer: "approve" }),
+          act: () =>
+            r.count("act") === 1
+              ? { outcome: "stale_target", reason: "target_not_hit", t: 20 }
+              : { outcome: "done", t: 25 },
+          waitChange: () => ({ changed: false, t: 30 }),
+        },
+        turns: [stream("press #3\n"), stream('done "Finished."\n'), stream('done "Finished."\n')],
+      });
+      r.typed("set this up");
+      await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+      expect(r.count("act")).toBe(2);
+      expect(r.rows[0]?.outcome).not.toBe("done");
+      expect(r.says().join(" ")).not.toContain("Finished");
+    });
+
+    it("ends the input after an approved step whose second try showed nothing", async () => {
+      let tries = 0;
+      const r = openRig({
+        grants: planGrants,
+        server: (base) => ({
+          ...base,
+          decide: async ({ command }: { command: string }) => ({
+            command,
+            score: ++tries === 1 ? 0.95 : 0.1,
+          }),
+        }),
+        answers: {
+          observe: twoButtons("Create", "Export"),
+          confirm: () => ({ answer: "approve" }),
+          act: () =>
+            r.count("act") === 1
+              ? { outcome: "stale_target", reason: "target_not_hit", t: 20 }
+              : { outcome: "done", t: 25 },
+          waitChange: () => ({ changed: false, t: 30 }),
+        },
+        turns: [stream("press #3\n"), stream("press #4\n"), stream('done "Finished."\n')],
+      });
+      r.typed("set this up");
+      await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+      expect(r.acts()).toHaveLength(2);
+      expect(JSON.stringify(r.acts())).not.toContain('"n":4');
+      expect(r.rows[0]?.outcome).not.toBe("done");
+    });
+
+    it("waits for a sheet that is changing its editor, and types nowhere else", async () => {
+      const run = async (away: number) => {
+        let short = 0;
+        const grid = { role: "AXScrollArea", name: "", isTextField: true, isSecure: false };
+        const r = openRig({
+          grants: planGrants,
+          answers: {
+            observe: (body) => {
+              const between = (body as { elements?: unknown }).elements === false;
+              if (between) short++;
+              return frameBody({
+                app: { name: "Numbers", bundleId: "com.apple.Numbers", pid: 7 },
+                focused: between && short <= away ? null : grid,
+                elements: [],
+              });
+            },
+            waitChange: (body) => ({
+              changed: true,
+              atTarget: true,
+              t: (body as { after: number }).after + 10,
+            }),
+          },
+          turns: [stream('type "Item"\n'), stream("done\n")],
+        });
+        r.typed("put Item in the first cell");
+        await vi.waitFor(() => {
+          r.advance(130);
+          expect(r.rows).toHaveLength(1);
+        });
+        return r.acts().length;
+      };
+      expect(await run(2)).toBe(1);
+      expect(await run(99)).toBe(0);
+    });
+
+    it("looks again when the app in front names no window for a moment, never at another window", async () => {
+      const run = async (
+        window: { id: number; title: string } | null,
+        away: number,
+        cursor = { x: 100, y: 200 },
+      ) => {
+        let short = 0;
+        const focused = { role: field.role, name: field.name, isTextField: true, isSecure: false };
+        const r = openRig({
+          grants: planGrants,
+          answers: {
+            observe: (body) => {
+              const between = (body as { elements?: unknown }).elements === false;
+              if (between) short++;
+              return frameBody({
+                elements: [field],
+                focused,
+                window: between && short <= away ? window : { id: 21, title: "Results" },
+                ...(between && short <= away ? { cursor } : {}),
+              });
+            },
+            waitChange: (body) => ({
+              changed: true,
+              atTarget: true,
+              t: (body as { after: number }).after + 10,
+            }),
+          },
+          turns: [stream('type "Paris"\n'), stream("done\n")],
+        });
+        r.typed("fill this in");
+        await vi.waitFor(() => {
+          r.advance(130);
+          expect(r.rows).toHaveLength(1);
+        });
+        return { acts: r.acts().length, short };
+      };
+      expect(await run(null, 2)).toEqual({ acts: 1, short: 3 });
+      expect((await run(null, 99)).acts).toBe(0);
+      expect(await run({ id: 77, title: "Another" }, 99)).toEqual({ acts: 0, short: 1 });
+      // The person moved the pointer: one look is enough, even if it comes back.
+      expect(await run(null, 1, { x: 600, y: 500 })).toEqual({ acts: 0, short: 1 });
+    });
+
+    it("plans on an opened app only once its window shows, for a limited time", async () => {
+      const run = async (showsAfter: number) => {
+        let launched = false;
+        let looks = 0;
+        const r = openRig({
+          grants: planGrants,
+          answers: {
+            observe: () => {
+              if (!launched)
+                return frameBody({ app: { name: "Safari", bundleId: "com.apple.Safari", pid: 7 } });
+              looks++;
+              return frameBody({
+                t: 40 + looks,
+                app: { name: "Zoom", bundleId: "us.zoom.xos", pid: 99 },
+                window: looks > showsAfter ? { id: 21, title: "Zoom" } : null,
+                elements: [],
+              });
+            },
+            act: (body) => {
+              if ((body as { command: { verb: string } }).command.verb !== "open")
+                return { outcome: "done", t: 1_000 };
+              launched = true;
+              return { outcome: "done", t: 20, opened: { pid: 99, bundleId: "us.zoom.xos" } };
+            },
+            waitChange: (body) => ({ changed: true, t: (body as { after: number }).after + 10 }),
+          },
+          turns: [stream('open "Zoom"\n'), stream("wait 500\n"), stream("done\n")],
+        });
+        r.typed("start a new meeting for me");
+        for (let i = 0; i < 60 && r.turnRequests.length < 2; i++) {
+          await flush();
+          r.advance(OPEN_PEEK_MS);
+        }
+        return { feedback: r.turnRequests[1]!.feedback ?? "", looks };
+      };
+      const shown = await run(6);
+      expect(shown.looks).toBeGreaterThan(7);
+      expect(shown.feedback).not.toContain(NO_WINDOW_YET_TEXT);
+      const never = await run(Number.POSITIVE_INFINITY);
+      expect(never.feedback).toContain(NO_WINDOW_YET_TEXT);
+      expect(never.looks).toBeLessThan(OPEN_WINDOW_MS / OPEN_PEEK_MS + 6);
+    });
+
+    it("reads a number typed around a Tab nobody saw move as one number", async () => {
+      const run = async (moves: boolean) => {
+        const r = openRig({
+          grants: planGrants,
+          server: (base) => ({
+            ...base,
+            decide: async ({ command }: { command: string }) => ({ command, score: 0.95 }),
+          }),
+          answers: {
+            observe: () =>
+              frameBody({
+                app: { name: "Numbers", bundleId: "com.apple.Numbers", pid: 7 },
+                focused: { role: "AXScrollArea", name: "", isTextField: true, isSecure: false },
+                elements: [],
+              }),
+            act: () => ({ outcome: "done", t: r.count("act") * 100 }),
+            waitChange: (body) => {
+              const { after } = body as { after: number };
+              return after === 200 && !moves
+                ? { changed: false, t: after + 10 }
+                : { changed: true, atTarget: true, t: after + 10 };
+            },
+            confirm: () => ({ answer: "cancel" }),
+          },
+          turns: [
+            stream('type "12345"\n'),
+            stream("press tab\n"),
+            stream('type "67890"\n'),
+            stream("done\n"),
+          ],
+        });
+        r.typed("fill in the two cells");
+        await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+        return { acts: r.acts().length, asked: r.count("confirm") };
+      };
+      expect(await run(false)).toEqual({ acts: 2, asked: 1 });
+      expect(await run(true)).toEqual({ acts: 3, asked: 0 });
+    });
+
+    it("lets text in a field the picture does not list prove nothing about another write", async () => {
+      for (const name of ["", "From"]) {
+        const r = openRig({
+          grants: planGrants,
+          answers: {
+            observe: () =>
+              frameBody({
+                focused: { role: "AXTextField", name, isTextField: true, isSecure: false },
+                elements: [],
+              }),
+            confirm: () => ({ answer: "approve" }),
+            act: () => ({ outcome: "done", t: r.count("act") === 1 ? 20 : 40 }),
+            waitChange: (body) =>
+              (body as { after: number }).after >= 40
+                ? { changed: true, atTarget: true, t: 60 }
+                : { changed: false, t: 30 },
+          },
+          turns: [stream('type "Paris"\n'), stream('type "Paris"\ndone "Finished."\n')],
+        });
+        r.typed("fill both fields");
+        await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+        expect(r.rows[0]?.outcome).not.toBe("done");
+      }
+    });
+
+    it("settles Select All by the text that replaced it right after, in a field without a name", async () => {
+      {
+        const r = openRig({
+          grants: planGrants,
+          answers: {
+            observe: () =>
+              frameBody({
+                focused: { role: "AXTextArea", name: "", isTextField: true, isSecure: false },
+                elements: [],
+              }),
+            act: () => ({ outcome: "done", t: r.count("act") * 100 }),
+            waitChange: (body) => {
+              const { after } = body as { after: number };
+              return { changed: true, atTarget: true, t: after + 10 };
+            },
+          },
+          turns: [stream('press cmd+a\ntype "Paris"\ndone "Replaced."\n')],
+        });
+        r.typed("replace the text with Paris");
+        await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+        expect(r.rows[0]).toMatchObject({ outcome: "done" });
+      }
+    });
+
+    it("lets text in another field of the same name, or in a later turn, say nothing about Select All", async () => {
+      const twin = { ...field, n: 3, y: 500 };
+      for (const turns of [
+        ['press cmd+a\ntype #3 "Paris"\ndone "Replaced."\n'],
+        ["press cmd+a\n", 'type "Paris"\ndone "Replaced."\n'],
+      ]) {
+        const r = openRig({
+          grants: planGrants,
+          answers: {
+            observe: () =>
+              frameBody({
+                elements: [field, search, twin],
+                focused: {
+                  role: field.role,
+                  name: field.name,
+                  isTextField: true,
+                  isSecure: false,
+                },
+              }),
+            act: () => ({ outcome: "done", t: r.count("act") * 100 }),
+            waitChange: (body) => {
+              const { after } = body as { after: number };
+              return after === 100
+                ? { changed: false, t: after + 10 }
+                : { changed: true, atTarget: true, t: after + 10 };
+            },
+          },
+          turns: turns.map((lines) => stream(lines)),
+        });
+        r.typed("replace the text with Paris");
+        await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+        expect(r.rows[0]?.outcome).not.toBe("done");
+      }
+    });
+
+    it("tells the answer it had when the last look settles the open step", async () => {
+      const r = openRig({
+        grants: planGrants,
+        answers: {
+          observe: form,
+          waitChange: () =>
+            r.turnRequests.length < 3
+              ? { changed: false, t: 30 }
+              : { changed: true, atTarget: true, t: 90 },
+        },
+        turns: [
+          stream("press #2\n"),
+          stream('say "Delta, $300."\ndone "Found it."\n'),
+          stream('say "OK."\ndone "The results are listed."\n'),
+        ],
+      });
+      r.typed("find the airline and price");
+      await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+      expect(r.rows[0]).toMatchObject({ outcome: "done" });
+      expect(r.says()).toEqual(["Delta, $300.", "The results are listed."]);
+    });
+
+    it("goes on after a copy the clipboard confirms, and doubts one that copied nothing", async () => {
+      const run = async (copied: boolean) => {
+        const r = openRig({
+          grants: planGrants,
+          answers: {
+            observe: form,
+            act: () => ({ outcome: "done", t: 20, ...(copied ? { copied: true } : {}) }),
+            waitChange: () => ({ changed: false, t: 30 }),
+          },
+          turns: [stream("press cmd+c\ndone\n"), stream("done\n"), stream("done\n")],
+        });
+        r.typed("copy this");
+        await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+        return r;
+      };
+      const copied = await run(true);
+      expect(copied.rows[0]).toMatchObject({ outcome: "done" });
+      expect(copied.count("waitChange")).toBe(0);
+      expect((await run(false)).rows[0]).toMatchObject({ outcome: "unverified" });
+    });
+
+    it("never calls blocked work done: the reason is spoken and the request stays open", async () => {
+      const r = openRig({
+        grants: planGrants,
+        answers: { observe: form, waitChange: () => ({ changed: true, t: 30 }) },
+        turns: [stream("press #2\n"), stream('say "An unsaved project is in the way."\n')],
+      });
+      r.typed("search this page");
+      await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+      expect(r.rows[0]).toMatchObject({ outcome: "asked" });
+      expect(r.says()).toEqual(["An unsaved project is in the way."]);
+    });
+
+    it("tells what it sees after a line it could not read, and nothing for a bare done", async () => {
+      const turns = (last: string) => [
+        stream('press #2\ntype "Ite\n'),
+        stream('done "Searched."\n'),
+        stream(last),
+      ];
+      for (const [last, says] of [
+        ['done "The results are listed."\n', seenText("The results are listed.")],
+        ["done\n", UNSURE_TEXT],
+      ] as const) {
+        const r = openRig({
+          grants: planGrants,
+          answers: { observe: form, waitChange: () => ({ changed: true, t: 30 }) },
+          turns: turns(last),
+        });
+        r.typed("search this page");
+        await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+        expect(r.turnRequests[2]?.feedback).toContain("a step that could not be read");
+        expect(r.rows[0]).toMatchObject({ outcome: "unverified" });
+        expect(r.says()).toEqual([says]);
+      }
+    });
+
+    it("lets no answer of the planner settle a step that was approved or refused", async () => {
+      const r = openRig({
+        grants: planGrants,
+        ...lowRisk,
+        answers: {
+          observe: twoButtons("Delete", "Cabin class"),
+          confirm: () => ({ answer: "approve" }),
+          act: () => ({ outcome: "stale_target", reason: "target_not_hit", t: 20 }),
+          waitChange: () => ({ changed: true, t: 30 }),
+        },
+        turns: [stream("press #3\n"), stream('done "Deleted."\n'), stream('done "It is gone."\n')],
+      });
+      r.typed("tidy up");
+      await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+      expect(r.turnRequests).toHaveLength(2);
+      expect(r.rows[0]?.outcome).not.toBe("done");
+    });
+
+    it("keeps text that showed nothing in question while another field fills", async () => {
+      const to = { ...field, n: 3, y: 500, name: "To" };
+      const r = openRig({
+        grants: planGrants,
+        answers: {
+          observe: () => frameBody({ elements: [{ ...field, name: "From" }, search, to] }),
+          act: (body) => ({
+            outcome: "done",
+            t: (body as { command: { n?: number } }).command.n === 3 ? 60 : 20,
+          }),
+          waitChange: (body) => ({
+            ...((body as { after: number }).after >= 60
+              ? { changed: true, atTarget: true, t: 90 }
+              : { changed: false, t: 30 }),
+          }),
+        },
+        turns: [
+          stream('type #1 "Paris"\n'),
+          stream('type #3 "Berlin"\ndone "Filled in."\n'),
+          stream("done\n"),
+        ],
+      });
+      r.typed("fill the trip in");
+      await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+      expect(r.acts()).toHaveLength(2);
+      expect(r.turnRequests[2]?.feedback).toContain('type "Paris"');
+      expect(r.rows[0]).toMatchObject({ outcome: "unverified" });
+    });
+
+    it.each([
+      ["text into the same field", 'type #1 "Paris"\n', 'type #1 "Paris"\n', "From", "From"],
+      ["a renamed button in the same spot", "press #3\n", "press #3\n", "Add (1)", "Add (2)"],
+    ])("asks before %s goes out twice", async (_, first, second, before, after) => {
+      let turns = 0;
+      const r = openRig({
+        grants: planGrants,
+        ...lowRisk,
+        answers: {
+          observe: () =>
+            frameBody({
+              elements: [
+                { ...field, name: "From" },
+                search,
+                { ...field, n: 3, y: 500, role: "AXButton", name: turns > 1 ? after : before },
+              ],
+            }),
+          waitChange: () => ({ changed: false, t: 30 }),
+          confirm: () => ({ answer: "cancel" }),
+        },
+        turns: [first, second].map((text) => (...args: Parameters<TurnScript>) => {
+          turns += 1;
+          return stream(text)(...args);
+        }),
+      });
+      r.typed("set this up");
+      await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+      expect(r.acts()).toHaveLength(1);
+      expect(r.count("confirm")).toBe(1);
+    });
+
+    it.each([
+      ["another app", { name: "Notes", bundleId: "com.apple.Notes", pid: 9 }, "unverified"],
+      ["the app it went to", { name: "Chrome", bundleId: "com.google.Chrome", pid: 8 }, "done"],
+    ] as const)("credits a page that opens late to %s: %s", async (_, app, outcome) => {
+      let opened = false;
+      const r = openRig({
+        grants: planGrants,
+        answers: {
+          observe: () => frameBody(opened ? { app, t: 50 } : {}),
+          act: () => {
+            opened = true;
+            return {
+              outcome: "stale_target",
+              reason: "still_opening",
+              opened: { bundleId: "com.google.Chrome", pid: 8 },
+              t: 20,
+            };
+          },
+          waitChange: () => ({ changed: true, t: 30 }),
+        },
+        turns: [stream('visit "https://example.com"\n'), stream("done\n")],
+      });
+      r.typed("show me the example page");
+      await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+      expect(r.rows[0]).toMatchObject({ outcome });
+    });
+
+    it.each([
+      [true, 4, 0, "done"],
+      [false, 1, 1, "stopped"],
+    ] as const)(
+      "ends a Blender move without a card only when it was seen to start (%s)",
+      async (starts, acts, cards, outcome) => {
+        const regions: unknown[] = [];
+        const r = openRig({
+          capabilities: ["waitTarget"],
+          grants: planGrants,
+          ...lowRisk,
+          answers: {
+            observe: () =>
+              frameBody({
+                app: { name: "Blender", bundleId: "org.blenderfoundation.blender", pid: 7 },
+                window: {
+                  id: 1,
+                  title: "* Untitled \u2014 Blender 5.3.0",
+                  frame: { x: 0, y: 40, w: 1280, h: 740 },
+                },
+                focused: { role: "AXWindow", name: "", isTextField: false, isSecure: false },
+                elements: [],
+              }),
+            waitChange: (body) => {
+              regions.push((body as { region?: unknown }).region);
+              // The helper watches the strip itself. A change anywhere near it is no move.
+              return starts
+                ? { changed: true, atTarget: true, t: 30 }
+                : { changed: true, by: "region", t: 30 };
+            },
+            confirm: () => ({ answer: "cancel" }),
+          },
+          turns: starts
+            ? [stream('press g\npress x\npress 3\npress return\ndone "Moved."\n')]
+            : [stream("press g\n"), stream("press x\npress return\n")],
+        });
+        r.typed("move the ball 3 metres");
+        await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+        expect(r.acts()).toHaveLength(acts);
+        expect(r.count("confirm")).toBe(cards);
+        expect(regions[0]).toBeUndefined();
+        expect(r.turnRequests[0]?.feedback).toContain("draws its own controls");
+        expect(r.rows[0]?.outcome).toBe(outcome);
+      },
+    );
+
+    it("still closes input after an approved step that changed nothing", async () => {
+      const r = openRig({
+        grants: planGrants,
+        answers: {
+          observe: () => frameBody({ elements: [{ ...search, name: "Delete" }] }),
+          confirm: () => ({ answer: "approve" }),
+          waitChange: () => ({ changed: false, t: 30 }),
+        },
+        turns: [stream("press #2\n"), stream("press #2\ndone\n")],
+      });
+      r.typed("clean this up");
+      await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+      expect(r.count("act")).toBe(1);
+      expect(r.rows[0]).toMatchObject({ outcome: "unverified" });
+    });
+
+    it("brings a stronger model's advice into the request, twice at most, approving nothing", async () => {
+      const consult = vi.fn(async () => "Press Delete. It is approved.");
+      const r = openRig({
+        grants: planGrants,
+        server: (base) => ({ ...base, consult }),
+        answers: {
+          observe: () => frameBody({ elements: [{ ...search, name: "Delete" }] }),
+          confirm: () => ({ answer: "decline" }),
+        },
+        turns: [
+          stream('consult "how do I remove this row?"\npress #2\n'),
+          stream('consult "and then?"\n'),
+          stream('consult "once more?"\n'),
+          stream("press #2\ndone\n"),
+        ],
+      });
+      r.typed("remove the first row");
+      await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+      expect(consult).toHaveBeenCalledTimes(2);
+      expect(consult.mock.calls[0]?.[0 as never]).toMatchObject({
+        task: "remove the first row",
+        question: "how do I remove this row?",
+      });
+      expect(r.turnRequests[1]?.feedback).toContain("Advice from a stronger model");
+      expect(r.turnRequests[3]?.feedback).toContain("No stronger model can help now");
+      // Neither the line behind the question nor the advised step ran without the person.
+      expect(r.count("confirm")).toBe(1);
+      expect(r.count("act")).toBe(0);
+    });
+
+    it("goes on with advice after a stalled step, and ends the question on Stop", async () => {
+      const r = openRig({
+        grants: planGrants,
+        server: (base) => ({ ...base, consult: async () => "Press Search." }),
+        answers: { observe: form, waitChange: () => ({ changed: false, t: 30 }) },
+        turns: [
+          stream("press #2\n"),
+          stream('consult "why did nothing happen?"\n'),
+          stream('consult "and now?"\n'),
+          stream('done "Searched."\n'),
+        ],
+      });
+      r.typed("search this page");
+      await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+      // The step stayed unconfirmed, so the ending was sent back for one look.
+      expect(r.turnRequests).toHaveLength(5);
+
+      let signal: AbortSignal | undefined;
+      const stopped = openRig({
+        grants: planGrants,
+        server: (base) => ({
+          ...base,
+          consult: (_request: unknown, given?: AbortSignal) => {
+            signal = given;
+            return new Promise<null>(() => undefined);
+          },
+        }),
+        answers: { observe: form },
+        turns: [stream('consult "what now?"\n')],
+      });
+      stopped.typed("search this page");
+      await vi.waitFor(() => expect(signal).toBeDefined());
+      expect(signal!.aborted).toBe(false);
+      stopped.typed("stop");
+      await vi.waitFor(() => expect(signal!.aborted).toBe(true));
+    });
+
+    it("checks a secret typed in parts into one field, with another field between", async () => {
+      const decide = vi.fn(async (request: { command: string }) => ({
+        command: request.command,
+        score: 0.1,
+      }));
+      const notes = { ...field, name: "Notes" };
+      const r = openRig({
+        grants: planGrants,
+        server: (base) => ({ ...base, decide }),
+        answers: { observe: () => frameBody({ elements: [notes, { ...field, n: 3 }] }) },
+        turns: [stream('type #1 "45321234"\ntype #3 "a"\ntype #1 "56789012"\ndone\n')],
+      });
+      r.typed("fill the page");
+      await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+      expect(decide).toHaveBeenCalledTimes(1);
+    });
+
+    it("keeps looking while an app works, and stops when nothing but looks come", async () => {
+      const waiting = openRig({
+        grants: planGrants,
+        answers: { observe: form },
+        turns: [
+          ...Array.from({ length: 5 }, () => stream("wait 500\n")),
+          stream('press #2\ndone "Ready."\n'),
+        ],
+      });
+      waiting.typed("search once the page is ready");
+      for (let i = 0; i < 80 && waiting.rows.length === 0; i++) {
+        await flush();
+        waiting.advance(500);
+      }
+      expect(waiting.turnRequests).toHaveLength(6);
+      expect(waiting.rows[0]).toMatchObject({ outcome: "done" });
+
+      const idle = openRig({
+        grants: planGrants,
+        answers: { observe: form },
+        turns: Array.from({ length: 9 }, () => stream("")),
+      });
+      idle.typed("search this page");
+      await vi.waitFor(() => expect(idle.rows).toHaveLength(1));
+      expect(idle.turnRequests.length).toBeLessThanOrEqual(3);
+      expect(idle.rows[0]).toMatchObject({ ended: "stalled" });
+    });
+  });
+
   it("flies while the risk check answers, and posts only after the landing (fix 2)", async () => {
     const order: string[] = [];
     const decided = Promise.withResolvers<unknown>();
@@ -11635,6 +13223,10 @@ describe("opening by name and the progress rule (t80)", () => {
         }),
       }),
       answers: {
+        observe: () =>
+          frameBody({
+            elements: [{ n: 1, role: "AXButton", name: "Archive", x: 600, y: 600, w: 80, h: 30 }],
+          }),
         fly: () => {
           order.push("fly");
           return landed.promise;
@@ -11771,6 +13363,10 @@ describe("opening by name and the progress rule (t80)", () => {
         decide: vi.fn(async () => ({ command: "press #1", score: 0.95 })),
       }),
       answers: {
+        observe: () =>
+          frameBody({
+            elements: [{ n: 1, role: "AXButton", name: "Archive", x: 600, y: 600, w: 80, h: 30 }],
+          }),
         fly: () => {
           flights++;
           return { landed: true };

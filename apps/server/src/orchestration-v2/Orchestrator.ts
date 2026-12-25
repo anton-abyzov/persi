@@ -24,7 +24,7 @@ import {
 } from "./DeferredThreadResolution.ts";
 import { runtimeModeSessionsToDetach } from "./RuntimeModeSessions.ts";
 import { makeAdvisorFallback } from "./AdvisorFallback.ts";
-import { isAdvisorGatewayFailure } from "./AdvisorGateway.ts";
+import { isAdvisorSourceFailure } from "./AdvisorGateway.ts";
 import {
   LIMIT_FALLBACK_MESSAGE_PREFIX,
   PROVIDER_FALLBACK_MESSAGE_PREFIX,
@@ -247,8 +247,10 @@ import {
 } from "./QueueFollowsThread.ts";
 import {
   failedRunBreakerRefusal,
+  folderHoldReleaseRefusal,
   isBreakerGuardedQueuedMessage,
   isBreakerGuardedRun,
+  isFolderHoldRelease,
 } from "./RunFailureBreaker.ts";
 import {
   cancelledForUpdate,
@@ -1404,6 +1406,17 @@ function modeChangeCeiling(
     : origin?.carried;
 }
 
+/**
+ * The error items the breaker may pass over as folder failures. Only for a thread in its
+ * project's folder, which runs in the app folder meanwhile; a thread whose own worktree
+ * is gone fails the same way every time, so its failures count.
+ */
+const breakerFolderItems = (projection: {
+  readonly thread: { readonly worktreePath: string | null };
+  readonly turnItems: ReadonlyArray<OrchestrationV2TurnItem>;
+}): ReadonlyArray<OrchestrationV2TurnItem> =>
+  projection.thread.worktreePath === null ? projection.turnItems : [];
+
 const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(function* () {
   const deferredResolutionEnabled = yield* DeferredResolutionActivation;
   const lifecycleEvidenceRequired = yield* LifecycleEvidenceActivation;
@@ -2218,6 +2231,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ),
           projection.runs,
           projection.messages,
+          breakerFolderItems(projection),
         ) !== null;
       if (
         breakerHolds ||
@@ -6256,6 +6270,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         !gatewayRetry && isBreakerGuardedRun(command),
         projection.runs,
         projection.messages,
+        breakerFolderItems(projection),
       );
       if (breakerRefusal !== null) {
         return yield* new OrchestratorDispatchError({
@@ -6302,7 +6317,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             !(
               source.status === "failed" &&
               (limited?.class === "usage_limit" ||
-                (gatewayRetry && isAdvisorGatewayFailure(limited)))
+                (gatewayRetry && isAdvisorSourceFailure(limited)))
             ) &&
             // A person's Continue after a provider, storage or busy-turn
             // failure. Server automation never reopens a failed run this way.
@@ -6334,7 +6349,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           !isLimitRecoveryResume(command) &&
           source.status === "failed" &&
           (limited?.class === "usage_limit" ||
-            (gatewayRetry && isAdvisorGatewayFailure(limited))) &&
+            (gatewayRetry && isAdvisorSourceFailure(limited))) &&
           (yield* providerSessions.replacementPending?.(continuesOn) ?? Effect.succeed(false))
         ) {
           return yield* new OrchestratorDispatchError({
@@ -13639,6 +13654,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         if (projection.thread.deletedAt !== null) {
           return yield* refuse(`Thread ${command.threadId} is deleted.`);
         }
+        if (!projection.runs.some((run) => run.id === command.runId)) {
+          return yield* refuse(
+            "expectedRunId is not a run of this thread. Copy it exactly from studio_thread_read or from latestTerminalRunId in task_status, keeping every %25.",
+          );
+        }
         if (latest === undefined || latest.id !== command.runId) {
           return yield* refuse(
             "Delivery evidence must name this thread's latest completed turn. A running, newer or unfinished turn supersedes it.",
@@ -13939,13 +13959,34 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         if (
           hasResolutionHold(projection.runs) &&
           (command.commandId.startsWith("command:restart-queue-resume:") ||
-            command.commandId.startsWith("command:away-hold-released:"))
+            command.commandId.startsWith("command:away-hold-released:") ||
+            isFolderHoldRelease(command.commandId))
         ) {
           return yield* new OrchestratorDispatchError({
             commandId: command.commandId,
             commandType: command.type,
             cause: RESOLUTION_HOLD_REASON,
           });
+        }
+        // The tick that asked read the thread outside this lock.
+        if (isFolderHoldRelease(command.commandId)) {
+          const { messages, turnItems } = yield* loadProjectionForCommand(
+            command,
+            ["messages", "turnItems"],
+            { turnItemTypes: ["error", "run_interrupt_request"], messageRoles: ["user"] },
+          );
+          const refusal = folderHoldReleaseRefusal({
+            commandId: command.commandId,
+            runs: projection.runs,
+            messages,
+            turnItems,
+          });
+          if (refusal !== null)
+            return yield* new OrchestratorDispatchError({
+              commandId: command.commandId,
+              commandType: command.type,
+              cause: refusal,
+            });
         }
         if (queueBlockedByLimit(projection)) {
           return yield* new OrchestratorDispatchError({
@@ -14353,7 +14394,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         detail: committed.receipt.error ?? "Previously rejected.",
       });
     }
-    if (command.type === "queue.resume") breakerConsent.set(command.threadId, "next");
+    if (command.type === "queue.resume" && !isFolderHoldRelease(command.commandId))
+      breakerConsent.set(command.threadId, "next");
     if (command.type === "queue.resume" || command.type === "queued-message.steer-settle") {
       yield* mapDispatchError(command)(startNextQueuedRun(command.threadId));
     }
@@ -14600,7 +14642,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const failure = latestRootProviderFailure(run, records.turnItems);
       if (
         !failure ||
-        (failure.class !== "usage_limit" && !isAdvisorGatewayFailure(failure)) ||
+        (failure.class !== "usage_limit" && !isAdvisorSourceFailure(failure)) ||
         latestExecutedRun(records.runs)?.id !== run.id
       )
         return;

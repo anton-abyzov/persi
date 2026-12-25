@@ -88,23 +88,25 @@ suspend fun LiveEngine.connectDeleteThisAccount() {
 }
 
 /**
- * After the account is gone: a computer known only through it is removed from this phone, and
- * one paired directly keeps its pairing (sign-out already dropped its Connect route). Port of the
- * iPhone's `forgetConnect`.
+ * After a sign-out or with the account gone: a computer known only through it is removed from
+ * this phone, with its cached thread list and fleet entries on disk, and one paired directly
+ * keeps its pairing (sign-out already dropped its Connect route). Port of the iPhone's
+ * `forgetConnect`, whose `removeMachine` dismisses the machine from its `FleetCache` too.
  */
 internal suspend fun LiveEngine.connectForgetAccountMachines() {
     val ids = runCatching { registry.all() }.getOrDefault(emptyList()).filter { it.connectRoute != null }.map { it.environmentId }
     withContext(engineDispatcher) {
         for (id in ids) {
-            // The same per-machine order as Remove and pairing; no removal mark is left, so a
-            // later account can link this computer again.
+            // The same per-machine order as Remove and pairing; no registry removal mark is left,
+            // so a later account can link this computer again (its adoption undoes the dismissal).
             bumpPairingGeneration(id)
             machineLock(id).withLock {
                 val record = runCatching { registry.machine(id) }.getOrNull() ?: return@withLock
                 if (record.connectRoute == null) return@withLock
                 if (record.routes.isEmpty()) {
-                    machines.remove(id)?.close()
                     runCatching { registry.remove(id) }
+                    dismissFromFleet(id)
+                    machines.remove(id)?.close()
                     runCatching { credentials.remove(id) }
                     sessions.machineRemoved(id)
                     return@withLock

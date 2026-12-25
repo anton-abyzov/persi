@@ -528,7 +528,7 @@ export const ru: PhraseCatalog = {
     "Оставлять управление веткой и worktree под полем ввода после начала треда.",
   "Keep every chat's raw event log (replay detail) this many days. Older activity folds into the chat itself: messages, steps, titles and pull request links stay readable. Chats linked to another machine or still working are never folded. 7 days by default.":
     "Хранить сырой журнал событий каждого чата (подробности для воспроизведения) столько дней. Более старая активность сворачивается в сам чат: сообщения, шаги, заголовки и ссылки на пул-реквесты остаются доступными. Чаты, связанные с другой машиной или ещё работающие, никогда не сворачиваются. По умолчанию 7 дней.",
-  "Link Persi on the other machine": "Подключите Persi на другой машине",
+  "Make the other machine reachable": "Сделайте другую машину доступной",
   "Make a join line there": "Создайте там строку для подключения",
   "Mark the app folder here when it passes this size, or when a part of it grows by 10 GB or more between checks. The size is checked every six hours. A notice appears only when the disk itself runs low.":
     "Отмечать папку приложения, когда она превышает этот размер или когда её часть вырастает на 10 ГБ и больше между проверками. Размер проверяется каждые шесть часов. Уведомление появляется, только когда заканчивается место на самом диске.",
@@ -1663,8 +1663,8 @@ export const ru: PhraseCatalog = {
     "Строка содержит адрес Persi этой машины, поэтому главная машина сможет достучаться до неё откуда угодно. Обновится само, как только Connect будет связан здесь. Входить на главной машине не нужно.",
   "Persi is linked on this machine, so you can make the line now. No sign-in is needed in this window.":
     "Persi связан на этой машине, поэтому строку можно создать сейчас. Входить в этом окне не нужно.",
-  "Your main machine can then start work here. The line carries this machine’s Persi address, so link Connect here first. After that, the main machine’s own keys reach this machine; no one needs to stay signed in.":
-    "После этого главная машина сможет запускать работу здесь. Строка содержит адрес Persi этой машины, поэтому сначала свяжите Connect здесь. Дальше собственные ключи главной машины будут доступны этой машине; никому не нужно оставаться в системе.",
+  "Your main machine can then start work here. The line carries this machine’s Persi address, its Tailscale address, or both, so turn on Persi remote access or Tailscale here first. After that, the main machine’s own keys reach this machine; no one needs to stay signed in.":
+    "После этого главная машина сможет запускать работу здесь. Строка содержит адрес Persi этой машины, её адрес Tailscale или оба, поэтому сначала включите здесь удалённый доступ Persi или Tailscale. Дальше собственные ключи главной машины будут доступны этой машине; никому не нужно оставаться в системе.",
   "Search fonts…": "Поиск шрифтов…",
   "No fonts found.": "Шрифты не найдены.",
   "Hidden account": "Скрытый аккаунт",
@@ -2840,15 +2840,16 @@ export const ru: PhraseCatalog = {
   "Without its window, run this command on that machine instead:":
     "Без её окна выполните эту команду на той машине:",
   "join line command": "команда со строкой подключения",
-  "It works once, within an hour.": "Работает один раз, в течение часа.",
+  "A line with a Persi address works once, within an hour. A Tailscale-only line stays valid longer, so treat it like a password.":
+    "Строка с адресом Persi работает один раз, в течение часа. Строка только с Tailscale действует дольше, поэтому обращайтесь с ней как с паролем.",
   "Invitation from the other machine": "Приглашение с другой машины",
   "swc-machine-…": "swc-machine-…",
   "Add machine": "Добавить машину",
   "Adding a Linux server you rent? Start with the {a}.":
     "Добавляете арендованный Linux-сервер? Начните с {a}.",
   "Linux worker guide": "руководства по Linux-воркеру",
-  "Link Persi here first, then make a line to paste on your main machine.":
-    "Сначала подключите здесь Persi, затем создайте строку для вставки на основной машине.",
+  "Make a line here to paste on your main machine. This machine needs Persi remote access or Tailscale first.":
+    "Создайте здесь строку для вставки на главной машине. Этой машине сначала нужен удалённый доступ Persi или Tailscale.",
   "Make a join line": "Создать строку подключения",
   "Turn Auto off": "Выключить Auto",
   "Long audio is transcribed first (speech to text), the transcript is split into chunks that fit the model's context, and the cheaper model works through the chunks. Auto never sends audio to a model that cannot hear it.":
@@ -3598,6 +3599,10 @@ export const ru: PhraseCatalog = {
   "Not set: follows the Claude workflow mode": "Не задано: следует режиму работы Claude",
   "Ultrafast mode on": "Режим Ultrafast включён",
   "Fast mode on": "Быстрый режим включён",
+  "Fast Mode": "Быстрый режим",
+  "Not available on this model": "Недоступно для этой модели",
+  "Anthropic does not offer Fast mode for {model}.": "Anthropic не предлагает быстрый режим для {model}.",
+  "To use it, switch to one of: {models}.": "Чтобы включить его, выберите одну из моделей: {models}.",
   "Turning into project...": "Превращение в проект...",
   "Now a project": "Теперь это проект",
   "Turn into project": "Превратить в проект",
@@ -3833,8 +3838,10 @@ export const ru: PhraseCatalog = {
   "{label} is not authenticated on this server. Sign in or configure credentials using the {tool} tool on the server host to enable change request features.":
     "{label} не аутентифицирован на этом сервере. Войдите или настройте учётные данные с помощью инструмента {tool} на хосте сервера, чтобы включить функции запросов на изменения.",
   "Could not verify {label}. {detail}": "Не удалось проверить {label}. {detail}",
-  "Open Settings > Machines > Persi remote access there, or run this command. Any Connect account works. This machine does not need to be signed in.":
-    "Откройте там «Настройки > Машины > Удалённый доступ Persi» или выполните эту команду. Подойдёт любой аккаунт Connect. Этой машине не нужно входить.",
+  "Turn on Persi remote access there under Settings > Machines, or run this command. Any Connect account works, and this machine does not need to be signed in.":
+    "Включите там удалённый доступ Persi в разделе «Настройки > Машины» или выполните эту команду. Подойдёт любой аккаунт Connect, а этой машине не нужно входить.",
+  "Both machines on the same Tailscale network? You can skip this step: the join line uses Tailscale instead.":
+    "Обе машины в одной сети Tailscale? Этот шаг можно пропустить: строка для подключения использует Tailscale.",
   "There, choose Join one of your machines under Settings > Machines and enter this machine’s ID:":
     "Там выберите «Присоединитесь к одному из своих компьютеров» в «Настройки > Машины» и введите ID этой машины:",
   "Picks the model for this project's delegated workers by what the task needs: routine work such as translation, transcripts or a first animation draft can run on a cheaper model, while final code, review and design stay on a strong one. A model named for a thread always wins. Decided by rules, without a model call.":

@@ -797,6 +797,14 @@ export const ORCHESTRATION_V2_PROVIDER_UNAVAILABLE_FAILURE_CODE = "provider_unav
 export const ORCHESTRATION_V2_PROVIDER_OPEN_FAILED_FAILURE_CODE = "provider_open_failed";
 
 /**
+ * Failure code on a `provider_error` whose provider cannot sandbox commands on
+ * this machine, so it cannot start a turn that asks before running them. Only
+ * that kind of turn fails: Full access turns on the same provider still run,
+ * so this never marks the provider unavailable.
+ */
+export const ORCHESTRATION_V2_SANDBOX_UNSUPPORTED_FAILURE_CODE = "provider_sandbox_unsupported";
+
+/**
  * Failure code on a `provider_error` whose native session history can no
  * longer be replayed to the model (for example Gemini rejecting a restored
  * conversation whose tool calls lost their thought signatures). The native
@@ -2452,6 +2460,12 @@ export const OrchestrationV2PendingRuntimeRequestSummary = Schema.Struct({
   unreadablePage: Schema.optional(Schema.Boolean),
   /** True when this summary stands in for a pending `secret_request` turn item. */
   secretRequest: Schema.optional(Schema.Boolean),
+  /**
+   * True when only the person may accept this question card, though its id
+   * carries no person-only prefix: a Codex MCP tool approval asked as a question.
+   * A worker's such card then waits on the person, not its lead.
+   */
+  personOnly: Schema.optional(Schema.Boolean),
 });
 export type OrchestrationV2PendingRuntimeRequestSummary =
   typeof OrchestrationV2PendingRuntimeRequestSummary.Type;

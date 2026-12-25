@@ -85,6 +85,8 @@ export interface AccessGroup {
    * Microphone alone. Its state while not allowed, so the row can still offer it, marked optional.
    */
   readonly backup?: LiveAgentPermissionState;
+  /** Hear with the local speech model: Apple speech, and so its grant, is only the backup. */
+  readonly localSpeech?: boolean;
 }
 
 const allowed = (state: LiveAgentPermissionState | undefined) =>
@@ -130,6 +132,7 @@ export function accessSummary(
       ...(backup && report && !allowed(report.permissions.speech)
         ? { backup: report.permissions.speech }
         : {}),
+      ...(localSpeech ? { localSpeech } : {}),
     };
   };
   const groups = ACCESS_GROUPS.map(group);
@@ -313,15 +316,19 @@ export function AccessRow({
           <span className="min-w-0 flex-1">
             {tx("Speech Recognition · Optional. The backup when OpenAI can’t hear you.")}
           </span>
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={busy}
-            onClick={() => onAllow("speech")}
-          >
+          <Button size="sm" variant="outline" disabled={busy} onClick={() => onAllow("speech")}>
             {group.backup === "denied" ? tx("Open System Settings") : tx("Allow")}
           </Button>
         </div>
+      )}
+      {group.localSpeech && (
+        // No button: the helper reads and asks for this grant only once Apple speech has to hear.
+        <p
+          data-access-backup="speech"
+          className="mt-2.5 border-t pt-2.5 text-sm text-muted-foreground"
+        >
+          {tx("Speech Recognition · Optional. The backup when the local speech model can’t run.")}
+        </p>
       )}
       {note && (
         <div

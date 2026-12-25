@@ -12,6 +12,7 @@ import {
   STUDIO_PI_COORDINATOR_ENV,
   STUDIO_PI_RESPONSE_STYLE_COMMAND_ENV,
   STUDIO_PI_RESPONSE_STYLE_ENV,
+  STUDIO_PI_FULL_ACCESS_DECISIONS_ENV,
   STUDIO_PI_RUNTIME_MODE_ENV,
 } from "./piStudioMcpExtensionSource.ts";
 import {
@@ -135,6 +136,21 @@ describe("pi Studio MCP injection", () => {
     assert.equal(launch(), "concise");
     assert.equal(launch("concise"), "concise");
     assert.equal(launch("detailed"), "detailed");
+  });
+
+  it("turns the asking rule on for this session only, never from the parent env", () => {
+    const launch = (fullAccessDecisions?: boolean) =>
+      buildPiRpcLaunch({
+        launchArgs: [],
+        environment: { [STUDIO_PI_FULL_ACCESS_DECISIONS_ENV]: "1" },
+        mcpSession: undefined,
+        extensionPath: "/tmp/cache/pi-studio-mcp-extension.ts",
+        runtimeMode: "full-access",
+        ...(fullAccessDecisions === undefined ? {} : { fullAccessDecisions }),
+      }).env[STUDIO_PI_FULL_ACCESS_DECISIONS_ENV];
+    assert.isUndefined(launch());
+    assert.isUndefined(launch(false));
+    assert.equal(launch(true), "1");
   });
 
   it("names the session's own style command and never an inherited one", () => {

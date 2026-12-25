@@ -1,4 +1,6 @@
 import { backgroundCopilotSpawn } from "./CopilotMcpSignInGuard.ts";
+import { withUntrustedCheckoutSpawn } from "./geminiCheckoutTrust.ts";
+import { acpCheckoutTrustRefusal } from "./acpCheckoutTrustRefusal.ts";
 import {
   AcpRegistryListProvidersResult,
   AcpRegistryOperationError,
@@ -515,7 +517,10 @@ export interface AcpRegistryConfigurationProbeInput {
   readonly environment: NodeJS.ProcessEnv;
 }
 
-type AcpRegistryManagementInput = AcpRegistryConfigurationProbeInput;
+type AcpRegistryManagementInput = AcpRegistryConfigurationProbeInput & {
+  /** The person does not trust the checkout at `cwd`; Gemini is told so, as in a session. */
+  readonly untrustedCheckout?: boolean | undefined;
+};
 
 export interface AcpRegistryConfigurationProbeResult {
   readonly probe: AcpRegistryProbeResult;
@@ -693,13 +698,21 @@ const makeAcpRegistryManagementRuntime = Effect.fn("AcpRegistryProbe.makeManagem
     const runtimeCoordinator = yield* Effect.serviceOption(
       AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator,
     );
+    // Claude Agent and Cursor sessions are refused in an untrusted checkout; so is every other start there.
+    const refused = acpCheckoutTrustRefusal(input.settings, input.untrustedCheckout === true);
+    if (refused !== null) {
+      return yield* new AcpRegistryOperationError({ reason: "probe_failed", message: refused });
+    }
     const resolved = yield* catalog
       .resolve(input.settings, input.cwd, input.environment)
       .pipe(Effect.mapError(AcpRegistrySupport.toAcpRegistryOperationError));
     const runtimeContext = yield* Layer.build(
       AcpSessionRuntime.layer({
-        spawn: yield* Effect.promise(() =>
-          backgroundCopilotSpawn(input.settings, resolved, input.cwd, input.environment),
+        spawn: withUntrustedCheckoutSpawn(
+          yield* Effect.promise(() =>
+            backgroundCopilotSpawn(input.settings, resolved, input.cwd, input.environment),
+          ),
+          input.untrustedCheckout === true,
         ),
         cwd: input.cwd,
         clientCapabilities: {

@@ -24,6 +24,7 @@ import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
 
 import { environmentCatalog } from "../connection/catalog";
 import { connectionAtomRuntime } from "../connection/runtime";
+import { listGate, stepGate } from "./listGate";
 import { hiddenPageCounts } from "./pageRetention";
 import { environmentSnapshotAtom } from "./shell";
 
@@ -34,6 +35,7 @@ export const threadEnvironment = createThreadEnvironmentAtoms(
 export const environmentThreadShells = createEnvironmentThreadShellAtoms({
   catalogValueAtom: environmentCatalog.catalogValueAtom,
   snapshotAtom: threadEnvironment.snapshotAtom,
+  listGate,
 });
 const threadListedAtom = Atom.family((key: string) => {
   const ref = parseThreadKey(key);
@@ -49,7 +51,10 @@ const environmentThreads = createEnvironmentThreadStateAtoms(connectionAtomRunti
 });
 export const environmentThreadDetails = createEnvironmentThreadDetailAtoms(
   environmentThreads.stateAtom,
+  { stepGate },
 );
+/** One thread's state. Whoever mounts it keeps the thread loaded and up to date. */
+export const environmentThreadState = environmentThreads.stateAtom;
 
 const EMPTY_THREAD_STATE_ATOM = Atom.make(AsyncResult.success(EMPTY_ENVIRONMENT_THREAD_STATE)).pipe(
   Atom.withLabel("web-environment-thread:empty"),

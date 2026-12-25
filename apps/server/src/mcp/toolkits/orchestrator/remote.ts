@@ -250,7 +250,7 @@ const assertGrantMayReach = (
     if (!launched)
       return yield* new OrchestratorMcpFailure({
         code: "outside_grant_scope",
-        message: `This thread runs ${work.coordinatorLabel}'s work, which may reach only the threads it launched on ${machine.label}.`,
+        message: `This thread runs ${work.coordinatorLabel}'s work, which may reach only the threads it launched on ${machine.label}. Listing, reading and sending to its other threads are refused from every machine: put what ${machine.label} needs in your final reply.`,
       });
   });
 

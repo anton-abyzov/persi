@@ -89,6 +89,8 @@ class AndroidLiveAudio(
             throw SecurityException("The microphone is not allowed for Persi.")
         }
         stopCapture()
+        // A microphone still closing off the main thread went first: the turn awaited
+        // [awaitReleased] before this, so two never record at once and this thread never waits.
         enterCall()
         val (opened, rate) = openRecord() ?: run {
             leaveCall()
@@ -171,18 +173,36 @@ class AndroidLiveAudio(
         }
     }
 
+    /**
+     * Capture ends at once: the generation moves on, so nothing the reader still reads is
+     * delivered. Stopping the recorder, waiting for the reader and releasing take up to a few
+     * hundred milliseconds, so they run off the main thread.
+     */
     private fun stopCapture() {
         captureGeneration.incrementAndGet()
         val source = record
+        val thread = reader
+        val canceler = echo
+        val suppressor = noise
         record = null
-        runCatching { source?.stop() }
-        reader?.join(200)
         reader = null
-        runCatching { echo?.release() }
-        runCatching { noise?.release() }
         echo = null
         noise = null
-        runCatching { source?.release() }
+        if (source == null && thread == null) return
+        AudioRelease.later {
+            runCatching { source?.stop() }
+            thread?.join(JOIN_MS)
+            runCatching { canceler?.release() }
+            runCatching { suppressor?.release() }
+            runCatching { source?.release() }
+        }
+    }
+
+    override suspend fun awaitReleased() {
+        // A voice memo stopped by this Talk tap lets go of its recorder first, too.
+        if (!AudioRelease.settled(RELEASE_WAIT_MS) || !MemoStop.released(RELEASE_WAIT_MS)) {
+            throw IllegalStateException("The microphone is still closing.")
+        }
     }
 
     /** Ends the turn's audio: the microphone, the answer, the call mode and the focus. Safe to call twice. */
@@ -281,18 +301,25 @@ class AndroidLiveAudio(
         }
     }
 
+    /**
+     * The answer goes silent at once (the track pauses, which also frees a write in progress);
+     * waiting for the writer and releasing the track run off the main thread.
+     */
     private fun stopPlayback() {
         val playing = track ?: return
         track = null
         playGeneration.incrementAndGet()
         pieces.clear()
         queuedBytes.set(0)
-        writer?.interrupt()
-        writer?.join(200)
+        val thread = writer
         writer = null
+        thread?.interrupt()
         runCatching { playing.pause() }
-        runCatching { playing.flush() }
-        runCatching { playing.release() }
+        AudioRelease.later {
+            thread?.join(JOIN_MS)
+            runCatching { playing.flush() }
+            runCatching { playing.release() }
+        }
     }
 
     // Call mode, focus and route
@@ -399,6 +426,40 @@ class AndroidLiveAudio(
 
     private companion object {
         const val TAG = "PersiLive"
+
+        /** How long the release waits for the reader or the writer to finish. */
+        const val JOIN_MS = 200L
+
+        /** How long a new microphone waits, suspended, for one still closing. */
+        const val RELEASE_WAIT_MS = 2_000L
+    }
+}
+
+/**
+ * Lets the phone's audio objects go off the main thread (review round 2, R9): one worker, so
+ * releases run in the order they were asked for, and [await] lets a new microphone wait until
+ * the last one closed.
+ */
+object AudioRelease {
+    private val worker = java.util.concurrent.Executors.newSingleThreadExecutor { work ->
+        Thread(work, "persi-audio-release").apply { isDaemon = true }
+    }
+
+    /** Runs [work] on the release worker; a throw there is dropped, as the object is gone anyway. */
+    fun later(work: () -> Unit) {
+        worker.execute { runCatching(work) }
+    }
+
+    /** Waits up to [ms] for the releases asked for so far. Blocks: never call it on the main thread. */
+    fun await(ms: Long) {
+        runCatching { worker.submit {}.get(ms, TimeUnit.MILLISECONDS) }
+    }
+
+    /** Suspends, without blocking, up to [ms] for the releases asked for so far; false if they took longer. */
+    suspend fun settled(ms: Long): Boolean {
+        val done = kotlinx.coroutines.CompletableDeferred<Unit>()
+        worker.execute { done.complete(Unit) }
+        return kotlinx.coroutines.withTimeoutOrNull(ms) { done.await() } != null
     }
 }
 

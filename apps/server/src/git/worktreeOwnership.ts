@@ -326,6 +326,15 @@ export const pathSpellings = Effect.fn("WorktreeOwnership.pathSpellings")(functi
   return yield* pathSpellingsUntraced(value);
 });
 
+/**
+ * `pathSpellings` with one path cache for every call, for one reading of many folders: threads
+ * share folders, and folders share parents, so each is looked up once.
+ */
+export const makeCachedPathSpellings = () => {
+  const cache = makePathResolutionCache();
+  return (value: string) => pathSpellingsUntraced(value, cache);
+};
+
 /** `candidate` is `root` or inside it. Both paths are canonical. */
 export function pathWithin(path: Path.Path, root: string, candidate: string): boolean {
   const relative = path.relative(root, candidate);

@@ -35,7 +35,7 @@ export type OrchestratorMcpMachineHardware = typeof OrchestratorMcpMachineHardwa
  */
 export const OrchestratorMcpMachineLoadSample = Schema.Struct({
   observedAt: IsoDateTime,
-  /** Recent host CPU utilization ratio (0..1); telemetry only. */
+  /** Recent host CPU usage (0..1). Saturation can defer automatic placement before load averages rise. */
   cpuUtilization: Schema.optionalKey(Schema.Number),
   /** 5-minute load average divided by logical CPU cores (omitted on Windows). */
   load5mPerCore: Schema.optionalKey(Schema.Number),

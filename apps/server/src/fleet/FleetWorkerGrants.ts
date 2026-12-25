@@ -147,7 +147,10 @@ const make = Effect.gen(function* () {
   const lock = yield* KeyedLock.make<string>();
   const lastMint = yield* Ref.make<ReadonlyMap<string, number>>(new Map());
   const lastRenewal = yield* Ref.make<ReadonlyMap<string, number>>(new Map());
-  const problems = yield* Ref.make<ReadonlyMap<string, StudioFleetWorkersProblem>>(new Map());
+  // A failed change of access must not be mistaken for a failed renewal.
+  const problems = yield* Ref.make<
+    ReadonlyMap<string, { reason: StudioFleetWorkersProblem; renewalFailed: boolean }>
+  >(new Map());
 
   const loadConfig = targets.load.pipe(
     Effect.mapError((cause) => new FleetWorkerGrantError({ reason: "config", cause })),
@@ -196,7 +199,8 @@ const make = Effect.gen(function* () {
 
   const describe = (target: FleetTarget, grant: StoredGrant | undefined, now: number) =>
     Effect.gen(function* () {
-      const problem = (yield* Ref.get(problems)).get(target.id) ?? null;
+      const issue = (yield* Ref.get(problems)).get(target.id);
+      const problem = issue?.reason ?? null;
       const renewable =
         canRenewWorkerGrant(target) &&
         (grant === undefined || (grant.v === 2 && grant.ongoingConsent));
@@ -214,7 +218,8 @@ const make = Effect.gen(function* () {
           ? ("revoked" as const)
           : expiresAtMs <= now
             ? ("expired" as const)
-            : !renewable && expiresAtMs - now < Duration.toMillis(RENEW_BEFORE)
+            : (!renewable || issue?.renewalFailed) &&
+                expiresAtMs - now < Duration.toMillis(RENEW_BEFORE)
               ? ("expiring" as const)
               : ("allowed" as const);
       return { status, access: grant.access, expiresAt: grant.expiresAt, renewable, problem };
@@ -234,11 +239,19 @@ const make = Effect.gen(function* () {
       })),
     );
 
-  const setProblem = (machineId: string, problem: StudioFleetWorkersProblem | null) =>
+  const setProblem = (
+    machineId: string,
+    problem: StudioFleetWorkersProblem | null,
+    operation: "mint" | "renew" = "mint",
+  ) =>
     Ref.update(problems, (current) => {
       const next = new Map(current);
       if (problem === null) next.delete(machineId);
-      else next.set(machineId, problem);
+      else
+        next.set(machineId, {
+          reason: problem,
+          renewalFailed: operation === "renew" || current.get(machineId)?.renewalFailed === true,
+        });
       return next;
     });
 
@@ -365,7 +378,7 @@ const make = Effect.gen(function* () {
           // An authoritative refusal is sticky. Only a new explicit Allow can replace it.
           yield* writeGrant({ ...grant, status: "revoked", ongoingConsent: false });
           yield* setProblem(target.id, null);
-        } else yield* setProblem(target.id, reason);
+        } else yield* setProblem(target.id, reason, "renew");
         return;
       }
       yield* writeGrant({

@@ -1923,6 +1923,7 @@ describe("live activity", () => {
     });
     expect(fresh).toContain("cat page.tsx");
     expect(fresh).toMatch(/data-live-elapsed[^>]*>Thinking <span class="tabular-nums">6s</);
+    expect(fresh).toContain("live-activity-focus");
 
     const quiet = render({
       activeTurnStartedAt: "2026-10-19T20:05:00.000Z",
@@ -1930,7 +1931,7 @@ describe("live activity", () => {
       recoveryItems: [turnItem("2026-10-19T20:10:20.000Z")],
     });
     expect(quiet).toContain("No new events for 2m");
-    expect(quiet).not.toContain("live-tool-shine");
+    expect(quiet).not.toContain("live-activity-focus");
   });
 
   it("freezes the live rows while the host is unreachable", () => {
@@ -1940,7 +1941,7 @@ describe("live activity", () => {
       activeHost: { label: "MacBook M4MAX", connected: false },
     });
     expect(markup).not.toContain("data-live-elapsed");
-    expect(markup).not.toContain("live-tool-shine");
+    expect(markup).not.toContain("live-activity-focus");
     expect(markup).toContain("3 calls");
   });
 

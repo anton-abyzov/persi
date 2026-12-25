@@ -8,17 +8,21 @@ import { Button } from "../ui/button";
 export function CoordinatorRunActivity({
   activity,
   live = false,
-  inline = false,
   onOpenCoordinatorPage,
 }: {
   activity: RunActivity;
   /** The turn is still running; its steps keep arriving. */
   live?: boolean;
-  inline?: boolean;
   onOpenCoordinatorPage: (runId: string) => void;
 }) {
-  const body = (
-    <>
+  return (
+    <details
+      open
+      className="sws-run-activity"
+      data-run-activity={activity.runId}
+      data-live={live ? "" : undefined}
+    >
+      <summary>{activity.summary}</summary>
       <ol aria-label={live ? "Steps so far" : "Steps"}>
         {activity.steps.map((step) => (
           <li key={step.id} data-failed={step.failed ? "" : undefined}>
@@ -37,18 +41,6 @@ export function CoordinatorRunActivity({
       <Button variant="outline" size="xs" onClick={() => onOpenCoordinatorPage(activity.runId)}>
         View tool output
       </Button>
-    </>
-  );
-  if (inline) return <div data-run-activity={activity.runId}>{body}</div>;
-  return (
-    <details
-      open
-      className="sws-run-activity"
-      data-run-activity={activity.runId}
-      data-live={live ? "" : undefined}
-    >
-      <summary>{activity.summary}</summary>
-      {body}
     </details>
   );
 }

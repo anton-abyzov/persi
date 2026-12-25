@@ -237,8 +237,16 @@ import {
   openPullRequestCount,
   PROJECT_PANE_TABS,
   type ProjectPaneTab,
+  samePullRequestThreads,
 } from "../../studio/projectPaneModel";
-import { listedRunningSubagents, listedThreadDelegation } from "../../studio/threadSubagents";
+import { useClockForReadings } from "../../hooks/useClockWhile";
+import { useLatestRef } from "../../hooks/useLatestRef";
+import { useLifecycleNow } from "../../hooks/useLifecycleNow";
+import { useStructuralValue } from "../../hooks/useStructuralValue";
+import {
+  createListedRunningSubagents,
+  createListedThreadDelegation,
+} from "../../studio/threadSubagents";
 import { usePublishSubagentPeek } from "../../studio/subagentPeekStore";
 import { useThreadSubagents } from "./shell/SubagentsChip";
 import { useOpenLink } from "../../browser/useOpenLink";
@@ -331,6 +339,8 @@ function revealLatestCoordinatorMessage(): void {
 }
 
 const noRowRename = () => {};
+const sameLabels = (kept: ReadonlyMap<string, string>, next: ReadonlyMap<string, string>) =>
+  kept.size === next.size && [...next].every(([id, label]) => kept.get(id) === label);
 
 function missingModelMessage(modelsLoading: boolean, personal = false): string {
   return modelsLoading
@@ -597,7 +607,7 @@ export function ProjectWorkspaceSurface({
         setPaneExpanded(false);
         showCoordinator();
       },
-      [closeSettings, showCoordinator, setPrompt],
+      [closeSettings, showCoordinator, setPrompt, setPaneExpanded],
     ),
   );
   // The subagent whose transcript peeks over the open thread; it is not a thread itself.
@@ -626,7 +636,9 @@ export function ProjectWorkspaceSurface({
       onPeekSubagent: peekSubagent,
     });
   // A thread renames on its own machine, which need not be the viewed project's.
-  const selectedThreadEnvironment = useEnvironment(selectedThread?.environmentId ?? null);
+  const selectedThreadEnvironment = useEnvironment(selectedThread?.environmentId ?? null, {
+    providers: false,
+  });
   // Each pane wears the machine that runs it on its leading edge: the coordinator's here,
   // the open thread's beside it, so two machines on screen never share one color.
   const selectedThreadMachine = useMachineIdentity(
@@ -703,7 +715,7 @@ export function ProjectWorkspaceSurface({
   // phases as the chat banner's, so the two surfaces agree. Remote hosts keep
   // today's text and never wait on it.
   const hostPhase = environment?.connection.phase;
-  const hostIsThisDevice = isThisMachineTarget(environment?.entry);
+  const hostIsThisDevice = isThisMachineTarget(environment?.entry) === true;
   const waitingEnvironmentId =
     hostIsThisDevice &&
     hostPhase !== undefined &&
@@ -755,9 +767,10 @@ export function ProjectWorkspaceSurface({
     : composerHostStatus(environment?.connection, admissionContext);
   // Every machine runs its own coordinator: what is typed here goes to this machine's.
   // An unreachable machine refuses first.
-  const blocked = (connected ? null : admission) ?? ownershipProblem ?? admission;
-  // Memoized, not just computed: these feed memoized callbacks below, and the
-  // React Compiler keeps those only for values it knows are not changed later.
+  // `blocked` (a fresh string), `coordinator` and the failure feed memoized callbacks
+  // below: the React Compiler keeps those only for values it knows are not changed later.
+  const blockedReason = (connected ? null : admission) ?? ownershipProblem ?? admission;
+  const blocked = blockedReason ? `${blockedReason}` : null;
   const coordinator = useMemo(
     () => shells.find((t) => t.id === coordinatorId && t.environmentId === project.environmentId),
     [shells, coordinatorId, project.environmentId],
@@ -795,14 +808,11 @@ export function ProjectWorkspaceSurface({
     : null;
   const coordinatorWorking = coordinatorWork !== null;
   // Read when a send's response lands, which can be after its whole turn ran.
-  const latestCoordinatorRuns = useRef(coordinatorThread?.projection.runs);
-  latestCoordinatorRuns.current = coordinatorThread?.projection.runs;
-  const latestCoordinatorWorking = useRef(coordinatorWorking);
-  latestCoordinatorWorking.current = coordinatorWorking;
+  const latestCoordinatorRuns = useLatestRef(coordinatorThread?.projection.runs);
+  const latestCoordinatorWorking = useLatestRef(coordinatorWorking);
   const latestRunOrdinal = latestOrdinal(coordinatorThread?.projection.runs);
   const failedRunId = coordinatorFailure?.runId ?? null;
-  const latestFailedRunId = useRef(failedRunId);
-  latestFailedRunId.current = failedRunId;
+  const latestFailedRunId = useLatestRef(failedRunId);
   useEffect(() => {
     // The live line below the conversation now says more than "Queued" could,
     // and once the turn ends a send receipt is stale, whichever order the send
@@ -860,7 +870,7 @@ export function ProjectWorkspaceSurface({
     projectCwd: project.workspaceRoot,
     onStartRename: noRowRename,
   });
-  const providerEntries = useProviderEntries(project.environmentId);
+  const providerEntries = useProviderEntries(project.environmentId, { status: true });
   // The limit rule moved the coordinator off its saved model; it returns once that has room.
   // The project read stands in only until the live settings arrive: once they are
   // here, a pick they cleared stays cleared, whatever an older read still holds.
@@ -890,6 +900,9 @@ export function ProjectWorkspaceSurface({
         ]
       : [],
   );
+  // A clock value, not Date.now(): the React Compiler keeps what is worked out
+  // from other values, so a time read here would stand still.
+  const nowMs = useClockForReadings(!pageHidden, hostProviders);
   const coordinatorDisplay = coordinatorModelDisplay({
     handPick,
     picked: model ?? null,
@@ -899,7 +912,7 @@ export function ProjectWorkspaceSurface({
     latestFailureClass: coordinator?.runtime?.lastErrorClass,
     providers: hostProviders,
     rule: coordinatorRule,
-    nowMs: Date.now(),
+    nowMs,
     limitedInstanceIds: limitedCoordinatorInstanceIds,
   });
   // Where the host sends the next turn, by the same rule it uses: the chip says
@@ -911,7 +924,7 @@ export function ProjectWorkspaceSurface({
           thread: coordinator?.modelSelection ?? null,
           providers: hostProviders,
           rule: coordinatorRule,
-          nowMs: Date.now(),
+          nowMs,
           limitedInstanceIds: limitedCoordinatorInstanceIds,
         }).selection
       : null;
@@ -950,10 +963,9 @@ export function ProjectWorkspaceSurface({
         reason:
           runningFallback.reason === null
             ? null
-            : runningFallback.reason.resetsAt === null ||
-                runningFallback.reason.resetsAt <= Date.now()
+            : runningFallback.reason.resetsAt === null || runningFallback.reason.resetsAt <= nowMs
               ? runningFallback.reason.text
-              : `${runningFallback.reason.text}, resets in ${formatDuration(runningFallback.reason.resetsAt - Date.now())}`,
+              : `${runningFallback.reason.text}, resets in ${formatDuration(runningFallback.reason.resetsAt - nowMs)}`,
         now: modelLabel(
           providerEntries.get(runningFallback.now.instanceId) ?? null,
           runningFallback.now.instanceId,
@@ -1020,12 +1032,11 @@ export function ProjectWorkspaceSurface({
       });
       if (result._tag === "Failure") throw squashAtomCommandFailure(result);
       continuationSelection.observe(selection, expectedRevision + 1);
+      // Read from the ref, not from the thread: this callback is kept, and with the
+      // thread in it every older copy of the thread list would stay in memory.
       setHandPick({
         selection,
-        afterOrdinal: Math.max(
-          0,
-          ...(coordinatorThread?.projection.runs ?? []).map((run) => run.ordinal),
-        ),
+        afterOrdinal: Math.max(0, latestOrdinal(latestCoordinatorRuns.current)),
       });
     },
     onError: setError,
@@ -1161,7 +1172,7 @@ export function ProjectWorkspaceSurface({
       requestAnimationFrame(() =>
         document.querySelector<HTMLElement>(".sws-overview-toggle")?.focus(),
       );
-  }, [setOverviewOpen, setSelected]);
+  }, [setOverviewOpen, setSelected, setPaneExpanded]);
   // Threads in a project are the coordinator's to start, so the new-thread shortcut
   // lands on the place to ask for one instead of opening an empty thread.
   const askCoordinator = useCallback(() => {
@@ -1179,15 +1190,17 @@ export function ProjectWorkspaceSurface({
     requestAnimationFrame(() => {
       focusCoordinatorPrompt();
     });
-  }, [phone, setOverviewOpen, setSelected]);
+  }, [phone, setOverviewOpen, setSelected, setError, project.workspaceSettings?.kind]);
   // The header's Artifacts button and `?pane=artifacts` (or the old `?pane=designs`) land on the Artifacts tab.
+  // Follows whether a thread is open, not the thread: each of its updates would otherwise make
+  // this again, and keep the lists of the render before in memory.
   const showPaneTab = useCallback(
     (tab: ProjectPaneTab) => {
-      if (selectedThread !== null) setSelected(null);
+      if (threadOpen) setSelected(null);
       setPaneTab(tab);
       setOverviewOpen(true);
     },
-    [selectedThread, setOverviewOpen, setPaneTab, setSelected],
+    [threadOpen, setOverviewOpen, setPaneTab, setSelected],
   );
   useProjectPaneDeepLink(showPaneTab);
   // The header button and a thread chip's "All project artifacts" hide once the tab bar
@@ -1442,6 +1455,11 @@ export function ProjectWorkspaceSurface({
       refreshWorkspace,
       providerEntries,
       hostIsThisDevice,
+      machinePrivate,
+      setError,
+      latestCoordinatorRuns,
+      latestCoordinatorWorking,
+      latestFailedRunId,
     ],
   );
   const coordinatorMessages = coordinatorThread?.projection.messages;
@@ -1507,7 +1525,7 @@ export function ProjectWorkspaceSurface({
   const [questionAnnouncement, announceQuestion] = useLiveAnnouncement();
   const retireError = useCallback(
     (message: string) => setError((current) => (current === message ? null : current)),
-    [],
+    [setError],
   );
   const coordinatorQuestion = useCoordinatorQuestion({
     environmentId: project.environmentId,
@@ -1567,8 +1585,7 @@ export function ProjectWorkspaceSurface({
   });
   const registry = useContext(RegistryContext);
   const resolution = useResolutionFeedback();
-  const currentThreadKey = useRef<string | null>(null);
-  currentThreadKey.current = selectedThread ? resolutionKey(selectedThread) : null;
+  const currentThreadKey = useLatestRef(selectedThread ? resolutionKey(selectedThread) : null);
   async function resolve(thread: EnvironmentThreadShell) {
     const accepted = await resolution.run(
       thread,
@@ -1682,7 +1699,10 @@ export function ProjectWorkspaceSurface({
       onStart={(suggestion) => void startSuggestion(suggestion)}
     />
   );
-  const coordinatorTone = coordinator ? threadTone(coordinator) : null;
+  const coordinatorNowMs = useLifecycleNow(coordinator);
+  const coordinatorTone = coordinator
+    ? threadTone(coordinator, false, { nowMs: coordinatorNowMs })
+    : null;
   // Native review controls stay with the coordinator, in this project's main pane.
   const detailIsCurrent =
     coordinatorDetailStatus === "live" &&
@@ -1816,23 +1836,32 @@ export function ProjectWorkspaceSurface({
   const firstWorkerAskTitle = firstWorkerAsk?.title || say("Untitled thread");
   const workerAsksText = firstWorkerAsk ? say(workersNeedYouText(workerAsks.length)) : null;
   const openLink = useOpenLink(null);
-  const machineLabels = useMemo(
-    () =>
-      new Map<string, string>([
-        // Every seat of the linked Persi counts, so each chat carries its machine's tag.
-        ...(linkedAssistant
-          ? executionScopes.map((scope) => [scope.environmentId, scope.environmentId] as const)
-          : []),
-        ...iconCheckouts.map(
-          (member) =>
-            [
-              member.environmentId,
-              checkouts.find((checkout) => checkout.key === `${member.environmentId}:${member.id}`)
-                ?.machine ?? member.environmentId,
-            ] as const,
-        ),
-      ]),
-    [iconCheckouts, checkouts, linkedAssistant, executionScopes],
+  const openPullRequest = useCallback(
+    (url: string) => void openLink(url).catch(() => undefined),
+    [openLink],
+  );
+  // `checkouts` is a new list after every thread update; the labels seldom are.
+  const machineLabels = useStructuralValue(
+    useMemo(
+      () =>
+        new Map<string, string>([
+          // Every seat of the linked Persi counts, so each chat carries its machine's tag.
+          ...(linkedAssistant
+            ? executionScopes.map((scope) => [scope.environmentId, scope.environmentId] as const)
+            : []),
+          ...iconCheckouts.map(
+            (member) =>
+              [
+                member.environmentId,
+                checkouts.find(
+                  (checkout) => checkout.key === `${member.environmentId}:${member.id}`,
+                )?.machine ?? member.environmentId,
+              ] as const,
+          ),
+        ]),
+      [iconCheckouts, checkouts, linkedAssistant, executionScopes],
+    ),
+    sameLabels,
   );
   // Resolve runs on each thread's own machine, so every thread asks about its own.
   const resolveBlockedReason = useThreadResolveBlockedReason(machineLabels);
@@ -1848,11 +1877,31 @@ export function ProjectWorkspaceSurface({
     [iconCheckouts],
   );
   const checkoutThreads = useThreadShellsForProjectRefs(checkoutRefs);
-  const pullRequests = collectProjectPullRequests(
-    [...(coordinator ? [coordinator] : []), ...workers, ...checkoutThreads],
-    prMachineCount > 1
-      ? (environmentId) => machineLabels.get(environmentId) ?? environmentId
-      : undefined,
+  // Threads change many times a second while work runs; their pull requests seldom do.
+  const pullRequestThreads = useStructuralValue(
+    useMemo(
+      () => [...(coordinator ? [coordinator] : []), ...workers, ...checkoutThreads],
+      [coordinator, workers, checkoutThreads],
+    ),
+    samePullRequestThreads,
+  );
+  const pullRequests = useMemo(
+    () =>
+      collectProjectPullRequests(
+        pullRequestThreads,
+        prMachineCount > 1
+          ? (environmentId) => machineLabels.get(environmentId) ?? environmentId
+          : undefined,
+      ),
+    [pullRequestThreads, machineLabels, prMachineCount],
+  );
+  const ownWorkers = useMemo(
+    () => workers.filter((thread) => thread.environmentId === project.environmentId),
+    [workers, project.environmentId],
+  );
+  const peerWorkers = useMemo(
+    () => workers.filter((thread) => thread.environmentId !== project.environmentId),
+    [workers, project.environmentId],
   );
   const openPullRequests = openPullRequestCount(pullRequests);
   const projectArtifacts = useProjectArtifacts({
@@ -1923,6 +1972,7 @@ export function ProjectWorkspaceSurface({
   // Alerts treat the peeked subagent as on screen.
   usePublishSubagentPeek(selectedThread, subagentPeek);
   // Working subagents keep their thread's row busy: "Working · 2 subagents".
+  const [listedRunningSubagents] = useState(createListedRunningSubagents);
   const runningSubagents = useMemo(
     () =>
       listedRunningSubagents({
@@ -1933,9 +1983,18 @@ export function ProjectWorkspaceSurface({
         selected: selectedThread,
         selectedEntries: subagents,
       }),
-    [coordinatorIds, selectedThread, shells, subagents, unreachableHosts, workers],
+    [
+      coordinatorIds,
+      listedRunningSubagents,
+      selectedThread,
+      shells,
+      subagents,
+      unreachableHosts,
+      workers,
+    ],
   );
   // An idle thread's children, read from shells only; the list asks on its own minute tick.
+  const [listedThreadDelegation] = useState(createListedThreadDelegation);
   const delegation = useCallback(
     (nowMs: number) =>
       listedThreadDelegation({
@@ -1945,7 +2004,7 @@ export function ProjectWorkspaceSurface({
         unreachable: unreachableHosts,
         nowMs,
       }),
-    [coordinatorIds, shells, unreachableHosts, workers],
+    [coordinatorIds, listedThreadDelegation, shells, unreachableHosts, workers],
   );
   const paneBar: ProjectPaneBarProps = {
     personal: snapshot?.settings.kind === "personal",
@@ -2262,18 +2321,14 @@ export function ProjectWorkspaceSurface({
                   key={project.id}
                   project={project}
                   coordinatorId={conversationCoordinatorId}
-                  workers={workers.filter(
-                    (thread) => thread.environmentId === project.environmentId,
-                  )}
+                  workers={ownWorkers}
                   remoteWorkerThreads={coordinatorRemoteWorkerThreads}
-                  peerThreads={workers.filter(
-                    (thread) => thread.environmentId !== project.environmentId,
-                  )}
+                  peerThreads={peerWorkers}
                   environmentThreads={linkTargets}
                   onOpenThread={openThread}
                   canChange={canWriteSourceControl && connected}
                   onCreatePullRequest={createPullRequest}
-                  onOpenPullRequest={(url) => void openLink(url).catch(() => undefined)}
+                  onOpenPullRequest={openPullRequest}
                   attention={attention?.reason === "input" && answersInChat ? null : attention}
                   onOpenCoordinatorPage={openCoordinatorPage}
                   onAttentionAction={
@@ -2996,7 +3051,7 @@ export function ProjectWorkspaceSurface({
                         environmentId={project.environmentId}
                         workspaceRoot={artifactRoot}
                         artifacts={projectArtifacts.artifacts}
-                        now={Date.now()}
+                        now={nowMs}
                         onPin={projectArtifacts.setPinned}
                         onCreated={projectArtifacts.refresh}
                         onOpenThread={openThread}

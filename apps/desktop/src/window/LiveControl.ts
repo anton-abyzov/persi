@@ -33,7 +33,7 @@ import { LIVE_AGENT_NAME } from "@specweave-studio/shared/liveAgent/names";
 import type { DesktopEnvironment } from "../app/DesktopEnvironment.ts";
 import { isDesktopOffscreenTest } from "../electron/DesktopOffscreen.ts";
 import { screenControlled } from "../screenShare/screenControl.logic.ts";
-import { screenViewing } from "../screenShare/screenViewing.logic.ts";
+import { VIEWS_CLOSE_WITHIN_MS, screenViewing } from "../screenShare/screenViewing.logic.ts";
 import { askHeldRelease } from "./heldInputWarning.ts";
 import { HELD_WARNING, liveControlGate } from "./liveControlGate.ts";
 import { attachSelectionPipe, type SelectControl } from "./LiveSelectionPipe.ts";
@@ -194,13 +194,16 @@ function unavailable(): string | null {
     return "Couldn’t verify that this Mac is unlocked. Try again.";
   }
   if (state !== "active" && state !== "idle") return "Unlock this Mac and try again.";
-  if (screenControlled.active || screenViewing.active())
+  if (screenControlled.active || screenViewing.onScreen)
     return "End remote screen control or viewing first.";
   return null;
 }
 
-/** The same checks for Ask Persi, as a reason the settings page and the menu can name. */
-function agentUnavailable(): LiveAgentStartRefusal | null {
+/**
+ * The same checks for Ask Persi, as a reason the settings page and the menu can name. A view still
+ * closing for another start counts as shown, except to the start that has just waited for it (2034).
+ */
+function agentUnavailable(closing = screenViewing.closing): LiveAgentStartRefusal | null {
   let state: string;
   try {
     state = Electron.powerMonitor.getSystemIdleState(1);
@@ -210,9 +213,12 @@ function agentUnavailable(): LiveAgentStartRefusal | null {
   if (state !== "active" && state !== "idle") return "locked";
   if (screenControlled.active) return "remote_control";
   if (liveControlGate.viewing) return "remote_view";
-  if (screenViewing.active()) return "showing_remote";
+  if (screenViewing.active() || closing) return "showing_remote";
   return null;
 }
+
+export const viewsClosedNotice = (machine: "Mac" | "PC") =>
+  `${LIVE_AGENT_NAME} closed the view of another machine's screen, so it can see this ${machine}.`;
 
 const failed = "Couldn’t open Live Control. Check your Persi installation and try again.";
 const agentFailed = `Couldn’t open ${LIVE_AGENT_NAME}. Check your Persi installation and try again.`;
@@ -265,8 +271,8 @@ export interface AgentOverlay {
   refused: (reason: LiveAgentStartRefusal) => void;
   /** The helper exited and the gate is free again. */
   closed: () => void;
-  /** A plain reason for a failure after the gate was taken. */
-  notify: (reason: string) => void;
+  /** A plain reason for a failure after the gate was taken; `confirmation` for good news. */
+  notify: (reason: string, confirmation?: boolean) => void;
   /**
    * Read once the helper exited: what may still be held (`key:<code>`, `button:<name>`; empty
    * when unknown), or null when every key and button is known released. Non-null keeps control
@@ -297,7 +303,18 @@ async function openOverlay(
     // On Windows only with the build switch; with it off Windows answers as it always did.
     if (!liveAgentOpensOn(host) || isDesktopOffscreenTest()) return agent.refused("not_macos");
     if (agent.signal.aborted) return agent.closed();
-    const reason = agentUnavailable();
+    let reason = agentUnavailable();
+    // 2034: the person asked for Jarvis on this Mac while this app shows another machine. The view
+    // gives way instead of sending them to find its window; a settings probe never closes it, and
+    // neither does a start the gate would refuse anyway.
+    let viewsClosed = false;
+    if (reason === "showing_remote" && agent.probe !== true && liveControlGate.admitsAgent()) {
+      viewsClosed = await screenViewing.closeAll(VIEWS_CLOSE_WITHIN_MS);
+      if (agent.signal.aborted) return agent.closed();
+      // Not in time: refused even when the last view went away since.
+      if (!viewsClosed) return agent.refused("showing_remote");
+      reason = agentUnavailable(false);
+    }
     if (reason) return agent.refused(reason);
     // A key the last session may have left down (H3): every start only reads the record. A
     // person's start shows the warning prompt; only its release answer lifts the record.
@@ -310,6 +327,9 @@ async function openOverlay(
     }
     // Synchronous with the checks above: no viewer or controller can slip in between.
     if (!liveControlGate.begin("agent")) return agent.refused(liveControlGate.agentBlocker);
+    // A confirmation: the copy an app window shows goes away by itself.
+    if (viewsClosed)
+      agent.notify(viewsClosedNotice(host.platform === "win32" ? "PC" : "Mac"), true);
   } else {
     if (host.platform !== "darwin" || isDesktopOffscreenTest() || display?.signal.aborted) {
       display?.closed();

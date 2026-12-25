@@ -499,7 +499,7 @@ it.effect("wakes the thread only when a command routine's check passes", () =>
           "-c",
           "test $(df -g / | awk 'NR==2{print $4}') -lt 25",
         ]);
-        assert.equal(state.checks[0]?.cwd, "/synthetic-project");
+        assert.equal(state.checks[0]?.cwd, routineProject(task.projectId).workspaceRoot);
         // The check passes: the thread wakes with the prompt and the output.
         state.checkExit = 0;
         yield* service.runNow({ id: task.id, commandId: CommandId.make("low-disk") });

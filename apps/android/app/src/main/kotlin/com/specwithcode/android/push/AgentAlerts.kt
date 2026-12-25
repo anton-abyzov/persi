@@ -48,6 +48,9 @@ object AgentAlerts {
     const val CHANNEL_ID = "agent-alerts"
     private const val PREFS = "agent_alerts"
     private const val SEEN = "seen"
+
+    /** The last Needs-you count the app worked out, for the launcher badge; absent until known. */
+    private const val BADGE = "badge"
     private const val SUMMARY_GROUP = "agent-alerts"
     private const val SUMMARY_ID = 1
 
@@ -96,6 +99,7 @@ object AgentAlerts {
     @Synchronized
     fun clearAll(context: Context) {
         NotificationManagerCompat.from(context).cancelAll()
+        prefs(context).edit { remove(BADGE) }
         AgentActivity.reset(context)
     }
 
@@ -106,7 +110,9 @@ object AgentAlerts {
     @Synchronized
     fun clear(context: Context, thread: ThreadRef) {
         val entries = entries(context)
-        remove(context, entries, DeliveredNotifications.clear(thread, AlertShade.notices(entries)))
+        val gone = remove(context, entries, DeliveredNotifications.clear(thread, AlertShade.notices(entries)))
+        // The newest alert carried what the others did not; the ones left take the count over.
+        if (gone.isNotEmpty()) renumber(context, gone = gone)
     }
 
     /**
@@ -118,8 +124,48 @@ object AgentAlerts {
     fun reconcile(context: Context, plan: DeliveredNotifications.Plan, judgedAtMillis: Long): Boolean {
         val entries = entries(context)
         val outcome = DeliveredNotifications.reconcile(plan.notWaiting, plan.badge, judgedAtMillis, AlertShade.notices(entries))
-        remove(context, entries, outcome.remove)
+        val gone = remove(context, entries, outcome.remove)
+        // Every notice has settled: the badge reads the Needs-you count, as the iPhone's does.
+        outcome.badge?.let { badge ->
+            prefs(context).edit { putInt(BADGE, badge) }
+            renumber(context, gone = gone)
+        }
         return outcome.again
+    }
+
+    private fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    private fun savedBadge(context: Context): Int? = prefs(context).getInt(BADGE, -1).takeIf { it >= 0 }
+
+    /**
+     * Gives the posted alerts and their summary the numbers launchers read for the badge
+     * ([AlertShade.badge]). Only a notification whose number changes is posted again, silently.
+     */
+    private fun renumber(context: Context, posted: AlertShade.Entry? = null, gone: Set<String> = emptySet()) {
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return
+        // Cancels are asynchronous too: a notification just cancelled may still be listed, and
+        // posting it again to renumber it would bring it back.
+        val active = runCatching { manager.activeNotifications }.getOrNull()?.filter { AlertShade.key(it.tag, it.id) !in gone } ?: return
+        val shown = entries(context).filter { AlertShade.key(it.tag, it.id) !in gone }
+        val entries = posted?.let { AlertShade.withPosted(shown, it) } ?: shown
+        val badge = AlertShade.badge(savedBadge(context), entries)
+        val compat = NotificationManagerCompat.from(context)
+        for (posted in active) {
+            val notification = posted.notification
+            if (notification.channelId != CHANNEL_ID) continue
+            val summary = (notification.flags and Notification.FLAG_GROUP_SUMMARY) != 0
+            // A summary with no alert left goes with them; it is never posted again.
+            if (summary && badge.alerts.isEmpty()) continue
+            val number = if (summary) badge.summary else badge.alerts[AlertShade.key(posted.tag, posted.id)] ?: continue
+            if (notification.number == number) continue
+            notification.number = number
+            notification.flags = notification.flags or Notification.FLAG_ONLY_ALERT_ONCE
+            try {
+                compat.notify(posted.tag, posted.id, notification)
+            } catch (_: SecurityException) {
+                return
+            }
+        }
     }
 
     private fun entries(context: Context): List<AlertShade.Entry> {
@@ -131,17 +177,23 @@ object AgentAlerts {
                 id = it.id,
                 channelId = it.notification.channelId,
                 isGroupSummary = (it.notification.flags and Notification.FLAG_GROUP_SUMMARY) != 0,
-                postedAtMillis = it.postTime,
+                postedAtMillis = AlertShade.deliveredAt(it.notification.`when`, it.postTime),
             )
         }
     }
 
-    private fun remove(context: Context, entries: List<AlertShade.Entry>, keys: List<String>) {
-        if (keys.isEmpty()) return
+    /** Cancels the alerts with [keys] (and the summary with the last one); returns the keys cancelled. */
+    private fun remove(context: Context, entries: List<AlertShade.Entry>, keys: List<String>): Set<String> {
+        if (keys.isEmpty()) return emptySet()
         val removal = AlertShade.removal(entries, keys)
         val manager = NotificationManagerCompat.from(context)
         removal.cancel.forEach { manager.cancel(it.tag, it.id) }
-        if (removal.cancel.isNotEmpty() && !removal.keepsSummary) manager.cancel(SUMMARY_ID)
+        val gone = removal.cancel.map { AlertShade.key(it.tag, it.id) }.toMutableSet()
+        if (removal.cancel.isNotEmpty() && !removal.keepsSummary) {
+            manager.cancel(SUMMARY_ID)
+            gone += AlertShade.key(null, SUMMARY_ID)
+        }
+        return gone
     }
 
     /** The intent a tap sends: the app's own thread link, or the app's home. */
@@ -184,6 +236,11 @@ object AgentAlerts {
             )
             .setAutoCancel(true)
             .build()
+        // The newest alert and the summary carry the badge; the others are renumbered after.
+        val posted = AlertShade.Entry(tag, ALERT_ID, CHANNEL_ID, false, Long.MAX_VALUE)
+        val badge = AlertShade.badge(savedBadge(context), AlertShade.withPosted(entries(context), posted))
+        notification.number = badge.alerts[AlertShade.key(tag, ALERT_ID)] ?: 1
+        summary.number = badge.summary
         val manager = NotificationManagerCompat.from(context)
         try {
             // Same tag, same thread: the newer alert replaces the older one.
@@ -191,6 +248,9 @@ object AgentAlerts {
             manager.notify(SUMMARY_ID, summary)
         } catch (_: SecurityException) {
             // Permission withdrawn between the check and the post.
+            return
         }
+        // Numbered with the new alert as the newest, whether or not the shade shows it yet.
+        renumber(context, posted)
     }
 }

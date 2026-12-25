@@ -84,6 +84,17 @@ class LiveControlGate {
     return "gate_busy" as const;
   }
 
+  /** 2034: whether `begin("agent")` would succeed now, without taking the gate. */
+  admitsAgent(): boolean {
+    return (
+      this.held === null &&
+      !this.active &&
+      this.remoteControllers === 0 &&
+      this.agents === 0 &&
+      this.viewers === 0
+    );
+  }
+
   begin(kind: Overlay = "controls"): boolean {
     if (this.held !== null) return false;
     if (this.active || this.remoteControllers !== 0) return false;

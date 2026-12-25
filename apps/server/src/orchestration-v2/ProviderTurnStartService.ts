@@ -134,6 +134,7 @@ import { questionAnswerRequestId, withAskedQuestions } from "./questionAnswerTex
 import * as RunExecutionService from "./RunExecutionService.ts";
 import { missedBeforeRun } from "./startOnlyDispatch.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
+import { isInMissingProjectFolder, missingProjectFolderFact } from "./ThreadLaunchFolder.ts";
 import * as ThreadWorkspaceRestore from "./ThreadWorkspaceRestore.ts";
 import {
   canStartOnFreshBranch,
@@ -724,6 +725,10 @@ export const layer: Layer.Layer<
           // A worktree of a project with no folder has no repository to come back from.
           if (project === undefined || project.workspaceRoot === null) return undefined;
           const workspaceRoot = project.workspaceRoot;
+          // Git would make the missing project folder again on the way to a worktree in it.
+          const missingRoot = yield* Effect.promise(() => missingProjectFolderFact(workspaceRoot));
+          if (missingRoot !== undefined && isInMissingProjectFolder(missingRoot, worktreePath))
+            return undefined;
           recreateAttempted = true;
           yield* Effect.logWarning("provider turn start recreating missing worktree", {
             threadId: projection.thread.id,
@@ -877,7 +882,14 @@ export const layer: Layer.Layer<
           : Effect.void,
       );
       // Before the session opens: a provider reads its skills when it starts.
-      yield* linkProjectSkillsBeforeSession(projects.getById, projection.thread.projectId, turnCwd);
+      // Not into the app folder that stands in for a missing project folder: the links
+      // belong to the repository, and it may come back while this turn starts.
+      if (resolvedRuntimePolicy.missingProjectFolder === undefined)
+        yield* linkProjectSkillsBeforeSession(
+          projects.getById,
+          projection.thread.projectId,
+          turnCwd,
+        );
       const existingSessionProjection = projection.providerSessions.find(
         (candidate) => candidate.id === providerSessionId,
       );
@@ -1452,6 +1464,7 @@ export const layer: Layer.Layer<
             // session instead of retrying the resume that just failed, while
             // still adopting this row's identity.
             existingProviderThread: withoutImportFork({ ...providerThread, nativeThreadRef: null }),
+            ...(importFork ? {} : { replacedNativeThreadRef: providerThread.nativeThreadRef }),
           }),
         );
         if (replacement === undefined) return undefined;
@@ -1843,7 +1856,7 @@ export const layer: Layer.Layer<
         settledTopics,
       });
       const contextSession = Option.isSome(projectContextService)
-        ? withProjectContext(environmentSession, projectContextService.value)
+        ? withProjectContext(environmentSession, projectContextService.value, projects.getById)
         : environmentSession;
       // Delivered once: this run's provider turn marks the work as told. A
       // restart continuation is prompted by its own text or resumes natively.

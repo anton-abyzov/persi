@@ -17,6 +17,7 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
 import * as ServerConfig from "../../config.ts";
+import { layerPrivateHome } from "../../workspace/privateHome.testkit.ts";
 import { readDocxDocument } from "./docxImport.ts";
 import { previewDocument, previewWorkbook } from "./OfficePreview.ts";
 import { storedZip } from "./pptxImport.testkit.ts";
@@ -25,7 +26,10 @@ import { readXlsxWorkbook } from "./xlsxImport.ts";
 const layerConfig = ServerConfig.ServerConfig.layerTest(process.cwd(), {
   prefix: "studio-office-preview-test-",
 });
-const layerTest = layerConfig.pipe(Layer.provideMerge(NodeServices.layer));
+const layerTest = layerConfig.pipe(
+  Layer.provideMerge(layerPrivateHome),
+  Layer.provideMerge(NodeServices.layer),
+);
 const decodeWorkbook = Schema.decodeUnknownSync(DesignPreviewWorkbookResult);
 const decodeDocument = Schema.decodeUnknownSync(DesignPreviewDocumentResult);
 

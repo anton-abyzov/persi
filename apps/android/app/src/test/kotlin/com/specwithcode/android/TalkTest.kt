@@ -96,6 +96,14 @@ class TalkTest {
             events += "began"
         }
 
+        /** Set to stand for a microphone service Android refuses to start. */
+        var refusal: com.specwithcode.sync.VoiceServiceLifecycle.Refusal? = null
+
+        override fun beginCapture(): com.specwithcode.sync.VoiceServiceLifecycle.Refusal? = refusal ?: run {
+            began()
+            null
+        }
+
         override fun phase(phase: VoicePhase, spoken: String?) {
             events += "phase:${phase.label}"
         }
@@ -160,6 +168,18 @@ class TalkTest {
         setup.host.askWhatNeedsMe()
         settle()
         assertEquals(PersiVoiceController.WHAT_NEEDS_ME, setup.engine.spokenSends.single().text)
+        assertFalse("listen" in setup.platform.events)
+    }
+
+    /** The iPhone's AskPersiQuestionIntent: the question trimmed, spelled as the app spells its names, and asked without listening. */
+    @Test fun aTypedQuestionIsAskedWithoutListening() = runTest {
+        val setup = setup(sample = false)
+        assertFalse(setup.host.askQuestion("   "), "an empty question asks nothing")
+        settle()
+        assertTrue(setup.engine.spokenSends.isEmpty())
+        assertTrue(setup.host.askQuestion("  which work trees are open?  "))
+        settle()
+        assertEquals("which worktrees are open?", setup.engine.spokenSends.single().text)
         assertFalse("listen" in setup.platform.events)
     }
 
@@ -272,6 +292,18 @@ class TalkTest {
         assertTrue(TalkMicrophone.asksFirst(needsMicrophone = true, granted = false))
         assertFalse(TalkMicrophone.asksFirst(needsMicrophone = true, granted = true))
         assertFalse(TalkMicrophone.asksFirst(needsMicrophone = false, granted = false))
+        // The Talk notification with Stop needs Android 13's notification permission, which
+        // builds without push never asked for: a real turn asks for it once, beside the microphone.
+        val mic = android.Manifest.permission.RECORD_AUDIO
+        val notifications = android.Manifest.permission.POST_NOTIFICATIONS
+        fun asks(needs: Boolean = true, mic: Boolean = false, android13: Boolean = true, granted: Boolean = false, asked: Boolean = false) =
+            TalkMicrophone.permissions(needs, mic, android13, granted, asked)
+        assertEquals(listOf(mic, notifications), asks())
+        assertEquals(listOf(notifications), asks(mic = true), "the microphone was allowed before")
+        assertEquals(listOf(mic), asks(asked = true), "notifications are asked for once")
+        assertEquals(listOf(mic), asks(granted = true))
+        assertEquals(listOf(mic), asks(android13 = false))
+        assertEquals(emptyList(), asks(needs = false), "never on sample data")
         assertFalse(VoiceAudioRules.holdsFocus(VoiceAudioUse.Idle))
         assertTrue(VoiceAudioUse.entries.filter { it != VoiceAudioUse.Idle }.all(VoiceAudioRules::holdsFocus))
         // A call (a short loss in ringtone or call mode) or another app taking the audio ends the turn;
@@ -333,5 +365,115 @@ class TalkTest {
         runCurrent()
         assertEquals(2, stops, "a screen that went away is not asked")
         settle()
+    }
+
+    /**
+     * A tap during a built-in reply stops the reply and listens for a new phrase, so it stops a
+     * screen's dictation or memo first too, as the iPhone's Talk tap always does.
+     */
+    @Test fun talkDuringAReplyStopsDictationBeforeListeningAgain() = runTest {
+        val setup = setup(sample = true)
+        var stops = 0
+        val unregister = setup.host.stopsDictation { stops += 1 }
+        setup.host.talk()
+        runCurrent()
+        assertEquals(1, stops)
+        var waited = 0L
+        while (setup.host.ui.value.phase != VoicePhase.Talking && waited < 30_000) {
+            advanceTimeBy(50)
+            runCurrent()
+            waited += 50
+        }
+        assertTrue(setup.host.ui.value.isRunning && setup.host.ui.value.phase == VoicePhase.Talking, "the reply is read")
+        setup.host.talk()
+        runCurrent()
+        assertEquals(2, stops, "the new phrase's recognizer starts with no other microphone user")
+        settle()
+        unregister()
+    }
+
+    /**
+     * Composer or search dictation, or a memo, about to open the microphone ends a turn that
+     * listens, so the two never overlap; a typed question opens no microphone and keeps going.
+     */
+    @Test fun aScreenMicrophoneEndsATurnThatListensButNotATypedQuestion() = runTest {
+        val setup = setup(sample = true)
+        setup.host.talk()
+        runCurrent()
+        assertTrue(setup.host.ui.value.isRunning)
+        setup.host.microphoneWanted()
+        runCurrent()
+        assertFalse(setup.host.ui.value.isRunning, "the listening turn ended")
+        settle()
+        assertTrue(setup.engine.spokenSends.isEmpty(), "the ended turn sent nothing")
+        setup.host.askWhatNeedsMe()
+        runCurrent()
+        assertTrue(setup.host.ui.value.isRunning)
+        setup.host.microphoneWanted()
+        runCurrent()
+        assertTrue(setup.host.ui.value.isRunning, "a typed question keeps going")
+        settle()
+        assertEquals(PersiVoiceController.WHAT_NEEDS_ME, setup.engine.spokenSends.single().text)
+    }
+
+    /**
+     * The microphone service refused at the start (no microphone permission): the turn ends at
+     * once, before the recognizer starts, and Talk says why beside its button.
+     */
+    @Test fun aRefusedMicrophoneServiceEndsTheTurnBeforeTheRecognizerStarts() = runTest {
+        val setup = setup(sample = false)
+        setup.platform.refusal = com.specwithcode.sync.VoiceServiceLifecycle.Refusal.NoMicrophone
+        setup.platform.phrases += "What changed today?"
+        setup.host.chooseEngine(VoiceEngineChoice.BuiltIn)
+        setup.host.talk()
+        settle()
+        assertFalse("listen" in setup.platform.events, "the recognizer started after the refusal: ${setup.platform.events}")
+        assertTrue(setup.engine.spokenSends.isEmpty())
+        assertFalse(setup.host.ui.value.isRunning)
+        assertEquals(TalkMicrophone.DENIED, setup.host.ui.value.notice)
+    }
+
+    /** As the iPhone's drawer Talk button: the waveform animates only while Persi listens. */
+    @Test fun theWaveformAnimatesOnlyWhileListening() {
+        assertTrue(TalkUi(isRunning = true, phase = VoicePhase.Listening).animatesWaveform)
+        assertFalse(TalkUi(isRunning = true, phase = VoicePhase.Thinking).animatesWaveform)
+        assertFalse(TalkUi(isRunning = false, phase = VoicePhase.Listening).animatesWaveform)
+    }
+
+    /**
+     * A typed question ("What needs me", "Ask a question") holds the engine but never starts the
+     * microphone service or its notification; a Talk tap starts it before it listens, and the
+     * service and the hold end together.
+     */
+    @Test fun aTypedQuestionHoldsTheEngineButStartsNoMicrophoneService() = runTest {
+        val engine = FixtureEngine(FixtureScenario.Default, aideEnabled = true, scope = backgroundScope)
+        engine.latencyMs = 0
+        engine.streamDelayMs = 0
+        val sessions = MutableStateFlow(AppSession(AppModel(engine), EngineMode.Live, backgroundScope))
+        val platform = FakePlatform()
+        val holds = com.specwithcode.sync.EngineHolds { platform.events += "engine:$it" }
+        val host = VoiceTalkHost(sessions, MemoryPhonePreferences(), backgroundScope, platform = { platform }, now = { testScheduler.currentTime }, holds = holds)
+        host.start()
+        runCurrent()
+        host.askWhatNeedsMe()
+        runCurrent()
+        assertEquals(setOf(com.specwithcode.sync.EngineHolds.VOICE), holds.holds, "the question holds the engine")
+        settle()
+        assertEquals(PersiVoiceController.WHAT_NEEDS_ME, engine.spokenSends.single().text)
+        assertFalse("began" in platform.events, "no microphone service for a typed question: ${platform.events}")
+        assertTrue(holds.holds.isEmpty())
+        platform.events.clear()
+        platform.phrases += "What changed today?"
+        host.talk()
+        settle()
+        assertTrue(platform.events.indexOf("began") in 0 until platform.events.indexOf("listen"))
+        assertTrue(platform.events.indexOf("ended") > platform.events.indexOf("listen"))
+        assertTrue(holds.holds.isEmpty(), "the hold went with the service")
+    }
+
+    /** The notification never says Listening before the turn reports that the microphone is open. */
+    @Test fun theNotificationSaysStartingUntilTheMicrophoneOpens() {
+        assertEquals(VoiceTurnNotice("Persi", VoiceTurnNotice.STARTING, listening = false), VoiceTurnNotice.of(null))
+        assertEquals(VoiceTurnNotice("Persi", "Listening", listening = true), VoiceTurnNotice.of(VoicePhase.Listening))
     }
 }

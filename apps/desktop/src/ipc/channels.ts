@@ -209,6 +209,8 @@ export const SCREEN_SHARE_NOTE_VIEW_CHANNEL = "desktop:screen-share-note-view";
 export const SCREEN_SHARE_OPEN_VIEWER_CHANNEL = "desktop:screen-share-open-viewer";
 export const SCREEN_SHARE_CAPTURE_CHANNEL = "desktop:screen-share-capture";
 export const SCREEN_SHARE_CAPTURE_EVENT = "desktop:screen-share-capture-event";
+/** 2034: the main process asks a page to end its views of other machines (Persi Jarvis starts here). */
+export const SCREEN_SHARE_END_VIEWS_EVENT = "desktop:screen-share-end-views";
 export const SCREEN_SHARE_KEYS_TO_MACHINE_CHANNEL = "desktop:screen-share-keys-to-machine";
 /** From the prompt and banner windows only; never exposed on the app's bridge. */
 export const SCREEN_SHARE_WINDOW_CHANNEL = "desktop:screen-share-window";

@@ -15,6 +15,7 @@ import {
   type ReactNode,
 } from "react";
 import { useLocation, useNavigate, useParams } from "@tanstack/react-router";
+import { matchesKeybindingShortcut } from "@specweave-studio/shared/keybindings";
 
 import { isElectron } from "../env";
 import { getLocalStorageItem, removeLocalStorageItem } from "../hooks/useLocalStorage";
@@ -121,8 +122,17 @@ function SidebarControl() {
   });
 
   useEffect(() => {
+    // The toggle can only resolve for a key one of its own bindings has, so
+    // typed keys are turned away before the ancestor walk below.
+    const toggleBindings = keybindings.filter((binding) => binding.command === "sidebar.toggle");
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented) return;
+      if (
+        !toggleBindings.some((binding) =>
+          matchesKeybindingShortcut(event, binding.shortcut, navigator.platform),
+        )
+      )
+        return;
       if (
         event.target instanceof HTMLElement &&
         event.target.closest("[data-keybinding-capture]")
@@ -196,8 +206,20 @@ function NavigationHistoryShortcuts() {
   });
 
   useEffect(() => {
+    // Back and forward can only resolve for a key one of their bindings has,
+    // so typed keys skip the focus and store reads below.
+    const historyBindings = keybindings.filter(
+      (binding) =>
+        binding.command === "navigation.back" || binding.command === "navigation.forward",
+    );
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented) return;
+      if (
+        !historyBindings.some((binding) =>
+          matchesKeybindingShortcut(event, binding.shortcut, navigator.platform),
+        )
+      )
+        return;
       if (
         event.target instanceof HTMLElement &&
         event.target.closest("[data-keybinding-capture]")

@@ -29,6 +29,7 @@ import {
 } from "./screenShareBrowser";
 import { ScreenViewerSession } from "./screenShareClient";
 import { ScreenViewerView, clearScreenFrame, paintScreenFrame } from "./ScreenViewer";
+import { useEndViewsAsked } from "./useEndViewsAsked";
 import { useScreenControlInput } from "./useScreenControlInput";
 import {
   initialScreenViewer,
@@ -258,7 +259,9 @@ function ScreenViewerSessionRun({
       draw: async (header, jpeg) => {
         const arrived = performance.now();
         // A frame that was not painted is not counted, and times no input.
-        if (!(await paintScreenFrame(canvasRef.current, header, jpeg))) {
+        const canvas = canvasRef.current;
+        const owned = () => canvasRef.current === canvas;
+        if (!(await paintScreenFrame(canvas, header, jpeg, owned))) {
           if (sessionRef.current && screenViewerLockScreen(sessionRef.current.model))
             throw new Error("Could not draw the lock screen.");
           return;
@@ -274,7 +277,15 @@ function ScreenViewerSessionRun({
     });
     sessionRef.current = session;
     session.start();
+    // 2034: a page that goes away says its view ended. Its picture goes with it, and no frame still
+    // being read is painted after: the canvas it would land on is let go.
+    const leave = () => {
+      clearScreenFrame(canvasRef.current);
+      canvasRef.current = null;
+    };
+    window.addEventListener("pagehide", leave);
     return () => {
+      window.removeEventListener("pagehide", leave);
       sessionRef.current = null;
       session.dispose();
     };
@@ -556,6 +567,7 @@ function ScreenViewerClaimed(props: {
   const receiptRef: ReceiptRef = useRef(null);
   const finishRef: FinishRef = useRef(null);
   const [token] = useState(newViewToken);
+  useEndViewsAsked(token, props.onClose);
   const claim = useViewClaim(props.environmentId, receiptRef, finishRef, token);
   if (claim === "ok")
     return (

@@ -178,8 +178,9 @@ export const AGENT_CONTEXT_VERBS: ReadonlyArray<AgentContextVerb> = [
   },
   {
     command: "checks run",
-    usage: "checks run -- <command>",
-    summary: "Run a full lint, typecheck or test suite under the machine-wide gate.",
+    usage: "checks run [--lane render] -- <command>",
+    summary:
+      "Run a full lint, typecheck or test suite under the machine-wide gate; --lane render queues renders and engine builds apart from them.",
     tools: [],
   },
 ];

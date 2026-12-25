@@ -33,7 +33,8 @@ vi.mock("node:fs/promises", () => ({
   rm: remove,
 }));
 vi.mock("../electron/DesktopOffscreen.ts", () => ({ isDesktopOffscreenTest: () => false }));
-const { AGENT_EXIT_DRAIN_MS, openAgentOverlay, openLiveControl } = await import("./LiveControl.ts");
+const { AGENT_EXIT_DRAIN_MS, openAgentOverlay, openLiveControl, viewsClosedNotice } =
+  await import("./LiveControl.ts");
 const launchesDuringImport = spawn.mock.calls.length;
 
 const mac = {
@@ -134,6 +135,127 @@ describe("Live Control in the main process", () => {
     }
   });
 
+  it("closes a view of another machine when the person starts Jarvis, then starts (2034)", async () => {
+    const channel = new PassThrough();
+    Object.assign(child, { stdio: [child.stdin, null, null, channel] });
+    const end = new AbortController();
+    const refused = vi.fn();
+    const closer = vi.fn((asked: ReadonlyArray<{ readonly owner: number }>) => {
+      for (const { owner } of asked) screenViewing.release(owner);
+    });
+    screenViewing.closeWith(closer);
+    screenViewing.holdWindow(71, "another");
+    try {
+      await openAgentOverlay(mac, {
+        signal: end.signal,
+        attach: vi.fn(),
+        release: async () => {},
+        refused,
+        closed: vi.fn(),
+        notify,
+        probe: false,
+      });
+      expect(closer).toHaveBeenCalledExactlyOnceWith(
+        [{ owner: 71, tokens: [] }],
+        expect.any(Function),
+      );
+      expect(refused).not.toHaveBeenCalled();
+      expect(spawn).toHaveBeenCalledOnce();
+      expect(notify).toHaveBeenCalledExactlyOnceWith(viewsClosedNotice("Mac"), true);
+      end.abort();
+      await vi.waitFor(() => expect(child.kill).toHaveBeenCalled());
+      child.emit("close", 0);
+    } finally {
+      screenViewing.closeWith(() => {});
+      channel.destroy();
+    }
+  });
+
+  it("never closes a view for a settings check, and refuses when a view does not close (2034)", async () => {
+    vi.useFakeTimers();
+    const closer = vi.fn();
+    screenViewing.closeWith(closer);
+    screenViewing.holdWindow(71, "another");
+    try {
+      const probe = vi.fn();
+      await openAgentOverlay(mac, {
+        signal: new AbortController().signal,
+        attach: vi.fn(),
+        release: async () => {},
+        refused: probe,
+        closed: vi.fn(),
+        notify,
+        probe: true,
+      });
+      expect(probe).toHaveBeenCalledExactlyOnceWith("showing_remote");
+      expect(closer).not.toHaveBeenCalled();
+      const person = vi.fn();
+      const started = openAgentOverlay(mac, {
+        signal: new AbortController().signal,
+        attach: vi.fn(),
+        release: async () => {},
+        refused: person,
+        closed: vi.fn(),
+        notify,
+        probe: false,
+      });
+      await vi.advanceTimersByTimeAsync(1_499);
+      expect(person).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      await started;
+      expect(closer).toHaveBeenCalledOnce();
+      expect(person).toHaveBeenCalledExactlyOnceWith("showing_remote");
+      expect(spawn).not.toHaveBeenCalled();
+      expect(notify).not.toHaveBeenCalled();
+      // Closed too late, on a main process that was busy past the limit: still refused.
+      const late = vi.fn();
+      screenViewing.closeWith(() => screenViewing.release(71));
+      const clock = vi.spyOn(performance, "now");
+      let reads = 0;
+      clock.mockImplementation(() => (reads++ === 0 ? 0 : 1_510));
+      await openAgentOverlay(mac, {
+        signal: new AbortController().signal,
+        attach: vi.fn(),
+        release: async () => {},
+        refused: late,
+        closed: vi.fn(),
+        notify,
+        probe: false,
+      });
+      clock.mockRestore();
+      expect(screenViewing.active()).toBe(false);
+      expect(late).toHaveBeenCalledExactlyOnceWith("showing_remote");
+      expect(spawn).not.toHaveBeenCalled();
+    } finally {
+      screenViewing.closeWith(() => {});
+    }
+  });
+
+  it("leaves the view open when the gate would refuse the start anyway (2034)", async () => {
+    const closer = vi.fn();
+    screenViewing.closeWith(closer);
+    screenViewing.holdWindow(71, "another");
+    const refused = vi.fn();
+    try {
+      await liveControlGate.withAgent(() =>
+        openAgentOverlay(mac, {
+          signal: new AbortController().signal,
+          attach: vi.fn(),
+          release: async () => {},
+          refused,
+          closed: vi.fn(),
+          notify,
+          probe: false,
+        }),
+      );
+      expect(closer).not.toHaveBeenCalled();
+      expect(refused).toHaveBeenCalledExactlyOnceWith("showing_remote");
+      expect(notify).not.toHaveBeenCalled();
+    } finally {
+      screenViewing.closeWith(() => {});
+    }
+  });
+
   it("kills the agent helper only after its capture drain deadline, with room to exit", () => {
     const source = readFileSync(
       new URL("../../../../native/live-control/LiveCaptureStreams.swift", import.meta.url),
@@ -181,10 +303,9 @@ describe("Live Control in the main process", () => {
     expect(notify).not.toHaveBeenCalled();
   });
 
-  it("builds the development helper without local speech while the feature is off", async () => {
+  it("builds the development helper without local speech until its library is staged", async () => {
     const previous = process.env.PERSI_LOCAL_SPEECH_BUILD;
     delete process.env.PERSI_LOCAL_SPEECH_BUILD;
-    readFile.mockClear();
     let args: string[] = [];
     execFile.mockImplementationOnce((_file, built: string[], _options, done) => {
       args = built;
@@ -198,8 +319,6 @@ describe("Live Control in the main process", () => {
     expect(args).toContain("swiftc");
     expect(args).not.toContain("LIVE_LOCAL_SPEECH");
     expect(args.some((arg) => arg.includes("local-speech") || arg.endsWith(".a"))).toBe(false);
-    // A library staged for a developer build is never even read.
-    expect(readFile).not.toHaveBeenCalled();
     expect(spawn).toHaveBeenCalledTimes(1);
     child.emit("close", 0);
   });

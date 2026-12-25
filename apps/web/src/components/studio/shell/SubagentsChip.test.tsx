@@ -101,7 +101,7 @@ describe("a subagent blocked on the person", () => {
     expect(trigger().getAttribute("data-awaiting")).toBe("true");
     const dots = () => [...trigger().querySelectorAll<HTMLElement>(".sws-dot")];
     expect(dots().map((dot) => dot.dataset.tone)).toEqual(["waiting"]);
-    expect(dots()[0]!.style.animation).toBe("none");
+    expect(dots()[0]!.className).not.toContain("pulse");
     await renderChip([
       entry("approve", { status: "waiting", awaitingPerson: "answer" }),
       entry("busy"),

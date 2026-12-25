@@ -17,7 +17,7 @@ import {
 import { SparklesIcon } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import type { ProviderInstanceEntry } from "../../providerInstances";
+import type { ProviderLabel } from "../../providerInstances";
 import { cn } from "~/lib/utils";
 import { useThreadShell } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
@@ -50,7 +50,7 @@ export type SkillsUsedState =
   | {
       readonly status: "ready";
       readonly activity?: ThreadActivity | undefined;
-      readonly providers?: ReadonlyMap<string, ProviderInstanceEntry>;
+      readonly providers?: ReadonlyMap<string, ProviderLabel>;
       readonly uses: ReadonlyArray<ThreadSkillUse>;
       /** False when the read stopped at its cap. */
       readonly complete: boolean;

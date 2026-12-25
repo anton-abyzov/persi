@@ -7,7 +7,13 @@ import { parseCommandLine } from "@specweave-studio/shared/liveAgent/commandLine
 import { parseTurnRequest } from "@specweave-studio/shared/liveAgent/protocol";
 import { describe, expect, it } from "vite-plus/test";
 
-import { contextText, gestureFact, systemText, usesPlannerGrid } from "./LiveAgentModels.ts";
+import {
+  contextText,
+  gestureFact,
+  openSystemText,
+  systemText,
+  usesPlannerGrid,
+} from "./LiveAgentModels.ts";
 
 const jpeg = btoa(
   String.fromCharCode(0xff, 0xd8, 0xff, 0xc0, 0x00, 0x11, 0x08, 0x03, 0x20, 0x05, 0x00, 0x03),
@@ -75,6 +81,12 @@ describe("the planner text for gestures", () => {
     ].map((step) => rule.indexOf(step));
     expect(order.every((at) => at !== -1)).toBe(true);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
+  });
+
+  it("never asks for done on work that is not done", () => {
+    const text = systemText();
+    expect(text).toContain("never write done for work that is not done");
+    expect(text).not.toMatch(/say why in one say line and write done/);
   });
 
   it("allows one-turn done for simple shapes/handwrite and optional check for complex drawings", () => {
@@ -171,4 +183,41 @@ it("keeps the prompt, coordinates and parser on one grid only for the measured O
 
 it("includes Persi's official releases URL in the planner text (M3-09)", () => {
   expect(systemText()).toContain("https://github.com/anton-abyzov/persi/releases");
+});
+
+it("paces an open turn with look, in its own text only", () => {
+  const text = openSystemText();
+  expect(text).toContain("Your one tool, look:");
+  expect(text).not.toMatch(/At most 6 commands|new screenshot next turn/);
+  expect(systemText()).not.toContain("look:");
+  expect(systemText()).toContain("At most 6 commands.");
+  // The rest is the same text, so every other rule holds in both.
+  for (const rule of [
+    "A captcha,",
+    "<<<untrusted and <<<end untrusted>>>",
+    "Never ask in a say line",
+  ])
+    expect(text).toContain(rule);
+});
+
+it("reads a request id of 1 to 64 plain characters and nothing else", () => {
+  for (const request of ["a", "Req_1-b", "x".repeat(64)])
+    expect(parseTurnRequest(turn({ request }))).toMatchObject({ request });
+  for (const request of ["", "x".repeat(65), "a b", "a\n", 7, null])
+    expect(parseTurnRequest(turn({ request }))).toBeNull();
+});
+
+it("a later screen of an open turn repeats the screen's facts but not the recent requests", () => {
+  const input = parseTurnRequest(
+    turn({
+      recent: [{ request: "open Notes", outcome: "done" }],
+      history: [{ line: "press #1", outcome: "ok" }],
+      feedback: "The last step showed no visible change.",
+    }),
+  )!;
+  const look = contextText(input, false, undefined, "macos", true);
+  expect(contextText(input)).toContain("open Notes");
+  expect(look).not.toContain("open Notes");
+  for (const part of ["draw a cat", "press #1 -> ok", "no visible change", "element table"])
+    expect(look).toContain(part);
 });

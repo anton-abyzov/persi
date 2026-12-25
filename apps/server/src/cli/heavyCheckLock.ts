@@ -13,6 +13,10 @@
  * `heavy-checks.queue`; only the oldest live ticket tries to take the lock,
  * so a late caller never jumps ahead.
  *
+ * A named lane (`--lane render`) is a second gate with its own lock and
+ * queue, `heavy-checks.<lane>.lock`. Renders and engine builds queue there,
+ * one at a time, without making a test suite wait behind a 40-minute render.
+ *
  * A holder is dead when neither its own process nor the command it started
  * is running. A PID alone is not proof: it may have been reused, so the
  * process start time recorded with it must still match. A dead holder's lock
@@ -51,18 +55,55 @@ export const HEAVY_CHECK_PROGRESS_MS = 30_000;
 /** A takeover mutex older than this was left by a crash and is removed. */
 const TAKEOVER_MUTEX_STALE_MS = 10_000;
 
+/** The lane of lint, typecheck and test suites, and of the verification copy. */
+export const HEAVY_CHECK_DEFAULT_LANE = "checks";
+/** One line per gated run, for measuring waits; see docs/operations/heavy-checks.md. */
+export const HEAVY_CHECK_RUN_LOG = "heavy-checks.runs.ndjson";
+const RUN_LOG_MAX_BYTES = 5 * 1024 * 1024;
+const LANE_PATTERN = /^[a-z][a-z0-9-]{0,31}$/;
+
 export interface HeavyCheckPaths {
   readonly dir: string;
+  readonly lane: string;
   readonly lockFile: string;
   readonly queueDir: string;
 }
 
-export function heavyCheckPaths(dir: string): HeavyCheckPaths {
+/** A lane name is part of two file names, so it stays lowercase letters, digits and dashes. */
+export function isHeavyCheckLane(lane: string): boolean {
+  return LANE_PATTERN.test(lane);
+}
+
+/**
+ * Each lane has its own lock and queue: one command at a time per lane, and a
+ * lane never waits for another. The default lane keeps the file names that
+ * older builds on the same machine use.
+ */
+export function heavyCheckPaths(dir: string, lane = HEAVY_CHECK_DEFAULT_LANE): HeavyCheckPaths {
+  if (!isHeavyCheckLane(lane)) throw new Error(`not a heavy-check lane name: ${lane}`);
+  const stem = lane === HEAVY_CHECK_DEFAULT_LANE ? "heavy-checks" : `heavy-checks.${lane}`;
   return {
     dir,
-    lockFile: NodePath.join(dir, "heavy-checks.lock"),
-    queueDir: NodePath.join(dir, "heavy-checks.queue"),
+    lane,
+    lockFile: NodePath.join(dir, `${stem}.lock`),
+    queueDir: NodePath.join(dir, `${stem}.queue`),
   };
+}
+
+/** Lanes with a lock or a queue folder in `dir`, the default lane first. */
+export function listHeavyCheckLanes(dir: string): ReadonlyArray<string> {
+  let names: Array<string>;
+  try {
+    names = NodeFS.readdirSync(dir);
+  } catch {
+    names = [];
+  }
+  const lanes = new Set<string>();
+  for (const name of names) {
+    const lane = /^heavy-checks\.([a-z][a-z0-9-]{0,31})\.(?:lock|queue)$/.exec(name)?.[1];
+    if (lane !== undefined && lane !== HEAVY_CHECK_DEFAULT_LANE) lanes.add(lane);
+  }
+  return [HEAVY_CHECK_DEFAULT_LANE, ...[...lanes].sort()];
 }
 
 export interface HeavyCheckRecord {
@@ -378,8 +419,12 @@ export interface AcquireOptions {
 }
 
 export type AcquireResult =
-  | { readonly status: "acquired"; readonly record: HeavyCheckRecord }
-  | { readonly status: "timeout"; readonly holder: HeavyCheckRecord | null };
+  | { readonly status: "acquired"; readonly record: HeavyCheckRecord; readonly waitedMs: number }
+  | {
+      readonly status: "timeout";
+      readonly holder: HeavyCheckRecord | null;
+      readonly waitedMs: number;
+    };
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
@@ -437,7 +482,7 @@ export async function acquireHeavyCheckLock(options: AcquireOptions): Promise<Ac
           acquiredAt: new Date().toISOString(),
         };
         if (createExclusive(paths.lockFile, JSON.stringify(record)))
-          return { status: "acquired", record };
+          return { status: "acquired", record, waitedMs: Date.now() - began };
         const seen = readText(paths.lockFile);
         if (seen !== null) {
           const held = parseRecord(seen);
@@ -451,7 +496,7 @@ export async function acquireHeavyCheckLock(options: AcquireOptions): Promise<Ac
       const now = Date.now();
       const waitedMs = now - began;
       if (options.waitTimeoutMs !== undefined && waitedMs >= options.waitTimeoutMs)
-        return { status: "timeout", holder: readHolder(paths) };
+        return { status: "timeout", holder: readHolder(paths), waitedMs };
       if (lastReport === null || now - lastReport >= progressMs) {
         options.onWait?.({
           holder: readHolder(paths),
@@ -512,6 +557,88 @@ export function insideHeavyCheckGate(
   return outer !== undefined && outer.length > 0 && readHolder(paths)?.id === outer;
 }
 
+/**
+ * The caller runs inside a command that holds some lane. It then runs
+ * directly whatever lane it asks for: waiting for a second lane while holding
+ * the first is how two callers would block each other for good.
+ */
+export function insideAnyHeavyCheckLane(
+  dir: string,
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
+  const outer = env[HEAVY_CHECK_LOCK_ID_ENV];
+  if (outer === undefined || outer.length === 0) return false;
+  return listHeavyCheckLanes(dir).some(
+    (lane) => readHolder(heavyCheckPaths(dir, lane))?.id === outer,
+  );
+}
+
+export interface HeavyCheckRunLine {
+  readonly lane: string;
+  readonly label: string | null;
+  readonly command: string;
+  readonly cwd: string;
+  readonly threadId: string | null;
+  /** ISO time the caller asked for the gate. */
+  readonly queuedAt: string;
+  readonly waitMs: number;
+  /** Null when the command did not run (the wait timed out). */
+  readonly runMs: number | null;
+  readonly exitCode: number;
+  readonly timedOut: boolean;
+}
+
+const logSize = (file: string): number => {
+  try {
+    return NodeFS.statSync(file).size;
+  } catch {
+    return 0;
+  }
+};
+
+/**
+ * Moves a full log to `.1`. Lanes finish at the same time, so the size is
+ * read again under a `mkdir` mutex: a second caller would otherwise move the
+ * new one-line log over the history the first just kept.
+ */
+function rotateRunLog(file: string): void {
+  if (logSize(file) <= RUN_LOG_MAX_BYTES) return;
+  const mutex = `${file}.rotate`;
+  try {
+    NodeFS.mkdirSync(mutex);
+  } catch {
+    try {
+      if (Date.now() - NodeFS.statSync(mutex).mtimeMs > TAKEOVER_MUTEX_STALE_MS)
+        NodeFS.rmdirSync(mutex);
+    } catch {
+      // Gone already: the next run rotates.
+    }
+    return;
+  }
+  try {
+    if (logSize(file) > RUN_LOG_MAX_BYTES) NodeFS.renameSync(file, `${file}.1`);
+  } catch {
+    // The old log cannot be replaced (held open on Windows): keep appending to this one.
+  } finally {
+    try {
+      NodeFS.rmdirSync(mutex);
+    } catch {
+      // Removed as stale by another caller.
+    }
+  }
+}
+
+/** Appends one run to the timing log. Never throws: the log must not change a run's outcome. */
+export function appendHeavyCheckRunLine(dir: string, line: HeavyCheckRunLine): void {
+  try {
+    const file = NodePath.join(dir, HEAVY_CHECK_RUN_LOG);
+    rotateRunLog(file);
+    NodeFS.appendFileSync(file, `${JSON.stringify(line)}\n`);
+  } catch {
+    // A full disk or a read-only folder: the run itself already finished.
+  }
+}
+
 const seconds = (ms: number) => `${Math.round(ms / 1000)} s`;
 
 /** `label (command) in cwd, thread X, PID n, since <time>` for one holder. */
@@ -556,6 +683,8 @@ export interface RunResult {
   /** Ran directly because the caller was already inside the gate. */
   readonly nested: boolean;
   readonly timedOut: boolean;
+  /** Time spent waiting for the lane; 0 for a nested call. */
+  readonly waitedMs: number;
 }
 
 const FORWARDED_SIGNALS: ReadonlyArray<NodeJS.Signals> = ["SIGINT", "SIGTERM", "SIGHUP"];
@@ -626,11 +755,31 @@ export async function runUnderHeavyCheckGate(options: RunOptions): Promise<RunRe
   const { paths } = options;
   if (options.command.length === 0) throw new Error("checks run needs a command after --");
 
-  if (insideHeavyCheckGate(paths, env)) {
+  if (insideAnyHeavyCheckLane(paths.dir, env)) {
     const result = await spawnAndWait(options, env, () => {});
-    return { ...result, nested: true, timedOut: false };
+    return { ...result, nested: true, timedOut: false, waitedMs: 0 };
   }
 
+  const queuedAt = Date.now();
+  const logRun = (waitMs: number, runMs: number | null, exitCode: number, timedOut: boolean) => {
+    const command = redactArgv(options.command).join(" ");
+    appendHeavyCheckRunLine(paths.dir, {
+      lane: paths.lane,
+      // A label is free text and may quote a command, so it is redacted like one.
+      label:
+        options.label === null || options.label === undefined
+          ? null
+          : redactCommandText(options.label),
+      command: command.length > 200 ? `${command.slice(0, 197)}...` : command,
+      cwd: options.cwd ?? process.cwd(),
+      threadId: env[THREAD_ID_ENV]?.trim() || null,
+      queuedAt: new Date(queuedAt).toISOString(),
+      waitMs,
+      runMs,
+      exitCode,
+      timedOut,
+    });
+  };
   const acquired = await acquireHeavyCheckLock({
     ...options,
     onWait: (report) => options.log?.(waitLine(report)),
@@ -641,11 +790,13 @@ export async function runUnderHeavyCheckGate(options: RunOptions): Promise<RunRe
         acquired.holder === null ? "another caller" : describeHolder(acquired.holder)
       }. The command did not run.`,
     );
+    logRun(acquired.waitedMs, null, HEAVY_CHECK_EXIT_WAIT_TIMEOUT, true);
     return {
       exitCode: HEAVY_CHECK_EXIT_WAIT_TIMEOUT,
       signal: null,
       nested: false,
       timedOut: true,
+      waitedMs: acquired.waitedMs,
     };
   }
 
@@ -656,6 +807,7 @@ export async function runUnderHeavyCheckGate(options: RunOptions): Promise<RunRe
     if (!childRunning) releaseHeavyCheckLock(paths, record.id);
   };
   process.on("exit", onExit);
+  const ranFrom = Date.now();
   try {
     const result = await spawnAndWait(
       options,
@@ -673,7 +825,8 @@ export async function runUnderHeavyCheckGate(options: RunOptions): Promise<RunRe
         });
       },
     );
-    return { ...result, nested: false, timedOut: false };
+    logRun(acquired.waitedMs, Date.now() - ranFrom, result.exitCode, false);
+    return { ...result, nested: false, timedOut: false, waitedMs: acquired.waitedMs };
   } finally {
     childRunning = false;
     releaseHeavyCheckLock(paths, record.id);

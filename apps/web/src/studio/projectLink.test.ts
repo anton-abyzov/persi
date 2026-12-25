@@ -6,11 +6,27 @@ vi.mock("@specweave-studio/client-runtime/state/runtime", () => ({
   squashAtomCommandFailure: (result: { cause: unknown }) => result.cause,
 }));
 vi.mock("../connection/runtime", () => ({ connectionAtomRuntime: null }));
+const listed = vi.hoisted(() => ({
+  threads: [] as object[],
+  /** Null when the machine's archive cannot be read. */
+  archived: [] as object[] | null,
+  live: true,
+  job: null as object | null,
+}));
+vi.mock("../state/entities", () => ({
+  readThreadShells: () => listed.threads,
+  waitForEnvironmentShellLive: async () => listed.live,
+}));
+vi.mock("../lib/archivedThreadsState", () => ({
+  readArchivedThreads: async () => listed.archived,
+}));
+vi.mock("./addToMachine", () => ({ readAddToMachineJob: () => listed.job }));
 
 const {
   defaultKeptSide,
   linkAgreement,
   departedMembers,
+  fingerprintSummary,
   linkCandidates,
   linkCopyAsWorkers,
   highestEpoch,
@@ -98,6 +114,42 @@ describe("machine readiness", () => {
         canWrite: true,
       }),
     ).toBe("ready");
+  });
+});
+
+describe("fingerprintSummary", () => {
+  const inside = (
+    place: string,
+    repositoryKey = "github.com/team/mono",
+    nested: ReadonlyArray<string> = [],
+  ) => ({
+    root: "folder" as const,
+    repositories: nested.map((path) => ({
+      path,
+      originKey: `github.com/team/${path}`,
+      worktrees: 0,
+    })),
+    skippedLinks: 0,
+    truncated: false,
+    within: { repositoryKey, place },
+  });
+
+  it("names the place in the repository, not a count of repositories neither has", () => {
+    const web = inside("apps/web");
+    expect(fingerprintSummary(web, inside("apps/web"))).toMatchObject({
+      rootMatches: true,
+      summary: "Same folder of the same repository.",
+    });
+    expect(fingerprintSummary(web, inside("apps/api"))).toMatchObject({
+      rootMatches: false,
+      summary: "Different folders of one repository.",
+    });
+    expect(fingerprintSummary(web, inside("apps/web", "github.com/team/other")).summary).toBe(
+      "Folders of different repositories.",
+    );
+    expect(fingerprintSummary(web, inside("apps/web", undefined, ["ui"])).summary).toBe(
+      "Same folder of the same repository; 0 of 1 repository match, 1 missing here.",
+    );
   });
 });
 
@@ -427,6 +479,95 @@ describe("linkCopyAsWorkers", () => {
       expect(outcome.status).toBe("review");
       expect(outcome.status === "review" && outcome.reason).toMatch(reason);
       expect(calls).toEqual([]);
+    }
+  });
+
+  const thread = (id: string, projectId = "copy") => ({ environmentId: "m3", projectId, id });
+  const shared = { logicalProject: identity("logical:1", [member("m4", "source")]) };
+  it.each([
+    { how: "a thread", threads: [thread("work")], status: "review" },
+    { how: "only an archived thread", archived: [thread("old")], status: "review" },
+    { how: "an archive that cannot be read", archived: null, status: "review" },
+    {
+      how: "a used coordinator",
+      joining: { lastCoordinatorActivityAt: "2026-10-19T00:00:00Z" },
+      status: "review",
+    },
+    {
+      how: "a note the source lacks",
+      joining: { notes: [note("own.md", "mine")] },
+      status: "review",
+    },
+    { how: "a goal", joining: { goal: "Ship it" }, status: "review" },
+    { how: "instructions", joining: { instructions: "Use tabs" }, status: "review" },
+    // Not a history of its own.
+    {
+      how: "only its unused coordinator and another project's thread",
+      threads: [thread("project-coordinator:copy"), thread("work", "other")],
+      status: "linked",
+    },
+    {
+      how: "only the repository list its machine wrote",
+      joining: { notes: [note("repositories.md", "# Repositories")] },
+      status: "linked",
+    },
+    {
+      how: "work started on a clone made here",
+      threads: [thread("work")],
+      job: { source: { environmentId: "m4", projectId: "source" } },
+      status: "linked",
+    },
+    {
+      how: "work started on a clone of another project",
+      threads: [thread("work")],
+      job: { source: { environmentId: "m2", projectId: "source" } },
+      status: "review",
+    },
+    {
+      how: "threads, but is already in this project",
+      threads: [thread("work")],
+      kept: shared,
+      joining: shared,
+      status: "linked",
+    },
+  ])("a copy with $how: $status", async (row) => {
+    listed.threads = row.threads ?? [];
+    listed.archived = row.archived === undefined ? [] : row.archived;
+    listed.job = row.job ?? null;
+    const calls: string[] = [];
+    try {
+      const outcome = await linkCopyAsWorkers(
+        commands(
+          { m4: preview("m4", "source", row.kept), m3: preview("m3", "copy", row.joining) },
+          calls,
+        ) as never,
+        input,
+      );
+      expect(outcome.status).toBe(row.status);
+      if (outcome.status === "review") {
+        expect(outcome.reason).toContain("The copy on M3 has threads, notes or a goal of its own.");
+        expect(calls).toEqual([]);
+      }
+    } finally {
+      listed.threads = [];
+      listed.archived = [];
+      listed.job = null;
+    }
+  });
+
+  it("changes nothing while the copy's threads are not known, and can be tried again", async () => {
+    listed.live = false;
+    const calls: string[] = [];
+    try {
+      await expect(
+        linkCopyAsWorkers(
+          commands({ m4: preview("m4", "source"), m3: preview("m3", "copy") }, calls) as never,
+          input,
+        ),
+      ).rejects.toMatchObject({ _tag: "ThreadListUnavailableError" });
+      expect(calls).toEqual([]);
+    } finally {
+      listed.live = true;
     }
   });
 });

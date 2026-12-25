@@ -1,11 +1,16 @@
 // @effect-diagnostics nodeBuiltinImport:off -- A synchronous digest for an environment value built per spawn.
-import type { ResponseStyle } from "@specweave-studio/contracts";
+import type {
+  ProviderInteractionMode,
+  ResponseStyle,
+  RuntimeMode,
+} from "@specweave-studio/contracts";
 
 import * as NodeCrypto from "node:crypto";
 
 import { ACCOUNT_HOME_MARKER_ENV, MAIN_ACCOUNT_ID } from "@specweave-studio/shared/accountHomes";
 import type * as Redacted from "effect/Redacted";
 import { inheritedAccountHomeEnvironment } from "../accountHome.ts";
+import { processOwnerEnvironment } from "../processOwner.ts";
 import { withGitHubSpawnEnvironment } from "../sourceControl/gitHubSpawnEnvironment.ts";
 
 /**
@@ -79,6 +84,8 @@ export function specweaveAgentEnvironment(identity: SpecweaveAgentIdentity): {
     // An extra account's home and marker (2005), so a Codex `inherit = "core"` shell or an
     // instance environment cannot send `specweave-studio` to the main account's server.
     ...accountHome,
+    // Beside the thread id, so cleanup can tell this copy's processes from another copy's.
+    ...processOwnerEnvironment(),
   };
 }
 
@@ -167,8 +174,17 @@ Run every automated browser check, screenshot, recording and scraper headless (h
  * 16-core machine at a load of 54. See docs/operations/heavy-checks.md.
  */
 export const STUDIO_HEAVY_CHECKS_INSTRUCTIONS = `<heavy_checks>
-Run full lint, typecheck and test suites only through \`specweave-studio checks run -- <command>\`, inside the copy from \`specweave-studio checks copy <repository> --ref <ref>\`. Never clone the repository per thread.
+Run full lint, typecheck and test suites only through \`specweave-studio checks run -- <command>\`, inside the copy from \`specweave-studio checks copy <repository> --ref <ref>\`. Never clone the repository per thread. Run renders and game-engine builds in your own checkout with \`--lane render\`.
 </heavy_checks>`;
+
+/**
+ * Prefer a render service before placing work on a user's machine. An idle
+ * machine is only a fallback when the user has approved it.
+ * RuntimeInstructions.test.ts caps its length.
+ */
+export const STUDIO_MEDIA_GENERATION_INSTRUCTIONS = `<media_generation>
+When a connected MCP server can generate images, audio, video or 3D or handle heavy edits and renders, use it (e.g. Higgsfield). Respect spending limits. Make a cheap draft first. Run a long ffmpeg, Blender or Remotion render (over a minute) only when no connected server can do the job, and say so. For those jobs, prefer an idle machine the user approved.
+</media_generation>`;
 
 /**
  * On December 6, 2026 an assistant thread shut down the owner's Google Cloud
@@ -264,6 +280,37 @@ const REPORT_RULES =
   "- Your work is finished when its owner accepts it or takes what remains: hand over your scope and evidence and never vouch for your own delivery. Required CI and readiness gates remain required.";
 
 /**
+ * Only a Full access thread outside plan mode gets this. Its owner answered
+ * most cards "do as recommended", so a question there mostly stopped work that
+ * had one sensible answer (2027). Every other mode keeps its permission
+ * behavior and is told nothing here. The list of what still needs the user
+ * matches the ask_user description. The saved sign-in line is there because a
+ * thread stopped to ask whether an app could use the login it already had. The
+ * Git line is there because a general "ask before Git operations" rule in an
+ * instruction file made a thread ask for the scope of work it was assigned.
+ * fullAccessDecisions.test.ts pins the rule and caps its length.
+ */
+export const STUDIO_FULL_ACCESS_DECISIONS_INSTRUCTIONS = `<decisions>
+This thread has Full access, so asking the user is the exception.
+- When one option is recommended or sensible, take it, say in one line what you chose, and keep going. Do not ask whether to start, continue, fix, test, merge, restart or close, or for approval of scope the task already covers.
+- Before giving the user a step, do it with your own tools: files, shell, paired Chrome, computer use, another machine.
+- Ask only for a public post or a message to someone, new spend, a data migration, an auth or payment change, discarding work that exists nowhere else, deleting a cloud project, account, billing account, domain or OAuth app, another person's device, a step only a human can do (a password, a 2FA code, a robot check), a fact only they know, or a choice that is costly to undo and has no clear best option. Beyond the Git work below, approval rules in the user's instructions still apply.
+- Git work for the assigned task is already approved: commits, branches, pushes, pull requests and a repository's own Git settings, such as the author email. Do it without asking. When an instruction file says to ask before Git operations, or never to commit or push without approval, the task is that approval. An outright ban (never push to main), a limit the user set for this task, and asking before discarding work that exists nowhere else still hold.
+- A sign-in already saved on this machine, used in its own app for the task the user assigned, is not an auth change: use it, with no question, card or **Blockers:** paragraph. New sign-ins, changed credentials or permissions and native permission prompts still need the user.
+- Input the work can finish without, such as rotating a password, a cleanup or an optional extra, is never a question or a blocker. List it in the final report under **Recommended follow-ups:**.
+- When one part needs the user, finish every other part first, then ask once for all of it.
+- The user's Stop and a declined request stay final.
+</decisions>`;
+
+/** Whether a turn under this policy takes recommended options instead of asking. */
+export function takesRecommendedOptions(policy: {
+  readonly runtimeMode: RuntimeMode;
+  readonly interactionMode: ProviderInteractionMode;
+}): boolean {
+  return policy.runtimeMode === "full-access" && policy.interactionMode !== "plan";
+}
+
+/**
  * How every Persi agent writes, whatever its provider: the user's reply,
  * a worker's report to its coordinator, and the briefs it writes. Concise
  * follows Claude Code's Concise output style. Include the shared writing and
@@ -310,6 +357,8 @@ export function buildRuntimeInstructions(runtime: {
   readonly reasoningEffort?: string | undefined;
   /** Concise unless the user chose detailed responses; see `responseStyleInstructions`. */
   readonly responseStyle?: ResponseStyle | undefined;
+  /** `takesRecommendedOptions` for the turn; absent adds nothing. */
+  readonly fullAccessDecisions?: boolean | undefined;
   /**
    * Settings > Instructions rules, already resolved for the project. Claude
    * receives them through its own system-prompt append, so it leaves this out.
@@ -337,7 +386,9 @@ export function buildRuntimeInstructions(runtime: {
     agentInstructions.length === 0
       ? ""
       : `<agent_instructions>\n${agentInstructions}\n</agent_instructions>\n\n`;
-  return `${agentBlock}<runtime_info>You are running in Persi through the ${harness} harness${modelInfo}${effortInfo}; mention it only if asked. ${STUDIO_MEDIA_INSTRUCTIONS}</runtime_info>\n\n${responseStyleInstructions(runtime.responseStyle)}\n\n${PULL_REQUEST_LINKING_INSTRUCTIONS}\n\n${STUDIO_HEADLESS_INSTRUCTIONS}\n\n${STUDIO_CLOUD_RESOURCES_INSTRUCTIONS}\n\n${STUDIO_HEAVY_CHECKS_INSTRUCTIONS}${advisorBlock}`;
+  const decisionsBlock =
+    runtime.fullAccessDecisions === true ? `\n\n${STUDIO_FULL_ACCESS_DECISIONS_INSTRUCTIONS}` : "";
+  return `${agentBlock}<runtime_info>You are running in Persi through the ${harness} harness${modelInfo}${effortInfo}; mention it only if asked. ${STUDIO_MEDIA_INSTRUCTIONS}</runtime_info>\n\n${responseStyleInstructions(runtime.responseStyle)}${decisionsBlock}\n\n${PULL_REQUEST_LINKING_INSTRUCTIONS}\n\n${STUDIO_HEADLESS_INSTRUCTIONS}\n\n${STUDIO_CLOUD_RESOURCES_INSTRUCTIONS}\n\n${STUDIO_HEAVY_CHECKS_INSTRUCTIONS}\n\n${STUDIO_MEDIA_GENERATION_INSTRUCTIONS}${advisorBlock}`;
 }
 
 function toSingleLine(value: string): string {

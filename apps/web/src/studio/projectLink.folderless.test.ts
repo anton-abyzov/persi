@@ -6,6 +6,7 @@ vi.mock("@specweave-studio/client-runtime/state/runtime", () => ({
   squashAtomCommandFailure: (result: { cause: unknown }) => result.cause,
 }));
 vi.mock("../connection/runtime", () => ({ connectionAtomRuntime: null }));
+vi.mock("./joiningThreads", () => ({ joiningCopyHasThreads: async () => false }));
 
 const {
   folderlessAcceptFields,

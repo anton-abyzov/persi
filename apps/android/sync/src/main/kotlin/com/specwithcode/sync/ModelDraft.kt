@@ -115,15 +115,13 @@ data class ComposerModel(
         if (choice.id == chosenId) return draft
         val base = base
         val own = thread?.modelSelection
+        // Every pick is remembered, whichever branch it takes: a queued model keeps its name.
+        val picked = ModelPicker.remembering(choice, draft.picked)
         return when {
-            base != null && choice.matches(base) -> draft.copy(pick = null, options = emptyList())
+            base != null && choice.matches(base) -> draft.copy(pick = null, options = emptyList(), picked = picked)
             // Back to the thread's own model while a sent one is on its way: keep its options.
-            own != null && choice.matches(own) -> draft.copy(pick = own, options = emptyList())
-            else -> draft.copy(
-                pick = choice.selection,
-                options = emptyList(),
-                picked = (listOf(choice) + draft.picked.filter { it.id != choice.id }).take(4),
-            )
+            own != null && choice.matches(own) -> draft.copy(pick = own, options = emptyList(), picked = picked)
+            else -> draft.copy(pick = choice.selection, options = emptyList(), picked = picked)
         }
     }
 

@@ -158,10 +158,11 @@ function mockThreadShell() {
 let liveRows: ReturnType<typeof mockThreadShell>[] | undefined;
 
 vi.mock("@effect/atom-react", () => ({
-  useAtomValue: () => ({
-    status: state.live ? "live" : "disconnected",
-    snapshot: Option.some({ threads: liveRows ?? (state.present ? [mockThreadShell()] : []) }),
-  }),
+  useAtomValue: (_atom: unknown, read: (shell: unknown) => unknown) =>
+    read({
+      status: state.live ? "live" : "disconnected",
+      snapshot: Option.some({ threads: liveRows ?? (state.present ? [mockThreadShell()] : []) }),
+    }),
 }));
 vi.mock("@tanstack/react-router", () => ({
   useNavigate: () => state.navigate,
@@ -174,6 +175,7 @@ vi.mock("@tanstack/react-router", () => ({
     }),
 }));
 vi.mock("./settings/useSettingsProjectGroups", () => ({
+  readSettingsProjectGroups: () => state.groups,
   useSettingsProjectGroups: () => state.groups,
 }));
 vi.mock("../state/entities", () => ({
@@ -219,14 +221,13 @@ vi.mock("../state/environments", () => ({
   useEnvironmentIds: () => state.environmentIds,
   usePrimaryEnvironmentId: () => state.primary,
   useUnreachableEnvironmentIds: () => new Set<string>(),
-  useEnvironments: () => ({
-    environments: state.desktopLocal.map((environmentId) => ({
+  useMachinePlaces: () =>
+    state.desktopLocal.map((environmentId) => ({
       environmentId,
-      entry: {
-        target: { _tag: "BearerConnectionTarget", connectionId: `local:${environmentId}` },
-      },
+      label: environmentId,
+      desktopLocal: true,
+      wsl: false,
     })),
-  }),
   useEnvironment: () =>
     state.environmentLabel === undefined ? null : { label: state.environmentLabel },
 }));

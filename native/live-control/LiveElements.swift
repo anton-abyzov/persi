@@ -200,6 +200,17 @@ enum LiveElements {
     textRoles.contains(role) || subrole == "AXSearchField"
   }
 
+  /// Numbers keeps the keyboard on the scroll area around its sheet, whichever cell is chosen and
+  /// also while one is edited: typed text goes into that cell. Measured in Numbers only. Pure.
+  static func takesCells(bundle: String?, role: String) -> Bool {
+    role == "AXScrollArea" && (bundle == "com.apple.Numbers" || bundle == "com.apple.iWork.Numbers")
+  }
+
+  static func takesCells(_ element: AXUIElement, role: String) -> Bool {
+    guard role == "AXScrollArea", let pid = AgentAX.pid(element) else { return false }
+    return takesCells(bundle: NSRunningApplication(processIdentifier: pid)?.bundleIdentifier, role: role)
+  }
+
   /// t93: a text field whose name read fails (TextEdit's text area answers AXDescription with
   /// kAXErrorFailure) is still the field: its name decides no click and its identity is the AX
   /// element, its role, process and frame. A control with an unreadable name stays unknown.
@@ -350,8 +361,9 @@ enum LiveElements {
   /// second read can never describe one control while binding another (round 2, C2).
   static func focused(_ ax: AgentAX, _ application: AXUIElement,
                       admit: (AXUIElement) -> Bool = { _ in true }) -> (report: AgentFocused, element: AXUIElement)? {
-    guard let element = ax.element(application, kAXFocusedUIElementAttribute), admit(element),
-          let role = ax.string(element, kAXRoleAttribute) else { return nil }
+    guard let element = ax.element(application, kAXFocusedUIElementAttribute).map({ listField(of: $0, ax) ?? $0 })
+            ?? windowFocus(application, ax),
+          admit(element), let role = ax.string(element, kAXRoleAttribute) else { return nil }
     let readable = open(ax, element)
     // A focus nested inside a secure field is secure too, as `systemFocus` reads it; a focus
     // whose subrole cannot be read counts as secure.
@@ -363,7 +375,77 @@ enum LiveElements {
     guard !ax.expired, known || readable.map({ toleratesUnknownName(role: $0.role, subrole: $0.subrole) }) == true
     else { return nil }
     if !known { report = AgentFocused(role: report.role, name: "", isTextField: report.isTextField, isSecure: report.isSecure) }
+    if !report.isSecure, takesCells(element, role: role) {
+      report = AgentFocused(role: report.role, name: report.name, isTextField: true, isSecure: false)
+    }
     return (report, element)
+  }
+
+  /// GarageBand says no element of its has the keyboard: its keys go to the window, which is where
+  /// Blender's focus sits too. The window then stands for the focus, so a shortcut can be bound to
+  /// it, and it is never a text field, so typing stays refused. Only for an app where this was
+  /// measured: a browser, or an app with a web view inside, says the same with a field focused.
+  static let windowOnly: Set<String> = ["com.apple.garageband10"]
+
+  static func windowFocus(_ application: AXUIElement, _ ax: AgentAX) -> AXUIElement? {
+    guard case .absent = ax.read(application, kAXFocusedUIElementAttribute), let pid = AgentAX.pid(application),
+          windowOnly.contains(NSRunningApplication(processIdentifier: pid)?.bundleIdentifier ?? ""),
+          let window = ax.element(application, kAXFocusedWindowAttribute),
+          ax.string(window, kAXRoleAttribute) == kAXWindowRole as String else { return nil }
+    return window
+  }
+
+  /// Whether text can go in as one Accessibility write. A page's field with suggestions answers that
+  /// it took the text and shows nothing, because the page listens for keys: it gets keys.
+  static func takesInsert(_ element: AXUIElement, role: String, _ ax: AgentAX) -> Bool {
+    guard ax.settable(element, kAXSelectedTextAttribute) else { return false }
+    guard role == kAXComboBoxRole as String else { return true }
+    guard let pid = AgentAX.pid(element), let app = NSRunningApplication(processIdentifier: pid) else { return false }
+    return !AgentWebAccess.hostsWeb(app)
+  }
+
+  /// A field with a list of suggestions on a page: the browser names the marked suggestion as the
+  /// focus, while every key goes to the field. The field says which list is its own (`AXOwns`), so
+  /// it is that field and no other near it. Nil leaves the focus as it was read.
+  static func listField(of focus: AXUIElement, _ ax: AgentAX) -> AXUIElement? {
+    guard ax.string(focus, kAXRoleAttribute) == kAXStaticTextRole as String else { return nil }
+    return listField(of: focus, role: { ax.string($0, kAXRoleAttribute) },
+                     parent: { ax.element($0, kAXParentAttribute) },
+                     children: { ax.childrenIfKnown($0, limit: 60) ?? [] },
+                     lists: {
+                       guard ax.bool($0, kAXExpandedAttribute) == true else { return [] }
+                       return ax.value($0, "AXOwns") as? [AXUIElement] ?? []
+                     }, same: { CFEqual($0, $1) })
+  }
+
+  /// Climbs from the suggestion's list and searches each level for its field, nearest first. Pure.
+  static func listField<Node>(of focus: Node, role: (Node) -> String?, parent: (Node) -> Node?,
+                              children: (Node) -> [Node], lists: (Node) -> [Node], same: (Node, Node) -> Bool,
+                              nodes: Int = 400) -> Node? {
+    var path: [Node] = [focus]
+    var left = nodes
+    var inList = false
+    for _ in 0..<12 {
+      guard let above = parent(path[path.count - 1]), let kind = role(above) else { return nil }
+      path.append(above)
+      if kind == kAXListRole as String { inList = true }
+      if !inList { if path.count > 4 { return nil } else { continue } }
+      var queue = [above]
+      while !queue.isEmpty {
+        guard left > 0 else { return nil }
+        left -= 1
+        let node = queue.removeFirst()
+        let kind = role(node) ?? ""
+        if textRoles.contains(kind) {
+          if lists(node).contains(where: { owned in path.contains { same($0, owned) } }) { return node }
+          continue
+        }
+        // The level below was searched already.
+        queue += children(node).filter { child in !path.dropLast().contains { same($0, child) } }
+      }
+      if kind == "AXWebArea" || kind == kAXWindowRole as String { return nil }
+    }
+    return nil
   }
 
   /// The focus as `observe` reports it. A secure focus, or one inside a secure field, has no name.
@@ -384,32 +466,52 @@ enum LiveElements {
 
   /// The on-screen window id for an AX window frame. `fullScreen`: the AX window reports
   /// `AXFullScreen`, so a browser that leaves its toolbar strip out of the AX frame still matches.
-  static func windowID(pid: pid_t, frame: CGRect, fullScreen: Bool = false) -> UInt32? {
-    guard let rows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
-      as? [[String: Any]] else { return nil }
-    let listed = rows.compactMap { row -> AgentWindowRow? in
+  /// `behind`: the AX window may be one behind another of its app, so an equal frame must be its alone.
+  static func windowID(pid: pid_t, frame: CGRect, fullScreen: Bool = false, behind: Bool = false) -> UInt32? {
+    pickWindow(shownWindows(), pid: pid, frame: frame, fullScreen: fullScreen, behind: behind)
+  }
+
+  /// The visible windows, front to back; none when macOS gives no list.
+  private static func shownWindows() -> [AgentWindowRow] {
+    let rows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+    return (rows as? [[String: Any]] ?? []).compactMap { row -> AgentWindowRow? in
       guard let id = row[kCGWindowNumber as String] as? UInt32, let owner = row[kCGWindowOwnerPID as String] as? pid_t,
             let layer = row[kCGWindowLayer as String] as? Int, let bounds = row[kCGWindowBounds as String] as? NSDictionary,
+            // An invisible window is in no picture, so it never stands for the one behind it.
+            (row[kCGWindowAlpha as String] as? Double ?? 1) > 0,
             let rect = CGRect(dictionaryRepresentation: bounds) else { return nil }
       return AgentWindowRow(id: id, pid: owner, layer: layer, bounds: rect)
     }
-    return pickWindow(listed, pid: pid, frame: frame, fullScreen: fullScreen)
   }
 
-  /// One normal window of `pid` whose bounds equal the AX frame within 1 point. In full screen only,
-  /// when no row is equal (t91: Chrome's AX frame 1512 x 860 at y 133, its window 948 tall from
-  /// y 45), the one window with the same left edge, width and bottom whose bounds hold the AX frame
-  /// and are at most 200 points taller. Two candidates, or none, give no id.
-  static func pickWindow(_ rows: [AgentWindowRow], pid: pid_t, frame: CGRect, fullScreen: Bool) -> UInt32? {
-    let mine = rows.filter { $0.pid == pid && $0.layer == 0 }
-    let exact = mine.filter {
-      abs($0.bounds.minX - frame.minX) <= 1 && abs($0.bounds.minY - frame.minY) <= 1
+  /// Whether the window already known by this id is on screen with this AX frame. A window on its
+  /// way to a new place can cover another of its app for a moment; its id is still its own.
+  static func windowStill(_ id: UInt32, pid: pid_t, frame: CGRect) -> Bool {
+    sameFrame(shownWindows(), pid: pid, frame: frame).contains { $0.id == id }
+  }
+
+  static func sameFrame(_ rows: [AgentWindowRow], pid: pid_t, frame: CGRect) -> [AgentWindowRow] {
+    rows.filter {
+      $0.pid == pid && $0.layer == 0
+        && abs($0.bounds.minX - frame.minX) <= 1 && abs($0.bounds.minY - frame.minY) <= 1
         && abs($0.bounds.width - frame.width) <= 1 && abs($0.bounds.height - frame.height) <= 1
     }
-    if exact.count == 1 { return exact[0].id }
-    guard exact.isEmpty, fullScreen, frame.height > 0 else { return nil }
-    let holding = mine.filter {
-      abs($0.bounds.minX - frame.minX) <= 1 && abs($0.bounds.width - frame.width) <= 1
+  }
+
+  /// The front normal window of `pid` whose bounds equal the AX frame within 1 point; `rows` run
+  /// front to back. Two maximized windows of one app share a frame, and the front one then hides the
+  /// other completely, so it is the one in the picture and under the pointer. A window that may be
+  /// `behind` has no id then: the front one's would name the wrong window. In full screen only,
+  /// when no row is equal (t91: Chrome's AX frame 1512 x 860 at y 133, its window 948 tall from
+  /// y 45), the one window with the same left edge, width and bottom whose bounds hold the AX frame
+  /// and are at most 200 points taller. Two such candidates, or none, give no id.
+  static func pickWindow(_ rows: [AgentWindowRow], pid: pid_t, frame: CGRect, fullScreen: Bool,
+                         behind: Bool = false) -> UInt32? {
+    let exact = sameFrame(rows, pid: pid, frame: frame)
+    if let front = exact.first { return behind && exact.count > 1 ? nil : front.id }
+    guard fullScreen, frame.height > 0 else { return nil }
+    let holding = rows.filter {
+      $0.pid == pid && $0.layer == 0 && abs($0.bounds.minX - frame.minX) <= 1 && abs($0.bounds.width - frame.width) <= 1
         && abs($0.bounds.maxY - frame.maxY) <= 2 && $0.bounds.minY <= frame.minY + 1
         && $0.bounds.height - frame.height <= 200
     }
@@ -677,7 +779,22 @@ enum LiveElements {
   /// The element with keyboard focus anywhere on the system right now, read again for each key.
   static func systemFocus(_ ax: AgentAX = AgentAX(budget: 0.3)) -> (facts: AgentFocusFacts, element: AXUIElement)? {
     let system = AXUIElementCreateSystemWide()
-    guard let element = ax.element(system, kAXFocusedUIElementAttribute), let pid = AgentAX.pid(element),
+    // Keys go to whichever app has the keyboard, which can be a panel over the front app. So the
+    // front app's window stands in only when macOS names no element, and that app or no app at all:
+    // with GarageBand in front it names neither.
+    let standIn = { () -> AXUIElement? in
+      guard case .absent = ax.read(system, kAXFocusedUIElementAttribute),
+            let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier else { return nil }
+      switch ax.read(system, kAXFocusedApplicationAttribute) {
+      case .absent: break
+      case .value(let owner):
+        guard CFGetTypeID(owner) == AXUIElementGetTypeID(), AgentAX.pid(owner as! AXUIElement) == pid else { return nil }
+      case .unknown: return nil
+      }
+      return windowFocus(AXUIElementCreateApplication(pid), ax)
+    }
+    guard let element = ax.element(system, kAXFocusedUIElementAttribute).map({ listField(of: $0, ax) ?? $0 }) ?? standIn(),
+          let pid = AgentAX.pid(element),
           let role = ax.string(element, kAXRoleAttribute) else { return nil }
     let readable = insideSecure(element, ax) ? nil : open(ax, element)
     let secure = readable == nil
@@ -687,7 +804,9 @@ enum LiveElements {
     else { return nil }
     let facts = AgentFocusFacts(pid: pid, role: AgentText.line(role, max: AgentWire.maxRole),
                                 name: known ? label : "", secure: secure,
-                                editable: readable.map { isEditable(role: role, subrole: $0.subrole) } ?? false,
+                                editable: readable.map {
+                                  isEditable(role: role, subrole: $0.subrole) || takesCells(element, role: role)
+                                } ?? false,
                                 nameKnown: known)
     return (facts, element)
   }
@@ -697,9 +816,12 @@ enum LiveElements {
     covers(a, target: b, ax) || covers(b, target: a, ax)
   }
 
-  /// The on-screen window id of the window a hit sits in, as CGWindowList names it.
+  /// The on-screen window id of the window a hit sits in, as CGWindowList names it. An app that
+  /// draws its own interface (Blender, Unreal, most games) has nothing under the pointer but the
+  /// window itself, and a window does not name a window of its own.
   static func windowID(of hit: AXUIElement, _ ax: AgentAX) -> UInt32? {
-    guard let pid = AgentAX.pid(hit), let window = ax.element(hit, kAXWindowAttribute),
+    let isWindow = ax.string(hit, kAXRoleAttribute) == kAXWindowRole as String
+    guard let pid = AgentAX.pid(hit), let window = isWindow ? hit : ax.element(hit, kAXWindowAttribute),
           let frame = ax.frame(window) else { return nil }
     return windowID(pid: pid, frame: frame, fullScreen: ax.bool(window, "AXFullScreen") == true)
   }
@@ -825,6 +947,22 @@ final class AgentWebAccess {
     let frameworks = bundle.appendingPathComponent("Contents/Frameworks").path
     let entries = (try? FileManager.default.contentsOfDirectory(atPath: frameworks)) ?? []
     return chromium(executable: name, frameworks: entries)
+  }
+
+  /// Whether an app may hold a web page whose fields accessibility does not show yet. Unknown is yes.
+  static func hostsWeb(_ app: NSRunningApplication) -> Bool {
+    guard let url = app.bundleURL, let bundle = Bundle(url: url) else { return true }
+    let types = bundle.object(forInfoDictionaryKey: "CFBundleURLTypes") as? [[String: Any]] ?? []
+    let schemes = types.flatMap { $0["CFBundleURLSchemes"] as? [String] ?? [] }
+    let frameworks = url.appendingPathComponent("Contents/Frameworks").path
+    return hostsWeb(schemes: schemes, executable: app.executableURL?.lastPathComponent ?? "",
+                    frameworks: (try? FileManager.default.contentsOfDirectory(atPath: frameworks)) ?? [])
+  }
+
+  static func hostsWeb(schemes: [String], executable: String, frameworks: [String]) -> Bool {
+    schemes.contains { ["http", "https"].contains($0.lowercased()) }
+      || chromium(executable: executable, frameworks: frameworks)
+      || frameworks.contains { name in ["electron", "chromium", "webengine", "cef"].contains { name.lowercased().contains($0) } }
   }
 
   /// A Chromium browser ships `<executable> Framework.framework`; Electron apps ship

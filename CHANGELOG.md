@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Fixed: a second copy of Persi no longer stops another copy's programs.** Persi stops programs that a finished thread left running. A second copy with its own data folder took threads it did not know for deleted ones, and could stop a live preview server that belonged to your main Persi. Each copy now marks what its agents start and stops only its own, and only when it knows the thread is finished or deleted. Programs that agents started before this update carry no mark and are left running.
+
 - **Switch desktops on a remote Mac.** Swipe sideways with two fingers over the viewer’s shortcut buttons, click an arrow beside **Spaces** or pick a direction in **Keys**. The four-finger swipe stays local. [Switch Spaces on a remote Mac](docs/studio/screen-sharing.md#switch-spaces-on-a-remote-mac).
 
 - **See every provider account across your machines in one place.** **Usage** has a new **Accounts** tab. It shows how many different accounts each provider has, for example three Claude accounts of which two are shared, and lists each account once with the machines signed in to it, what is left of its limits and what each machine used. Search, or show only shared accounts, accounts on one machine or those that need attention. Machines that are out of reach, old readings and sign-ins that name nobody are said as such and never counted as another account. [Accounts across your machines](docs/user/usage-subscriptions.md#accounts-across-your-machines).

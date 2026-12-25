@@ -1,6 +1,7 @@
 package com.specwithcode.android.app.voice
 
 import android.Manifest
+import android.app.ActivityManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -28,7 +29,12 @@ data class VoiceTurnNotice(val title: String, val text: String, val listening: B
         const val TITLE = "Persi"
         const val STOP = "Stop"
 
-        fun of(phase: VoicePhase): VoiceTurnNotice = VoiceTurnNotice(TITLE, phase.label, phase == VoicePhase.Listening)
+        /** Said from the service's start until the turn reports its first phase: the microphone is not open yet. */
+        const val STARTING = "Starting"
+
+        /** Null is a turn that has not reported a phase yet: it never says Listening. */
+        fun of(phase: VoicePhase?): VoiceTurnNotice =
+            if (phase == null) VoiceTurnNotice(TITLE, STARTING, listening = false) else VoiceTurnNotice(TITLE, phase.label, phase == VoicePhase.Listening)
     }
 }
 
@@ -55,10 +61,12 @@ class VoiceTurnService : Service() {
                     ServiceCompat.startForeground(this, NOTIFICATION_ID, notification(this, latest), type)
                     true
                 } catch (_: Exception) {
-                    // Not allowed from here (in the background, or the microphone refused meanwhile):
-                    // the turn runs while the app stays open, without a notification.
+                    // Not allowed from here (in the background, or the microphone refused meanwhile;
+                    // Android clears the start-foreground deadline before it refuses, so stopping
+                    // is safe): the turn ends rather than listen without its service.
                     lifecycle.foregroundRefused()
                     stopSelf()
+                    (application as? SpecWithCodeApp)?.graph?.voice?.stop()
                     false
                 }
                 // A turn that ended before the service started stops it only now, in the
@@ -88,7 +96,8 @@ class VoiceTurnService : Service() {
         const val CHANNEL_ID = "voice-turn"
         private const val NOTIFICATION_ID = 73101
         private const val ACTION_STOP = "com.specwithcode.android.voice.STOP"
-        private var latest = VoicePhase.Listening
+        /** The turn's last phase; null until it reports one, so the notification never says Listening early. */
+        private var latest: VoicePhase? = null
         private val lifecycle = VoiceServiceLifecycle()
 
         fun ensureChannel(context: Context) {
@@ -102,24 +111,38 @@ class VoiceTurnService : Service() {
             )
         }
 
-        /** A turn began: the service starts, if the microphone is allowed. */
-        fun begin(context: Context) {
-            latest = VoicePhase.Listening
-            if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return
+        /**
+         * A turn is opening the microphone: the service starts. Returns why it may not (no
+         * microphone permission, the app not in front), and then nothing was started.
+         */
+        fun begin(context: Context): VoiceServiceLifecycle.Refusal? {
+            latest = null
+            val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+            lifecycle.refusal(granted, inFront())?.let { return it }
             ensureChannel(context)
             if (!lifecycle.begin()) {
                 if (lifecycle.postsNotification) update(context, latest)
-                return
+                return null
             }
-            try {
+            return try {
                 ContextCompat.startForegroundService(context, Intent(context, VoiceTurnService::class.java))
+                null
             } catch (_: Exception) {
+                // ForegroundServiceStartNotAllowedException: Android counts the app as in the background.
                 lifecycle.startRefused()
+                VoiceServiceLifecycle.Refusal.NotInFront
             }
         }
 
+        /** The app shows a window: the only state Android 14 starts a microphone-type service from. */
+        private fun inFront(): Boolean {
+            val state = ActivityManager.RunningAppProcessInfo()
+            ActivityManager.getMyMemoryState(state)
+            return state.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE
+        }
+
         /** The turn's phase changed: the notification says so, while the service owns it. */
-        fun update(context: Context, phase: VoicePhase) {
+        fun update(context: Context, phase: VoicePhase?) {
             latest = phase
             if (!lifecycle.postsNotification) return
             try {
@@ -135,7 +158,7 @@ class VoiceTurnService : Service() {
             NotificationManagerCompat.from(context).cancel(NOTIFICATION_ID)
         }
 
-        private fun notification(context: Context, phase: VoicePhase): Notification {
+        private fun notification(context: Context, phase: VoicePhase?): Notification {
             val notice = VoiceTurnNotice.of(phase)
             val open = PendingIntent.getActivity(
                 context, NOTIFICATION_ID,
@@ -189,7 +212,12 @@ class AndroidVoicePlatform(private val context: Context) : VoicePlatform {
     override fun audio(use: com.specwithcode.sync.VoiceAudioUse) = focus.apply(use)
     override val supportsLive: Boolean get() = true
     override fun liveAudio(onStopped: (String) -> Unit): com.specwithcode.sync.LiveAudioDevice = AndroidLiveAudio(context, onStopped)
-    override fun began() = VoiceTurnService.begin(context)
+    override fun began() {
+        beginCapture()
+    }
+
+    /** No turn without its service: the refusal goes back to the turn at once, which ends before it listens. */
+    override fun beginCapture(): VoiceServiceLifecycle.Refusal? = VoiceTurnService.begin(context)
     override fun phase(phase: VoicePhase, spoken: String?) = VoiceTurnService.update(context, phase)
     override fun ended() = VoiceTurnService.end(context)
 }

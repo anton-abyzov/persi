@@ -155,7 +155,7 @@ function ConnectedSkillEvalsPanel({
     };
   }, [saveCommand, draftCommand, startCommand, cancelCommand, environmentId, skillRef]);
 
-  const entries = useProviderEntries(environmentId);
+  const entries = useProviderEntries(environmentId, { status: true });
   // Subscription Claude instances only, with no model billed per token; the server refuses the rest.
   const agents = useMemo(() => evalRunAgents(entries.values()), [entries]);
 

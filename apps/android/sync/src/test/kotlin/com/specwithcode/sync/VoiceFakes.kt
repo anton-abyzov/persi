@@ -1,5 +1,6 @@
 package com.specwithcode.sync
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 
 /** A recognizer that hears scripted phrases. */
@@ -51,10 +52,14 @@ class FakeLink : PersiVoiceLink {
     var answer = VoiceReply(ok = true)
     var closed = 0
 
+    /** When set, [say] waits for it, as words still going out over a slow network do. */
+    var sending: CompletableDeferred<Unit>? = null
+
     override suspend fun open(): VoiceConversation? = chat
 
     override suspend fun say(words: String, utterance: String): VoiceReply {
         said += words to utterance
+        sending?.await()
         return answer
     }
 

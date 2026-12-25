@@ -1,12 +1,18 @@
 import {
+  OrchestrationProjectShell,
   OrchestrationV2ThreadShell,
-  type OrchestrationProjectShell,
+  RepositoryIdentity,
   type OrchestrationV2ShellSnapshot,
   type OrchestrationV2ShellStreamItem,
 } from "@specweave-studio/contracts";
 import * as Schema from "effect/Schema";
 
 const sameThreadShell = Schema.toEquivalence(OrchestrationV2ThreadShell);
+const sameProjectShell = Schema.toEquivalence(OrchestrationProjectShell);
+// Absent (not read yet) and null (no repository) are different answers.
+const sameRepositoryIdentity = Schema.toEquivalence(
+  Schema.UndefinedOr(Schema.NullOr(RepositoryIdentity)),
+);
 
 // Shell deltas arrive several times a second per streaming thread, over lists of
 // thousands. One index scan finds the row, a copy replaces it, and a list that
@@ -91,42 +97,39 @@ export function mergeShellSnapshotProjects(
     return next;
   }
 
-  const isEnrichment = options !== undefined;
-  const resolvedRootSet = isEnrichment ? new Set(options.resolvedRepositoryIdentityRoots) : null;
-
-  if (isEnrichment) {
+  if (options !== undefined) {
+    const resolvedRoots = new Set(options.resolvedRepositoryIdentityRoots);
     const nextById = new Map(next.projects.map((project) => [project.id, project] as const));
-    return {
-      ...previous,
-      projects: previous.projects.map((project) => {
-        const candidate = nextById.get(project.id);
-        if (candidate === undefined || candidate.workspaceRoot !== project.workspaceRoot) {
-          return project;
-        }
-        if (
-          project.workspaceRoot !== null &&
-          resolvedRootSet?.has(project.workspaceRoot) === true
-        ) {
-          return { ...project, repositoryIdentity: candidate.repositoryIdentity };
-        }
-        if (project.repositoryIdentity == null && candidate.repositoryIdentity != null) {
-          return { ...project, repositoryIdentity: candidate.repositoryIdentity };
-        }
+    // Servers repeat this every minute for every root, mostly with the same answer. A
+    // project that says the same keeps its object, and with it the whole snapshot:
+    // otherwise every list on screen renders again to show nothing new.
+    let changed = false;
+    const projects = previous.projects.map((project) => {
+      const candidate = nextById.get(project.id);
+      if (candidate === undefined || candidate.workspaceRoot !== project.workspaceRoot) {
         return project;
-      }),
-    };
+      }
+      const accepted =
+        (project.workspaceRoot !== null && resolvedRoots.has(project.workspaceRoot)) ||
+        (project.repositoryIdentity == null && candidate.repositoryIdentity != null);
+      if (
+        !accepted ||
+        sameRepositoryIdentity(project.repositoryIdentity, candidate.repositoryIdentity)
+      ) {
+        return project;
+      }
+      changed = true;
+      return { ...project, repositoryIdentity: candidate.repositoryIdentity };
+    });
+    return changed ? { ...previous, projects } : previous;
   }
 
   const previousById = new Map(previous.projects.map((project) => [project.id, project] as const));
   return {
     ...next,
-    projects: next.projects.map((project) => {
-      const prior = previousById.get(project.id);
-      if (project.workspaceRoot !== null && resolvedRootSet?.has(project.workspaceRoot) === true) {
-        return project;
-      }
-      return retainRepositoryIdentity(prior, project);
-    }),
+    projects: next.projects.map((project) =>
+      retainRepositoryIdentity(previousById.get(project.id), project),
+    ),
   };
 }
 
@@ -148,6 +151,9 @@ export function applyShellStreamEvent(
       // grouping does not split until a full snapshot refresh arrives.
       const previous = snapshot.projects.find((project) => project.id === event.project.id);
       const project = retainRepositoryIdentity(previous, event.project);
+      if (previous !== undefined && sameProjectShell(previous, project)) {
+        return { ...snapshot, snapshotSequence: event.sequence };
+      }
       return {
         ...snapshot,
         projects: upsertById(snapshot.projects, project),

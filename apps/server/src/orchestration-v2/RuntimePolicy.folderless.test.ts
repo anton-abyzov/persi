@@ -1,13 +1,16 @@
 // @effect-diagnostics nodeBuiltinImport:off -- the test checks a real folder on disk.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
 
 import { assert, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
+  DEFAULT_PROJECT_WORKSPACE_SETTINGS,
   type ModelSelection,
   type OrchestrationV2AppThread,
   ProjectId,
+  ProviderDriverKind,
   ProviderInstanceId,
   ThreadId,
 } from "@specweave-studio/contracts";
@@ -60,12 +63,22 @@ const thread = (now: DateTime.Utc): OrchestrationV2AppThread => {
   };
 };
 
+/** What the project store returns, by project; a project not listed has no folder. */
+const storedProjects = new Map<
+  ProjectId,
+  {
+    readonly workspaceRoot: string;
+    readonly workspaceSettings?: Partial<typeof DEFAULT_PROJECT_WORKSPACE_SETTINGS>;
+  }
+>();
+
 const policyLayer = RuntimePolicy.layerFromProjectStore.pipe(
   Layer.provideMerge(ServerSettings.layerTest()),
   Layer.provide(
     Layer.succeed(ProviderInstanceRegistry.ProviderInstanceRegistry, {
-      getInstance: () =>
+      getInstance: (instanceId) =>
         Effect.succeed({
+          driverKind: ProviderDriverKind.make(instanceId),
           snapshot: { getSnapshot: Effect.succeed({}) },
         } as unknown as ProviderInstance),
       listInstances: Effect.succeed([]),
@@ -76,12 +89,16 @@ const policyLayer = RuntimePolicy.layerFromProjectStore.pipe(
   ),
   Layer.provide(
     Layer.mock(ProjectStore.ProjectStoreV2)({
-      get: () =>
+      get: (id) =>
         Effect.succeed(
           Option.some({
-            projectId,
+            projectId: id,
             title: "No folder",
-            workspaceRoot: null,
+            workspaceRoot: storedProjects.get(id)?.workspaceRoot ?? null,
+            workspaceSettings: {
+              ...DEFAULT_PROJECT_WORKSPACE_SETTINGS,
+              ...storedProjects.get(id)?.workspaceSettings,
+            },
             defaultModelSelection: null,
             defaultThreadEnvMode: null,
             autoPull: false,
@@ -119,6 +136,115 @@ it.layer(
       assert.isTrue(NodeFS.statSync(expected).isDirectory());
       // Only the owner may enter it.
       assert.equal(NodeFS.statSync(expected).mode & 0o077, 0);
+    }),
+  );
+});
+
+it.layer(
+  policyLayer.pipe(
+    Layer.provideMerge(
+      ServerConfig.layerTest(process.cwd(), { prefix: "runtime-policy-missing-folder-" }),
+    ),
+    Layer.provideMerge(NodeServices.layer),
+  ),
+)("RuntimePolicyV2 for a project whose folder is missing", (it) => {
+  /** A folder of this test's own, with a path in it where the project folder would be. */
+  const missingRoot = Effect.map(
+    Effect.acquireRelease(
+      Effect.sync(() =>
+        NodeFS.realpathSync(
+          NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "policy-missing-folder-")),
+        ),
+      ),
+      (dir) => Effect.sync(() => NodeFS.rmSync(dir, { recursive: true, force: true })),
+    ),
+    (dir) => NodePath.join(dir, "studio-host"),
+  );
+  const resolveFor = (
+    id: ProjectId,
+    patch: Partial<OrchestrationV2AppThread> = {},
+    selection: ModelSelection = modelSelection,
+  ) =>
+    Effect.gen(function* () {
+      const policy = yield* RuntimePolicy.RuntimePolicyV2;
+      return yield* policy
+        .resolve({
+          thread: { ...thread(yield* DateTime.now), projectId: id, ...patch },
+          modelSelection: selection,
+        })
+        .pipe(Effect.provideService(TeamRules, teamRulesOf(TEAM_RULES_NONE)));
+    });
+
+  it.effect("runs root and coordinator threads in the app folder until the folder is back", () =>
+    Effect.gen(function* () {
+      const root = yield* missingRoot;
+      const id = ProjectId.make("project-1");
+      const coordinatorThreadId = ThreadId.make("project-coordinator:project-1");
+      storedProjects.set(id, { workspaceRoot: root, workspaceSettings: { coordinatorThreadId } });
+      const { baseDir } = yield* ServerConfig.ServerConfig;
+      const runFolder = managedProjectWorkspace(baseDir, id);
+      const missing = { path: root, reason: "deleted", firstMissing: root, runFolder } as const;
+
+      const rootThread = yield* resolveFor(id);
+      assert.equal(rootThread.cwd, runFolder);
+      assert.deepEqual(rootThread.missingProjectFolder, missing);
+      const coordinator = yield* resolveFor(id, { id: coordinatorThreadId });
+      assert.isTrue(coordinator.isCoordinator);
+      assert.equal(coordinator.cwd, runFolder);
+      assert.deepEqual(coordinator.missingProjectFolder, missing);
+      // A thread with its own worktree does not move.
+      const worktreePath = NodePath.join(NodePath.dirname(root), "worktree");
+      const inWorktree = yield* resolveFor(id, { worktreePath });
+      assert.equal(inWorktree.cwd, worktreePath);
+      assert.isUndefined(inWorktree.missingProjectFolder);
+      assert.isFalse(NodeFS.existsSync(root));
+
+      NodeFS.mkdirSync(root);
+      const back = yield* resolveFor(id);
+      assert.equal(back.cwd, root);
+      assert.isUndefined(back.missingProjectFolder);
+    }),
+  );
+
+  it.effect("keeps a narrow conversation's writes in the app folder, not the missing path", () =>
+    Effect.gen(function* () {
+      const root = yield* missingRoot;
+      const id = ProjectId.make("project-narrow");
+      storedProjects.set(id, {
+        workspaceRoot: root,
+        workspaceSettings: { kind: "personal", narrowConversations: true },
+      });
+      const { baseDir } = yield* ServerConfig.ServerConfig;
+      const runFolder = managedProjectWorkspace(baseDir, id);
+      const resolved = yield* resolveFor(
+        id,
+        {},
+        { instanceId: ProviderInstanceId.make("claudeAgent"), model: "claude-test" },
+      );
+      assert.equal(resolved.cwd, runFolder);
+      assert.deepEqual(resolved.noShell, { writableRoot: runFolder });
+    }),
+  );
+
+  it.effect("never widens a narrow conversation's writes to its bound checkout", () =>
+    Effect.gen(function* () {
+      const root = yield* missingRoot;
+      const checkout = NodePath.join(NodePath.dirname(root), "checkout");
+      NodeFS.mkdirSync(checkout);
+      const id = ProjectId.make("project-narrow-bound");
+      storedProjects.set(id, {
+        workspaceRoot: root,
+        workspaceSettings: { kind: "personal", narrowConversations: true },
+      });
+      const { baseDir } = yield* ServerConfig.ServerConfig;
+      const resolved = yield* resolveFor(
+        id,
+        { worktreePath: checkout },
+        { instanceId: ProviderInstanceId.make("claudeAgent"), model: "claude-test" },
+      );
+      assert.equal(resolved.cwd, checkout);
+      assert.deepEqual(resolved.noShell, { writableRoot: managedProjectWorkspace(baseDir, id) });
+      assert.isFalse(NodeFS.existsSync(root));
     }),
   );
 });

@@ -29,9 +29,8 @@ import {
   useThreadProjection,
   useThreadShell,
   useThreadStatus,
+  useEnvironmentShellLoaded,
 } from "~/state/entities";
-import { useEnvironmentQuery } from "~/state/query";
-import { environmentShell } from "~/state/shell";
 import { threadEnvironment } from "~/state/threads";
 import { useAtomCommand } from "~/state/use-atom-command";
 
@@ -113,7 +112,7 @@ function InstalledPageWindow({ app }: { readonly app: DesktopArtifactApp }) {
     [app.environmentId, app.threadId],
   );
   // Same signals as a thread route: the machine's thread list, then the thread.
-  const shell = useEnvironmentQuery(environmentShell.stateAtom(threadRef.environmentId));
+  const threadListLoaded = useEnvironmentShellLoaded(threadRef.environmentId);
   const threadShell = useThreadShell(threadRef);
   // Mounting the projection subscribes the thread, so a republished page arrives live.
   const thread = useThreadProjection(threadRef);
@@ -174,7 +173,7 @@ function InstalledPageWindow({ app }: { readonly app: DesktopArtifactApp }) {
     routeInstallId: app.installId,
     // History that could not be read to its start is not proof the page is gone.
     environmentUnreachable: unreachable || historyIncomplete,
-    threadListLoaded: shell.data?.snapshot._tag === "Some",
+    threadListLoaded,
     threadListed: threadShell !== null,
     threadDeleted: threadShell?.deletedAt != null,
     threadStatus,

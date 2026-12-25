@@ -115,7 +115,8 @@ public enum ThreadStatusEngine {
   /// 6. Held queue -> stopped
   /// 7. Its own turn running -> working
   /// 8. Stopped with no live child or background work -> stopped
-  /// 9. Delivery receipt: user action, stop hold, unknown, expired or superseded
+  /// 9. Delivery record: user action, stop hold or unknown. An expired or
+  ///    superseded record counts as no record and falls through.
   /// 10. Live dependencies or recorded waits -> waiting
   /// 11. A stalled child or lost background work -> failed
   /// 12. Snoozed or goal paused -> paused
@@ -155,7 +156,7 @@ public enum ThreadStatusEngine {
     switch lifecycle {
     case .stopped?: return .stopped
     case .needsYou?: return .needsYou
-    case .unknown?, .expired?, .superseded?: return .unknown
+    case .unknown?: return .unknown
     default: break
     }
     let hasRecordedWait: Bool = switch lifecycle {

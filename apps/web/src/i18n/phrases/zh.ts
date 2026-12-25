@@ -515,7 +515,7 @@ export const zh: PhraseCatalog = {
     "会话开始后，仍在输入框下方保留分支和工作树控件。",
   "Keep every chat's raw event log (replay detail) this many days. Older activity folds into the chat itself: messages, steps, titles and pull request links stay readable. Chats linked to another machine or still working are never folded. 7 days by default.":
     "每个聊天的原始事件日志（回放细节）保留这么多天。更早的活动会并入聊天本身：消息、步骤、标题和拉取请求链接仍可阅读。关联到其他电脑或仍在运行的聊天不会被并入。默认 7 天。",
-  "Link Persi on the other machine": "在另一台电脑上关联 Persi",
+  "Make the other machine reachable": "让另一台电脑可以被访问",
   "Make a join line there": "在那里生成加入代码",
   "Mark the app folder here when it passes this size, or when a part of it grows by 10 GB or more between checks. The size is checked every six hours. A notice appears only when the disk itself runs low.":
     "当应用文件夹超过此大小，或其中某部分在两次检查之间增长 10 GB 以上时，在这里标记。每六小时检查一次大小。只有磁盘本身空间不足时才会显示通知。",
@@ -1606,8 +1606,8 @@ export const zh: PhraseCatalog = {
     "邀请码包含这台电脑的 Persi 地址，因此你的主电脑可以从任何地方访问它。在这里关联 Connect 后会自动更新。你的主电脑无需登录。",
   "Persi is linked on this machine, so you can make the line now. No sign-in is needed in this window.":
     "Persi 已在这台电脑上关联，现在就可以生成邀请码。无需在此窗口中登录。",
-  "Your main machine can then start work here. The line carries this machine’s Persi address, so link Connect here first. After that, the main machine’s own keys reach this machine; no one needs to stay signed in.":
-    "之后你的主电脑就可以在这里开始工作。邀请码包含这台电脑的 Persi 地址，所以请先在这里关联 Connect。之后，主电脑自己的密钥即可访问这台电脑；无需任何人保持登录。",
+  "Your main machine can then start work here. The line carries this machine’s Persi address, its Tailscale address, or both, so turn on Persi remote access or Tailscale here first. After that, the main machine’s own keys reach this machine; no one needs to stay signed in.":
+    "之后你的主电脑就可以在这里开始工作。邀请码包含这台电脑的 Persi 地址、Tailscale 地址，或两者都有，所以请先在这里开启 Persi 远程访问或 Tailscale。之后，主电脑自己的密钥即可访问这台电脑；无需任何人保持登录。",
   "Search fonts…": "搜索字体…",
   "No fonts found.": "未找到字体。",
   "Hidden account": "隐藏的账户",
@@ -2743,14 +2743,15 @@ export const zh: PhraseCatalog = {
   "Without its window, run this command on that machine instead:":
     "没有它的窗口时，请在那台电脑上运行此命令：",
   "join line command": "加入命令",
-  "It works once, within an hour.": "仅可使用一次，一小时内有效。",
+  "A line with a Persi address works once, within an hour. A Tailscale-only line stays valid longer, so treat it like a password.":
+    "包含 Persi 地址的加入代码仅可使用一次，一小时内有效。仅含 Tailscale 的加入代码有效期更长，请像密码一样对待。",
   "Invitation from the other machine": "来自另一台电脑的邀请",
   "swc-machine-…": "swc-machine-…",
   "Add machine": "添加电脑",
   "Adding a Linux server you rent? Start with the {a}.": "要添加租用的 Linux 服务器？请先阅读{a}。",
   "Linux worker guide": "Linux worker 指南",
-  "Link Persi here first, then make a line to paste on your main machine.":
-    "先在这里关联 Persi，然后生成一行命令粘贴到你的主电脑上。",
+  "Make a line here to paste on your main machine. This machine needs Persi remote access or Tailscale first.":
+    "在这里生成一行命令，粘贴到你的主电脑上。此机器需要先开启 Persi 远程访问或 Tailscale。",
   "Make a join line": "生成加入命令",
   "Turn Auto off": "关闭 Auto",
   "Long audio is transcribed first (speech to text), the transcript is split into chunks that fit the model's context, and the cheaper model works through the chunks. Auto never sends audio to a model that cannot hear it.":
@@ -3479,6 +3480,10 @@ export const zh: PhraseCatalog = {
   "Not set: follows the Claude workflow mode": "未设置：跟随 Claude 工作流模式",
   "Ultrafast mode on": "Ultrafast 模式已开启",
   "Fast mode on": "快速模式已开启",
+  "Fast Mode": "快速模式",
+  "Not available on this model": "此模型不可用",
+  "Anthropic does not offer Fast mode for {model}.": "Anthropic 未为 {model} 提供快速模式。",
+  "To use it, switch to one of: {models}.": "要使用它，请切换到以下模型之一：{models}。",
   "Turning into project...": "正在转为项目...",
   "Now a project": "已成为项目",
   "Turn into project": "转为项目",
@@ -3705,8 +3710,10 @@ export const zh: PhraseCatalog = {
   "{label} is not authenticated on this server. Sign in or configure credentials using the {tool} tool on the server host to enable change request features.":
     "{label} 尚未在此服务器上认证。请在服务器主机上使用 {tool} 工具登录或配置凭据，以启用变更请求功能。",
   "Could not verify {label}. {detail}": "无法验证 {label}。{detail}",
-  "Open Settings > Machines > Persi remote access there, or run this command. Any Connect account works. This machine does not need to be signed in.":
-    "在那台机器上打开 设置 > 机器 > Persi 远程访问，或运行此命令。任何 Connect 账号都可以。此机器无需登录。",
+  "Turn on Persi remote access there under Settings > Machines, or run this command. Any Connect account works, and this machine does not need to be signed in.":
+    "在那台机器上的 设置 > 机器 中开启 Persi 远程访问，或运行此命令。任何 Connect 账号都可以，此机器无需登录。",
+  "Both machines on the same Tailscale network? You can skip this step: the join line uses Tailscale instead.":
+    "两台机器在同一个 Tailscale 网络中？可以跳过这一步：加入代码会改用 Tailscale。",
   "There, choose Join one of your machines under Settings > Machines and enter this machine’s ID:":
     "在那台机器上，于 设置 > 机器 中选择“加入你的一台电脑”，然后输入此机器的 ID：",
   "Picks the model for this project's delegated workers by what the task needs: routine work such as translation, transcripts or a first animation draft can run on a cheaper model, while final code, review and design stay on a strong one. A model named for a thread always wins. Decided by rules, without a model call.":

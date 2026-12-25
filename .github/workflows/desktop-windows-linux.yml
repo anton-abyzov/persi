@@ -159,12 +159,37 @@ jobs:
         if: env.RELEASE_TAG == '' && steps.capture_helper_cache.outputs.cache-hit != 'true'
         run: cargo test --locked --release --manifest-path native/linux-screen-broker/Cargo.toml --target x86_64-unknown-linux-gnu
 
+      # The React Compiler's per-file results from the last run on main
+      # (apps/web/vite/transformCache.ts). Only runs on main save them.
+      - name: Day for the web transform cache
+        if: env.RELEASE_TAG == ''
+        id: transform_day
+        shell: bash
+        run: echo "day=$(date -u +%F)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore compiled web modules
+        if: env.RELEASE_TAG == ''
+        id: transform_cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/web-transform-cache
+          key: web-transform-desktop-${{ runner.os }}-${{ runner.arch }}-${{ steps.transform_day.outputs.day }}
+          restore-keys: web-transform-desktop-${{ runner.os }}-${{ runner.arch }}-
+
       - name: Build AppImage and .deb
         if: env.RELEASE_TAG == ''
         env:
           STUDIO_DESKTOP_REUSE_RESOURCE_MONITOR: ${{ steps.resource_monitor_cache.outputs.cache-hit == 'true' }}
           STUDIO_DESKTOP_REUSE_LINUX_CAPTURE_HELPERS: ${{ steps.capture_helper_cache.outputs.cache-hit == 'true' }}
+          STUDIO_WEB_TRANSFORM_CACHE: ${{ runner.temp }}/web-transform-cache
         run: node scripts/build-desktop-artifact.ts --platform linux --target AppImage --arch x64
+
+      - name: Save compiled web modules
+        if: env.RELEASE_TAG == '' && github.ref == 'refs/heads/main' && steps.transform_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/web-transform-cache
+          key: web-transform-desktop-${{ runner.os }}-${{ runner.arch }}-${{ steps.transform_day.outputs.day }}
 
       # With release_tag, only what the Linux CLI archive needs: the server with
       # the web client (the task the desktop build runs first), the production
@@ -464,9 +489,35 @@ jobs:
           echo "DEVELOPER_DIR=$xcode/Contents/Developer" >> "$GITHUB_ENV"
           DEVELOPER_DIR="$xcode/Contents/Developer" xcodebuild -version
 
+      # The React Compiler's per-file results from the last run on main
+      # (apps/web/vite/transformCache.ts). Only runs on main save them.
+      - name: Day for the web transform cache
+        if: env.RELEASE_TAG == ''
+        id: transform_day
+        shell: bash
+        run: echo "day=$(date -u +%F)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore compiled web modules
+        if: env.RELEASE_TAG == ''
+        id: transform_cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/web-transform-cache
+          key: web-transform-desktop-${{ runner.os }}-${{ runner.arch }}-${{ steps.transform_day.outputs.day }}
+          restore-keys: web-transform-desktop-${{ runner.os }}-${{ runner.arch }}-
+
       - name: Build the unsigned app
         if: env.RELEASE_TAG == ''
+        env:
+          STUDIO_WEB_TRANSFORM_CACHE: ${{ runner.temp }}/web-transform-cache
         run: node scripts/build-desktop-artifact.ts --platform mac --target zip --arch arm64
+
+      - name: Save compiled web modules
+        if: env.RELEASE_TAG == '' && github.ref == 'refs/heads/main' && steps.transform_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/web-transform-cache
+          key: web-transform-desktop-${{ runner.os }}-${{ runner.arch }}-${{ steps.transform_day.outputs.day }}
 
       - name: Download the published zip
         if: env.RELEASE_TAG != ''
@@ -610,11 +661,36 @@ jobs:
       - name: Install desktop dependencies
         run: vp install --filter=@specweave-studio/desktop... --filter=specweave-studio... --filter=@specweave-studio/web... --filter=@specweave-studio/scripts...
 
+      # The React Compiler's per-file results from the last run on main
+      # (apps/web/vite/transformCache.ts). Only runs on main save them.
+      - name: Day for the web transform cache
+        if: env.RELEASE_TAG == ''
+        id: transform_day
+        shell: bash
+        run: echo "day=$(date -u +%F)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore compiled web modules
+        if: env.RELEASE_TAG == ''
+        id: transform_cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/web-transform-cache
+          key: web-transform-desktop-${{ runner.os }}-${{ runner.arch }}-${{ steps.transform_day.outputs.day }}
+          restore-keys: web-transform-desktop-${{ runner.os }}-${{ runner.arch }}-
+
       - name: Build NSIS installer
         if: env.RELEASE_TAG == ''
         env:
           STUDIO_DESKTOP_REUSE_RESOURCE_MONITOR: ${{ steps.resource_monitor_cache.outputs.cache-hit == 'true' }}
+          STUDIO_WEB_TRANSFORM_CACHE: ${{ runner.temp }}/web-transform-cache
         run: node scripts/build-desktop-artifact.ts --platform win --target nsis --arch x64
+
+      - name: Save compiled web modules
+        if: env.RELEASE_TAG == '' && github.ref == 'refs/heads/main' && steps.transform_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/web-transform-cache
+          key: web-transform-desktop-${{ runner.os }}-${{ runner.arch }}-${{ steps.transform_day.outputs.day }}
 
       - name: Download the published installer and CLI archive
         if: env.RELEASE_TAG != ''

@@ -7,11 +7,17 @@ import { requestAccess } from "./requestAccess.ts";
 import { isSpecweaveNeeded } from "./requestSpecweaveSetup.ts";
 import { waitThreads } from "./threadsWait.ts";
 import * as Effect from "effect/Effect";
-import { OrchestratorMcpFailure, type ProjectId, ThreadId } from "@specweave-studio/contracts";
+import {
+  OrchestratorMcpFailure,
+  type OrchestratorMcpThreadListResult,
+  type ProjectId,
+  ThreadId,
+} from "@specweave-studio/contracts";
 import { findSquashedText, squashedTextMessage } from "@specweave-studio/shared/threadReport";
 import * as Option from "effect/Option";
 
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
+import { compactThreadList, MCP_RESULT_MAX_BYTES } from "../../mcpResultBudget.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { untilClientSessionEnds } from "../../untilClientSessionEnds.ts";
 import * as OrchestratorMcpService from "../../OrchestratorMcpService.ts";
@@ -325,12 +331,24 @@ const handlers = {
   studio_thread_list: McpToolAccess.reads((input) =>
     Effect.gen(function* () {
       const workers = yield* RemoteWorkers.RemoteWorkers;
+      const scope = yield* McpInvocationContext.McpInvocationContext;
+      // An agent's list drops what each row repeats and fits the result limit;
+      // the CLI and other machines get the rows whole.
+      const forCaller = (listed: OrchestratorMcpThreadListResult, remote: boolean) =>
+        scope.thread === undefined
+          ? listed
+          : compactThreadList(listed, {
+              cursor: input.cursor ?? 0,
+              servingEnvironmentId: remote ? null : scope.environmentId,
+              maxBytes: MCP_RESULT_MAX_BYTES,
+            });
       const target = yield* workers.resolveMachine(input.machine);
-      if (target.kind === "remote") return yield* listRemote(target.machine, withoutMachine(input));
+      if (target.kind === "remote")
+        return forCaller(yield* listRemote(target.machine, withoutMachine(input)), true);
       if (input.projectId !== undefined) yield* guardProject(input.projectId);
       const listed = yield* listFederatedProjectThreads(input);
       yield* guardProject(listed.projectId);
-      return listed;
+      return forCaller(listed, false);
     }),
   ),
   // Reading a child's finished result also acknowledges its delivery to the

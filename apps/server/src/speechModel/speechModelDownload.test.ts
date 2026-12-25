@@ -8,6 +8,7 @@ import * as NodePath from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
+  PARAKEET_V3_ASSETS,
   SPEECH_MODEL_MANIFEST,
   SpeechModelDownloadError,
   downloadSpeechModel,
@@ -16,15 +17,15 @@ import {
   type SpeechModelAsset,
 } from "./speechModelDownload.ts";
 
-// Only a handle opened for a `.partial` file can be told to fail with ENOSPC.
-const diskFull = vi.hoisted(() => ({ on: false }));
+// Only a handle opened for a `.partial` file can be told to fail, with ENOSPC unless a test says otherwise.
+const diskFull = vi.hoisted(() => ({ on: false, code: "ENOSPC" }));
 vi.mock("node:fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs/promises")>();
   const open: typeof actual.open = async (...args) => {
     const handle = await actual.open(...args);
     if (diskFull.on && String(args[0]).endsWith(".partial")) {
       handle.write = (async () => {
-        throw Object.assign(new Error("no space left on device"), { code: "ENOSPC" });
+        throw Object.assign(new Error("write failed"), { code: diskFull.code });
       }) as never;
     }
     return handle;
@@ -105,6 +106,7 @@ beforeEach(async () => {
   root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "speech-model-"));
   directory = NodePath.join(root, "voice", "model");
   diskFull.on = false;
+  diskFull.code = "ENOSPC";
 });
 afterEach(async () => {
   vi.useRealTimers();
@@ -144,7 +146,7 @@ describe("downloadSpeechModel", () => {
     expect(progress.at(-1)).toBe(ENCODER.byteLength + TOKENS.byteLength);
   });
 
-  it("takes a file from main only when the pinned revision is gone", async () => {
+  it("takes a file from the next source when the first does not have it", async () => {
     const { fetch, seen } = host({
       ...pinned("encoder.onnx", ENCODER),
       "https://models.test/main/tokens.txt": TOKENS,
@@ -165,6 +167,150 @@ describe("downloadSpeechModel", () => {
     );
     expect(error.code).toBe("not_published");
     expect(error.message).not.toMatch(/connection/i);
+  });
+
+  it("asks our copy first, then the pinned revision, for every Parakeet file", () => {
+    for (const { file, urls } of PARAKEET_V3_ASSETS) {
+      expect(urls).toEqual([
+        `https://github.com/anton-abyzov/persi-models/releases/download/parakeet-tdt-0.6b-v3-int8/${file}`,
+        `https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/resolve/47ae16ffe8296c615b38407145d645adf5f9e8c0/${file}`,
+      ]);
+    }
+  });
+
+  /** The first source does `first`; the second serves Range as usual. */
+  const twoSources = (first: () => Promise<Response>) => {
+    const second = host({ "https://models.test/main/encoder.onnx": ENCODER });
+    const fetch = (async (input: string | URL | Request, init?: RequestInit) =>
+      String(input).includes("/pinned/")
+        ? await first()
+        : await second.fetch(input, init)) as unknown as typeof globalThis.fetch;
+    return { fetch, second };
+  };
+
+  it("takes the next source when the first refuses, fails or cannot be reached", async () => {
+    for (const first of [
+      async () => new Response("", { status: 401 }),
+      async () => new Response("", { status: 403 }),
+      async () => new Response("", { status: 451 }),
+      async () => new Response("", { status: 429 }),
+      async () => new Response("", { status: 503 }),
+      async () => {
+        throw new TypeError("fetch failed");
+      },
+    ]) {
+      const { fetch, second } = twoSources(first);
+      await downloadSpeechModel({ directory, assets: [ASSETS[0]!], fetch, freeBytes: plenty });
+      expect(second.seen).toHaveLength(1);
+      expect(await isSpeechModelReady(directory, [ASSETS[0]!])).toBe(true);
+      await NodeFSP.rm(directory, { recursive: true });
+    }
+  });
+
+  it("continues on the next source from where a dropped connection stopped", async () => {
+    let sent = 0;
+    const { fetch, second } = twoSources(
+      async () =>
+        new Response(
+          new ReadableStream<Uint8Array>({
+            pull(controller) {
+              if (sent === 3) return controller.error(new TypeError("terminated"));
+              controller.enqueue(ENCODER.subarray(sent * CHUNK, (sent + 1) * CHUNK));
+              sent += 1;
+            },
+          }),
+        ),
+    );
+    await downloadSpeechModel({ directory, assets: [ASSETS[0]!], fetch, freeBytes: plenty });
+    expect(second.seen.map((request) => request.range)).toEqual([`bytes=${3 * CHUNK}-`]);
+    expect(await NodeFSP.readFile(NodePath.join(directory, "encoder.onnx"))).toEqual(ENCODER);
+  });
+
+  it("continues on the next source when the first stops sending", async () => {
+    const { fetch, second } = twoSources(
+      async () =>
+        new Response(
+          new ReadableStream<Uint8Array>({
+            start(controller) {
+              controller.enqueue(ENCODER.subarray(0, CHUNK));
+            },
+          }),
+        ),
+    );
+    await downloadSpeechModel({
+      directory,
+      assets: [ASSETS[0]!],
+      fetch,
+      freeBytes: plenty,
+      stallMs: 50,
+    });
+    expect(second.seen.map((request) => request.range)).toEqual([`bytes=${CHUNK}-`]);
+    expect(await NodeFSP.readFile(NodePath.join(directory, "encoder.onnx"))).toEqual(ENCODER);
+  });
+
+  it("continues on the next source when the first ends early without an error", async () => {
+    const { fetch, second } = twoSources(async () => new Response(ENCODER.subarray(0, CHUNK)));
+    await downloadSpeechModel({ directory, assets: [ASSETS[0]!], fetch, freeBytes: plenty });
+    expect(second.seen.map((request) => request.range)).toEqual([`bytes=${CHUNK}-`]);
+    expect(await isSpeechModelReady(directory, [ASSETS[0]!])).toBe(true);
+  });
+
+  it("never asks the next source after wrong bytes or a full disk", async () => {
+    const wrong = Buffer.from(ENCODER);
+    wrong[10] = (wrong[10]! + 1) % 256;
+    const changed = twoSources(async () => new Response(chunked(wrong)));
+    const options = { directory, assets: [ASSETS[0]!], freeBytes: plenty };
+    expect((await failure(downloadSpeechModel({ ...options, fetch: changed.fetch }))).code).toBe(
+      "changed",
+    );
+    expect(changed.second.seen).toEqual([]);
+    diskFull.on = true;
+    const full = twoSources(async () => new Response(chunked(ENCODER)));
+    expect((await failure(downloadSpeechModel({ ...options, fetch: full.fetch }))).code).toBe(
+      "disk_full",
+    );
+    expect(full.second.seen).toEqual([]);
+  });
+
+  it("reports a file it cannot write, without asking another source for it", async () => {
+    const options = { directory, assets: [ASSETS[0]!], freeBytes: plenty };
+    diskFull.on = true;
+    diskFull.code = "EIO";
+    const first = twoSources(async () => new Response(chunked(ENCODER)));
+    expect((await failure(downloadSpeechModel({ ...options, fetch: first.fetch }))).code).toBe(
+      "failed",
+    );
+    expect(first.second.seen).toEqual([]);
+    // The first source's own error does not hide the disk's.
+    const second = twoSources(async () => new Response("", { status: 503 }));
+    expect((await failure(downloadSpeechModel({ ...options, fetch: second.fetch }))).code).toBe(
+      "failed",
+    );
+  });
+
+  it("reports the most useful error when every source fails", async () => {
+    const answers = (first: number | null, second: number | null) =>
+      (async (input: string | URL | Request) => {
+        const status = String(input).includes("/pinned/") ? first : second;
+        if (status === null) throw new TypeError("fetch failed");
+        return new Response("", { status });
+      }) as unknown as typeof globalThis.fetch;
+    for (const [first, second, code, status] of [
+      [404, 503, "http", 503],
+      [403, null, "http", 403],
+      [404, null, "offline", null],
+      [null, 404, "offline", null],
+    ] as const) {
+      const error = await failure(
+        downloadSpeechModel({
+          directory,
+          assets: [ASSETS[0]!],
+          fetch: answers(first, second),
+          freeBytes: plenty,
+        }),
+      );
+      expect([error.code, error.status], `${first} ${second}`).toEqual([code, status]);
+    }
   });
 
   it("discards a file whose bytes do not match the pinned hash", async () => {
@@ -191,7 +337,7 @@ describe("downloadSpeechModel", () => {
       )) as unknown as typeof globalThis.fetch;
     const run = downloadSpeechModel({
       directory,
-      assets: [ASSETS[0]!],
+      assets: [{ ...ASSETS[0]!, urls: ASSETS[0]!.urls.slice(0, 1) }],
       fetch,
       freeBytes: plenty,
       stallMs: 5_000,

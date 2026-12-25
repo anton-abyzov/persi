@@ -25,6 +25,7 @@
 import {
   OrchestrationV2AppThreadJson,
   type OrchestrationV2ThreadShell,
+  type OrchestrationV2ThreadShellSnapshot,
   type ProjectId,
   type ServerSettings,
   type StorageCleanupPlanItem,
@@ -216,24 +217,31 @@ export const makeWorktreeCleanupSweep = Effect.fn("WorktreeCleanupSweep.make")(f
   const realOrNull = (value: string) =>
     fs.realPath(value).pipe(Effect.orElseSucceed((): string | null => null));
 
-  const readThreads = Effect.fn("WorktreeCleanupSweep.readThreads")(function* () {
-    const active = yield* projections.getShellSnapshot();
-    const archived = yield* projections.getShellSnapshot({ location: "archive" });
+  /**
+   * The sweeps' shared snapshot brought up to date, or undefined when it may miss a change. A
+   * refresh can join a read that began before the change this pass was started for, so a snapshot
+   * older than the newest chat event is not used.
+   */
+  const upToDateSnapshot = Effect.gen(function* () {
+    const newest = yield* sql<{ readonly sequence: number | null }>`
+      SELECT MAX(sequence) AS sequence FROM orchestration_events
+      WHERE application_event_version = 2 AND aggregate_kind = 'thread'
+    `;
+    const snapshot = yield* projections.getShellSnapshot({ maxAgeMs: 0 });
+    return snapshot.snapshotSequence >= (newest[0]?.sequence ?? 0) ? snapshot : undefined;
+  }).pipe(Effect.orElseSucceed(() => undefined));
+
+  /** Every chat and project folder, read exactly unless the caller has a snapshot it may use. */
+  const readThreads = Effect.fn("WorktreeCleanupSweep.readThreads")(function* (
+    shared?: OrchestrationV2ThreadShellSnapshot,
+  ) {
+    // Without a location one read holds every chat, the archived ones under `archivedThreads`.
+    const snapshot = shared ?? (yield* projections.getShellSnapshot());
     // A project with no folder holds no worktree and guards no folder, so it is left out.
     const projects = (yield* projectStore.listShells()).flatMap((project) =>
       project.workspaceRoot === null ? [] : [{ ...project, workspaceRoot: project.workspaceRoot }],
     );
-    // A snapshot lists archived chats under `archivedThreads`, whichever
-    // location was asked for; every list is read so none is missed.
-    const byId = new Map<string, OrchestrationV2ThreadShell>();
-    for (const thread of [
-      ...active.threads,
-      ...active.archivedThreads,
-      ...archived.threads,
-      ...archived.archivedThreads,
-    ])
-      byId.set(thread.id, thread);
-    return { projects, threads: [...byId.values()] };
+    return { projects, threads: [...snapshot.threads, ...snapshot.archivedThreads] };
   });
 
   /** Chats grouped by the real path of their folder, sorted by path. */
@@ -965,7 +973,8 @@ export const makeWorktreeCleanupSweep = Effect.fn("WorktreeCleanupSweep.make")(f
     }
     // Unreadable ownership skips the whole pass: never remove on a guess.
     const read = yield* Effect.all({
-      snapshot: readThreads(),
+      // This read only finds folders. Each removal and prune reads every chat again, exactly.
+      snapshot: mode === "apply" ? Effect.flatMap(upToDateSnapshot, readThreads) : readThreads(),
       bindings: readBindings,
     }).pipe(Effect.option);
     if (Option.isNone(read)) return empty;

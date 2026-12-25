@@ -9,6 +9,7 @@ import type {
   ProjectId,
   ThreadId,
 } from "@specweave-studio/contracts";
+import { HostIds } from "./threadRows";
 import { projectThreads } from "./projectWorkspaceModel";
 import { isOrchestratorThreadId } from "./projectCoordinatorThreads";
 import { modelLabel, shortMachineName, type ProviderNameSource } from "./shellModel";
@@ -329,20 +330,22 @@ export function logicalProjectThreads(
     return scopes.flatMap((scope) =>
       projectThreads(threads, scope.environmentId, scope.projectId, scope.coordinatorThreadId),
     );
-  const refs = new Set(scopes.map((scope) => `${scope.environmentId}:${scope.projectId}`));
-  const coordinators = new Set(
-    scopes.flatMap((scope) => (scope.coordinatorThreadId ? [scope.coordinatorThreadId] : [])),
-  );
+  const refs = new HostIds();
+  const ownCoordinators = new HostIds();
+  const coordinators = new Set<string>();
+  for (const scope of scopes) {
+    refs.add(scope.environmentId, scope.projectId);
+    if (!scope.coordinatorThreadId) continue;
+    ownCoordinators.add(scope.environmentId, scope.coordinatorThreadId);
+    coordinators.add(scope.coordinatorThreadId);
+  }
   return threads.filter(
     (thread) =>
       thread.deletedAt === null &&
-      refs.has(`${thread.environmentId}:${thread.projectId}`) &&
+      refs.has(thread.environmentId, thread.projectId) &&
       !isOrchestratorThreadId(thread.id) &&
       !isNestedSubagentThread(thread, coordinators) &&
-      !scopes.some(
-        (scope) =>
-          scope.environmentId === thread.environmentId && scope.coordinatorThreadId === thread.id,
-      ),
+      !ownCoordinators.has(thread.environmentId, thread.id),
   );
 }
 

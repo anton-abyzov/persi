@@ -265,3 +265,15 @@ object SpokenLanguage {
         return latinOwn
     }
 }
+
+/**
+ * The "Ask a question" shortcut, the Android side of the iPhone's `AskPersiQuestionIntent`: one
+ * typed question to Persi, answered aloud like any other.
+ */
+object AskQuestion {
+    /** The prompt, the iPhone intent's `requestValueDialog`. */
+    const val PROMPT = "What would you like to ask Persi?"
+
+    /** The words Persi is asked: trimmed and spelled as the app spells its names; null when empty, so the prompt asks again. */
+    fun words(typed: String): String? = typed.trim().takeIf { it.isNotEmpty() }?.let { HeardText.corrected(it) }
+}

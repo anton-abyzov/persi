@@ -43,19 +43,20 @@ export function handoffNoticeOf(thread: NoticeThread): HandoffNotice | null {
  * appears after that, such as a continuation arriving with its note, is new.
  */
 export function observeHandoffNotices<T extends NoticeThread>(
-  seen: ReadonlyMap<ThreadId, string | null> | null,
+  seen: ReadonlyMap<ThreadId, string> | null,
   threads: ReadonlyArray<T>,
 ): {
   readonly notices: ReadonlyArray<{ readonly thread: T; readonly notice: HandoffNotice }>;
-  readonly seen: ReadonlyMap<ThreadId, string | null>;
+  /** The notice of each thread that has one. */
+  readonly seen: ReadonlyMap<ThreadId, string>;
 } {
-  const next = new Map<ThreadId, string | null>();
+  const next = new Map<ThreadId, string>();
   const notices: Array<{ thread: T; notice: HandoffNotice }> = [];
   for (const thread of threads) {
     const notice = handoffNoticeOf(thread);
-    next.set(thread.id, notice?.identity ?? null);
-    if (seen !== null && notice !== null && seen.get(thread.id) !== notice.identity)
-      notices.push({ thread, notice });
+    if (notice === null) continue;
+    next.set(thread.id, notice.identity);
+    if (seen !== null && seen.get(thread.id) !== notice.identity) notices.push({ thread, notice });
   }
   return { notices, seen: next };
 }

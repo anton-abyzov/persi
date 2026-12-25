@@ -530,7 +530,7 @@ export const fr: PhraseCatalog = {
     "Garder les contrôles de branche et de worktree sous la zone de saisie après le début d’un fil.",
   "Keep every chat's raw event log (replay detail) this many days. Older activity folds into the chat itself: messages, steps, titles and pull request links stay readable. Chats linked to another machine or still working are never folded. 7 days by default.":
     "Conserver le journal brut des événements de chaque discussion (détails de relecture) pendant ce nombre de jours. L’activité plus ancienne est intégrée à la discussion elle-même : messages, étapes, titres et liens de pull requests restent lisibles. Les discussions liées à une autre machine ou encore en cours ne sont jamais intégrées. 7 jours par défaut.",
-  "Link Persi on the other machine": "Associez Persi sur l’autre machine",
+  "Make the other machine reachable": "Rendez l’autre machine joignable",
   "Make a join line there": "Générez-y une ligne de connexion",
   "Mark the app folder here when it passes this size, or when a part of it grows by 10 GB or more between checks. The size is checked every six hours. A notice appears only when the disk itself runs low.":
     "Signaler ici le dossier de l’app quand il dépasse cette taille, ou quand une partie grossit de 10 Go ou plus entre deux vérifications. La taille est vérifiée toutes les six heures. Une notification n’apparaît que si le disque lui-même manque d’espace.",
@@ -1673,8 +1673,8 @@ export const fr: PhraseCatalog = {
     "La ligne contient l'adresse Persi de cette machine, pour que votre machine principale puisse la joindre de n'importe où. Elle se met à jour toute seule dès que Connect est lié ici. Votre machine principale n'a pas besoin d'être connectée.",
   "Persi is linked on this machine, so you can make the line now. No sign-in is needed in this window.":
     "Persi est lié sur cette machine, vous pouvez donc créer la ligne maintenant. Aucune connexion n'est nécessaire dans cette fenêtre.",
-  "Your main machine can then start work here. The line carries this machine’s Persi address, so link Connect here first. After that, the main machine’s own keys reach this machine; no one needs to stay signed in.":
-    "Votre machine principale pourra ensuite lancer du travail ici. La ligne contient l'adresse Persi de cette machine, alors liez d'abord Connect ici. Ensuite, les propres clés de la machine principale atteignent cette machine ; personne n'a besoin de rester connecté.",
+  "Your main machine can then start work here. The line carries this machine’s Persi address, its Tailscale address, or both, so turn on Persi remote access or Tailscale here first. After that, the main machine’s own keys reach this machine; no one needs to stay signed in.":
+    "Votre machine principale pourra ensuite lancer du travail ici. La ligne contient l’adresse Persi de cette machine, son adresse Tailscale ou les deux, alors activez d’abord ici l’Accès à distance de Persi ou Tailscale. Ensuite, les propres clés de la machine principale atteignent cette machine ; personne n’a besoin de rester connecté.",
   "Search fonts…": "Rechercher des polices…",
   "No fonts found.": "Aucune police trouvée.",
   "Hidden account": "Compte masqué",
@@ -2866,15 +2866,16 @@ export const fr: PhraseCatalog = {
   "Without its window, run this command on that machine instead:":
     "Sans sa fenêtre, exécutez plutôt cette commande sur cette machine :",
   "join line command": "commande de ligne d’adhésion",
-  "It works once, within an hour.": "Fonctionne une fois, dans l’heure.",
+  "A line with a Persi address works once, within an hour. A Tailscale-only line stays valid longer, so treat it like a password.":
+    "Une ligne avec une adresse Persi fonctionne une fois, dans l’heure. Une ligne Tailscale seule reste valable plus longtemps : traitez-la comme un mot de passe.",
   "Invitation from the other machine": "Invitation de l’autre machine",
   "swc-machine-…": "swc-machine-…",
   "Add machine": "Ajouter la machine",
   "Adding a Linux server you rent? Start with the {a}.":
     "Vous ajoutez un serveur Linux loué ? Commencez par le {a}.",
   "Linux worker guide": "guide des workers Linux",
-  "Link Persi here first, then make a line to paste on your main machine.":
-    "Liez d’abord Persi ici, puis créez une ligne à coller sur votre machine principale.",
+  "Make a line here to paste on your main machine. This machine needs Persi remote access or Tailscale first.":
+    "Créez ici une ligne à coller sur votre machine principale. Cette machine a d’abord besoin de l’Accès à distance de Persi ou de Tailscale.",
   "Make a join line": "Créer une ligne d’adhésion",
   "Turn Auto off": "Désactiver Auto",
   "Long audio is transcribed first (speech to text), the transcript is split into chunks that fit the model's context, and the cheaper model works through the chunks. Auto never sends audio to a model that cannot hear it.":
@@ -3631,6 +3632,10 @@ export const fr: PhraseCatalog = {
   "Not set: follows the Claude workflow mode": "Non défini : suit le mode de travail Claude",
   "Ultrafast mode on": "Mode Ultrafast activé",
   "Fast mode on": "Mode rapide activé",
+  "Fast Mode": "Mode rapide",
+  "Not available on this model": "Indisponible sur ce modèle",
+  "Anthropic does not offer Fast mode for {model}.": "Anthropic ne propose pas le mode rapide pour {model}.",
+  "To use it, switch to one of: {models}.": "Pour l'utiliser, passez à l'un de ces modèles : {models}.",
   "Turning into project...": "Transformation en projet...",
   "Now a project": "C’est maintenant un projet",
   "Turn into project": "Transformer en projet",
@@ -3868,8 +3873,10 @@ export const fr: PhraseCatalog = {
   "{label} is not authenticated on this server. Sign in or configure credentials using the {tool} tool on the server host to enable change request features.":
     "{label} n’est pas authentifié sur ce serveur. Connectez-vous ou configurez des identifiants avec l’outil {tool} sur l’hôte du serveur pour activer les fonctions de demandes de modification.",
   "Could not verify {label}. {detail}": "Impossible de vérifier {label}. {detail}",
-  "Open Settings > Machines > Persi remote access there, or run this command. Any Connect account works. This machine does not need to be signed in.":
-    "Là-bas, ouvrez Réglages > Machines > Accès à distance de Persi, ou exécutez cette commande. N’importe quel compte Connect convient. Cette machine n’a pas besoin d’être connectée.",
+  "Turn on Persi remote access there under Settings > Machines, or run this command. Any Connect account works, and this machine does not need to be signed in.":
+    "Là-bas, activez l’Accès à distance de Persi dans Réglages > Machines, ou exécutez cette commande. N’importe quel compte Connect convient, et cette machine n’a pas besoin d’être connectée.",
+  "Both machines on the same Tailscale network? You can skip this step: the join line uses Tailscale instead.":
+    "Les deux machines sont sur le même réseau Tailscale ? Vous pouvez passer cette étape : la ligne de connexion utilise alors Tailscale.",
   "There, choose Join one of your machines under Settings > Machines and enter this machine’s ID:":
     "Là-bas, choisissez Rejoignez l’une de vos machines dans Réglages > Machines et saisissez l’ID de cette machine :",
   "Picks the model for this project's delegated workers by what the task needs: routine work such as translation, transcripts or a first animation draft can run on a cheaper model, while final code, review and design stay on a strong one. A model named for a thread always wins. Decided by rules, without a model call.":

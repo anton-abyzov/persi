@@ -380,14 +380,20 @@ describe("ThreadListV2Row canonical status and detail rendering", () => {
     expect(liveHtml).toContain("Approve cutover");
     expect(liveHtml).toContain("owner");
     expect(liveHtml).toContain("Approval");
-    expect(liveHtml).not.toContain("Delivery evidence expired");
+    expect(liveHtml).not.toContain("has expired");
 
     vi.setSystemTime(expiryMs);
     const expiredEntry = buildEntry(expiryMs);
     expect(threadListV2ListItemsAreEqual(liveEntry, expiredEntry)).toBe(false);
     const expiredHtml = renderListItem(expiredEntry);
-    expect(expiredHtml).toContain("Unknown");
-    expect(expiredHtml).toContain("Recorded by coordinator. Delivery evidence expired.");
+    // An expired delivery record counts as no record: the row shows its real
+    // state (a finished run, no status word) with the record note as detail.
+    expect(expiredEntry.status).toBe("ready");
+    expect(expiredHtml).not.toContain("Unknown");
+    expect(expiredHtml).not.toContain("Input");
+    expect(expiredHtml).toContain(
+      "Delivery record by coordinator has expired. It no longer applies.",
+    );
     expect(expiredHtml).not.toContain("Approve cutover");
   });
 

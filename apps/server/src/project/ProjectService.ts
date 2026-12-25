@@ -10,7 +10,10 @@ import {
   type LogicalProject,
   type ProjectCoordinatorBinding,
 } from "@specweave-studio/contracts";
-import type { ProjectOwnershipUpdate } from "../orchestration-v2/ProjectCommands.ts";
+import type {
+  CheckoutTrustMove,
+  ProjectOwnershipUpdate,
+} from "../orchestration-v2/ProjectCommands.ts";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import { replacesProjectModelOverride } from "./ProjectDelegation.ts";
@@ -118,6 +121,10 @@ export interface ProjectCreateInput extends ProjectCreatePayload {
   readonly initialWorkerModelSelection?: ModelSelection | null;
   /** Internal: set by the server for temporary agent sessions, never by a client payload. */
   readonly temporarySessionId?: string;
+  /** Internal: Persi cloned the folder from a URL, so it starts untrusted. */
+  readonly untrustedCheckout?: boolean;
+  /** Internal: an agent, token or the CLI registered it; see `checkoutTrustUndecided`. */
+  readonly checkoutTrustUndecided?: boolean;
   /** Internal: the sample the project is made as, with its guide's first facts (1398). */
   readonly sample?: { readonly kind: string; readonly firstFeatureGuide: FirstFeatureGuide };
   readonly commandId: CommandId;
@@ -162,6 +169,8 @@ export interface ProjectUpdateInput extends Omit<ProjectUpdatePayload, "workspac
    * unchanged. Ignored when the update also changes the approved folders.
    */
   readonly threadsStayingInPlace?: ReadonlyMap<string, string | null>;
+  /** Internal: who moved the folder, for checkout trust (`CheckoutTrustMove`). */
+  readonly checkoutTrustMove?: CheckoutTrustMove;
   readonly commandId: CommandId;
   readonly projectId: ProjectId;
 }
@@ -791,6 +800,10 @@ export const make = Effect.gen(function* () {
           ? {}
           : { temporarySessionId: input.temporarySessionId }),
         ...createdOrigin(input),
+        ...(input.untrustedCheckout === true ? { untrustedCheckout: true } : {}),
+        ...(input.untrustedCheckout !== true && input.checkoutTrustUndecided === true
+          ? { checkoutTrustUndecided: true }
+          : {}),
         ...(input.sample === undefined
           ? {}
           : { sample: input.sample.kind, firstFeatureGuide: input.sample.firstFeatureGuide }),
@@ -1013,6 +1026,9 @@ export const make = Effect.gen(function* () {
           ? {}
           : { firstFeatureGuideMark: input.firstFeatureGuideMark }),
         ...(input.assistantReach === undefined ? {} : { assistantReach: input.assistantReach }),
+        ...(input.checkoutTrustMove === undefined
+          ? {}
+          : { checkoutTrustMove: input.checkoutTrustMove }),
         ...(input.title === undefined ? {} : { title: input.title }),
         ...(workspaceRoot === previousRoot ? {} : { workspaceRoot }),
         ...(input.defaultModelSelection === undefined

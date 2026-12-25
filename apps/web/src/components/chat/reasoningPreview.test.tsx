@@ -1,25 +1,9 @@
-import { createElement, type ComponentProps } from "react";
-import { renderToStaticMarkup } from "react-dom/server";
-import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
-
-const parsed = vi.hoisted(() => ({ lengths: [] as number[] }));
-
-vi.mock("react-markdown", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("react-markdown")>();
-  const Markdown = actual.default;
-  return {
-    ...actual,
-    default: (props: ComponentProps<typeof Markdown>) => {
-      parsed.lengths.push(typeof props.children === "string" ? props.children.length : 0);
-      return createElement(Markdown, props);
-    },
-  };
-});
+import { describe, expect, it } from "vite-plus/test";
 
 import {
   REASONING_PREVIEW_SOURCE_MAX_LENGTH,
-  ReasoningPreviewMarkdown,
   reasoningPreviewSource,
+  reasoningPreviewText,
 } from "./reasoningPreview";
 
 function longReasoning(length: number): string {
@@ -36,20 +20,18 @@ function longReasoning(length: number): string {
 }
 
 describe("collapsed reasoning preview", () => {
-  beforeEach(() => {
-    parsed.lengths = [];
-  });
-
-  it("hands the parser a bounded prefix of a 200,000-character block", () => {
+  it("reads one line from a bounded prefix of a 200,000-character block", () => {
     const text = longReasoning(200_000);
     expect(text).toHaveLength(200_000);
-    const html = renderToStaticMarkup(
-      createElement(ReasoningPreviewMarkdown, { text, fallback: "Thought" }),
+    expect(reasoningPreviewText(text, "Thought")).toMatch(
+      /^Step 0\. I should check the session store first, then read apps\/server\/src\/index\.ts and/,
     );
-    expect(parsed.lengths).toHaveLength(1);
-    expect(parsed.lengths[0]).toBeGreaterThan(0);
-    expect(parsed.lengths[0]).toBeLessThanOrEqual(REASONING_PREVIEW_SOURCE_MAX_LENGTH);
-    expect(html.startsWith("Step 0. I should check the session store first")).toBe(true);
+    // The definition at the very end would turn the reference into a link, had it been read.
+    const reference = `See [the store][ref]. ${text}\n\n[ref]: https://example.com`;
+    expect(reasoningPreviewText(reference, "Thought")).toMatch(
+      /^See \[the store\]\[ref\]\. Step 0\./,
+    );
+    expect(reasoningPreviewText("\n<!-- nothing to show -->\n", "Thought")).toBe("Thought");
   });
 
   it("cuts at a paragraph break, else at whitespace, never inside a surrogate pair", () => {

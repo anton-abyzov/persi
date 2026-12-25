@@ -38,6 +38,32 @@ export interface ThreadLocationInput {
   readonly formatTime?: (iso: string) => string;
 }
 
+/** What `threadLocation` needs to know beyond the thread itself. */
+export type ThreadLocationNaming = Omit<ThreadLocationInput, "summary" | "servingEnvironmentId">;
+
+/**
+ * Reads each thread's location once for as long as the names and the machines'
+ * reach stay the same. A shell is replaced when its thread changes, never edited.
+ */
+export function threadLocations(naming: ThreadLocationNaming) {
+  const known = new WeakMap<object, ThreadLocation>();
+  return (thread: {
+    readonly source?: ThreadExecutionSummary | null | undefined;
+    readonly environmentId: string;
+  }): ThreadLocation => {
+    let location = known.get(thread);
+    if (location === undefined) {
+      location = threadLocation({
+        ...naming,
+        summary: thread.source,
+        servingEnvironmentId: thread.environmentId,
+      });
+      known.set(thread, location);
+    }
+    return location;
+  };
+}
+
 const clockTime = (iso: string) =>
   new Date(iso).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
 

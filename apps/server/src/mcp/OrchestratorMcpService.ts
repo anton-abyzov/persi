@@ -44,6 +44,10 @@ import {
   largestThatFits,
   MCP_RESULT_MAX_BYTES,
   newestItemsThatFit,
+  pageThatFits,
+  holdsPromptPreview,
+  withoutRepeatedSummary,
+  withPromptPreview,
   serializedBytes,
 } from "./mcpResultBudget.ts";
 import { assertPersonalChatBoundary, PERSONAL_CHAT_PUSH_REFUSAL } from "./personalChatBoundary.ts";
@@ -2712,11 +2716,14 @@ const make = Effect.gen(function* () {
         latestTerminalRunId: terminalRun?.id ?? null,
         latestTerminalStatus:
           terminalStatus !== null && isTerminalTaskStatus(terminalStatus) ? terminalStatus : null,
-        latestTerminalSummary: canExposeTaskRunResult(terminalRun)
-          ? terminalRun.id === childRun?.id
-            ? derivedResult
-            : subagentResultForRun(childProjection, terminalRun).text
-          : null,
+        latestTerminalSummary: withoutRepeatedSummary(
+          derivedResult,
+          canExposeTaskRunResult(terminalRun)
+            ? terminalRun.id === childRun?.id
+              ? derivedResult
+              : subagentResultForRun(childProjection, terminalRun).text
+            : null,
+        ),
         latestTerminalResultContextTransferId: resultTransferForRun(terminalRun)?.id ?? null,
         ...(openQuestions.length > 0 ? { openQuestions } : {}),
         waitTimedOut,
@@ -3425,7 +3432,10 @@ const make = Effect.gen(function* () {
     listScheduledTasks: (scope, input) =>
       Effect.gen(function* () {
         const { parent, limits } = yield* loadCaller(scope);
-        const projectId = input.projectId ?? parent?.thread.projectId;
+        // One task by id is found in whichever project the caller may see it in.
+        const projectId =
+          input.projectId ??
+          (input.scheduledTaskId === undefined ? parent?.thread.projectId : undefined);
         // Another machine's work lists only routines in projects its grant covers.
         const work = yield* workGrantOf({ scope, caller: parent?.thread });
         const { tasks } = yield* scheduledTasks
@@ -3436,7 +3446,11 @@ const make = Effect.gen(function* () {
             ),
           );
         const listed = yield* Effect.filter(
-          tasks.filter((task) => projectId === undefined || task.projectId === projectId),
+          tasks.filter(
+            (task) =>
+              (projectId === undefined || task.projectId === projectId) &&
+              (input.scheduledTaskId === undefined || task.id === input.scheduledTaskId),
+          ),
           (task) =>
             projectReachable(work, task.projectId).pipe(
               Effect.provideService(ProjectService.ProjectService, projects),
@@ -3464,16 +3478,30 @@ const make = Effect.gen(function* () {
                       Effect.orElseSucceed(() => false),
                     ),
               );
-        return {
-          tasks: yield* Effect.forEach(visible, (task) =>
-            summarizeScheduledTask(
-              scope,
-              // A legacy grant (the owner's own machines) keeps webhook URLs as before.
-              { parent, limits, underGrant: work !== undefined && work.grant.legacy !== true },
-              task,
-            ),
+        const summarized = yield* Effect.forEach(visible, (task) =>
+          summarizeScheduledTask(
+            scope,
+            // A legacy grant (the owner's own machines) keeps webhook URLs as before.
+            { parent, limits, underGrant: work !== undefined && work.grant.legacy !== true },
+            task,
           ),
-        };
+        );
+        // An agent's list is a lookup: long prompts are previews and the page fits
+        // the result limit. Other callers (the CLI, another machine copying
+        // routines) get everything unless they page.
+        const forAgent = scope.thread !== undefined;
+        const listedTasks =
+          forAgent && input.fullPrompts !== true && input.scheduledTaskId === undefined
+            ? summarized.map((task) => withPromptPreview(task))
+            : summarized;
+        if (!forAgent && input.cursor === undefined && input.limit === undefined)
+          return { tasks: listedTasks };
+        const { page, nextCursor } = pageThatFits(listedTasks, {
+          cursor: input.cursor ?? 0,
+          limit: input.limit ?? 100,
+          maxBytes: MCP_RESULT_MAX_BYTES - 200,
+        });
+        return { tasks: page, nextCursor, total: listedTasks.length };
       }),
     updateScheduledTask: (scope, input) =>
       Effect.gen(function* () {
@@ -3485,6 +3513,11 @@ const make = Effect.gen(function* () {
         yield* refuseOthersRoutine(work, existing);
         yield* assertLiveCallerForOtherProject(scope, parent, existing.projectId);
         yield* assertCheckAllowed(input.check, [limits, existing]);
+        if (input.prompt !== undefined && holdsPromptPreview(input.prompt, existing.prompt))
+          return yield* failure(
+            "invalid_request",
+            `prompt carries a "[preview shown/total]" label, so it was built from the shortened preview of this task's ${existing.prompt.length}-character prompt and saving it would lose the rest. Read the whole prompt with list_scheduled_tasks {scheduledTaskId} and send the complete new text.`,
+          );
         // A coordinator cannot bind a routine to itself; it keeps its own thread.
         // Asking for a thread of its own wins over binding, as it does at create.
         const bindToCurrentThread =

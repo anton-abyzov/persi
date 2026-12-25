@@ -227,6 +227,7 @@ export const LIVE_AGENT_PLAN_TESTED_CODEX: readonly string[] = [
   "0.177.4",
   "0.178.0",
   "0.179.0",
+  "0.180.0",
 ];
 
 /** Whether a plain Codex release ("0.177.3") is one the plan route was measured on. */
@@ -236,8 +237,8 @@ export function planCodexTested(version: string): boolean {
 
 /**
  * The Codex CLI releases ChatGPT voice (route B, 1953) ran on end to end: `thread/realtime/*` over
- * WebRTC with a ChatGPT sign-in and no API key. Separate from the planner list: 0.177.4, 0.178.0
- * and 0.179.0 are planner-tested, not voice-tested, and 0.178.0 and 0.179.0 changed realtime voice.
+ * WebRTC with a ChatGPT sign-in and no API key. Separate from the planner list: 0.177.4 to
+ * 0.180.0 are planner-tested, not voice-tested, and 0.178.0 and 0.179.0 changed realtime voice.
  * A release is added only after the fake app-server tests and the voice check pass on it.
  */
 export const LIVE_AGENT_VOICE_TESTED_CODEX: readonly string[] = ["0.177.3"];
@@ -266,7 +267,7 @@ export function planCodexOlderThanTested(version: string): boolean {
   return seen[4] !== undefined && oldest[4] === undefined;
 }
 
-/** The tested releases as a phrase: "0.177.3, 0.177.4, 0.178.0 and 0.179.0". */
+/** The tested releases as a phrase: "0.177.3, 0.177.4, 0.178.0, 0.179.0 and 0.180.0". */
 export function planCodexTestedPhrase(): string {
   const all = LIVE_AGENT_PLAN_TESTED_CODEX;
   return all.length < 2 ? (all[0] ?? "") : `${all.slice(0, -1).join(", ")} and ${all.at(-1)}`;

@@ -1,5 +1,6 @@
 import type { Root, RootContent } from "mdast";
-import ReactMarkdown from "react-markdown";
+import remarkParse from "remark-parse";
+import { unified } from "unified";
 
 import { CHAT_REMARK_GFM } from "../../markdown-gfm";
 
@@ -40,50 +41,47 @@ export function reasoningPreviewSource(
   return text.slice(0, end);
 }
 
-/** Flattens the parsed preview into one line of label text. */
-export function remarkThoughtPreview(fallback: string) {
-  return (tree: Root) => {
-    const fragments: string[] = [];
-    let remaining = REASONING_PREVIEW_TEXT_MAX_LENGTH;
-    const append = (value: string) => {
-      if (remaining <= 0 || value.length === 0) return;
-      const text = value.slice(0, remaining);
-      remaining -= text.length;
-      fragments.push(text);
-    };
-    const visit = (node: Root | RootContent) => {
-      if (remaining <= 0 || node.type === "html" || node.type === "definition") return;
-      if ("alt" in node) append(node.alt ?? "");
-      else if ("value" in node) append(node.value);
-      else if ("children" in node) {
-        const separated = ["root", "blockquote", "list", "listItem", "table", "tableRow"].includes(
-          node.type,
-        );
-        for (const [index, child] of node.children.entries()) {
-          if (remaining <= 0) break;
-          if (index > 0 && separated) append(" ");
-          visit(child);
-        }
-      } else if (node.type === "break") append(" ");
-    };
-    visit(tree);
-    tree.children = [
-      { type: "text", value: fragments.join("").replace(/\s+/g, " ").trim() || fallback },
-    ];
+const previewParser = unified().use(remarkParse).use([CHAT_REMARK_GFM]).freeze();
+
+/**
+ * The collapsed preview of a reasoning block: one line of plain text. A live
+ * row shows it twice, as its label and in the light that moves over it, so the
+ * row reads it once and hands both the text.
+ */
+export function reasoningPreviewText(text: string, fallback: string): string {
+  const fragments: string[] = [];
+  let remaining = REASONING_PREVIEW_TEXT_MAX_LENGTH;
+  const append = (value: string) => {
+    if (remaining <= 0 || value.length === 0) return;
+    const part = value.slice(0, remaining);
+    remaining -= part.length;
+    fragments.push(part);
   };
+  const visit = (node: Root | RootContent) => {
+    if (remaining <= 0 || node.type === "html" || node.type === "definition") return;
+    if ("alt" in node) append(node.alt ?? "");
+    else if ("value" in node) append(node.value);
+    else if ("children" in node) {
+      const separated = ["root", "blockquote", "list", "listItem", "table", "tableRow"].includes(
+        node.type,
+      );
+      for (const [index, child] of node.children.entries()) {
+        if (remaining <= 0) break;
+        if (index > 0 && separated) append(" ");
+        visit(child);
+      }
+    } else if (node.type === "break") append(" ");
+  };
+  visit(previewParser.parse(reasoningPreviewSource(text)));
+  return fragments.join("").replace(/\s+/g, " ").trim() || fallback;
 }
 
-/** The collapsed one-line preview of a reasoning block. */
-export function ReasoningPreviewMarkdown({
+export function ReasoningPreview({
   text,
   fallback,
 }: {
   readonly text: string;
   readonly fallback: string;
 }) {
-  return (
-    <ReactMarkdown remarkPlugins={[CHAT_REMARK_GFM, [remarkThoughtPreview, fallback]]}>
-      {reasoningPreviewSource(text)}
-    </ReactMarkdown>
-  );
+  return reasoningPreviewText(text, fallback);
 }

@@ -918,7 +918,9 @@ describe("board passes", () => {
     const root = await project();
     await increment(root, "0001-shared", { status: "planned", tasks: 1 });
     readFileCalls.mockClear();
-    const [left, right] = await Promise.all([
+    const [, left, right] = await Promise.all([
+      // The Board does not join this one, but it must not open the same files beside it either.
+      readAutoStartCards(root, { now: NOW }),
       readProjectBoard(root, { now: NOW }),
       readProjectBoard(root, { now: NOW, doneLimit: 1 }),
     ]);
@@ -990,7 +992,7 @@ describe("board passes", () => {
 
     async function quietLane() {
       const root = await repository("project-board-moved-", roots);
-      await increment(root, id, { status: "planned", tasks: 2 });
+      await increment(root, id, { status: "planned", tasks: 2, metadata: { authorized: true } });
       const lane = await worktree(root, "lane", commitAll(root, "one"), roots);
       const folder = NodePath.join(lane, ".specweave/increments", id);
       // Only the worktree's copy has a ledger, so it is the one the board takes.
@@ -1033,6 +1035,8 @@ describe("board passes", () => {
         },
       });
       expect(moved.ok).toBe(exitCode === 0);
+      // The old copy would still make the sweep return a card.
+      expect(await readAutoStartCards(root, { now: NOW })).toEqual([]);
       expect((await listed())?.status).toBe("active");
     });
 
@@ -1085,6 +1089,63 @@ describe("board passes", () => {
     readFileCalls.mockClear();
     await Promise.all([readProjectBoard(root, { now: NOW }), readProjectBoard(link, { now: NOW })]);
     expect(incrementReads().filter((file) => file.endsWith("metadata.json"))).toHaveLength(1);
+  });
+
+  it("gives the auto-start sweep only what could start, and opens no other spec", async () => {
+    const root = await repository("project-board-startable-", roots);
+    const lane = await worktree(root, "lane", commitAll(root, "empty"), roots);
+    const ready = { status: "planned", tasks: 1, metadata: { authorized: true } };
+    await increment(root, "0004-remote", ready);
+    setRemote(root, commitAll(root, "remote"));
+    await NodeFSP.rm(NodePath.join(root, ".specweave/increments/0004-remote"), { recursive: true });
+    await increment(lane, "0001-ready", ready);
+    await increment(lane, "0002-unconfirmed", { ...ready, metadata: {} });
+    await increment(lane, "0003-active", { ...ready, status: "active" });
+    const cacheDir = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "project-board-cache-"));
+    roots.push(cacheDir);
+
+    readFileCalls.mockClear();
+    const cards = await readAutoStartCards(root, { now: NOW, cacheDir });
+    expect(cards).toMatchObject([{ incrementId: "0001-ready", source: { kind: "worktree" } }]);
+    expect(selectAutoStartCandidates(cards)).toEqual(cards);
+    expect(incrementReads().filter((file) => file.endsWith("spec.md"))).toEqual([
+      NodePath.join(lane, ".specweave/increments/0001-ready/spec.md"),
+    ]);
+  });
+
+  it("holds a quiet worktree copy five minutes for the auto-start sweep, and one for the Board", async () => {
+    const root = await repository("project-board-ages-", roots);
+    const lane = await worktree(root, "lane", commitAll(root, "empty"), roots);
+    const write = (id: string, authorized: boolean) =>
+      increment(lane, id, { status: "planned", tasks: 1, metadata: { authorized } });
+    const sweep = async () =>
+      selectAutoStartCandidates(await readAutoStartCards(root, { now: NOW })).map(
+        (card) => card.incrementId,
+      );
+    await write("0001-first", false);
+    await write("0002-second", false);
+    await write("0003-planning", false);
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 11 * 60_000 });
+    try {
+      // Someone still plans this one, so its copy is not quiet.
+      const spec = NodePath.join(lane, ".specweave/increments/0003-planning/spec.md");
+      await NodeFSP.utimes(spec, new Date(), new Date());
+      expect(await sweep()).toEqual([]);
+      await write("0001-first", true);
+      await write("0003-planning", true);
+      vi.setSystemTime(Date.now() + 60_000);
+      expect(await sweep()).toEqual(["0003-planning"]);
+      vi.setSystemTime(Date.now() + 4 * 60_000);
+      expect(await sweep()).toEqual(["0001-first", "0003-planning"]);
+
+      // The Board asks while a sweep runs, and does not get that sweep's older answer.
+      await write("0002-second", true);
+      vi.setSystemTime(Date.now() + 60_000);
+      const [, board] = await Promise.all([sweep(), readProjectBoard(root, { now: NOW })]);
+      expect(board.cards.map((card) => card.authorized)).toEqual([true, true, true]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("gives the auto-start sweep a candidate's current card", async () => {

@@ -28,7 +28,7 @@ const machines: FolderCopyMachine[] = [
   { environmentId: id("m4"), label: "M4MAX", connected: true, supportsLink: true },
   { environmentId: id("old"), label: "Old Mac", connected: true, supportsLink: undefined },
   { environmentId: id("off"), label: "Away", connected: false, supportsLink: true },
-];
+].map((machine) => ({ ...machine, projectsLive: machine.connected }));
 
 function project(
   environmentId: string,
@@ -110,6 +110,34 @@ describe("folderCopyTargets", () => {
     });
     expect(targets.map((item) => item.id)).toEqual(["copy-8", "copy-7", "copy-6"]);
   });
+
+  it("matches a folder inside a repository only with the same place in it", () => {
+    const at = (projectId: string, place: string) =>
+      project("m4", projectId, {
+        title: "web",
+        workspaceRoot: `/work/${projectId}${place}`,
+        repositoryIdentity: {
+          canonicalKey: "github.com/Team/mono",
+          locator: {
+            source: "git-remote",
+            remoteName: "origin",
+            remoteUrl: "https://github.com/Team/mono",
+          },
+          rootPath: `/work/${projectId}`,
+        } as EnvironmentProject["repositoryIdentity"],
+      });
+    const targets = folderCopyTargets({
+      folder: { ...folder, workspaceRoot: "/Users/a/mono/apps/web", title: "web" },
+      fingerprint: {
+        ...fingerprint("folder", []),
+        within: { repositoryKey: "github.com/team/mono", place: "apps/web" },
+      },
+      machines,
+      // The other two have the folder's title, and still are other work.
+      projects: [at("same", "/apps/web"), at("api", "/apps/api"), at("root", "")],
+    });
+    expect(targets.map((item) => item.id)).toEqual(["same"]);
+  });
 });
 
 describe("folderCopyMatches", () => {
@@ -187,16 +215,21 @@ describe("clone helpers", () => {
 });
 
 describe("findFolderCopies", () => {
-  it("does nothing without a linkable machine", async () => {
+  it("scans nothing without a linkable machine, and names those not asked", async () => {
     const read = vi.fn();
+    const onNotChecked = vi.fn();
     const result = await findFolderCopies({
-      folder,
-      machines: machines.filter((machine) => machine.environmentId !== "m4"),
+      folder: { ...folder, onNotChecked },
+      // Connected, but its projects have not arrived: not the same as having no copy.
+      machines: machines.map((machine) =>
+        machine.environmentId === "m4" ? { ...machine, projectsLive: false } : machine,
+      ),
       projects: [project("old", "sw-easychamp")],
       read,
     });
     expect(result).toEqual([]);
     expect(read).not.toHaveBeenCalled();
+    expect(onNotChecked).toHaveBeenCalledExactlyOnceWith(["M4MAX", "Old Mac", "Away"]);
   });
 
   it("skips an empty or unreadable folder without asking other machines", async () => {
@@ -211,6 +244,22 @@ describe("findFolderCopies", () => {
     expect(read).toHaveBeenCalledTimes(1);
   });
 
+  it("finds the same folder of a repository although neither side holds one", async () => {
+    const inside = {
+      ...fingerprint("folder", []),
+      within: { repositoryKey: "github.com/team/mono", place: "apps/web" },
+    };
+    const result = await findFolderCopies({
+      folder,
+      machines,
+      projects: [project("m4", "web", { origin: "github.com/team/mono" })],
+      read: async () => inside,
+    });
+    expect(result.map((match) => match.candidate.summary)).toEqual([
+      "Same folder of the same repository.",
+    ]);
+  });
+
   it("leaves out a machine that fails and still returns the others", async () => {
     const projects = [
       project("m4", "sw-easychamp"),
@@ -221,8 +270,16 @@ describe("findFolderCopies", () => {
       if ((input as { projectId: string }).projectId === "broken") throw new Error("offline");
       return full;
     });
-    const result = await findFolderCopies({ folder, machines, projects, read });
+    const onNotChecked = vi.fn();
+    const result = await findFolderCopies({
+      folder: { ...folder, onNotChecked },
+      machines,
+      projects,
+      read,
+    });
     expect(result.map((match) => match.candidate.project.id)).toEqual(["sw-easychamp"]);
+    // One project of M4MAX did not answer; the other two could not be asked at all.
+    expect(onNotChecked).toHaveBeenCalledExactlyOnceWith(["M4MAX", "Old Mac", "Away"]);
     expect(read).toHaveBeenCalledWith(id("m3"), { workspaceRoot: folder.workspaceRoot });
     expect(read).toHaveBeenCalledWith(id("m4"), { projectId: "broken" });
   });

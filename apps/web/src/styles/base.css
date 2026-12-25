@@ -598,39 +598,17 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(studio-m
   }
 }
 
-@keyframes live-tool-shine {
-  from {
-    background-position:
-      -4.5rem 0,
-      0 0;
-  }
-  to {
-    background-position:
-      calc(100% + 4.5rem) 0,
-      0 0;
-  }
-}
-
-@utility live-tool-shine {
-  @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
-    color: transparent;
-    background-image:
-      linear-gradient(to right, transparent, var(--contrast-foreground), transparent),
-      linear-gradient(var(--contrast-secondary-label), var(--contrast-secondary-label));
-    background-size:
-      4.5rem 100%,
-      100% 100%;
-    background-repeat: no-repeat;
-    background-clip: text;
-    animation: live-tool-shine 2.2s steps(30) infinite;
-    animation-play-state: var(--visible-animation-state, paused);
-  }
-}
-
 @utility visible-animate-spin {
   animation: var(--animate-spin);
   animation-play-state: var(--visible-animation-state, paused);
   will-change: var(--visible-animation-will-change, auto);
+}
+
+/* `--visible-animation-name` is none while another app is in front: a light then stands still. */
+@utility visible-animate-status-pulse {
+  animation: var(--animate-status-pulse);
+  animation-name: var(--visible-animation-name, status-pulse);
+  animation-play-state: var(--visible-animation-state, paused);
 }
 
 @keyframes live-activity-focus {
@@ -681,7 +659,9 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(studio-m
     transparent 100%
   );
   mask-repeat: no-repeat;
-  animation: live-activity-focus 2.2s linear infinite;
+  /* 30 places a sweep: at the display's own rate one label keeps the window drawing 120 times a second. */
+  animation: live-activity-focus 2.2s steps(30) infinite;
+  animation-name: var(--visible-animation-name, live-activity-focus);
   animation-play-state: var(--visible-animation-state, paused);
   will-change: var(--visible-animation-will-change, auto);
 
@@ -694,7 +674,8 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(studio-m
 
 @utility live-activity-focus-counter {
   width: 100%;
-  animation: live-activity-focus-counter 2.2s linear infinite;
+  animation: live-activity-focus-counter 2.2s steps(30) infinite;
+  animation-name: var(--visible-animation-name, live-activity-focus-counter);
   animation-play-state: var(--visible-animation-state, paused);
   will-change: var(--visible-animation-will-change, auto);
 
@@ -1193,10 +1174,12 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(studio-m
   }
 }
 
-/* The working header's dot breathes only while events keep arriving. */
+/* A working dot (the working header's only while events keep arriving) breathes in ten
+   shades a second: smooth enough for a dot, and the window can rest in between. */
 @utility live-dot-pulse {
   @media (prefers-reduced-motion: no-preference) {
-    animation: live-dot-pulse 2s ease-in-out infinite;
+    animation: live-dot-pulse 2s steps(10) infinite;
+    animation-name: var(--visible-animation-name, live-dot-pulse);
     animation-play-state: var(--visible-animation-state, paused);
   }
 }
@@ -1204,7 +1187,8 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(studio-m
 /* A thinking row's provider mark breathes while the thought streams. */
 @utility thinking-mark-pulse {
   @media (prefers-reduced-motion: no-preference) {
-    animation: live-dot-pulse 2s ease-in-out infinite;
+    animation: live-dot-pulse 2s steps(10) infinite;
+    animation-name: var(--visible-animation-name, live-dot-pulse);
     animation-play-state: var(--visible-animation-state, paused);
   }
 }

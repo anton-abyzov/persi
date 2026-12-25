@@ -4,13 +4,17 @@ import { readdir, readFile, realpath } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import {
+  type EnclosingRepository,
   ProjectLinkError,
   type RepositoryFingerprint,
   type RepositoryFingerprintEntry,
 } from "@specweave-studio/contracts";
+import { repositoryKeyOf, repositoryPlaceOf } from "@specweave-studio/shared/existingCopy";
 import * as Effect from "effect/Effect";
 
 import { canonicalOrigin } from "../fleet/handoffGitTypes.ts";
+import type { GitVcsDriver } from "../vcs/GitVcsDriver.ts";
+import type { RepositoryIdentityResolver } from "./RepositoryIdentityResolver.ts";
 
 // Caches and build output never hold a project's repositories. Unlike a handoff
 // scan, every limit stops the scan and marks it truncated instead of failing:
@@ -207,8 +211,49 @@ export async function scanRepositoryFingerprint(root: string): Promise<Repositor
   };
 }
 
-/** The scan as an Effect for an absolute, existing folder. */
-export const fingerprintFolder = (folder: string) =>
+/** Git, asked which repository a folder sits in and whether it tracks the folder. */
+export interface EnclosingRepositoryGit {
+  readonly resolver: Pick<RepositoryIdentityResolver["Service"], "resolve">;
+  readonly git: Pick<GitVcsDriver["Service"], "execute">;
+}
+
+/**
+ * The repository `folder` sits in, below its root, and where in it. Undefined at a root,
+ * outside a repository, without a remote, and for a folder the repository does not track.
+ * It lets a link through, so a Git that cannot answer counts as untracked here.
+ */
+const enclosingRepository = (folder: string, { resolver, git }: EnclosingRepositoryGit) =>
+  Effect.gen(function* () {
+    // Git names the root with links resolved, so the folder is compared the same way.
+    const workspaceRoot = yield* Effect.promise(() => realpath(folder).catch(() => folder));
+    const repositoryIdentity = yield* resolver.resolve(workspaceRoot, { refresh: true });
+    const placed = { workspaceRoot, repositoryIdentity };
+    const repositoryKey = repositoryKeyOf(placed);
+    const place = repositoryPlaceOf(placed);
+    // A value over the wire's bounds is left out: it must not fail the whole fingerprint.
+    if (repositoryKey === null || repositoryKey.length > 512) return undefined;
+    if (place === null || place === "" || place.length > 1024) return undefined;
+    // Run in the folder, Git lists only what it tracks there; any name is enough.
+    const tracked = yield* git
+      .execute({
+        operation: "ProjectFingerprint.enclosingRepository",
+        cwd: workspaceRoot,
+        args: ["ls-files"],
+        maxOutputBytes: 4 * 1024,
+        appendTruncationMarker: true,
+      })
+      .pipe(
+        Effect.map((listed) => listed.stdout.trim() !== ""),
+        Effect.orElseSucceed(() => false),
+      );
+    return tracked ? ({ repositoryKey, place } satisfies EnclosingRepository) : undefined;
+  });
+
+/**
+ * The scan as an Effect for an absolute, existing folder. With `enclosing`, a folder that
+ * is not a repository itself also says which one it is a tracked folder of.
+ */
+export const fingerprintFolder = (folder: string, enclosing?: EnclosingRepositoryGit) =>
   isAbsolute(folder)
     ? Effect.tryPromise({
         try: () => scanRepositoryFingerprint(folder),
@@ -217,7 +262,18 @@ export const fingerprintFolder = (folder: string) =>
             code: "not_found",
             detail: `The folder ${folder} cannot be read.`,
           }),
-      })
+      }).pipe(
+        Effect.flatMap((scanned) =>
+          enclosing === undefined || scanned.root === "repository"
+            ? Effect.succeed(scanned)
+            : enclosingRepository(folder, enclosing).pipe(
+                Effect.map(
+                  (within): RepositoryFingerprint =>
+                    within === undefined ? scanned : { ...scanned, within },
+                ),
+              ),
+        ),
+      )
     : Effect.fail(
         new ProjectLinkError({ code: "invalid", detail: "Use an absolute folder path." }),
       );

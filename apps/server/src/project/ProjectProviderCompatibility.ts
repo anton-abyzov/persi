@@ -11,7 +11,12 @@ import { projectKeepsConversationsNarrow } from "./assistantNarrowMode.ts";
 
 type ProjectProviderContext = Pick<Project, "workspaceRoot" | "workspaceSettings">;
 
-/** Match the directory-grant shape enforced by ProjectEnvironmentRuntime. */
+/**
+ * Match the directory-grant shape enforced by ProjectEnvironmentRuntime. `cwd` is the thread's
+ * own folder, else the stored project folder, also while that folder is missing and the turn
+ * runs in the app-managed one (ProjectRunFolder.ts): such a turn is granted nothing for the
+ * project folder, so naming its run folder here would refuse providers that can take it.
+ */
 export function projectNeedsAdditionalDirectoryGrants(
   project: ProjectProviderContext | null | undefined,
   cwd?: string | null,

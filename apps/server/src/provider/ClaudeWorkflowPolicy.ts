@@ -193,6 +193,7 @@ export function compileClaudeWorkflowPolicy(input: {
   readonly offersUltracode?: boolean | undefined;
   readonly agentInstructions?: string | undefined;
   readonly responseStyle?: ResponseStyle | undefined;
+  readonly fullAccessDecisions?: boolean | undefined;
   /**
    * When to consult the advisor, only for a session that has an advisor to
    * call. The main session gets it; Agent workers do not, so consults stay
@@ -223,6 +224,7 @@ export function compileClaudeWorkflowPolicy(input: {
       buildRuntimeInstructions({
         harness: "Claude Code",
         responseStyle: input.responseStyle,
+        fullAccessDecisions: input.fullAccessDecisions,
         advisorGuidance,
       }),
       input.orchestrationInstructions,
