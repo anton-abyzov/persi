@@ -1082,6 +1082,7 @@ describe("each half watches the network only while a generation is live", () => 
   });
 
   it("on the destination, and ends only one whose network moved before it went live", async () => {
+    let read = Promise.resolve();
     const lan = new LanDestination({
       access: {
         lanRecord: async (operationId) => ({
@@ -1093,7 +1094,7 @@ describe("each half watches the network only while a generation is live", () => 
           targetFolder: target,
           terminal: false,
         }),
-        lanSave: async (_operationId, change) => void change(NO_LAN_STATE),
+        lanSave: async (_operationId, change) => read.then(() => void change(NO_LAN_STATE)),
       },
       environmentId: () => "destination-env",
       enabled: () => true,
@@ -1101,17 +1102,31 @@ describe("each half watches the network only while a generation is live", () => 
     });
     expect(vi.getTimerCount()).toBe(0);
     const later = "22222222-2222-4222-8222-222222222222";
-    for (const operationId of [id, later])
-      await lan.check("source-env", {
+    const check = (operationId: string, generation: number) =>
+      lan.check("source-env", {
         operationId,
-        generation: 1,
+        generation,
         purpose: "sync-measured",
         candidates: [{ host: "127.0.0.1" }],
       });
+    await check(id, 1);
+    await check(later, 1);
     expect(lan.liveGenerations()).toBe(2);
     vi.advanceTimersByTime(500);
     // A copy's steps run one after another, so this answers once the generation has ended.
     expect(await lan.connector(id)).toBeNull();
+    expect(lan.liveGenerations()).toBe(1);
+
+    // The source rotates as soon as its network moves. What ends is the generation that was
+    // seen on the old network, however often it is seen, and never the one that replaces it.
+    policy.network = "test0|10.8.8.8/8";
+    let answer = () => {};
+    read = new Promise((resolve) => (answer = resolve));
+    const rotated = check(later, 2);
+    vi.advanceTimersByTime(1_000);
+    answer();
+    expect((await rotated).lan?.generation).toBe(2);
+    expect(await lan.connector(later)).toBeNull();
     expect(lan.liveGenerations()).toBe(1);
     await lan.end(later, "setting_off");
     expect(vi.getTimerCount()).toBe(0);

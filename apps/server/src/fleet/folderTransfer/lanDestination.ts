@@ -111,6 +111,8 @@ interface Generation {
   connector: LanConnector | null;
   lastUsedAt: number;
   expiresAt: number;
+  /** Set once this generation is on its way out, so no later look asks again. */
+  ending: Promise<void> | null;
 }
 
 const NONE: FolderCopyLanCheckAnswer = { lan: null };
@@ -193,12 +195,13 @@ export class LanDestination {
     const network = this.policy.signature();
     const now = this.now();
     for (const [operationId, generation] of this.generations)
-      if (generation.network !== network) void this.end(operationId, "network_changed");
+      if (generation.network !== network)
+        void this.endSeen(operationId, generation, "network_changed");
       else if (
         now >= generation.expiresAt ||
         now - generation.lastUsedAt >= this.limits.idleGenerationMs
       )
-        void this.end(operationId, "idle");
+        void this.endSeen(operationId, generation, "idle");
     void this.audit();
   }
 
@@ -211,8 +214,7 @@ export class LanDestination {
         if (generation.connector === null) continue;
         for (const [host, name] of generation.hosts)
           if ((await this.policy.routeInterface(host).catch(() => null)) !== name) {
-            if (this.generations.get(operationId) === generation)
-              await this.end(operationId, "network_changed");
+            await this.endSeen(operationId, generation, "network_changed");
             break;
           }
       }
@@ -226,7 +228,8 @@ export class LanDestination {
   }
 
   endAll(cause: LanEndCause) {
-    for (const operationId of [...this.generations.keys()]) void this.end(operationId, cause);
+    for (const [operationId, generation] of this.generations)
+      void this.endSeen(operationId, generation, cause);
   }
 
   /** Drops the generation from memory: the pool is destroyed and the key with it. */
@@ -253,11 +256,24 @@ export class LanDestination {
    * is its one switch. A newer generation may still be offered before that read.
    */
   end(operationId: string, cause: LanEndCause): Promise<void> {
-    return this.serial(operationId, async () => {
-      const generation = this.drop(operationId);
-      await this.flush(operationId);
-      this.tell(operationId, generation, cause);
+    return this.serial(operationId, () => this.ended(operationId, cause));
+  }
+
+  /**
+   * Ends the generation that was looked at, and no other: the source may rotate the
+   * copy while this waits its turn, and the newer generation has done nothing wrong.
+   */
+  private endSeen(operationId: string, seen: Generation, cause: LanEndCause): Promise<void> {
+    seen.ending ??= this.serial(operationId, async () => {
+      if (this.generations.get(operationId) === seen) await this.ended(operationId, cause);
     });
+    return seen.ending;
+  }
+
+  private async ended(operationId: string, cause: LanEndCause): Promise<void> {
+    const generation = this.drop(operationId);
+    await this.flush(operationId);
+    this.tell(operationId, generation, cause);
   }
 
   async close(): Promise<void> {
@@ -290,8 +306,8 @@ export class LanDestination {
   async retired(callerEnvironmentId: string, body: FolderCopyLanRetire): Promise<void> {
     const record = await this.access.lanRecord(body.operationId).catch(() => null);
     if (record === null || record.sourceEnvironmentId !== callerEnvironmentId) return;
-    if (this.generations.get(body.operationId)?.generation !== body.generation) return;
-    await this.end(body.operationId, "retired");
+    const seen = this.generations.get(body.operationId);
+    if (seen?.generation === body.generation) await this.endSeen(body.operationId, seen, "retired");
   }
 
   /** `lanCheck`: opt in, save the generation, make the one-time key, answer its certificate. */
@@ -358,6 +374,7 @@ export class LanDestination {
       connector: null,
       lastUsedAt: now,
       expiresAt: now + LAN_SOURCE_LIMITS.absoluteMs,
+      ending: null,
     });
     this.startWatch();
     return {

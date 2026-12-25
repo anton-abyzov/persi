@@ -722,7 +722,9 @@ export const checkAcpRegistryProviderReadiness = Effect.fn(
         }
       : inspected.success,
   });
-  return inspected._tag === "Success" && inspected.success.status === "ready"
+  // Rules that refuse the agent leave nobody to ask, so the check ends here.
+  const refused = teamRulesDriverRefusal(yield* currentTeamRules, "acpRegistry") !== null;
+  return !refused && inspected._tag === "Success" && inspected.success.status === "ready"
     ? {
         ...snapshot,
         message: "Checking ACP authentication, models, and commands in the background...",

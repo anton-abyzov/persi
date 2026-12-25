@@ -36,6 +36,7 @@ import {
 } from "./AcpRegistryDriver.ts";
 import { makeCachedCopilotUsageLimits } from "../copilotUsageLimits.ts";
 import * as ServerSettings from "../../serverSettings.ts";
+import { TeamRules, teamRulesOf } from "../../teamRules/TeamRules.ts";
 import { clearAcpRegistryInstanceCredential } from "../acp/AcpRegistryCredentialSettings.ts";
 
 const decodeSettings = Schema.decodeSync(AcpRegistrySettings);
@@ -804,7 +805,7 @@ describe("acpRegistrySnapshotReadiness", () => {
 
   it.effect("publishes concrete local readiness before background ACP discovery", () =>
     Effect.gen(function* () {
-      const snapshot = yield* checkAcpRegistryProviderReadiness({
+      const check = checkAcpRegistryProviderReadiness({
         ...identity,
         settings: decodeSettings({ agentId: "test-agent" }),
         environment: { PATH: "/provider/bin" },
@@ -819,6 +820,7 @@ describe("acpRegistrySnapshotReadiness", () => {
           }),
         ),
       );
+      const snapshot = yield* check;
 
       expect(snapshot).toMatchObject({
         installed: true,
@@ -826,7 +828,15 @@ describe("acpRegistrySnapshotReadiness", () => {
         version: "1.0.0",
         auth: { status: "unknown" },
         message: "Checking ACP authentication, models, and commands in the background...",
+        probing: true,
       });
+
+      // Team rules that refuse the agent leave nobody to ask, so nothing is still being checked.
+      const refused = yield* check.pipe(
+        Effect.provideService(TeamRules, teamRulesOf({ status: "hold", issues: ["not readable"] })),
+      );
+      const { probing: _probing, message: _message, checkedAt: _checkedAt, ...local } = snapshot;
+      expect(refused).toEqual({ ...local, checkedAt: refused.checkedAt });
     }),
   );
 });

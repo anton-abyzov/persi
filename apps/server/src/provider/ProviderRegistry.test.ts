@@ -851,12 +851,15 @@ it.layer(
       assert.deepStrictEqual(merged(live).slashCommands, live.slashCommands);
       assert.deepStrictEqual(merged(live).skills, []);
 
-      // Signed out: the commands go, the installed version is still an old one.
-      const signedOut = { ...checking, auth: { status: "unauthenticated" } } as const;
-      assert.deepStrictEqual(merged(signedOut), {
-        ...signedOut,
-        versionAdvisory: answered.versionAdvisory,
-      });
+      // Signed out, or its account gone: the commands go, the installed version is still an old one.
+      for (const unusable of [
+        { ...checking, auth: { status: "unauthenticated" } },
+        { ...checking, status: "error" },
+      ] as const)
+        assert.deepStrictEqual(merged(unusable), {
+          ...unusable,
+          versionAdvisory: answered.versionAdvisory,
+        });
 
       const { probing: _probing, message: _message, ...answeredEmpty } = checking;
       assert.deepStrictEqual(merged(answeredEmpty), {

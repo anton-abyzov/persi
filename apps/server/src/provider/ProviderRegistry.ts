@@ -406,7 +406,8 @@ const keepUntilAnswered = (previous: ServerProvider, next: ServerProvider) => {
   if (!next.enabled || !next.installed || next.version !== previous.version) return {};
   const versionAdvisory = next.versionAdvisory ?? previous.versionAdvisory;
   const notice = versionAdvisory === undefined ? {} : { versionAdvisory };
-  if (next.probing !== true || next.auth.status === "unauthenticated") return notice;
+  const unusable = next.status === "error" || next.auth.status === "unauthenticated";
+  if (next.probing !== true || unusable) return notice;
   const nativeSessions = next.nativeSessions ?? previous.nativeSessions;
   const configurableProviders = next.configurableProviders ?? previous.configurableProviders;
   return {
