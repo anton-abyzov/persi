@@ -46,7 +46,8 @@ export function modelIdentityKeys(model: ModelNames): ReadonlySet<string> {
     const key = identityKey(spelling);
     if (key !== null) keys.add(key);
   }
-  keysOfModel.set(model, keys);
+  // A bare `{ slug }` is made for one comparison and never asked about again.
+  if (model.name !== undefined) keysOfModel.set(model, keys);
   return keys;
 }
 
