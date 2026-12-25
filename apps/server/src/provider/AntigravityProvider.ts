@@ -543,11 +543,12 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
    */
   const restoreSavedUsage = Effect.fn("AntigravityProvider.restoreSavedUsage")(function* () {
     if (!options.savedUsage || !settings.enabled) return;
-    const before = yield* SubscriptionRef.get(metadata);
+    // Only a provider nothing has happened to yet is in the state a restart left.
+    if ((yield* SubscriptionRef.get(metadata)).authRevision !== 0) return;
     const saved = yield* options.savedUsage.read;
     if (!saved) return;
     yield* SubscriptionRef.update(metadata, (state) =>
-      state.authRevision !== before.authRevision ||
+      state.authRevision !== 0 ||
       state.draft.auth.status !== "unknown" ||
       state.draft.usageLimits !== undefined
         ? state

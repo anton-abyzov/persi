@@ -541,6 +541,8 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         const first = yield* windowsShown(1);
         yield* readStaleUsage;
         yield* Fiber.join(first);
+        // Reads take turns: this returns once the background read has finished.
+        yield* h.instance.refreshUsage!;
         expect(yield* prompts).toBe(1);
         const shown = (yield* h.instance.snapshot.getSnapshot).usageLimits;
         expect(shown?.windows.map((window) => window.usedPercent)).toEqual([27]);
