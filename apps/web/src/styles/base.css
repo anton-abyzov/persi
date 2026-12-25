@@ -604,6 +604,13 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(studio-m
   will-change: var(--visible-animation-will-change, auto);
 }
 
+/* `--visible-animation-name` is none while another app is in front: a light then stands still. */
+@utility visible-animate-status-pulse {
+  animation: var(--animate-status-pulse);
+  animation-name: var(--visible-animation-name, status-pulse);
+  animation-play-state: var(--visible-animation-state, paused);
+}
+
 @keyframes live-activity-focus {
   from {
     transform: translateX(0);
@@ -654,6 +661,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(studio-m
   mask-repeat: no-repeat;
   /* 30 places a sweep: at the display's own rate one label keeps the window drawing 120 times a second. */
   animation: live-activity-focus 2.2s steps(30) infinite;
+  animation-name: var(--visible-animation-name, live-activity-focus);
   animation-play-state: var(--visible-animation-state, paused);
   will-change: var(--visible-animation-will-change, auto);
 
@@ -667,6 +675,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(studio-m
 @utility live-activity-focus-counter {
   width: 100%;
   animation: live-activity-focus-counter 2.2s steps(30) infinite;
+  animation-name: var(--visible-animation-name, live-activity-focus-counter);
   animation-play-state: var(--visible-animation-state, paused);
   will-change: var(--visible-animation-will-change, auto);
 
@@ -1165,11 +1174,12 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(studio-m
   }
 }
 
-/* The working header's dot breathes only while events keep arriving, in ten
+/* A working dot (the working header's only while events keep arriving) breathes in ten
    shades a second: smooth enough for a dot, and the window can rest in between. */
 @utility live-dot-pulse {
   @media (prefers-reduced-motion: no-preference) {
     animation: live-dot-pulse 2s steps(10) infinite;
+    animation-name: var(--visible-animation-name, live-dot-pulse);
     animation-play-state: var(--visible-animation-state, paused);
   }
 }
@@ -1178,6 +1188,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(studio-m
 @utility thinking-mark-pulse {
   @media (prefers-reduced-motion: no-preference) {
     animation: live-dot-pulse 2s steps(10) infinite;
+    animation-name: var(--visible-animation-name, live-dot-pulse);
     animation-play-state: var(--visible-animation-state, paused);
   }
 }

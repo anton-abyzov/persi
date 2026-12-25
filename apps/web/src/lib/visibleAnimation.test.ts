@@ -2,7 +2,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 
 import { observeVisibleAnimation } from "./visibleAnimation";
 
-let page = Object.assign(new EventTarget(), { visibilityState: "visible" });
+let page = Object.assign(new EventTarget(), {
+  visibilityState: "visible",
+  hasFocus: (): boolean => true,
+});
+let view = Object.assign(new EventTarget(), { matchMedia: () => motion });
 let motion = Object.assign(new EventTarget(), { matches: false });
 let observers: TestIntersectionObserver[] = [];
 let cleanups: Array<() => void> = [];
@@ -32,6 +36,7 @@ function animationElement() {
   return {
     element,
     state: () => properties.get("--visible-animation-state"),
+    name: () => properties.get("--visible-animation-name"),
     willChange: () => properties.get("--visible-animation-will-change"),
   };
 }
@@ -43,17 +48,22 @@ function attach(element: HTMLElement) {
 }
 
 beforeEach(() => {
-  page = Object.assign(new EventTarget(), { visibilityState: "visible" });
+  page = Object.assign(new EventTarget(), {
+    visibilityState: "visible",
+    hasFocus: (): boolean => true,
+  });
+  view = Object.assign(new EventTarget(), { matchMedia: () => motion });
   motion = Object.assign(new EventTarget(), { matches: false });
   observers = [];
   cleanups = [];
   vi.stubGlobal("document", page);
-  vi.stubGlobal("window", { matchMedia: () => motion });
+  vi.stubGlobal("window", view);
   vi.stubGlobal("IntersectionObserver", TestIntersectionObserver);
 });
 
 afterEach(() => {
   for (const cleanup of cleanups) cleanup();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -141,6 +151,43 @@ describe("observeVisibleAnimation", () => {
     expect(second.state()).toBe("paused");
     observers[1]!.report(second.element, true);
     expect(second.state()).toBe("running");
+  });
+
+  it("rests its lights ten seconds after another app comes to the front", () => {
+    vi.useFakeTimers();
+    const light = animationElement();
+    attach(light.element);
+    observers[0]!.report(light.element, true);
+    expect(light.name()).toBe("");
+
+    // The focus moved into a frame of this window: the document still has it.
+    view.dispatchEvent(new Event("blur"));
+    vi.advanceTimersByTime(20_000);
+    expect(light.name()).toBe("");
+
+    page.hasFocus = () => false;
+    view.dispatchEvent(new Event("blur"));
+    vi.advanceTimersByTime(9_999);
+    expect(light.name()).toBe("");
+    vi.advanceTimersByTime(1);
+    expect(light.name()).toBe("none");
+    const late = animationElement();
+    attach(late.element);
+    observers[0]!.report(late.element, true);
+    expect(late.name()).toBe("none");
+
+    page.hasFocus = () => true;
+    view.dispatchEvent(new Event("focus"));
+    expect(light.name()).toBe("");
+    expect(late.name()).toBe("");
+
+    // Back within ten seconds: nothing stopped.
+    page.hasFocus = () => false;
+    view.dispatchEvent(new Event("blur"));
+    vi.advanceTimersByTime(5_000);
+    view.dispatchEvent(new Event("focus"));
+    vi.advanceTimersByTime(20_000);
+    expect(light.name()).toBe("");
   });
 
   it("keeps unknown visibility static when IntersectionObserver is unavailable", () => {

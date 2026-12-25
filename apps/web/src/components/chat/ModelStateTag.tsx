@@ -12,6 +12,7 @@ import { useTx } from "../../i18n";
 import { CornerDownRightIcon } from "lucide-react";
 import { FallbackGlyph } from "./FallbackGlyph";
 import { cn } from "~/lib/utils";
+import { observeVisibleAnimation } from "~/lib/visibleAnimation";
 
 export type ModelState =
   /** The thread is saved on `pick`; this turn runs on the model the chip shows. */
@@ -253,7 +254,11 @@ export function ModelStateTag(props: {
       {...(props.fit ? { "data-fit": props.fit } : {})}
     >
       {kind === "running" ? (
-        <span aria-hidden className="sws-model-state-dot" data-pulse />
+        <span
+          ref={observeVisibleAnimation}
+          aria-hidden
+          className="sws-model-state-dot live-dot-pulse"
+        />
       ) : kind === "fallback" ? (
         // text-current: hosts such as the composer trigger mute every unclassed icon.
         <FallbackGlyph className="sws-model-state-glyph text-current" />
