@@ -118,12 +118,16 @@ function listVariables(program: Program): void {
       if (path.getFunctionParent()) path.scope.registerBinding("const", path.get("id"), path);
     },
     // An assignment through a type: `count!++`, `(rows as Row[]) = next`, `[first!] = rows`.
-    // Every variable in the target counts, also one that is only read there.
+    // Every variable of a function that the target names counts, also one only read there.
+    // Those of the module do not matter to a move, and `checkUses` compares how often they occur.
     "AssignmentExpression|UpdateExpression|ForXStatement"(path) {
       const target = path.get(path.isUpdateExpression() ? "argument" : "left") as NodePath;
       if (!target.isTypeScript() && !target.isPattern()) return;
       target.traverse({
-        ReferencedIdentifier: ({ node, scope }) => scope.getBinding(node.name)?.reassign(path),
+        ReferencedIdentifier({ node, scope }) {
+          const variable = scope.getBinding(node.name);
+          if (variable && !variable.scope.path.isProgram()) variable.reassign(path);
+        },
       });
     },
   });

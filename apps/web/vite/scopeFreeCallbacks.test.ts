@@ -74,15 +74,21 @@ export function AssignedInPattern() {
 }
 
 export function NamedLikeProperty({ early = "a", kit = "b" }) {
-  const pick = useCallback((from) => {
+  const read = useCallback(() => early + kit, [early, kit]);
+  const pick = useCallback(() => {
     const box = {};
     let picked;
-    ({ early: picked } = from);
+    ({ early: picked } = { early: read() });
     [box.kit] = [picked];
     return box.kit;
-  }, []);
-  const read = useCallback(() => early + kit, [early, kit]);
-  return <Answer of={() => pick({ early: read() })} />;
+  }, [read]);
+  return <Answer of={pick} />;
+}
+
+export function MadeInPattern() {
+  let read;
+  ({ read = useCallback(() => early, []) } = {});
+  return <Answer of={() => read()} />;
 }
 
 export function AssignedInLoop() {
@@ -253,6 +259,7 @@ describe.each([
       AssignedInCallback: "2",
       AssignedInPattern: "a",
       NamedLikeProperty: "ab",
+      MadeInPattern: "1,2",
       AssignedInLoop: "b,b",
       CalledAbove: "set.set.!",
       NamesArguments: "3",
