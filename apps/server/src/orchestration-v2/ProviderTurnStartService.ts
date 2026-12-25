@@ -1464,6 +1464,7 @@ export const layer: Layer.Layer<
             // session instead of retrying the resume that just failed, while
             // still adopting this row's identity.
             existingProviderThread: withoutImportFork({ ...providerThread, nativeThreadRef: null }),
+            ...(importFork ? {} : { replacedNativeThreadRef: providerThread.nativeThreadRef }),
           }),
         );
         if (replacement === undefined) return undefined;

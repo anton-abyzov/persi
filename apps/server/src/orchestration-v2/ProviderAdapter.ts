@@ -505,6 +505,8 @@ export interface ProviderAdapterV2EnsureThreadInput {
   readonly runtimePolicy: ProviderAdapterV2RuntimePolicy;
   readonly providerSessionId?: ProviderSessionId;
   readonly existingProviderThread?: OrchestrationV2ProviderThread;
+  /** The native session a fresh one replaces, so the adapter can wind it down. */
+  readonly replacedNativeThreadRef?: OrchestrationV2ProviderThread["nativeThreadRef"];
 }
 
 export interface ProviderAdapterV2ProjectContext {
