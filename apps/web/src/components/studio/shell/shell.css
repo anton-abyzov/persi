@@ -1998,23 +1998,6 @@ html.dark[data-theme-id]:not([data-theme-id=""])
   font-variant-numeric: tabular-nums;
 }
 
-/* Results only: a status-only reply to a worker wake, folded to one line. */
-.sws-checked-wake {
-  margin: 6px 0;
-  font-size: var(--text-compact);
-  line-height: 1.45;
-  color: var(--muted-foreground);
-}
-.sws-checked-wake > summary {
-  cursor: pointer;
-  width: fit-content;
-  border-radius: 4px;
-}
-.sws-checked-wake > summary:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: 2px;
-}
-
 /* Verbose timeline detail: one turn's steps under its answer. */
 .sws-run-activity {
   margin: 8px 0 2px;
@@ -4037,9 +4020,6 @@ html.dark[data-theme-id]:not([data-theme-id=""])
 .sws-reply-source:focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: 2px;
-}
-.sws-checked-wake .sws-reply-sources {
-  margin: 0;
 }
 .sws-reply-source:disabled {
   cursor: default;
