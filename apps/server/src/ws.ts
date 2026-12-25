@@ -254,7 +254,10 @@ import * as ProviderRegistry from "./provider/ProviderRegistry.ts";
 import * as ProviderInstanceRegistry from "./provider/ProviderInstanceRegistry.ts";
 import * as AcpRegistrySupport from "./provider/acp/AcpRegistrySupport.ts";
 import * as AcpRegistryRuntimeCoordinator from "./provider/acp/AcpRegistryRuntimeCoordinator.ts";
-import { withCheckoutTrust } from "./provider/acp/acpSessionManagementTrust.ts";
+import {
+  acpCheckoutUntrusted,
+  withCheckoutTrust,
+} from "./provider/acp/acpSessionManagementTrust.ts";
 import * as ModelManifest from "./provider/ModelManifest.ts";
 import * as ProviderMaintenance from "./provider/providerMaintenance.ts";
 import * as ProviderMaintenanceRunner from "./provider/providerMaintenanceRunner.ts";
@@ -1939,9 +1942,10 @@ const layerWsRpc = (
         });
       });
 
+      const folderOwnerUntrusted = yield* folderOwnerUntrustedHere;
       const acpSessionManager = Effect.fn("ws.acpRegistry.sessionManager")(function* (
         instanceId: ProviderInstanceId,
-        project?: Pick<Project, "workspaceSettings">,
+        project?: Pick<Project, "workspaceSettings"> & { readonly workspaceRoot: string },
       ) {
         const instance = yield* providerInstances.getInstance(instanceId);
         if (instance === undefined) {
@@ -1956,7 +1960,8 @@ const layerWsRpc = (
             message: `Provider instance ${instanceId} does not expose ACP session management.`,
           });
         }
-        return { instance, manager: withCheckoutTrust(instance.acpSessionManagement, project) };
+        const untrusted = yield* acpCheckoutUntrusted(project, folderOwnerUntrusted);
+        return { instance, manager: withCheckoutTrust(instance.acpSessionManagement, untrusted) };
       });
 
       const importedAcpThreadId = (input: {
@@ -2455,7 +2460,6 @@ const layerWsRpc = (
         return Stream.concat(rpcInitialItems([{ kind: "snapshot" as const, snapshot }]), live);
       });
 
-      const folderOwnerUntrusted = yield* folderOwnerUntrustedHere;
       // Only the person decides checkout trust (AC-04): judged as a card answer.
       const callSession = projectCallSessionFrom(currentSession.sessionId, answeredBy);
       const mutateProject = Effect.fn("ws.projects.mutate")(function* (mutation: ProjectMutation) {

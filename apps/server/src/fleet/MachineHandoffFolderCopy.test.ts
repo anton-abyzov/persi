@@ -239,6 +239,34 @@ it.live("marks the offer of an untrusted checkout, and only that one", () =>
   }),
 );
 
+it.live("marks the offer of a folder an untrusted project holds", () =>
+  Effect.gen(function* () {
+    const folder = sourceFolder();
+    const h = makeHarness({ workspaceRoot: NodePath.join(folder, "sub"), endpoints: tailnet });
+    NodeFS.mkdirSync(NodePath.join(folder, "sub"));
+    const current = h.projects.get(projectId)!;
+    // The project's own mark is unset; the clone around it is untrusted.
+    h.projects.set("outer" as never, {
+      ...current,
+      id: "outer" as never,
+      workspaceRoot: folder,
+      workspaceSettings: { ...current.workspaceSettings!, trustCheckoutSettings: false },
+    });
+    const offered = yield* Effect.gen(function* () {
+      const service = yield* MachineHandoff.MachineHandoff;
+      const result = yield* service.copyOffer({
+        projectId,
+        operationId: id,
+        mode: "copy-only",
+        destinationEnvironmentId: other,
+      });
+      yield* scanned(service);
+      return result;
+    }).pipe(Effect.provide(h.layer));
+    expect(offered.untrustedCheckout).toBe(true);
+  }),
+);
+
 it.live("offers a moving copy while work runs but defers coordinator transfer", () => {
   const h = makeHarness({ workspaceRoot: sourceFolder(), endpoints: tailnet, busy: true });
   return Effect.gen(function* () {

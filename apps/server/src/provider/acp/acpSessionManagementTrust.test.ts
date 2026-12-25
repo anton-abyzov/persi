@@ -2,7 +2,7 @@ import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 
 import type { ProviderInstance } from "../ProviderDriver.ts";
-import { withCheckoutTrust } from "./acpSessionManagementTrust.ts";
+import { acpCheckoutUntrusted, withCheckoutTrust } from "./acpSessionManagementTrust.ts";
 
 type Manager = NonNullable<ProviderInstance["acpSessionManagement"]>;
 
@@ -52,11 +52,7 @@ const callAll = (manager: Manager) =>
 it.effect("tells every ACP call in an untrusted checkout so, but not the logout", () =>
   Effect.gen(function* () {
     const recorded = recordingManager();
-    yield* callAll(
-      withCheckoutTrust(recorded.manager, {
-        workspaceSettings: { trustCheckoutSettings: false },
-      } as never),
-    );
+    yield* callAll(withCheckoutTrust(recorded.manager, true));
     const told = recorded.calls.filter(([name]) => name !== "logout");
     assert.strictEqual(told.length, 5);
     for (const [name, input] of told) {
@@ -70,14 +66,56 @@ it.effect("tells every ACP call in an untrusted checkout so, but not the logout"
   }),
 );
 
-it("hands a trusted or unset checkout, or no project, the manager unchanged", () => {
+it("hands a trusted checkout the manager unchanged", () => {
   const recorded = recordingManager();
-  for (const project of [
-    { workspaceSettings: { trustCheckoutSettings: true } },
-    { workspaceSettings: null },
-    {},
-    undefined,
-  ]) {
-    assert.strictEqual(withCheckoutTrust(recorded.manager, project as never), recorded.manager);
-  }
+  assert.strictEqual(withCheckoutTrust(recorded.manager, false), recorded.manager);
 });
+
+const judge = (untrustedFolders: ReadonlyArray<string>) => {
+  const asked: string[] = [];
+  return {
+    asked,
+    folderOwnerUntrusted: (folder: string) =>
+      Effect.sync(() => {
+        asked.push(folder);
+        return untrustedFolders.includes(folder);
+      }),
+  };
+};
+
+it.effect("judges a project's own mark first and then the projects that hold its folder", () =>
+  Effect.gen(function* () {
+    const own = judge([]);
+    const marked = {
+      workspaceRoot: "/repos/clone",
+      workspaceSettings: { trustCheckoutSettings: false },
+    } as never;
+    assert.isTrue(yield* acpCheckoutUntrusted(marked, own.folderOwnerUntrusted));
+    // A trusted or unset project inside an untrusted one, or a worktree of an
+    // untrusted clone, is untrusted by the folder judgment.
+    const held = judge(["/repos/clone/sub"]);
+    for (const workspaceSettings of [{ trustCheckoutSettings: true }, null, undefined]) {
+      assert.isTrue(
+        yield* acpCheckoutUntrusted(
+          { workspaceRoot: "/repos/clone/sub", workspaceSettings } as never,
+          held.folderOwnerUntrusted,
+        ),
+      );
+    }
+    assert.deepStrictEqual(held.asked, [
+      "/repos/clone/sub",
+      "/repos/clone/sub",
+      "/repos/clone/sub",
+    ]);
+    const free = judge([]);
+    assert.isFalse(
+      yield* acpCheckoutUntrusted(
+        { workspaceRoot: "/repos/mine", workspaceSettings: null } as never,
+        free.folderOwnerUntrusted,
+      ),
+    );
+    // No project: calls run in the server's own folder.
+    assert.isFalse(yield* acpCheckoutUntrusted(undefined, free.folderOwnerUntrusted));
+    assert.deepStrictEqual(free.asked, ["/repos/mine"]);
+  }),
+);

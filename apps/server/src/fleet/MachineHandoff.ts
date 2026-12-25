@@ -99,6 +99,7 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import { readConnectOrigin } from "../cloud/config.ts";
 import * as ServerConfig from "../config.ts";
 import { checkoutSettingsTrusted } from "../project/checkoutRemote.ts";
+import { folderOwnerUntrustedByShells } from "../orchestration-v2/checkoutTrustForShells.ts";
 import { isScratchWorkspaceRoot } from "../project/scratchProject.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
@@ -304,6 +305,15 @@ const NO_FOLDER_DETAIL = "This project has no folder. Attach a folder first.";
 const make = Effect.gen(function* () {
   const serverConfig = yield* Effect.serviceOption(ServerConfig.ServerConfig);
   const projects = yield* ProjectService.ProjectService;
+  const folderOwnerUntrusted = yield* folderOwnerUntrustedByShells;
+  /** A copy of an untrusted checkout, or of a folder an untrusted project holds, stays untrusted. */
+  const untrustedCopy = (
+    project: Parameters<typeof checkoutSettingsTrusted>[0],
+    folders: string[],
+  ) =>
+    checkoutSettingsTrusted(project)
+      ? Effect.map(Effect.forEach(folders, folderOwnerUntrusted), (held) => held.includes(true))
+      : Effect.succeed(true);
   const admission = yield* ProjectAdmission.ProjectAdmission;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const runtimeAccess = yield* ProjectRuntimeAccess.ProjectRuntimeAccess;
@@ -645,6 +655,10 @@ const make = Effect.gen(function* () {
         yield* refuseCopyByTeamRules;
         const current = yield* folderProject(input.projectId).pipe(Effect.mapError(asCopyError));
         const scope = yield* attempt(() => resolveCopyScope(current.workspaceRoot, input.copyRoot));
+        const untrustedCheckout = yield* untrustedCopy(current, [
+          current.workspaceRoot,
+          scope.copyRoot,
+        ]);
         const sourceEnvironmentId = yield* environment.getEnvironmentId;
         if (input.destinationEnvironmentId === sourceEnvironmentId)
           return yield* new FolderCopyError({ code: "invalid" });
@@ -673,7 +687,7 @@ const make = Effect.gen(function* () {
             warnings,
             destinationEnvironmentId: input.destinationEnvironmentId,
             secretPatterns: current.workspaceSettings?.secretFiles,
-            untrustedCheckout: !checkoutSettingsTrusted(current),
+            untrustedCheckout,
             ...(input.lanPurpose === undefined ? {} : { lanPurpose: input.lanPurpose }),
             ...(device === undefined ? {} : { device }),
           }),
@@ -685,7 +699,7 @@ const make = Effect.gen(function* () {
           sourceConnectUrl,
           sourceMachine,
           title: current.workspaceSettings?.logicalProject?.title ?? current.title,
-          untrustedCheckout: !checkoutSettingsTrusted(current),
+          untrustedCheckout,
         });
       }),
     );
@@ -1569,6 +1583,7 @@ const make = Effect.gen(function* () {
             isolated.value.workspaceRoot !== materialized.workspaceRoot
           )
             return yield* new MachineHandoffError({ code: "conflict" });
+          const untrustedCheckout = yield* untrustedCopy(current, [current.workspaceRoot]);
           if (Option.isNone(isolated))
             yield* guarded(
               projects.create({
@@ -1580,7 +1595,7 @@ const make = Effect.gen(function* () {
                 initialLogicalProject: metadata.logicalProject,
                 initialCoordinatorBinding: incomingBinding,
                 // A copy of an untrusted checkout stays untrusted.
-                untrustedCheckout: !checkoutSettingsTrusted(current),
+                untrustedCheckout,
               }),
               "launch_failed",
             );

@@ -8,15 +8,9 @@
  * it is registered. A person adding a folder in the app is not judged here.
  */
 import * as Effect from "effect/Effect";
-import * as Option from "effect/Option";
 
-import {
-  checkoutUntrustedAmong,
-  checkoutUntrustedForCwd,
-  dataFolder,
-} from "../../../orchestration-v2/checkoutTrustForCwd.ts";
-import * as ProjectionStore from "../../../orchestration-v2/ProjectionStore.ts";
-import * as ProjectService from "../../../project/ProjectService.ts";
+import { checkoutUntrustedForCwd } from "../../../orchestration-v2/checkoutTrustForCwd.ts";
+import { folderOwnerUntrustedByShells } from "../../../orchestration-v2/checkoutTrustForShells.ts";
 import { folderInClonedRepository } from "../../../project/checkoutRemote.ts";
 import { isAgentClone } from "./agentClone.ts";
 
@@ -42,28 +36,9 @@ export const agentRegisteredFolderUntrusted = (folder: string, baseDir?: string)
  * agentRegisteredFolderUntrusted over ProjectService's projects, for a tool
  * handler whose context has no project store. A failed read is untrusted.
  */
-export const agentRegistrationJudge = Effect.gen(function* () {
-  const projects = yield* ProjectService.ProjectService;
-  const projections = yield* Effect.serviceOption(ProjectionStore.ProjectionStoreV2);
-  const baseDir = yield* dataFolder;
-  return (folder: string): Effect.Effect<boolean> => {
-    if (agentRegisteredFolderIsClone(folder)) return Effect.succeed(true);
-    const judged = projects.listShells().pipe(
-      Effect.flatMap((shells) =>
-        checkoutUntrustedAmong(
-          shells.map((shell) => ({
-            projectId: shell.id,
-            workspaceRoot: shell.workspaceRoot,
-            workspaceSettings: shell.workspaceSettings,
-          })),
-          folder,
-          baseDir,
-        ),
-      ),
-      Effect.catchCause(() => Effect.succeed(true)),
-    );
-    return Option.isSome(projections)
-      ? judged.pipe(Effect.provideService(ProjectionStore.ProjectionStoreV2, projections.value))
-      : judged;
-  };
-});
+export const agentRegistrationJudge = Effect.map(
+  folderOwnerUntrustedByShells,
+  (ownerUntrusted) =>
+    (folder: string): Effect.Effect<boolean> =>
+      agentRegisteredFolderIsClone(folder) ? Effect.succeed(true) : ownerUntrusted(folder),
+);

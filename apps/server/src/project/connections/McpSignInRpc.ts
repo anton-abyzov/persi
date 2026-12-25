@@ -10,6 +10,7 @@
  * keeps its own MCP entries and sign-ins, which neither the matrix nor this
  * check shows.
  */
+import { folderOwnerUntrustedHere } from "../../orchestration-v2/checkoutTrustForCwd.ts";
 import { checkoutSettingsTrusted } from "../checkoutRemote.ts";
 import { runtimeRootOf } from "../ProjectRuntimeRoot.ts";
 import * as NodeChildProcess from "node:child_process";
@@ -212,6 +213,7 @@ export const layerHandlers = WsMcpSignInRpcGroup.middleware(RpcInstrumentation).
   Effect.gen(function* () {
     const tools = yield* McpSignInTools;
     const projects = yield* ProjectStore.ProjectStoreV2;
+    const folderOwnerUntrusted = yield* folderOwnerUntrustedHere;
     const home = { folder: NodeOS.homedir(), untrusted: false, home: NodeOS.homedir() };
     const folder = (projectId: ProjectId | undefined) =>
       projectId === undefined
@@ -226,11 +228,19 @@ export const layerHandlers = WsMcpSignInRpcGroup.middleware(RpcInstrumentation).
                     id: project.value.projectId,
                     workspaceRoot: project.value.workspaceRoot,
                   }).pipe(
-                    Effect.map((root) => ({
-                      ...home,
-                      folder: root ?? home.folder,
-                      untrusted: !checkoutSettingsTrusted(project.value),
-                    })),
+                    // Untrusted too inside a project the person does not trust (AC-05).
+                    Effect.flatMap((root) =>
+                      (!checkoutSettingsTrusted(project.value) || root === null
+                        ? Effect.succeed(!checkoutSettingsTrusted(project.value))
+                        : folderOwnerUntrusted(root)
+                      ).pipe(
+                        Effect.map((untrusted) => ({
+                          ...home,
+                          folder: root ?? home.folder,
+                          untrusted,
+                        })),
+                      ),
+                    ),
                   ),
             ),
             Effect.orElseSucceed(() => home),

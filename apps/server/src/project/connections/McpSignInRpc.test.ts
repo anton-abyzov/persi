@@ -82,18 +82,22 @@ const fakeTools = (status: McpSignInFlowState = IDLE, unreadable = false) => {
   return { calls, layer };
 };
 
+const projectRows = [
+  { projectId: "p1", workspaceRoot: "/work/p1", workspaceSettings: null },
+  {
+    projectId: "clone",
+    workspaceRoot: "/work/clone",
+    workspaceSettings: { trustCheckoutSettings: false },
+  },
+  // A project registered inside the untrusted clone, with no mark of its own.
+  { projectId: "nested", workspaceRoot: "/work/clone/sub", workspaceSettings: null },
+];
 const projects = Layer.succeed(ProjectStore.ProjectStoreV2, {
   get: (projectId: string) =>
-    Effect.succeed(
-      projectId === "p1"
-        ? Option.some({ workspaceRoot: "/work/p1" })
-        : projectId === "clone"
-          ? Option.some({
-              workspaceRoot: "/work/clone",
-              workspaceSettings: { trustCheckoutSettings: false },
-            })
-          : Option.none(),
-    ),
+    Effect.succeed(Option.fromNullishOr(projectRows.find((row) => row.projectId === projectId))),
+  findActiveByWorkspaceRoot: (root: string) =>
+    Effect.succeed(Option.fromNullishOr(projectRows.find((row) => row.workspaceRoot === root))),
+  list: () => Effect.succeed(projectRows),
 } as never);
 
 const clientFor = (
@@ -232,6 +236,24 @@ it.effect("runs Claude Code outside a checkout the person does not trust", () =>
     for (const call of claudeCalls) expect(call).not.toContain("/work/clone");
     expect(tools.calls).toContain("check codex:linear in /work/clone");
     expect(tools.calls).toContain("start codex:linear in /work/clone");
+  }).pipe(Effect.scoped),
+);
+
+it.effect("runs Claude Code outside a project registered inside an untrusted checkout", () =>
+  Effect.gen(function* () {
+    const tools = fakeTools();
+    const client = yield* clientFor([AuthSettingsWriteScope], tools.layer);
+    yield* client[WS_METHODS.mcpSignInCheck]({
+      servers: [{ tool: "claude", name: "hf" }],
+      projectId: "nested" as never,
+    });
+    yield* client[WS_METHODS.mcpSignInStart]({
+      tool: "claude",
+      name: "hf",
+      projectId: "nested" as never,
+    });
+    expect(tools.calls).toHaveLength(2);
+    for (const call of tools.calls) expect(call).not.toContain("/work/clone");
   }).pipe(Effect.scoped),
 );
 
