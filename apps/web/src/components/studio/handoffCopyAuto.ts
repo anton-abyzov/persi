@@ -387,6 +387,7 @@ export function copyStartInput(
     ...(saved.projectId ? { projectId: ProjectId.make(saved.projectId) } : {}),
     // The person reviews every repository here, so "take theirs" stays offered.
     purpose: "review",
+    ...(offer.untrustedCheckout === true ? { untrustedCheckout: true } : {}),
   };
 }
 

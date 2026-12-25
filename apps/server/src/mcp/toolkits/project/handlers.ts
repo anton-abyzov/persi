@@ -96,6 +96,7 @@ import {
 } from "../../workGrantAccess.ts";
 import { receiveAgentCopy } from "../../../fleet/folderTransfer/agentCopy.ts";
 import { agentClone } from "./agentClone.ts";
+import { agentRegistrationJudge } from "./agentRegistrationTrust.ts";
 import { addProjectToMachine } from "./addToMachine.ts";
 import { withCopiesElsewhere } from "./copiesElsewhere.ts";
 import {
@@ -1627,6 +1628,10 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
               // A personal one comes back as this machine's assistant when one exists.
               ...(input.kind === undefined ? {} : { kind: input.kind }),
               ...(wantsSpecweave ? { specweave: true, specweaveOnlyIfNew: true } : {}),
+              // An existing clone it binds starts untrusted, as with workspaceRoot.
+              ...(input.kind === "personal"
+                ? {}
+                : { untrustedIfBound: yield* agentRegistrationJudge }),
             })
             .pipe(Effect.mapError(createFailure));
           const project = yield* projects
@@ -1701,6 +1706,11 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
             ...(input.defaultModelSelection == null
               ? {}
               : { initialWorkerModelSelection: input.defaultModelSelection }),
+            // A clone, by studio_project_clone or any other route, or a folder in an
+            // untrusted project starts untrusted; any other folder is undecided.
+            ...((yield* (yield* agentRegistrationJudge)(workspaceRoot))
+              ? { untrustedCheckout: true }
+              : { checkoutTrustUndecided: true }),
           })
           .pipe(
             // A folder that is already a project returns that project; nothing is made.

@@ -44,6 +44,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import type { CheckoutTrustMove } from "../orchestration-v2/ProjectCommands.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
@@ -88,6 +89,8 @@ export interface ProjectFolderChangeInput {
   readonly confirmPlanningImpact?: boolean;
   /** Internal: the approval card that asked for this change, see ProjectUpdateInput. */
   readonly approvalRequestId?: RuntimeRequestId;
+  /** Internal: who moves it, for checkout trust; see ProjectUpdateInput. */
+  readonly checkoutTrustMove?: CheckoutTrustMove;
 }
 
 export interface ProjectFolderChangeResult {
@@ -998,6 +1001,9 @@ export const make = Effect.gen(function* () {
         projectId: input.projectId,
         workspaceRoot: checked.targetRoot,
         ...(staying.length === 0 ? {} : { threadsStayingInPlace: new Map(staying) }),
+        ...(input.checkoutTrustMove === undefined
+          ? {}
+          : { checkoutTrustMove: input.checkoutTrustMove }),
         ...(input.approvalRequestId === undefined
           ? {}
           : { approvalRequestId: input.approvalRequestId }),

@@ -51,7 +51,7 @@ import * as Layer from "effect/Layer";
 import * as OrchestrationCommandReceipts from "../persistence/OrchestrationCommandReceipts.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import * as ProviderSessionRuntime from "../persistence/ProviderSessionRuntime.ts";
-import * as TextGeneration from "../textGeneration/TextGeneration.ts";
+import { layerTextGenerationWithCheckoutTrust } from "./textGenerationCheckoutTrust.ts";
 import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
 import * as AgentSessionImporter from "../project/AgentSessionImporter.ts";
 import * as AgentSessionScanner from "../project/AgentSessionScanner.ts";
@@ -491,7 +491,11 @@ const layerProviderContinuationWorkerProvided = ProviderContinuationService.laye
 );
 const layerThreadTitleRegenerationProvided = ThreadTitleRegenerationService.layer.pipe(
   Layer.provide(
-    Layer.mergeAll(layerThreadManagementProvided, ProjectStore.layer, TextGeneration.layer),
+    Layer.mergeAll(
+      layerThreadManagementProvided,
+      ProjectStore.layer,
+      layerTextGenerationWithCheckoutTrust,
+    ),
   ),
 );
 const layerEffectExecutorProvided = EffectWorker.layerExecutor.pipe(
@@ -665,7 +669,13 @@ export const layerProduction = Layer.mergeAll(
     ),
   ),
   HandoffMode.layer.pipe(
-    Layer.provide(Layer.mergeAll(ProjectionStore.layer, layerProjectService, TextGeneration.layer)),
+    Layer.provide(
+      Layer.mergeAll(
+        ProjectionStore.layer,
+        layerProjectService,
+        layerTextGenerationWithCheckoutTrust,
+      ),
+    ),
   ),
   ProjectConnectionService.layer.pipe(
     Layer.provide(Layer.merge(ProjectStore.layer, ProjectConnectionTransport.layer)),

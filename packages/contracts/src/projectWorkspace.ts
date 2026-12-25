@@ -259,8 +259,27 @@ export const ProjectWorkspaceSettings = Schema.Struct({
    * Environment settings. No settings patch can set or clear it.
    */
   reachCardAnswered: Schema.optionalKey(Schema.Boolean),
+  /**
+   * "Trust this checkout's agent settings": false, Cursor, Claude and Gemini
+   * load none of the agent settings the checkout itself carries (rules files,
+   * hooks, project MCP servers). Absent: trusted. A project Persi cloned from a
+   * URL starts false. Only a person changes it, and it is never read from a
+   * file in the repository, which could otherwise trust itself.
+   */
+  trustCheckoutSettings: Schema.optionalKey(Schema.Boolean),
+  /**
+   * Server-managed: an agent, a temporary token or the CLI registered the
+   * project while its folder was no clone, so the person never chose. Read
+   * as untrusted once the folder becomes a clone. Cleared when the person
+   * sets the switch; no settings patch can set it.
+   */
+  checkoutTrustUndecided: Schema.optionalKey(Schema.Boolean),
 });
 export type ProjectWorkspaceSettings = typeof ProjectWorkspaceSettings.Type;
+/** Whether agents may load the agent settings a project's checkout carries. */
+export const projectTrustsCheckoutSettings = (
+  settings: Pick<ProjectWorkspaceSettings, "trustCheckoutSettings"> | null | undefined,
+): boolean => settings?.trustCheckoutSettings !== false;
 /** Whether the personal assistant may read and send work to a project with these settings. */
 export const projectAssistantAccess = (
   settings: Pick<ProjectWorkspaceSettings, "assistantAccess" | "sharedOrWork"> | null | undefined,
@@ -298,6 +317,7 @@ export const ProjectWorkspacePatch = Schema.Struct({
   narrowConversations: Schema.optional(Schema.Boolean),
   /** A patch only narrows the reach; "all" is set by the card alone (1687 AC-06). */
   reach: Schema.optional(Schema.Literal("folders")),
+  trustCheckoutSettings: Schema.optional(Schema.Boolean),
 });
 export type ProjectWorkspacePatch = typeof ProjectWorkspacePatch.Type;
 export const ProjectWorkspaceReadInput = Schema.Struct({ projectId: ProjectId });

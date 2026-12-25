@@ -220,6 +220,7 @@ export async function startCopy(
         selection: input.selection,
         // The destination refuses "take theirs" on a diverged repository itself.
         purpose: "add-to-machine",
+        ...(offer.untrustedCheckout === true ? { untrustedCheckout: true } : {}),
       },
     }),
   );

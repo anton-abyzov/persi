@@ -411,6 +411,7 @@ export function offerResult(input: {
   readonly sourceConnectUrl?: string | undefined;
   readonly sourceMachine: string;
   readonly title: string;
+  readonly untrustedCheckout?: boolean;
 }): FolderCopyOffer {
   return {
     copyRoot: input.record.folder,
@@ -425,6 +426,7 @@ export function offerResult(input: {
     title: text(input.title, 1000),
     mode: input.record.mode,
     status: sourceStatus(input.record),
+    ...(input.untrustedCheckout === true ? { untrustedCheckout: true } : {}),
   };
 }
 

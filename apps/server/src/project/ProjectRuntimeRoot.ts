@@ -61,6 +61,13 @@ export const workspaceSegment = (projectId: string): string =>
 export const managedProjectWorkspace = (baseDir: string, projectId: string): string =>
   NodePath.join(managedWorkspacesRoot(baseDir), workspaceSegment(projectId));
 
+/** Every place a project with no folder may keep its managed folder: new first, then the old. */
+export const managedProjectWorkspaces = (
+  baseDir: string,
+  projectId: string,
+): ReadonlyArray<string> =>
+  managedWorkspacesRoots(baseDir).map((root) => NodePath.join(root, workspaceSegment(projectId)));
+
 /**
  * Whether `folder` is how a client may name a project with no folder: its app folder
  * (sent in thread shells) or the placeholder older clients receive in its place.

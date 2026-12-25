@@ -139,6 +139,9 @@ const layerTest = RuntimePolicy.layerFromProjectStore.pipe(
   ),
   Layer.provide(
     Layer.mock(ProjectStore.ProjectStoreV2)({
+      // No other project owns the folders these threads run in.
+      list: () => Effect.succeed([]),
+      findActiveByWorkspaceRoot: () => Effect.succeed(Option.none()),
       get: (id) =>
         id === unreadableProjectId
           ? Effect.fail(

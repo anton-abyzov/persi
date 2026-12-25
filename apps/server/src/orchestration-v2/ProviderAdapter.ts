@@ -118,6 +118,13 @@ export const ProviderAdapterV2RuntimePolicy = Schema.Struct({
    */
   noShell: Schema.optional(Schema.Struct({ writableRoot: Schema.String })),
   /**
+   * The person turned "Trust this checkout's agent settings" off (or Persi
+   * cloned the project from a URL): Cursor, Claude and Gemini load none of the
+   * agent settings the checkout carries. Present only when true, so a trusted
+   * thread's load key is unchanged.
+   */
+  projectSettingsUntrusted: Schema.optional(Schema.Literal(true)),
+  /**
    * The project's attached folder is not there now (deleted, or a link onto a drive that
    * is not connected), so this turn runs in the project's app-managed folder: `cwd` is
    * `runFolder`. Absent when the folder is there, when the project has none, and for a

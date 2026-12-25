@@ -37,6 +37,12 @@ import {
   type ProviderAdapterV2RuntimePolicy as ProviderAdapterV2RuntimePolicyType,
 } from "./ProviderAdapter.ts";
 import * as ProjectStore from "./ProjectStore.ts";
+import { checkoutTrustCoversDriver } from "./checkoutTrustSessions.ts";
+import {
+  checkoutUntrustedForCwd,
+  isInsideFolder,
+  projectSettingsUntrustedOf,
+} from "./checkoutTrustForCwd.ts";
 import * as ServerConfig from "../config.ts";
 import { ensureProjectRuntimeRoot } from "../project/ProjectRuntimeRoot.ts";
 import { resolveRunFolder, type RunFolder } from "../project/ProjectRunFolder.ts";
@@ -348,11 +354,29 @@ export const layerFromProjectStore: Layer.Layer<
               thread: input.thread,
               driver,
             });
+        // "Trust this checkout's agent settings" off: Cursor, Claude and Gemini
+        // load none of the checkout's own agent settings. A project that could
+        // not be read is treated as untrusted, like the narrow check above.
+        // The closest owner of the folder counts too (AC-04): a trusted
+        // project's thread in an untrusted project's checkout, or in another
+        // worktree of its repository, loads none of that checkout's settings.
+        const checkoutUntrusted =
+          projectSettingsUntrustedOf({
+            project: coordinatorProject,
+            failed: threadFolderProjectRead.failed,
+          }) ||
+          (yield* checkoutUntrustedForCwd(
+            cwd,
+            Option.isSome(serverConfig) ? serverConfig.value.baseDir : undefined,
+          ).pipe(Effect.provideService(ProjectStore.ProjectStoreV2, projects)));
+        // Set only for drivers that act on it, so a trust change leaves others' sessions alone.
+        const projectSettingsUntrusted = checkoutUntrusted && checkoutTrustCoversDriver(driver);
         // Folder trust can start local programs. Exclude conversations the
         // owner restricted even when the selected provider cannot enforce no-shell.
         const mayTrustProjectRoot =
           driver === "acpRegistry" &&
           !advisorChild &&
+          !checkoutUntrusted &&
           !threadFolderProjectRead.failed &&
           coordinatorProject?.workspaceRoot === cwd &&
           !isAutomatedProject(coordinatorProject) &&
@@ -437,6 +461,7 @@ export const layerFromProjectStore: Layer.Layer<
                 },
               }
             : {}),
+          ...(projectSettingsUntrusted ? { projectSettingsUntrusted: true as const } : {}),
           ...(missingProjectFolder === undefined ? {} : { missingProjectFolder }),
         });
       }),
@@ -444,13 +469,7 @@ export const layerFromProjectStore: Layer.Layer<
   }),
 );
 
-/** Whether `candidate` is `folder` or below it, by path text on either separator. */
-function isInsideFolder(folder: string, candidate: string): boolean {
-  const base = folder.replace(/[\\/]+$/u, "");
-  return (
-    candidate === base || candidate.startsWith(`${base}/`) || candidate.startsWith(`${base}\\`)
-  );
-}
+export { isInsideFolder, projectSettingsUntrustedOf } from "./checkoutTrustForCwd.ts";
 
 export function layerWithOverride(
   override: RuntimePolicyV2Override,

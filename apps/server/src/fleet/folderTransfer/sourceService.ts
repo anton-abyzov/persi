@@ -160,6 +160,8 @@ export interface SourceOperationRecord {
   readonly secrets?: SecretApproval | null;
   /** The project's "Secret files" setting when the copy was offered. */
   readonly secretPatterns?: ReadonlyArray<string>;
+  /** The project does not trust its checkout's agent settings; hello tells the destination. */
+  readonly untrustedCheckout?: true;
   /** The reviewed change list a coordinator move went ahead with. */
   readonly acceptedDrift?: {
     readonly digest: string;
@@ -559,6 +561,7 @@ export class SourceTransfers {
     readonly secretPatterns?: ReadonlyArray<string> | undefined;
     readonly device?: { readonly key: string; readonly approval: string } | undefined;
     readonly lanPurpose?: FolderCopyLanPurpose | undefined;
+    readonly untrustedCheckout?: boolean | undefined;
   }): Promise<{ readonly token: string; readonly record: SourceOperationRecord }> {
     this.assertOpen();
     const folder = await NodeFSP.realpath(input.folder);
@@ -594,6 +597,8 @@ export class SourceTransfers {
       await this.save(existing, {
         grant: { ...minted.record, issuedAt: existing.record.grant.issuedAt },
         ...(device === undefined ? {} : { device }),
+        // Likewise the untrusted mark: a retry adds it, never drops it.
+        ...(input.untrustedCheckout === true ? { untrustedCheckout: true as const } : {}),
       });
       return { token: minted.token, record: existing.record };
     }
@@ -620,6 +625,7 @@ export class SourceTransfers {
       ...(lanPurpose === undefined ? {} : { lanPurpose }),
       ...(rootIdentity === null ? {} : { lan: { generation: 0, issued: [], rootIdentity } }),
       ...(input.secretPatterns?.length ? { secretPatterns: [...input.secretPatterns] } : {}),
+      ...(input.untrustedCheckout === true ? { untrustedCheckout: true as const } : {}),
     });
     this.operations.set(input.operationId, loaded);
     await this.save(loaded, {});
@@ -837,6 +843,8 @@ export class SourceTransfers {
       mode: loaded.record.mode,
       state: loaded.record.state,
       expiresAt: transferGrantExpiresAt(loaded.record.grant),
+      // Older destinations ignore it; a newer one marks its copy untrusted.
+      ...(loaded.record.untrustedCheckout === true ? { untrustedCheckout: true } : {}),
     };
   }
 

@@ -151,7 +151,7 @@ const ProjectUpdateTool = Tool.make("studio_project_update", {
   ...shared,
   dependencies: [...shared.dependencies, ManagedProjectFolders.ManagedProjectFolders],
   description:
-    "Update a registered project's settings. Omitted fields are preserved. Uses the same project service as the app. Project instructions, pause, auto-resume and the worker machine are the user's to change. So are its saved models: defaultModelSelection (the model new threads start on) and workspaceSettings.coordinatorModelSelection can be set here only while none is saved, in the project or in its Project settings; replacing or clearing a saved one is refused. To replace a saved model (action change_model), move a project to another folder, add an approved folder (action add_folder), or archive, restore or delete it, use studio_project_request: the user approves those.",
+    "Update a registered project's settings. Omitted fields are preserved. Project instructions, pause, auto-resume and the worker machine are the user's to change. So are its saved models: defaultModelSelection (the model new threads start on) and workspaceSettings.coordinatorModelSelection can be set here only while none is saved, in the project or in its Project settings; replacing or clearing a saved one is refused. To replace a saved model (action change_model), move a project to another folder, add an approved folder (action add_folder), or archive, restore or delete it, use studio_project_request: the user approves those.",
   parameters: Schema.Struct({ projectId: ProjectId, ...ProjectUpdatePayload.fields }),
 }).annotate(Tool.Destructive, true);
 const ProjectRequestResult = Schema.Struct({
@@ -275,8 +275,7 @@ const ProjectAddToMachineTool = Tool.make("studio_project_add_to_machine", {
     ),
     separate: Schema.optional(
       Schema.Boolean.annotate({
-        description:
-          "true: a project of its own there, never linked.",
+        description: "true: a project of its own there, never linked.",
       }),
     ),
   }),
@@ -350,7 +349,7 @@ const ProjectAddToMachineTool = Tool.make("studio_project_add_to_machine", {
 const ProjectLinkAcceptTool = Tool.make("studio_project_link_accept", {
   ...shared,
   description:
-    "Internal, between Persi machines. After studio_project_add_to_machine adds a project here, the machine it came from links that copy to its own project. Agents never call this.",
+    "Internal, between Persi machines. After studio_project_add_to_machine adds a project here, its source machine links it to its project. Agents never call this.",
   parameters: ProjectLinkAcceptInput,
   success: ProjectLinkAcceptResult,
   dependencies: [...shared.dependencies, ProjectLink.ProjectLink],
@@ -358,7 +357,7 @@ const ProjectLinkAcceptTool = Tool.make("studio_project_link_accept", {
 const FolderCopyReceiveTool = Tool.make("studio_folder_copy_receive", {
   ...shared,
   description:
-    "Internal, between Persi machines. When studio_project_add_to_machine copies a project folder here, the machine it comes from runs this machine's side of the copy, one step per call, and links the copy to its project. Agents never call this.",
+    "Internal, between Persi machines. When studio_project_add_to_machine copies a project folder here, its source machine runs this side of the copy, a step per call, and links it to its project. Agents never call this.",
   parameters: AgentCopyReceiveInput,
   success: AgentCopyReceiveResult,
   dependencies: [

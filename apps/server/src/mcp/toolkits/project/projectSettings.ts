@@ -131,6 +131,14 @@ export const updateProject = (input: { readonly projectId: ProjectId } & Project
         message:
           "Whether the personal assistant can read and send work to a project, whether it is a shared or work project, the assistant's narrow-conversation mode, and how far it reaches are the user's to change in settings.",
       });
+    // An agent that could trust a checkout would load the rules, hooks and MCP
+    // servers a cloned repository carries into its own and later sessions.
+    if (lifecycle?.trustCheckoutSettings !== undefined)
+      return yield* new OrchestratorMcpFailure({
+        code: "invalid_request",
+        message:
+          "Whether agents load this checkout's own agent settings is the user's to change in Settings > Projects > Project.",
+      });
     // The context labels these the user's own instructions, ranked above agent memory;
     // an agent that could rewrite them could raise its own text to that rank.
     if (lifecycle?.instructions !== undefined)
