@@ -18,7 +18,10 @@ object PairingInput {
     private val wrapperSchemes = setOf("studio", "studio-dev", "specwithcode")
     private val ipv4 = Regex("^\\d{1,3}(\\.\\d{1,3}){3}(:\\d+)?$")
 
-    /** Unwraps `studio://…?pairingUrl=` and `specwithcode://pair?link=` into the real link. */
+    /**
+     * Unwraps `studio://…?pairingUrl=` and `specwithcode://pair?link=` into the real link. A value
+     * with a broken escape (`%ZZ`, a cut-off `%2`) counts as absent, so the wrapper stays as it is.
+     */
     fun unwrap(raw: String): String {
         val trimmed = raw.trim()
         val scheme = trimmed.substringBefore(':', "").lowercase()
@@ -26,7 +29,8 @@ object PairingInput {
         val query = trimmed.substringAfter('?', "").substringBefore('#')
         val params = query.split('&').mapNotNull { part ->
             val key = part.substringBefore('=', "")
-            if (key.isEmpty()) null else key to URLDecoder.decode(part.substringAfter("="), "UTF-8")
+            val value = runCatching { URLDecoder.decode(part.substringAfter("="), "UTF-8") }.getOrNull()
+            if (key.isEmpty() || value == null) null else key to value
         }.toMap()
         return (params["link"] ?: params["pairingUrl"])?.trim() ?: trimmed
     }

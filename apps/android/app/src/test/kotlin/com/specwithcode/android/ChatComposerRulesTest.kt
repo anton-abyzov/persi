@@ -11,6 +11,7 @@ import com.specwithcode.android.ui.chat.ChatViewModel
 import com.specwithcode.android.ui.chat.ComposerKey
 import com.specwithcode.android.ui.chat.ComposerKeyAction
 import com.specwithcode.android.ui.chat.ComposerRules
+import com.specwithcode.android.ui.chat.followsAfterSend
 import com.specwithcode.android.ui.chat.SpeechEngine
 import com.specwithcode.android.ui.chat.SpeechEvent
 import com.specwithcode.android.ui.chat.tailSignature
@@ -86,6 +87,13 @@ class ChatComposerRulesTest {
         assertTrue(ComposerRules.followsSend(nearBottom = true, composerFocused = false))
         assertTrue(ComposerRules.followsSend(nearBottom = false, composerFocused = false))
         assertFalse(ComposerRules.followsSend(nearBottom = false, composerFocused = true))
+    }
+
+    /** As the iPhone's isNearBottom: a small drag up that hides no button still follows the send. */
+    @Test fun aSendJustAboveTheEndFollowsAsTheButtonIsHidden() {
+        assertTrue(followsAfterSend(following = false, nearBottom = true, composerFocused = true))
+        assertFalse(followsAfterSend(following = false, nearBottom = false, composerFocused = true))
+        assertTrue(followsAfterSend(following = true, nearBottom = true, composerFocused = true))
     }
 
     /**

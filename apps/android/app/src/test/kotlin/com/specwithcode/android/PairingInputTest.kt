@@ -39,6 +39,20 @@ class PairingInputTest {
         assertFalse(PairingInput.isCleartext(real))
     }
 
+    /** A link from another app or a truncated paste can carry a broken escape; it must not crash the app. */
+    @Test fun aBrokenEscapeInAWrappedLinkIsIgnored() {
+        for (raw in listOf("specwithcode://pair?link=https://host/pair%ZZ", "specwithcode://pair?link=%2", "studio://pair?pairingUrl=https%3A%2F%2Fm4%2")) {
+            assertEquals(raw, PairingInput.unwrap(raw))
+            assertNull(PairingInput.host(raw))
+            assertTrue(PairingInput.isPublicCleartext(raw))
+        }
+        assertEquals(DeepLink.Pair(null), DeepLink.parse("specwithcode://pair?link=https://host/pair%ZZ"))
+        assertNull(DeepLink.parse("studio://pair?pairingUrl=%2"))
+        // A broken parameter beside a good one leaves the good one readable.
+        val real = "https://m4.example.ts.net/pair#token=$code"
+        assertEquals(real, PairingInput.unwrap("specwithcode://pair?from=%ZZ&link=" + java.net.URLEncoder.encode(real, "UTF-8")))
+    }
+
     @Test fun hostedLinksShowAndCheckTheMachineTheyPairWith() {
         // Pairing sends the code to the `?host=` machine, so the banner and the guards read that one.
         val other = "https://my-mac.local/pair?host=https%3A%2F%2Fother.example&label=Mac#token=$code"

@@ -15,6 +15,7 @@ import com.specwithcode.wire.ReplyVoiceEdit
 import com.specwithcode.wire.ReplyVoiceSettings
 import com.specwithcode.wire.VoiceTranscribeRequest
 import com.specwithcode.wire.WireJson
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
@@ -1562,6 +1563,25 @@ class LiveEngineTest {
         val dismissed = eventually { FleetCache(File(dir, "fleet")).dismissed().takeIf { it == setOf("env-gone") } }
         assertEquals(setOf("env-gone"), dismissed)
     }
+    /** A machine list that could not be read says nothing about which machines are left, so no draft goes. */
+    @Test
+    fun anUnreadableMachineListNamesNoPairedMachines(): Unit = runBlocking {
+        // A directory where the file belongs: reading it fails, as a passing storage error would.
+        File(dir, "machines.json").mkdirs()
+        val (_, model) = start(direct = false)
+        val state = eventually { model.value.takeIf { !it.isLoading } }
+        assertTrue(state.machines.isEmpty())
+        assertNull(state.pairedMachineIds)
+    }
+
+    /** No machine list yet (a new install) is a list that loaded with nothing in it. */
+    @Test
+    fun aMissingMachineListNamesNoMachineLeft(): Unit = runBlocking {
+        val (_, model) = start(direct = false)
+        val state = eventually { model.value.takeIf { !it.isLoading } }
+        assertEquals(emptySet(), state.pairedMachineIds)
+    }
+
     @Test
     fun connectRediscoveryWaitsForARemovalInProgress(): Unit = runBlocking {
         val cache = FleetCache(File(dir, "fleet"))
@@ -2442,5 +2462,42 @@ class LiveEngineTest {
         live.loadMachineSettings("env-1")
         assertEquals(2, payloads("server.getSettings").size)
         assertEquals(true, withContext(live.engineDispatcher) { live.machines.getValue("env-1").settings?.aideEnabled })
+    }
+
+    @Test
+    fun aRetriedSettingsReadOutlivesASnapshotThatRepeatsTheConfig() = runBlocking {
+        // Nothing changed since the config, so the read's answer stands.
+        assertEquals(true, aideAfterRetriedRead(snapshotAide = false, answerAide = true))
+    }
+
+    @Test
+    fun aRetriedSettingsReadPredatingASnapshotsChangeIsDropped() = runBlocking {
+        assertEquals(true, aideAfterRetriedRead(snapshotAide = true, answerAide = false))
+    }
+
+    /**
+     * Retries a settings read on a new socket whose config says Persi is off, and answers it only
+     * after that socket's first config snapshot. What the machine's settings say afterwards.
+     */
+    private suspend fun CoroutineScope.aideAfterRetriedRead(snapshotAide: Boolean, answerAide: Boolean): Boolean? {
+        configExtra = ""","settings":{"aideEnabled":false}"""
+        holdConfigStream = true
+        val gate = java.util.concurrent.CountDownLatch(1)
+        holdOn["server.getSettings"] = gate
+        values["server.getSettings"] = """{"aideEnabled":$answerAide}"""
+        val (live, model) = start()
+        eventually { model.value.machines.singleOrNull()?.takeIf { it.status == MachineStatus.Connected } }
+        dropOnceOn += "server.getSettings"
+        val read = async { live.loadMachineSettings("env-1") }
+        eventually { payloads("server.getSettings").takeIf { it.size == 2 } }
+        val (peer, id) = eventually { configStreams.lastOrNull()?.takeIf { it.first === peers.last() } }
+        val root = "/snapshot-$snapshotAide"
+        peer.push(id, """[{"type":"snapshot","config":{"environment":$descriptor,"providers":[],"settings":{"aideEnabled":$snapshotAide},"newProjectsRoot":"$root"}}]""")
+        withTimeout(10_000) {
+            while (withContext(live.engineDispatcher) { live.machines.getValue("env-1").config?.newProjectsRoot != root }) delay(20)
+        }
+        gate.countDown()
+        read.await()
+        return withContext(live.engineDispatcher) { live.machines.getValue("env-1").settings?.aideEnabled }
     }
 }

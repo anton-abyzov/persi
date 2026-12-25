@@ -117,6 +117,30 @@ class AccountDraftsTest {
         assertFalse(file().exists())
     }
 
+    /**
+     * The app opens on a session that already ended: the account was never seen signed in, so
+     * only the sign-out itself (the app graph's onSignedOut, with or without a screen) says so.
+     */
+    @Test fun aSessionEndedAtLaunchForgetsTheRestoredDrafts() = runTest(dispatcher) {
+        val shared = ComposerDraftStore(file())
+        shared.save(mapOf(release to "token=abc123"))
+        val connect = Account().apply { signedIn.value = false }
+        val app = ViewModelProvider.create(
+            store,
+            viewModelFactory { initializer { AppViewModel(AppSessionHolder(InMemorySettingsStore(), scopeFactory = { CoroutineScope(dispatcher) }, fixtureDelays = false), InMemorySettingsStore(), connect, io = dispatcher, draftStore = shared) } },
+        )[AppViewModel::class]
+        advanceUntilIdle()
+        assertEquals("token=abc123", app.composerDrafts[release].text, "restored before the session's end is known")
+        shared.forget()
+        advanceUntilIdle()
+        assertEquals("", app.composerDrafts[release].text)
+        // Typing after the sign-out writes only the new words.
+        val other = ChatTarget.Thread(ThreadRef("env-studio-mac", "t-other"))
+        app.composerDrafts.update(other) { it.copy(text = "new words") }
+        advanceUntilIdle()
+        assertEquals(mapOf<ChatTarget, String>(other to "new words"), saved())
+    }
+
     @Test fun removingTheLastMachineForgetsItsDrafts() = runTest(dispatcher) {
         val app = app(Account())
         app.removeMachine("env-studio-mac")
