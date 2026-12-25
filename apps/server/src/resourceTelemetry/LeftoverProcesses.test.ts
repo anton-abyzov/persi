@@ -13,6 +13,7 @@ import { applyProcessOwner, PROCESS_OWNER_ENV, processOwnerId } from "../process
 import { specweaveAgentEnvironment } from "../provider/RuntimeInstructions.ts";
 import {
   IDLE_GRACE_MS,
+  type Leftover,
   type ListedProcess,
   listProcesses,
   MIN_AGE_MS,
@@ -463,6 +464,17 @@ describe("two copies with separate data on one computer", () => {
                 ) ?? null,
             ),
           );
+        const exited = (leftover: Leftover) =>
+          Effect.promise(() =>
+            Promise.all(
+              leftover.tree.map(({ pid }) => {
+                const child = [...children.values()].find((entry) => entry.pid === pid)!;
+                return child.exitCode === null && child.signalCode === null
+                  ? new Promise((resolve) => child.once("exit", resolve))
+                  : null;
+              }),
+            ),
+          );
         const runSweep = (stateDir: string, finished: ReadonlyArray<string>) => {
           const threadState = (threadId: string) =>
             Effect.succeed(finished.includes(threadId) ? "finished" : ("unknown" as const));
@@ -470,7 +482,7 @@ describe("two copies with separate data on one computer", () => {
             list,
             threadState,
             stop: (leftover) =>
-              stopLeftover(leftover, list, { threadState, wait: Effect.sleep(200) }),
+              stopLeftover(leftover, list, { threadState, wait: exited(leftover) }),
             uid: process.getuid!(),
             ownPids: new Set([process.pid, process.ppid]),
             ownerId: processOwnerId(stateDir),
