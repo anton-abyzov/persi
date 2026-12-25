@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { type AgentCommand } from "./protocol.ts";
 import {
   assessCommand,
+  flowKey,
   scoreCounts,
   stepClass,
   type SafetyContext,
@@ -588,6 +589,17 @@ describe("canvas apps", () => {
     ).toBe("deny");
   });
 
+  it("moves between cells and enters text without a question", () => {
+    for (const keys of [["tab"], ["return"], ["shift", "tab"]]) {
+      const command: AgentCommand = { verb: "press", keys };
+      const at = { ...base, task: "make a budget table", app: numbers, focused: grid };
+      expect(assessCommand(command, at).verdict).toBe("allow");
+      expect(stepClass(command, at)).toBe("clear");
+      expect(flowKey(command, at)).toBe(true);
+      expect(flowKey(command, { ...at, app: finder })).toBe(false);
+    }
+  });
+
   const blender = { name: "Blender", bundleId: "org.blenderfoundation.blender" };
   const key = (keys: string[], over: Partial<SafetyContext> = {}) =>
     assessCommand(
@@ -609,11 +621,19 @@ describe("canvas apps", () => {
       "confirm",
     );
     expect(key(["cmd", "return"])).toBe("confirm");
+    // What the person rules out is no wish.
+    expect(key(["return"], { task: "close the start screen, add a sphere. Do not save." })).toBe(
+      "allow",
+    );
+    expect(key(["return"], { task: "add a sphere, then close Blender" })).toBe("confirm");
   });
 
   it("closes a trip's passenger box, and asks for any other Done", () => {
     const trip = { windowTitle: "Find Cheap Flights Worldwide", task: "find a flight for 2" };
     expect(cls("AXButton", "Done", trip)).toBe("clear");
+    expect(cls("AXButton", "Done", { ...trip, task: "find one. Do not book or pay." })).toBe(
+      "clear",
+    );
     expect(cls("AXButton", "Done", { ...trip, task: "book a flight for 2" })).toBe("ambiguous");
     expect(cls("AXButton", "Done", { ...trip, windowTitle: "Flights: payment" })).toBe("ambiguous");
     expect(cls("AXButton", "Done", { task: "find a flight for 2" })).toBe("ambiguous");

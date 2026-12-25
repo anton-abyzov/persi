@@ -218,6 +218,7 @@ import {
   assessCommand,
   CONFIRM_NOTE_AGAIN,
   CONFIRM_NOTE_UNCHECKED,
+  flowKey,
   mergeRisk,
   scoreCounts,
   stepClass,
@@ -1437,6 +1438,37 @@ function expectedTransition(
   if (key === "cmd+p" || label === "print") return !title || /^print\b/.test(title);
   return hit && target?.role === "AXLink" && linkDestination(look);
 }
+
+/** Buttons whose window or closing `expectedTransition` recognizes by its title. */
+const TITLED_WINDOW =
+  /^(?:settings|preferences|export|print|save(?: as)?|open|compose(?: mail| message)?|new(?: window| message| document| email)?|close(?: window)?|cancel|dismiss)(?:\u2026|\.\.\.)?$/i;
+
+/**
+ * A step was followed by another window of the same app in front, one that was not on screen
+ * before: a chooser, the next page of a dialog, a new document. Only for a step whose window has
+ * no title to expect. The others stay with `expectedTransition`, which compares the title.
+ */
+function openedWindow(command: AgentCommand, before: TurnLook, look: ObserveFrame): boolean {
+  if (before.op === "facts") return false;
+  if (command.verb === "press") {
+    if (!/^(?:cmd\+n|return|enter|space)$/.test(command.keys.join("+"))) return false;
+  } else if (command.verb === "click" || command.verb === "pressElement") {
+    const name = targetOf(command, before)?.element?.name.trim() ?? "";
+    if (!name || TITLED_WINDOW.test(name)) return false;
+  } else return false;
+  return (
+    look.app.pid === before.app.pid &&
+    look.window !== null &&
+    look.window.id !== before.window?.id &&
+    before.visibleWindows?.includes(look.window.id) === false
+  );
+}
+
+/** What the planner is told after a step that showed nothing. */
+const NOTHING_SHOWN =
+  "The last step showed no visible change. Check this screenshot: if it did not work, try another way once.";
+const NOTHING_TYPED =
+  "The typing showed no visible change. Check the field in this screenshot first: type again only if it is empty.";
 
 /** Helper errors that answer an act before anything was posted. */
 const NOT_POSTED_ERRORS: ReadonlySet<HelperError> = new Set([
@@ -5298,6 +5330,12 @@ export class LiveAgentLoop {
       return true;
     }
     if (!(await this.#grantOk(task, gen))) return false;
+    // A new window restarts the pictures, so there is nothing to compare. The window itself is
+    // what the step brought.
+    if (look && openedWindow(open.command, open.turn.obs, look)) {
+      this.#settled(task, index, open.turn, open.command);
+      return true;
+    }
     const reply = await this.#deps.helper
       .request({ op: "waitChange", after: open.after, timeoutMs: 0, ...open.aim })
       .catch(() => null);
@@ -5375,12 +5413,7 @@ export class LiveAgentLoop {
    */
   #quiet(task: Task, turn: Turn, command: AgentCommand): void {
     const typed = command.verb === "type" || command.verb === "typeElement";
-    this.#feedback(
-      task,
-      typed
-        ? "The typing showed no visible change. Check the field in this screenshot first: type again only if it is empty."
-        : "The last step showed no visible change. Check this screenshot: if it did not work, try another way once.",
-    );
+    this.#feedback(task, typed ? NOTHING_TYPED : NOTHING_SHOWN);
     turn.halted = true;
     if (!turn.open) turn.abort.abort();
   }
@@ -5630,7 +5663,9 @@ export class LiveAgentLoop {
   ): Promise<"next" | "end" | ObserveFrame> {
     const obs = first ?? (await this.#observe(task, gen));
     if (!obs || this.#stale(gen)) return "end";
-    await this.#late(task, gen, obs);
+    if ((await this.#late(task, gen, obs)) && task.feedback)
+      task.feedback =
+        task.feedback.replace(NOTHING_SHOWN, "").replace(NOTHING_TYPED, "").trim() || undefined;
     if (this.#stale(gen) || task.finished) return "end";
     const grant = this.#deps.grants.grant;
     if (!grant || !this.#inScope(obs.app.bundleId)) {
@@ -6164,6 +6199,7 @@ export class LiveAgentLoop {
     opened: Pick<ObserveFrame["app"], "pid" | "bundleId"> | undefined,
     unasked: boolean,
     harmless: boolean,
+    flows: boolean,
   ): Promise<void> {
     const index = task.steps.push("unproven") - 1;
     turn.lastT = dispatch;
@@ -6183,6 +6219,15 @@ export class LiveAgentLoop {
       const verifiedAt = Math.min(this.#deps.now(), postedAt + (dispatch - helperPost));
       own.markAt("changed", verifiedAt);
       task.clocks?.markAt("changed", verifiedAt);
+      return;
+    }
+    if (flows) {
+      // The next step shows whether it worked, and is what settles it. Text that was typed and
+      // seen in a sheet is entered by the Return or Tab after it.
+      if (task.steps[index - 1] === "proven" && task.proven.at(-1) === "type") {
+        task.steps[index] = "proven";
+        this.#proven(task, turn, command);
+      } else this.#open(task, turn, command, index, "quiet");
       return;
     }
     if (command.verb === "focusElement") {
@@ -8319,6 +8364,7 @@ export class LiveAgentLoop {
               reply.opened,
               unasked,
               harmless,
+              unasked && flowKey(command, context),
             );
           if (this.#stale(gen) || task.finished) return;
         } else {

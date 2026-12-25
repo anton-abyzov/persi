@@ -4841,6 +4841,10 @@ describe("code review 2 fixes in the turn loop", () => {
     ["press #1", "Settings…", "General", [1], [1, 2], "done"],
     ["press #1", "Settings…", "Other", [1], [1, 2], "unverified"],
     ["press #1", "Export…", "Export as PDF", [1], [1, 2], "done"],
+    // GarageBand: the chooser, then the track dialog. No title to expect, so the window counts.
+    ["press cmd+n", "", "Choose a Project", [1], [1, 2], "done"],
+    ["press #1", "Choose", "Create New Track", [1], [1, 2], "done"],
+    ["press #1", "Choose", "Create New Track", [1, 2], [1, 2], "unverified"],
   ] as const)(
     "proves %s from its own window transition to %s %s",
     async (line, name, title, oldIds, newIds, outcome) => {
@@ -4861,7 +4865,7 @@ describe("code review 2 fixes in the turn loop", () => {
             return { changed: false, lost: true, t: 30 };
           },
         },
-        turns: [stream(line + "\ndone\n")],
+        turns: [stream(line + "\ndone\n"), stream("done\n")],
       });
       r.typed("edit this document and then open Preview");
       await vi.waitFor(() => expect(r.rows).toHaveLength(1));
@@ -12061,12 +12065,45 @@ describe("opening by name and the progress rule (t80)", () => {
       expect(decide.mock.calls.map(([request]) => request.command)).toEqual(["press #3"]);
     });
 
+    it("fills a sheet's cells in one answer, with no look or question between them", async () => {
+      const r = openRig({
+        grants: planGrants,
+        answers: {
+          observe: () =>
+            frameBody({
+              app: { bundleId: "com.apple.Numbers", name: "Numbers", pid: 7 },
+              focused: { role: "AXScrollArea", name: "", isTextField: true, isSecure: false },
+            }),
+          waitChange: () => ({ changed: true, atTarget: true, t: 30 }),
+        },
+        turns: [
+          stream('type "Item"\npress tab\ntype "Cost"\npress return\n'),
+          stream('done "Filled in."\n'),
+        ],
+      });
+      r.typed("put Item and Cost in the first row. Do not save it.");
+      await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+      expect(r.acts()).toHaveLength(4);
+      expect(r.count("confirm")).toBe(0);
+      // Only the text is waited for: the keys between cells show little and settle nothing alone.
+      expect(r.count("waitChange")).toBe(2);
+      expect(r.turnRequests).toHaveLength(2);
+      expect(r.rows[0]).toMatchObject({ outcome: "done" });
+    });
+
     it("looks again after a harmless step that changed nothing, and goes on", async () => {
       let waits = 0;
       let cut = false;
       const r = openRig({
         grants: planGrants,
-        answers: { observe: form, waitChange: () => ({ changed: ++waits > 1, t: 30 }) },
+        answers: {
+          observe: form,
+          // The first press shows nothing, then or later.
+          waitChange: (body) => ({
+            changed: (body as { timeoutMs: number }).timeoutMs > 0 && ++waits > 1,
+            t: 30,
+          }),
+        },
         turns: [
           async (onChunk, signal) => {
             onChunk({ t: "text", v: "press #2\npress #2\n" });

@@ -1334,13 +1334,30 @@ function namedCategories(element: SafetyTarget | null, ask: Asked): Category[] {
 }
 
 /**
+ * "Done" in the box where a trip's passengers, rooms or dates are picked, in a browser. Never on a
+ * page about paying, nor when the request asks to book or buy.
+ */
+const closesTripBox = (element: SafetyTarget | null, ask: Asked) => {
+  const title = foldLabel(ask.windowTitle ?? "");
+  return (
+    element?.role === "AXButton" &&
+    lower(nameOf(element)) === "done" &&
+    isBrowserApp(ask.app.bundleId) &&
+    PICKS_A_TRIP.test(title) &&
+    !SENSITIVE_PAGE.test(title) &&
+    !/\b(?:pay\w*|buy\w*|purchas\w*|book\w*|reserv\w*|order\w*)\b/.test(wishes(ask.task)) &&
+    keptTaskCategory({ ...ask, task: wishes(ask.task) }) === null
+  );
+};
+
+/**
  * Only the chosen target can inherit a verb from the request; a routine kind the request asks for
  * is waived. A generic "OK" or "Continue" while the request asks to sign in may submit it.
  */
 function elementCategory(element: SafetyTarget | null, ask: Asked): Category | null {
   const hits = namedCategories(element, ask);
   if (hits.length > 0) return kept(hits, ask, element);
-  if (!isGeneric(element)) return null;
+  if (!isGeneric(element) || closesTripBox(element, ask)) return null;
   return (
     keptTaskCategory(ask) ??
     (asksSignIn(ask) ? "sign in" : null) ??
@@ -1589,6 +1606,10 @@ export function typedAfterPress(soFar: string, keys: readonly string[]): string 
   return char === null ? soFar : soFar + char;
 }
 
+/** The request without what it rules out: "do not save" is no wish to save. */
+const wishes = (task: string) =>
+  lower(task).replace(/\b(?:do not|don['\u2019]?t|never|without)\b[^.!?;\n]*/g, " ");
+
 /**
  * Blender draws its own controls, so its main window is all that ever has the keyboard. Return and
  * Space there end a move or run the item under the pointer. Its file window has another title, and
@@ -1598,16 +1619,29 @@ const blenderCanvas = (ctx: SafetyContext) =>
   lower(ctx.app.bundleId) === "org.blenderfoundation.blender" &&
   ctx.focused?.role === "AXWindow" &&
   /(?:^|\s)Blender \d[\d.]*$/.test((ctx.windowTitle ?? "").trim()) &&
-  !/\b(?:sav\w*|overwrit\w*|replac\w*|export\w*|quit\w*|clos\w*|exit\w*|revert\w*)\b/.test(
-    lower(ctx.task),
+  !/\b(?:sav\w*|overwrit\w*|replac\w*|export\w*|quit\w*|exit\w*|revert\w*|clos\w* (?:the |this )?(?:blender|app|file|scene|window|project))\b/.test(
+    wishes(ctx.task),
   ) &&
-  keptTaskCategory(ctx) === null;
+  keptTaskCategory({ ...ctx, task: wishes(ctx.task) }) === null;
 
 /** A chosen cell in Numbers: the helper says its grid takes text (`takesCells`). */
 const inCells = (ctx: SafetyContext) =>
   /^com\.apple\.(?:iwork\.)?numbers$/.test(lower(ctx.app.bundleId)) &&
   ctx.focused?.role === "AXScrollArea" &&
   ctx.focused.isTextField;
+
+const CELL_KEY = /^(?:shift\+)?(?:tab|return|enter)$|^(?:up|down|left|right)$/;
+const BLENDER_KEY = /^(?:[grsxyz\d.-]|minus|period)$/;
+
+/**
+ * Keys that belong to one flow with the step after them and show little by themselves: moving to
+ * the next cell of a sheet, or starting and steering a move in Blender. They commit nothing.
+ */
+export function flowKey(command: AgentCommand, ctx: SafetyContext): boolean {
+  if (command.verb !== "press" || command.then !== undefined) return false;
+  const chord = command.keys.join("+");
+  return (inCells(ctx) && CELL_KEY.test(chord)) || (BLENDER_KEY.test(chord) && blenderCanvas(ctx));
+}
 
 /** "Press <chord>", with the control the keys land on when it is known (M3). */
 function keyText(chord: string, ctx: SafetyContext): string {
@@ -1666,6 +1700,8 @@ function pressConfirm(keys: readonly string[], ctx: SafetyContext): Confirm | nu
   const submitKey = has("return") || has("enter");
   const space = has("space") && !has("cmd") && !has("ctrl") && !has("alt");
   if (!submitKey && !space) return null;
+  // Return in a cell of a sheet ends the entry and moves down.
+  if (submitKey && inCells(ctx) && CELL_KEY.test(chord)) return null;
   if (keys.length === 1 && blenderCanvas(ctx)) return null;
   const key = submitKey ? "Return" : "Space";
   const hit = elementCategory(control, ctx);
@@ -2603,15 +2639,7 @@ function clearControl(element: SafetyTarget | null, ctx: SafetyContext, loaded: 
       !categories(`${ctx.task}\n${ctx.windowTitle ?? ""}`).includes("delete")
     );
   if (named && ALWAYS_CLEAR.has(label)) return true;
-  // "Done" closes the box where a trip's passengers, rooms or dates are picked.
-  if (label === "done")
-    return (
-      named &&
-      isBrowserApp(ctx.app.bundleId) &&
-      PICKS_A_TRIP.test(foldLabel(ctx.windowTitle ?? "")) &&
-      !SENSITIVE_PAGE.test(foldLabel(ctx.windowTitle ?? "")) &&
-      !/\b(?:pay\w*|buy\w*|purchas\w*|book\w*|reserv\w*|order\w*)\b/.test(foldLabel(ctx.task))
-    );
+  if (label === "done") return closesTripBox(element, ctx);
   if (loaded) return false;
   if (named && VIEW_ONLY.has(label)) return true;
   if (element.role === "AXLink") return PAGE_WORDS.has(name);
@@ -2694,6 +2722,14 @@ export function stepClass(
   if (!scoreCounts(command, given, platform)) return "clear";
   const ctx = onPlatform(given, platform);
   const focused = ctx.focused;
+  if (
+    flowKey(command, ctx) ||
+    (command.verb === "press" &&
+      command.then === undefined &&
+      /^(?:return|enter|escape)$/.test(command.keys.join("+")) &&
+      blenderCanvas(ctx))
+  )
+    return "clear";
   if (
     isSubmitSensitiveApp(ctx.app.bundleId) ||
     appRulesFor(platform).terminalHost(ctx.app.bundleId) ||
