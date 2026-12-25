@@ -15,10 +15,14 @@ import {
   HEAVY_CHECK_EXIT_REF_MISMATCH,
   HEAVY_CHECK_EXIT_WAIT_TIMEOUT,
   HEAVY_CHECK_LOCK_ID_ENV,
+  HEAVY_CHECK_RUN_LOG,
   type HeavyCheckPaths,
   heavyCheckPaths,
   type HeavyCheckRecord,
+  type HeavyCheckRunLine,
   holderAlive,
+  isHeavyCheckLane,
+  listHeavyCheckLanes,
   parseWaitTimeout,
   processStartTime,
   readHolder,
@@ -376,7 +380,9 @@ describe("heavy-check gate", () => {
       command: [process.execPath, "-e", "process.exit(7)"],
       stdio: "ignore",
     });
-    assert.deepStrictEqual(result, { exitCode: 7, signal: null, nested: false, timedOut: false });
+    const { waitedMs, ...outcome } = result;
+    assert.deepStrictEqual(outcome, { exitCode: 7, signal: null, nested: false, timedOut: false });
+    assert.isAtLeast(waitedMs, 0);
     assert.isNull(readHolder(paths));
   });
 
@@ -493,6 +499,112 @@ describe("heavy-check gate", () => {
       assert.isFalse(systemProcessProbe.isRunning(commandPid));
     },
   );
+
+  it("keeps lanes apart: a held lane delays only its own callers", async () => {
+    const render = heavyCheckPaths(paths.dir, "render");
+    assert.notStrictEqual(render.lockFile, paths.lockFile);
+    assert.notStrictEqual(render.queueDir, paths.queueDir);
+    const suite = tryAcquireHeavyCheckLock({ paths, command: ["pnpm", "test"] });
+    assert.isNotNull(suite);
+    // The default lane is held, and a render still starts at once.
+    const first = await runUnderHeavyCheckGate({
+      paths: render,
+      command: [process.execPath, "-e", ""],
+      waitTimeoutMs: 5_000,
+      pollMs: 20,
+    });
+    assert.strictEqual(first.exitCode, 0);
+    assert.isFalse(first.timedOut);
+    assert.isTrue(releaseHeavyCheckLock(paths, suite!.id));
+
+    const shot = tryAcquireHeavyCheckLock({ paths: render, command: ["blender"] });
+    assert.isNotNull(shot);
+    assert.deepStrictEqual(listHeavyCheckLanes(paths.dir), ["checks", "render"]);
+    // A second render waits for the first; a test suite does not.
+    const second = await runUnderHeavyCheckGate({
+      paths: render,
+      command: [process.execPath, "-e", ""],
+      waitTimeoutMs: 100,
+      pollMs: 20,
+    });
+    assert.isTrue(second.timedOut);
+    assert.strictEqual(second.exitCode, HEAVY_CHECK_EXIT_WAIT_TIMEOUT);
+    const tests = await runUnderHeavyCheckGate({
+      paths,
+      command: [process.execPath, "-e", ""],
+      waitTimeoutMs: 5_000,
+      pollMs: 20,
+    });
+    assert.strictEqual(tests.exitCode, 0);
+    // Inside a command that holds one lane, a call for another lane runs directly.
+    const nested = await runUnderHeavyCheckGate({
+      paths,
+      command: [process.execPath, "-e", "process.exit(3)"],
+      env: { ...process.env, [HEAVY_CHECK_LOCK_ID_ENV]: shot!.id },
+      waitTimeoutMs: 100,
+      pollMs: 20,
+    });
+    assert.isTrue(nested.nested);
+    assert.strictEqual(nested.exitCode, 3);
+    assert.isTrue(releaseHeavyCheckLock(render, shot!.id));
+  });
+
+  it("refuses a lane name that cannot be part of a file name", () => {
+    for (const lane of ["Render", "", "a/b", "..", "-x", "x".repeat(33)]) {
+      assert.isFalse(isHeavyCheckLane(lane), lane);
+      assert.throws(() => heavyCheckPaths(paths.dir, lane));
+    }
+    assert.isTrue(isHeavyCheckLane("render"));
+    assert.isTrue(isHeavyCheckLane("ue-5"));
+  });
+
+  it("writes one timing line per run, with wait and run time and no secrets", async () => {
+    const token = `gho_${"a1B2c3D4e5".repeat(4)}`;
+    const render = heavyCheckPaths(paths.dir, "render");
+    await runUnderHeavyCheckGate({
+      paths: render,
+      label: "shot 12",
+      cwd: root,
+      command: [process.execPath, "-e", "process.exit(5)", `GITHUB_TOKEN=${token}`],
+      env: { ...process.env, SPECWEAVE_STUDIO_THREAD_ID: "thread-9" },
+      stdio: "ignore",
+    });
+    const holder = tryAcquireHeavyCheckLock({ paths, command: ["pnpm", "test"] });
+    await runUnderHeavyCheckGate({
+      paths,
+      command: [process.execPath, "-e", ""],
+      waitTimeoutMs: 60,
+      pollMs: 20,
+    });
+    releaseHeavyCheckLock(paths, holder!.id);
+    const text = NodeFS.readFileSync(NodePath.join(paths.dir, HEAVY_CHECK_RUN_LOG), "utf8");
+    assert.notInclude(text, token);
+    const lines = text
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as HeavyCheckRunLine);
+    assert.lengthOf(lines, 2);
+    const [ran, gaveUp] = lines as [HeavyCheckRunLine, HeavyCheckRunLine];
+    assert.strictEqual(ran.lane, "render");
+    assert.strictEqual(ran.label, "shot 12");
+    assert.strictEqual(ran.cwd, root);
+    assert.strictEqual(ran.threadId, "thread-9");
+    assert.strictEqual(ran.exitCode, 5);
+    assert.isFalse(ran.timedOut);
+    assert.isAtLeast(ran.waitMs, 0);
+    assert.isAtLeast(ran.runMs!, 0);
+    assert.isFalse(Number.isNaN(Date.parse(ran.queuedAt)));
+    assert.strictEqual(gaveUp.lane, "checks");
+    assert.isTrue(gaveUp.timedOut);
+    assert.isNull(gaveUp.runMs);
+    assert.isAtLeast(gaveUp.waitMs, 60);
+    assert.strictEqual(gaveUp.exitCode, HEAVY_CHECK_EXIT_WAIT_TIMEOUT);
+    // A log that cannot be written leaves the run as it was.
+    NodeFS.rmSync(NodePath.join(paths.dir, HEAVY_CHECK_RUN_LOG));
+    NodeFS.mkdirSync(NodePath.join(paths.dir, HEAVY_CHECK_RUN_LOG));
+    const quiet = await runUnderHeavyCheckGate({ paths, command: [process.execPath, "-e", ""] });
+    assert.strictEqual(quiet.exitCode, 0);
+  });
 
   it("takes the lock without waiting only when it is free and nobody is in line", () => {
     const record = tryAcquireHeavyCheckLock({ paths, command: ["checks", "copy"] });
