@@ -32,8 +32,15 @@ import kotlinx.serialization.json.JsonElement
  * it is collected. [LiveEngine.voiceRpc] is the machine's; tests script a fake.
  */
 interface VoiceRpc {
-    suspend fun call(method: String, payload: JsonElement): JsonElement
+    /**
+     * One call. [proceed] is asked on the caller's thread once a socket is in hand, immediately
+     * before the request goes on the wire; false sends nothing and throws [Withdrawn].
+     */
+    suspend fun call(method: String, payload: JsonElement, proceed: () -> Boolean = { true }): JsonElement
     fun stream(method: String, payload: JsonElement): Flow<JsonElement>
+
+    /** A call its [call] `proceed` check withdrew before it reached the wire. */
+    class Withdrawn : Exception("withdrawn before it was sent")
 }
 
 /**
@@ -71,7 +78,16 @@ class RpcLiveRelayChannel(
     private var flush: Job? = null
     private var listen: Job? = null
     private var ended = false
+
+    /**
+     * Set by the hang-up, the channel's one terminal state for media: from then on no audio or
+     * interrupt reaches the wire, whatever was waiting, scheduled or retrying. Only the close goes.
+     */
     private var closing = false
+
+    /** The media batch in flight, cancelled at the hang-up unless its request is on the wire now. */
+    private var media: Job? = null
+    private var mediaOnWire = false
 
     override suspend fun open(request: LiveSessionRequest, onMessage: (LiveDownlink) -> Unit): LiveSessionInfo {
         val info = try {
@@ -94,14 +110,20 @@ class RpcLiveRelayChannel(
         val id = sessionId ?: return
         if (ended || closing) return
         if (message == LiveUplink.Close) {
-            // A hang-up: audio still waiting here is dropped, and a batch in flight is not tried
-            // again, so nothing said is sent after Stop. The close goes up alone.
+            // A hang-up: audio still waiting here is dropped, a batch still waiting for a socket
+            // or a retry is cancelled, and every media call checks [closing] right before the
+            // wire, so nothing said is sent after Stop. The close goes up alone, on its own call.
             closing = true
             queue.clear()
             flush?.cancel()
             flush = null
-            queue.add(message)
-            return pump()
+            if (!mediaOnWire) {
+                media?.cancel()
+                media = null
+                sending = false
+            }
+            scope.launch { sendClose(id) }
+            return
         }
         if (message == LiveUplink.Interrupt) {
             // Ahead of queued audio, and never behind a send in flight (1886 AC-04).
@@ -122,7 +144,9 @@ class RpcLiveRelayChannel(
         val asked = now()
         scope.launch {
             try {
-                rpc.call(VoiceMethod.LIVE_SEND, encode(LiveSendInput(id, listOf(LiveUplink.Interrupt))))
+                rpc.call(VoiceMethod.LIVE_SEND, encode(LiveSendInput(id, listOf(LiveUplink.Interrupt)))) { mayMedia(id) }
+            } catch (_: VoiceRpc.Withdrawn) {
+                return@launch
             } catch (e: CancellationException) {
                 if (!isActive) throw e
                 if (sessionId != id || ended || closing) return@launch
@@ -217,15 +241,18 @@ class RpcLiveRelayChannel(
 
     // Uplink
 
+    /** True while media for [id] may still go on the wire: the session is this one and nobody hung up. */
+    private fun mayMedia(id: String): Boolean = sessionId == id && !ended && !closing
+
     private fun pump() {
-        if (sending || sessionId == null || queue.isEmpty()) return
+        if (sending || closing || sessionId == null || queue.isEmpty()) return
         val urgent = queue.any { it !is LiveUplink.Audio }
         if (!urgent && queue.size < timing.batch) {
             if (flush == null) {
                 flush = scope.launch {
                     sleep(timing.flushAfterMs)
                     flush = null
-                    sendNow()
+                    if (!closing) sendNow()
                 }
             }
             return
@@ -235,74 +262,94 @@ class RpcLiveRelayChannel(
 
     private fun sendNow() {
         val id = sessionId ?: return
-        if (sending || ended || queue.isEmpty()) return
+        if (sending || ended || closing || queue.isEmpty()) return
         flush?.cancel()
         flush = null
         val batch = queue.take(VoiceMethod.SEND_MAX)
         repeat(batch.size) { queue.removeAt(0) }
         sending = true
-        // In the channel's scope: a hang-up's `close` still goes up after the turn lets go.
-        scope.launch { sendBatch(batch, id) }
+        media = scope.launch { sendBatch(batch, id) }
     }
 
     /**
-     * One `voice.liveSend`, sent again after a transient failure (the machine drops seqs it
-     * already has) until the grace window runs out.
+     * One media `voice.liveSend`, sent again after a transient failure (the machine drops seqs it
+     * already has) until the grace window runs out. Each attempt checks the hang-up right before
+     * the wire, so a batch that waited for a socket through Stop is never sent.
      */
     private suspend fun sendBatch(batch: List<LiveUplink>, id: String) {
         val started = now()
         while (true) {
+            if (!mayMedia(id)) return done()
             try {
-                val result = WireJson.decodeFromJsonElement(LiveSendResult.serializer(), rpc.call(VoiceMethod.LIVE_SEND, encode(LiveSendInput(id, batch))))
-                sending = false
-                if (sessionId != id) return
-                if (LiveUplink.Close in batch) return finish()
+                val answer = try {
+                    rpc.call(VoiceMethod.LIVE_SEND, encode(LiveSendInput(id, batch))) { mayMedia(id).also { mediaOnWire = it } }
+                } finally {
+                    mediaOnWire = false
+                }
+                val result = WireJson.decodeFromJsonElement(LiveSendResult.serializer(), answer)
+                done()
+                if (!mayMedia(id)) return
                 queue.removeAll { it is LiveUplink.Audio && it.seq < result.nextSeq }
                 return pump()
+            } catch (_: VoiceRpc.Withdrawn) {
+                return done()
             } catch (e: CancellationException) {
                 // A released login cannot recover: never spend the grace window retrying it, and
                 // end any turn still capturing audio.
-                sending = false
                 if (!currentCoroutineContext().isActive) throw e
-                if (sessionId != id) return
+                done()
+                if (sessionId != id || closing) return
                 return endAfterCancellation()
             } catch (e: ServerError) {
-                sending = false
-                if (sessionId != id) return
-                if (LiveUplink.Close in batch) return finish()
+                done()
+                if (!mayMedia(id)) return
                 return deliver(LiveDownlink.Ended(cause(e).rawValue))
             } catch (_: TransportException.NeedsRepair) {
-                sending = false
-                if (sessionId != id) return
+                done()
+                if (!mayMedia(id)) return
                 return deliver(LiveDownlink.Ended(LiveUnavailable.NeedsUnlock.rawValue))
             } catch (_: Exception) {
-                if (sessionId != id || ended) {
-                    sending = false
-                    return
-                }
-                // Hung up meanwhile: media is not tried again; the close waiting behind it goes.
-                if (closing && LiveUplink.Close !in batch) {
-                    sending = false
-                    return pump()
-                }
+                // Hung up meanwhile: media is not tried again.
+                if (!mayMedia(id)) return done()
                 if (now() - started >= timing.graceMs) {
-                    sending = false
+                    done()
                     return deliver(LiveDownlink.Ended(LiveUnavailable.Unreachable.rawValue))
                 }
-                try {
-                    sleep(timing.retryDelayMs)
-                } catch (e: CancellationException) {
-                    sending = false
-                    throw e
-                }
-                if (sessionId != id || ended) {
-                    sending = false
-                    return
-                }
-                if (closing && LiveUplink.Close !in batch) {
-                    sending = false
-                    return pump()
-                }
+                sleep(timing.retryDelayMs)
+            }
+        }
+    }
+
+    /** The media batch let go of the line. */
+    private fun done() {
+        sending = false
+        media = null
+    }
+
+    /** The hang-up's `close`, alone, retried within the grace window; the channel ends after it. */
+    private suspend fun sendClose(id: String) {
+        val started = now()
+        while (true) {
+            try {
+                rpc.call(VoiceMethod.LIVE_SEND, encode(LiveSendInput(id, listOf(LiveUplink.Close)))) { sessionId == id && !ended }
+                return finish()
+            } catch (_: VoiceRpc.Withdrawn) {
+                return
+            } catch (e: CancellationException) {
+                if (!currentCoroutineContext().isActive) throw e
+                if (sessionId != id) return
+                return finish()
+            } catch (_: ServerError) {
+                if (sessionId == id) finish()
+                return
+            } catch (_: TransportException.NeedsRepair) {
+                if (sessionId == id) finish()
+                return
+            } catch (_: Exception) {
+                if (sessionId != id || ended) return
+                if (now() - started >= timing.graceMs) return finish()
+                sleep(timing.retryDelayMs)
+                if (sessionId != id || ended) return
             }
         }
     }
@@ -332,6 +379,9 @@ class RpcLiveRelayChannel(
         queue.clear()
         flush?.cancel()
         flush = null
+        if (!mediaOnWire) media?.cancel()
+        media = null
+        sending = false
         listen?.cancel()
         listen = null
     }

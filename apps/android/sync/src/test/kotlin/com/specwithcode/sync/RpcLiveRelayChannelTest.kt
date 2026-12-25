@@ -58,7 +58,18 @@ class FakeVoiceRpc : VoiceRpc {
     var holdSends = false
     private val held = mutableListOf<CompletableDeferred<Unit>>()
 
-    override suspend fun call(method: String, payload: JsonElement): JsonElement {
+    /** While set, every call waits here for a socket, before its `proceed` check and the wire. */
+    var socket: CompletableDeferred<Unit>? = null
+
+    /** Calls their `proceed` check withdrew before the wire. */
+    val withdrawn = mutableListOf<Pair<String, JsonElement>>()
+
+    override suspend fun call(method: String, payload: JsonElement, proceed: () -> Boolean): JsonElement {
+        socket?.await()
+        if (!proceed()) {
+            withdrawn += method to payload
+            throw VoiceRpc.Withdrawn()
+        }
         calls += method to payload
         if (method == VoiceMethod.LIVE_SEND && holdSends) CompletableDeferred<Unit>().also { held += it }.await()
         return answer(method, payload)
@@ -424,6 +435,62 @@ class RpcLiveRelayChannelTest {
         channel.send(frame(1))
         runCurrent()
         assertEquals(1, rpc.sends.size)
+    }
+
+    /**
+     * The socket drops while five frames are on their way up: the batch waits for a socket. Stop
+     * comes, then the socket. Only the close reaches the wire, never the batch, before or after.
+     */
+    @Test fun aBatchWaitingForASocketAtStopNeverReachesTheWire() = runTest {
+        val rpc = FakeVoiceRpc.scripted()
+        val channel = channel(rpc)
+        channel.open(request("turn-socket1")) {}
+        runCurrent()
+        val socket = CompletableDeferred<Unit>()
+        rpc.socket = socket
+        (0 until 5).forEach { channel.send(frame(it)) }
+        runCurrent()
+        assertTrue(rpc.sends.isEmpty(), "the batch is waiting for a socket")
+        channel.send(LiveUplink.Close)
+        runCurrent()
+        socket.complete(Unit)
+        runCurrent()
+        assertEquals(listOf(listOf<LiveUplink>(LiveUplink.Close)), rpc.sends, "audio went on the wire after Stop")
+    }
+
+    /** A batch scheduled at Stop but not yet running is not sent when it runs. */
+    @Test fun aBatchScheduledAtStopIsNeverSent() = runTest {
+        val rpc = FakeVoiceRpc.scripted()
+        val channel = channel(rpc)
+        channel.open(request("turn-sched01")) {}
+        runCurrent()
+        (0 until 5).forEach { channel.send(frame(it)) }
+        channel.send(LiveUplink.Close)
+        runCurrent()
+        assertEquals(listOf(listOf<LiveUplink>(LiveUplink.Close)), rpc.sends, "audio went on the wire after Stop")
+    }
+
+    /** An interrupt still waiting for a socket at Stop is withdrawn, not sent after the close. */
+    @Test fun anInterruptWaitingForASocketAtStopNeverReachesTheWire() = runTest {
+        val rpc = FakeVoiceRpc.scripted()
+        val channel = channel(rpc)
+        channel.open(request("turn-socket2")) {}
+        runCurrent()
+        rpc.holdSends = true
+        (0 until 5).forEach { channel.send(frame(it)) }
+        runCurrent()
+        val socket = CompletableDeferred<Unit>()
+        rpc.socket = socket
+        channel.send(LiveUplink.Interrupt)
+        runCurrent()
+        channel.send(LiveUplink.Close)
+        runCurrent()
+        rpc.holdSends = false
+        socket.complete(Unit)
+        rpc.release()
+        runCurrent()
+        assertEquals(listOf(5), rpc.sends.dropLast(1).map { it.size }, "only the batch sent before Stop: ${rpc.sends}")
+        assertEquals(listOf<LiveUplink>(LiveUplink.Close), rpc.sends.last())
     }
 
     /** Stop with one to four frames waiting for the 100 ms flush: none of them goes up, only the close. */
