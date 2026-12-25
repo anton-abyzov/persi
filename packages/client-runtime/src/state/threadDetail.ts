@@ -7,6 +7,7 @@ import {
   getUserQueuedThreadRuns,
   type ThreadQueueWorkflowState,
 } from "./threadWorkflows.ts";
+import { gated, type BackgroundGate } from "./backgroundGate.ts";
 import { deriveThreadTurnSubagents, type ThreadTurnSubagents } from "./threadSubagents.ts";
 import type { EnvironmentThread } from "./models.ts";
 import { EMPTY_ENVIRONMENT_THREAD_STATE, type EnvironmentThreadState } from "./threadState.ts";
@@ -22,20 +23,52 @@ const EMPTY_VISIBLE_TURN_ITEMS: OrchestrationV2ThreadProjection["visibleTurnItem
   [],
 );
 
+/**
+ * Whether `next` only carries on what is on screen: steps of a running agent and text that
+ * grows. A message that is added, a run that starts or ends, a question, a page of older
+ * messages and a lost or restored connection are not steps.
+ */
+function onlyStepsAdded(shown: EnvironmentThreadState, next: EnvironmentThreadState): boolean {
+  if (shown.status !== "live" || next.status !== "live") return false;
+  if (Option.isSome(shown.error) || Option.isSome(next.error)) return false;
+  if (Option.isNone(shown.data) || Option.isNone(next.data)) return false;
+  const before = shown.data.value;
+  const after = next.data.value;
+  return (
+    before.runs === after.runs &&
+    before.runtimeRequests === after.runtimeRequests &&
+    before.messages.length === after.messages.length &&
+    shown.history.loading === next.history.loading &&
+    shown.history.error === next.history.error &&
+    shown.history.historyCursor === next.history.historyCursor &&
+    shown.history.hasMoreHistory === next.history.hasMoreHistory
+  );
+}
+
 export function createEnvironmentThreadDetailAtoms<E>(
   threadStateAtom: (
     environmentId: ScopedThreadRef["environmentId"],
     threadId: ScopedThreadRef["threadId"],
   ) => Atom.Atom<AsyncResult.AsyncResult<EnvironmentThreadState, E>>,
+  options?: {
+    /** Shows the steps of a running agent together. Without one, every event shows at once. */
+    readonly stepGate?: BackgroundGate;
+  },
 ) {
+  const stepGate = options?.stepGate;
   const threadStateValueAtomFamily = Atom.family((key: string) => {
     const ref = parseThreadKey(key);
-    return Atom.make((get) =>
+    const received = Atom.make((get) =>
       Option.getOrElse(
         AsyncResult.value(get(threadStateAtom(ref.environmentId, ref.threadId))),
         () => EMPTY_ENVIRONMENT_THREAD_STATE,
       ),
     ).pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-thread-state-value:${key}`));
+    if (stepGate === undefined) return received;
+    return gated(received, stepGate, onlyStepsAdded).pipe(
+      Atom.setIdleTTL(0),
+      Atom.withLabel(`environment-thread-state-shown:${key}`),
+    );
   });
 
   const threadAtomFamily = Atom.family((key: string) => {

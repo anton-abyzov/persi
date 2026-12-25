@@ -1,16 +1,21 @@
 // @effect-diagnostics globalTimers:off -- Paces rendering in the page; no Effect runs here.
 /**
- * Paces what background work publishes to a screen. Each publish renders every list that
+ * Paces what background work publishes to a screen. Each publish renders everything that
  * reads it, in one turn nothing can interrupt, and running threads send several a second
- * that only move a row's progress. A gate shows those together. Only what lists read passes
- * through one: stored state, cursors, open threads and alerts follow every event.
+ * that only move a row's progress or add to a step. A gate shows those together. Only what
+ * is drawn passes through one: stored state, cursors and alerts follow every event.
  */
 import { Atom } from "effect/reactivity";
 
-/** After an update the lists rest for at least this many times what it took to show. */
+/** After an update the screen rests for at least this many times what it took to show. */
 const REST_PER_RENDER = 9;
-/** However slow the machine, a list is never further behind than this. */
-const LONGEST_REST_MS = 5_000;
+
+export interface BackgroundGateOptions {
+  /** How long a change waits for the ones sent with it, when nothing else holds it back. */
+  readonly gatherMs?: number;
+  /** However slow the machine, what is shown is never further behind than this. */
+  readonly longestRestMs?: number;
+}
 
 export interface BackgroundGate {
   /** Shows a change with the next update: now, if the last one is long enough ago. */
@@ -22,7 +27,10 @@ export interface BackgroundGate {
   readonly release: () => void;
 }
 
-export function createBackgroundGate(restMs: () => number): BackgroundGate {
+export function createBackgroundGate(
+  restMs: () => number,
+  { gatherMs = 0, longestRestMs = 5_000 }: BackgroundGateOptions = {},
+): BackgroundGate {
   const held = new Map<object, () => void>();
   let timer: ReturnType<typeof setTimeout> | undefined;
   let shownAt = Number.NEGATIVE_INFINITY;
@@ -41,7 +49,7 @@ export function createBackgroundGate(restMs: () => number): BackgroundGate {
     const startedAt = (shownAt = performance.now());
     const rest = () => {
       shownAt = performance.now();
-      const earned = Math.min(LONGEST_REST_MS, (shownAt - startedAt) * REST_PER_RENDER);
+      const earned = Math.min(longestRestMs, (shownAt - startedAt) * REST_PER_RENDER);
       restedAt = Math.max(restedAt, shownAt + earned);
     };
     try {
@@ -64,7 +72,9 @@ export function createBackgroundGate(restMs: () => number): BackgroundGate {
   return {
     hold: (key, publish) => {
       held.set(key, publish);
-      if (timer === undefined) showWhenRested();
+      if (timer !== undefined) return;
+      if (gatherMs > 0) timer = setTimeout(showWhenRested, gatherMs);
+      else showWhenRested();
     },
     now: (key, publish) => {
       held.set(key, publish);
@@ -82,7 +92,7 @@ export function createBackgroundGate(restMs: () => number): BackgroundGate {
 }
 
 /**
- * `source` as lists show it: a change `mayWait` accepts goes through the gate, any other
+ * `source` as the screen shows it: a change `mayWait` accepts goes through the gate, any other
  * shows in the same turn. What is shown is always the newest value, never one passed over.
  */
 export function gated<A>(

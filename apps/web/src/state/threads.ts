@@ -24,7 +24,7 @@ import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
 
 import { environmentCatalog } from "../connection/catalog";
 import { connectionAtomRuntime } from "../connection/runtime";
-import { listGate } from "./listGate";
+import { listGate, stepGate } from "./listGate";
 import { hiddenPageCounts } from "./pageRetention";
 import { environmentSnapshotAtom } from "./shell";
 
@@ -51,6 +51,7 @@ const environmentThreads = createEnvironmentThreadStateAtoms(connectionAtomRunti
 });
 export const environmentThreadDetails = createEnvironmentThreadDetailAtoms(
   environmentThreads.stateAtom,
+  { stepGate },
 );
 /** One thread's state. Whoever mounts it keeps the thread loaded and up to date. */
 export const environmentThreadState = environmentThreads.stateAtom;
