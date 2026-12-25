@@ -4464,6 +4464,12 @@ struct AgentTests {
            "a failed later step is uncertain")
     expect(LiveInput.steps([{ .success }, { .success }], live: { _ in true }) == ("done", true), "both steps")
     // A press on Create in a cold app: it opens the document and answers seconds later.
+    var clipboard = [7, 7, 8]
+    expect(LiveInput.sawCopy(from: 7, count: { clipboard.count > 1 ? clipboard.removeFirst() : clipboard[0] }, wait: {}),
+           "a clipboard that changes shortly after Cmd+C shows the copy")
+    var copyWaits = 0
+    expect(!LiveInput.sawCopy(from: 7, count: { 7 }, wait: { copyWaits += 1 }) && copyWaits == 30, "nothing selected copies nothing, and the wait ends")
+    expect(LiveInput.copies(["cmd", "c"]) && !LiveInput.copies(["cmd", "shift", "c"]) && !LiveInput.copies(["cmd", "v"]), "only Cmd+C is a copy")
     expect(LiveInput.writeSeconds(started: 10, now: 10.5) == 1
       && LiveInput.writeSeconds(started: 10, now: 10 + LiveInput.actSeconds - 0.5) == 0.5
       && LiveInput.writeSeconds(started: 10, now: 10 + LiveInput.actSeconds) == nil, "no write lasts past the act's own time")

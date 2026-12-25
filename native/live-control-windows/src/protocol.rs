@@ -2474,6 +2474,7 @@ fn read_reply(v: &Rec, platform: Platform) -> bool {
                     "ackT",
                     "effectT",
                     "focusedTarget",
+                    "copied",
                     "opened",
                     "holder",
                 ],
@@ -2487,6 +2488,9 @@ fn read_reply(v: &Rec, platform: Platform) -> bool {
                 })
                 && optional(g("effectT"), |x| num(x, 0.0, MAX_T))
                 && optional(g("focusedTarget"), |x| {
+                    is_true(x) && string(g("outcome")) == Some("done")
+                })
+                && optional(g("copied"), |x| {
                     is_true(x) && string(g("outcome")) == Some("done")
                 })
                 && optional(g("opened"), |x| {

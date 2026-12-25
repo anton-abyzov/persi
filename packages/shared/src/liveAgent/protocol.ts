@@ -1477,6 +1477,8 @@ export type HelperReply =
         readonly effectT?: number;
         /** The original AX object was re-read as the focused target. */
         readonly focusedTarget?: true;
+        /** Cmd+C changed the clipboard; what is on it is never read. */
+        readonly copied?: true;
         /** macOS launch result, to be verified with a fresh front-app observation. */
         readonly opened?: Pick<ObserveFrame["app"], "pid" | "bundleId">;
         /** Optional: when the takeover tap saw the act's last event pass, on the helper's clock. */
@@ -2924,7 +2926,7 @@ function readReply(v: Rec, platform: LiveAgentPlatform): HelperReply | null {
           keys(
             v,
             ["id", "op", "outcome", "t"],
-            ["reason", "postT", "ackT", "effectT", "focusedTarget", "opened", "holder"],
+            ["reason", "postT", "ackT", "effectT", "focusedTarget", "copied", "opened", "holder"],
           ) &&
           oneOf(ACT_OUTCOMES, v.outcome) &&
           num(v.t, 0, MAX_T) &&
@@ -2936,6 +2938,7 @@ function readReply(v: Rec, platform: LiveAgentPlatform): HelperReply | null {
           ) &&
           optional(v.effectT, (x) => num(x, 0, MAX_T)) &&
           optional(v.focusedTarget, (x) => x === true && v.outcome === "done") &&
+          optional(v.copied, (x) => x === true && v.outcome === "done") &&
           optional(
             v.opened,
             (x) =>

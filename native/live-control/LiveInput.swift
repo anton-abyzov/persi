@@ -900,6 +900,8 @@ struct AgentInputTimes {
   /// Click down, first wheel event or first insertion, excluding setup.
   var effect: TimeInterval?
   var focusedTarget = false
+  /// Cmd+C was followed by a new clipboard count; its contents are never read.
+  var copied = false
   var opened: (bundleID: String, pid: pid_t)?
   var acked: TimeInterval?
 }
@@ -1765,7 +1767,12 @@ final class LiveInput {
                      chordWindow: then == nil ? nil : observation.window)
       }
       let baseline = inputBaseline(token, keyboard: true)
+      let clipboard = then == nil && Self.copies(keys) ? NSPasteboard.general.changeCount : nil
       let first = outcome(press(stroke, token, before: still), baseline, changed: "focus_changed")
+      if first.0 == "done", let clipboard,
+         Self.sawCopy(from: clipboard, count: { NSPasteboard.general.changeCount }, wait: { usleep(20_000) }) {
+        locked { times.copied = true }
+      }
       guard first.0 == "done", let then, let next = second ?? nil else { return first }
       guard let window = observation.window else { return ("unknown_effect", "chord_not_pending") }
       return secondStroke(next, pending: then.pending, within: then.within, pid: pid, window: window, token: token)
@@ -2890,6 +2897,19 @@ final class LiveInput {
       usleep(12_000)
     }
     return .ok
+  }
+
+  static func copies(_ keys: [String]) -> Bool { keys.count == 2 && Set(keys) == ["cmd", "c"] }
+
+  /// Copying shows nothing on screen. macOS counts every change of the clipboard, so a count that
+  /// moves within 0.6 s of Cmd+C shows that something was copied. An app with nothing selected
+  /// leaves it as it was.
+  static func sawCopy(from before: Int, count: () -> Int, wait: () -> Void) -> Bool {
+    for _ in 0..<30 {
+      if count() != before { return true }
+      wait()
+    }
+    return count() != before
   }
 
   /// Every up is built before the first down posts; `before` runs just before the main key.

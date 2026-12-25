@@ -1738,7 +1738,7 @@ enum AgentMessages {
     case "act":
       // `postT` and `ackT`: when the first event posted and when the tap saw the last one pass.
       return J.keys(v, ["id", "op", "outcome", "t"],
-                    ["reason", "postT", "ackT", "effectT", "focusedTarget", "opened", "holder"])
+                    ["reason", "postT", "ackT", "effectT", "focusedTarget", "copied", "opened", "holder"])
         && J.oneOf(AgentWire.actOutcomes, v["outcome"]) != nil
         // `holder`: the app holding secure input, named only on that refusal.
         && J.optional(v["holder"], {
@@ -1748,6 +1748,7 @@ enum AgentMessages {
         && J.num(v["t"], 0, AgentWire.maxT) != nil && J.optional(v["reason"], { reason($0) })
         && J.optional(v["effectT"], { J.num($0, 0, AgentWire.maxT) != nil })
         && J.optional(v["focusedTarget"], { J.bool($0) == true && v["outcome"] as? String == "done" })
+        && J.optional(v["copied"], { J.bool($0) == true && v["outcome"] as? String == "done" })
         && J.optional(v["opened"], { raw in
           guard let app = raw as? AgentJSONObject else { return false }
           let outcome = v["outcome"] as? String
@@ -5813,6 +5814,7 @@ final class AgentController {
         if let posted = times.posted { body["postT"] = (posted * 10_000).rounded() / 10 }
         if let effect = times.effect { body["effectT"] = (effect * 10_000).rounded() / 10 }
         if times.focusedTarget && outcome == "done" { body["focusedTarget"] = true }
+        if times.copied && outcome == "done" { body["copied"] = true }
         if let app = times.opened, outcome == "done" || reason == "still_opening" {
           body["opened"] = ["bundleId": app.bundleID, "pid": Int(app.pid)]
         }

@@ -12402,6 +12402,55 @@ describe("opening by name and the progress rule (t80)", () => {
       expect((await run("done\n")).rows[0]).toMatchObject({ outcome: "unverified" });
     });
 
+    it("says the answer it had once the last look bears it out, and drops it when more was done", async () => {
+      let presses = 0;
+      const run = async (...rest: string[]) => {
+        presses = 0;
+        const r = openRig({
+          grants: planGrants,
+          answers: {
+            observe: form,
+            waitChange: () =>
+              ++presses === 1 ? { changed: false, t: 30 } : { changed: true, t: 60 },
+          },
+          turns: [
+            stream("press #2\n"),
+            stream('say "Delta, $300."\ndone "Found it."\n'),
+            ...rest.map((lines) => stream(lines)),
+          ],
+        });
+        r.typed("find the airline and price");
+        await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+        expect(r.rows[0]).toMatchObject({ outcome: "done" });
+        return r.says();
+      };
+      expect(await run('done "The results are listed."\n')).toEqual(["Delta, $300."]);
+      expect(await run("press #1\n", 'done "Now $280 is listed."\n')).toEqual([
+        "Now $280 is listed.",
+      ]);
+    });
+
+    it("goes on after a copy the clipboard confirms, and doubts one that copied nothing", async () => {
+      const run = async (copied: boolean) => {
+        const r = openRig({
+          grants: planGrants,
+          answers: {
+            observe: form,
+            act: () => ({ outcome: "done", t: 20, ...(copied ? { copied: true } : {}) }),
+            waitChange: () => ({ changed: false, t: 30 }),
+          },
+          turns: [stream("press cmd+c\ndone\n"), stream("done\n"), stream("done\n")],
+        });
+        r.typed("copy this");
+        await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+        return r;
+      };
+      const copied = await run(true);
+      expect(copied.rows[0]).toMatchObject({ outcome: "done" });
+      expect(copied.count("waitChange")).toBe(0);
+      expect((await run(false)).rows[0]).toMatchObject({ outcome: "unverified" });
+    });
+
     it("never calls blocked work done: the reason is spoken and the request stays open", async () => {
       const r = openRig({
         grants: planGrants,

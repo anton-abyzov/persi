@@ -855,6 +855,8 @@ interface Task {
   doneChecks: number;
   /** The steps the next answer was asked to find on a new picture, by index. */
   checking: readonly number[] | null;
+  /** What that done was going to tell the person, said once the new picture bears it out. */
+  answer: readonly string[];
   clocks: ActionClocks | null;
   finalAt: number | null;
   readonly verbs: AgentCommand["verb"][];
@@ -3047,6 +3049,7 @@ export class LiveAgentLoop {
       moving: null,
       doneChecks: 0,
       checking: null,
+      answer: [],
       clocks: null,
       finalAt: bound === null ? now : null,
       verbs: [],
@@ -6098,12 +6101,19 @@ export class LiveAgentLoop {
       if (this.#verdict(task) !== "done") {
         await this.#late(task, gen);
         if (this.#stale(gen) || task.finished) return "end";
-        if (this.#checkDone(task, turn, checking)) return "next";
+        if (this.#checkDone(task, turn, checking)) {
+          // The answer to "tell me the price" is in this turn; the next one only says what proves
+          // the work. Anything done after it may change the answer, so only the last one is kept.
+          const said = turn.held.filter((text) => !ACK_ONLY.test(text) && !STALLING.test(text));
+          if (said.length > 0 || turn.acted) task.answer = said;
+          return "next";
+        }
       }
       await this.#conclude(task, turn, gen, turn.summary);
       return "end";
     }
     if (turn.acted) {
+      task.answer = [];
       await this.#sayHeld(task, turn, gen);
       if (turn.drewInApp && !this.#stale(gen) && !task.finished) {
         // The next look shows the drawing: it is compared with the request once, and corrected
@@ -6190,8 +6200,10 @@ export class LiveAgentLoop {
     if (outcome === "done") {
       // A turn that only talked has already given its answer in a say line: the summary would
       // say it twice. "OK." or "Let me check." is no answer, so the summary is spoken after it.
+      const kept = turn.held.length === 0 && !turn.acted ? task.answer : [];
+      turn.held.push(...kept);
       const answered =
-        task.steps.length === 0 &&
+        (task.steps.length === 0 || kept.length > 0) &&
         turn.held.some((text) => {
           const t = toSayText(text);
           return t !== "" && !ACK_ONLY.test(t) && !STALLING.test(t);
@@ -6351,6 +6363,7 @@ export class LiveAgentLoop {
     helperPost: number,
     dispatch: number,
     focused: boolean,
+    copied: boolean,
     opened: Pick<ObserveFrame["app"], "pid" | "bundleId"> | undefined,
     unasked: boolean,
     harmless: boolean,
@@ -6381,6 +6394,12 @@ export class LiveAgentLoop {
       const verifiedAt = Math.min(this.#deps.now(), postedAt + (dispatch - helperPost));
       own.markAt("changed", verifiedAt);
       task.clocks?.markAt("changed", verifiedAt);
+      return;
+    }
+    if (copied) {
+      // Copying shows nothing on screen; the clipboard's own count says it happened.
+      task.steps[index] = "proven";
+      this.#proven(task, turn, command, deed, flow);
       return;
     }
     if (flow === "steer" || flow === "choose") {
@@ -8584,6 +8603,7 @@ export class LiveAgentLoop {
               helperPost,
               dispatch,
               reply.focusedTarget === true,
+              reply.copied === true,
               reply.opened,
               unasked,
               harmless,
