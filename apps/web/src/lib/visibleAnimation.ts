@@ -44,9 +44,13 @@ function wake() {
   setResting(false);
 }
 
-/** Asked every second: a focus that comes or goes inside a frame sends this window no event. */
+/**
+ * Asked every second: a focus that comes or goes inside a frame sends this window no event.
+ * The desktop preview is a page of its own, so this page has no focus while the person works in
+ * it. Someone who leaves for another app straight from there keeps the lights moving.
+ */
 function checkFocus() {
-  if (document.hasFocus()) wake();
+  if (document.hasFocus() || document.activeElement?.tagName === "WEBVIEW") wake();
   else setResting(performance.now() - focusedAt >= REST_AFTER_MS);
 }
 
