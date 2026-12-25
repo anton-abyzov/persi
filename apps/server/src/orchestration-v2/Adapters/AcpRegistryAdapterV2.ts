@@ -18,6 +18,8 @@ import {
   readGeminiAuthSource,
 } from "../../provider/acp/GeminiAuthSource.ts";
 import { geminiWorkspaceTrust } from "../../provider/acp/GeminiWorkspaceTrust.ts";
+import { acpCheckoutTrustRefusal } from "../../provider/acp/acpCheckoutTrustRefusal.ts";
+import { withUntrustedCheckoutSpawn } from "../../provider/acp/geminiCheckoutTrust.ts";
 import { ensureGeminiMultimodalToolUseForSpawn } from "../../provider/acp/GeminiMultimodalToolUse.ts";
 import {
   AcpRegistrySettings,
@@ -79,6 +81,7 @@ import {
 } from "../../provider/providerAccountRefusal.ts";
 import {
   ProviderAdapterOpenSessionError,
+  ProviderAdapterProtocolError,
   type ProviderAdapterV2Shape,
 } from "../ProviderAdapter.ts";
 import { makeProviderFailure } from "../ProviderFailure.ts";
@@ -437,8 +440,12 @@ function makeAcpRegistryRuntime(options: AcpRegistryAdapterV2Options) {
               env: withGitHubSpawnEnvironment({ ...pinnedSpawn.env }, repositoryToken),
             };
       // Gemini skips MCP discovery in untrusted folders. Only the chat
-      // process in the owner's actual project root gets implicit trust.
-      if (
+      // process in the owner's actual project root gets implicit trust; a
+      // checkout the person does not trust is untrusted whatever Gemini's rules
+      // say, for every agent (geminiCheckoutTrust.ts).
+      if (input.runtimePolicy.projectSettingsUntrusted === true) {
+        spawn = withUntrustedCheckoutSpawn(spawn, true);
+      } else if (
         agentId === "gemini" &&
         input.runtimePolicy.userProjectRoot === input.cwd &&
         (spawn.cwd ?? input.cwd) === input.cwd &&
@@ -625,8 +632,16 @@ export function makeAcpRegistryAdapterV2(
   });
   return {
     ...adapter,
-    openSession: (input) =>
-      adapter.openSession(input).pipe(
+    openSession: (input) => {
+      const refused = acpCheckoutTrustRefusal(
+        options.settings,
+        input.runtimePolicy.projectSettingsUntrusted === true,
+      );
+      if (refused !== null)
+        return Effect.fail(
+          new ProviderAdapterProtocolError({ driver: ACP_REGISTRY_PROVIDER, detail: refused }),
+        );
+      return adapter.openSession(input).pipe(
         Effect.mapError((error) => {
           if (error._tag !== "ProviderAdapterOpenSessionError") return error;
           const refusal = providerAccountRefusal(error.cause, registryAgentId);
@@ -643,7 +658,8 @@ export function makeAcpRegistryAdapterV2(
             }),
           });
         }),
-      ),
+      );
+    },
   };
 }
 

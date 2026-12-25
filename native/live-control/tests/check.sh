@@ -141,23 +141,32 @@ case "${1:-all}" in
     [[ -z ${PERSI_LOCALSPEECH_BIN:-} ]] || cp "$out" "$PERSI_LOCALSPEECH_BIN"
     options=(--rounds "${PERSI_LOCALSPEECH_ROUNDS:-1}")
     [[ ${PERSI_LOCALSPEECH_PAIRED:-} != 1 ]] || options+=(--paired)
+    # The evidence names the build it came from.
+    echo "commit $(git rev-parse HEAD)$([[ -z $(git status --porcelain -- "$src") ]] || echo " with uncommitted changes in $src"), load $(sysctl -n vm.loadavg)"
+    failed=0
     "$out" "${options[@]}" "$model" "${PERSI_LOCALSPEECH_EVENTS:--}" "$clips/open-safari-24k.wav=open safari" \
       "$clips/open-calendar-48k.wav=open calendar" "$clips/scroll-down-16k.wav=scroll down" \
       "$clips/stop-24k.wav=stop" "$clips/silence.wav=" "$clips/noise.wav=" \
       "$clips/room-calendar-15db.wav=open calendar" "$clips/room-calendar-10db.wav=open calendar" \
-      "$clips/room-stop-15db.wav=stop" "$clips/room-stop-10db.wav=stop"
+      "$clips/room-stop-15db.wav=stop" "$clips/room-stop-10db.wav=stop" || failed=1
     if [[ ${#options[@]} == 2 && ${options[1]} == 1 ]]; then
-      # Decodes that take over 2.2 s, past the limit for Apple's recognizer: finals come late, in order, and none is lost.
+      # Every step runs, so one failure never hides the next.
+      # The model cannot load once listening starts: one fallback, and Apple's recognizer hears.
+      "$out" --load-fails "$model" - "$clips/open-calendar-48k.wav=open calendar" || failed=1
+      # Decodes that take 2.2 s or more, past the limit for Apple's recognizer: finals come late, in order, and none is lost.
       say two-commands 24000 "Stop. [[slnc 900]] Open Calendar"
       "$out" --delay 2.2 "$model" - "$clips/stop-24k.wav=stop" "$clips/open-calendar-48k.wav=open calendar" \
-        "$clips/two-commands.wav=stop open calendar"
+        "$clips/two-commands.wav=stop open calendar" || failed=1
       # The first final is still behind its own partial when the second command ends.
       say quick-commands 24000 "Please [[slnc 250]] stop [[slnc 600]] Safari"
-      "$out" --delay 2.2 "$model" - "$clips/quick-commands.wav=please stop safari"
-      # The model cannot load once listening starts: one fallback, and Apple's recognizer hears.
-      "$out" --load-fails "$model" - "$clips/open-calendar-48k.wav=open calendar"
+      "$out" --delay 2.2 "$model" - "$clips/quick-commands.wav=please stop safari" || failed=1
+      # Slower still: the second final comes more than 7.5 s after its audio, and is kept.
+      "$out" --delay 3.4 "$model" - "$clips/two-commands.wav=stop open calendar" \
+        "$clips/quick-commands.wav=please stop safari" || failed=1
     fi
+    echo "load $(sysctl -n vm.loadavg)"
     [[ -n ${2:-} ]] || rm -rf "$clips"
+    [[ $failed == 0 ]] || { echo "Local speech check failed: see LOST, WRONG or OUT OF ORDER above." >&2; exit 1; }
     ;;
   bench)
     "${compiler[@]}" -target "$host" -O -parse-as-library "${resolver[@]}" "$src/tests/SelectionBench.swift" -o "$out"

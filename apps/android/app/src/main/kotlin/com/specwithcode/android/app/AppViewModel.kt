@@ -119,6 +119,12 @@ class AppViewModel(
             val changes = withContext(io) { connect.noticeChanges } ?: return@launch
             changes.collect { notice -> mutableSignIn.update { it.copy(notice = notice) } }
         }
+        // Every sign-out deletes the saved drafts (the app graph's onSignedOut), also one at launch
+        // whose session ended before this screen saw it signed in: the drafts in memory go with them.
+        draftStore?.let { store ->
+            val seen = store.forgets.value
+            viewModelScope.launch { store.forgets.collect { if (it != seen) forgetAccountDrafts() } }
+        }
         // A session that ends elsewhere (this phone removed on another one) updates the screens.
         viewModelScope.launch {
             val changes = withContext(io) { connect.signedInChanges } ?: return@launch
@@ -266,8 +272,7 @@ class AppViewModel(
 
     /** Writes unsent chat text now, as the app leaves the foreground; drafts of machines no longer paired go. */
     fun flushDrafts() {
-        val state = holder.current.model.value
-        composerDrafts.flush(if (state.isLoading) null else state.machines.map { it.id }.toSet())
+        composerDrafts.flush(holder.current.model.value.pairedMachineIds)
     }
 
     /** Unpairs a machine; its unsent drafts go too, even when it was the last one. */

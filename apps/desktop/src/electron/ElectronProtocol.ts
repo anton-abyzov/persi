@@ -40,6 +40,24 @@ export function getDesktopProjectWindowUrl(isDevelopment: boolean, projectKey: s
 export const DESKTOP_WINDOW_ROLE_ARGUMENT = "--studio-window-role=";
 // Followed by the URI-encoded key of the project a project window was opened for.
 export const DESKTOP_WINDOW_PROJECT_ARGUMENT = "--studio-window-project=";
+/**
+ * Lets a window's JavaScript engine (V8) use some memory to save CPU. V8 keeps the heap small and
+ * collects often, most of all while nobody can see the window. On a project with 5,000 threads
+ * that was half of the work of a hidden window's main thread.
+ *
+ * - `min-semi-space-size` (MB) is the least room V8 keeps for new objects. By default it gives
+ *   that room up in quiet moments, down to 1 MB. Small collections then come so often that objects
+ *   which would soon be gone move to the main heap, where only a full collection frees them. 32 MB
+ *   is V8's default maximum on a desktop.
+ * - `heap-growing-percent` lets the heap double before the next full collection. V8 allows a
+ *   hidden window 30%, and a busy visible one up to four times.
+ *
+ * Only Persi's own windows get this, not previews. It replaces a `--js-flags` of the app itself.
+ * V8 stops reading at the first name it does not know, so one renamed setting can lose both: check
+ * them after an Electron update.
+ */
+export const DESKTOP_WINDOW_ENGINE_ARGUMENT =
+  "--js-flags=--min-semi-space-size=32 --heap-growing-percent=100";
 
 export class ElectronProtocolRegistrationError extends Schema.TaggedError<ElectronProtocolRegistrationError>()(
   "ElectronProtocolRegistrationError",

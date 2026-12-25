@@ -490,10 +490,16 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv> = {
           Effect.map((probed) => probed.usageLimits),
           Effect.catchCause(() => Effect.succeed(undefined)),
         ),
-        snapshotForCwd: (cwd: string) =>
+        snapshotForCwd: (cwd, options) =>
           snapshot.getSnapshot.pipe(
             Effect.flatMap((machineSnapshot) =>
-              probeClaudeWorkspaceSnapshot(effectiveConfig, machineSnapshot, cwd, processEnv),
+              probeClaudeWorkspaceSnapshot(
+                effectiveConfig,
+                machineSnapshot,
+                cwd,
+                processEnv,
+                options,
+              ),
             ),
             Effect.provideService(FileSystem.FileSystem, fileSystem),
             Effect.provideService(Path.Path, path),

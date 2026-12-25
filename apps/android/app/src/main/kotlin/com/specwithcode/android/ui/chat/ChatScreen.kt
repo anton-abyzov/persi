@@ -319,7 +319,7 @@ fun ChatScreen(
     // Follow the tail only while the reader is at it (as on iPhone). Any scroll the screen did
     // not make itself (a drag, a fling, TalkBack, "Show earlier") stops following once it leaves
     // the end; reaching the very end resumes it; sending does too, unless the reader is scrolled
-    // up with the keyboard open. Following pins the end of the last row, so a reply taller than
+    // up past "Scroll to latest" with the keyboard open. Following pins the end of the last row, so a reply taller than
     // the screen stays on its newest line, and a smaller viewport (the keyboard opening) pins it again.
     var following by remember { mutableStateOf(true) }
     val pinning = remember { intArrayOf(0) }
@@ -587,7 +587,7 @@ fun ChatScreen(
                     ui = ui,
                     onDraft = { text, edit -> viewModel.setDraft(text, edit) },
                     onSend = {
-                        following = ComposerRules.followsSend(following, composerFocused)
+                        following = followsAfterSend(following, nearBottom, composerFocused)
                         viewModel.send()
                     },
                     onStop = viewModel::stop,
@@ -1030,6 +1030,15 @@ private fun ThreadMenu(
 private fun MenuItem(label: String, tag: String, onClick: () -> Unit) {
     DropdownMenuItem(text = { Text(label) }, onClick = onClick, modifier = Modifier.testTag(tag))
 }
+
+/**
+ * Whether the transcript follows a send, from the screen's two scroll flags: [following] (at the
+ * very end) and [nearBottom] (within the "Scroll to latest" threshold). The rule reads the second,
+ * as the iPhone's `isNearBottom`: a reader a little above the end, with no button to get back,
+ * still sees the sent message and its reply.
+ */
+internal fun followsAfterSend(following: Boolean, nearBottom: Boolean, composerFocused: Boolean): Boolean =
+    following || ComposerRules.followsSend(nearBottom, composerFocused)
 
 /**
  * Keeps the composer field and the view model's draft in step. The field numbers its edits; a

@@ -545,6 +545,42 @@ class ConnectEngineTest {
         assertEquals(1, signedOutCalls.get())
     }
 
+    /** A screen that asked for the refresh goes away while a removed phone's sign-out waits its turn. */
+    @Test
+    fun aRemovalFoundByARefreshFinishesSigningOutEvenIfTheCallerGoesAway() = runBlocking {
+        val (live, _) = start()
+        eventually { registrations().firstOrNull() }
+        removalStatus = { json("""{"removed":true}""") }
+        account.session = false
+        val push = live.connect!!.push
+        // A registration still holds the lock, so the sign-out has to wait for it.
+        push.lock.lock()
+        val refresh = launch(Dispatchers.IO) { live.refreshConnect() }
+        eventually { push.signingOut.takeIf { it } }
+        refresh.cancel()
+        push.lock.unlock()
+        refresh.join()
+        eventually(3_000) { signedOutCalls.get().takeIf { it == 1 } }
+        assertEquals(listOf("signOut"), account.events)
+        assertFalse(push.signingOut)
+    }
+
+    /** Signed in while the relay was unreachable, so no registration saved whose session it was. */
+    @Test
+    fun aSessionEndedBeforeAnyRegistrationStillSignsOutHere() = runBlocking {
+        environments = { json("""{"code":"internal"}""", 500) }
+        val (live, _) = start()
+        eventually { requests.firstOrNull { it.first == "GET /v1/environments" } }
+        assertTrue(flags.wasSignedIn)
+        assertNull(subjects.read())
+        account.session = false
+        live.refreshConnect()
+        assertEquals(listOf("signOut"), account.events)
+        assertEquals(1, signedOutCalls.get())
+        live.refreshConnect()
+        assertEquals(1, signedOutCalls.get())
+    }
+
     @Test
     fun phonesListThisPhoneFirstAndRemovingItSignsOut() = runBlocking {
         phones = """{"phones":[

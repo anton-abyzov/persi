@@ -230,6 +230,8 @@ export class SourceClient {
       projectId?: string;
       copyRoot?: string;
       projectRelativePath?: string;
+      /** The source project does not trust its checkout; older sources omit it. */
+      untrustedCheckout?: boolean;
     }>(await this.request("GET", "hello"));
     if (
       hello.environmentId !== expectedEnvironmentId ||

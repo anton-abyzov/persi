@@ -105,7 +105,6 @@ import * as GitHubCredentials from "./sourceControl/GitHubCredentials.ts";
 import * as GitLabCli from "./sourceControl/GitLabCli.ts";
 import * as ForgejoCli from "./sourceControl/ForgejoCli.ts";
 import * as SkillAuthoringService from "./project/SkillAuthoringService.ts";
-import * as TextGeneration from "./textGeneration/TextGeneration.ts";
 import * as ProviderInstanceRegistryHydration from "./provider/ProviderInstanceRegistryHydration.ts";
 import * as TerminalManager from "./terminal/Manager.ts";
 import * as ServiceUpdateClosedQuestions from "./serviceUpdate/ServiceUpdateClosedQuestions.ts";
@@ -294,6 +293,8 @@ import * as ThreadOwnerIndex from "./resourceTelemetry/ThreadOwnerIndex.ts";
 import * as UsageService from "./usage/UsageService.ts";
 import * as RuntimeLayer from "./orchestration-v2/runtimeLayer.ts";
 import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
+import { layerProviderRegistryCheckoutTrust } from "./orchestration-v2/checkoutTrustForCwd.ts";
+import { layerTextGenerationWithCheckoutTrust } from "./orchestration-v2/textGenerationCheckoutTrust.ts";
 import * as ThreadSearch from "./orchestration-v2/ThreadSearch.ts";
 import * as ResourceCleanupService from "./orchestration-v2/ResourceCleanupService.ts";
 import * as ThreadSettlementService from "./orchestration-v2/ThreadSettlementService.ts";
@@ -581,7 +582,10 @@ const layerGitManager = GitManager.layer.pipe(
   Layer.provideMerge(WorktreeSetupTracker.layer),
   Layer.provideMerge(layerGitVcsDriver),
   Layer.provideMerge(layerSourceControlProviderRegistry),
-  Layer.provideMerge(TextGeneration.layer.pipe(Layer.provide(layerSourceControlProviderRegistry))),
+  // Text generation runs in the checkout, so it is told each folder's trust.
+  Layer.provideMerge(
+    layerTextGenerationWithCheckoutTrust.pipe(Layer.provide(layerSourceControlProviderRegistry)),
+  ),
 );
 
 const layerGit = Layer.empty.pipe(
@@ -1206,6 +1210,8 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   // Core Services
   Layer.provideMerge(layerOrchestrationApplication),
   Layer.provideMerge(RuntimeLayer.layerEventInfrastructure),
+  // Every workspace scan above this line is told its folder's checkout trust.
+  Layer.provideMerge(layerProviderRegistryCheckoutTrust),
   Layer.provideMerge(
     Layer.mergeAll(ProjectStore.layer, ProjectionStoreV2.layer, ThreadSearch.layer),
   ),

@@ -146,6 +146,7 @@ import {
   WsCoreRpcGroup,
   ModsError,
   firstFeatureGuideFinishedIn,
+  type Project,
 } from "@specweave-studio/contracts";
 import { resolveServerBackgroundActivitySettings } from "@specweave-studio/shared/backgroundActivitySettings";
 import {
@@ -253,6 +254,10 @@ import * as ProviderRegistry from "./provider/ProviderRegistry.ts";
 import * as ProviderInstanceRegistry from "./provider/ProviderInstanceRegistry.ts";
 import * as AcpRegistrySupport from "./provider/acp/AcpRegistrySupport.ts";
 import * as AcpRegistryRuntimeCoordinator from "./provider/acp/AcpRegistryRuntimeCoordinator.ts";
+import {
+  acpCheckoutUntrusted,
+  withCheckoutTrust,
+} from "./provider/acp/acpSessionManagementTrust.ts";
 import * as ModelManifest from "./provider/ModelManifest.ts";
 import * as ProviderMaintenance from "./provider/providerMaintenance.ts";
 import * as ProviderMaintenanceRunner from "./provider/providerMaintenanceRunner.ts";
@@ -295,7 +300,12 @@ import {
   type UnnamedLaunchModel,
 } from "./project/TracksLaunch.ts";
 import * as ManagedProjectFolders from "./project/ManagedProjectFolders.ts";
-import { projectMutationOperation, touchesPersonOnlySettings } from "./project/ProjectMutation.ts";
+import {
+  createNamedProjectAs,
+  projectCallSessionFrom,
+  projectMutationAs,
+} from "./project/ProjectSessionCalls.ts";
+import { folderOwnerUntrustedHere } from "./orchestration-v2/checkoutTrustForCwd.ts";
 import * as ProjectActionRequests from "./project/ProjectActionRequests.ts";
 import { ProjectFolderService } from "./project/ProjectFolderChange.ts";
 import * as ProjectSetupScriptRunner from "./project/ProjectSetupScriptRunner.ts";
@@ -1936,8 +1946,10 @@ const layerWsRpc = (
         });
       });
 
+      const folderOwnerUntrusted = yield* folderOwnerUntrustedHere;
       const acpSessionManager = Effect.fn("ws.acpRegistry.sessionManager")(function* (
         instanceId: ProviderInstanceId,
+        project?: Pick<Project, "workspaceSettings"> & { readonly workspaceRoot: string },
       ) {
         const instance = yield* providerInstances.getInstance(instanceId);
         if (instance === undefined) {
@@ -1952,7 +1964,8 @@ const layerWsRpc = (
             message: `Provider instance ${instanceId} does not expose ACP session management.`,
           });
         }
-        return { instance, manager: instance.acpSessionManagement };
+        const untrusted = yield* acpCheckoutUntrusted(project, folderOwnerUntrusted);
+        return { instance, manager: withCheckoutTrust(instance.acpSessionManagement, untrusted) };
       });
 
       const importedAcpThreadId = (input: {
@@ -1970,7 +1983,7 @@ const layerWsRpc = (
         input: AcpRegistryListSessionsInput,
       ) {
         const project = yield* acpRegistryProject(input.projectId);
-        const { instance, manager } = yield* acpSessionManager(input.instanceId);
+        const { instance, manager } = yield* acpSessionManager(input.instanceId, project);
         const listed = yield* manager.listSessions({
           cwd: project.workspaceRoot,
           ...(input.cursor === undefined ? {} : { cursor: input.cursor }),
@@ -2102,7 +2115,7 @@ const layerWsRpc = (
         return yield* acpRegistryRuntimeCoordinator.withSessionMutation(
           Effect.gen(function* () {
             const project = yield* acpRegistryProject(input.projectId);
-            const { instance, manager } = yield* acpSessionManager(input.instanceId);
+            const { instance, manager } = yield* acpSessionManager(input.instanceId, project);
             const snapshot = yield* instance.snapshot.getSnapshot;
             if (snapshot.nativeSessions?.canDelete !== true) {
               return yield* new AcpRegistryOperationError({
@@ -2144,7 +2157,7 @@ const layerWsRpc = (
         input: AcpRegistryListProvidersInput,
       ) {
         const project = yield* acpRegistryProject(input.projectId);
-        const { instance, manager } = yield* acpSessionManager(input.instanceId);
+        const { instance, manager } = yield* acpSessionManager(input.instanceId, project);
         const snapshot = yield* instance.snapshot.getSnapshot;
         if (snapshot.configurableProviders !== true) {
           return yield* new AcpRegistryOperationError({
@@ -2159,7 +2172,7 @@ const layerWsRpc = (
         input: AcpRegistrySetProviderInput,
       ) {
         const project = yield* acpRegistryProject(input.projectId);
-        const { manager } = yield* acpSessionManager(input.instanceId);
+        const { manager } = yield* acpSessionManager(input.instanceId, project);
         if (input.headers !== undefined && Object.keys(input.headers).length > 32) {
           return yield* new AcpRegistryOperationError({
             reason: "provider_configuration_failed",
@@ -2201,7 +2214,7 @@ const layerWsRpc = (
         input: AcpRegistryDisableProviderInput,
       ) {
         const project = yield* acpRegistryProject(input.projectId);
-        const { manager } = yield* acpSessionManager(input.instanceId);
+        const { manager } = yield* acpSessionManager(input.instanceId, project);
         const listed = yield* manager.listProviders(project.workspaceRoot);
         const provider = listed.providers.find(
           (candidate) => candidate.providerId === input.providerId,
@@ -2451,19 +2464,22 @@ const layerWsRpc = (
         return Stream.concat(rpcInitialItems([{ kind: "snapshot" as const, snapshot }]), live);
       });
 
+      // Only the person decides checkout trust (AC-04): judged as a card answer.
+      const callSession = projectCallSessionFrom(currentSession.sessionId, answeredBy);
       const mutateProject = Effect.fn("ws.projects.mutate")(function* (mutation: ProjectMutation) {
-        const result = yield* projectMutationOperation(
+        const result = yield* yield* projectMutationAs(
           {
             ...projectService,
             changeFolder: projectFolders.change,
             detachFolder: projectFolders.detach,
+            folderOwnerUntrusted,
           },
+          yield* callSession,
           mutation,
-          touchesPersonOnlySettings(mutation)
-            ? yield* TemporaryProjects.temporarySessionIdFor(currentSessionId).pipe(
-                Effect.provideService(SqlClient.SqlClient, sql),
-              )
-            : undefined,
+          (sessionId) =>
+            TemporaryProjects.temporarySessionIdFor(sessionId).pipe(
+              Effect.provideService(SqlClient.SqlClient, sql),
+            ),
         );
         if (mutation.type === "project.delete")
           yield* projectCloneTracker.discard(mutation.projectId);
@@ -3384,6 +3400,7 @@ const layerWsRpc = (
                   title: project.title,
                   workspaceRoot: project.workspaceRoot,
                   createWorkspaceRootIfMissing: true,
+                  untrustedCheckout: true,
                 })
                 .pipe(
                   Effect.asVoid,
@@ -3424,10 +3441,11 @@ const layerWsRpc = (
           return (
             (input.noFolder === true
               ? managedFolders.createFolderlessProject({ name: input.name })
-              : managedFolders.createNamedProject(input)) as Effect.Effect<
-              ProjectCreateNewResult,
-              ManagedProjectFolders.NamedProjectError
-            >
+              : callSession.pipe(
+                  Effect.flatMap((session) =>
+                    createNamedProjectAs(managedFolders, session, input, folderOwnerUntrusted),
+                  ),
+                )) as Effect.Effect<ProjectCreateNewResult, ManagedProjectFolders.NamedProjectError>
           ).pipe(
             Effect.mapError(
               (cause) =>

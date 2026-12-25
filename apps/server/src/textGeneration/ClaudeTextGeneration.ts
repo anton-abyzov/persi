@@ -112,6 +112,7 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
     prompt,
     outputSchema: outputSchemaJson,
     modelSelection,
+    untrustedCheckout,
   }: TextGenerationOperations.Request<S>): Effect.fn.Return<
     S["Type"],
     TextGenerationError,
@@ -204,6 +205,9 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
           "",
           "--disable-slash-commands",
           "--strict-mcp-config",
+          // A checkout the person does not trust: its .claude settings (an
+          // apiKeyHelper, env, hooks) and local settings stay unloaded.
+          ...(untrustedCheckout === true ? ["--setting-sources", "user"] : []),
           "--permission-mode",
           "dontAsk",
         ],
@@ -300,5 +304,8 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
     );
   });
 
-  return TextGenerationOperations.fromRunner("ClaudeTextGeneration", runClaudeJson);
+  // Claude runs in the checkout with only user settings (`--setting-sources user`).
+  return TextGenerationOperations.fromRunner("ClaudeTextGeneration", runClaudeJson, {
+    honoursCheckoutTrust: true,
+  });
 });

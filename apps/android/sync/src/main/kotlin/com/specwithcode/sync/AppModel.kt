@@ -27,6 +27,11 @@ data class AppState(
     val recentThreads: List<ThreadSummary> = emptyList(),
     /** True until every enabled machine has answered once (or failed). */
     val isLoading: Boolean = true,
+    /**
+     * The machines saved on this phone could not be read when the app opened, so [machines] may
+     * miss some: none is known to be gone until the next launch reads them.
+     */
+    val machineListUnreadable: Boolean = false,
     /** False while a paired machine's projects and threads have not arrived yet. */
     val allShellsLoaded: Boolean = true,
     /**
@@ -47,6 +52,12 @@ data class AppState(
     /** Each known machine's colour by environment id: the one picked for it, else its default. */
     val machineColors: Map<String, com.specwithcode.wire.MachineColor> = emptyMap(),
 ) {
+    /**
+     * The machines on this phone once their list has loaded and could be read, else null: drafts
+     * of machines not in it go, all of them when it is empty.
+     */
+    val pairedMachineIds: Set<String>? get() = if (isLoading || machineListUnreadable) null else machines.map { it.id }.toSet()
+
     /** The devices [thread] has open on its machine. */
     fun deviceSessions(thread: ThreadRef): List<DeviceSessionSummary> =
         devices[thread.environmentId]?.sessions(thread.threadId) ?: emptyList()

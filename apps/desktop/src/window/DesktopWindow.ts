@@ -17,6 +17,7 @@ import * as DesktopState from "../app/DesktopState.ts";
 import { makeComponentLogger } from "../app/DesktopObservability.ts";
 import * as ElectronMenu from "../electron/ElectronMenu.ts";
 import {
+  DESKTOP_WINDOW_ENGINE_ARGUMENT,
   DESKTOP_WINDOW_PROJECT_ARGUMENT,
   DESKTOP_WINDOW_ROLE_ARGUMENT,
   getDesktopProjectWindowUrl,
@@ -608,6 +609,7 @@ export const make = Effect.gen(function* () {
         sandbox: true,
         webviewTag: true,
         additionalArguments: [
+          DESKTOP_WINDOW_ENGINE_ARGUMENT,
           `${DESKTOP_WINDOW_ROLE_ARGUMENT}${spec.role}`,
           ...(spec.projectKey === undefined
             ? []

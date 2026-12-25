@@ -146,11 +146,42 @@ it("offers every unlinked copy when the repository is on three machines", () => 
       dismissed: isLinkSuggestionDismissed,
     }).keys(),
   ]).toEqual(["c"]);
-  // With no copy on this machine there is no row to keep, so nothing is guessed.
+});
+
+it("joins copies that are all on other machines to the most recently active one", () => {
+  const at = (updatedAt: string) => ({ updatedAt }) as Partial<EnvironmentProject>;
+  const LINUX = "env-linux" as EnvironmentId;
+  const elsewhere = (m3UpdatedAt: string) => [
+    group("a", project(M3, "p-m3", REPO, at(m3UpdatedAt))),
+    group("b", project(M1, "p-m1", REPO, at("2026-12-20T00:00:00.000Z"))),
+    group("c", project(LINUX, "p-linux", REPO, at("2026-12-01T00:00:00.000Z"))),
+  ];
+  const groups = elsewhere("2026-12-24T00:00:00.000Z");
+  const suggestions = duplicateLinkSuggestions(groups, options);
+  expect([...suggestions.keys()]).toEqual(["b", "c"]);
+  expect(suggestions.get("b")).toMatchObject({ anchor: { id: "p-m3" }, candidate: { id: "p-m1" } });
+  expect(suggestions.get("c")?.anchor.id).toBe("p-m3");
+  // The same moment on two machines: the lowest environment id, whatever the row order.
+  const tied = duplicateLinkSuggestions(elsewhere("2026-12-20T00:00:00.000Z"), options);
+  expect([...tied.keys()]).toEqual(["a", "c"]);
+  expect(tied.get("a")?.anchor.id).toBe("p-m1");
+  // A copy on this machine is joined, however long ago it was used.
+  const local = group("d", project(M4, "p-m4", REPO, at("2026-01-01T00:00:00.000Z")));
+  const withLocal = duplicateLinkSuggestions([...groups, local], options);
+  expect([...withLocal.keys()]).toEqual(["a", "b", "c"]);
+  expect(withLocal.get("a")?.anchor.id).toBe("p-m4");
+  // Two folders on one machine are not copies to link, there as here.
   expect(
-    duplicateLinkSuggestions(groups, { ...options, primaryEnvironmentId: "env-x" as EnvironmentId })
-      .size,
+    duplicateLinkSuggestions([...groups, group("d", project(M1, "p-m1b", REPO))], options).size,
   ).toBe(0);
+  // A copy the person said is different stays out, also when it is the most recent one.
+  dismissLinkSuggestion({ environmentId: M3, id: "p-m3" } as never);
+  const rest = duplicateLinkSuggestions(groups, {
+    ...options,
+    dismissed: isLinkSuggestionDismissed,
+  });
+  expect([...rest.keys()]).toEqual(["c"]);
+  expect(rest.get("c")?.anchor.id).toBe("p-m1");
 });
 
 it("offers two unlinked copies to join one linked project, and skips two linked projects", () => {
@@ -357,6 +388,20 @@ describe("one row that repository grouping merged across machines", () => {
     expect(next.more).toBeUndefined();
   });
 
+  it("anchors a row with no copy on this machine on the most recently active copy", () => {
+    const groups = rows(
+      copyOf(M3, "p-m3", { updatedAt: "2026-12-01T00:00:00.000Z" }),
+      copyOf(M1, "p-m1", { updatedAt: "2026-12-24T00:00:00.000Z" }),
+    );
+    expect(groups).toHaveLength(1);
+    const suggestion = duplicateLinkSuggestions(groups, options).get(groups[0]!.projectKey)!;
+    expect(suggestion.sameRow).toBe(true);
+    expect(linkDialogTarget(suggestion)).toMatchObject({
+      project: { environmentId: M1, id: "p-m1" },
+      candidate: { environmentId: M3, projectId: "p-m3" },
+    });
+  });
+
   it("offers the unlinked copy of a row whose other two copies are linked", () => {
     const logicalProject = {
       id: "logical:pair",
@@ -438,11 +483,8 @@ describe("one row that repository grouping merged across machines", () => {
         repositoryIdentity: identity(EASYCHAMP, "/Users/a/p-m1"),
       } as Partial<EnvironmentProject>),
     );
-    // Both copies on one machine, and neither copy on this machine.
+    // Both copies on one machine; three copies, two of them on one machine.
     none(copyOf(M4, "p-a"), copyOf(M4, "p-b"));
-    none(copyOf(M3, "p-m3"), copyOf(M1, "p-m1"));
-    // Three copies, none on this machine; three copies, two of them on one machine.
-    none(copyOf(M3, "p-m3"), copyOf(M1, "p-m1"), copyOf("env-m2" as EnvironmentId, "p-m2"));
     none(copyOf(M4, "p-m4"), copyOf(M1, "p-m1"), copyOf(M1, "p-m1b"));
     // A copy that already lists another machine's copy is linked.
     none(

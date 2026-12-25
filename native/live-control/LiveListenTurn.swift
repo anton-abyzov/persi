@@ -134,14 +134,15 @@ struct ListenTurn {
   }
 
   /// Speech start and words are sound too: the endpoint reads every buffer, the meter only some.
+  /// `finalBound` is the most the recognizer in use may take after the audio ends.
   /// Returns true when it cleared a silence warning.
   @discardableResult
-  mutating func heard(at now: Double, words: Bool = false) -> Bool {
+  mutating func heard(at now: Double, words: Bool = false, finalBound: Double = 2) -> Bool {
     guard status.live else { return false }
     if firstSound == nil {
       firstSound = now
       // The endpoint normally settles much sooner. Bound a stuck recognizer too.
-      if mode == .once { deadline = now + SpeechEndpoint.cap + 8 }
+      if mode == .once { deadline = now + SpeechEndpoint.cap + max(8, finalBound + 1) }
     }
     status = words ? .words : .hearing
     sounded = true

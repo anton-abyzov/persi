@@ -85,3 +85,54 @@ describe("fromRunner output cleanup", () => {
     }),
   );
 });
+
+describe("fromRunner checkout trust", () => {
+  const commit = (untrustedCheckout?: boolean) => ({
+    cwd: "/repo",
+    branch: "main",
+    stagedSummary: "M login.ts",
+    stagedPatch: "diff",
+    modelSelection,
+    ...(untrustedCheckout === undefined ? {} : { untrustedCheckout }),
+  });
+  const recording = (honoursCheckoutTrust?: boolean) => {
+    const seen: Array<{ cwd: string; untrustedCheckout: boolean | undefined }> = [];
+    const run: Runner = (request) =>
+      Effect.sync(() => {
+        seen.push({ cwd: request.cwd, untrustedCheckout: request.untrustedCheckout });
+        return { subject: "Fix the login loop", body: "" } as never;
+      });
+    return {
+      seen,
+      service: fromRunner(
+        "TestTextGeneration",
+        run,
+        honoursCheckoutTrust === undefined ? undefined : { honoursCheckoutTrust },
+      ),
+    };
+  };
+
+  it.effect(
+    "runs a provider that cannot honour it in an empty folder for an untrusted checkout",
+    () =>
+      Effect.gen(function* () {
+        const { seen, service } = recording();
+        yield* service.generateCommitMessage(commit(true));
+        expect(seen[0]?.cwd).not.toBe("/repo");
+        expect(seen[0]?.cwd.startsWith("/repo")).toBe(false);
+        // A trusted or unset checkout runs where it is, as before.
+        yield* service.generateCommitMessage(commit(false));
+        yield* service.generateCommitMessage(commit());
+        expect(seen[1]?.cwd).toBe("/repo");
+        expect(seen[2]?.cwd).toBe("/repo");
+      }),
+  );
+
+  it.effect("leaves the folder to a provider that honours the switch itself", () =>
+    Effect.gen(function* () {
+      const { seen, service } = recording(true);
+      yield* service.generateCommitMessage(commit(true));
+      expect(seen[0]).toEqual({ cwd: "/repo", untrustedCheckout: true });
+    }),
+  );
+});

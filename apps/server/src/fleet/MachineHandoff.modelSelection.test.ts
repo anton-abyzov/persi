@@ -511,3 +511,20 @@ it.effect(
       assert.equal(f.state.sends, 1);
     }).pipe(Effect.provide(fixtureLayer)),
 );
+
+it.effect("keeps an untrusted checkout untrusted in the copy a handoff makes", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture;
+    const destination = Option.getOrThrow(yield* f.projects.getById(destinationId));
+    yield* f.projects.update({
+      commandId: CommandId.make("test:untrust-destination"),
+      projectId: destinationId,
+      workspaceSettings: {
+        expectedRevision: destination.workspaceSettings?.revision ?? 0,
+        trustCheckoutSettings: false,
+      },
+    });
+    yield* f.receive();
+    assert.isFalse((yield* f.read()).workspaceSettings?.trustCheckoutSettings);
+  }).pipe(Effect.provide(fixtureLayer)),
+);

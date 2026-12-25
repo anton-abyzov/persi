@@ -833,11 +833,10 @@ class ChatViewModel(
 
     /**
      * Writes the drafts now, as the chat leaves the screen. Drafts of machines no longer paired
-     * go, but only once the machine list has loaded.
+     * go, but only once the machine list has loaded and could be read.
      */
     fun flushDrafts() {
-        val state = model.value
-        drafts.flush(if (state.isLoading) null else state.machines.map { it.id }.toSet())
+        drafts.flush(model.value.pairedMachineIds)
     }
 
     fun reload() = model.engine.reload(session)

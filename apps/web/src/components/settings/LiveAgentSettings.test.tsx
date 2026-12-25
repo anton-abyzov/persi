@@ -706,6 +706,25 @@ describe("LiveAgentSettings", () => {
     expect(permissionAction).not.toHaveBeenCalled();
   });
 
+  it("reads voice access again when the speech choice changes during practice while off", async () => {
+    const bridge = fakeBridge({ ...LIVE_AGENT_DEFAULT_CONFIG, enabled: false });
+    const report = await bridge.permissions();
+    const missing = {
+      ...report,
+      value: { ...report.value, permissions: { ...report.value.permissions, speech: "missing" } },
+    } as const;
+    bridge.permissions.mockResolvedValueOnce(missing).mockResolvedValueOnce(missing);
+    setBridge({ ...bridge, permissionAction: vi.fn(async () => report) });
+    await render();
+    await click("Try voice");
+    expect(text()).toContain("Allow both to practice");
+    const speech = hosts(
+      (node) => node.props.role === "radiogroup" && node.props["aria-label"] === "Speech to text",
+    )[0]!;
+    await act(async () => speech.props["data-change"]("openai-realtime"));
+    expect(text()).not.toContain("Allow both to practice");
+  });
+
   it("shows only where it is set up without the desktop bridge or off this Mac", async () => {
     await render();
     expect(text()).toContain("Persi Jarvis is set up in the Persi app on your Mac.");

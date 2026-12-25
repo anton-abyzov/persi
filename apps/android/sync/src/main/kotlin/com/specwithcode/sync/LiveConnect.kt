@@ -13,6 +13,7 @@ import com.specwithcode.transport.OkHttpTransport
 import com.specwithcode.transport.RelayClient
 import com.specwithcode.transport.TransportException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -224,17 +225,23 @@ internal suspend fun LiveEngine.connectFinishEndedSession() {
     // answer, rather than reading the cleared flag as "nothing to ask" and signing out without one.
     val removed = runtime.session.endedCheck.withLock { connectSessionEnded() } ?: return
     // One step under the lock, so two refreshes that both see the session end sign out once.
+    // There is a session to finish when this phone saved whose it was, or when the check above
+    // found one ended (a sign-in whose registration never ran saved no account id).
     val claimed = runtime.push.applyLock.withLock {
-        if (runtime.push.signingOut || (runtime.push.userId == null && runtime.subjects.read() == null)) return@withLock false
+        val held = runtime.push.userId != null || runtime.subjects.read() != null || runtime.session.sessionEndedElsewhere
+        if (runtime.push.signingOut || !held) return@withLock false
         runtime.push.signingOut = true
         true
     }
     if (!claimed) return
     syncLog.log(Level.INFO, "The Connect session ended; signing out")
-    // The relay refuses a removed phone's unregistration; it already dropped it.
-    if (removed) connectForgetRegistration()
-    // Removed from the account: nothing of it stays. A session that ended keeps its computers listed.
-    connectSignOut(forgetMachines = removed)
+    // Claimed: finish even if the caller goes away, or nothing would clear the claim.
+    withContext(NonCancellable) {
+        // The relay refuses a removed phone's unregistration; it already dropped it.
+        if (removed) connectForgetRegistration()
+        // Removed from the account: nothing of it stays. A session that ended keeps its computers listed.
+        connectSignOut(forgetMachines = removed)
+    }
 }
 
 /**
