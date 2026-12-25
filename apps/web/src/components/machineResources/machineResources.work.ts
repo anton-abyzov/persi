@@ -11,6 +11,7 @@ import {
   formatCores,
   formatGigabytes,
   machineScale,
+  meterFromTotals,
   ownerLabel,
   type ScaleTotals,
   shareText,
@@ -132,14 +133,16 @@ export function projectRows(
  */
 export function persiOverhead(totals: ScaleTotals): string {
   const { cpuCores, memoryBytes } = totals.byKind.persi;
-  const scale = machineScale(totals);
-  const cpu = shareText(cpuCores, "cpu", scale);
-  const memory = shareText(memoryBytes, "memory", scale);
   // A machine whose size is unknown has no share to show.
-  if (cpu === "" || memory === "") {
+  if (!(totals.cpuCount > 0) || !(totals.memoryTotalBytes > 0)) {
     return `Persi itself: ${formatCores(cpuCores)} · ${formatGigabytes(memoryBytes)} RAM`;
   }
-  return `Persi itself: ${cpu} of CPU · ${memory} of RAM (${formatCores(cpuCores)} · ${formatGigabytes(memoryBytes)})`;
+  // Read from the bars, so this line and the "Persi app" part above it never differ by a point.
+  const part = (resource: "cpu" | "memory") =>
+    meterFromTotals({ totals, memoryMetric: "footprint" }, resource).segments.find(
+      (segment) => segment.key === "app",
+    )?.percentText ?? "0%";
+  return `Persi itself: ${part("cpu")} of CPU · ${part("memory")} of RAM (${formatCores(cpuCores)} · ${formatGigabytes(memoryBytes)})`;
 }
 
 // ---------------------------------------------------------------------------

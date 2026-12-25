@@ -214,7 +214,7 @@ function wholePercents(shares: ReadonlyArray<number>, total: number): ReadonlyAr
  * remainder), then the free part as the track.
  */
 export function meterFromTotals(
-  summary: Pick<MachineResourceSummary, "totals" | "memoryMetric">,
+  summary: Pick<MachineResourceSummary, "memoryMetric"> & { readonly totals: ScaleTotals },
   resource: "cpu" | "memory",
 ): Meter {
   const { totals } = summary;
@@ -241,7 +241,8 @@ export function meterFromTotals(
     value,
     share: share(value),
     percent: whole,
-    percentText: whole === 0 && value > 0 ? "<1%" : `${whole}%`,
+    // Not for what floating point leaves over when the parts fill the machine exactly.
+    percentText: whole === 0 && share(value) > 1e-6 ? "<1%" : `${whole}%`,
   });
   const segments: Array<MeterSegment> = [
     segment("task", task, taskPercent),

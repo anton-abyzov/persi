@@ -74,7 +74,9 @@ export function AccountBreakdown(props: {
   if (rows === undefined || rows.length === 0) return null;
   const { totals } = props.snapshot;
   const capacity = props.sort === "cpu" ? totals.cpuCount : totals.memoryTotalBytes;
-  // The server already fits these rows to the machine's total, so no scale applies here.
+  // The server fits these rows to the machine's total by its own rule (accounts and users
+  // first, the rest is what remains), so each percent is the row's own cores or GB over the
+  // machine. When more is attributed than the machine has, it can differ from the bars.
   const shareOf = (value: number, whole: number) =>
     formatShare(whole > 0 ? Math.min(1, value / whole) : null);
   return (

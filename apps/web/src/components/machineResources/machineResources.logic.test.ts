@@ -187,6 +187,27 @@ describe("meters", () => {
       "cpu",
     );
     expect(tiny.segments.find((part) => part.key === "app")!.percentText).toBe("<1%");
+    // 8.3 cores attributed on 8: the parts fill the machine, and what floating point leaves
+    // over is not free capacity.
+    const full = meterFromTotals(
+      {
+        memoryMetric: "footprint",
+        totals: {
+          cpuCount: 8,
+          memoryTotalBytes: 16 * 1024 ** 3,
+          memoryUsedBytes: 8 * 1024 ** 3,
+          byKind: {
+            thread: { cpuCores: 0.3, memoryBytes: 0 },
+            persi: { cpuCores: 0.5, memoryBytes: 0 },
+            app: { cpuCores: 7.5, memoryBytes: 0 },
+            system: { cpuCores: 0, memoryBytes: 0 },
+          },
+        },
+      },
+      "cpu",
+    );
+    expect(full.percent).toBe(100);
+    expect(full.segments.find((part) => part.key === "free")!.percentText).toBe("0%");
   });
 
   it("never overflows the machine", () => {
