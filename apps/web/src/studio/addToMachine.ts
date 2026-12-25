@@ -11,6 +11,7 @@ import {
   existingCopyOn,
   type ExistingCopy,
 } from "@specweave-studio/shared/existingCopy";
+import type { LinkReason } from "./linkRefusals";
 import { isArchivedMember } from "./projectListVisibility";
 import { isProjectFolder } from "./projectMachineFolders";
 
@@ -129,6 +130,29 @@ export function copiesOnMachine(input: {
         usableCopy(project),
     ),
   });
+}
+
+/**
+ * Why a copy added now could not be linked, or null: the condition `linkCopyAsWorkers`
+ * checks on both machines, known here before anything is cloned or copied.
+ */
+export function linkSidesProblem(
+  sides: ReadonlyArray<{
+    readonly label: string;
+    /** Null while the machine is not connected. */
+    readonly capabilities: { readonly equalCoordinators?: boolean } | null | undefined;
+  }>,
+): LinkReason | null {
+  const away = sides.find((side) => !side.capabilities);
+  if (away)
+    return {
+      text: "{machine} is not connected. Connect it, then try again.",
+      values: { machine: away.label },
+    };
+  const old = sides.find((side) => side.capabilities?.equalCoordinators !== true);
+  return old
+    ? { text: "Update Persi on {machine} to link projects.", values: { machine: old.label } }
+    : null;
 }
 
 /** Both copies name one shared project and each lists the other: nothing is left to link. */

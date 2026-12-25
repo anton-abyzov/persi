@@ -453,6 +453,8 @@ describe("unlinkedRemoteCopies", () => {
         copy("check", { origin: "automated" }),
         copy("personal", { kind: "personal" }),
         copy("elsewhere", {}, "/home/b/code/app/packages/x"),
+        // Its place in the repository cannot be read, so it may be a copy.
+        copy("unplaced", {}, "/home/b/other"),
         {
           ...copy("deleted"),
           deletedAt: "2026-11-01T00:00:00.000Z",
@@ -470,7 +472,7 @@ describe("unlinkedRemoteCopies", () => {
         }),
       ],
     });
-    expect(found.map((entry) => entry.id)).toEqual(["same", "other-case"]);
+    expect(found.map((entry) => entry.id)).toEqual(["same", "other-case", "unplaced"]);
   });
 
   it("finds nothing for a project without a known place in its repository", () => {

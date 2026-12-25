@@ -30,6 +30,7 @@ import {
   mayReturnToOrigin,
   outgoingDelegation,
 } from "../../../fleet/workGrantPolicy.ts";
+import { refuseAssistantChangingOtherProject } from "../../../project/assistantAccess.ts";
 import * as ManagedProjectFolders from "../../../project/ManagedProjectFolders.ts";
 import * as ProjectService from "../../../project/ProjectService.ts";
 import { currentTeamRules, teamRulesForFolder } from "../../../teamRules/TeamRules.ts";
@@ -683,7 +684,15 @@ export const launchRemote = Effect.fn("mcp.launchRemote")(function* (input: {
         // A machineProjectId naming an unlinked copy of this repository is linked too,
         // and only that one: launching in it is refused until it is.
         const named = params.scratch === true ? undefined : params.machineProjectId;
-        const linkable = logical != null && (yield* workGrantOf(context)) === undefined;
+        // Linking changes this project: not the assistant's to do to another one (1687).
+        const mayLink = yield* refuseAssistantChangingOtherProject(
+          context.caller?.projectId,
+          project.id,
+        ).pipe(
+          Effect.as(true),
+          Effect.orElseSucceed(() => false),
+        );
+        const linkable = mayLink && logical != null && (yield* workGrantOf(context)) === undefined;
         const existing = linkable
           ? yield* linkExistingCopy({ project, machine, copyId: named }).pipe(
               Effect.catch(() => Effect.succeed({ kind: "none" } as ExistingCopyOutcome)),
@@ -712,7 +721,7 @@ export const launchRemote = Effect.fn("mcp.launchRemote")(function* (input: {
         if (existing.kind === "ambiguous")
           return yield* hinted(
             error,
-            `${machine.label} has several projects of this repository: ${existing.candidates
+            `${machine.label} has ${existing.candidates.length === 1 ? "a project" : "several projects"} of this repository that may be this one: ${existing.candidates
               .map((copy) => `${copy.title} (${copy.id}, ${copy.workspaceRoot})`)
               .join(
                 ", ",

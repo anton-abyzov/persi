@@ -39,6 +39,7 @@ import {
   defaultDestinationFolder,
   destinationPlan,
   IGNORED_FILES_NOTE,
+  linkSidesProblem,
   writeAddToMachineJob,
   type AddToMachineJob,
   type CloneProtocol,
@@ -191,9 +192,6 @@ function AddToMachineBody({
   const capabilities = destinationEnvironment?.serverConfig?.environment.capabilities;
   const connected = destinationEnvironment?.serverConfig != null;
   const checksSupported = capabilities?.cloneDestinationChecks === true;
-  const linkSupported =
-    capabilities?.projectLink === true &&
-    sourceEnvironment?.serverConfig?.environment.capabilities.projectLink === true;
 
   const urls = useMemo(
     () => (source.repositoryIdentity ? cloneUrlsFor(source.repositoryIdentity) : null),
@@ -231,13 +229,14 @@ function AddToMachineBody({
   const copiesShown =
     connected && found.kind !== "none" && !separate && !busy && stage.kind === "setup";
   // Known before anything is made there: an unlinked clone would be listed as a second project.
-  const linkProblem = linkSupported
-    ? null
-    : !sourceEnvironment?.serverConfig
-      ? tx("{machine} is not connected. Connect it, then try again.", { machine: sourceName })
-      : tx("Update Persi on {machine} to link projects.", {
-          machine: capabilities?.projectLink === true ? sourceName : destName,
-        });
+  const linkBlocked = linkSidesProblem([
+    { label: destName, capabilities },
+    {
+      label: sourceName,
+      capabilities: sourceEnvironment?.serverConfig?.environment.capabilities,
+    },
+  ]);
+  const linkProblem = linkBlocked && tx(linkBlocked.text, linkBlocked.values);
   // Null when it cannot be worked out, which is not the same as the repository's root.
   const place = repositoryPlaceOf(source);
   const cloneLinkProblem =

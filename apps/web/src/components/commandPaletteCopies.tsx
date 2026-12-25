@@ -9,7 +9,7 @@ import {
   type EnvironmentId,
   type ProjectId,
 } from "@specweave-studio/contracts";
-import { existingCopyOn } from "@specweave-studio/shared/existingCopy";
+import { existingCopyOn, repositoryPlaceOf } from "@specweave-studio/shared/existingCopy";
 import { normalizeGitRemoteUrl } from "@specweave-studio/shared/git";
 import { LaptopIcon } from "lucide-react";
 import { useState } from "react";
@@ -48,6 +48,8 @@ import { stackedThreadToast, toastManager } from "./ui/toast";
 export interface RepositoryCopy {
   readonly project: EnvironmentProject & { readonly workspaceRoot: string };
   readonly machine: string;
+  /** Why a clone could not be linked with it: nothing is cloned to link then. */
+  readonly linkProblem?: string | null;
 }
 
 export interface RepositoryCopies {
@@ -64,15 +66,21 @@ export interface UncheckedDestination {
   readonly checkAgain: () => Promise<boolean>;
 }
 
-type CloneMachine = Omit<FolderCopyMachine, "projectsLive">;
+type CloneMachine = Omit<FolderCopyMachine, "projectsLive" | "supportsLink"> & {
+  /** `capabilities.equalCoordinators`: what the link after the clone needs on both machines. */
+  readonly supportsLink: boolean | undefined;
+};
+
+const updateToLink = (machine: string) => `Update Persi on ${machine} to link projects.`;
 
 /** How long a machine that has just connected may take to send its projects. */
 const PROJECT_LIST_WAIT_MS = 10_000;
 
 /**
  * The projects at the root of the repository `remoteUrl` names: those on the destination,
- * else those on other connected machines the new clone could be linked with. Copies that are
- * already one shared project count once. Null when none of the projects given is one:
+ * else those on other connected machines, each with why the new clone could not be linked with
+ * it, if so. Copies that are already one shared project count once, as one that can be linked
+ * when there is one. Null when none of the projects given is a copy:
  * `lookForRepositoryCopies` also checks that each machine's projects are known.
  */
 export function findRepositoryCopies(input: {
@@ -119,17 +127,25 @@ export function findRepositoryCopies(input: {
   if (!destination) return null;
   const here = copiesOn(destination);
   if (here.length > 0) return { where: "here", copies: here };
-  if (!input.tracksClones || destination.supportsLink !== true) return null;
+  const destinationProblem =
+    input.tracksClones && destination.supportsLink === true
+      ? null
+      : updateToLink(destination.label);
+  const problemWith = (machine: CloneMachine, { project }: RepositoryCopy) =>
+    destinationProblem ??
+    (machine.supportsLink !== true
+      ? updateToLink(machine.label)
+      : repositoryPlaceOf(project) === null
+        ? "Persi cannot tell which folder of its repository this project is, so a copy cannot be linked."
+        : null);
 
   const shared = new Set<string>();
   const elsewhere = input.machines
-    .filter(
-      (machine) =>
-        machine.environmentId !== input.destination &&
-        machine.connected &&
-        machine.supportsLink === true,
+    .filter((machine) => machine.environmentId !== input.destination && machine.connected)
+    .flatMap((machine) =>
+      copiesOn(machine).map((copy) => ({ ...copy, linkProblem: problemWith(machine, copy) })),
     )
-    .flatMap(copiesOn)
+    .sort((a, b) => Number(a.linkProblem !== null) - Number(b.linkProblem !== null))
     .filter(({ project }) => {
       const id = project.workspaceSettings?.logicalProject?.id;
       if (id === undefined) return true;
@@ -155,14 +171,7 @@ export async function lookForRepositoryCopies(
   readonly notChecked: ReadonlyArray<string>;
 }> {
   const { waitForProjects, readProjects, ...search } = input;
-  const canLink =
-    input.tracksClones &&
-    input.machines.some(
-      (machine) => machine.environmentId === input.destination && machine.supportsLink === true,
-    );
-  const others = canLink
-    ? input.machines.filter((machine) => machine.environmentId !== input.destination)
-    : [];
+  const others = input.machines.filter((machine) => machine.environmentId !== input.destination);
   const [destinationKnown, ...othersKnown] = await Promise.all([
     waitForProjects(input.destination, PROJECT_LIST_WAIT_MS),
     // A machine that is away is not waited for.
@@ -286,7 +295,10 @@ function copiesWords(
     title: single
       ? `${title} is also on ${copy.machine}`
       : `${repository} is already on another machine`,
-    description: `${single ? "Persi" : "Choose the project to link with. Persi"} clones ${repository} to ${destination} and links the two as one project. Each machine keeps its own coordinator.`,
+    description:
+      single && copy.linkProblem
+        ? `A clone of ${repository} on ${destination} cannot be linked with it.`
+        : `${single ? "Persi" : "Choose the project to link with. Persi"} clones ${repository} to ${destination} and links the two as one project. Each machine keeps its own coordinator.`,
     primary: "Clone and link",
     busy: "Cloning",
   };
@@ -306,6 +318,7 @@ export function RepositoryCopiesDialog({
   const [busy, setBusy] = useState<"primary" | "separate" | null>(null);
   const [failed, setFailed] = useState(false);
   const copy = copies.find((item) => copyKey(item) === selected) ?? copies[0];
+  const linkProblem = (where === "elsewhere" && copy?.linkProblem) || null;
 
   const run = async (intent: "primary" | "separate") => {
     if (busy !== null) return;
@@ -348,7 +361,7 @@ export function RepositoryCopiesDialog({
           <DialogTitle>{words.title}</DialogTitle>
           <DialogDescription className="wrap-anywhere">{words.description}</DialogDescription>
         </DialogHeader>
-        {!several && !failed ? null : (
+        {!several && !failed && linkProblem === null ? null : (
           <DialogPanel>
             <div className="flex flex-col gap-4">
               {!several || !copy ? null : (
@@ -384,6 +397,11 @@ export function RepositoryCopiesDialog({
                   ))}
                 </RadioGroup>
               )}
+              {linkProblem !== null ? (
+                <p role="alert" className="text-sm text-destructive-foreground">
+                  {linkProblem}
+                </p>
+              ) : null}
               {failed ? (
                 <p role="alert" className="text-sm text-destructive-foreground">
                   The clone did not start. Check the notification and try again.
@@ -396,7 +414,10 @@ export function RepositoryCopiesDialog({
           <Button variant="outline" disabled={busy !== null} onClick={() => void run("separate")}>
             {busy === "separate" ? "Cloning" : "Add as a separate project"}
           </Button>
-          <Button disabled={busy !== null} onClick={() => void run("primary")}>
+          <Button
+            disabled={busy !== null || linkProblem !== null}
+            onClick={() => void run("primary")}
+          >
             {busy === "primary" ? words.busy : words.primary}
           </Button>
         </DialogFooter>

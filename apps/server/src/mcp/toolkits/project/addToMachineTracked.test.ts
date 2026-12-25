@@ -32,15 +32,15 @@ it.live("tells a folder its repository tracks from one that only sits inside it"
     yield* fs.writeFileString(path.join(root, ".gitignore"), "ignored/\n");
     yield* run(["init"]);
     yield* run(["add", ".gitignore", "tracked"]);
-    const isTracked = (workspaceRoot: string, rootPath = root) =>
+    const trackingOf = (workspaceRoot: string, rootPath = root) =>
       projectFolderIsTracked({
         workspaceRoot,
         repositoryIdentity: { rootPath } as RepositoryIdentity,
       });
-    expect(yield* isTracked(path.join(root, "tracked"))).toBe(true);
-    expect(yield* isTracked(path.join(root, "untracked"))).toBe(false);
-    expect(yield* isTracked(path.join(root, "ignored"))).toBe(false);
-    expect(yield* isTracked(root)).toBe(true);
+    expect(yield* trackingOf(path.join(root, "tracked"))).toBe("tracked");
+    expect(yield* trackingOf(path.join(root, "untracked"))).toBe("untracked");
+    expect(yield* trackingOf(path.join(root, "ignored"))).toBe("untracked");
+    expect(yield* trackingOf(root)).toBe("tracked");
     // A project folder that is a link into the checkout sits where the link leads.
     const link = path.join(yield* fs.makeTempDirectoryScoped({ prefix: "linked-" }), "web");
     yield* fs.symlink(path.join(root, "tracked"), link);
@@ -49,7 +49,7 @@ it.live("tells a folder its repository tracks from one that only sits inside it"
       withRealFolder({ workspaceRoot, repositoryIdentity }).pipe(Effect.map(placeInRepository));
     expect(yield* place(link)).toBe("tracked");
     expect(yield* place(path.dirname(link))).toBeNull();
-    // Git cannot be asked in a folder that is gone: read as tracked, as before.
-    expect(yield* isTracked(path.join(root, "gone"))).toBe(true);
+    // Git cannot be asked in a folder that is gone.
+    expect(yield* trackingOf(path.join(root, "gone"))).toBe("unknown");
   }).pipe(Effect.scoped, Effect.provide(layer)),
 );

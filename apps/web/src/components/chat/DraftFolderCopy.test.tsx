@@ -7,6 +7,8 @@ import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 const state = vi.hoisted(() => ({
   projects: [] as any[],
   live: true,
+  /** The machines that can link; both by default. */
+  linkable: ["m1", "studio-host"],
   handoff: null as any,
   link: null as any,
 }));
@@ -18,7 +20,17 @@ vi.mock("../../hooks/useScratchProject", () => ({
   useScratchProject: () => ({ scratchWorkspaceRootFor: (id: string) => `/scratch/${id}` }),
 }));
 vi.mock("../settings/useNamedEnvironments", () => ({
-  useNamedEnvironments: () => ({ environments: [{ environmentId: "m1", label: "M1" }] }),
+  useNamedEnvironments: () => ({
+    environments: ["m1", "studio-host"].map((id) => ({
+      environmentId: id,
+      label: id,
+      serverConfig: {
+        environment: {
+          capabilities: { projectLink: true, equalCoordinators: state.linkable.includes(id) },
+        },
+      },
+    })),
+  }),
 }));
 vi.mock("../studio/ProjectMachineHandoff", () => ({
   ProjectMachineHandoff: (props: any) => {
@@ -81,6 +93,7 @@ beforeEach(() => {
   localStorage.clear();
   state.projects = [source];
   state.live = true;
+  state.linkable = ["m1", "studio-host"];
   state.handoff = null;
   state.link = null;
   onClose.mockClear();
@@ -144,4 +157,17 @@ it("copies at once with nothing to link there, and stays on the copy once it lan
   await render();
   expect(shown("[data-copy-review]")).toBe(true);
   expect(shown('[role="radio"]')).toBe(false);
+});
+
+it.each([
+  { old: "m1", linkable: ["studio-host"] },
+  { old: "studio-host", linkable: ["m1"] },
+])("copies nothing while $old is too old to link the copy", async ({ old, linkable }) => {
+  state.linkable = linkable;
+  await render();
+  expect(document.body.textContent).toContain(`Update Persi on ${old} to link projects.`);
+  expect(shown("[data-copy-review]")).toBe(false);
+  state.linkable = ["m1", "studio-host"];
+  await render();
+  expect(shown("[data-copy-review]")).toBe(true);
 });

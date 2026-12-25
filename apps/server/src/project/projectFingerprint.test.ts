@@ -261,10 +261,11 @@ describe("compareFingerprints", () => {
         inside("apps/web", "github.com/team/other", nested),
       ),
     ).toBe(false);
-    // An older machine does not say, so the folders compare by what they hold, as before.
+    // An older machine, or a plain folder, names no place: what they hold does not decide it.
     expect(matches(inside("apps/web"), older)).toBe(false);
     const olderNested = { ...older, repositories: nested };
-    expect(matches(inside("apps/web", mono, nested), olderNested)).toBe(true);
+    expect(matches(inside("apps/web", mono, nested), olderNested)).toBe(false);
+    expect(matches(olderNested, inside("apps/web", mono, nested))).toBe(false);
     expect(matches(inside("apps/web"), umbrella)).toBe(false);
   });
 });

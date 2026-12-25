@@ -8,27 +8,36 @@
  */
 import { realpath } from "node:fs/promises";
 
-import { type Project, repositoryRelativePathOf } from "@specweave-studio/contracts";
+import {
+  OrchestratorMcpFailure,
+  type Project,
+  repositoryRelativePathOf,
+} from "@specweave-studio/contracts";
 import { repositoryPlaceOf } from "@specweave-studio/shared/existingCopy";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
 import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
 
+/** Unknown when Git could not be asked: neither a copy of the repository nor a plain folder. */
+export type FolderTracking = "tracked" | "untracked" | "unknown";
+
 /**
- * True at the repository's root, and for a folder below it with at least one tracked
- * file. A repository or place that is not known, and a Git that cannot be asked, count
- * as tracked.
+ * Tracked at the repository's root, and for a folder below it with at least one tracked
+ * file. A place that is not known is not decided here: `placeInRepository` says null for
+ * it, which callers refuse.
  */
 export const projectFolderIsTracked = Effect.fn("mcp.addToMachine.projectFolderIsTracked")(
-  function* (project: Pick<Project, "workspaceRoot" | "repositoryIdentity">) {
+  function* (
+    project: Pick<Project, "workspaceRoot" | "repositoryIdentity">,
+  ): Effect.fn.Return<FolderTracking> {
     const { workspaceRoot } = project;
     const rootPath = project.repositoryIdentity?.rootPath;
-    if (workspaceRoot === null || rootPath === undefined) return true;
+    if (workspaceRoot === null || rootPath === undefined) return "tracked";
     const place = repositoryRelativePathOf(workspaceRoot, rootPath);
-    if (place === null || place === "") return true;
+    if (place === null || place === "") return "tracked";
     const git = Option.getOrUndefined(yield* Effect.serviceOption(GitVcsDriver.GitVcsDriver));
-    if (git === undefined) return true;
+    if (git === undefined) return "unknown";
     // Run in the folder, Git lists only what it tracks there; any name is enough.
     return yield* git
       .execute({
@@ -39,8 +48,10 @@ export const projectFolderIsTracked = Effect.fn("mcp.addToMachine.projectFolderI
         appendTruncationMarker: true,
       })
       .pipe(
-        Effect.map((listed) => listed.stdout.trim() !== ""),
-        Effect.orElseSucceed(() => true),
+        Effect.map(
+          (listed): FolderTracking => (listed.stdout.trim() === "" ? "untracked" : "tracked"),
+        ),
+        Effect.orElseSucceed((): FolderTracking => "unknown"),
       );
   },
 );
@@ -73,13 +84,26 @@ export const placeInRepository = (project: PlacedFolder): string | null =>
 
 /**
  * The project as copies are searched for it: its folder with links resolved, and an
- * untracked folder has no repository.
+ * untracked folder has no repository. Fails when Git could not say which it is.
  */
-export const withTrackedRepository = <P extends Project>(project: P): Effect.Effect<P> =>
+export const withTrackedRepository = <P extends Project>(
+  project: P,
+): Effect.Effect<P, OrchestratorMcpFailure> =>
   withRealFolder(project).pipe(
     Effect.flatMap((placed) =>
       projectFolderIsTracked(placed).pipe(
-        Effect.map((tracked) => (tracked ? placed : { ...placed, repositoryIdentity: null })),
+        Effect.flatMap((tracking) =>
+          tracking === "unknown"
+            ? Effect.fail(
+                new OrchestratorMcpFailure({
+                  code: "invalid_request",
+                  message: `Whether the repository around ${project.workspaceRoot} tracks that folder could not be checked. Nothing was added there. Check that Git works in that folder here, then try again.`,
+                }),
+              )
+            : Effect.succeed(
+                tracking === "tracked" ? placed : { ...placed, repositoryIdentity: null },
+              ),
+        ),
       ),
     ),
   );

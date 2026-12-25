@@ -805,8 +805,9 @@ const REPOSITORY_NOTE = "repositories.md";
 
 /**
  * Whether the joining copy was in use on its own: threads, notes the kept copy lacks, or
- * a goal or instructions of its own. A clone "Add to another machine" just made is not:
- * its job is still stored, and work started on it meanwhile belongs to this project.
+ * a goal or instructions of its own. A clone "Add to another machine" just made from the
+ * kept copy is not: its job is still stored, and work started on it meanwhile belongs to
+ * this project. A job from another source says nothing about this link.
  * Throws a transient error while that machine's threads are not known.
  */
 async function hasOwnHistory(
@@ -816,7 +817,13 @@ async function hasOwnHistory(
 ): Promise<boolean> {
   const { environmentId, projectId } = joining.member;
   const job = readAddToMachineJob(environmentId, projectId);
-  if (job !== null && job.link !== false) return false;
+  if (
+    job !== null &&
+    job.link !== false &&
+    job.source.environmentId === kept.member.environmentId &&
+    job.source.projectId === kept.member.projectId
+  )
+    return false;
   if (joining.lastCoordinatorActivityAt !== null) return true;
   if (rows.some((row) => row.kind === "copy" && row.name !== REPOSITORY_NOTE)) return true;
   for (const field of ["goal", "instructions"] as const)

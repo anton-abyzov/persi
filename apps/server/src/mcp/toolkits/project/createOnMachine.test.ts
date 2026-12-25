@@ -91,6 +91,8 @@ const setup = (
     readonly m1Place?: string;
     /** M1 links a folder inside a repository. */
     readonly m1LinksFolders?: boolean;
+    /** Git cannot say whether a folder here is tracked. */
+    readonly gitFails?: boolean;
     /** M1 refuses the link. */
     readonly linkFails?: boolean;
   } = {},
@@ -270,13 +272,15 @@ const setup = (
     Layer.mock(GitVcsDriver.GitVcsDriver)({
       // Every folder here is tracked by the repository around it.
       execute: () =>
-        Effect.succeed({
-          exitCode: 0,
-          stdout: "package.json\n",
-          stderr: "",
-          stdoutTruncated: false,
-          stderrTruncated: false,
-        } as never),
+        options.gitFails
+          ? Effect.fail(new Error("Git failed.") as never)
+          : Effect.succeed({
+              exitCode: 0,
+              stdout: "package.json\n",
+              stderr: "",
+              stdoutTruncated: false,
+              stderrTruncated: false,
+            } as never),
     }),
     Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
     NodeServices.layer,
@@ -453,12 +457,16 @@ describe("studio_project_create of an existing folder on another machine", () =>
     const inside = { projectsHere: [checkoutHere("here", "/apps/web")], m1Place: "/apps/web" };
     const current = setup({ ...inside, m1LinksFolders: true });
     const older = setup(inside);
+    const unknown = setup({ ...inside, m1LinksFolders: true, gitFails: true });
     return Effect.gen(function* () {
       expect(yield* current.create(params)).toMatchObject({ linked: true, linkedTo: "here" });
       const refused = yield* older.create(params);
       expect(refused).toMatchObject({ id: remoteProjectId, linked: false });
       expect(String(refused.linkHint)).toContain("Update Persi on M1");
       expect(older.prepared).toEqual([]);
+      // Not known to be tracked here, so not known to be the same work.
+      expect(yield* unknown.create(params)).not.toHaveProperty("linked");
+      expect(unknown.prepared).toEqual([]);
     });
   });
 

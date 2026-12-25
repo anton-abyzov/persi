@@ -4246,7 +4246,7 @@ function OpenCommandPaletteDialog(props: {
           environmentId: environment.environmentId,
           label: nickname(environment.environmentId, environment.label),
           connected: environment.connection.phase === "connected",
-          supportsLink: environment.serverConfig?.environment.capabilities.projectLink,
+          supportsLink: environment.serverConfig?.environment.capabilities.equalCoordinators,
         })),
         waitForProjects: waitForEnvironmentShellLive,
         readProjects,

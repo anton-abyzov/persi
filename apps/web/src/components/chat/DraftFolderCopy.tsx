@@ -5,7 +5,7 @@ import { useMemo, useState } from "react";
 import { useScratchProject } from "../../hooks/useScratchProject";
 import { useTx } from "../../i18n";
 import { useEnvironmentShellLive, useProjects } from "../../state/entities";
-import { usableCopy } from "../../studio/addToMachine";
+import { linkSidesProblem, usableCopy } from "../../studio/addToMachine";
 import {
   isOrdinaryProjectChoice,
   type ScratchRootLookup,
@@ -60,6 +60,8 @@ type Step =
   /** The machine has not sent its projects, so a copy there would not be seen yet. */
   | { readonly kind: "wait" }
   | { readonly kind: "ask" }
+  /** The folder copy ends in a link these machines cannot make: nothing is copied. */
+  | { readonly kind: "blocked" }
   | { readonly kind: "copy" }
   | { readonly kind: "link"; readonly target: ProjectLinkTarget };
 
@@ -84,9 +86,20 @@ export function DraftFolderCopy({
   /** The person linked a project already there instead of copying the folder. */
   readonly onLinked?: (target: ProjectLinkTarget) => void;
 }) {
+  const tx = useTx();
   const projects = useProjects();
   const projectsListed = useEnvironmentShellLive(machine);
   const { scratchWorkspaceRootFor } = useScratchProject();
+  const { environments } = useNamedEnvironments();
+  const side = (id: EnvironmentId) => {
+    const environment = environments.find((item) => item.environmentId === id);
+    return {
+      label: environment?.label ?? tx("the other machine"),
+      capabilities: environment?.serverConfig?.environment.capabilities,
+    };
+  };
+  const linkProblem = linkSidesProblem([side(machine), side(project.environmentId)]);
+  const copyStep = (): Step => ({ kind: linkProblem === null ? "copy" : "blocked" });
   const request = useMemo<MachineHandoffOpenRequest>(
     () => ({ mode: "copy", seq, machine }),
     [seq, machine],
@@ -98,13 +111,18 @@ export function DraftFolderCopy({
     if (!projectsListed) return { kind: "wait" };
     return possibleCopies(project, machine, projects, scratchWorkspaceRootFor).length > 0
       ? { kind: "ask" }
-      : { kind: "copy" };
+      : copyStep();
   };
   // Decided once per pick: the copy itself adds a project there, which must not bring the
-  // question up over the running copy. A step that waits is decided when the list arrives.
+  // question up over the running copy. A step that waits is decided when the list arrives,
+  // and a blocked one once both machines can link.
   const [state, setState] = useState(() => ({ request, step: firstStep() }));
   let step = state.step;
-  if (state.request !== request || (step.kind === "wait" && projectsListed)) {
+  if (
+    state.request !== request ||
+    (step.kind === "wait" && projectsListed) ||
+    (step.kind === "blocked" && linkProblem === null)
+  ) {
     step = firstStep();
     setState({ request, step });
   }
@@ -112,6 +130,15 @@ export function DraftFolderCopy({
   if (!hasProjectFolder(project)) return null;
   if (step.kind === "wait")
     return <CheckingProjectsDialog project={project} machine={machine} onClose={onClose} />;
+  if (step.kind === "blocked" && linkProblem !== null)
+    return (
+      <CheckingProjectsDialog
+        project={project}
+        machine={machine}
+        problem={tx(linkProblem.text, linkProblem.values)}
+        onClose={onClose}
+      />
+    );
   if (step.kind === "ask")
     return (
       <AlreadyThereDialog
@@ -124,7 +151,7 @@ export function DraftFolderCopy({
             step: { kind: "link", target: { environmentId: machine, projectId } },
           })
         }
-        onCopy={() => setState({ request, step: { kind: "copy" } })}
+        onCopy={() => setState({ request, step: copyStep() })}
         onClose={onClose}
       />
     );
@@ -166,14 +193,16 @@ function useMachineName(machine: EnvironmentId): string {
   );
 }
 
-/** Shown until the machine has sent its projects; nothing is copied before that. */
+/** Shown until the machine has sent its projects, or while `problem` holds; nothing is copied. */
 function CheckingProjectsDialog({
   project,
   machine,
+  problem,
   onClose,
 }: {
   readonly project: EnvironmentProject;
   readonly machine: EnvironmentId;
+  readonly problem?: string;
   readonly onClose: () => void;
 }) {
   const tx = useTx();
@@ -190,8 +219,8 @@ function CheckingProjectsDialog({
           <DialogTitle className="wrap-anywhere">
             {tx("Add {title} to {name}", { title: project.title, name })}
           </DialogTitle>
-          <DialogDescription role="status">
-            {tx("Checking which projects {machine} already has…", { machine: name })}
+          <DialogDescription role={problem ? "alert" : "status"}>
+            {problem ?? tx("Checking which projects {machine} already has…", { machine: name })}
           </DialogDescription>
         </DialogHeader>
         <DialogFooter>

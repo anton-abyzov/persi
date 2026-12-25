@@ -514,8 +514,14 @@ describe("linkCopyAsWorkers", () => {
     {
       how: "work started on a clone made here",
       threads: [thread("work")],
-      job: {},
+      job: { source: { environmentId: "m4", projectId: "source" } },
       status: "linked",
+    },
+    {
+      how: "work started on a clone of another project",
+      threads: [thread("work")],
+      job: { source: { environmentId: "m2", projectId: "source" } },
+      status: "review",
     },
     {
       how: "threads, but is already in this project",

@@ -85,7 +85,12 @@ const machine = (environmentId: string, hardware: string) => ({
   serverConfig: {
     environment: {
       platform: { os: "darwin", arch: "arm64", machine: hardware },
-      capabilities: { cloneDestinationChecks: true, projectCloneTracking: true, projectLink: true },
+      capabilities: {
+        cloneDestinationChecks: true,
+        projectCloneTracking: true,
+        projectLink: true,
+        equalCoordinators: true,
+      },
     },
   },
 });

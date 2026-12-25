@@ -16,9 +16,9 @@ import {
 import { coordinatorSourceTitle } from "@specweave-studio/shared/coordinatorReplySources";
 import type { StudioFleetWorkers } from "@specweave-studio/contracts/studioFleet";
 import {
+  mayBeSameRepositoryPlace,
   repositoryKeyOf,
   repositoryPlaceOf,
-  sameRepositoryPlace,
   sameRepositoryPlaceKey,
 } from "@specweave-studio/shared/existingCopy";
 import { studioThreadLinkLabel } from "@specweave-studio/shared/studioThreadLinks";
@@ -207,7 +207,8 @@ export const canMatchRemoteCopies = (local: MatchableProject): boolean =>
  * Projects on another machine that are separate copies of `local`'s repository, not yet
  * part of any shared project: the same repository and place in it, a code project that
  * is not deleted, archived, automated or personal, an identity naming only itself, and
- * a coordinator binding no link, handoff or unlink ever wrote.
+ * a coordinator binding no link, handoff or unlink ever wrote. One whose place in the
+ * repository is unknown is listed too: it may be a copy, so the caller asks about it.
  * Each one shows as a second project with the same name until it is linked. Resemblance
  * only finds the candidate; linking it still runs the link flow, which compares both
  * folders before anything changes.
@@ -233,7 +234,7 @@ export function unlinkedRemoteCopies<P extends Project>(input: {
       (binding.operationId !== undefined || binding.epoch !== 0 || binding.state !== "active")
     )
       return false;
-    return sameRepositoryPlace(input.local, project);
+    return mayBeSameRepositoryPlace(input.local, project);
   });
 }
 

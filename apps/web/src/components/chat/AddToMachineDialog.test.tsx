@@ -124,6 +124,7 @@ const capabilities = {
   cloneDestinationChecks: true,
   projectCloneTracking: true,
   projectLink: true,
+  equalCoordinators: true,
 };
 const machine = (label: string, caps: Record<string, boolean> = capabilities) => ({
   label,
@@ -587,10 +588,14 @@ it("shows a copy that appeared after the dialog opened instead of cloning", asyn
   expect(button("Link it")).not.toBeNull();
 });
 
-it("makes no clone it cannot link unless it is a separate project", async () => {
-  state.environments.mini = machine("Mini", { ...capabilities, projectLink: false });
+it.each([
+  { id: "mini", name: "Mini" },
+  { id: "m4", name: "M4" },
+])("makes no clone $name is too old to link unless it is a separate project", async (old) => {
+  // It links projects, but from before every machine kept its coordinator.
+  state.environments[old.id] = machine(old.name, { ...capabilities, equalCoordinators: false });
   await render();
-  expect(text()).toContain("Update Persi on Mini to link projects.");
+  expect(text()).toContain(`Update Persi on ${old.name} to link projects.`);
   expect(button("Clone to Mini")!.disabled).toBe(true);
   await act(async () => button("Add as a separate project")!.click());
   expect(button("Add as a separate project")!.disabled).toBe(false);

@@ -104,16 +104,17 @@ const repositoryKey = (entry: RepositoryFingerprintEntry) =>
 
 /**
  * Whether two folders inside repositories are the same place of the same one. Null when
- * that does not decide: either side names no repository around it.
+ * that does not decide: neither side names a repository around it. When only one does,
+ * the other is another folder or an older server's, which is never read as the same place.
  */
 const samePlaceWithin = (
   here: RepositoryFingerprint,
   there: RepositoryFingerprint,
 ): boolean | null =>
-  here.within !== undefined && there.within !== undefined
-    ? here.within.repositoryKey === there.within.repositoryKey &&
-      here.within.place === there.within.place
-    : null;
+  here.within === undefined && there.within === undefined
+    ? null
+    : here.within?.repositoryKey === there.within?.repositoryKey &&
+      here.within?.place === there.within?.place;
 
 /**
  * Compares two folders. Resemblance only ranks and suggests; it never links.

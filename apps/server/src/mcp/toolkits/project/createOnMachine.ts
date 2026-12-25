@@ -162,7 +162,10 @@ const linkRegisteredThere = Effect.fn("mcp.createOnMachine.linkRegisteredThere")
     if (!created.repositoryIdentity) return {};
     const matches: FolderProject[] = [];
     for (const project of yield* localCodeProjects(input.callerProjectId))
-      if (sameRepositoryPlace(project, created) && (yield* projectFolderIsTracked(project)))
+      if (
+        sameRepositoryPlace(project, created) &&
+        (yield* projectFolderIsTracked(project)) === "tracked"
+      )
         matches.push(project);
     const [match] = matches;
     if (match === undefined) return {};

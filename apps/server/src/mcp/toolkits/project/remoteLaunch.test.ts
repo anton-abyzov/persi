@@ -307,6 +307,8 @@ const setup = (
           total: (options.m1CopyThreads ?? []).length,
           includeArchived: true,
         });
+      if (input.tool === "studio_project_memory_list")
+        return Effect.succeed({ files: [], totalFiles: 0 });
       if (input.tool === "studio_project_link_accept") {
         const joined = {
           environmentId: M1.environmentId,
@@ -1169,6 +1171,7 @@ it.effect(
       expect(out.proxied).toEqual([
         "studio_project_list",
         "studio_thread_list",
+        "studio_project_memory_list",
         "studio_project_link_accept",
       ]);
       expect(out.remoteLaunches).toHaveLength(2);

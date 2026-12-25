@@ -97,11 +97,34 @@ describe("findRepositoryCopies", () => {
     ).toEqual(["elsewhere", "app", "own"]);
   });
 
-  it("clones as before when either machine cannot link", () => {
-    const projects = [project("studio-host", "app")];
-    const old = { ...machine("m1"), supportsLink: undefined };
-    expect(find(projects, { machines: [old, machine("studio-host")] })).toBeNull();
-    expect(find(projects, { tracksClones: false })).toBeNull();
+  it("names what keeps the clone from being linked instead of finding no copy", () => {
+    const problems = (options: Partial<Parameters<typeof findRepositoryCopies>[0]>) =>
+      findRepositoryCopies({
+        remoteUrl: "git@github.com:Acme/App.git",
+        destination: env("m1"),
+        tracksClones: true,
+        machines: [machine("m1"), machine("studio-host")],
+        projects: [project("studio-host", "app")],
+        ...options,
+      })?.copies.map((copy) => copy.linkProblem);
+    const old = (id: string) => ({ ...machine(id), supportsLink: undefined });
+    const update = (id: string) => [`Update Persi on ${id} to link projects.`];
+    expect(problems({})).toEqual([null]);
+    expect(problems({ machines: [old("m1"), machine("studio-host")] })).toEqual(update("m1"));
+    expect(problems({ tracksClones: false })).toEqual(update("m1"));
+    expect(problems({ machines: [machine("m1"), old("studio-host")] })).toEqual(
+      update("studio-host"),
+    );
+  });
+
+  it("offers a copy whose place is unknown, but no clone to link with it", () => {
+    const copy = project("studio-host", "app");
+    const unplaced = {
+      ...copy,
+      repositoryIdentity: { ...copy.repositoryIdentity!, rootPath: undefined },
+    } as unknown as EnvironmentProject;
+    expect(find([unplaced])).toEqual(["elsewhere", "app"]);
+    expect(find([{ ...unplaced, environmentId: env("m1") }])).toEqual(["here", "app"]);
   });
 });
 
@@ -190,8 +213,8 @@ describe("RepositoryCopiesDialog", () => {
     await act(async () => root.unmount());
     container.remove();
   });
-  const show = async (where: "here" | "elsewhere") => {
-    const copy = { project: project("studio-host", "app"), machine: "studio-host" };
+  const show = async (where: "here" | "elsewhere", linkProblem: string | null = null) => {
+    const copy = { project: project("studio-host", "app"), machine: "studio-host", linkProblem };
     const request = {
       repository: "acme/app",
       destination: "m1",
@@ -211,6 +234,15 @@ describe("RepositoryCopiesDialog", () => {
     expect(request.clone).toHaveBeenLastCalledWith(copy);
     await click("Add as a separate project");
     expect(request.clone).toHaveBeenLastCalledWith(null);
+  });
+
+  it("clones only as a separate project when the clone could not be linked", async () => {
+    const { request } = await show("elsewhere", "Update Persi on m1 to link projects.");
+    expect(document.body.textContent).toContain("Update Persi on m1 to link projects.");
+    await click("Clone and link");
+    expect(request.clone).not.toHaveBeenCalled();
+    await click("Add as a separate project");
+    expect(request.clone).toHaveBeenCalledExactlyOnceWith(null);
   });
 
   it("clones to an unchecked machine only as a separate project", async () => {
