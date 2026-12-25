@@ -64,6 +64,27 @@ describe("loadCoalescedThreadShell", () => {
       }),
   );
 
+  it.effect("shares one read between subscribers when it runs in one step, as SQLite's does", () =>
+    Effect.gen(function* () {
+      const tid = ThreadId.make("thread-1");
+      const fakeShell = { id: tid } as unknown as OrchestrationV2ThreadShell;
+      let calls = 0;
+      const threadManagement = {
+        getThreadShell: (_threadId: ThreadId) =>
+          Effect.sync(() => {
+            calls += 1;
+            return fakeShell;
+          }),
+      };
+      const results = yield* Effect.all(
+        Array.from({ length: 5 }, () => loadCoalescedThreadShell(threadManagement, tid, 42)),
+        { concurrency: "unbounded" },
+      );
+      expect(results).toEqual(Array.from({ length: 5 }, () => fakeShell));
+      expect(calls).toBe(1);
+    }),
+  );
+
   it.effect("never shares an older sequence read with a newer sequence event", () =>
     Effect.gen(function* () {
       const started10 = yield* Deferred.make<void>();

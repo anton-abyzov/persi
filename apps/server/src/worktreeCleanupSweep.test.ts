@@ -402,6 +402,34 @@ describe("the worktree sweep", () => {
         }),
     );
 
+    sweepTest("finds folders in the shared chat list and decides each removal on exact reads", () =>
+      Effect.gen(function* () {
+        const f = yield* sweepFixture;
+        const folder = yield* f.addWorktree("archived");
+        yield* f.addChat({ id: "archived", folder, branch: "archived", state: "archived" });
+        yield* f.sweep("plan");
+        expect(f.chatReads.splice(0)).toEqual([undefined]);
+
+        const result = yield* f.sweep("apply");
+        expect(f.reasons(result.items, [folder])).toEqual(["remove:resolved"]);
+        const [toFind, ...toDecide] = f.chatReads;
+        expect(toFind).toEqual({ maxAgeMs: 0 });
+        expect(new Set(toDecide)).toEqual(new Set([undefined]));
+      }),
+    );
+
+    sweepTest("finds a chat archived while the shared chat list was being read", () =>
+      Effect.gen(function* () {
+        const f = yield* sweepFixture;
+        const folder = yield* f.addWorktree("just-archived");
+        yield* f.addChat({ id: "late", folder, branch: "just-archived", state: "archived" });
+        yield* f.sql`INSERT INTO orchestration_events VALUES (1, 'thread', 2)`;
+        f.hooks.sharedChats = [];
+        const result = yield* f.sweep("apply");
+        expect(f.reasons(result.items, [folder])).toEqual(["remove:resolved"]);
+      }),
+    );
+
     sweepTest("never remembers a host that gave no answer, and keeps the folder", () =>
       Effect.gen(function* () {
         const f = yield* sweepFixture;

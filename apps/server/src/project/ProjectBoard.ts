@@ -562,16 +562,20 @@ interface BoardPass {
   readonly chosen: ReadonlyArray<IncrementCopy | null>;
 }
 
+/** How late the Board may list a change in a worktree copy nobody touched lately. */
+const BOARD_QUIET_MS = 60_000;
+
 /**
- * The pass running now for each planning root and copy cache. The Board, its
- * refreshes, a second window and the auto-start sweep ask for the same
- * project at the same time, and a reader that went away does not stop its
- * file reads, so readers join the running pass. Nothing is kept once it ends.
+ * The pass running now for each planning root, by quiet age and copy cache.
+ * The Board, its refreshes and a second window ask for the same project at
+ * the same time, and a reader that went away does not stop its file reads, so
+ * readers join the running pass. The auto-start sweep takes older answers than
+ * the Board, so neither joins the other. Nothing is kept once a pass ends.
  */
 const boardPasses = new Map<string, Map<string, Promise<BoardPass>>>();
 
 async function readBoardPass(root: string, options: BoardCopyOptions): Promise<BoardPass> {
-  const copies = await openBoardCopies(root, { ...options, reuseQuiet: true });
+  const copies = await openBoardCopies(root, options);
   const projectIds = [...copies.projectIds];
   const projectMetas = new Map<string, CopyMeta>();
   const realRoot = (await NodeFSP.realpath(root).catch(() => null)) ?? undefined;
@@ -591,13 +595,16 @@ function sharedBoardPass(root: string, options: BoardCopyOptions): Promise<Board
   // One folder, whichever way its path is spelled.
   const folder = canonicalRootPath(root);
   const running = boardPasses.get(folder) ?? new Map<string, Promise<BoardPass>>();
-  const key = options.cacheDir ?? "";
+  const key = `${options.quietForMs ?? 0}:${options.cacheDir ?? ""}`;
   const joined = running.get(key);
   if (joined !== undefined) return joined;
-  const pass = readBoardPass(root, options).finally(() => {
-    if (running.get(key) === pass) running.delete(key);
-    if (running.size === 0 && boardPasses.get(folder) === running) boardPasses.delete(folder);
-  });
+  // Waits for a pass of another age: side by side, the two would read every file twice.
+  const pass = Promise.allSettled(running.values())
+    .then(() => readBoardPass(root, options))
+    .finally(() => {
+      if (running.get(key) === pass) running.delete(key);
+      if (running.size === 0 && boardPasses.get(folder) === running) boardPasses.delete(folder);
+    });
   running.set(key, pass);
   boardPasses.set(folder, running);
   return pass;
@@ -610,11 +617,17 @@ export async function readProjectBoard(
     readonly doneLimit?: number;
     readonly now: number;
     readonly queuedReasons?: ReadonlyMap<string, string>;
+    /** Only these increments get a card and are counted, as with `query`. */
+    readonly only?: (copy: IncrementCopy) => boolean;
   } & BoardCopyOptions,
 ): Promise<Omit<ProjectBoardResult, "projectId">> {
   const { copies, ids, chosen } = await sharedBoardPass(
     await incrementRootFor(workspaceRoot, null),
-    { cacheDir: input.cacheDir, git: input.git },
+    {
+      cacheDir: input.cacheDir,
+      git: input.git,
+      quietForMs: input.quietForMs ?? BOARD_QUIET_MS,
+    },
   );
   const words = (input.query ?? "").toLowerCase().split(/\s+/u).filter(Boolean);
   const open: Array<{ id: string; copy: IncrementCopy }> = [];
@@ -628,6 +641,7 @@ export async function readProjectBoard(
     if (meaning !== "completed") notDone += 1;
     const haystack = `${id} ${copy.meta.title ?? ""}`.toLowerCase();
     if (!words.every((word) => haystack.includes(word))) return;
+    if (input.only !== undefined && !input.only(copy)) return;
     (meaning === "completed" ? closed : open).push({ id, copy });
   });
   const doneLimit = Math.min(

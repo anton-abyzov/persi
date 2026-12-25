@@ -43,6 +43,8 @@ export {
 
 const GIB = 1024 ** 3;
 const LOAD_CACHE_TTL_MS = 5_000;
+/** Counted once: `os.cpus()` reads the counters of every core, and the number of cores stays. */
+const CPU_CORES = Math.max(1, NodeOS.cpus().length);
 const ACTIVE_ACTIVITY_RUN_STATUSES = new Set(["preparing", "starting", "running"]);
 
 const readDiskFreeGiB: Effect.Effect<number | undefined> = Effect.gen(function* () {
@@ -239,11 +241,10 @@ export const thisMachineLoadSample: Effect.Effect<OrchestratorMcpMachineLoadSamp
       clearCachedLoadSampleIfGeneration(initial.cacheGeneration);
       return undefined;
     }
-    const cpuCores = Math.max(1, NodeOS.cpus().length);
     const load5m = (yield* HostProcessPlatform) === "win32" ? undefined : NodeOS.loadavg()[1];
     const load5mPerCore =
       load5m !== undefined && Number.isFinite(load5m) && load5m >= 0
-        ? load5m / cpuCores
+        ? load5m / CPU_CORES
         : undefined;
 
     const after = readLoadCacheState();

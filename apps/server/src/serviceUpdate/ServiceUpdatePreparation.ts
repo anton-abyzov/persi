@@ -302,7 +302,9 @@ export interface StaleWaitThread {
 }
 
 const quoted = (values: ReadonlyArray<string>) => values.map((value) => `'${value}'`).join(", ");
-const TERMINAL_RUNS_SQL = quoted(TERMINAL_RUN_STATUSES);
+/** Every run not in a finished status. An index names them, so no finished run's row is read. */
+export const UNFINISHED_RUNS_SQL = `rowid IN (SELECT live.rowid
+  FROM orchestration_v2_projection_runs live WHERE live.status NOT IN (${quoted(TERMINAL_RUN_STATUSES)}))`;
 const TERMINAL_EFFECTS_SQL = quoted(TERMINAL_EFFECT_STATUSES);
 const WORKING_SESSIONS_SQL = quoted(WORKING_SESSION_STATUSES);
 
@@ -342,7 +344,7 @@ export const makePartsWithTimings = (
         SELECT CASE WHEN status = 'queued' THEN 'queued' ELSE 'run' END AS kind,
                thread_id, run_id, NULL AS request_kind
           FROM orchestration_v2_projection_runs
-         WHERE status NOT IN (${TERMINAL_RUNS_SQL})
+         WHERE ${UNFINISHED_RUNS_SQL}
            -- A held queue starts only when someone resumes it, so it is not work the
            -- update waits for, and it stays held across the restart (update.py agrees).
            AND NOT (status = 'queued' AND json_extract(payload_json, '$.queueHeld') IS 1)

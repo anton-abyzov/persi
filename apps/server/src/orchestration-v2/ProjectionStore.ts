@@ -186,6 +186,8 @@ export type ProjectionRecoveryKind =
   | "deferred-resolutions"
   | "queued-runs"
   | "runtime"
+  // A running or waiting run: all the stale run watchdog can act on.
+  | "live-runs"
   | "subagent-results"
   | "delegated-completions"
   // Latest run was stopped for a service update and has not been continued.
@@ -827,6 +829,8 @@ function needsRecovery(
               latest.userMessageId.startsWith("message:restart-continuation:"))))
       );
     }
+    case "live-runs":
+      return projection.runs.some((run) => run.status === "running" || run.status === "waiting");
     case "runtime":
       return (
         projection.runs.some(
@@ -4784,6 +4788,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
             LIMIT 1
           )
           WHERE t.deleted_at IS NULL
+            -- Only a thread with a failed run can match the join above. Asking that first
+            -- skips the payload and the latest-run lookup of every other thread.
+            AND t.thread_id IN (
+              SELECT failed.thread_id FROM orchestration_v2_projection_runs failed
+              WHERE failed.status = 'failed'
+            )
             AND t.archived_at IS NULL
             AND json_extract(t.payload_json, '$.archivedAt') IS NULL
             AND json_extract(t.payload_json, '$.settledOverride') IS NOT 'settled'
@@ -5103,6 +5113,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                   AND CASE WHEN json_valid(payload_json)
                     THEN json_array_length(payload_json, '$.pendingBackgroundTasks') > 0
                     ELSE 0 END
+              `;
+            case "live-runs":
+              return sql`
+                SELECT thread_id FROM orchestration_v2_projection_runs
+                  INDEXED BY orchestration_v2_projection_runs_recovery_idx
+                -- The first list is the partial index's own, which SQLite must see to use it.
+                WHERE status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
+                  AND status IN ('running', 'waiting')
               `;
             case "runtime":
               return sql`

@@ -722,7 +722,9 @@ export const checkAcpRegistryProviderReadiness = Effect.fn(
         }
       : inspected.success,
   });
-  return inspected._tag === "Success" && inspected.success.status === "ready"
+  // Rules that refuse the agent leave nobody to ask, so the check ends here.
+  const refused = teamRulesDriverRefusal(yield* currentTeamRules, "acpRegistry") !== null;
+  return !refused && inspected._tag === "Success" && inspected.success.status === "ready"
     ? {
         ...snapshot,
         message: "Checking ACP authentication, models, and commands in the background...",
@@ -1035,7 +1037,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
             Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
           )
         : Effect.succeed({ environment: processEnvironment, missing: undefined });
-      const enrichProvider = (baseSnapshot: ServerProvider) =>
+      const enrichProvider = ({ probing: _asked, ...baseSnapshot }: ServerProvider) =>
         Effect.all([refreshProviderListedModels, copilotEnvironment]).pipe(
           Effect.flatMap(([listed, { environment, missing }]) =>
             // Never probe as another account: say which one is missing instead.

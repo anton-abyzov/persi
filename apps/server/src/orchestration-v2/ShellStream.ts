@@ -86,23 +86,22 @@ export function composeShellStreamWithEnrichment<A, E, R, A2, E2, R2, A3, E3, R3
 
 const sameProjects = Schema.toEquivalence(Schema.Array(ProjectShellSchema));
 
-/** Drop repeated metadata refreshes within one subscription, preserving resolution progress. */
+/**
+ * Drop metadata refreshes that tell one subscription nothing new. Every root resolves again about
+ * once a minute, in groups that keep changing, so what was sent last is kept per root. A refresh
+ * carries only the projects of the roots it names, and the first answer for a root always goes out.
+ */
 export function dedupeShellEnrichment<E, R>(
   stream: Stream.Stream<OrchestrationV2ShellStreamItem, E, R>,
 ): Stream.Stream<OrchestrationV2ShellStreamItem, E, R> {
   return Stream.suspend(() => {
-    let previous:
-      | {
-          readonly projects: ReadonlyArray<OrchestrationProjectShell>;
-          readonly roots: ReadonlySet<string>;
-        }
-      | undefined;
+    const sentByRoot = new Map<string, ReadonlyArray<OrchestrationProjectShell>>();
     return stream.pipe(
       Stream.filter((item) => {
         if (item.kind !== "snapshot") {
           // A project delta may change which projects/identities a later refresh repairs.
           if (item.kind === "project.updated" || item.kind === "project.removed")
-            previous = undefined;
+            sentByRoot.clear();
           return true;
         }
         if (
@@ -110,20 +109,22 @@ export function dedupeShellEnrichment<E, R>(
           item.snapshot.threads.length > 0 ||
           item.snapshot.archivedThreads.length > 0
         ) {
-          previous = undefined;
+          sentByRoot.clear();
           return true;
         }
-        const roots = new Set(item.resolvedRepositoryIdentityRoots);
-        const prior = previous;
-        if (
-          prior !== undefined &&
-          roots.size === prior.roots.size &&
-          [...roots].every((root) => prior.roots.has(root)) &&
-          sameProjects(prior.projects, item.snapshot.projects)
-        )
-          return false;
-        previous = { projects: item.snapshot.projects, roots };
-        return true;
+        const projectsByRoot = Map.groupBy(
+          item.snapshot.projects,
+          (project) => project.workspaceRoot,
+        );
+        let isNew = false;
+        for (const root of item.resolvedRepositoryIdentityRoots) {
+          const projects = projectsByRoot.get(root) ?? [];
+          const sent = sentByRoot.get(root);
+          if (sent !== undefined && sameProjects(sent, projects)) continue;
+          sentByRoot.set(root, projects);
+          isNew = true;
+        }
+        return isNew;
       }),
     );
   });
