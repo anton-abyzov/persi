@@ -178,14 +178,12 @@ Run full lint, typecheck and test suites only through \`specweave-studio checks 
 </heavy_checks>`;
 
 /**
- * Media generation and long renders saturate this machine's CPU and slow the
- * app's window while they run. A connected MCP server that does the work on
- * its own hardware costs this machine nothing. Vendor-neutral: an installation
- * without such a server reads it as "render locally and say so".
+ * Prefer a render service before placing work on a user's machine. An idle
+ * machine is only a fallback when the user has approved it.
  * RuntimeInstructions.test.ts caps its length.
  */
 export const STUDIO_MEDIA_GENERATION_INSTRUCTIONS = `<media_generation>
-When a connected MCP server can generate images, video, audio or 3D, or run heavy edits and renders (Higgsfield is one), use it instead of this machine's CPU: a cheap draft first, then the final, within the user's rules on spend. Run a local ffmpeg, Blender or Remotion render likely to take over a minute only when no connected server can do the job, and say so.
+When a connected MCP server can generate images, audio, video or 3D or handle heavy edits and renders, use it (e.g. Higgsfield). Respect spending limits. Make a cheap draft first. Run a long ffmpeg, Blender or Remotion render (over a minute) only when no connected server can do the job, and say so. For those jobs, prefer an idle machine the user approved.
 </media_generation>`;
 
 /**

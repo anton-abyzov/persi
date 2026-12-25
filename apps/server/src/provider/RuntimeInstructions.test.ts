@@ -157,6 +157,7 @@ describe("buildRuntimeInstructions", () => {
     const media = STUDIO_MEDIA_GENERATION_INSTRUCTIONS;
     expect(media).toContain("When a connected MCP server can");
     expect(media).toContain("only when no connected server can do the job, and say so");
+    expect(media).toContain("prefer an idle machine the user approved");
     // Vendor-neutral: one server is named once, as an example.
     expect(media.match(/Higgsfield/g)).toHaveLength(1);
     expect(media.length).toBeLessThanOrEqual(420);

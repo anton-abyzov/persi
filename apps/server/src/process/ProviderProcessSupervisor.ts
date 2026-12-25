@@ -1,11 +1,12 @@
 /**
- * Keeps provider runtimes (ACP agents such as Copilot, the Codex app server) from starving
- * this server and from leaving their tool processes behind.
+ * Sets a scheduling hint for provider runtimes and cleans up their tool processes.
  *
  * Call `reserve` in the runtime's scope before spawning it, then the function it returns
- * with the runtime's pid. That lowers the runtime's CPU priority, so agent tool work
- * (builds, tests, video jobs) yields to the server's event loop on a saturated Mac; its
- * children inherit it. Until the scope closes, one shared process-table sample every few
+ * with the runtime's pid. Children inherit its nice value. On macOS that alone did
+ * not make builds yield under load. The desktop app separately starts its server
+ * with `taskpolicy -a` when available (DesktopBackendConfiguration).
+ *
+ * Until the scope closes, one shared process-table sample every few
  * seconds records what the runtime starts (providerDescendants). The reservation closes
  * after the runtime's own teardown (scopes close in reverse order), so the provider ends
  * gracefully first; then the recorded process groups and processes still running get
@@ -38,7 +39,7 @@ import {
   reapTargets,
 } from "./providerDescendants.ts";
 
-/** Nice value for provider runtimes: below the server, above nothing the user started. */
+/** Best-effort scheduling hint for provider runtimes and their children. */
 export const PROVIDER_NICE = 10;
 
 /** The thread a provider runtime works for, recorded for the machine resource leaderboard. */
@@ -163,7 +164,7 @@ export const make = Effect.fn("ProviderProcessSupervisor.make")(function* (
     sample: { table: ReadonlyArray<ProcessRow>; serverPgid: number },
   ) => {
     for (const row of observeDescendants(ledger, sample.table, sample.serverPgid)) {
-      // Children inherit the runtime's priority; this catches ones forked before it was lowered.
+      // Include children forked before the runtime's nice value changed.
       if (row.pid !== ledger.rootPid && row.nice < PROVIDER_NICE) lower(row.pid);
     }
   };
