@@ -411,6 +411,7 @@ describe("MCP result byte budget", () => {
         expect(listed.total).toBe(40);
         expect(listed.nextCursor).toBeNull();
         expect(listed.tasks[0]?.prompt.length).toBeLessThan(400);
+        expect(listed.tasks[0]?.prompt.startsWith("[preview 300/6000] ")).toBe(true);
         expect(listed.tasks[0]?.promptChars).toBe(6_000);
 
         const one = yield* service.listScheduledTasks(scope, {

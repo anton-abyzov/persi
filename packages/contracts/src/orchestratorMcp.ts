@@ -1380,7 +1380,7 @@ export const OrchestratorMcpScheduledTask = Schema.Struct({
   prompt: Schema.String,
   promptChars: Schema.optional(NonNegativeInt).annotate({
     description:
-      "Present only when prompt is a shortened preview: the whole prompt's length. Read the whole prompt with list_scheduled_tasks {scheduledTaskId} before editing it.",
+      "Present only when prompt is a preview, which starts with [preview shown/total]: the whole prompt's length. Read the whole prompt with list_scheduled_tasks {scheduledTaskId} before editing it; update_scheduled_task refuses a prompt that carries the label.",
   }),
   enabled: Schema.Boolean,
   projectId: ProjectId,

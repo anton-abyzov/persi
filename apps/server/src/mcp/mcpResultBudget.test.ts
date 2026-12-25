@@ -133,57 +133,54 @@ describe("mcpResultBudget", () => {
     expect(withoutRepeatedSummary(null, long)).toBe(long);
   });
 
-  it("previews a long routine prompt with its full length and leaves a short one alone", () => {
+  it("labels a long routine prompt as a preview and leaves a short one alone", () => {
     const short = { id: "a", prompt: "check the build" };
     expect(withPromptPreview(short, 20)).toBe(short);
     const cut = withPromptPreview({ id: "b", prompt: "p".repeat(900) }, 20);
-    expect(cut.prompt).toBe(`${"p".repeat(20)}…`);
+    expect(cut.prompt).toBe(`[preview 20/900] ${"p".repeat(20)}…`);
     expect(cut.promptChars).toBe(900);
     expect(cut.id).toBe("b");
     // A cut never leaves half of a surrogate pair.
     expect(withPromptPreview({ prompt: `${"p".repeat(19)}😀${"p".repeat(50)}` }, 20).prompt).toBe(
-      `${"p".repeat(19)}…`,
+      `[preview 19/71] ${"p".repeat(19)}…`,
     );
   });
 
-  it("spots a prompt built from a preview, however it was edited", () => {
+  it("refuses a prompt that still carries a preview label, however the rest was edited", () => {
     const whole = Array.from(
       { length: 120 },
-      (_, index) => `Step ${index}: do part ${index * 7}.`,
+      (_, index) => `Step ${index}: part ${index * 7}.`,
     ).join(" ");
     const preview = withPromptPreview({ prompt: whole }).prompt;
-    const head = preview.slice(0, -1);
     expect(holdsPromptPreview(preview, whole)).toBe(true);
     expect(holdsPromptPreview(`${preview} Also post the result.`, whole)).toBe(true);
-    // Changed early on, with the cut left where it was.
     expect(holdsPromptPreview(preview.replace("Step 2:", "Stage two:"), whole)).toBe(true);
-    // The ellipsis rewritten, trimmed or dropped, with or without more text.
-    expect(holdsPromptPreview(`${head}...`, whole)).toBe(true);
-    expect(holdsPromptPreview(`${head.trimEnd()}…`, whole)).toBe(true);
-    expect(holdsPromptPreview(head, whole)).toBe(true);
-    expect(holdsPromptPreview(`${head}\nAlso post the result.`, whole)).toBe(true);
+    expect(holdsPromptPreview(preview.replace("…", "..."), whole)).toBe(true);
+    expect(holdsPromptPreview(preview.slice(0, -1), whole)).toBe(true);
+    // A preview of a prompt just over the limit is refused too.
+    const justOver = "w".repeat(335);
+    expect(holdsPromptPreview(withPromptPreview({ prompt: justOver }).prompt, justOver)).toBe(true);
   });
 
-  it("lets a real edit of the whole prompt through", () => {
+  it("never refuses an edit of the whole prompt", () => {
     const whole = Array.from(
       { length: 120 },
-      (_, index) => `Step ${index}: do part ${index * 7}.`,
+      (_, index) => `Step ${index}: part ${index * 7}.`,
     ).join(" ");
-    expect(holdsPromptPreview(whole, whole)).toBe(false);
-    expect(holdsPromptPreview(`${whole} Also post the result.`, whole)).toBe(false);
-    expect(holdsPromptPreview(`${whole}...`, whole)).toBe(false);
-    expect(holdsPromptPreview(whole.replace("Step 2:", "Stage two:"), whole)).toBe(false);
-    expect(holdsPromptPreview(whole.replace("Step 90:", "Stage ninety:"), whole)).toBe(false);
-    // The end rewritten, the text after the cut kept.
-    expect(holdsPromptPreview(`${whole.slice(0, 900)} Then stop.`, whole)).toBe(false);
-    expect(holdsPromptPreview("A new prompt.", whole)).toBe(false);
-    expect(holdsPromptPreview("short…", "short")).toBe(false);
-    // Deleting the last character of a prompt just over the limit loses nothing worth a refusal.
-    const justOver = "w".repeat(150) + " and ".repeat(30) + "x";
-    expect(holdsPromptPreview(justOver.slice(0, -1), justOver)).toBe(false);
-    // A prompt that really has an ellipsis at the cut, sent back whole.
-    const real = `${"q".repeat(300)}… ${"and more ".repeat(20)}`;
-    expect(holdsPromptPreview(real, real)).toBe(false);
+    for (const edited of [
+      whole,
+      `${whole} Also post the result.`,
+      whole.replaceAll("part", "piece"),
+      whole.slice(0, 320),
+      whole.slice(0, 300),
+      `${whole.slice(0, 339)}!`,
+      "A new prompt.",
+      "",
+    ])
+      expect(holdsPromptPreview(edited, whole)).toBe(false);
+    // A routine whose saved prompt already has such a label stays editable.
+    const labelled = `Reply to "[preview 3/9] abc" with the rest. ${"x".repeat(400)}`;
+    expect(holdsPromptPreview(`${labelled} And log it.`, labelled)).toBe(false);
   });
 
   it("pages within a byte limit, reaches every item once and never stalls on a large one", () => {

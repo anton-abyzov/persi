@@ -3516,7 +3516,7 @@ const make = Effect.gen(function* () {
         if (input.prompt !== undefined && holdsPromptPreview(input.prompt, existing.prompt))
           return yield* failure(
             "invalid_request",
-            `prompt holds the shortened preview of this task's ${existing.prompt.length}-character prompt, so saving it would lose the rest. Read the whole prompt with list_scheduled_tasks {scheduledTaskId} and send the complete new text.`,
+            `prompt carries a "[preview shown/total]" label, so it was built from the shortened preview of this task's ${existing.prompt.length}-character prompt and saving it would lose the rest. Read the whole prompt with list_scheduled_tasks {scheduledTaskId} and send the complete new text.`,
           );
         // A coordinator cannot bind a routine to itself; it keeps its own thread.
         // Asking for a thread of its own wins over binding, as it does at create.

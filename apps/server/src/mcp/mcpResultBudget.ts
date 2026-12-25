@@ -70,59 +70,37 @@ interface ListedScheduledTask {
   readonly promptChars?: number | undefined;
 }
 
-/** The prompt's first characters and its full length, or the task unchanged when it is short. */
+/**
+ * What every preview starts with, such as `[preview 300/6000] `: shown and
+ * total characters. The label makes a preview unmistakable where it is read,
+ * and lets an update refuse one that is sent back as the prompt.
+ */
+const PREVIEW_LABEL = /\[preview \d+\/\d+\] /u;
+
+/** The labelled first characters of a long prompt with its full length, or a short task unchanged. */
 export const withPromptPreview = <T extends ListedScheduledTask>(
   task: T,
   maxChars: number = SCHEDULED_TASK_PROMPT_PREVIEW_CHARS,
-): T & { readonly promptChars?: number | undefined } =>
-  task.prompt.length <= maxChars
-    ? task
-    : { ...task, prompt: promptPreview(task.prompt, maxChars), promptChars: task.prompt.length };
-
-/** Where a preview ends: `maxChars`, or one earlier so no surrogate pair is split. */
-const previewEnd = (prompt: string, maxChars: number) => {
+): T & { readonly promptChars?: number | undefined } => {
+  const { prompt } = task;
+  if (prompt.length <= maxChars) return task;
+  // Never half of a surrogate pair.
   const last = prompt.charCodeAt(maxChars - 1);
-  return last >= 0xd800 && last <= 0xdbff ? maxChars - 1 : maxChars;
+  const end = last >= 0xd800 && last <= 0xdbff ? maxChars - 1 : maxChars;
+  return {
+    ...task,
+    prompt: `[preview ${end}/${prompt.length}] ${prompt.slice(0, end)}…`,
+    promptChars: prompt.length,
+  };
 };
-
-/** The preview's text: the first characters, then an ellipsis. */
-const promptPreview = (prompt: string, maxChars: number) =>
-  `${prompt.slice(0, previewEnd(prompt, maxChars))}…`;
-
-/** Characters on each side of the cut that tell a preview-built prompt from an edit of the whole. */
-const CUT_CONTEXT_CHARS = 40;
-const CUT_CONTEXT_MIN_CHARS = 16;
 
 /**
- * Whether `candidate` was built from the shortened preview of `whole`, as
- * when an agent edits the listed prompt and sends it back. Such a prompt has
- * the text just before the cut and neither what follows it nor how the whole
- * prompt ends, whatever was changed earlier, however the ellipsis was written
- * and whatever was added after it. A prompt that would lose under 40
- * characters is not refused.
+ * Whether a prompt sent for saving carries a preview's label, as when an
+ * agent edits the listed prompt and sends it back. A prompt already saved
+ * with that text is not refused for keeping it.
  */
-export const holdsPromptPreview = (
-  candidate: string,
-  whole: string,
-  maxChars: number = SCHEDULED_TASK_PROMPT_PREVIEW_CHARS,
-): boolean => {
-  if (whole.length <= maxChars) return false;
-  const end = previewEnd(whole, maxChars);
-  const rest = whole.slice(end);
-  if (rest.length < CUT_CONTEXT_CHARS) return false;
-  const preview = promptPreview(whole, maxChars);
-  if (!whole.startsWith(preview) && candidate.includes(preview)) return true;
-  let start = Math.max(0, end - CUT_CONTEXT_CHARS);
-  const first = whole.charCodeAt(start);
-  if (first >= 0xdc00 && first <= 0xdfff) start++;
-  const beforeCut = whole.slice(start, end).trim();
-  return (
-    beforeCut.length >= CUT_CONTEXT_MIN_CHARS &&
-    candidate.includes(beforeCut) &&
-    !candidate.includes(rest.slice(0, CUT_CONTEXT_CHARS)) &&
-    !candidate.includes(whole.slice(-CUT_CONTEXT_CHARS))
-  );
-};
+export const holdsPromptPreview = (candidate: string, saved: string): boolean =>
+  PREVIEW_LABEL.test(candidate) && !PREVIEW_LABEL.test(saved);
 
 /**
  * One page of `items` from `cursor`: at most `limit` of them and no more than
