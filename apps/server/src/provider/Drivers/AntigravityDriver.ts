@@ -858,7 +858,10 @@ export const AntigravityDriver: ProviderDriver<AntigravitySettings, AntigravityD
           if (limits?.unavailable?.reason === "unsupported") return;
           if (limits && limits.windows.length > 0) {
             const readAt = Date.parse(limits.checkedAt);
-            if (agedAfterMs === undefined || (yield* Clock.currentTimeMillis) - readAt < agedAfterMs)
+            if (
+              agedAfterMs === undefined ||
+              (yield* Clock.currentTimeMillis) - readAt < agedAfterMs
+            )
               return;
           }
           yield* readIfDue((nowMs) => {
