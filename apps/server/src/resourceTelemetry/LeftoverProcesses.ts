@@ -5,10 +5,15 @@
  * reparented to launchd or init and nothing ends it. On M5 one such loop held
  * all 18 cores for 18 hours. Every process an agent starts inherits
  * `SPECWEAVE_STUDIO_THREAD_ID`, so an orphan that carries it belongs to a
- * thread; once that thread is gone or idle past a grace period, the orphan
- * and its eligible same-thread descendants are stopped. Every Persi account on
- * the computer runs its own server under the same OS user (2005); each one
- * stops only what its own home started.
+ * thread; once that thread is deleted, archived or idle past a grace period,
+ * the orphan and its eligible same-thread descendants are stopped.
+ *
+ * Several servers can run under the same OS user, each with its own data: the
+ * accounts of one app (2005), or a second copy on another folder. Each stops
+ * only what carries its own owner id (processOwner.ts) and belongs to a thread
+ * its own database knows. On December 24, 2026 a second copy stopped two
+ * preview servers of a live thread, because it took a thread missing from its
+ * own database for a deleted one.
  *
  * @module resourceTelemetry/LeftoverProcesses
  */
@@ -16,17 +21,12 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 
 import { ThreadId } from "@specweave-studio/contracts";
-import {
-  ACCOUNT_HOME_MARKER_ENV,
-  MAIN_ACCOUNT_ID,
-  accountOfHome,
-} from "@specweave-studio/shared/accountHomes";
 import { HostProcessPlatform } from "@specweave-studio/shared/hostProcess";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 
-import * as ServerConfig from "../config.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import { ownProcessOwnerId, PROCESS_OWNER_ENV } from "../processOwner.ts";
 import { forkParked } from "../serverActivation.ts";
 
 const THREAD_ID_ENV = "SPECWEAVE_STUDIO_THREAD_ID";
@@ -54,16 +54,16 @@ export interface ListedProcess {
   readonly command: string;
   readonly threadId: string | undefined;
   readonly keep: boolean;
-  /** The account home that started it; absent means the main account's. */
-  readonly homeId?: string | undefined;
+  /** The data folder's id of the server that started it; absent means nobody can tell. */
+  readonly ownerId?: string | undefined;
 }
 
-export type ThreadState = "active" | "recent" | "finished";
+/** `unknown`: no record here. It may be another copy's thread, so it is never stopped. */
+export type ThreadState = "active" | "recent" | "finished" | "unknown";
 
 export interface Leftover {
   readonly root: ListedProcess;
   readonly tree: ReadonlyArray<ListedProcess>;
-  readonly reason: ThreadState | "unknown";
 }
 
 /** `[[dd-]hh:]mm:ss` from ps, in milliseconds; null when unreadable. */
@@ -104,7 +104,7 @@ export function parsePs(
     const ageMs = parseElapsed(elapsed!);
     if (ageMs === null) continue;
     const environment = environOf(Number(pid), rest!) ?? "";
-    const homeId = envValue(environment, ACCOUNT_HOME_MARKER_ENV);
+    const ownerId = envValue(environment, PROCESS_OWNER_ENV);
     rows.push({
       pid: Number(pid),
       ppid: Number(ppid),
@@ -114,7 +114,7 @@ export function parsePs(
       command: rest!.slice(0, COMMAND_CHARS),
       threadId: envValue(environment, THREAD_ID_ENV),
       keep: envValue(environment, KEEP_ENV) === "1",
-      ...(homeId === undefined ? {} : { homeId }),
+      ...(ownerId === undefined ? {} : { ownerId }),
     });
   }
   return rows;
@@ -129,11 +129,10 @@ export function selectLeftovers(input: {
   readonly uid: number;
   /** The server and its parent: an app opened from an agent shell carries a thread id too. */
   readonly ownPids: ReadonlySet<number>;
-  readonly threadState: ReadonlyMap<string, ThreadState | "unknown">;
-  /** This server's account home; another home's thread ids are unknown here, not finished. */
-  readonly homeId?: string | undefined;
+  readonly threadState: ReadonlyMap<string, ThreadState>;
+  /** This server's own id. A process with another one, or none, is never stopped. */
+  readonly ownerId: string;
 }): ReadonlyArray<Leftover> {
-  const ownHome = input.homeId ?? MAIN_ACCOUNT_ID;
   const children = new Map<number, ListedProcess[]>();
   for (const entry of input.processes) {
     const siblings = children.get(entry.ppid) ?? [];
@@ -152,7 +151,7 @@ export function selectLeftovers(input: {
   }
   const eligible = (member: ListedProcess) =>
     member.uid === input.uid &&
-    (member.homeId ?? MAIN_ACCOUNT_ID) === ownHome &&
+    member.ownerId === input.ownerId &&
     !member.keep &&
     !protectedPids.has(member.pid) &&
     !PROTECTED_PREFIXES.some((prefix) => member.command.startsWith(prefix));
@@ -161,8 +160,7 @@ export function selectLeftovers(input: {
   for (const entry of input.processes) {
     if (entry.ppid !== 1 || !entry.threadId || entry.ageMs < MIN_AGE_MS || !eligible(entry))
       continue;
-    const state = input.threadState.get(entry.threadId);
-    if (state !== "unknown" && state !== "finished") continue;
+    if (input.threadState.get(entry.threadId) !== "finished") continue;
 
     // Never cross a protection or ownership boundary, even to reach a tagged grandchild.
     const tree = [entry];
@@ -174,7 +172,7 @@ export function selectLeftovers(input: {
         tree.push(child);
       }
     }
-    leftovers.push({ root: entry, tree, reason: state });
+    leftovers.push({ root: entry, tree });
   }
   return leftovers;
 }
@@ -189,7 +187,7 @@ export function threadStateOf(
     readonly latestRunRequestedAt?: DateTime.Utc | null | undefined;
   } | null,
   nowMs: number,
-): ThreadState | "unknown" {
+): ThreadState {
   if (shell === null) return "unknown";
   if (shell.activeRunId !== null) return "active";
   if (shell.deletedAt !== null || shell.archivedAt !== null) return "finished";
@@ -197,6 +195,26 @@ export function threadStateOf(
   if (last === null) return "finished";
   return nowMs - DateTime.toEpochMillis(last) >= IDLE_GRACE_MS ? "finished" : "recent";
 }
+
+/** The thread's state in this server's own database. */
+export const readThreadState = (
+  threads: Pick<
+    ThreadManagementService.ThreadManagementServiceShape,
+    "getThreadShell" | "getThreadRecords"
+  >,
+  threadId: string,
+): Effect.Effect<ThreadState> =>
+  Effect.gen(function* () {
+    const id = ThreadId.make(threadId);
+    const shell = yield* threads.getThreadShell(id);
+    if (shell !== null) return threadStateOf(shell, DateTime.toEpochMillis(yield* DateTime.now));
+    // No shell means deleted or never known here. Only a deleted thread left a record.
+    const { thread } = yield* threads.getThreadRecords(id, []);
+    return thread.deletedAt === null ? "unknown" : "finished";
+  }).pipe(
+    // Not found, or not readable just now: nothing proves that the thread is over.
+    Effect.catchCause(() => Effect.succeed("unknown" as const)),
+  );
 
 const PS_COLUMNS = "pid=,ppid=,uid=,etime=,lstart=,command=";
 
@@ -271,7 +289,7 @@ export const stopLeftover = (
   options: {
     readonly signal?: (pid: number, name: NodeJS.Signals) => void;
     readonly wait?: Effect.Effect<void>;
-    readonly threadState?: (threadId: string) => Effect.Effect<ThreadState | "unknown">;
+    readonly threadState?: (threadId: string) => Effect.Effect<ThreadState>;
   } = {},
 ) =>
   Effect.gen(function* () {
@@ -282,7 +300,7 @@ export const stopLeftover = (
     if (now === null) return;
     if (options.threadState && leftover.root.threadId) {
       const state = yield* options.threadState(leftover.root.threadId);
-      if (state === "active" || state === "recent") return;
+      if (state !== "finished") return;
     }
     const alive = new Map(now.map((entry) => [entry.pid, entry]));
     for (const member of leftover.tree) {
@@ -293,7 +311,7 @@ export const stopLeftover = (
         current.uid === member.uid &&
         current.command === member.command &&
         current.threadId === member.threadId &&
-        current.homeId === member.homeId &&
+        current.ownerId === member.ownerId &&
         !current.keep
       )
         send(member.pid, "SIGKILL");
@@ -302,11 +320,11 @@ export const stopLeftover = (
 
 export const sweep = (input: {
   readonly list: () => Effect.Effect<ReadonlyArray<ListedProcess> | null>;
-  readonly threadState: (threadId: string) => Effect.Effect<ThreadState | "unknown">;
+  readonly threadState: (threadId: string) => Effect.Effect<ThreadState>;
   readonly stop: (leftover: Leftover) => Effect.Effect<void>;
   readonly uid: number;
   readonly ownPids: ReadonlySet<number>;
-  readonly homeId?: string | undefined;
+  readonly ownerId: string;
 }) =>
   Effect.gen(function* () {
     const processes = yield* input.list();
@@ -316,19 +334,19 @@ export const sweep = (input: {
         entry.ppid === 1 &&
         entry.uid === input.uid &&
         entry.threadId !== undefined &&
-        (entry.homeId ?? MAIN_ACCOUNT_ID) === (input.homeId ?? MAIN_ACCOUNT_ID)
+        entry.ownerId === input.ownerId
           ? [entry.threadId]
           : [],
       ),
     );
-    const threadState = new Map<string, ThreadState | "unknown">();
+    const threadState = new Map<string, ThreadState>();
     for (const threadId of threadIds) threadState.set(threadId, yield* input.threadState(threadId));
     const leftovers = selectLeftovers({
       processes,
       uid: input.uid,
       ownPids: input.ownPids,
       threadState,
-      homeId: input.homeId,
+      ownerId: input.ownerId,
     });
     const stopped: Leftover[] = [];
     for (const candidate of leftovers) {
@@ -344,7 +362,7 @@ export const sweep = (input: {
           uid: input.uid,
           ownPids: input.ownPids,
           threadState: new Map([[id, state]]),
-          homeId: input.homeId,
+          ownerId: input.ownerId,
         }).find(
           ({ root }) => root.pid === candidate.root.pid && root.started === candidate.root.started,
         );
@@ -355,7 +373,6 @@ export const sweep = (input: {
         pid: leftover.root.pid,
         command: leftover.root.command,
         threadId: leftover.root.threadId,
-        reason: leftover.reason,
         processes: leftover.tree.length,
       });
       yield* input.stop(leftover);
@@ -369,23 +386,18 @@ export const start = Effect.gen(function* () {
   const uid = process.getuid?.();
   if ((platform !== "darwin" && platform !== "linux") || uid === undefined) return;
   const threads = yield* ThreadManagementService.ThreadManagementService;
-  const { baseDir } = yield* ServerConfig.ServerConfig;
+  // Without its own id a server cannot prove that a process is its own.
+  const ownerId = ownProcessOwnerId();
+  if (ownerId === undefined) return;
   const list = () => listProcesses(platform);
-  const threadState = (threadId: string) =>
-    Effect.gen(function* () {
-      const shell = yield* threads.getThreadShell(ThreadId.make(threadId));
-      return threadStateOf(shell, DateTime.toEpochMillis(yield* DateTime.now));
-    }).pipe(
-      // A thread that cannot be read may still be running: keep its processes.
-      Effect.catchCause(() => Effect.succeed("active" as const)),
-    );
+  const threadState = (threadId: string) => readThreadState(threads, threadId);
   const once = sweep({
     list,
     threadState,
     stop: (leftover) => stopLeftover(leftover, list, { threadState }),
     uid,
     ownPids: new Set([process.pid, process.ppid]),
-    homeId: accountOfHome(baseDir).id,
+    ownerId,
   }).pipe(
     Effect.catchCause((cause) => Effect.logWarning("leftover process sweep failed", { cause })),
   );

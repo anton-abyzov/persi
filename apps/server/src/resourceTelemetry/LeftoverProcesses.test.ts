@@ -1,11 +1,16 @@
 // @effect-diagnostics nodeBuiltinImport:off globalDate:off - spawns a real orphan to list.
 import * as NodeChildProcess from "node:child_process";
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
 
 import { assert, describe, it } from "@effect/vitest";
 import { HostProcessPlatform } from "@specweave-studio/shared/hostProcess";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 
+import { applyProcessOwner, PROCESS_OWNER_ENV, processOwnerId } from "../processOwner.ts";
+import { specweaveAgentEnvironment } from "../provider/RuntimeInstructions.ts";
 import {
   IDLE_GRACE_MS,
   type ListedProcess,
@@ -13,6 +18,7 @@ import {
   MIN_AGE_MS,
   parseElapsed,
   parsePs,
+  readThreadState,
   selectLeftovers,
   stopLeftover,
   sweep,
@@ -21,6 +27,7 @@ import {
 
 const UID = 501;
 const THREAD = "thread:delegated-task:abc";
+const OWNER = "0123456789abcdef";
 const OLD = MIN_AGE_MS + 60_000;
 
 const proc = (overrides: Partial<ListedProcess>): ListedProcess => ({
@@ -32,6 +39,7 @@ const proc = (overrides: Partial<ListedProcess>): ListedProcess => ({
   command: "/bin/bash /Users/me/.specwithcode/m4/scratch/stress.sh",
   threadId: THREAD,
   keep: false,
+  ownerId: OWNER,
   ...overrides,
 });
 
@@ -45,6 +53,7 @@ const select = (
     uid: UID,
     ownPids: new Set(ownPids),
     threadState: new Map([[THREAD, state]]),
+    ownerId: OWNER,
   });
 
 describe("parsing ps", () => {
@@ -127,11 +136,10 @@ describe("choosing leftovers", () => {
       leftover!.tree.map((entry) => entry.pid),
       [60232, 60245],
     );
-    assert.equal(leftover!.reason, "finished");
   });
 
-  it("stops orphans of a thread that no longer exists", () => {
-    assert.equal(select([proc({})], "unknown").length, 1);
+  it("leaves the orphans of a thread this copy does not know", () => {
+    assert.equal(select([proc({})], "unknown").length, 0);
   });
 
   it("keeps processes the rules protect", () => {
@@ -159,7 +167,8 @@ describe("choosing leftovers", () => {
       { threadId: "unresolved" },
       { uid: 0 },
       { keep: true },
-      { homeId: "b2" },
+      { ownerId: "another-copy" },
+      { ownerId: undefined },
     ]) {
       const [leftover] = selectLeftovers({
         processes: [
@@ -175,6 +184,7 @@ describe("choosing leftovers", () => {
           ["active", "active"],
           ["recent", "recent"],
         ]),
+        ownerId: OWNER,
       });
       assert.deepStrictEqual(
         leftover!.tree.map((entry) => entry.pid),
@@ -188,29 +198,30 @@ describe("choosing leftovers", () => {
     assert.deepStrictEqual(select(chain, "finished", [102, 103]), []);
   });
 
-  it("stops only what its own account home started", () => {
-    const unknownHere = (homeId: string | undefined, processes: ReadonlyArray<ListedProcess>) =>
+  it("stops only what its own data folder started, even for a thread both copies hold", () => {
+    const processes = [
+      proc({ pid: 100, ownerId: undefined }),
+      proc({ pid: 200, ownerId: "copy-a" }),
+      proc({ pid: 300, ownerId: "copy-b" }),
+    ];
+    const stoppedBy = (ownerId: string) =>
       selectLeftovers({
         processes,
         uid: UID,
         ownPids: new Set(),
-        threadState: new Map([[THREAD, "unknown"]]),
-        homeId,
+        threadState: new Map([[THREAD, "finished"]]),
+        ownerId,
       }).map(({ root }) => root.pid);
-    const unmarked = proc({ pid: 100 });
-    const ofB = proc({ pid: 200, homeId: "b2" });
-    const ofC = proc({ pid: 300, homeId: "c3" });
-    assert.deepStrictEqual(unknownHere(undefined, [unmarked, ofB, ofC]), [100]);
-    assert.deepStrictEqual(unknownHere("main", [unmarked, ofB, ofC]), [100]);
-    assert.deepStrictEqual(unknownHere("b2", [unmarked, ofB, ofC]), [200]);
+    assert.deepStrictEqual(stoppedBy("copy-a"), [200]);
+    assert.deepStrictEqual(stoppedBy("copy-b"), [300]);
   });
 
-  it("reads the account home from the environment", () => {
+  it("reads the owner from the environment", () => {
     const [row] = parsePs(
       "60232     1   501    17:54:54 Wed Dec  9 15:32:00 2026 /bin/bash stress.sh\n",
-      () => "SPECWEAVE_STUDIO_THREAD_ID=thread:x\0SPECWEAVE_STUDIO_HOME_ID=b2",
+      () => `SPECWEAVE_STUDIO_THREAD_ID=thread:x\0${PROCESS_OWNER_ENV}=${OWNER}`,
     );
-    assert.equal(row?.homeId, "b2");
+    assert.equal(row?.ownerId, OWNER);
   });
 
   it("leaves a kept child out of its parent's tree", () => {
@@ -252,6 +263,26 @@ describe("thread state", () => {
   });
 });
 
+describe("reading a thread's state", () => {
+  type Threads = Parameters<typeof readThreadState>[0];
+  const noShell = (records: Effect.Effect<unknown, unknown>) =>
+    ({
+      getThreadShell: () => Effect.succeed(null),
+      getThreadRecords: () => records,
+    }) as unknown as Threads;
+
+  it.effect("tells a deleted thread from one this copy never had", () =>
+    Effect.gen(function* () {
+      const record = (deletedAt: DateTime.Utc | null) =>
+        noShell(Effect.succeed({ thread: { deletedAt } }));
+      const deleted = record(DateTime.makeUnsafe(0));
+      assert.equal(yield* readThreadState(deleted, THREAD), "finished");
+      assert.equal(yield* readThreadState(record(null), THREAD), "unknown");
+      assert.equal(yield* readThreadState(noShell(Effect.fail("not found")), THREAD), "unknown");
+    }),
+  );
+});
+
 describe("sweep", () => {
   it.effect("stops nothing when the process list cannot be read", () =>
     Effect.gen(function* () {
@@ -262,6 +293,7 @@ describe("sweep", () => {
         stop: () => Effect.sync(() => void stopped++),
         uid: UID,
         ownPids: new Set(),
+        ownerId: OWNER,
       });
       assert.equal(result.length, 0);
       assert.equal(stopped, 0);
@@ -289,6 +321,7 @@ describe("sweep", () => {
         stop: (leftover) => Effect.sync(() => void stopped.push(leftover.root.pid)),
         uid: UID,
         ownPids: new Set(),
+        ownerId: OWNER,
       });
       assert.deepStrictEqual(asked, [
         THREAD,
@@ -308,11 +341,13 @@ describe("sweep", () => {
         { keep: true },
         { command: "/System/helper" },
         { threadId: undefined },
+        { ownerId: undefined },
+        { ownerId: "another-copy" },
         {},
       ]) {
         const sent: string[] = [];
         yield* stopLeftover(
-          { root, tree: [root], reason: "finished" },
+          { root, tree: [root] },
           () => Effect.succeed([{ ...root, ...change }]),
           {
             signal: (_, name) => void sent.push(name),
@@ -332,7 +367,7 @@ describe("sweep", () => {
       const child = proc({ pid: 11, ppid: 10 });
       const reused = proc({ pid: 12, ppid: 10 });
       yield* stopLeftover(
-        { root, tree: [root, child, reused], reason: "finished" },
+        { root, tree: [root, child, reused] },
         () => Effect.succeed([child, { ...reused, started: "Thu Dec 10 12:00:00 2026" }]),
         { signal: (pid, name) => void sent.push(`${name}:${pid}`), wait: Effect.void },
       );
@@ -362,6 +397,102 @@ describe("listing this machine's processes", () => {
         const listed = (yield* listProcesses(HOST))?.find((entry) => entry.pid === child.pid);
         assert.equal(listed?.threadId, "thread:leftover-test");
         assert.notInclude(listed!.command, "SPECWEAVE_STUDIO_THREAD_ID");
+      }).pipe(Effect.scoped),
+  );
+});
+
+describe("two copies with separate data on one computer", () => {
+  // Real processes started here. The list each sweep sees holds only their pids, so nothing
+  // else on this machine can be signalled; only their age and parent are made up.
+  it.live.skipIf(HOST !== "darwin" && HOST !== "linux")(
+    "each stops its own leftover and leaves the other's and an unowned one running",
+    () =>
+      Effect.gen(function* () {
+        const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "persi two copies "));
+        const children = new Map<string, NodeChildProcess.ChildProcess>();
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            for (const child of children.values()) child.kill("SIGKILL");
+            NodeFS.rmSync(root, { recursive: true, force: true });
+          }),
+        );
+        const dataFolder = (name: string) => {
+          const path = NodePath.join(root, name, "userdata");
+          NodeFS.mkdirSync(path, { recursive: true });
+          return path;
+        };
+        const copyA = dataFolder("a");
+        const copyB = dataFolder("b");
+        const start = (name: string, stateDir: string | null, threadId: string) =>
+          Effect.promise(async () => {
+            // As at server start: a copy opened from the other's agent shell inherits its owner.
+            const env: NodeJS.ProcessEnv = { ...process.env, [PROCESS_OWNER_ENV]: "inherited" };
+            if (stateDir === null) delete env[PROCESS_OWNER_ENV];
+            else applyProcessOwner(stateDir, env);
+            const agent = specweaveAgentEnvironment({ threadId, tool: "claude" });
+            const child = NodeChildProcess.spawn(
+              process.execPath,
+              ["-e", "setInterval(() => {}, 1000)"],
+              {
+                detached: true,
+                stdio: "ignore",
+                env:
+                  stateDir === null
+                    ? { ...env, SPECWEAVE_STUDIO_THREAD_ID: threadId }
+                    : { ...env, ...agent },
+              },
+            );
+            children.set(name, child);
+            await new Promise((resolve) => child.once("spawn", resolve));
+          });
+        yield* start("a-live", copyA, "thread:a-live");
+        yield* start("a-finished", copyA, "thread:a-finished");
+        yield* start("a-shared", copyA, "thread:shared");
+        yield* start("b-finished", copyB, "thread:b-finished");
+        yield* start("b-unknown", copyB, "thread:nobody-knows");
+        yield* start("unowned", null, "thread:shared");
+
+        const list = () =>
+          listProcesses(HOST).pipe(
+            Effect.map(
+              (rows) =>
+                rows?.flatMap((row) =>
+                  [...children.values()].some((child) => child.pid === row.pid)
+                    ? [{ ...row, ppid: 1, ageMs: OLD }]
+                    : [],
+                ) ?? null,
+            ),
+          );
+        const runSweep = (stateDir: string, finished: ReadonlyArray<string>) => {
+          const threadState = (threadId: string) =>
+            Effect.succeed(finished.includes(threadId) ? "finished" : ("unknown" as const));
+          return sweep({
+            list,
+            threadState,
+            stop: (leftover) =>
+              stopLeftover(leftover, list, { threadState, wait: Effect.sleep(200) }),
+            uid: process.getuid!(),
+            ownPids: new Set([process.pid, process.ppid]),
+            ownerId: processOwnerId(stateDir),
+          });
+        };
+        const running = () =>
+          [...children]
+            .filter(([, child]) => child.exitCode === null && child.signalCode === null)
+            .map(([name]) => name);
+
+        assert.equal((yield* list())?.length, 6);
+        // B also holds "thread:shared" as finished, as a copy of A's database would.
+        yield* runSweep(copyB, ["thread:b-finished", "thread:shared"]);
+        assert.deepStrictEqual(running(), [
+          "a-live",
+          "a-finished",
+          "a-shared",
+          "b-unknown",
+          "unowned",
+        ]);
+        yield* runSweep(copyA, ["thread:a-finished"]);
+        assert.deepStrictEqual(running(), ["a-live", "a-shared", "b-unknown", "unowned"]);
       }).pipe(Effect.scoped),
   );
 });
