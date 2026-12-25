@@ -246,7 +246,88 @@ it.effect("a caller that accepts no age sees a write saved during the running re
   }),
 );
 
-it.effect("a waiting sweep reads for itself when the running read is interrupted", () =>
+it.effect("waiting callers share one read however many writes land meanwhile", () =>
+  Effect.gen(function* () {
+    const started = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
+    // A read shows the writes saved before it started.
+    let saved = 0;
+    let save: Effect.Effect<void> = Effect.void;
+    let refreshes = 0;
+    const cache = yield* ShellSnapshotCache.make(
+      () =>
+        Effect.gen(function* () {
+          const seen = saved;
+          yield* Deferred.succeed(started, undefined);
+          yield* Deferred.await(release);
+          return snapshotOf(seen);
+        }),
+      () =>
+        Effect.gen(function* () {
+          const seen = saved;
+          refreshes += 1;
+          // A busy server: another write is saved during every read.
+          yield* save;
+          yield* Effect.yieldNow;
+          return snapshotOf(seen);
+        }),
+    );
+    save = Effect.gen(function* () {
+      yield* cache.invalidate;
+      saved += 1;
+      yield* cache.committed;
+    });
+    const sweep = yield* Effect.forkChild(cache.get({ maxAgeMs }));
+    yield* Deferred.await(started);
+    yield* save;
+    const agents = yield* Effect.forkChild(
+      Effect.all(
+        [1, 2, 3, 4].map(() => cache.get({ maxAgeMs: 0 })),
+        { concurrency: "unbounded" },
+      ),
+    );
+    yield* Effect.yieldNow;
+    yield* Deferred.succeed(release, undefined);
+    assert.equal((yield* Fiber.join(sweep)).snapshotSequence, 0);
+    const snapshots = yield* Fiber.join(agents);
+    assert.deepEqual(
+      snapshots.map((snapshot) => snapshot.snapshotSequence),
+      [1, 1, 1, 1],
+    );
+    assert.equal(refreshes, 1);
+    // A caller that asks after the later write still sees it.
+    assert.equal((yield* cache.get({ maxAgeMs: 0 })).snapshotSequence, 2);
+  }),
+);
+
+it.effect("a read that finishes late never replaces a newer one of the same millisecond", () =>
+  Effect.gen(function* () {
+    const started = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
+    let reads = 0;
+    const cache = yield* ShellSnapshotCache.make(() =>
+      Effect.gen(function* () {
+        const sequence = ++reads;
+        if (sequence === 1) {
+          yield* Deferred.succeed(started, undefined);
+          yield* Deferred.await(release);
+        }
+        return snapshotOf(sequence);
+      }),
+    );
+    const late = yield* Effect.forkChild(cache.get());
+    yield* Deferred.await(started);
+    yield* cache.invalidate;
+    yield* cache.committed;
+    const newer = yield* cache.get();
+    yield* Deferred.succeed(release, undefined);
+    assert.equal((yield* Fiber.join(late)).snapshotSequence, 1);
+    assert.strictEqual(yield* cache.get({ maxAgeMs }), newer);
+    assert.equal(reads, 2);
+  }),
+);
+
+it.effect("waiting sweeps share one new read when the running read is interrupted", () =>
   Effect.gen(function* () {
     const started = yield* Deferred.make<void>();
     let reads = 0;
@@ -262,11 +343,17 @@ it.effect("a waiting sweep reads for itself when the running read is interrupted
     );
     const leader = yield* Effect.forkChild(cache.get({ location: "active", maxAgeMs }));
     yield* Deferred.await(started);
-    const follower = yield* Effect.forkChild(cache.get({ location: "active", maxAgeMs }));
+    const followers = yield* Effect.forkChild(
+      Effect.all(
+        [1, 2, 3].map(() => cache.get({ location: "active", maxAgeMs })),
+        { concurrency: "unbounded" },
+      ),
+    );
     yield* Effect.yieldNow;
     yield* Fiber.interrupt(leader);
-    const snapshot = yield* Fiber.join(follower);
-    assert.equal(snapshot.snapshotSequence, 2);
+    for (const snapshot of yield* Fiber.join(followers)) {
+      assert.equal(snapshot.snapshotSequence, 2);
+    }
     assert.equal(reads, 2);
   }),
 );
