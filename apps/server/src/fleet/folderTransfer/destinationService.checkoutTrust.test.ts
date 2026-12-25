@@ -7,7 +7,7 @@ import { DestinationCopies } from "./destinationService.ts";
 import { SourceTransfers } from "./sourceService.ts";
 import { serveSource } from "./sourceTestServer.testkit.ts";
 
-it("keeps an untrusted source's mark on the copy record, and adds none otherwise", async () => {
+it("keeps an untrusted source's mark on the copy record, from the client or the source, and adds none otherwise", async () => {
   const base = NodeFS.realpathSync(
     NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "copy-start-trust-")),
   );
@@ -20,13 +20,14 @@ it("keeps an untrusted source's mark on the copy record, and adds none otherwise
     allowLoopback: true,
     pollMs: 1,
   });
-  const start = async (operationId: string, untrustedCheckout?: true) => {
+  const start = async (operationId: string, untrustedCheckout?: true, sourceUntrusted?: true) => {
     const offered = await sources.offer({
       operationId,
       projectId: "source-project",
       folder: source,
       mode: "copy-only",
       destinationEnvironmentId: "destination-env",
+      ...(sourceUntrusted === undefined ? {} : { untrustedCheckout: sourceUntrusted }),
     });
     const record = await copies.start({
       operationId,
@@ -50,6 +51,11 @@ it("keeps an untrusted source's mark on the copy record, and adds none otherwise
     const trusted = await start("00000000-0000-4000-8000-000000000a02");
     expect("untrustedCheckout" in trusted.record).toBe(false);
     expect("untrustedCheckout" in (trusted.stored ?? {})).toBe(false);
+    // The source's own answer marks it too: a client that leaves the field out
+    // still gets an untrusted copy.
+    const omitted = await start("00000000-0000-4000-8000-000000000a03", undefined, true);
+    expect(omitted.record.untrustedCheckout).toBe(true);
+    expect(omitted.stored?.untrustedCheckout).toBe(true);
   } finally {
     await copies.close();
     await served.close();

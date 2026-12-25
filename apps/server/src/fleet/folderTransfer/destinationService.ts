@@ -590,6 +590,8 @@ export class DestinationCopies {
           ? { sourceBatchChunks: hello.maxBatchChunks }
           : {}),
         projectRelativePath: relative,
+        // The source's own answer counts, not only the client's start input.
+        ...(hello.untrustedCheckout === true ? { untrustedCheckout: true } : {}),
       };
       await writeJson(paths.record, record);
     } catch (cause) {

@@ -87,6 +87,8 @@ export interface ProjectFolderChangeInput {
   readonly confirmPlanningImpact?: boolean;
   /** Internal: the approval card that asked for this change, see ProjectUpdateInput. */
   readonly approvalRequestId?: RuntimeRequestId;
+  /** Internal: a judged caller moves it; see ProjectUpdateInput. */
+  readonly checkoutTrustUndecided?: boolean;
 }
 
 export interface ProjectFolderChangeResult {
@@ -952,6 +954,7 @@ export const make = Effect.gen(function* () {
         projectId: input.projectId,
         workspaceRoot: checked.targetRoot,
         ...(staying.length === 0 ? {} : { threadsStayingInPlace: new Map(staying) }),
+        ...(input.checkoutTrustUndecided === true ? { checkoutTrustUndecided: true } : {}),
         ...(input.approvalRequestId === undefined
           ? {}
           : { approvalRequestId: input.approvalRequestId }),

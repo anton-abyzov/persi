@@ -295,7 +295,7 @@ import {
   type UnnamedLaunchModel,
 } from "./project/TracksLaunch.ts";
 import * as ManagedProjectFolders from "./project/ManagedProjectFolders.ts";
-import { projectMutationOperation, touchesPersonOnlySettings } from "./project/ProjectMutation.ts";
+import { createNamedProjectAs, projectMutationAs } from "./project/ProjectSessionCalls.ts";
 import { folderOwnerUntrustedHere } from "./orchestration-v2/checkoutTrustForCwd.ts";
 import * as ProjectActionRequests from "./project/ProjectActionRequests.ts";
 import { ProjectFolderService } from "./project/ProjectFolderChange.ts";
@@ -2451,21 +2451,19 @@ const layerWsRpc = (
 
       const folderOwnerUntrusted = yield* folderOwnerUntrustedHere;
       const mutateProject = Effect.fn("ws.projects.mutate")(function* (mutation: ProjectMutation) {
-        const temporarySessionId = touchesPersonOnlySettings(mutation)
-          ? yield* TemporaryProjects.temporarySessionIdFor(currentSessionId).pipe(
-              Effect.provideService(SqlClient.SqlClient, sql),
-            )
-          : undefined;
-        const result = yield* projectMutationOperation(
+        const result = yield* yield* projectMutationAs(
           {
             ...projectService,
             changeFolder: projectFolders.change,
             detachFolder: projectFolders.detach,
             folderOwnerUntrusted,
           },
+          currentSession,
           mutation,
-          temporarySessionId,
-          temporarySessionId !== undefined || TemporaryProjects.sessionJudgesClones(currentSession),
+          (sessionId) =>
+            TemporaryProjects.temporarySessionIdFor(sessionId).pipe(
+              Effect.provideService(SqlClient.SqlClient, sql),
+            ),
         );
         if (mutation.type === "project.delete")
           yield* projectCloneTracker.discard(mutation.projectId);
@@ -3421,10 +3419,12 @@ const layerWsRpc = (
           return (
             (input.noFolder === true
               ? managedFolders.createFolderlessProject({ name: input.name })
-              : managedFolders.createNamedProject(input)) as Effect.Effect<
-              ProjectCreateNewResult,
-              ManagedProjectFolders.NamedProjectError
-            >
+              : createNamedProjectAs(
+                  managedFolders,
+                  currentSession,
+                  input,
+                  folderOwnerUntrusted,
+                )) as Effect.Effect<ProjectCreateNewResult, ManagedProjectFolders.NamedProjectError>
           ).pipe(
             Effect.mapError(
               (cause) =>

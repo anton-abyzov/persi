@@ -144,6 +144,8 @@ export interface ProjectMetaUpdateCommand {
    * "declined" only records the answer. Never read from a settings patch.
    */
   readonly assistantReach?: "accepted" | "declined";
+  /** Internal: a judged caller moved the folder; applies only while nobody chose. */
+  readonly checkoutTrustUndecided?: boolean;
   readonly type: "project.meta.update";
   readonly commandId: CommandId;
   readonly projectId: ProjectId;
@@ -951,11 +953,16 @@ export function planProjectCommand(input: {
           "These shared settings are not newer than this machine's; nothing was changed.",
         );
       const sharedStamp = shared.stamp;
+      const markUndecided =
+        command.checkoutTrustUndecided === true &&
+        previousSettings.trustCheckoutSettings === undefined &&
+        settingsPatch.trustCheckoutSettings === undefined;
       const workspaceSettings =
         sharedStamp !== undefined ||
         command.workspaceSettings ||
         command.coordinatorThreadId ||
         command.assistantReach ||
+        markUndecided ||
         command.ownership ||
         guideChanged ||
         renamedIdentity ||
@@ -974,6 +981,7 @@ export function planProjectCommand(input: {
                 : command.assistantReach === "declined"
                   ? { reachCardAnswered: true }
                   : {}),
+              ...(markUndecided ? { checkoutTrustUndecided: true } : {}),
               ...(renamedIdentity ? { logicalProject: renamedIdentity } : {}),
               ...(iconSeedTitle === undefined ? {} : { iconSeedTitle }),
               ...(guideChanged ? { firstFeatureGuide: nextGuide } : {}),

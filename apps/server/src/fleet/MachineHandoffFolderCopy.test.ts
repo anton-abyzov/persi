@@ -216,13 +216,26 @@ it.live("marks the offer of an untrusted checkout, and only that one", () =>
           destinationEnvironmentId: other,
         });
         yield* scanned(service); // The source scan must settle before its private store closes.
-        return offered;
+        // The source's record holds it too, for its answer to the destination's hello.
+        const store = yield* MachineHandoffStore.MachineHandoffStore;
+        const source = JSON.parse(
+          NodeFS.readFileSync(
+            NodePath.join(store.root, "folder-sources", id, "operation.json"),
+            "utf8",
+          ),
+        ) as { untrustedCheckout?: boolean };
+        return { offered, source };
       }).pipe(Effect.provide(h.layer));
     };
-    expect((yield* offerFor(false)).untrustedCheckout).toBe(true);
+    const untrusted = yield* offerFor(false);
+    expect(untrusted.offered.untrustedCheckout).toBe(true);
+    expect(untrusted.source.untrustedCheckout).toBe(true);
     // Trusted and unset projects offer exactly what they did before.
-    expect("untrustedCheckout" in (yield* offerFor(true))).toBe(false);
-    expect("untrustedCheckout" in (yield* offerFor(undefined))).toBe(false);
+    for (const trust of [true, undefined]) {
+      const kept = yield* offerFor(trust);
+      expect("untrustedCheckout" in kept.offered).toBe(false);
+      expect("untrustedCheckout" in kept.source).toBe(false);
+    }
   }),
 );
 

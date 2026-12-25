@@ -27,10 +27,12 @@ type ProjectMutations = Pick<
  * Whether a judged caller's folder must start untrusted: a clone, however it
  * was made, or a folder inside a project the person does not trust.
  */
-const judgedFolderUntrusted = (projects: ProjectMutations, folder: string) =>
-  folderInClonedRepository(folder)
-    ? Effect.succeed(true)
-    : (projects.folderOwnerUntrusted ?? (() => Effect.succeed(true)))(folder);
+export const judgedFolderUntrusted =
+  (folderOwnerUntrusted: ProjectMutations["folderOwnerUntrusted"]) =>
+  (folder: string): Effect.Effect<boolean> =>
+    folderInClonedRepository(folder)
+      ? Effect.succeed(true)
+      : (folderOwnerUntrusted ?? (() => Effect.succeed(true)))(folder);
 
 /** The same folder, ignoring surrounding spaces and trailing separators. */
 function sameRoot(left: string, right: string): boolean {
@@ -84,7 +86,7 @@ export const projectMutationOperation = Effect.fn("projectMutationOperation")(fu
       // session decides for itself.
       const trust = !judged
         ? {}
-        : (yield* judgedFolderUntrusted(projects, mutation.workspaceRoot!))
+        : (yield* judgedFolderUntrusted(projects.folderOwnerUntrusted)(mutation.workspaceRoot!))
           ? { untrustedCheckout: true }
           : { checkoutTrustUndecided: true };
       return yield* projects.create({
@@ -110,10 +112,15 @@ export const projectMutationOperation = Effect.fn("projectMutationOperation")(fu
       // Which list a project sits in, how loudly it alerts, which files a copy treats
       // as secrets, whether the personal assistant reaches it and whether agents load the
       // checkout's own settings are the person's choices; a temporary agent token cannot
-      // change them.
-      const workspaceSettings =
-        temporarySessionId === undefined || mutation.workspaceSettings === undefined
+      // change them. Checkout trust is the person's alone: no judged caller (the CLI's
+      // credential, an MCP client, a bot) changes it or settles an undecided one (AC-04).
+      const patch =
+        !judgedCaller || mutation.workspaceSettings === undefined
           ? mutation.workspaceSettings
+          : (({ trustCheckoutSettings: _trust, ...rest }) => rest)(mutation.workspaceSettings);
+      const workspaceSettings =
+        temporarySessionId === undefined || patch === undefined
+          ? patch
           : (({
               origin: _origin,
               notifications: _notifications,
@@ -122,9 +129,8 @@ export const projectMutationOperation = Effect.fn("projectMutationOperation")(fu
               sharedOrWork: _sharedOrWork,
               narrowConversations: _narrowConversations,
               reach: _reach,
-              trustCheckoutSettings: _trustCheckoutSettings,
               ...rest
-            }) => rest)(mutation.workspaceSettings);
+            }) => rest)(patch);
       // Moving the folder keeps threads in place, confirms a different repository or
       // planning root, and relocates sessions; a plain update would skip all of that.
       // The same folder is a no-op and stays allowed for older clients that send it, so
@@ -182,7 +188,10 @@ export const projectMutationOperation = Effect.fn("projectMutationOperation")(fu
         });
       // A judged caller cannot point a trusted project at a clone, or at a
       // folder inside an untrusted project; only a person can trust those.
-      if (judgedCaller && (yield* judgedFolderUntrusted(projects, mutation.workspaceRoot))) {
+      if (
+        judgedCaller &&
+        (yield* judgedFolderUntrusted(projects.folderOwnerUntrusted)(mutation.workspaceRoot))
+      ) {
         const current = yield* projects.getById(mutation.projectId);
         if (Option.isNone(current) || checkoutSettingsTrusted(current.value))
           return yield* new ProjectFolderChangeError({
@@ -196,6 +205,8 @@ export const projectMutationOperation = Effect.fn("projectMutationOperation")(fu
         commandId: mutation.commandId,
         projectId: mutation.projectId,
         workspaceRoot: mutation.workspaceRoot,
+        // Nobody chose for the new folder: it turns untrusted if it becomes a clone.
+        ...(judgedCaller ? { checkoutTrustUndecided: true } : {}),
         ...(mutation.confirmDifferentRepository === undefined
           ? {}
           : { confirmDifferentRepository: mutation.confirmDifferentRepository }),

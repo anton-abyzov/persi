@@ -673,6 +673,7 @@ const make = Effect.gen(function* () {
             warnings,
             destinationEnvironmentId: input.destinationEnvironmentId,
             secretPatterns: current.workspaceSettings?.secretFiles,
+            untrustedCheckout: !checkoutSettingsTrusted(current),
             ...(input.lanPurpose === undefined ? {} : { lanPurpose: input.lanPurpose }),
             ...(device === undefined ? {} : { device }),
           }),

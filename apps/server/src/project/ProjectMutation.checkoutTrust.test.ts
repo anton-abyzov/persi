@@ -195,3 +195,21 @@ it.effect("a judged caller with no owner check counts the folder untrusted", () 
     assert.isTrue(calls[0]?.untrustedCheckout);
   }),
 );
+
+it.effect(
+  "a judged caller's folder move leaves the project undecided, and the person's does not",
+  () =>
+    Effect.gen(function* () {
+      // A later `git clone` into the new folder then turns it untrusted.
+      for (const session of ["temporary-session", undefined] as const) {
+        const judged = recording(project());
+        yield* projectMutationOperation(judged.projects, move(plain), session, true);
+        assert.isTrue(judged.calls[0]?.checkoutTrustUndecided);
+      }
+      // The person's own move is not marked; nor is a project the person decided
+      // (the command keeps an explicit choice, see checkoutTrust.undecided.test.ts).
+      const person = recording(project());
+      yield* projectMutationOperation(person.projects, move(plain));
+      assert.isFalse("checkoutTrustUndecided" in (person.calls[0] ?? {}));
+    }),
+);

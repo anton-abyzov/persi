@@ -105,4 +105,22 @@ describe("checkoutTrustUndecided", () => {
       true,
     );
   });
+
+  it("is set by a judged caller's folder move unless the person chose", () => {
+    const moved = (settings: Partial<ProjectWorkspaceSettings>) =>
+      settingsOf(
+        {
+          type: "project.meta.update",
+          commandId: CommandId.make("move-undecided"),
+          projectId,
+          workspaceRoot: "/tmp/elsewhere",
+          checkoutTrustUndecided: true,
+        } as ProjectCommand,
+        row(settings),
+      );
+    assert.propertyVal(moved({}), "checkoutTrustUndecided", true);
+    // An explicit choice either way stays decided: the move writes no settings.
+    for (const trustCheckoutSettings of [true, false])
+      assert.isUndefined(moved({ trustCheckoutSettings })?.checkoutTrustUndecided);
+  });
 });

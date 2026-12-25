@@ -19,9 +19,9 @@ import { traceLocalHandlerWork } from "../cloud/traceRelayRequest.ts";
 import * as ServerRuntimeStartup from "../serverRuntimeStartup.ts";
 import { ProjectFolderService } from "./ProjectFolderChange.ts";
 import * as ProjectService from "./ProjectService.ts";
-import { projectMutationOperation, touchesPersonOnlySettings } from "./ProjectMutation.ts";
+import { projectMutationAs } from "./ProjectSessionCalls.ts";
 import { folderOwnerUntrustedHere } from "../orchestration-v2/checkoutTrustForCwd.ts";
-import { sessionJudgesClones, temporarySessionIdFor } from "./TemporaryProjects.ts";
+import { temporarySessionIdFor } from "./TemporaryProjects.ts";
 
 export const failProjectMutation = Effect.fn("environment.projects.failMutation")(function* (
   cause:
@@ -104,20 +104,17 @@ export const layer = HttpApiBuilder.group(
         Effect.fn("environment.projects.mutate")(function* (args) {
           yield* annotateEnvironmentRequest(args.endpoint.name);
           const session = yield* requireEnvironmentScope(AuthOrchestrationOperateScope);
-          const temporarySessionId = touchesPersonOnlySettings(args.payload)
-            ? yield* temporarySessionIdFor(session.sessionId)
-            : undefined;
-          const operation = projectMutationOperation(
+          // The CLI (`project add`, `workspace apply`) and agents are judged; the app is not.
+          const operation = yield* projectMutationAs(
             {
               ...projects,
               changeFolder: folders.change,
               detachFolder: folders.detach,
               folderOwnerUntrusted,
             },
+            session,
             args.payload,
-            temporarySessionId,
-            // The CLI (`project add`, `workspace apply`) and agents are judged; the app is not.
-            temporarySessionId !== undefined || sessionJudgesClones(session),
+            temporarySessionIdFor,
           );
           return yield* startup
             .enqueueCommand(operation)

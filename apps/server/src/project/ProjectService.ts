@@ -166,6 +166,8 @@ export interface ProjectUpdateInput extends Omit<ProjectUpdatePayload, "workspac
    * unchanged. Ignored when the update also changes the approved folders.
    */
   readonly threadsStayingInPlace?: ReadonlyMap<string, string | null>;
+  /** Internal: a judged caller moved the folder; marks it undecided unless the person chose. */
+  readonly checkoutTrustUndecided?: boolean;
   readonly commandId: CommandId;
   readonly projectId: ProjectId;
 }
@@ -1021,6 +1023,7 @@ export const make = Effect.gen(function* () {
           ? {}
           : { firstFeatureGuideMark: input.firstFeatureGuideMark }),
         ...(input.assistantReach === undefined ? {} : { assistantReach: input.assistantReach }),
+        ...(input.checkoutTrustUndecided === true ? { checkoutTrustUndecided: true } : {}),
         ...(input.title === undefined ? {} : { title: input.title }),
         ...(workspaceRoot === previousRoot ? {} : { workspaceRoot }),
         ...(input.defaultModelSelection === undefined
