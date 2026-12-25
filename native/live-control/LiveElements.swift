@@ -395,6 +395,15 @@ enum LiveElements {
     return window
   }
 
+  /// Whether text can go in as one Accessibility write. A page's field with suggestions answers that
+  /// it took the text and shows nothing, because the page listens for keys: it gets keys.
+  static func takesInsert(_ element: AXUIElement, role: String, _ ax: AgentAX) -> Bool {
+    guard ax.settable(element, kAXSelectedTextAttribute) else { return false }
+    guard role == kAXComboBoxRole as String else { return true }
+    guard let pid = AgentAX.pid(element), let app = NSRunningApplication(processIdentifier: pid) else { return false }
+    return !AgentWebAccess.hostsWeb(app)
+  }
+
   /// A field with a list of suggestions on a page: the browser names the marked suggestion as the
   /// focus, while every key goes to the field. The field says which list is its own (`AXOwns`), so
   /// it is that field and no other near it. Nil leaves the focus as it was read.

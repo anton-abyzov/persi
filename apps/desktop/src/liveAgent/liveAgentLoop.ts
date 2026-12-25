@@ -219,6 +219,7 @@ import {
   CONFIRM_NOTE_AGAIN,
   CONFIRM_NOTE_UNCHECKED,
   keyFlow,
+  NOT_A_FIELD,
   onSheet,
   mergeRisk,
   scoreCounts,
@@ -875,7 +876,7 @@ interface Task {
   audioEndAt: number | null;
   /** An effect was uncertain: no more input runs for this request, only looking and speaking. */
   inputClosed: boolean;
-  /** t106: a step refused as stale was read again and tried once; a second stale one is not. */
+  /** t106: a step refused as stale was read again and tried once since the last proven step. */
   staleRetried: boolean;
   /** t98: the ways (`scrollWay`: axis and sign) a scroll of this request was seen to move. */
   scrolled: number[];
@@ -985,6 +986,8 @@ interface Turn {
   readonly preview: string[];
   lostFrames: boolean;
   atTarget?: boolean;
+  /** The last change was in the part of the picture the step was aimed at. */
+  inRegion?: boolean;
   clickedTarget?: boolean | undefined;
   /** When the screen state this turn rests on was last read, on the desktop clock. */
   checkedAt: number;
@@ -1726,6 +1729,17 @@ interface Deed {
   /** For the planner: the step in words, by the name it had then. */
   readonly words: string;
 }
+
+const NO_DEED: Deed = {
+  app: "",
+  window: null,
+  kind: "other",
+  what: null,
+  at: null,
+  field: null,
+  alone: false,
+  words: "",
+};
 
 /** A step with an open question, and what a later look needs to settle it. */
 interface OpenStep {
@@ -5413,7 +5427,7 @@ export class LiveAgentLoop {
         .catch(() => null);
       if (this.#stale(gen) || task.finished || !reply || "error" in reply) return false;
       if (reply.lost || !reply.changed || reply.t <= after) return false;
-      if (reply.atTarget === true) break;
+      if (reply.atTarget === true || (reply.by === "region" && open.aim.region)) break;
       if (changes >= MAX_LATE_CHANGES) return false;
       after = reply.t;
     }
@@ -5437,6 +5451,8 @@ export class LiveAgentLoop {
   ): void {
     task.proven.push(command.verb);
     task.progressAt = this.#deps.now();
+    // The next stale step gets its own second look: menus on a page close while the next click comes.
+    task.staleRetried = false;
     this.#stamp(task, "verified");
     if (turn.obs.op === "facts") return; // No planner progress key for a standalone local launch.
     if (flow === "start") task.moving = turn.obs.window?.id ?? null;
@@ -5488,8 +5504,10 @@ export class LiveAgentLoop {
   /**
    * The planner calls the request done while some steps stayed unconfirmed. Then it gets a new
    * picture and their names, and must say what on it proves the request. That answer settles only
-   * steps the person was not asked about, and only when nothing else ran since. A bare `done`, a
-   * refused, failed or uncertain step, and anything approved stay a doubt (H10).
+   * the steps it was asked about, never one the person approved. It may first do what is missing:
+   * the answer is still read from a picture newer than every step, and a step that left a new
+   * doubt is asked about first. A bare `done`, a refused, failed or uncertain step, and anything
+   * approved stay a doubt (H10).
    */
   #checkDone(task: Task, turn: Turn, checking: readonly number[] | null): boolean {
     if (!turn.planned || turn.summary.trim() === "") return false;
@@ -5809,7 +5827,6 @@ export class LiveAgentLoop {
     task.turnOutcomes = [];
     task.front = frontKey(obs);
     const checking = task.checking;
-    task.checking = null;
     const turn = this.#newTurn(obs);
     turn.open =
       grant.provider === "codex-plan" &&
@@ -6244,6 +6261,7 @@ export class LiveAgentLoop {
     turn.atTarget =
       reply.atTarget === true &&
       (reply.by !== "element" || (aim.obs !== undefined && aim.element !== undefined));
+    turn.inRegion = reply.changed && reply.by === "region" && aim.region !== undefined;
     return !turn.lostFrames && reply.changed && reply.t > after ? reply.t : null;
   }
 
@@ -6283,15 +6301,16 @@ export class LiveAgentLoop {
     if (!this.#can("waitTarget")) return {};
     const window = obs.window?.frame;
     if ((flow === "start" || flow === "end") && window) {
-      // Blender lists the keys of a running move in the strip along the bottom of its window.
+      // Blender lists the keys of a running move in the strip along the bottom of its window. The
+      // list is long; what the strip says at rest never reaches the middle.
       const y = Math.max(0, Math.min(Math.round(window.y + window.h) - 24, obs.frame.height - 1));
-      const x = Math.max(0, Math.min(Math.round(window.x), obs.frame.width - 1));
+      const x = Math.max(0, Math.min(Math.round(window.x + window.w * 0.35), obs.frame.width - 1));
       return {
         obs: obs.obs,
         region: {
           x,
           y,
-          w: Math.max(1, Math.min(Math.round(window.w), obs.frame.width - x)),
+          w: Math.max(1, Math.min(Math.round(window.w * 0.45), obs.frame.width - x)),
           h: Math.max(1, Math.min(24, obs.frame.height - y)),
         },
       };
@@ -6341,6 +6360,7 @@ export class LiveAgentLoop {
     turn.lastT = dispatch;
     turn.lostFrames = false;
     turn.atTarget = false;
+    turn.inRegion = false;
     const deed = task.deed;
     if (command.verb === "click") task.cell = { x: command.x, y: command.y, moves: 0 };
     else if (flow === "cell")
@@ -6428,7 +6448,8 @@ export class LiveAgentLoop {
       command.verb === "move" ? null : await this.#settle(task, turn, gen, CHANGE_WAIT_MS, aim);
     // The step before may still be drawing. For a move in Blender only its own strip counts, so
     // the wait goes on from that picture while the time lasts.
-    while ((flow === "start" || flow === "end") && at !== null && !turn.atTarget) {
+    const strip = flow === "start" || flow === "end";
+    while (strip && at !== null && !turn.inRegion) {
       const left = Math.round(postedAt + CHANGE_WAIT_MS - this.#deps.now());
       if (left <= 0 || this.#stale(gen) || task.finished) break;
       at = await this.#settle(task, turn, gen, left, aim, at);
@@ -6438,7 +6459,7 @@ export class LiveAgentLoop {
     const typing = command.verb === "type" || command.verb === "typeElement";
     // A key that moves between cells, or starts or ends a move, counts only where that shows.
     const placed = typing || flow !== null;
-    if (placed && !turn.atTarget) at = null;
+    if (placed && !(strip ? turn.inRegion : turn.atTarget)) at = null;
     if (launched || command.verb === "move" || (turn.lostFrames && !placed)) {
       let look = await this.#peek(task, gen);
       // t93: a cold launch shows a change (the old app stepping back) before the new app is in
@@ -6801,7 +6822,17 @@ export class LiveAgentLoop {
       this.#history(task, line, line.kind === "reject" ? "rejected" : "refused", admission.reason);
       if (line.kind === "reject") {
         turn.rejected = true;
-        task.steps.push("refused");
+        // Nothing ran, and the planner writes it anew: open like a step whose target moved.
+        const index = task.steps.push("missed") - 1;
+        task.open.set(index, {
+          deed: { ...NO_DEED, words: "a step that could not be read" },
+          turn,
+          command: null,
+          after: 0,
+          aim: {},
+          flow: null,
+          asked: false,
+        });
         this.#feedback(task, `A line was rejected: ${ONE_LINE(admission.reason, 200)}.`);
       }
       return;
@@ -7558,7 +7589,7 @@ export class LiveAgentLoop {
   }
 
   /**
-   * t106: a press, focus or click the helper refused as stale posted nothing. Once per request
+   * t106: a press, focus or click the helper refused as stale posted nothing. Once per proven step
    * the screen is read again and, when the same app and window show exactly one control of the
    * same role and name on both looks, the same step runs on that look through the whole path again: the
    * rules, any pill, the flight and the helper's own checks. True when the retry ran, whatever it
@@ -8227,7 +8258,8 @@ export class LiveAgentLoop {
             ? " This app draws its own controls: type never works here. Use its menus with clicks, and press for single keys and digits."
             : ""
         }`,
-        "refused",
+        // Text with nowhere to go breaks no rule and typed nothing: another way may do it.
+        assessment.reason === NOT_A_FIELD ? "missed" : "refused",
       );
       return;
     }

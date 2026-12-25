@@ -1588,7 +1588,7 @@ final class LiveInput {
         command, role: reading.role, subrole: ax.string(element.element, kAXSubroleAttribute),
         canPress: actions?.contains(kAXPressAction) == true,
         canFocus: ax.settable(element.element, kAXFocusedAttribute),
-        canInsert: ax.settable(element.element, kAXSelectedTextAttribute))
+        canInsert: LiveElements.takesInsert(element.element, role: reading.role, ax))
       guard let raw = choice.delivery, let delivery = Delivery(rawValue: raw) else {
         return ("refused", choice.refusal ?? "bad_request")
       }
@@ -1721,7 +1721,7 @@ final class LiveInput {
                          approved: approved, ax)
       if let refusal = gate.refusal { return refusal }
       guard let focused = gate.element, let current = gate.facts else { return ("stale_target", nil) }
-      let insert = ax.settable(focused, kAXSelectedTextAttribute)
+      let insert = LiveElements.takesInsert(focused, role: current.role, ax)
       if let reason = AgentRules.typedText(text, events: !insert) { return ("refused", reason) }
       if simulate { return ("done", insert ? "would_ax_insert" : "would_events") }
       if insert {

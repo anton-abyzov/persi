@@ -12372,6 +12372,70 @@ describe("opening by name and the progress rule (t80)", () => {
       expect(r.says()).toEqual(["The results are listed."]);
     });
 
+    it("ends well when the look led to one more step that was seen to work", async () => {
+      let presses = 0;
+      const run = async (last: string) => {
+        presses = 0;
+        const r = openRig({
+          grants: planGrants,
+          answers: {
+            observe: form,
+            // Only the first press shows nothing; the one after the look is seen.
+            waitChange: () =>
+              ++presses === 1 ? { changed: false, t: 30 } : { changed: true, t: 60 },
+          },
+          turns: [
+            stream("press #2\n"),
+            stream('done "Searched."\n'),
+            stream("press #1\n"),
+            stream(last),
+          ],
+        });
+        r.typed("search this page");
+        await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+        return r;
+      };
+      const proven = await run('done "The results are listed."\n');
+      expect(proven.rows[0]).toMatchObject({ outcome: "done" });
+      expect(proven.says()).toEqual(["The results are listed."]);
+      // Without saying what is seen, it stays a doubt.
+      expect((await run("done\n")).rows[0]).toMatchObject({ outcome: "unverified" });
+    });
+
+    it("never calls blocked work done: the reason is spoken and the request stays open", async () => {
+      const r = openRig({
+        grants: planGrants,
+        answers: { observe: form, waitChange: () => ({ changed: true, t: 30 }) },
+        turns: [stream("press #2\n"), stream('say "An unsaved project is in the way."\n')],
+      });
+      r.typed("search this page");
+      await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+      expect(r.rows[0]).toMatchObject({ outcome: "asked" });
+      expect(r.says()).toEqual(["An unsaved project is in the way."]);
+    });
+
+    it("ends well after a line it could not read, once the picture shows the work done", async () => {
+      const turns = (last: string) => [
+        stream('press #2\ntype "Ite\n'),
+        stream('done "Searched."\n'),
+        stream(last),
+      ];
+      for (const [last, outcome] of [
+        ['done "The results are listed."\n', "done"],
+        ["done\n", "unverified"],
+      ] as const) {
+        const r = openRig({
+          grants: planGrants,
+          answers: { observe: form, waitChange: () => ({ changed: true, t: 30 }) },
+          turns: turns(last),
+        });
+        r.typed("search this page");
+        await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+        expect(r.turnRequests[2]?.feedback).toContain("a step that could not be read");
+        expect(r.rows[0]).toMatchObject({ outcome });
+      }
+    });
+
     it("lets no answer of the planner settle a step that was approved or refused", async () => {
       const r = openRig({
         grants: planGrants,
@@ -12505,7 +12569,7 @@ describe("opening by name and the progress rule (t80)", () => {
               const { after } = body as { after: number };
               // The step before is still drawing: the first change is elsewhere.
               if (after < 25) return { changed: true, t: 25 };
-              return starts ? { changed: true, atTarget: true, t: 30 } : { changed: false, t: 30 };
+              return starts ? { changed: true, by: "region", t: 30 } : { changed: false, t: 30 };
             },
             confirm: () => ({ answer: "cancel" }),
           },
@@ -12517,7 +12581,7 @@ describe("opening by name and the progress rule (t80)", () => {
         await vi.waitFor(() => expect(r.rows).toHaveLength(1));
         expect(r.acts()).toHaveLength(acts);
         expect(r.count("confirm")).toBe(cards);
-        expect(regions[0]).toEqual({ x: 0, y: 756, w: 1280, h: 24 });
+        expect(regions[0]).toEqual({ x: 448, y: 756, w: 576, h: 24 });
         expect(r.rows[0]?.outcome).toBe(outcome);
       },
     );

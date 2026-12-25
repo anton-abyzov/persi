@@ -83,6 +83,12 @@ describe("the planner text for gestures", () => {
     expect([...order].sort((a, b) => a - b)).toEqual(order);
   });
 
+  it("never asks for done on work that is not done", () => {
+    const text = systemText();
+    expect(text).toContain("never write done for work that is not done");
+    expect(text).not.toMatch(/say why in one say line and write done/);
+  });
+
   it("allows one-turn done for simple shapes/handwrite and optional check for complex drawings", () => {
     expect(text).toContain(
       "For a complex drawing, omit done after draw to check the next screenshot and correct a clearly wrong part once; for a simple shape or handwrite, write done.",

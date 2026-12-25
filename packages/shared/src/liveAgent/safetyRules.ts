@@ -72,6 +72,9 @@ import { strokesBox } from "./strokes.ts";
 
 export type Verdict = "allow" | "confirm" | "deny" | "hold";
 
+/** Typing was asked for while the keyboard is on something that takes no text. */
+export const NOT_A_FIELD = "focus is not on a text field";
+
 export interface SafetyTarget {
   readonly role: string;
   readonly name: string;
@@ -2313,9 +2316,8 @@ export function assessCommand(
   )
     return deny("another control is where the field would be clicked");
   if (command.verb === "type") {
-    if (ctx.focused && !ctx.focused.isTextField) return deny("focus is not on a text field");
-    if (!ctx.focused && ctx.target && !isEditableTarget(ctx.target))
-      return deny("focus is not on a text field");
+    if (ctx.focused && !ctx.focused.isTextField) return deny(NOT_A_FIELD);
+    if (!ctx.focused && ctx.target && !isEditableTarget(ctx.target)) return deny(NOT_A_FIELD);
   }
   if (command.verb === "type" || command.verb === "typeElement") {
     const shell =
