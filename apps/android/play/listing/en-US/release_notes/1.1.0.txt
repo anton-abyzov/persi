@@ -6,4 +6,4 @@ Persi 1.1 for Android.
 - Search threads by meaning.
 - Drafts stay where you typed them.
 - Concise activity in each thread.
-- The keyboard opens on a tap to type or New chat in an empty chat on a phone. With nothing to send, the mic replaces Send, or Stop during a reply.
+- Tap to type, or start an empty chat on a phone. With no draft, you'll see the mic or, during a reply, Stop.
