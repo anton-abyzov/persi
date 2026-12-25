@@ -680,6 +680,8 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
             Stream.filter((snapshot) => snapshot.usageLimits !== undefined),
           ),
         );
+        // A snapshot publishes when it differs from the last, check time included.
+        yield* TestClock.adjust("1 second");
         yield* after.provider.restoreSavedUsage;
         const shown = (yield* published)[0]!;
         expect(shown.usageLimits).toEqual(reading);
