@@ -16,6 +16,8 @@ import android.speech.SpeechRecognizer
 import androidx.core.content.ContextCompat
 import com.specwithcode.sync.VoiceListenException
 import com.specwithcode.sync.VoiceListener
+import com.specwithcode.sync.RecognizerHints
+import com.specwithcode.sync.RecognizerKind
 import com.specwithcode.sync.VoicePhrase
 import com.specwithcode.sync.VoiceRecognizerError
 import com.specwithcode.sync.VoiceRecognizerOutcome
@@ -26,9 +28,11 @@ import kotlin.coroutines.resumeWithException
 
 /**
  * Hears one Talk phrase with Android's recognizer: on the phone when it has an on-device
- * recognizer (Android 12 and newer), partial results, the product's and the person's words as
- * biasing strings (Android 13 and newer). The phrase ends on [VoicePhrase]'s own timers, as on
- * the iPhone; the recognizer is stopped then and its last words are taken. Main thread only.
+ * recognizer (Android 12 and newer), partial results, and biasing strings (Android 13 and newer)
+ * as [RecognizerHints] allows them: the product's and the person's words for the on-device
+ * recognizer, the product's words only for the system service, also on the retry with it when
+ * the on-device recognizer lacks the language. The phrase ends on [VoicePhrase]'s own timers, as
+ * on the iPhone; the recognizer is stopped then and its last words are taken. Main thread only.
  *
  * With [capture] set and saying so at the start of a phrase (Transcribe with ElevenLabs on,
  * Android 13 and newer), the app opens the microphone itself and feeds the recognizer through a
@@ -48,6 +52,24 @@ class AndroidVoiceListener(private val context: Context, private val capture: Sc
     /** Whether a recognizer is available; replaced in tests on a phone without one. */
     internal var recognitionAvailable: () -> Boolean = { SpeechRecognizer.isRecognitionAvailable(context) }
 
+    /** Whether the phone has an on-device recognizer; replaced in tests to choose the recognizer kind. */
+    internal var onDeviceAvailable: () -> Boolean = {
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && SpeechRecognizer.isOnDeviceRecognitionAvailable(context)
+    }
+
+    /** Makes the recognizer, on the phone or the system service; replaced in tests on a phone without an on-device one. */
+    internal var createRecognizer: (onDevice: Boolean) -> SpeechRecognizer = { onDevice ->
+        if (onDevice && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
+        } else {
+            SpeechRecognizer.createSpeechRecognizer(context)
+        }
+    }
+
+    /** The open recognizer's listener, for tests that play its errors. */
+    internal var recognitionListener: RecognitionListener? = null
+        private set
+
     /** Counts [cancel]s, so a phrase still waiting for a memo's recorder sees one that came meanwhile. */
     private var cancels = 0L
 
@@ -58,7 +80,7 @@ class AndroidVoiceListener(private val context: Context, private val capture: Sc
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             throw VoiceListenException(VoiceListenException.Reason.NotAllowed)
         }
-        onDevice = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && SpeechRecognizer.isOnDeviceRecognitionAvailable(context)
+        onDevice = onDeviceAvailable()
         if (!onDevice && !recognitionAvailable()) {
             throw VoiceListenException(VoiceListenException.Reason.Unavailable)
         }
@@ -103,12 +125,10 @@ class AndroidVoiceListener(private val context: Context, private val capture: Sc
     private fun open(locale: String, hints: List<String>) {
         recognizer?.destroy()
         recognizer = null
-        val created = if (onDevice && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
-        } else {
-            SpeechRecognizer.createSpeechRecognizer(context)
-        }
-        created.setRecognitionListener(Listener(locale, hints))
+        val created = createRecognizer(onDevice)
+        val listener = Listener(locale, hints)
+        created.setRecognitionListener(listener)
+        recognitionListener = listener
         recognizer = created
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
@@ -117,7 +137,10 @@ class AndroidVoiceListener(private val context: Context, private val capture: Sc
             .putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, context.packageName)
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE, locale)
         if (Build.VERSION.SDK_INT >= 33) {
-            intent.putStringArrayListExtra(RecognizerIntent.EXTRA_BIASING_STRINGS, ArrayList(hints))
+            // The person's titles only for a recognizer on this phone; the system service, which
+            // may use the network, hears the product's words only.
+            val allowed = RecognizerHints.forRecognizer(RecognizerKind.android(onDevice), hints)
+            intent.putStringArrayListExtra(RecognizerIntent.EXTRA_BIASING_STRINGS, ArrayList(allowed))
             intent.putExtra(RecognizerIntent.EXTRA_ENABLE_FORMATTING, RecognizerIntent.FORMATTING_OPTIMIZE_QUALITY)
             feedFromMicrophone(intent)
         }
@@ -186,6 +209,7 @@ class AndroidVoiceListener(private val context: Context, private val capture: Sc
             it.destroy()
         }
         recognizer = null
+        recognitionListener = null
     }
 
     private inner class Listener(private val locale: String, private val hints: List<String>) : RecognitionListener {
