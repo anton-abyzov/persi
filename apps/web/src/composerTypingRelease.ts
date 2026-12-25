@@ -152,9 +152,11 @@ if (typeof window !== "undefined") {
   );
   // beforeunload is where the drafts are written to storage as the window closes; this
   // module loads before the draft store, so its listener runs before that write. A
-  // window that loses focus saves its drafts too.
+  // window that loses focus saves its drafts too. A click that code or an assistive
+  // tool makes arrives with no pointerdown before it.
   for (const type of [
     "pointerdown",
+    "click",
     "focusout",
     "blur",
     "paste",
