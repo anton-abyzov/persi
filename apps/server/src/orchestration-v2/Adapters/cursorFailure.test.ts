@@ -1,5 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
 import {
+  ORCHESTRATION_V2_SANDBOX_UNSUPPORTED_FAILURE_CODE,
   ProviderInstanceId,
   ProviderSetupError,
   ProviderThreadId,
@@ -13,7 +14,9 @@ import { ProviderAdapterTurnStartError } from "../ProviderAdapter.ts";
 import { makeProviderFailure } from "../ProviderFailure.ts";
 import { CURSOR_PROVIDER, CursorAgentSdkRunnerError } from "./CursorAgentSdk.ts";
 import {
+  CURSOR_SANDBOX_UNSUPPORTED_DETAIL,
   CURSOR_TURN_START_USAGE_LIMIT_DETAIL,
+  CursorSandboxUnsupportedError,
   cursorFailureClass,
   cursorRunErrorFailure,
   cursorThrownFailure,
@@ -189,5 +192,25 @@ describe("cursorFailure", () => {
     assert.strictEqual(cursorTurnStartCause(badKey, { instanceId, model: "auto" }), badKey);
     const other = new Error("boom");
     assert.strictEqual(cursorTurnStartCause(other, { instanceId, model: "auto" }), other);
+  });
+
+  it("gives a turn that cannot be sandboxed a stable code and plain text", () => {
+    // The SDK's text, with a code of its own that must not replace ours.
+    const sdkError = new ConfigurationError(
+      "Local SDK sandboxing was requested, but sandboxing is not supported in this environment",
+      { code: "SANDBOX_UNSUPPORTED" },
+    );
+    const wrapped = new CursorAgentSdkRunnerError({ method: "agent.create", cause: sdkError });
+    for (const cause of [sdkError, wrapped]) {
+      const mapped = cursorTurnStartCause(cause, { instanceId, model: "claude-fable-5-2" });
+      assert.instanceOf(mapped, CursorSandboxUnsupportedError);
+      const failure = makeProviderFailure({
+        cause: turnStartError(mapped),
+        class: "provider_error",
+      });
+      assert.equal(failure.class, "provider_error");
+      assert.equal(failure.code, ORCHESTRATION_V2_SANDBOX_UNSUPPORTED_FAILURE_CODE);
+    }
+    assert.equal(new CursorSandboxUnsupportedError().message, CURSOR_SANDBOX_UNSUPPORTED_DETAIL);
   });
 });

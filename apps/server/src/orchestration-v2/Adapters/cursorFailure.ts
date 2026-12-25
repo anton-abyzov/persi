@@ -1,5 +1,6 @@
 import type { CursorSdkError, RunError } from "@cursor/sdk";
 import {
+  ORCHESTRATION_V2_SANDBOX_UNSUPPORTED_FAILURE_CODE,
   ProviderSetupError,
   type OrchestrationV2ProviderFailure,
   type OrchestrationV2ProviderFailureClass,
@@ -165,6 +166,34 @@ function isCursorModelConfigurationError(value: unknown): boolean {
 }
 
 /**
+ * The SDK throws this when `sandboxOptions.enabled` is set and local sandboxing
+ * is unavailable. That happens on hosts that cannot launch `cursorsandbox`, and
+ * also after an unsandboxed run caches "unsupported" for the process.
+ */
+export function cursorSandboxUnsupported(cause: unknown): boolean {
+  return findInCauseChain(cause, isSandboxUnsupportedError) !== undefined;
+}
+
+const isSandboxUnsupportedError = (value: unknown): value is Error =>
+  value instanceof Error && value.message.includes("sandboxing is not supported");
+
+export const CURSOR_SANDBOX_UNSUPPORTED_DETAIL =
+  "Cursor cannot sandbox commands on this machine, so it cannot run a turn that asks before running them. Use Full access for this thread, or switch to another provider.";
+
+/**
+ * A turn that asked for the sandbox on a machine without one. It carries a
+ * stable code and no `cause`, so the failure keeps this code and this text
+ * whatever the SDK error underneath says.
+ */
+export class CursorSandboxUnsupportedError extends Error {
+  readonly code = ORCHESTRATION_V2_SANDBOX_UNSUPPORTED_FAILURE_CODE;
+  constructor() {
+    super(CURSOR_SANDBOX_UNSUPPORTED_DETAIL);
+    this.name = "CursorSandboxUnsupportedError";
+  }
+}
+
+/**
  * Turn-start failures retrying cannot fix get Studio's own setup text: a
  * plan-gated or retired model names the model, and a usage stop stays typed
  * as a usage limit with Cursor's own text. Anything else passes through.
@@ -173,6 +202,7 @@ export function cursorTurnStartCause(
   cause: unknown,
   input: { readonly instanceId: ProviderInstanceId; readonly model: string },
 ): unknown {
+  if (cursorSandboxUnsupported(cause)) return new CursorSandboxUnsupportedError();
   const sdkError = cursorSdkErrorInCause(cause);
   if (isCursorModelConfigurationError(sdkError)) {
     return new ProviderSetupError({

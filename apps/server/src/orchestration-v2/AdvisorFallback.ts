@@ -1,5 +1,5 @@
 import { latestRootProviderFailure } from "@specweave-studio/shared/orchestrationV2ThreadError";
-import { isAdvisorGatewayFailure } from "./AdvisorGateway.ts";
+import { isAdvisorSandboxFailure, isAdvisorSourceFailure } from "./AdvisorGateway.ts";
 import type {
   OrchestrationV2AppThread,
   OrchestrationV2Run,
@@ -30,6 +30,12 @@ export const ProviderFallbackEnv = Context.Reference<Readonly<Record<string, str
   "@specweave-studio/server/orchestration-v2/ProviderFallbackWorker/Env",
   { defaultValue: () => process.env },
 );
+
+/**
+ * How long consults keep off a provider that could not sandbox. The hold lives
+ * in memory, so a restart, which is when sandboxing can change, clears it.
+ */
+export const ADVISOR_SANDBOX_HOLD_MS = 24 * 60 * 60_000;
 
 // Advisor children can be archived before the active-thread sweep sees them.
 // Keep their refusals separately: the sweep replaces its own snapshot each time.
@@ -92,6 +98,16 @@ export const makeAdvisorFallback = Effect.gen(function* () {
           ...(grokAccounts.has(run.providerInstanceId) ? { account: run.providerInstanceId } : {}),
         });
       }
+      // No consult can start on a provider that cannot sandbox here, whatever
+      // the model. Keep later consults off it instead of failing each one first.
+      if (isAdvisorSandboxFailure(failure)) {
+        const limits = yield* AdvisorLimits;
+        const key = fallbackSelectionKey(run.modelSelection);
+        limits.set(key, {
+          until: Math.max(nowMs + ADVISOR_SANDBOX_HOLD_MS, limits.get(key)?.until ?? 0),
+          account: run.providerInstanceId,
+        });
+      }
       const row = yield* projects.getShell(parent.projectId);
       if (Option.isNone(row)) return null;
       const project = row.value;
@@ -114,7 +130,7 @@ export const makeAdvisorFallback = Effect.gen(function* () {
         // A broken gateway rules out this account for the consult only.
         if (
           grokAccounts.has(attempt.providerInstanceId) ||
-          isAdvisorGatewayFailure(latestRootProviderFailure(attempt, errors))
+          isAdvisorSourceFailure(latestRootProviderFailure(attempt, errors))
         )
           holds.limitedInstanceIds.add(attempt.providerInstanceId);
       }

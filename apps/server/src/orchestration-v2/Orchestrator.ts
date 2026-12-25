@@ -24,7 +24,7 @@ import {
 } from "./DeferredThreadResolution.ts";
 import { runtimeModeSessionsToDetach } from "./RuntimeModeSessions.ts";
 import { makeAdvisorFallback } from "./AdvisorFallback.ts";
-import { isAdvisorGatewayFailure } from "./AdvisorGateway.ts";
+import { isAdvisorSourceFailure } from "./AdvisorGateway.ts";
 import {
   LIMIT_FALLBACK_MESSAGE_PREFIX,
   PROVIDER_FALLBACK_MESSAGE_PREFIX,
@@ -6317,7 +6317,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             !(
               source.status === "failed" &&
               (limited?.class === "usage_limit" ||
-                (gatewayRetry && isAdvisorGatewayFailure(limited)))
+                (gatewayRetry && isAdvisorSourceFailure(limited)))
             ) &&
             // A person's Continue after a provider, storage or busy-turn
             // failure. Server automation never reopens a failed run this way.
@@ -6349,7 +6349,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           !isLimitRecoveryResume(command) &&
           source.status === "failed" &&
           (limited?.class === "usage_limit" ||
-            (gatewayRetry && isAdvisorGatewayFailure(limited))) &&
+            (gatewayRetry && isAdvisorSourceFailure(limited))) &&
           (yield* providerSessions.replacementPending?.(continuesOn) ?? Effect.succeed(false))
         ) {
           return yield* new OrchestratorDispatchError({
@@ -14637,7 +14637,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const failure = latestRootProviderFailure(run, records.turnItems);
       if (
         !failure ||
-        (failure.class !== "usage_limit" && !isAdvisorGatewayFailure(failure)) ||
+        (failure.class !== "usage_limit" && !isAdvisorSourceFailure(failure)) ||
         latestExecutedRun(records.runs)?.id !== run.id
       )
         return;
