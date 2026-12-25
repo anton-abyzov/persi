@@ -1189,13 +1189,15 @@ export function ProjectWorkspaceSurface({
     });
   }, [phone, setOverviewOpen, setSelected, setError, project.workspaceSettings?.kind]);
   // The header's Artifacts button and `?pane=artifacts` (or the old `?pane=designs`) land on the Artifacts tab.
+  // Follows whether a thread is open, not the thread: each of its updates would otherwise make
+  // this again, and keep the lists of the render before in memory.
   const showPaneTab = useCallback(
     (tab: ProjectPaneTab) => {
-      if (selectedThread !== null) setSelected(null);
+      if (threadOpen) setSelected(null);
       setPaneTab(tab);
       setOverviewOpen(true);
     },
-    [selectedThread, setOverviewOpen, setPaneTab, setSelected],
+    [threadOpen, setOverviewOpen, setPaneTab, setSelected],
   );
   useProjectPaneDeepLink(showPaneTab);
   // The header button and a thread chip's "All project artifacts" hide once the tab bar
