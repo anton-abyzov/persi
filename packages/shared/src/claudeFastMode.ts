@@ -98,8 +98,10 @@ export function withoutRowClaudeFast<S extends ModelSelection>(
  * The names of a Claude provider's models that offer Fast mode, for a `model`
  * of that provider that does not: what the options menu names instead of
  * leaving the section out. Undefined when the model offers Fast itself, is not
- * among `models`, or no model offers it (an older CLI, another vendor's models
+ * among `models`, is a custom model (the app cannot say what its vendor
+ * offers), or no listed model offers it (an older CLI, another vendor's models
  * behind the Claude harness), so nothing is claimed that the rows do not show.
+ * Custom and retired rows are never named: the picker may not list them.
  * It reads descriptors and never adds one: nothing here can turn Fast on.
  */
 export function claudeFastElsewhere(
@@ -108,9 +110,15 @@ export function claudeFastElsewhere(
 ): ReadonlyArray<string> | undefined {
   if (!model) return undefined;
   const own = models.find(({ slug, aliases }) => slug === model || aliases?.includes(model));
-  if (!own || claudeFastDescriptor(own.capabilities?.optionDescriptors)) return undefined;
+  if (!own || own.isCustom || claudeFastDescriptor(own.capabilities?.optionDescriptors))
+    return undefined;
   const names = models
-    .filter((entry) => claudeFastDescriptor(entry.capabilities?.optionDescriptors))
+    .filter(
+      (entry) =>
+        !entry.isCustom &&
+        entry.isLegacy !== true &&
+        claudeFastDescriptor(entry.capabilities?.optionDescriptors),
+    )
     .map(({ name }) => name);
   return names.length > 0 ? names : undefined;
 }

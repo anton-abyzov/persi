@@ -80,6 +80,17 @@ describe("a Claude model without Fast", () => {
     expect(claudeFastElsewhere(none, "deepseek-flash")).toBeUndefined();
   });
 
+  it("says nothing about a custom model and never names a custom or retired one", () => {
+    const custom = { ...fastModel("my-gateway", false), isCustom: true };
+    expect(claudeFastElsewhere([...models, custom], "my-gateway")).toBeUndefined();
+    const listed = [
+      fastModel("claude-opus-5-6", false),
+      { ...fastModel("my-fast", true), isCustom: true },
+      { ...fastModel("claude-opus-4-8", true), isLegacy: true },
+    ];
+    expect(claudeFastElsewhere(listed, "claude-opus-5-6")).toBeUndefined();
+  });
+
   it("offers nothing: a saved Fast is still dropped from that model", () => {
     const saved = on("claude-opus-5-6", [fast]);
     expect(claudeFastElsewhere(providers[0]!.models, "claude-opus-5-6")).toEqual(["claude-opus-5-5"]);

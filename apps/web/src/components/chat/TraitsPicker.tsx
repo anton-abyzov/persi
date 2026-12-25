@@ -19,7 +19,6 @@ import {
   isClaudeUltrathinkPrompt,
   normalizeModelSlug,
 } from "@specweave-studio/shared/model";
-import { claudeFastElsewhere } from "@specweave-studio/shared/claudeFastMode";
 import { findEffortDescriptor } from "@specweave-studio/shared/effortLevel";
 import { Fragment, lazy, memo, Suspense, useCallback } from "react";
 import {
@@ -50,7 +49,7 @@ import {
 } from "./EffortGlyph";
 import { useComposerMenuState } from "./useComposerMenuState";
 import { getTraitsSpeedDisplay, TraitsSpeedIcon } from "./TraitsSpeed";
-import { ClaudeFastUnavailableSection } from "./ClaudeFastAvailability";
+import { ClaudeFastUnavailableSection, claudeFastNote } from "./ClaudeFastAvailability";
 import { CodexSpeedAvailability, CodexUnavailableSpeedSection } from "./CodexSpeedAvailability";
 import type { ModelPickerEffort } from "./ModelPickerEffortStrip";
 
@@ -520,8 +519,7 @@ export const TraitsMenuContent = memo(function TraitsMenuContentImpl({
       ? models.find(({ slug }) => slug === model)?.capabilities?.unavailableSpeed
       : undefined;
   // A Claude model without Fast mode says so, and names the models that have it.
-  const claudeFastOfferedOn =
-    provider === "claudeAgent" ? claudeFastElsewhere(models, model) : undefined;
+  const claudeFast = claudeFastNote(provider, models, model);
   const updateDescriptors = (nextDescriptors: ReadonlyArray<ProviderOptionDescriptor>) => {
     updateModelOptions(buildProviderOptionSelectionsFromDescriptors(nextDescriptors));
   };
@@ -763,15 +761,8 @@ export const TraitsMenuContent = memo(function TraitsMenuContentImpl({
           separated={selectDescriptors.length > 0}
         />
       ) : null}
-      {claudeFastOfferedOn ? (
-        <ClaudeFastUnavailableSection
-          modelName={
-            models.find(({ slug, aliases }) => slug === model || aliases?.includes(model ?? ""))
-              ?.name ?? (model as string)
-          }
-          offeredOn={claudeFastOfferedOn}
-          separated={descriptors.length > 0}
-        />
+      {claudeFast ? (
+        <ClaudeFastUnavailableSection {...claudeFast} separated={descriptors.length > 0} />
       ) : null}
       {threadRef ? (
         <Suspense fallback={null}>

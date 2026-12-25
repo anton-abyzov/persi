@@ -1,8 +1,27 @@
+import type { ProviderDriverKind, ServerProviderModel } from "@specweave-studio/contracts";
+import { claudeFastElsewhere } from "@specweave-studio/shared/claudeFastMode";
 import { useTx } from "../../i18n";
 import { MenuGroup, MenuRadioGroup, MenuRadioItem, MenuSeparator } from "../ui/menu";
 
 /** "Claude Opus 5.5" as the menu names it beside other Claude models: "Opus 5.5". */
 const short = (name: string) => name.replace(/^Claude\s+/u, "");
+
+/**
+ * What the options menu says about Fast mode on `model`: its name and the
+ * models that offer Fast, for a Claude model without it. Undefined on every
+ * other provider and wherever {@link claudeFastElsewhere} has nothing to name.
+ */
+export function claudeFastNote(
+  provider: ProviderDriverKind,
+  models: ReadonlyArray<ServerProviderModel>,
+  model: string | null | undefined,
+): { readonly modelName: string; readonly offeredOn: ReadonlyArray<string> } | undefined {
+  if (provider !== "claudeAgent" || !model) return undefined;
+  const offeredOn = claudeFastElsewhere(models, model);
+  if (!offeredOn) return undefined;
+  const own = models.find(({ slug, aliases }) => slug === model || aliases?.includes(model));
+  return { modelName: own?.name ?? model, offeredOn };
+}
 
 /**
  * Fast mode on a Claude model that has none, while other models of the same

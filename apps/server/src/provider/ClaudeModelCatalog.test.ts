@@ -1,5 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
 import { ProviderInstanceId } from "@specweave-studio/contracts";
+import { CLAUDE_FAST_MODE_DESCRIPTION } from "@specweave-studio/shared/claudeFastMode";
 
 import { hasValidClaudeManifestAdapters } from "./ClaudeModelManifest.ts";
 import type { ModelManifestData } from "./ModelManifest.ts";
@@ -13,6 +14,7 @@ import {
   resolveClaudeModelsForVersion,
   resolveClaudeModelSlug,
   scopeClaudeModelCatalog,
+  withClaudeFastModeCost,
 } from "./ClaudeModelCatalog.ts";
 
 /**
@@ -241,5 +243,34 @@ describe("Claude model catalog", () => {
       resolveClaudeModelsForVersion(catalog, "3.2.0").map((model) => model.slug),
       ["claude-synthetic-next", "claude-custom-tuned"],
     );
+  });
+});
+
+describe("Fast mode text on a saved custom model", () => {
+  const saved = (description?: string) =>
+    withClaudeFastModeCost({
+      slug: "claude-custom-tuned",
+      name: "Custom",
+      isCustom: true,
+      capabilities: {
+        optionDescriptors: [
+          {
+            id: "fastMode",
+            label: "Fast Mode",
+            type: "boolean",
+            ...(description ? { description } : {}),
+          },
+        ],
+      },
+    }).capabilities?.optionDescriptors?.[0]?.description;
+
+  it("replaces the texts earlier releases saved and keeps a person's own", () => {
+    for (const old of [
+      undefined,
+      "Up to 2.5x faster at a higher cost per token",
+      "Up to 2.5x faster. Costs more per token and is paid from usage credits, not your plan.",
+    ])
+      assert.strictEqual(saved(old), CLAUDE_FAST_MODE_DESCRIPTION);
+    assert.strictEqual(saved("My gateway bills this flat"), "My gateway bills this flat");
   });
 });
