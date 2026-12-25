@@ -4285,6 +4285,27 @@ const CHAT_MARKDOWN_COMPONENTS = {
 } satisfies Components;
 
 /**
+ * Built outside the component: the React Compiler would keep the incremental
+ * plugin, and the parsed copy of the message in it, after the stream has ended.
+ */
+function messagePlugins(message: {
+  readonly lineBreaks: boolean;
+  readonly extraRemarkPlugins: NonNullable<ReactMarkdownOptions["remarkPlugins"]>;
+  readonly dates: Parameters<typeof remarkDisplayDates>[0] | null;
+  readonly incrementalParsing: boolean;
+}) {
+  const plugins: NonNullable<ReactMarkdownOptions["remarkPlugins"]> = [
+    ...(message.lineBreaks
+      ? CHAT_MARKDOWN_REMARK_PLUGINS_WITH_BREAKS
+      : CHAT_MARKDOWN_REMARK_PLUGINS),
+    ...message.extraRemarkPlugins,
+  ];
+  if (message.dates) plugins.push([remarkDisplayDates, message.dates]);
+  if (message.incrementalParsing) plugins.push(createIncrementalMarkdownPlugin());
+  return plugins;
+}
+
+/**
  * A plugin that gives react-markdown the tree already parsed for `text`, once;
  * later parses run as usual. It stays outside the component: the React Compiler
  * skips a component that uses `this`, and then every render parses again.
@@ -4329,15 +4350,16 @@ function ChatMarkdown({
     props.isStreaming === true &&
     extraRemarkPlugins.length === 0 &&
     /(?:^|\n) {0,3}(?:`{3}|~{3})/.test(text);
-  const pluginsForMessage = useMemo(() => {
-    const plugins: NonNullable<ReactMarkdownOptions["remarkPlugins"]> = [
-      ...(lineBreaks ? CHAT_MARKDOWN_REMARK_PLUGINS_WITH_BREAKS : CHAT_MARKDOWN_REMARK_PLUGINS),
-      ...extraRemarkPlugins,
-    ];
-    if (formatDates) plugins.push([remarkDisplayDates, { timestampFormat }]);
-    if (incrementalParsing) plugins.push(createIncrementalMarkdownPlugin());
-    return plugins;
-  }, [extraRemarkPlugins, formatDates, incrementalParsing, lineBreaks, timestampFormat]);
+  const pluginsForMessage = useMemo(
+    () =>
+      messagePlugins({
+        lineBreaks,
+        extraRemarkPlugins,
+        dates: formatDates ? { timestampFormat } : null,
+        incrementalParsing,
+      }),
+    [extraRemarkPlugins, formatDates, incrementalParsing, lineBreaks, timestampFormat],
+  );
 
   // Give the renderer the parse we used to locate file references, once.
   // Transforms mutate the tree. Let it go after use and let subsequent
