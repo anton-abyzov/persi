@@ -82,9 +82,9 @@ jobs:
           # the gates. Otherwise each gate runs when the merge result changes its inputs.
           set -euo pipefail
           out() { echo "$1=$2" >> "$GITHUB_OUTPUT"; echo "$1=$2"; }
-          full_web='[{"shard":1,"total":6},{"shard":2,"total":6},{"shard":3,"total":6},{"shard":4,"total":6},{"shard":5,"total":6},{"shard":6,"total":6}]'
+          full_web='[{"shard":1,"total":4},{"shard":2,"total":4},{"shard":3,"total":4},{"shard":4,"total":4}]'
           single_web='[{"shard":1,"total":1}]'
-          full_server='[{"job":1,"run":"1,2"},{"job":2,"run":"3,4"},{"job":3,"run":"5,6"},{"job":4,"run":"7,8"},{"job":5,"run":"9,10"},{"job":6,"run":"11,12"},{"job":7,"run":"13,14"},{"job":8,"run":"15,16"},{"job":9,"run":"17,18"}]'
+          full_server='[{"job":1,"run":"1,2"},{"job":2,"run":"3,4"},{"job":3,"run":"5,6"},{"job":4,"run":"7,8"},{"job":5,"run":"9,10"},{"job":6,"run":"11,12"}]'
           if [ "$EVENT" = workflow_dispatch ]; then
             for k in pr code web server first_run google slack fleet native release deps workflows; do out "$k" true; done
             out web_changed_only false
@@ -152,10 +152,12 @@ jobs:
           fi
           out server "$is_server"
           if [ "$is_server" = true ]; then
-            # Always 9 runners, 2 shards each. Ordinary server edits (vitest --changed) reach
+            # Always 6 runners, 2 shards each. Ordinary server edits (vitest --changed) reach
             # most of the suite through the import graph, so the split is the same for them.
-            # 3 runners with 6 shards took 10 to 12 minutes a job (December 25, 2026), and
-            # runner time is free on this public repository.
+            # 3 runners with 6 shards took 10 to 12 minutes a job (December 25, 2026). Runner
+            # time is free on this public repository, but the account runs 20 jobs at once
+            # and most pushes overlap another one: 9 runners with 18 shards finished in 6
+            # minutes alone and queued for up to 4 minutes beside 3 other runs.
             out server_matrix "$full_server"
           else
             out server_matrix '[]'
@@ -442,7 +444,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
-  # The server suite as 18 weighted shards on 9 runners: the files changed since the
+  # The server suite as 12 weighted shards on 6 runners: the files changed since the
   # merge base with main for ordinary server edits, the whole suite when shared packages or
   # configs change and on manual dispatch.
   server:
@@ -534,7 +536,7 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      - name: Run server shards ${{ matrix.run }} of 18
+      - name: Run server shards ${{ matrix.run }} of 12
         env:
           CI: "1"
           GIT_CONFIG_NOSYSTEM: "1"
@@ -546,10 +548,10 @@ jobs:
         # Under the job's 60 minutes, so a hung shard still leaves shards.json and its table.
         run: |
           if [ "$SERVER_FULL" = true ]; then
-            node scripts/release/test-sharded.mjs --shards 18 --run "$RUN" --out "$RUNNER_TEMP/server" --timeout-minutes 45
+            node scripts/release/test-sharded.mjs --shards 12 --run "$RUN" --out "$RUNNER_TEMP/server" --timeout-minutes 45
           else
             base="$(git merge-base origin/main HEAD)"
-            node scripts/release/test-sharded.mjs --shards 18 --run "$RUN" --out "$RUNNER_TEMP/server" --changed "$base" --timeout-minutes 45
+            node scripts/release/test-sharded.mjs --shards 12 --run "$RUN" --out "$RUNNER_TEMP/server" --changed "$base" --timeout-minutes 45
           fi
 
       - name: Upload shard results
@@ -563,7 +565,7 @@ jobs:
 
   # The required check joins every mandatory job; fingerprint is intentionally advisory.
   # Every job's actual result must match the change planner's expectation so an unintended skip
-  # can never pass silently. Server artifacts prove all 18 shards ran when server tests were selected.
+  # can never pass silently. Server artifacts prove all 12 shards ran when server tests were selected.
   verdict:
     name: PR Gate
     needs:
@@ -689,7 +691,7 @@ jobs:
 
   # apps/web's suite runs only when web or shared inputs changed. Ordinary apps/web/src/ edits
   # run vitest --changed on 1 runner (falling back to full suite if base resolution fails);
-  # shared package, config, manifest, fixture, or delete/rename changes run the full suite in 6 shards.
+  # shared package, config, manifest, fixture, or delete/rename changes run the full suite in 4 shards.
   web:
     name: PR Gate (web ${{ matrix.shard }}/${{ matrix.total }})
     needs: changes
