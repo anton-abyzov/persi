@@ -4172,6 +4172,8 @@ extension LiveCompanion {
       "draft": field.stringValue, "typing": !field.isHidden, "reply": bubble.isVisible ? bubbleText.stringValue : "",
       "review": confirming ? "approval" : handingOff ? "message" : "", "hint": review?.hint.stringValue ?? "",
       "message": messageBox?.string ?? "", "model": chip.isHidden ? "" : chip.title,
+      // Where the bar is, from the top left as a screenshot counts it.
+      "frame": [barFrame.minX, AgentDisplays.primaryHeight - barFrame.maxY, barFrame.width, barFrame.height].map { Int($0) },
     ]
   }
 
