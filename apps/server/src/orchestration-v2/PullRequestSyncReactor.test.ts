@@ -932,6 +932,50 @@ describe("PullRequestSyncReactor", () => {
     ),
   );
 
+  for (const failure of ["summary", "stack"] as const) {
+    it.effect(`backs off repeated ${failure} failures per link and lets a refresh recover`, () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          yield* TestClock.setTime(Date.parse(NOW));
+          const link = makeLink(7);
+          const healthy = makeLink(8, { state: "open" });
+          let down = true;
+          const error = new PullRequestOperationError({ operation: failure, detail: "host down" });
+          const fixture = yield* makeHarness({
+            snapshot: makeSnapshot([makeThread("links", { pullRequests: [link, healthy] })]),
+            summary: (input) =>
+              down && input.number === 7 && failure === "summary"
+                ? Effect.fail(error)
+                : Effect.succeed(makeSummary(input)),
+            stack: (input) =>
+              down && input.number === 7 && failure === "stack"
+                ? Effect.fail(error)
+                : Effect.succeed(null),
+          });
+          const reads = (number: number) =>
+            Ref.get(fixture.summaryCalls).pipe(
+              Effect.map((calls) => calls.filter((call) => call.number === number).length),
+            );
+          yield* Effect.gen(function* () {
+            const reactor = yield* startAndSweep(fixture);
+            for (let i = 1; i <= 6; i++) yield* sweepAgain(fixture, reactor);
+            // Two prompt retries, then a wait of two minutes and one of four.
+            assert.strictEqual(yield* reads(7), 4);
+            assert.strictEqual(yield* reads(8), 7);
+            down = false;
+            yield* reactor.requestSync(link);
+            yield* Queue.take(fixture.snapshotReads);
+            yield* reactor.drain;
+            assert.strictEqual(yield* reads(7), 5);
+            assert.strictEqual((yield* Ref.get(fixture.syncCommands)).at(-1)?.number, 7);
+            yield* sweepAgain(fixture, reactor);
+            assert.strictEqual(yield* reads(7), 6);
+          }).pipe(Effect.provide(fixture.layer));
+        }),
+      ),
+    );
+  }
+
   it.effect("keeps unsupported hosts visible without emitting recurring warnings", () => {
     const logs: Array<{ level: string; message: unknown }> = [];
     const logger = Logger.make(({ logLevel, message }) => {
