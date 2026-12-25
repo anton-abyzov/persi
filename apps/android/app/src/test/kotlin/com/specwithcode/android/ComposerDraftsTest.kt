@@ -132,6 +132,25 @@ class ComposerDraftsTest {
         assertFalse(file().exists())
     }
 
+    /** A sign-out deletes the file from its own thread: a save the composer queued before it must not write the words back. */
+    @Test fun aSaveQueuedBeforeASignOutWritesNothing() = runTest(dispatcher) {
+        val store = ComposerDraftStore(file())
+        val drafts = ComposerDrafts(store, this, dispatcher).also { it.reset(persist = true) }
+        advanceUntilIdle()
+        drafts.update(release) { it.copy(text = "token=abc123") }
+        drafts.flush()
+        store.forget()
+        advanceUntilIdle()
+        assertFalse(file().exists())
+        drafts.update(release) { it.copy(text = "token=abc123 and more") }
+        advanceUntilIdle()
+        assertFalse(file().exists(), "words from before the sign-out stay unsaved until the screen forgets them")
+        drafts.clearAll()
+        drafts.update(release) { it.copy(text = "after") }
+        advanceUntilIdle()
+        assertEquals("after", store.load().drafts[release])
+    }
+
     @Test fun carryJoinsTheTextWithABlankLineAndAppendsThePhotos() {
         val drafts = ComposerDrafts()
         drafts.update(coordinator) { it.copy(text = "Plan the release", photos = listOf(photo("a"))) }

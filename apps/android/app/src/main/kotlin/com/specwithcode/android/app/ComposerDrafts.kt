@@ -50,8 +50,37 @@ class ComposerDraftStore(private val file: File) {
     /** The saved drafts and their chats, newest first. */
     data class Saved(val drafts: Map<ChatTarget, String> = emptyMap(), val recent: List<ChatTarget> = emptyList())
 
+    /** One reader or writer at a time: the composers' disk lane and a sign-out on its own thread share the file and its `.tmp`. */
+    private val lock = Any()
+
+    private val mutableForgets = MutableStateFlow(0)
+
+    /**
+     * How many times [forget] ran since the app opened. A save of drafts read or typed before the
+     * latest one is refused, so a sign-out is never undone by a write already on its way.
+     */
+    val forgets: StateFlow<Int> = mutableForgets.asStateFlow()
+
+    /**
+     * Deletes every saved draft, from any thread and with or without a screen open, as the account
+     * is left. Drafts still in memory hear of it through [forgets].
+     */
+    fun forget() {
+        synchronized(lock) {
+            mutableForgets.value++
+            try {
+                file.delete()
+                File(file.parentFile, file.name + ".tmp").delete()
+            } catch (_: Exception) {
+                // Nothing can be written over it any more: saves from before this are refused.
+            }
+        }
+    }
+
     /** What is saved; nothing when the file is missing or unreadable. */
-    fun load(): Saved {
+    fun load(): Saved = synchronized(lock) { loadLocked() }
+
+    private fun loadLocked(): Saved {
         val entries = try {
             if (!file.exists()) return Saved()
             json.decodeFromString(ListSerializer(Entry.serializer()), file.readText())
@@ -69,8 +98,17 @@ class ComposerDraftStore(private val file: File) {
         return Saved(drafts, recent)
     }
 
-    /** [recent] lists chats newest first; drafts not in it follow in a stable order. Nothing left deletes the file. */
-    fun save(drafts: Map<ChatTarget, String>, recent: List<ChatTarget> = emptyList()) {
+    /**
+     * [recent] lists chats newest first; drafts not in it follow in a stable order. Nothing left
+     * deletes the file. Drafts from before the [forgets] count they name are not written.
+     */
+    fun save(drafts: Map<ChatTarget, String>, recent: List<ChatTarget> = emptyList(), forgets: Int = this.forgets.value) {
+        synchronized(lock) {
+            if (forgets == mutableForgets.value) saveLocked(drafts, recent)
+        }
+    }
+
+    private fun saveLocked(drafts: Map<ChatTarget, String>, recent: List<ChatTarget>) {
         val seen = HashSet<ChatTarget>()
         val ordered = ArrayList<Entry>()
         for (target in recent + drafts.keys.sortedBy { key(it) }) {
@@ -156,6 +194,9 @@ class ComposerDrafts(
     /** Machines removed while [restoring]: their saved drafts are not brought back. */
     private val forgotten = HashSet<String>()
 
+    /** The store's [ComposerDraftStore.forgets] these drafts were read or typed after; only their saves land. */
+    private var forgets = 0
+
     /** Reads and writes run here in the order they were asked for, so an older save never lands last. */
     private val disk: CoroutineDispatcher = io.limitedParallelism(1)
 
@@ -209,6 +250,7 @@ class ComposerDrafts(
             restoring = persisting && scope != null
             touched.clear()
             forgotten.clear()
+            forgets = store?.forgets?.value ?: 0
         }
         if (persisting) restore()
     }
@@ -228,6 +270,7 @@ class ComposerDrafts(
             touched.clear()
             forgotten.clear()
             dirty = false
+            forgets = store?.forgets?.value ?: 0
         }
         val store = store ?: return
         val scope = scope ?: return store.save(emptyMap())
@@ -271,14 +314,17 @@ class ComposerDrafts(
             val saved = withContext(disk) { store.load() }
             val held = synchronized(this) {
                 if (started == generation && persisting) {
-                    // Words typed or cleared before the file was read win over the saved ones.
-                    fun kept(target: ChatTarget) = target !in touched && target.environmentId !in forgotten
-                    var map = mutable.value
-                    for ((target, text) in saved.drafts) {
-                        if (kept(target) && (map[target]?.text ?: "").isEmpty()) map = map + (target to (map[target] ?: ChatDraft()).copy(text = text))
+                    // A sign-out since the reset deleted what was read: nothing comes back.
+                    if (store.forgets.value == forgets) {
+                        // Words typed or cleared before the file was read win over the saved ones.
+                        fun kept(target: ChatTarget) = target !in touched && target.environmentId !in forgotten
+                        var map = mutable.value
+                        for ((target, text) in saved.drafts) {
+                            if (kept(target) && (map[target]?.text ?: "").isEmpty()) map = map + (target to (map[target] ?: ChatDraft()).copy(text = text))
+                        }
+                        mutable.value = map
+                        recent = recent + saved.recent.filter { it !in recent && kept(it) && it in map }
                     }
-                    mutable.value = map
-                    recent = recent + saved.recent.filter { it !in recent && kept(it) && it in map }
                     restoring = false
                     touched.clear()
                     forgotten.clear()
@@ -316,14 +362,14 @@ class ComposerDrafts(
      */
     private fun saveSoon() {
         val store = store ?: return
-        val (texts, order) = synchronized(this) {
+        val (texts, order, after) = synchronized(this) {
             // Writing before the saved drafts are merged would drop them; the restore writes instead.
             if (restoring) return
             dirty = false
-            mutable.value.mapValues { it.value.text }.filterValues { it.isNotEmpty() } to recent
+            Triple(mutable.value.mapValues { it.value.text }.filterValues { it.isNotEmpty() }, recent, forgets)
         }
-        val scope = scope ?: return store.save(texts, order)
+        val scope = scope ?: return store.save(texts, order, after)
         // Not cancellable: a save asked for as the app stops must finish even if the scope ends.
-        scope.launch(disk + NonCancellable) { store.save(texts, order) }
+        scope.launch(disk + NonCancellable) { store.save(texts, order, after) }
     }
 }

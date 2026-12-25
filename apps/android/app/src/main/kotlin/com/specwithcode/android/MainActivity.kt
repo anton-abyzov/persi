@@ -133,9 +133,10 @@ class AppGraph(context: Context) {
                 flags = com.specwithcode.android.app.connect.PrefsConnectFlagStore(appContext),
                 onSignedOut = {
                     AgentAlerts.clearAll(appContext)
-                    // Also with no screen open (this phone removed while in the background); an open
-                    // app forgets the drafts in memory when the session ends.
-                    draftStore.save(emptyMap())
+                    // Also with no screen open (this phone removed while in the background). An open
+                    // app hears of it through the store and forgets the drafts in memory, and a save
+                    // already on its way is refused.
+                    draftStore.forget()
                 },
             ),
             preferences = phonePreferences,
