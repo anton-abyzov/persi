@@ -148,13 +148,13 @@ describe("test-sharded reports", () => {
 describe("test-sharded split across jobs", () => {
   const shard = (index, exitCode, files) => ({ index, exitCode, files, timedOut: false, failedFiles: [] });
 
-  it("runs a subset of up to 12 shards and rejects bad subsets", () => {
+  it("runs a subset of up to 24 shards and rejects bad subsets", () => {
     expect(parseArgs(["--shards", "6", "--run", "3,4", "--out", "o"])).toMatchObject({
       shards: 6,
       run: [3, 4],
     });
-    expect(() => parseArgs(["--shards", "12", "--run", "1", "--out", "o"])).not.toThrow();
-    expect(() => parseArgs(["--shards", "13", "--run", "1", "--out", "o"])).toThrow("--shards");
+    expect(() => parseArgs(["--shards", "24", "--run", "1", "--out", "o"])).not.toThrow();
+    expect(() => parseArgs(["--shards", "25", "--run", "1", "--out", "o"])).toThrow("--shards");
     expect(() => parseArgs(["--shards", "6", "--run", "7", "--out", "o"])).toThrow("--run");
     expect(() => parseArgs(["--shards", "6", "--run", "2,2", "--out", "o"])).toThrow("--run");
     expect(() => parseArgs(["--merge"])).toThrow("--merge");
