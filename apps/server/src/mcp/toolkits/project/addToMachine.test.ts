@@ -1150,9 +1150,12 @@ describe("add-to-machine helpers", () => {
       m1CopyThreads: [{ id: "thread-1" }],
     });
     return Effect.gen(function* () {
-      for (const { add, calls } of [linked, unlinked]) {
+      for (const [{ add, calls }, way] of [
+        [linked, "separate:true"],
+        [unlinked, "linkExisting"],
+      ] as const) {
         const result = yield* add({ machine: "M1", projectId, destinationPath: "~/widgets-2" });
-        expect(String(result.message)).toContain("separate:true");
+        expect(String(result.message)).toContain(way);
         expect(calls.map((entry) => entry.tool)).not.toContain("studio_project_clone");
         expect(calls.map((entry) => entry.tool)).not.toContain("studio_project_create");
       }
