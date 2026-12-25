@@ -521,7 +521,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
     });
   const TOKEN_FILE = "antigravity-acp/acp_token.json";
   const promptCount = <E, R>(
-    readRequests: Effect.Effect<ReadonlyArray<{ readonly method: string }>, E, R>,
+    readRequests: Effect.Effect<ReadonlyArray<{ readonly method?: string | undefined }>, E, R>,
   ) =>
     readRequests.pipe(
       Effect.map(
