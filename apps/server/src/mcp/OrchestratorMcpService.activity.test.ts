@@ -423,6 +423,7 @@ it("readThread and sendToThread reach threads in other projects", async () => {
               tasks: [
                 {
                   id: "task-foreign",
+                  prompt: "Check the fixture.",
                   projectId: foreignProjectId,
                   threadId: null,
                   webhook: { url: "https://example.invalid/fixture-trigger" },

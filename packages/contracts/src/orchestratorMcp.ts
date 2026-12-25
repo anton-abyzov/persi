@@ -463,7 +463,10 @@ export const OrchestratorMcpDelegateTaskResult = Schema.Struct({
   ),
   latestTerminalRunId: Schema.NullOr(RunId),
   latestTerminalStatus: Schema.NullOr(OrchestratorMcpTerminalDelegatedTaskStatus),
-  latestTerminalSummary: Schema.NullOr(Schema.String),
+  latestTerminalSummary: Schema.NullOr(Schema.String).annotate({
+    description:
+      'The latest terminal run\'s result. "Same as summary." when it repeats a long summary.',
+  }),
   latestTerminalResultContextTransferId: Schema.NullOr(ContextTransferId),
   providerInstanceId: ProviderInstanceId,
   model: Schema.NullOr(Schema.String),
@@ -1375,6 +1378,10 @@ export const OrchestratorMcpScheduledTask = Schema.Struct({
   scheduledTaskId: ScheduledTaskId,
   title: Schema.String,
   prompt: Schema.String,
+  promptChars: Schema.optional(NonNegativeInt).annotate({
+    description:
+      "Present only when prompt is a shortened preview: the whole prompt's length. Read the whole prompt with list_scheduled_tasks {scheduledTaskId} before editing it.",
+  }),
   enabled: Schema.Boolean,
   projectId: ProjectId,
   boundThreadId: Schema.NullOr(ThreadId),
@@ -1412,12 +1419,29 @@ export const OrchestratorMcpListScheduledTasksInput = Schema.Struct({
         "Only list this project's tasks. Omit for the calling thread's project, or for every project when the caller is not a Persi thread.",
     }),
   ),
+  scheduledTaskId: Schema.optional(
+    ScheduledTaskId.annotate({
+      description: "Return only this task, with its whole prompt.",
+    }),
+  ),
+  fullPrompts: Schema.optional(
+    Schema.Boolean.annotate({
+      description:
+        "Return every prompt whole. A thread's list otherwise shortens long prompts (promptChars gives the full length).",
+    }),
+  ),
+  cursor: Schema.optional(NonNegativeInt),
+  limit: Schema.optional(PositiveInt.check(Schema.isLessThanOrEqualTo(100))),
 });
 export type OrchestratorMcpListScheduledTasksInput =
   typeof OrchestratorMcpListScheduledTasksInput.Type;
 
 export const OrchestratorMcpListScheduledTasksResult = Schema.Struct({
   tasks: Schema.Array(OrchestratorMcpScheduledTask),
+  /** Present on a paged list: the cursor of the next page, or null at the end. */
+  nextCursor: Schema.optional(Schema.NullOr(NonNegativeInt)),
+  /** Present on a paged list: how many tasks matched. */
+  total: Schema.optional(NonNegativeInt),
 });
 export type OrchestratorMcpListScheduledTasksResult =
   typeof OrchestratorMcpListScheduledTasksResult.Type;

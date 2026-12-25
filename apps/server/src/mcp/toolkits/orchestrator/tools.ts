@@ -165,7 +165,7 @@ export const ScheduleTaskTool = Tool.make("schedule_task", {
 const ListScheduledTasksTool = Tool.make("list_scheduled_tasks", {
   parameters: OrchestratorMcpListScheduledTasksInput,
   description:
-    "List recurring scheduled tasks in a project (omit projectId for the calling thread's project, or every project when there is no calling thread), including their id, schedule, prompt, enabled state, bound thread, next run time, and last run status. Use the returned scheduledTaskId with update_scheduled_task or delete_scheduled_task.",
+    "List recurring scheduled tasks in a project (omit projectId for the calling thread's project, or every project when there is no calling thread), including their id, schedule, prompt, enabled state, bound thread, next run time, and last run status. Use the returned scheduledTaskId with update_scheduled_task or delete_scheduled_task. A thread gets long prompts as previews (promptChars set): pass scheduledTaskId for one task whole. Page with cursor=nextCursor.",
   success: OrchestratorMcpListScheduledTasksResult,
   failure: OrchestratorMcpFailure,
   failureMode: "return",
@@ -258,7 +258,7 @@ export const CreateThreadsTool = Tool.make("create_threads", {
 
 const ThreadListTool = Tool.make("studio_thread_list", {
   description:
-    "List project threads, newest first. A project coordinator with machine omitted discovers every explicit logical-project binding, including archived history. Read partial and members before treating results as complete; unavailable or unauthorized machines are explicit. Use each returned environment-scoped threadRef or threadLink for follow-up tools. Pass machine to list only that machine. Omit projectId for the calling thread's project. Filter by status, title, settled state or includeArchived, and paginate with nextCursor. Pages use current snapshots and can shift as threads change.",
+    "List project threads, newest first. A project coordinator with machine omitted discovers every explicit logical-project binding, including archived history. Read partial and members before treating results as complete; unavailable or unauthorized machines are explicit. Use each returned environment-scoped threadRef or threadLink for follow-up tools. Pass machine to list only that machine. Omit projectId for the calling thread's project. Filter by status, title, settled state or includeArchived, and paginate with nextCursor; a page can end before limit. A thread's rows omit projectId when it is the result's, machine when members has it, and ownerMachineId and executionMachineId when the thread never moved. Pages use current snapshots and can shift as threads change.",
   parameters: OrchestratorMcpThreadListInput,
   success: OrchestratorMcpThreadListResult,
   failure: OrchestratorMcpFailure,

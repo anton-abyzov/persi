@@ -44,6 +44,9 @@ import {
   largestThatFits,
   MCP_RESULT_MAX_BYTES,
   newestItemsThatFit,
+  pageThatFits,
+  withoutRepeatedSummary,
+  withPromptPreview,
   serializedBytes,
 } from "./mcpResultBudget.ts";
 import { assertPersonalChatBoundary, PERSONAL_CHAT_PUSH_REFUSAL } from "./personalChatBoundary.ts";
@@ -2712,11 +2715,14 @@ const make = Effect.gen(function* () {
         latestTerminalRunId: terminalRun?.id ?? null,
         latestTerminalStatus:
           terminalStatus !== null && isTerminalTaskStatus(terminalStatus) ? terminalStatus : null,
-        latestTerminalSummary: canExposeTaskRunResult(terminalRun)
-          ? terminalRun.id === childRun?.id
-            ? derivedResult
-            : subagentResultForRun(childProjection, terminalRun).text
-          : null,
+        latestTerminalSummary: withoutRepeatedSummary(
+          derivedResult,
+          canExposeTaskRunResult(terminalRun)
+            ? terminalRun.id === childRun?.id
+              ? derivedResult
+              : subagentResultForRun(childProjection, terminalRun).text
+            : null,
+        ),
         latestTerminalResultContextTransferId: resultTransferForRun(terminalRun)?.id ?? null,
         ...(openQuestions.length > 0 ? { openQuestions } : {}),
         waitTimedOut,
@@ -3464,16 +3470,34 @@ const make = Effect.gen(function* () {
                       Effect.orElseSucceed(() => false),
                     ),
               );
-        return {
-          tasks: yield* Effect.forEach(visible, (task) =>
-            summarizeScheduledTask(
-              scope,
-              // A legacy grant (the owner's own machines) keeps webhook URLs as before.
-              { parent, limits, underGrant: work !== undefined && work.grant.legacy !== true },
-              task,
-            ),
+        const wanted =
+          input.scheduledTaskId === undefined
+            ? visible
+            : visible.filter((task) => task.id === input.scheduledTaskId);
+        const summarized = yield* Effect.forEach(wanted, (task) =>
+          summarizeScheduledTask(
+            scope,
+            // A legacy grant (the owner's own machines) keeps webhook URLs as before.
+            { parent, limits, underGrant: work !== undefined && work.grant.legacy !== true },
+            task,
           ),
-        };
+        );
+        // An agent's list is a lookup: long prompts are previews and the page fits
+        // the result limit. Other callers (the CLI, another machine copying
+        // routines) get everything unless they page.
+        const forAgent = scope.thread !== undefined;
+        const listedTasks =
+          forAgent && input.fullPrompts !== true && input.scheduledTaskId === undefined
+            ? summarized.map((task) => withPromptPreview(task))
+            : summarized;
+        if (!forAgent && input.cursor === undefined && input.limit === undefined)
+          return { tasks: listedTasks };
+        const { page, nextCursor } = pageThatFits(listedTasks, {
+          cursor: input.cursor ?? 0,
+          limit: input.limit ?? 100,
+          maxBytes: MCP_RESULT_MAX_BYTES - 200,
+        });
+        return { tasks: page, nextCursor, total: listedTasks.length };
       }),
     updateScheduledTask: (scope, input) =>
       Effect.gen(function* () {
