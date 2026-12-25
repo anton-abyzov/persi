@@ -581,6 +581,8 @@ export interface TimingRow extends ClockRow {
   readonly noAction?: NoAction;
   /** Why the helper gave no picture, when that ended the request. */
   readonly withheld?: WithheldReason;
+  /** Request row: what each look without a picture missed, in order, looks that recovered included. */
+  readonly noFrame?: readonly string[];
   /** Utterances after a pause that finished this request's sentence. */
   readonly joined?: number;
   /** The plan did nothing for a request to act and got one corrective turn. */
@@ -645,6 +647,8 @@ export const LOG_MAX_CHECKS = 12;
 
 /** The most refusal codes one request row keeps. */
 export const LOG_MAX_REFUSALS = 12;
+/** The most looks without a picture one request row names. */
+const LOG_MAX_NO_FRAME = 4;
 
 export type NoAction = "talked" | "pointed" | "nothing";
 
@@ -770,6 +774,8 @@ interface Task {
   /** What Persi said for this request, for the next requests' memory. */
   readonly said: string[];
   withheld: WithheldReason | undefined;
+  /** What each look without a picture missed, for the timings file only. */
+  readonly noFrame: string[];
   readonly joined: number;
   /** The corrective turn was given; a second one never is. */
   corrected: boolean;
@@ -1707,6 +1713,21 @@ export function decideLine(
 }
 
 /** Why a request ended, from its outcome, when nothing more precise was recorded. */
+/** Why a look brought no picture, as a code: a helper that says no cause, or never answered, too. */
+function missedPicture(
+  reply:
+    | { readonly error: string }
+    | { readonly withheld: string; readonly cause?: string }
+    | object
+    | null,
+): string | undefined {
+  if (!reply) return "no_answer";
+  if ("error" in reply)
+    return reply.error === "stopped" || reply.error === "cancelled" ? undefined : reply.error;
+  if (!("withheld" in reply) || reply.withheld !== "no_frame") return undefined;
+  return "cause" in reply && reply.cause ? reply.cause : "unknown";
+}
+
 function endReason(outcome: ActionOutcome, task: { readonly withheld?: unknown }): EndReason {
   switch (outcome) {
     case "simulated":
@@ -2771,6 +2792,7 @@ export class LiveAgentLoop {
       drew: false,
       said: [],
       withheld: undefined,
+      noFrame: [],
       joined: inherit?.joined ?? (carry ? carry.source.joined + 1 : 0),
       corrected: false,
       heldNoAction: [],
@@ -4945,6 +4967,8 @@ export class LiveAgentLoop {
     const doneAt = this.#deps.now();
     this.#stamp(task, "observeReply", doneAt);
     task.lookMs = { grant: Math.round(lookAt - grantAt), look: Math.round(doneAt - lookAt) };
+    const missed = missedPicture(reply);
+    if (missed && task.noFrame.length < LOG_MAX_NO_FRAME) task.noFrame.push(missed);
     return this.#stale(gen) ? ("lost" as const) : reply;
   }
 
@@ -4986,6 +5010,7 @@ export class LiveAgentLoop {
       turns: task.turns,
       ...(noAction ? { noAction } : {}),
       ...(task.withheld ? { withheld: task.withheld } : {}),
+      ...(task.noFrame.length > 0 ? { noFrame: [...task.noFrame] } : {}),
       ...(task.joined > 0 ? { joined: task.joined } : {}),
       ...(task.corrected ? { corrected: true as const } : {}),
       tried: [...task.tried],

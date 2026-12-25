@@ -5604,6 +5604,8 @@ describe("the owner's first real test, replayed offline", () => {
     await vi.waitFor(() => expect(empty.rows).toHaveLength(1));
     expect(said(empty)).toEqual([WITHHELD_TEXT.no_frame]);
     expect(WITHHELD_TEXT.no_frame).not.toMatch(/permission|allow|screen recording/i);
+    expect(r.rows[0]).toMatchObject({ noFrame: ["unknown"] });
+    expect(empty.rows[0]).toMatchObject({ withheld: "no_frame", noFrame: ["unknown", "unknown"] });
     expect(WITHHELD_TEXT.persi_front).not.toMatch(/switch/i);
     // Never a step to pick a window first: the person names the app instead.
     expect(WITHHELD_TEXT.persi_front).not.toMatch(/\b(?:click|select)\b/i);

@@ -56,6 +56,9 @@ enum AgentWire {
                              "talkShortcut", "confirmNote", "micStop", "inlineReview", "barOptions"]
   static let withheld = ["secure_input", "locked", "persi_front", "denied_app", "no_permission", "no_display",
                          "no_frame", "stopped", "other_app", "shared_app_away"]
+  /// What the last try of an `observe` missed when it answers `no_frame`.
+  static let noFrameCauses = ["preparation", "no_sample", "context_changed", "front_not_captured",
+                              "changed_while_encoding"]
   static let actOutcomes = ["done", "refused", "stale_target", "unknown_effect", "stopped"]
   static let confirmAnswers = ["approve", "cancel", "timeout"]
   static let handoffAnswers = ["send", "cancel"]
@@ -1680,7 +1683,11 @@ enum AgentMessages {
 
   static func observe(_ v: AgentJSONObject) -> Bool {
     if v["withheld"] != nil {
-      return J.keys(v, ["id", "op", "withheld"]) && J.oneOf(AgentWire.withheld, v["withheld"]) != nil
+      // `cause`: only for `no_frame`, what the last try missed.
+      return J.keys(v, ["id", "op", "withheld"], ["cause"]) && J.oneOf(AgentWire.withheld, v["withheld"]) != nil
+        && J.optional(v["cause"], {
+          J.oneOf(AgentWire.noFrameCauses, $0) != nil && v["withheld"] as? String == "no_frame"
+        })
     }
     guard J.keys(v, ["id", "op", "obs", "frame", "t", "cursor", "app", "window", "focused", "elements"],
                  ["controlsComplete", "ageMs", "visibleWindows", "focusOnOtherDisplay", "yieldedFrom"]),
@@ -3790,6 +3797,10 @@ final class AgentController {
       if !self.takeover.running { self.localEscape() }
       return nil
     }
+    DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+      let order = AgentAppOrder.read()
+      DispatchQueue.main.async { MainActor.assumeIsolated { self?.recentApps.seed(order) } }
+    }
     channel.startReading()
     #if PERSI_HARNESS_TYPED
     harnessTyped()
@@ -5255,11 +5266,13 @@ final class AgentController {
   /// Brings the most recently used ordinary app forward and waits up to 1.5 s for it to be in front.
   /// `alive` false (Stop, a cancel, a takeover) ends it at once, so nothing is activated late.
   private func yieldFront(alive: @escaping () -> Bool, _ completion: @escaping (Bool) -> Void) {
-    guard let target = AgentYieldRules.target(recent: recentApps.pids, windowOrder: AgentYieldRules.windowOrder(),
+    let windowOrder = AgentYieldRules.windowOrder()
+    let elsewhere = AgentYieldRules.elsewhere()
+    guard let target = AgentYieldRules.target(recent: recentApps.pids, windowOrder: windowOrder,
                                               candidates: AgentYieldRules.candidates(),
                                               finder: NSRunningApplication.runningApplications(
                                                 withBundleIdentifier: "com.apple.finder").first?.processIdentifier,
-                                              shared: capture.exclusionsNow().shared),
+                                              shared: capture.exclusionsNow().shared, elsewhere: elsewhere),
           let app = NSRunningApplication(processIdentifier: target), !app.isTerminated,
           share?.admits(app) != false else {
       completion(false)
@@ -5274,7 +5287,9 @@ final class AgentController {
       switch AgentYieldRules.step(alive: alive(), inFront: NSWorkspace.shared.frontmostApplication?.processIdentifier
                                     == target, now: now, until: until, terminated: app.isTerminated,
                                   reopened: reopened) {
-      case .finish(let ok): return completion(ok)
+      case .finish(let ok):
+        guard ok, elsewhere.contains(target), !windowOrder.contains(target) else { return completion(ok) }
+        return self.awaitWindows(of: target, alive: alive, completion)
       case .reopen:
         // A background helper may not be allowed to activate another app: ask Launch Services,
         // which brings a running app forward the way the Dock does.
@@ -5285,6 +5300,22 @@ final class AgentController {
           NSWorkspace.shared.openApplication(at: url, configuration: configuration) { _, _ in }
         }
       case .wait: break
+      }
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { check() }
+    }
+    check()
+  }
+
+  /// Waits for an app brought forward from another Space to be shown there, then drops any picture
+  /// taken while the Space slid in.
+  private func awaitWindows(of target: pid_t, alive: @escaping () -> Bool, _ completion: @escaping (Bool) -> Void) {
+    let until = now + AgentYieldRules.arrivalWait
+    var shownAt: TimeInterval?
+    func check() {
+      if shownAt == nil, AgentYieldRules.windowOrder().contains(target) { shownAt = now }
+      if case .finish(let ok) = AgentYieldRules.arrival(alive: alive(), shownAt: shownAt, now: now, until: until) {
+        if ok { capture.invalidate() }
+        return completion(ok)
       }
       DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { check() }
     }
@@ -5334,7 +5365,7 @@ final class AgentController {
         #if PERSI_FIXTURE_DIAGNOSTICS
         fputs("No frame: \(why).\n", stderr)
         #endif
-        self.reply(id, "observe", ["withheld": "no_frame"])
+        self.reply(id, "observe", ["withheld": "no_frame", "cause": why])
         return
       }
       // Out of the capture callbacks first: a fresh stream settles every older waiter.
@@ -5354,13 +5385,14 @@ final class AgentController {
       self.capture.latest(for: display.displayID, wait: AgentObserveRetry.frameWait(now: self.now, deadline: deadline)) {
         frame in
         self.observed(id, elements: elements, frame: frame, inputs: baseline, acts: acts, yieldedFrom: yieldedFrom,
-                      document: document, retry: retry)
+                      document: document, deadline: deadline, retry: retry)
       }
     }
   }
 
   private func observed(_ id: Int, elements: AgentLookDetail, frame: AgentFrame?, inputs: UInt64, acts: Int,
-                        yieldedFrom: String?, document: Bool, retry: @escaping (String) -> Void) {
+                        yieldedFrom: String?, document: Bool, deadline: TimeInterval,
+                        retry: @escaping (String) -> Void) {
     guard pending[id] != nil else { return }
     if let reason = withheldReason() {
       reply(id, "observe", ["withheld": reason])
@@ -5368,21 +5400,27 @@ final class AgentController {
       return
     }
     // A process the filter opted in that is excluded now may be in this frame: never encode it.
-    guard let frame else { return retry("no admitted frame before the deadline or invalidation") }
+    guard let frame else { return retry("no_sample") }
     guard let front = NSWorkspace.shared.frontmostApplication,
           frame.view?.pid == front.processIdentifier, capture.currentFrame(frame),
-          capture.filterStillValid() else { return retry("capture context changed before encoding") }
+          capture.filterStillValid() else { return retry("context_changed") }
     // An app that started after the filter was built is not in its samples: rebuild to see it. An
     // app no filter includes (Persi, a protected app) misses on every rebuild: answer at once,
-    // with its reason, and let the stream go as every other withheld answer does.
-    guard capture.includes(front.processIdentifier) else {
+    // with its reason, and let the stream go as every other withheld answer does. An app with
+    // nothing on screen is missing from every filter too, and the picture is complete without it.
+    if !capture.includes(front.processIdentifier) {
       let excluded = LiveCapture.frontWithheld(front, wanted: capture.exclusions)
       if AgentObserveRetry.permanent(frontExcluded: excluded != nil, reason: "front_not_included") {
         reply(id, "observe", ["withheld": excluded ?? "no_frame"])
         capture.flush()
         return
       }
-      return retry("front app started after the filter")
+      guard AgentObserveRetry.windowless(shared: share != nil, sampledWindows: frame.view?.windows.count,
+                                         showsNow: AgentYieldRules.shows(front.processIdentifier),
+                                         sinceLaunch: front.launchDate.map { -$0.timeIntervalSinceNow },
+                                         lastTry: !AgentObserveRetry.again(now: now, deadline: deadline)) else {
+        return retry("front_not_captured")
+      }
     }
     let pid = front.processIdentifier
     let bundle = front.bundleIdentifier ?? ""
@@ -5409,7 +5447,7 @@ final class AgentController {
         guard self.capture.filterStillValid(), self.capture.currentFrame(frame),
               frame.view?.matches(pid: pid, window: snapshot.window?.id) == true,
               self.observeDisplay()?.displayID == map.displayID else {
-          return retry("capture context changed during encoding")
+          return retry("changed_while_encoding")
         }
         guard let jpeg else {
           self.fail(id, "observe", "too_large")

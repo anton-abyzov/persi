@@ -919,6 +919,16 @@ export const LIVE_AGENT_WITHHELD = [
 ] as const;
 export type WithheldReason = (typeof LIVE_AGENT_WITHHELD)[number];
 
+/** What the helper's last try missed when it answers `no_frame`. Only for the timings file. */
+export const LIVE_AGENT_NO_FRAME_CAUSES = [
+  "preparation",
+  "no_sample",
+  "context_changed",
+  "front_not_captured",
+  "changed_while_encoding",
+] as const;
+export type NoFrameCause = (typeof LIVE_AGENT_NO_FRAME_CAUSES)[number];
+
 /**
  * Windows only: the front window runs at a higher integrity level than the helper (an
  * administrator window), or the input desktop is not the user's (a UAC prompt or the
@@ -1449,7 +1459,7 @@ export type HelperReply =
   | Req<"windowTargets", { readonly withheld: WithheldReason }>
   | Req<"selectWindow", { readonly selected: boolean }>
   | ObserveFrame
-  | Req<"observe", { readonly withheld: WithheldReason }>
+  | Req<"observe", { readonly withheld: WithheldReason; readonly cause?: NoFrameCause }>
   | Req<
       "act",
       {
@@ -2731,7 +2741,14 @@ function readFolderEntry(value: unknown, platform: LiveAgentPlatform): boolean {
 
 function readObserve(v: Rec, platform: LiveAgentPlatform): boolean {
   if (Object.hasOwn(v, "withheld"))
-    return keys(v, ["id", "op", "withheld"]) && withheldOn(platform, v.withheld);
+    return (
+      keys(v, ["id", "op", "withheld"], ["cause"]) &&
+      withheldOn(platform, v.withheld) &&
+      optional(
+        v.cause,
+        (cause) => v.withheld === "no_frame" && oneOf(LIVE_AGENT_NO_FRAME_CAUSES, cause),
+      )
+    );
   if (
     !keys(
       v,
