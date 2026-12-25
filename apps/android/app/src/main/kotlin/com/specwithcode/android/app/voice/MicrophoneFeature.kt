@@ -17,9 +17,16 @@ object MicrophoneFeature {
 
     fun present(context: Context): Boolean = context.packageManager.hasSystemFeature(PackageManager.FEATURE_MICROPHONE)
 
-    /** Talk's buttons show where Persi is set up and a turn can hear: sample data hears scripted words and needs no microphone. */
-    fun talkShown(available: Boolean, needsMicrophone: Boolean, hasMicrophone: Boolean): Boolean =
-        available && (hasMicrophone || !needsMicrophone)
+    /** A Talk turn can hear here: sample data hears scripted words and needs no microphone. */
+    fun canListen(needsMicrophone: Boolean, hasMicrophone: Boolean): Boolean = hasMicrophone || !needsMicrophone
+
+    /**
+     * Talk's buttons show where Persi is set up and a turn can hear. While a turn runs they stay,
+     * even without a microphone: "What needs me" or a typed question reads its answer aloud, and
+     * a tap on the button stops it.
+     */
+    fun talkShown(available: Boolean, needsMicrophone: Boolean, hasMicrophone: Boolean, isRunning: Boolean): Boolean =
+        available && (canListen(needsMicrophone, hasMicrophone) || isRunning)
 
     /** What a Talk link or the launcher's Talk shortcut does. */
     enum class TalkLink {
@@ -31,7 +38,7 @@ object MicrophoneFeature {
     }
 
     fun talkLink(needsMicrophone: Boolean, hasMicrophone: Boolean): TalkLink =
-        if (hasMicrophone || !needsMicrophone) TalkLink.Start else TalkLink.Missing
+        if (canListen(needsMicrophone, hasMicrophone)) TalkLink.Start else TalkLink.Missing
 }
 
 /** Whether this device has a microphone, read once per composition. */
