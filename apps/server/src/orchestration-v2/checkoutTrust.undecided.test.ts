@@ -106,21 +106,53 @@ describe("checkoutTrustUndecided", () => {
     );
   });
 
-  it("is set by a judged caller's folder move unless the person chose", () => {
-    const moved = (settings: Partial<ProjectWorkspaceSettings>) =>
-      settingsOf(
-        {
-          type: "project.meta.update",
-          commandId: CommandId.make("move-undecided"),
-          projectId,
-          workspaceRoot: "/tmp/elsewhere",
-          checkoutTrustUndecided: true,
-        } as ProjectCommand,
-        row(settings),
-      );
-    assert.propertyVal(moved({}), "checkoutTrustUndecided", true);
-    // An explicit choice either way stays decided: the move writes no settings.
+  const moved = (
+    checkoutTrustMove: "untrusted" | "undecided" | "person",
+    settings: Partial<ProjectWorkspaceSettings>,
+  ) =>
+    settingsOf(
+      {
+        type: "project.meta.update",
+        commandId: CommandId.make("move-undecided"),
+        projectId,
+        workspaceRoot: "/tmp/elsewhere",
+        checkoutTrustMove,
+      } as ProjectCommand,
+      row(settings),
+    );
+
+  it("is set by a judged caller's folder move, which drops an earlier trust", () => {
+    assert.propertyVal(moved("undecided", {}), "checkoutTrustUndecided", true);
+    // The person trusted the old checkout, not the folder an agent chose.
+    const wasTrusted = moved("undecided", { trustCheckoutSettings: true });
+    assert.notProperty(wasTrusted, "trustCheckoutSettings");
+    assert.propertyVal(wasTrusted, "checkoutTrustUndecided", true);
+    // An explicit "off" stays off: the move writes no settings.
+    assert.isUndefined(moved("undecided", { trustCheckoutSettings: false }));
+  });
+
+  it("turns the switch off when a judged caller moves an untrusted project", () => {
+    for (const settings of [
+      {},
+      { trustCheckoutSettings: true },
+      { checkoutTrustUndecided: true },
+      { trustCheckoutSettings: false, checkoutTrustUndecided: true },
+    ] as const) {
+      const off = moved("untrusted", settings);
+      assert.propertyVal(off, "trustCheckoutSettings", false);
+      assert.notProperty(off, "checkoutTrustUndecided");
+    }
+    // Already off: the move writes no settings.
+    assert.isUndefined(moved("untrusted", { trustCheckoutSettings: false }));
+  });
+
+  it("is cleared by the person's own folder move, which keeps the switch", () => {
+    const settled = moved("person", { checkoutTrustUndecided: true });
+    assert.isDefined(settled);
+    assert.notProperty(settled, "checkoutTrustUndecided");
+    assert.notProperty(settled, "trustCheckoutSettings");
+    // A decided project's move writes no settings: the switch stays as it was.
     for (const trustCheckoutSettings of [true, false])
-      assert.isUndefined(moved({ trustCheckoutSettings })?.checkoutTrustUndecided);
+      assert.isUndefined(moved("person", { trustCheckoutSettings }));
   });
 });

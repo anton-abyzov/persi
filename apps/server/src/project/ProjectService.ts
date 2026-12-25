@@ -10,7 +10,10 @@ import {
   type LogicalProject,
   type ProjectCoordinatorBinding,
 } from "@specweave-studio/contracts";
-import type { ProjectOwnershipUpdate } from "../orchestration-v2/ProjectCommands.ts";
+import type {
+  CheckoutTrustMove,
+  ProjectOwnershipUpdate,
+} from "../orchestration-v2/ProjectCommands.ts";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import { replacesProjectModelOverride } from "./ProjectDelegation.ts";
@@ -166,8 +169,8 @@ export interface ProjectUpdateInput extends Omit<ProjectUpdatePayload, "workspac
    * unchanged. Ignored when the update also changes the approved folders.
    */
   readonly threadsStayingInPlace?: ReadonlyMap<string, string | null>;
-  /** Internal: a judged caller moved the folder; marks it undecided unless the person chose. */
-  readonly checkoutTrustUndecided?: boolean;
+  /** Internal: who moved the folder, for checkout trust (`CheckoutTrustMove`). */
+  readonly checkoutTrustMove?: CheckoutTrustMove;
   readonly commandId: CommandId;
   readonly projectId: ProjectId;
 }
@@ -1023,7 +1026,9 @@ export const make = Effect.gen(function* () {
           ? {}
           : { firstFeatureGuideMark: input.firstFeatureGuideMark }),
         ...(input.assistantReach === undefined ? {} : { assistantReach: input.assistantReach }),
-        ...(input.checkoutTrustUndecided === true ? { checkoutTrustUndecided: true } : {}),
+        ...(input.checkoutTrustMove === undefined
+          ? {}
+          : { checkoutTrustMove: input.checkoutTrustMove }),
         ...(input.title === undefined ? {} : { title: input.title }),
         ...(workspaceRoot === previousRoot ? {} : { workspaceRoot }),
         ...(input.defaultModelSelection === undefined

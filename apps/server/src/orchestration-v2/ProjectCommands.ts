@@ -114,6 +114,56 @@ export interface ProjectCreateCommand {
   readonly firstFeatureGuide?: FirstFeatureGuide;
 }
 
+/**
+ * A folder move's effect on "Trust this checkout's agent settings" (AC-04):
+ * a judged caller's move of an untrusted project, or into a clone or an
+ * untrusted owner, turns the switch off ("untrusted"); any other judged move
+ * leaves the project undecided and drops an earlier "on", which the person
+ * gave the old checkout ("undecided"); the person's own move settles an
+ * undecided project ("person"). A switch value in the same patch wins.
+ */
+export type CheckoutTrustMove = "untrusted" | "undecided" | "person";
+
+/** A checkout trust field a folder move can write or remove. */
+type CheckoutTrustField = "trustCheckoutSettings" | "checkoutTrustUndecided";
+
+/**
+ * The checkout trust fields a folder move writes over `previous` and the ones
+ * it removes; undefined when it changes nothing.
+ */
+const checkoutTrustAfterMove = (
+  move: CheckoutTrustMove | undefined,
+  previous: {
+    readonly trustCheckoutSettings?: boolean | undefined;
+    readonly checkoutTrustUndecided?: boolean | undefined;
+  },
+):
+  | {
+      readonly set: {
+        readonly trustCheckoutSettings?: false;
+        readonly checkoutTrustUndecided?: true;
+      };
+      readonly remove: CheckoutTrustField;
+    }
+  | undefined => {
+  const off = previous.trustCheckoutSettings === false;
+  const undecided = previous.checkoutTrustUndecided === true;
+  switch (move) {
+    case "untrusted":
+      return off && !undecided
+        ? undefined
+        : { set: { trustCheckoutSettings: false }, remove: "checkoutTrustUndecided" };
+    case "undecided":
+      return off || (undecided && previous.trustCheckoutSettings === undefined)
+        ? undefined
+        : { set: { checkoutTrustUndecided: true }, remove: "trustCheckoutSettings" };
+    case "person":
+      return undecided ? { set: {}, remove: "checkoutTrustUndecided" } : undefined;
+    case undefined:
+      return undefined;
+  }
+};
+
 export interface ProjectMetaUpdateCommand {
   /** Server-only ownership transition, never read from an ordinary settings patch. */
   readonly ownership?: ProjectOwnershipUpdate;
@@ -144,8 +194,8 @@ export interface ProjectMetaUpdateCommand {
    * "declined" only records the answer. Never read from a settings patch.
    */
   readonly assistantReach?: "accepted" | "declined";
-  /** Internal: a judged caller moved the folder; applies only while nobody chose. */
-  readonly checkoutTrustUndecided?: boolean;
+  /** Internal: who moved the folder, and what it does to checkout trust; see CheckoutTrustMove. */
+  readonly checkoutTrustMove?: CheckoutTrustMove;
   readonly type: "project.meta.update";
   readonly commandId: CommandId;
   readonly projectId: ProjectId;
@@ -953,16 +1003,16 @@ export function planProjectCommand(input: {
           "These shared settings are not newer than this machine's; nothing was changed.",
         );
       const sharedStamp = shared.stamp;
-      const markUndecided =
-        command.checkoutTrustUndecided === true &&
-        previousSettings.trustCheckoutSettings === undefined &&
-        settingsPatch.trustCheckoutSettings === undefined;
+      const moveTrust = checkoutTrustAfterMove(
+        settingsPatch.trustCheckoutSettings === undefined ? command.checkoutTrustMove : undefined,
+        previousSettings,
+      );
       const workspaceSettings =
         sharedStamp !== undefined ||
         command.workspaceSettings ||
         command.coordinatorThreadId ||
         command.assistantReach ||
-        markUndecided ||
+        moveTrust !== undefined ||
         command.ownership ||
         guideChanged ||
         renamedIdentity ||
@@ -981,7 +1031,7 @@ export function planProjectCommand(input: {
                 : command.assistantReach === "declined"
                   ? { reachCardAnswered: true }
                   : {}),
-              ...(markUndecided ? { checkoutTrustUndecided: true } : {}),
+              ...moveTrust?.set,
               ...(renamedIdentity ? { logicalProject: renamedIdentity } : {}),
               ...(iconSeedTitle === undefined ? {} : { iconSeedTitle }),
               ...(guideChanged ? { firstFeatureGuide: nextGuide } : {}),
@@ -1004,6 +1054,11 @@ export function planProjectCommand(input: {
         settingsPatch.assistantAccess === undefined
       )
         delete (workspaceSettings as { assistantAccess?: boolean }).assistantAccess;
+      // A folder move's checkout trust: the field it replaces goes.
+      if (workspaceSettings !== undefined && moveTrust !== undefined)
+        delete (workspaceSettings as Partial<Record<CheckoutTrustField, boolean>>)[
+          moveTrust.remove
+        ];
       // The person set the checkout trust switch, so it is decided now.
       if (workspaceSettings !== undefined && settingsPatch.trustCheckoutSettings !== undefined)
         delete (workspaceSettings as { checkoutTrustUndecided?: boolean }).checkoutTrustUndecided;

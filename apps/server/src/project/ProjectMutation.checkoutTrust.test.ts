@@ -196,20 +196,91 @@ it.effect("a judged caller with no owner check counts the folder untrusted", () 
   }),
 );
 
+it.effect("a judged caller's folder move keeps an untrusted project untrusted", () =>
+  Effect.gen(function* () {
+    // Turned off by the person, or an agent-registered project whose folder became a clone.
+    const undecidedClone = {
+      ...project(),
+      workspaceRoot: clone,
+      workspaceSettings: { revision: 1, checkoutTrustUndecided: true },
+    } as unknown as Project;
+    const inner = NodePath.join(root, "untrusted-owner", "sub");
+    NodeFS.mkdirSync(inner, { recursive: true });
+    for (const current of [project(false), undecidedClone])
+      for (const target of [plain, clone, inner]) {
+        const judged = recording(current, (folder) => folder === inner);
+        yield* projectMutationOperation(judged.projects, move(target), undefined, true);
+        assert.strictEqual(judged.calls[0]?.workspaceRoot, target);
+        assert.strictEqual(judged.calls[0]?.checkoutTrustMove, "untrusted", target);
+      }
+  }),
+);
+
 it.effect(
-  "a judged caller's folder move leaves the project undecided, and the person's does not",
+  "a judged caller's folder move leaves the project undecided, and the person's settles it",
   () =>
     Effect.gen(function* () {
-      // A later `git clone` into the new folder then turns it untrusted.
-      for (const session of ["temporary-session", undefined] as const) {
-        const judged = recording(project());
-        yield* projectMutationOperation(judged.projects, move(plain), session, true);
-        assert.isTrue(judged.calls[0]?.checkoutTrustUndecided);
+      // A later `git clone` into the new folder then turns it untrusted, and the
+      // person's earlier "trust" of the old checkout does not follow it.
+      for (const session of ["temporary-session", undefined] as const)
+        for (const trust of [undefined, true]) {
+          const judged = recording(project(trust));
+          yield* projectMutationOperation(judged.projects, move(plain), session, true);
+          assert.strictEqual(judged.calls[0]?.checkoutTrustMove, "undecided");
+        }
+      // The person's own move is not judged; it settles an undecided project.
+      for (const trust of [undefined, true, false]) {
+        const person = recording(project(trust));
+        yield* projectMutationOperation(person.projects, move(clone));
+        assert.strictEqual(person.calls[0]?.checkoutTrustMove, "person");
       }
-      // The person's own move is not marked; nor is a project the person decided
-      // (the command keeps an explicit choice, see checkoutTrust.undecided.test.ts).
-      const person = recording(project());
-      yield* projectMutationOperation(person.projects, move(plain));
-      assert.isFalse("checkoutTrustUndecided" in (person.calls[0] ?? {}));
     }),
+);
+
+/** Runs `effect` with the home folder at `home`, so `~` names a folder of the test's own. */
+const withHome = <A, E, R>(home: string, effect: Effect.Effect<A, E, R>) =>
+  Effect.acquireUseRelease(
+    Effect.sync(() => {
+      const before = process.env.HOME;
+      process.env.HOME = home;
+      return before;
+    }),
+    () => effect,
+    (before) =>
+      Effect.sync(() => {
+        if (before === undefined) delete process.env.HOME;
+        else process.env.HOME = before;
+      }),
+  );
+
+it.effect("a judged caller's folder is judged as the project store will save it", () =>
+  withHome(
+    root,
+    Effect.gen(function* () {
+      // An untrusted project's subfolder, written with ~ or with spaces around it.
+      const inner = NodePath.join(root, "owned", "sub");
+      NodeFS.mkdirSync(inner, { recursive: true });
+      const spellings = ["~/owned/sub", `  ${inner}  `, "~/owned/sub/", ` ${inner}\t`];
+      for (const spelling of spellings) {
+        const { calls, projects } = recording(project(), (folder) => folder === inner);
+        yield* projectMutationOperation(projects, create(spelling), undefined, true);
+        assert.isTrue(calls[0]?.untrustedCheckout, JSON.stringify(spelling));
+        // Nor can a judged caller move a trusted project there.
+        const refused = yield* projectMutationOperation(
+          projects,
+          move(spelling),
+          undefined,
+          true,
+        ).pipe(Effect.flip);
+        assert.strictEqual((refused as { _tag?: string })._tag, "ProjectFolderChangeError");
+      }
+      // A clone written with ~ is a clone; a plain folder stays undecided, as before.
+      const cloned = recording();
+      yield* projectMutationOperation(cloned.projects, create("~/clone"), undefined, true);
+      assert.isTrue(cloned.calls[0]?.untrustedCheckout);
+      yield* projectMutationOperation(cloned.projects, create(" ~/plain "), undefined, true);
+      assert.isTrue(cloned.calls[1]?.checkoutTrustUndecided);
+      assert.isFalse("untrustedCheckout" in (cloned.calls[1] ?? {}));
+    }),
+  ),
 );
