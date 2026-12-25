@@ -157,10 +157,19 @@ function questionGoesToLeadIn(
  */
 function resolveAlertHostThreadId(
   environmentId: EnvironmentId,
-  thread: ReturnType<typeof presentThreadShell>,
+  rawThread: OrchestrationV2ThreadShell,
   threadById: (id: string) => OrchestrationV2ThreadShell | undefined,
   coordinatorThreadId: string | null,
 ): ThreadId {
+  // What the walk reads, not the whole shell: each minute it runs for every nested thread.
+  const inLineage = (raw: OrchestrationV2ThreadShell) => ({
+    id: raw.id,
+    environmentId,
+    lineage: raw.lineage,
+    source: raw,
+  });
+  const thread = inLineage(rawThread);
+  if (!reportsToParentAgent(thread, coordinatorThreadId)) return thread.id;
   const coordinators = new Set(coordinatorThreadId ? [coordinatorThreadId] : []);
   const host = subagentHostThread(
     thread,
@@ -169,7 +178,7 @@ function resolveAlertHostThreadId(
       if (!candidate || candidate.archivedAt !== null || candidate.deletedAt != null) {
         return undefined;
       }
-      return presentThreadShell(environmentId, candidate);
+      return inLineage(candidate);
     },
     coordinators,
   );
@@ -311,25 +320,19 @@ interface NotificationState {
   readonly stalled: string | null;
   /** Its run is open, so it can go quiet with time alone. */
   readonly atWork: boolean;
+  /** The project's coordinator when the thread was judged. */
+  readonly coordinatorThreadId: string | null;
 }
 
 /** What one pass over a machine's threads leaves for the next; threads by their place. */
 interface AlertPass {
   readonly threads: readonly OrchestrationV2ThreadShell[];
   readonly minute: number;
-  /** The coordinators every thread was last judged by. */
-  readonly coordinatorIds: ReadonlyMap<ProjectId, string>;
   /** Threads with something to raise or a question whose lead may settle it. */
   readonly raising: Set<number>;
-  readonly atWork: Set<number>;
   /** Where each thread stands, once one was looked up. */
   readonly places: ReadonlyMap<string, number> | undefined;
 }
-
-const sameCoordinators = (
-  left: ReadonlyMap<ProjectId, string>,
-  right: ReadonlyMap<ProjectId, string>,
-) => left.size === right.size && [...left].every(([project, id]) => right.get(project) === id);
 
 function EnvironmentNotifications({
   environmentId,
@@ -476,29 +479,22 @@ function EnvironmentNotifications({
       return;
     }
     // An update replaces the threads it changed where they stand. Then only those are looked
-    // at, the ones with something to raise and, on a new minute, the ones at work. Every
-    // thread is when one came, went or moved, or when a coordinator was named by the minute.
+    // at and the ones with something to raise. Every thread is on a new minute and when one
+    // came, went or moved.
     const last = lastPass.current;
-    const newMinute = last?.minute !== nowMinute;
-    const newCoordinators =
-      last !== null && newMinute && !sameCoordinators(last.coordinatorIds, coordinatorIds.current);
     const replaced =
-      last === null || newCoordinators ? null : replacedPlaces(last.threads, threads);
+      last === null || last.minute !== nowMinute ? null : replacedPlaces(last.threads, threads);
     const kept = replaced === null ? null : last;
     const due =
       replaced === null || kept === null
         ? null
-        : [...new Set([...replaced, ...kept.raising, ...(newMinute ? kept.atWork : [])])].toSorted(
-            (left, right) => left - right,
-          );
+        : [...new Set([...replaced, ...kept.raising])].toSorted((left, right) => left - right);
     const raising = kept?.raising ?? new Set<number>();
-    const atWork = kept?.atWork ?? new Set<number>();
     /** The threads looked at in this pass that can still raise something. */
     const next = new Map<ThreadId, NotificationState>();
     const keep = (place: number, state: NotificationState) => {
       next.set(state.raw.id, state);
       if (state.actions.length > 0 || state.raw.pendingRuntimeRequest !== null) raising.add(place);
-      if (state.atWork) atWork.add(place);
     };
     // Made when a changed thread asks for another one: most updates look nobody up.
     let places = kept?.places;
@@ -509,19 +505,28 @@ function EnvironmentNotifications({
     for (const place of due ?? threads.keys()) {
       const rawThread = threads[place]!;
       raising.delete(place);
-      atWork.delete(place);
       const prior = previous.current.get(rawThread.id);
+      const coordinatorThreadId = coordinatorIds.current.get(rawThread.projectId) ?? null;
+      const alertHost = () =>
+        resolveAlertHostThreadId(environmentId, rawThread, threadById, coordinatorThreadId);
       // Navigation may retry a request suppressed while its thread was on screen.
       // Quiet, unchanged shells have no actions to retry. Recheck on the minute
       // for stalls, and always reconsider a question when its lead may have changed.
       if (
         prior?.raw === rawThread &&
-        (prior.observedMinute === nowMinute || !(prior.atWork || newCoordinators)) &&
         prior.actions.length === 0 &&
         rawThread.pendingRuntimeRequest === null
       ) {
-        keep(place, prior);
-        continue;
+        if (prior.observedMinute === nowMinute) {
+          keep(place, prior);
+          continue;
+        }
+        // At rest nothing changes with the minute but the host it would alert under.
+        if (!prior.atWork && prior.coordinatorThreadId === coordinatorThreadId) {
+          const alertTag = `${environmentId}:${alertHost()}`;
+          keep(place, { ...prior, observedMinute: nowMinute, alertTag });
+          continue;
+        }
       }
       // A provider's own subagents are part of their parent's turn. A worker a
       // coordinator delegated is its own thread: its status and this alert
@@ -531,11 +536,8 @@ function EnvironmentNotifications({
       // of the next state, its earlier entries are withdrawn below.
       if (isStaleExecutionCopy(rawThread, environmentId)) continue;
       const thread = presentThreadShell(environmentId, rawThread);
-      const coordinatorThreadId = coordinatorIds.current.get(thread.projectId) ?? null;
       const isNestedSubagent = reportsToParentAgent(thread, coordinatorThreadId);
-      const hostThreadId = isNestedSubagent
-        ? resolveAlertHostThreadId(environmentId, thread, threadById, coordinatorThreadId)
-        : thread.id;
+      const hostThreadId = alertHost();
       const alertTag = `${environmentId}:${hostThreadId}`;
       let status = resolveThreadAlertStatus(thread);
       if (status === "ready" && thread.latestRun?.status === "failed") status = "failed";
@@ -623,6 +625,7 @@ function EnvironmentNotifications({
         completion,
         stalled,
         atWork: health !== null,
+        coordinatorThreadId,
       });
       if (prior?.attention && prior.attention !== attention) onWithdraw(prior.alertTag, null);
       const priorAlertTag = prior?.alertTag ?? alertTag;
@@ -1134,15 +1137,7 @@ function EnvironmentNotifications({
     }
     if (due === null) previous.current = next;
     else for (const [id, state] of next) known.set(id, state);
-    lastPass.current = {
-      threads,
-      minute: nowMinute,
-      coordinatorIds:
-        last === null || newCoordinators ? new Map(coordinatorIds.current) : last.coordinatorIds,
-      raising,
-      atWork,
-      places,
-    };
+    lastPass.current = { threads, minute: nowMinute, raising, places };
     // From here on this window knows what is new, so the desktop shell may
     // pick it to raise alerts. Until then a window that is ready keeps them.
     isNotificationOwner();
