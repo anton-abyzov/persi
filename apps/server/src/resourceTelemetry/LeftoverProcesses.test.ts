@@ -266,7 +266,7 @@ describe("thread state", () => {
 
 describe("reading a thread's state", () => {
   type Threads = Parameters<typeof readThreadState>[0];
-  const noShell = (records: Effect.Effect<unknown, unknown>) =>
+  const noShell = (records: Effect.Effect<unknown, string>) =>
     ({
       getThreadShell: () => Effect.succeed(null),
       getThreadRecords: () => records,
@@ -450,6 +450,7 @@ describe("two copies with separate data on one computer", () => {
         yield* start("a-finished", copyA, "thread:a-finished");
         yield* start("a-shared", copyA, "thread:shared");
         yield* start("b-finished", copyB, "thread:b-finished");
+        yield* start("b-shared", copyB, "thread:shared");
         yield* start("b-unknown", copyB, "thread:nobody-knows");
         yield* start("unowned", null, "thread:shared");
 
@@ -477,7 +478,7 @@ describe("two copies with separate data on one computer", () => {
           );
         const runSweep = (stateDir: string, finished: ReadonlyArray<string>) => {
           const threadState = (threadId: string) =>
-            Effect.succeed(finished.includes(threadId) ? "finished" : ("unknown" as const));
+            Effect.succeed(finished.includes(threadId) ? ("finished" as const) : ("unknown" as const));
           return sweep({
             list,
             threadState,
@@ -493,8 +494,8 @@ describe("two copies with separate data on one computer", () => {
             .filter(([, child]) => child.exitCode === null && child.signalCode === null)
             .map(([name]) => name);
 
-        assert.equal((yield* list())?.length, 6);
-        // B also holds "thread:shared" as finished, as a copy of A's database would.
+        assert.equal((yield* list())?.length, 7);
+        // Both copies hold "thread:shared", as after copying a database. It is finished only in B.
         yield* runSweep(copyB, ["thread:b-finished", "thread:shared"]);
         assert.deepStrictEqual(running(), [
           "a-live",
