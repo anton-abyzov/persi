@@ -213,7 +213,7 @@ interface AntigravityProviderState {
 const laterThan = (updatedAt: string, previous: string): string => {
   const last = Date.parse(previous);
   return Number.isFinite(last) && Date.parse(updatedAt) <= last
-    ? new Date(last + 1).toISOString()
+    ? DateTime.formatIso(DateTime.makeUnsafe(last + 1))
     : updatedAt;
 };
 
