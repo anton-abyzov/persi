@@ -2726,7 +2726,13 @@ const layerWsRpc = (
                       new OrchestrationV2ThreadLaunchError({
                         commandId: input.commandId,
                         projectId: input.projectId,
-                        message: "Failed to launch thread",
+                        // A missing project folder is said in full: it names the way back.
+                        message:
+                          cause.operation === "resolve-repository" &&
+                          typeof cause.cause === "string" &&
+                          cause.cause.startsWith("Project folder ")
+                            ? cause.cause
+                            : "Failed to launch thread",
                         cause,
                       }),
                     ServerRuntimeStartupError: (cause) =>
@@ -3498,7 +3504,9 @@ const layerWsRpc = (
           workspaceFileSystem.writeFile(input).pipe(
             Effect.mapError((cause) => {
               // A sheet, whiteboard or form outside every project: the writer's own words.
-              const refusal = officeWriteRefusalOf(cause);
+              const refusal =
+                officeWriteRefusalOf(cause) ??
+                WorkspaceFileSystem.missingWorkspaceFolderRefusalOf(cause);
               return refusal === null
                 ? new ProjectWriteFileError({
                     cwd: input.cwd,

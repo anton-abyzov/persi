@@ -1,6 +1,9 @@
 import { OrchestratorMcpFailure } from "@specweave-studio/contracts";
 import * as Option from "effect/Option";
+import * as ServerConfig from "../../../config.ts";
 import * as GitWorkflow from "../../../git/GitWorkflowService.ts";
+import { missingProjectFolderFact } from "../../../orchestration-v2/ThreadLaunchFolder.ts";
+import { describeMissingProjectFolder } from "../../../project/ProjectRunFolder.ts";
 import * as Project from "../../../project/ProjectService.ts";
 import { readThread, unavailable } from "../../threadAccess.ts";
 import * as Effect from "effect/Effect";
@@ -36,6 +39,17 @@ const handlers = {
           code: "invalid_request",
           message: "This project has no folder. Attach a folder first.",
         });
+      if (
+        thread.worktreePath === null &&
+        Option.isSome(yield* Effect.serviceOption(ServerConfig.ServerConfig))
+      ) {
+        const missing = yield* Effect.promise(() => missingProjectFolderFact(cwd));
+        if (missing !== undefined)
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: `${describeMissingProjectFolder(missing)} Its branches and worktrees cannot be read. Reconnect or relink the project folder, then try again.`,
+          });
+      }
       const git = yield* GitWorkflow.GitWorkflowService;
       return yield* git.listRefs({ ...refs, cwd }).pipe(Effect.mapError(unavailable));
     }),

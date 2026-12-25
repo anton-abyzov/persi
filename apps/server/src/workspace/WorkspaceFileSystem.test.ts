@@ -433,6 +433,25 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
       }),
     );
 
+    it.effect("does not make a deleted project folder again by saving into it", () =>
+      Effect.gen(function* () {
+        const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const cwd = path.join(yield* makeTempDir, "studio-host");
+        yield* writeTextFile(cwd, "notes/today.md", "# Release notes\n");
+        yield* fileSystem.remove(cwd, { recursive: true });
+
+        const error = yield* workspaceFileSystem
+          .writeFile({ cwd, relativePath: "notes/today.md", contents: "# Release notes 2\n" })
+          .pipe(Effect.flip);
+
+        expect(error).toBeInstanceOf(WorkspaceFileSystem.WorkspaceFileSystemOperationError);
+        expect(error.message).toContain(`The project folder ${cwd} is missing`);
+        expect(yield* fileSystem.exists(cwd)).toBe(false);
+      }),
+    );
+
     it.effect("keeps a UTF-8 byte order mark when an edited file is saved", () =>
       Effect.gen(function* () {
         const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;

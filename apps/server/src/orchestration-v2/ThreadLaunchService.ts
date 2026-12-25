@@ -1,10 +1,14 @@
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
 import * as ProjectCloneTracker from "../project/ProjectCloneTracker.ts";
+import { type MissingProjectFolderFact, resolveRunFolder } from "../project/ProjectRunFolder.ts";
 import { runtimeRootOf } from "../project/ProjectRuntimeRoot.ts";
 import {
   folderlessAcceptsStrategy,
   folderlessFallbackStrategy,
+  isInMissingProjectFolder,
   type LaunchFolderProject,
+  missingFolderWorktreeRefusal,
+  missingProjectFolderFact,
   NO_FOLDER_BRANCH_REFUSAL,
 } from "./ThreadLaunchFolder.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
@@ -435,17 +439,64 @@ const make = Effect.gen(function* () {
     }
   });
 
+  /** Whether the repository a worktree launch names is checked out outside the missing folder. */
+  const namesRepositoryElsewhere = Effect.fn("ThreadLaunchService.namesRepositoryElsewhere")(
+    function* (
+      input: PreparationInput,
+      project: LaunchFolderProject,
+      missing: MissingProjectFolderFact,
+    ) {
+      const requested =
+        input.workspaceStrategy.type === "worktree"
+          ? input.workspaceStrategy.repository
+          : undefined;
+      if (requested === undefined) return false;
+      const saved = resolveLaunchRepository(project, requested);
+      if (saved.ok) return !isInMissingProjectFolder(missing, saved.checkout.path);
+      const found = yield* declaredGitRoot(declared, input.projectId, project, requested, {
+        checkouts: projectRepositoryCheckouts(project),
+        cloneLater: true,
+        refuseClone: null,
+      }).pipe(Effect.orElseSucceed(() => null));
+      return found !== null && !isInMissingProjectFolder(missing, found.cwd);
+    },
+  );
+
   /**
-   * The project with the folder this launch runs in: its own, or for a project with no
-   * folder its app-managed one (made now). Such a project has no repository, so only a
-   * plain launch in that folder is accepted.
+   * The project with the folder this launch runs in: its own, or its app-managed one (made
+   * now) when it has none or, for a launch in the project folder, when that is not there
+   * now. A project with no folder has no repository, so only a plain launch in its app
+   * folder is accepted; a worktree that needs a missing folder is refused.
    */
   const withLaunchFolder = Effect.fn("ThreadLaunchService.withLaunchFolder")(function* (
     input: PreparationInput,
     project: Project,
     threadId?: ThreadId,
   ) {
-    if (project.workspaceRoot !== null) return project as LaunchFolderProject;
+    const attachedRoot = project.workspaceRoot;
+    if (attachedRoot !== null) {
+      const attached: LaunchFolderProject = { ...project, workspaceRoot: attachedRoot };
+      // An existing worktree is its own folder. Without the app's data folder (layers
+      // built for tests) the stored folder is used unchecked, as turns do.
+      if (input.workspaceStrategy.type === "existing_worktree" || Option.isNone(setConfig))
+        return attached;
+      if (input.workspaceStrategy.type === "root") {
+        const { cwd, missingProjectFolder } = yield* Effect.promise(() =>
+          resolveRunFolder(setConfig.value.baseDir, attached),
+        );
+        return missingProjectFolder === undefined
+          ? attached
+          : { ...attached, workspaceRoot: cwd, missingProjectFolder };
+      }
+      const missing = yield* Effect.promise(() => missingProjectFolderFact(attachedRoot));
+      if (missing === undefined || (yield* namesRepositoryElsewhere(input, attached, missing)))
+        return attached;
+      return yield* mapError(
+        input,
+        "resolve-repository",
+        threadId,
+      )(missingFolderWorktreeRefusal(missing));
+    }
     if (!folderlessAcceptsStrategy(input.workspaceStrategy))
       return yield* mapError(input, "resolve-repository", threadId)(NO_FOLDER_BRANCH_REFUSAL);
     const root = yield* runtimeRootOf(project);
@@ -945,9 +996,12 @@ const make = Effect.gen(function* () {
       }
       yield* setupTracker.stageStatus(threadId, "setup-script", "running");
       // A narrow project's setup scripts never run (1687 AC-05): its
-      // conversations have no shell, so a saved script would be the shell.
+      // conversations have no shell, so a saved script would be the shell. Nor do
+      // they run in the app folder that stands in for a missing project folder.
       const setup = yield* (
-        createdSet?.members.length === 0 || projectKeepsConversationsNarrow(project)
+        createdSet?.members.length === 0 ||
+        projectKeepsConversationsNarrow(project) ||
+        project.missingProjectFolder !== undefined
           ? Effect.succeed({ status: "no-script" as const })
           : setupScripts.runForThread({
               threadId,

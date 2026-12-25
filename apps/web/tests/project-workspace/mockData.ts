@@ -117,11 +117,15 @@ export const starters = {
     openIncrements: [{ id: "0042-importer", title: "Importer for saved sessions" }],
   }),
 };
+// `?missing-folder=link` is a project whose folder is a link onto a drive that is away;
+// `?missing-folder=deleted` is one whose folder was deleted and can be cloned again.
+export const missingFolder = new URLSearchParams(window.location.search).get("missing-folder");
 export const project = {
   id: "project",
   environmentId: "host",
-  title: "Atlas Studio",
-  workspaceRoot: "/scratch/atlas",
+  title: missingFolder === null ? "Atlas Studio" : "Release notes",
+  workspaceRoot:
+    missingFolder === null ? "/scratch/atlas" : "/Users/example/Projects/release-notes",
   defaultModelSelection: legacy !== null ? null : { instanceId: "codex", model: "Codex worker" },
   // The project record says it is the assistant too, as a thread's own menu reads it.
   ...(new URLSearchParams(window.location.search).has("personal")

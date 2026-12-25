@@ -27,7 +27,9 @@ import {
   exposesProtectedRealPath,
   type ProjectEnvironmentProblem,
   resolveProjectEnvironmentForRun,
+  resolveProjectEnvironmentWithoutRoot,
 } from "./ProjectEnvironmentPaths.ts";
+import { inspectProjectFolder } from "./ProjectRunFolder.ts";
 import * as ServerConfig from "../config.ts";
 import { readWorktreeSet, worktreeSetManifestPath } from "../worktreeSet.ts";
 import { managedCloneOfProject } from "./DeclaredRepositories.ts";
@@ -164,6 +166,28 @@ export const makeEnvironmentRuntime = Effect.gen(function* () {
     type Binding = Parameters<
       NonNullable<ProviderAdapterV2SessionRuntime["bindProjectFolders"]>
     >[0];
+    /** The folders the turn gets, refused where the provider cannot take any. */
+    const grant = (
+      input: Binding,
+      projectId: ProjectId,
+      granted: {
+        readonly directories: ReadonlyArray<string>;
+        readonly problems: ReadonlyArray<ProjectEnvironmentProblem>;
+      },
+    ) =>
+      granted.directories.length > 0 &&
+      !providerCanUseProjectFolders(session.driver, input.runtimePolicy)
+        ? Effect.fail(
+            new ProjectEnvironmentError({
+              projectId,
+              code: "unsupported_provider",
+              detail: projectFolderAccessErrorMessage({
+                driver: session.driver,
+                runtimePolicy: input.runtimePolicy,
+              }),
+            }),
+          )
+        : Effect.succeed(granted);
     const resolveFolders = (input: Binding) =>
       Effect.gen(function* () {
         const found = yield* read(input.appThread.projectId);
@@ -181,7 +205,10 @@ export const makeEnvironmentRuntime = Effect.gen(function* () {
         // A thread in a folder of its own (worktreeSet.ts) reads the project folder: its
         // repositories and instruction files are there, not in the thread's folder.
         const cwd = input.runtimePolicy.cwd;
-        yield* linkProjectSkillsOnce(project.workspaceRoot, cwd);
+        // Decided for this turn when its policy was resolved: a folder that came back since
+        // is used from the next turn, and nothing of it is linked into the app folder.
+        const runsWithout = input.runtimePolicy.missingProjectFolder;
+        if (runsWithout === undefined) yield* linkProjectSkillsOnce(project.workspaceRoot, cwd);
         const managedClones = yield* managedClonesOf(cwd, project.id, project.workspaceRoot);
         const ownFolder =
           emptyEnvironment &&
@@ -196,6 +223,34 @@ export const makeEnvironmentRuntime = Effect.gen(function* () {
           providerCanUseProjectFolders(session.driver, input.runtimePolicy);
         // Empty legacy environments retain existing provider behavior and need no filesystem probe.
         if (emptyEnvironment && !ownFolder) return undefined;
+        // With approvals, or a thread folder that reads the project folder, look whether that
+        // folder is there. A turn still pointed at the missing folder itself is refused below.
+        const root = project.workspaceRoot;
+        const state =
+          root === null || runsWithout !== undefined
+            ? null
+            : yield* Effect.promise(() => inspectProjectFolder(root));
+        if (state?.kind === "unreadable")
+          return yield* new ProjectEnvironmentError({
+            projectId: project.id,
+            code: "folder_changed",
+            detail: `The app cannot read the project folder ${state.path} (${state.code}). Check its permissions and its drive, then try again.`,
+          });
+        const missingRoot = runsWithout ?? (state?.kind === "absent" ? state : undefined);
+        if (missingRoot !== undefined && cwd !== root) {
+          const resolved = yield* resolveProjectEnvironmentWithoutRoot(
+            project.id,
+            missingRoot,
+            environment,
+          ).pipe(
+            Effect.provideService(FileSystem.FileSystem, fs),
+            Effect.provideService(Path.Path, path),
+          );
+          return yield* grant(input, project.id, {
+            directories: [...resolved.additionalFolders, ...managedClones],
+            problems: resolved.problems,
+          });
+        }
         // One unusable entry never fails the turn: it is skipped and named, and a moved
         // folder is never followed to where it now leads. Only an execution folder that
         // is gone or now leads elsewhere fails.
@@ -249,25 +304,15 @@ export const makeEnvironmentRuntime = Effect.gen(function* () {
             code: "folder_changed",
             detail: `The project folder ${project.workspaceRoot} now leads to ${resolved.workspaceRoot}, a folder the app does not open to agents. Move the project to its new folder in project settings.`,
           });
-        const directories = [
-          ...(input.runtimePolicy.cwd === resolved.workspaceRoot ? [] : [resolved.workspaceRoot]),
-          ...resolved.additionalFolders,
-          // A worktree of a clone the app keeps for the project commits into that clone.
-          ...managedClones,
-        ];
-        if (
-          directories.length > 0 &&
-          !providerCanUseProjectFolders(session.driver, input.runtimePolicy)
-        )
-          return yield* new ProjectEnvironmentError({
-            projectId: project.id,
-            code: "unsupported_provider",
-            detail: projectFolderAccessErrorMessage({
-              driver: session.driver,
-              runtimePolicy: input.runtimePolicy,
-            }),
-          });
-        return { directories, problems: resolved.problems };
+        return yield* grant(input, project.id, {
+          directories: [
+            ...(input.runtimePolicy.cwd === resolved.workspaceRoot ? [] : [resolved.workspaceRoot]),
+            ...resolved.additionalFolders,
+            // A worktree of a clone the app keeps for the project commits into that clone.
+            ...managedClones,
+          ],
+          problems: resolved.problems,
+        });
       });
 
     const startError = (input: Binding) => (cause: unknown) =>
