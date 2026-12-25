@@ -15,4 +15,6 @@ export const newYearRu: PhraseCatalog = {
     "На этом устройстве включено «Уменьшение движения», поэтому снежинки скрыты.",
   "The snowflakes stay hidden here, because this device saves data or has little memory or few processor cores.":
     "Снежинки здесь скрыты, потому что устройство экономит трафик или у него мало памяти или ядер процессора.",
+  "The snowflakes stopped, because this window was running slowly.":
+    "Снежинки остановлены, потому что это окно работало медленно.",
 };

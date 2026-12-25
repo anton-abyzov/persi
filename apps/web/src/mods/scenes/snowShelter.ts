@@ -83,7 +83,8 @@ export const measureShelters = (): string =>
   );
 
 /**
- * The `ref` of every composer's outermost element, with the controls under it. The composer
+ * The `ref` of every composer's outermost element, with the controls under it, and of a form in a
+ * chat that a person types an answer into. The composer
  * itself registers, not its settled snow, because only a coordinator's input wears that.
  */
 export function shelterFromSnow(composer: Element | null): (() => void) | undefined {

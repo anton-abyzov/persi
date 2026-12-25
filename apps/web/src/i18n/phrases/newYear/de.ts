@@ -15,4 +15,6 @@ export const newYearDe: PhraseCatalog = {
     "„Bewegung reduzieren“ ist auf diesem Gerät an, deshalb bleiben die Schneeflocken verborgen.",
   "The snowflakes stay hidden here, because this device saves data or has little memory or few processor cores.":
     "Die Schneeflocken bleiben hier verborgen, weil dieses Gerät Daten spart oder wenig Arbeitsspeicher oder wenige Prozessorkerne hat.",
+  "The snowflakes stopped, because this window was running slowly.":
+    "Die Schneeflocken wurden angehalten, weil dieses Fenster langsam lief.",
 };

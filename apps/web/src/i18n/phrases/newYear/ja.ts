@@ -14,4 +14,6 @@ export const newYearJa: PhraseCatalog = {
     "このデバイスでは「視差効果を減らす」がオンのため、雪は表示されません。",
   "The snowflakes stay hidden here, because this device saves data or has little memory or few processor cores.":
     "このデバイスはデータ節約中か、メモリまたはプロセッサコアが少ないため、雪は表示されません。",
+  "The snowflakes stopped, because this window was running slowly.":
+    "このウィンドウの動作が遅くなったため、雪を止めました。",
 };

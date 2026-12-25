@@ -14,7 +14,11 @@ import { useLocale, useTx } from "../../i18n";
 import { useModsStore } from "../../mods/modsStore";
 import { winterSeasonLastDay } from "../../mods/scenes/season";
 import { useSnowflakesSetting } from "../../mods/scenes/snowflakesSetting";
-import { snowHeldBackBy, useSnowConditions } from "../../mods/scenes/snowMotion";
+import {
+  snowHeldBackBy,
+  useSnowConditions,
+  useSnowStoppedBySlowFrames,
+} from "../../mods/scenes/snowMotion";
 import { Button } from "../ui/button";
 import { Badge } from "../ui/badge";
 import { Switch } from "../ui/switch";
@@ -24,6 +28,7 @@ function SnowflakesSwitch() {
   const tx = useTx();
   const [on, setOn] = useSnowflakesSetting();
   const heldBackBy = snowHeldBackBy(useSnowConditions());
+  const stopped = useSnowStoppedBySlowFrames();
   return (
     <div className="space-y-1" data-snowflakes-setting="">
       <label className="flex min-h-7 cursor-pointer items-center justify-between gap-2 text-sm pointer-coarse:min-h-11">
@@ -37,7 +42,9 @@ function SnowflakesSwitch() {
             ? tx(
                 "The snowflakes stay hidden here, because this device saves data or has little memory or few processor cores.",
               )
-            : null}
+            : on && stopped
+              ? tx("The snowflakes stopped, because this window was running slowly.")
+              : null}
       </p>
     </div>
   );

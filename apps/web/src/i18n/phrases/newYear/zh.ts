@@ -14,4 +14,6 @@ export const newYearZh: PhraseCatalog = {
     "此设备已开启“减弱动态效果”，因此雪花不会显示。",
   "The snowflakes stay hidden here, because this device saves data or has little memory or few processor cores.":
     "此设备正在节省流量，或内存、处理器核心较少，因此雪花不会显示。",
+  "The snowflakes stopped, because this window was running slowly.":
+    "此窗口运行缓慢，因此雪花已停止。",
 };

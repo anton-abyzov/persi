@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { decideSnow, framesAreSlow, snowHeldBackBy } from "./snowMotion";
+import {
+  decideSnow,
+  framesAreSlow,
+  snowHeldBackBy,
+  isSnowStoppedBySlowFrames,
+  setSnowStoppedBySlowFrames,
+} from "./snowMotion";
 
 const desktop = { reducedMotion: false, saveData: false, cores: 10, memoryGb: 8, narrow: false };
 
@@ -41,5 +47,15 @@ describe("framesAreSlow", () => {
       true,
     );
     expect(framesAreSlow(Array.from({ length: 60 }, () => 5_000))).toBe(false);
+  });
+});
+
+describe("setSnowStoppedBySlowFrames", () => {
+  it("keeps what the falling snow last told", () => {
+    expect(isSnowStoppedBySlowFrames()).toBe(false);
+    setSnowStoppedBySlowFrames(true);
+    expect(isSnowStoppedBySlowFrames()).toBe(true);
+    setSnowStoppedBySlowFrames(false);
+    expect(isSnowStoppedBySlowFrames()).toBe(false);
   });
 });

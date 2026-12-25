@@ -14,4 +14,6 @@ export const newYearFr: PhraseCatalog = {
     "L’option Réduire les animations est activée sur cet appareil, donc les flocons restent masqués.",
   "The snowflakes stay hidden here, because this device saves data or has little memory or few processor cores.":
     "Les flocons restent masqués ici, car cet appareil économise les données ou dispose de peu de mémoire ou de peu de cœurs de processeur.",
+  "The snowflakes stopped, because this window was running slowly.":
+    "Les flocons se sont arrêtés, car cette fenêtre était lente.",
 };

@@ -1,5 +1,5 @@
 /** How much snow this window can afford, decided before it falls and checked while it does. */
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 
 export type SnowLevel = "full" | "light" | "still";
 
@@ -53,6 +53,25 @@ function readSnowConditions(): SnowConditions {
     narrow: window.matchMedia("(max-width: 767px)").matches,
   };
 }
+
+let stoppedBySlowFrames = false;
+const stopListeners = new Set<() => void>();
+/** The falling snow tells here when slow frames stopped it, so its setting can say so. */
+export function setSnowStoppedBySlowFrames(stopped: boolean): void {
+  if (stopped === stoppedBySlowFrames) return;
+  stoppedBySlowFrames = stopped;
+  for (const listener of stopListeners) listener();
+}
+export const isSnowStoppedBySlowFrames = () => stoppedBySlowFrames;
+export const useSnowStoppedBySlowFrames = (): boolean =>
+  useSyncExternalStore(
+    (listener) => {
+      stopListeners.add(listener);
+      return () => stopListeners.delete(listener);
+    },
+    isSnowStoppedBySlowFrames,
+    () => false,
+  );
 
 /** What this window can afford now; it follows the system's motion setting and the window's width. */
 export function useSnowConditions(): SnowConditions {

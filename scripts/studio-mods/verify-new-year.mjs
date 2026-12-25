@@ -144,36 +144,57 @@ const checkSheltered = async (name, selector) => {
 const followed = async (selector, move) => {
   await page.evaluate(
     ([snow, box]) => {
-      const watch = { frames: 0, run: 0, worst: 0, flakesOver: 0, moved: 0, last: "", on: true };
+      const watch = {
+        frames: 0,
+        uncovered: 0,
+        run: 0,
+        worst: 0,
+        flakesOver: 0,
+        moved: 0,
+        last: "",
+        on: true,
+      };
       const look = () => {
         const layer = document.querySelector(snow);
-        const part = [...document.querySelectorAll(box)].find((e) => e.getClientRects().length > 0);
-        if (layer && part) {
-          const at = part.getBoundingClientRect();
+        const parts = [...document.querySelectorAll(box)].flatMap((e) => [
+          e,
+          ...e.querySelectorAll("[data-winter-trim]"),
+        ]);
+        const boxes = parts.map((e) => e.getBoundingClientRect()).filter((at) => at.width > 0);
+        if (layer && boxes.length > 0) {
           // Five numbers draw the whole page, then five draw each hole.
           const numbers = (layer.style.clipPath.match(/-?\d+(\.\d+)?/g) ?? []).map(Number);
-          watch.covered = false;
-          for (let i = 5; i + 4 < numbers.length; i += 5) {
-            const [left, top, right, bottom] = numbers.slice(i, i + 4);
-            if (
-              left <= at.left + 0.5 &&
-              top <= at.top + 0.5 &&
-              right >= at.right - 0.5 &&
-              bottom >= at.bottom - 0.5
-            )
-              watch.covered = true;
-          }
+          const holes = [];
+          for (let i = 5; i + 4 < numbers.length; i += 5) holes.push(numbers.slice(i, i + 4));
+          const open = boxes.filter(
+            (at) =>
+              !holes.some(
+                ([left, top, right, bottom]) =>
+                  left <= at.left + 0.5 &&
+                  top <= at.top + 0.5 &&
+                  right >= at.right - 0.5 &&
+                  bottom >= at.bottom - 0.5,
+              ),
+          );
+          watch.covered = open.length === 0;
           watch.frames++;
-          const place = [at.left, at.top, at.right, at.bottom].map(Math.round).join();
+          const place = boxes
+            .map((at) => [at.left, at.top, at.right, at.bottom].map(Math.round))
+            .join();
           if (place !== watch.last) watch.moved++;
           watch.last = place;
           watch.run = watch.covered ? 0 : watch.run + 1;
+          watch.uncovered += watch.covered ? 0 : 1;
           watch.worst = Math.max(watch.worst, watch.run);
           if (!watch.covered) {
+            // Only what the cut leaves visible counts, not a flake it already hides.
             const over = [...layer.children].filter((flake) => {
               const f = flake.getBoundingClientRect();
+              const x = (f.left + f.right) / 2;
+              const y = (f.top + f.bottom) / 2;
               return (
-                f.right > at.left && f.left < at.right && f.bottom > at.top && f.top < at.bottom
+                open.some((at) => x > at.left && x < at.right && y > at.top && y < at.bottom) &&
+                !holes.some(([l, t, right, bottom]) => x > l && x < right && y > t && y < bottom)
               );
             });
             watch.flakesOver = Math.max(watch.flakesOver, over.length);
@@ -192,9 +213,16 @@ const followed = async (selector, move) => {
   await move();
   await page.waitForTimeout(700);
   return page.evaluate(() => {
-    const { frames, worst, flakesOver, moved, covered } = window.verifyWatch;
+    const { frames, uncovered, worst, flakesOver, moved, covered } = window.verifyWatch;
     window.verifyWatch.on = false;
-    return { frames, moves: moved - 1, worstUncoveredFrames: worst, flakesOver, covered };
+    return {
+      frames,
+      moves: moved - 1,
+      uncoveredFrames: uncovered,
+      worstUncoveredFrames: worst,
+      flakesOver,
+      covered,
+    };
   });
 };
 /** The setting as another open window would change it. */
@@ -289,9 +317,17 @@ const checkSurface = async (name, url, selector, editor) => {
   await setSnowflakes(false);
   await page.locator(SNOW).waitFor({ state: "detached" });
   await page.setViewportSize({ width: 1100, height: 820 });
-  await setSnowflakes(true);
-  await page.locator(SNOW).waitFor({ state: "attached" });
-  follows("turned off and on", await followed(selector, async () => {}), { mustMove: false });
+  follows(
+    "turned off and on",
+    await followed(selector, async () => {
+      for (const on of [true, false, true]) {
+        await setSnowflakes(on);
+        await page.locator(SNOW).waitFor({ state: on ? "attached" : "detached" });
+        await page.waitForTimeout(250);
+      }
+    }),
+    { mustMove: false },
+  );
   await checkSheltered(`${name}, turned off and on`, selector);
   const input = page.locator(editor).filter({ visible: true }).first();
   await input.click();
@@ -330,6 +366,34 @@ const checkSurface = async (name, url, selector, editor) => {
       }
     });
   follows("moved by a change to the page, without an event", await shift("content"));
+  // A real sibling, in and out, in a pane whose size stays: the case a poll misses.
+  await page.evaluate((box) => {
+    const part = [...document.querySelectorAll(box)].find((e) => e.getClientRects().length > 0);
+    part.style.translate = "";
+    const pane = part.parentElement;
+    const { width, height } = pane.getBoundingClientRect();
+    pane.style.cssText += `;width:${width}px;height:${height}px;flex:none;display:block`;
+  }, selector);
+  await page.waitForTimeout(600);
+  follows(
+    "pushed by a sibling, without an event",
+    await followed(selector, async () => {
+      for (let time = 0; time < 6; time++) {
+        await page.evaluate((box) => {
+          const old = document.querySelector("[data-verify-sibling]");
+          if (old) return old.remove();
+          const part = [...document.querySelectorAll(box)].find(
+            (e) => e.getClientRects().length > 0,
+          );
+          const sibling = document.createElement("div");
+          sibling.dataset.verifySibling = "";
+          sibling.style.cssText = "height:70px";
+          part.before(sibling);
+        }, selector);
+        await page.waitForTimeout(330);
+      }
+    }),
+  );
   await checkSheltered(`${name}, moved without an event`, selector);
   follows("moved by a style sheet alone", await shift("sheet"), { frames: 1 });
   // A composer that shows only a question or an approval has no settled snow at all.
@@ -434,6 +498,14 @@ try {
   await page.getByText("New Year mode is on").waitFor({ state: "detached", timeout: 15_000 });
   await shot("default-look");
 
+  const bank = await page.locator(`${TRIM} > [data-winter-bank]`).evaluate(async (part) => {
+    const picture = new Image();
+    picture.src = getComputedStyle(part).backgroundImage.slice(5, -2);
+    await picture.decode();
+    return [picture.naturalWidth, picture.naturalHeight];
+  });
+  check("the settled snow's picture loads", bank.join() === "1440,64", bank);
+
   // The setting, both ways, with a second window open.
   const other = await page.context().newPage();
   await other.emulateMedia({ reducedMotion: "no-preference" });
@@ -456,7 +528,8 @@ try {
     "the choice survives a reload",
     (await flakesSwitch.getAttribute("aria-checked")) === "true",
   );
-  const status = setting.getByRole("status");
+  // Hidden while it is empty, which a role query would skip.
+  const status = setting.locator("[role=status]");
   check("no notice while the snowflakes show", (await status.textContent()) === "");
   await shot("setting-on");
   await page.emulateMedia({ reducedMotion: "reduce" });
@@ -665,6 +738,16 @@ try {
   await page.locator(SNOW).waitFor({ state: "detached", timeout: 75_000 });
   check("slow frames stop the snow and keep the hat", (await count(HAT)) > 0);
   check("the lights stop with the snow", (await twinkling()) === 0);
+  // Inside the app, so the window that ran slowly is still the same one.
+  await page.evaluate(() => {
+    history.pushState(history.state, "", "/settings/mods");
+    window.dispatchEvent(new PopStateEvent("popstate", { state: history.state }));
+  });
+  await page
+    .locator("[data-snowflakes-setting]")
+    .getByText("The snowflakes stopped, because this window was running slowly.")
+    .waitFor();
+  check("the card says that slow frames stopped the snow", true);
 
   // 8. An ordinary chat keeps its plain input.
   await page.goto(`${origin}/${environment.environmentId}/${ordinaryId}`);
@@ -683,6 +766,27 @@ try {
     `${chatComposer} [contenteditable="true"]`,
   );
   await page.setViewportSize({ width: 1280, height: 900 });
+
+  // From one chat to the other and back, without a reload.
+  await page.goto(origin + chat);
+  await page.locator(composer).waitFor();
+  await page.locator(SNOW).waitFor({ state: "attached" });
+  await page.waitForTimeout(800);
+  const routes = await followed(`.sws-composer, [data-chat-composer-stack="true"]`, async () => {
+    await page
+      .getByRole("link", { name: /Stack the firewood/ })
+      .first()
+      .click();
+    await page.locator(chatComposer).filter({ visible: true }).first().waitFor();
+    await page.waitForTimeout(500);
+    await page.goBack();
+    await page.locator(composer).filter({ visible: true }).first().waitFor();
+  });
+  check(
+    "between chats: the cut follows the message box",
+    routes.covered === true && routes.worstUncoveredFrames <= 1 && routes.moves > 1,
+    routes,
+  );
 
   // The classic sidebar opens a coordinator as a chat, with the chat's own input.
   const setClassic = (on) =>

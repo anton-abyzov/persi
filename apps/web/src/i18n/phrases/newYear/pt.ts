@@ -14,4 +14,6 @@ export const newYearPt: PhraseCatalog = {
     "Reduzir Movimento está ativado neste dispositivo, por isso os flocos de neve ficam ocultos.",
   "The snowflakes stay hidden here, because this device saves data or has little memory or few processor cores.":
     "Os flocos de neve ficam ocultos aqui porque este dispositivo economiza dados ou tem pouca memória ou poucos núcleos de processador.",
+  "The snowflakes stopped, because this window was running slowly.":
+    "Os flocos de neve pararam porque esta janela estava lenta.",
 };

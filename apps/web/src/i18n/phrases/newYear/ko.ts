@@ -14,4 +14,6 @@ export const newYearKo: PhraseCatalog = {
     "이 기기에서 동작 줄이기가 켜져 있어 눈송이가 표시되지 않습니다.",
   "The snowflakes stay hidden here, because this device saves data or has little memory or few processor cores.":
     "이 기기가 데이터를 절약 중이거나 메모리 또는 프로세서 코어가 적어 눈송이가 표시되지 않습니다.",
+  "The snowflakes stopped, because this window was running slowly.":
+    "이 창이 느려져서 눈송이를 멈췄습니다.",
 };

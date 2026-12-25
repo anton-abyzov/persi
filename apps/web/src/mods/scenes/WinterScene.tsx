@@ -15,6 +15,7 @@ import { useSnowflakesSetting } from "./snowflakesSetting";
 import {
   decideSnow,
   framesAreSlow,
+  setSnowStoppedBySlowFrames,
   type SnowLevel,
   stepDown,
   useSnowConditions,
@@ -63,6 +64,11 @@ function useSnowLevel(inFront: boolean): SnowLevel {
   const [slowSteps, setSlowSteps] = useState(0);
   let level = allowed;
   for (let step = 0; step < slowSteps; step++) level = stepDown(level);
+  const stopped = level === "still" && allowed !== "still";
+  useEffect(() => {
+    setSnowStoppedBySlowFrames(stopped);
+    return () => setSnowStoppedBySlowFrames(false);
+  }, [stopped]);
 
   useEffect(() => {
     // A window behind others gets few frames on purpose, which says nothing about its speed.
