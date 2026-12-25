@@ -83,6 +83,41 @@ describe("withTransformCache", () => {
     expect(second.runs).toEqual(["/src/A.tsx"]);
   });
 
+  it("runs the transform again when a stored file is not a stored result", async () => {
+    const first = build("s");
+    await first.transform("a", "/src/A.tsx");
+    const [folder] = NodeFS.readdirSync(directory);
+    const [name] = NodeFS.readdirSync(NodePath.join(directory, folder!));
+    for (const text of ["null", "[]", '{"other":1}']) {
+      NodeFS.writeFileSync(NodePath.join(directory, folder!, name!), text);
+      const next = build("s");
+      expect(await next.transform("a", "/src/A.tsx")).toMatchObject({ code: "a/*run 1*/" });
+      expect(next.runs).toEqual(["/src/A.tsx"]);
+    }
+  });
+
+  it("still calls the plugin's own buildEnd, in either form", () => {
+    const calls: Array<unknown> = [];
+    const asFunction = withTransformCache(
+      { transform: () => undefined, buildEnd: (error?: unknown) => calls.push(["function", error]) },
+      { directory, salt: "s" },
+    );
+    const asObject = withTransformCache(
+      {
+        transform: () => undefined,
+        buildEnd: { handler: (error?: unknown) => calls.push(["object", error]) },
+      },
+      { directory, salt: "s" },
+    );
+    const failure = new Error("stopped");
+    (asFunction.buildEnd as unknown as (error?: unknown) => void)();
+    (asObject.buildEnd as unknown as (error?: unknown) => void)(failure);
+    expect(calls).toEqual([
+      ["function", undefined],
+      ["object", failure],
+    ]);
+  });
+
   it("drops results the build did not ask for, unless the build failed", async () => {
     const first = build("s");
     await first.transform("a", "/src/A.tsx");

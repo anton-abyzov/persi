@@ -182,8 +182,14 @@ const allowedHosts = [".ts.net", ...configuredAllowedHosts];
 // The files the compiled-components check reads the compiler's log for compile every time.
 const transformCacheDirectory = process.env.STUDIO_WEB_TRANSFORM_CACHE?.trim() || undefined;
 const compiledComponentSources = Object.keys(COMPILED_COMPONENTS);
-const compilerPlugin = <P extends TransformPlugin>(plugin: Promise<P>): Promise<P> => {
-  if (transformCacheDirectory === undefined) return plugin;
+const compilerPlugin = <P extends TransformPlugin>(
+  plugin: Promise<P>,
+  command: string,
+  mode: string,
+): Promise<P> => {
+  // Only a build: the dev server and the tests run the compiler with other settings, and a
+  // test run ending would remove a build's stored results.
+  if (transformCacheDirectory === undefined || command !== "build") return plugin;
   const here = (path: string) => NodeURL.fileURLToPath(new URL(path, import.meta.url));
   const salt = transformCacheSalt(
     [
@@ -194,7 +200,7 @@ const compilerPlugin = <P extends TransformPlugin>(plugin: Promise<P>): Promise<
       here("./vite/scopeFreeCallbacks.ts"),
       here("./vite/transformCache.ts"),
     ],
-    [process.version, process.env.NODE_ENV ?? "", process.env.BABEL_ENV ?? ""],
+    [process.version, command, mode, process.env.NODE_ENV ?? "", process.env.BABEL_ENV ?? ""],
   );
   return plugin.then((resolved) =>
     withTransformCache(resolved, {
@@ -208,7 +214,7 @@ const compilerPlugin = <P extends TransformPlugin>(plugin: Promise<P>): Promise<
   );
 };
 
-export default defineConfig(() => {
+export default defineConfig(({ command, mode }) => {
   const compiledComponents = compiledComponentsCheck();
   return {
     assetsInclude: ["**/*.wasm"],
@@ -240,6 +246,8 @@ export default defineConfig(() => {
             scopeFreeCallbacksPreset(),
           ],
         }),
+        command,
+        mode,
       ),
       compiledComponents.plugin,
       tailwindPlugins(bundledDev),

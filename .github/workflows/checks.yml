@@ -13,6 +13,8 @@ name: Checks
 #   - Test growth: a job-summary note when a PR grows the test suite (advisory).
 #   - PR Gate (Google): the headless Google account check, for web, server and package changes.
 #   - PR Gate (Slack): the headless Slack check against a fake Slack, for the same kind of changes.
+#   - Web transform cache: on a push to main, saves the React Compiler results those two
+#     checks read, once a day. Not a gate.
 #   - PR Gate (fleet) and PR Gate (mobile native): macOS-only suites for their own inputs.
 #   - PR Gate (Linux worker rollout): the rollout's Linux-only cases, with the fleet inputs.
 #   - PR Gate (release): release.sh --self-test, every release stage with stubbed commands, for
@@ -1062,6 +1064,70 @@ jobs:
               `PR #${issueNumber}: native fingerprint ${nativeChanged ? `changed (${process.env.CHANGED_PLATFORMS})` : "unchanged"}`,
             );
 
+  # Saves the React Compiler's per-file results for the Google and Slack checks, once a day.
+  # Those two jobs never run on a push to main and a pull request cannot save a cache its
+  # siblings read, so this job builds the web app the way they do on the day's first push to
+  # main. Later pushes that day find the day's cache and stop after the lookup.
+  transform-cache:
+    name: Web transform cache
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Day for the web transform cache
+        id: transform_day
+        shell: bash
+        run: echo "day=$(date -u +%F)" >> "$GITHUB_OUTPUT"
+
+      - name: Look for today's compiled web modules
+        id: transform_today
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/web-transform-cache
+          key: web-transform-checks-${{ runner.os }}-${{ runner.arch }}-${{ steps.transform_day.outputs.day }}
+          lookup-only: true
+
+      - name: Checkout
+        if: steps.transform_today.outputs.cache-hit != 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: |
+            /*
+            !/.repos/
+          sparse-checkout-cone-mode: false
+
+      - name: Setup Vite+
+        if: steps.transform_today.outputs.cache-hit != 'true'
+        env:
+          npm_config_global_pnpmfile: ${{ github.workspace }}/scripts/studio-toolchain/bootstrap-pnpmfile.cjs
+        uses: voidzero-dev/setup-vp@cab1ab9eaff52d4857875f4f2c016e36af8f2c76 # v1.22.0
+        with:
+          node-version: 22.20.0
+          cache: true
+          run-install: true
+
+      - name: Restore compiled web modules
+        if: steps.transform_today.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/web-transform-cache
+          key: web-transform-checks-${{ runner.os }}-${{ runner.arch }}-${{ steps.transform_day.outputs.day }}
+          restore-keys: web-transform-checks-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Build the web app
+        if: steps.transform_today.outputs.cache-hit != 'true'
+        working-directory: apps/web
+        env:
+          STUDIO_WEB_TRANSFORM_CACHE: ${{ runner.temp }}/web-transform-cache
+        run: node ../../node_modules/vite-plus/bin/vp build
+
+      - name: Save compiled web modules
+        if: steps.transform_today.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/web-transform-cache
+          key: web-transform-checks-${{ runner.os }}-${{ runner.arch }}-${{ steps.transform_day.outputs.day }}
+
   google:
     name: PR Gate (Google)
     needs: changes
@@ -1086,8 +1152,8 @@ jobs:
           cache: true
           run-install: true
 
-      # The React Compiler's per-file results from the last run on main
-      # (apps/web/vite/transformCache.ts). Pull requests only read them.
+      # The React Compiler's per-file results, saved once a day by the "Web transform cache"
+      # job on main (apps/web/vite/transformCache.ts). This job only reads them.
       - name: Day for the web transform cache
         id: transform_day
         shell: bash
@@ -1106,13 +1172,6 @@ jobs:
         env:
           STUDIO_WEB_TRANSFORM_CACHE: ${{ runner.temp }}/web-transform-cache
         run: node ../../node_modules/vite-plus/bin/vp build
-
-      - name: Save compiled web modules
-        if: github.event_name != 'pull_request' && steps.transform_cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/web-transform-cache
-          key: web-transform-checks-${{ runner.os }}-${{ runner.arch }}-${{ steps.transform_day.outputs.day }}
 
       - name: Build the server
         run: node apps/server/scripts/cli.ts build
@@ -1175,8 +1234,8 @@ jobs:
           cache: true
           run-install: true
 
-      # The React Compiler's per-file results from the last run on main
-      # (apps/web/vite/transformCache.ts). Pull requests only read them.
+      # The React Compiler's per-file results, saved once a day by the "Web transform cache"
+      # job on main (apps/web/vite/transformCache.ts). This job only reads them.
       - name: Day for the web transform cache
         id: transform_day
         shell: bash

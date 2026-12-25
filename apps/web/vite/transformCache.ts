@@ -48,6 +48,9 @@ export function transformCacheSalt(files: ReadonlyArray<string>, extra: Readonly
  * module type and environment under the same salt. A file it has not seen runs the transform
  * and is stored. Stored results no build asked for are removed when a build ends without an
  * error, so the folder holds one build's worth.
+ *
+ * Written for a build with one environment, which the web app's is. With several, the first
+ * to end would remove what the others stored in an earlier build: give each its own folder.
  */
 export function withTransformCache<P extends TransformPlugin>(
   plugin: P,
@@ -77,8 +80,10 @@ export function withTransformCache<P extends TransformPlugin>(
     );
     used.add(file);
     try {
-      const stored = JSON.parse(NodeFS.readFileSync(file, "utf8")) as { result: unknown };
-      return stored.result ?? undefined;
+      const stored: unknown = JSON.parse(NodeFS.readFileSync(file, "utf8"));
+      if (typeof stored === "object" && stored !== null && "result" in stored) {
+        return stored.result ?? undefined;
+      }
     } catch {
       // Not stored yet, or half-written by a build that was stopped: run the transform.
     }
@@ -97,11 +102,15 @@ export function withTransformCache<P extends TransformPlugin>(
   if (typeof transform === "function") (plugin as TransformPlugin).transform = handler;
   else transform.handler = handler;
 
-  const buildEnd = plugin.buildEnd;
+  const buildEnd = plugin.buildEnd as
+    | { handler: (this: unknown, error?: unknown) => unknown }
+    | ((this: unknown, error?: unknown) => unknown)
+    | null
+    | undefined;
+  const originalEnd = typeof buildEnd === "function" ? buildEnd : buildEnd?.handler;
   (plugin as TransformPlugin).buildEnd = function (this: unknown, error?: unknown) {
     if (!error) removeUnused(options.directory, used);
-    if (typeof buildEnd === "function") return buildEnd.call(this, error);
-    return undefined;
+    return originalEnd?.call(this, error);
   };
   return plugin;
 }
