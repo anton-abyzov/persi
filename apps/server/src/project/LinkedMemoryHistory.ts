@@ -59,6 +59,8 @@ export class LinkedMemoryHistoryError extends Schema.TaggedError<LinkedMemoryHis
 export const memoryContentHash = (content: string) => sha256([content], "hex");
 
 const DIRECTORY = "linked-memory";
+const MAX_CACHED_PROJECTS = 4;
+const MAX_CACHED_HISTORY_BYTES = 512 * 1024;
 const isVersionHash = (hash: string) => /^[0-9a-f]{64}$/.test(hash);
 const Hashes = Schema.Array(Schema.String);
 const StoredState = Schema.Struct({
@@ -94,13 +96,30 @@ export const layer = Layer.effect(
     const versionsOf = (projectId: ProjectId) =>
       path.join(directory, `${sha256([projectId], "hex").slice(0, 32)}.versions`);
     const savedVersions = new Set<string>();
+    // Always read the file: another process can replace it, even within the
+    // same clock tick. Share the immutable state only for identical contents.
+    const decoded = new Map<ProjectId, { bytes: Uint8Array; state: MemoryHistoryState }>();
     const read = (projectId: ProjectId) =>
       Effect.gen(function* () {
-        const file = fileOf(projectId);
-        if (!(yield* fileSystem.exists(file))) return emptyMemoryHistory;
-        const text = yield* fileSystem.readFileString(file);
+        const bytes = yield* fileSystem.readFile(fileOf(projectId)).pipe(
+          Effect.catchIf(
+            (error) => error.reason._tag === "NotFound",
+            () => Effect.succeed(null),
+          ),
+        );
+        const previous = decoded.get(projectId);
+        if (previous && bytes && Buffer.compare(previous.bytes, bytes) === 0) return previous.state;
+        decoded.delete(projectId);
+        if (!bytes) return emptyMemoryHistory;
         // A damaged file reads as empty: merges then keep copies instead of dropping.
-        return yield* decodeState(text).pipe(Effect.orElseSucceed(() => emptyMemoryHistory));
+        const state = yield* decodeState(new TextDecoder().decode(bytes)).pipe(
+          Effect.orElseSucceed(() => emptyMemoryHistory),
+        );
+        if (state !== emptyMemoryHistory && bytes.length <= MAX_CACHED_HISTORY_BYTES) {
+          if (decoded.size >= MAX_CACHED_PROJECTS) decoded.delete(decoded.keys().next().value!);
+          decoded.set(projectId, { bytes, state });
+        }
+        return state;
       }).pipe(Effect.mapError(failed));
     const write = (projectId: ProjectId, state: MemoryHistoryState) =>
       Effect.gen(function* () {
@@ -127,6 +146,7 @@ export const layer = Layer.effect(
         }).pipe(lock.withPermits(1)),
       remove: (projectId) =>
         Effect.gen(function* () {
+          decoded.delete(projectId);
           yield* fileSystem.remove(fileOf(projectId), { force: true });
           yield* fileSystem.remove(versionsOf(projectId), { force: true, recursive: true });
         }).pipe(Effect.mapError(failed), lock.withPermits(1)),
@@ -162,6 +182,7 @@ export const layer = Layer.effect(
             if (keep.has(name)) continue;
             yield* fileSystem.remove(path.join(folder, name), { force: true });
             savedVersions.delete(`${projectId}:${name}`);
+            decoded.delete(projectId);
           }
         }).pipe(Effect.mapError(failed), lock.withPermits(1)),
     });

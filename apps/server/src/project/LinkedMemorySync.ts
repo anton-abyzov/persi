@@ -24,10 +24,12 @@ import * as LinkedMemoryHistory from "./LinkedMemoryHistory.ts";
 import { containsMemorySecret, localOnlyMemorySet } from "./memorySecretScan.ts";
 import {
   applyMergeStepToHistory,
+  emptyMemoryHistory,
   type LocalMemoryFile,
   localFileView,
   machineSlug,
   MEMORY_INDEX_NAME,
+  type MemoryHistoryState,
   type MemoryMergeStep,
   planMemoryMerge,
 } from "./linkedMemoryMerge.ts";
@@ -130,6 +132,12 @@ const memoryDigest = (
     ]),
   );
 
+// Match the ordered pairs returned by readMemoryRevisions. Build this from
+// the same rows as the digest, never a second read that could race a write.
+const encodeRevisions = Schema.encodeEffect(
+  Schema.fromJsonString(Schema.Array(Schema.Tuple([Schema.String, Schema.Int]))),
+);
+
 const make = Effect.gen(function* () {
   const projects = yield* ProjectService.ProjectService;
   const admission = yield* ProjectAdmission.ProjectAdmission;
@@ -172,14 +180,21 @@ const make = Effect.gen(function* () {
   };
 
   /** Every syncable memory file with its hash and the versions it has had here. */
-  const readLocal = (projectId: ProjectId, localOnly: ReadonlySet<string> = new Set()) =>
+  const readLocal = (
+    projectId: ProjectId,
+    localOnly: ReadonlySet<string> = new Set(),
+    history?: MemoryHistoryState,
+  ) =>
     Effect.gen(function* () {
-      const state = yield* histories.read(projectId).pipe(Effect.mapError(storageFailed));
+      const state =
+        history ?? (yield* histories.read(projectId).pipe(Effect.mapError(storageFailed)));
       const files = new Map<string, LocalMemoryFile>();
       let savedVersion = false;
-      for (const found of yield* workspace
+      let saveFailed = false;
+      const rows = yield* workspace
         .readMemoryFiles({ projectId })
-        .pipe(Effect.mapError(storageFailed))) {
+        .pipe(Effect.mapError(storageFailed));
+      for (const found of rows) {
         // Local-only files and files containing secrets never enter linked export or digest.
         if (localOnly.has(found.name)) continue;
         const inspected = inspectLocalFile(projectId, found);
@@ -197,10 +212,11 @@ const make = Effect.gen(function* () {
           history: view.history.filter(isSha256),
         });
         // Every version a peer can see stays readable here as a later merge's base.
-        savedVersion =
-          (yield* histories
-            .saveVersion(projectId, sha, found.content)
-            .pipe(Effect.orElseSucceed(() => false))) || savedVersion;
+        const saved = yield* histories
+          .saveVersion(projectId, sha, found.content)
+          .pipe(Effect.option);
+        if (Option.isNone(saved)) saveFailed = true;
+        else if (saved.value) savedVersion = true;
       }
       if (savedVersion)
         yield* histories
@@ -213,7 +229,7 @@ const make = Effect.gen(function* () {
             ),
           )
           .pipe(Effect.ignore);
-      return { files, state };
+      return { files, state, rows, saveFailed };
     });
 
   /** The text merge of each file this export edited alongside this copy. */
@@ -273,6 +289,20 @@ const make = Effect.gen(function* () {
       };
     });
 
+  // A digest depends on both stores. History identity covers tombstones,
+  // including changes without a note write. The SQL check covers changes
+  // before history is written or if writing it failed. Never retain bodies.
+  const digests = new WeakMap<
+    MemoryHistoryState,
+    {
+      projectId: ProjectId;
+      exclusions: ReadonlySet<string>;
+      revisions: string;
+      digest: string;
+      truncated: boolean;
+    }
+  >();
+
   /**
    * One page of this copy's memory, at most `PROJECT_LINK_MAX_BYTES` of content;
    * `nextCursor` asks for the rest. Tombstones come with the first page only.
@@ -288,7 +318,31 @@ const make = Effect.gen(function* () {
       const environmentId = yield* environment.getEnvironmentId;
       const label = yield* machineLabel;
       const localOnly = localOnlyMemorySet(project.workspaceSettings);
-      const local = yield* readLocal(project.id, localOnly);
+      const source = {
+        logicalProjectId: identity.id,
+        environmentId,
+        ...(label ? { machineLabel: label.slice(0, 200) } : {}),
+      };
+      const state = yield* histories.read(project.id).pipe(Effect.mapError(storageFailed));
+      const known = input.digestOnly ? digests.get(state) : undefined;
+      if (
+        known?.projectId === project.id &&
+        known.exclusions.size === localOnly.size &&
+        localOnly.isSubsetOf(known.exclusions)
+      ) {
+        const revisions = yield* workspace
+          .readMemoryRevisions(project.id)
+          .pipe(Effect.mapError(storageFailed));
+        if (revisions === known.revisions)
+          return {
+            ...source,
+            digest: known.digest,
+            files: [],
+            tombstones: [],
+            truncated: known.truncated,
+          };
+      }
+      const local = yield* readLocal(project.id, localOnly, state);
       const tombstones = Object.entries(local.state.tombstones)
         .filter(
           ([name]) =>
@@ -303,14 +357,24 @@ const make = Effect.gen(function* () {
           deletedAt: tombstone.deletedAt,
           history: tombstone.history.filter(isSha256),
         }));
-      const header = {
-        logicalProjectId: identity.id,
-        environmentId,
-        ...(label ? { machineLabel: label.slice(0, 200) } : {}),
-        digest: memoryDigest(local.files, tombstones),
-      };
-      if (input.digestOnly)
-        return { ...header, files: [], tombstones: [], truncated: local.files.size > 0 };
+      const header = { ...source, digest: memoryDigest(local.files, tombstones) };
+      if (input.digestOnly) {
+        const truncated = local.files.size > 0;
+        if (!local.saveFailed && state !== emptyMemoryHistory) {
+          const revisions = yield* encodeRevisions(
+            local.rows.map(({ name, revision }) => [name, revision] as const),
+          ).pipe(Effect.option);
+          if (Option.isSome(revisions))
+            digests.set(state, {
+              projectId: project.id,
+              exclusions: localOnly,
+              revisions: revisions.value,
+              digest: header.digest,
+              truncated,
+            });
+        }
+        return { ...header, files: [], tombstones: [], truncated };
+      }
       const after = cursor?.after;
       const page = cursor?.page ?? 0;
       const files: LinkedMemoryFile[] = [];
