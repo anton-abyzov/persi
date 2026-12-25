@@ -229,7 +229,9 @@ export const layerFromProjectStore: Layer.Layer<
         const driver =
           instance?.driverKind ??
           teamRulesInstanceDriver(settings, input.modelSelection.instanceId);
-        const folderRules = yield* teamRulesForFolder(cwd);
+        // The project's own folder even while it is missing: the app folder has no
+        // remotes, and reading it would drop the project's rules and the machine's zones.
+        const folderRules = yield* teamRulesForFolder(missingProjectFolder?.path ?? cwd);
         const teamRulesRefusal =
           teamRulesTurnRefusal(folderRules, {
             runtimeMode: input.thread.runtimeMode,

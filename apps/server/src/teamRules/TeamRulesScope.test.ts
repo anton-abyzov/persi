@@ -162,6 +162,21 @@ describe("zones", () => {
     expect(held.status === "hold" && held.holdScope).toBe("zone");
   });
 
+  const gone: TeamRulesGitRun = async () => ({
+    code: 128,
+    stdout: "",
+    stderr: "fatal: cannot change to '/somewhere': No such file or directory",
+    tooLarge: false,
+  });
+
+  it("holds a folder that is not there when the machine has zones", async () => {
+    const held = await makeTeamRulesFolderReader(() => machine, gone)("/somewhere");
+    expect(held.status === "hold" && held.holdScope).toBe("zone");
+    expect(await makeTeamRulesFolderReader(() => TEAM_RULES_NONE, gone)("/somewhere")).toBe(
+      TEAM_RULES_NONE,
+    );
+  });
+
   it("does not hold a folder it cannot read when no zone could apply", async () => {
     const reader = makeTeamRulesFolderReader(() => TEAM_RULES_NONE, failing);
     expect(await reader("/somewhere")).toBe(TEAM_RULES_NONE);

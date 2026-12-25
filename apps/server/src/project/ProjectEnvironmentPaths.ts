@@ -338,7 +338,9 @@ const inspectEntries = Effect.fnUntraced(function* (
   const inMissingRoot = (value: string) =>
     path.isAbsolute(value) && missingRoots.some((root) => isWithin(path, root, value));
   for (const folder of environment.additionalFolders) {
-    const real = yield* existingDirectory(folder);
+    // Before the disk is read, as for repositories: a drive that returns mid-turn must
+    // not grant a folder on a turn told the project folder is missing.
+    const real = inMissingRoot(folder) ? Option.none<string>() : yield* existingDirectory(folder);
     if (Option.isNone(real)) {
       problems.push({
         kind: "folder",
