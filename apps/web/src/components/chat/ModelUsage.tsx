@@ -23,6 +23,7 @@ import { AuthOrchestrationReadScope, type EnvironmentId } from "@specweave-studi
 import { useAtomValue } from "@effect/atom-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import { useClockForReadings } from "~/hooks/useClockWhile";
 import { usePrimarySettings } from "~/hooks/useSettings";
 import { cn } from "~/lib/utils";
 import type { ProviderInstanceEntry } from "../../providerInstances";
@@ -113,11 +114,10 @@ export function useModelPickerUsage(
   /** The instance the composer chip shows, re-read while closed when its limit is unsure. */
   chipInstanceId?: ProviderInstanceId | null,
 ): ModelPickerUsage | undefined {
-  const [nowMs, setNowMs] = useState(Date.now);
   const shared = useSharedAccountReadings(config?.environmentId ?? null, entries);
-  useEffect(() => {
-    setNowMs(Date.now());
-  }, [entries, open, shared]);
+  // Read while rendering: a time set after it would draw the picker twice for every report.
+  const readings = useMemo(() => ({ entries, open, shared }), [entries, open, shared]);
+  const nowMs = useClockForReadings(false, readings);
   const timestampFormat = usePrimarySettings((settings) => settings.timestampFormat);
   const byId = useMemo(
     () => new Map(entries.map((entry) => [entry.instanceId, entry] as const)),

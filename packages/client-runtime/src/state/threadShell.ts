@@ -81,6 +81,10 @@ const sameThreadWait = (
 ) =>
   before?.waitThreadId === after?.waitThreadId &&
   (before?.kind === "thread") === (after?.kind === "thread");
+const onlyProgressChangedInThread = (
+  shown: OrchestrationV2ThreadShell,
+  next: OrchestrationV2ThreadShell,
+) => sameThreadWait(shown.activeWork, next.activeWork) && sameApartFromProgress(shown, next);
 /** Whether two states of a list differ only in how far its running threads have come. */
 function onlyProgressChanged(
   shown: ReadonlyArray<OrchestrationV2ThreadShell>,
@@ -89,11 +93,7 @@ function onlyProgressChanged(
   const replaced = replacedPlaces(shown, next);
   return (
     replaced !== null &&
-    replaced.every(
-      (place) =>
-        sameThreadWait(shown[place]!.activeWork, next[place]!.activeWork) &&
-        sameApartFromProgress(shown[place]!, next[place]!),
-    )
+    replaced.every((place) => onlyProgressChangedInThread(shown[place]!, next[place]!))
   );
 }
 /**
@@ -131,7 +131,10 @@ export function createEnvironmentThreadShellAtoms(input: {
   readonly snapshotAtom: (
     environmentId: EnvironmentId,
   ) => Atom.Atom<OrchestrationV2ShellSnapshot | null>;
-  /** Lets lists show the progress of running threads together. One thread's own shell never waits. */
+  /**
+   * Shows the progress of running threads together: in the lists, and in the page of an open
+   * thread, which draws the whole conversation for each update.
+   */
   readonly listGate?: BackgroundGate;
 }) {
   // Point reads and aggregate lists share values without keeping an atom alive
@@ -231,8 +234,20 @@ export function createEnvironmentThreadShellAtoms(input: {
 
   const threadShellAtomFamily = Atom.family((key: string) => {
     const ref = parseThreadKey(key);
+    const threadAtom = Atom.make(
+      (get) => get(environmentThreadIndexAtom(ref.environmentId)).get(ref.threadId) ?? null,
+    ).pipe(Atom.withLabel(`environment-thread:${key}`));
+    const shownThreadAtom =
+      listGate === undefined
+        ? threadAtom
+        : gated(
+            threadAtom,
+            listGate,
+            (shown, next) =>
+              shown !== null && next !== null && onlyProgressChangedInThread(shown, next),
+          ).pipe(Atom.withLabel(`environment-shown-thread:${key}`));
     return Atom.make((get) => {
-      const source = get(environmentThreadIndexAtom(ref.environmentId)).get(ref.threadId) ?? null;
+      const source = get(shownThreadAtom);
       return source === null ? null : scopedThread(ref.environmentId, source);
     }).pipe(Atom.withLabel(`environment-thread-shell:${key}`));
   });

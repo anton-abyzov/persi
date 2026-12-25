@@ -10,14 +10,24 @@ import { useRoutedThreadMessages } from "./ProjectRoutedReplies";
 const state = vi.hoisted(() => ({
   coordinator: [] as unknown[],
   remote: undefined as unknown[] | undefined,
+  kept: new Map<string | undefined, unknown>(),
 }));
 vi.mock("../../state/entities", () => ({
-  useThreadProjection: (ref: { threadId: string } | null) =>
-    ref?.threadId === "coordinator"
-      ? { projection: { messages: state.coordinator } }
-      : ref?.threadId === "remote" && state.remote
-        ? { projection: { messages: state.remote } }
-        : null,
+  useThreadPart: (
+    ref: { threadId: string } | null,
+    select: (thread: unknown) => unknown,
+    same: (kept: unknown, next: unknown) => boolean,
+  ) => {
+    const next = select(
+      ref?.threadId === "coordinator"
+        ? { projection: { messages: state.coordinator } }
+        : ref?.threadId === "remote" && state.remote
+          ? { projection: { messages: state.remote } }
+          : null,
+    );
+    if (!same(state.kept.get(ref?.threadId), next)) state.kept.set(ref?.threadId, next);
+    return state.kept.get(ref?.threadId);
+  },
   useThreadHistory: () => ({ hasMoreHistory: false }),
   useThreadShell: () => null,
 }));
@@ -64,6 +74,7 @@ let root: Root;
 beforeEach(() => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   results.length = 0;
+  state.kept.clear();
   root = createRoot(document.createElement("div"));
 });
 afterEach(() => act(() => root.unmount()));

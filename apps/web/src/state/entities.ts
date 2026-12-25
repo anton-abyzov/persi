@@ -17,7 +17,7 @@ import type { ScopedProjectRef, ScopedThreadRef, ServerConfig } from "@specweave
 import { EnvironmentId, type OrchestrationV2ProjectedTurnItem } from "@specweave-studio/contracts";
 import * as Option from "effect/Option";
 import { Atom } from "effect/reactivity";
-import { useContext } from "react";
+import { useContext, useMemo } from "react";
 import { SelectedThreadShell, resolveSelectedThreadShell } from "./selectedThreadShell";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { useProjectionReader } from "./pageRetention";
@@ -207,6 +207,26 @@ export function useThreadProjection(ref: ScopedThreadRef | null): EnvironmentThr
       : threadKey({ environmentId: thread.environmentId, threadId: thread.projection.thread.id }),
   );
   return thread;
+}
+
+/**
+ * One part of a thread's details. A running agent changes the thread with every step; a
+ * reader of one part renders again only when that part did. `select` and `same` are defined
+ * outside the component.
+ */
+export function useThreadPart<A>(
+  ref: ScopedThreadRef | null,
+  select: (thread: EnvironmentThread | null) => A,
+  same: (kept: A, next: A) => boolean = Object.is,
+): A {
+  const threadAtom =
+    ref === null ? EMPTY_THREAD_PROJECTION_ATOM : environmentThreadDetails.threadAtom(ref);
+  const partAtom = useMemo(
+    () => Atom.map(threadAtom, select).pipe(Atom.withEquality(same), Atom.setIdleTTL(0)),
+    [threadAtom, select, same],
+  );
+  useProjectionReader(ref === null ? null : threadKey(ref));
+  return useAtomValueWhileShown(partAtom, select(null));
 }
 
 export function useThreadStatus(ref: ScopedThreadRef | null): EnvironmentThreadStatus {

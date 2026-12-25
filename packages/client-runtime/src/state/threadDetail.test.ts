@@ -129,18 +129,18 @@ it("shows the steps of a running agent together, and anything else at once", () 
     const drawn: Array<string> = [];
     registry.get(details.stateAtom(ref));
     registry.subscribe(details.stateAtom(ref), (state) => {
-      const { thread, messages } = Option.getOrThrow(state.data);
-      drawn.push(`${state.status} ${thread.title} ${messages.length}`);
+      const { turnItems, messages } = Option.getOrThrow(state.data);
+      drawn.push(`${state.status} ${turnItems.at(-1)?.id} ${messages.length}`);
     });
-    // A step changes what is inside the thread, but not its runs, questions or messages.
     let change: Partial<OrchestrationV2ThreadProjection> = {};
     const add = (next: Partial<OrchestrationV2ThreadProjection>) => {
       change = { ...change, ...next };
       registry.set(source, live(change));
     };
-    const step = (title: string) => add({ thread: { ...v2Projection.thread, title } });
+    type TurnItem = OrchestrationV2ThreadProjection["turnItems"][number];
+    const step = (id: string) => add({ turnItems: [{ id: TurnItemId.make(id) } as TurnItem] });
 
-    for (const title of ["1", "2", "3"]) step(title);
+    for (const id of ["1", "2", "3"]) step(id);
     expect(drawn).toEqual([]);
     vi.advanceTimersByTime(16);
     expect(drawn).toEqual(["live 3 0"]);
@@ -161,7 +161,8 @@ it("shows the steps of a running agent together, and anything else at once", () 
     expect(drawn).toEqual(["live last 1"]);
     add({ runs: [...v2Projection.runs] });
     add({ runtimeRequests: [...v2Projection.runtimeRequests] });
-    expect(drawn).toHaveLength(3);
+    add({ thread: { ...v2Projection.thread, title: "Renamed" } });
+    expect(drawn).toHaveLength(4);
     registry.set(
       source,
       AsyncResult.success(
@@ -174,7 +175,7 @@ it("shows the steps of a running agent together, and anything else at once", () 
     );
     expect(drawn.at(-1)).toBe("synchronizing last 1");
     vi.advanceTimersByTime(1_000);
-    expect(drawn).toHaveLength(4);
+    expect(drawn).toHaveLength(5);
   } finally {
     registry.dispose();
     vi.useRealTimers();
