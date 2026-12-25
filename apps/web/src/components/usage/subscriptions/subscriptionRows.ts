@@ -9,6 +9,7 @@
  */
 import type { ServerProvider, UsageResetPeriod } from "@specweave-studio/contracts";
 import { expiringQuota } from "@specweave-studio/shared/expiringQuota";
+import { usageDeniesTurn } from "@specweave-studio/shared/providerFallback";
 import {
   type LimitAccount,
   type UnreportedLimitAccount,
@@ -179,8 +180,8 @@ const isCursorOverall = (account: Pick<LimitAccount, "driver">, windowId: string
  * The same lapse as `providerUsageReading`.
  */
 export function refusesUse(limits: LimitAccount["limits"], now: number): boolean {
+  if (!usageDeniesTurn({ usageLimits: limits } as ServerProvider)) return false;
   if (limits.spendControlReached === true) return true;
-  if (limits.ordinaryUsageAllowed !== false) return false;
   const until = parseTime(limits.nativeDenialResetsAt);
   if (until !== null) return until > now;
   const spent = limits.windows.filter((window) => window.usedPercent >= 100);

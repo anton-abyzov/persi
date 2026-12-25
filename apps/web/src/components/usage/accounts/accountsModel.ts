@@ -799,6 +799,19 @@ const isKept = ({ limits }: SignIn) =>
   (limits.windows.length > 0 || limits.ordinaryUsageAllowed === false);
 
 /**
+ * When the refusal in force was last seen. Running out of credits has its own time,
+ * which counts only when the provider names a limit reached.
+ */
+function refusedAt(limits: ServerProviderUsageLimits | undefined): number {
+  const denied = limits?.ordinaryUsageAllowed === false || limits?.spendControlReached === true;
+  const seen = [
+    denied ? timeOf(limits?.nativeDenialObservedAt) : null,
+    limits?.rateLimitReachedType ? timeOf(limits.nativeCreditDenialObservedAt) : null,
+  ].flatMap((at) => at ?? []);
+  return seen.length > 0 ? Math.max(...seen) : (timeOf(limits?.checkedAt) ?? 0);
+}
+
+/**
  * Where these sign-ins are at a limit that no reading shows: a refusal can come
  * without percentages, and a lookup that gives nothing leaves the last state. Only
  * a later reading of the same subscription by a machine lifts it.
@@ -806,7 +819,7 @@ const isKept = ({ limits }: SignIn) =>
 function refusedOn(signIns: readonly SignIn[], now: number): string[] {
   const lifted = ({ limits }: SignIn) => {
     const key = subscriptionOf(limits);
-    const since = timeOf(limits?.nativeDenialObservedAt ?? limits?.checkedAt) ?? 0;
+    const since = refusedAt(limits);
     return signIns.some(
       (other) =>
         key !== null &&
@@ -884,7 +897,7 @@ function noLimitsOf(signIns: readonly SignIn[], provider: string, now: number) {
   return {
     // A provider's own words can name the account.
     message: maskedAccountText(message) ?? "No limit reading from any machine.",
-    failed: signIns.some(isFailed),
+    failed: signIns.some((signIn) => isFailed(signIn) || isKept(signIn)),
     refusedOn: refusedOn(signIns, now),
   };
 }

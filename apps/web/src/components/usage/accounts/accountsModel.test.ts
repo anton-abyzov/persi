@@ -919,6 +919,68 @@ describe("limits a machine reached without a percentage to show", () => {
     expect(beside.limits).toMatchObject([{ failedOn: ["one"], refusedOn: ["one"] }]);
   });
 
+  it("keeps a Codex block that names only the limit reached", () => {
+    const depleted = { rateLimitReachedType: "workspace_owner_credits_depleted" };
+    // From a notification: no spending status, no permission, and its own time.
+    const blocked = {
+      checkedAt: minutesAgo(2),
+      windows: [],
+      nativeCreditDenialObservedAt: minutesAgo(30),
+      ...depleted,
+      ...pool,
+    };
+    const alone = row([codex("one", blocked)]);
+    expect(alone.attention).toEqual(["atLimit"]);
+    expect(alone.noLimits?.refusedOn).toEqual(["one"]);
+    const earlier = row([codex("one", blocked), codex("two", reading(20, 40, pool))]);
+    expect(earlier.limits).toMatchObject([{ readOn: "two", refusedOn: ["one"] }]);
+    // Read after the block was seen, though before the blocked machine last checked.
+    const later = row([codex("one", blocked), codex("two", reading(20, 10, pool))]);
+    expect(later.attention).toEqual([]);
+    // A newer hub reading knows nothing of the block, so both show.
+    const hub = {
+      name: "two",
+      providers: [],
+      hubs: [
+        {
+          id: "cliproxy-hub",
+          label: "Hub",
+          accounts: [
+            {
+              id: "h",
+              driver: "codex",
+              email: A,
+              plan: "Business",
+              usageLimits: reading(25, 1, {}, 72),
+            },
+          ],
+        },
+      ] as unknown as AccountMachineSource["usageLimitSources"],
+    };
+    const beside = row([codex("one", reading(20, 10, { ...pool, ...depleted })), hub]);
+    expect(beside.attention).toEqual(["atLimit"]);
+    expect(beside.limits).toHaveLength(2);
+  });
+
+  it("says a kept Claude reading was not read, also with no other machine", () => {
+    const kept = (used: number, over: object = {}) =>
+      reading(used, 5, {
+        ...key,
+        unavailable: { reason: "unsupported", message: "Claude did not return its usage." },
+        ...over,
+      });
+    const on = (name: string, label: string, usageLimits: object): Machine => ({
+      name,
+      providers: [provider("claudeAgent", { email: A, label }, { usageLimits })],
+    });
+    expect(row([on("one", "Max", kept(55))]).attention).toEqual(["noReading"]);
+    expect(row([on("one", "Max", kept(100))]).attention).toEqual(["atLimit", "noReading"]);
+    const other = reading(10, 5, { subscriptionKey: digest("claude", "b") });
+    const beside = row([on("one", "Max", kept(55)), on("two", "Team", other)]);
+    expect(beside.unread).toMatchObject([{ plan: "Max" }]);
+    expect(beside.attention).toEqual(["noReading"]);
+  });
+
   it("drops a refusal whose own reset has passed", () => {
     const lapsed = {
       ...reading(40, 600, { ...key, ordinaryUsageAllowed: false }, 60),
