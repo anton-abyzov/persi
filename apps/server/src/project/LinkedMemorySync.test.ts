@@ -6,14 +6,17 @@ import {
   ProjectId,
   type ProjectLinkError,
 } from "@specweave-studio/contracts";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Scope from "effect/Scope";
+import { vi } from "vitest";
 
 import * as LinkedMemoryHistory from "./LinkedMemoryHistory.ts";
 import { alpha, beta, LOGICAL_ID, machine, members, pass } from "./LinkedMemorySync.testkit.ts";
+import { ProjectWorkspaceService } from "./ProjectWorkspaceService.ts";
 
 const refusal = (exit: Exit.Exit<unknown, ProjectLinkError>) =>
   Exit.isFailure(exit) ? Option.getOrUndefined(Exit.findErrorOption(exit))?.code : "succeeded";
@@ -36,6 +39,66 @@ it.effect("records every memory write and delete as a version", () =>
         LinkedMemoryHistory.memoryContentHash("one"),
         LinkedMemoryHistory.memoryContentHash("two"),
       ]);
+    }),
+  ),
+);
+
+it.effect("reuses a digest only while notes, exclusions and tombstones agree", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const a = yield* machine(alpha, "Alpha");
+      const digest = a.exportPage({ digestOnly: true });
+      const history = Context.get(a.context, LinkedMemoryHistory.LinkedMemoryHistory);
+      const bodies = vi.spyOn(Context.get(a.context, ProjectWorkspaceService), "readMemoryFiles");
+      yield* a.write("notes.md", "one");
+      const original = yield* digest;
+      const before = yield* a.history;
+      bodies.mockClear();
+      assert.deepStrictEqual(yield* digest, original);
+      assert.strictEqual(bodies.mock.calls.length, 0);
+
+      // A note write committed but the separate history write did not.
+      yield* a.write("notes.md", "two");
+      yield* history.modify(alpha.projectId, () => before);
+      const changed = yield* digest;
+      assert.notStrictEqual(changed.digest, original.digest);
+      assert.strictEqual(changed.digest, (yield* a.exported).digest);
+
+      Object.assign(a.project.workspaceSettings!, { localOnlyMemoryFiles: ["notes.md"] });
+      const hidden = yield* digest;
+      assert.isFalse(hidden.truncated);
+      assert.strictEqual(hidden.digest, (yield* a.exported).digest);
+      Object.assign(a.project.workspaceSettings!, { localOnlyMemoryFiles: [] });
+      assert.deepStrictEqual(yield* digest, changed);
+
+      yield* a.remove("notes.md");
+      const deleted = yield* digest;
+      assert.isFalse(deleted.truncated);
+      assert.notStrictEqual(deleted.digest, hidden.digest);
+      yield* history.modify(alpha.projectId, (state) => ({ ...state, tombstones: {} }));
+      assert.deepStrictEqual(yield* digest, hidden);
+      yield* a.write("notes.md", "new");
+      const recreated = yield* digest;
+      assert.notStrictEqual(recreated.digest, changed.digest);
+      assert.strictEqual(recreated.digest, (yield* a.exported).digest);
+    }),
+  ),
+);
+
+it.effect("retries a failed merge-base save on the next unchanged digest", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const a = yield* machine(alpha, "Alpha");
+      yield* a.write("notes.md", "one");
+      const history = Context.get(a.context, LinkedMemoryHistory.LinkedMemoryHistory);
+      const hash = LinkedMemoryHistory.memoryContentHash("one");
+      vi.spyOn(history, "saveVersion").mockReturnValueOnce(
+        Effect.fail(new LinkedMemoryHistory.LinkedMemoryHistoryError({})),
+      );
+      const first = yield* a.exportPage({ digestOnly: true });
+      assert.isUndefined(yield* history.readVersion(alpha.projectId, hash));
+      assert.deepStrictEqual(yield* a.exportPage({ digestOnly: true }), first);
+      assert.strictEqual(yield* history.readVersion(alpha.projectId, hash), "one");
     }),
   ),
 );
