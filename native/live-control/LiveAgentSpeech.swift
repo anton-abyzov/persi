@@ -265,6 +265,8 @@ struct SpeechUtterances {
   /// The last partial revision sent for this utterance, 0 before any.
   func revision(of number: Int) -> Int { open[number]?.revision ?? 0 }
   var isEmpty: Bool { open.isEmpty }
+  /// This utterance still owes its final.
+  func waits(_ number: Int) -> Bool { open[number] != nil }
 
   private mutating func segment(in number: Int) -> [Action] {
     guard var logical = open[number] else { return [] }
@@ -504,6 +506,11 @@ protocol SpeechBackend: AnyObject {
   var ready: Bool { get }                   // main thread, never prompts
   /// Seconds after the audio ends in which a final still counts.
   var finalLimit: Double { get }
+  /// The same when the backend was busy with earlier audio: `finalLimit` then counts from
+  /// `answeredAt`, and this is the most a final may take after its own audio ended.
+  var finalBound: Double { get }
+  /// Uptime when the backend last finished a piece of work, nil when it does not say. Any thread.
+  var answeredAt: Double? { get }
   func prepare()                            // main thread: someone is about to speak, load now
   func segment(on queue: DispatchQueue, preroll: [AVAudioPCMBuffer],
                events: SpeechSegmentEvents) -> SpeechSegment?   // nil: cannot start
@@ -511,6 +518,8 @@ protocol SpeechBackend: AnyObject {
 
 extension SpeechBackend {
   var finalLimit: Double { 2 }
+  var finalBound: Double { finalLimit }
+  var answeredAt: Double? { nil }
   func prepare() {}
 }
 
@@ -790,6 +799,8 @@ final class LiveAgentSpeech {
   static var usesApple: Bool { chosen == nil || fallback != nil }
   /// How long a final may take on the backend in use. Main thread.
   static var finalLimit: Double { usesApple ? 2 : chosen?.finalLimit ?? 2 }
+  /// The most a final may take on it, behind other work. Main thread.
+  static var finalBound: Double { usesApple ? 2 : chosen?.finalBound ?? 2 }
   /// What Apple's recognizer is to the backend in use.
   static var appleRole: AppleSpeechRole { AppleSpeechRole.of(chosen?.id ?? cloud, fellBack: fallback != nil) }
   /// The cloud backend holds a secret it can send audio with. Main; set from the link's key events.
@@ -1352,9 +1363,21 @@ final class LiveAgentSpeech {
     spokeUntil[number] = until
     ends[number] = reason
     apply(log.speechEnded())
-    queue.asyncAfter(deadline: .now() + backend.finalLimit) { [weak self] in
+    expire(number, on: backend, ended: ProcessInfo.processInfo.systemUptime, after: backend.finalLimit)
+  }
+
+  /// Speech queue. A final that waits behind other work is not lost: its limit counts again from
+  /// each piece of work the backend finishes, up to `finalBound`. A backend that is stuck gets none.
+  private func expire(_ number: Int, on backend: SpeechBackend, ended: Double, after seconds: Double) {
+    queue.asyncAfter(deadline: .now() + seconds) { [weak self] in
       guard let self else { return }
-      self.apply(self.log.expire(number))
+      let due = min(ended + backend.finalBound, max(ended, backend.answeredAt ?? ended) + backend.finalLimit)
+      let left = due - ProcessInfo.processInfo.systemUptime
+      if left > 0.01, self.log.waits(number) {
+        self.expire(number, on: backend, ended: ended, after: left)
+      } else {
+        self.apply(self.log.expire(number))
+      }
     }
   }
 

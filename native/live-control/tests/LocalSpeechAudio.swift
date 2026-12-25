@@ -9,7 +9,7 @@ import Foundation
 ///
 ///   --rounds <n>   run every clip n times
 ///   --paired       run Apple's recognizer right after the local model on each clip
-///   --delay <s>    add this to each local decode, to stand in for a busy Mac
+///   --delay <s>    make each local decode take at least this long, to stand in for a busy Mac
 ///   --load-fails   a model file goes missing after the choice: Apple's recognizer must take over
 ///
 /// `clip=` expects no final text. Per clip the summary counts right, lost (no text) and wrong
@@ -111,7 +111,7 @@ struct LocalSpeechAudio {
     speech.start()
     try await Task.sleep(nanoseconds: UInt64((clip.seconds + 1.5) * 1e9))
     // A final that never comes is expired by the helper itself.
-    let limit = ProcessInfo.processInfo.systemUptime + 8
+    let limit = ProcessInfo.processInfo.systemUptime + max(8, LiveAgentSpeech.finalBound + 1)
     while heard.ended < heard.started, ProcessInfo.processInfo.systemUptime < limit {
       try await Task.sleep(nanoseconds: 50_000_000)
     }

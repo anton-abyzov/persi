@@ -152,10 +152,12 @@ final class LocalSpeechBackend: LoadedSpeechBackend {
   let id = LocalSpeechBackend.name
   let directory: String
   /// On a busy Mac a final can wait for the decode before it and take seconds itself: it comes
-  /// late, not never. With `SpeechEndpoint.cap` this stays inside a one-request turn's deadline.
+  /// late, not never. Each decode gets this long, counted from the end of the one before it.
   let finalLimit = 7.5
+  /// Four decodes of over 3 s fit, as for two quick commands on a very busy Mac.
+  let finalBound = 15.0
   #if LIVE_SPEECH_FIXTURE
-  /// Seconds added to each decode, to stand in for a busy Mac.
+  /// The least seconds a decode takes, to stand in for a busy Mac.
   static var fixtureDelay = 0.0
   #endif
   var onFailed: (() -> Void)?
@@ -168,6 +170,8 @@ final class LocalSpeechBackend: LoadedSpeechBackend {
   private var owed = 0
   /// Seconds the last decode took.
   private var took = 0.0
+  /// When the model finished loading or a decode last returned.
+  private var answered: Double?
   /// Decode queue.
   private var recognizer: OpaquePointer?
   private static let trace = Logger(subsystem: "dev.persi.jarvis", category: "speech")
@@ -203,6 +207,12 @@ final class LocalSpeechBackend: LoadedSpeechBackend {
     return took > 1
   }
 
+  var answeredAt: Double? {
+    lock.lock()
+    defer { lock.unlock() }
+    return answered
+  }
+
   fileprivate func owe(_ change: Int) {
     lock.lock()
     owed += change
@@ -212,6 +222,7 @@ final class LocalSpeechBackend: LoadedSpeechBackend {
   private func set(_ state: State) {
     lock.lock()
     current = state
+    if state == .ready { answered = ProcessInfo.processInfo.systemUptime }
     lock.unlock()
   }
 
@@ -278,11 +289,17 @@ final class LocalSpeechBackend: LoadedSpeechBackend {
     let began = ProcessInfo.processInfo.systemUptime
     defer {
       lock.lock()
-      took = ProcessInfo.processInfo.systemUptime - began
+      let now = ProcessInfo.processInfo.systemUptime
+      took = now - began
+      answered = now
       lock.unlock()
     }
     #if LIVE_SPEECH_FIXTURE
-    if Self.fixtureDelay > 0 { Thread.sleep(forTimeInterval: Self.fixtureDelay) }
+    // Runs before the lines above: a decode the Mac already slowed is not slowed twice.
+    defer {
+      let left = Self.fixtureDelay - (ProcessInfo.processInfo.systemUptime - began)
+      if left > 0 { Thread.sleep(forTimeInterval: left) }
+    }
     #endif
     guard !samples.isEmpty, let stream = SherpaOnnxCreateOfflineStream(recognizer) else { return "" }
     defer { SherpaOnnxDestroyOfflineStream(stream) }
