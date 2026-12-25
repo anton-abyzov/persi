@@ -20,10 +20,15 @@ const nextCacheTask = Effect.callback<void>((resume) => {
     channel.port1.close();
     channel.port2.close();
   };
-  channel.port1.onmessage = () => {
-    close();
-    resume(Effect.void);
-  };
+  channel.port1.addEventListener(
+    "message",
+    () => {
+      close();
+      resume(Effect.void);
+    },
+    { once: true },
+  );
+  channel.port1.start();
   channel.port2.postMessage(null);
   return Effect.sync(close);
 });

@@ -932,8 +932,9 @@ describe("PullRequestSyncReactor", () => {
     ),
   );
 
-  for (const failure of ["summary", "stack"] as const) {
-    it.effect(`backs off repeated ${failure} failures per link and lets a refresh recover`, () =>
+  it.effect.each(["summary", "stack"] as const)(
+    "backs off repeated %s failures per link and lets a refresh recover",
+    (failure) =>
       Effect.scoped(
         Effect.gen(function* () {
           yield* TestClock.setTime(Date.parse(NOW));
@@ -973,8 +974,7 @@ describe("PullRequestSyncReactor", () => {
           }).pipe(Effect.provide(fixture.layer));
         }),
       ),
-    );
-  }
+  );
 
   it.effect("keeps unsupported hosts visible without emitting recurring warnings", () => {
     const logs: Array<{ level: string; message: unknown }> = [];
