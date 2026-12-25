@@ -27,6 +27,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode
 
 import { useLifecycleNow } from "../../../hooks/useLifecycleNow";
 import { useEnvironments } from "../../../state/environments";
+import { loadPressedThread } from "../../../state/pressedThread";
 import { useMachineIdentities } from "../../../studio/machineIdentity";
 import { useMachineNicknames } from "../../../studio/machineNickname";
 import { boardThreadWait, type BoardWait } from "../../../studio/boardNeedsYou";
@@ -551,6 +552,9 @@ export function BoardThreadLines({
                     className="sws-board-thread"
                     data-tone={entry.tone}
                     aria-label={`Open thread ${entry.thread.title}, ${canonicalLabel}`}
+                    onPointerDown={(event) =>
+                      loadPressedThread(event, entry.thread.environmentId, entry.thread.id)
+                    }
                     onClick={() => onOpen(entry.thread)}
                   />
                 }

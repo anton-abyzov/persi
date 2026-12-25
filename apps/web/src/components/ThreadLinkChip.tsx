@@ -9,6 +9,7 @@ import { Link } from "@tanstack/react-router";
 import { MessagesSquareIcon } from "lucide-react";
 import type { MouseEvent, ReactNode } from "react";
 
+import { loadPressedThread } from "../state/pressedThread";
 import { useThreadChipMachine } from "../studio/conversationMachine";
 import { threadCardStatus } from "../studio/projectThreadCards";
 import {
@@ -29,7 +30,9 @@ function ChipFace(props: { title: string; tone?: string; machine?: string | null
       )}
       <span className="sws-thread-link-title">{props.title}</span>
       {props.machine ? (
-        <span className="sws-thread-link-machine shrink-0 whitespace-nowrap">· {props.machine}</span>
+        <span className="sws-thread-link-machine shrink-0 whitespace-nowrap">
+          · {props.machine}
+        </span>
       ) : null}
     </>
   );
@@ -112,6 +115,9 @@ export function ThreadLinkChipLink(props: {
         aria-label={`Open thread ${title}${machine ? ` on ${machine}` : ""}, ${status.label}`}
         data-thread-chip={props.thread.id}
         data-markdown-copy={props.copyMarkdown}
+        onPointerDown={(event) =>
+          loadPressedThread(event, props.thread.environmentId, props.thread.id)
+        }
         onClick={onClick}
       >
         <ChipFace title={title} tone={status.tone} machine={machine} />
