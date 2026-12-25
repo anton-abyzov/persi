@@ -350,6 +350,7 @@ it.effect("service reads scoped persisted rows and cached rates without native h
             id === projectId
               ? Option.some({
                   ...routineProject(id),
+                  workspaceRoot: "/synthetic-project",
                   workspaceSettings: { coordinatorThreadId: p.thread.id },
                 } as ProjectStore.ProjectRow)
               : Option.none(),
