@@ -4,6 +4,7 @@ import { useState } from "react";
 import { providerDisplayLabel } from "./providerGroups";
 import { Button } from "../../ui/button";
 import { AccountHeader } from "../AccountHeader";
+import { WindowLabel } from "../WindowLabel";
 import type { SubscriptionRow as Row, SubscriptionWindow } from "./subscriptionRows";
 
 const dayFormat = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
@@ -41,7 +42,7 @@ export function WindowLine({
       data-subscription-window={window.id}
       data-expiring={window.expiring ? "" : undefined}
     >
-      <span className="truncate text-muted-foreground">{window.title}</span>
+      <WindowLabel title={window.title} />
       <div
         role="img"
         aria-label={`${window.title}: ${window.leftPercent}% left`}

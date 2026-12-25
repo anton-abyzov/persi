@@ -9,13 +9,13 @@ import {
 } from "@specweave-studio/shared/usageLimits";
 import type { ServerProviderUsageWindow } from "@specweave-studio/contracts";
 import { CircleDashedIcon, HistoryIcon, KeyRoundIcon, TicketIcon, UserXIcon } from "lucide-react";
-import { type CSSProperties, useEffect, useState } from "react";
+import { type CSSProperties, type ReactNode, useEffect, useState } from "react";
 
 import { cn } from "../../lib/utils";
 import { AccountHeader } from "./AccountHeader";
 import { usageTone, usageToneTextClass } from "../../studio/usageIndicatorModel";
 import { instanceLabel, limitAccountLabel } from "./usageAccountLabel";
-import { ringGroups } from "./usageRingGroups";
+import { rememberedRingWindow, ringGroups } from "./usageRingGroups";
 
 /** `someone@example.com` → `SE`: enough to tell accounts apart, too little to identify one. */
 export function accountInitials(email: string): string {
@@ -220,6 +220,43 @@ export const UNNAMED_ACCOUNT_NOTE =
   "The provider does not say which account this is, so it is shown for this machine alone.";
 
 /**
+ * The rings of one card, live or remembered: rings that stand alone first,
+ * then each model group under its name, so no two rings of a card read alike.
+ */
+function RingGroups<W extends Parameters<typeof ringGroups>[0][number]>({
+  groups,
+  ring,
+}: {
+  readonly groups: ReturnType<typeof ringGroups<W>>;
+  /** `spoken` reads the ring with its group: "Gemini Models, Weekly". */
+  readonly ring: (window: W, label: string, spoken: string) => ReactNode;
+}) {
+  return groups.map((group) => (
+    <div
+      key={group.scope ?? ""}
+      className="flex min-w-0 flex-col gap-1.5"
+      role={group.scope ? "group" : undefined}
+      aria-label={group.scope ?? undefined}
+      data-limit-ring-group={group.scope ?? ""}
+    >
+      {group.scope ? (
+        <span className="text-2xs font-medium text-muted-foreground [overflow-wrap:anywhere]">
+          {group.scope}
+        </span>
+      ) : null}
+      <div
+        className="grid gap-2"
+        style={{ gridTemplateColumns: `repeat(auto-fit, minmax(min(100%, 4.5rem), 1fr))` }}
+      >
+        {group.rings.map(({ window, label }) =>
+          ring(window, label, group.scope ? `${group.scope}, ${label}` : label),
+        )}
+      </div>
+    </div>
+  ));
+}
+
+/**
  * One subscription: who it is, where it is signed in, and a ring per window
  * with its own reset countdown. The ring order matches every other account,
  * so a row of cards compares at a glance.
@@ -276,44 +313,24 @@ function AccountCard({
           {UNNAMED_ACCOUNT_NOTE}
         </p>
       ) : null}
-      {ringGroups(windows).map((group) => (
-        <div
-          key={group.scope ?? ""}
-          className="flex min-w-0 flex-col gap-1.5"
-          role={group.scope ? "group" : undefined}
-          aria-label={group.scope ?? undefined}
-          data-limit-ring-group={group.scope ?? ""}
-        >
-          {group.scope ? (
-            <span className="text-2xs font-medium text-muted-foreground [overflow-wrap:anywhere]">
-              {group.scope}
-            </span>
-          ) : null}
-          <div
-            className="grid gap-2"
-            style={{
-              gridTemplateColumns: `repeat(auto-fit, minmax(min(100%, 4.5rem), 1fr))`,
-            }}
-          >
-            {group.rings.map(({ window, label: ring }) => {
-              const at = resetAt(window);
-              const passed = at !== null && at <= now;
-              return (
-                <LimitRing
-                  key={`${window.kind}:${window.id}`}
-                  leftPercent={passed ? 100 : remainingPercent(window)}
-                  color={color}
-                  label={ring}
-                  // Read aloud with its group: "Gemini Models, Weekly: 40% left".
-                  spoken={group.scope ? `${group.scope}, ${ring}` : ring}
-                  caption={resetCaption(at, now)}
-                  muted={account.offline && !passed}
-                />
-              );
-            })}
-          </div>
-        </div>
-      ))}
+      <RingGroups
+        groups={ringGroups(windows)}
+        ring={(window, ring, spoken) => {
+          const at = resetAt(window);
+          const passed = at !== null && at <= now;
+          return (
+            <LimitRing
+              key={`${window.kind}:${window.id}`}
+              leftPercent={passed ? 100 : remainingPercent(window)}
+              color={color}
+              label={ring}
+              spoken={spoken}
+              caption={resetCaption(at, now)}
+              muted={account.offline && !passed}
+            />
+          );
+        }}
+      />
     </article>
   );
 }
@@ -374,9 +391,9 @@ function UnreportedCard({ entry }: { readonly entry: UnreportedLimitAccount }) {
  * now. The rings show its last read, dimmed, so it is not taken for live.
  */
 function RecentCard({ entry, now }: { readonly entry: RecentLimitAccount; readonly now: number }) {
-  const windows = sortedWindows(entry.windows).filter((window) =>
-    ["session", "weekly"].includes(window.kind),
-  );
+  const windows = sortedWindows(entry.windows)
+    .filter((window) => ["session", "weekly"].includes(window.kind))
+    .map((window) => rememberedRingWindow(entry.driver, window));
   return (
     <article
       aria-label={`${maskedAccountText(entry.email) ?? "An account"}: not reported now`}
@@ -395,32 +412,23 @@ function RecentCard({ entry, now }: { readonly entry: RecentLimitAccount; readon
           </span>
         </div>
       </header>
-      {windows.length > 0 ? (
-        <div
-          className="grid gap-2"
-          style={{ gridTemplateColumns: `repeat(auto-fit, minmax(min(100%, 4.5rem), 1fr))` }}
-        >
-          {windows.map((window) => {
-            const passed = window.resetsAt !== null && window.resetsAt <= now;
-            return (
-              <LimitRing
-                key={`${window.kind}:${window.id}`}
-                leftPercent={passed ? 100 : Math.round(100 - Math.min(100, window.usedPercent))}
-                color="var(--muted-foreground)"
-                label={
-                  window.id.startsWith("seven_day_")
-                    ? "Model weekly"
-                    : window.kind === "session"
-                      ? "Session"
-                      : "Weekly"
-                }
-                caption={resetCaption(window.resetsAt, now)}
-                muted
-              />
-            );
-          })}
-        </div>
-      ) : null}
+      <RingGroups
+        groups={ringGroups(windows)}
+        ring={(window, ring, spoken) => {
+          const passed = window.resetsAt !== null && window.resetsAt <= now;
+          return (
+            <LimitRing
+              key={`${window.kind}:${window.id}`}
+              leftPercent={passed ? 100 : Math.round(100 - Math.min(100, window.usedPercent))}
+              color="var(--muted-foreground)"
+              label={ring}
+              spoken={spoken}
+              caption={resetCaption(window.resetsAt, now)}
+              muted
+            />
+          );
+        }}
+      />
     </article>
   );
 }

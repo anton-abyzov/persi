@@ -38,6 +38,7 @@ import {
 import { Button } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { PROVIDER_PRESENTATION } from "./usageProviders";
+import { WindowLabel } from "./WindowLabel";
 
 const PACE: Record<LimitPace, { readonly label: string; readonly icon: typeof GaugeIcon }> = {
   ahead: { label: "Ahead of pace: spending faster than the window elapses", icon: TrendingUpIcon },
@@ -196,7 +197,7 @@ export function LimitWindows({
           return (
             <Fragment key={window.id}>
               <span className="flex min-w-0 items-center gap-2 text-xs opacity-60">
-                <span className="truncate text-muted-foreground">{windowTitle(window)}</span>
+                <WindowLabel title={windowTitle(window)} />
               </span>
               <div className="opacity-40">
                 <WindowBar color={color} window={window} now={now} />
@@ -213,7 +214,7 @@ export function LimitWindows({
         return (
           <Fragment key={window.id}>
             <span className="flex min-w-0 items-center gap-2 text-xs">
-              <span className="truncate text-muted-foreground">{windowTitle(window)}</span>
+              <WindowLabel title={windowTitle(window)} />
               <span
                 className={`ms-auto shrink-0 font-medium tabular-nums ${usageToneTextClassOfUsed(window.usedPercent)}`}
               >

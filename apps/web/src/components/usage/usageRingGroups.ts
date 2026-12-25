@@ -93,3 +93,69 @@ function distinct<R extends { readonly label: string }>(rings: ReadonlyArray<R>)
     return label === ring.label ? ring : { ...ring, label };
   });
 }
+
+/** What the reading history keeps of a window: its kind and id, no name. */
+interface RememberedWindow {
+  readonly kind: string;
+  readonly id: string;
+}
+
+const KIND_MINUTES: Readonly<Record<string, number>> = { session: 300, weekly: 10_080 };
+
+function decoded(part: string): string | null {
+  try {
+    return decodeURIComponent(part).trim() || null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * A window of an account nothing reports now, named as its live card named
+ * it, so `ringGroups` lays both out the same. Antigravity's window id is its
+ * model group and bucket name (`Gemini%20Models/Weekly%20limit%20remaining`),
+ * which gives the group back. Any other window is named by its kind.
+ */
+export function rememberedRingWindow<W extends RememberedWindow>(
+  driver: string,
+  window: W,
+): W & RingWindow {
+  const [group, name] =
+    driver === "antigravity" && window.id.includes("/")
+      ? window.id.split("/").map(decoded)
+      : [null, null];
+  if (group && name) {
+    const short = name.replace(/\s+limit remaining$/iu, "").trim() || name;
+    const minutes = KIND_MINUTES[window.kind];
+    return {
+      ...window,
+      kind: window.kind as RingWindow["kind"],
+      modelScope: group,
+      label: `${group}: ${short}`,
+      ...(minutes === undefined ? {} : { windowDurationMins: minutes }),
+    };
+  }
+  return {
+    ...window,
+    kind: window.kind as RingWindow["kind"],
+    label: window.id.startsWith("seven_day_")
+      ? "Model weekly"
+      : window.kind === "session"
+        ? "Session"
+        : "Weekly",
+  };
+}
+
+/**
+ * `Gemini Models: weekly` as its group and the name within it, for a label
+ * that must keep the name visible when the column is narrow.
+ */
+export function splitWindowTitle(title: string): {
+  readonly group: string | null;
+  readonly name: string;
+} {
+  const colon = title.indexOf(": ");
+  const group = colon > 0 ? title.slice(0, colon).trim() : "";
+  const name = colon > 0 ? title.slice(colon + 2).trim() : "";
+  return group && name ? { group, name } : { group: null, name: title };
+}
