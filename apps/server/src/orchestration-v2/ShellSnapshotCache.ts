@@ -39,8 +39,10 @@ export interface ShellSnapshotReadOptions {
 
 export interface ShellSnapshotCacheOptions extends ShellSnapshotReadOptions {
   /**
-   * Accept a snapshot read up to this long ago. Left out, the call reads the
-   * database, as user-facing reads and deletion guards must.
+   * Accept a snapshot read up to this long ago. 0 accepts only one that shows
+   * every write finished before the call, brought up to date rather than read
+   * in full. Left out, the call reads the database, as user-facing reads and
+   * deletion guards must.
    */
   readonly maxAgeMs?: number;
 }
@@ -75,19 +77,17 @@ interface Entry {
   readonly snapshot: OrchestrationV2ThreadShellSnapshot;
 }
 
+/** A read still running, with the writes counted when it started, as in `Entry`. */
+interface Flight<E> {
+  readonly generation: number;
+  readonly commits: number;
+  readonly result: Deferred.Deferred<OrchestrationV2ThreadShellSnapshot, E>;
+}
+
 type Decision<E> =
   | { readonly _tag: "Cached"; readonly snapshot: OrchestrationV2ThreadShellSnapshot }
-  | {
-      readonly _tag: "Join";
-      readonly flight: Deferred.Deferred<OrchestrationV2ThreadShellSnapshot, E>;
-    }
-  | {
-      readonly _tag: "Lead";
-      readonly flight: Deferred.Deferred<OrchestrationV2ThreadShellSnapshot, E>;
-      readonly generation: number;
-      readonly commits: number;
-      readonly base: Entry | undefined;
-    };
+  | { readonly _tag: "Join" | "ReadAfter"; readonly flight: Flight<E> }
+  | { readonly _tag: "Lead"; readonly flight: Flight<E>; readonly base: Entry | undefined };
 
 const keyOf = (options: ShellSnapshotReadOptions | undefined) =>
   `${options?.location ?? "all"}:${options?.unsettledOnly === true ? "unsettled" : "every"}`;
@@ -131,7 +131,8 @@ const unsettledView = (snapshot: OrchestrationV2ThreadShellSnapshot) => {
  * that started before the commit saw the database without the write, and is
  * then reused only within the caller's age too. Past that age, `refresh` (when given)
  * brings the previous snapshot up to date instead of reading every thread
- * again; exact reads always read in full.
+ * again; exact reads always read in full. A caller that accepts no age never
+ * takes the answer of a read that started before the latest write.
  */
 export const make = <E>(
   read: (options: ShellSnapshotReadOptions) => Effect.Effect<OrchestrationV2ThreadShellSnapshot, E>,
@@ -144,7 +145,7 @@ export const make = <E>(
     let fullReads = 0;
     let refreshedReads = 0;
     const entries = new Map<string, Entry>();
-    const flights = new Map<string, Deferred.Deferred<OrchestrationV2ThreadShellSnapshot, E>>();
+    const flights = new Map<string, Flight<E>>();
 
     const readOptionsOf = (options: ShellSnapshotCacheOptions | undefined) => ({
       ...(options?.location === undefined ? {} : { location: options.location }),
@@ -251,10 +252,17 @@ export const make = <E>(
                 }
               }
               const running = flights.get(key);
-              if (running !== undefined) return { _tag: "Join", flight: running };
-              const flight = Deferred.makeUnsafe<OrchestrationV2ThreadShellSnapshot, E>();
+              if (running !== undefined) {
+                const showsEveryWrite =
+                  running.generation === generation && running.commits === commits;
+                return {
+                  _tag: maxAgeMs > 0 || showsEveryWrite ? "Join" : "ReadAfter",
+                  flight: running,
+                };
+              }
+              const flight: Flight<E> = { generation, commits, result: Deferred.makeUnsafe() };
               flights.set(key, flight);
-              return { _tag: "Lead", flight, generation, commits, base: entry };
+              return { _tag: "Lead", flight, base: entry };
             });
             switch (decision._tag) {
               case "Cached":
@@ -263,7 +271,7 @@ export const make = <E>(
                 // A read cut short by its own caller's interruption says nothing
                 // about the database; read again rather than pass the interrupt on.
                 return yield* restore(
-                  Deferred.await(decision.flight).pipe(
+                  Deferred.await(decision.flight.result).pipe(
                     Effect.catchCause((cause) =>
                       Cause.hasInterruptsOnly(cause)
                         ? fullRead(readOptions)
@@ -271,20 +279,24 @@ export const make = <E>(
                     ),
                   ),
                 );
+              case "ReadAfter":
+                // Its snapshot is the base this caller brings up to date.
+                yield* restore(Effect.exit(Deferred.await(decision.flight.result)));
+                return yield* restore(sharedRead(key, readOptions, maxAgeMs));
               case "Lead":
                 return yield* restore(
                   readAndStore(
                     key,
                     readOptions,
-                    decision.generation,
-                    decision.commits,
+                    decision.flight.generation,
+                    decision.flight.commits,
                     decision.base,
                   ),
                 ).pipe(
                   Effect.onExit((exit) =>
                     Effect.suspend(() => {
                       if (flights.get(key) === decision.flight) flights.delete(key);
-                      return Deferred.done(decision.flight, exit);
+                      return Deferred.done(decision.flight.result, exit);
                     }),
                   ),
                 );

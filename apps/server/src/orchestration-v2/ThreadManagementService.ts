@@ -575,8 +575,10 @@ const make = Effect.gen(function* () {
         ),
       );
 
+  // Agents ask for this on every launch, route, delegation and review: a full
+  // read of every thread each time held up the whole server.
   const listProjectThreads: ThreadManagementServiceShape["listProjectThreads"] = (input) =>
-    orchestrator.getShellSnapshot().pipe(
+    orchestrator.getShellSnapshot({ maxAgeMs: 0 }).pipe(
       Effect.mapError(
         (cause) =>
           new ThreadManagementProjectThreadsListError({
