@@ -735,6 +735,8 @@ try {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.locator(SNOW).waitFor({ state: "detached" });
   await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.locator('[data-winter-snow="light"]').waitFor({ state: "attached", timeout: 40_000 });
+  check("confirmed slow frames first thin the snow", true);
   await page.locator(SNOW).waitFor({ state: "detached", timeout: 75_000 });
   check("slow frames stop the snow and keep the hat", (await count(HAT)) > 0);
   check("the lights stop with the snow", (await twinkling()) === 0);
@@ -748,6 +750,19 @@ try {
     .getByText("The snowflakes stopped, because this window was running slowly.")
     .waitFor();
   check("the card says that slow frames stopped the snow", true);
+  const slowCard = page.locator("[data-snowflakes-setting]");
+  await slowCard.getByRole("switch").click();
+  await page.waitForFunction(
+    () => document.querySelector("[data-snowflakes-setting] [role=status]")?.textContent === "",
+  );
+  await slowCard.getByRole("switch").click();
+  await page.locator('[data-winter-snow="full"]').waitFor({ state: "attached" });
+  check(
+    "off and on again clears the notice and brings full snow back",
+    (await slowCard.locator("[role=status]").textContent()) === "",
+  );
+  await page.locator('[data-winter-snow="light"]').waitFor({ state: "attached", timeout: 40_000 });
+  check("a window that is still slow is measured again", true);
 
   // 8. An ordinary chat keeps its plain input.
   await page.goto(`${origin}/${environment.environmentId}/${ordinaryId}`);
