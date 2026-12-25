@@ -1056,8 +1056,11 @@ export const projectWorkspace = withFallback({
 });
 // Settings reads each member's project file; in the fixture that read never settles.
 const projectFileStillLoading = Atom.make(AsyncResult.initial(true));
+// The same read asks for an unsaved edit of that file, through the real atom hook: there is none.
+const noUnsavedFile = Atom.make(null);
 export const projectEnvironment = withFallback({
   readFile: () => projectFileStillLoading,
+  optimisticFile: () => noUnsavedFile,
   update: "update",
   delete: "delete",
   folderCheck: "folderCheck",

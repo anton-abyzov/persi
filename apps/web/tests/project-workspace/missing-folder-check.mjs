@@ -45,8 +45,28 @@ const calls = (page, command) =>
     command,
   );
 
+// On a cold cache Vite finds the settings dialog's dependencies only when it first opens,
+// then reloads the page under it. Open it once here, so no reload lands inside a check.
+async function warmSettings() {
+  const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+  await page.goto(`${origin}/?missing-folder=link&recovery=folder`);
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      const card = page.locator("[data-coordinator-failure]");
+      await card.getByRole("button", { name: "Relink…", exact: true }).click({ timeout: 90_000 });
+      await page.locator("#project-folder-title").waitFor({ timeout: 15_000 });
+      break;
+    } catch (error) {
+      if (attempt === 3) throw error;
+      await page.reload();
+    }
+  }
+  await page.close();
+}
+
 const results = [];
 try {
+  await warmSettings();
   for (const state of ["link", "deleted"]) {
     const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
     const errors = [];
