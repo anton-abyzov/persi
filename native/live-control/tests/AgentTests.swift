@@ -2647,6 +2647,31 @@ struct AgentTests {
     expect(LiveAgentSpeech.finalLimit == 2, "Apple's timing is back with it")
     listener.stop()
 
+    // The mic is turned off while words are still due, then the model fails: it turns off now, and
+    // Apple's recognizer never opens it again. A click that ends an utterance is dated.
+    for fails in [true, false] {
+      let slow = FakeModel()
+      (slow.finalLimit, slow.finalBound, slow.after) = (4, 5, fails ? 4 : 0.6)
+      LiveAgentSpeech.choose(slow)
+      let closing = LiveAgentSpeech()
+      var drained = 0, said: [String] = [], finished: [Double] = []
+      closing.onDrained = { drained += 1 }
+      closing.onFinal = { _, _, words, _ in said.append(words) }
+      closing.onFinish = { _, at in finished.append(at) }
+      closing.start()
+      until("the first words") { slow.opened == 1 }
+      let asked = ProcessInfo.processInfo.systemUptime
+      closing.finishOpen()
+      closing.queue.sync {}
+      if fails { closing.chosenFailed() }
+      until("the mic turns off") { drained > 0 }
+      let took = ProcessInfo.processInfo.systemUptime - asked
+      RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+      expect(drained == 1 && closing.finishing && (!fails || took < 2), "the mic turns off once, at once after a failure: \(drained), \(took) s")
+      if !fails { expect(said == ["open notes"] && finished.count == 1 && finished[0] >= asked, "finished words are dated: \(said) \(finished)") }
+      closing.stop()
+    }
+
     // The load fails while a voice check hears its first words: the check goes on listening.
     let broken = FakeModel()
     broken.failsLoading = true

@@ -3528,6 +3528,7 @@ final class AgentController {
   private var typedAt: Double?
   /// Why each ended utterance ended, until its final goes out.
   private var utteranceEnds: [Int: String] = [:]
+  private var finishedUtterance: (number: Int, at: Double)?
   /// Apps the person brought forward, newest first: where `observe` yields to when Persi is in front.
   private var recentApps = AgentRecentApps()
   /// The order of use from before this helper started was read, or could not be.
@@ -3678,6 +3679,7 @@ final class AgentController {
       guard let self, self.phase == .running, self.listeningEnabled else { return }
       self.emit(["event": "quiet", "utterance": utterance, "revision": revision])
     }
+    speech.onFinish = { [weak self] utterance, at in self?.finishedUtterance = (utterance, at) }
     speech.onEnd = { [weak self] utterance, reason in self?.utteranceEnds[utterance] = reason }
     // The words spoken before a stop ran: the owed stop comes now.
     speech.onDrained = { [weak self] in
@@ -6062,7 +6064,8 @@ final class AgentController {
     guard phase == .running, listeningEnabled else { return }
     guard LiveAgentSpeech.authorized else { checkPermissions(); return }
     let overtaken = kind == "final" && !LiveAgentSpeech.usesApple
-      && AgentRules.overtaken(spokeUntil: spokeUntil, typedAt: typedAt)
+      && AgentRules.overtaken(
+        spokeUntil: spokeUntil ?? finishedUtterance.flatMap { $0.number == utterance ? $0.at : nil }, typedAt: typedAt)
     let words = overtaken ? "" : AgentText.line(JarvisTerms.correct(text, final: kind == "final"), max: AgentWire.maxText)
     let stamp = now
     if kind == "partial", !words.isEmpty {

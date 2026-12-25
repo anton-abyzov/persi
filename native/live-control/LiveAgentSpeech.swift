@@ -679,6 +679,9 @@ final class LiveAgentSpeech {
   var onDrained: (() -> Void)?
   /// Fix 4: the first quiet after speech, with the utterance and its last partial revision.
   var onQuiet: ((Int, Int) -> Void)?
+  /// When a click or the shortcut ended an utterance, just before its final: words this old never
+  /// act on a request typed since. It says nothing about when the speech itself ended.
+  var onFinish: ((Int, Double) -> Void)?
   /// Why an utterance ended, just before its final: `silence`, `noise`, `cap` or `finish`.
   var onEnd: ((Int, String) -> Void)?
   /// Fix 11: false when no microphone buffer came for 2 s while listening, true when they return.
@@ -693,6 +696,7 @@ final class LiveAgentSpeech {
   // Speech queue.
   private var mic = MicWatch()
   private var ends: [Int: String] = [:]
+  private var finishedAt: [Int: Double] = [:]
   // Main thread.
   private var micTimer: Timer?
 
@@ -709,6 +713,8 @@ final class LiveAgentSpeech {
   private var recognizer: SFSpeechRecognizer?
   private var observer: NSObjectProtocol?
   private var running = false
+  /// The mic is turning off: from `finishOpen` on, nothing may open it again but a new start.
+  private(set) var finishing = false
   private var muted = false
   private var speaking = false
   private var resumeWork: DispatchWorkItem?
@@ -974,6 +980,7 @@ final class LiveAgentSpeech {
   func start(playing: Bool = false) {
     guard !running else { return }
     running = true
+    finishing = false
     recovery = MicRecovery()
     if Self.staleHold(speaking: speaking, tailPending: resumeWork != nil, playing: playing) { speaking = false }
     Self.prepareChosen()
@@ -1045,6 +1052,7 @@ final class LiveAgentSpeech {
 
   func stop() {
     running = false
+    finishing = false
     // The echo tail can still finish after a permission change. listen() checks
     // running and authorization again before it opens an audio device.
     silenceEngine()
@@ -1142,6 +1150,12 @@ final class LiveAgentSpeech {
   }
 
   private func listen() {
+    guard !finishing else {
+      // The microphone closed while the last words were still due (the model did not load, or
+      // another device took over). They are gone, so the mic turns off now, as it was asked to.
+      if running { onDrained?() }
+      return
+    }
     guard running, !muted, !speaking, engine == nil, retryWork == nil else { return }
     guard Self.authorized else { onFailure?(Self.unavailableReason); return }
     let source = engineGeneration
@@ -1259,6 +1273,7 @@ final class LiveAgentSpeech {
     segments.removeAll()
     spokeUntil.removeAll()
     ends.removeAll()
+    finishedAt.removeAll()
     traces.removeAll()
     owners.removeAll()
     endpoint.reset()
@@ -1328,6 +1343,7 @@ final class LiveAgentSpeech {
   /// The mic is about to turn off: the open utterance's audio ends now, every utterance still
   /// open gives its final, no new one opens, and `onDrained` says when none is left.
   func finishOpen() {
+    finishing = true
     queue.async { [weak self] in
       guard let self else { return }
       self.endpoint.reset()
@@ -1362,6 +1378,7 @@ final class LiveAgentSpeech {
     guard let number = log.current else { return }
     spokeUntil[number] = until
     ends[number] = reason
+    if until == nil { finishedAt[number] = ProcessInfo.processInfo.systemUptime }
     apply(log.speechEnded())
     expire(number, on: backend, ended: ProcessInfo.processInfo.systemUptime, after: backend.finalLimit)
   }
@@ -1404,6 +1421,7 @@ final class LiveAgentSpeech {
       case .final(let number, let revision, let text):
         let until = spokeUntil.removeValue(forKey: number)
         let reason = ends.removeValue(forKey: number)
+        let finished = finishedAt.removeValue(forKey: number)
         let ended = text.isEmpty ? nil : until
         let trace = traces.removeValue(forKey: number)
         if let until {
@@ -1415,6 +1433,7 @@ final class LiveAgentSpeech {
           // Close a pending partial even on mute, but never act on its words.
           let current = self.engineGeneration == source
           if current, !text.isEmpty, let reason { self.onEnd?(number, reason) }
+          if current, let finished { self.onFinish?(number, finished) }
           if current, let trace { self.onTrace?(number, trace) }
           self.onFinal?(number, revision, current ? text : "", current ? ended : nil)
         }
@@ -1516,6 +1535,12 @@ final class LiveAgentSpeech {
     DispatchQueue.main.async { [weak self] in
       Self.fallBack("model_failed")
       guard let self, self.running else { return }
+      if self.finishing {
+        // The mic is turning off: nobody hears the next words, so nothing opens for them.
+        self.silenceEngine()
+        self.onDrained?()
+        return
+      }
       #if LIVE_SPEECH_FIXTURE
       // The clip plays on: only the recognizer changes.
       if Self.fixtureAudio != nil { self.fixtureRecognizer(); return }
