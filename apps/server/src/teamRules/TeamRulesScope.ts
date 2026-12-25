@@ -79,7 +79,12 @@ const runGit: TeamRulesGitRun = (cwd, args, timeoutMs) =>
     );
   });
 
-const NOT_A_REPOSITORY = /not a git repository|inside a git repository/iu;
+/**
+ * A plain folder. Git names a path after "not a git repository:" only when the folder
+ * points at a repository it cannot find, such as a worktree whose repository went
+ * missing: that folder still holds the repository's files, so its read fails instead.
+ */
+const NOT_A_REPOSITORY = /inside a git repository|not a git repository \(or any/iu;
 /**
  * A folder that is not there is not "no repository": its remotes cannot be read, so the
  * last rules read for it stay, and a machine with zones holds it rather than let a
