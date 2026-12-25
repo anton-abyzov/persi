@@ -13,6 +13,7 @@ import com.specwithcode.transport.OkHttpTransport
 import com.specwithcode.transport.RelayClient
 import com.specwithcode.transport.TransportException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -231,10 +232,13 @@ internal suspend fun LiveEngine.connectFinishEndedSession() {
     }
     if (!claimed) return
     syncLog.log(Level.INFO, "The Connect session ended; signing out")
-    // The relay refuses a removed phone's unregistration; it already dropped it.
-    if (removed) connectForgetRegistration()
-    // Removed from the account: nothing of it stays. A session that ended keeps its computers listed.
-    connectSignOut(forgetMachines = removed)
+    // Claimed: finish even if the caller goes away, or nothing would clear the claim.
+    withContext(NonCancellable) {
+        // The relay refuses a removed phone's unregistration; it already dropped it.
+        if (removed) connectForgetRegistration()
+        // Removed from the account: nothing of it stays. A session that ended keeps its computers listed.
+        connectSignOut(forgetMachines = removed)
+    }
 }
 
 /**
