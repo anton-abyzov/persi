@@ -24,4 +24,16 @@ object RemovedMachineScreens {
 
     /** Whether the screen showing [machineOnScreen] must close, its computer being in [removed]. */
     fun leaves(machineOnScreen: String?, removed: Set<String>): Boolean = machineOnScreen != null && machineOnScreen in removed
+
+    /**
+     * The back stack entries that must close: [closed] so far, still on the stack, plus every
+     * entry in [entries] (entry id to the computer its screen shows) whose computer is in
+     * [removed]. An entry is closed for good: its screen still holds the chat the removal blanked
+     * and let go, so it stays closed even when the same computer comes back. Screens opened after
+     * that get the fresh chat and stay open.
+     */
+    fun closedEntries(closed: Set<String>, entries: List<Pair<String, String?>>, removed: Set<String>): Set<String> {
+        val onStack = entries.map { it.first }.toSet()
+        return (closed intersect onStack) + entries.filter { (_, machine) -> machine != null && machine in removed }.map { it.first }
+    }
 }

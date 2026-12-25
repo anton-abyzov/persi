@@ -44,4 +44,27 @@ class RemovedMachineScreensTest {
         // Opened from a link before the list loaded: never listed, never removed.
         assertEquals(false, RemovedMachineScreens.leaves("env-new", RemovedMachineScreens.gone(emptySet(), emptySet(), emptySet())))
     }
+
+    /**
+     * S4: a chat on an account-only computer sits below Settings; sign-out, sign back in there,
+     * and the same computer returns before Back. The old chat entry still closes: it holds the
+     * session the removal blanked. A chat opened after the return stays open.
+     */
+    @Test
+    fun aScreenFromBeforeTheRemovalClosesEvenWhenItsComputerReturns() {
+        val stack = listOf("home" to null, "chat-old" to "env-account", "settings" to null)
+        val removed = RemovedMachineScreens.gone(emptySet(), both, setOf("env-direct"))
+        val closed = RemovedMachineScreens.closedEntries(emptySet(), stack, removed)
+        assertEquals(setOf("chat-old"), closed)
+        // Signed back in: the same computer is listed again, so it is no longer removed.
+        val back = RemovedMachineScreens.gone(removed, setOf("env-direct"), both)
+        assertEquals(emptySet(), back)
+        val still = RemovedMachineScreens.closedEntries(closed, stack, back)
+        assertEquals(true, "chat-old" in still, "the old chat entry survived the computer's return")
+        // A chat opened on the returned computer is a new entry and stays open.
+        val later = RemovedMachineScreens.closedEntries(still, stack + ("chat-new" to "env-account"), back)
+        assertEquals(false, "chat-new" in later)
+        // Once Home cleared the stack, the closed entries are forgotten.
+        assertEquals(emptySet(), RemovedMachineScreens.closedEntries(later, listOf("home" to null), back))
+    }
 }

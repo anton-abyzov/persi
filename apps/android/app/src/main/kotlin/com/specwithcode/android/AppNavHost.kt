@@ -312,25 +312,35 @@ fun AppNavHost(app: AppViewModel, versionName: String, versionCode: Int, onPushP
         val showsRequests = requestsWaiting.isNotEmpty() && requests.shown(requestIds, state.machines).isNotEmpty()
         // A removed computer's screens close: its chat, threads, project settings, new thread
         // or device stream go Home instead of showing what the phone no longer holds.
-        val machineData = when {
-            destination?.hasRoute<ChatRoute>() == true -> entry?.toRoute<ChatRoute>()?.environmentId
-            destination?.hasRoute<ProjectThreadsRoute>() == true -> entry?.toRoute<ProjectThreadsRoute>()?.environmentId
-            destination?.hasRoute<ProjectSettingsRoute>() == true -> entry?.toRoute<ProjectSettingsRoute>()?.environmentId
-            destination?.hasRoute<NewThreadRoute>() == true -> entry?.toRoute<NewThreadRoute>()?.environmentId
-            destination?.hasRoute<DeviceViewerRoute>() == true -> entry?.toRoute<DeviceViewerRoute>()?.machineId
-            else -> null
+        fun machineDataOf(shown: androidx.navigation.NavBackStackEntry?): String? {
+            val place = shown?.destination ?: return null
+            return when {
+                place.hasRoute<ChatRoute>() -> shown.toRoute<ChatRoute>().environmentId
+                place.hasRoute<ProjectThreadsRoute>() -> shown.toRoute<ProjectThreadsRoute>().environmentId
+                place.hasRoute<ProjectSettingsRoute>() -> shown.toRoute<ProjectSettingsRoute>().environmentId
+                place.hasRoute<NewThreadRoute>() -> shown.toRoute<NewThreadRoute>().environmentId
+                place.hasRoute<DeviceViewerRoute>() -> shown.toRoute<DeviceViewerRoute>().machineId
+                else -> null
+            }
         }
+        val machineData = machineDataOf(entry)
         // Also a screen that was below Settings when its computer left (sign-out, account
         // deletion, this phone removed): it closes when Back brings it to the top.
         val machineIds = state.machines.map { it.id }.toSet()
         var listedMachines by remember { mutableStateOf(machineIds) }
         var removedMachines by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(emptyList<String>()) }
+        // The screens below the top when their computer left, by back stack entry: they close
+        // when they come up, also if the same computer was signed back in meanwhile.
+        var closedEntries by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(emptyList<String>()) }
         LaunchedEffect(machineIds, entry?.id) {
             val before = listedMachines
             listedMachines = machineIds
             val removed = RemovedMachineScreens.gone(removedMachines.toSet(), before, machineIds)
             removedMachines = removed.toList()
-            if (RemovedMachineScreens.leaves(machineData, removed)) nav.goHome()
+            val stack = nav.currentBackStack.value.map { it.id to machineDataOf(it) }
+            val closed = RemovedMachineScreens.closedEntries(closedEntries.toSet(), stack, removed)
+            closedEntries = closed.toList()
+            if (RemovedMachineScreens.leaves(machineData, removed) || entry?.id in closed) nav.goHome()
         }
         val banner: (@Composable () -> Unit)? = if (!showsApproval && !showsRequests) null else {
             {
