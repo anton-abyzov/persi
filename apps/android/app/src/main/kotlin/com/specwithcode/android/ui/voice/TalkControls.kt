@@ -55,7 +55,9 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.specwithcode.android.app.voice.MicrophoneFeature
 import com.specwithcode.android.app.voice.TalkMicrophone
+import com.specwithcode.android.app.voice.rememberHasMicrophone
 import com.specwithcode.android.app.voice.TalkUi
 import com.specwithcode.android.app.voice.VoiceTalkHost
 import com.specwithcode.android.ui.components.Banner
@@ -136,11 +138,14 @@ private const val NOTIFICATIONS_ASKED = "notifications_asked"
  */
 @Composable
 fun PersiTalkButton(tag: String, modifier: Modifier = Modifier) {
+    val host = LocalTalk.current ?: return
     val ui = rememberTalkUi() ?: return
-    if (!ui.available) return
+    val hasMicrophone = rememberHasMicrophone()
+    val canListen = MicrophoneFeature.canListen(host.needsMicrophone, hasMicrophone)
+    if (!MicrophoneFeature.talkShown(ui.available, host.needsMicrophone, hasMicrophone, ui.isRunning)) return
     val start = rememberTalkStarter() ?: return
     IconButton(
-        onClick = { start(TalkRequest.Talk) },
+        onClick = { TalkTaps.talkButton(ui.isRunning, canListen, stop = host::stop) { start(TalkRequest.Talk) } },
         modifier = modifier
             .size(WeaveSize.minTap)
             .semantics {
@@ -207,7 +212,9 @@ private val WAVEFORM_BARS = listOf(
 fun PersiVoiceMenu(tag: String, modifier: Modifier = Modifier) {
     val host = LocalTalk.current ?: return
     val ui = rememberTalkUi() ?: return
-    if (!ui.available || !ui.showsVoiceMenu) return
+    // The voice is Talk's: no Talk, no menu.
+    // GPT-Live voices need the microphone, so a running typed question does not bring the menu back.
+    if (!MicrophoneFeature.talkShown(ui.available, host.needsMicrophone, rememberHasMicrophone(), isRunning = false) || !ui.showsVoiceMenu) return
     var open by remember { mutableStateOf(false) }
     Box(modifier) {
         IconButton(
@@ -273,7 +280,7 @@ fun PersiVoiceMenu(tag: String, modifier: Modifier = Modifier) {
 fun ComposerTalkButton(onBeforeTalk: () -> Unit, modifier: Modifier = Modifier) {
     val host = LocalTalk.current ?: return
     val ui = rememberTalkUi() ?: return
-    if (!ui.available) return
+    if (!MicrophoneFeature.talkShown(ui.available, host.needsMicrophone, rememberHasMicrophone(), ui.isRunning)) return
     val start = rememberTalkStarter() ?: return
     IconButton(
         onClick = {
@@ -389,6 +396,15 @@ object TalkTaps {
     /** The composer's control: "End live talk" while a turn runs ends it; otherwise it starts one. */
     fun composer(isRunning: Boolean, stop: () -> Unit, start: () -> Unit) {
         if (isRunning) stop() else start()
+    }
+
+    /**
+     * Talk beside Persi's row: a tap follows the turn's own tap rules, except where no turn can
+     * hear (no microphone). There a running turn is a question read aloud, and the tap stops it
+     * rather than end it and open a microphone the device does not have.
+     */
+    fun talkButton(isRunning: Boolean, canListen: Boolean, stop: () -> Unit, start: () -> Unit) {
+        if (isRunning && !canListen) stop() else start()
     }
 }
 

@@ -7,6 +7,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -87,6 +88,7 @@ import com.specwithcode.android.ui.welcome.WelcomeScreen
 import com.specwithcode.sync.ChatTarget
 import com.specwithcode.sync.ProjectRef
 import com.specwithcode.sync.ThreadRef
+import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 
 @Serializable data object WelcomeRoute
@@ -142,8 +144,19 @@ fun AppNavHost(app: AppViewModel, versionName: String, versionCode: Int, onPushP
     NotificationPermissionRequest(enabled = signIn.signedIn && !session.isSample, onResult = onPushPermission)
     val details by app.timelineDetail.state.collectAsStateWithLifecycle()
     val phone by app.phone.collectAsStateWithLifecycle()
-    // The first screen depends on the saved sign-in, read off the main thread: wait for it.
-    if (!signIn.known && !session.isSample) {
+    // The first screen depends on the saved sign-in and the saved pairings, both read off the main
+    // thread after this first composes: wait for them, so a paired phone never shows Welcome first.
+    // Chosen once per session ([AppViewModel.startScreens]). Collected without the lifecycle: the
+    // updates end once Home or Welcome is chosen, and a restart on resume would choose again.
+    val start: Any? = key("start", session) {
+        val screens = remember { app.startScreens(session) }
+        when (screens.updates.collectAsState(screens.first).value) {
+            com.specwithcode.android.app.StartScreen.Home -> HomeRoute
+            com.specwithcode.android.app.StartScreen.Welcome -> WelcomeRoute
+            com.specwithcode.android.app.StartScreen.Waiting -> null
+        }
+    }
+    if (start == null) {
         Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background))
         return
     }
@@ -152,7 +165,6 @@ fun AppNavHost(app: AppViewModel, versionName: String, versionCode: Int, onPushP
         val model = session.model
         val state by model.state.collectAsStateWithLifecycle()
         val nav = rememberNavController()
-        val start: Any = remember { if (AppViewModel.startsAtHome(model.value, session.isSample, signIn.signedIn)) HomeRoute else WelcomeRoute }
         val deepLink by app.pendingDeepLink.collectAsStateWithLifecycle()
         // Landing, the last chat after a cold start, coordinator defaults and Persi's seat.
         val root = com.specwithcode.android.ui.home.rememberRootRouter(session, session.isSample, if (session.isSample) session.samplePreferences else app.phonePreferences)
@@ -176,11 +188,24 @@ fun AppNavHost(app: AppViewModel, versionName: String, versionCode: Int, onPushP
                 onDismiss = { talkReady = false },
             )
         }
+        // Talk needs a microphone. The launcher's Talk shortcut is fixed in the app, so on a device
+        // without one it stays, and a Talk link says why nothing listens instead of doing nothing.
+        val hasMicrophone = com.specwithcode.android.app.voice.rememberHasMicrophone()
+        // Outlives the link's own effect, which ends as soon as the link is handled.
+        val toasts = androidx.compose.runtime.rememberCoroutineScope()
+        fun talkLink(open: () -> Unit) {
+            val link = com.specwithcode.android.app.voice.MicrophoneFeature.talkLink(talkHost?.needsMicrophone ?: true, hasMicrophone)
+            if (link == com.specwithcode.android.app.voice.MicrophoneFeature.TalkLink.Start) {
+                open()
+            } else {
+                toasts.launch { root.toast.showSnackbar(com.specwithcode.android.app.voice.MicrophoneFeature.MISSING) }
+            }
+        }
         LaunchedEffect(deepLink) {
             when (val link = deepLink) {
                 // The launcher shortcut's Talk runs over whatever screen is open.
-                DeepLink.Talk -> talk?.invoke(com.specwithcode.android.ui.voice.TalkRequest.Talk)
-                DeepLink.TalkReady -> talkReady = true
+                DeepLink.Talk -> if (talk != null) talkLink { talk(com.specwithcode.android.ui.voice.TalkRequest.Talk) }
+                DeepLink.TalkReady -> talkLink { talkReady = true }
                 DeepLink.WhatNeedsMe -> talk?.invoke(com.specwithcode.android.ui.voice.TalkRequest.WhatNeedsMe)
                 DeepLink.AskQuestion -> askingQuestion = true
                 is DeepLink.Pair -> nav.navigate(PairRoute(link = link.link)) { launchSingleTop = true }

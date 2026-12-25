@@ -649,6 +649,8 @@ internal fun rememberFinder(content: suspend (String) -> List<ThreadContentMatch
 /** The finder field's mic: spoken words land in the field like typing, so they can be corrected. */
 @Composable
 internal fun FinderMic(finder: Finder, read: () -> String, write: (String) -> Unit, language: () -> String) {
+    // Nothing to dictate with on a device without a microphone.
+    if (!com.specwithcode.android.app.voice.rememberHasMicrophone()) return
     val phase by finder.dictation.phase.collectAsState()
     val active = phase != SpeechDictation.Phase.Idle
     val talk = com.specwithcode.android.ui.voice.LocalTalk.current

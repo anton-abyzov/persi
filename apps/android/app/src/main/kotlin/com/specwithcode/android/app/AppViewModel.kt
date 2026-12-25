@@ -9,7 +9,11 @@ import com.specwithcode.sync.FixtureScenario
 import com.specwithcode.sync.TimelineDetail
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.transformWhile
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.StateFlow
@@ -280,9 +284,46 @@ class AppViewModel(
         }
     }
 
+    /**
+     * The first screen of [session], chosen once: [StartScreens.first] for the first frame, then
+     * [StartScreens.updates] until the saved sign-in and the saved pairings are read. Once it is
+     * Home or Welcome it stays for the session's life, whatever the sign-in or machines do next.
+     */
+    fun startScreens(session: AppSession): StartScreens {
+        val first = startScreen(session.model.value, session.isSample, signIn.value.signedIn, signIn.value.known)
+        if (first != StartScreen.Waiting) return StartScreens(first, emptyFlow())
+        val updates = combine(session.model.state, signIn) { state, sign -> startScreen(state, session.isSample, sign.signedIn, sign.known) }
+            .transformWhile { start ->
+                emit(start)
+                start == StartScreen.Waiting
+            }
+        return StartScreens(first, updates)
+    }
+
     companion object {
         /** Whether the app opens on the home screen rather than welcome. */
         fun startsAtHome(state: AppState, isSample: Boolean, signedIn: Boolean): Boolean =
             isSample || signedIn || state.machines.isNotEmpty()
+
+        /**
+         * The first screen of a session. The saved sign-in and the saved pairings are both read
+         * off the main thread after the screens compose, so the start waits for them: until the
+         * engine has published the machines it restored ([AppState.isLoading] with none listed),
+         * an empty list says nothing yet. As on the iPhone, Welcome only shows once it is known
+         * that nothing is paired.
+         */
+        fun startScreen(state: AppState, isSample: Boolean, signedIn: Boolean, signInKnown: Boolean): StartScreen = when {
+            isSample -> StartScreen.Home
+            !signInKnown -> StartScreen.Waiting
+            startsAtHome(state, isSample = false, signedIn) -> StartScreen.Home
+            state.isLoading -> StartScreen.Waiting
+            else -> StartScreen.Welcome
+        }
     }
 }
+
+/** What [AppViewModel.startScreen] opens with; [Waiting] shows the background alone. */
+enum class StartScreen { Waiting, Welcome, Home }
+
+/** A session's start: [first] until [updates] says otherwise; [updates] ends with Home or Welcome. */
+class StartScreens(val first: StartScreen, val updates: Flow<StartScreen>)
