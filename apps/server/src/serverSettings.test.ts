@@ -635,6 +635,62 @@ it.layer(NodeServices.layer)("server settings", (it) => {
     ).pipe(TestClock.withLive, Effect.provide(layerServerSettings())),
   );
 
+  // A reload queries the database. A transaction that waited for one while holding the write lock
+  // stopped every read and write in the app until a restart.
+  it.effect("a write transaction reads settings while a reload waits for the database", () => {
+    let onLoad = Effect.void;
+    const layer = ServerSettingsModule.layer.pipe(
+      Layer.provide(
+        Layer.effect(
+          ServerSecretStore.ServerSecretStore,
+          Effect.map(ServerSecretStore.make, (store) =>
+            ServerSecretStore.ServerSecretStore.of({
+              ...store,
+              // A load reads this secret just before its first query.
+              get: (name) =>
+                (name === "share-web-links-approval" ? onLoad : Effect.void).pipe(
+                  Effect.andThen(store.get(name)),
+                ),
+            }),
+          ),
+        ),
+      ),
+      Layer.provideMerge(Layer.fresh(SqlitePersistence.layerMemory)),
+      Layer.provideMerge(
+        Layer.fresh(
+          ServerConfig.layerTest(process.cwd(), { prefix: "studio-server-settings-test-" }),
+        ),
+      ),
+    );
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const { settingsPath } = yield* ServerConfig.ServerConfig;
+        const service = yield* ServerSettingsModule.ServerSettingsService;
+        const sql = yield* SqlClient.SqlClient;
+        yield* service.start;
+        const changes = yield* service.subscribeChanges;
+        const locked = yield* Deferred.make<void>();
+        const reloading = yield* Deferred.make<void>();
+        onLoad = Effect.asVoid(Deferred.succeed(reloading, undefined));
+        const reloaded = yield* Deferred.await(locked).pipe(
+          Effect.andThen(
+            writeUntilChanged(changes, settingsPath, `{ "responseStreamingMode": "turn" }`),
+          ),
+          Effect.forkScoped,
+        );
+        const during = yield* Deferred.succeed(locked, undefined).pipe(
+          Effect.andThen(Deferred.await(reloading)),
+          Effect.andThen(service.getSettings),
+          sql.withTransaction,
+        );
+        assert.equal(during.responseStreamingMode, "paragraph");
+        const after = yield* Fiber.join(reloaded);
+        assert.equal(Option.getOrUndefined(after)?.responseStreamingMode, "turn");
+        assert.equal((yield* service.getSettings).responseStreamingMode, "turn");
+      }),
+    ).pipe(TestClock.withLive, Effect.provide(layer));
+  });
+
   it.effect("follows a settings link that is repointed to another directory", () =>
     Effect.scoped(
       Effect.gen(function* () {

@@ -2816,13 +2816,14 @@ const make = Effect.gen(function* () {
       ),
     );
 
+  // Readers keep the last settings until these are loaded. A load queries the
+  // database, so a write transaction that waited for one would hold the lock
+  // the load needs: neither would end, and no other query could run.
+  const reloadSettings = Cache.refresh(settingsCache, cacheKey);
+
   // An edit to settings.json never deletes or clears a sign-in.
   const revalidateAndEmit = writeSemaphore.withPermits(1)(
-    Effect.gen(function* () {
-      yield* Cache.invalidate(settingsCache, cacheKey);
-      const settings = yield* getSettingsFromCache;
-      yield* emitChange(settings);
-    }),
+    Effect.flatMap(reloadSettings, emitChange),
   );
 
   const startWatcher = Effect.gen(function* () {
@@ -2864,9 +2865,7 @@ const make = Effect.gen(function* () {
       // Seeds a server that stopped before saving them left in the journal.
       const recovered = yield* pendingOverrides.recover;
       // Serialize startup validation with the watcher and person decisions.
-      yield* writeSemaphore.withPermits(1)(
-        Cache.invalidate(settingsCache, cacheKey).pipe(Effect.andThen(getSettingsFromCache)),
-      );
+      yield* writeSemaphore.withPermits(1)(reloadSettings);
       if (recovered > 0) {
         yield* savePendingProjectOverrides;
         yield* pendingOverrides.scheduleSave(savePendingProjectOverrides, watcherScope);
