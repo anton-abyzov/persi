@@ -5300,9 +5300,12 @@ final class AgentController {
                                               excluded: exclusions.pids.union(failed)),
           let app = NSRunningApplication(processIdentifier: target), !app.isTerminated,
           share?.admits(app) != false else {
-      completion(false)
+      // Nothing more to try. An app brought forward for this look is still in front: look at that.
+      completion(!failed.isEmpty)
       return
     }
+    // A change of Space macOS reports from here on is this one.
+    let spaceBefore = spaceChangedAt
     // This helper's own panel may hold activation: hand it over first.
     if NSApp.isActive { NSApp.yieldActivation(to: app) }
     app.activate()
@@ -5314,7 +5317,7 @@ final class AgentController {
                                   reopened: reopened) {
       case .finish(let ok):
         guard ok, elsewhere.contains(target), !windowOrder.contains(target) else { return completion(ok) }
-        return self.awaitWindows(of: target, alive: alive) { arrived in
+        return self.awaitWindows(of: target, since: spaceBefore, alive: alive) { arrived in
           guard alive() else { return completion(false) }
           if arrived { return completion(true) }
           // Still in front with no window here. Another app may have one; else say what is there.
@@ -5338,12 +5341,11 @@ final class AgentController {
   }
 
   /// Waits for an app brought forward from another Space to be shown there, then drops any picture
-  /// taken while the Space slid in.
-  private func awaitWindows(of target: pid_t, alive: @escaping () -> Bool, _ completion: @escaping (Bool) -> Void) {
+  /// taken while the Space slid in. `before`: the last change of Space when the app was asked for.
+  private func awaitWindows(of target: pid_t, since before: TimeInterval?, alive: @escaping () -> Bool,
+                            _ completion: @escaping (Bool) -> Void) {
     let until = now + AgentYieldRules.arrivalWait
     var shownAt: TimeInterval?
-    // Asked for a moment ago: a change macOS reports from here on is this one.
-    let before = spaceChangedAt
     func check() {
       // Counted from its latest arrival: a window that went away again is not there.
       if AgentYieldRules.windowOrder().contains(target) { shownAt = shownAt ?? now } else { shownAt = nil }

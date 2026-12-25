@@ -2168,6 +2168,8 @@ struct AgentTests {
                                   excluded: [4]) == 3
       && AgentYieldRules.target(recent: [4, 3], windowOrder: [4, 3], candidates: apps, finder: 9, excluded: [4]) == 3,
            "a background holder of secure input, or an app whose window did not come, is passed over")
+    expect(AgentYieldRules.target(recent: [4], windowOrder: [1], candidates: apps, finder: 9, elsewhere: [4],
+                                  excluded: [4, 9]) == nil, "Finder is passed over the same way")
     expect(!AgentYieldRules.substantial(CGSize(width: 64, height: 64))
       && !AgentYieldRules.substantial(CGSize(width: 500, height: 500))
       && AgentYieldRules.substantial(CGSize(width: 1116, height: 458)), "placeholder windows are no reason to go there")
@@ -4028,6 +4030,9 @@ struct AgentTests {
                    AgentWindowRow(id: 48, pid: 7, layer: 0, bounds: maximized)]
     expect(LiveElements.pickWindow(stacked, pid: 7, frame: maximized, fullScreen: false) == 47,
            "of two windows with one frame, the front one")
+    expect(LiveElements.pickWindow(stacked, pid: 7, frame: maximized, fullScreen: false, behind: true) == nil
+      && LiveElements.pickWindow(Array(stacked.dropLast()), pid: 7, frame: maximized, fullScreen: false, behind: true) == 47,
+           "a window named by its title is never taken for the one in front of it")
     // t93: Chromium browsers need AXEnhancedUserInterface to publish the page; Electron is left alone.
     expect(AgentWebAccess.chromium(executable: "Google Chrome", frameworks: ["Google Chrome Framework.framework"])
            && AgentWebAccess.chromium(executable: "Microsoft Edge", frameworks: ["Microsoft Edge Framework.framework"]),

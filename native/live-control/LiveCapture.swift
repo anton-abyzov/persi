@@ -1148,7 +1148,9 @@ enum AgentYieldRules {
     let shown = { (pid: pid_t) -> Bool in onScreen.contains(pid) && ordinary(pid) }
     if let pid = recent.first(where: shown) ?? windowOrder.first(where: shown) { return pid }
     guard shared == nil else { return nil }
-    return recent.first { elsewhere.contains($0) && ordinary($0) } ?? finder
+    // Finder is no exception: it can hold secure input, or have failed to come, like any other app.
+    return recent.first { elsewhere.contains($0) && ordinary($0) }
+      ?? finder.flatMap { excluded.contains($0) ? nil : $0 }
   }
 
   /// One check for the windows of an app that was on another Space. `shownAt`: when its first window
