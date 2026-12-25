@@ -1099,8 +1099,7 @@ jobs:
         with:
           path: ${{ runner.temp }}/web-transform-cache
           key: web-transform-checks-${{ runner.os }}-${{ runner.arch }}-${{ steps.transform_day.outputs.day }}
-          restore-keys: |
-            web-transform-checks-${{ runner.os }}-${{ runner.arch }}-
+          restore-keys: web-transform-checks-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Build the web app
         working-directory: apps/web
@@ -1189,8 +1188,7 @@ jobs:
         with:
           path: ${{ runner.temp }}/web-transform-cache
           key: web-transform-checks-${{ runner.os }}-${{ runner.arch }}-${{ steps.transform_day.outputs.day }}
-          restore-keys: |
-            web-transform-checks-${{ runner.os }}-${{ runner.arch }}-
+          restore-keys: web-transform-checks-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Build the web app
         working-directory: apps/web

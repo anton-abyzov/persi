@@ -165,8 +165,7 @@ jobs:
         with:
           path: ${{ runner.temp }}/web-transform-cache
           key: web-transform-desktop-${{ runner.os }}-${{ runner.arch }}-${{ steps.transform_day.outputs.day }}
-          restore-keys: |
-            web-transform-desktop-${{ runner.os }}-${{ runner.arch }}-
+          restore-keys: web-transform-desktop-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Build AppImage and .deb
         if: env.RELEASE_TAG == ''
@@ -478,8 +477,7 @@ jobs:
         with:
           path: ${{ runner.temp }}/web-transform-cache
           key: web-transform-desktop-${{ runner.os }}-${{ runner.arch }}-${{ steps.transform_day.outputs.day }}
-          restore-keys: |
-            web-transform-desktop-${{ runner.os }}-${{ runner.arch }}-
+          restore-keys: web-transform-desktop-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Build the unsigned app
         if: env.RELEASE_TAG == ''
@@ -649,8 +647,7 @@ jobs:
         with:
           path: ${{ runner.temp }}/web-transform-cache
           key: web-transform-desktop-${{ runner.os }}-${{ runner.arch }}-${{ steps.transform_day.outputs.day }}
-          restore-keys: |
-            web-transform-desktop-${{ runner.os }}-${{ runner.arch }}-
+          restore-keys: web-transform-desktop-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Build NSIS installer
         if: env.RELEASE_TAG == ''
