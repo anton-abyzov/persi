@@ -33,7 +33,8 @@ vi.mock("node:fs/promises", () => ({
   rm: remove,
 }));
 vi.mock("../electron/DesktopOffscreen.ts", () => ({ isDesktopOffscreenTest: () => false }));
-const { AGENT_EXIT_DRAIN_MS, openAgentOverlay, openLiveControl } = await import("./LiveControl.ts");
+const { AGENT_EXIT_DRAIN_MS, VIEWS_CLOSED_NOTICE, openAgentOverlay, openLiveControl } =
+  await import("./LiveControl.ts");
 const launchesDuringImport = spawn.mock.calls.length;
 
 const mac = {
@@ -131,6 +132,80 @@ describe("Live Control in the main process", () => {
       child.emit("close", null);
     } finally {
       channel.destroy();
+    }
+  });
+
+  it("closes a view of another machine when the person starts Jarvis, then starts (2034)", async () => {
+    const channel = new PassThrough();
+    Object.assign(child, { stdio: [child.stdin, null, null, channel] });
+    const end = new AbortController();
+    const refused = vi.fn();
+    const closer = vi.fn((owners: ReadonlyArray<number>) => {
+      for (const owner of owners) screenViewing.release(owner);
+    });
+    screenViewing.closeWith(closer);
+    screenViewing.holdWindow(71, "another");
+    try {
+      await openAgentOverlay(mac, {
+        signal: end.signal,
+        attach: vi.fn(),
+        release: async () => {},
+        refused,
+        closed: vi.fn(),
+        notify,
+        probe: false,
+      });
+      expect(closer).toHaveBeenCalledExactlyOnceWith([71]);
+      expect(refused).not.toHaveBeenCalled();
+      expect(spawn).toHaveBeenCalledOnce();
+      expect(notify).toHaveBeenCalledExactlyOnceWith(VIEWS_CLOSED_NOTICE);
+      end.abort();
+      await vi.waitFor(() => expect(child.kill).toHaveBeenCalled());
+      child.emit("close", 0);
+    } finally {
+      screenViewing.closeWith(() => {});
+      channel.destroy();
+    }
+  });
+
+  it("never closes a view for a settings check, and refuses when a view does not close (2034)", async () => {
+    vi.useFakeTimers();
+    const closer = vi.fn();
+    screenViewing.closeWith(closer);
+    screenViewing.holdWindow(71, "another");
+    try {
+      const probe = vi.fn();
+      await openAgentOverlay(mac, {
+        signal: new AbortController().signal,
+        attach: vi.fn(),
+        release: async () => {},
+        refused: probe,
+        closed: vi.fn(),
+        notify,
+        probe: true,
+      });
+      expect(probe).toHaveBeenCalledExactlyOnceWith("showing_remote");
+      expect(closer).not.toHaveBeenCalled();
+      const person = vi.fn();
+      const started = openAgentOverlay(mac, {
+        signal: new AbortController().signal,
+        attach: vi.fn(),
+        release: async () => {},
+        refused: person,
+        closed: vi.fn(),
+        notify,
+        probe: false,
+      });
+      await vi.advanceTimersByTimeAsync(1_499);
+      expect(person).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      await started;
+      expect(closer).toHaveBeenCalledOnce();
+      expect(person).toHaveBeenCalledExactlyOnceWith("showing_remote");
+      expect(spawn).not.toHaveBeenCalled();
+      expect(notify).not.toHaveBeenCalled();
+    } finally {
+      screenViewing.closeWith(() => {});
     }
   });
 

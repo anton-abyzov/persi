@@ -1468,6 +1468,11 @@ export interface ScreenShareBridge {
   /** Opens the machine's screen in a window of its own, or brings forward the one that shows it. */
   readonly openViewer?: (input: ScreenShareOpenViewer) => Promise<ScreenShareOpenViewerResult>;
   /**
+   * 2034: the app asks this window to end its views of other machines, because Persi Jarvis is
+   * starting on this one. Absent on builds before 2034.
+   */
+  readonly onEndViews?: (listener: () => void) => () => void;
+  /**
    * 1519: keys go to the machine being controlled (`true`) or stay here. While they go there,
    * this window's menu shortcuts (Cmd+Q, Cmd+W, Cmd+H, Cmd+M) do nothing here and reach it.
    */

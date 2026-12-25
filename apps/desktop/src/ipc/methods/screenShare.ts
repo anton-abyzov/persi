@@ -84,6 +84,7 @@ import {
   SCREEN_SHARE_SET_ENABLED_CHANNEL,
   SCREEN_SHARE_SET_UNLOCK_CHANNEL,
   SCREEN_SHARE_BEGIN_VIEW_CHANNEL,
+  SCREEN_SHARE_END_VIEWS_EVENT,
   SCREEN_SHARE_END_VIEW_CHANNEL,
   SCREEN_SHARE_NOTE_VIEW_CHANNEL,
   SCREEN_SHARE_OPEN_VIEWER_CHANNEL,
@@ -183,6 +184,16 @@ export const installScreenShare = Effect.fn("desktop.ipc.installScreenShare")(fu
       void runWindowEffect(electronShell.openExternal(url).pipe(Effect.ignore)),
     // 1884: checked again once the window exists, so an agent start meanwhile wins.
     blocked: () => liveControlGate.agentRunning,
+  });
+  // 2034: Persi Jarvis starts here while this app shows another machine. Viewer windows close; a
+  // view inside an app window is asked to end, and its page ends it as its End button would.
+  screenViewing.closeWith((owners) => {
+    viewerWindows.closeAll();
+    for (const owner of owners) {
+      const contents = Electron.webContents.fromId(owner);
+      if (contents !== undefined && !contents.isDestroyed())
+        contents.send(SCREEN_SHARE_END_VIEWS_EVENT);
+    }
   });
   // A page that reloads or whose process ends loses its views; one that closes loses everything.
   const watched = new Set<number>();

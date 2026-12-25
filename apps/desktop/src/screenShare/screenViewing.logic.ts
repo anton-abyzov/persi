@@ -1,3 +1,4 @@
+// @effect-diagnostics globalTimers:off -- the main process's wait for views to close, outside any Effect fiber.
 /**
  * Which of this app's windows show another machine's screen right now (1490,
  * 1519). While any does, computer use on this machine holds off: its
@@ -40,6 +41,56 @@ export class ScreenViewingRegistry {
   /** owner → token → the latest receipt its page noted (1519), for a view that ends unsaid. */
   private readonly notes = new Map<number, Map<string, unknown>>();
   private keep: (receipt: unknown) => void = () => {};
+  /** 2034: ends every view this app shows, registered by the main process's screen share wiring. */
+  private closer: (owners: ReadonlyArray<number>) => void = () => {};
+  /** 2034: told after anything that may make `active()` false. */
+  private readonly changed = new Set<() => void>();
+
+  /** Where `closeAll` sends its ask: each owner's page ends its views; viewer windows close. */
+  closeWith(closer: (owners: ReadonlyArray<number>) => void): void {
+    this.closer = closer;
+  }
+
+  /** The renderers that hold a view or a viewer window now. */
+  owners(): ReadonlyArray<number> {
+    return [...new Set([...this.views.keys(), ...this.windows.keys()])];
+  }
+
+  private settle(): void {
+    if (this.active()) return;
+    for (const listener of [...this.changed]) listener();
+  }
+
+  /**
+   * 2034: asks every view to end and waits up to `within` ms until none is counted. True when
+   * nothing shows another machine any more. The person asked for Persi Jarvis on this Mac, so
+   * the view gives way instead of sending them to find and close it.
+   */
+  closeAll(
+    within: number,
+    after: (ms: number, run: () => void) => () => void = (ms, run) => {
+      const timer = setTimeout(run, ms);
+      return () => clearTimeout(timer);
+    },
+  ): Promise<boolean> {
+    if (!this.active()) return Promise.resolve(true);
+    return new Promise<boolean>((resolve) => {
+      let cancel = () => {};
+      const done = () => {
+        this.changed.delete(done);
+        cancel();
+        resolve(!this.active());
+      };
+      this.changed.add(done);
+      cancel = after(within, done);
+      try {
+        this.closer(this.owners());
+      } catch {
+        // A window that went away meanwhile: what is left is still waited for.
+      }
+      this.settle();
+    });
+  }
 
   /** Where the noted receipt of a view that went away without ending is written. */
   keepReceipts(keep: (receipt: unknown) => void): void {
@@ -77,6 +128,7 @@ export class ScreenViewingRegistry {
       if (done) return;
       done = true;
       this.openings--;
+      this.settle();
     };
   }
 
@@ -133,6 +185,7 @@ export class ScreenViewingRegistry {
     if (tokens === undefined) return noted;
     tokens.delete(token);
     if (tokens.size === 0) this.views.delete(owner);
+    this.settle();
     return noted;
   }
 
@@ -140,6 +193,7 @@ export class ScreenViewingRegistry {
   dropViews(owner: number): void {
     this.views.delete(owner);
     this.lose(owner);
+    this.settle();
   }
 
   /** A viewer window of its own, counted until `release`. */
@@ -152,6 +206,7 @@ export class ScreenViewingRegistry {
     this.windows.delete(owner);
     this.views.delete(owner);
     this.lose(owner);
+    this.settle();
   }
 }
 

@@ -135,4 +135,43 @@ describe("ScreenViewingRegistry", () => {
     registry.release(2);
     expect(kept).toEqual([]);
   });
+
+  it("closes every view and window, and answers once none is counted (2034)", async () => {
+    const registry = new ScreenViewingRegistry();
+    expect(await registry.closeAll(10)).toBe(true);
+    registry.begin(1, A, "mac-a");
+    registry.holdWindow(2, "mac-b");
+    const asked: number[][] = [];
+    registry.closeWith((owners) => {
+      asked.push([...owners]);
+      queueMicrotask(() => {
+        registry.end(1, A);
+        registry.release(2);
+      });
+    });
+    expect(await registry.closeAll(1_000)).toBe(true);
+    expect(asked).toEqual([[1, 2]]);
+    expect(registry.active()).toBe(false);
+  });
+
+  it("answers false when a view is still counted at the deadline (2034)", async () => {
+    const registry = new ScreenViewingRegistry();
+    registry.begin(1, A, "mac-a");
+    let fire = () => {};
+    const waiting = registry.closeAll(1_500, (ms, run) => {
+      expect(ms).toBe(1_500);
+      fire = run;
+      return () => {};
+    });
+    fire();
+    expect(await waiting).toBe(false);
+    expect(registry.active()).toBe(true);
+  });
+
+  it("waits for a viewer window that is still being made (2034)", async () => {
+    const registry = new ScreenViewingRegistry();
+    const opened = registry.beginOpening();
+    registry.closeWith(() => queueMicrotask(opened));
+    expect(await registry.closeAll(1_000)).toBe(true);
+  });
 });

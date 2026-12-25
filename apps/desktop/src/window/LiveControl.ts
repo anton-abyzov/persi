@@ -214,6 +214,10 @@ function agentUnavailable(): LiveAgentStartRefusal | null {
   return null;
 }
 
+/** 2034: how long a start waits for the views of other machines to close. */
+export const VIEWS_CLOSE_WITHIN_MS = 1_500;
+export const VIEWS_CLOSED_NOTICE = `${LIVE_AGENT_NAME} closed the view of another machine's screen, so it can see this Mac.`;
+
 const failed = "Couldn’t open Live Control. Check your Persi installation and try again.";
 const agentFailed = `Couldn’t open ${LIVE_AGENT_NAME}. Check your Persi installation and try again.`;
 
@@ -297,7 +301,15 @@ async function openOverlay(
     // On Windows only with the build switch; with it off Windows answers as it always did.
     if (!liveAgentOpensOn(host) || isDesktopOffscreenTest()) return agent.refused("not_macos");
     if (agent.signal.aborted) return agent.closed();
-    const reason = agentUnavailable();
+    let reason = agentUnavailable();
+    // 2034: the person asked for Jarvis on this Mac while this app shows another machine. The view
+    // gives way instead of sending them to find its window; a settings probe never closes it.
+    if (reason === "showing_remote" && agent.probe !== true) {
+      const closed = await screenViewing.closeAll(VIEWS_CLOSE_WITHIN_MS);
+      if (agent.signal.aborted) return agent.closed();
+      reason = agentUnavailable();
+      if (closed && reason === null) agent.notify(VIEWS_CLOSED_NOTICE);
+    }
     if (reason) return agent.refused(reason);
     // A key the last session may have left down (H3): every start only reads the record. A
     // person's start shows the warning prompt; only its release answer lifts the record.

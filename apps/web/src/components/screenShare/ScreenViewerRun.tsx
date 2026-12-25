@@ -27,6 +27,7 @@ import {
 } from "./screenShareBrowser";
 import { ScreenViewerSession } from "./screenShareClient";
 import { ScreenViewerView, clearScreenFrame, paintScreenFrame } from "./ScreenViewer";
+import { useEndViewsAsked } from "./useEndViewsAsked";
 import { useScreenControlInput } from "./useScreenControlInput";
 import {
   initialScreenViewer,
@@ -596,6 +597,7 @@ export function ScreenViewerRun({
   onClose: () => void;
 }) {
   const [attempt, setAttempt] = useState(0);
+  useEndViewsAsked(onClose);
   return (
     <ScreenViewerClaimed
       key={attempt}
