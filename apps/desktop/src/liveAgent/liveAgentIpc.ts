@@ -126,7 +126,7 @@ export function startRefusalMessage(
     case "remote_view":
       return `Another of your devices is viewing this ${machine}. End that view first.`;
     case "showing_remote":
-      return `This ${machine} shows another machine's screen. Close that view first.`;
+      return `Another machine's screen is still open on this ${machine}. Try again, or close that view first.`;
     case "voice_check_open":
       return `Click Stop to finish the voice check, then start ${LIVE_AGENT_NAME}.`;
     case "live_control_on":
