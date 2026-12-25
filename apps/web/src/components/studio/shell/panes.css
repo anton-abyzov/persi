@@ -477,17 +477,6 @@ button.sws-chip:hover {
   width: 6px;
   height: 6px;
   margin-inline-start: 1px;
-  animation: sws-subagent-pulse 1.6s ease-in-out infinite;
-}
-@keyframes sws-subagent-pulse {
-  50% {
-    opacity: 0.35;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .sws-subagents-chip .sws-dot {
-    animation: none;
-  }
 }
 .sws-subagents-popover {
   display: flex;

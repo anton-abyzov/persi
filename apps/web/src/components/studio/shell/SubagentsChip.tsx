@@ -11,6 +11,7 @@ import { BotIcon, ChevronRightIcon, WorkflowIcon } from "lucide-react";
 import { useMemo, useState } from "react";
 
 import { useNowMinute } from "../../../hooks/useNowMinute";
+import { observeVisibleAnimation } from "../../../lib/visibleAnimation";
 import { useThreadProjection } from "../../../state/entities";
 import {
   firstLine,
@@ -141,9 +142,14 @@ export function SubagentsChip(props: {
         </span>
         {/* A subagent waiting on the person outranks working ones; its dot holds still. */}
         {awaiting > 0 ? (
-          <span className="sws-dot" data-tone="waiting" style={{ animation: "none" }} aria-hidden />
+          <span className="sws-dot" data-tone="waiting" aria-hidden />
         ) : running > 0 ? (
-          <span className="sws-dot" data-tone="working" aria-hidden />
+          <span
+            ref={observeVisibleAnimation}
+            className="sws-dot live-dot-pulse"
+            data-tone="working"
+            aria-hidden
+          />
         ) : null}
       </PopoverTrigger>
       <PopoverPopup side="bottom" align="start" width="lg" padding="none">
