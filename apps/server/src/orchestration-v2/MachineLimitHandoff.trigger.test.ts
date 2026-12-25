@@ -1,6 +1,7 @@
 import { ProviderInstanceId, RunId, RuntimeRequestId, ThreadId } from "@specweave-studio/contracts";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
+import type { ThreadTrackState } from "./limitHandoffTrack.ts";
 import { limitHandoffTrigger } from "./MachineLimitHandoff.ts";
 
 const stoppedAt = Date.parse("2026-10-21T10:00:00.000Z");
@@ -91,14 +92,14 @@ describe("limitHandoffTrigger for a thread on a track (1390 AC-37)", () => {
     earliestResetMs: null,
   };
   const withTrack = (
-    track: NonNullable<Parameters<typeof limitHandoffTrigger>[0]["track"]>,
+    track: ThreadTrackState,
     patch: Partial<Parameters<typeof limitHandoffTrigger>[0]> = {},
     order: "other-machine-first" | "same-machine-first" = "other-machine-first",
   ) =>
     limitHandoffTrigger({
       ...base,
       rule: { ...base.rule, providerLimitTargetOrder: order },
-      track,
+      track: () => track,
       ...patch,
     });
 
@@ -145,17 +146,34 @@ describe("limitHandoffTrigger for a thread on a track (1390 AC-37)", () => {
         limitHandoffTrigger({
           ...base,
           rule: { ...base.rule, providerLimitAction } as never,
-          track: out,
+          track: () => out,
         }),
       ).toBeNull();
     expect(
       limitHandoffTrigger({
         ...base,
         rule: { ...base.rule, providerLimitMachineTargets: [] },
-        track: out,
+        track: () => out,
       }),
     ).toBeNull();
     // A stop that resets within the project's wait is no trigger at all.
     expect(withTrack(out, { stopped: false })).toBeNull();
+  });
+
+  it("works the track out only for a thread that would otherwise start", () => {
+    // The sweep asks this of every open thread, and the track is most of its cost.
+    const timesAsked = (patch: Partial<Parameters<typeof limitHandoffTrigger>[0]>) => {
+      let asked = 0;
+      const track = () => {
+        asked += 1;
+        return out;
+      };
+      limitHandoffTrigger({ ...base, track, ...patch });
+      return asked;
+    };
+    expect(timesAsked({ rule: { ...base.rule, providerLimitMachineTargets: [] } })).toBe(0);
+    // An idle thread below the threshold.
+    expect(timesAsked({ stopped: false })).toBe(0);
+    expect(timesAsked({})).toBe(1);
   });
 });
