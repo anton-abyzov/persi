@@ -225,8 +225,11 @@ internal suspend fun LiveEngine.connectFinishEndedSession() {
     // answer, rather than reading the cleared flag as "nothing to ask" and signing out without one.
     val removed = runtime.session.endedCheck.withLock { connectSessionEnded() } ?: return
     // One step under the lock, so two refreshes that both see the session end sign out once.
+    // There is a session to finish when this phone saved whose it was, or when the check above
+    // found one ended (a sign-in whose registration never ran saved no account id).
     val claimed = runtime.push.applyLock.withLock {
-        if (runtime.push.signingOut || (runtime.push.userId == null && runtime.subjects.read() == null)) return@withLock false
+        val held = runtime.push.userId != null || runtime.subjects.read() != null || runtime.session.sessionEndedElsewhere
+        if (runtime.push.signingOut || !held) return@withLock false
         runtime.push.signingOut = true
         true
     }

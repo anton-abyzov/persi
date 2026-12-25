@@ -565,6 +565,22 @@ class ConnectEngineTest {
         assertFalse(push.signingOut)
     }
 
+    /** Signed in while the relay was unreachable, so no registration saved whose session it was. */
+    @Test
+    fun aSessionEndedBeforeAnyRegistrationStillSignsOutHere() = runBlocking {
+        environments = { json("""{"code":"internal"}""", 500) }
+        val (live, _) = start()
+        eventually { requests.firstOrNull { it.first == "GET /v1/environments" } }
+        assertTrue(flags.wasSignedIn)
+        assertNull(subjects.read())
+        account.session = false
+        live.refreshConnect()
+        assertEquals(listOf("signOut"), account.events)
+        assertEquals(1, signedOutCalls.get())
+        live.refreshConnect()
+        assertEquals(1, signedOutCalls.get())
+    }
+
     @Test
     fun phonesListThisPhoneFirstAndRemovingItSignsOut() = runBlocking {
         phones = """{"phones":[
