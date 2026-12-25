@@ -23,12 +23,14 @@ import {
   SCREEN_SHARE_MAX_CONTROL_BYTES,
   SCREEN_SHARE_MAX_MESSAGE_BYTES,
   SCREEN_SHARE_MAX_VIEWER_RECORD_BYTES,
+  SCREEN_SHARE_PLATFORM_MAX,
   SCREEN_SHARE_PROMPT_MS,
   SCREEN_SHARE_RELAY_OPENS,
   SCREEN_SHARE_RELAY_SLACK_MS,
   SCREEN_SHARE_SESSION_MAX_MS,
   SCREEN_SHARE_ASK_SETUP_EVERY_MS,
   SCREEN_SHARE_WIRE,
+  SCREEN_SHARE_WORD_MAX,
   type ScreenShareAskSetupResult,
   type ScreenShareEndReason,
   type ScreenShareHostInbound,
@@ -52,6 +54,12 @@ export const RELAY_SESSION_MS =
   2 * SCREEN_SHARE_PROMPT_MS +
   SCREEN_SHARE_SESSION_MAX_MS +
   SCREEN_SHARE_RELAY_SLACK_MS;
+
+/**
+ * What an app's socket is closed with while this machine's screen service hosts (2018). The
+ * service keeps the place for as long as it runs, so trying again soon changes nothing.
+ */
+export const SYSTEM_HOST_ATTACHED = "system_host";
 
 /** One end of a socket, as the relay uses it. */
 export interface ScreenSharePeer {
@@ -84,16 +92,26 @@ const isHostStatus = (value: unknown): value is ScreenShareHostStatus => {
 const readinessOf = (value: unknown): ScreenShareReadiness | undefined => {
   if (typeof value !== "object" || value === null) return undefined;
   const readiness = value as Record<string, unknown>;
-  const { screenRecording, control, controlList, controlWasAllowed } = readiness;
+  const { screenRecording, control, controlList, controlWasAllowed, platform, reason } = readiness;
   if (
     typeof screenRecording !== "boolean" ||
     (control !== null && (typeof control !== "string" || control.length > 40)) ||
     typeof controlList !== "string" ||
     controlList.length > 40 ||
-    typeof controlWasAllowed !== "boolean"
+    typeof controlWasAllowed !== "boolean" ||
+    (platform !== undefined &&
+      (typeof platform !== "string" || platform.length > SCREEN_SHARE_PLATFORM_MAX)) ||
+    (reason !== undefined && (typeof reason !== "string" || reason.length > SCREEN_SHARE_WORD_MAX))
   )
     return undefined;
-  return { screenRecording, control, controlList, controlWasAllowed };
+  return {
+    screenRecording,
+    control,
+    controlList,
+    controlWasAllowed,
+    ...(platform === undefined ? {} : { platform }),
+    ...(reason === undefined ? {} : { reason }),
+  };
 };
 
 /** Reasons a refusal may carry before a session exists; anything else reads as ended. */
@@ -124,8 +142,12 @@ interface Session {
   cancelLife: () => void;
 }
 
+/** This machine's app, or the screen service of a Linux machine (2018), which outranks it. */
+export type ScreenShareHostRank = "app" | "system";
+
 interface Host<Standing> {
   readonly peer: ScreenSharePeer;
+  readonly rank: ScreenShareHostRank;
   /** What the routes kept of the app's latest proof, to check again when a viewer opens. Never the proof. */
   standing: Standing;
   /** Null until the app said where it stands: an app that just attached is not yet "off". */
@@ -226,6 +248,11 @@ export class ScreenShareRelay<Standing = unknown> {
     return this.host?.standing;
   }
 
+  /** Whether the machine's screen service hosts: no app takes its place while it does (2018). */
+  systemHostAttached(): boolean {
+    return this.host?.rank === "system";
+  }
+
   /** Drops the attached app (its proof no longer holds) and ends its sessions. */
   dropHost(reason: string): void {
     const host = this.host;
@@ -239,10 +266,14 @@ export class ScreenShareRelay<Standing = unknown> {
    * The app's socket, once the routes accepted its proof. A new one replaces
    * the old (the app restarted), and the old one's sessions end. Returns what
    * to call with what arrives on it.
+   *
+   * 2018: a screen service also takes the place of an app, but an app never
+   * takes a service's. Then the app's socket is closed and nothing changes.
    */
   attachHost(
     peer: ScreenSharePeer,
     standing: Standing,
+    rank: ScreenShareHostRank = "app",
   ): {
     /** A newer proof from the same app, already checked by the routes. */
     readonly reprove: (standing: Standing) => void;
@@ -254,10 +285,17 @@ export class ScreenShareRelay<Standing = unknown> {
   } {
     const previous = this.host;
     if (previous !== null) {
+      if (previous.rank === "system" && rank === "app") {
+        const refuse = () => peer.close(SCREEN_SHARE_CLOSE_REFUSED, SYSTEM_HOST_ATTACHED);
+        const nothing = () => {};
+        refuse();
+        return { reprove: nothing, drop: refuse, text: nothing, binary: nothing, closed: nothing };
+      }
       this.endAll("no_host");
-      previous.peer.close(1012, "replaced");
+      if (previous.rank === rank) previous.peer.close(1012, "replaced");
+      else previous.peer.close(SCREEN_SHARE_CLOSE_REFUSED, SYSTEM_HOST_ATTACHED);
     }
-    const host: Host<Standing> = { peer, standing, status: null };
+    const host: Host<Standing> = { peer, rank, standing, status: null };
     this.host = host;
     const attached: ScreenShareHostInbound = { t: "attached" };
     peer.sendText(JSON.stringify(attached));

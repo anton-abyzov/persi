@@ -124,3 +124,59 @@ describe("ScreenShareSettingsView audit list (1490 AC-12)", () => {
     expect(host.querySelectorAll("[data-screen-share-session]")).toHaveLength(8);
   });
 });
+
+describe("Settings on a Linux machine (2018)", () => {
+  const show = (over: Partial<ScreenShareLocalState>) => {
+    const calls: Array<string> = [];
+    container = document.body.appendChild(document.createElement("div"));
+    root = createRoot(container);
+    act(() =>
+      root!.render(
+        <ScreenShareSettingsView
+          place="here"
+          state={{ ...baseState([]), platform: "linux", systemService: "on", ...over }}
+          busy={false}
+          onSetEnabled={(on) => calls.push(`enabled:${on}`)}
+          onRemoveGrant={() => undefined}
+          onSetUnlock={(id, on) => calls.push(`unlock:${id}:${on}`)}
+          onSetLogin={(id, on) => calls.push(`login:${id}:${on}`)}
+        />,
+      ),
+    );
+    const at = (name: string) => container!.querySelector<HTMLElement>(`[${name}]`);
+    return { calls, at, text: () => container!.textContent ?? "" };
+  };
+  const grant = {
+    thumbprint: "device-1",
+    label: "Laptop",
+    shortId: "A1B2",
+    grantedAt: "2026-12-18T12:00:00.000Z",
+    lastUsedAt: "2026-12-18T12:00:00.000Z",
+  };
+
+  it("keeps sign-in at the login screen apart from Can unlock, and off until it is given", () => {
+    const page = show({ grants: [grant], controlGrants: [grant], unlockGrants: [grant] });
+    const login = page.at("data-screen-share-login-grant")!;
+    expect(login.getAttribute("aria-checked")).toBe("false");
+    expect(page.at("data-screen-share-unlock-grant")!.getAttribute("aria-checked")).toBe("true");
+    act(() => login.click());
+    expect(page.calls).toEqual(["login:device-1:true"]);
+    expect(page.text()).not.toMatch(/Mac\b|macOS|Touch ID|System Settings|FileVault/);
+  });
+
+  it("offers the switch only where it can work, and off when the service does not answer", () => {
+    for (const systemService of ["not_installed", "other_user"] as const) {
+      const page = show({ supported: false, enabled: false, systemService });
+      act(() => page.at("data-screen-share-switch")!.click());
+      expect(page.calls).toEqual([]);
+      expect(page.at("data-screen-share-notice")).not.toBeNull();
+      // Its devices are not known here, so none is claimed.
+      expect(page.at("data-screen-share-grants")).toBeNull();
+      act(() => root!.unmount());
+      container!.remove();
+    }
+    const silent = show({ enabled: false, systemService: "not_answering" });
+    act(() => silent.at("data-screen-share-switch")!.click());
+    expect(silent.calls).toEqual(["enabled:false"]);
+  });
+});

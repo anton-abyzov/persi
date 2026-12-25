@@ -147,6 +147,49 @@ describe("a frame in flight when the banner stops counting is dropped (round 2)"
     expect(viewer.states.at(-1)?.phase).toBe("live");
     expect(viewer.frames).toEqual([]);
   });
+
+  it("a look under way when the banner is drawn again is dropped, and is no lock (2018)", async () => {
+    const r = rig();
+    const grab = deferred<ReturnType<typeof frame>>();
+    r.state.heldGrab = grab.promise;
+    const going = live(r, await makeDevice());
+    await vi.waitFor(() => expect(r.state.grabbed).toHaveLength(1));
+    // Drawn and ready again before the picture is there.
+    r.state.generation += 1;
+    grab.resolve(frame("old"));
+    const viewer = await going;
+    expect(viewer.states.map(({ phase }) => phase)).not.toContain("locked");
+    expect(viewer.frames).toEqual([]);
+    r.state.grabs.push(frame("new"));
+    await r.advance(1_000);
+    await viewer.drain();
+    expect(viewer.frames).toHaveLength(1);
+  });
+
+  it("a lock that came and went during a look counts while the banner is drawn again too", async () => {
+    const r = rig();
+    const grab = deferred<{ kind: "locked" }>();
+    r.state.heldGrab = grab.promise;
+    const going = live(r, await makeDevice());
+    await vi.waitFor(() => expect(r.state.grabbed).toHaveLength(1));
+    r.state.bannerReady = false;
+    grab.resolve({ kind: "locked" });
+    const viewer = await going;
+    expect(viewer.states.at(-1)?.phase).toBe("locked");
+  });
+
+  it("a machine that did lock meanwhile still says so", async () => {
+    const r = rig();
+    const grab = deferred<{ kind: "locked" }>();
+    r.state.heldGrab = grab.promise;
+    const going = live(r, await makeDevice());
+    await vi.waitFor(() => expect(r.state.grabbed).toHaveLength(1));
+    r.state.bannerReady = false;
+    r.state.lockState = "locked";
+    grab.resolve({ kind: "locked" });
+    const viewer = await going;
+    expect(viewer.states.at(-1)?.phase).toBe("locked");
+  });
 });
 
 describe("a banner counts once its page said it is ready (major 3)", () => {
@@ -306,6 +349,28 @@ describe("round 3: one barrier for every helper not yet gone", () => {
     const viewer = await live(r, await makeDevice());
     expect(viewer.frames).toEqual([]);
     expect(r.closes.at(-1)?.reason).toBe("banner_lost");
+  });
+
+  it("a frame sealed while the banners are drawn again is dropped, and the view goes on (2018)", async () => {
+    const r = rig();
+    r.state.grabs.push(frame("a"), frame("b"));
+    let reads = 0;
+    r.state.readyHook = () => {
+      reads += 1;
+      // The displays change once the finished look was allowed, before its frame is sealed.
+      if (reads === 2) r.state.generation += 1;
+      return reads < 3;
+    };
+    const viewer = await live(r, await makeDevice());
+    await r.advance(1_000);
+    await viewer.drain();
+    expect(viewer.frames).toEqual([]);
+    expect(r.closes).toEqual([]);
+    r.state.readyHook = null;
+    await r.advance(1_000);
+    await viewer.drain();
+    expect(viewer.frames).toHaveLength(1);
+    expect(viewer.states.at(-1)?.phase).toBe("live");
   });
 });
 

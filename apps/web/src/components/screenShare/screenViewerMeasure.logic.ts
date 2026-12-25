@@ -30,6 +30,7 @@ export function measureDesktopInput(rendered: ScreenViewerModel, current: Screen
     phase.kind === "live" &&
     !phase.locked &&
     phase.lockScreen === null &&
+    phase.loginScreen !== true &&
     control.blocked !== "locked";
   return desktop(rendered) && desktop(current);
 }

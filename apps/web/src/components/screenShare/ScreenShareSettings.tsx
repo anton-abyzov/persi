@@ -7,10 +7,12 @@
  * shows where to go instead of a control.
  */
 import {
+  SCREEN_SHARE_LOGIN_GRANT_ID_PREFIX,
   SCREEN_SHARE_UNLOCK_GRANT_ID_PREFIX,
   type ScreenShareAuditEntry,
   type ScreenShareEndReason,
   type ScreenShareLocalState,
+  type ScreenShareSystemService,
   screenShareControlListName,
 } from "@specweave-studio/contracts";
 import { EyeIcon, ShieldAlertIcon } from "lucide-react";
@@ -66,9 +68,38 @@ const REASON_HERE: Readonly<Partial<Record<ScreenShareEndReason, string>>> = {
 export const SCREEN_SHARE_UNLOCK_SENTENCE =
   "It can also type this Mac's login password at the lock screen to unlock it. That password also opens the keychain and FileVault. Persi never keeps it.";
 
+/** 2018: the same on Linux, word for word as the consent prompt there says it. */
+export const SCREEN_SHARE_UNLOCK_SENTENCE_LINUX =
+  "It can also unlock this computer at the lock screen with your login password. The system checks the password. Persi never keeps it.";
+/** 2018, Linux: what Can sign in at the login screen means. */
+export const SCREEN_SHARE_LOGIN_SENTENCE =
+  "It can also see and use the login screen when nobody is signed in, for example after a restart, with no notice on this machine's screen.";
+
+/** 2018: the reasons a Mac's words do not fit. */
+const REASON_HERE_LINUX: typeof REASON_HERE = {
+  ...REASON_HERE,
+  no_permission: "the screen could not be read",
+  app_quit: "the screen sharing service stopped",
+  host_refused: "this machine's server refused the service",
+};
+
+/** 2018: why the switch cannot be used, or what is wrong while it is on. */
+const SERVICE_NOTICE: Readonly<Partial<Record<ScreenShareSystemService, string>>> = {
+  not_installed:
+    "Screen sharing on Linux needs Persi installed from the .deb package. This copy, such as an AppImage, cannot turn it on. Install the .deb on this machine, then turn it on here.",
+  other_user:
+    "Screen sharing on this machine is turned on for another user, and only one user can have it. That user has to turn it off first.",
+  not_answering:
+    "Screen sharing is turned on, but its service does not answer. Turn it off and on again here, or restart this machine.",
+};
+
 /** 1958: a Can unlock change made here, outside any session, has an entry of its own. */
 const isUnlockGrantEntry = (entry: ScreenShareAuditEntry): boolean =>
   entry.id.startsWith(SCREEN_SHARE_UNLOCK_GRANT_ID_PREFIX) && entry.lock !== undefined;
+
+/** 2018: the same for Can sign in at the login screen. */
+const isLoginGrantEntry = (entry: ScreenShareAuditEntry): boolean =>
+  entry.id.startsWith(SCREEN_SHARE_LOGIN_GRANT_ID_PREFIX) && entry.lock !== undefined;
 
 /**
  * 1958: what happened at the lock screen in one session, in a few words. Kinds
@@ -77,20 +108,32 @@ const isUnlockGrantEntry = (entry: ScreenShareAuditEntry): boolean =>
  */
 const lockSummary = (
   entry: ScreenShareAuditEntry,
+  linux: boolean,
 ): { readonly parts: ReadonlyArray<string>; readonly warn: boolean } | null => {
   const events = new Set((entry.lock ?? []).map((item) => item.event));
   const parts = [
     events.has("unlock_grant_added") ? "Can unlock turned on" : undefined,
     events.has("unlock_grant_removed") ? "Can unlock turned off" : undefined,
+    events.has("login_grant_added") ? "Can sign in turned on" : undefined,
+    events.has("login_grant_removed") ? "Can sign in turned off" : undefined,
+    events.has("login_used") ? "used the login screen" : undefined,
     events.has("unlock_ok")
-      ? "unlocked this Mac"
+      ? linux
+        ? "unlocked this computer"
+        : "unlocked this Mac"
       : events.has("unlock_failed")
-        ? "could not unlock this Mac"
+        ? linux
+          ? "could not unlock this computer"
+          : "could not unlock this Mac"
         : undefined,
     events.has("relock_failed")
-      ? "could not lock this Mac again"
+      ? linux
+        ? "could not lock this computer again"
+        : "could not lock this Mac again"
       : events.has("relocked")
-        ? "locked this Mac again"
+        ? linux
+          ? "locked this computer again"
+          : "locked this Mac again"
         : undefined,
   ].filter((part): part is string => part !== undefined);
   return parts.length === 0 ? null : { parts, warn: events.has("relock_failed") };
@@ -101,13 +144,17 @@ const sessionOutcome = (entry: ScreenShareAuditEntry): string =>
     ? entry.outcome === "refused"
       ? "Can unlock turned off here"
       : "Can unlock turned on here"
-    : entry.outcome === "refused"
-      ? "Not shown"
-      : entry.outcome === "allowed_once"
-        ? "Allowed once"
-        : entry.outcome === "allowed_always"
-          ? "Allowed, now always"
-          : "Always allowed";
+    : isLoginGrantEntry(entry)
+      ? entry.outcome === "refused"
+        ? "Can sign in turned off here"
+        : "Can sign in turned on here"
+      : entry.outcome === "refused"
+        ? "Not shown"
+        : entry.outcome === "allowed_once"
+          ? "Allowed once"
+          : entry.outcome === "allowed_always"
+            ? "Allowed, now always"
+            : "Always allowed";
 
 const sameCalendarDay = (aIso: string, bIso: string): boolean => {
   const a = parseTimestampDate(aIso);
@@ -170,6 +217,8 @@ export interface ScreenShareSettingsViewProps {
    * Turning it on asks for Touch ID or the password. Absent on an app without it.
    */
   onSetUnlock?: ((thumbprint: string, on: boolean) => void) | undefined;
+  /** 2018, Linux: Can sign in at the login screen, on or off, asked for like Can unlock. */
+  onSetLogin?: ((thumbprint: string, on: boolean) => void) | undefined;
   /** Opens macOS's list that gives the app control, asking first where the system prompt has not been answered. */
   onOpenAccessibility?: (() => void) | undefined;
   /**
@@ -397,6 +446,58 @@ function ScreenRecordingReadiness({
   );
 }
 
+/** One more thing a device that may control this screen may do, with its own switch. */
+function GrantSwitch({
+  id,
+  kind,
+  title,
+  sentence,
+  lastUsedAt,
+  disabled,
+  onChange,
+}: {
+  readonly id: string;
+  readonly kind: "unlock" | "login";
+  readonly title: string;
+  readonly sentence: string;
+  /** Absent while it is off. */
+  readonly lastUsedAt: string | undefined;
+  readonly disabled: boolean;
+  readonly onChange: (on: boolean) => void;
+}) {
+  const tx = useTx();
+  return (
+    <div className="mt-2 flex items-start gap-3" {...{ [`data-screen-share-${kind}-row`]: "" }}>
+      <div className="min-w-0 flex-1">
+        <p className="text-xs font-medium text-foreground" id={`screen-share-${kind}-${id}`}>
+          {tx(title)}
+        </p>
+        <p className="text-xs text-muted-foreground" id={`screen-share-${kind}-note-${id}`}>
+          {tx(sentence)}
+        </p>
+        {lastUsedAt === undefined ? null : (
+          <p
+            className="text-xs text-muted-foreground"
+            {...{ [`data-screen-share-${kind}-used`]: "" }}
+          >
+            {tx("Last used {used}. Ends after 30 days unused.", {
+              used: formatRelativeTimeLabel(lastUsedAt),
+            })}
+          </p>
+        )}
+      </div>
+      <Switch
+        aria-labelledby={`screen-share-${kind}-${id}`}
+        aria-describedby={`screen-share-${kind}-note-${id}`}
+        checked={lastUsedAt !== undefined}
+        disabled={disabled}
+        onCheckedChange={onChange}
+        {...{ [`data-screen-share-${kind}-grant`]: "" }}
+      />
+    </div>
+  );
+}
+
 export function ScreenShareSettingsView({
   place,
   state,
@@ -404,6 +505,7 @@ export function ScreenShareSettingsView({
   onSetEnabled,
   onRemoveGrant,
   onSetUnlock,
+  onSetLogin,
   onOpenAccessibility,
   onResetAccessibility,
   onOpenScreenRecording,
@@ -427,12 +529,15 @@ export function ScreenShareSettingsView({
         <p className={`text-sm text-muted-foreground ${ROW}`}>{tx("Checking…")}</p>
       </SettingsSection>
     );
-  if (!state.supported)
+  // 2018: on Linux a system service shows the screen, and says itself what it lacks.
+  const linux = state.platform === "linux";
+  const service = linux ? state.systemService : undefined;
+  if (!state.supported && service === undefined)
     return (
       <SettingsSection id="screen-sharing" title={tx(SECTION_TITLE)}>
         <p className={`text-sm text-muted-foreground ${ROW}`} data-screen-share-unsupported="">
           {tx(
-            "This machine cannot show its screen yet. Screen sharing needs the Persi app on a Mac.",
+            "This machine cannot show its screen yet. Screen sharing needs the Persi app on a Mac or a Linux computer.",
           )}
         </p>
       </SettingsSection>
@@ -451,7 +556,11 @@ export function ScreenShareSettingsView({
       view: state.grants.find((other) => other.thumbprint === grant.thumbprint),
       control: state.controlGrants?.find((other) => other.thumbprint === grant.thumbprint),
       unlock: state.unlockGrants?.find((other) => other.thumbprint === grant.thumbprint),
+      login: state.loginGrants?.find((other) => other.thumbprint === grant.thumbprint),
     }));
+  const serviceNotice = service === undefined ? undefined : SERVICE_NOTICE[service];
+  // Only a service that answers knows its devices and sessions: "None" would be a guess.
+  const listed = service === undefined || service === "on";
   return (
     <SettingsSection
       id="screen-sharing"
@@ -472,27 +581,49 @@ export function ScreenShareSettingsView({
             </p>
             <p className="mt-0.5 text-xs text-muted-foreground">
               {tx(
-                "Off until you turn it on here. Turning it on asks for Touch ID or your password. A device's first view is allowed by someone at this machine, and a notice stays on screen the whole time it is viewed. Viewing is view only. A device can click and type here only after someone at this machine allows control for it, with Touch ID.",
+                linux
+                  ? "Off until you turn it on here. Turning it on asks for the administrator password in your system's own dialog. So does allowing a device's first view, and allowing it to click and type here. A notice stays on screen while your desktop is viewed."
+                  : "Off until you turn it on here. Turning it on asks for Touch ID or your password. A device's first view is allowed by someone at this machine, and a notice stays on screen the whole time it is viewed. Viewing is view only. A device can click and type here only after someone at this machine allows control for it, with Touch ID.",
               )}
             </p>
           </div>
           <Switch
             aria-labelledby="screen-share-switch-label"
-            checked={state.enabled}
-            disabled={busy}
+            checked={state.enabled || service === "not_answering"}
+            disabled={busy || service === "not_installed" || service === "other_user"}
             onCheckedChange={(checked) => onSetEnabled(checked)}
             data-screen-share-switch=""
           />
         </div>
 
-        <ScreenRecordingReadiness
-          allowed={state.screenRecording}
-          pending={state.screenRecordingPending === true}
-          onOpen={onOpenScreenRecording}
-          onRelaunch={onRelaunch}
-        />
+        {serviceNotice === undefined ? null : <Notice>{tx(serviceNotice)}</Notice>}
+        {state.serviceProblem === "not_allowed" ? (
+          <Notice>
+            {tx("Nothing changed: an administrator of this machine has to allow it.")}
+          </Notice>
+        ) : state.serviceProblem === "failed" ? (
+          <Notice>
+            {tx("The screen sharing service could not be turned on or off. Try again.")}
+          </Notice>
+        ) : null}
+        {linux && state.passwordlessSudo === true ? (
+          <Notice>
+            {tx(
+              "On this machine sudo works without a password, so any program you run can act as administrator. It could view this screen or change what devices may do without asking you. Remove the NOPASSWD rule from the sudo settings to close this.",
+            )}
+          </Notice>
+        ) : null}
 
-        {state.controlBlocked === undefined ? null : (
+        {linux ? null : (
+          <ScreenRecordingReadiness
+            allowed={state.screenRecording}
+            pending={state.screenRecordingPending === true}
+            onOpen={onOpenScreenRecording}
+            onRelaunch={onRelaunch}
+          />
+        )}
+
+        {linux || state.controlBlocked === undefined ? null : (
           <ControlReadiness
             // A new answer from the Mac starts the row afresh: no reset note outlives what it was about.
             key={state.controlBlocked ?? "ready"}
@@ -504,21 +635,21 @@ export function ScreenShareSettingsView({
           />
         )}
 
-        {state.storeHealthy ? null : (
+        {!listed || state.storeHealthy ? null : (
           <Notice>
             {tx(
               "The saved screen sharing settings on this machine could not be read. Sharing is off and every device is asked again until you turn it on.",
             )}
           </Notice>
         )}
-        {state.storeWritable ? null : (
+        {!listed || state.storeWritable ? null : (
           <Notice>
             {tx(
               "Screen sharing could not save a change on this machine. A choice you just made may not have been kept, and a session that cannot be listed does not start.",
             )}
           </Notice>
         )}
-        {state.link === "refused" || state.link === "replaced" ? (
+        {listed && (state.link === "refused" || state.link === "replaced") ? (
           <Notice>
             {tx(
               "Another program holds this machine's screen sharing link, so no device can view this screen through Persi right now. The app tries again every minute. If you did not start that program, turn screen sharing off.",
@@ -554,178 +685,182 @@ export function ScreenShareSettingsView({
           </div>
         ) : null}
 
-        <div className={`space-y-2 ${ROW}`} data-screen-share-grants="">
-          <p className="text-xs font-medium text-foreground">{tx("Always allowed devices")}</p>
-          {devices.length === 0 ? (
-            <p className="text-sm text-muted-foreground">
-              {tx(
-                "None. Each device asks at this machine before it views, until you choose Always allow for it.",
-              )}
-            </p>
-          ) : (
-            <ul className="space-y-2">
-              {devices.map(({ grant, view, control, unlock }) => (
-                <li
-                  key={grant.thumbprint}
-                  className="flex items-start gap-3"
-                  data-screen-share-grant={grant.shortId}
-                >
-                  <div className="min-w-0 flex-1">
-                    <p className="flex flex-wrap items-center gap-2 text-sm">
-                      <DeviceName label={grant.label} machine={grant.machine} />
-                      <ShortId id={grant.shortId} />
-                    </p>
-                    {view ? (
-                      <p className="text-xs text-muted-foreground">
-                        {tx("Allowed {allowed}, last viewed {viewed}. Ends after 30 days unused.", {
-                          allowed: formatRelativeTimeLabel(view.grantedAt),
-                          viewed: formatRelativeTimeLabel(view.lastUsedAt),
-                        })}
-                      </p>
-                    ) : null}
-                    {control ? (
-                      <p
-                        className="text-xs text-warning-foreground"
-                        data-screen-share-control-grant=""
-                      >
-                        {tx(
-                          "May also control this screen with nobody here, last {used}. Ends after 30 days unused.",
-                          { used: formatRelativeTimeLabel(control.lastUsedAt) },
-                        )}
-                      </p>
-                    ) : null}
-                    {control ? (
-                      <div className="mt-2 flex items-start gap-3" data-screen-share-unlock-row="">
-                        <div className="min-w-0 flex-1">
-                          <p
-                            className="text-xs font-medium text-foreground"
-                            id={`screen-share-unlock-${grant.thumbprint}`}
-                          >
-                            {tx("Can unlock this Mac")}
-                          </p>
-                          <p
-                            className="text-xs text-muted-foreground"
-                            id={`screen-share-unlock-note-${grant.thumbprint}`}
-                          >
-                            {tx(SCREEN_SHARE_UNLOCK_SENTENCE)}
-                          </p>
-                          {unlock ? (
-                            <p
-                              className="text-xs text-muted-foreground"
-                              data-screen-share-unlock-used=""
-                            >
-                              {tx("Last used {used}. Ends after 30 days unused.", {
-                                used: formatRelativeTimeLabel(unlock.lastUsedAt),
-                              })}
-                            </p>
-                          ) : null}
-                        </div>
-                        <Switch
-                          aria-labelledby={`screen-share-unlock-${grant.thumbprint}`}
-                          aria-describedby={`screen-share-unlock-note-${grant.thumbprint}`}
-                          checked={unlock !== undefined}
-                          disabled={busy || onSetUnlock === undefined}
-                          onCheckedChange={(on) => onSetUnlock?.(grant.thumbprint, on)}
-                          data-screen-share-unlock-grant=""
-                        />
-                      </div>
-                    ) : null}
-                  </div>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    disabled={busy}
-                    onClick={() => onRemoveGrant(grant.thumbprint)}
-                  >
-                    {tx("Remove")}
-                  </Button>
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
-
-        {state.away &&
-          state.controlGrants?.map((grant) => (
-            <ScreenShareAwayCard key={grant.thumbprint} state={state} grant={grant} />
-          ))}
-
-        <div className={`space-y-2 ${ROW}`} data-screen-share-sessions="">
-          <p className="text-xs font-medium text-foreground">{tx("Recent sessions")}</p>
-          {sessions.length === 0 ? (
-            <p className="text-sm text-muted-foreground">{tx("No device has asked yet.")}</p>
-          ) : (
-            <>
-              <ul
-                className={
-                  showAllSessions ? "max-h-96 space-y-1.5 overflow-y-auto pr-1" : "space-y-1.5"
-                }
-              >
-                {sessions.map((entry) => {
-                  const lock = isUnlockGrantEntry(entry) ? null : lockSummary(entry);
-                  const reason = entry.reason === undefined ? undefined : REASON_HERE[entry.reason];
-                  return (
+        {!listed ? null : (
+          <>
+            <div className={`space-y-2 ${ROW}`} data-screen-share-grants="">
+              <p className="text-xs font-medium text-foreground">{tx("Always allowed devices")}</p>
+              {devices.length === 0 ? (
+                <p className="text-sm text-muted-foreground">
+                  {tx(
+                    "None. Each device asks at this machine before it views, until you choose Always allow for it.",
+                  )}
+                </p>
+              ) : (
+                <ul className="space-y-2">
+                  {devices.map(({ grant, view, control, unlock, login }) => (
                     <li
-                      key={entry.id}
-                      className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-sm"
-                      data-screen-share-session={entry.outcome}
+                      key={grant.thumbprint}
+                      className="flex items-start gap-3"
+                      data-screen-share-grant={grant.shortId}
                     >
-                      <DeviceName label={entry.label} machine={entry.machine} />
-                      <ShortId id={entry.shortId} />
-                      <span
-                        className={
-                          entry.outcome === "refused"
-                            ? "text-muted-foreground"
-                            : "text-success-foreground"
-                        }
+                      <div className="min-w-0 flex-1">
+                        <p className="flex flex-wrap items-center gap-2 text-sm">
+                          <DeviceName label={grant.label} machine={grant.machine} />
+                          <ShortId id={grant.shortId} />
+                        </p>
+                        {view ? (
+                          <p className="text-xs text-muted-foreground">
+                            {tx(
+                              "Allowed {allowed}, last viewed {viewed}. Ends after 30 days unused.",
+                              {
+                                allowed: formatRelativeTimeLabel(view.grantedAt),
+                                viewed: formatRelativeTimeLabel(view.lastUsedAt),
+                              },
+                            )}
+                          </p>
+                        ) : null}
+                        {control ? (
+                          <p
+                            className="text-xs text-warning-foreground"
+                            data-screen-share-control-grant=""
+                          >
+                            {tx(
+                              "May also control this screen with nobody here, last {used}. Ends after 30 days unused.",
+                              { used: formatRelativeTimeLabel(control.lastUsedAt) },
+                            )}
+                          </p>
+                        ) : null}
+                        {control ? (
+                          <GrantSwitch
+                            id={grant.thumbprint}
+                            kind="unlock"
+                            title={linux ? "Can unlock this computer" : "Can unlock this Mac"}
+                            sentence={
+                              linux
+                                ? SCREEN_SHARE_UNLOCK_SENTENCE_LINUX
+                                : SCREEN_SHARE_UNLOCK_SENTENCE
+                            }
+                            lastUsedAt={unlock?.lastUsedAt}
+                            disabled={busy || onSetUnlock === undefined}
+                            onChange={(on) => onSetUnlock?.(grant.thumbprint, on)}
+                          />
+                        ) : null}
+                        {control && linux ? (
+                          <GrantSwitch
+                            id={grant.thumbprint}
+                            kind="login"
+                            title="Can sign in at the login screen"
+                            sentence={SCREEN_SHARE_LOGIN_SENTENCE}
+                            lastUsedAt={login?.lastUsedAt}
+                            disabled={busy || onSetLogin === undefined}
+                            onChange={(on) => onSetLogin?.(grant.thumbprint, on)}
+                          />
+                        ) : null}
+                      </div>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={busy}
+                        onClick={() => onRemoveGrant(grant.thumbprint)}
                       >
-                        {tx(sessionOutcome(entry))}
-                        {entry.control !== undefined && entry.control.outcome !== "refused"
-                          ? tx(", and controlled")
-                          : null}
-                      </span>
-                      {reason ? (
-                        <span className="text-xs text-muted-foreground">{tx(reason)}</span>
-                      ) : null}
-                      {lock ? (
-                        <span
-                          className={`text-xs ${lock.warn ? "text-warning-foreground" : "text-muted-foreground"}`}
-                          data-screen-share-lock=""
-                        >
-                          {lock.parts.map((part) => tx(part)).join(", ")}
-                        </span>
-                      ) : null}
-                      <span
-                        className="ml-auto text-xs text-muted-foreground tabular-nums"
-                        data-screen-share-session-times=""
-                      >
-                        {sessionTimes(entry, tx)}
-                      </span>
+                        {tx("Remove")}
+                      </Button>
                     </li>
-                  );
-                })}
-              </ul>
-              {hasMoreSessions ? (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  className="self-start"
-                  onClick={() => setShowAllSessions((shown) => !shown)}
-                  data-screen-share-sessions-toggle=""
-                >
-                  {showAllSessions
-                    ? tx("Show fewer")
-                    : tx("Show all {count} attempts", { count: state.audit.length })}
-                </Button>
-              ) : null}
-            </>
-          )}
-          <p className="text-xs text-muted-foreground">
-            {tx(
-              "This list records what other devices did. It is no proof against programs running on this machine itself.",
-            )}
-          </p>
-        </div>
+                  ))}
+                </ul>
+              )}
+            </div>
+
+            {!linux &&
+              state.away &&
+              state.controlGrants?.map((grant) => (
+                <ScreenShareAwayCard key={grant.thumbprint} state={state} grant={grant} />
+              ))}
+
+            <div className={`space-y-2 ${ROW}`} data-screen-share-sessions="">
+              <p className="text-xs font-medium text-foreground">{tx("Recent sessions")}</p>
+              {sessions.length === 0 ? (
+                <p className="text-sm text-muted-foreground">{tx("No device has asked yet.")}</p>
+              ) : (
+                <>
+                  <ul
+                    className={
+                      showAllSessions ? "max-h-96 space-y-1.5 overflow-y-auto pr-1" : "space-y-1.5"
+                    }
+                  >
+                    {sessions.map((entry) => {
+                      const lock =
+                        isUnlockGrantEntry(entry) || isLoginGrantEntry(entry)
+                          ? null
+                          : lockSummary(entry, linux);
+                      const reason =
+                        entry.reason === undefined
+                          ? undefined
+                          : (linux ? REASON_HERE_LINUX : REASON_HERE)[entry.reason];
+                      return (
+                        <li
+                          key={entry.id}
+                          className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-sm"
+                          data-screen-share-session={entry.outcome}
+                        >
+                          <DeviceName label={entry.label} machine={entry.machine} />
+                          <ShortId id={entry.shortId} />
+                          <span
+                            className={
+                              entry.outcome === "refused"
+                                ? "text-muted-foreground"
+                                : "text-success-foreground"
+                            }
+                          >
+                            {tx(sessionOutcome(entry))}
+                            {entry.control !== undefined && entry.control.outcome !== "refused"
+                              ? tx(", and controlled")
+                              : null}
+                          </span>
+                          {reason ? (
+                            <span className="text-xs text-muted-foreground">{tx(reason)}</span>
+                          ) : null}
+                          {lock ? (
+                            <span
+                              className={`text-xs ${lock.warn ? "text-warning-foreground" : "text-muted-foreground"}`}
+                              data-screen-share-lock=""
+                            >
+                              {lock.parts.map((part) => tx(part)).join(", ")}
+                            </span>
+                          ) : null}
+                          <span
+                            className="ml-auto text-xs text-muted-foreground tabular-nums"
+                            data-screen-share-session-times=""
+                          >
+                            {sessionTimes(entry, tx)}
+                          </span>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                  {hasMoreSessions ? (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="self-start"
+                      onClick={() => setShowAllSessions((shown) => !shown)}
+                      data-screen-share-sessions-toggle=""
+                    >
+                      {showAllSessions
+                        ? tx("Show fewer")
+                        : tx("Show all {count} attempts", { count: state.audit.length })}
+                    </Button>
+                  ) : null}
+                </>
+              )}
+              <p className="text-xs text-muted-foreground">
+                {tx(
+                  "This list records what other devices did. It is no proof against programs running on this machine itself.",
+                )}
+              </p>
+            </div>
+          </>
+        )}
       </div>
     </SettingsSection>
   );
@@ -796,6 +931,7 @@ export function ScreenShareSettings({ otherMachine = false }: { readonly otherMa
     );
   // 1958: an app from before Can unlock has no such call; the switch then stays off and disabled.
   const setUnlock = bridge.setUnlock;
+  const setLogin = bridge.setLogin;
   const change = (ask: Promise<ScreenShareLocalState>) => {
     setBusy(true);
     void ask
@@ -815,6 +951,9 @@ export function ScreenShareSettings({ otherMachine = false }: { readonly otherMa
       onRemoveGrant={(thumbprint) => change(bridge.removeGrant(thumbprint))}
       onSetUnlock={
         setUnlock === undefined ? undefined : (thumbprint, on) => change(setUnlock(thumbprint, on))
+      }
+      onSetLogin={
+        setLogin === undefined ? undefined : (thumbprint, on) => change(setLogin(thumbprint, on))
       }
       onOpenScreenRecording={
         requestPermission === undefined

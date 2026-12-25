@@ -79,6 +79,24 @@ describe("ScreenShareRelay readiness (1519)", () => {
     expect(relay.status().host).toBe(true);
   });
 
+  it("passes a Linux machine's platform and reason on, each bounded (2018)", () => {
+    const { relay, hostIn } = attached();
+    const say = (readiness: object) =>
+      hostIn.text(status({ enabled: true, supported: true, busy: false, readiness }));
+    const linux = { ...missing, control: null, platform: "linux", reason: "no_display" };
+    say(linux);
+    expect(relay.readiness().readiness).toEqual(linux);
+    for (const wrong of [
+      { platform: "x".repeat(17) },
+      { platform: 7 },
+      { reason: "x".repeat(41) },
+      { reason: null },
+    ]) {
+      say({ ...linux, ...wrong });
+      expect(relay.readiness().readiness).toBeUndefined();
+    }
+  });
+
   it("sends one ask per device in the window, and only to an app that reports readiness", () => {
     const { relay, host, hostIn, advance } = attached();
     expect(relay.askSetup(DEVICE)).toEqual({ asked: false, reason: "not_running" });

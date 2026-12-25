@@ -19,6 +19,8 @@ import {
 import { useEffect, useMemo, useRef, useState, type MutableRefObject } from "react";
 
 import { useTx } from "../../i18n";
+import { useServerConfigs } from "../../state/entities";
+import { useOwnDeviceLongId } from "../devices/ownDeviceId";
 import { Button } from "../ui/button";
 import {
   browserMachineKeyPins,
@@ -37,10 +39,11 @@ import {
 } from "./screenViewer.logic";
 import { ScreenViewerMeasure, measureDesktopInput } from "./screenViewerMeasure.logic";
 import {
-  screenViewerLockInputReady,
+  screenViewerLockKeysReady,
   screenViewerLockScreen,
   screenViewerRelease,
 } from "./screenViewerLock.logic";
+import { screenViewerSurface } from "./screenViewerPlatform.logic";
 import {
   readKeysMode,
   readLayoutKeys,
@@ -201,9 +204,16 @@ function ScreenViewerSessionRun({
   const statsRef = useRef<ScreenViewerStats>({ drawnAt: [], bytes: 0 });
   const [model, setModel] = useState<ScreenViewerModel>(() => initialScreenViewer(Date.now()));
   const atLock = screenViewerLockScreen(model) !== null;
+  // For words until the machine itself says what it runs; keys and input wait for that.
+  const hostOs = useServerConfigs().get(environmentId)?.environment.platform.os;
+  const linux = model.platform === "linux";
+  const ownDeviceId = useOwnDeviceLongId();
   const [panelSeen, setPanelSeen] = useState(false);
   const [typeTextOpen, setTypeTextOpen] = useState(false);
-  const boundary = useRef({ atLock: false, since: -Infinity });
+  const boundary = useRef({
+    surface: "desktop" as ReturnType<typeof screenViewerSurface>,
+    since: -Infinity,
+  });
   const [now, setNow] = useState(() => Date.now());
   const [picture, setPicture] = useState<ScreenSharePicture>(readPicture);
   const [showStats, setShowStats] = useState(false);
@@ -241,8 +251,9 @@ function ScreenViewerSessionRun({
         const lock = screenViewerLockScreen(next) !== null;
         if (lock) setPanelSeen(true);
         if (lock || (next.phase.kind === "live" && next.phase.locked)) setTypeTextOpen(false);
-        if (boundary.current.atLock !== lock)
-          boundary.current = { atLock: lock, since: performance.now() };
+        const surface = screenViewerSurface(next);
+        if (boundary.current.surface !== surface)
+          boundary.current = { surface, since: performance.now() };
         setModel(next);
       },
       draw: async (header, jpeg) => {
@@ -422,7 +433,7 @@ function ScreenViewerSessionRun({
       controlling &&
       !live.locked &&
       !typeTextOpen &&
-      (atLock ? screenViewerLockInputReady(model) : shortcuts !== "here"),
+      (atLock ? screenViewerLockKeysReady(model) : shortcuts !== "here"),
     characters,
     canvasRef,
     focusRef: areaRef,
@@ -431,14 +442,15 @@ function ScreenViewerSessionRun({
     keys2: live?.features.includes(SCREEN_SHARE_FEATURES.keys2) === true,
     heldKeys: live?.features.includes(SCREEN_SHARE_FEATURES.heldKeys) === true,
     fn: live?.features.includes(SCREEN_SHARE_FEATURES.fn) === true,
-    edge: !atLock && live?.features.includes(SCREEN_SHARE_FEATURES.actions) === true,
+    linux,
+    edge: !atLock && !linux && live?.features.includes(SCREEN_SHARE_FEATURES.actions) === true,
     send: (displayId, events, pressedAt) => {
       const session = sessionRef.current;
       if (!session) return;
       // The keyboard pacer may flush a press on blur or hook cleanup after
       // the screen changed. Only release events may cross that boundary.
       if (
-        atLock !== boundary.current.atLock ||
+        screenViewerSurface(model) !== boundary.current.surface ||
         (pressedAt !== undefined && pressedAt < boundary.current.since)
       ) {
         const releases = events.filter(screenViewerRelease);
@@ -474,6 +486,8 @@ function ScreenViewerSessionRun({
     <ScreenViewerView
       machine={machine}
       model={model}
+      {...(hostOs === undefined ? {} : { hostOs })}
+      ownDeviceId={ownDeviceId}
       now={now}
       canvasRef={canvasRef}
       areaRef={areaRef}
@@ -509,6 +523,9 @@ function ScreenViewerSessionRun({
         sessionRef.current?.stopControl();
       }}
       onAction={(action) => sessionRef.current?.action(action)}
+      onSendKeys={(events) => {
+        if (displayRef.current !== null) sessionRef.current?.sendInput(displayRef.current, events);
+      }}
       keysMode={keysMode}
       onKeysMode={(mode) => {
         setKeysMode(mode);

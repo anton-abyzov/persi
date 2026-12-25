@@ -110,6 +110,33 @@ export default defineConfig({
       },
     },
     {
+      // The Linux screen service's prompt and banner (2018): boot.cjs loads it instead of main.cjs.
+      format: "cjs",
+      outDir: "dist-electron",
+      dts: false,
+      sourcemap: true,
+      outExtensions: () => ({ js: ".cjs" }),
+      entry: ["src/screenShare/linux/screenShareWindowsProgram.ts"],
+      clean: false,
+      deps: {
+        alwaysBundle: (id) => !id.startsWith("node:") && !isMainProcessExternal(id),
+        neverBundle: isMainProcessExternal,
+        onlyBundle: false,
+      },
+    },
+    {
+      // The Linux screen service (2018): one file for plain Node, with everything inside.
+      format: "cjs",
+      outDir: "dist-electron",
+      dts: false,
+      sourcemap: true,
+      outExtensions: () => ({ js: ".cjs" }),
+      outputOptions: { codeSplitting: false },
+      entry: { "screen-host": "src/screenShare/linux/screenHostMain.ts" },
+      clean: false,
+      deps: { alwaysBundle: (id) => !id.startsWith("node:"), onlyBundle: false },
+    },
+    {
       // boot.cjs requires the others at runtime, so they all stay separate files.
       format: "cjs",
       outDir: "dist-electron",
@@ -120,7 +147,10 @@ export default defineConfig({
       clean: false,
       deps: {
         neverBundle: (id) =>
-          id === "./main.cjs" || id === "./compileCache.cjs" || id === "./linuxCleanRestart.cjs",
+          id === "./main.cjs" ||
+          id === "./compileCache.cjs" ||
+          id === "./linuxCleanRestart.cjs" ||
+          id === "./screenShareWindowsProgram.cjs",
       },
     },
     {

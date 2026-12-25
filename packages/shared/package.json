@@ -601,6 +601,10 @@
       "types": "./src/screenShareChannel.ts",
       "import": "./src/screenShareChannel.ts"
     },
+    "./systemHostProof": {
+      "types": "./src/systemHostProof.ts",
+      "import": "./src/systemHostProof.ts"
+    },
     "./desktopBootstrapToken": {
       "types": "./src/desktopBootstrapToken.ts",
       "import": "./src/desktopBootstrapToken.ts"

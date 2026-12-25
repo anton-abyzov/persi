@@ -7,6 +7,7 @@ import { Input } from "../ui/input";
 import { screenViewerCanRequestControl, type ScreenViewerModel } from "./screenViewer.logic";
 import {
   screenViewerLockInputReady,
+  screenViewerLockKeysReady,
   screenViewerLockWords,
   screenViewerUnlockBlock,
 } from "./screenViewerLock.logic";
@@ -134,7 +135,7 @@ export function ScreenViewerLockPanel({
                 </p>
               ) : null}
             </form>
-            {keyboardHere ? (
+            {!screenViewerLockKeysReady(model) ? null : keyboardHere ? (
               <p className="text-xs text-warning-foreground" role="status">
                 {tx(
                   "Keys go to {machine}. Press Control+Option+Escape to stop. After a long pause, press Backspace once.",

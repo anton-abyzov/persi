@@ -42,6 +42,7 @@ on:
     paths:
       - ".github/workflows/desktop-windows-linux.yml"
       - "apps/desktop/**"
+      - "native/linux-screen-broker/**"
       - "scripts/build-desktop-artifact.ts"
       - "scripts/build-cli-archive.ts"
       - "scripts/smoke-cli-archive.ts"
@@ -101,13 +102,14 @@ jobs:
             !/.repos/
           sparse-checkout-cone-mode: false
 
-      # imagemagick is for the desktop build's icons, which a release_tag run skips.
+      # imagemagick is for the desktop build's icons and the rest of its list for the screen broker;
+      # a release_tag run builds neither.
       - name: Install build and display libraries
         timeout-minutes: 15
         run: |
           sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update
           packages=(build-essential libsecret-1-dev pkg-config xvfb xauth)
-          if [ -z "$RELEASE_TAG" ]; then packages+=(imagemagick); fi
+          if [ -z "$RELEASE_TAG" ]; then packages+=(imagemagick libpam0g-dev libdrm-dev libgbm-dev libegl-dev libgles-dev); fi
           sudo apt-get install -y --no-install-recommends "${packages[@]}"
 
       - name: Setup Vite+
@@ -140,7 +142,8 @@ jobs:
           path: |
             native/kde-snap-shot/target/x86_64-unknown-linux-gnu/release/studio-kde-snap-shot
             native/hyprland-snap-shot/target/x86_64-unknown-linux-gnu/release/studio-hyprland-snap-shot
-          key: linux-capture-helpers-x86_64-unknown-linux-gnu-glibc2.35-${{ hashFiles('native/kde-snap-shot/Cargo.lock', 'native/kde-snap-shot/Cargo.toml', 'native/kde-snap-shot/src/**', 'native/hyprland-snap-shot/Cargo.lock', 'native/hyprland-snap-shot/Cargo.toml', 'native/hyprland-snap-shot/src/**', 'native/hyprland-snap-shot/protocols/**') }}
+            native/linux-screen-broker/target/x86_64-unknown-linux-gnu/release/persi-screen-broker
+          key: linux-capture-helpers-x86_64-unknown-linux-gnu-glibc2.35-${{ hashFiles('native/kde-snap-shot/Cargo.lock', 'native/kde-snap-shot/Cargo.toml', 'native/kde-snap-shot/src/**', 'native/hyprland-snap-shot/Cargo.lock', 'native/hyprland-snap-shot/Cargo.toml', 'native/hyprland-snap-shot/src/**', 'native/hyprland-snap-shot/protocols/**', 'native/linux-screen-broker/Cargo.lock', 'native/linux-screen-broker/Cargo.toml', 'native/linux-screen-broker/build.rs', 'native/linux-screen-broker/src/**') }}
 
       - name: Setup Rust
         if: steps.resource_monitor_cache.outputs.cache-hit != 'true' || (env.RELEASE_TAG == '' && steps.capture_helper_cache.outputs.cache-hit != 'true')
@@ -151,6 +154,10 @@ jobs:
 
       - name: Install desktop dependencies
         run: vp install --filter=@specweave-studio/desktop... --filter=specweave-studio... --filter=@specweave-studio/web... --filter=@specweave-studio/scripts...
+
+      - name: Test the screen broker
+        if: env.RELEASE_TAG == '' && steps.capture_helper_cache.outputs.cache-hit != 'true'
+        run: cargo test --locked --release --manifest-path native/linux-screen-broker/Cargo.toml --target x86_64-unknown-linux-gnu
 
       # The React Compiler's per-file results from the last run on main
       # (apps/web/vite/transformCache.ts). Only runs on main save them.
@@ -230,6 +237,20 @@ jobs:
           package="$(dpkg-deb -f release/*.deb Package)"
           echo "DEB_PACKAGE=$package" >> "$GITHUB_ENV"
           dpkg -L "$package" | grep -E '/specweave-studio-desktop$'
+
+      # Shared Desktop hosting is installed turned off, with files this systemd and udev accept.
+      # linux-update-proof.mjs covers owners, modes, an update and a removal with hosting on.
+      - name: Check the installed screen service is off
+        if: env.RELEASE_TAG == ''
+        run: |
+          set -euo pipefail
+          systemd-analyze verify --recursive-errors=no /usr/lib/systemd/system/persi-screen-host.service
+          udevadm verify /usr/lib/udev/rules.d/71-persi-screen.rules
+          getent passwd persi-screen
+          state="$(systemctl is-enabled persi-screen-host.service || true)"
+          [ "$state" = disabled ] || { echo "::error::persi-screen-host.service is $state after an install"; exit 1; }
+          state="$(systemctl is-active persi-screen-host.service || true)"
+          [ "$state" = inactive ] || { echo "::error::persi-screen-host.service is $state after an install"; exit 1; }
 
       # "Install command-line tool" with the app's own code against the installed .deb, in a
       # throwaway home: install, a new login shell runs specwithcode --version, launch repair, Remove.
@@ -372,6 +393,8 @@ jobs:
         run: |
           sudo apt-get remove -y "$DEB_PACKAGE"
           test ! -e /usr/bin/specweave-studio-desktop
+          test ! -e /usr/lib/specwithcode/persi-screen-broker
+          test ! -e /etc/pam.d/persi-screen
 
       - name: Upload installers and results
         if: always()

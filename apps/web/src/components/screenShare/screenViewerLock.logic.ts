@@ -14,6 +14,9 @@
  * - Unlock (`SCREEN_SHARE_RECORD.unlock`) goes at most once per
  *   `SCREEN_SHARE_UNLOCK_EVERY_MS`, only while controlling. Its bytes never pass
  *   through here: the session holds them and zeroes them once sealed.
+ * - 2018: a Linux machine's system checks the password, so nothing is typed into its lock screen:
+ *   only the password panel works there, and only releases go. After an unlock or a sign-in
+ *   nothing but releases goes either until the first picture, when its banner is up.
  */
 import {
   SCREEN_SHARE_FEATURES,
@@ -23,6 +26,7 @@ import {
 } from "@specweave-studio/contracts";
 
 import type { ScreenViewerModel } from "./screenViewer.logic";
+import { screenViewerAwaitsBanner } from "./screenViewerPlatform.logic";
 
 /** What the machine says about its lock screen. Any state it adds later reads as `locked`. */
 export type ScreenViewerLockState = "locked" | "unlocking" | "still_locked" | "paused";
@@ -34,6 +38,8 @@ export interface ScreenViewerLockScreen {
   /** With `paused`: until when, epoch milliseconds on the machine's clock. */
   readonly pausedUntil?: number;
   readonly capsLock?: true;
+  /** 2018: why the last Unlock failed (`ScreenShareUnlockFailure`), from a Linux machine. */
+  readonly failure?: string;
 }
 
 type LiveState = Extract<ScreenShareSessionState, { readonly phase: "live" }>;
@@ -72,6 +78,7 @@ export const screenViewerLockOf = (
       ...(known === "paused" && sent.pausedUntil !== undefined
         ? { pausedUntil: sent.pausedUntil }
         : {}),
+      ...(sent.failure === undefined ? {} : { failure: sent.failure }),
     },
     placard: false,
   };
@@ -112,6 +119,10 @@ export const screenViewerLockInputReady = (model: ScreenViewerModel): boolean =>
   );
 };
 
+/** Whether keys and clicks may go to the lock screen itself: a Mac's only (2018). */
+export const screenViewerLockKeysReady = (model: ScreenViewerModel): boolean =>
+  model.platform !== "linux" && screenViewerLockInputReady(model);
+
 /**
  * What of an input record goes at the lock screen: null when nothing does (the Mac is typing an
  * Unlock, Unlock is paused, an Unlock awaits its answer, or the helper reads a hard lock), else
@@ -122,8 +133,9 @@ export const screenViewerLockInput = (
   events: ReadonlyArray<ScreenShareInputEvent>,
 ): ReadonlyArray<ScreenShareInputEvent> | null => {
   const lock = screenViewerLockScreen(model);
-  if (lock === null && model.control.blocked !== "locked") return events;
-  if (lock === null || !screenViewerLockInputReady(model)) {
+  if (lock === null && model.control.blocked !== "locked" && !screenViewerAwaitsBanner(model))
+    return events;
+  if (lock === null || !screenViewerLockKeysReady(model)) {
     const releases = events.filter(screenViewerRelease);
     return releases.length === 0 ? null : releases;
   }
@@ -192,6 +204,9 @@ export interface ScreenViewerLockWords {
   readonly time?: string;
 }
 
+const UNAVAILABLE =
+  "{machine} could not check the password. Try again in a moment, or unlock it there.";
+
 export const screenViewerLockWords = (
   model: ScreenViewerModel,
   now: number,
@@ -220,12 +235,24 @@ export const screenViewerLockWords = (
     case "busy":
       return { title, status: "Unlocking {machine}…" };
     case "too_soon":
+      if (lock.failure === "wrong_password")
+        return {
+          title,
+          status: "That is not the login password. Wait a few seconds, then try again.",
+        };
+      if (lock.failure === "unavailable") return { title, status: UNAVAILABLE };
       if (lock.capsLock) return { title, status: "Caps Lock is on at {machine}." };
       return lock.state === "still_locked"
         ? { title, status: "{machine} is still locked. Try again in a few seconds." }
         : { title, status: "Wait a few seconds before the next try." };
     default:
+      if (lock.failure === "wrong_password")
+        return { title, status: "That is not the login password. Try again." };
+      if (lock.failure === "unavailable") return { title, status: UNAVAILABLE };
       if (lock.capsLock) return { title, status: "Caps Lock is on at {machine}." };
+      // Its system took the password and the screen stayed locked.
+      if (model.platform === "linux" && lock.state === "still_locked")
+        return { title, status: "{machine} is still locked. Try again, or unlock it there." };
       return lock.state === "still_locked"
         ? { title, status: "{machine} is still locked. Check the password and try again." }
         : { title, status: "Enter the login password for {machine}." };
@@ -241,6 +268,7 @@ export const screenViewerLockHint = (model: ScreenViewerModel) => {
   if (
     phase.kind !== "live" ||
     !phase.locked ||
+    phase.block !== undefined ||
     !phase.features.includes(SCREEN_SHARE_FEATURES.lockScreenAvailable)
   )
     return null;

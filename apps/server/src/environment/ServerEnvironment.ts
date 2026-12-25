@@ -32,6 +32,7 @@ import { resolveServiceLauncherMode } from "../cloud/serviceLauncherClient.ts";
 import * as ServerConfig from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as NativeTelemetryClient from "../resourceTelemetry/NativeTelemetryClient.ts";
+import { makeSystemHostKeyReader } from "../screenShare/systemHostKey.ts";
 import { INSTANCE_SETTINGS_FILE, readInstanceSettingsFile } from "../instanceSettings.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { resolveServerEnvironmentLabel } from "./ServerEnvironmentLabel.ts";
@@ -95,25 +96,23 @@ function platformArch(
   }
 }
 
-/** How long a read of the agent-activity publishing secrets is reused. */
+/** How long a read behind a changing capability is reused: the publishing secrets, the screen service's key. */
 export const AGENT_ACTIVITY_PUBLISHING_CACHE_TTL_MS = 5_000;
 /** How long a descriptor request waits on a due refresh before answering from
     the last known value; the refresh keeps running and updates the cache. */
-const AGENT_ACTIVITY_PUBLISHING_REFRESH_WAIT = "250 millis";
+const CAPABILITY_REFRESH_WAIT = "250 millis";
 
 /**
- * Keeps the descriptor's publishing capability in memory. The environment
+ * Keeps a descriptor capability that follows files in memory. The environment
  * probe (`/.well-known/studio/environment`) is how this machine's own client
  * decides whether the server is reachable, so it must not queue behind disk
  * I/O: on a full or busy disk three secret-file reads per probe took longer
  * than the client's 10 s timeout and the app showed its own machine offline.
- * The secrets are read once at startup, reused for 5 s, and then refreshed by
+ * The files are read once at startup, reused for 5 s, and then refreshed by
  * one shared read that is forked into the service scope so a timed-out
  * request cannot cancel it.
  */
-const makeCachedAgentActivityPublishing = Effect.fnUntraced(function* (
-  read: Effect.Effect<boolean>,
-) {
+const makeCachedCapability = Effect.fnUntraced(function* (read: Effect.Effect<boolean>) {
   const scope = yield* Scope.Scope;
   let value = yield* read;
   let readAtMs = yield* Clock.currentTimeMillis;
@@ -156,9 +155,7 @@ const makeCachedAgentActivityPublishing = Effect.fnUntraced(function* (
     if (nowMs - readAtMs < AGENT_ACTIVITY_PUBLISHING_CACHE_TTL_MS) {
       return value;
     }
-    const refreshed = yield* refresh.pipe(
-      Effect.timeoutOption(AGENT_ACTIVITY_PUBLISHING_REFRESH_WAIT),
-    );
+    const refreshed = yield* refresh.pipe(Effect.timeoutOption(CAPABILITY_REFRESH_WAIT));
     return Option.getOrElse(refreshed, () => value);
   });
 });
@@ -336,7 +333,7 @@ export const make = Effect.gen(function* () {
       usageMachineReport: true,
       usageDeliveredReport: true,
       deviceApproval: true,
-      // Only a Mac can show its screen so far; other systems do not offer "View screen".
+      // A Mac's app can show its screen. Linux follows its screen service, read below (2018).
       screenShare: hostPlatform === "darwin",
       pullRequestChecks: true,
       inlineMessageContext: true,
@@ -453,9 +450,17 @@ export const make = Effect.gen(function* () {
   // The publish opt-in and relay link change at runtime (`specweave-studio connect
   // publish`, the client settings toggle), so the capability is not baked in at
   // startup; it follows the secrets within AGENT_ACTIVITY_PUBLISHING_CACHE_TTL_MS.
-  const agentActivityPublishingActive = yield* makeCachedAgentActivityPublishing(
+  const agentActivityPublishingActive = yield* makeCachedCapability(
     readAgentActivityPublishingActive(secrets),
   );
+  // 2018: a Linux machine shows its screen while root's key file for its screen service is
+  // there and valid, so turning the service on or off needs no server restart.
+  const screenShare =
+    hostPlatform === "linux"
+      ? yield* makeCachedCapability(
+          (yield* makeSystemHostKeyReader).pipe(Effect.map((key) => key !== null)),
+        )
+      : Effect.succeed(descriptor.capabilities.screenShare === true);
   // The capability describes RPC support. Availability can change while a client
   // stays connected, so the stream reports a disabled setting or a stopped monitor.
   const machineResources =
@@ -464,8 +469,10 @@ export const make = Effect.gen(function* () {
 
   return ServerEnvironment.of({
     getEnvironmentId: Effect.succeed(environmentId),
-    getDescriptor: agentActivityPublishingActive.pipe(
-      Effect.flatMap((agentActivityPublishing) =>
+    getDescriptor: Effect.all([agentActivityPublishingActive, screenShare], {
+      concurrency: "unbounded",
+    }).pipe(
+      Effect.flatMap(([agentActivityPublishing, screenShare]) =>
         currentTeamRules.pipe(
           Effect.map((state) => {
             const teamRules = teamRulesPeerRules(state);
@@ -474,6 +481,7 @@ export const make = Effect.gen(function* () {
               capabilities: {
                 ...descriptor.capabilities,
                 agentActivityPublishing,
+                screenShare,
                 ...(machineResources ? { machineResources: true } : {}),
               },
               ...(teamRules === undefined ? {} : { teamRules }),

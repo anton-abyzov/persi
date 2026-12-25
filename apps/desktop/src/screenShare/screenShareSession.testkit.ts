@@ -144,6 +144,8 @@ export function rig(options?: {
     /** 1519 security review: the banner's page said it is drawn with a working Stop. */
     bannerReady: true,
     lockState: "unlocked" as "unlocked" | "locked" | "unknown",
+    /** Moves when looks under way are not to be sent: a lock, or a banner being drawn again. */
+    generation: 0,
     /** When set, also asked each time readiness is read (a test that flips it at a given read). */
     readyHook: null as (() => boolean) | null,
     /** When set, the next wait for a banner to be ready waits on this. */
@@ -265,6 +267,7 @@ export function rig(options?: {
     },
     capture: {
       lockState: () => state.lockState,
+      generation: () => state.generation,
       displays: () => state.displays,
       grab: (displayId, look) => {
         state.grabbed.push(displayId);

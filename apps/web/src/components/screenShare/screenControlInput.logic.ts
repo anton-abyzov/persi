@@ -145,6 +145,13 @@ const FLAG_CODES: ReadonlyArray<
   ["altKey", ["AltLeft", "AltRight"]],
   ["metaKey", ["MetaLeft", "MetaRight"]],
 ];
+/** With `commandAsControl`: the keys of a pair both press the same Control on the machine. */
+const CONTROL_TWINS: ReadonlyMap<string, string> = new Map([
+  ["MetaLeft", "ControlLeft"],
+  ["MetaRight", "ControlRight"],
+  ["ControlLeft", "MetaLeft"],
+  ["ControlRight", "MetaRight"],
+]);
 const BUTTON_BITS = { left: 1, right: 2, middle: 4 } as const;
 
 /** A key or button pressed, or text typed: each is timed to the picture and never folded (1519). */
@@ -289,6 +296,12 @@ export class ControlInput {
        * which reads this Mac's keyboard, a key still down when Command goes up stays held there.
        */
       readonly heldKeys?: boolean;
+      /**
+       * 2018: Command goes as Control, for a Linux machine. Only what is sent changes: the rules
+       * here still know which key is down on this device's keyboard, so a Control held beside
+       * Command stays held when either is let go. Default off.
+       */
+      readonly commandAsControl?: boolean;
     } = {},
   ) {}
 
@@ -597,6 +610,18 @@ export class ControlInput {
       else {
         this.keys.delete(event.code);
         this.underCommand.delete(event.code);
+      }
+      const twin =
+        this.options.commandAsControl === true ? CONTROL_TWINS.get(event.code) : undefined;
+      if (twin !== undefined) {
+        // The other key of the pair holds that Control there: it is already down, or stays down.
+        if (this.keys.has(twin)) return;
+        if (event.code.startsWith("Meta")) {
+          const { keepPressed: _keep, ...rest } = event;
+          if (event.down) this.pressTimes.push(at ?? Number.NaN);
+          this.queue.push({ ...rest, code: twin });
+          return;
+        }
       }
       if (event.down) this.pressTimes.push(at ?? Number.NaN);
     } else {

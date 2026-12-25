@@ -6,8 +6,12 @@
  * The relay's and the session's own rules are tested next to them; this file
  * proves the glue between a socket and those rules runs.
  */
+import * as NodeCrypto from "node:crypto";
+import * as NodeFS from "node:fs";
 import * as NodeHttp from "node:http";
 import * as NodeNet from "node:net";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
 
 import { NodeHttpServer } from "@effect/platform-node";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -52,6 +56,8 @@ import {
   startScreenShareTarget,
   startScreenShareViewer,
 } from "@specweave-studio/shared/screenShareChannel";
+import { HostProcessPlatform } from "@specweave-studio/shared/hostProcess";
+import { signSystemHostProof } from "@specweave-studio/shared/systemHostProof";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -72,6 +78,7 @@ import { writeFleetList } from "../fleet/linkedMachineNames.testkit.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { routeLayer } from "./ScreenShareHttp.ts";
+import { SystemHostKeyFile } from "./systemHostKey.ts";
 
 const SECRET = "launch-secret-for-this-test";
 const ON = { t: "status", status: { enabled: true, supported: true, busy: false } };
@@ -118,7 +125,11 @@ const refusalLogger = Logger.layer(
   { mergeWithExisting: false },
 );
 
-const startServer = (thumbprint: string) =>
+/** `system`: a Linux machine (or the named one) whose screen service has its key at `path`. */
+const startServer = (
+  thumbprint: string,
+  system?: { readonly path: string; readonly platform?: NodeJS.Platform },
+) =>
   Effect.gen(function* () {
     const config = Layer.effect(
       ServerConfig.ServerConfig,
@@ -144,11 +155,26 @@ const startServer = (thumbprint: string) =>
       }),
     );
     const settings = ServerSettings.layerTest();
+    const routes = routeLayer.pipe(
+      Layer.provide(Layer.succeed(HostProcessPlatform, system?.platform ?? "linux")),
+      Layer.provide(
+        Layer.succeed(SystemHostKeyFile, {
+          path: system?.path ?? "/nonexistent/screen-host.pub",
+          ownerUid: process.getuid?.() ?? 0,
+        }),
+      ),
+    );
     const context = yield* Layer.build(
-      HttpRouter.serve(routeLayer.pipe(Layer.provide(environment), Layer.provide(settings)), {
-        disableListenLog: true,
-        disableLogger: true,
-      }).pipe(
+      HttpRouter.serve(
+        (system === undefined ? routeLayer : routes).pipe(
+          Layer.provide(environment),
+          Layer.provide(settings),
+        ),
+        {
+          disableListenLog: true,
+          disableLogger: true,
+        },
+      ).pipe(
         Layer.provide(refusalLogger),
         Layer.provideMerge(EnvironmentAuth.layer),
         Layer.provideMerge(SqlitePersistence.layerMemory),
@@ -311,7 +337,7 @@ const open = (url: string) =>
  * The status line a WebSocket upgrade request gets, read off the raw
  * connection: 101 when it was upgraded, 0 when the server closed without one.
  */
-const upgradeStatus = (url: string) =>
+const upgradeStatus = (url: string, headers: ReadonlyArray<string> = []) =>
   Effect.promise(
     () =>
       new Promise<number>((resolve, reject) => {
@@ -325,6 +351,7 @@ const upgradeStatus = (url: string) =>
               "Upgrade: websocket",
               "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==",
               "Sec-WebSocket-Version: 13",
+              ...headers,
               "",
               "",
             ].join("\r\n"),
@@ -858,12 +885,33 @@ describe("the viewer socket", () => {
   );
 });
 
-describe("the readiness and setup-ask routes (1519)", () => {
+/** What each kind of machine adds to "no app is attached": only Linux names itself and its service (2018). */
+const NO_HOST_ANSWERS = [
+  { machine: "a Mac", platform: "darwin", service: false, adds: {} },
+  {
+    machine: "a Linux machine whose service is off",
+    platform: "linux",
+    service: false,
+    adds: { platform: "linux", reason: "service_off" },
+  },
+  {
+    machine: "a Linux machine whose service is on",
+    platform: "linux",
+    service: true,
+    adds: { platform: "linux" },
+  },
+] as const;
+
+describe.each(NO_HOST_ANSWERS)("the readiness and setup-ask routes (1519) on $machine", (on) => {
   it.live("answer a person's approved device, and refuse every other kind of caller", () =>
     live(
       Effect.gen(function* () {
         const device = yield* makeDevice;
-        const server = yield* startServer(device.thumbprint);
+        const keyPath = on.service ? (yield* serviceKey).path : "/nonexistent/screen-host.pub";
+        const server = yield* startServer(device.thumbprint, {
+          path: keyPath,
+          platform: on.platform,
+        });
         const post = (path: string, headers: Record<string, string>) =>
           Effect.promise(async () => {
             const response = await fetch(`${server.http}${path}`, { method: "POST", headers });
@@ -965,6 +1013,7 @@ describe("the readiness and setup-ask routes (1519)", () => {
           app: "not_running",
           supported: false,
           enabled: false,
+          ...on.adds,
         });
 
         // The app reports what is missing; the device reads it and asks once.
@@ -1006,6 +1055,207 @@ describe("the readiness and setup-ask routes (1519)", () => {
           yield* asDevice(SCREEN_SHARE_ASK_SETUP_PATH),
         );
         assert.deepStrictEqual(JSON.parse(again.body), { asked: false, reason: "too_soon" });
+      }),
+    ),
+  );
+});
+
+/** The key pair of a screen service: the public half where the server looks, as root would put it. */
+const serviceKey = Effect.acquireRelease(
+  Effect.sync(() => {
+    const folder = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "persi-system-host-"));
+    const path = NodePath.join(folder, "screen-host.pub");
+    const { publicKey, privateKey } = NodeCrypto.generateKeyPairSync("ed25519");
+    NodeFS.writeFileSync(path, publicKey.export({ type: "spki", format: "pem" }), { mode: 0o644 });
+    return { folder, path, privateKey };
+  }),
+  ({ folder }) => Effect.sync(() => NodeFS.rmSync(folder, { recursive: true, force: true })),
+);
+
+const SYSTEM_HELLO = JSON.stringify({ t: "system_hello", v: 1 });
+const NOT_THE_SERVICE = {
+  code: SCREEN_SHARE_CLOSE_REFUSED,
+  reason: "not_this_machines_service",
+};
+
+const systemProof = (privateKey: NodeCrypto.KeyObject, nonce: unknown, environmentId: string) =>
+  JSON.stringify({
+    t: "system_proof",
+    sig: signSystemHostProof({ privateKey, nonce: String(nonce), environmentId }),
+  });
+
+/** The service's socket, with no ticket, and the nonce it was asked to sign. */
+const challengedService = (server: Server) =>
+  Effect.gen(function* () {
+    const service = yield* open(`${server.ws}${SCREEN_SHARE_HOST_PATH}`);
+    assert.isTrue(yield* service.opened);
+    yield* service.send(SYSTEM_HELLO);
+    return { service, nonce: (yield* service.text("challenge")).nonce };
+  });
+
+const attachedService = (server: Server, privateKey: NodeCrypto.KeyObject) =>
+  Effect.gen(function* () {
+    const { service, nonce } = yield* challengedService(server);
+    yield* service.send(systemProof(privateKey, nonce, server.environmentId));
+    yield* service.text("attached");
+    yield* service.send(JSON.stringify(ON));
+    return { service, nonce };
+  });
+
+describe.skipIf(process.getuid === undefined)("a Linux machine's screen service (2018)", () => {
+  it.live("hosts with a signature and no ticket, and that opens no other route", () =>
+    live(
+      Effect.gen(function* () {
+        const device = yield* makeDevice;
+        const { path, privateKey } = yield* serviceKey;
+        const server = yield* startServer(device.thumbprint, { path });
+        assert.isTrue(yield* server.linkTo(OFFICE));
+        const { service } = yield* attachedService(server, privateKey);
+        const { opened } = yield* openedViewer(server, device);
+        const told = yield* service.text("open");
+        assert.strictEqual(told.sid, opened.sid);
+        // What the lock screen rules trust reaches the service as it reaches an app.
+        assert.strictEqual((told.device as Record<string, unknown>).linked, true);
+        assert.strictEqual((told.device as Record<string, unknown>).kind, "connect");
+
+        // It signs again on the open link, and the session goes on.
+        yield* service.send(SYSTEM_HELLO);
+        const again = yield* service.text("challenge");
+        yield* service.send(systemProof(privateKey, again.nonce, server.environmentId));
+        yield* service.send(SYSTEM_HELLO);
+        yield* service.text("challenge");
+        assert.isFalse(service.heard.some((message) => String(message).includes('"closed"')));
+
+        const none = `${server.http}${SCREEN_SHARE_VIEW_PATH}`;
+        assert.strictEqual(yield* upgradeStatus(none), 401);
+        for (const route of [SCREEN_SHARE_READINESS_PATH, SCREEN_SHARE_ASK_SETUP_PATH]) {
+          const { status } = yield* Effect.promise(() =>
+            fetch(`${server.http}${route}`, { method: "POST" }),
+          );
+          assert.strictEqual(status, 401);
+        }
+      }),
+    ),
+  );
+
+  it.live("refuses another key, a used nonce, another machine's signature and an early word", () =>
+    live(
+      Effect.gen(function* () {
+        const device = yield* makeDevice;
+        const { path, privateKey } = yield* serviceKey;
+        const other = NodeCrypto.generateKeyPairSync("ed25519").privateKey;
+        const server = yield* startServer(device.thumbprint, { path });
+        const { environmentId } = server;
+        const first = yield* attachedService(server, privateKey);
+        const answers = [
+          (nonce: unknown) => systemProof(other, nonce, environmentId),
+          (nonce: unknown) => systemProof(privateKey, nonce, "env-another-machine"),
+          // The answer to the nonce the attached service signed.
+          () => systemProof(privateKey, first.nonce, environmentId),
+          () => JSON.stringify(ON),
+          () => SYSTEM_HELLO,
+        ];
+        for (const answer of answers) {
+          const { service, nonce } = yield* challengedService(server);
+          yield* service.send(answer(nonce));
+          assert.deepStrictEqual(yield* service.closed, NOT_THE_SERVICE);
+        }
+        // None of them took the place of the service that proved itself.
+        yield* openedViewer(server, device);
+        yield* first.service.text("open");
+        // On its own link too, one signature answers one nonce.
+        yield* first.service.send(systemProof(privateKey, first.nonce, environmentId));
+        assert.strictEqual((yield* first.service.closed).reason, "proof_stale");
+      }),
+    ),
+  );
+
+  it.live(
+    "asks no one past a proxy, no web page, and no one where the key or the system is not right",
+    () =>
+      live(
+        Effect.gen(function* () {
+          const device = yield* makeDevice;
+          const { folder, path } = yield* serviceKey;
+          const server = yield* startServer(device.thumbprint, { path });
+          const host = `${server.http}${SCREEN_SHARE_HOST_PATH}`;
+          assert.strictEqual(yield* upgradeStatus(host), 101);
+          for (const header of ["X-Forwarded-For: 203.0.113.9", "Origin: https://example.com"])
+            assert.strictEqual(yield* upgradeStatus(host, [header]), 401);
+          const link = NodePath.join(folder, "link.pub");
+          NodeFS.symlinkSync(path, link);
+          const linked = yield* startServer(device.thumbprint, { path: link });
+          assert.strictEqual(yield* upgradeStatus(`${linked.http}${SCREEN_SHARE_HOST_PATH}`), 401);
+          const mac = yield* startServer(device.thumbprint, { path, platform: "darwin" });
+          assert.strictEqual(yield* upgradeStatus(`${mac.http}${SCREEN_SHARE_HOST_PATH}`), 401);
+        }),
+      ),
+  );
+
+  it.live("takes the place of an app, and no app takes its place", () =>
+    live(
+      Effect.gen(function* () {
+        const device = yield* makeDevice;
+        const { path, privateKey } = yield* serviceKey;
+        const server = yield* startServer(device.thumbprint, { path });
+        const refused = { code: SCREEN_SHARE_CLOSE_REFUSED, reason: "system_host" };
+        const app = yield* attachedHost(server);
+        const { service } = yield* attachedService(server, privateKey);
+        assert.deepStrictEqual(yield* app.closed, refused);
+        const back = yield* open(
+          `${server.ws}${SCREEN_SHARE_HOST_PATH}?wsTicket=${yield* server.appTicket}`,
+        );
+        assert.isTrue(yield* back.opened);
+        yield* back.send(
+          JSON.stringify({ t: "hello", proof: currentScreenShareHostProof(SECRET, Date.now()) }),
+        );
+        assert.deepStrictEqual(yield* back.closed, refused);
+        assert.deepStrictEqual(back.heard, []);
+        yield* openedViewer(server, device);
+        yield* service.text("open");
+      }),
+    ),
+  );
+
+  it.live("keeps a few unanswered sockets, and cuts one that sends too much", () =>
+    live(
+      Effect.gen(function* () {
+        const device = yield* makeDevice;
+        const { path, privateKey } = yield* serviceKey;
+        const server = yield* startServer(device.thumbprint, { path });
+        const { service: oldest } = yield* challengedService(server);
+        for (let index = 0; index < 8; index += 1) yield* challengedService(server);
+        assert.deepStrictEqual(yield* oldest.closed, {
+          code: SCREEN_SHARE_CLOSE_REFUSED,
+          reason: "handshake_failed",
+        });
+        const loud = yield* open(`${server.ws}${SCREEN_SHARE_HOST_PATH}`);
+        assert.isTrue(yield* loud.opened);
+        yield* loud.send("x".repeat(100_000));
+        yield* loud.closed;
+        // The crowd does not keep the real service out.
+        yield* attachedService(server, privateKey);
+      }),
+    ),
+  );
+
+  it.live("gives up a challenge nobody answers, and ends the link when the key file goes", () =>
+    live(
+      Effect.gen(function* () {
+        const device = yield* makeDevice;
+        const { path, privateKey } = yield* serviceKey;
+        const server = yield* startServer(device.thumbprint, { path });
+        const { service: silent } = yield* challengedService(server);
+        assert.deepStrictEqual(yield* silent.closed, {
+          code: SCREEN_SHARE_CLOSE_REFUSED,
+          reason: "no_proof",
+        });
+        const { service } = yield* attachedService(server, privateKey);
+        const { viewer } = yield* openedViewer(server, device);
+        NodeFS.rmSync(path);
+        assert.strictEqual((yield* service.closed).reason, "proof_stale");
+        assert.strictEqual((yield* viewer.closed).reason, "no_host");
+        assert.strictEqual(yield* upgradeStatus(`${server.http}${SCREEN_SHARE_HOST_PATH}`), 401);
       }),
     ),
   );

@@ -20,6 +20,7 @@ on:
       - "native/resource-monitor/**"
       - "native/kde-snap-shot/**"
       - "native/hyprland-snap-shot/**"
+      - "native/linux-screen-broker/**"
       - ".github/workflows/native-cache.yml"
   workflow_dispatch:
 
@@ -66,7 +67,8 @@ jobs:
           path: |
             native/kde-snap-shot/target/${{ matrix.rust_target }}/release/studio-kde-snap-shot
             native/hyprland-snap-shot/target/${{ matrix.rust_target }}/release/studio-hyprland-snap-shot
-          key: linux-capture-helpers-${{ matrix.rust_target }}-glibc2.35-${{ hashFiles('native/kde-snap-shot/Cargo.lock', 'native/kde-snap-shot/Cargo.toml', 'native/kde-snap-shot/src/**', 'native/hyprland-snap-shot/Cargo.lock', 'native/hyprland-snap-shot/Cargo.toml', 'native/hyprland-snap-shot/src/**', 'native/hyprland-snap-shot/protocols/**') }}
+            native/linux-screen-broker/target/${{ matrix.rust_target }}/release/persi-screen-broker
+          key: linux-capture-helpers-${{ matrix.rust_target }}-glibc2.35-${{ hashFiles('native/kde-snap-shot/Cargo.lock', 'native/kde-snap-shot/Cargo.toml', 'native/kde-snap-shot/src/**', 'native/hyprland-snap-shot/Cargo.lock', 'native/hyprland-snap-shot/Cargo.toml', 'native/hyprland-snap-shot/src/**', 'native/hyprland-snap-shot/protocols/**', 'native/linux-screen-broker/Cargo.lock', 'native/linux-screen-broker/Cargo.toml', 'native/linux-screen-broker/build.rs', 'native/linux-screen-broker/src/**') }}
 
       - name: Setup Rust
         if: steps.resource_monitor_cache.outputs.cache-hit != 'true' || steps.capture_helper_cache.outputs.cache-hit != 'true'
@@ -84,13 +86,25 @@ jobs:
         if: steps.resource_monitor_cache.outputs.cache-hit != 'true'
         run: cargo test --locked --release --manifest-path native/resource-monitor/Cargo.toml --target ${{ matrix.rust_target }} -- machine::tests
 
-      - name: Build capture helpers
+      # What the screen broker links against.
+      - name: Install screen broker libraries
         if: steps.capture_helper_cache.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
-          for backend in kde hyprland; do
-            cargo build --locked --release --manifest-path "native/$backend-snap-shot/Cargo.toml" --target ${{ matrix.rust_target }}
+          sudo apt-get -o Acquire::Retries=3 update
+          sudo apt-get install -y --no-install-recommends pkg-config libpam0g-dev libdrm-dev libgbm-dev libegl-dev libgles-dev
+
+      - name: Build capture helpers and the screen broker
+        if: steps.capture_helper_cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          for crate in kde-snap-shot hyprland-snap-shot linux-screen-broker; do
+            cargo build --locked --release --manifest-path "native/$crate/Cargo.toml" --target ${{ matrix.rust_target }}
           done
+
+      - name: Test the screen broker on the target OS
+        if: steps.capture_helper_cache.outputs.cache-hit != 'true'
+        run: cargo test --locked --release --manifest-path native/linux-screen-broker/Cargo.toml --target ${{ matrix.rust_target }}
 
   windows:
     name: Windows ${{ matrix.arch }} resource monitor

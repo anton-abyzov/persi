@@ -20,6 +20,7 @@ import {
   type ScreenShareAuditEntry,
   ScreenShareAuditLockEvent,
   type ScreenShareGrant,
+  type ScreenShareLoginGrant,
   type ScreenShareUnlockGrant,
 } from "@specweave-studio/contracts";
 import * as Schema from "effect/Schema";
@@ -71,6 +72,11 @@ interface Stored {
    * counts only beside a live control grant for the same device.
    */
   readonly unlockGrants?: ReadonlyArray<ScreenShareUnlockGrant>;
+  /**
+   * 2018, Linux: devices among `unlockGrants` a person here also allowed at the login screen. Never
+   * written on a Mac. An entry counts only beside a live unlock grant for the same device.
+   */
+  readonly loginGrants?: ReadonlyArray<ScreenShareLoginGrant>;
 }
 
 interface Strikes {
@@ -209,6 +215,11 @@ const parseStored = (text: string): Stored | null => {
       ? stored.unlockGrants.map(parseUnlockGrant)
       : [];
   const unlockReadable = unlockGrants.every((grant) => grant !== null);
+  // 2018: and a login list, which rests on unlock.
+  const loginGrants =
+    unlockReadable && Array.isArray(stored.loginGrants)
+      ? stored.loginGrants.map(parseUnlockGrant)
+      : [];
   return {
     v: 1,
     enabled: stored.enabled,
@@ -221,6 +232,9 @@ const parseStored = (text: string): Stored | null => {
     known: Array.isArray(stored.known) ? stored.known.filter(isString) : [],
     controlGrants: controlReadable ? (controlGrants as ReadonlyArray<ScreenShareGrant>) : [],
     unlockGrants: unlockReadable ? (unlockGrants as ReadonlyArray<ScreenShareUnlockGrant>) : [],
+    ...(loginGrants.length > 0 && loginGrants.every((grant) => grant !== null)
+      ? { loginGrants: loginGrants as ReadonlyArray<ScreenShareLoginGrant> }
+      : {}),
   };
 };
 
@@ -289,7 +303,14 @@ export class ScreenShareStore {
   /** Writes the next state. When it cannot be written nothing changes: off stays off. */
   private save(next: Stored): boolean {
     if (!this.healthy) return false;
-    return this.persist(next);
+    const { loginGrants, ...rest } = next;
+    if (loginGrants === undefined) return this.persist(next);
+    // 2018: a login grant goes with the unlock grant it rests on, so allowing unlock again later
+    // never brings it back.
+    const kept = loginGrants.filter((grant) =>
+      next.unlockGrants?.some((held) => held.thumbprint === grant.thumbprint),
+    );
+    return this.persist(kept.length > 0 ? { ...rest, loginGrants: kept } : rest);
   }
 
   private persist(next: Stored): boolean {
@@ -487,6 +508,9 @@ export class ScreenShareStore {
       ...this.state,
       controlGrants: control.map(renew),
       unlockGrants: unlock.map(renew),
+      ...(this.state.loginGrants === undefined
+        ? {}
+        : { loginGrants: this.liveLoginGrants().map(renew) }),
     });
   }
 
@@ -564,6 +588,56 @@ export class ScreenShareStore {
     return this.save({
       ...this.state,
       unlockGrants: this.liveUnlockGrants().map((grant) =>
+        grant.thumbprint === thumbprint ? { ...grant, lastUsedAt: at } : grant,
+      ),
+    });
+  }
+
+  private liveLoginGrants(): ReadonlyArray<ScreenShareLoginGrant> {
+    const now = this.io.now();
+    const unlock = this.liveUnlockGrants();
+    return (this.state.loginGrants ?? []).filter(
+      (grant) =>
+        now - Date.parse(grant.lastUsedAt) < SCREEN_SHARE_GRANT_IDLE_MS &&
+        unlock.some((held) => held.thumbprint === grant.thumbprint),
+    );
+  }
+
+  /** 2018, Linux: devices that may also see and use the login screen. */
+  get loginGrants(): ReadonlyArray<ScreenShareLoginGrant> {
+    return this.liveLoginGrants();
+  }
+
+  hasLoginGrant(thumbprint: string): boolean {
+    return this.liveLoginGrants().some((grant) => grant.thumbprint === thumbprint);
+  }
+
+  /** 2018: a person here allowed the login screen and authenticated. False without a live unlock grant. */
+  addLoginGrant(thumbprint: string): boolean {
+    if (!this.hasUnlockGrant(thumbprint)) return false;
+    const at = new Date(this.io.now()).toISOString();
+    const others = this.liveLoginGrants().filter((grant) => grant.thumbprint !== thumbprint);
+    return this.save({
+      ...this.state,
+      loginGrants: [...others, { thumbprint, grantedAt: at, lastUsedAt: at }].slice(-MAX_GRANTS),
+    });
+  }
+
+  removeLoginGrant(thumbprint: string): boolean {
+    return this.save({
+      ...this.state,
+      loginGrants: (this.state.loginGrants ?? []).filter(
+        (grant) => grant.thumbprint !== thumbprint,
+      ),
+    });
+  }
+
+  /** 2018: control started at the login screen, or signed in there. */
+  touchLoginGrant(thumbprint: string): boolean {
+    const at = new Date(this.io.now()).toISOString();
+    return this.save({
+      ...this.state,
+      loginGrants: this.liveLoginGrants().map((grant) =>
         grant.thumbprint === thumbprint ? { ...grant, lastUsedAt: at } : grant,
       ),
     });

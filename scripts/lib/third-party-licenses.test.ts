@@ -473,7 +473,7 @@ describe("third-party license generation", () => {
 });
 
 describe("fetchWithRetry", () => {
-  const network = (answers: ReadonlyArray<number | "drop">) => {
+  const network = (answers: ReadonlyArray<number | "drop">, headers?: Record<string, string>) => {
     const waits: number[] = [];
     let calls = 0;
     return {
@@ -488,7 +488,7 @@ describe("fetchWithRetry", () => {
           const answer = answers[Math.min(calls, answers.length - 1)] ?? 200;
           calls += 1;
           if (answer === "drop") throw new TypeError("fetch failed");
-          return new Response("{}", { status: answer });
+          return new Response("{}", { status: answer, ...(headers && { headers }) });
         },
       },
     };
@@ -502,7 +502,19 @@ describe("fetchWithRetry", () => {
     expect(net.waits).toEqual([10, 20, 40]);
   });
 
-  it("returns a 4xx answer at once", async () => {
+  it("waits out a rate limit, as long as the server asks but not without end", async () => {
+    const plain = network([429, 200]);
+    expect((await fetchWithRetry("https://example.test/a.json", plain.options)).status).toBe(200);
+    expect(plain.waits).toEqual([10]);
+    const asked = network([429, 200], { "retry-after": "2" });
+    await fetchWithRetry("https://example.test/a.json", asked.options);
+    expect(asked.waits).toEqual([2_000]);
+    const long = network([429, 200], { "retry-after": "3600" });
+    await fetchWithRetry("https://example.test/a.json", long.options);
+    expect(long.waits).toEqual([60_000]);
+  });
+
+  it("returns any other 4xx answer at once", async () => {
     const net = network([404]);
     expect((await fetchWithRetry("https://example.test/a.json", net.options)).status).toBe(404);
     expect(net.calls()).toBe(1);

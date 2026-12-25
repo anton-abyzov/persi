@@ -18,24 +18,27 @@ export const liveFeatures = (input: {
   readonly controlAvailable: boolean;
   /** This app can control the machine at all (the helper is here). */
   readonly canControl: boolean;
+  /** 2018: what else a host that is not a Mac's can do; a Mac's whole list when absent. */
+  readonly others?: ReadonlyArray<string>;
 }): Array<string> => [
   SCREEN_SHARE_FEATURES.viewport,
   ...(input.controlAvailable ? [SCREEN_SHARE_FEATURES.control] : []),
   ...(input.canControl
-    ? [
-        SCREEN_SHARE_FEATURES.controlStatus,
-        SCREEN_SHARE_FEATURES.gestures,
-        SCREEN_SHARE_FEATURES.keys2,
-        SCREEN_SHARE_FEATURES.actions,
-        // The machine reads `typing` records. Whether text is typed now is said in the
-        // controlling state (`text`), from the helper that runs.
-        SCREEN_SHARE_FEATURES.text,
-        SCREEN_SHARE_FEATURES.heldKeys,
-        SCREEN_SHARE_FEATURES.fn,
-        SCREEN_SHARE_FEATURES.windowKeys,
-        SCREEN_SHARE_FEATURES.spaceKeys,
-      ]
+    ? [SCREEN_SHARE_FEATURES.controlStatus, ...(input.others ?? MAC_FEATURES)]
     : []),
+];
+
+const MAC_FEATURES: ReadonlyArray<string> = [
+  SCREEN_SHARE_FEATURES.gestures,
+  SCREEN_SHARE_FEATURES.keys2,
+  SCREEN_SHARE_FEATURES.actions,
+  // The machine reads `typing` records. Whether text is typed now is said in the
+  // controlling state (`text`), from the helper that runs.
+  SCREEN_SHARE_FEATURES.text,
+  SCREEN_SHARE_FEATURES.heldKeys,
+  SCREEN_SHARE_FEATURES.fn,
+  SCREEN_SHARE_FEATURES.windowKeys,
+  SCREEN_SHARE_FEATURES.spaceKeys,
 ];
 
 /** A record's `typing`, or undefined when it has none, or null when it is not what a viewer sends. */

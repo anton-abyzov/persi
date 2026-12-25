@@ -9,8 +9,10 @@
 import type {
   ScreenShareAction,
   ScreenShareFrameHeader,
+  ScreenShareInputEvent,
   ScreenSharePicture,
 } from "@specweave-studio/contracts";
+import { isMacPlatform } from "@specweave-studio/shared/keybindings";
 import {
   ActivityIcon,
   ChevronDownIcon,
@@ -28,15 +30,22 @@ import { Input } from "../ui/input";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Spinner } from "../ui/spinner";
 import { ScreenViewerActions } from "./ScreenViewerActions";
+import { ScreenViewerLinuxKeys } from "./ScreenViewerLinuxKeys";
 import { ScreenViewerLockPanel } from "./ScreenViewerLockPanel";
 import {
   screenViewerLockHint,
   screenViewerRefusalHint,
   screenViewerUnlockExpiry,
   screenViewerLockInputReady,
+  screenViewerLockKeysReady,
   screenViewerOffersLeaveUnlocked,
   screenViewerRelockWords,
 } from "./screenViewerLock.logic";
+import {
+  screenViewerAtLogin,
+  screenViewerAwaitsBanner,
+  screenViewerHostPlatform,
+} from "./screenViewerPlatform.logic";
 import { ScreenViewerTypeText } from "./ScreenViewerTypeText";
 import type { ScreenViewerKeysMode, TypeTextLink } from "./screenViewerText.logic";
 import {
@@ -178,6 +187,10 @@ export interface ScreenViewerViewProps {
   /** The viewed machine's name. */
   machine: string;
   model: ScreenViewerModel;
+  /** 2018: the machine's system as its environment says it, for words until the machine itself does. */
+  hostOs?: string;
+  /** 2018: this device's ID as a Linux machine's own dialog shows it, for comparing the two. */
+  ownDeviceId?: string | null;
   /** Epoch milliseconds, for the time left. */
   now: number;
   canvasRef: RefObject<HTMLCanvasElement | null>;
@@ -211,6 +224,8 @@ export interface ScreenViewerViewProps {
   onStopControl?: () => void;
   /** 1519 `actions`: a Keys bar button, menu item or app was clicked. */
   onAction?: (action: ScreenShareAction) => void;
+  /** 2018: an item of a Linux machine's Keys menu was clicked: these key presses go there. */
+  onSendKeys?: (events: ReadonlyArray<ScreenShareInputEvent>) => void;
   /** 1519 `text`: how keys go, and the choice. */
   keysMode?: ScreenViewerKeysMode;
   onKeysMode?: (mode: ScreenViewerKeysMode) => void;
@@ -235,6 +250,8 @@ export interface ScreenViewerViewProps {
 export function ScreenViewerView({
   machine,
   model,
+  hostOs,
+  ownDeviceId = null,
   now,
   canvasRef,
   areaRef,
@@ -250,6 +267,7 @@ export function ScreenViewerView({
   onRequestControl,
   onStopControl,
   onAction,
+  onSendKeys,
   keysMode,
   onKeysMode,
   ownLayout,
@@ -275,7 +293,13 @@ export function ScreenViewerView({
   const showPicture =
     live && !phase.locked && model.hasPicture && (!atLock || phase.lockScreen.picture);
   const locked = live && (phase.locked || atLock);
-  const words = screenViewerPhaseWords(phase);
+  const platform = screenViewerHostPlatform(model, hostOs);
+  const linux = platform === "linux";
+  const atLogin = screenViewerAtLogin(model);
+  const awaitsBanner = screenViewerAwaitsBanner(model);
+  // Nothing is shown for another reason than a lock (2018).
+  const hidden = live && phase.locked && phase.block !== undefined;
+  const words = screenViewerPhaseWords(phase, platform);
   const locale = useLocale();
   const t = useT();
   const refusal = screenViewerRefusalHint(model.control.why);
@@ -283,7 +307,7 @@ export function ScreenViewerView({
   const lockHint = screenViewerLockHint(model);
   const relockWarning = screenViewerRelockWords(model);
   const end = phase.kind === "ended" ? phase.end : null;
-  const endWords = end === null ? null : screenViewerEndWords(end);
+  const endWords = end === null ? null : screenViewerEndWords(end, platform);
   const warning =
     end?.kind === "machine_key_changed" ||
     end?.kind === "wrong_machine" ||
@@ -294,10 +318,13 @@ export function ScreenViewerView({
   const blockWords = screenViewerControlBlockWords(model);
   const permission = screenViewerControlListName(model);
   const controlWords =
-    !live || (atLock && (control.mode !== "viewing" || (!blockWords && !control.reason)))
+    !live ||
+    awaitsBanner ||
+    hidden ||
+    (atLock && (control.mode !== "viewing" || (!blockWords && !control.reason)))
       ? null
       : (blockWords ??
-        screenViewerControlWords(control) ??
+        screenViewerControlWords(control, platform) ??
         (!controlling
           ? null
           : controlStarting
@@ -309,6 +336,14 @@ export function ScreenViewerView({
                 : keyboardHere
                   ? "Keys go to {machine}. Control+Option+Escape gives them back to this window."
                   : "Click the screen to type on {machine}."));
+
+  const compareId =
+    linux && ownDeviceId !== null ? (
+      <span data-screen-device-id="">
+        {tx("Allow it there only if the system dialog shows this ID:")}{" "}
+        <span className="font-mono whitespace-nowrap text-foreground">{ownDeviceId}</span>
+      </span>
+    ) : null;
 
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-screen-viewer={phase.kind}>
@@ -323,13 +358,15 @@ export function ScreenViewerView({
             size="sm"
             data-screen-status={controlling ? "controlling" : "viewing"}
           >
-            {locked
-              ? tx("Locked")
-              : controlling && controlStarting
-                ? tx("Starting control…")
-                : controlling
-                  ? tx("Live, you are controlling")
-                  : tx("Live, view only")}
+            {hidden
+              ? tx("Not shown")
+              : locked
+                ? tx("Locked")
+                : controlling && controlStarting
+                  ? tx("Starting control…")
+                  : controlling
+                    ? tx("Live, you are controlling")
+                    : tx("Live, view only")}
           </Badge>
         ) : null}
         {live ? (
@@ -453,6 +490,15 @@ export function ScreenViewerView({
           {tx(relockWarning, { machine })}
         </p>
       ) : null}
+      {atLogin ? (
+        <p
+          className="shrink-0 border-b border-border px-3 py-1 text-xs text-foreground sm:px-4"
+          role="status"
+          data-screen-login=""
+        >
+          {tx("This is the login screen of {machine}. Nobody is signed in there.", { machine })}
+        </p>
+      ) : null}
       {controlling && !locked && macShortcuts ? (
         <button
           type="button"
@@ -482,13 +528,16 @@ export function ScreenViewerView({
           }}
         >
           {tx(
-            screenViewerShortcutChipWords({
-              asCharacters: macShortcuts.asCharacters === true,
-              captured: macShortcuts.captured,
-              keyboardHere,
-              send: macShortcuts.send,
-              needsAccess: macShortcuts.needsAccess,
-            }),
+            screenViewerShortcutChipWords(
+              {
+                asCharacters: macShortcuts.asCharacters === true,
+                captured: macShortcuts.captured,
+                keyboardHere,
+                send: macShortcuts.send,
+                needsAccess: macShortcuts.needsAccess,
+              },
+              linux,
+            ),
             { machine },
           )}
         </button>
@@ -510,7 +559,15 @@ export function ScreenViewerView({
           {tx("Allow Persi in Accessibility to send Mac shortcuts")}
         </button>
       ) : null}
-      {controlling && !locked && onAction !== undefined ? (
+      {linux && controlling && !locked && !atLogin && !awaitsBanner && onSendKeys !== undefined ? (
+        <ScreenViewerLinuxKeys
+          machine={machine}
+          commandIsControl={isMacPlatform(navigator.platform)}
+          onSendKeys={onSendKeys}
+          {...(areaRef === undefined ? {} : { pictureRef: areaRef })}
+        />
+      ) : null}
+      {!linux && controlling && !locked && onAction !== undefined ? (
         <ScreenViewerActions
           machine={machine}
           model={model}
@@ -545,6 +602,7 @@ export function ScreenViewerView({
           {refusal
             ? t(refusal, { machine })
             : tx(controlWords, { machine, permission, holder: control.holder ?? "" })}
+          {live && control.mode === "asking" && compareId !== null ? <> {compareId}</> : null}
         </p>
       ) : null}
       {statsLine != null ? (
@@ -570,9 +628,20 @@ export function ScreenViewerView({
         ) : null}
         <div
           ref={areaRef}
-          tabIndex={controlling && (!atLock || screenViewerLockInputReady(model)) ? 0 : undefined}
+          tabIndex={controlling && (!atLock || screenViewerLockKeysReady(model)) ? 0 : undefined}
           aria-label={controlling ? tx("Controlling {machine}", { machine }) : undefined}
           data-screen-controlling={controlling ? "" : undefined}
+          // Nothing goes to a Linux lock screen: a press there leaves the password field in use (2018).
+          onMouseDown={
+            linux && atLock
+              ? (event) => {
+                  event.preventDefault();
+                  event.currentTarget.parentElement
+                    ?.querySelector<HTMLInputElement>("[data-screen-lock-panel] input")
+                    ?.focus();
+                }
+              : undefined
+          }
           className={
             controlling && keyboardHere
               ? "relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-muted outline-none ring-2 ring-warning ring-inset"
@@ -640,6 +709,9 @@ export function ScreenViewerView({
                       machine,
                     })}
                   </p>
+                  {phase.kind === "waiting_for_approval" && compareId !== null ? (
+                    <p className="mt-2 text-xs text-muted-foreground">{compareId}</p>
+                  ) : null}
                   {lockHint ? (
                     <p className="mt-2 text-xs text-muted-foreground">{t(lockHint, { machine })}</p>
                   ) : null}

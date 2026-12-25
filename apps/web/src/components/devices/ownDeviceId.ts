@@ -3,12 +3,15 @@
  * beside this device in its approval pop-up and device list, from the same key.
  * Loaded on demand, so the cards that show it stay light on imports.
  */
-import { deviceShortIdOfThumbprint } from "@specweave-studio/shared/deviceShortId";
+import {
+  deviceLongIdOfThumbprint,
+  deviceShortIdOfThumbprint,
+} from "@specweave-studio/shared/deviceShortId";
 import { useEffect, useState } from "react";
 
 /** A read of this window's key: its ID (null without a key), or that the read failed. */
 export type OwnDeviceRead =
-  | { readonly ok: true; readonly id: string | null }
+  | { readonly ok: true; readonly id: string | null; readonly longId: string | null }
   | { readonly ok: false };
 
 let loading: Promise<OwnDeviceRead> | undefined;
@@ -25,6 +28,7 @@ export function readOwnDeviceShortId(): Promise<OwnDeviceRead> {
       return {
         ok: true,
         id: key === null ? null : (deviceShortIdOfThumbprint(key.thumbprint) ?? null),
+        longId: key === null ? null : (deviceLongIdOfThumbprint(key.thumbprint) ?? null),
       };
     } catch {
       return { ok: false };
@@ -48,6 +52,21 @@ export function useOwnDeviceShortId(): string | null {
     let live = true;
     void loadOwnDeviceShortId().then((found) => {
       if (live) setId(found);
+    });
+    return () => {
+      live = false;
+    };
+  }, []);
+  return id;
+}
+
+/** The long ID a Linux machine's own dialog names this device by (2018). */
+export function useOwnDeviceLongId(): string | null {
+  const [id, setId] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    void readOwnDeviceShortId().then((read) => {
+      if (live) setId(read.ok ? read.longId : null);
     });
     return () => {
       live = false;

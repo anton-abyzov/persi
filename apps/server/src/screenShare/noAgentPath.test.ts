@@ -151,7 +151,31 @@ describe("screen sharing has no agent path", () => {
         /screenShare\/|ScreenShareRelay|ScreenShareHttp/.test(NodeFS.readFileSync(file, "utf8")),
       )
       .map((file) => NodePath.relative(serverSource, file));
-    expect(users).toEqual(["server.ts"]);
+    // 2018: the descriptor asks whether this machine's screen service has a key, and no more.
+    expect(users).toEqual([NodePath.join("environment", "ServerEnvironment.ts"), "server.ts"]);
+    const environment = NodeFS.readFileSync(
+      NodePath.join(serverSource, "environment", "ServerEnvironment.ts"),
+      "utf8",
+    );
+    expect(environment.match(/[^"]*screenShare\/[^"]*/g)).toEqual([
+      "../screenShare/systemHostKey.ts",
+    ]);
+    // The service's standing is no session: only the host route may ask for it (2018).
+    const standing = filesUnder(serverSource)
+      .filter((file) => !file.endsWith(".test.ts"))
+      .filter((file) =>
+        /isSystemHostRequest|SystemHostStanding|systemHostProof/.test(
+          NodeFS.readFileSync(file, "utf8"),
+        ),
+      )
+      .map((file) => NodePath.relative(serverSource, file))
+      .toSorted();
+    expect(standing).toEqual([
+      NodePath.join("auth", "personDevice.ts"),
+      NodePath.join("screenShare", "ScreenShareHttp.ts"),
+      NodePath.join("screenShare", "systemHostHandshake.ts"),
+      NodePath.join("screenShare", "systemHostKey.ts"),
+    ]);
 
     // Nothing outside this folder so much as names screen sharing, but the guard,
     // the capability flag and the one mount. A route cannot reach a relay it cannot name.
