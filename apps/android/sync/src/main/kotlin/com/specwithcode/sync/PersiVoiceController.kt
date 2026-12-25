@@ -339,9 +339,10 @@ class PersiVoiceController(
             say(NEEDS_YOU_LINE)
         }
         run(effect)
-        if (!state.awaitingRun && !state.replyCutOff && !chat.isRunning) {
+        if (!state.awaitingRun && !state.replyCutOff && !chat.ownRunWorking) {
             waiting?.cancel()
-            // The run ended with nothing to read: the turn is over.
+            // This turn's run ended (another device's next run may still work): the turn is over
+            // once anything it read was spoken.
             if (audioUse == VoiceAudioUse.Waiting) use(VoiceAudioUse.Idle)
         }
         changed()

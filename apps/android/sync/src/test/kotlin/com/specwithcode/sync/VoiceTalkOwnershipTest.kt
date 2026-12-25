@@ -243,6 +243,29 @@ class VoiceTalkOwnershipTest {
     }
 
     /**
+     * Round 4, R4: B's answer is read, and the desktop's C keeps the chat running for longer
+     * than the reply wait. C's run is not this turn's: no "No answer yet" line, and the turn
+     * ends once B's answer was spoken.
+     */
+    @Test fun aLongRunAfterThisTurnsAnsweredRunSaysNoTimeout() = runTest {
+        val parts = askB()
+        parts.link.push(VoiceConversation.of(chat(user("ub", "And now?", "m-b"), answer("rb", "Answer B", streaming = true), running = true), 2, "m-b"))
+        runCurrent()
+        val next = chat(
+            user("ub", "And now?", "m-b"), answer("rb", "Answer B.", streaming = false),
+            user("uc", "Deploy it", "m-c"), answer("rc", "Deploying", streaming = true), running = true,
+        )
+        parts.link.push(VoiceConversation.of(next, 3, "m-b"))
+        runCurrent()
+        assertEquals(listOf("Answer B."), parts.speaker.spoken)
+        parts.speaker.finish()
+        settle(PersiVoiceController.REPLY_TIMEOUT_MS + 10_000)
+        assertEquals(listOf("Answer B."), parts.speaker.spoken, "a timeout line was read after B's answer")
+        assertFalse(parts.talk.isRunning, "the turn still runs in ${parts.talk.phase} after B's answer")
+        assertTrue(parts.holds.holds.isEmpty())
+    }
+
+    /**
      * The desktop's X lands just before B's own row and is answered first, then B's row is
      * echoed under the machine's id. X's answer is not read as B's; B's is.
      */

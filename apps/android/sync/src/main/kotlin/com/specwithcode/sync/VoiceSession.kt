@@ -68,6 +68,14 @@ data class VoiceConversation(
     /** The reply is still being written: only its first words are here. */
     val replyStreaming: Boolean = false,
 ) {
+    /**
+     * The run this turn waits on still works: the chat runs and this turn's own run is not over.
+     * A later message's run (another device's question that started as this one's ended) keeps
+     * the chat running but is not this turn's: the phase, the reply wait and the turn's quiet
+     * end all go by this, as reading does by [ownRunOver].
+     */
+    val ownRunWorking: Boolean get() = isRunning && !ownRunOver
+
     companion object {
         /** The longest reply a picture carries (`WatchLimits.reply`). */
         const val REPLY_LIMIT = 4_000
@@ -447,7 +455,7 @@ class VoiceSessionState {
             conversation?.approval != null -> VoicePhase.NeedsYou
             draft != null -> VoicePhase.Heard
             isListening -> VoicePhase.Listening
-            awaitingRun || replyCutOff || (conversation?.isRunning == true && !stoppedLooking) -> VoicePhase.Thinking
+            awaitingRun || replyCutOff || (conversation?.ownRunWorking == true && !stoppedLooking) -> VoicePhase.Thinking
             isSpeaking -> VoicePhase.Talking
             else -> VoicePhase.Ready
         }
