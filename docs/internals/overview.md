@@ -122,5 +122,11 @@ lazily inside `WindowsForeground.ts` for a handful of Win32 calls. macOS window 
 to `osascript` instead of a native addon. A crash or stall in any of these must not take the app
 down, so new native capability goes in a child with a deadline, not an `import` in main.
 
+On macOS the shell starts the server through `/usr/sbin/taskpolicy -a`, which gives its main thread
+the CPU rank of an app. A plain child shares the cores evenly with every agent and build, so on a
+busy Mac the server received about a third of the CPU time it was ready to use, and every page
+waited for it. What the server starts does not inherit the rank. If a Mac refuses the flag, the
+server starts without it.
+
 See the [glossary](./glossary.md) for shared terms and the
 [development runbook](../operations/development.md) for setup and checks.
