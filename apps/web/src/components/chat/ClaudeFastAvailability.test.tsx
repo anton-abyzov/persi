@@ -55,14 +55,8 @@ describe("Fast mode on a Claude model without it", () => {
     expect(html).not.toContain("aria-checked");
   });
 
-  it("opens the menu for a Claude model whose only entry is that note", () => {
+  it("adds no control of its own: a model with no option still has no menu", () => {
     const claude = ProviderDriverKind.make("claudeAgent");
-    expect(shouldRenderTraitsControls({ ...input, provider: claude })).toBe(true);
-    expect(
-      shouldRenderTraitsControls({ ...input, provider: claude, models: [models[0]!] }),
-    ).toBe(false);
-    expect(
-      shouldRenderTraitsControls({ ...input, provider: ProviderDriverKind.make("opencode") }),
-    ).toBe(false);
+    expect(shouldRenderTraitsControls({ ...input, provider: claude })).toBe(false);
   });
 });

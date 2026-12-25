@@ -300,8 +300,6 @@ function getTraitsSectionVisibility(input: {
           ({ slug, capabilities }) =>
             slug === input.model && capabilities?.unavailableSpeed !== undefined,
         )) ||
-      (input.provider === "claudeAgent" &&
-        claudeFastElsewhere(input.models, input.model) !== undefined) ||
       (selected.modelIsUnavailable && selected.descriptors.length > 0),
   };
 }
