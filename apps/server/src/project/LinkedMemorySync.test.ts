@@ -75,8 +75,11 @@ it.effect("disk history changes identity after an equal-size replacement or a pr
       assert.deepStrictEqual((yield* reader.read(id)).tombstones, {});
     }),
   ).pipe(
-    Effect.provide(ServerConfig.layerTest("/tmp", { prefix: "linked-digest-" })),
-    Effect.provide(NodeServices.layer),
+    Effect.provide(
+      ServerConfig.layerTest("/tmp", { prefix: "linked-digest-" }).pipe(
+        Layer.provideMerge(NodeServices.layer),
+      ),
+    ),
   ),
 );
 
