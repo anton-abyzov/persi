@@ -34,6 +34,12 @@ export const HEAP_PROFILE_MIN_DUMP_INTERVAL_MS = 4 * 60_000;
 export const HEAP_PROFILE_KEEP_FILES = 6;
 /** A quarter of the cost of 256 KiB; a gigabyte of growth still gives about a thousand samples. */
 export const HEAP_PROFILE_SAMPLING_INTERVAL_BYTES = 1024 * 1024;
+/**
+ * Frames kept for each allocation, the nearest ones first. A profile nests two levels per frame,
+ * and Electron drops a debugger reply nested deeper than 200 levels without an error. With V8's
+ * default of 128 frames a window with deep call stacks never answered, and stayed sampled.
+ */
+export const HEAP_PROFILE_STACK_DEPTH = 64;
 export const HEAP_PROFILE_DIRECTORY_NAME = "renderer-heap";
 const HEAP_PROFILE_EXTENSION = ".heapprofile";
 
@@ -261,6 +267,7 @@ export function makeRendererHeapProfiler(
       }
       await webContents.debugger.sendCommand("HeapProfiler.startSampling", {
         samplingInterval: HEAP_PROFILE_SAMPLING_INTERVAL_BYTES,
+        stackDepth: HEAP_PROFILE_STACK_DEPTH,
       });
       if (!isCurrent(webContents, session, "starting")) return;
       session.phase = "sampling";
