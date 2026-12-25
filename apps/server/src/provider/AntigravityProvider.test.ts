@@ -682,8 +682,7 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
           Effect.forkScoped,
         );
         yield* Effect.yieldNow;
-        // A snapshot publishes when it differs from the last, check time included.
-        yield* TestClock.adjust("1 second");
+        // The clock has not moved since the health check: it still publishes.
         yield* after.provider.restoreSavedUsage;
         const shown = Option.getOrThrow(yield* Fiber.join(published));
         expect(shown.usageLimits).toEqual(reading);
@@ -695,6 +694,86 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         const unread = (yield* after.provider.snapshot.getSnapshot).usageLimits;
         expect(unread?.windows).toEqual([]);
         expect(unread?.unavailable).toBeUndefined();
+      }),
+    ),
+  );
+
+  it.effect("a restored reading is dropped once its sign-in is replaced or gone", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const signIn = { key: "sign-in-one" as string | undefined };
+        const { saved, reading } = yield* readBeforeRestart(signIn);
+        for (const now of ["sign-in-two", undefined]) {
+          signIn.key = "sign-in-one";
+          const after = yield* makeHarness({ savedUsage: saved.store });
+          yield* after.initialize;
+          yield* after.provider.restoreSavedUsage;
+          // The same sign-in: asking changes nothing.
+          yield* after.provider.dropForeignRestoredUsage;
+          expect((yield* after.provider.snapshot.getSnapshot).usageLimits).toEqual(reading);
+          const dropped = yield* after.provider.snapshot.streamChanges.pipe(
+            Stream.filter((snapshot) => snapshot.usageLimits === undefined),
+            Stream.runHead,
+            Effect.forkScoped,
+          );
+          yield* Effect.yieldNow;
+          signIn.key = now;
+          yield* after.provider.dropForeignRestoredUsage;
+          expect((yield* after.provider.snapshot.getSnapshot).usageLimits).toBeUndefined();
+          // The registry hears of it although the clock has not moved.
+          expect(Option.isSome(yield* Fiber.join(dropped))).toBe(true);
+        }
+      }),
+    ),
+  );
+
+  it.effect("quota read for one sign-in is never carried on to the one that replaced it", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const signIn = { key: "sign-in-one" as string | undefined };
+        const saved = makeSavedUsage(signIn);
+        const h = yield* makeHarness({ savedUsage: saved.store });
+        yield* h.initialize;
+        yield* h.provider.onSessionStarted(
+          planAccount,
+          undefined,
+          Effect.succeed({ report: weeklyReport }),
+        );
+        yield* h.provider.onSessionStarted(planAccount);
+        expect((yield* h.provider.snapshot.getSnapshot).usageLimits?.windows).toHaveLength(1);
+        // A sign-in that failed after Google answered left another account's
+        // sign-in behind, and nothing here was told.
+        signIn.key = "sign-in-two";
+        yield* h.provider.onSessionStarted(planAccount);
+        const unread = (yield* h.provider.snapshot.getSnapshot).usageLimits;
+        expect(unread?.windows).toEqual([]);
+        expect(unread?.unavailable).toBeUndefined();
+        expect(saved.kept.entry?.key).toBe("sign-in-one");
+      }),
+    ),
+  );
+
+  it.effect("a reading is not saved when the sign-in changed while its agent started", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const signIn = { key: "sign-in-two" as string | undefined };
+        const saved = makeSavedUsage(signIn);
+        const h = yield* makeHarness({ savedUsage: saved.store });
+        yield* h.initialize;
+        yield* h.provider.onSessionStarted(
+          planAccount,
+          undefined,
+          Effect.succeed({ report: weeklyReport }),
+          { signInKey: "sign-in-one" },
+        );
+        expect(saved.kept.entry).toBeUndefined();
+        yield* h.provider.onSessionStarted(
+          planAccount,
+          undefined,
+          Effect.succeed({ report: weeklyReport }),
+          { signInKey: "sign-in-two" },
+        );
+        expect(saved.kept.entry?.key).toBe("sign-in-two");
       }),
     ),
   );

@@ -482,6 +482,8 @@ export const AntigravityDriver: ProviderDriver<AntigravitySettings, AntigravityD
       const publishCatalog = (
         started: AcpSessionRuntimeStartResult,
         runtime: Pick<AcpSessionRuntime["Service"], "getEvents" | "drainEvents" | "prompt">,
+        /** The sign-in named before the agent started. */
+        startedUnder?: { readonly signInKey: string | undefined },
       ): Effect.Effect<void> =>
         Effect.gen(function* () {
           let commands: ReadonlyArray<AvailableCommand> | undefined;
@@ -551,6 +553,7 @@ export const AntigravityDriver: ProviderDriver<AntigravitySettings, AntigravityD
                 ...(configOptions ? { configOptions } : {}),
               })),
             ),
+            startedUnder,
           );
         }).pipe(Effect.scoped);
 
@@ -746,9 +749,14 @@ export const AntigravityDriver: ProviderDriver<AntigravitySettings, AntigravityD
             .withProcess(
               Scope.close(processScope, Exit.void),
               Effect.gen(function* () {
+                // Named before the agent starts: it runs as this sign-in even
+                // if the saved one is replaced while it does.
+                const startedUnder = savedUsage
+                  ? { signInKey: yield* savedUsage.signInKey }
+                  : undefined;
                 const runtime = yield* makeDisposableRuntime({});
                 const started = yield* runtime.start();
-                yield* publishCatalog(started, runtime);
+                yield* publishCatalog(started, runtime, startedUnder);
               }),
             )
             .pipe(Effect.provideService(Scope.Scope, processScope));
@@ -813,8 +821,10 @@ export const AntigravityDriver: ProviderDriver<AntigravitySettings, AntigravityD
         if ((yield* Clock.currentTimeMillis) - lastCatalogReadAt < ANTIGRAVITY_USAGE_FRESH_MS) {
           return;
         }
-        yield* catalogLock.withPermits(1)(
+        // A read under way answers it too: never wait behind one.
+        yield* catalogLock.withPermitsIfAvailable(1)(
           Effect.gen(function* () {
+            yield* provider.dropForeignRestoredUsage;
             const snapshot = yield* provider.snapshot.getSnapshot;
             if (!(yield* mayReadUsage(snapshot))) return;
             const nowMs = yield* Clock.currentTimeMillis;
@@ -838,6 +848,7 @@ export const AntigravityDriver: ProviderDriver<AntigravitySettings, AntigravityD
           if (!enabled || !antigravityAuthUsesBrowser(auth.authMethod)) return Effect.void;
           return catalogLock.withPermits(1)(
             Effect.gen(function* () {
+              yield* provider.dropForeignRestoredUsage;
               const snapshot = yield* provider.snapshot.getSnapshot;
               if (!(yield* mayReadUsage(snapshot))) return;
               const nowMs = yield* Clock.currentTimeMillis;

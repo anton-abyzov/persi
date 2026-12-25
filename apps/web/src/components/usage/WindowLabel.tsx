@@ -8,24 +8,31 @@ import { splitWindowTitle } from "./usageRingGroups";
  */
 export function WindowLabel({ title }: { readonly title: string }) {
   const { group, name } = splitWindowTitle(title);
-  if (group === null) {
-    return <span className="truncate text-muted-foreground">{title}</span>;
-  }
   // The group has no width of its own: it takes what the name leaves, so a
   // column sized to its content is never narrower than the name.
   return (
     <Tooltip>
       <TooltipTrigger
         render={
-          <span
-            className="flex min-w-0 flex-1 gap-1 overflow-hidden text-muted-foreground"
-            data-window-label={title}
-          />
+          group === null ? (
+            <span className="truncate text-muted-foreground" />
+          ) : (
+            <span
+              className="flex min-w-0 flex-1 gap-1 overflow-hidden text-muted-foreground"
+              data-window-label={title}
+            />
+          )
         }
       >
-        <span className="w-0 min-w-0 flex-1 truncate">{group}</span>
-        <span className="sr-only">: </span>
-        <span className="max-w-[7rem] shrink-0 truncate">{name}</span>
+        {group === null ? (
+          title
+        ) : (
+          <>
+            <span className="w-0 min-w-0 flex-1 truncate">{group}</span>
+            <span className="sr-only">: </span>
+            <span className="max-w-[7rem] shrink-0 truncate">{name}</span>
+          </>
+        )}
       </TooltipTrigger>
       <TooltipPopup side="top">{title}</TooltipPopup>
     </Tooltip>

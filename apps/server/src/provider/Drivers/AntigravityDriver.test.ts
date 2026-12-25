@@ -677,6 +677,20 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         // Nothing was launched or asked to show it.
         expect(h.launches).toEqual([]);
         expect(yield* promptCount(h.readRequests)).toBe(0);
+        // The saved sign-in is replaced before any session: the next view
+        // drops the old account's quota and reads the new one's.
+        yield* h.fs.writeFileString(
+          h.path.join(h.profileDirectory, TOKEN_FILE),
+          fixtureToken("another-refresh-token"),
+        );
+        const fresh = yield* h.instance.snapshot.streamChanges.pipe(
+          Stream.filter((snapshot) => snapshot.usageLimits?.windows[0]?.usedPercent === 27),
+          Stream.runHead,
+          Effect.forkScoped,
+        );
+        yield* h.instance.readStaleUsage!;
+        expect(Option.isSome(yield* Fiber.join(fresh))).toBe(true);
+        expect(yield* promptCount(h.readRequests)).toBe(1);
       }).pipe(Effect.scoped),
   );
 
