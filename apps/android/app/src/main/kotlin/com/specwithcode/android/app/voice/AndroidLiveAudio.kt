@@ -199,7 +199,10 @@ class AndroidLiveAudio(
     }
 
     override suspend fun awaitReleased() {
-        if (!AudioRelease.settled(RELEASE_WAIT_MS)) throw IllegalStateException("The microphone is still closing.")
+        // A voice memo stopped by this Talk tap lets go of its recorder first, too.
+        if (!AudioRelease.settled(RELEASE_WAIT_MS) || !MemoStop.released(RELEASE_WAIT_MS)) {
+            throw IllegalStateException("The microphone is still closing.")
+        }
     }
 
     /** Ends the turn's audio: the microphone, the answer, the call mode and the focus. Safe to call twice. */

@@ -19,6 +19,8 @@ import androidx.core.content.ContextCompat
 import com.specwithcode.sync.PcmMix
 import com.specwithcode.sync.RecordedMemo
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -58,6 +60,9 @@ interface VoiceMemoRecorder {
  * change) still stops and releases the recorder and deletes its file; only [select] is skipped.
  */
 object MemoStop {
+    /** Memo stops still letting go of the recorder; Talk waits for none ([released]). */
+    private val stopping = kotlinx.coroutines.flow.MutableStateFlow(0)
+
     @OptIn(kotlinx.coroutines.DelicateCoroutinesApi::class)
     fun finish(
         recorder: VoiceMemoRecorder,
@@ -66,11 +71,48 @@ object MemoStop {
         select: (ByteArray?) -> Unit,
     ) {
         val rest = recorder.stopLater()
+        stopping.update { it + 1 }
         // Atomic: the coroutine starts even when the scope was cancelled before it was
         // dispatched, and the stop itself cannot be cancelled; a cancelled scope skips [select].
         scope.launch(start = kotlinx.coroutines.CoroutineStart.ATOMIC) {
-            val bytes = withContext(kotlinx.coroutines.NonCancellable + io) { runCatching { rest() }.getOrNull() }
+            val bytes = try {
+                withContext(kotlinx.coroutines.NonCancellable + io) { runCatching { rest() }.getOrNull() }
+            } finally {
+                stopping.update { it - 1 }
+            }
             select(bytes)
+        }
+    }
+
+    /**
+     * Suspends, without blocking, until every memo stop has let go of its recorder, at most [ms].
+     * False when one took longer. A Talk turn waits here before it opens the microphone.
+     */
+    suspend fun released(ms: Long): Boolean = withTimeoutOrNull(ms) { stopping.first { it == 0 } } != null
+}
+
+/** The recorder calls a memo's stop makes, apart from [MediaRecorder] so their order is tested on the JVM. */
+interface MemoCapture {
+    fun pause()
+    fun stop()
+    fun release()
+}
+
+/** Where a memo ends: at the Stop tap, never later when a worker gets to it. */
+object MemoCut {
+    /**
+     * Ends capture now, on the calling thread: the recorder pauses, so nothing said after the tap
+     * reaches the file (a recorder that will not pause is stopped here instead). Returns the slow
+     * part, to run off the main thread: stopping, releasing, then [read] with whether the file
+     * was finished.
+     */
+    fun stopLater(capture: MemoCapture, read: (finished: Boolean) -> ByteArray?): () -> ByteArray? {
+        val paused = runCatching { capture.pause() }.isSuccess
+        val stoppedNow = if (paused) null else runCatching { capture.stop() }.isSuccess
+        return {
+            val stopped = stoppedNow ?: runCatching { capture.stop() }.isSuccess
+            runCatching { capture.release() }
+            read(stopped)
         }
     }
 }
@@ -165,10 +207,13 @@ class AndroidMemoRecorder(private val context: Context) : VoiceMemoRecorder {
         val target = file
         recorder = null
         file = null
-        return {
+        val capture = object : MemoCapture {
+            override fun pause() = current.pause()
+            override fun stop() = current.stop()
+            override fun release() = current.release()
+        }
+        return MemoCut.stopLater(capture) { stopped ->
             // Stopping a recorder that captured nothing throws; then there is nothing to send.
-            val stopped = runCatching { current.stop() }.isSuccess
-            current.release()
             val bytes = if (stopped) target?.let { runCatching { it.readBytes() }.getOrNull() } else null
             target?.delete()
             bytes

@@ -59,6 +59,9 @@ class AndroidVoiceListener(private val context: Context, private val capture: Sc
         if (!onDevice && !recognitionAvailable()) {
             throw VoiceListenException(VoiceListenException.Reason.Unavailable)
         }
+        // A voice memo this Talk tap stopped lets go of its recorder before the recognizer opens.
+        // Its capture already ended at the tap, so one that takes longer does not hold Talk back.
+        MemoStop.released(MEMO_RELEASE_WAIT_MS)
         return suspendCancellableCoroutine { continuation ->
             waiting = continuation
             phrase = VoicePhrase(SystemClock.elapsedRealtime())
@@ -223,6 +226,11 @@ class AndroidVoiceListener(private val context: Context, private val capture: Sc
 
     private fun Bundle?.best(): String? =
         this?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.takeIf { it.isNotBlank() }
+
+    private companion object {
+        /** How long a phrase waits, suspended, for a stopped memo's recorder to let go. */
+        const val MEMO_RELEASE_WAIT_MS = 1_000L
+    }
 }
 
 /** Scribe's copy of a Talk phrase: [wanted] is read when each phrase starts, [recorder] keeps it. */
