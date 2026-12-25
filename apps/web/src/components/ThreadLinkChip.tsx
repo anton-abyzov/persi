@@ -72,6 +72,9 @@ export function ThreadLinkChipButton(props: {
         aria-label={`Open thread ${title}${machine ? ` on ${machine}` : ""}, ${status.label}`}
         data-thread-chip={props.thread.id}
         data-markdown-copy={props.copyMarkdown}
+        onPointerDown={(event) =>
+          loadPressedThread(event, props.thread.environmentId, props.thread.id)
+        }
         onClick={props.onOpen}
       >
         <ChipFace title={title} tone={status.tone} machine={machine} />
