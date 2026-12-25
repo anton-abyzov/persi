@@ -298,8 +298,9 @@ export const installScreenShare = Effect.fn("desktop.ipc.installScreenShare")(fu
       handler: (input, event) =>
         event !== undefined && viewerWindows.owns(event.sender.id)
           ? Effect.succeed("invalid" as const)
-          : // 1884: no new viewer window while Ask Persi captures this screen.
-            liveControlGate.agentRunning
+          : // 1884: no new viewer window while Ask Persi captures this screen, or (2034) while
+            // views close so it can start.
+            liveControlGate.agentRunning || screenViewing.closing
             ? Effect.succeed("busy" as const)
             : Effect.promise(() => viewerWindows.open(input.environmentId, input.name)),
     }),
