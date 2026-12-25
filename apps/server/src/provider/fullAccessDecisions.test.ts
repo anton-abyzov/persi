@@ -104,7 +104,7 @@ describe("asking the user on a Full access thread (2027)", () => {
     // instruction file stopped a thread whose user had assigned that work.
     expect(RULE).toContain("or for approval of scope the task already covers");
     expect(RULE).toContain(
-      "Git work for the assigned task is already approved: commits, branches, pushes, pull requests and a repository's own Git settings, such as the author email. Do it without a question or card. When an instruction file says to ask before Git operations, or never to commit or push without approval, the task is that approval.",
+      "Git work for the assigned task is already approved: commits, branches, pushes, pull requests and a repository's own Git settings, such as the author email. Do it without asking. When an instruction file says to ask before Git operations, or never to commit or push without approval, the task is that approval.",
     );
     expect(RULE).toContain(
       "An outright ban (never push to main), a limit the user set for this task, and asking before discarding work that exists nowhere else still hold.",
