@@ -57,6 +57,12 @@ export function compiledComponentsCheck(components = COMPILED_COMPONENTS) {
     plugin: {
       name: "studio-compiled-components",
       apply: "build",
+      transform(code, id) {
+        // A file that opts out as a whole still logs a success for each of its functions.
+        const source = sourceOf(id);
+        if (source !== undefined && !code.includes("react/compiler-runtime"))
+          this.error(`The React Compiler left apps/web${source} as written.`);
+      },
       buildEnd(error) {
         const names = error ? [] : missing();
         if (names.length > 0)
