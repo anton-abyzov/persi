@@ -112,12 +112,13 @@ final class AdaptiveLayoutUITests: SWCUITestCase {
     let startsWide = app.buttons["column.threads"].exists && alone.exists
     if startsWide {
       alone.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-      XCTAssertTrue(waitUntil { alone.isSelected }, "The thread did not take the whole detail")
+      // Alone, the thread may hide the column and its switch with it.
+      XCTAssertTrue(waitUntil { !alone.exists || alone.isSelected }, "The thread did not take the whole detail")
       waitFor(kind)
     }
     kind.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
     if startsWide {
-      XCTAssertTrue(waitUntil { both.isSelected }, "The shortcut did not bring the coordinator back beside the thread")
+      XCTAssertTrue(waitUntil { both.exists && both.isSelected }, "The shortcut did not bring the coordinator back beside the thread")
       XCTAssertTrue(kind.exists, "Opening the coordinator must leave the wide thread in place")
     } else {
       waitFor(button(startingWith: "SpecWeave, Coordinator"))
