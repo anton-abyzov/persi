@@ -12,6 +12,8 @@ export const CLAUDE_READ_ONLY_STUDIO_MCP_ALLOWED_TOOLS: ReadonlyArray<string> = 
   "mcp__studio-code__studio_pending_request_read",
   "mcp__studio-code__studio_thread_configuration",
   "mcp__studio-code__studio_thread_transfers",
+  // The calling thread's own handoff record only.
+  "mcp__studio-code__studio_handoff_context",
   "mcp__studio-code__studio_worktree_status",
   "mcp__studio-code__studio_worktree_list",
   "mcp__studio-code__studio_project_list",

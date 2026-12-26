@@ -84,6 +84,7 @@ import * as HandoffFollow from "./handoffFollow.ts";
 import { type HandoffContinueHereOptions, HandoffMode } from "./HandoffMode.ts";
 import { HandoffPeerError, HandoffPeers, layer as HandoffPeersLayer } from "./handoffPeers.ts";
 import { NO_FOLDER_HERE, shouldResume } from "./handoffPreflight.ts";
+import { withSourceFailures } from "./handoffSeedPlan.ts";
 import { outgoingReviewLock } from "./handoffReviewLock.ts";
 import * as Resume from "./handoffResume.ts";
 import { exceededDispatchModeLimit } from "../orchestration-v2/DispatchModeLimit.ts";
@@ -115,6 +116,8 @@ import {
   type PeerTranscriptMessage,
   type ReplicateMeta,
   type ReplicateResponse,
+  metadataTooLarge,
+  type TakeoverReason,
   type TakeoverRequest,
   type TakeoverResponse,
   type TransferStatusRequest,
@@ -380,6 +383,7 @@ export const make = Effect.gen(function* () {
         ...(record?.launcher == null ? {} : { launcher: record.launcher }),
         reviewLock: yield* outgoingReviewLock(shell),
       };
+      const tooLarge = destination === self ? null : metadataTooLarge(meta);
       const now = yield* nowIso;
       const label = yield* peerLabel(destination);
       const sourceMeta = meta;
@@ -452,9 +456,13 @@ export const make = Effect.gen(function* () {
               );
             });
       const whole =
-        set === null
-          ? shipped
-          : shipSetTo({ peers, receiver, selfCaller }, destination, {
+        tooLarge !== null
+          ? Effect.fail(
+              new HandoffPeerError({ code: "too_large", message: tooLarge, uncertain: false }),
+            )
+          : set === null
+            ? shipped
+            : shipSetTo({ peers, receiver, selfCaller }, destination, {
               destinationLabel: label,
               projectRoot,
               members: set,
@@ -516,19 +524,20 @@ export const make = Effect.gen(function* () {
     destination: EnvironmentId,
     threads: ReadonlyArray<{
       readonly shell: OrchestrationV2ThreadShell;
-      readonly sequence: number;
+      readonly checkpoint: HandoffCheckpoint;
       readonly modelSelection: ModelSelection | null;
     }>,
+    reason: TakeoverReason = "handoff",
   ) => {
     const request = {
       sourceEnvironmentId: self,
       protocolVersion: HANDOFF_PROTOCOL_VERSION,
       appVersion: HANDOFF_APP_VERSION,
       capabilities: HANDOFF_CAPABILITIES,
-      threads: threads.map(({ shell, sequence, modelSelection }) => ({
+      threads: threads.map(({ shell, checkpoint, modelSelection }) => ({
         sourceThreadId: shell.id,
         sourceProjectId: shell.projectId,
-        sequence,
+        sequence: checkpoint.sequence,
         modelSelection,
       })),
     };
@@ -551,7 +560,21 @@ export const make = Effect.gen(function* () {
             peerLabel: response.machineLabel,
             capabilities: response.capabilities,
           });
-        if (mismatch === null) return response;
+        if (mismatch === null) {
+          return {
+            ...response,
+            // What the takeover would refuse, asked of the checkpoint that was just sent.
+            results: threads.map(({ shell, checkpoint }) => ({
+              sourceThreadId: shell.id,
+              failures: withSourceFailures(response, {
+                threadId: shell.id,
+                sourceLabel: selfLabel,
+                reason,
+                checkpoint,
+              }),
+            })),
+          };
+        }
         return {
           ...response,
           results: response.results.map((result) => ({
@@ -709,7 +732,14 @@ export const make = Effect.gen(function* () {
     peerPreflight,
     preflightError,
     interruptRun,
-    resumeTurn: (shell) => Resume.resumeInterruptedTurn(orchestrator, shell),
+    resumeTurn: (shell) =>
+      shell.activeRunId === null
+        ? Effect.void
+        : Resume.interruptedByHandoff(projections, shell.id, shell.activeRunId).pipe(
+            Effect.flatMap((ours) =>
+              ours ? Resume.resumeInterruptedTurn(orchestrator, shell) : Effect.void,
+            ),
+          ),
     sendTakeover,
     fenceSource,
     transferStatus: (destination: EnvironmentId, request: TransferStatusRequest) =>
@@ -985,7 +1015,7 @@ export const make = Effect.gen(function* () {
               destination,
               ready.map((entry) => ({
                 shell: entry.shell,
-                sequence: entry.checkpoint!.sequence,
+                checkpoint: entry.checkpoint!,
                 modelSelection: input.modelSelection ?? null,
               })),
             );

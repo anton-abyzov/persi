@@ -96,14 +96,13 @@ import {
   recordedRefusal,
 } from "./handoffTransferStatus.ts";
 import {
-  HANDOFF_CONTINUE_TEXT,
-  handoffSeed,
-  HANDOFF_SEED_MAX_CHARS,
   NOT_LINKED_HERE,
   NO_FOLDER_HERE,
   preflightFailures,
   shouldResume,
 } from "./handoffPreflight.ts";
+import { openContinuation } from "./HandoffContextStore.ts";
+import { hasUnsettledChild, UNKNOWN_CHILD_REFUSAL } from "./handoffResume.ts";
 import {
   makeAccountRefusal,
   makePeerCheck,
@@ -235,18 +234,6 @@ const inDoubt = (message: string) =>
 /** A failure after this machine may have acted: the source keeps its hold and asks again. */
 const uncertainOf = (message: string) =>
   new HandoffRefusal({ status: 503, code: "failed", message, uncertain: true });
-
-/**
- * The seed an idle continuation keeps for its first turn: the same note and
- * transcript, framed as context for the user's message rather than an order
- * to resume.
- */
-export const idleSeed = (seed: string) =>
-  `Context from the handoff (the user's message follows):${
-    seed.startsWith(HANDOFF_CONTINUE_TEXT)
-      ? seed.slice(HANDOFF_CONTINUE_TEXT.length)
-      : `\n\n${seed}`
-  }`;
 
 const describe = (cause: unknown) =>
   (cause instanceof Error ? cause.message : String(cause)).slice(0, 500);
@@ -579,6 +566,9 @@ export const make = Effect.gen(function* () {
               modelSelection.instanceId,
             );
       if (account !== null) failures.push({ check: "grant", message: account });
+      if (replica !== undefined && hasUnsettledChild(replica.checkpoint)) {
+        failures.push({ check: "checkpoint", message: at(UNKNOWN_CHILD_REFUSAL) });
+      }
       if (replica?.continuedThreadId != null) {
         failures.push({ check: "lease", message: at("already continues this thread") });
       }
@@ -906,32 +896,6 @@ export const make = Effect.gen(function* () {
       const project = yield* requireProject(caller, detail.sourceProjectId);
       const root = yield* repositoryRoot(project.workspaceRoot, detail.repositoryPath);
       const checkpoint = replica.checkpoint;
-      if (checkpoint.children?.some((child) => child.disposition === "unknown")) {
-        return yield* refuse(
-          409,
-          "invalid",
-          at(
-            "A child still has unknown execution ownership. Reconcile it on its owning host before takeover.",
-          ),
-          "checkpoint",
-        );
-      }
-      const seed = handoffSeed({
-        sourceLabel: replica.sourceLabel,
-        reason: request.reason,
-        checkpoint,
-        lastMessages: detail.transcript,
-      });
-      if (seed.length > HANDOFF_SEED_MAX_CHARS) {
-        return yield* refuse(
-          409,
-          "invalid",
-          at(
-            "The child context and irreversible-effect receipts exceed the handoff envelope. Keep the source paused and reduce optional context before retrying.",
-          ),
-          "checkpoint",
-        );
-      }
       const held = yield* Effect.promise(() =>
         refCommit(root, incomingRef(caller.sourceEnvironmentId, request.sourceThreadId)),
       );
@@ -943,6 +907,20 @@ export const make = Effect.gen(function* () {
       if (arrival.kind === "refuse") {
         return yield* refuse(409, "invalid", at(REVISION_MISMATCH), "checkpoint");
       }
+      const threadId = continuationThreadId(
+        caller.sourceEnvironmentId,
+        request.sourceThreadId,
+        request.epoch,
+      );
+      const resume = arrival.resume;
+      // What the opening message leaves out is on disk, and reads back, before anything else is.
+      const latest = yield* document;
+      const opening = yield* Effect.tryPromise({
+        try: () =>
+          openContinuation(config.stateDir, latest, { replica, detail, request, threadId, resume }),
+        catch: (cause) =>
+          refuse(500, "failed", at(`could not save the handoff record: ${describe(cause)}`)),
+      });
       const settings = yield* serverSettings.getSettings.pipe(
         Effect.mapError(() =>
           refuse(500, "failed", at("could not read destination worktree settings")),
@@ -1030,11 +1008,6 @@ export const make = Effect.gen(function* () {
             : `Use worktrees is off for this project, but the project folder ${
                 IN_PLACE_REFUSAL[inPlace.reason]
               }, so the work is in its own worktree at ${workspace?.worktreePath}.`;
-      const threadId = continuationThreadId(
-        caller.sourceEnvironmentId,
-        request.sourceThreadId,
-        request.epoch,
-      );
       const now = yield* nowIso;
       // And once more now that the workspace is ready: this is the answer the launch runs on.
       const review = sentAsReview(
@@ -1047,7 +1020,6 @@ export const make = Effect.gen(function* () {
         review.kind === "locked"
           ? review.modelSelection
           : (request.modelSelection ?? detail.modelSelection);
-      const resume = arrival.resume;
       const ceiling = caller.runtimeCeiling ?? null;
       const clamped =
         ceiling === null
@@ -1173,7 +1145,8 @@ export const make = Effect.gen(function* () {
             sideEffects: [...checkpoint.sideEffects],
             resumeTurnKey: checkpoint.turnKey,
             // An idle continuation starts no run; its first turn carries the note and transcript.
-            pendingSeed: resume ? null : idleSeed(seed),
+            pendingSeed: resume ? null : opening.seed,
+            ...opening.saved,
             // Who waits for the result, so a later move from here stays in its reach.
             ...(request.launcher === undefined ? {} : { launcher: request.launcher }),
           };
@@ -1200,7 +1173,7 @@ export const make = Effect.gen(function* () {
                     worktreePath: workspace.worktreePath,
                     branch: workspace.branch,
                   },
-            ...(resume ? { initialMessage: { text: seed, attachments: [] } } : {}),
+            ...(resume ? { initialMessage: { text: opening.seed, attachments: [] } } : {}),
             createdBy: "system",
             creationSource: "server",
             ...(review.kind === "locked" ? { routing: review.routing } : {}),

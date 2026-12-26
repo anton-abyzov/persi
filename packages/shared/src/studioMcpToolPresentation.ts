@@ -388,6 +388,10 @@ const STUDIO_MCP_TOOLS: Readonly<Record<string, StudioMcpToolDefinition>> = {
     ["Search", "Searching", "Searched", "thread content"],
     "thread-search",
   ),
+  studio_handoff_context: tool(
+    ["Read", "Reading", "Read", "this thread's handoff record"],
+    "thread-transfers",
+  ),
   studio_thread_transfers: tool(
     ["Read", "Reading", "Read", "thread transfers"],
     "thread-transfers",

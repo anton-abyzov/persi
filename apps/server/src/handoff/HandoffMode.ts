@@ -656,23 +656,19 @@ export const make = Effect.gen(function* () {
               childRecord?.lease?.holderEnvironmentId ??
               childState?.thread.execution?.executionMachineId ??
               environmentId;
-            const effects = [...record.sideEffects, ...(childRecord?.sideEffects ?? [])].map(
-              (effect) => ({
-                id: `${effect.turnKey}:${effect.kind}:${effect.epoch}`,
-                target: effect.target,
-                outcome: `committed; ${effect.result ?? "consult its receipt"}`,
-              }),
-            );
             children.push(
               childHandoffDisposition({
                 child,
                 sourceEnvironmentId: owner,
                 ownerEpoch: childRecord?.lease?.epoch ?? 0,
                 parentInstructions:
-                  messages.findLast((message) => message.role === "user")?.text ??
-                  "Preserve the original scope and current thread instructions.",
+                  children.length > 0
+                    ? null
+                    : (messages.findLast((message) => message.role === "user")?.text ??
+                      "Preserve the original scope and current thread instructions."),
                 remote,
-                effects,
+                effects: childRecord?.sideEffects ?? [],
+                parentHasReceipts: record.sideEffects.length > 0,
               }),
             );
             if (!remote && child.childThreadId !== null && childState!.subagents.length > 0)

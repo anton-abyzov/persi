@@ -10,7 +10,7 @@ import * as Schema from "effect/Schema";
 import {
   DEFAULT_HANDOFF_CONFIG,
   HANDOFF_LEASE_STALE_MS,
-  type EnvironmentId,
+  EnvironmentId,
   type HandoffBadge,
   HandoffCheckpoint,
   HandoffConfig,
@@ -30,7 +30,7 @@ import {
   ProviderInteractionMode,
   RuntimeMode,
   ThreadExecutionRecord,
-  type ThreadId,
+  ThreadId,
   ThreadSideEffect,
   type ThreadSideEffectKind,
   TeamRulesCarried,
@@ -47,6 +47,18 @@ import {
 import { HandoffReviewLock } from "./handoffReviewLock.ts";
 
 export const HANDOFF_SIDE_EFFECT_JOURNAL_MAX = 200;
+
+/** The handoff record a continuation reads: its digest, and the copy it was made from. */
+export const HandoffContextRecord = Schema.Struct({
+  digest: Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/)),
+  sourceEnvironmentId: EnvironmentId,
+  sourceLabel: Schema.String,
+  sourceThreadId: ThreadId,
+  sequence: NonNegativeInt,
+  epoch: NonNegativeInt,
+  reason: Schema.String,
+});
+export type HandoffContextRecord = typeof HandoffContextRecord.Type;
 
 export const HandoffThreadRecord = Schema.Struct({
   projectId: ProjectId,
@@ -86,6 +98,13 @@ export const HandoffThreadRecord = Schema.Struct({
   pendingSeed: Schema.optionalKey(Schema.NullOr(Schema.String)).pipe(
     Schema.withDecodingDefaultKey(Effect.succeed(null)),
   ),
+  /**
+   * Set when the opening message left things out: which record under the state
+   * directory holds the rest (HandoffContextStore), saved in the same write as
+   * the message that names it. The first turn starts only while that record
+   * reads back with this digest. Absent when the message holds everything.
+   */
+  contextRecord: Schema.optionalKey(Schema.NullOr(HandoffContextRecord)),
   /**
    * Set while a machine that may continue this thread on its own (automatic
    * continuation) has gone quiet: no turn starts here until it answers again.

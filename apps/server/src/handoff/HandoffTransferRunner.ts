@@ -48,6 +48,7 @@ import * as Fiber from "effect/Fiber";
 
 import type { HandoffPeerError } from "./handoffPeers.ts";
 import { shouldResume } from "./handoffPreflight.ts";
+import { olderDestinationFailure } from "./handoffSeedPlan.ts";
 import * as Resume from "./handoffResume.ts";
 import { HandoffRefusal, type ReceiverCaller } from "./HandoffReceiver.ts";
 import { SLEEP_HOLD_WAITS } from "./HandoffAutoContinue.ts";
@@ -89,6 +90,8 @@ const LEGACY_HOLD_WAITS =
   "This thread was being handed off when Persi was updated. It stays paused until every machine that holds a copy confirms it did not continue it.";
 const NOT_RECORDED =
   "This machine could not save how the handoff ended, so the thread stays paused until it can.";
+const NOT_RELEASED =
+  "This machine could not save that the thread is back here, so it stays paused; it continues here by itself once that saves.";
 const needsUpdateWaits = (label: string) =>
   `${label} needs an update before it can say whether it continued this thread. The thread stays paused until then.`;
 const ARRIVED_FOR_THIS_RUN =
@@ -157,9 +160,10 @@ export interface TransferRunnerDeps {
     destination: EnvironmentId,
     threads: ReadonlyArray<{
       readonly shell: OrchestrationV2ThreadShell;
-      readonly sequence: number;
+      readonly checkpoint: HandoffCheckpoint;
       readonly modelSelection: ModelSelection | null;
     }>,
+    reason: TakeoverReason,
   ) => Effect.Effect<PeerPreflightResponse, HandoffModeError>;
   readonly preflightError: (failures: ReadonlyArray<HandoffPreflightFailure>) => HandoffModeError;
   /** True once the turn has ended; false when it still runs after the wait. */
@@ -167,6 +171,7 @@ export interface TransferRunnerDeps {
     shell: OrchestrationV2ThreadShell,
     reason: string,
   ) => Effect.Effect<boolean>;
+  /** Starts the turn on `shell.activeRunId` again, unless a person stopped it or it ended by itself. */
   readonly resumeTurn: (shell: OrchestrationV2ThreadShell) => Effect.Effect<void>;
   readonly sendTakeover: (
     destination: EnvironmentId,
@@ -309,7 +314,22 @@ export function makeTransferRunner(deps: TransferRunnerDeps) {
         pendingTakeover: null,
         lastError,
       }))
-      .pipe(Effect.ignore);
+      .pipe(Effect.match({ onFailure: () => false, onSuccess: () => true }));
+
+  /**
+   * The turn a failed move interrupted starts again, once per run, when the hold is
+   * given back later than the move: after a restart, or once a lost answer was "no".
+   */
+  const restartInterrupted = (threadId: ThreadId) =>
+    Effect.gen(function* () {
+      const record = yield* recordOf(threadId);
+      const shell = yield* deps.shellOf(threadId);
+      const runId = shell.latestRunId;
+      // The newest checkpoint was written after that turn stopped, so it names the same run.
+      if (record?.fencedBy !== "handoff" || record.checkpoint?.latestRunId !== runId) return;
+      if (shell.activeRunId !== null || runId === null) return;
+      yield* deps.resumeTurn({ ...shell, activeRunId: runId });
+    }).pipe(Effect.ignore);
 
   const result = (destination: EnvironmentId, response: TakeoverResponse): HandOffResult => ({
     environmentId: destination,
@@ -447,9 +467,11 @@ export function makeTransferRunner(deps: TransferRunnerDeps) {
           .pipe(Effect.ignore);
         return yield* failed(refusal.code, refusal.message);
       }
-      yield* releaseRefused(threadId, epoch, grant);
+      const released = yield* releaseRefused(threadId, epoch, grant);
       // Nothing will exist there for the launcher to follow.
       yield* deps.follow.retire({ threadId, epoch });
+      // Still held, so nothing may start: the next tick gives it back and starts the turn.
+      if (!released) return yield* failed(refusal.code, `${refusal.message} ${NOT_RELEASED}`);
       yield* onRefused;
       return yield* failed(refusal.code, refusal.message);
     });
@@ -711,7 +733,14 @@ export function makeTransferRunner(deps: TransferRunnerDeps) {
           return null;
         }
       }
-      return yield* dispatch(record, destination, shell, false, Effect.void, kept);
+      return yield* dispatch(
+        record,
+        destination,
+        shell,
+        false,
+        restartInterrupted(threadId),
+        kept,
+      );
     });
 
   /** One thread's move, start to finish, under the thread's lock. */
@@ -839,9 +868,11 @@ export function makeTransferRunner(deps: TransferRunnerDeps) {
         return yield* error;
       }
       const checked = yield* deps
-        .peerPreflight(destination, [
-          { shell: first.shell, sequence: first.checkpoint.sequence, modelSelection },
-        ])
+        .peerPreflight(
+          destination,
+          [{ shell: first.shell, checkpoint: first.checkpoint, modelSelection }],
+          reason,
+        )
         .pipe(Effect.tapError(stays));
       const failures = checked.results[0]?.failures ?? [];
       if (failures.length > 0) {
@@ -1027,6 +1058,16 @@ export function makeTransferRunner(deps: TransferRunnerDeps) {
       if (Resume.hasUnsettledChild(checkpoint)) {
         yield* staysHeld(null, Resume.UNSETTLED_CHILD_REFUSAL).pipe(Effect.flatMap(resumeIf));
         return yield* failed("failed", Resume.UNSETTLED_CHILD_REFUSAL);
+      }
+      // The stopped turn may have added children or receipts since that machine was asked.
+      const older = olderDestinationFailure(checked, {
+        sourceLabel: selfLabel,
+        reason,
+        checkpoint,
+      });
+      if (older !== null) {
+        yield* staysHeld(older.message, older.message).pipe(Effect.flatMap(resumeIf));
+        return yield* deps.preflightError([older]);
       }
 
       // The thread that waits for this worker's result follows it to the destination;
@@ -1284,7 +1325,10 @@ export function makeTransferRunner(deps: TransferRunnerDeps) {
             )
             .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
           if (ended?.state === "stayed") return yield* releaseUnsent(threadId, ended.detail);
-          if (ended?.state === "failed") return yield* releaseRefused(threadId, epoch, null);
+          if (ended?.state === "failed") {
+            if (yield* releaseRefused(threadId, epoch, null)) yield* restartInterrupted(threadId);
+            return;
+          }
           yield* adoptLegacy(threadId, record);
         }),
       ).pipe(

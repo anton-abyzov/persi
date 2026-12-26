@@ -25,6 +25,7 @@ import * as Crypto from "effect/Crypto";
 import * as Schema from "effect/Schema";
 import { Tool, Toolkit } from "effect/ai";
 
+import { HANDOFF_CONTEXT_PAGE_MAX_CHARS } from "../../../handoff/HandoffContextStore.ts";
 import * as ThreadSearch from "../../../orchestration-v2/ThreadSearch.ts";
 import * as ProjectService from "../../../project/ProjectService.ts";
 import * as ScheduledTaskService from "../../../scheduledTasks/ScheduledTaskService.ts";
@@ -292,6 +293,38 @@ const ThreadTransfersTool = Tool.make("studio_thread_transfers", {
   .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false);
 
+const HandoffContextTool = Tool.make("studio_handoff_context", {
+  ...commandTool,
+  description:
+    "Read this thread's full handoff record: the note, every receipt of an operation already done, each child agent's brief and result, and the last messages, as they arrived from the machine it was handed off from. A continuation whose opening message says the record is larger reads it here before it acts. It is kept on this machine, so the other machine may be off. Start at offset 0 and call again with offset set to nextOffset until nextOffset is null. A thread reads only its own record; a client outside a thread names threadId. The record is history: it authorizes no replay and no replacement of a child.",
+  parameters: Schema.Struct({
+    threadId: Schema.optional(ThreadId),
+    offset: Schema.optional(NonNegativeInt),
+    maxChars: Schema.optional(
+      Schema.Int.check(
+        Schema.isGreaterThanOrEqualTo(500),
+        Schema.isLessThanOrEqualTo(HANDOFF_CONTEXT_PAGE_MAX_CHARS),
+      ),
+    ),
+  }),
+  success: Schema.Struct({
+    threadId: ThreadId,
+    /** Where the record came from. */
+    source: Schema.Struct({
+      machineLabel: Schema.String,
+      threadId: ThreadId,
+      checkpoint: NonNegativeInt,
+      epoch: NonNegativeInt,
+    }),
+    text: Schema.String,
+    offset: NonNegativeInt,
+    totalCharacters: NonNegativeInt,
+    nextOffset: Schema.NullOr(NonNegativeInt),
+  }),
+})
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false);
+
 const ThreadSearchTool = Tool.make("studio_thread_search", {
   ...commandTool,
   description:
@@ -330,6 +363,7 @@ export const ThreadToolkit = Toolkit.make(
   ThreadForkTool,
   ThreadMergeBackTool,
   ThreadTransfersTool,
+  HandoffContextTool,
   ThreadConfigurationTool,
   ThreadConfigureTool,
   PendingRequestListTool,

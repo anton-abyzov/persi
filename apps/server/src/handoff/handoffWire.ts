@@ -100,12 +100,23 @@ export const HANDOFF_BUNDLE_PARTS_CAPABILITY = "handoff.bundle-parts";
 export function hasBundleParts(capabilities: ReadonlyArray<string> | undefined): boolean {
   return capabilities?.includes(HANDOFF_BUNDLE_PARTS_CAPABILITY) === true;
 }
+/**
+ * This machine opens a thread whatever its children and receipts come to: what
+ * the opening message cannot hold is kept here and read in pages. A machine that
+ * does not name this refuses such a thread at its takeover, so the source
+ * measures the thread for it first (`olderDestinationFailure`).
+ */
+export const HANDOFF_CONTEXT_FIT_CAPABILITY = "handoff.context-fit";
+export function hasContextFit(capabilities: ReadonlyArray<string> | undefined): boolean {
+  return capabilities?.includes(HANDOFF_CONTEXT_FIT_CAPABILITY) === true;
+}
 export const HANDOFF_CAPABILITIES: ReadonlyArray<string> = [
   HANDOFF_V2_CAPABILITY,
   HANDOFF_PLAN_CAPABILITY,
   HANDOFF_TRACK_START_CAPABILITY,
   HANDOFF_WORKTREE_SET_CAPABILITY,
   HANDOFF_BUNDLE_PARTS_CAPABILITY,
+  HANDOFF_CONTEXT_FIT_CAPABILITY,
   HANDOFF_BATCH_CAPABILITY,
 ];
 
@@ -125,6 +136,13 @@ export function capabilityFailure(input: {
   };
 }
 export const HANDOFF_FRAME_META_MAX_BYTES = 4 * 1024 * 1024;
+/** Why this copy's metadata does not fit one frame, or null. Asked before any Git work or hold. */
+export function metadataTooLarge(meta: unknown): string | null {
+  const bytes = new TextEncoder().encode(JSON.stringify(meta)).byteLength;
+  if (bytes <= HANDOFF_FRAME_META_MAX_BYTES) return null;
+  const mib = (value: number) => (Math.ceil((value / 1024 / 1024) * 100) / 100).toFixed(2);
+  return `This thread's children, receipts and notes come to ${mib(bytes)} MiB and a handoff carries at most ${mib(HANDOFF_FRAME_META_MAX_BYTES)} MiB, so it stays here. Ask it for a summary and start a new thread from that on the other machine.`;
+}
 export const HANDOFF_JSON_MAX_BYTES = 1024 * 1024;
 export const HANDOFF_TRANSCRIPT_MAX_MESSAGES = 8;
 export const HANDOFF_TRANSCRIPT_MESSAGE_MAX_CHARS = 1500;

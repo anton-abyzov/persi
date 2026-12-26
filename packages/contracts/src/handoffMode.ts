@@ -222,7 +222,10 @@ export const HandoffChildDisposition = Schema.Struct({
   providerThreadId: Schema.NullOr(Schema.String),
   status: Schema.String,
   disposition: Schema.Literals(["settled", "leased", "unknown"]),
+  /** The brief as text: what a machine from before `effects` reads. */
   context: Schema.String,
+  /** The child's own receipts, whole. Absent from a checkpoint written before they travelled as data. */
+  effects: Schema.optional(Schema.Array(ThreadSideEffect).check(Schema.isMaxLength(200))),
 });
 export type HandoffChildDisposition = typeof HandoffChildDisposition.Type;
 
