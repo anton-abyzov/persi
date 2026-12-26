@@ -7,6 +7,7 @@
  *   identical to desktop-only routes.
  */
 import { AuthOrchestrationOperateScope } from "@specweave-studio/contracts";
+import { HostProcessEnvironment, HostProcessPlatform } from "@specweave-studio/shared/hostProcess";
 import {
   JARVIS2_ROUTES,
   Jarvis2ConfigPatchSchema,
@@ -85,7 +86,8 @@ const routeLayer = HttpRouter.use(
     );
 
     const authorize = Effect.gen(function* () {
-      const enabled = isJarvis2Enabled(process.env);
+      const hostEnv = yield* HostProcessEnvironment;
+      const enabled = isJarvis2Enabled(hostEnv);
       if (!enabled) return { ok: false as const, status: 404, error: "jarvis2_disabled" };
       const request = yield* HttpServerRequest.HttpServerRequest;
       const auth = yield* EnvironmentAuth.EnvironmentAuth;
@@ -130,11 +132,12 @@ const routeLayer = HttpRouter.use(
       Effect.gen(function* () {
         const gate = yield* authorize;
         if (!gate.ok) return jsonResponse({ error: gate.error }, gate.status);
+        const hostPlatform = yield* HostProcessPlatform;
         const snapshot = yield* store.read;
         return jsonResponse({
           enabled: true,
           separateFromLiveAgent: true,
-          platform: platformRolloutFor(process.platform),
+          platform: platformRolloutFor(hostPlatform),
           configVersion: snapshot.config.version,
           consentValid: snapshot.consentValid,
         });

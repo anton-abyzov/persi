@@ -6,6 +6,7 @@
  * - When enabled: wires the isolated platform adapter (Mac first, Windows next, Linux after),
  *   mutual-exclusion lock, and echo-safe voice coordinator without touching `liveAgent`.
  */
+import { HostProcessEnvironment, HostProcessPlatform } from "@specweave-studio/shared/hostProcess";
 import {
   JARVIS2_DEFAULT_CONFIG,
   JARVIS2_ENV_FLAG,
@@ -38,13 +39,15 @@ class DesktopJarvis2 extends Context.Service<
 >()("@specweave-studio/desktop/jarvis2/Jarvis2DesktopService/DesktopJarvis2") {}
 
 const make = Effect.gen(function* () {
-  const enabled = isJarvis2Enabled(process.env);
-  const platform = platformRolloutFor(process.platform);
+  const hostEnv = yield* HostProcessEnvironment;
+  const hostPlatform = yield* HostProcessPlatform;
+  const enabled = isJarvis2Enabled(hostEnv);
+  const platform = platformRolloutFor(hostPlatform);
   const lock = new Jarvis2EngineLock();
 
   // Only instantiate runtime wiring when explicitly enabled via JARVIS_2_ENABLED=1.
   if (enabled) {
-    const adapter = createPlatformAdapterForHost(process.platform);
+    const adapter = createPlatformAdapterForHost(hostPlatform);
     const voice = new Jarvis2VoiceCoordinator({
       transport: {
         startListening: async () => {},
