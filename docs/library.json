@@ -4571,7 +4571,7 @@
       "name": "Reclaim space",
       "benefit": "See what fills Persi's folder and remove what is safe to delete, one kind of data at a time.",
       "area": "updates-storage-and-command-line",
-      "where": "Settings > Machines > Storage > Reclaim space (shown when Persi's folder is over its warning size, 50 GB by default)",
+      "where": "Settings > Machines > Storage > Reclaim space (shown when the Persi folder is over its warning size, 50 GB by default)",
       "platforms": ["mac", "windows", "linux", "web"]
     },
     {
