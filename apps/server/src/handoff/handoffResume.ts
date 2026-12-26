@@ -151,20 +151,22 @@ export const resumeInterruptedTurn = (
           error._tag === "OrchestratorCommandIdConflictError" ||
           error._tag === "OrchestratorTeamRulesRefusedError" ||
           (error._tag === "OrchestratorDispatchError" && typeof cause === "string");
-        return Effect.logWarning("Handoff could not resume the turn it interrupted", {
-          threadId,
-          error,
-        }).pipe(Effect.as(decided ? DONE : waits(NOT_STARTED)));
+        return decided
+          ? Effect.logWarning("Handoff will not resume the turn it interrupted", {
+              threadId,
+              error,
+            }).pipe(Effect.as(DONE))
+          : notStarted(threadId, error);
       }),
-      Effect.catchCause((cause) =>
-        Effect.logWarning("Handoff could not resume the turn it interrupted", {
-          threadId,
-          cause,
-        }).pipe(Effect.as(waits(NOT_STARTED))),
-      ),
+      Effect.catchDefect((defect) => notStarted(threadId, defect)),
     );
 
-const NOT_STARTED = "The app could not start it yet.";
+/** Asked again every tick, so the log keeps its level low; the thread says it waits. */
+const notStarted = (threadId: ThreadId, cause: unknown) =>
+  Effect.logDebug("Handoff could not resume the turn it interrupted yet", { threadId, cause }).pipe(
+    Effect.as(waits("The app could not start it yet.")),
+  );
+
 const RUN_NOT_READ = "The app could not read the stopped turn yet.";
 
 /** Restarts the run only when the handoff is what stopped it. */

@@ -150,19 +150,17 @@ it.effect("a handoff fences the source without archiving it and refuses new turn
   }).pipe(Effect.provide(layerTest)),
 );
 
-it.effect("a stopped turn the gate holds back starts under the same id once it may", () => {
-  let refusal: string | null = null;
-  const layerGate = Layer.succeed(HandoffTurnGate, { check: () => Effect.sync(() => refusal) });
-  return Effect.gen(function* () {
+/** A thread whose only run a handoff stopped, behind a gate the case opens and closes. */
+const stoppedByHandoff = (threadId: ThreadId) =>
+  Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
     const sink = yield* EventSink.EventSinkV2;
-    const threadId = ThreadId.make("thread:handoff-owed");
     yield* createThread(threadId);
     yield* orchestrator.dispatch({
       type: "message.dispatch",
-      commandId: CommandId.make("message:owed"),
+      commandId: CommandId.make(`message:${threadId}`),
       threadId,
-      messageId: MessageId.make("message:owed"),
+      messageId: MessageId.make(`message:${threadId}`),
       text: "Ship it",
       attachments: [],
       dispatchMode: { type: "start_immediately" },
@@ -175,7 +173,7 @@ it.effect("a stopped turn the gate holds back starts under the same id once it m
       events: [
         {
           type: "run.updated",
-          id: EventId.make("event:owed-interrupted"),
+          id: EventId.make(`event:${threadId}`),
           threadId,
           runId: run.id,
           occurredAt: now,
@@ -183,6 +181,18 @@ it.effect("a stopped turn the gate holds back starts under the same id once it m
         },
       ],
     });
+    return { orchestrator, run };
+  });
+const layerGated = (refusal: () => string | null) =>
+  layerTest.pipe(
+    Layer.provide(Layer.succeed(HandoffTurnGate, { check: () => Effect.sync(refusal) })),
+  );
+
+it.effect("a stopped turn the gate holds back starts under the same id once it may", () => {
+  let refusal: string | null = null;
+  return Effect.gen(function* () {
+    const threadId = ThreadId.make("thread:handoff-owed");
+    const { orchestrator, run } = yield* stoppedByHandoff(threadId);
     refusal = "This machine lost its network.";
     const resume = resumeInterruptedTurn(orchestrator, threadId, run.id);
     assert.deepEqual(yield* resume, { kind: "waits", reason: refusal });
@@ -192,5 +202,26 @@ it.effect("a stopped turn the gate holds back starts under the same id once it m
     assert.deepEqual(yield* resume, { kind: "done" });
     const { runs } = yield* orchestrator.getThreadProjection(threadId);
     assert.equal(runs.length, 2);
-  }).pipe(Effect.provide(layerTest.pipe(Layer.provide(layerGate))));
+  }).pipe(Effect.provide(layerGated(() => refusal)));
+});
+
+it.effect("a person's Stop while the turn is owed is final, even right before it starts", () => {
+  let refusal: string | null = null;
+  return Effect.gen(function* () {
+    const threadId = ThreadId.make("thread:handoff-owed-stopped");
+    const { orchestrator, run } = yield* stoppedByHandoff(threadId);
+    refusal = "This machine lost its network.";
+    // The caller already decided to start it: only the orchestrator can still refuse.
+    const resume = resumeInterruptedTurn(orchestrator, threadId, run.id);
+    assert.equal((yield* resume).kind, "waits");
+    yield* orchestrator.dispatch({
+      type: "thread.stop",
+      commandId: CommandId.make("stop:owed"),
+      threadId,
+    });
+    refusal = null;
+    assert.deepEqual(yield* resume, { kind: "done" });
+    const { runs } = yield* orchestrator.getThreadProjection(threadId);
+    assert.equal(runs.length, 1);
+  }).pipe(Effect.provide(layerGated(() => refusal)));
 });

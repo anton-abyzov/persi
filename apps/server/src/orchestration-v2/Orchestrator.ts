@@ -6312,6 +6312,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           }
         }
       }
+      // Stop can land after the handoff read who stopped the turn and before this.
+      if (
+        isHandoffResume(command) &&
+        command.manualContinuationOfRunId !== undefined &&
+        (yield* stopHoldsLimitResume(command, projection, command.manualContinuationOfRunId))
+      ) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: STOPPED_THREAD_REFUSAL,
+        });
+      }
       if (command.manualContinuationOfRunId !== undefined) {
         const source = projection.runs.find((run) => run.id === command.manualContinuationOfRunId);
         const limited = latestRootProviderFailure(source ?? null, projection.turnItems);
