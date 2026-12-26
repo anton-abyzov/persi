@@ -18,6 +18,7 @@ import {
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
+import { worktreeSetManifestPath } from "../worktreeSet.ts";
 import { threadTurnKey, TURN_KEY_MAX, triggerRunId } from "./handoffIds.ts";
 import { HandoffDocument } from "./handoffState.ts";
 import { makeRig, type RigMachine } from "./handoffTransfer.test.fixture.ts";
@@ -140,9 +141,10 @@ describe("a thread whose worktree is gone", () => {
   const next = ThreadId.make("thread:next");
 
   it.effect.each([
-    ["another checkout of the repository still holds it", true],
-    ["nothing here holds it", false],
-  ] as const)("never stops the other threads' copies: %s", ([, kept]) =>
+    ["another checkout of the repository still holds it", true, true],
+    ["the same, and the thread no longer names the folder", true, false],
+    ["nothing here holds it", false, true],
+  ] as const)("never stops the other threads' copies: %s", ([, kept, named]) =>
     Effect.gen(function* () {
       const rig = yield* makeRig(temporary);
       const [a, b] = rig.machines as [RigMachine, RigMachine];
@@ -164,7 +166,7 @@ describe("a thread whose worktree is gone", () => {
       yield* rig.restart(a);
       rig.network.rule = null;
       NodeFS.rmSync(folder, { recursive: true, force: true });
-      thread.worktreePath = null;
+      if (!named) thread.worktreePath = null;
       const copies = () =>
         Object.values(b.document.incoming).map((replica) => replica.sourceThreadId);
       expect(copies()).toEqual([]);
@@ -175,6 +177,37 @@ describe("a thread whose worktree is gone", () => {
       // What failed waits for its retry instead of failing again on every tick.
       yield* a.moves.replicate;
       expect(rig.callsOf("negotiate")).toHaveLength(tried);
+    }),
+  );
+
+  it.effect("waits for its retry when the copy is refused before anything is sent", () =>
+    Effect.gen(function* () {
+      const rig = yield* makeRig(temporary);
+      const [a, b] = rig.machines as [RigMachine, RigMachine];
+      const folder = NodePath.join(a.root, "..", "lost");
+      git(a.root, "worktree", "add", "-q", "-b", "lost", folder);
+      rig.addThread(a, lost);
+      a.threads.get(lost)!.worktreePath = folder;
+      rig.network.rule = () => "lose-request";
+      yield* a.moves
+        .preflight({ destinationEnvironmentId: b.environmentId, threadIds: [lost] })
+        .pipe(Effect.exit);
+      yield* rig.restart(a);
+      rig.network.rule = null;
+      const tried = rig.callsOf("negotiate").length;
+      const manifest = worktreeSetManifestPath(folder, NodePath);
+      NodeFS.writeFileSync(manifest, "not a list of repositories");
+      yield* a.moves.replicate;
+      NodeFS.rmSync(manifest);
+
+      yield* a.moves.replicate;
+      expect(rig.callsOf("negotiate")).toHaveLength(tried);
+      // A restart forgets the wait, so the copy is made: only the wait held it back.
+      yield* rig.restart(a);
+      yield* a.moves.replicate;
+      expect(Object.values(b.document.incoming).map((replica) => replica.sourceThreadId)).toEqual([
+        lost,
+      ]);
     }),
   );
 });

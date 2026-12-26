@@ -312,7 +312,13 @@ export const make = Effect.gen(function* () {
               catch: (cause) => failed("failed", cause instanceof Error ? cause.message : ""),
             });
       if (set !== null && !moving) return yield* failed("invalid", SET_COPY_ON_HANDOFF);
-      const cwd = set?.[0]?.path ?? shell.worktreePath ?? projectRoot;
+      const worktree = shell.worktreePath;
+      // The cleanup removes a worktree and leaves its path on the thread.
+      const cwd =
+        set?.[0]?.path ??
+        (worktree === null
+          ? projectRoot
+          : yield* Effect.promise(() => checkpointRoot(worktree, projectRoot)));
       const repositoryPath = yield* Effect.tryPromise({
         try: () => repositoryPathFor(projectRoot, cwd),
         catch: (cause) =>
@@ -440,10 +446,10 @@ export const make = Effect.gen(function* () {
                 members: set,
                 meta,
               });
-      const key = backoffKey(shell.id, destination);
       return yield* whole.pipe(
-        Effect.tap(() => Effect.sync(() => replicateBackoff.delete(key))),
-        Effect.tapError(() => noteFailure(key)),
+        Effect.tap(() =>
+          Effect.sync(() => replicateBackoff.delete(backoffKey(shell.id, destination))),
+        ),
         Effect.tap((answer) =>
           noteReplica(shell.id, {
             environmentId: destination,
@@ -471,7 +477,8 @@ export const make = Effect.gen(function* () {
         ),
         Effect.mapError(fromPeer),
       );
-    });
+      // Whatever failed, before the send or in it, waits for its retry.
+    }).pipe(Effect.tapError(() => noteFailure(backoffKey(shell.id, destination))));
 
   /** What that machine names about itself now, asked with no thread. */
   const namedBy = (destination: EnvironmentId) =>
