@@ -302,20 +302,26 @@ def release_sections(records, refs=False):
     rolled_back = set()
     for subject, copy, priority in records:
         subject, copy, priority = subject.strip(), copy.strip(), priority.strip()
-        quoted = re.fullmatch(r'Revert "(.+)"', subject)
-        if quoted:
-            subject = 'revert: ' + quoted.group(1)
+        # A squash-merged revert can have two PRs. Only the outer one
+        # belongs to the rollback, the inner one is part of the original title.
         pr = re.search(r'\s*\(#(\d+)\)$', subject)
         title, fields = unpack_title(subject[:pr.start()] if pr else subject)
-        if BUMP_SUBJECT.fullmatch(title) or copy.lower() == 'skip' or PUBLIC_UPSTREAM_NAME.search(subject):
-            continue
+        quoted = re.fullmatch(r'Revert "(.+)"', title, re.I)
+        if not quoted and fields.get('reverted'):
+            quoted = re.fullmatch(r'"(.+)"', title)
+        if quoted:
+            original = re.sub(r'\s*\(#\d+\)$', '', quoted.group(1))
+            title, inner = unpack_title(original)
+            fields = {**inner, **fields, 'reverted': True}
         kind = fields.get('kind')
-        override = priority.lower() == 'highlight' or fields.get('breaking')
+        override = priority.lower() == 'highlight' or (fields.get('breaking') and not fields.get('reverted'))
         # Newest first: a rollback must also suppress the original in this range.
         if title.casefold() in rolled_back:
             continue
         if fields.get('reverted'):
             rolled_back.add(title.casefold())
+        if BUMP_SUBJECT.fullmatch(title) or copy.lower() == 'skip' or PUBLIC_UPSTREAM_NAME.search(subject):
+            continue
         if copy:
             title, _ = unpack_title(re.sub(r'\s*\(#\d+\)$', '', copy))
         elif not override and (kind in ('chore', 'build', 'ci', 'docs', 'test', 'refactor', 'style', 'maintenance', 'release')
@@ -324,7 +330,7 @@ def release_sections(records, refs=False):
         if not title or PUBLIC_UPSTREAM_NAME.search(title):
             continue
         # Brand prose only. Preserve paths, package names and inline code.
-        title = re.sub(r'`[^`]*`|(?<![\w./-])spec\s*with\s*code(?![\w/-]|\.\w)',
+        title = re.sub(r'`[^`]*`|(?<![\w./-])spec\s*with\s*code(?![\w/-]|\.\w|://)',
                        lambda m: m[0] if m[0].startswith('`') else 'Persi', title, flags=re.I)
         if fields.get('reverted') and not copy:
             title = f'Rolled back “{title}”'

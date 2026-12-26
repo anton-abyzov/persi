@@ -230,6 +230,18 @@ class Notes(Temporary):
         self.assertEqual(result, ['### Improvements and fixes', '',
                                   '- Rolled back “add dark mode”', '- Rolled back “add wallpapers”', ''])
 
+    def test_squash_rollback_only_links_the_outer_pr(self):
+        original = '2018: feat!: add themes (#2090)'
+        records = [(f'Revert "{original}" (#2091)', '', ''), (original, '', '')]
+        self.assertEqual(release_tools.release_sections(records),
+                         ['### Improvements and fixes', '', '- Rolled back “add themes”', ''])
+        self.assertEqual(release_tools.release_sections(records, True)[2],
+                         '- Rolled back “add themes” ([#2091](https://github.com/anton-abyzov/persi/pull/2091))')
+        records[0] = (f'Revert "{original}" (#2091)', 'skip', '')
+        self.assertEqual(release_tools.release_sections(records), [])
+        self.assertEqual(release_tools.release_sections([('revert: feat!: add themes', '', '')])[0],
+                         '### Improvements and fixes')
+
     def test_priority_override_and_filtering(self):
         result = release_tools.release_sections([
             ('chore!: drop macOS 13 support', '', ''),
@@ -243,10 +255,10 @@ class Notes(Temporary):
 
     def test_brand_and_technical_identifiers(self):
         result = release_tools.release_sections([
-            ('fix: macOS preserves ~/.specwithcode and com.specwithcode.ios', '', ''),
+            ('fix: macOS preserves ~/.specwithcode and com.specwithcode.ios and specwithcode://thread', '', ''),
             ('fix: Spec With Code supports the `specwithcode` command', '', ''),
         ])
-        self.assertIn('- macOS preserves ~/.specwithcode and com.specwithcode.ios', result)
+        self.assertIn('- macOS preserves ~/.specwithcode and com.specwithcode.ios and specwithcode://thread', result)
         self.assertIn('- Persi supports the `specwithcode` command', result)
 
     def test_december_25_range(self):
