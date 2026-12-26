@@ -2816,6 +2816,12 @@ const isLoaded = (text: string) => {
 /** What the person wants to hear or see, which does nothing: "tell me the price". */
 const ASKS_TO_HEAR = /\b(?:tell me|show me|let me know|prices?|costs?|fares?)\b/g;
 
+/** Whether the person asked to be told something: "tell me the cheapest price", "what is". */
+export const asksToHear = (task: string): boolean =>
+  /\b(?:tell me|let me know|read me|what|which|who|when|where|how (?:many|much|long|high|far))\b/i.test(
+    task,
+  );
+
 /** Whether a request may be to send, buy, share, remove or switch something, less what it rules out. */
 export const asksToCommit = (task: string): boolean =>
   isLoaded(wishes(task).replace(ASKS_TO_HEAR, " "));

@@ -2398,6 +2398,45 @@ describe("the turn loop", () => {
     expect(never.rows[0]).toMatchObject({ outcome: "refused" });
   });
 
+  it("reads the answer off the screen before a question stops as stalled, once (2066)", async () => {
+    const run = async (asked: string, last: string) => {
+      let acts = 0;
+      const r = loopRig("act", {
+        answers: {
+          act: () =>
+            ++acts === 1
+              ? { outcome: "done", t: 500, postT: 440, ackT: 460 }
+              : { outcome: "stale_target", reason: "element_changed", t: 20 },
+          waitChange: () => ({ changed: true, t: 600 }),
+        },
+        turns: [
+          stream("press f5\n"),
+          stream("click 10 20\n"),
+          stream("click 10 20\n"),
+          stream("click 10 20\n"),
+          stream(last),
+          stream('done "The page shows TAP at 683 dollars."\n'),
+        ],
+      });
+      r.typed(asked);
+      await vi.waitFor(() => expect(r.rows).toHaveLength(1), { timeout: 5_000 });
+      return {
+        row: r.rows[0],
+        read: vi
+          .mocked(r.server.turn)
+          .mock.calls.filter(([turn]) => turn.feedback?.includes("Read this screenshot")).length,
+      };
+    };
+    expect((await run("what is the cheapest fare?", 'say "TAP, 683 dollars."\ndone\n')).read).toBe(
+      1,
+    );
+    // Still only one more look, and none for a request with nothing to answer.
+    const stuck = await run("what is the cheapest fare?", "click 10 20\n");
+    expect(stuck.read).toBe(1);
+    expect(stuck.row?.outcome).not.toBe("done");
+    expect((await run("open the first result", "click 10 20\n")).read).toBe(0);
+  });
+
   it("goes on after a double click whose second click was held back (2066)", async () => {
     let tries = 0;
     const r = loopRig("act", {

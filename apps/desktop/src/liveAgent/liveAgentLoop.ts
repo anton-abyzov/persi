@@ -224,6 +224,7 @@ import {
   describeAction,
   admitsSpeculative,
   asksToCommit,
+  asksToHear,
   assessCommand,
   CONFIRM_NOTE_AGAIN,
   CONFIRM_NOTE_UNCHECKED,
@@ -437,6 +438,8 @@ export const CONFIRM_SLACK_MS = 500;
 /** A window of macOS itself lies over the app: an alert or a permission question. */
 export const SYSTEM_MESSAGE_TEXT =
   "A macOS message is in the way. Close it or answer it, then ask me again.";
+const LAST_READ_FEEDBACK =
+  "The last steps added nothing new. Read this screenshot. If the answer is there, give it now with say, then done. If not, say in one line what is missing. Take no other step.";
 const ONE_CLICK_FEEDBACK =
   "Only the first click went in: what is under the pointer changed after it. This screenshot shows the result. Go on from there.";
 const SYSTEM_MESSAGE_FEEDBACK =
@@ -872,6 +875,8 @@ interface Task {
   // Only consecutive unposted scroll attempts may be superseded by goal proof.
   missedScroll?: { before: ScrollWindow; count: number };
   recoveredScroll?: boolean;
+  /** The request stalled and got its one look for the answer (`LAST_READ_FEEDBACK`). */
+  lastRead?: boolean;
   awaitingBackground?: boolean;
   watch?: { target?: string; samples: number; lastSpeech?: string };
   boost?: boolean;
@@ -1230,7 +1235,8 @@ interface Item {
  * must take for Persi: only `no_permission` names a permission, and only the helper says it.
  */
 export const WITHHELD_TEXT: Readonly<Record<WithheldReason, string>> = {
-  secure_input: "A password field is active, so I can't look. Click elsewhere and ask again.",
+  secure_input:
+    "A password field is open in some app on this Mac, so I can't look. Leave it, then ask again.",
   locked: "This Mac is locked. Unlock it and ask again.",
   persi_front:
     "Persi Jarvis doesn't act in Persi itself, and no other app could come forward. Name the app you mean and ask again.",
@@ -5495,8 +5501,19 @@ export class LiveAgentLoop {
       });
       // The planner says it is done and one more picture is to settle a step (`#checkDone`): that
       // answer is never cut off for bringing nothing new. `MAX_DONE_CHECKS` bounds it.
-      if (!verdict.go && !(verdict.reason === "stalled" && task.doneChecks > checks))
-        return this.#stopShort(task, verdict.reason);
+      if (!verdict.go && !(verdict.reason === "stalled" && task.doneChecks > checks)) {
+        // A question whose steps worked: the answer may be on the screen already, so the planner
+        // reads it once before the request stops.
+        if (
+          verdict.reason !== "stalled" ||
+          task.lastRead ||
+          task.proven.length === 0 ||
+          !asksToHear(task.original)
+        )
+          return this.#stopShort(task, verdict.reason);
+        task.lastRead = true;
+        this.#feedback(task, LAST_READ_FEEDBACK);
+      }
       // A Guide step's evidence look is the next turn's frame: no second capture.
       observed = next === "next" ? null : next;
     }
@@ -6146,12 +6163,16 @@ export class LiveAgentLoop {
       // does one that never ran when the request is to send, buy or change something.
       const settles = (i: number) => {
         const later = task.steps.includes("proven", i + 1);
-        return task.steps[i] === "quiet"
-          ? later || otherView(task.open.get(i)!.turn.obs, turn.obs)
-          : task.steps[i] === "missed" &&
-              later &&
-              // Typed text shows, so the picture says whether it is there.
-              (task.open.get(i)!.deed?.kind === "type" || !asksToCommit(task.original));
+        const moved = otherView(task.open.get(i)!.turn.obs, turn.obs);
+        if (task.steps[i] === "quiet") return later || moved;
+        // A press the risk check let pass, whose effect no rule could name: Create in a chooser.
+        if (task.steps[i] === "unseen") return later && moved && !asksToCommit(task.original);
+        return (
+          task.steps[i] === "missed" &&
+          later &&
+          // Typed text shows, so the picture says whether it is there.
+          (task.open.get(i)!.deed?.kind === "type" || !asksToCommit(task.original))
+        );
       };
       if (doubts.every(settles))
         for (const i of doubts) {

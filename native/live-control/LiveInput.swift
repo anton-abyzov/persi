@@ -1483,7 +1483,7 @@ final class LiveInput {
       return ("refused", AgentRules.heldInput)
     }
     // The element the desktop judged at this pixel, picked the way it picks it.
-    let under = AgentRules.elementAt(observation.elements.map(\.pixels), x: x, y: y).map { observation.elements[$0] }
+    var under = AgentRules.elementAt(observation.elements.map(\.pixels), x: x, y: y).map { observation.elements[$0] }
     guard let hit = Self.settledHit(at: point, target: under?.element), let pid = AgentAX.pid(hit)
     else { return ("stale_target", "no_hit") }
     let ax = AgentAX(budget: 0.6 * patience)
@@ -1514,8 +1514,12 @@ final class LiveInput {
         return ("refused", "terminal")
       }
     }
+    // A page is deep and moves under the pointer. A wheel step presses nothing, so when the element
+    // of the look is no longer there it needs only the same window, as over a blank spot.
+    if isScroll, let element = under?.element,
+       !LiveElements.covers(hit, target: element, ax, click: true) { under = nil }
     if let under {
-      guard LiveElements.covers(hit, target: under.element, ax, click: isClick) else {
+      guard LiveElements.covers(hit, target: under.element, ax, click: isClick || isScroll) else {
         if isClick && ax.expired { return ("refused", "unknown_target") }
         return ("stale_target", "target_not_hit")
       }
