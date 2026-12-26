@@ -4,6 +4,7 @@ import {
   CheckpointId,
   CheckpointScopeId,
   type OrchestrationV2ThreadProjection,
+  ProjectId,
   ProviderInstanceId,
   ProviderSessionId,
   ProviderThreadId,
@@ -507,4 +508,40 @@ it.effect.skipIf(!symlinksSupported)(
       );
       assert.isFalse(isolated);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("never restores files in a project folder a chat was pinned to", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "restore-pinned-" });
+    const restorable = (leftProject: { pinnedFolder: string | null } | null) =>
+      isCheckpointRestoreIsolated(
+        {
+          id: ThreadId.make("restore-pinned"),
+          worktreePath: cwd,
+          leftProject:
+            leftProject === null ? null : { projectId: ProjectId.make("left"), ...leftProject },
+        },
+        { cwd },
+        {
+          fileSystem,
+          path,
+          projections: ProjectionStore.ProjectionStoreV2.of({
+            getShellSnapshot: () =>
+              Effect.succeed({
+                schemaVersion: 1,
+                snapshotSequence: 0,
+                threads: [],
+                archivedThreads: [],
+              }),
+          } as never),
+          projects: ProjectStore.ProjectStoreV2.of({} as never),
+        },
+      );
+    assert.isTrue(yield* restorable(null));
+    // Its own worktree, taken along from the project, stays restorable.
+    assert.isTrue(yield* restorable({ pinnedFolder: null }));
+    assert.isFalse(yield* restorable({ pinnedFolder: cwd }));
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );

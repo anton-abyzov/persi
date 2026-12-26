@@ -7,6 +7,7 @@ import {
   movedAwayBanner,
   threadMoveBanner,
   threadMoveBlockedReason,
+  threadMoveKeepsThread,
   threadMoveStartsByDefault,
   threadMoveTargetLabels,
   threadMoveTargets,
@@ -124,6 +125,16 @@ describe("threadMoveStartsByDefault", () => {
     expect(threadMoveStartsByDefault(thread({ runtime: runtime("interrupted") }))).toBe(false);
     expect(threadMoveStartsByDefault(thread({ runtime: runtime("cancelled") }))).toBe(false);
     expect(threadMoveStartsByDefault(thread())).toBe(false);
+  });
+});
+
+describe("threadMoveKeepsThread", () => {
+  it("keeps a chat as it is, except one that would carry another project's work", () => {
+    const left = { leftProject: { projectId: specweave, pinnedFolder: null } };
+    expect(threadMoveKeepsThread({ leftProject: null }, true, easychamp)).toBe(true);
+    expect(threadMoveKeepsThread(left, true, specweave)).toBe(true);
+    expect(threadMoveKeepsThread(left, true, easychamp)).toBe(false);
+    expect(threadMoveKeepsThread({ leftProject: null }, false, easychamp)).toBe(false);
   });
 });
 

@@ -3,6 +3,9 @@ import { THREAD_LIFECYCLE_LABELS } from "@specweave-studio/shared/threadLifecycl
 import { scopeProjectRef } from "@specweave-studio/client-runtime/environment";
 import { requestCustomSnooze } from "../components/CustomSnoozeDialog";
 import { requestPersonalContinuation } from "../components/chat/PersonalContinuationDialog";
+import { requestMoveToChats } from "../components/MoveToChatsDialog";
+import { readThreadPlacement } from "../components/threadPlacement";
+import { otherListing } from "../components/threadPlacement.logic";
 import { requestThreadMove } from "../components/ThreadMoveDialog";
 import { requestChatSettings } from "../studio/chatSettingsRequest";
 import {
@@ -213,6 +216,7 @@ export function useThreadActionMenu(input: {
           titleRegeneration: readEnvironmentSupportsTitleRegeneration(threadRef.environmentId),
           projectMove: readEnvironmentSupportsProjectMove(threadRef.environmentId),
         };
+        const placement = readThreadPlacement(threadRef);
         const isRegeneratingTitle = thread.titleRegeneration != null;
         const snoozePresets = resolveSnoozePresets(now, timestampFormat);
         const menuProject = projects.find(
@@ -249,6 +253,7 @@ export function useThreadActionMenu(input: {
           isRunning: !threadRuntimeCanArchive(thread.runtime),
           canOpenProjectWindow: canOpenProjectWindowFor(menuProjectKey),
           moveToProjectBlockedReason: threadMoveBlockedReason(thread, menuProject),
+          placement,
           // A personal assistant's threads stay on their machine: no handoff items.
           handoff: personal
             ? undefined
@@ -450,6 +455,19 @@ export function useThreadActionMenu(input: {
             return;
           case "move-to-project":
             await requestThreadMove(threadRef);
+            return;
+          case "move-to-chats":
+            await requestMoveToChats(threadRef);
+            return;
+          case "show-in-chats":
+          case "show-only-in-project":
+            if (placement === null) return;
+            await reportFailure("Couldn't change where this thread is listed", () =>
+              updateThreadMetadata({
+                environmentId: threadRef.environmentId,
+                input: { threadId: threadRef.threadId, listing: otherListing(placement) },
+              }),
+            );
             return;
           case "archive": {
             if (confirmThreadArchive) {

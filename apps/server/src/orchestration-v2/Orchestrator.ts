@@ -910,6 +910,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "thread.execution.record":
     case "thread.project.adopt":
     case "thread.move-to-project":
+    case "thread.move-to-chats":
     case "provider.switch":
       return command.threadId;
     case "delegated_task.request":
@@ -944,6 +945,18 @@ function pendingThreadTitleGenerationEffect(
 }
 
 const WORKSPACE_PREPARATION_INPUT = "Preparing workspace";
+/** Runs that hold their project's context and access, so their thread cannot leave it. */
+const PROJECT_LEAVE_BLOCKING_RUNS: ReadonlySet<string> = new Set([
+  "preparing",
+  "starting",
+  "running",
+  "waiting",
+]);
+/** Why a thread cannot leave its project yet; both are shown to the person as they are. */
+export const THREAD_STILL_WORKING =
+  "This thread is still working. Stop it or wait until it finishes, then move it.";
+export const THREAD_HELPER_STILL_WORKING =
+  "A helper of this thread is still working. Stop it or wait until it finishes, then move it.";
 /** Why a turn stopped when the user switched its provider or model mid-turn. */
 export const MODEL_SWITCH_STOP_MESSAGE = "Switched to another model";
 export const WORKSPACE_MOVE_STOP_MESSAGE = "Moved to another workspace";
@@ -4269,6 +4282,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ...(command.branch === undefined ? {} : { branch: command.branch }),
             ...(command.worktreePath === undefined ? {} : { worktreePath: command.worktreePath }),
             ...(command.dismissReportBlocker === true ? { reportBlockerDismissedAt: now } : {}),
+            ...(command.listing === undefined ? {} : { listing: command.listing }),
             ...(command.linkedPullRequest === undefined
               ? {}
               : {
@@ -6348,8 +6362,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         if (
           !isLimitRecoveryResume(command) &&
           source.status === "failed" &&
-          (limited?.class === "usage_limit" ||
-            (gatewayRetry && isAdvisorSourceFailure(limited))) &&
+          (limited?.class === "usage_limit" || (gatewayRetry && isAdvisorSourceFailure(limited))) &&
           (yield* providerSessions.replacementPending?.(continuesOn) ?? Effect.succeed(false))
         ) {
           return yield* new OrchestratorDispatchError({
@@ -12141,7 +12154,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       return undefined;
     });
 
-  /** A Scratch thread given to a project in place; see `thread.project.adopt`. */
+  /** A thread that changes project in place; see `thread.project.adopt`. */
   const dispatchProjectAdopt = Effect.fn("orchestrationV2.dispatch.projectAdopt")(function* (
     command: Extract<OrchestrationV2ServerCommand, { readonly type: "thread.project.adopt" }>,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
@@ -12168,17 +12181,69 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cause: `Thread ${command.threadId} moved to another project while this move was pending.`,
       });
     }
+    // Its own subagents and delegated tasks are part of the thread, so they never stay behind.
+    const family = [thread];
+    const seen = new Set<string>([thread.id]);
+    for (let index = 0; index < family.length; index += 1) {
+      const member = family[index]!;
+      const records = yield* projectionStore
+        .getThreadRecords(member.id, ["subagents", "runs"])
+        .pipe(
+          Effect.mapError(
+            (cause) => new OrchestratorProjectionError({ threadId: member.id, cause }),
+          ),
+        );
+      if (
+        command.requireIdle === true &&
+        records.runs.some((run) => PROJECT_LEAVE_BLOCKING_RUNS.has(run.status))
+      ) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: member === thread ? THREAD_STILL_WORKING : THREAD_HELPER_STILL_WORKING,
+        });
+      }
+      for (const { childThreadId } of records.subagents) {
+        if (childThreadId === null || seen.has(childThreadId)) continue;
+        seen.add(childThreadId);
+        // A child whose own record is gone has nothing to move.
+        const child = yield* projectionStore.getThread(childThreadId).pipe(Effect.option);
+        if (
+          Option.isSome(child) &&
+          child.value.deletedAt === null &&
+          child.value.projectId === command.fromProjectId
+        )
+          family.push(child.value);
+      }
+    }
     const now = yield* DateTime.now;
-    yield* emit(
-      events,
-      command,
-    )({
-      type: "thread.metadata-updated",
-      threadId: command.threadId,
-      providerInstanceId: thread.providerInstanceId,
-      occurredAt: now,
-      payload: { ...thread, projectId: command.projectId, updatedAt: now },
-    });
+    for (const member of family) {
+      const worktreePath =
+        member.worktreePath === null
+          ? (command.pinFolder ?? null)
+          : member.worktreePath === command.unpinFolder
+            ? null
+            : member.worktreePath;
+      yield* emit(
+        events,
+        command,
+      )({
+        type: "thread.metadata-updated",
+        threadId: member.id,
+        providerInstanceId: member.providerInstanceId,
+        occurredAt: now,
+        payload: {
+          ...member,
+          projectId: command.projectId,
+          worktreePath,
+          ...(command.leftProject === undefined ? {} : { leftProject: command.leftProject }),
+          ...(command.listing === undefined || member !== thread
+            ? {}
+            : { listing: command.listing }),
+          updatedAt: now,
+        },
+      });
+    }
   });
 
   /** One end of a move between projects; see `thread.project-move.record`. */

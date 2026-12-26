@@ -371,6 +371,7 @@ export const make = Effect.gen(function* () {
       threadReviewMode: true,
       threadTitleRegeneration: true,
       threadProjectMove: true,
+      threadMoveToChats: true,
       designMove: true,
       designDeckImport: true,
       designDeckPreview: true,

@@ -42,6 +42,7 @@ vi.mock("../components/chat/PersonalContinuationDialog", () => ({
   requestPersonalContinuation: state.continuePersonal,
 }));
 vi.mock("../components/CustomSnoozeDialog", () => ({ requestCustomSnooze: vi.fn() }));
+vi.mock("../components/MoveToChatsDialog", () => ({ requestMoveToChats: vi.fn() }));
 vi.mock("../components/ThreadMoveDialog", () => ({ requestThreadMove: vi.fn() }));
 vi.mock("../components/handoff/HandOffThreadDialog", () => ({
   requestHandOffThread: vi.fn(() => recordEffect("hand-off")),
@@ -67,6 +68,7 @@ vi.mock("../state/entities", () => ({
   readEnvironmentSupportsAutoSettleOptOut: () => true,
   readEnvironmentSupportsPinning: () => true,
   readEnvironmentSupportsProjectMove: () => true,
+  readEnvironmentSupportsMoveToChats: () => false,
   readEnvironmentSupportsSettlement: () => true,
   readEnvironmentSupportsSnooze: () => true,
   readEnvironmentSupportsTitleRegeneration: () => true,

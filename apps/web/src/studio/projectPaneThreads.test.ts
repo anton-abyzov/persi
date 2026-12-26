@@ -356,6 +356,7 @@ describe("chatProjectPaneTarget", () => {
         createdBy?: string;
         lineage?: unknown;
         forkedFrom?: unknown;
+        listing?: "project" | "chats";
       } = {},
     ) =>
       ({
@@ -427,6 +428,31 @@ describe("chatProjectPaneTarget", () => {
       ).toBe(false);
       // The coordinator itself is the project row, never a thread in its panel.
       expect(check(owned("project-coordinator:atlas", { createdBy: "agent" }))).toBe(false);
+    });
+    it("follows the person's choice over who started the thread", () => {
+      const moved = owned("moved", { createdBy: "user", listing: "project" });
+      expect(check(moved)).toBe(true);
+      expect(check(owned("kept", { createdBy: "agent", listing: "chats" }))).toBe(false);
+      // Its subagent goes where it goes.
+      const helper = (parent: string) =>
+        owned("helper", {
+          createdBy: "agent",
+          lineage: {
+            parentThreadId: parent,
+            relationshipToParent: "subagent",
+            rootThreadId: parent,
+          },
+        });
+      expect(check(helper("moved"), [moved])).toBe(true);
+      // Never hidden from Chats while the page shows another checkout.
+      expect(check(moved, [], { environmentId: "laptop", id: "atlas" })).toBe(false);
+      // A project without a coordinator lists it as well.
+      const laptop = owned("moved", {
+        environmentId: "laptop",
+        createdBy: "user",
+        listing: "project",
+      });
+      expect(check(laptop, [], { environmentId: "laptop", id: "atlas" })).toBe(true);
     });
   });
 });

@@ -15,20 +15,29 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import { isPersonalAssistantProject } from "@specweave-studio/shared/personalAssistant";
 import { resolveProjectSettings } from "@specweave-studio/shared/projectSettings";
 
+import * as HandoffTurnGate from "../handoff/HandoffTurnGate.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ProjectService from "../project/ProjectService.ts";
+import { runFolderOf } from "../project/ProjectRunFolder.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { refuseFullAccessUnlessPerson } from "./CardAnswerIntake.ts";
+import { THREAD_HELPER_STILL_WORKING, THREAD_STILL_WORKING } from "./Orchestrator.ts";
 import * as ThreadLaunch from "./ThreadLaunchService.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 
 export type ThreadMoveCommand = Extract<
   OrchestrationV2Command,
   { readonly type: "thread.move-to-project" }
+>;
+
+export type ThreadMoveToChatsCommand = Extract<
+  OrchestrationV2Command,
+  { readonly type: "thread.move-to-chats" }
 >;
 
 export interface ThreadMoveResult {
@@ -57,7 +66,9 @@ export class ThreadMoveError extends Schema.TaggedError<ThreadMoveError>()("Thre
  *
  * A thread outside every project (the Scratch project) has no project folder
  * or memory to leave behind, so it moves as it is: same thread, conversation,
- * folder, runs and queue, only its project changes.
+ * folder, runs and queue, only its project changes. One that came out of a
+ * project (`leftProject`) still holds that project's session and files, so it
+ * returns as it is only there and restarts in any other project.
  */
 export class ThreadMoveService extends Context.Service<
   ThreadMoveService,
@@ -70,8 +81,20 @@ export class ThreadMoveService extends Context.Service<
       command: ThreadMoveCommand,
       movedBy: Effect.Effect<CardAnswerProvenance>,
     ) => Effect.Effect<ThreadMoveResult, ThreadMoveError>;
+    /**
+     * Takes a thread out of its project as it is, into this machine's chats. It keeps the
+     * folder it works in and its access; the project's goal, instructions, memory and knowledge
+     * stop with its next turn, so it must not be working.
+     */
+    readonly moveToChats: (
+      command: ThreadMoveToChatsCommand,
+    ) => Effect.Effect<{ readonly sequence: number }, ThreadMoveError>;
   }
 >()("specweave-studio/orchestration-v2/ThreadMoveService") {}
+
+/** The adopt command's own words for a thread that works, which the person can act on. */
+const refusalOf = (error: { readonly cause?: unknown }) =>
+  [THREAD_STILL_WORKING, THREAD_HELPER_STILL_WORKING].find((reason) => reason === error.cause);
 
 const make = Effect.gen(function* () {
   const threads = yield* ThreadManagement.ThreadManagementService;
@@ -79,6 +102,55 @@ const make = Effect.gen(function* () {
   const projects = yield* ProjectService.ProjectService;
   const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
+  const sql = yield* SqlClient.SqlClient;
+  const handoffGate = yield* HandoffTurnGate.HandoffTurnGate;
+
+  /** A copy another machine runs, or is taking over, changes project only there. */
+  const refuseHandedOff = (commandId: CommandId, threadId: ThreadId) =>
+    handoffGate
+      .check(threadId)
+      .pipe(
+        Effect.flatMap((message) =>
+          message === null ? Effect.void : Effect.fail(new ThreadMoveError({ commandId, message })),
+        ),
+      );
+
+  /**
+   * Active routines that post to the thread. A routine runs with its own project's rules and
+   * only into that project's threads, so it cannot follow the thread by itself.
+   */
+  const routinesPostingTo = (threadId: ThreadId) =>
+    sql<{ readonly title: string }>`
+      SELECT title FROM scheduled_tasks WHERE thread_id = ${threadId} AND enabled = 1
+      ORDER BY title ASC`.pipe(Effect.map((rows) => rows.map((row) => row.title)));
+
+  const refuseWithRoutines = (commandId: CommandId, threadId: ThreadId) =>
+    routinesPostingTo(threadId).pipe(
+      Effect.mapError(
+        (cause) =>
+          new ThreadMoveError({
+            commandId,
+            message: "This thread's routines could not be read.",
+            cause,
+          }),
+      ),
+      Effect.flatMap((titles) =>
+        titles.length === 0
+          ? Effect.void
+          : Effect.fail(
+              new ThreadMoveError({
+                commandId,
+                message: `${titles.map((title) => `"${title}"`).join(", ")} ${
+                  titles.length === 1 ? "is a routine that posts" : "are routines that post"
+                } to this thread. Turn ${
+                  titles.length === 1 ? "it" : "them"
+                } off or choose another thread for ${
+                  titles.length === 1 ? "it" : "them"
+                }, then move this one.`,
+              }),
+            ),
+      ),
+    );
 
   const move = Effect.fn("ThreadMoveService.move")(function* (
     command: ThreadMoveCommand,
@@ -164,7 +236,13 @@ const make = Effect.gen(function* () {
       );
     }
 
-    if (yield* folders.isScratch(source.projectId)) {
+    const leftProject = source.leftProject ?? null;
+    if (
+      (yield* folders.isScratch(source.projectId)) &&
+      (leftProject === null || leftProject.projectId === target.id)
+    ) {
+      yield* refuseHandedOff(command.commandId, command.threadId);
+      yield* refuseWithRoutines(command.commandId, command.threadId);
       const adopted = yield* threads
         .dispatch({
           type: "thread.project.adopt",
@@ -172,6 +250,9 @@ const make = Effect.gen(function* () {
           threadId: command.threadId,
           fromProjectId: source.projectId,
           projectId: target.id,
+          listing: command.listing ?? "project",
+          leftProject: null,
+          ...(leftProject?.pinnedFolder == null ? {} : { unpinFolder: leftProject.pinnedFolder }),
         })
         .pipe(Effect.mapError(failed(`This chat could not be moved to ${target.title}.`)));
       // From its next turn it works with the project's access, like the project's other chats.
@@ -240,6 +321,14 @@ const make = Effect.gen(function* () {
         link: fromLink,
       })
       .pipe(Effect.mapError(failed("The new thread could not be linked to this one.")));
+    yield* threads
+      .dispatch({
+        type: "thread.metadata.update",
+        commandId: step("listing"),
+        threadId: command.targetThreadId,
+        listing: command.listing ?? "project",
+      })
+      .pipe(Effect.mapError(failed("Where the new thread is listed could not be saved.")));
 
     // 2. The source refuses new turns, loses its queue and is archived (an
     //    already archived source is only marked moved).
@@ -303,7 +392,86 @@ const make = Effect.gen(function* () {
     };
   });
 
-  return ThreadMoveService.of({ move });
+  const moveToChats = Effect.fn("ThreadMoveService.moveToChats")(function* (
+    command: ThreadMoveToChatsCommand,
+  ) {
+    const refuse = (message: string) =>
+      Effect.fail(new ThreadMoveError({ commandId: command.commandId, message }));
+    const failed = (message: string) => (cause: unknown) =>
+      new ThreadMoveError({ commandId: command.commandId, message, cause });
+    const { thread } = yield* threads
+      .getThreadRecords(command.threadId, [])
+      .pipe(Effect.mapError(failed("This thread could not be read.")));
+    if (thread.deletedAt !== null) return yield* refuse("This thread was deleted.");
+    if (thread.movedTo != null) {
+      return yield* refuse(
+        thread.movedTo.kind === "handoff"
+          ? `This thread continues on ${thread.movedTo.machineLabel ?? "another machine"}. Move it there.`
+          : `This thread already moved to "${thread.movedTo.title}".`,
+      );
+    }
+    if (yield* folders.isScratch(thread.projectId)) {
+      return yield* refuse("This thread is already in Chats.");
+    }
+    const found = yield* projects
+      .getById(thread.projectId, { includeDeleted: true })
+      .pipe(Effect.mapError(failed("This thread's project could not be read.")));
+    if (Option.isNone(found)) return yield* refuse("This thread's project is not on this machine.");
+    const project = found.value;
+    if (isPersonalAssistantProject(project)) {
+      return yield* refuse("Persi's topics stay private, so they cannot move to Chats.");
+    }
+    if (isProjectCoordinatorThreadId(command.threadId, project)) {
+      return yield* refuse("A project's coordinator stays with its project.");
+    }
+    // A coordinator's worker is a conversation of its own; any other helper is part of its parent.
+    const parentThreadId = thread.lineage.parentThreadId;
+    if (
+      isProviderNativeSubagentThread(thread) ||
+      thread.purpose === "advisor" ||
+      (thread.lineage.relationshipToParent === "subagent" &&
+        (parentThreadId === null || !isProjectCoordinatorThreadId(parentThreadId, project)))
+    ) {
+      return yield* refuse("This is a helper of another thread. Move that thread instead.");
+    }
+    yield* refuseHandedOff(command.commandId, command.threadId);
+    yield* refuseWithRoutines(command.commandId, command.threadId);
+
+    // It goes on in the folder it works in now, never in the folder all chats share.
+    let pinnedFolder: string | null = null;
+    if (thread.worktreePath === null) {
+      const folder = yield* runFolderOf(project);
+      if (folder.cwd === null || folder.missingProjectFolder !== undefined) {
+        return yield* refuse(
+          `${project.title}'s folder is not available now, and this thread works in it. Bring the folder back, then move the thread.`,
+        );
+      }
+      pinnedFolder = folder.cwd;
+    }
+    const { projectId: chats } = yield* folders.ensureScratchProject.pipe(
+      Effect.mapError(failed("This machine does not offer chats without a project.")),
+    );
+    const adopted = yield* threads
+      .dispatch({
+        type: "thread.project.adopt",
+        commandId: CommandId.make(`${command.commandId}:adopt`),
+        threadId: command.threadId,
+        fromProjectId: thread.projectId,
+        projectId: chats,
+        listing: "chats",
+        leftProject: { projectId: thread.projectId, pinnedFolder },
+        ...(pinnedFolder === null ? {} : { pinFolder: pinnedFolder }),
+        requireIdle: true,
+      })
+      .pipe(
+        Effect.mapError((error) =>
+          failed(refusalOf(error) ?? "This thread could not be moved to Chats.")(error),
+        ),
+      );
+    return { sequence: adopted.sequence };
+  });
+
+  return ThreadMoveService.of({ move, moveToChats });
 });
 
 export const layer = Layer.effect(ThreadMoveService, make);

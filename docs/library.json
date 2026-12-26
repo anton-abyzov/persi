@@ -621,10 +621,10 @@
     },
     {
       "id": "move-thread-to-project",
-      "name": "Move a chat to a project",
-      "benefit": "Put a loose chat into a project on the same machine once it turns into real work.",
+      "name": "Move a thread between Chats and a project",
+      "benefit": "Put a loose chat into a project once it turns into real work, or take a thread out of its project again.",
       "area": "projects-and-threads",
-      "where": "Chat menu > Move to project…; thread menu > Move to another project…; Toggle thread details panel > Chat folder > Turn into project",
+      "where": "Chat menu > Move to project…; thread menu > Move to another project… or Move to Chats…; Toggle thread details panel > Chat folder > Turn into project",
       "platforms": ["mac", "windows", "linux", "web"]
     },
     {

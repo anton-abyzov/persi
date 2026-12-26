@@ -118,6 +118,8 @@ export function makeSubagentChildThread(input: {
     pinOrderKey: null,
     activeOrderKey: null,
     autoSettleDisabledAt: null,
+    // Where the parent is listed is about the parent; a child follows it.
+    listing: null,
     // The child picks its own model, so no preswitch origin carries over.
     limitPreswitchFrom: null,
     lastVisitedAt: null,

@@ -484,6 +484,25 @@ export const OrchestrationV2ReviewOf = Schema.Struct({
 });
 export type OrchestrationV2ReviewOf = typeof OrchestrationV2ReviewOf.Type;
 
+/**
+ * Where the person wants a thread listed, apart from who started it. `project`: only with its
+ * project. `chats`: under Chats, and with its project when it has one. Absent or null follows
+ * who started it: a person's thread is a chat, an agent's is its project's.
+ */
+export const ThreadListing = Schema.Literals(["project", "chats"]);
+export type ThreadListing = typeof ThreadListing.Type;
+
+/**
+ * The project a chat left when it moved to Chats as it was. It returns in place only there, since
+ * its session and files are that project's. `pinnedFolder` is the project folder the move pinned
+ * as the thread's own path; null when the thread already had one.
+ */
+export const ThreadLeftProject = Schema.Struct({
+  projectId: ProjectId,
+  pinnedFolder: Schema.NullOr(TrimmedNonEmptyString),
+});
+export type ThreadLeftProject = typeof ThreadLeftProject.Type;
+
 export const OrchestrationV2AppThread = Schema.Struct({
   ...OrchestrationV2CreationFields,
   id: ThreadId,
@@ -613,6 +632,10 @@ export const OrchestrationV2AppThread = Schema.Struct({
   movedTo: Schema.optional(Schema.NullOr(OrchestrationV2ThreadProjectMoveLink)),
   /** The thread this one replaced when it was moved here from another project. */
   movedFrom: Schema.optional(Schema.NullOr(OrchestrationV2ThreadProjectMoveLink)),
+  /** Where the person wants it listed; omitted when they made no choice and by older servers. */
+  listing: Schema.optional(Schema.NullOr(ThreadListing)),
+  /** Set while it is a chat that came out of a project; omitted otherwise. */
+  leftProject: Schema.optional(Schema.NullOr(ThreadLeftProject)),
   /**
    * Owner and execution machines once the thread has moved or arrived through
    * handoff mode. Absent: it lives and runs on the machine that stores it.
@@ -2656,6 +2679,10 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   /** Omitted by servers that predate moving threads between projects. */
   movedTo: Schema.optional(Schema.NullOr(OrchestrationV2ThreadProjectMoveLink)),
   movedFrom: Schema.optional(Schema.NullOr(OrchestrationV2ThreadProjectMoveLink)),
+  /** Where the person wants it listed; omitted when they made no choice and by older servers. */
+  listing: Schema.optional(Schema.NullOr(ThreadListing)),
+  /** Set while it is a chat that came out of a project; omitted otherwise. */
+  leftProject: Schema.optional(Schema.NullOr(ThreadLeftProject)),
   /**
    * ownerMachineId, executionMachineId, executionState and friends. Omitted
    * when the serving machine owns and runs the thread, and by older servers;
@@ -3551,6 +3578,8 @@ export const OrchestrationV2Command = Schema.Union([
      * before this field ignores it.
      */
     dismissReportBlocker: Schema.optional(Schema.Literal(true)),
+    /** Where to list the thread; null returns it to the default. Older servers ignore it. */
+    listing: Schema.optional(Schema.NullOr(ThreadListing)),
   }),
   Schema.Struct({
     type: Schema.Literal("thread.pull-request.link"),
@@ -3843,6 +3872,17 @@ export const OrchestrationV2Command = Schema.Union([
         text: TrimmedNonEmptyString,
       }),
     ),
+    /** Where the moved thread is listed; without it, only with its new project. */
+    listing: Schema.optional(ThreadListing),
+  }),
+  /**
+   * Take a thread out of its project as it is, into this machine's "No project" chats: same
+   * thread, conversation, folder, runs and queue. Refused while it works.
+   */
+  Schema.Struct({
+    type: Schema.Literal("thread.move-to-chats"),
+    commandId: CommandId,
+    threadId: ThreadId,
   }),
   Schema.Struct({
     type: Schema.Literal("thread.merge_back"),
@@ -4033,9 +4073,11 @@ const OrchestrationV2InternalCommand = Schema.Union([
     execution: ThreadExecutionRecord,
   }),
   /**
-   * Gives a thread outside every project (the Scratch project) to a project as
-   * it is: conversation, folder, runs and queue stay. Already there is a no-op.
-   * Refused when the thread is no longer in `fromProjectId` (a concurrent move won).
+   * Changes a thread's project as it is: conversation, folder, runs and queue stay, and its
+   * subagents and delegated tasks go with it. Used between a project and the Scratch project
+   * ("No project"). Already there is a no-op. Refused when the thread is no longer in
+   * `fromProjectId` (a concurrent move won), or with `requireIdle` while it or one of those
+   * threads works.
    */
   Schema.Struct({
     type: Schema.Literal("thread.project.adopt"),
@@ -4043,6 +4085,13 @@ const OrchestrationV2InternalCommand = Schema.Union([
     threadId: ThreadId,
     fromProjectId: ProjectId,
     projectId: ProjectId,
+    listing: Schema.optional(Schema.NullOr(ThreadListing)),
+    leftProject: Schema.optional(Schema.NullOr(ThreadLeftProject)),
+    /** The folder a thread without one of its own keeps working in. */
+    pinFolder: Schema.optional(TrimmedNonEmptyString),
+    /** Threads whose own path is this folder run in their project's folder again. */
+    unpinFolder: Schema.optional(TrimmedNonEmptyString),
+    requireIdle: Schema.optional(Schema.Literal(true)),
   }),
   /**
    * Stop for one thread, whatever it is doing: interrupts its running turn, holds its queue,

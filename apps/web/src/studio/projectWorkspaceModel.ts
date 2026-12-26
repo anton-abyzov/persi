@@ -19,7 +19,7 @@ import type { EnvironmentThreadShell } from "@specweave-studio/client-runtime/st
 import { threadRuntimeIsActive } from "@specweave-studio/client-runtime/state/shell";
 import type { ProjectId, ThreadId } from "@specweave-studio/contracts";
 import { identityMismatchShown, machineReachWords, reachFromPhase } from "../lib/machineStatus";
-import { isAgentOwnedProjectThread } from "./projectPaneThreads";
+import { isProjectListedThread } from "./projectPaneThreads";
 import { isProjectCoordinatorThread } from "./projectCoordinatorThreads";
 import { isNestedSubagentThread } from "./threadSubagents";
 import { linkPlainThreadMentions } from "./plainThreadMentions";
@@ -146,7 +146,7 @@ export function projectThreads(
         t.environmentId === environmentId &&
         t.projectId === projectId &&
         t.deletedAt === null &&
-        isAgentOwnedProjectThread(t, coordinatorId, (id) => byId.get(id)) &&
+        isProjectListedThread(t, coordinatorId, (id) => byId.get(id)) &&
         // A worker's subagents show inside the worker, not as threads of their own.
         !isNestedSubagentThread(t, coordinators) &&
         // The coordinator is the main conversation, and a previous one is history:

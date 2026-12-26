@@ -161,6 +161,20 @@ function titleOf(project: MoveTargetProject): string {
 }
 
 /**
+ * Whether the thread moves as it is instead of starting over: a chat that never belonged to a
+ * project, or one that goes back to the project it came out of.
+ */
+export function threadMoveKeepsThread(
+  thread: Pick<EnvironmentThreadShell, "leftProject">,
+  sourceIsChats: boolean,
+  targetProjectId: ProjectId | null,
+): boolean {
+  if (!sourceIsChats) return false;
+  const left = thread.leftProject ?? null;
+  return left === null || targetProjectId === null || left.projectId === targetProjectId;
+}
+
+/**
  * Whether the new thread should start working right away. Work that was still
  * running is restarted; a thread the user had stopped or that had finished waits
  * for them, so cancelled work never resumes on its own.

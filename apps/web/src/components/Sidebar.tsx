@@ -13,6 +13,9 @@ import {
 import { discardComposerDraft } from "../lib/discardComposerDraft";
 import { requestCustomSnooze } from "./CustomSnoozeDialog";
 import { requestPersonalContinuation } from "./chat/PersonalContinuationDialog";
+import { requestMoveToChats } from "./MoveToChatsDialog";
+import { readThreadPlacement } from "./threadPlacement";
+import { otherListing } from "./threadPlacement.logic";
 import { requestThreadMove } from "./ThreadMoveDialog";
 import {
   readHandoffModeSnapshot,
@@ -4833,6 +4836,7 @@ export default function Sidebar() {
           serverConfigs.get(thread.environmentId)?.environment.capabilities.threadProjectMove ===
           true;
         const threadShell = readThreadShell(threadRef);
+        const placement = readThreadPlacement(threadRef);
         const handoffSnapshot = readHandoffModeSnapshot(threadRef.environmentId);
         const isRegeneratingTitle = thread.titleRegeneration != null;
         const isSettled = settledThreadKeysRef.current.has(threadKey);
@@ -4893,6 +4897,7 @@ export default function Sidebar() {
                       threadShell,
                       projectByKey.get(`${thread.environmentId}:${thread.projectId}`),
                     ),
+              placement,
               // A personal assistant's threads stay on their machine: no handoff items.
               handoff: isPersonalAssistantProject(
                 projectByKey.get(`${thread.environmentId}:${thread.projectId}`),
@@ -5085,6 +5090,28 @@ export default function Sidebar() {
           case "move-to-project":
             await requestThreadMove(threadRef);
             return;
+          case "move-to-chats":
+            await requestMoveToChats(threadRef);
+            return;
+          case "show-in-chats":
+          case "show-only-in-project": {
+            if (placement === null) return;
+            const result = await updateThreadMetadata({
+              environmentId: threadRef.environmentId,
+              input: { threadId: threadRef.threadId, listing: otherListing(placement) },
+            });
+            if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+              const error = squashAtomCommandFailure(result);
+              toastManager.add(
+                stackedThreadToast({
+                  type: "error",
+                  title: "Couldn't change where this thread is listed",
+                  description: error instanceof Error ? error.message : "An error occurred.",
+                }),
+              );
+            }
+            return;
+          }
           case "archive": {
             if (confirmThreadArchive) {
               const confirmed = await settlePromise(() =>

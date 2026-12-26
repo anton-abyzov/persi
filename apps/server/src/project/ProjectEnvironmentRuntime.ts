@@ -190,7 +190,13 @@ export const makeEnvironmentRuntime = Effect.gen(function* () {
         : Effect.succeed(granted);
     const resolveFolders = (input: Binding) =>
       Effect.gen(function* () {
-        const found = yield* read(input.appThread.projectId);
+        // A chat that left a project goes on in the folders it worked in, so it keeps that
+        // project's. Its own project is the folder that holds every chat, which no chat gets.
+        const left = input.appThread.leftProject ?? null;
+        const found = yield* read(left?.projectId ?? input.appThread.projectId);
+        // Its old project is gone: only the thread's own folder is left to work in.
+        if (left !== null && (Option.isNone(found) || found.value.deletedAt !== null))
+          return undefined;
         if (Option.isNone(found))
           return yield* new ProjectEnvironmentError({
             projectId: input.appThread.projectId,
