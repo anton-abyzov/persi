@@ -232,12 +232,10 @@ function isDirectExecution(): boolean {
   const entry = process.argv[1];
   if (typeof entry !== "string" || entry.length === 0) return false;
   const self = NodeURL.fileURLToPath(import.meta.url);
-  const normalize = (filePath: string) =>
-    process.platform === "win32" ? filePath.toLowerCase() : filePath;
   try {
-    return normalize(NodeFS.realpathSync(entry)) === normalize(NodeFS.realpathSync(self));
+    return NodeFS.realpathSync(entry) === NodeFS.realpathSync(self);
   } catch {
-    return normalize(NodePath.resolve(entry)) === normalize(NodePath.resolve(self));
+    return NodePath.resolve(entry) === NodePath.resolve(self);
   }
 }
 

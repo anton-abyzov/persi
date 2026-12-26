@@ -117,7 +117,10 @@ describe("withTransformCache", () => {
   it("still calls the plugin's own buildEnd, in either form", () => {
     const calls: Array<unknown> = [];
     const asFunction = withTransformCache(
-      { transform: () => undefined, buildEnd: (error?: unknown) => calls.push(["function", error]) },
+      {
+        transform: () => undefined,
+        buildEnd: (error?: unknown) => calls.push(["function", error]),
+      },
       { directory, salt: "s" },
     );
     const asObject = withTransformCache(
@@ -200,21 +203,36 @@ describe("webTransformCacheSalt", () => {
       ),
     );
     expect(webTransformCacheSalt(opts)).not.toBe(before);
-
-    // Restore package.json; changing vite.config.ts alters the salt.
     NodeFS.writeFileSync(NodePath.join(webDir, "package.json"), JSON.stringify(basePkg, null, 2));
     expect(webTransformCacheSalt(opts)).toBe(before);
-    NodeFS.writeFileSync(
-      NodePath.join(webDir, "vite.config.ts"),
-      "export default { base: '/' };\n",
-    );
-    expect(webTransformCacheSalt(opts)).not.toBe(before);
 
-    // Restore vite.config.ts; changing pnpm-lock.yaml or Node version alters the salt.
-    NodeFS.writeFileSync(NodePath.join(webDir, "vite.config.ts"), "export default {};\n");
-    expect(webTransformCacheSalt({ ...opts, nodeVersion: "v22.24.0" })).not.toBe(before);
-    NodeFS.writeFileSync(lockfile, "lockfileVersion: '9.1'\n");
-    expect(webTransformCacheSalt(opts)).not.toBe(before);
+    // Every other hashed file alters the salt when its content changes.
+    const hashedFiles = [
+      lockfile,
+      NodePath.join(webDir, "vite.config.ts"),
+      NodePath.join(webDir, "vite/compiledComponents.ts"),
+      NodePath.join(webDir, "vite/scopeFreeCallbacks.ts"),
+      NodePath.join(webDir, "vite/transformCache.ts"),
+    ];
+    for (const filePath of hashedFiles) {
+      const original = NodeFS.readFileSync(filePath, "utf8");
+      NodeFS.writeFileSync(filePath, `${original}\n// changed\n`);
+      expect(webTransformCacheSalt(opts)).not.toBe(before);
+      NodeFS.writeFileSync(filePath, original);
+      expect(webTransformCacheSalt(opts)).toBe(before);
+    }
+
+    // Every runtime/build option alters the salt.
+    const optionMutations = [
+      { nodeVersion: "v22.24.0" },
+      { command: "serve" },
+      { mode: "development" },
+      { nodeEnv: "development" },
+      { babelEnv: "test" },
+    ];
+    for (const override of optionMutations) {
+      expect(webTransformCacheSalt({ ...opts, ...override })).not.toBe(before);
+    }
   });
 
   it("matches across different checkout paths with identical contents", () => {
