@@ -208,16 +208,18 @@ describe("useShelteredSnow", () => {
     vi.unstubAllGlobals();
   });
 
-  it("re-pins after mutation and scroll in one turn, then catches a stylesheet move", async () => {
+  it("re-pins when mutation delivers before scroll, then catches a stylesheet move", async () => {
     const layer = container.querySelector<HTMLDivElement>("[data-winter-snow]")!;
     expect(layer.style.clipPath).toBe(`path(evenodd, "${page}M10 350H110V430H10Z")`);
     const initialPins = pins.filter((pin) => !pin.disconnected);
     expect(initialPins).toHaveLength(1);
     expect(initialPins[0]!.rootMargin).toBe("-350px -1170px -470px -10px");
 
-    // In one turn: mutate unrelated text under body and scroll the composer's ancestor pane.
+    // Browser order: task mutates text and changes scrollTop, microtask delivers MutationObserver,
+    // then rendering dispatches scroll before animation frames run.
     noteEl.textContent = "tick";
     box = { left: 10, top: 200, right: 110, bottom: 280 };
+    await flushMicrotasks();
     pane.dispatchEvent(new Event("scroll"));
     expect(layer.style.clipPath).toBe(`path(evenodd, "${page}M10 200H110V280H10Z")`);
     await settle();
@@ -228,6 +230,29 @@ describe("useShelteredSnow", () => {
     expect(activePins[0]!.rootMargin).toBe("-200px -1170px -620px -10px");
 
     // A later stylesheet-only move leaves the updated pin and cuts the new position.
+    box = { left: 10, top: 110, right: 110, bottom: 190 };
+    activePins[0]!.callback([], {} as IntersectionObserver);
+    expect(layer.style.clipPath).toBe(`path(evenodd, "${page}M10 110H110V190H10Z")`);
+  });
+
+  it("re-pins when an earlier unrelated mutation precedes scroll in the same frame", async () => {
+    const layer = container.querySelector<HTMLDivElement>("[data-winter-snow]")!;
+    const initialPins = pins.filter((pin) => !pin.disconnected);
+    expect(initialPins).toHaveLength(1);
+
+    // Mutation delivers before the box moves; scroll then moves the box before any frame runs.
+    noteEl.textContent = "tick";
+    await flushMicrotasks();
+    box = { left: 10, top: 200, right: 110, bottom: 280 };
+    pane.dispatchEvent(new Event("scroll"));
+    expect(layer.style.clipPath).toBe(`path(evenodd, "${page}M10 200H110V280H10Z")`);
+    await settle();
+
+    expect(initialPins[0]!.disconnected).toBe(true);
+    const activePins = pins.filter((pin) => !pin.disconnected);
+    expect(activePins).toHaveLength(1);
+    expect(activePins[0]!.rootMargin).toBe("-200px -1170px -620px -10px");
+
     box = { left: 10, top: 110, right: 110, bottom: 190 };
     activePins[0]!.callback([], {} as IntersectionObserver);
     expect(layer.style.clipPath).toBe(`path(evenodd, "${page}M10 110H110V190H10Z")`);
