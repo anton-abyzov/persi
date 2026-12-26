@@ -1599,7 +1599,7 @@
       "name": "Usage in a project",
       "benefit": "Shows what one project used, by agent, model and thread.",
       "area": "models-limits-and-usage",
-      "where": "Project settings > Usage, or the project's More menu > Usage",
+      "where": "Project settings > Usage; or the project's More menu > Usage",
       "platforms": ["mac", "windows", "linux", "web"],
       "guide": "usage"
     },

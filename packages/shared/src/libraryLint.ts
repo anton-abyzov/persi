@@ -70,7 +70,7 @@ function unknownNames(text: string, labels: ReadonlySet<string>, cut = 0): strin
   const name = asLabel(text).replace(LEADING_PROSE, "");
   if (!/[A-Z]/.test(name) || NOT_A_NAME.test(name)) return [];
   if (labels.has(name) || labels.has(name.replace(KIND, ""))) return [];
-  if (cut === CUTS.length) return /^[A-Z]/.test(name) ? [name] : [];
+  if (cut === CUTS.length) return /^[A-Z]/.test(name) ? [name.replace(KIND, "")] : [];
   return name.split(CUTS[cut]!).flatMap((part) => unknownNames(part, labels, cut + 1));
 }
 
