@@ -21,6 +21,8 @@ Use web or the desktop app.
 8. Press **Run** on its row to try it now. A webhook routine has no **Run**: send a test request to its
    URL.
 
+![The routine Morning check in the list: weekdays at 07:00, the next run, a switch and a Run button](../images/routines/list.webp)
+
 You can also ask an agent in a thread: "Every weekday at 9:00, check for failed CI runs and tell me
 what broke."
 
@@ -120,6 +122,8 @@ later runs continue it, so the agent can see what it found last time. Press **Th
 project's **Routines** tab, or **Its own thread** in Settings, to open it. If you delete or archive
 that thread, the next run starts a new one. A routine that an agent sets for its own thread can
 continue that thread instead.
+
+![A run of the routine Morning check: what is new since the last commit, and that all 12 tests pass](../images/routines/result.webp)
 
 The list shows the state and the next run. **Last run failed** comes with the reason. Persi does not
 start a run while the previous one is still working. If you pressed Stop in the thread, resume it

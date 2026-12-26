@@ -12,6 +12,8 @@ described at the end of this page.
 The quickest way is to ask in a thread: "Make a sheet with our monthly costs, a total row and a bar
 chart." The agent saves it in the project and puts a link in its reply. Click the link to open it.
 
+![A sheet an agent made: units and revenue for eight products, with a total row](../images/sheets/open.webp)
+
 To start one yourself:
 
 1. Open the project and go to its **Artifacts** tab.
@@ -99,6 +101,8 @@ Draw a flow or a system with your agent on an Excalidraw board.
 1. Press `Cmd+Option+W` on a Mac or `Ctrl+Alt+W` on Windows and Linux.
 2. Choose **New whiteboard**, or pick one of the project's boards.
 3. Draw, or ask an agent in the project to draw for you.
+
+![A whiteboard an agent drew: how a shop works out an order total, with an example below](../images/sheets/whiteboard.webp)
 
 The buttons at the top save the board as **PNG**, **SVG** or **.excalidraw**. Boards also open
 [from Finder, Explorer or a file manager](./opening-files-and-links.md#whiteboards-from-finder-explorer-or-a-file-manager).

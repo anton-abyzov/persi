@@ -25,6 +25,8 @@ Pick one and click a text to change it. **New slide** adds the next slide.
 
 You can also start in any thread of the project: ask for a slide deck, and the agent makes one.
 
+![The slide editor with five slides on the left, one slide in the middle and its speaker notes below](../images/slides/edit.webp)
+
 ## Change a slide
 
 - **Move a slide** by dragging it in the list on the left.
@@ -43,6 +45,8 @@ choose **Take theirs** or **Keep mine**.
 
 Press **Present** at the top of the editor. For your notes, press **Presenter view** instead. It
 shows the current slide, the next one, your notes and a timer.
+
+![A slide shown full screen while presenting](../images/slides/present.webp)
 
 | Key               | What it does             |
 | ----------------- | ------------------------ |

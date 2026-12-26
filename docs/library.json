@@ -543,7 +543,11 @@
       "where": "Sidebar > Projects > a project; its main conversation is the coordinator",
       "platforms": ["mac", "windows", "linux", "web", "ios", "android"],
       "lead": true,
-      "guide": "using-the-app"
+      "guide": "using-the-app",
+      "image": {
+        "src": "coordinator/ask-and-team.webp",
+        "alt": "A request for two things, and the two threads the coordinator started for them"
+      }
     },
     {
       "id": "worker-threads",
@@ -599,7 +603,11 @@
       "where": "Project > Threads tab; Sidebar > Chats > filter button > Group by > Status; on a phone, a project's Threads",
       "platforms": ["mac", "windows", "linux", "web", "ios", "android"],
       "lead": true,
-      "guide": "thread-sidebar#what-each-group-means"
+      "guide": "thread-sidebar#what-each-group-means",
+      "image": {
+        "src": "coordinator/team.webp",
+        "alt": "The Threads tab with three threads under Needs you and one under Finished, not resolved"
+      }
     },
     {
       "id": "next-needs-you",
@@ -1222,7 +1230,11 @@
       "where": "Card above the message box when access is not Full access. On the phone and watch: approval card in the chat",
       "platforms": ["mac", "windows", "linux", "web", "ios", "android", "watch"],
       "lead": true,
-      "guide": "permission-modes"
+      "guide": "permission-modes",
+      "image": {
+        "src": "approvals/request.webp",
+        "alt": "An approval request with the exact command and the buttons Approve and Decline"
+      }
     },
     {
       "id": "permission-modes",
@@ -1295,7 +1307,11 @@
       "where": "Settings > Models > Tracks",
       "platforms": ["mac", "windows", "linux", "web"],
       "lead": true,
-      "guide": "usage"
+      "guide": "usage",
+      "image": {
+        "src": "limits/order.webp",
+        "alt": "The Daily track: four models in order"
+      }
     },
     {
       "id": "project-models",
@@ -1451,7 +1467,11 @@
       "where": "Settings > Models > Tracks > When a limit hits > When a provider runs out",
       "platforms": ["mac", "windows", "linux", "web"],
       "lead": true,
-      "guide": "usage"
+      "guide": "usage",
+      "image": {
+        "src": "limits/rules.webp",
+        "alt": "The rules for a provider that runs out: switch automatically, at 1% left"
+      }
     },
     {
       "id": "usage-limit-banner",
@@ -1745,7 +1765,11 @@
       "where": "Thread menu > Adversarial review, or Command palette > Adversarial review",
       "platforms": ["mac", "windows", "linux", "web"],
       "lead": true,
-      "guide": "reviews#have-another-model-check-the-work"
+      "guide": "reviews#have-another-model-check-the-work",
+      "image": {
+        "src": "reviews/finding.webp",
+        "alt": "A review finding that names the file and line of a rounding error"
+      }
     },
     {
       "id": "auto-review-increments",
@@ -1776,7 +1800,11 @@
       "where": "Project > Overview > Routines; Settings > Projects > Routines > New routine; or ask in chat",
       "platforms": ["mac", "windows", "linux", "web"],
       "lead": true,
-      "guide": "routines"
+      "guide": "routines",
+      "image": {
+        "src": "routines/result.webp",
+        "alt": "A morning routine reports what is new and that all tests pass"
+      }
     },
     {
       "id": "routine-templates",
@@ -2482,7 +2510,11 @@
       "where": "Right panel > + > Browser, or Cmd/Ctrl+Shift+J",
       "platforms": ["mac", "windows", "linux", "web"],
       "lead": true,
-      "guide": "browser"
+      "guide": "browser",
+      "image": {
+        "src": "browser/open-page.webp",
+        "alt": "A thread and the shop page it works on, side by side"
+      }
     },
     {
       "id": "browser-take-over",
@@ -2501,7 +2533,11 @@
       "where": "Runs in a thread; Settings > Integrations > Agent access > Agent browser access",
       "platforms": ["mac", "windows", "linux", "web"],
       "lead": true,
-      "guide": "browser#let-an-agent-test-the-page"
+      "guide": "browser#let-an-agent-test-the-page",
+      "image": {
+        "src": "browser/agent-test.webp",
+        "alt": "An agent tested a shop page and reports one problem with a screenshot"
+      }
     },
     {
       "id": "annotate-page",
@@ -2849,7 +2885,11 @@
       "where": "Project > Artifacts tab > New (+) > Sheet, or open a sheet or .xlsx file. A .csv opens as a read-only table; use Import beside New (+) to turn it into a sheet",
       "platforms": ["mac", "windows", "linux", "web"],
       "lead": true,
-      "guide": "sheets"
+      "guide": "sheets",
+      "image": {
+        "src": "sheets/open.webp",
+        "alt": "A sheet an agent made: units and revenue for eight products"
+      }
     },
     {
       "id": "excel-files",
@@ -2896,7 +2936,11 @@
       "where": "Cmd+Option+W (Ctrl+Alt+W on Windows and Linux), command palette > Whiteboards…, or Project > Artifacts tab > New (+) > Whiteboard. On the phone: tap a board link in a chat",
       "platforms": ["mac", "windows", "linux", "web", "ios", "android"],
       "lead": true,
-      "guide": "sheets#whiteboards"
+      "guide": "sheets#whiteboards",
+      "image": {
+        "src": "sheets/whiteboard.webp",
+        "alt": "A whiteboard an agent drew: how an order total is worked out"
+      }
     },
     {
       "id": "open-boards-from-system",
@@ -2970,7 +3014,11 @@
       "where": "Project > Artifacts tab > New (+) > Slides, or Design gallery > Slides; then Presenter view in the editor",
       "platforms": ["mac", "windows", "linux", "web"],
       "lead": true,
-      "guide": "slides"
+      "guide": "slides",
+      "image": {
+        "src": "slides/edit.webp",
+        "alt": "The slide editor with five slides and speaker notes"
+      }
     },
     {
       "id": "import-powerpoint",
