@@ -1539,7 +1539,7 @@ final class LiveInput {
       }
     }
     // The whole path to the window: the control that handles the click, and no secure field.
-    let chain = LiveElements.hitChain(hit, target: under?.element, listed: LiveElements.judged(observation.elements, at: point),
+    let chain = LiveElements.hitChain(hit, target: under?.element, listed: LiveElements.judged(observation.elements, x: x, y: y),
                                       AgentAX(budget: 0.5 * patience))
     if let reason = AgentRules.pointerHit(chain, click: isClick, scroll: isScroll, listed: under != nil,
                                           targetName: under?.name ?? "", bare: bare) {
@@ -1656,6 +1656,8 @@ final class LiveInput {
         return LiveElements.matches(latest, role: element.role, name: element.name,
                                     frame: element.frame, pid: element.pid)
       }
+      let pixel = LiveElements.judgedCentre(element.pixels, width: observation.map.frameWidth,
+                                            height: observation.map.frameHeight)
       let clickCheck = { () -> (String, String?)? in
         if let reason = pointHold() { return ("refused", reason) }
         // AXPress goes to the element itself, so Persi's own bar above it is no obstacle.
@@ -1665,7 +1667,7 @@ final class LiveInput {
         if AgentRules.systemMessage(AgentAX.pid(now)) { return ("stale_target", "system_message") }
         guard self.permitsHit(AgentAX.pid(now)) else { return ("refused", "other_app") }
         let chain = LiveElements.hitChain(now, target: element.element,
-                                          listed: pressing ? LiveElements.judged(observation.elements, at: centre) : [], check)
+                                          listed: pressing ? LiveElements.judged(observation.elements, x: pixel.x, y: pixel.y) : [], check)
         if let reason = AgentRules.elementClickPath(chain, targetName: element.name, directPress: delivery == .axPress) {
           if reason == "stale_target" {
             return (reason, chain?.contains(where: \.isTarget) == true ? "target_renamed" : "target_not_hit")
@@ -1955,8 +1957,9 @@ final class LiveInput {
   static func settledHit(at point: CGPoint, target: AXUIElement? = nil, below: Bool = false,
                          live: () -> Bool = { true }) -> AXUIElement? {
     let ax = AgentAX(budget: 0.8)
+    let at = { (point: CGPoint, ax: AgentAX) in below ? hit(at: point, ax) : LiveElements.hit(at: point, ax) }
     let found = LiveElements.settledHit(
-      target: target != nil, ask: { below ? hit(at: point, ax) : LiveElements.hit(at: point, ax) },
+      target: target != nil, ask: { at(point, ax) },
       reaches: { now in target.map { LiveElements.covers(now, target: $0, ax, click: true) } ?? false },
       blank: { now in target.map { LiveElements.isBlank(now, over: $0, ax) } ?? false },
       wait: { pause in
@@ -1964,7 +1967,18 @@ final class LiveInput {
         usleep(pause)
         return live()
       })
-    return found.blank ? target : found.hit
+    guard !found.blank, let target, let old = found.hit, live() else { return found.blank ? target : found.hit }
+    let again = AgentAX(budget: 0.8)
+    guard !LiveElements.covers(old, target: target, again, click: true), LiveElements.maybeOld(old, for: target, again),
+          let box = again.frame(target) else { return old }
+    return LiveElements.freshHit(
+      spots: LiveElements.spots(in: box, awayFrom: point).map { spot in { at(spot, again) } },
+      ask: { at(point, again) }, reaches: { LiveElements.covers($0, target: target, again, click: true) },
+      wait: { pause in
+        guard live() else { return false }
+        usleep(pause)
+        return live()
+      }) ?? old
   }
 
   static func hitReading(at point: CGPoint, _ ax: AgentAX, share: AgentShare? = nil) -> HitReading? {

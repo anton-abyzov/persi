@@ -692,7 +692,13 @@ export class CodexPlanClient {
    * The last complete limit reading, with the updates since merged in, when it was read, and
    * whether a window was full then: only such a reading says what a full window still allows.
    */
-  private reading: { value: Rec; readonly atMs: number; readonly full: boolean } | null = null;
+  private reading: {
+    value: Rec;
+    readonly atMs: number;
+    readonly full: readonly FullWindow[];
+  } | null = null;
+  /** A window filled up that no complete reading has shown full: the limit is unknown until one. */
+  private unread = false;
   /** The fullest window's used percent from the last reading. Null: not known. */
   private usage: number | null = null;
   private readonly now: () => number;
@@ -769,6 +775,7 @@ export class CodexPlanClient {
   private forgetLimit(): void {
     if (this.limit?.reached !== true) this.limit = null;
     this.reading = null;
+    this.unread = false;
   }
 
   /** The last plan limit seen; a recheck reads it again. */
@@ -1217,7 +1224,7 @@ export class CodexPlanClient {
     const info = await this.modelReady(model, signal);
     if (signal.aborted) throw new CodexRefused("provider_unavailable");
     // A warm-up is a plan turn too: never on a spent plan, so never on bought credits.
-    await this.admitLimit(signal, model === lane.chosen ? null : model);
+    await this.admitLimit(signal, model, model === lane.chosen ? null : model);
     if (signal.aborted) throw new CodexRefused("provider_unavailable");
     const thread = await this.startThread(model, lane.system, info.effort, signal, lane.open);
     if (thread === null) throw new CodexRefused("provider_unavailable");
@@ -1285,7 +1292,9 @@ export class CodexPlanClient {
     const onAbort = () => fail("provider_unavailable");
     signal.addEventListener("abort", onAbort, { once: true });
     try {
+      if (this.limit === null) await this.readLimit(signal);
       if (signal.aborted) throw new CodexRefused("provider_unavailable");
+      this.checkSend(model, null);
       lane.warmups += 1;
       this.stats.warmupsStarted += 1;
       const started = await this.request(
@@ -1405,15 +1414,17 @@ export class CodexPlanClient {
     const limit = limitOf(read);
     const used = fullestWindow(read)?.usedPercent ?? null;
     this.reading =
-      limit === null ? null : { value: read, atMs: this.now(), full: (used ?? 0) >= 100 };
+      limit === null ? null : { value: read, atMs: this.now(), full: fullWindows(read) };
+    this.unread = false;
     this.limit = this.held(limit, used);
     return true;
   }
 
   /**
    * A limit update is sparse: what it leaves out keeps the last complete reading's value and is
-   * never permission by itself. When it fills a window and only an older reading, or one from
-   * before the window was full, would still allow use, the limit becomes unknown, so the next step reads it again before it sends anything.
+   * never permission by itself. When a window is full and only an older reading, or one from before
+   * that very window was full, would still allow use, the limit is unknown until the next complete
+   * reading, whatever other updates say. The next step takes that reading before it sends anything.
    */
   private limitUpdated(params: Rec): void {
     const { reading } = this;
@@ -1422,13 +1433,13 @@ export class CodexPlanClient {
     if (update === null) return;
     const value = reading?.value ?? params;
     const limit = limitOf(value) ?? update;
-    if (
-      reading !== null &&
-      update.reached &&
-      !limit.reached &&
-      (!reading.full || this.now() - reading.atMs > LIMIT_READING_FRESH_MS)
-    )
-      this.limit = this.held(null);
+    if (reading !== null && !limit.reached) {
+      const full = fullWindows(value);
+      const old = this.now() - reading.atMs > LIMIT_READING_FRESH_MS;
+      if (full.some((window) => old || !reading.full.some((known) => sameWindow(known, window))))
+        this.unread = true;
+    }
+    if (this.unread && !limit.reached) this.limit = this.held(null);
     else this.limit = this.held(limit, fullestWindow(value)?.usedPercent ?? null);
   }
 
@@ -1436,7 +1447,7 @@ export class CodexPlanClient {
   private retryAnswered(): void {
     if (this.refusal?.retrying !== true) return;
     this.refusal = null;
-    this.limit = this.reading === null ? null : limitOf(this.reading.value);
+    this.limit = this.reading === null || this.unread ? null : limitOf(this.reading.value);
   }
 
   /** The request that asked again is over. Without an answer, the next one may ask. */
@@ -1500,10 +1511,12 @@ export class CodexPlanClient {
    * since would pay for the step.
    *
    * The capacity gate asked only about the chosen model, so a `standIn` must also have room in its
-   * own limit, and an old reading is taken again for it.
+   * own limit, and an old reading is taken again for it. A `model` that the last reading shows
+   * used up is asked about again too: its limit may have reset since.
    */
   private async admitLimit(
     signal: AbortSignal,
+    model: string,
     standIn: string | null,
     real = false,
   ): Promise<LimitRefusal | null> {
@@ -1518,7 +1531,10 @@ export class CodexPlanClient {
     // A new process starts with no limit known; a turn refusal still holds over it.
     if (this.limit === null) this.limit = this.held(null);
     const read =
-      (this.limit === null || this.limit.reached || (standIn !== null && old)) &&
+      (this.limit === null ||
+        this.limit.reached ||
+        this.spent(model) ||
+        (standIn !== null && old)) &&
       (await this.readLimit(signal))
         ? this.reading
         : null;
@@ -1526,8 +1542,7 @@ export class CodexPlanClient {
     // The old reading says nothing about a stand-in's limit now.
     if (standIn !== null && old && read === null)
       throw new CodexRefused("provider_unavailable", "check_failed");
-    if (standIn !== null && this.spent(standIn))
-      throw new CodexRefused("provider_rate_limited", "limit_reached");
+    if (this.spent(model)) throw new CodexRefused("provider_rate_limited", "limit_reached");
     if (!this.limit.reached) return null;
     const { refusal } = this;
     if (
@@ -1544,10 +1559,15 @@ export class CodexPlanClient {
     throw new CodexRefused("provider_rate_limited", "limit_reached");
   }
 
-  /** The last check before a turn is sent: a limit reached since, unless this request asks again. */
-  private limitStops(retry: LimitRefusal | null, standIn: string | null): boolean {
-    if (standIn !== null && this.spent(standIn)) return true;
-    return this.limit?.reached === true && (retry === null || this.refusal !== retry);
+  /**
+   * The last check before a turn goes out, warm-ups too: the plan and the very model it runs on may
+   * have filled up since `admitLimit`. The caller first reads an unknown limit again. A reached
+   * limit passes only for the request that asks again.
+   */
+  private checkSend(model: string, retry: LimitRefusal | null): void {
+    if (this.limit === null) throw new CodexRefused("provider_unavailable", "check_failed");
+    if (this.spent(model) || (this.limit.reached && (retry === null || this.refusal !== retry)))
+      throw new CodexRefused("provider_rate_limited", "limit_reached");
   }
 
   /** The shared handshake, started once per process. */
@@ -1925,7 +1945,7 @@ export class CodexPlanClient {
       const info = await this.modelReady(call.model, signal);
       if (stopped()) throw new CodexRefused("provider_unavailable");
       // Every screen passes the plan limit, also one that answers a waiting call.
-      retry = await this.admitLimit(signal, standIn, true);
+      retry = await this.admitLimit(signal, call.model, standIn, true);
       if (stopped()) throw new CodexRefused("provider_unavailable");
       const key: OpenKey = {
         session,
@@ -1985,9 +2005,9 @@ export class CodexPlanClient {
         this.stats.openLooks += 1;
         options.onThread?.(true, "continued", call.model);
       }
-      // The last check before the screen is sent: a limit reached since.
-      if (this.limitStops(retry, standIn))
-        throw new CodexRefused("provider_rate_limited", "limit_reached");
+      if (this.limit === null) await this.readLimit(signal);
+      if (signal.aborted) throw new CodexRefused("provider_unavailable");
+      this.checkSend(call.model, retry);
       await turn.show({
         context: continued ? wanted.lookContext : call.context,
         jpeg: call.jpeg,
@@ -2191,7 +2211,7 @@ export class CodexPlanClient {
           : info.effort;
       const tier = resolvePlanTier(options.tier, info).wire;
       if (signal.aborted) throw new CodexRefused("provider_unavailable");
-      retry = await this.admitLimit(signal, standIn, true);
+      retry = await this.admitLimit(signal, call.model, standIn, true);
       if (signal.aborted) throw new CodexRefused("provider_unavailable");
       if (checkEnded()) throw new CodexRefused("provider_unavailable");
       if (pool !== undefined) lane = this.checkLane(session!, pool, call.model);
@@ -2422,9 +2442,9 @@ export class CodexPlanClient {
         },
       });
       // The last checks before the screen is sent: a cancel, or a limit reached since.
-      if (signal.aborted) throw new CodexRefused("provider_unavailable");
-      if (this.limitStops(retry, standIn))
-        throw new CodexRefused("provider_rate_limited", "limit_reached");
+      if (this.limit === null) await this.readLimit(signal);
+      if (signal.aborted || checkEnded()) throw new CodexRefused("provider_unavailable");
+      this.checkSend(call.model, retry);
       // A turn whose start answers after a cancel is interrupted as soon as its id is known.
       const interruptLate = (result: Rec) => {
         const late = rec(result.turn)?.id;
@@ -2708,6 +2728,27 @@ export function fullestWindow(
   }
   return best;
 }
+
+/** A window of a reading at 100%: which one, and when it resets. */
+interface FullWindow {
+  readonly slot: "primary" | "secondary";
+  readonly resetsAt: number | null;
+}
+
+function fullWindows(value: Rec): FullWindow[] {
+  const snapshot = codexSnapshot(value);
+  return (["primary", "secondary"] as const).flatMap((slot) => {
+    const window = rec(snapshot?.[slot]);
+    if (typeof window?.usedPercent !== "number" || window.usedPercent < 100) return [];
+    return [{ slot, resetsAt: typeof window.resetsAt === "number" ? window.resetsAt : null }];
+  });
+}
+
+/** The same full window in the same period. Its reset time may differ by seconds between reads. */
+const sameWindow = (a: FullWindow, b: FullWindow): boolean =>
+  a.slot === b.slot &&
+  (a.resetsAt === b.resetsAt ||
+    (a.resetsAt !== null && b.resetsAt !== null && Math.abs(a.resetsAt - b.resetsAt) <= 120));
 
 /**
  * The Codex bucket of a limit reading, else the summary, unless the summary names another bucket

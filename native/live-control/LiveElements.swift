@@ -685,6 +685,42 @@ enum LiveElements {
     return (last, false)
   }
 
+  /// The hit at a point where a browser keeps an answer from before a menu opened there. Chrome
+  /// never corrects that one by being asked again (over 3 s), only by being asked inside the same
+  /// element some way off, `spots` (measured December 26, 2026). The point itself is then asked
+  /// again until three answers in a row reach the target: whatever really lies over it would be
+  /// named by the second. Nil when that does not happen. Pure but for its closures.
+  static func freshHit<Node>(spots: [() -> Node?], ask: () -> Node?, reaches: (Node) -> Bool,
+                             wait: (UInt32) -> Bool) -> Node? {
+    for spot in spots {
+      _ = spot()
+      guard wait(60_000) else { return nil }
+      guard let near = spot(), reaches(near) else { continue }
+      var last: Node?
+      for turn in 0..<3 {
+        guard let now = ask(), reaches(now) else { last = nil; break }
+        last = now
+        guard turn == 2 || wait(50_000) else { return nil }
+      }
+      if let last { return last }
+    }
+    return nil
+  }
+
+  /// Points inside a box to ask at, all well away from the one that gave an old answer.
+  static func spots(in box: CGRect, awayFrom point: CGPoint) -> [CGPoint] {
+    [(0.25, 0.5), (0.5, 0.75), (0.75, 0.5), (0.5, 0.25)]
+      .map { CGPoint(x: box.minX + box.width * $0.0, y: box.minY + box.height * $0.1) }
+      .filter { abs($0.x - point.x) >= 8 || abs($0.y - point.y) >= 8 }
+  }
+
+  /// Only a plain box of the same app that takes no press can be such an old answer.
+  static func maybeOld(_ hit: AXUIElement, for target: AXUIElement, _ ax: AgentAX) -> Bool {
+    guard AgentAX.pid(hit) == AgentAX.pid(target), ax.string(hit, kAXRoleAttribute) == kAXGroupRole as String,
+          let actions = ax.knownActions(hit) else { return false }
+    return !actions.contains(kAXPressAction as String)
+  }
+
   /// An empty layer over the target: a plain group with no name, no content and nothing to press,
   /// beside the target's own path. Chrome lays one over its tabs. Whatever could take the press
   /// itself, or cannot be read, is never looked through.
@@ -811,8 +847,18 @@ enum LiveElements {
 
   /// The desktop judges the listed elements around the point of a click or a press, by their boxes
   /// in the picture, less the layout ones (`reachableElements`). No other one counts as judged. Pure.
-  static func judged(_ elements: [AgentElement], at point: CGPoint) -> [AgentElement] {
-    elements.filter { $0.frame.contains(point) && !layoutRoles.contains($0.role) }
+  /// The pixel and the whole-pixel boxes are the desktop's own: half a pixel beside them it judged
+  /// another set, and an element it never saw there must stay unjudged.
+  static func judged(_ elements: [AgentElement], x: Int, y: Int) -> [AgentElement] {
+    elements.filter { AgentRules.elementAt([$0.pixels], x: x, y: y) != nil && !layoutRoles.contains($0.role) }
+  }
+
+  /// The pixel the desktop judges a press of an element at: `centre` in `liveAgentLoop.ts`.
+  static func judgedCentre(_ pixels: CGRect, width: Int, height: Int) -> (x: Int, y: Int) {
+    let middle = { (start: CGFloat, size: CGFloat, limit: Int) in
+      min(limit - 1, max(0, Int((start + size / 2 + 0.5).rounded(.down))))
+    }
+    return (middle(pixels.minX, pixels.width, width), middle(pixels.minY, pixels.height, height))
   }
   static let layoutRoles: Set<String> = ["AXWindow", "AXApplication", "AXScrollArea", "AXWebArea", "AXSplitGroup",
                                          "AXSplitter", "AXLayoutArea"]

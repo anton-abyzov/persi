@@ -2454,23 +2454,69 @@ describe("the turn loop", () => {
     expect(vi.mocked(r.server.turn).mock.calls[1]![0].feedback).toContain("Only the first click");
   });
 
-  it("never sends the rest of a double click by itself, nor says that nothing happened (2066)", async () => {
+  it.each([
+    ["nothing changed", { changed: false, t: 30 }],
+    ["the row it hit is marked", { changed: true, atTarget: true, by: "region", t: 30 }],
+  ] as const)(
+    "never sends the rest of a double click by itself, nor calls it done: %s (2066)",
+    async (_name, change) => {
+      const row = { n: 3, role: "AXRow", name: "Result", x: 600, y: 80, w: 120, h: 30 };
+      const r = loopRig("act", {
+        answers: {
+          observe: () => frameBody({ elements: [row] }),
+          act: () => ({ outcome: "stale_target", reason: "one_click", t: 20 }),
+          waitChange: () => change,
+        },
+        turns: [
+          stream(`double ${row.x + 5} ${row.y + 5}\n`),
+          stream('done "It is open."\n'),
+          stream('done "It is open."\n'),
+        ],
+      });
+      r.typed("bring up the first result by double-clicking it");
+      await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+      const acts = r.sent.flatMap((q) => (q.op === "act" ? [q.command] : []));
+      expect(acts).toMatchObject([{ verb: "click", count: 2 }]);
+      expect(r.rows[0]).toMatchObject({ outcome: "unverified" });
+      expect(r.sent.flatMap((q) => (q.op === "say" ? [q.text] : [])).join(" ")).not.toMatch(
+        /didn.t do that/,
+      );
+    },
+  );
+
+  it("takes another window for the effect of a press only when its own went away (2066)", async () => {
     const tab = { n: 3, role: "AXRadioButton", name: "Result", x: 600, y: 80, w: 120, h: 30 };
-    const r = loopRig("act", {
-      answers: {
-        observe: () => frameBody({ elements: [tab] }),
-        act: () => ({ outcome: "stale_target", reason: "one_click", t: 20 }),
-        waitChange: () => ({ changed: false, t: 30 }),
-      },
-      turns: [stream(`double ${tab.x + 5} ${tab.y + 5}\n`), stream("done\n")],
-    });
-    r.typed("open the first result");
-    await vi.waitFor(() => expect(r.rows).toHaveLength(1));
-    expect(r.count("act")).toBe(1);
-    expect(r.rows[0]).toMatchObject({ outcome: "unverified" });
-    expect(r.sent.flatMap((q) => (q.op === "say" ? [q.text] : [])).join(" ")).not.toMatch(
-      /didn.t do that/,
-    );
+    for (const [after, outcome] of [
+      [[1, 2], "unverified"],
+      [[2], "done"],
+    ] as const) {
+      let front = 1;
+      let waits = 0;
+      const r = loopRig("act", {
+        answers: {
+          observe: () =>
+            frameBody({
+              elements: [tab],
+              window: { ...frameBody().window!, id: front },
+              visibleWindows: front === 1 ? (after.length === 2 ? [1, 2] : [1]) : [...after],
+            }),
+          act: (request) => {
+            if (request.op === "act" && request.command.verb === "press") front = 2;
+            return { outcome: "done", t: 500, postT: 440, ackT: 460 };
+          },
+          waitChange: () => ({ changed: ++waits > 1, t: 600 }),
+        },
+        turns: [
+          stream("press #3\n"),
+          stream("press f6\n"),
+          stream('done "It is there."\n'),
+          stream('done "It is there."\n'),
+        ],
+      });
+      r.typed("make a new sheet from the first one");
+      await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+      expect(r.rows[0], String(after)).toMatchObject({ outcome });
+    }
   });
 
   it("calls no unconfirmed press done because another step worked, when it was to change something (2066)", async () => {
@@ -2478,6 +2524,7 @@ describe("the turn loop", () => {
     for (const [asked, outcome] of [
       ["put the milk on my shopping list", "unverified"],
       ["upload the photo", "unverified"],
+      ["put the milk on my shopping list and tell me when it is there", "unverified"],
       ["tell me what is on the list", "done"],
     ] as const) {
       let waits = 0;
@@ -13015,6 +13062,40 @@ describe("opening by name and the progress rule (t80)", () => {
       expect(sent).toEqual(["Item", "tab", "Cost", "return", "Rent", "tab", "1200"]);
       expect(r.count("confirm")).toBe(0);
       expect(r.rows[0]).toMatchObject({ outcome: "done" });
+    });
+
+    it("splits no text for a field that took the keyboard from the sheet (2066)", async () => {
+      const grid = { role: "AXScrollArea", name: "", isTextField: true, isSecure: false };
+      const find = { role: "AXTextField", name: "Find", isTextField: true, isSecure: false };
+      let focused = grid;
+      const r = openRig({
+        grants: planGrants,
+        answers: {
+          observe: () =>
+            frameBody({
+              app: { bundleId: "com.apple.Numbers", name: "Numbers", pid: 7 },
+              focused,
+              elements: [],
+            }),
+          act: () => {
+            focused = find;
+            return { outcome: "done", t: 500, postT: 440, ackT: 460 };
+          },
+          waitChange: () => ({ changed: true, atTarget: true, t: 600 }),
+        },
+        turns: [stream('press cmd+f\ntype "Item\\nCost"\n'), stream("done\n")],
+      });
+      r.typed("put Item and Cost in the first column");
+      await vi.waitFor(() => {
+        r.advance(200);
+        expect(r.count("confirm")).toBe(1);
+      });
+      const acts = r.sent.flatMap((q) => (q.op === "act" ? [q.command] : []));
+      // Whole, and only once the person said yes: never "Item", Return and "Cost".
+      expect(acts).toMatchObject([
+        { verb: "press", keys: ["cmd", "f"] },
+        { verb: "type", text: "Item\nCost" },
+      ]);
     });
 
     it("types over a field whose text was selected already, in one answer", async () => {

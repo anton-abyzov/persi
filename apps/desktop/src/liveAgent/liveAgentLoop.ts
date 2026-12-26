@@ -225,6 +225,7 @@ import {
   admitsSpeculative,
   asksToCommit,
   asksToHear,
+  onlyLooksUp,
   assessCommand,
   CONFIRM_NOTE_AGAIN,
   CONFIRM_NOTE_UNCHECKED,
@@ -1588,14 +1589,16 @@ const otherView = (before: Turn["obs"], after: Turn["obs"]): boolean => {
   return was != null && is != null && was !== is;
 };
 
-/** Whether the same app is in front with another window than the one a step was planned on. */
+/** Whether the window a step was planned on went away and one that was not there took its place. */
 const otherWindow = (before: Turn["obs"], after: Turn["obs"]): boolean =>
   before.op === "observe" &&
   after.op === "observe" &&
   before.app.pid === after.app.pid &&
   before.window != null &&
   after.window != null &&
-  before.window.id !== after.window.id;
+  before.window.id !== after.window.id &&
+  after.visibleWindows?.includes(before.window.id) === false &&
+  before.visibleWindows?.includes(after.window.id) === false;
 
 /** A different window proves only a transition the specific action can
  * produce. The rest of a multi-command transcript supplies no evidence. */
@@ -1974,6 +1977,8 @@ interface OpenStep {
   readonly asked: boolean;
   /** The app a launch was handed to, when the helper knows it. */
   readonly opened?: Pick<ObserveFrame["app"], "pid" | "bundleId"> | undefined;
+  /** Only the first click of a double click went in. */
+  readonly partial?: boolean;
 }
 
 /** `field`: what a typing step writes into, by `fieldKey` or by its cell. */
@@ -6008,6 +6013,8 @@ export class LiveAgentLoop {
       this.#settled(task, index, open);
       return true;
     }
+    // One click of two marks the row it hits, and that is no sign that anything opened.
+    if (open.partial) return false;
     // By now anything may have repainted: only a change at the step's own target counts, so the
     // pictures are followed one change at a time until one is there.
     let after = open.after;
@@ -6087,6 +6094,7 @@ export class LiveAgentLoop {
     step: "quiet" | "unseen",
     flow: KeyFlow | null = null,
     opened?: OpenStep["opened"],
+    partial = false,
   ): void {
     task.steps[index] = step;
     task.open.set(index, {
@@ -6098,6 +6106,7 @@ export class LiveAgentLoop {
       flow,
       asked: task.asked,
       opened,
+      partial,
     });
   }
 
@@ -6182,7 +6191,10 @@ export class LiveAgentLoop {
         if (task.steps[i] === "quiet") return later || (moved && !typed);
         // To answer, the picture is enough. A request to change something needs more: the words
         // for that are too many to list.
-        const answers = asksToHear(task.original) && !asksToCommit(task.original);
+        const answers =
+          asksToHear(task.original) && onlyLooksUp(task.original) && !asksToCommit(task.original);
+        // Only the first of two clicks went in, so nothing on the page shows the whole step.
+        if (open.partial) return false;
         // A press the risk check let pass, whose effect no rule could name. Its own window went
         // and another came: Create in a chooser.
         if (task.steps[i] === "unseen")
@@ -6190,8 +6202,12 @@ export class LiveAgentLoop {
             later &&
             (answers ? moved : !asksToCommit(task.original) && otherWindow(open.turn.obs, turn.obs))
           );
-        // Typed text shows, so the picture says whether it is there.
-        return task.steps[i] === "missed" && later && (typed || answers);
+        // Typed text shows, so the picture says whether it is there. So does a table for the keys
+        // between its cells.
+        const inSheet =
+          open.turn.obs.op === "observe" &&
+          onSheet(open.turn.obs.app.bundleId, open.turn.focus ?? open.turn.obs.focused);
+        return task.steps[i] === "missed" && later && (typed || inSheet || answers);
       };
       if (doubts.every(settles))
         for (const i of doubts) {
@@ -7760,8 +7776,14 @@ export class LiveAgentLoop {
           onSheet(turn.obs.app.bundleId, turn.focus ?? turn.obs.focused) &&
           // A click in this answer may have put the keyboard in a field of a dialog.
           !(turn.focusHint && TEXT_ROLE.test(turn.focusHint.role))
-        )
-          return this.#cells(task, turn, line, line.command.text, admission.simulated, gen);
+        ) {
+          // An earlier line of this answer may have moved the keyboard, to a search field say. The
+          // text is split only when it is on the sheet now; elsewhere it is judged whole.
+          const onGrid = admission.simulated || (await this.#onGrid(task, turn, gen));
+          if (onGrid === null) return;
+          if (onGrid)
+            return this.#cells(task, turn, line, line.command.text, admission.simulated, gen);
+        }
         return this.#command(task, turn, line, item.decision, admission.simulated, gen);
       case "handwrite":
         return this.#handwrite(task, turn, line, admission.simulated, gen);
@@ -7814,6 +7836,23 @@ export class LiveAgentLoop {
     }
   }
 
+  /** Whether the keyboard is on the sheet right now, read again. Null when the turn ended. */
+  async #onGrid(task: Task, turn: Turn, gen: number): Promise<boolean | null> {
+    for (let tries = 0; ; tries++) {
+      const fresh = await this.#recheck(task, turn, gen, {
+        pointer: !turn.acted,
+        bind: true,
+        once: tries > 0,
+      });
+      if (!fresh) return null;
+      turn.focus = fresh.focused;
+      if (onSheet(turn.obs.app.bundleId, fresh.focused)) return true;
+      if (tries >= SETTLE_LOOKS) return false;
+      await new Promise<void>((resolve) => this.#deps.after(SETTLE_LOOK_MS, resolve));
+      if (this.#stale(gen) || task.finished) return null;
+    }
+  }
+
   /**
    * A table typed into a sheet: each cell's text, then the key that leaves the cell, in order, each
    * through the whole gate like a written step. Only text with a break in it comes here, so the
@@ -7845,6 +7884,7 @@ export class LiveAgentLoop {
         null,
         simulated,
         gen,
+        !simulated,
       );
       if (task.inputClosed || ["refused", "failed", "missed"].includes(task.steps.at(-1) ?? ""))
         return;
@@ -8874,6 +8914,8 @@ export class LiveAgentLoop {
     decision: Promise<number | null> | null,
     simulated: boolean,
     gen: number,
+    /** One cell of a table (`#cells`): its keys go to the sheet or nowhere. */
+    cells = false,
   ): Promise<void> {
     const command = line.command;
     if (
@@ -8978,20 +9020,16 @@ export class LiveAgentLoop {
       // assessment, and the act and its pill are bound to that read, so the helper compares
       // delivery with the focus that was judged, never an older frame's.
       const known = turn.focus;
+      const strayed = (focus: SafetyFocus | null) =>
+        cells
+          ? !onSheet(obs.app.bundleId, focus)
+          : known !== null && onSheet(obs.app.bundleId, known) && !sameFocus(focus, known);
       const look = (once: boolean) =>
         this.#recheck(task, turn, gen, { pointer: !turn.acted, bind: true, once });
       let fresh = await look(false);
       // A sheet changes its own editor as a cell takes text, and for a moment names another focus
       // or none. Nothing is sent until it is back where the step was planned.
-      for (
-        let tries = 0;
-        tries < SETTLE_LOOKS &&
-        fresh &&
-        known &&
-        onSheet(obs.app.bundleId, known) &&
-        !sameFocus(fresh.focused, known);
-        tries++
-      ) {
+      for (let tries = 0; tries < SETTLE_LOOKS && fresh && strayed(fresh.focused); tries++) {
         await new Promise<void>((resolve) => this.#deps.after(SETTLE_LOOK_MS, resolve));
         if (this.#stale(gen) || task.finished) return;
         fresh = await look(true);
@@ -9007,7 +9045,10 @@ export class LiveAgentLoop {
         fresh.focused.isTextField &&
         !fresh.focused.isSecure &&
         fresh.focused.name === known.name;
-      if (known !== null && !sameFocus(fresh.focused, known) && !comboEditor) {
+      if (
+        (cells && strayed(fresh.focused)) ||
+        (known !== null && !sameFocus(fresh.focused, known) && !comboEditor)
+      ) {
         // The frame, or an earlier line, said focus was elsewhere: what was planned on is gone.
         this.#history(task, line, "stale_target", "keyboard focus moved");
         this.#halt(task, turn, "Keyboard focus moved before the step. Look again.", "missed");
@@ -9817,7 +9858,8 @@ export class LiveAgentLoop {
           // The first click is in and its effect is on the next look, which may prove the step. It
           // is never sent again by itself: that click may have pressed something.
           if (reply.postT !== undefined && reply.postT <= reply.t) turn.lastT = reply.postT;
-          this.#open(task, turn, command, task.steps.push("unseen") - 1, "unseen");
+          const index = task.steps.push("unseen") - 1;
+          this.#open(task, turn, command, index, "unseen", null, undefined, true);
           this.#feedback(task, ONE_CLICK_FEEDBACK);
           turn.halted = true;
           if (!turn.open) turn.abort.abort();

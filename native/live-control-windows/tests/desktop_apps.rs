@@ -908,17 +908,13 @@ fn visit_refuses_every_scheme_but_https() {
         );
         assert_eq!(refused["error"], "bad_request", "{url}: {refused}");
     }
-    // The reader takes a quote in a path; the helper never puts it on a command line.
+    // Nor a quote in a path, which would leave its place on a command line.
     let seen = h.observe();
     let refused = h.act(
         &seen["obs"],
         json!({"verb": "visit", "url": "https://example.com/a\"--x", "app": null}),
     );
-    assert_eq!(
-        (&refused["outcome"], &refused["reason"]),
-        (&json!("refused"), &json!("bad_request")),
-        "{refused}"
-    );
+    assert_eq!(refused["error"], "bad_request", "{refused}");
     // A page never opens in a terminal.
     let seen = h.observe();
     let refused = h.act(

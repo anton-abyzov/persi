@@ -888,7 +888,7 @@ const CATEGORY_PATTERNS: ReadonlyArray<readonly [Category, RegExp]> = [
   ["send", /\b(?:send|post|publish|submit|tweet|reply all)\b/],
   [
     "pay",
-    /\b(?:pay|payment|buy|purchase|order|checkout|check out|place order|confirm purchase|subscribe|donate)\b/,
+    /\b(?:pay|payment|buy|purchase|(?<!\b(?:sort|reading|display) )order|checkout|check out|place order|confirm purchase|subscribe|donate)\b/,
   ],
   [
     "delete",
@@ -2843,6 +2843,39 @@ export const asksToHear = (task: string): boolean =>
     task,
   );
 
+/** How a part of a request begins that only looks, goes somewhere or asks. */
+const LOOKS_UP =
+  /^(?:go|open|find|search|look|check|tell|show|read|say|let me know|what|which|who|when|where|why|how|is|are|does|do|compare|see|sort|filter|scroll|use)\b/;
+/** Filling in a form changes nothing only where it is the form that looks up a trip. */
+const FILLS_TRIP = /^(?:fill|enter|type|pick|choose|select)\b/;
+const TRIP_LOOKUP = /\b(?:flights?|hotels?|trains?|buses|ferr(?:y|ies))\b/;
+/** A detail, not an act: "2 adults", "one way", "from Austin", "the airline", "price". */
+const DETAIL =
+  /^(?:\d|(?:one|two|three|four|five|six|round|field|from|to|on|in|at|for|by|with|without|via|the|a|an|its|their|economy|premium|business|first|nonstop|non-stop|direct)\b|[\p{L}-]+(?:$| (?:for|of|in|from|at|per)\b))/u;
+
+/**
+ * Whether every part of a request only looks something up, so what the screen shows answers it.
+ * "Put the milk on my list and tell me when it is there" does not: the words "tell me" say nothing
+ * about the act. A part it cannot place counts as an act.
+ */
+export const onlyLooksUp = (task: string): boolean => {
+  const parts = wishes(task)
+    .toLowerCase()
+    .split(/[.!?;:](?=\s|$)|,|\b(?:and|then|also)\b/)
+    .map((part) => part.replace(/^\s*(?:please|now|can you|could you|just)\b/, "").trim())
+    .filter((part) => part !== "");
+  const trip = TRIP_LOOKUP.test(task.toLowerCase());
+  return (
+    parts.some((part) => LOOKS_UP.test(part)) &&
+    parts.every(
+      (part, i) =>
+        LOOKS_UP.test(part) ||
+        (trip && FILLS_TRIP.test(part)) ||
+        (i > 0 ? DETAIL.test(part) : /^(?:in|on|with|using)(?: \S+){1,2}$/.test(part)),
+    )
+  );
+};
+
 /** Whether a request may be to send, buy, share, remove or switch something, less what it rules out. */
 export const asksToCommit = (task: string): boolean =>
   isLoaded(wishes(task).replace(ASKS_TO_HEAR, " "));
@@ -2859,6 +2892,8 @@ const DONE_WITH_DAYS =
   /^done\. search for (?:one-way|round[ -]trip|multi-city) flights(?:, (?:departing|leaving) on [a-z]+ \d{1,2}(?:, \d{4})?(?: and returning on [a-z]+ \d{1,2}(?:, \d{4})?)?)?\.?$/;
 /** The orders a result list is shown in: "Cheapest from 781 US dollars Learn more about ranking". */
 const ORDERS_TRIPS = /^(?:best|cheapest|fastest|earliest|shortest)\b/;
+/** The opener of the list of those orders: "Sorted by top flights, Change sort order." */
+const SORTS_TRIPS = /^sort(?:ed)? by(?: [a-z]+){1,3}(?:, change sort order)?\.?$/;
 /** The fields for places on a page that searches trips. */
 const PLACE_FIELD =
   /^(?:where|from|to|origin|destination|departure|arrival|leaving|going|flying|enter your (?:origin|destination))\b(?!.*\b(?:time|dates?|days?)\b)/;
@@ -2895,7 +2930,10 @@ const setsUpTrip = (element: SafetyTarget, ctx: SafetyContext) => {
     default:
       return (
         /^AX(?:Button|PopUpButton|MenuButton|ComboBox|Cell)$/.test(element.role) &&
-        (COUNTS_PEOPLE.test(name) || PEOPLE_COUNT.test(name) || CALENDAR_DAY.test(name))
+        (COUNTS_PEOPLE.test(name) ||
+          PEOPLE_COUNT.test(name) ||
+          CALENDAR_DAY.test(name) ||
+          (element.role === "AXPopUpButton" && SORTS_TRIPS.test(name)))
       );
   }
 };

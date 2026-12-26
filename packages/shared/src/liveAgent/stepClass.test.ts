@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { type AgentCommand } from "./protocol.ts";
 import {
   asksToCommit,
+  onlyLooksUp,
   assessCommand,
   keyFlow,
   scoreCounts,
@@ -728,6 +729,7 @@ describe("canvas apps", () => {
     };
     const controls = [
       ["AXPopUpButton", "1 passenger, change number of passengers."],
+      ["AXPopUpButton", "Sorted by top flights, Change sort order."],
       ["AXButton", "Add adult"],
       ["AXButton", "Sunday, April 18, 2027"],
       ["AXButton", "Done. Search for one-way flights, departing on April 18, 2027"],
@@ -752,6 +754,7 @@ describe("canvas apps", () => {
     for (const [role, name] of [
       ["AXButton", "Book for 2 adults"],
       ["AXButton", "Select flight"],
+      ["AXPopUpButton", "Sorted by price, place order"],
       ["AXStaticText", "Pay now"],
       ["AXRadioButton", "Premium plan"],
       ["AXButton", "Done. Search for one-way flights and buy"],
@@ -841,6 +844,25 @@ describe("canvas apps", () => {
       "find Midnights and preorder it",
     ])
       expect(asksToCommit(task), task).toBe(true);
+  });
+
+  it("tells a request that only looks something up from one that also acts (2066)", () => {
+    for (const task of [
+      "tell me what is on the list",
+      "In Chrome, open google.com/travel/flights and fill in the form there, field by field: one way, 2 adults, economy, from Austin to Dublin on September 8, 2027. Then search and tell me the cheapest airline and price.",
+      "find the cheapest one-way flight from Tampa to Lisbon on March 14, 2027 for 3 passengers in economy. Tell me the airline and price. Do not select, book or pay.",
+      "open Hacker News in a new tab and tell me the title of the top story",
+    ])
+      expect(onlyLooksUp(task), task).toBe(true);
+    for (const task of [
+      "put the milk on my shopping list and tell me when it is there",
+      "tell me the title, upload the photo",
+      "open Drive and upload the photo, then tell me where it is",
+      "fill in the form and tell me when it is there",
+      "write the title down and let me know",
+      "upload the photo",
+    ])
+      expect(onlyLooksUp(task), task).toBe(false);
   });
 
   it("clears reversible window shortcuts, non-destructive window chrome, and ordinary window/media tasks (2060)", () => {

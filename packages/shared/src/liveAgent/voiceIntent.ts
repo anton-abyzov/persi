@@ -282,6 +282,10 @@ export function planKey(text: string): string {
 const BEFORE_STOP =
   /^(?:(?:please|ok|okay|just|can you|could you|hey|persi|jarvis|um+|uh+|oh)(?: |$))+/;
 
+/** The same in the words as they were written down. */
+const SPOKEN_BEFORE_STOP =
+  /^(?:(?:please|ok|okay|just|can you|could you|hey|persi|jarvis|um+|uh+|oh)(?:[\s,.!]+|$))+/i;
+
 /**
  * Whether the words stop the running task: `whole` when they are only stop words ("no", "stop
  * stop"), `first` when a stop word opens them ("wait, not that one"), otherwise null.
@@ -455,7 +459,13 @@ function corrects(rest: string): boolean {
  */
 export function requestAfterStop(text: string, stopped: boolean): string | null {
   // The first partial read as a stop word and the final did not.
-  if (stopPhrase(text) === null) return stopped || declines(text) ? null : text.trim() || null;
+  if (stopPhrase(text) === null) {
+    // "Please stop" went on as "please stop the music".
+    const bare = text.trim().replace(SPOKEN_BEFORE_STOP, "");
+    if (bare !== text.trim() && stopPhrase(bare) === "first")
+      return requestAfterStop(bare, stopped);
+    return stopped || declines(text) ? null : text.trim() || null;
+  }
   const { rest, verb } = pastStop(text);
   if (verb !== null) {
     const words = described(normalizeUtterance(verb));

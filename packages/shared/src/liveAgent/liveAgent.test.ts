@@ -1249,6 +1249,17 @@ describe("voice intent", () => {
     expect(requestAfterStop("notes app please", false)).toBe("notes app please");
     expect(requestAfterStop("notes app please", true)).toBeNull();
     expect(requestAfterStop("don't send it", false)).toBeNull();
+    // "Please stop" went on: the same as without the courtesy (2066).
+    for (const text of [
+      "please stop the music",
+      "Jarvis, stop the music",
+      "OK, please stop the music",
+    ]) {
+      expect(requestAfterStop(text, false), text).toBe("stop the music");
+      expect(requestAfterStop(text, true), text).toBeNull();
+    }
+    expect(requestAfterStop("please stop what you're doing", false)).toBeNull();
+    expect(requestAfterStop("please don't send it", false)).toBeNull();
   });
 
   it.each([

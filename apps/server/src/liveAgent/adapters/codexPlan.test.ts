@@ -685,6 +685,75 @@ describe("a plan at 100% that OpenAI still serves", () => {
     expect(stub.turns).toHaveLength(1);
   });
 
+  it.each([
+    ["the other window reports next", { primary: { usedPercent: 97 } }, true],
+    [
+      "the other window was full already",
+      { primary: { usedPercent: 97 }, secondary: { usedPercent: 100 } },
+      false,
+    ],
+  ] as const)("stays unknown until a complete reading: %s (2066)", async (_name, first, more) => {
+    const limits = { value: fullButAllowed(first) as unknown };
+    const stub = appServer({ limits });
+    const client = new CodexPlanClient(stub.open, "/Users/example/plan", () => 1_000_000);
+    expect((await collect(client.run(call()))).at(-1)).toMatchObject({ reason: "stop" });
+    limits.value = fullButAllowed(
+      { credits: { hasCredits: true, unlimited: false, balance: "50" } },
+      { ordinaryUsageAllowed: false },
+    );
+    const update = (windows: object) =>
+      stub.send([
+        {
+          method: "account/rateLimits/updated",
+          params: { rateLimits: { limitId: "codex", ...windows } },
+        },
+      ]);
+    update({ primary: { usedPercent: 100 } });
+    if (more) update({ secondary: { usedPercent: 35 } });
+    expect(client.lastLimit()).toBeNull();
+    expect(await collect(client.run(call()))).toEqual([
+      { type: "end", reason: "error", code: "provider_rate_limited" },
+    ]);
+    expect(stub.turns).toHaveLength(1);
+  });
+
+  it.each([
+    ["the plan", { limitId: "codex", primary: { usedPercent: 100 } }],
+    [
+      "the model's own limit",
+      { limitId: "codex_model", limitName: MODEL, primary: { usedPercent: 100 } },
+    ],
+  ] as const)(
+    "sends nothing when %s filled up while the thread started (2066)",
+    async (_n, full) => {
+      const limits = { value: fullButAllowed({ primary: { usedPercent: 97 } }) as unknown };
+      const stub = appServer({ limits, holdThreads: true });
+      const client = new CodexPlanClient(stub.open, "/Users/example/plan", () => 1_000_000);
+      const asked = stub.next("thread/start");
+      const step = collect(client.run(call()));
+      await asked;
+      limits.value = fullButAllowed({}, { ordinaryUsageAllowed: false });
+      stub.send([{ method: "account/rateLimits/updated", params: { rateLimits: full } }]);
+      stub.releaseThreads();
+      expect(await step).toEqual([{ type: "end", reason: "error", code: "provider_rate_limited" }]);
+      expect(stub.turns).toHaveLength(0);
+    },
+  );
+
+  it("a model's own limit that reset is asked about again, not refused for good (2066)", async () => {
+    const full = { limitName: MODEL, primary: { usedPercent: 100 } };
+    const plan = (own: object) => ({ ...fullButAllowed(), rateLimitsByLimitId: { own } });
+    const limits = { value: plan(full) as unknown };
+    const stub = appServer({ limits });
+    const client = new CodexPlanClient(stub.open, "/Users/example/plan", () => 1_000_000);
+    expect(await collect(client.run(call()))).toEqual([
+      { type: "end", reason: "error", code: "provider_rate_limited" },
+    ]);
+    limits.value = plan({ ...full, primary: { usedPercent: 3 } });
+    expect((await collect(client.run(call()))).at(-1)).toMatchObject({ reason: "stop" });
+    expect(stub.turns).toHaveLength(1);
+  });
+
   it("is read again before a later step, so credits bought since pay for nothing", async () => {
     const limits = { value: fullButAllowed() as unknown };
     const stub = appServer({ limits });

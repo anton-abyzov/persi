@@ -4129,6 +4129,21 @@ struct AgentTests {
     expect(settle([3], blank: 3) == (3, true, 2), "a blank layer counts only on a second answer")
     expect(settle([0, 5], target: false) == (5, false, 2), "without a target the second answer counts")
     expect(settle([nil]) == (nil, false, 1) && settle([0, 7], live: 0) == (0, false, 1), "nothing there, or stopped")
+    // A menu opened there: the point keeps its old answer (0) until another spot in the item was asked.
+    func fresh(_ near: [[Int?]], _ back: [Int?], live: Int = 99) -> Int? {
+      var asked = 0, waits = 0
+      var each = near.map { _ in 0 }
+      return LiveElements.freshHit(spots: near.indices.map { at in { defer { each[at] += 1 }
+        return near[at][min(each[at], near[at].count - 1)] } },
+        ask: { () -> Int? in defer { asked += 1 }; return back[min(asked, back.count - 1)] },
+        reaches: { $0 == 7 }, wait: { _ in waits += 1; return waits <= live })
+    }
+    expect(fresh([[0, 7]], [7]) == 7 && fresh([[0], [0, 7]], [7]) == 7, "another spot brings the new answer")
+    expect(fresh([[0, 7]], [7, 5]) == nil && fresh([[0, 7]], [7, 7, 5]) == nil, "what lies over the point is still seen")
+    expect(fresh([[0], [5]], [7]) == nil && fresh([[0, 7]], [7], live: 1) == nil, "no spot reaches it, or stopped")
+    expect(LiveElements.spots(in: CGRect(x: 0, y: 0, width: 200, height: 40), awayFrom: CGPoint(x: 100, y: 20)).count == 4
+      && LiveElements.spots(in: CGRect(x: 0, y: 0, width: 20, height: 20), awayFrom: CGPoint(x: 10, y: 10)).isEmpty,
+           "only spots well away from the point")
     expect(LiveElements.blankLayer(actions: [], texts: ["", ""], children: 0)
       && LiveElements.blankLayer(actions: ["AXShowMenu"], texts: [""], children: 0)
       && !LiveElements.blankLayer(actions: ["AXPress"], texts: [""], children: 0)
@@ -4791,11 +4806,18 @@ struct AgentTests {
       expect(inRow() == "unjudged_control", "a row nobody listed is not judged")
       let app = AXUIElementCreateApplication(getpid())
       let near = { (n: Int, role: String, x: CGFloat) in
-        AgentElement(n: n, role: role, name: "Row", frame: CGRect(x: x, y: 0, width: 50, height: 50), pixels: .zero, element: app, pid: 1)
+        AgentElement(n: n, role: role, name: "Row", frame: .zero, pixels: CGRect(x: x, y: 0, width: 50, height: 50), element: app, pid: 1)
       }
-      let judgedHere = LiveElements.judged([near(1, "AXGroup", 0), near(2, "AXGroup", 60), near(3, "AXScrollArea", 0)],
-                                           at: CGPoint(x: 10, y: 10))
+      let judgedHere = LiveElements.judged([near(1, "AXGroup", 0), near(2, "AXGroup", 60), near(3, "AXScrollArea", 0)], x: 10, y: 10)
       expect(judgedHere.map(\.n) == [1], "only a listed element under the point counts, and no layout one")
+      // The desktop rounds the middle of a 101 pixel label up to 151, just outside a row that ends there.
+      let label = LiveElements.judgedCentre(CGRect(x: 100, y: 50, width: 101, height: 20), width: 1512, height: 982)
+      let ends = AgentElement(n: 4, role: "AXRow", name: "Book now", frame: CGRect(x: 20, y: 40, width: 131, height: 40),
+                              pixels: CGRect(x: 20, y: 40, width: 131, height: 40), element: app, pid: 1)
+      expect(label == (151, 60) && LiveElements.judged([ends], x: label.x, y: label.y).isEmpty
+        && LiveElements.judged([ends], x: 150, y: 60).count == 1, "a row the desktop did not judge is not judged here")
+      let edge = LiveElements.judgedCentre(CGRect(x: 1500, y: -30, width: 60, height: 20), width: 1512, height: 982)
+      expect(edge == (1511, 0), "a clipped element is judged at the edge of the picture")
       row.listed = true
       expect(inRow() == nil, "a row in the look was judged with its words")
       var body = AgentHitFacts(roleControl: false, pressable: true, secure: false, isTarget: false, name: "Skip to main")
