@@ -15,11 +15,13 @@ The examples use two names: Studio Mac takes the work, Work Laptop sends it.
 You need the installed desktop app on the computer that will do the work, and the same Persi account
 on both.
 
-**Before you start: a saved OpenAI key is copied without asking.** If this computer holds an OpenAI
-key for [live voice](./phone.md#talk-live-with-gpt-live), a computer you allow can copy it by itself.
-Access in one direction is enough. Other secrets ask first, so this is the exception. If you do not
-want that, remove the key in **Settings > Persi > Persi** before you choose **Allow**. Removing it
-later may leave a copy behind, so check each computer.
+**Before you pair: a saved OpenAI key is copied without asking.** If the computer that will do the
+work holds an OpenAI key for [live voice](./phone.md#talk-live-with-gpt-live), the other computer can
+copy it as soon as the two are paired. Access in one direction is enough. Other secrets ask first,
+so this is the exception. If you do not want that, remove the key in **Settings > Persi > Persi** on
+the computer that holds it before you choose **Allow**, **Add** or **Add machine**, or run
+`persi fleet add`. **Add** alone is enough for the copy, even if you never choose **Allow**. Removing
+the key later may leave a copy behind, so check each computer.
 
 1. On the computer that will do the work (Studio Mac), open **Settings > Machines**.
 2. Find **Let another of your machines run work here**. If it is folded, choose **Show**.
@@ -41,7 +43,8 @@ machine's card in **Settings > Machines** shows both directions, for example "Wo
 work on Studio Mac".
 
 You can also start from the sending machine when it already has a full access connection to the
-other one. Choose **Set up…** on that machine's card, then **Add** and **Allow**.
+other one. Choose **Set up…** on that machine's card, then **Add** and **Allow**. If the other
+machine holds an OpenAI key you want to keep there, remove it before **Add**.
 
 ### What Allow gives
 
@@ -183,6 +186,11 @@ Connect**. Choose **Show** to open it.
 **A join line gives the whole computer:** every project, a terminal and your agents' sign-ins. Treat
 it like a password. Use it between your own machines only. To let another person use this computer,
 [share it](./share-a-computer.md) instead.
+
+**A saved OpenAI key goes with it, without asking.** If the machine that makes the line holds an
+OpenAI key for live voice, the main machine can copy it as soon as the line is added, before you
+choose **Allow**. To keep the key on one machine, remove it in **Settings > Persi > Persi** there
+before you make the line. Removing it later may leave a copy behind, so check each computer.
 
 ### Choose the route
 

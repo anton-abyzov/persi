@@ -47,21 +47,31 @@ const SECTIONS_WITHOUT_TAB: Readonly<Record<string, readonly string[]>> = {
   "Project settings": ["Archive project"],
 };
 
-/** The project settings tabs, from the record in the web app that names them. */
-function projectSettingsTabs(): string[] {
-  const source = read("apps/web/src/components/studio/projectSettingsSearch.logic.ts");
+const readProjectSettings = () =>
+  read("apps/web/src/components/studio/projectSettingsSearch.logic.ts");
+
+/**
+ * The tabs an ordinary project shows. The personal assistant has a list of its
+ * own, so a label alone does not prove that a project still has the tab.
+ */
+function projectSettingsTabs(source: string): string[] {
   const record = /PROJECT_SETTINGS_TAB_LABELS[^{]*\{([^}]*)\}/.exec(source)?.[1] ?? "";
-  return [...record.matchAll(/: "([^"]+)"/g)].map((match) => match[1]!);
+  const labels = new Map(
+    [...record.matchAll(/(\w+): "([^"]+)"/g)].map((match) => [match[1]!, match[2]!]),
+  );
+  const shown = /PROJECT_SETTINGS_TABS\b[^=]*= \[([^\]]*)\]/.exec(source)?.[1] ?? "";
+  return [...shown.matchAll(/"(\w+)"/g)].flatMap((match) => labels.get(match[1]!) ?? []);
 }
 
 function settingsPlaces(
   menu: readonly { readonly label: string; readonly tabs: readonly { readonly label: string }[] }[],
+  projectSettings = readProjectSettings(),
 ): SettingsPlaces {
   const after = (place: string, tabs: readonly string[]) =>
     [place, new Set([...tabs, ...(SECTIONS_WITHOUT_TAB[place] ?? [])])] as const;
   return new Map([
     ["Settings", new Set(menu.map((area) => area.label))],
-    after("Project settings", projectSettingsTabs()),
+    after("Project settings", projectSettingsTabs(projectSettings)),
     ...menu
       .filter((area) => area.tabs.length > 1)
       .map((area) =>
@@ -127,6 +137,20 @@ describe("The feature library", () => {
     }));
     const where = libraryFeatures().find(({ id }) => id === "reclaim-space")!.where;
     expect(missingSettingsPlaces(where, settingsPlaces(renamed))).toEqual(["Machines > Storage"]);
+  });
+
+  it("notices a project tab that only the personal assistant still has", () => {
+    const source = readProjectSettings();
+    const withoutUsage = source.replace(
+      /(PROJECT_SETTINGS_TABS\b[^\]]*\] = \[[^\]]*?)"usage",\s*/,
+      "$1",
+    );
+    expect(withoutUsage).not.toBe(source);
+    const where = libraryFeatures().find(({ id }) => id === "project-usage")!.where;
+    const missing = (text: string) =>
+      missingSettingsPlaces(where, settingsPlaces(SETTINGS_MENU, text));
+    expect(missing(source)).toEqual([]);
+    expect(missing(withoutUsage)).toEqual(["Project settings > Usage"]);
   });
 });
 

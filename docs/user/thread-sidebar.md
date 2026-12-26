@@ -3,8 +3,9 @@
 Threads let you run several tasks side by side, each with its own conversation and
 agent. Use a new thread for a separate task. To let threads that build something work on
 their own branch, in their own folder, turn on **Use worktrees** in
-**Project settings > Environment**. Small tasks, questions and reviews still use the project folder,
-unless you ask for a worktree.
+**Project settings > Environment**. Questions and reviews still use the project folder, unless you ask
+for a worktree. A small change usually does too, but it gets its own worktree when another thread is
+already working in the project folder. Look for the change on that thread's branch.
 
 ## Find your threads
 
