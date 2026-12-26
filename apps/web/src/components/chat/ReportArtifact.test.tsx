@@ -203,4 +203,28 @@ describe("ReportArtifactCard", () => {
     );
     expect(ciWaitOnly).not.toContain('data-report-blockers="true"');
   });
+
+  it("omits the card summary when the report opens directly with its Blockers section", () => {
+    const blockerFirst = [
+      "# Release decision",
+      "",
+      "**Blockers:** Approve the $40 spend?",
+      "",
+      "- Yes, spend it.",
+      "- No, keep the cap. (recommended)",
+    ].join("\n");
+    const markup = renderToStaticMarkup(
+      <ReportArtifactCard
+        text={blockerFirst}
+        fallbackTitle="Release decision"
+        save={save()}
+        renderMarkdown={(markdown) => <div data-rendered-blocker>{markdown}</div>}
+      >
+        <p />
+      </ReportArtifactCard>,
+    );
+    expect(markup).toContain('data-report-blockers="true"');
+    const occurrences = markup.match(/Approve the \$40 spend\?/g) ?? [];
+    expect(occurrences).toHaveLength(1);
+  });
 });
