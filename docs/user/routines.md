@@ -98,12 +98,12 @@ saved track.
 
 ## What happens at a limit
 
-- **On a track**, Persi moves the run to another model you allow, if the project's limit rule is
-  **Switch automatically**. If no model is ready, a scheduled run waits. A limit in the middle of a run is
-  handled the same way, and your prompt is not sent twice.
-- **With a specific model**, a scheduled run waits for that model, also when the limit comes mid-run.
-- **While it waits**, Persi looks again after 5 to 15 minutes and keeps the same run. A check
-  command runs again first, so a problem that has gone does not start old work.
+- **Before a scheduled run starts:** on a track, Persi looks for another model you allow. If none is
+  ready, or your specific model is not, the run waits and Persi looks again after 5 to 15 minutes. A
+  check command runs again first, so a problem that has gone does not start old work.
+- **In the middle of a run:** the thread's own limit and resume settings apply, as in any other thread.
+  With a specific model, Persi never moves the run to another one. If a run stopped, open its thread to
+  see whether you need to resume it.
 - **Runs that do not wait:** one you start with **Run**, and one a webhook starts. If no model is
   ready, that run is skipped. The list or the webhook's delivery log shows it. Send the event again if
   you still need it.

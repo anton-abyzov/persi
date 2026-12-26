@@ -74,8 +74,8 @@ Each report is a small JSON object of at most 16 KiB:
 - `installId`: a random id made once per installation and kept in a file in the app's data folder.
   It is not your account id and is not linked to it.
 - `machine`: the operating system, the architecture and the first characters of a hash. The hash is
-  made from the install id and the machine name together. The machine name itself is not sent. The
-  label stays the same for one machine, so reports from it can be recognized as belonging together.
+  made from the install id and the machine name together. The machine name itself is not sent.
+  Reports from one installation can be recognized as belonging together by its `installId`.
 - `surface` (desktop or server), `kind` (for example uncaught exception or turn failed) and
   `category`, the type of failure.
 - `appVersion`, `os`, `osVersion` and `arch`.

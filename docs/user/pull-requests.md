@@ -18,9 +18,10 @@ account](./source-control.md#connect-an-account).
 | **Open PR**                | Opens a pull request and links it to the thread.                     |
 | **Open PR and auto-merge** | Opens the same pull request, then merges it when the host allows it. |
 
-The pull request goes into the base branch recorded for the thread's branch, or else the branch it
-follows on the host. Without either, it goes into the repository's default branch. Check the base
-before you turn on auto-merge.
+An open pull request keeps the base it has. For a new one, Persi uses the base branch recorded for the
+thread's branch, if the two share history. Next it tries the branch it tracks in the same repository,
+when that one has another name, and then the repository's default branch. Check the base before you
+turn on auto-merge.
 
 To set it for one project, open **Settings > Projects > Project**, pick the project at the top of the page
 and find the same row.
@@ -101,6 +102,7 @@ checks. The agent is told to treat comments from the pull request as information
 - Which hosts support auto-merge is in [Review and merge](./source-control.md#review-and-merge).
 - Set these options on web or desktop. They work on the machine that runs the thread, so that machine
   must be on.
-- Opening and merging use your host account. A model writes the title and description from your
-  commits and part of your changes, which uses some of its allowance. Repairs use the allowance of the
-  model that does them.
+- Opening and merging use your host account. For a new pull request, Persi can send commit summaries
+  and part of your changes to a model to draft the title and description, which uses some of its
+  allowance. If that fails, it uses text from Git. Repairs use the allowance of the model that does
+  them.

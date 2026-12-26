@@ -8,7 +8,8 @@ On web and desktop, a line at the top of some Settings pages says what a change 
 - **Projects → Project** and **Skills** let you pick the project and the machine.
 - Pages about one computer, such as **Providers**, **Tracks**, **Updates** and **Storage**, let you
   pick the machine once you have more than one.
-- Other pages show no picker. A change in **Threads** applies to every project and machine.
+- Other pages show no picker. In **Threads**, defaults for agents apply on every connected machine,
+  unless a project has its own. View choices such as **Diff layout** stay on the device you use.
   **Appearance** is mostly kept on the device you use. In **Routines** you choose the project and the
   machine for each routine.
 
