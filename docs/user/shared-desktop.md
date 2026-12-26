@@ -12,11 +12,11 @@ read the Desktop. One click on **Allow**, from the laptop, and the report finish
 It is built into Persi, so there is nothing else to install. In the app it is called **Screen
 sharing**, and the button is **View screen**.
 
-| You want to                       | What you need                                                          |
-| --------------------------------- | ---------------------------------------------------------------------- |
-| Watch the screen                  | Screen sharing on, and one approval at the computer                    |
-| Use its pointer and keyboard      | A second approval, for control                                         |
-| Unlock it while nobody is there   | **Can unlock** on for your device, and the installed Persi desktop app |
+| You want to                       | What you need                                                                |
+| --------------------------------- | ---------------------------------------------------------------------------- |
+| Watch the screen                  | Screen sharing on, and one approval at the computer                          |
+| Use its pointer and keyboard      | A second approval, for control                                               |
+| Unlock it while nobody is there   | **Can unlock** on for your device, and the installed Persi desktop app       |
 | Start all of this from a distance | Not possible the first time. [Set it up before you leave](#before-you-leave) |
 
 ## Before you leave
@@ -133,12 +133,12 @@ A device you allow to control your desktop can do what you can do there. Allow o
 
 ## If it does not work
 
-| You see                                    | Do this                                                                                                     |
-| ------------------------------------------ | ----------------------------------------------------------------------------------------------------------- |
-| The card says something is missing         | Follow the steps under it. Each one names the computer it is done on                                         |
-| Nobody answered the request                | A request ends after 60 seconds. Ask again when somebody is at the computer                                  |
-| **Request control** is greyed out          | On that Mac, turn on Persi in the list the viewer names                                                      |
-| The switch is on, but control still fails  | On that Mac, turn Persi off and on again in the list, or use **Reset and ask again**                         |
-| Unlock paused                              | Three wrong passwords pause it for 15 minutes                                                                |
+| You see                                   | Do this                                                                              |
+| ----------------------------------------- | ------------------------------------------------------------------------------------ |
+| The card says something is missing        | Follow the steps under it. Each one names the computer it is done on                 |
+| Nobody answered the request               | A request ends after 60 seconds. Ask again when somebody is at the computer          |
+| **Request control** is greyed out         | On that Mac, turn on Persi in the list the viewer names                              |
+| The switch is on, but control still fails | On that Mac, turn Persi off and on again in the list, or use **Reset and ask again** |
+| Unlock paused                             | Three wrong passwords pause it for 15 minutes                                        |
 
 Every rule, limit and protection is in the [Screen sharing reference](../studio/screen-sharing.md).

@@ -41,8 +41,7 @@ Totals for a Claude thread in a project with the `studio-code` server, concise s
 
 Subagents of a Claude thread get the system append (everything above except the project
 context), about 4,700 tokens before and 2,020 after. The per-turn runtime text
-(`buildRuntimeInstructions`) was 6,738 characters, about 1,685 tokens, on December 26,
-2026. The project `environment` row was last measured on October 26, 2026; it grows with
+(`buildRuntimeInstructions`) was 6,738 characters, about 1,685 tokens, on December 26, 2026. The project `environment` row was last measured on October 26, 2026; it grows with
 the project's repositories.
 
 The `response_style` block held the goal owner's closure protocol until November 14, 2026 (2,093
