@@ -1,7 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off -- This guard reads the repository's tracked files from disk with git ls-files.
-import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
+import * as NodeChildProcess from "node:child_process";
+import * as NodeFS from "node:fs";
+import * as NodeURL from "node:url";
 import { describe, expect, it } from "vite-plus/test";
 import {
   labelsIn,
@@ -12,8 +12,8 @@ import {
 } from "./libraryLint.ts";
 import { LIVE_AGENT_NAME } from "./liveAgent/names.ts";
 
-const REPO_ROOT = fileURLToPath(new URL("../../../", import.meta.url));
-const read = (file: string) => readFileSync(`${REPO_ROOT}${file}`, "utf8");
+const REPO_ROOT = NodeURL.fileURLToPath(new URL("../../../", import.meta.url));
+const read = (file: string) => NodeFS.readFileSync(`${REPO_ROOT}${file}`, "utf8");
 
 /** Where the names a person sees come from. Tests and translations would keep an old name alive. */
 const APP_SOURCE = /^(?:apps\/(?:web|desktop)|packages\/[^/]+)\/src\/.*\.tsx?$/;
@@ -29,19 +29,19 @@ const NOT_APP_TEXT =
 describe("The feature library", () => {
   it("links to guides and headings that exist", () => {
     const script = `${REPO_ROOT}scripts/library-links.mjs`;
-    expect(execFileSync(process.execPath, [script], { encoding: "utf8" })).toContain(
+    expect(NodeChildProcess.execFileSync(process.execPath, [script], { encoding: "utf8" })).toContain(
       "lead somewhere",
     );
   });
 
   it("names only settings that the app shows", () => {
-    const files = execFileSync("git", ["-C", REPO_ROOT, "ls-files", "apps", "packages"], {
+    const files = NodeChildProcess.execFileSync("git", ["-C", REPO_ROOT, "ls-files", "apps", "packages"], {
       encoding: "utf8",
       maxBuffer: 1 << 28,
     })
       .split("\n")
       .filter((file) => APP_SOURCE.test(file) && !NOT_APP_TEXT.test(file))
-      .filter((file) => existsSync(`${REPO_ROOT}${file}`));
+      .filter((file) => NodeFS.existsSync(`${REPO_ROOT}${file}`));
     const labels = new Set<string>();
     for (const file of files)
       for (const label of labelsIn(read(file).replaceAll("{name}", LIVE_AGENT_NAME)))
@@ -51,7 +51,7 @@ describe("The feature library", () => {
       missingSettingsNames(where, labels).map((name) => `${id}: the app has no "${name}"`),
     );
     expect(problems).toEqual([]);
-  }, 60_000);
+  });
 });
 
 describe("The checks behind it", () => {
@@ -74,8 +74,8 @@ describe("The checks behind it", () => {
   });
 
   it("reads a name that is filled in later, whichever way it is written", () => {
-    const slots = new Set(labelsIn('tx("Sign in on {machine}", { machine })'));
-    expect(missingSettingsNames("Settings > Sign in on <machine>", slots)).toEqual([]);
+    const slots = new Set([...labels, ...labelsIn('tx("Sign in on {machine}", { machine })')]);
+    expect(missingSettingsNames("Settings > Machines > Sign in on <machine>", slots)).toEqual([]);
   });
 
   it("reads names inside prose and skips slots, shortcuts and the phone", () => {

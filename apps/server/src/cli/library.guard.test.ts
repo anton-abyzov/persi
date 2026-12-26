@@ -1,5 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off -- This guard reads the feature library from disk.
-import { readFileSync } from "node:fs";
+import * as NodeFS from "node:fs";
 import {
   missingCommands,
   type CommandNode,
@@ -23,7 +23,7 @@ describe("The feature library (docs/library.json)", () => {
 
   it("names only persi commands that the CLI has", () => {
     const { features } = JSON.parse(
-      readFileSync(new URL("../../../../docs/library.json", import.meta.url), "utf8"),
+      NodeFS.readFileSync(new URL("../../../../docs/library.json", import.meta.url), "utf8"),
     ) as { features: LibraryFeature[] };
     const problems = features.flatMap(({ id, where }) =>
       missingCommands(where, tree).map((command) => `${id}: there is no "${command}"`),

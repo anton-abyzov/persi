@@ -6,8 +6,8 @@
  *
  *   node scripts/library-links.mjs
  */
-import { existsSync, readFileSync } from "node:fs";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import * as NodeFS from "node:fs";
+import * as NodeURL from "node:url";
 
 /**
  * The heading ids persi.dev gives a guide (persi-site, scripts/sync-docs.mjs):
@@ -53,11 +53,11 @@ export function brokenGuideLinks(features, read) {
   return problems;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (process.argv[1] && import.meta.url === NodeURL.pathToFileURL(process.argv[1]).href) {
   const root = new URL("../", import.meta.url);
   const read = (file) => {
-    const path = fileURLToPath(new URL(file, root));
-    return existsSync(path) ? readFileSync(path, "utf8") : null;
+    const path = NodeURL.fileURLToPath(new URL(file, root));
+    return NodeFS.existsSync(path) ? NodeFS.readFileSync(path, "utf8") : null;
   };
   const { features } = JSON.parse(read("docs/library.json"));
   const problems = brokenGuideLinks(features, read);
