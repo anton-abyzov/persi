@@ -4037,6 +4037,29 @@ describe("review round 2 fixes in the turn loop", () => {
     expect(r.turnRequests).toHaveLength(1);
   });
 
+  it("does work for this screen here when the planner wants to hand it over, and asks only the second time (2066)", async () => {
+    const here = loopRig("act", {
+      turns: [
+        stream('ask persi "Fill in the flight form"\nsay "I can hand this to Persi."\n'),
+        stream('done "The form is filled in."\n'),
+      ],
+    });
+    here.typed("in Chrome, fill in the flight form");
+    await vi.waitFor(() => expect(here.rows).toHaveLength(1));
+    expect(here.count("handoff")).toBe(0);
+    expect(here.turnRequests[1]!.feedback).toContain("Do this yourself, on this screen.");
+    const again = loopRig("act", {
+      answers: { handoff: () => ({ answer: "cancel", text: "" }) },
+      turns: [
+        stream('ask persi "Fill in the flight form"\n'),
+        stream('ask persi "Fill in the flight form"\n'),
+      ],
+    });
+    again.typed("in Chrome, fill in the flight form");
+    await vi.waitFor(() => expect(again.rows).toHaveLength(1));
+    expect(again.count("handoff")).toBe(1);
+  });
+
   it("opens no hand-off pill on a lost grant and stops when the grant ended under it (H-08)", async () => {
     let ok = true;
     const gone = loopRig("act", {

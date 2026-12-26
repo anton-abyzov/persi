@@ -137,6 +137,7 @@ import {
   finishesSentence,
   lessonCommand,
   wantsAction,
+  doneOnScreen,
 } from "./voiceIntent.ts";
 
 const frame = { width: 1280, height: 800 };
@@ -1243,6 +1244,23 @@ describe("voice intent", () => {
     ]);
     expect(requestAfterStop(text, false)).toBeNull();
     expect(requestAfterStop(text, true)).toBeNull();
+  });
+
+  it("knows a request for this screen from work for Persi (2066)", () => {
+    for (const text of [
+      "In Chrome, open google.com/travel/flights and fill in the form there",
+      "Open Numbers and make a budget",
+      "Look it up on Wikipedia",
+    ])
+      expect(doneOnScreen(text), text).toBe(true);
+    for (const text of [
+      "compare my invoices",
+      "Open Chrome and ask Persi to fix the login bug",
+      "open the repository and explain the code",
+      "in Finder, rename all files in my project",
+      "find an open source calculator",
+    ])
+      expect(doneOnScreen(text), text).toBe(false);
   });
 
   it("runs a final whose first partial only looked like a stop word, when nothing ran", () => {

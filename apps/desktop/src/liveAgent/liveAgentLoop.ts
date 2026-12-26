@@ -271,6 +271,7 @@ import {
   VOICE_STABLE_MS,
   VoiceIntent,
   wantsAction,
+  doneOnScreen,
   type VoiceAction,
 } from "@specweave-studio/shared/liveAgent/voiceIntent";
 
@@ -1055,6 +1056,8 @@ interface Task {
   /** Turns of this request that only waited for the app to finish something. */
   waits: number;
   consults: number;
+  /** The planner wanted to hand over work for this screen and was told once to do it here. */
+  keptHere: boolean;
   /** Names this request to the service, which keeps one model turn open for all its screens. */
   requestId: string;
   /** When the request last got somewhere: a proven step, or a wait for an app (`#deadline`). */
@@ -3563,6 +3566,7 @@ export class LiveAgentLoop {
       switched: null,
       waits: 0,
       consults: 0,
+      keptHere: false,
       requestId: this.#deps.requestId(),
       progressAt: base?.startedAt ?? carried?.startedAt ?? now,
       drawTurns: 0,
@@ -7758,6 +7762,25 @@ export class LiveAgentLoop {
       case "handoff":
         // A hand-off ends the turn: no later line of the same answer runs, before or after the
         // pill (H-08).
+        if (
+          !admission.simulated &&
+          turn.planned &&
+          !task.keptHere &&
+          !turn.acted &&
+          task.steps.length === 0 &&
+          doneOnScreen(task.original)
+        ) {
+          task.keptHere = true;
+          task.committed = true;
+          turn.halted = true;
+          if (!turn.open) turn.abort.abort();
+          this.#history(task, line, "refused", "this is work for this screen");
+          this.#feedback(
+            task,
+            "Do this yourself, on this screen. Hand it over only if no app or page here can do it.",
+          );
+          return;
+        }
         turn.asked = true;
         turn.halted = true;
         turn.abort.abort();

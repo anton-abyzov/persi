@@ -246,6 +246,22 @@ export function wantsAction(text: string): boolean {
   return !ASKS.test(rest) && ACTION_VERB.test(rest);
 }
 
+/** An app or a page by name, or an act that only a screen has. */
+const SCREEN_WORK =
+  /\b(?:(?:in|on|using|with) (?:my |the )?(?:google )?(?:chrome|safari|firefox|edge|arc|brave|browser|finder|numbers|excel|sheets|keynote|powerpoint|pages|word|notes|textedit|maps|calendar|calculator|spotify|music|youtube|wikipedia|screen)|open (?!source\b)\S+|go to \S+|visit \S+|fill (?:in|out)|scroll|click|[\w-]+\.(?:com|org|net|dev|io|gov|edu))\b/;
+/** Work that is Persi's: the person names it, or it is about code or many files. */
+const FOR_PERSI =
+  /\b(?:persi|threads?|agents?|codex|claude|code|repo(?:sitory)?|pull requests?|commits?|branch|script|codebase|bug|(?:all|every|each|my|these) (?:files?|documents?|folders?))\b/;
+
+/**
+ * Whether a request plainly is work on this screen: "in Chrome, fill in the form". A planner that
+ * wants to hand such a request to Persi is told once to do it here.
+ */
+export const doneOnScreen = (text: string): boolean => {
+  const words = normalizeUtterance(text);
+  return SCREEN_WORK.test(words) && !FOR_PERSI.test(words);
+};
+
 /**
  * Lower case, spaces collapsed, punctuation removed unless it sits between two letters or digits:
  * "Find the weather." equals "find the weather", but "A-B" differs from "A B" and "1,000" from
