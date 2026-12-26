@@ -23,10 +23,17 @@ final class DuoFoldUITests: SWCUITestCase {
     waitForHittable(input)
     tap(input)
     input.typeText("Unsent fold draft")
-    // Scroll well up from the bottom, then pick a message fully on screen.
-    for _ in 0..<6 { app.swipeDown(velocity: .fast) }
+    // Avoid both ends. The top and bottom can survive a fold even if
+    // the app forgets the message the reader was looking at.
+    for _ in 0..<4 { app.swipeDown(velocity: .fast) }
     settle()
+    let first = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Check-in 1:")).firstMatch
+    if onScreen(first) {
+      app.swipeUp(velocity: .slow)
+      settle()
+    }
     let anchor = try visibleCheckIn()
+    XCTAssertFalse(onScreen(first), "Exercise a reading position inside history")
     attachScreenshot("Folded before unfolding")
 
     for (target, expanded) in [("open", true), ("closed", false)] {
@@ -42,6 +49,33 @@ final class DuoFoldUITests: SWCUITestCase {
         waitForHittable(button("Menu"), "Menu not reachable after folding")
       }
       attachScreenshot("After \(target)")
+    }
+  }
+
+  /// A reader who looked back and then returned to the newest line is at the
+  /// bottom again. A fold must keep that line above the composer.
+  func testFoldKeepsTheNewestLineAfterReturningToTheBottom() throws {
+    launch(fixture: "long")
+    try pose("closed")
+    waitForHittable(field("Message"))
+    let toLatest = button("Scroll to latest")
+    for _ in 0..<2 { app.swipeDown(velocity: .fast) }
+    XCTAssertTrue(waitUntil { toLatest.exists }, "Scrolling back did not leave the bottom")
+    for _ in 0..<8 where toLatest.exists { app.swipeUp(velocity: .fast); settle() }
+    XCTAssertFalse(toLatest.exists, "Could not return to the newest line by hand")
+    // The line resting just above the composer is the one the reader is on.
+    let composerTop = field("Message").frame.minY
+    let lines = app.staticTexts.allElementsBoundByIndex.filter {
+      onScreen($0) && !$0.label.isEmpty && $0.frame.maxY < composerTop && $0.frame.minY > sceneBounds.minY + 120
+    }
+    let lowest = try XCTUnwrap(lines.max { $0.frame.maxY < $1.frame.maxY }?.label, "No line above the composer")
+    let kept = app.staticTexts.matching(NSPredicate(format: "label == %@", lowest))
+    for target in ["open", "closed"] {
+      try pose(target)
+      XCTAssertTrue(waitUntil { kept.allElementsBoundByIndex.contains { self.onScreen($0) } },
+                    "The newest line left the screen after \(target): \(lowest)")
+      XCTAssertFalse(toLatest.exists, "The reader was moved off the bottom after \(target)")
+      attachScreenshot("Bottom kept after \(target)")
     }
   }
 

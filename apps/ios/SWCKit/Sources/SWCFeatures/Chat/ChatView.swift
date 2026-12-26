@@ -80,6 +80,10 @@ private struct ChatScreen: View {
   @State private var earlier: EarlierRequest?
   @State private var startedLoad: EarlierLoad?
   @State private var readerMoved = false
+  /// Hold the top visible message while the reader rests inside history.
+  /// Back at the newest line the bottom anchor takes over again, so a fold
+  /// or rotation keeps the latest reply above the composer.
+  @State private var holdsReadingPosition = false
   /// The composer's mic; words land in the draft unsent.
   @State private var dictation = SpeechDictation()
   @State private var composerSelection: TextSelection?
@@ -285,6 +289,7 @@ private struct ChatScreen: View {
         if window.hidden > 0 || session.historyCursor != nil {
           EarlierMessagesButton(session: session, hidden: window.hidden) {
             readerMoved = false
+            holdsReadingPosition = false
             isNearBottom = false
             earlier = EarlierRequest(generation: session.historyGeneration, detail: model.timelineDetail(for: target), hidden: window.hidden)
             rowLimit += TranscriptWindow.step
@@ -317,7 +322,7 @@ private struct ChatScreen: View {
       // A fold changes the wrapping of every row. Track the first visible
       // message by identity once the reader scrolls. Until then the bottom
       // anchor must follow late measurements of code and large text.
-      .scrollTargetLayout(isEnabled: readerMoved)
+      .scrollTargetLayout(isEnabled: holdsReadingPosition)
       // Not containerRelativeFrame: on iPhone Duo it resolves against the scene,
       // so the transcript, header and composer spill past the chat column.
       // A readable column, centered, once the detail is wider than that.
@@ -327,9 +332,14 @@ private struct ChatScreen: View {
       .padding(.top, WeaveSpacing.s4)
       .padding(.bottom, WeaveSpacing.s4)
     }
-    .scrollPosition($position, anchor: readerMoved ? .top : nil)
-    .onScrollPhaseChange { _, phase in
+    .scrollPosition($position, anchor: holdsReadingPosition ? .top : nil)
+    .onScrollPhaseChange { old, phase in
       if phase == .interacting { readerMoved = true }
+      // Decide once the reader's own scroll comes to rest. A fold moves the
+      // content for a moment too, and that must not start a hold.
+      if phase == .idle, old == .interacting || old == .decelerating {
+        holdsReadingPosition = !isNearBottom
+      }
     }
     .onChange(of: model.timelineDetail(for: target)) {
       earlier = nil
@@ -378,6 +388,7 @@ private struct ChatScreen: View {
       Spacer()
       if !isNearBottom {
         WeaveIconButton("arrow.down", label: "Scroll to latest") {
+          holdsReadingPosition = false
           withAnimation(reduceMotion ? nil : .easeOut(duration: 0.25)) { position.scrollTo(edge: .bottom) }
         }
         .transition(.opacity)

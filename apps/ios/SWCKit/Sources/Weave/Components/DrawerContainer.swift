@@ -486,7 +486,9 @@ private struct ResizeHandle: View {
         .fill(active ? Color.weave.iris : Color.weave.muted.opacity(0.35))
         .frame(width: active ? 4 : 3, height: 36)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: active)
-        .frame(width: Self.width, height: Self.width)
+        // 44 pt tall, but no wider than the gutters beside the divider, so
+        // the grip never takes a tap meant for a row or a line of the chat.
+        .frame(width: WeaveSpacing.gutter * 2, height: Self.width)
         .contentShape(Rectangle())
     }
     .onTapGesture(count: 2, perform: reset)

@@ -16,6 +16,24 @@ final class ThreadUITests: SWCUITestCase {
     attachScreenshot("Approval resolved")
   }
 
+  /// Initial loading must follow the bottom through late text measurements.
+  /// Holding the first visible row too early can hide the decision headline.
+  func testLargeTextApprovalStartsClearOfTheHeader() throws {
+    launch(route: "thread", appearance: "dark", extra: [
+      "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXL"
+    ])
+    let approve = visibleControl(button("Approve"))
+    let deny = visibleControl(button("Deny"))
+    let title = app.staticTexts["Command approval on Office Mac"].firstMatch
+    waitFor(title)
+    let header = app.buttons["chat.kind"]
+    waitFor(header)
+    settle()
+    XCTAssertGreaterThanOrEqual(title.frame.minY, header.frame.maxY)
+    XCTAssertLessThanOrEqual(max(approve.frame.maxY, deny.frame.maxY), app.buttons["chat.model-picker"].frame.minY)
+    attachScreenshot("Large text approval")
+  }
+
   /// A settled thought says how long it took, beside the thread's provider mark (0965 D-04, D-05).
   func testSettledThoughtShowsItsDuration() throws {
     for appearance in ["light", "dark"] {
