@@ -74,7 +74,7 @@ enum ThreadAttention {
     let sentenceBreak = try! NSRegularExpression(pattern: "^\\s*[.!]+(?:\\s+|$)")
     let trailingMachineStep = try! NSRegularExpression(pattern: "\\bOn\\s+[A-Z0-9][\\w-]*\\s*[:,]")
     let trailingHumanActionCue = try! NSRegularExpression(
-      pattern: "\\?|\\b(?:you|your|you['’]re|yours|anton|user|owner|human|approve|approval|approved|decide|decision|confirm|confirmation|choose|pick|select|reply|sign[ -]?in|log[ -]?in|password|secret|token|credential|permission|billing|payment|checkout|please|action needed|action required|needs? your|waiting on (?:you|the user|the owner|a human))\\b",
+      pattern: "\\?|\\b(?:you|your|you['’]re|yours|anton|user|owner|human|approve|approval|approved|decide|decision|confirm|confirmation|choose|pick|select|reply|sign[ -]?in|log[ -]?in|unlock|connect|password|secret|token|credential|permission|billing|payment|checkout|please|action needed|action required|needs? your|waiting on (?:you|the user|the owner|a human))\\b",
       options: [.caseInsensitive]
     )
     return (
@@ -97,8 +97,32 @@ enum ThreadAttention {
   /// Whether an already-extracted `reportedBlocker` string states that no human
   /// action is needed (including multi-sentence peer-carried text whose opening
   /// explicitly negates human action and trailing prose asks nothing of the person).
+  private static let scopedNegative = try! NSRegularExpression(pattern: #"(?i)^(?:none|no(?: (?:current|remaining|open|known|outstanding|new))? blockers?|nothing blocking|n/?a) (?:for|on|in|with) [^.;:,!?()—–]+[.!]*$"#)
+  private static let scopeException = try! NSRegularExpression(pattern: #"(?i)\b(?:but|except|however|though|although|unless|until|besides|other than|apart from|aside from|yet|save for|barring|only|needs?|requires?|pending|waiting|must|please|approve|confirm|choose|unlock|connect|pick|decide|reply|select|sign[ -]?in|log[ -]?in|you|your|anton|me|my|our|us|agent|worker|owner|user|human|approval|secret|token|password|credential|permission|action required|for ci)\b|\s-\s"#)
+  private static let negativeNote = try! NSRegularExpression(pattern: #"(?i)^\((?:everything passed|all (?:checks )?passed|for now|CI is running)\)[.!]*$"#)
+
+  private static let listMarker = try! NSRegularExpression(pattern: #"^(\s*)(?:[-*+]|\d+[.)])\s+"#)
+
   static func isNoBlockerText(_ text: String) -> Bool {
-    let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    // Only a leading list creates independent verdicts. Indented notes stay with their parent.
+    var firstIndent: Int?
+    var item = ""
+    for line in text.components(separatedBy: .newlines) where !line.trimmingCharacters(in: .whitespaces).isEmpty {
+      let marker = listMarker.firstMatch(in: line, range: NSRange(line.startIndex..., in: line))
+      let indent = marker?.range(at: 1).length
+      if firstIndent == nil { firstIndent = indent ?? -1 }
+      if let indent, let firstIndent, indent <= firstIndent {
+        if !noBlockerItem(item) { return false }
+        item = ""
+      }
+      item += " " + listMarker.stringByReplacingMatches(in: line, range: NSRange(line.startIndex..., in: line), withTemplate: "")
+    }
+    return noBlockerItem(item)
+  }
+
+  private static func noBlockerItem(_ text: String) -> Bool {
+    let trimmed = text.replacingOccurrences(of: #"[*_`]"#, with: "", options: .regularExpression)
+      .split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
     if trimmed.isEmpty { return true }
     let opening: String
     if matches(noBlockerPatterns.loneDash, in: trimmed) {
@@ -111,13 +135,15 @@ enum ThreadAttention {
     } else {
       opening = trimmed
     }
-    guard matches(noBlockerPatterns.noBlocker, in: opening) else { return false }
+    guard matches(noBlockerPatterns.noBlocker, in: opening) else {
+      return matches(scopedNegative, in: trimmed) && !matches(scopeException, in: trimmed)
+    }
     let remainder = String(trimmed.dropFirst(opening.count))
     if matches(noBlockerPatterns.takenBack, in: remainder) { return false }
     let trailing = remainder
       .replacingOccurrences(of: "^\\s*[.!]+", with: "", options: .regularExpression)
       .trimmingCharacters(in: .whitespacesAndNewlines)
-    if trailing.isEmpty { return true }
+    if trailing.isEmpty || matches(negativeNote, in: trailing) { return true }
     guard matches(noBlockerPatterns.sentenceBreak, in: remainder) else { return false }
     guard matches(noBlockerPatterns.explicitNoHumanAction, in: opening) else { return false }
     return !matches(noBlockerPatterns.trailingMachineStep, in: trailing) &&

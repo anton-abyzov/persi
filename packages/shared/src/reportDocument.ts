@@ -86,6 +86,8 @@ function labelOf(
   }
   const bold = BOLD_LABEL.exec(block);
   if (bold) return { label: bold[1]!.replace(/:$/, "").trim(), body: bold[2]!.trim() };
+  const blocker = /^(blockers?):(?:\s+|$)([\s\S]*)$/i.exec(block);
+  if (blocker) return { label: blocker[1]!, body: blocker[2]!.trim() };
   const plain = PLAIN_LABEL.exec(block);
   if (plain && !/^https?$/i.test(plain[1]!)) return { label: plain[1]!, body: plain[2]!.trim() };
   return null;
@@ -420,10 +422,8 @@ const NO_BLOCKER_FROM_PERSON = `(?:${NO_BLOCKER_PERSON}|a human|human|${NO_BLOCK
 /**
  * Words that say when, or for whom, nothing blocks the work: `none for now`,
  * `none for you right now`, `none requiring Anton’s action`, `nothing yet`.
- * They qualify the verdict without naming a blocker. Neither a scope nor the
- * writer is in the list: `none for the fix`, `none for #913`, `none for this
- * check`, `none on my side`, and `none requiring my action` often go on to ask
- * the reader for something else, so those stay open.
+ * They qualify the verdict without naming a blocker. Scoped negatives are checked separately
+ * against the entire value so a second request cannot hide behind them.
  */
 /** Addressee and human-action qualifiers newly recognized as no-blocker openings. */
 const NO_HUMAN_ACTION_QUALIFIER = `(?:in this thread|(?:for|on) (?:you|the (?:user|owner)|a human)(?: to (?:decide|act|approve|review|do))?|(?:from|on) (?:you|your side|(?:the )?(?:user|owner)(?:['’]s side)?)|(?:that )?(?:needs?|needing|requires?|requiring|awaits?|awaiting|waiting (?:on|for)|pending) (?:${NO_BLOCKER_PERSON}|a decision|${NO_BLOCKER_PERSON_POSS} ${NO_BLOCKER_ACTION_NOUN}|(?:any )?${NO_BLOCKER_ACTION_NOUN} (?:from|by) ${NO_BLOCKER_FROM_PERSON}))`;
@@ -474,7 +474,15 @@ export type ReportBlockerVerdict =
 function blockerVerdictDetail(text: string) {
   const extracted = blockerPart(text);
   const { field, value } = extracted;
-  if (value === null) return { ...extracted, verdict: null };
+  if (value === null) {
+    // Only a standalone closing paragraph can settle a carried decision.
+    const last = /resolved\b/i.test(text) ? blocks(text.trim()).at(-1) : undefined;
+    const resolved =
+      last !== undefined &&
+      !FENCE.test(last) &&
+      /^all decisions resolved\.?$/i.test(last.replace(/[*_`]/g, "").trim());
+    return { ...extracted, verdict: resolved ? ({ kind: "none" } as const) : null };
+  }
   const plain = plainBlockerText(value);
   // A list says nothing blocks only when every item does: `none for now` in
   // the first item does not answer for a request in the second.
@@ -734,7 +742,28 @@ function plainBlockerText(value: string): string {
 function saysNoBlocker(plain: string): boolean {
   if (plain.length === 0) return true;
   const opening = openingClause(plain);
-  return NO_BLOCKER.test(opening) && !NO_BLOCKER_TAKEN_BACK.test(plain.slice(opening.length));
+  const tail = plain.slice(opening.length);
+  if (NO_BLOCKER_TAKEN_BACK.test(tail)) return false;
+  if (!NO_BLOCKER.test(opening)) {
+    // Accept a scope only as a complete statement. Never consume a second
+    // clause, exception, or an action embedded in the same sentence.
+    return (
+      /^(?:none|no(?: (?:current|remaining|open|known|outstanding|new))? blockers?|nothing blocking|n\/?a) (?:for|on|in|with) [^.;:,!?()—–]+[.!]*$/i.test(
+        plain,
+      ) &&
+      !/\b(?:but|except|however|though|although|unless|until|besides|other than|apart from|aside from|yet|save for|barring|only|needs?|requires?|pending|waiting|must|please|approve|confirm|choose|unlock|connect|pick|decide|reply|select|sign[ -]?in|log[ -]?in|you|your|anton|me|my|our|us|agent|worker|owner|user|human|approval|secret|token|password|credential|permission|action required|for ci)\b|\s-\s/i.test(
+        plain,
+      )
+    );
+  }
+  // A new request after a negative sentence is still actionable. Future
+  // notices ("You'll be asked ...") are informational.
+  return (
+    !TRAILING_MACHINE_STEP.test(tail.replace(/\b(?:once|when) [^.!?;:]+:\s*On\s+/gi, "")) &&
+    !/\?|\b(?:needs? your|you (?:must|need to)|please|requires? your|waiting (?:on|for) you|your (?:approval|decision) is (?:needed|required))\b|[.;:,(!—–]\s*(?:approve|confirm|choose|pick|unlock|connect|sign[ -]?in|log[ -]?in|reply|decide|select)\b(?! (?:banner|timeout|button)\b)/i.test(
+      tail,
+    )
+  );
 }
 
 /** Opening clauses that explicitly negate human action (safe to suppress with trailing notes). */
@@ -748,7 +777,7 @@ const TRAILING_SENTENCE_BREAK = /^\s*[.!]+(?:\s+|$)/;
 const TRAILING_MACHINE_STEP = /\bOn\s+[A-Z0-9][\w-]*\s*[:,]/;
 /** Human-action or question cues in trailing prose of a flattened blocker. */
 const TRAILING_HUMAN_ACTION_CUE =
-  /\?|\b(?:you|your|you['’]re|yours|anton|user|owner|human|approve|approval|approved|decide|decision|confirm|confirmation|choose|pick|select|reply|sign[ -]?in|log[ -]?in|password|secret|token|credential|permission|billing|payment|checkout|please|action needed|action required|needs? your|waiting on (?:you|the user|the owner|a human))\b/i;
+  /\?|\b(?:you|your|you['’]re|yours|anton|user|owner|human|approve|approval|approved|decide|decision|confirm|confirmation|choose|pick|select|reply|sign[ -]?in|log[ -]?in|unlock|connect|password|secret|token|credential|permission|billing|payment|checkout|please|action needed|action required|needs? your|waiting on (?:you|the user|the owner|a human))\b/i;
 
 /**
  * Whether an already-extracted `reportedBlocker` string states that no human
@@ -761,13 +790,22 @@ const TRAILING_HUMAN_ACTION_CUE =
  * stay open.
  */
 export function isNoBlockerText(text: string): boolean {
-  const trimmed = text.trim();
+  const items = listItems(text);
+  return items.length ? items.every(isNoBlockerItem) : isNoBlockerItem(text);
+}
+
+function isNoBlockerItem(text: string): boolean {
+  const trimmed = plainBlockerText(text);
   if (trimmed.length === 0) return true;
   if (!saysNoBlocker(trimmed)) return false;
   const opening = openingClause(trimmed);
   const remainder = trimmed.slice(opening.length);
   const trailing = remainder.replace(/^\s*[.!]+/, "").trim();
-  if (trailing.length === 0) return true;
+  if (
+    trailing.length === 0 ||
+    /^\((?:everything passed|all (?:checks )?passed|for now|CI is running)\)[.!]*$/i.test(trailing)
+  )
+    return true;
   if (!TRAILING_SENTENCE_BREAK.test(remainder)) return false;
   if (!EXPLICIT_NO_HUMAN_ACTION_OPENING.test(opening)) return false;
   return !TRAILING_MACHINE_STEP.test(trailing) && !TRAILING_HUMAN_ACTION_CUE.test(trailing);

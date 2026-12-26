@@ -143,6 +143,6 @@ export function withOpenDecisionNote(input: {
     settled.length === 0
       ? ""
       : ` Persi shows the user nothing open in ${settled.map((label) => JSON.stringify(label)).join(", ")} now: no open card, no Blockers and no running turn. A question you passed on from ${settled.length === 1 ? "that topic" : "those topics"} is settled: do not ask it again.`;
-  const note = `[Persi: this thread still shows the user a decision your earlier report asked for: ${JSON.stringify(input.openDecision)}. It stays open until a report of yours says otherwise.${settledNote} ${sender} End your reply with a **Blockers:** paragraph that restates whatever is still unanswered, or "**Blockers:** none" once the user's answer settles all of it.]`;
+  const note = `[Persi: this thread still shows the user a decision your earlier report asked for: ${JSON.stringify(input.openDecision)}. It stays open until a report of yours says otherwise.${settledNote} ${sender} If anything remains unanswered, end with **Blockers:** and the remaining question. Once fully settled, omit that label and end with a separate paragraph reading "All decisions resolved."]`;
   return input.text.length === 0 ? note : `${note}\n\n${input.text}`;
 }

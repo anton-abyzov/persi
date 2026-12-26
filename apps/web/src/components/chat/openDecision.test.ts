@@ -33,6 +33,11 @@ describe("threadOpenDecision", () => {
 
   it("is nothing without a blocker, for a wait, or once the thread is put away", () => {
     expect(threadOpenDecision(null)).toBeNull();
+    expect(
+      threadOpenDecision(
+        thread({ reportedBlocker: "none for the requested raw walkthrough capture." }),
+      ),
+    ).toBeNull();
     expect(threadOpenDecision(thread({ reportedBlocker: null }))).toBeNull();
     expect(threadOpenDecision(thread({ reportedBlocker: "  " }))).toBeNull();
     expect(threadOpenDecision(thread({ reportedBlocker: "Waiting for CI on #1440." }))).toBeNull();

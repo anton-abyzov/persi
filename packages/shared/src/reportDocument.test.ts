@@ -700,3 +700,80 @@ describe("saved report frontmatter", () => {
     }
   });
 });
+
+describe("report and stored shell verdicts", () => {
+  it("settles a prior decision only with an explicit closing paragraph", () => {
+    expect(reportBlockerVerdict("Done.")).toBeNull();
+    expect(reportBlockerVerdict("Done.\n\nAll decisions resolved.")).toEqual({ kind: "none" });
+    expect(reportBlockerVerdict("Blockers:\nNone for this check.")).toEqual({ kind: "none" });
+    expect(reportBlockerVerdict("Blockers:\n\nApprove Y?")?.kind).toBe("open");
+    expect(isNoBlockerText("- None for X\n- Sign in")).toBe(false);
+  });
+  it.each([
+    "none for the requested raw walkthrough capture.",
+    "**None** for the requested\nraw walkthrough capture.",
+    "`None` remaining.",
+    "none (everything passed)",
+    "none right now!",
+    "no current blockers",
+    "no user action needed",
+    "n/a",
+    "nothing blocking",
+  ])("clears %s", (value) => {
+    const report = "**Blockers:** " + value;
+    expect(reportBlockerVerdict(report)).toEqual({ kind: "none" });
+    expect(reportBlockerMarkdown(report)).toBeNull();
+    expect(isNoBlockerText(value)).toBe(true);
+  });
+  it.each([
+    "none for the walkthrough and sign in on M5.",
+    "none for the build and connect the iPhone.",
+    "none for the fix after you sign in on M5.",
+    "none for recording and cut selection remains with Anton.",
+    "none for recording so pick option A or B.",
+    "none on our side.",
+    "none for me.",
+    "No user action needed. Unlock M5.",
+    "none for X, except Y needs your approval",
+    "none for X but need your approval for Y",
+    "none for X. Approve Y.",
+    "none.\nPlease unlock M5.",
+    "none (except the token)",
+    "Choose one or none.",
+  ])("retains %s", (value) => {
+    const report = "Blockers: " + value;
+    expect(reportBlockerVerdict(report)?.kind).toBe("open");
+    expect(reportBlockerMarkdown(report)).not.toBeNull();
+    expect(isNoBlockerText(value)).toBe(false);
+  });
+});
+
+it("keeps each stored list item subject to the same stale-shell checks", () => {
+  expect(isNoBlockerText("- None for now. Apple notarization key expired.\n- None yet.")).toBe(
+    false,
+  );
+  expect(isNoBlockerText("- None for now.\n- None yet.")).toBe(true);
+  expect(reportBlockerVerdict("Done.\n\n**All decisions resolved.**")).toEqual({ kind: "none" });
+  expect(reportBlockerVerdict("Done.\n\nAll decisions resolved")).toEqual({ kind: "none" });
+  expect(reportBlockerVerdict("blockers: Approve Y?")?.kind).toBe("open");
+});
+it.each([
+  "none for now. Checked PR #2088: reply banner cleared.",
+  "none. Fix: connect timeout increased.",
+  "none (reply banner verified).",
+  "none, confirm button renders cleanly.",
+])("ignores technical status nouns in %s", (value) => {
+  expect(reportBlockerVerdict("Blockers: " + value)).toEqual({ kind: "none" });
+});
+
+it("keeps login requests open and ignores fenced resolution examples", () => {
+  for (const value of [
+    "No user action needed. Log in on M5.",
+    "none for now. Sign-in on M5.",
+    "none for the build and share the secret.",
+  ]) {
+    expect(reportBlockerVerdict("Blockers: " + value)?.kind).toBe("open");
+    expect(isNoBlockerText(value)).toBe(false);
+  }
+  expect(reportBlockerVerdict("Done.\n\n```\nAll decisions resolved.\n```")).toBeNull();
+});
