@@ -86,9 +86,16 @@ class Decide(unittest.TestCase):
         result = release_train.decide(releases)
         self.assertEqual((result['action'], result['version']), ('promote', '1.1.0'))
         notes = release_train.stable_notes('1.1.0', releases[0], releases, result['included'], NOW)
-        self.assertIn('starts the 1.1 line', notes)
+        self.assertIn('Persi 1.1.0 starts the 1.1 line', notes)
         self.assertIn('frozen at 1.0.276', notes)
         self.assertNotIn('Insiders', notes)
+
+    def test_promotion_keeps_grouped_notes(self):
+        body = '## Persi 1.3.36\n\n### Highlights\n\n- Share a project\n\n### Verify your download'
+        build = dict(release('1.3.36', 30), body=body)
+        notes = release_train.stable_notes('1.3.36', build, [build, stable('1.3.35')], ['1.3.36'], NOW, ['Linux'])
+        self.assertIn('Linux is pending', notes)
+        self.assertTrue(notes.endswith(body + '\n'))
 
     def test_a_named_version_must_be_complete_and_unheld(self):
         releases = [release('1.1.3', 2, assets=['latest.yml', 'latest-linux.yml', 'latest-linux-arm64.yml']), release('1.1.2', 1), stable('1.1.0', 80, 60)]
