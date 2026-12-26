@@ -75,9 +75,10 @@ There are two engines, under **Voice > Engine** in the phone's **Settings**:
 - **Built-in** is free. Your phone turns speech into text.
 - **GPT-Live** is a live conversation you can interrupt. It uses your own OpenAI key.
 
-To use GPT-Live, open **Settings > Persi > Persi** in the desktop app on the computer that runs
-Persi. Under **Live voice with OpenAI**, press **Add key**, paste an OpenAI API key and press **Save
-key**. A phone where you never picked an engine then switches to GPT-Live by itself. To go back to
+To use GPT-Live, you save an OpenAI API key on the computer that runs Persi. Your other paired
+computers may copy that key without asking, so read
+[Talk live with GPT-Live](./phone.md#talk-live-with-gpt-live) first. It has the warning and the
+steps. A phone where you never picked an engine then switches to GPT-Live by itself. To go back to
 the free one, choose **Built-in** on the phone.
 
 Persi stops GPT-Live at $10 a month and 20 minutes a conversation. It counts $0.05 for each minute
@@ -100,8 +101,9 @@ your voice to ElevenLabs, on your account there.
 What you say also reaches the AI provider that runs the coordinator or Persi, as text, under your
 plan with it. GPT-Live passes on only what needs your projects, mail or calendar.
 
-API keys are kept on your computers. Persi copies the OpenAI key to your other paired computers, so
-your phone can use it there. The ElevenLabs key stays on the computer where you saved it.
+API keys are kept on your computers. A paired computer that may change settings on this one copies
+the OpenAI key by itself, so your phone can use it there too. The ElevenLabs key stays on the
+computer where you saved it.
 
 ## Limits
 

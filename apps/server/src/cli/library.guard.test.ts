@@ -27,22 +27,40 @@ describe("The feature library (docs/library.json)", () => {
   // Published builds have the cloud configuration, and with it `connect` and its subcommands.
   const tree = [...childrenOf(makeCli({ cloudEnabled: true })), ...commandsBeforeTheTree(bin)];
 
-  it("names only persi commands that the CLI has", () => {
-    const { features } = JSON.parse(
-      NodeFS.readFileSync(new URL("../../../../docs/library.json", import.meta.url), "utf8"),
-    ) as { features: LibraryFeature[] };
-    const problems = features.flatMap(({ id, where }) =>
-      missingCommands(where, tree).map((command) => `${id}: there is no "${command}"`),
+  const { features } = JSON.parse(
+    NodeFS.readFileSync(new URL("../../../../docs/library.json", import.meta.url), "utf8"),
+  ) as { features: LibraryFeature[] };
+  const problemsWith = (commands: readonly CommandNode[]) =>
+    features.flatMap(({ id, where }) =>
+      missingCommands(where, commands).map((command) => `${id}: there is no "${command}"`),
     );
-    expect(problems).toEqual([]);
+  const without = (parent: string, child: string) =>
+    tree.map((command) =>
+      command.name === parent
+        ? { ...command, children: command.children.filter(({ name }) => name !== child) }
+        : command,
+    );
+
+  it("names only persi commands that the CLI has", () => {
+    expect(problemsWith(tree)).toEqual([]);
+  });
+
+  it("names the entry when the second of two joined commands is removed", () => {
+    expect(problemsWith(without("rules", "explain"))).toEqual([
+      'team-rules: there is no "persi rules explain"',
+    ]);
+  });
+
+  it("names the entry when a command loses its only subcommand", () => {
+    const withoutSetup = without("browser", "setup");
+    expect(withoutSetup.find(({ name }) => name === "browser")!.children).toEqual([]);
+    expect(problemsWith(withoutSetup)).toEqual([
+      'linux-browser-setup: there is no "persi browser setup"',
+    ]);
   });
 
   it("notices a subcommand and a command that were removed", () => {
-    const withoutQuery = tree.map((command) =>
-      command.name === "db"
-        ? { ...command, children: command.children.filter((child) => child.name !== "query") }
-        : command,
-    );
+    const withoutQuery = without("db", "query");
     expect(missingCommands("persi db query", tree)).toEqual([]);
     expect(missingCommands("persi db query", withoutQuery)).toEqual(["persi db query"]);
     expect(

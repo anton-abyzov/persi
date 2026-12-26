@@ -131,17 +131,23 @@ export interface CommandNode {
   readonly children: readonly CommandNode[];
 }
 
+/** A joining word before the next command or before prose: "persi a or persi b". */
+const COMMAND_END = /\s(?:and|or|then)\s/;
+
 /**
- * The `persi ...` commands one entry names that the CLI does not have. Every
- * word is followed down the tree until a command without subcommands.
+ * The `persi ...` commands one entry names that the CLI does not have. A command
+ * runs to the first joining word, option, slot or punctuation mark, and every
+ * word of it has to be a subcommand: put a comma before any other prose.
  */
 export function missingCommands(where: string, root: readonly CommandNode[]): string[] {
   const missing: string[] = [];
-  for (const match of where.matchAll(/\bpersi((?: [a-z][a-z-]*)+)/g)) {
+  const commands = where
+    .split(COMMAND_END)
+    .flatMap((part) => [...part.matchAll(/\bpersi((?: [a-z][a-z-]*)+)/g)]);
+  for (const match of commands) {
     let level = root;
     let path = "persi";
     for (const word of match[1]!.trim().split(" ")) {
-      if (level.length === 0) break;
       path += ` ${word}`;
       const found = level.find((command) => command.name === word);
       if (!found) {

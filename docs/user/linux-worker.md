@@ -88,6 +88,10 @@ the port, and choose **Preview plan**. The plan shows the exact `ssh` command,
 each step and the whole script. Choose **Run** to start it; it runs in the
 background and the card shows its output.
 
+If the host already runs Persi and holds an OpenAI key for live voice, your main
+machine can copy it without asking once the host joins. To keep the key only on
+the host, remove it in **Settings > Persi > Persi** there before you choose **Run**.
+
 - No password is asked for or kept. The system `ssh` runs with `BatchMode=yes`,
   so your own key, agent or `~/.ssh/config` signs in. An unknown host key is
   refused: connect to the host once in Terminal and check its key first.
@@ -240,6 +244,10 @@ subscription on a VPS.
 ## Pair it with your main computer
 
 Replace `<main-machine-environment-id>` below with the environment ID shown under **Settings → Machines** on your main machine; it approves that machine to manage this one.
+
+If this host already runs Persi and holds an OpenAI key for live voice, the main machine can copy it
+without asking once the line is added. To keep the key on this host, remove it in **Settings > Persi >
+Persi** before you make the line.
 
 On the Linux host, run:
 

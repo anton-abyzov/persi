@@ -3456,7 +3456,7 @@
     {
       "id": "phone-live-talk",
       "name": "Talk live with Persi",
-      "benefit": "Hold a spoken conversation and interrupt Persi mid-answer, using your own OpenAI key saved on your computer.",
+      "benefit": "Hold a spoken conversation and interrupt Persi mid-answer, using your own OpenAI key saved on your computer. Paired computers can copy the key.",
       "area": "phone-and-watch",
       "where": "On the computer: Settings > Persi > Persi > Voice > Live voice with OpenAI, to save the key. Then on the phone: the wave button (Talk live with Persi) in any chat. To switch engine: phone Settings > Voice > Engine",
       "platforms": ["ios", "android"],
@@ -3466,7 +3466,7 @@
     {
       "id": "live-voice-key",
       "name": "Live voice with OpenAI",
-      "benefit": "Save your own OpenAI key on the computer that runs Persi to talk live with Persi from your phone or Apple Watch. OpenAI bills it separately.",
+      "benefit": "Save your own OpenAI key on the computer that runs Persi to talk live with Persi from your phone or Apple Watch. OpenAI bills it separately. Paired computers can copy the key.",
       "area": "phone-and-watch",
       "where": "Settings > Persi > Persi > Voice > Live voice with OpenAI > Add key",
       "platforms": ["mac", "windows", "linux"],

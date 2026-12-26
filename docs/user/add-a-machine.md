@@ -43,8 +43,8 @@ machine's card in **Settings > Machines** shows both directions, for example "Wo
 work on Studio Mac".
 
 You can also start from the sending machine when it already has a full access connection to the
-other one. Choose **Set up…** on that machine's card, then **Add** and **Allow**. If the other
-machine holds an OpenAI key you want to keep there, remove it before **Add**.
+other one. If the other machine holds an OpenAI key you want to keep there, remove it first. Then
+choose **Set up…** on that machine's card, then **Add** and **Allow**.
 
 ### What Allow gives
 
@@ -102,6 +102,13 @@ there. **Close terminal** ends it.
 
 Each computer has its own personal assistant, also called Persi. One switch makes them one Persi:
 the same memory, instructions, name and attached repositories on every machine you choose.
+
+**Before you choose Allow in this list: a saved OpenAI key is copied without asking.** If two
+computers are not paired yet, **Allow** pairs them. The other computer can then copy an OpenAI key
+saved for [live voice](./phone.md#talk-live-with-gpt-live) on this one. To keep the key on one
+computer, first remove it there in **Settings > Persi > Persi**. If the computers are already paired,
+check each one, because a copy may be there. **Add** in this list only adds a computer to the list,
+and **Turn on** does not pair computers.
 
 1. Open **Settings > Persi** and find **Use my Persi on** followed by this machine's name.
 2. Turn it on. The app lists your other machines.

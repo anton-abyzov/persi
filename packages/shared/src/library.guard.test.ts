@@ -205,10 +205,27 @@ describe("The checks behind it", () => {
       { name: "db", children: [{ name: "query", children: [] }] },
       { name: "plan", children: [] },
     ];
-    expect(missingCommands("persi plan now, persi db query", tree)).toEqual([]);
+    expect(missingCommands("persi plan, now or later; persi db query <text>", tree)).toEqual([]);
     expect(missingCommands("persi db impossible, persi gone", tree)).toEqual([
       "persi db impossible",
       "persi gone",
+    ]);
+  });
+
+  it("checks both commands around a joining word", () => {
+    const tree = [
+      { name: "persi", children: [{ name: "on", children: [] }] },
+      { name: "rules", children: [{ name: "show", children: [] }] },
+    ];
+    expect(missingCommands("run persi rules show or persi rules explain.", tree)).toEqual([
+      "persi rules explain",
+    ]);
+    expect(missingCommands("persi rules show and persi persi on then look", tree)).toEqual([]);
+  });
+
+  it("does not take a missing subcommand for prose when its parent has none left", () => {
+    expect(missingCommands("persi browser setup", [{ name: "browser", children: [] }])).toEqual([
+      "persi browser setup",
     ]);
   });
 });

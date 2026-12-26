@@ -61,6 +61,10 @@ Before it replaces or deletes its own command, the app checks the file is still 
 
 ## Common commands
 
+Before you join two machines with `persi fleet invite` and `persi fleet add`, read
+[what a join line gives](./add-a-machine.md#another-account-or-no-connect). The main machine can copy
+an OpenAI key saved for live voice without asking.
+
 | Task                                             | Example                                                            |
 | ------------------------------------------------ | ------------------------------------------------------------------ |
 | Show the version                                 | `persi --version`                                                  |

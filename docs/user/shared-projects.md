@@ -23,9 +23,12 @@ machine with an older version of Persi says it needs an update.
 Because each machine has its own coordinator, there is nothing to hand over. To continue one
 machine's conversation on another, choose **Continue here** on the other machine. It shows
 on [threads kept ready to move](#when-a-machine-is-off-or-away) while the first machine is offline.
-To let a coordinator start workers on another machine, open **Settings > Machines** on the
-coordinator's machine and find the other machine's card. On the line about this machine starting work there, choose **Set up…**, pick the most access workers may
-have and choose **Allow**. If the line says to allow it on the other machine, do it there.
+
+To let a coordinator start workers on another machine, first check that machine for an OpenAI key
+saved for live voice. Pairing lets the coordinator's machine copy it without asking. To keep it
+there, remove it in **Settings > Persi > Persi** on that machine. Then open **Settings > Machines**
+on the coordinator's machine and find the other machine's card. On the line about this machine
+starting work there, choose **Set up…**, pick the most access workers may have and choose **Allow**. If the line says to allow it on the other machine, do it there.
 
 ## Add a project to another machine
 
