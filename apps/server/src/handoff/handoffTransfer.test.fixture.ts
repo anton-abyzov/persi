@@ -127,6 +127,8 @@ export type NetworkVerdict =
   | "pass"
   | "lose-request"
   | "lose-answer"
+  /** The other machine handles it and answers in a form this version cannot read. */
+  | "garble-answer"
   | "hang"
   | "deliver-then-hang"
   | { readonly wait: Effect.Effect<void> }
@@ -241,6 +243,14 @@ const silent = (label: string) =>
     code: "unreachable",
     message: `${label} did not answer.`,
     uncertain: true,
+  });
+
+const garbled = (label: string) =>
+  new HandoffPeerError({
+    code: "unreachable",
+    message: `${label} sent an answer this version cannot read.`,
+    uncertain: true,
+    answered: true,
   });
 
 const refused = (refusal: HandoffReceiver.HandoffRefusal) =>
@@ -748,6 +758,9 @@ export const makeRig = (
           typeof verdict === "object" ? verdict.wait.pipe(Effect.andThen(handled)) : handled;
         if (verdict === "deliver-then-hang") {
           return timed.pipe(Effect.result, Effect.andThen(Effect.never));
+        }
+        if (verdict === "garble-answer") {
+          return timed.pipe(Effect.result, Effect.andThen(Effect.fail(garbled(to.label))));
         }
         return verdict === "lose-answer"
           ? timed.pipe(Effect.result, Effect.andThen(Effect.fail(silent(to.label))))

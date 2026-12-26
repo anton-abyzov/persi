@@ -118,6 +118,31 @@ export async function checkpointRoot(root: string, fallback: string): Promise<st
   return stat?.isDirectory() === true ? root : fallback;
 }
 
+/**
+ * The first folder whose repository holds a checkpoint's ref at its commit:
+ * `folders` in order, then every checkout under the project folder, since the
+ * thread's worktree may have belonged to a repository nested in it. Null when
+ * none does.
+ */
+export async function checkoutHolding(input: {
+  readonly folders: ReadonlyArray<string>;
+  readonly projectRoot: string;
+  readonly ref: string;
+  readonly commit: string;
+}): Promise<string | null> {
+  const holds = async (folder: string) => {
+    const tip = await runGit(folder, ["rev-parse", "--verify", "-q", `${input.ref}^{commit}`], {
+      allowFailure: true,
+    }).catch(() => null);
+    return tip !== null && tip.code === 0 && tip.stdout.trim() === input.commit;
+  };
+  for (const folder of new Set(input.folders)) if (await holds(folder)) return folder;
+  for (const folder of await checkoutsUnder(input.projectRoot)) {
+    if (await holds(folder)) return folder;
+  }
+  return null;
+}
+
 /** What a destination is asked before a bundle is cut. Rejects when the folder does not read. */
 export async function negotiationFacts(root: string, baseCommit: string) {
   return {

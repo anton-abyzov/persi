@@ -359,6 +359,7 @@ const named =
       ...(error.check === undefined ? {} : { check: error.check }),
       uncertain: error.uncertain === true,
       ...(error._tag === "HandoffPeerError" && error.local === true ? { local: true } : {}),
+      ...(error._tag === "HandoffPeerError" && error.answered === true ? { answered: true } : {}),
     });
 
 /**
