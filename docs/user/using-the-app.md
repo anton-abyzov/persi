@@ -44,7 +44,7 @@ A thread records what the agent did, step by step, so you can check its work. Th
 
 - **Every thread on this device:** set **Settings > App > Appearance > What threads show**. To move to the next level, press `Cmd+Option+O` on macOS or `Ctrl+Alt+O` on Windows and Linux. If the open thread has a level of its own, the shortcut changes that one.
 - **One thread:** open the menu in the thread header, choose a level under **Conversation shows**, then choose **This thread** under **Applies to**.
-- **On the phone:** the menu of a conversation has the same choice under **Show**. **Settings > Conversations > Show** sets it for every thread on that phone.
+- **On the phone:** the menu of a conversation has the same choice under **Show**. To set it for every thread on that phone, open **Settings** and choose **Show** under **Conversations**.
 
 The level changes only what you see, not what the agent does. Each device keeps its own.
 

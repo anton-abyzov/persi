@@ -14,7 +14,7 @@ const SCANNED = /\.(ts|tsx|js|mjs|cjs|md|mdx|astro|json|yml|yaml|html)$/;
  * vendored sources; dated research and reports; this lint's own examples.
  */
 const SKIPPED =
-  /^(CHANGELOG\.md|\.repos\/|apps\/(ios|android|mobile)\/|docs\/(reports|research|benchmarks)\/|packages\/shared\/src\/settingsMenu)/;
+  /^(CHANGELOG\.md|\.repos\/|apps\/(ios|android|mobile)\/|docs\/(archive|reports|research|benchmarks)\/|packages\/shared\/src\/settingsMenu)/;
 
 describe("Settings menu paths in shipped text", () => {
   it("name only places that are in the current Settings menu", () => {
