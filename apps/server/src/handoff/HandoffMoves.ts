@@ -463,11 +463,11 @@ export const make = Effect.gen(function* () {
           : set === null
             ? shipped
             : shipSetTo({ peers, receiver, selfCaller }, destination, {
-              destinationLabel: label,
-              projectRoot,
-              members: set,
-              meta,
-            });
+                destinationLabel: label,
+                projectRoot,
+                members: set,
+                meta,
+              });
       const key = backoffKey(shell.id, destination);
       return yield* whole.pipe(
         Effect.tap(() => Effect.sync(() => replicateBackoff.delete(key))),

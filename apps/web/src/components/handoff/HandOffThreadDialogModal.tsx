@@ -141,7 +141,6 @@ export function HandOffThreadDialog({
       live = false;
     };
     // `checkKey` holds the machine, the model, the run and the asked-again count.
-    // oxlint-disable-next-line react-hooks/exhaustive-deps
   }, [checkKey, moving, threadRef.environmentId, threadRef.threadId]);
 
   // Nothing to check without a machine and a model; an earlier verdict no longer applies.

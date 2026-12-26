@@ -209,10 +209,8 @@ describe("a thread larger than its opening message", () => {
       expect(read.kind).toBe("lost");
 
       // A thread that already ran once has read it.
-      b.document.threads[threadId] = {
-        ...b.document.threads[threadId]!,
-        runEpochs: { "run-1": 2 },
-      };
+      const ran = { ...b.document.threads[threadId]!, runEpochs: { "run-1": 2 } };
+      b.document = { ...b.document, threads: { ...b.document.threads, [threadId]: ran } };
       expect(yield* refusal()).toBeNull();
     }),
   );
@@ -289,7 +287,9 @@ describe("the check says what the takeover would", () => {
     Effect.gen(function* () {
       const { rig, a, b } = yield* start([child(1, 4_300_000)], { running: true });
       const refused = yield* move(a, b).pipe(Effect.flip);
-      expect(refused.message).toMatch(/come to 4\.\d\d MiB and a handoff carries at most 4\.00 MiB/u);
+      expect(refused.message).toMatch(
+        /come to 4\.\d\d MiB and a handoff carries at most 4\.00 MiB/u,
+      );
       expect(rig.callsOf("replicate")).toEqual([]);
       expect(interrupts(a)).toEqual([]);
       expect(lease(a)?.state).toBe("active");

@@ -734,14 +734,7 @@ export function makeTransferRunner(deps: TransferRunnerDeps) {
           return null;
         }
       }
-      return yield* dispatch(
-        record,
-        destination,
-        shell,
-        false,
-        restartInterrupted(threadId),
-        kept,
-      );
+      return yield* dispatch(record, destination, shell, false, restartInterrupted(threadId), kept);
     });
 
   /** One thread's move, start to finish, under the thread's lock. */

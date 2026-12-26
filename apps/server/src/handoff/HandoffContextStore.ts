@@ -147,17 +147,14 @@ export async function loadHandoffContext(
   stateDir: string,
   document: HandoffDocument,
   threadId: string,
-): Promise<
-  { readonly kind: "none" | "lost" } | { readonly kind: "read"; readonly text: string }
-> {
+): Promise<{ readonly kind: "none" | "lost" } | { readonly kind: "read"; readonly text: string }> {
   const named = document.threads[threadId]?.contextRecord ?? null;
   if (named === null) return { kind: "none" };
   const kept = await readRecord(stateDir, threadId, named.digest);
   if (kept !== null) return { kind: "read", text: kept };
   const replica = findIncoming(document, named.sourceEnvironmentId, named.sourceThreadId);
-  const detail = document.incomingDetails?.[
-    incomingKey(named.sourceEnvironmentId, named.sourceThreadId)
-  ];
+  const detail =
+    document.incomingDetails?.[incomingKey(named.sourceEnvironmentId, named.sourceThreadId)];
   if (replica === undefined || detail === undefined) return { kind: "lost" };
   const text = renderHandoffRecord({
     replica: { ...replica, sourceLabel: named.sourceLabel },
