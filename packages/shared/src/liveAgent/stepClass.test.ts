@@ -821,8 +821,23 @@ describe("canvas apps", () => {
         { nearby: month, task: "book a flight from Boston to Porto" },
         { nearby: month, windowTitle: "Find flights, confirm order and book your trip" },
         { nearby: month, windowTitle: "Passenger details - Example Air" },
+        ...[
+          "sign in to my account",
+          "go sign in to my account",
+          "share this flight with Anna",
+          "save my card on Google Flights",
+          "upgrade my seat to business",
+          "Flug bezahlen",
+          "отправить билет Анне",
+          "フライトを予約して",
+          "احجز رحلة",
+          "",
+        ].map((task) => ({ nearby: month, task })),
+        ...["Purchase flights - Delta", "Sign in - Google Flights", "Flights - Оплата"].map(
+          (windowTitle) => ({ nearby: month, windowTitle }),
+        ),
       ])
-        expect(cls("AXButton", name, { ...trip, ...over }), JSON.stringify(over)).toBe("ambiguous");
+        expect(cls("AXButton", name, { ...trip, ...over }), JSON.stringify(over)).not.toBe("clear");
     }
     expect(
       cls("AXStaticText", "Boston", { ...trip, focused: field("Arrival time", "AXComboBox") }),

@@ -7918,9 +7918,15 @@ describe("t106: stale steps, unanswered pills and unknown effects", () => {
   });
 
   it("presses the tab that orders flights again though its price loaded into its name (2066)", async () => {
-    for (const [first, second, presses] of [
-      ["Cheapest from Fetching results 726 US dollars", "Cheapest from 674 US dollars", [3, 7]],
-      ["Pay 726 US dollars", "Pay 674 US dollars", [3]],
+    const loading = "Cheapest from Fetching results 726 US dollars";
+    const loaded = "Cheapest from 674 US dollars";
+    const radio = { ...tab, role: "AXRadioButton" };
+    for (const [first, second, presses, item, title] of [
+      [loading, loaded, [3, 7], radio, "Austin to Rome | Google Flights"],
+      // The same words elsewhere are another control at another price.
+      [loading, loaded, [3], { ...tab, role: "AXButton" }, "Austin to Rome | Google Flights"],
+      [loading, loaded, [3], radio, "Phone plans"],
+      ["Pay 726 US dollars", "Pay 674 US dollars", [3], radio, "Austin to Rome | Google Flights"],
     ] as const) {
       let looks = 0;
       const r = loopRig("act", {
@@ -7928,7 +7934,11 @@ describe("t106: stale steps, unanswered pills and unknown effects", () => {
         answers: {
           observe: () =>
             frameBody({
-              elements: [++looks === 1 ? { ...tab, name: first } : { ...tab, n: 7, name: second }],
+              app: { name: "Google Chrome", bundleId: "com.google.Chrome", pid: 9 },
+              window: { id: 7, title, frame: { x: 0, y: 0, w: 1280, h: 800 } },
+              elements: [
+                ++looks === 1 ? { ...item, name: first } : { ...item, n: 7, name: second },
+              ],
             }),
           act: () =>
             looks === 1
@@ -7938,7 +7948,7 @@ describe("t106: stale steps, unanswered pills and unknown effects", () => {
       });
       r.typed("show me the cheapest flights");
       await vi.waitFor(() => expect(r.rows).toHaveLength(1));
-      expect(pressed(r), first).toEqual(presses);
+      expect(pressed(r), `${first} ${item.role} ${title}`).toEqual(presses);
     }
   });
 

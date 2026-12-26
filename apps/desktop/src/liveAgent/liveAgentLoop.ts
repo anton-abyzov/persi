@@ -8631,12 +8631,14 @@ export class LiveAgentLoop {
       again = command;
     } else {
       // The tab that orders flights holds a price that loads into its name: it is the same tab.
-      const label = (text: string) => tripOrder(text) ?? text.trim();
-      const twin = (item: ScreenElement) =>
-        item.role === element!.role && label(item.name) === label(name!);
+      const label = (item: ScreenElement, on: typeof was | typeof fresh) =>
+        tripOrder(item, on.app.bundleId, on.window?.title) ?? item.name.trim();
+      const wanted = label(element!, was);
+      const twin = (on: typeof was | typeof fresh) =>
+        on.elements.filter((item) => item.role === element!.role && label(item, on) === wanted);
       // One such control on both looks: when the old look had two, the one left may be the other.
-      const same = fresh.elements.filter(twin);
-      if (same.length !== 1 || was.elements.filter(twin).length !== 1) return false;
+      const same = twin(fresh);
+      if (same.length !== 1 || twin(was).length !== 1) return false;
       found = same[0]!;
       again =
         command.verb === "click"

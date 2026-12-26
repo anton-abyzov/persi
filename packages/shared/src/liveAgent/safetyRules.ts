@@ -1410,19 +1410,32 @@ const PAST_THE_SEARCH =
 const BOOKS_IN_TITLE =
   /\b(?:find|search|compare|cheap)((?: [a-z]+){1,6}),? (?:& |and )?book (?:(?:your|a|cheap|the) )*(?:tickets?|flights?|trips?|hotels?|trains?|stays?)\b/g;
 
+const withoutSlogan = (windowTitle: string | null | undefined) =>
+  foldLabel(windowTitle ?? "").replace(BOOKS_IN_TITLE, (phrase, between: string) =>
+    PAST_THE_SEARCH.test(between) ? phrase : " ",
+  );
+
 /** A page that searches trips: never one past the search, about a trip that exists, or paying. */
 const searchesTrips = (windowTitle: string | null | undefined) => {
   const title = foldLabel(windowTitle ?? "");
-  const rest = title.replace(BOOKS_IN_TITLE, (phrase, between: string) =>
-    PAST_THE_SEARCH.test(between) ? phrase : " ",
+  return (
+    PICKS_A_TRIP.test(title) &&
+    !SENSITIVE_PAGE.test(title) &&
+    !PAST_THE_SEARCH.test(withoutSlogan(windowTitle))
   );
-  return PICKS_A_TRIP.test(title) && !SENSITIVE_PAGE.test(title) && !PAST_THE_SEARCH.test(rest);
 };
+
+/**
+ * "Next" and "Previous" also stand in forms that go on to an act, so they turn months only where
+ * every part of the request looks something up and the page's title names no act.
+ */
+const turnsMonths = (ask: Asked) =>
+  onlyLooksUp(ask.task) && !asksToCommit(ask.task) && !isLoaded(withoutSlogan(ask.windowTitle));
 
 /**
  * "Done" in the box where a trip's passengers or rooms are counted or its days are picked, in a
  * browser: the box's own steppers or days are beside it. "Next" and "Previous" turn the months
- * there, with a whole week of days beside them. Never on a page past the search or about paying,
+ * there, with a whole week of days beside them (`turnsMonths`). Never on a page past the search or about paying,
  * nor when the request asks to book or buy.
  */
 const closesTripBox = (element: SafetyTarget | null, ask: Asked) => {
@@ -1432,7 +1445,8 @@ const closesTripBox = (element: SafetyTarget | null, ask: Asked) => {
   ).length;
   return (
     element?.role === "AXButton" &&
-    (/^done\.?$/.test(name) || (/^(?:next|previous)$/.test(name) && days >= 7)) &&
+    (/^done\.?$/.test(name) ||
+      (/^(?:next|previous)$/.test(name) && days >= 7 && turnsMonths(ask))) &&
     isBrowserApp(ask.app.bundleId) &&
     searchesTrips(ask.windowTitle) &&
     ((ask.nearby ?? []).filter(
@@ -2900,9 +2914,15 @@ const ORDERS_TRIPS = /^(?:best|cheapest|fastest|earliest|shortest)\b/;
 /** The same as Google writes it whole, too long for a plain label: the price loads into the name. */
 const TRIP_ORDER =
   /^(best|cheapest|fastest|earliest|shortest)(?: from)?(?: fetching results)?(?: \p{Sc}? ?\d[\d,.]*(?: (?:(?:us|canadian|australian) dollars|dollars|euros?|pounds|usd|eur|gbp))?)?(?: learn more about ranking)?\.?$/u;
-/** "cheapest" for such a tab, whatever its price says now; null for any other name. */
-export const tripOrder = (name: string): string | null =>
-  TRIP_ORDER.exec(foldLabel(name.trim()))?.[1] ?? null;
+/** "cheapest" for such a tab on a page that searches trips, whatever its price says now. */
+export const tripOrder = (
+  element: { readonly role: string; readonly name: string },
+  bundleId: string,
+  windowTitle: string | null | undefined,
+): string | null =>
+  element.role === "AXRadioButton" && isBrowserApp(bundleId) && searchesTrips(windowTitle)
+    ? (TRIP_ORDER.exec(foldLabel(element.name.trim()))?.[1] ?? null)
+    : null;
 /** The opener of the list of those orders: "Sorted by top flights, Change sort order." */
 const SORTS_TRIPS = /^sort(?:ed)? by(?: [a-z]+){1,3}(?:, change sort order)?\.?$/;
 /** The fields for places on a page that searches trips. */
@@ -2923,7 +2943,8 @@ const suggestsPlace = (name: string, task: string) =>
 const setsUpTrip = (element: SafetyTarget, ctx: SafetyContext) => {
   if (!isBrowserApp(ctx.app.bundleId) || !searchesTrips(ctx.windowTitle)) return false;
   if (element.role === "AXButton" && DONE_WITH_DAYS.test(foldLabel(nameOf(element)))) return true;
-  if (element.role === "AXRadioButton" && tripOrder(nameOf(element)) !== null) return true;
+  if (tripOrder({ role: element.role, name: nameOf(element) }, ctx.app.bundleId, ctx.windowTitle))
+    return true;
   const name = plainName(element);
   if (name === null) return false;
   switch (element.role) {
