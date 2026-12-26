@@ -77,8 +77,8 @@ as a board**: "Plans each piece of work as a short spec with tasks in your
 repository, and gives the project a board." It lists what setup adds, so one
 press of **Set up SpecWeave** (or **Set up Git and SpecWeave**) sets it up. An
 example board beside it, marked **Example**, shows what the cards look like
-as work moves from Planned to Active, In review and Done. It is a picture: its
-cards do nothing.
+as work moves from Planned to Active, Ready to close and Done. It is a picture:
+its cards do nothing.
 
 **Not now** is remembered the same way as **Plan without it**: work the
 coordinator starts no longer brings up the card. The Board keeps its offer and
@@ -89,6 +89,11 @@ the page. A plan written later shows at the Board's next refresh. A project
 with SpecWeave and no plans yet reads **No work planned yet.**, and **Plan
 the first piece of work** puts a planning request in the coordinator's
 message box for you to send.
+
+Each plan is one card. Cards are grouped as **Planned**, **Active**, **Ready to close** and **Done**.
+**Needs you** and a few others, such as **Needs fix**, **Scheduled** and **Parked**, show when they
+hold cards. Select a card to read its spec and tasks. To narrow the Board, use the **Find an
+increment** search and the **Kind** and **Status** filters.
 
 ## Plans written before setup
 

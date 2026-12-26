@@ -1,7 +1,11 @@
 # Keybindings
 
-Customize shortcuts in **Settings → App → Keybindings** on web and desktop. That page
-also lists the command IDs and defaults available in your version.
+Keyboard shortcuts let you open, search, send and move between threads without the
+mouse. Change them in **Settings → App → Keybindings** on web and desktop. That
+page also lists the command IDs and defaults available in your version.
+
+Use `mod+p` to open a file, `mod+shift+f` to search the project, and `mod+alt+o`
+to change what threads show. `mod` is Command on macOS and Ctrl elsewhere.
 
 ## Composer controls
 
@@ -9,11 +13,12 @@ In **Settings → App → General → Send shortcut**, choose whether Enter send
 `mod+Enter` for multiline prompts, or always requires `mod+Enter`. `Shift+Enter`
 inserts a new line. This applies to the web and desktop composer at desktop widths.
 
-**Follow-up behavior** chooses Queue or Steer while the agent runs. Use
-`mod+Enter` to do the opposite for one message, even when the send shortcut
-requires a modifier. `mod+Alt+Enter` sends, keeps that thread running in the
-background, and opens a fresh new-thread composer. In a new thread, `mod+Enter`
-does the same. Change these shortcuts in **Settings → App → Keybindings** under
+**Follow-up behavior**, in **Settings → Projects → Threads**, chooses Queue or
+Steer while the agent runs. Use `mod+Enter` to do the opposite for one message,
+even when the send shortcut requires a modifier. `mod+Alt+Enter` sends, keeps that
+thread running in the background, and opens a fresh new-thread composer. In a new
+thread, `mod+Enter` does the same. Change these shortcuts in
+**Settings → App → Keybindings** under
 **Composer: Opposite Queue or Steer Action**, **Composer: Start in Background**,
 or **Composer: Send and Start New Thread**. These bindings take priority over the
 send shortcut. Click the send button to use the configured follow-up behavior.
@@ -46,26 +51,17 @@ to copy its URL and `mod+shift+k` to copy its number with a `#` prefix.
 Both shortcuts can be changed in Settings. Search for “Copy Link or Thread ID”
 or “Copy Number”. They copy the selected PR and leave terminal input alone.
 
-## iPad
+## Phone with a hardware keyboard
 
-With a hardware keyboard, use `Cmd+1` through `Cmd+9` to open the first nine
-displayed threads. The shortcuts follow the current list filters and order.
-`Cmd+K` opens the command palette to search commands, projects, and threads.
-Use the arrow keys and Return to choose a result, or `Cmd+1` through `Cmd+9` to
-choose directly. Escape or `Cmd+K` closes the palette. Start a search with `>`
-to show only actions.
-
-In a new thread, `Cmd+Shift+H` moves the draft to the next machine.
-
-In the composer, Return sends and `Shift+Return` inserts a new line. `Cmd+Return`
-also sends. To make Return insert a new line instead, change the Return key
-behavior in the mobile app's Settings → Keyboard.
+In the message field, Return sends and `Shift+Return` adds a line. `Cmd+Return` on
+iPhone, or `Ctrl+Enter` on Android, also sends. Escape leaves the field.
 
 ## Edit the configuration file
 
 Keybindings live on the environment's machine, in
-`~/.specweave-studio/userdata/keybindings.json` by default. You can edit this file directly.
-It is a JSON array of rules:
+`~/.specwithcode/userdata/keybindings.json` by default (older installs may use
+`~/.specweave-studio`). You can edit this file directly. It is a JSON array of
+rules:
 
 ```json
 [
@@ -95,8 +91,8 @@ Join modifiers and a key with `+`, such as `mod+shift+d` or `ctrl+l`.
 ## When conditions
 
 Available context keys are `terminalFocus`, `terminalOpen`, `previewFocus`,
-`previewOpen`, `modelPickerOpen`, `usagePageOpen`, `composerFocus`, `composerDraft`,
-`turnRunning`, `editableFocus`, `isWeb`, and `isDesktop`.
+`previewOpen`, `rightPanelOpen`, `modelPickerOpen`, `usagePageOpen`, `composerFocus`,
+`draftThreadRoute`, `turnRunning`, `editableFocus`, `isWeb`, and `isDesktop`.
 `editableFocus` is true while a text field, the composer, or another editor has
 the keyboard. `isWeb` is true in a browser tab. `isDesktop` is true in the
 desktop app. Unknown keys evaluate to `false`.

@@ -7,7 +7,8 @@ Remote control operates the app on the selected machine. Its agents, commands,
 files and terminals stay there; changing the machine you view does not move a
 thread or its coordinator. Access depends on the destination's grant. A view-only
 connection lets you inspect work without starting it. This is control of
-Persi, not whole-desktop screen sharing.
+Persi, not whole-desktop screen sharing. To see or control the whole screen of a
+Mac or Linux computer, see [Shared Desktop](./shared-desktop.md).
 
 **Run on** selects the initial execution machine for a new thread. **Runs on**
 reports the location of an existing thread. To change that location, use the
@@ -24,7 +25,9 @@ often faster on the same network. A Linux VPS you rent can be reached the same
 ways; to let your main machine start work on it, see
 [Linux worker](./linux-worker.md).
 
-Open **Settings → Machines** to add or join a machine. A connected remote machine offers
+Open **Settings → Machines** to add or join a machine. The easiest way to add a
+phone or computer is **Add a device or machine** at the top of that page: say
+which one it is and follow the steps. A connected remote machine offers
 **Open projects**, or **View projects** when its grant is read-only. It needs no worker permission. Open a thread from that
 panel to view its work; closing the panel leaves the current thread unchanged.
 Advanced routes and saved connections are folded below the machine setup controls.
@@ -43,12 +46,12 @@ and you can still pair devices directly.
 For a command-line host, run:
 
 ```bash
-specwithcode connect
+persi connect
 ```
 
 Follow the sign-in instructions. Setup offers a
 [background service](./background-service.md); if you decline it, start the
-server with `specwithcode serve`. Saving your sign-in alone does not make the machine
+server with `persi serve`. Saving your sign-in alone does not make the machine
 reachable.
 
 On your other device, sign in to the same Persi account and choose the
@@ -73,18 +76,19 @@ For a command-line host, replace `<private-ip>` with the host's LAN or tailnet
 address:
 
 ```bash
-specwithcode serve --host <private-ip>
+persi serve --host <private-ip>
 ```
 
 If a server is already running, generate a fresh link without restarting it:
 
 ```bash
-specwithcode pair
+persi pair
 ```
 
-Scan the QR code on your phone or paste the pairing URL into **Add environment**
-in the receiving app. Connection settings are under **Settings → Machines**
-on web and desktop and **Settings → Environments** in the mobile app. A loopback address
+Scan the QR code on your phone, or paste the pairing URL under **Settings →
+Machines → Advanced → Saved connections → Add connection** in the receiving app.
+Connection settings are under **Settings → Machines** on web and desktop, and in
+the **Machines** card in the phone app's **Settings**. A loopback address
 such as `127.0.0.1` reaches only the device opening the link.
 
 Pairing authorizes that device for future connections. Use a fresh one-time link
@@ -145,7 +149,7 @@ the app for good, delete `<userdata>/secrets/desktop-owner-verifier.bin` to brin
 this route back. When no approved device is left:
 
 1. On that machine, as the OS user the service runs as, run
-   `specwithcode pair --owner`. It prints a one-time owner link to that
+   `persi pair --owner`. It prints a one-time owner link to that
    terminal only; the service never writes it to its log.
 2. Within 5 minutes, open that link in a browser, over your LAN or an SSH
    tunnel. A phone's browser works.
@@ -180,8 +184,10 @@ return to the app, and every minute, and moves back as soon as one works.
 
 On web and desktop, select the route count under the machine's name in
 **Settings → Machines** to see its routes. Drag a route to change the order,
-or remove it. On mobile, open the machine under the mobile app's **Settings → Environments** and
-choose **Edit**. Signing out of Persi removes only that route; a machine
+or remove it. The phone app picks the route by itself, and you cannot reorder
+routes there. On the phone, open a machine to choose **Reconnect**,
+**Disconnect** or **Pair again**; **Add a device or machine** is in the list of
+machines. Signing out of Persi removes only that route; a machine
 you can still reach another way stays saved.
 
 ### Balance new threads across machines
@@ -212,13 +218,13 @@ HTTPS** in **Settings → Machines**. Turn it off there to remove that route.
 To start a command-line server with Tailscale HTTPS:
 
 ```bash
-specwithcode serve --tailscale-serve
+persi serve --tailscale-serve
 ```
 
 For an already-running server:
 
 ```bash
-specwithcode pair --tailscale
+persi pair --tailscale
 ```
 
 The pairing link uses an address such as `https://machine.tailnet.ts.net/`.
@@ -230,7 +236,7 @@ tailscale serve --https=443 off
 ```
 
 If that port is already in use, choose another with
-`--tailscale-serve-port`. See `specwithcode pair --help` for other pairing options.
+`--tailscale-serve-port`. See `persi pair --help` for other pairing options.
 
 ### Hosted web app
 
@@ -245,14 +251,15 @@ scheme uses HTTP, so include `https://` when your server uses HTTPS.
 
 ## Desktop-managed SSH
 
-In the desktop app, open **Settings → Machines → Add environment**, choose
-**SSH**, and enter a host or SSH alias such as `user@example.com`. Persi starts
+In the desktop app, open **Settings → Machines → Advanced → Saved connections**,
+choose **Add connection**, then **SSH**, and enter a host or SSH alias such as
+`user@example.com`. Persi starts
 or reuses a server there and opens the port forward for you. Projects, provider
 credentials, and agent work stay on the remote machine.
 
 Do not use this path for a VPS you rent. Set the VPS up as a
 [Linux worker](./linux-worker.md) instead: it runs its own background service
-and joins **Your private machines**.
+and joins **Other machines**.
 
 The remote host must be Linux or an Apple Silicon Mac with `curl` or `wget`,
 `tar`, `sha256sum` or `shasum`, and [provider setup](./install.md#providers).
@@ -321,7 +328,7 @@ the server says so at startup, and browser tabs and HTML previews show the
 command to run on the host:
 
 ```sh
-sudo specwithcode browser setup
+sudo persi browser setup
 ```
 
 The server shows the exact line for how you started it and keeps your `PATH` when
@@ -343,7 +350,7 @@ through its MCP server. See [outside agents](./outside-agents.md) for setup.
 On the host, **Settings → Machines** lets authorized administrators create
 pairing links and revoke client sessions. Revoking an unused link prevents new
 pairings; revoke a device's session to remove its existing access. Command-line
-management is available through `specwithcode auth --help`.
+management is available through `persi auth --help`.
 
 A session with an open connection stays listed after its access credential
 expires.
@@ -351,21 +358,21 @@ expires.
 To choose a token's permissions, pass `--scope` once for each scope you want:
 
 ```sh
-specwithcode pair --scope orchestration:read --scope relay:read
+persi pair --scope orchestration:read --scope relay:read
 ```
 
 The selected scopes replace the default permissions. The same option works with
-`specwithcode auth pairing create` and `specwithcode auth session issue`; each command's
+`persi auth pairing create` and `persi auth session issue`; each command's
 `--help` lists the available scopes. Without `--scope`, pairing tokens retain
 standard client permissions and issued bearer sessions retain administrative
 permissions.
 
 To change an existing client's permissions, create a fresh pairing link with the
 scopes it needs. In a browser opened directly on the environment, open that link
-to replace the browser's current grant. For mobile or a saved remote environment
-in web or desktop, use **Add Environment** with the fresh link or code; pairing
-the same environment replaces its saved grant. Reconnecting alone does not change
-permissions.
+to replace the browser's current grant. For a saved remote environment, use
+**Add connection** on web and desktop, or **Pair again** on the machine's page on
+the phone, with the fresh link or code; pairing the same environment replaces its
+saved grant. Reconnecting alone does not change permissions.
 
 Grouping checkouts does not combine their permissions. Shared project settings
 require `orchestration:operate` on every member environment; actions on one
@@ -388,9 +395,8 @@ a client's permissions.
 local changes. Add `filesystem:write` to allow editing files or saving plans to
 the workspace. These scopes control direct file access from the client.
 
-To remove an environment from Persi, open the account menu and choose
-**Manage account**, or **Settings → Persi** on mobile, then choose
-**Deregister**. This
+To remove an environment from Persi, open the account menu on web or desktop,
+choose **Manage account**, then **Machines**, then **Deregister**. This
 revokes its cloud access and frees its host space even when the environment is
 offline or has been wiped. It also works while the environment is online: its
 address stops working at once. Deregistering the machine you are using also turns off remote access on it. A machine deregistered from another device learns it within
@@ -406,9 +412,8 @@ new environment ID. When it links again, Persi replaces the account's older reco
 for that same machine instead of listing it twice: the old record is deregistered and its
 tunnel removed. The machine is recognized by a hash of its hardware ID and its Persi
 folder; the raw hardware ID never leaves it. Separate Persi folders on one computer stay
-separate machines, and two computers with the same name stay apart. A machine linked by an
-older version is recognized from its first start on a version with this change. A record left
-behind by a machine that was wiped before that still needs **Deregister**.
+separate machines, and two computers with the same name stay apart. If an old record stays
+in the list, choose **Deregister** for it.
 
 When idle tunnel cleanup is enabled, Persi removes a linked environment's
 tunnel after it stays offline for several minutes. The environment stays linked
@@ -421,8 +426,8 @@ Persi once it has been offline for seven days. That environment shows a message
 asking you to update. Start Persi on that computer and update it to the latest
 version; it reconnects at the same address without pairing again.
 
-On a command-line host, `specwithcode connect unlink` disables exposure while retaining
-your login; `specwithcode connect logout` also clears that login. Background-service
+On a command-line host, `persi connect unlink` disables exposure while retaining
+your login; `persi connect logout` also clears that login. Background-service
 [removal](./background-service.md#manage-the-service) is separate.
 
 Treat pairing URLs and authorization codes as passwords. Do not include them in
@@ -430,22 +435,22 @@ screenshots, logs, or bug reports.
 
 ## Troubleshoot remote access
 
-Run `specwithcode connect status` on the host to inspect saved authorization and link
+Run `persi connect status` on the host to inspect saved authorization and link
 configuration. It is not a live reachability check. If the environment appears
-offline, run `specwithcode service status` and read the displayed log. If it disappears
+offline, run `persi service status` and read the displayed log. If it disappears
 when SSH closes, see [background-service troubleshooting](./background-service.md#troubleshooting).
 
-| Error                                                     | Recovery                                                                                                                                                                  |
-| --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `environment_link_limit_exceeded` or managed tunnel limit | Deregister an unused environment, then restart Persi on the host.                                                                                                         |
-| `auth_invalid` or `invalid_bearer`                        | Run `specwithcode connect login`. If credentials were revoked, run `specwithcode connect logout`, then `specwithcode connect` again. Restart the server after signing in. |
-| Expired or invalid link proof                             | Check the host's date and time, update Persi, then restart it.                                                                                                            |
-| HTTP 403 without a recognized error                       | Check relay access, proxies, and firewall rules. Keep any Cloudflare Ray ID for a bug report.                                                                             |
-| HTTP 408, 429, or 5xx                                     | Check network and relay availability. Startup retries temporary failures for up to ten minutes.                                                                           |
+| Error                                                     | Recovery                                                                                                                                             |
+| --------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `environment_link_limit_exceeded` or managed tunnel limit | Deregister an unused environment, then restart Persi on the host.                                                                                    |
+| `auth_invalid` or `invalid_bearer`                        | Run `persi connect login`. If credentials were revoked, run `persi connect logout`, then `persi connect` again. Restart the server after signing in. |
+| Expired or invalid link proof                             | Check the host's date and time, update Persi, then restart it.                                                                                       |
+| HTTP 403 without a recognized error                       | Check relay access, proxies, and firewall rules. Keep any Cloudflare Ray ID for a bug report.                                                        |
+| HTTP 408, 429, or 5xx                                     | Check network and relay availability. Startup retries temporary failures for up to ten minutes.                                                      |
 
 After fixing a permanent rejection, restart the host's server. On Linux, use
 `systemctl --user restart studio.service` for the background service. For a
-foreground server, stop it and run `specwithcode serve` again with your usual options.
+foreground server, stop it and run `persi serve` again with your usual options.
 Include the diagnostic message and trace ID when reporting a persistent failure.
 
 For a connection that still fails after linking, check the date and time on both
@@ -454,10 +459,10 @@ devices. For server version warnings, follow [Updating Persi](./updating.md).
 ## Using the Desktop App as a Remote Only
 
 If a computer should only drive work running elsewhere, turn off its local environment. In the
-desktop app, open **Settings → Machines** and switch off **Local
-environment**. Persi restarts without a local server: no local agents or terminals run, WSL
+desktop app, open **Settings → Machines → Advanced** and switch off **Run agents on this
+machine**. Persi restarts without a local server: no local agents or terminals run, WSL
 backends stay off, and other devices can no longer connect to this computer. Your projects,
 history, and saved connections are kept, and you keep working through pairing, Persi, or SSH.
 
-Switch **Local environment** back on in the same place to restart with your previous local
-settings.
+Switch **Run agents on this machine** back on in the same place to restart with your previous
+local settings.

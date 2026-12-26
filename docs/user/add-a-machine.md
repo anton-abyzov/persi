@@ -7,8 +7,8 @@ To only open a machine from your other devices (the desktop app, a browser or
 your phone), you do not need this page or Tailscale. For a phone, see
 [Phone app](./install.md#phone-app): sign in to Persi on the
 computer, get the app, and sign in on the phone with the same account. Turn on
-[Persi](./remote-access.md#specwithcode-connect) on that machine
-instead.
+[Persi remote access](./remote-access.md#remote-access-through-persi) on that
+machine instead.
 
 Persi is enough for a main machine to start work on another one.
 Tailscale is optional: the main machine reaches the worker over Connect
@@ -19,17 +19,17 @@ others off.
 
 ## Seeing a machine is not the same as adding it
 
-| Layer               | What it means                                                              | Where                                             |
-| ------------------- | -------------------------------------------------------------------------- | ------------------------------------------------- |
-| **App connection**  | This app window can see the machine and open its chats                     | **Settings → Machines**                           |
-| **Private machine** | This machine's server holds its own key to it, even with the window closed | **Add <machine>** on its card, or the steps below |
-| **Workers allowed** | Agents on this machine may start work there                                | **Allow** under **Limits** on its card            |
+| Layer               | What it means                                                              | Where                                                                     |
+| ------------------- | -------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| **App connection**  | This app window can see the machine and open its chats                     | **Settings → Machines**                                                   |
+| **Private machine** | This machine's server holds its own key to it, even with the window closed | **Set up…** on its card, then **Add &lt;machine&gt;**, or the steps below |
+| **Workers allowed** | Agents on this machine may start work there                                | **Set up…** on its card, then **Allow**                                   |
 
 If you only want to use a machine by hand, the app connection is enough.
 
 If the machine already shows as connected under **Settings → Machines**, choose
-**Add <machine>** on its card, then **Allow** under **Limits**. There is nothing to copy
-or paste. Your main machine gets a key to that machine for a year, which can
+**Set up…** on its card, then **Add &lt;machine&gt;**, then **Allow**. There is
+nothing to copy or paste. Your main machine gets a key to that machine for a year, which can
 manage its access, updates and skills. It needs the desktop app, Persi linked on that machine and a connection with full access to it;
 otherwise use the steps below.
 
@@ -42,6 +42,12 @@ steps below are for a machine on another account, or one that cannot reach
 Persi. In **Settings → Machines** they sit under **Another
 account, or no Connect**: choose **Show** to open **Add a machine** and **Join one
 of your machines**.
+
+Access you give with **Allow** there lasts until you stop it. If you stop it and allow it again with
+**Allow…** on the card, Persi asks how long: 1 hour, 1 day, 1 week (the default)
+or until you stop it. You can change it later in
+[Who can run work here](#who-can-run-work-here). The first time the other
+machine's app opens this one, it shows a code. Type that code here once.
 
 A join line is for your own machines. Redeemed on someone else's computer, it
 gives that computer this whole machine: every project, a terminal and your
@@ -57,20 +63,20 @@ main machine, **Join one of your machines** lists it by name instead.
 
 ## Disconnecting
 
-| To stop                                        | Do this                                                                             |
-| ---------------------------------------------- | ----------------------------------------------------------------------------------- |
-| Agents starting new work there, keeping access | **Stop workers** on its card in **Settings → Machines**                             |
-| The main machine using it at all               | **Remove machine** on its card, or `specwithcode fleet remove`                      |
-| A main machine's work, from the worker's side  | **Revoke** under **Settings → Machines → Who can run work here**                    |
-| This app or phone seeing it                    | **Remove** under **Settings → Machines → Environments**; long-press it on the phone |
-| The machine's public Connect address           | Turn off **Persi remote access** on that machine                                    |
+| To stop                                        | Do this                                                                                                                                                                                          |
+| ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Agents starting new work there, keeping access | On its card in **Settings → Machines**, open **Connection details**, then **Stop workers** in the **…** menu there                                                                               |
+| The main machine using it at all               | **Remove machine** in the same menu, or `persi fleet remove`                                                                                                                                     |
+| A main machine's work, from the worker's side  | **Stop** under **Settings → Machines → Who can run work here**                                                                                                                                   |
+| This app or phone seeing it                    | **Remove from this device…** in the menu of its row under **Settings → Machines → Advanced → Saved connections**; on the phone, open a machine you paired directly and choose **Remove machine** |
+| The machine's public Connect address           | Turn off **Persi remote access** on that machine                                                                                                                                                 |
 
 ## Adding a machine by hand
 
 Joining by hand takes the same four steps:
 
 1. On the machine you are adding (the **worker**), open **Settings → Machines**,
-   choose **Sign in to Persi** and turn on **Persi remote access**. On a server without the desktop app, run `specwithcode connect`.
+   choose **Sign in to Persi** and turn on **Persi remote access**. On a server without the desktop app, run `persi connect`.
    Only the worker needs Connect: the main machine does not have to be signed
    in to Connect or to the same account. The worker accepts the line only from
    the main machine whose environment ID you enter when you make it. With both
@@ -79,25 +85,24 @@ Joining by hand takes the same four steps:
 2. On the worker, make an invitation line for your main machine's environment
    ID. It starts with `swc-machine-`. **Add a machine** on the main machine
    shows that ID in its steps.
-3. On your **main machine**, paste that line under **Settings → Machines →
-   Your private machines → Add a machine** within an hour and choose **Add
-   machine**.
-4. On the worker's card there, choose **Allow workers**.
+3. On your **main machine**, open **Settings → Machines → Another account, or no
+   Connect**, paste that line under **Add a machine** within an hour and choose
+   **Add machine**.
+4. On the worker's card there, choose **Set up…**, then **Allow**.
 
 Prefer to watch first? The
 [1.5-minute video tutorial](https://www.youtube.com/watch?v=GFfnjNYcWrU) shows
-the npm path end to end on 1.0.47.
+the npm path end to end, on an older release.
 
 Only step 2 differs, depending on how Persi is installed on the worker.
 Pick the row that matches it:
 
-| On the worker you have                                                      | Make the line with                                                                                   |
-| --------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| The desktop app, 1.0.44 or later                                            | [The app itself](#in-the-app-1044-and-later)                                                         |
-| The desktop app, 1.0.43                                                     | [The app's built-in command](#desktop-app-1043)                                                      |
-| No desktop app, and Node.js 22.16 or later                                  | [The npm package](#with-npm)                                                                         |
-| Nothing yet on a Mac or Linux machine, once a release carries the installer | [The one-line installer](#with-the-one-line-installer)                                               |
-| A Linux server or VPS set up by hand                                        | [Linux worker](./linux-worker.md), then `fleet invite --coordinator '<main-machine-environment-id>'` |
+| On the worker you have                     | Make the line with                                                                                   |
+| ------------------------------------------ | ---------------------------------------------------------------------------------------------------- |
+| The desktop app                            | [The app itself](#in-the-app)                                                                        |
+| No desktop app, and Node.js 22.16 or later | [The npm package](#with-npm)                                                                         |
+| Nothing yet on a Mac or Linux machine      | [The one-line installer](#with-the-one-line-installer)                                               |
+| A Linux server or VPS set up by hand       | [Linux worker](./linux-worker.md), then `fleet invite --coordinator '<main-machine-environment-id>'` |
 
 In the commands below, replace `<main-machine-environment-id>` with the environment ID shown under **Settings → Machines** on your main machine. It approves that machine, and only that one, to manage this worker.
 
@@ -106,12 +111,12 @@ first place is covered in [Install Persi](./install.md).
 
 ## Before you start: Connect or Tailscale
 
-Link [Persi](./remote-access.md#specwithcode-connect) on the
+Link [Persi](./remote-access.md#remote-access-through-persi) on the
 worker, or set up Tailscale on both machines, or both. With Connect alone the
 line carries the worker's Connect address and a one-time code the main machine
 redeems within an hour. A main machine on an older Persi cannot read
 that line: update it first, or make a Tailscale-only line with
-`specwithcode fleet invite --via tailscale`.
+`persi fleet invite --via tailscale`.
 
 ### Optional: Tailscale on both machines
 
@@ -146,15 +151,16 @@ The line holds a management credential for the worker. Treat it like a
 password: paste it only into your own main machine, never into a chat, an issue
 or a shared document.
 
-### In the app (1.0.44 and later)
+### In the app
 
 **On a new install**, setup asks no question about what the machine is for.
 With the same Persi account on both machines no line is needed:
 sign in on the first screen and choose the main machine there. For a line,
 close setup first, then follow the next step.
 
-**On a Mac that is already set up**, open **Settings → Machines**. Next to **Add this machine to another one**, choose **Invite
-this machine**.
+**On a Mac that is already set up**, open **Settings → Machines → Another
+account, or no Connect**. Next to **Join one of your machines**, choose **Make a
+join line**.
 
 Then:
 
@@ -170,43 +176,23 @@ Then:
    Tailscale steps instead (see [Optional: Tailscale on both
    machines](#optional-tailscale-on-both-machines)).
 
-2. Paste your main machine's environment ID under **Main machine environment
-   ID**. **Add a machine** on the main machine shows it, and so does **Settings
-   → Machines** there. Then, optionally, type a name under **Name on the
+2. Under **Main machine**, choose your main machine. If it is not listed, choose
+   **Another machine** and paste its ID under **Main machine ID**. **Add a
+   machine** on the main machine shows that ID. Then, optionally, type a name under **Name on the
    main machine (optional)**. Left
    empty, the machine's own name is used.
 3. Choose **Make the line**. The line carries this machine's Persi address (and its Tailscale name, where Tailscale is set up). A line
    with a Connect address works once, within an hour.
 4. Choose **Copy**, and paste it on your main machine
    ([below](#add-it-on-the-main-machine)).
-5. In the first-run flow, choose **I pasted it**; in Settings, choose **Done**.
+5. When the line is pasted on the main machine, close the dialog.
 
 The app shows the line only once. Close the dialog and it is gone; if you lose
-it, make a new one (**Make a new line** after first run, or **Invite this
-machine** again). Before closing, **Revoke this line** turns it off.
+it, make a new one with **Make a join line**. Before closing, **Revoke this
+line** turns it off.
 
 Only a session with **Manage access** on that machine can make the line. Without
 it, the button reads **Manage access required**.
-
-### Desktop app 1.0.43
-
-Version 1.0.43 has no **Invite this machine** button and puts no `specwithcode`
-command on your `PATH`, but the command is inside the app. With the app open on
-the worker, open Terminal and paste this as one line (change `MacBook Air` to
-any name you like):
-
-```bash
-ELECTRON_RUN_AS_NODE=1 STUDIO_CLI_NAME=specwithcode /Applications/SpecWithCode.app/Contents/MacOS/SpecWithCode /Applications/SpecWithCode.app/Contents/Resources/app.asar/apps/server/dist/bin.mjs fleet invite --coordinator '<main-machine-environment-id>' --label "MacBook Air"
-```
-
-If you installed the app in your own `Applications` folder, put `~` in front of
-both `/Applications` paths.
-
-It publishes the app on the Mac's Tailscale name (and names its Persi address when Connect is linked) and prints a few lines: the
-address, a `fleet add` command, and the invitation line on its own (starting
-with `swc-machine-`), followed by the date it stops working and a command to
-revoke it. Copy the `swc-machine-…` line and paste it on your main machine
-([below](#add-it-on-the-main-machine)).
 
 ### With npm
 
@@ -248,7 +234,7 @@ with the Node.js that ran the install. After `npm i -g persi@<version>`, run
 `persi service install` again to move the service to that version.
 
 **If the desktop app is already on this Mac**, skip starting the server. Use the
-app's [built-in command](#desktop-app-1043) or install the matching npm version
+[app itself](#in-the-app), or install the matching npm version
 with `npm i -g persi@<version>` if it is available. The invite command talks to
 the server the app is running.
 
@@ -261,9 +247,6 @@ the app or [npm](#with-npm) instead:
 ```bash
 curl -fsSL https://github.com/anton-abyzov/persi/releases/latest/download/install.sh | bash -s -- --join --coordinator '<main-machine-environment-id>'
 ```
-
-Releases from 1.0.44 carry `install.sh`. On 1.0.43, use the
-[app's built-in command](#desktop-app-1043) instead.
 
 What it does:
 
@@ -278,7 +261,7 @@ What it does:
    [background service](./background-service.md). If the desktop app or a
    managed service already runs Persi on this machine, it installs
    nothing and uses that one (open the app first if it is not running).
-3. **The line.** It runs `specwithcode fleet invite --coordinator '<main-machine-environment-id>'` and prints the line, plus
+3. **The line.** It runs `persi fleet invite --coordinator '<main-machine-environment-id>'` and prints the line, plus
    the `fleet add` command for your main machine.
 
 Options go after `--join`, for example `bash -s -- --join --coordinator '<main-machine-environment-id>' --yes`:
@@ -294,9 +277,10 @@ Options go after `--join`, for example `bash -s -- --join --coordinator '<main-m
 
 Run the installer with `--help` for every option.
 
-To install the tools a worker needs (git, `gh`, Node.js 22, Claude Code, Codex)
-at pinned versions, use [Provision a machine](./provision-a-machine.md) next:
-`specwithcode provision` on the worker, or **Provision** on its row here.
+To check a worker and install the tools it is missing (`gh`, Node.js 22, Claude Code and
+Codex at pinned versions; git where possible), use [Provision a machine](./provision-a-machine.md) next:
+`persi provision` on the worker, or **Provision** in its
+**Connection details** here.
 
 ## With Connect only
 
@@ -321,7 +305,8 @@ alternative:
 3. With **Connect automatically** on, your browser pairs with the worker within a
    minute. Otherwise choose **Connect machine** on its card. With Connect only,
    this browser pairing waits; see [With Connect only](#with-connect-only).
-4. Choose **Allow workers** on its card to let coordinators start work there.
+4. Choose **Set up…** on its card, then **Allow**, to let coordinators start work
+   there.
 
 From a terminal on the main machine, use the join line with the command installed there.
 If you installed with npm, replace the example below with the full join line.
@@ -334,6 +319,17 @@ persi fleet add swc-machine-…
 machine reaches it on now and whether the fallback route answers. The main
 machine's own row says `this machine`. To take one off the list, see
 [Remove a machine](#remove-a-machine).
+
+You can also look after a worker from that terminal. The
+version is always the exact one you want:
+
+```bash
+persi fleet room <machine> --version <X.Y.Z>     # is there disk space for that release?
+persi fleet update <machine> --version <X.Y.Z>   # install that release there
+persi fleet skills <machine> --skill <owner/repo/name> --version <X.Y.Z>   # install a skill
+```
+
+To rename a machine, open the **…** menu on its card and choose **Rename…**.
 
 **Give the worker the project.** Coordinators start work in a project folder
 on the worker, not in a copy of yours. Add the folder there; if the project is
@@ -378,8 +374,8 @@ To turn one off:
   the `auth pairing revoke …` command `fleet invite` printed.
 - From a terminal on the worker, run the `auth session revoke …` command
   `fleet invite --coordinator '<main-machine-environment-id>'` printed, or find the session with
-  `specwithcode auth session list` and revoke it with
-  `specwithcode auth session revoke <id>`.
+  `persi auth session list` and revoke it with
+  `persi auth session revoke <id>`.
 
 After revoking, the main machine can no longer pair with that worker. To add it
 again, make a new line on the worker and add it on the main machine.
@@ -390,7 +386,7 @@ Allowing workers is a grant the worker gives the main machine, and the worker
 enforces it. On the worker, open **Settings → Machines → Who can run work
 here**. Each machine that may start work there has a row with one summary line,
 for example "All projects, All sign-ins, up to Full access, renews
-automatically", a **Revoke** button, and **Limits**, folded:
+automatically", a time limit, a **Stop** button, and **Limits**, folded:
 
 - **Who is it for** (someone else's machine only): **My machine** or
   **Someone else's machine**. Work from your own machine may pass through two
@@ -417,9 +413,9 @@ automatically", a **Revoke** button, and **Limits**, folded:
 The summary says "renews automatically" when your own machine keeps the grant
 renewed, and the date it lapses otherwise.
 
-That machine's own card above shows one line each way, for example
-"M4 → M5 Full access" and "M5 → M4 All projects". Hover a line for the full
-sentence.
+That machine's own card above shows one line each way, for example "Studio Mac can
+start work on Work Laptop · Full access · renews by itself" and "Work Laptop can start work on Studio Mac · All
+projects · until you stop it".
 
 Machines allowed before 1.0.56 show **Allowed before work could be limited**:
 they keep every project and sign-in until you change them. A main machine
@@ -429,26 +425,28 @@ worker cannot check these limits, and the older worker runs it as before.
 ### Loops and hops
 
 Every launch carries the list of machines it came through. A machine refuses a
-launch whose list already names it (M4 starts work on M1, and that work tries to
-start work back on M4), and one that came through more machines than its grant
-allows. The message names the path, for example `M4 → M1 → M4`. Different
+launch whose list already names it (Studio Mac starts work on Work Laptop, and that
+work tries to start work back on Studio Mac), and one that came through more machines than its grant
+allows. The message names the path, for example `Studio Mac → Work Laptop → Studio Mac`. Different
 projects can still use each other's machines in both directions.
 
-### Revoke
+### Stop its work
 
-Choose **Revoke** on the row. The other machine can no longer start work here
-from that moment, even with a fresh grant. Threads it already started keep
+Choose **Stop** on the row and confirm. The other machine can no longer start work
+here from that moment, even with a fresh grant. Threads it already started keep
 running for 2 minutes, then stop as if you pressed Stop: their worktrees,
-changes and history stay. To let it back, choose **Allow again** here, then
-**Allow workers** for this machine on the other one.
+changes and history stay. To let it back, choose **Allow again** here. If this
+machine's card on the other one still says it can't start work here, choose
+**Allow** there once.
 
 ## Remove a machine
 
-On the main machine, choose **Remove machine** on its card under **Your private
-machines**, or run:
+On the main machine, find its card under **Other machines** and open **Connection
+details** from the **…** menu. Choose **Remove machine** in the **…** menu there, or
+run:
 
 ```bash
-specwithcode fleet remove <name>
+persi fleet remove <name>
 ```
 
 Before taking it off the list, the main machine gives up what it holds on that
@@ -465,27 +463,27 @@ when each was sent, so you can rotate any that machine should no longer hold.
 
 Messages may be worded slightly differently in older releases.
 
-| You see                                                                                       | What to do                                                                                                                                                                                                                                                                                           |
-| --------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| "Tailscale is not installed on this machine."                                                 | Install Tailscale, open it and sign in ([above](#before-you-start-tailscale-on-both-machines)), then try again.                                                                                                                                                                                      |
-| "Tailscale is not signed in on this machine."                                                 | Open Tailscale and sign in with the account your main machine uses.                                                                                                                                                                                                                                  |
-| "Could not reach Tailscale on this machine."                                                  | Open the Tailscale app and check that it is connected.                                                                                                                                                                                                                                               |
-| "This machine has no Tailscale name yet."                                                     | Sign in to Tailscale and turn on MagicDNS in the admin console under **DNS**.                                                                                                                                                                                                                        |
-| "Tailscale could not publish this machine on HTTPS port 443."                                 | Enable **DNS → HTTPS Certificates** in the Tailscale admin console, then try again.                                                                                                                                                                                                                  |
-| "HTTPS port 443 on this machine's Tailscale name is already used by another app"              | Something else already uses that port, and the app will not replace it. Choose another port under **Tailscale HTTPS** in **Settings → Machines**, or run `fleet invite --coordinator '<main-machine-environment-id>' --tailscale-serve-port 8443`.                                                   |
-| "HTTPS port 443 on this machine's Tailscale name already shows a different Persi server"      | Another Persi server on this machine already uses that port. Turn off Tailscale HTTPS for it, or pick another port as above.                                                                                                                                                                         |
-| "Tailscale needs an administrator to sign in on this machine."                                | Sign in from the Tailscale app, or run `sudo tailscale up` in a terminal yourself.                                                                                                                                                                                                                   |
-| "A Persi server is already running for …"                                                     | Persi is already running on this machine (often the desktop app); 1.0.43 and 1.0.44 print this for a bare `specwithcode`. Use the running one: run `specwithcode fleet invite --coordinator '<main-machine-environment-id>'` to join, or open the app. From 1.0.45 it opens in your browser instead. |
-| "No running Persi server found."                                                              | `fleet invite --coordinator '<main-machine-environment-id>'` needs a running server. Open the desktop app, or start `specwithcode serve` in another Terminal window, then run it again.                                                                                                              |
-| "This is not a machine invitation."                                                           | Part of the line is missing. Make a new line on the worker and copy the whole thing, from `swc-machine-` to the end.                                                                                                                                                                                 |
-| "Pairing is unavailable. Ask the server owner to renew this machine's connection permission." | The line was revoked or has expired. Make a new line on the worker and add it on the main machine again; that updates the same machine.                                                                                                                                                              |
-| "This machine is unavailable. Check its private connection and retry."                        | The worker is off, asleep, signed out of Tailscale or not running Persi. Check each, and that its key has not expired in the Tailscale admin console.                                                                                                                                                |
-| "Manage access required"                                                                      | This session cannot manage the machine. Use the app on that machine itself.                                                                                                                                                                                                                          |
-| "Refused: this launch would loop back to a machine it came from (M4 → M1 → M4)."              | Start the work on a machine not on that path, or on the machine itself.                                                                                                                                                                                                                              |
-| "Refused: this launch came through …, 2 machine hops; this machine allows 1 for that sender." | On the worker, set the sender to **My machine** in **Who can run work here** if it is yours, or start the work closer to where it began.                                                                                                                                                             |
-| "Project … on this machine is not linked to …"                                                | Link the projects, or add the project under **Projects** in **Who can run work here** on the worker.                                                                                                                                                                                                 |
-| "This machine lets … use only these sign-ins: …"                                              | Pick one of the listed sign-ins, or add that sign-in under **Sign-ins** in **Who can run work here** on the worker.                                                                                                                                                                                  |
-| "… runs an older Persi that does not check delegation loops, project scope or …"              | The worker runs the work without these limits. Update Persi on the worker.                                                                                                                                                                                                                           |
+| You see                                                                                                   | What to do                                                                                                                                                                                                                                                                                    |
+| --------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| "Tailscale is not installed on this machine."                                                             | Install Tailscale, open it and sign in ([above](#optional-tailscale-on-both-machines)), then try again.                                                                                                                                                                                       |
+| "Tailscale is not signed in on this machine."                                                             | Open Tailscale and sign in with the account your main machine uses.                                                                                                                                                                                                                           |
+| "Could not reach Tailscale on this machine."                                                              | Open the Tailscale app and check that it is connected.                                                                                                                                                                                                                                        |
+| "This machine has no Tailscale name yet."                                                                 | Sign in to Tailscale and turn on MagicDNS in the admin console under **DNS**.                                                                                                                                                                                                                 |
+| "Tailscale could not publish this machine on HTTPS port 443."                                             | Enable **DNS → HTTPS Certificates** in the Tailscale admin console, then try again.                                                                                                                                                                                                           |
+| "HTTPS port 443 on this machine's Tailscale name is already used by another app"                          | Something else already uses that port, and the app will not replace it. Choose another port under **Tailscale HTTPS** in **Settings → Machines**, or run `fleet invite --coordinator '<main-machine-environment-id>' --tailscale-serve-port 8443`.                                            |
+| "HTTPS port 443 on this machine's Tailscale name already shows a different Persi server"                  | Another Persi server on this machine already uses that port. Turn off Tailscale HTTPS for it, or pick another port as above.                                                                                                                                                                  |
+| "Tailscale needs an administrator to sign in on this machine."                                            | Sign in from the Tailscale app, or run `sudo tailscale up` in a terminal yourself.                                                                                                                                                                                                            |
+| "A Persi server is already running for …"                                                                 | Persi is already running on this machine (often the desktop app); versions before 1.0.45 print this for a bare command. Use the running one: run `persi fleet invite --coordinator '<main-machine-environment-id>'` to join, or open the app. Newer versions open it in your browser instead. |
+| "No running Persi server found."                                                                          | `fleet invite --coordinator '<main-machine-environment-id>'` needs a running server. Open the desktop app, or start `persi serve` in another Terminal window, then run it again.                                                                                                              |
+| "This is not a machine invitation."                                                                       | Part of the line is missing. Make a new line on the worker and copy the whole thing, from `swc-machine-` to the end.                                                                                                                                                                          |
+| "Pairing is unavailable. Ask the server owner to renew this machine's connection permission."             | The line was revoked or has expired. Make a new line on the worker and add it on the main machine again; that updates the same machine.                                                                                                                                                       |
+| "This machine is unavailable. Check its private connection and retry."                                    | The worker is off, asleep, signed out of Tailscale or not running Persi. Check each, and that its key has not expired in the Tailscale admin console.                                                                                                                                         |
+| "Manage access required"                                                                                  | This session cannot manage the machine. Use the app on that machine itself.                                                                                                                                                                                                                   |
+| "Refused: this launch would loop back to a machine it came from (Studio Mac → Work Laptop → Studio Mac)." | Start the work on a machine not on that path, or on the machine itself.                                                                                                                                                                                                                       |
+| "Refused: this launch came through …, 2 machine hops; this machine allows 1 for that sender."             | On the worker, set the sender to **My machine** in **Who can run work here** if it is yours, or start the work closer to where it began.                                                                                                                                                      |
+| "Project … on this machine is not linked to …"                                                            | Link the projects, or add the project under **Projects** in **Who can run work here** on the worker.                                                                                                                                                                                          |
+| "This machine lets … use only these sign-ins: …"                                                          | Pick one of the listed sign-ins, or add that sign-in under **Sign-ins** in **Who can run work here** on the worker.                                                                                                                                                                           |
+| "… runs an older Persi that does not check delegation loops, project scope or …"                          | The worker runs the work without these limits. Update Persi on the worker.                                                                                                                                                                                                                    |
 
 ## Keep your provider accounts safe
 
@@ -533,13 +531,15 @@ Adding a fresh one renews it.
 ## Projects in an umbrella folder
 
 A project folder does not need its own Git remote when it contains separate repositories.
-In **Hand off**, choose **Review repositories and local files**. The app names the nested
-repositories with origins and checks whether the destination can clone them. Selected
-local changes and files outside Git can be copied alongside those clones. A repository
-without a usable origin can be copied whole; secret files require a separate selection.
+Open the machine menu under the project's message box and choose **Add to another
+machine…**. The app names the nested repositories with origins and checks whether the
+destination can clone them. Selected local changes and files outside Git can be copied
+alongside those clones. A repository without a usable origin can be copied whole; secret
+files require a separate selection.
 
-Adding a copy does not move the coordinator. Choose the move option only when you want
-work to continue on that machine. Merely viewing another server does not transfer files.
+Adding a copy does not move anything else. The other machine runs its own coordinator,
+and you move a chat with **Move thread…** in its menu. Merely viewing another server does
+not transfer files.
 
 **… folders are behind origin. Nothing was changed.** is normal: a thread's first turn
 fetches, and never moves a branch or a file. Click it for each folder's distance.

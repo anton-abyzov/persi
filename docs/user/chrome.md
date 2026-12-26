@@ -15,6 +15,9 @@ You set it up in one of three places, and they show the same steps:
 ## Why a paired profile
 
 Agents use only the Chrome profiles you pair, and only while they are paired.
+In a paired profile they can open tabs, read a page, click, type, press keys,
+upload files, take screenshots and run a script in the page. They can close a
+tab an agent opened or used, never your other tabs.
 
 They work in the live browser, in a blue tab group you can pull a tab out
 of. Drag a tab out of the group and agents stop using it. They never read
@@ -38,7 +41,8 @@ Work profile"), so give each one a name you can tell apart.
 
 1. Press **Set up** in the **Your browser** row, or open **Settings >
    Machines > Chrome**. To add a profile when one is already paired, press **Pair
-   another profile**.
+   another profile** in first-run setup, or open **Pair another Chrome profile**
+   in Settings.
 2. In first-run setup in the desktop app, pick the Chrome profile from the
    list. Persi reads Chrome's profile names to show this list, and none
    starts picked: **Add to Chrome** waits until you pick one. With one profile
@@ -112,4 +116,17 @@ Click the extension's icon in Chrome's toolbar:
 
 If you rename a paired profile while the pairing steps are open, the app
 can read it as a new pairing and close the steps. Open them again with
-**Pair another profile** if you were in the middle of pairing a second one.
+**Pair another profile** (**Pair another Chrome profile** in Settings) if you
+were in the middle of pairing a second one.
+
+## More in Settings > Machines > Chrome
+
+- **Recent agent actions** lists what agents did in this Chrome and in which
+  thread. It appears after the first action.
+- **Your other machines** lists the machines that asked to use this Chrome.
+  Press **Remove access** to take it back.
+- **Use the Persi extension in Claude threads** is on by default. While a
+  profile is paired, Claude threads then start without Claude in Chrome. Turn it
+  off to keep Claude in Chrome.
+- **Claude in Chrome (optional)** is only for people who also use Anthropic's
+  extension. Open it to follow the steps and press **Test connection**.

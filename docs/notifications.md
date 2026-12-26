@@ -15,7 +15,7 @@ Browser permission is refreshed when settings regain focus and when supported pe
 Each project's row menu in the sidebar has a Notifications item with four levels. The level is saved on the project on every machine that has it, so desktop alerts, browser alerts and phone pushes all follow it; the device settings above still decide whether a device alerts at all.
 
 - All new messages: every thread's alerts, including the workers a coordinator delegated to.
-- Coordinator and requests (the default): the coordinator and any thread the person started or forked, plus any request from a worker. A request is an approval, a question, a plan to review, a sign-in or a held queue, the same things the row's waiting count counts. A worker finishing, failing or going quiet does not alert; the coordinator reports it.
+- Coordinator and requests (the default): the coordinator and any thread the person started or forked, plus any request from a worker. A request is an approval, a question, a plan to review, a sign-in or a held queue, the same things the row's waiting count counts. A worker finishing, failing or going quiet does not alert; the coordinator reports it. A project made by an automated check, or kept in a temporary folder, starts at Nothing until you save a level.
 - Only requests: requests from any thread, nothing else.
 - Nothing: no alerts from the project, and its row hides the waiting count and shows a muted bell. Threads inside still read "Needs you".
 

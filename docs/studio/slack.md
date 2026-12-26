@@ -71,8 +71,8 @@ If Slack grants fewer scopes than these, for example because the app's manifest 
 - The manifest turns token rotation off. If you turn it on in your app, Persi refreshes the token under a lock and saves the new refresh token before using the new token.
 - When Slack refuses the token (revoked, expired, or the account deactivated), the tab asks you to sign in again. Project switches are kept.
 - Access is granted per project, for **read** and **send** separately. Outside MCP clients, and threads of other projects, get nothing.
-- Posting needs a person to choose **Send** on the card in the same thread. An agent, a timer, Full access or `studio_pending_request_respond` cannot answer it. Persi posts the exact text on the card, once; a changed text needs a new card. Approved copies expire after 2 days and are removed when the card closes.
-- Work another machine started here reads Slack only when you allow it under **Settings > Integrations > Slack > Other machines**. It can never send.
+- Posting needs a person to choose **Send** on the card in the same thread. An agent, a timer, Full access or `studio_pending_request_respond` cannot answer it. Persi posts the exact text on the card, once; a changed text needs a new card. Approved copies expire at the end of the next day (UTC) and are removed when the card closes. If you type an answer on the card instead of choosing **Send**, nothing is posted; the agent changes the text and shows a new card.
+- Work one of your own linked machines started here can read Slack, and can propose a message for you to approve, like work started on this machine. Another person's machine reads Slack only when you allow it under **Settings > Integrations > Slack > Other machines**, and it can never send.
 - Changing the Slack settings requires settings-write access, and only the machine's owner can read or change them.
 - A Team rules file can turn Slack off with `"tools": { "slack": false }`. Every Slack tool is then refused and the tab is locked ([Team rules](../user/team-rules.md)).
 

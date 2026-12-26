@@ -1,9 +1,9 @@
 # Shared projects
 
-A shared project is one project with a copy on more than one machine: the same
-name, one coordinator and one list of threads. Each machine keeps its own
-folder, provider sign-ins and files. Nothing is copied between machines except
-what the steps below say.
+A shared project is one project on more than one machine. You see it once, with one name and one
+list of threads, and you can start work on any of its machines. Each machine runs its own
+coordinator and keeps its own folder, provider sign-ins and files. Nothing is copied between
+machines except what the steps below say.
 
 Adding a project to another machine links the new copy for you. When Persi finds
 that the project is already there, it offers to link that copy instead of making
@@ -11,20 +11,21 @@ another. Two projects that were added on their own are not shared just because
 they point at the same repository. You link them once, from either machine, or
 ask an agent to.
 
-## Roles
+## One coordinator on each machine
 
-Every copy of a shared project has one role. The sidebar shows the project once;
-hover its row to see each machine and what its copy does, for example
-`M4: coordinator · M3: runs workers`.
+Every machine that has the project runs its own coordinator, with its own conversation. The sidebar
+shows the project once; hover its row to see its machines, for example
+`On Studio Mac (coordinator) and Work Laptop`.
 
-| Role            | What it means                                                                                                                                                                                                                                                               |
-| --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Coordinator     | One runs, on the machine you kept. The other machine's coordinator conversation becomes read-only history: the kept coordinator does not take it over, so carry over anything it was in the middle of. That copy runs workers once **Allow workers** is on for its machine. |
-| Runs workers    | Ordinary threads and workers run here as before. This copy's own coordinator is kept as read-only history and takes no messages.                                                                                                                                            |
-| Handoff pending | A coordinator handoff has started and not finished. Reconnect both machines to finish it.                                                                                                                                                                                   |
+**Settings > Projects > Project > Machines** lists every copy with its machine and folder. A
+machine with an older version of Persi says it needs an update.
 
-**Settings > Projects > Project > Machines** lists every copy with its machine, folder and
-role.
+Because each machine has its own coordinator, there is nothing to hand over. To continue one
+machine's conversation on another, choose **Continue here** on the other machine. It shows
+on [threads kept ready to move](#when-a-machine-is-off-or-away) while the first machine is offline.
+To let a coordinator start workers on another machine, open **Settings > Machines** on the
+coordinator's machine and find the other machine's card. On the line about this machine starting work there, choose **Set up…**, pick the most access workers may
+have and choose **Allow**. If the line says to allow it on the other machine, do it there.
 
 ## Add a project to another machine
 
@@ -82,7 +83,7 @@ copies join the one that changed most recently.
 ## Link two copies
 
 Use this when two machines each have their own project for the same work, for
-example an EasyChamp folder on the M4 and another on the M3.
+example a shop-web folder on Studio Mac and another on Work Laptop.
 
 1. Connect both machines to the app you are using, with permission to change
    settings and run work (**Settings > Machines**). Both must run a version
@@ -98,23 +99,22 @@ example an EasyChamp folder on the M4 and another on the M3.
      name). A machine whose copy is not linked is listed as "not linked", and
      **This project** offers **Link <machine> to this project…** for each
      other machine that has a project for exactly the same repository. That
-     machine's project joins this one as a copy: you confirm what it gives up
-     (its own goal and instructions are no longer used, and its own coordinator
-     stops, with that conversation kept there as history). Linking never
-     changes which machine is main.
+     machine's project joins this one as a copy. You confirm what it gives up:
+     its own goal and instructions are no longer used. It keeps its own
+     coordinator, and its workers keep running. Linking never changes which
+     machine is main.
    - **Settings > Projects > Project > Machines**, opened from the project's settings:
      **Link…** next to **Link with a project on another machine**.
 3. Pick the other copy. Projects on your other machines are listed, the likely
    copies first, with how their repositories compare, for example "Same root
    repository; 28 of 36 repositories match, 8 missing here." Nothing links until
    you pick one and confirm.
-4. Choose **Review link**, then choose which coordinator stays. The default is
-   the copy whose coordinator was used most recently. Check it names the
-   machine you want before you confirm: that copy's goal, instructions and
-   routines are the ones that stay in force.
+4. Choose **Review link**, then pick a machine under **Coordinator stays on**. The
+   default is the copy whose coordinator was used most recently. This choice
+   decides whose goal, instructions and routines stay in force. Both machines
+   keep their own coordinator whichever you pick.
 5. Review the notes:
-   - Notes only the other copy has are copied to the copy that keeps its
-     coordinator.
+   - Notes only the other copy has are copied to the machine you picked.
    - Notes with the same name and different text are shown side by side. Pick
      **Keep <machine>** for either side, or **Keep both**, which saves the other
      copy's text next to it as `<name>-<machine>.md`. Link stays disabled until
@@ -132,30 +132,29 @@ example an EasyChamp folder on the M4 and another on the M3.
 | Part                  | After linking                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | The project           | One row in the sidebar, with both machines in its machine menu. Each machine keeps its own folder.                                                                                                                                                                                                                                                                                                                                       |
-| Coordinator           | One runs, on the machine you kept. The other machine's coordinator conversation becomes read-only history, and that copy runs workers.                                                                                                                                                                                                                                                                                                   |
+| Coordinator           | Each machine keeps its own coordinator and its own conversation.                                                                                                                                                                                                                                                                                                                                                                         |
 | Threads               | Not moved. Each thread stays on the machine that ran it and keeps running there; the project lists them together.                                                                                                                                                                                                                                                                                                                        |
 | Project memory        | Merged both ways. Notes only one copy had go to the other. For a note both had with different text, both machines end up with what you chose: the kept machine's text, the other machine's text, or both (the second as `<name>-<machine>.md`). If the review says the other copy has more notes than one link can carry, the notes it did not list are merged afterwards by the regular sync, which keeps both texts where they differ. |
-| Goal and instructions | The kept copy's stay in force. The other copy's text is not merged; it is shown in the review so you can copy from it, and stays stored on that machine, where it applies again if that copy ever takes the coordinator over.                                                                                                                                                                                                            |
+| Goal and instructions | The kept copy's stay in force. The other copy's text is not merged; it is shown in the review so you can copy from it, and stays stored on that machine.                                                                                                                                                                                                                                                                                 |
 | Routines              | The kept copy's keep running. Each of the other copy's does what you chose in the review: it moves to the kept machine, keeps running where it is, or is turned off. A webhook routine stays on its own machine.                                                                                                                                                                                                                         |
 | Settings              | Each machine keeps its own project settings (folder, models, access). Nothing is overwritten.                                                                                                                                                                                                                                                                                                                                            |
-| Files                 | Not copied or changed. To bring an older folder up to date, use **Copy to another machine…** and pick the existing folder: it shows what differs and asks before touching uncommitted changes. If you keep what is there, the newer commits arrive on a branch named `swc/from-<machine>/<branch>` for you to merge; your branch, edits and untracked files are left as they are.                                                        |
+| Files                 | Not copied or changed. To bring an older folder up to date, use **Add to another machine…** and pick the existing folder: it shows what differs and asks before touching uncommitted changes. If you keep what is there, the newer commits arrive on a branch named `swc/from-<machine>/<branch>` for you to merge; your branch, edits and untracked files are left as they are.                                                         |
 
-After linking, the coordinator that stayed can start workers in the other copy
-once **Allow workers** is on for that machine ([Add a machine](./add-a-machine.md)).
-The other copy's threads keep running; its coordinator conversation stays
-readable.
+After linking, threads on both machines keep running. A coordinator can start workers on the other
+machine once its card in **Settings > Machines** says that this machine can start work there. Until then,
+that line has a **Set up…** button ([Add a machine](./add-a-machine.md)).
 
 ### When linking is refused
 
-| Message                                                        | What to do                                                                                       |
-| -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| "Connect <machine> first."                                     | Connect that machine in **Settings > Machines**, then try again.                                 |
-| "Update Persi on <machine> to link projects."                  | Update the app or server on that machine.                                                        |
-| "… needs permission to change settings and run work."          | Pair again with a link that grants those permissions.                                            |
-| "The copy on <machine> is already shared with other machines." | A copy can join only one shared project. Unlink it there first, or keep its coordinator instead. |
-| "These folders are not copies of one project."                 | The root repositories differ. Pick the right folder.                                             |
-| "A coordinator handoff is in progress on <machine>."           | Finish or retry the handoff first.                                                               |
-| "The coordinator on <machine> is working."                     | Let it finish or stop it, then link.                                                             |
+| Message                                                                               | What to do                                                                     |
+| ------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| "Connect <machine> first."                                                            | Connect that machine in **Settings > Machines**, then try again.               |
+| "Update Persi on <machine> to link projects."                                         | Update the app or server on that machine.                                      |
+| "… needs permission to change settings and run work."                                 | Pair again with a link that grants those permissions.                          |
+| "The copy on <machine> is already shared with other machines. Unlink it there first." | A copy can join only one shared project. Unlink it on that machine, then link. |
+| "These folders are not copies of one project."                                        | The root repositories differ. Pick the right folder.                           |
+| "A coordinator handoff is in progress on <machine>. Finish or retry it first."        | An older version of Persi started it. Finish it there, then link.              |
+| "The coordinator on <machine> is working. Let it finish or stop it, then link."       | Wait for its turn to end, or stop it.                                          |
 
 A folder that holds only some of the repositories is still a valid copy; the
 match summary lists the ones missing there.
@@ -166,8 +165,8 @@ Linking runs in three steps: the kept machine prepares, the other machine
 joins, the kept machine lists it. Each step can be retried safely; **Retry link**
 reuses the same operation.
 
-If the kept machine goes offline after the other copy joined, the other copy
-already defers to the kept coordinator and sending messages keeps working.
+If the kept machine goes offline after the other copy joined, both copies keep
+working and you can still send messages.
 **Settings > Projects > Project > Machines** then shows "Joined, but <machine> does not list
 it yet." with **Finish linking**, which completes the last step when that machine
 is back.
@@ -186,20 +185,15 @@ clones without your click.
 
 ## Unlink a copy
 
-In **Settings > Projects > Project > Machines**, choose **Unlink** next to a copy that runs
-workers. That copy becomes its own project again: it gets a new identity and an
-active coordinator, with a copy of the kept notes it lacks (and a second, named
-copy of any note whose text differs). Its own notes are never replaced. The
-coordinator that stayed stops listing it.
+In **Settings > Projects > Project > Machines**, choose **Unlink** next to a machine. Its copy
+becomes its own project again. It keeps its own coordinator, threads and files, and gets a copy of
+the kept notes it lacks (and a second, named copy of any note whose text differs). Its own notes
+are never replaced. The other machines stop sharing the project with it. The machine that keeps the
+project's goal and notes has no **Unlink** button.
 
-Unlink needs the copy's machine connected. If the coordinator's machine is
-offline, the copy still unlinks, without the notes; when that machine is back,
-its **Machines** list shows "This copy was unlinked on <machine>." with
-**Remove** to finish.
-
-Apart from Unlink and a takeover (below), a copy that runs workers gets an
-active coordinator only through a [handoff](./portable-handoffs.md) from the
-current coordinator. Project settings cannot clear that.
+Unlink needs that machine connected. If the machine that keeps the project's goal and notes is
+offline, the copy still unlinks, without the notes; when that machine is back, its **Machines**
+list shows "This copy was unlinked on <machine>." with **Remove** to finish.
 
 ## Keeping copies in step
 
@@ -213,92 +207,22 @@ machine runs an older version of Persi, or has not added the other, the
 open app keeps the copies in step instead, as before, while it can reach both
 machines.
 
-## When the coordinator's machine is gone
+## When a machine is off or away
 
-Each copy that runs workers keeps a read-only copy of the coordinator's notes,
-goal and instructions. It is refreshed when you link, and whenever the
-coordinator's notes, goal or instructions change while the two machines can
-reach each other.
+If a machine is gone, keep working with the coordinator on another machine that has the project.
+The notes, goal and instructions were copied there while both were connected. Edits that were never
+pushed or copied stay on the machine that is gone.
 
-If the coordinator's machine has been unreachable for at least 10 minutes,
-**Settings > Projects > Project > Machines** shows **Take over coordinator here** next to
-each copy that runs workers. Before then it says how many minutes are left.
-Choose it and confirm once. That copy becomes the coordinator and starts from
-the notes, goal and instructions it last copied. A note of its own with
-different text is kept under a second name ending in `-before-takeover`.
-This button never acts on its own. Only a standby you turned on (below) takes
-over without a click.
+To be ready before that happens, open **Settings > Machines** and look under **Moving work between
+machines**:
 
-When the old coordinator's machine is reachable again, the app makes it give
-way: it becomes a copy that runs workers. Any coordinator turns it ran while
-the two machines could not see each other are listed. Choose **Review turns**
-on its row to see them, and move any work that still matters to the new
-coordinator. Code stays in git on each machine; nothing is merged for you.
+- **Keep threads ready to move** copies threads after each turn, so another machine can pick them
+  up. It is off until you turn it on.
+- **Away target** is the machine that takes your work when you leave. Before you go, press
+  `Cmd+Alt+L` on macOS or `Ctrl+Alt+L` on Windows and Linux to open **Away** and send this
+  machine's work there.
 
-The machine you take over on must run a version of Persi with takeover;
-an older one shows **Update Persi on <machine> to take over.**
-
-## Automatic takeover (off by default)
-
-You can choose one copy that takes over the coordinator on its own when the
-coordinator's machine goes quiet, for example while your laptop lid is closed.
-It is off until you turn it on, and only the Persi desktop app can turn
-it on, with full access to every machine involved.
-
-In **Settings > Projects > Project > Machines**, under **If this Mac goes quiet**, pick the
-copy in **Take over automatically on**, then pick **After**: 5 (the default), 15, 30 or 60
-minutes. The app then asks each machine that runs this project's workers to let
-that copy reach them. Each row shows **Ready** or **Not ready**, with the reason,
-such as a machine that did not answer. **Allow** tries again. Nothing is turned
-on until every row is ready. The access each machine gives covers only its copy
-of this project, never more than the coordinator itself has there. The setup
-access the app uses for this is removed when it is done. That access lapses
-after about 30 days without renewal; choose **Allow** again then.
-
-While it is on:
-
-- The coordinator tells the standby every 30 seconds that it is still there.
-  When it stops for an update or the Mac sleeps, it says so first, and the
-  standby waits.
-- The standby takes over only after the whole delay passes in silence while the
-  standby itself was awake. A standby that just woke up waits to hear from the
-  coordinator again first.
-- After the takeover the standby is the coordinator. It starts from the notes,
-  goal and instructions it last copied, and the workers on other machines report
-  to it. Threads in handoff mode continue there from their last copy. Other
-  threads wait for the old machine. Edits that were never copied stay on the old
-  machine.
-- Routines go with the coordinator. The coordinator copies its routines (the
-  ones with a thread of their own) to the standby along with its notes. On the
-  standby they show **Not run on this machine: another machine runs this
-  project's coordinator.** and skip their runs until it takes over; from then on they run
-  there. Webhook routines and routines bound to a worker's thread stay on their
-  own machine, and so do a webhook's URL and signing secret.
-- When the old machine comes back, it gives way and runs workers. Its row says
-  **<standby> took over while this Mac was away.** Choose **Review turns** to see
-  what it ran meanwhile, or **Make this Mac the coordinator again** to hand the
-  coordinator back. Nothing hands it back on its own. Its routines rest from
-  then on, so each routine runs on one machine only; until it hears that it gave
-  way, they wait instead of running. A routine deleted on the new coordinator is
-  also removed from the old machine's copy once it stands by again.
-- A daily or monthly routine whose time passed while its Mac was off or asleep
-  is skipped, and shows **Skipped the 09:00 run: this machine was off or asleep
-  at that time.** until its next run; one that waited for the standby says so
-  instead. A routine that repeats every few minutes or
-  hours runs once when the Mac wakes.
-
-**The standby must stay awake.** The coordinator pauses itself shortly before
-the standby could act if it cannot reach the standby, so two coordinators never
-run at once. You then see **Checking with <standby> before running.** Choose
-**Run here anyway** to run on this Mac; this turns off automatic takeover. If
-both machines sleep, nothing moves.
-
-Turning it off, changing the standby, unlinking, archiving or a coordinator
-handoff first tells the standby to stand down. If it does not answer, the change
-waits for you to choose **Change anyway**.
-
-Automatic takeover needs both machines to run a version of Persi with it.
-The machines reach each other over Tailscale or over Persi.
+Closing the lid does not move anything by itself.
 
 ## How remote workers find the project
 

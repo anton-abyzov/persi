@@ -18,7 +18,7 @@ Then:
 
 | Where               | What the reader gets                                                                                                                                            |
 | ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Thread              | A card with Play and Install as app. The page does not run in the timeline.                                                                                     |
+| Thread              | A card with Play, Share… and, in the desktop app, Install as app. The page does not run in the timeline.                                                        |
 | Reader (after Play) | The page fills the viewer, has keyboard focus, and its frame allows `autoplay; fullscreen`. Closing the reader unloads it, which stops sound and frees the GPU. |
 | Installed window    | The page fills the window, never scrolls, and has focus.                                                                                                        |
 | Publishing          | The page is not measured; size it to the viewport (`100vw` / `100vh`).                                                                                          |
@@ -44,7 +44,7 @@ Pages name Persi's own libraries with a `specwithcode:` script source. Publishin
 <!-- window.SpecWithCodeDeck -->
 ```
 
-An unknown name fails the publish with the list of known names. Remote `https://` scripts still load as written, but a stage page should not need them.
+An unknown name fails the publish with the list of known names. A plain script tag that loads mermaid 11 from jsDelivr, unpkg or cdnjs is replaced with Persi's own copy, so diagrams work offline. Other remote `https://` scripts still load as written, but a stage page should not need them.
 
 ## The deck runtime
 
@@ -188,7 +188,7 @@ An unknown name plays `fade`. Add your own: `SpecWithCodeDeck.transitions.mine =
 
 ### Type
 
-The runtime carries a display face, **Persi Display** (Archivo, SIL Open Font License 1.1), with a width axis from 62% to 125% and weights 100 to 900. It is the default for scene layers. Class `swc-display` sets it wide and heavy for headlines; `font-stretch` picks any width in between.
+The runtime carries a display face, **SpecWithCode Display** (Archivo, SIL Open Font License 1.1), with a width axis from 62% to 125% and weights 100 to 900. It is the default for scene layers. Class `swc-display` sets it wide and heavy for headlines; `font-stretch` picks any width in between.
 
 - `type(element, p, {style, stagger, ease, out})` animates glyph by glyph as `p` goes 0 to 1: `rise` (from below a line mask), `blur`, `track` (letters converge), `scatter`, `drop` (with overshoot) or `type`. `out` (0 to 1) takes them away again.
 - `rise(element, p, {stagger, ease})` lifts an element's words in one after another.

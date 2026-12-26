@@ -13,7 +13,7 @@ The app ships six presets. Their endpoints, key variables and model ids come fro
 | DeepSeek   | `https://api.deepseek.com/anthropic` | Your API key  | [platform.deepseek.com](https://platform.deepseek.com/api_keys) | `deepseek-flash`                                    | Your key           |
 | Kimi       | `https://api.moonshot.ai/anthropic`  | Your API key  | [platform.kimi.ai](https://platform.kimi.ai/console/api-keys)   | `kimi-k3`                                           | Your key           |
 | Z.ai GLM   | `https://api.z.ai/api/anthropic`     | Your API key  | [z.ai](https://z.ai/manage-apikey/apikey-list)                  | `glm-5.4`, with `glm-5.3-flash` for background work | Your key           |
-| OpenRouter | `https://openrouter.ai/api`          | Your API key  | [openrouter.ai](https://openrouter.ai/settings/keys)            | One model id you enter                              | Your key           |
+| OpenRouter | `https://openrouter.ai/api`          | Your API key  | [openrouter.ai](https://openrouter.ai/settings/keys)            | Models you pick from the list, or an id you type    | Your key           |
 | Ollama     | `http://localhost:11434`             | Local, no key | Not needed                                                      | Found on the runtime                                | Local              |
 | LM Studio  | `http://localhost:1234`              | Local, no key | Not needed                                                      | Found on the runtime                                | Local              |
 

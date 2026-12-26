@@ -2,11 +2,11 @@
 
 A machine's Persi setup can live in one checked-in file, `.specwithcode/workspace.yaml`: its projects, model tracks, routines, connections and skills. Three commands work on it:
 
-| Command               | What it does                                                              |
-| --------------------- | ------------------------------------------------------------------------- |
-| `specwithcode export` | Writes the file from this machine as it is now                            |
-| `specwithcode plan`   | Shows what differs between the file and this machine, and changes nothing |
-| `specwithcode apply`  | Makes this machine match the file                                         |
+| Command        | What it does                                                              |
+| -------------- | ------------------------------------------------------------------------- |
+| `persi export` | Writes the file from this machine as it is now                            |
+| `persi plan`   | Shows what differs between the file and this machine, and changes nothing |
+| `persi apply`  | Makes this machine match the file                                         |
 
 The file is written in Persi's own terms and names models as `<provider>/<model>`, so one file can put Claude, Codex, Gemini and any other provider you have signed in side by side. Nothing in it belongs to one vendor.
 
@@ -18,8 +18,8 @@ The commands talk to the app running on this machine. They add nothing to the ap
 
 ```bash
 cd ~/work/shop
-specwithcode export        # writes .specwithcode/workspace.yaml
-specwithcode plan          # No changes. This machine matches .specwithcode/workspace.yaml.
+persi export        # writes .specwithcode/workspace.yaml
+persi plan          # No changes. This machine matches .specwithcode/workspace.yaml.
 ```
 
 `export` includes the projects whose folder is inside this repository, and this machine's model tracks. `--all` includes every project on the machine, `--out <file>` writes somewhere else, and `--out -` prints the file. It refuses to replace a file that is already there unless you pass `--force`.
@@ -104,12 +104,14 @@ In `tracks`, `complex: []` is always the built-in order. A manifest cannot write
 
 A model row is `<provider>/<model>` as text, or a mapping with `model`, `ultracode` and `options` when it carries options. The provider is the name the app shows for a provider instance; `plan` lists the ones this machine has when a row names one it lacks.
 
+A routine can also set `enabled`, `brief` and `check` (a command as text, or a mapping with `command`, `timeoutMs` and `stopAfterPass`). A webhook can also set `signature.encoding` (`hex` or `base64`), `maxDeliveryAgeMinutes` and `github` (`repositories`, `authors`, `cooldownMinutes`).
+
 An unknown key is an error that names its place in the file. A typo never becomes a setting that is silently ignored.
 
 ## Plan and apply
 
 ```bash
-specwithcode plan
+persi plan
 ```
 
 ```text
@@ -127,7 +129,7 @@ Plan: 1 to create, 2 to change, 0 to delete.
 `+` creates, `~` changes and `-` deletes. `plan` exits 0 when nothing differs, 2 when changes are pending and 1 when the file or a check is refused, so a CI job can fail on drift:
 
 ```bash
-specwithcode plan || echo "this machine has drifted from the file"
+persi plan || echo "this machine has drifted from the file"
 ```
 
 `apply` prints the same plan and then makes the changes in order. If the app refuses one, `apply` stops there, says which change it was and how many ran before it, and exits 1. Run it again after fixing the cause: it plans from what the app has now and continues.
@@ -171,7 +173,7 @@ Refused: projects[0].routines: routine "Disk watch" is protected, so removing it
 
 A refusal stops the whole run: nothing else in that plan is applied. To delete, set `deletionProtection: false` on the entry and apply; then remove the entry and apply again. Deleting a project removes its routines and connections from the app. The folder and its files stay.
 
-A project that still has threads is a third step. Deleting it deletes those threads, so `apply` stops there and says so until you run `specwithcode apply --delete-threads`. The app still refuses while one of those threads is working.
+A project that still has threads is a third step. Deleting it deletes those threads, so `apply` stops there and says so until you run `persi apply --delete-threads`. The app still refuses while one of those threads is working.
 
 A run that stops part way records only the changes it made. Lowering `deletionProtection` in a run that fails does not count as the first apply.
 

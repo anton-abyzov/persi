@@ -1,7 +1,9 @@
 # Welcome wizard
 
-Persi shows a setup flow when you open a new installation or connect to the
-hosted app for the first time. Existing workspaces skip this flow.
+The welcome wizard gets Persi ready for its first task. It signs you in, sets
+up an agent, lets you choose what agents can use and imports your projects. It
+opens on a new installation, or when you connect to the hosted app for the
+first time. Existing workspaces skip it.
 
 Setup has at most four stages, in this order:
 
@@ -21,9 +23,10 @@ an earlier stage from the progress bar or with **Back**.
 
 In the desktop app, setup starts with **Sign in to Persi**. One
 account links all your machines and your phone. Once you are signed in, this
-machine links by itself, and **Choose your main machine** lists your other
-machines: pick the one that should start work here and press **Allow**. If this
-is your first machine there is nothing to choose, so continue. See
+machine links by itself, and the card
+**Let another of your machines run work here** lists your other machines: pick
+the one that should start work here and press **Allow**. If this is your first
+machine there is nothing to choose, so continue. See
 [Add a machine](./add-a-machine.md) for what a main machine does.
 
 **Use without an account** skips this stage. You can sign in later from the
@@ -40,13 +43,13 @@ browser.
 You can add more computers before continuing:
 
 - **Persi** connects computers that are signed in to your account.
-  [Install the CLI](./install.md#command-line) and run `specwithcode connect` on each
-  computer you want to add, then start Persi or run `specwithcode serve` so the
+  [Install the CLI](./install.md#command-line) and run `persi connect` on each
+  computer you want to add, then start Persi or run `persi serve` so the
   computer stays available.
-- **Add a computer** connects directly to a server on your network. Start the server with
-  `specwithcode serve --host <address>`, then run `specwithcode pair` and paste the pairing
-  link. If you use Tailscale, you can instead start it with `specwithcode serve` and run
-  `specwithcode pair --tailscale`.
+- **Add a computer** connects directly to a server on your network. Start the
+  server with `persi serve --host <address>`, then run `persi pair` and paste
+  the pairing link. If you use Tailscale, you can instead start it with
+  `persi serve` and run `persi pair --tailscale`.
 
 This connects computers so you can open and set them up from here. To let a
 coordinator on your main machine start work on another computer, also add it
@@ -66,11 +69,19 @@ unreadable settings with defaults.
 
 ## Agents
 
-Persi checks each selected computer for Claude Code and Codex. If an agent is
-not installed or signed in, select its action to open a terminal with the
-correct command ready to run. Install uses the vendor's own installer, which
-keeps **Update now** working in Settings. Other providers can be enabled in
-Settings.
+Persi looks for every agent it supports on each selected computer and lists
+the ones it finds. **Sign in** starts that agent's own sign-in: a browser
+page, a code, or its command in a panel under the list.
+**Install and sign in** appears when Persi can install the agent for you. It
+uses the vendor's own installer, so later updates work in Settings.
+**Show command** gives the command for a terminal. You can add other providers
+later in **Settings > Providers**.
+
+Under the agents, the step says whether the computer has Git, Node.js,
+SpecWeave and GitHub's `gh`, and offers to install what is missing where it
+can. On a Mac or Linux, a checkbox makes `claude`, `codex` and `specweave`
+work in Terminal too. It adds one marked block to your shell startup file. You
+can turn it off in **Settings > Machines > Updates**.
 
 The setup terminal uses the home directory and environment configured for the
 selected provider instance. Sensitive values remain redacted in Settings and
@@ -115,10 +126,11 @@ Nothing is saved unless you change a list there, and the block adds no step:
 
 ## Access
 
-The Access stage, titled **What agents can use**, is a list. Each row says
-what it allows, shows its current state, and has its own button. One row is
-open at a time. **Continue** and Enter change nothing, so you can leave every
-row as it is. The stage appears only when at least one row applies.
+The Access stage, titled **What agents can use** (in the desktop app on a Mac,
+**What agents can use on this Mac**), is a list. Each row says what it allows,
+shows its current state, and has its own button. One row is open at a time.
+**Continue** and Enter change nothing, so you can leave every row as it is.
+The stage appears only when at least one row applies.
 
 - **Files and commands.** Shown when Full access is recommended for a machine
   you are setting up. **Use Full access** lets agents edit files and run
@@ -137,13 +149,15 @@ row as it is. The stage appears only when at least one row applies.
   Screen Recording takes effect after Persi reopens: press **Quit &
   Reopen** and setup opens again on Access for the same machines. See
   [Computer use](./computer-use.md).
+- **Your iPhone.** Shown on a Mac that has iPhone Mirroring. Agents can work in
+  apps on your iPhone through it. See [Computer use](./computer-use.md#your-iphone).
 - **Full Disk Access for agents (optional).** Last on a Mac. It explains the
   macOS switch and opens System Settings. See
   [Full Disk Access](./full-disk-access.md).
 
-**Your browser** and **Mac apps** act on the computer the desktop app runs on,
-so they appear only in the desktop app. A browser tab, even one on the same
-computer, shows only **Files and commands**.
+**Your browser**, **Mac apps** and **Your iPhone** act on the computer the
+desktop app runs on, so they appear only in the desktop app. A browser tab,
+even one on the same computer, shows only **Files and commands**.
 
 ## Projects
 
@@ -158,6 +172,10 @@ with at least three conversations. Use the checkboxes, or "Select all" and
 directories under `Documents/Codex`, and anything under `Downloads` are not
 offered.
 
+**Add a folder on this machine** takes any other folder on the computer. An
+empty folder becomes a new project, and a box offers to start it with
+SpecWeave.
+
 A large or malformed history can reach the scan limit. Persi keeps the
 projects it found and warns when projects or conversations may be missing.
 
@@ -170,16 +188,19 @@ It omits tool activity and attachments. For Codex, it omits generated setup
 context only when a canonical user event and a valid shared turn ID identify the
 same user turn. Ambiguous legacy or response-only context stays in the imported
 conversation so Persi does not remove user text. It reads one conversation at
-a time and skips files larger than 16 MiB. It ignores malformed records and skips
-unreadable or unparseable conversations.
+a time. It skips files larger than 4 GiB and conversations whose text is
+larger than 32 MiB. It ignores malformed records and skips unreadable or
+unparseable conversations.
 
-Each import attempt reads up to 100 conversation files and 64 MiB per project,
+Each import attempt reads up to 100 conversation files and 4 GiB per project,
 with up to 100,000 input records. Run import again to continue a large batch.
 Completed conversations are not imported again. You can continue without the
 remaining history.
 
 **Do not import projects** finishes setup without importing. Navigation pauses
 while an import is running.
+
+The last step also offers the [command-line tool](./command-line.md).
 
 ## Nothing you skip is lost
 

@@ -126,7 +126,8 @@ and **Off**. Follow project shows whether the project has it on. The choice is s
 thread and takes effect at its next turn. On a model with no options of its own the menu still
 shows, as an **Advisor** button that holds only this row. Drafts and advisor threads have no
 row. A project coordinator has no per-thread options menu, so its advisor follows the project
-setting.
+setting. A review thread has no advisor, even when its project has the advisor on, unless you set
+**Advisor** to **On** for that thread.
 
 In the timeline a consult reads **Asked the advisor** with the advisor's model and opens to the
 advice; Claude's own advisor is named by the model's display name. A consult that gave no advice

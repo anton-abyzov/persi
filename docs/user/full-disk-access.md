@@ -73,10 +73,10 @@ Persi window:
 - When you started the service from a terminal app, macOS asks about that
   app, for example **Terminal**.
 - When the service runs on its own, as a launchd job you installed with
-  `specweave-studio service install` or a script, macOS asks about that
+  `persi service install` or a script, macOS asks about that
   service's executable, for example `~/.nvm/versions/node/v22.20.0/bin/node`.
   The row, the card and the drag panel name the exact path. Allowing
-  SpecWithCode.app does nothing for such a service.
+  Persi.app does nothing for such a service.
 
 When the service runs on a shared Node.js binary, allowing it gives Full
 Disk Access to every Node.js script you run on that Mac, not only

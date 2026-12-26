@@ -607,9 +607,10 @@ The quickest way there: right-click the Persi Jarvis button in the sidebar (or
 focus it and press **Shift+F10**). Its menu shows the model and the action risk
 check now in use, with **Change model…**, **Change action risk check…** and **All
 Persi Jarvis settings**. Each opens Settings at that row; closing Settings
-brings you back. At the top of the section, **Model · Picks each step** and
-**Action risk check · Rates each step for risk** show what is chosen now, each with
-**Change**. On your ChatGPT plan the model line includes the speed that
+brings you back. At the top of the section, **Who does what** shows what is
+chosen now for each job: **Plans and acts**, **Hears you**, **Speaks** and
+**Action risk check**. The first and the last have **Change**; the other two are
+set in the rows below. On your ChatGPT plan the model line includes the speed that
 really runs. Changing the check asks you to agree again before the next
 start, and so does changing the model, except to another model of your ChatGPT plan.
 
@@ -1067,7 +1068,7 @@ answer is shown and spoken once.
 
 ### Stop
 
-Press **Esc** twice within one second, click **Stop**, or say "stop",
+Press **Esc** twice within 1.5 seconds, click **Stop**, or say "stop",
 "cancel", "no" or "wait". Locking the Mac, sleep, switching users and
 quitting Persi also end the session. Persi Jarvis lets go of every key and
 button it pressed. A drag stopped part way is cancelled with Esc and let go
@@ -1324,9 +1325,9 @@ Persi never hides or replaces the Windows pointer.
 
 Computer use belongs to the machine. It is on by default, and every project,
 thread and delegated worker on that machine gets it; no project can override
-it. Turn it off for a machine with **Settings → Integrations → Agent computer
-access** while that machine is selected. A change applies when an agent
-session next starts. A thread acts on the desktop of the machine it runs on.
+it. Turn it off for a machine with **Settings → Integrations → Agent access →
+Agent computer access** while that machine is selected. A change applies when
+an agent session next starts. A thread acts on the desktop of the machine it runs on.
 
 The actions run inside the Persi desktop app, so the app must be open
 on that Mac, and macOS must allow two permissions for Persi:
@@ -1337,9 +1338,9 @@ on that Mac, and macOS must allow two permissions for Persi:
 The grant belongs to the Persi app, not to the background service or
 to `node`: the service only passes each request to the app, which takes the
 screenshot and posts the clicks. Check both under **Settings → Integrations →
-Agent computer access**: each shows its live status and an **Allow** button,
-which brings up the macOS prompt or opens the right Privacy & Security page
-with a Persi icon you can drag into the list.
+Agent access → Agent computer access**: each shows its live status and an
+**Allow** button, which brings up the macOS prompt or opens the right Privacy &
+Security page with a Persi icon you can drag into the list.
 
 Reading other apps' data (Chrome profiles, Mail, Messages) is a different
 permission, Full Disk Access, and it is judged on the background service, not

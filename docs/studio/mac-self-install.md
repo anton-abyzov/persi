@@ -9,12 +9,13 @@ right after Electron is ready.
 
 ## What each answer does
 
-- **Install** copies the running bundle to `<Applications>/.SpecWithCode.app-<version>-install`
+- **Install** copies the running bundle to `<Applications>/.Persi.app-<version>-install`
   without the disk image's quarantine flag, checks it with `codesign --verify --deep --strict` and
   compares its bundle id and version with the running app. Only then does it rename an installed
-  copy to `SpecWithCode.app.install-old`, rename the new one in and move the old one to the Trash,
+  copy to `Persi.app.install-old`, rename the new one in and move the old one to the Trash,
   the order of "Swapping the desktop app" in `docs/studio/releasing.md`. A failed copy or check
-  leaves Applications as it was and the app keeps running from the disk image.
+  leaves Applications as it was and the app keeps running from the disk image. The alert then shows
+  the error and says you can drag Persi into Applications instead.
 - **Not now** starts the app as before. Updates stay off while it runs from the disk image
   (`apps/desktop/src/updates/macSwapInstall.ts`, `assertReplaceable`). The alert comes back on the
   next launch from the disk image.
@@ -28,8 +29,9 @@ lists that volume as a disk image.
 
 ## Copies already installed
 
-Copies named `SpecWithCode.app` or an earlier name from `LEGACY_BUNDLE_SUCCESSORS`, in
-`/Applications` and `~/Applications`, are checked by bundle id, version and whether they run:
+Copies named `Persi.app` or an earlier name from `LEGACY_BUNDLE_SUCCESSORS` (such as
+`SpecWithCode.app`), in `/Applications` and `~/Applications`, are checked by bundle id, version and
+whether they run:
 
 | Found                           | The alert offers                                            |
 | ------------------------------- | ----------------------------------------------------------- |
@@ -39,6 +41,9 @@ Copies named `SpecWithCode.app` or an earlier name from `LEGACY_BUNDLE_SUCCESSOR
 | Same or newer, running          | Switch to it                                                |
 | Older, running                  | Quit it first, then Install checks again                    |
 | Another app under the same name | Nothing; asks to move that app away                         |
+
+After an update, an installed `SpecWithCode.app` renames itself to `Persi.app` on its first launch,
+unless a `Persi.app` is already there or the folder cannot be written.
 
 ## Without administrator rights
 
@@ -57,7 +62,8 @@ AppleScript injection (CVE-2026-34779, GHSA-5rqw-r77c-jp79, fixed in 38.8.6, 39.
 
 ## Turning it off
 
-`STUDIO_SELF_INSTALL=off` skips the step, for automation that runs the app from a disk image.
+`STUDIO_SELF_INSTALL=off` (or `0`, or `false`) skips the step, for automation that runs the app from
+a disk image.
 
 ## One Persi in the Dock
 

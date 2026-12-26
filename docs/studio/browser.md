@@ -10,11 +10,14 @@ what it can do, how agents use it, and how to work with several accounts
 - Tabs with back, forward, reload and hard reload, an address bar, and
   per-tab zoom and light/dark emulation.
 - DevTools, screenshots, and screen recordings (frame rate and key/mouse
-  press overlays are set under Settings > Integrations > Browser).
-- Element picking: point at something on the page and send it to the chat as
-  context.
+  press overlays are set under Settings > Integrations > Preview and
+  recording).
+- **Annotate preview**: pick elements, mark regions or draw on the page, then
+  send it to the chat as context.
 - A device toolbar for fixed viewports, a floating mini player, and a
-  separate always-on-top window.
+  separate always-on-top window. **Auto-show floating preview** in Settings >
+  Integrations > Preview and recording decides whether the browser floats over
+  the chat when an agent opens it.
 - Browser profiles: each profile keeps its own cookies and storage. The
   built-in profiles are Default and Incognito; you can add your own.
 - Local servers: the empty tab lists every web server running on this
@@ -29,8 +32,8 @@ what it can do, how agents use it, and how to work with several accounts
 
 ## How agents use it
 
-When agent browser access is on (Settings > Integrations > Agent browser
-access, per project), agents get the `preview_*` tools from the Persi
+When agent browser access is on (Settings > Integrations > Agent access >
+Agent browser access, per project), agents get the `preview_*` tools from the Persi
 MCP server: `preview_open`, `preview_navigate`, `preview_snapshot`,
 `preview_click`, `preview_type`, `preview_press`, `preview_scroll`,
 `preview_wait_for`, `preview_evaluate`, `preview_upload`,
@@ -72,7 +75,7 @@ Arc are left out: they do not take Chrome's `--profile-directory` flag, so a
 page could not be sent to a chosen profile; their cookies can still be
 imported as above.
 
-- Settings > Integrations > Browser > Open links in: choose
+- Settings > Integrations > Preview and recording > Open links in: choose
   "Your default browser", "Persi", or a specific profile such as
   "Chrome — Work". Links in the chat and terminal then open there.
 - In the in-app browser, the more menu (three dots) > Open in sends the
@@ -92,9 +95,12 @@ the browser or profile is gone, the link opens in your default browser
 instead. The web version of Persi cannot see or launch other browsers,
 so these choices only appear in the desktop app.
 
-## Why agents cannot drive your real Chrome profile
+## How agents reach your real Chrome profile
 
-Agents control a browser through the Chrome DevTools Protocol. Since Chrome
+Agents can work in a Chrome profile you pair with the Persi extension, in
+Settings > Machines > Chrome. See [Chrome for agents](../user/chrome.md).
+
+They cannot attach to it through Chrome's remote debugging port. Since Chrome
 136, Chrome refuses `--remote-debugging-port` and `--remote-debugging-pipe`
 when they point at its default user-data directory, which is where your
 everyday signed-in profiles live. Google made this change because malware
@@ -102,6 +108,6 @@ used remote debugging to steal cookies from real profiles. Getting around it
 would mean copying your whole profile somewhere else or weakening that
 protection, so Persi does not do it.
 
-What works instead: import the cookies of the profile you need into an in-app
-profile (agents can drive that), and send pages to your real Chrome profile
-when you want to look at them yourself.
+Without the extension, import the cookies of the profile you need into an
+in-app profile (agents can drive that), and send pages to your real Chrome
+profile when you want to look at them yourself.

@@ -1,5 +1,8 @@
 # Settings and project overrides
 
+Set your defaults once for every project and machine, then change them for the one project or
+machine that needs something else.
+
 On web and desktop, the "Applying settings for …" sentence at the top of Settings pages picks
 the project and environment a change applies to. Pages that only hold device preferences, such as
 Appearance, don't show it. They start at **All projects** and **All environments**
@@ -27,23 +30,20 @@ again.
 Providers and diagnostics are per machine: they show one environment at a time, the primary
 one until you pick another. Every other setting fans out to the selection.
 
-On mobile, open **Settings** and use the filter in its header to choose connected environments
-and a project. The filter stays available in server-setting pages. With **All projects** selected,
-the **Server settings** categories and auto-settle controls in **Thread behavior** edit the
-selected environments' defaults. Choosing a project edits its overrides on the selected
-environments. Use **Use defaults** in a page to remove that page's project overrides.
-Open **Settings → Projects & threads → Overview** to rename the project across its selected
-connected checkouts and see where those checkouts live.
-Settings that are environment-wide stay read-only while a project is selected. When selected
-targets disagree, a control shows **Mixed** until you choose one value. Appearance, keyboard,
-and other phone-only settings ignore the filter.
+A project also has its own settings window, with the tabs **General**, **Models**,
+**Instructions**, **Environment**, **Usage** and **Routines**. Open it with **Project settings** in
+a thread's menu, or press `Cmd+Shift+,` on macOS or `Ctrl+Shift+,` on Windows and Linux.
+
+The phone apps have only a few settings of their own. In a project's settings on the phone you can
+change its name, icon, goal, instructions and coordinator model, and pause or archive it. Change
+everything else on web or desktop.
 
 ## Worktree branch names
 
 In **Settings → Projects → Source Control → Worktree branch naming**, choose a static prefix,
 a model-selected semantic prefix such as `feat/` or `fix/`, or custom instructions
-for the complete name. The static prefix defaults to `studio/`; a trailing slash is
-optional, and an empty prefix adds nothing. Invalid characters in a static prefix
+for the complete name. The static prefix defaults to `specweave-studio/`; a trailing
+slash is optional, and an empty prefix adds nothing. Invalid characters in a static prefix
 are replaced with hyphens. Custom instructions are appended to
 the naming prompt and can specify issue IDs, namespaces, and casing.
 
@@ -52,29 +52,28 @@ to override its environment defaults. Worktree directories keep their original n
 If generation fails, or a custom name is invalid or already taken, the temporary
 branch name remains.
 
-## Scheduled tasks on mobile
+## Routines
 
-Open the mobile app's **Settings → Scheduled tasks** to create recurring tasks or manage existing
-ones across your connected environments. Use the settings filter to narrow the
-list by environment or project. Each task runs on the environment you choose,
-using its project and workspace settings. Fixed-time schedules use that
-environment's time zone, which may differ from your phone's.
+A routine runs a task on a schedule or when another service calls it. Create and manage
+routines on web or desktop, in **Settings → Projects → Routines**. Each routine runs on the
+environment you choose, using its project and workspace settings. Fixed-time schedules use
+that environment's time zone, which may differ from the one you are in.
 
-A task with no thread of its own goes to the project's coordinator, which answers
-it or starts the threads it needs in the task's workspace, so every run shows up
+A routine with no thread of its own goes to the project's coordinator, which answers
+it or starts the threads it needs in the routine's workspace, so every run shows up
 in the project's coordinator chat. The coordinator runs it on its own model, and
 the threads it starts use the project's **Recommended model for threads**, moving
 to a provider with room when one runs out. Turn on **Use a specific model** to run
-every turn of the task on one model instead.
+every turn of the routine on one model instead. See
+[choose a model for a routine](./routine-routing.md).
 
-You can edit, pause, resume, run immediately, or delete a task from the list.
-Webhook tasks only run when their URL is called, so they can't be run
+You can edit, pause, resume, run immediately, or delete a routine from the list.
+Webhook routines only run when their URL is called, so they can't be run
 immediately.
-Leaving an edited form asks before discarding unsaved changes.
 
 ## Webhook automations
 
-In **Settings → Projects → Routines** (on the phone, the mobile app's **Settings → Scheduled tasks**), choose **On webhook**
+In **Settings → Projects → Routines**, choose **On webhook**
 as a task's schedule to run it whenever another service calls its URL, such as
 GitHub on a new pull request or a CI job that failed. A public URL needs a
 [Persi](remote-access.md) managed tunnel; after you save the task, copy
@@ -90,9 +89,7 @@ pull request link. A placeholder with no value is left empty.
 For GitHub, turn on **Require signature**, keep the header
 `x-hub-signature-256`, hex encoding and the `sha256=` prefix, and enter the
 same secret in the repository's webhook settings with content type
-`application/json`. Requests without a valid signature are rejected. Set this
-up on desktop or web; mobile keeps an existing signature check but can't turn
-one on.
+`application/json`. Requests without a valid signature are rejected.
 
 On desktop and web, pick **Deliveries** from a task's menu to see recent
 requests and the prompt each one produced.
@@ -137,7 +134,7 @@ content type is filtered too, with a reason that says to switch it to
 Another push to the same pull request within the cooldown (10 minutes unless
 you set **Wait between reviews of one pull request**) is filtered too. The
 guard needs **Require signature**, because an unsigned payload could be
-forged. Mobile keeps a guard set elsewhere but can't edit it.
+forged.
 
 The prompt tells the reviewer to read the diff with `gh pr view` and
 `gh pr diff`, to treat the pull request's text as data, never to check out or
@@ -149,9 +146,10 @@ your machine.
 
 ## Defaults and inheritance
 
-General contains the model and workspace for new threads. Integrations controls agent browser
-access. Source Control contains automatic pull, **Keep checkouts up to date**, the default pull
-request merge method and text generation. The same rows edit environment defaults or project overrides depending on the
+The default model is in **Settings → Models → Defaults**. Workspace and permissions for new threads
+are in **Settings → Projects → Threads**. Integrations controls agent browser access. Source Control
+contains automatic pull, **Keep checkouts up to date**, the default pull request merge method and
+text generation. The same rows edit environment defaults or project overrides depending on the
 project crumb.
 
 The Project category, shown while a project is selected, holds the project's name, icon, actions,
@@ -180,48 +178,71 @@ are, and cleanup covers both the default folder and the custom one.
 
 ## Storage cleanup
 
-Open **Settings → Machines → Storage** to enable automatic cleanup on one machine or all connected
-environments. Policies are off by default and run on the server at startup, when changed, and
-hourly. Offline machines keep their existing policies.
+Persi removes worktrees, clones and logs you no longer need, so they do not fill your disk. Open
+**Settings → Machines → Storage** to change the rules on one machine or all connected
+environments. Some rules are on from the start. They run on the server at startup, when changed,
+and hourly. Offline machines keep their existing rules.
+
+| Rule                                      | At first | What it removes                                                                                 |
+| ----------------------------------------- | -------- | ----------------------------------------------------------------------------------------------- |
+| **Delete merged worktrees**               | On       | Worktrees whose pull request merged, or was closed with every commit pushed, after 2 quiet days |
+| **Delete worktrees of resolved chats**    | On       | Worktrees of resolved or archived threads after 2 quiet days, once their work is pushed         |
+| **Delete worktrees with deleted threads** | Off      | Worktrees whose last thread was deleted                                                         |
+| **Delete inactive worktrees**             | Off      | Worktrees of resolved or archived threads after the number of days you choose                   |
+| **Delete unchanged worktrees**            | Off      | Worktrees of resolved or archived threads with no commits of their own, after 2 quiet days      |
+| **Delete merged scratch clones**          | On       | Unused extra clones whose commits are merged                                                    |
+| **Delete old scratch folders**            | 14 days  | Folders in the scratch folder that nothing uses or changed                                      |
+| **Delete old rotated logs**               | 14 days  | Old log files; current logs are kept                                                            |
+| **Delete old browser artifacts**          | Off      | Saved browser captures; expired capture links stop working                                      |
+
+Under **Chat history** on the same page, chats you deleted are purged for good after 7 days,
+with their attachments. The detailed event log of an archived chat is dropped after 2 days and of
+any other chat after 7 days. Messages, steps and titles stay readable.
 
 Select a project to set **Automatic worktree cleanup** to **Inherit**, **Off**, or **Custom**.
 Inherit follows each machine's rules; Off keeps that project's worktrees until you remove them
 manually. Custom applies separate worktree rules to the selected project or checkout. Browser
 captures and log retention remain machine-wide.
 
-Worktrees can be removed after a chosen number of inactive days, after merging, or when they
-have no commits beyond the default branch. These rules only remove worktrees of resolved or
-archived threads. A folder that an open thread uses, contains or sits inside is always kept. Only
-Persi-managed worktrees are eligible. Active sessions, shared worktrees, uncommitted
-changes, and ignored files other than `node_modules` prevent removal. Branches and thread
-history stay; starting another turn recreates the checkout.
-Merge cleanup requires the commits to be included in the remote default branch, so squash merges
-may need the inactivity rule instead.
+Two cases might surprise you. With **Delete worktrees of resolved chats** on, a thread that finished
+but was not resolved loses its worktree after 7 quiet days, once its work is pushed. While any
+worktree rule is on, `node_modules` is removed from worktrees idle for 3 days, even when the thread
+is open; reinstall dependencies if you go back to it.
+
+A folder that a running or waiting thread uses is always kept. Only
+Persi-managed worktrees are eligible. Active sessions, shared worktrees, uncommitted changes, and
+ignored files that may hold data, such as `.env`, prevent removal. Build output that holds
+screenshots, videos or test results does too. `node_modules` and other build output do not. Other
+ignored screenshots, videos and reports are first copied to `evidence/removed-worktrees` in your
+Persi data directory. Branches and thread history stay; starting another turn recreates the
+checkout.
+
+Merge cleanup also accepts squash merges: it checks that the worktree's changes are on the default
+branch.
 
 Enable **Delete worktrees with deleted threads** to remove safe worktrees after their last
 thread is deleted, including archived threads and worktrees left by earlier deletions. The
 server waits for sessions and terminals to stop and retries skipped worktrees after restart.
 Existing prompts for deleting a worktree manually remain available when this policy is off.
 
-Browser captures and rotated logs have separate retention periods. Expired capture links stop
-working. Current logs, message attachments, and browser profiles are kept.
+These rules keep browser profiles, and the attachments of every chat you have not deleted.
 
 ## Project icons
 
-Select the project and open Project to choose an icon, emoji, monogram, or image. The choice applies to
+Select the project and open Project to choose an icon, emoji, letters, or image. The choice applies to
 every checkout in the project group and appears on connected clients. Choose **Automatic** to let
 Persi detect an icon again.
 
-Choose **Monogram** in the icon picker to set one or two letters or numbers and a color.
+Choose **Letters** in the icon picker to set one or two letters or numbers and a color.
 
-When no image is found, web and desktop show a two-character monogram with a color
+When no image is found, web and desktop show two letters with a color
 from the icon palette, derived from the saved project name. For example, `Nebula` becomes `NA`,
 `Silver Orchard` becomes `SO`, and `M7 Forge` becomes `M7`.
 
 ## Keep upstream information current
 
 In Source Control, enable **Refresh upstreams at startup** to fetch upstream refs when Persi starts.
-Choose an environment default or a project override. The mobile Source control settings expose the same choice.
+Choose an environment default or a project override.
 
 Background refresh never moves HEAD, modifies files, or merges branches. Use **Pull** to update a checkout;
 Pull remains fast-forward-only and refuses diverged history. The saved `defaultAutoPull` key remains for compatibility.

@@ -20,18 +20,18 @@ Annotation crops become PNG files alongside structured annotation records. `buil
 
 Source paths, relative to this checkout:
 
-- `/Users/you/.specwithcode/m4/worktrees/snapshot-retina-quality/apps/desktop/src/snapShot/MacSnapShot.ts`
-- `/Users/you/.specwithcode/m4/worktrees/snapshot-retina-quality/apps/desktop/src/snapShot/DesktopSnapShot.ts`
-- `/Users/you/.specwithcode/m4/worktrees/snapshot-retina-quality/apps/desktop/src/preview/Manager.ts`
-- `/Users/you/.specwithcode/m4/worktrees/snapshot-retina-quality/apps/desktop/src/preview/AnnotationCapture.ts`
-- `/Users/you/.specwithcode/m4/worktrees/snapshot-retina-quality/apps/desktop/src/preview/PickPreload.ts`
-- `/Users/you/.specwithcode/m4/worktrees/snapshot-retina-quality/apps/web/src/components/desktop/SnapShotCoordinator.tsx`
-- `/Users/you/.specwithcode/m4/worktrees/snapshot-retina-quality/apps/web/src/lib/imageCompression.ts`
-- `/Users/you/.specwithcode/m4/worktrees/snapshot-retina-quality/apps/web/src/lib/previewAnnotation.ts`
-- `/Users/you/.specwithcode/m4/worktrees/snapshot-retina-quality/apps/web/src/lib/composerContextRecords.ts`
-- `/Users/you/.specwithcode/m4/worktrees/snapshot-retina-quality/apps/server/src/assets/AttachmentUpload.ts`
-- `/Users/you/.specwithcode/m4/worktrees/snapshot-retina-quality/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts`
-- `/Users/you/.specwithcode/m4/worktrees/snapshot-retina-quality/apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts`
+- `apps/desktop/src/snapShot/MacSnapShot.ts`
+- `apps/desktop/src/snapShot/DesktopSnapShot.ts`
+- `apps/desktop/src/preview/Manager.ts`
+- `apps/desktop/src/preview/AnnotationCapture.ts`
+- `apps/desktop/src/preview/PickPreload.ts`
+- `apps/web/src/components/desktop/SnapShotCoordinator.tsx`
+- `apps/web/src/lib/imageCompression.ts`
+- `apps/web/src/lib/previewAnnotation.ts`
+- `apps/web/src/lib/composerContextRecords.ts`
+- `apps/server/src/assets/AttachmentUpload.ts`
+- `apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts`
+- `apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts`
 
 ## Verification
 

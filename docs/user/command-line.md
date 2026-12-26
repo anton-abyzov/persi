@@ -1,6 +1,8 @@
 # The command line
 
-`specwithcode` is Persi driven from a terminal. The command that the desktop app installs runs the app's own copy of the tool, so it is always the same version as the app. It talks to the app that is already running. It is not a second copy of Persi, and it needs no separate sign-in.
+`persi` is Persi driven from a terminal. The command that the desktop app installs runs the app's own copy of the tool, so it is always the same version as the app. It talks to the app that is already running. It is not a second copy of Persi, and it needs no separate sign-in.
+
+`specwithcode` and `specweave-studio` are older names for the same command. Not every install adds them. If you installed with the PowerShell line on Windows, the command is `persi` (or `specweave-studio`), not `specwithcode`.
 
 You need it to add or join a machine over SSH or on a server with no screen, to link Connect from a terminal, to pair a phone, to check the background service, and in scripts and agents. You do not need it for anything you do in the app's own windows.
 
@@ -16,10 +18,12 @@ What installing changes on disk, with no administrator password:
 | Linux AppImage           | `~/.local/bin/specwithcode`, a small launcher that opens the AppImage and runs the command inside it (AppImages need FUSE) |
 | Windows                  | `%LOCALAPPDATA%\SpecWithCode\bin\specwithcode.cmd`, and that folder added to your user `PATH`                              |
 
+The app also adds `persi`, the same command under a shorter name, when nothing else uses that name. If something does, use `specwithcode` in the examples on this page.
+
 Open a new terminal window afterwards and check it:
 
 ```bash
-specwithcode --version
+persi --version
 ```
 
 ### When the folder is not on PATH
@@ -30,7 +34,7 @@ macOS does not put `~/.local/bin` on a terminal's `PATH` by default. When a new 
 - Or copy the line and add it yourself:
 
 ```bash
-export PATH="$HOME/.local/bin:$PATH" # Added by Persi
+export PATH="$HOME/.local/bin:$PATH" # Added by SpecWithCode
 ```
 
 The card checks the kind of shell a new terminal window starts: a login shell on macOS, an interactive non-login shell on Linux (which reads `~/.bashrc`). A Linux login shell, such as an SSH session, reads `~/.profile` instead; most distributions' default `~/.profile` already adds `~/.local/bin` when that folder exists.
@@ -53,21 +57,21 @@ Before it replaces or deletes its own command, the app checks the file is still 
 
 ## Remove it
 
-**Remove** on the same card deletes the app's command and the `PATH` change the app made: the marked line in every shell startup file it knows (even if you changed shells since), the app's two lines in the fish file (the file goes only if nothing else is left in it), or the Windows user `PATH` entry. It leaves `~/.local/bin` and everything else in it. If a startup file cannot be changed, for example because it is read-only, the card says which file still has the marked line so you can delete it yourself.
+**Remove** on the same card deletes the app's command, its `persi` twin and the `PATH` change the app made: the marked line in every shell startup file it knows (even if you changed shells since), the app's two lines in the fish file (the file goes only if nothing else is left in it), or the Windows user `PATH` entry. It leaves `~/.local/bin` and everything else in it. If a startup file cannot be changed, for example because it is read-only, the card says which file still has the marked line so you can delete it yourself.
 
 ## Common commands
 
-| Task                                             | Example                                                                   |
-| ------------------------------------------------ | ------------------------------------------------------------------------- |
-| Show the version                                 | `specwithcode --version`                                                  |
-| Make a line to add this machine to your main one | `specwithcode fleet invite --coordinator '<main-machine-environment-id>'` |
-| Add a machine from its line                      | `specwithcode fleet add '<line>'`                                         |
-| Link this machine to Connect                     | `specwithcode connect link`                                               |
-| Pair a phone                                     | `specwithcode pair`                                                       |
-| Check the background service                     | `specwithcode service status`                                             |
-| Start a thread and wait for its answer           | `specwithcode thread start -m "Fix the failing test" --wait`              |
-| See what differs from the checked-in setup file  | `specwithcode plan`                                                       |
-| Full reference                                   | `specwithcode --help`                                                     |
+| Task                                             | Example                                                            |
+| ------------------------------------------------ | ------------------------------------------------------------------ |
+| Show the version                                 | `persi --version`                                                  |
+| Make a line to add this machine to your main one | `persi fleet invite --coordinator '<main-machine-environment-id>'` |
+| Add a machine from its line                      | `persi fleet add '<line>'`                                         |
+| Link this machine to Connect                     | `persi connect link`                                               |
+| Pair a phone                                     | `persi pair`                                                       |
+| Check the background service                     | `persi service status`                                             |
+| Start a thread and wait for its answer           | `persi thread start -m "Fix the failing test" --wait`              |
+| See what differs from the checked-in setup file  | `persi plan`                                                       |
+| Full reference                                   | `persi --help`                                                     |
 
 ## Threads, worktrees and routines
 
@@ -75,22 +79,22 @@ A shell script, a CI job or an agent outside the app can do what an agent inside
 
 ```bash
 # Start a thread in the project that holds this folder, in its own worktree, and watch it work.
-specwithcode thread start -m "Add a /health route with a test" --worktree add-health-route --follow
+persi thread start -m "Add a /health route with a test" --worktree add-health-route --follow
 
 # Pick the project and the model.
-specwithcode thread start --project "Shop API" --model claudeAgent/claude-opus-5-5 --effort high -m "Review the open migrations"
+persi thread start --project "Shop API" --model claudeAgent/claude-opus-5-5 --effort high -m "Review the open migrations"
 
 # Message a thread. A running thread is steered; an idle one starts a turn.
-specwithcode thread send <thread> "Also cover the empty-cart case"
-specwithcode thread steer <thread> "Use pnpm, not npm"
-git diff | specwithcode thread send <thread> -
+persi thread send <thread> "Also cover the empty-cart case"
+persi thread steer <thread> "Use pnpm, not npm"
+git diff | persi thread send <thread> -
 
 # List, read, wait and stop.
-specwithcode thread list --open
-specwithcode thread show <thread>
-specwithcode thread wait <thread-a> <thread-b> --timeout 30m
-specwithcode thread follow <thread>
-specwithcode thread stop <thread>
+persi thread list --open
+persi thread show <thread>
+persi thread wait <thread-a> <thread-b> --timeout 30m
+persi thread follow <thread>
+persi thread stop <thread>
 ```
 
 | Command                                             | What it does                                                                                            |
@@ -114,8 +118,8 @@ A thread is named by its id or by the `studio://thread/...` link a command print
 Add `--json` to any of these for the tool's own result. `--follow` prints text, so it is refused together with `--json`; use `--wait`. Exit codes: 0 done, 1 refused or failed, 2 timed out while waiting. A timeout stops the waiting, never the thread.
 
 ```bash
-thread=$(specwithcode thread start -m "Bump the patch version" --json | jq -r .threadId)
-specwithcode thread wait "$thread" --timeout 20m && specwithcode thread show "$thread" --limit 1
+thread=$(persi thread start -m "Bump the patch version" --json | jq -r .threadId)
+persi thread wait "$thread" --timeout 20m && persi thread show "$thread" --limit 1
 ```
 
 `worktree create` needs the project's **Use worktrees** setting on. The app owns the worktree: it belongs to the thread the command prints, and the app's cleanup follows that thread. A worktree made with `git worktree add` has no owner the app knows.
@@ -124,22 +128,22 @@ Tools that act on the calling thread (the preview browser, desktop control and d
 
 ### The whole setup as one file
 
-`specwithcode export`, `plan` and `apply` keep a machine's projects, model tracks, routines, connections and skills in a checked-in `.specwithcode/workspace.yaml`. See [config as code](config-as-code.md).
+`persi export`, `plan` and `apply` keep a machine's projects, model tracks, routines, connections and skills in a checked-in `.specwithcode/workspace.yaml`. See [config as code](config-as-code.md).
 
 ### How it signs in
 
-For the app on this machine there is nothing to set up. The first of these commands asks the running app for an MCP client token named **Persi CLI**, valid for 7 days, and keeps it in the app's own secrets folder, readable only by you. It is replaced when it expires or is refused. `specwithcode auth mcp-token list` shows it and `auth mcp-token revoke` ends it. By default it may do what you can do in the app; `--access read-only` (or another permission mode) makes one call ask for less.
+For the app on this machine there is nothing to set up. The first of these commands asks the running app for an MCP client token named **Persi CLI**, valid for 7 days, and keeps it in the app's own secrets folder, readable only by you. It is replaced when it expires or is refused. `persi auth mcp-token list` shows it and `auth mcp-token revoke` ends it. By default it may do what you can do in the app; `--access read-only` (or another permission mode) makes one call ask for less.
 
 For another machine, mint a token there and pass it with the machine's address:
 
 ```bash
 # On that machine:
-specwithcode auth mcp-token create --label "CI" --access auto
+persi auth mcp-token create --label "CI" --access auto
 
 # On this one:
 export SPECWITHCODE_MCP_URL=https://that-machine.example
 export SPECWITHCODE_MCP_TOKEN=<the token>
-specwithcode thread list --project "Shop API"
+persi thread list --project "Shop API"
 ```
 
 Prefer the variables to `--token`: a flag is visible in the process list. See [outside agents](outside-agents.md) for what a token may do.

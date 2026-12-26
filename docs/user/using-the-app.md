@@ -1,8 +1,16 @@
 # Using the app
 
-A short tour of what you do after [installing Persi](./install.md), with links to the page for each part.
+Persi runs coding agents such as Claude Code and Codex on your machines and keeps their threads and projects in one app. This is a short tour of what you do after [installing it](./install.md), with links to the page for each part.
 
-Before the first task, install and sign in to at least one coding agent, for example Claude Code or Codex, and install git (on a Mac it comes with the Xcode Command Line Tools). No Persi account is needed to use the app on one machine; [Persi](./remote-access.md) is optional and only joins machines and devices.
+Before the first task, install and sign in to at least one coding agent, for example Claude Code or Codex, and install git (on a Mac it comes with the Xcode Command Line Tools). You do not need a Persi account to use the app on one machine. [Signing in](./remote-access.md) is optional and only joins your machines and devices.
+
+## The screen
+
+The sidebar on the left lists your projects and threads. The open thread is in the middle. The panel on the right shows files, changes and the browser.
+
+Press `Cmd/Ctrl+K` to open the command palette and search threads, projects and commands.
+
+Choose how much of the agents' work you see in **Settings > App > Appearance > What threads show**: **Results only**, **Folded steps** or **Everything**.
 
 ## Threads, projects and machines
 
@@ -11,7 +19,7 @@ Before the first task, install and sign in to at least one coding agent, for exa
 - **Add a machine**: run Persi on it, then pair it. Being reachable is not permission; every machine and browser is paired separately. To pair a browser:
 
   ```sh
-  specwithcode auth pairing create --ttl 5m --label "My laptop" --base-url http://127.0.0.1:8319
+  persi auth pairing create --ttl 5m --label "My laptop" --base-url http://127.0.0.1:8319
   ```
 
   The output is a credential. Keep it out of chat and screenshots.
@@ -52,6 +60,6 @@ Search Settings for [MCP connections](../connections-library.md) to manage serve
 
 ## The local service
 
-The local service listens on `http://127.0.0.1:8319/` and keeps its data in `~/.specwithcode`; installs that started before that default keep using `~/.specweave-studio`. The command line tool is `specwithcode`, also installed under its original name `specweave-studio`.
+The local service listens on `http://127.0.0.1:8319/` and keeps its data in `~/.specwithcode`; installs that started before that default keep using `~/.specweave-studio`. The [command line tool](./command-line.md) is `persi`.
 
-The app updates itself from the repository's releases. Turn that off in **Settings → Machines → Updates**, or set `SPECWITHCODE_DISABLE_AUTO_UPDATE=true` (the older `STUDIO_DISABLE_AUTO_UPDATE` is still accepted). An install from before 1.0.0, named SpecWeave Studio (Alpha), renames itself to Persi when it updates and keeps its settings and sign-ins.
+The app updates itself from the repository's releases. Turn that off in **Settings → Machines → Updates**, or set `SPECWITHCODE_DISABLE_AUTO_UPDATE=true` (the older `STUDIO_DISABLE_AUTO_UPDATE` is still accepted).

@@ -6,6 +6,8 @@ Persi's native Claude workflow policy is separate from reasoning effort:
 - **On request** keeps workflows available for explicit requests and saved workflow commands. Existing native permission checks still approve or deny each launch.
 - **Automatic** enables Claude's ultracode orchestration setting for threads that leave the Ultracode toggle unset, on models that offer Ultracode. Other models (Sonnet, Haiku) run without it. It preserves the selected reasoning effort and native permission policy.
 
+Set it in **Settings > Instructions**, under **Claude workflows**, in the row **Claude workflow mode**. The default is **On request**.
+
 The workflow mode is shared across machines. Changing the global mode in Settings writes it to every connected machine, and Settings flags a machine that still holds another value so you can apply yours there. A project's override of the mode is not part of this shared value: it is written wherever that project's settings scope writes it (every machine with the project for a linked project, one checkout otherwise).
 
 ## Ultracode toggle
@@ -44,9 +46,3 @@ Only actual user messages originating from Persi web or mobile are stamped as hu
 Native workflow tasks remain on the provider thread's background roster after the lead's first result. The roster displays native phase/worker progress and clears on a native completion, failure or stop notification. Persi does not invent agent identities or pause/resume handles that the current SDK does not expose.
 
 The native path uses Claude Code authentication. Anthropic Managed Agents beta workflows use a separate API-authenticated executor; a subscription session is not an API credential.
-
-## Local candidate
-
-`specweave-studio-workflows` starts a separate local candidate and prints its loopback URL. Open that URL, then Settings → Instructions. The command does not open a browser automatically. Its default profile is `~/.local/share/specweave-studio-workflow-candidate`; projects and settings in the regular Persi profile are separate.
-
-The installed candidate is retained under `~/.local/share/specweave-studio-workflows/releases/`, including its web client and runtime dependencies. Its launcher does not depend on a development worktree. The regular `specweave-studio` command continues to select the regular installation.

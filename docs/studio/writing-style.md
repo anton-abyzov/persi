@@ -44,7 +44,7 @@ The profile is kept as one entry in the server's secret store on this machine (`
 
 On the page you can:
 
-- **Edit the guide.** Your edit stays until the next **Learn now** replaces it. A guide cannot hold an email address or a link.
+- **Edit the guide.** Your edit stays until the next **Learn now** replaces it. **Learn now** is off while you have an unsaved edit; save or cancel the edit first. A guide cannot hold an email address or a link.
 - **Remove** one example.
 - **Delete profile** to remove everything learned.
 

@@ -43,7 +43,7 @@ Choose **Sign-in method** in the Antigravity provider settings:
 | Google account             | Personal Google sign-in in the browser                                                       |
 | Gemini Enterprise          | Browser sign-in, GCP project, and GCP location                                               |
 | Gemini API key             | API key; choose Connect without a browser                                                    |
-| Agent Platform / Vertex AI | API key, or GCP project and location with Application Default Credentials on the environment |
+| Agent Platform (Vertex AI) | API key, or GCP project and location with Application Default Credentials on the environment |
 
 The Antigravity API key field is stored in plain text in settings on the
 environment. The agent uses the method and credentials selected for this instance;
@@ -53,9 +53,8 @@ account.
 
 ## Runtime installation
 
-Managed installation supports Apple Silicon macOS, Linux x64 or ARM64, and Windows
-x64 or ARM64. Intel Macs can connect to a supported remote environment. Allow
-several GB of free disk space, especially on Linux.
+Managed installation supports macOS on Apple Silicon or Intel, Linux x64 or ARM64,
+and Windows x64 or ARM64. Allow several GB of free disk space, especially on Linux.
 
 ### Use a manual installation
 
@@ -114,17 +113,29 @@ is unavailable. Continue with a follow-up message or start a new thread.
 ### Skills and attachments
 
 Put project skills in `.agents/skills`. Persi also reads `.gemini/skills` and the
-legacy `.agent/skills` directory. Among these project locations, the first copy
-wins in this order: `.gemini/skills`, `.agents/skills`, `.agent/skills`. See
+legacy `.agent/skills` directory. See
 [commands and skills](./composer.md#commands-and-skills) for invoking them.
 
 Skills for every project go in `~/.gemini/config/skills` or
 `~/.gemini/antigravity-cli/skills`. Antigravity does not read `~/.agents/skills`,
 so a skill there only appears when the project itself is your home directory.
 
+If the same skill name is in several places, the first copy wins in this order:
+
+1. `~/.gemini/config/skills`
+2. `.gemini/skills` in the project
+3. `~/.gemini/antigravity-cli/skills`
+4. `.agents/skills` in the project
+5. `.agent/skills` in the project
+
 Antigravity receives images directly. Every other attachment, including PDFs,
 text, audio, archives, and videos, is passed as a saved file path for the agent
 to inspect with its tools. A video path does not enable native video input.
+
+### MCP servers
+
+**Load my Antigravity MCP servers** in the provider settings is on by default. New
+sessions then use the MCP servers set up for Antigravity on that machine.
 
 ### Subagents
 

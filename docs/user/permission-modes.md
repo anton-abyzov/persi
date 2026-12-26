@@ -1,12 +1,15 @@
 # Permission modes
 
-Permission modes control when an agent needs your approval to act. Choose a mode in the message
-composer; it applies to that thread.
+Permission modes let you decide when an agent must ask before it runs a command or changes a file.
+Choose a mode in the message composer; it applies to that thread.
 
 Set the default for new threads in **Settings → Projects → Threads → New threads → Permissions**.
 Projects can override the environment default. New threads use this setting rather than the
-mode of the thread you were viewing. The initial default is **Full access**; existing threads
-and modes you choose in a draft keep their permissions.
+mode of the thread you were viewing. The initial default is **Full access**.
+
+Changing the machine default leaves existing threads as they are. Changing a project's permissions
+also changes its existing threads, archived ones too. A thread that is working gets the new mode
+after its current turn finishes.
 
 | Mode                  | Behavior                                                                              |
 | --------------------- | ------------------------------------------------------------------------------------- |
