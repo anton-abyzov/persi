@@ -43,6 +43,19 @@ final class HitTargetAuditUITests: SWCUITestCase {
     }
   }
 
+  func testSettingsSpeaksEachMenuTitleOnce() throws {
+    launch(route: "settings")
+    waitFor(button("Light appearance"))
+    let rows = [("Machine", "Office Mac"), ("Show", "Folded steps"), ("Persi's voice", "Default")]
+    for (title, value) in rows {
+      let row = button("\(title), \(value)")
+      for _ in 0..<8 where !row.exists { app.swipeUp() }
+      waitFor(row)
+      XCTAssertFalse(button(startingWith: "\(title), \(title),").exists)
+      attachScreenshot("Settings menu \(title)")
+    }
+  }
+
   func testInstructionsAcceptsATapAtTheTopEdge() throws {
     launch(route: "projectSettings")
     let instructions = visibleControl(field("Instructions (optional)"))
