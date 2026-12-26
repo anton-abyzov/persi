@@ -28,7 +28,6 @@ import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import { isOwnApp, ownAppProofKind } from "../auth/personDevice.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
-import { parseJson } from "../json.ts";
 import * as Jarvis2ConfigStoreLayer from "./Jarvis2ConfigStore.ts";
 import { evaluateJarvis2Capabilities, executeJarvis2PlanTurn } from "./Jarvis2Router.ts";
 
@@ -39,6 +38,7 @@ const InstantRequestSchema = Schema.Struct({
   isPartial: Schema.optional(Schema.Boolean),
   turnActive: Schema.optional(Schema.Boolean),
 });
+const decodeUnknownJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
 const decodeInstantRequest = Schema.decodeUnknownEffect(InstantRequestSchema);
 const TurnRequestSchema = Schema.Struct({
   transcript: Schema.String,
@@ -95,12 +95,16 @@ const routeLayer = HttpRouter.use(
       }
       const verifier = yield* verifierNow;
       const nowMs = yield* Clock.currentTimeMillis;
-      const proof = ownAppProofKind({
-        proof: desktopOwnerProofOf(request),
-        launchSecret: config.desktopBootstrapSecret,
-        verifier,
-        nowMs,
-      });
+      const rawProof = desktopOwnerProofOf(request);
+      const proof =
+        rawProof === undefined
+          ? null
+          : ownAppProofKind({
+              proof: rawProof,
+              launchSecret: config.desktopBootstrapSecret,
+              verifier,
+              nowMs,
+            });
       return checkJarvis2HttpGate({
         enabled,
         ownApp: isOwnApp(session.value, request),
@@ -116,11 +120,8 @@ const routeLayer = HttpRouter.use(
         Effect.option,
       );
       if (Option.isNone(text)) return null;
-      try {
-        return parseJson(text.value);
-      } catch {
-        return null;
-      }
+      const parsed = yield* decodeUnknownJson(text.value).pipe(Effect.option);
+      return Option.getOrNull(parsed);
     });
 
     yield* router.add(
