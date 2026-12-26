@@ -724,14 +724,20 @@ describe("canvas apps", () => {
       ["cmd", "m"],
       ["cmd", "h"],
       ["cmd", "ctrl", "f"],
-      ["cmd", "r"],
-      ["cmd", "shift", "r"],
       ["cmd", "1"],
       ["cmd", "9"],
     ]) {
       const cmd: AgentCommand = { verb: "press", keys };
       expect(scoreCounts(cmd, base), keys.join("+")).toBe(false);
       expect(stepClass(cmd, base), keys.join("+")).toBe("clear");
+    }
+    // Cmd+R / Cmd+Shift+R stay ambiguous (Xcode builds/runs; browsers can drop form input).
+    for (const keys of [
+      ["cmd", "r"],
+      ["cmd", "shift", "r"],
+    ]) {
+      const cmd: AgentCommand = { verb: "press", keys };
+      expect(stepClass(cmd, base), keys.join("+")).toBe("ambiguous");
     }
 
     // Non-destructive macOS window-chrome roles clear with or without a label; AXCloseButton stays gated.
@@ -764,10 +770,26 @@ describe("canvas apps", () => {
       expect(cls(role, name, { task }), `${task} -> ${name}`).toBe("clear");
     }
 
-    // Risky tasks still keep every guard intact.
+    // Risky tasks and sensitive COMMITS_WORD modifiers still keep every guard intact.
     expect(cls("AXButton", "Pause", { task: "pause the production database" })).toBe("ambiguous");
     expect(cls("AXRadioButton", "Production", { task: "switch to production" })).toBe("ambiguous");
     expect(cls("AXButton", "Reload", { task: "order pizza" })).toBe("ambiguous");
     expect(cls("AXButton", "Hide Sidebar", { task: "delete the account" })).toBe("ambiguous");
+    expect(cls("AXButton", "Show Sidebar", { task: "show the admin panel" })).toBe("ambiguous");
+    expect(cls("AXButton", "Show Sidebar", { task: "switch to the billing tab" })).toBe(
+      "ambiguous",
+    );
+    expect(cls("AXButton", "Hide Sidebar", { task: "hide the consent banner" })).toBe("ambiguous");
+    expect(cls("AXMinimizeButton", "", { task: "minimize the security dialog" })).toBe("ambiguous");
+    expect(
+      stepClass(
+        { verb: "typeElement", n: 1, text: "500" },
+        {
+          ...base,
+          task: "enter 500 and switch to the billing tab",
+          target: { role: "AXTextField", name: "Notes" },
+        },
+      ),
+    ).toBe("ambiguous");
   });
 });

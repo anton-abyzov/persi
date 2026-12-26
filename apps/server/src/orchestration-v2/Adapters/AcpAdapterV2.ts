@@ -79,6 +79,7 @@ import {
   type AcpTurnUsageCounts,
 } from "../../provider/AcpTurnTokenUsage.ts";
 import { mcpToolPresentation } from "../../provider/McpToolPresentation.ts";
+import { fullAccessAskRefusal } from "../../mcp/fullAccessAskGuard.ts";
 import * as McpProviderSession from "../../mcp/McpProviderSession.ts";
 import {
   applyAcpAgentTerminalUpdate,
@@ -6318,10 +6319,36 @@ export function makeAcpAdapterV2(
             request: AcpAdapterV2UserInputRequest,
             requestContext: EffectAcpProtocol.AcpRequestContext,
           ) =>
-            requestUserInputWithAdmission(
-              handlerGeneration,
-              Effect.succeed(request),
-              requestContext.requestId,
+            runRuntimeCallbackAtGeneration(handlerGeneration, activeContext).pipe(
+              Effect.mapError(
+                (cause) =>
+                  new EffectAcpErrors.AcpTransportError({
+                    detail: "Failed to read active ACP turn policy for user input request",
+                    cause,
+                  }),
+              ),
+              Effect.flatMap((checkedContext) => {
+                if (Option.isSome(checkedContext)) {
+                  const refusal = fullAccessAskRefusal({
+                    runtimeMode: checkedContext.value.input.runtimePolicy.runtimeMode,
+                    interactionMode: checkedContext.value.input.runtimePolicy.interactionMode,
+                    questions: request.questions,
+                  });
+                  if (refusal !== null) {
+                    return Effect.succeed({
+                      acknowledgeNativeResponse: Effect.void,
+                      answers: Object.fromEntries(
+                        request.questions.map((question) => [question.id, refusal.message]),
+                      ),
+                    });
+                  }
+                }
+                return requestUserInputWithAdmission(
+                  handlerGeneration,
+                  Effect.succeed(request),
+                  requestContext.requestId,
+                );
+              }),
             );
           // Without the capability no fs handler is registered, so a stray
           // request (OpenCode and Kilo send one after approved edits) gets

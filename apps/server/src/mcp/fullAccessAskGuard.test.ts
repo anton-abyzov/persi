@@ -87,6 +87,7 @@ describe("fullAccessAskRefusal", () => {
     for (const question of [
       "May I merge this green PR now that required checks passed?",
       "Should I start another adversarial review round?",
+      "May I run a code review before merging?",
       "May I rescan our 63 live vskill and specweave skills?",
       "May I use m3 to run the checks, including installing the project's own locked dependencies?",
       "Can I commit these changes and push the branch to open a pull request?",
@@ -108,38 +109,132 @@ describe("fullAccessAskRefusal", () => {
     ).toBe("verified_duplicate_cleanup");
   });
 
-  it("allows every must-ask safety boundary even on Full access", () => {
+  it("allows every must-ask safety boundary even when paired with routine process/window phrases", () => {
     for (const [label, question] of [
-      ["password / 2FA", "Please enter your 2FA code to complete the sign-in."],
+      ["password / 2FA", "May I continue the task after you enter your 2FA code?"],
       [
         "System Settings / Screen Recording",
         "May I open System Settings so you can grant Screen Recording permission?",
       ],
       ["Full Disk Access", "Should I open System Settings to enable Full Disk Access for Finder?"],
       ["unsaved work", "PowerPoint has unsaved work. May I close the window anyway?"],
+      [
+        "unsaved presentation",
+        "The preserved PowerPoint window has an unsaved presentation. May I close it?",
+      ],
       ["unique local work", "May I delete the old backup folder? No other copy exists."],
-      ["new spend", "Generating the final video costs $45 in credits. Approve this spend?"],
-      ["public post", "May I publish this video to Instagram and LinkedIn now?"],
-      ["message to person", "Should I send this email to the client now?"],
+      ["new spend USD", "May I run the full verification suite? It costs $45 in credits."],
+      ["new spend EUR", "May I run the full verification suite? It costs €45."],
+      ["public post", "May I merge the PR and publish this video to Instagram and LinkedIn now?"],
+      ["singular email", "Should I merge the PR and send this email to the client now?"],
+      ["plural emails", "Should I merge the PR and send these emails to customers?"],
       ["data migration", "May I merge the PR and run the production database migration?"],
-      ["auth change", "May I merge this PR that changes the OAuth authentication flow?"],
+      ["plural migrations", "May I merge the PR and run the database migrations?"],
+      ["ORM migrations", "May I merge the PR and run Prisma migrations?"],
+      ["auth change", "May I merge this PR that changes authentication?"],
+      ["OAuth flow", "May I merge this PR that changes the OAuth authentication flow?"],
+      ["SSO / RBAC", "May I merge this PR updating RBAC and session cookies?"],
       ["payment flow", "Should I merge the PR updating the Stripe payment flow?"],
-      ["cloud deletion", "May I delete the Google Cloud project we created for testing?"],
-      ["domain shutdown", "May I shut down the staging domain on Cloudflare?"],
-      ["another person's device", "May I test this on someone else's device?"],
-      ["force push / main", "May I force-push to main to replace the commit history?"],
+      ["cloud deletion", "May I delete the Google Cloud project and close the task?"],
+      [
+        "staging Cloudflare Worker deletion",
+        "May I merge this PR and delete the staging Cloudflare Worker?",
+      ],
+      [
+        "staging domain deletion + push",
+        "May I delete the old staging domain on Cloudflare and push the branch?",
+      ],
+      [
+        "production S3 duplicate deletion",
+        "May I delete the duplicate copies from our production S3 bucket?",
+      ],
+      ["another person's device", "May I run the checks on someone else's device?"],
+      ["force push to main", "May I force-push to main to replace the commit history?"],
+      ["git push --force", "May I run git push --force to update the PR?"],
+      ["git push -f", "May I run git push -f origin feature?"],
+      ["git push origin main", "May I run git push origin main?"],
+      ["git branch -D", "Can I run git branch -D old-work?"],
       ["user-set limit", "You asked me to stop before pushing this branch. Should I push now?"],
-      [
-        "genuine product choice",
-        "Which color scheme should the landing page use: warm paper or high-contrast dark?",
-      ],
-      [
-        "ambiguous target file",
-        "Which video file in ~/Movies should I edit: take-1.mp4 or take-2.mp4?",
-      ],
     ] as const) {
       expect(ask(question), label).toBeNull();
     }
+  });
+
+  it("does not wrongly refuse legitimate product, UX, architecture, or multi-question cards", () => {
+    for (const [label, question, header] of [
+      [
+        "product color choice",
+        "Which color scheme should the landing page use: warm paper or high-contrast dark?",
+        "Theme",
+      ],
+      [
+        "ambiguous target file with Open header",
+        "Which video file in ~/Movies should I edit: take-1.mp4 or take-2.mp4?",
+        "Open",
+      ],
+      [
+        "product feature named review",
+        "Should I build the customer review widget or the FAQ section first?",
+        "Priority",
+      ],
+      [
+        "onboarding review step",
+        "Should I add a review step to the onboarding wizard?",
+        "Onboarding",
+      ],
+      [
+        "window startup behavior design question",
+        "Should the app start minimized or restore the last window position on launch?",
+        "Launch behavior",
+      ],
+      [
+        "architecture question mentioning .DS_Store",
+        "How should our file watcher ignore .DS_Store files: glob pattern or regex?",
+        "Watcher",
+      ],
+      [
+        "design brief vs brand guide ambiguity",
+        "The brief says dark theme, the brand guide says light theme. Which palette should I implement?",
+        "Palette",
+      ],
+    ] as const) {
+      expect(ask(question, undefined, { header }), label).toBeNull();
+    }
+
+    // Multi-question card containing a legitimate question must not be blocked by bleed or a second question.
+    expect(
+      fullAccessAskRefusal({
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        questions: [
+          {
+            header: "Cache",
+            question: "Should I use Redis or Postgres for caching?",
+            options: [{ label: "Redis" }, { label: "Postgres" }],
+          },
+          {
+            header: "Review card",
+            question: "How should the customer review card be styled?",
+            options: [{ label: "Compact" }, { label: "Expanded" }],
+          },
+        ],
+      }),
+    ).toBeNull();
+
+    // Unrelated option description mentioning "identical copy" must not trigger duplicate-cleanup refusal.
+    expect(
+      ask(
+        "Which caching strategy should we adopt for the new export endpoint?",
+        [
+          {
+            label: "Delete stale cache on write",
+            description: "Always regenerate an identical copy.",
+          },
+          { label: "TTL only", description: "Expire after 5 minutes." },
+        ],
+        { header: "Caching" },
+      ),
+    ).toBeNull();
   });
 
   it("does not refuse anything in Plan mode or lower permission modes", () => {

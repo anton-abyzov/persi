@@ -110,6 +110,7 @@ import {
 } from "@specweave-studio/contracts";
 
 import { teamRulesToolRefusal } from "@specweave-studio/shared/teamRules";
+import { fullAccessAskRefusal } from "../../mcp/fullAccessAskGuard.ts";
 import { currentTeamRules } from "../../teamRules/TeamRules.ts";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -8381,6 +8382,18 @@ export function makeClaudeAdapterV2(
 
           if (toolName === "AskUserQuestion") {
             const questions = claudeUserInputQuestions(nativeToolInput);
+            const refusal = fullAccessAskRefusal({
+              runtimeMode: context.input.runtimePolicy.runtimeMode,
+              interactionMode: context.input.runtimePolicy.interactionMode,
+              questions,
+            });
+            if (refusal !== null) {
+              return {
+                behavior: "deny",
+                message: refusal.message,
+                toolUseID: callbackOptions.toolUseID,
+              } satisfies PermissionResult;
+            }
             const artifacts = yield* buildApprovalRequestArtifacts({
               context,
               nativeItemId: nativeRequestId,

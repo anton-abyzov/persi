@@ -2788,6 +2788,32 @@ describe("the owner's first real test", () => {
         target: { role: "AXCloseButton", name: "Close" },
       }).verdict,
     ).toBe("confirm");
+    // Menu items, tab close controls, and window/document/all close buttons stay gated even on overlay tasks.
+    for (const [role, name] of [
+      ["AXMenuItem", "Close Window"],
+      ["AXMenuItem", "Close Tab"],
+      ["AXMenuItem", "Close All"],
+      ["AXMenuItem", "Close Document"],
+      ["AXButton", "Close Window"],
+      ["AXButton", "Close Document"],
+      ["AXTabButton", "Close"],
+    ] as const) {
+      expect(
+        assessCommand(press, {
+          ...chrome,
+          task: "dismiss the banner",
+          target: { role, name },
+        }).verdict,
+        `${role}:${name}`,
+      ).toBe("confirm");
+    }
+    expect(
+      assessCommand(press, {
+        ...chrome,
+        task: "close all and hide the sidebar",
+        target: { role: "AXButton", name: "OK" },
+      }).verdict,
+    ).toBe("confirm");
   });
 
   it("counts a high score on any control that is not plainly harmless", () => {

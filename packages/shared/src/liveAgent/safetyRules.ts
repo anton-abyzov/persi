@@ -1167,9 +1167,28 @@ type Asked = Pick<SafetyContext, "task" | "app" | "focused" | "windowTitle" | "n
 // "close this tab", "close the window", "close all tabs", "close Safari's window".
 const ASKS_CLOSE =
   /\bclose\b[^.,;]*\b(?:tabs?|windows?|documents?|apps?)\b|\bclose (?:it|this|that)\b/;
-// Non-destructive UI overlays: waives clicking a non-window close control, never Cmd+W or AXCloseButton.
+// Non-destructive UI overlays: waives clicking an overlay close control, never Cmd+W, AXCloseButton,
+// menu items, tab buttons, or controls that name a window/tab/document/app close.
 const ASKS_DISMISS_OVERLAY =
   /\b(?:close|dismiss|hide)\b[^.,;]*\b(?:pop-?ups?|dialogs?|modals?|banners?|sidebars?|panels?|menus?|notifications?|drawers?|inspectors?|overlays?|sheets?)\b/;
+const WINDOW_OR_DOC_CLOSE =
+  /\b(?:window|tab|all|document|doc|file|project|workspace|app|application|session|unsaved)\b/i;
+
+function canWaiveOverlayClose(ask: Asked, control: SafetyTarget | null): boolean {
+  const task = lower(ask.task);
+  if (!ASKS_DISMISS_OVERLAY.test(task)) return false;
+  if (control === null) {
+    return !WINDOW_OR_DOC_CLOSE.test(task);
+  }
+  if (
+    control.role === "AXCloseButton" ||
+    control.role === "AXMenuItem" ||
+    control.role === "AXTabButton"
+  ) {
+    return false;
+  }
+  return !WINDOW_OR_DOC_CLOSE.test(lower(nameOf(control)));
+}
 const ASKS_SIGN_IN = /\b(?:sign in|sign-in|signin|log in|log-in|login)\b/;
 
 // "quit Notes", "exit Chrome", "close Notes", "quit it": the verb and what it names, up to the
@@ -1203,10 +1222,7 @@ const ROUTINE: ReadonlySet<Category> = new Set<Category>(["close", "quit", "sign
 function waived(hit: Category, ask: Asked, control: SafetyTarget | null): boolean {
   switch (hit) {
     case "close":
-      return (
-        ASKS_CLOSE.test(lower(ask.task)) ||
-        (control?.role !== "AXCloseButton" && ASKS_DISMISS_OVERLAY.test(lower(ask.task)))
-      );
+      return ASKS_CLOSE.test(lower(ask.task)) || canWaiveOverlayClose(ask, control);
     case "quit":
       return asksQuit(ask);
     case "sign in":
@@ -2477,8 +2493,6 @@ const PLAIN_CHORDS = new Set([
   "cmd+m",
   "cmd+h",
   "cmd+ctrl+f",
-  "cmd+r",
-  "cmd+shift+r",
   "cmd+1",
   "cmd+2",
   "cmd+3",
@@ -2697,11 +2711,18 @@ const saysNothingSensitive = (element: SafetyTarget, name: string) =>
 
 /** Whether a request or a window title is about an act, or is in letters the lists cannot read. */
 const ORDINARY_VIEW_PHRASE =
-  /\bswitch to (?:the )?(?:[\p{L}\p{N}]+ )?(?:tab|window|finder|safari|chrome|google chrome|preview|quicktime|quicktime player|powerpoint|keynote|vlc|music|spotify|calendar|notes|persi)\b|\b(?:minimize|minimise|maximize|maximise|restore|hide|show|move|resize|reposition|arrange|tile|snap|unminimize) (?:the |this |that |all |ordinary |background |front )?(?:[\p{L}\p{N}]+ )?(?:windows?|sidebars?|toolbars?|panels?|inspectors?|drawers?|pop-?ups?|dialogs?|modals?|banners?|menus?|notifications?|overlays?|sheets?|finder|safari|chrome|preview|quicktime|powerpoint|keynote|vlc)\b|\b(?:close|dismiss|hide) (?:the|this|that) (?:dialog|pop-?up|modal|banner|menu|sidebar|panel|notification|drawer|inspector|overlay|sheet)\b|\b(?:enter|exit|toggle) full ?screen\b|\b(?:play|pause|resume|mute|unmute|stop|restart|rewind|fast forward) (?:the |this |that )?(?:video|recording|audio|music|track|song|clip|movie|player|playback)\b/gu;
+  /\bswitch to (?:the )?([\p{L}\p{N}]+ )?(?:tab|window|finder|safari|chrome|google chrome|preview|quicktime|quicktime player|powerpoint|keynote|vlc|music|spotify|calendar|notes|persi)\b|\b(?:minimize|minimise|maximize|maximise|restore|hide|show|move|resize|reposition|arrange|tile|snap|unminimize) (?:the |this |that |all |ordinary |background |front )?([\p{L}\p{N}]+ )?(?:windows?|sidebars?|toolbars?|panels?|inspectors?|drawers?|pop-?ups?|dialogs?|modals?|banners?|menus?|notifications?|overlays?|sheets?|finder|safari|chrome|preview|quicktime|powerpoint|keynote|vlc)\b|\b(?:close|dismiss|hide) (?:the|this|that) (?:dialog|pop-?up|modal|banner|menu|sidebar|panel|notification|drawer|inspector|overlay|sheet)\b|\b(?:enter|exit|toggle) full ?screen\b|\b(?:play|pause|resume|mute|unmute|stop|restart|rewind|fast forward) (?:the |this |that )?(?:video|recording|audio|music|track|song|clip|movie|player|playback)\b/gu;
 
 const isLoaded = (text: string) => {
-  // Reversible window, view, overlay and media-playback tasks only move around.
-  const value = foldLabel(text).replace(ORDINARY_VIEW_PHRASE, " ");
+  // Reversible window, view, overlay and media-playback tasks only move around;
+  // never strip a phrase whose free-form modifier carries a sensitive COMMITS_WORD (e.g. "admin panel", "billing tab").
+  const value = foldLabel(text).replace(
+    ORDINARY_VIEW_PHRASE,
+    (match, switchMod: string | undefined, viewMod: string | undefined) => {
+      const mod = switchMod ?? viewMod;
+      return mod && COMMITS_WORD.test(mod) ? match : " ";
+    },
+  );
   return (
     categories(text).length > 0 ||
     TASK_SEND.test(value) ||
@@ -2713,7 +2734,7 @@ const isLoaded = (text: string) => {
 /** Whether this control changes nothing, by what it is. A `loaded` request only takes away. */
 function clearControl(element: SafetyTarget | null, ctx: SafetyContext, loaded: boolean): boolean {
   if (!element || controlCategories(element).length > 0) return false;
-  if (WINDOW_CHROME_CLEAR_ROLE.test(element.role)) {
+  if (!loaded && WINDOW_CHROME_CLEAR_ROLE.test(element.role)) {
     const raw = nameOf(element);
     if (raw === "") return true;
     const chromeName = plainName(element);
