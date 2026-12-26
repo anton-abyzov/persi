@@ -139,8 +139,8 @@ export interface RigThread {
   worktreePath: string | null;
   /** Its newest run, for the thread and its checkpoints; absent means none is named. */
   latestRunId?: string | null;
-  /** Who stopped that run, when a person did rather than the handoff. */
-  stoppedBy?: "user";
+  /** The run's stop request when it replaced the handoff's own, as the thread stores it. */
+  stoppedBy?: { readonly cause?: string; readonly message: string };
   /** What its next checkpoint says of its children and receipts; absent means none. */
   children?: ReadonlyArray<HandoffChildDisposition>;
   sideEffects?: HandoffCheckpoint["sideEffects"];
@@ -575,10 +575,16 @@ export const makeRig = (
             Effect.sync(() => ({
               messages: [{ role: "user", text: "Fix the build", streaming: false }],
               runs: (only?.runIds ?? []).map((run) => ({ id: run, status: "interrupted" })),
-              turnItems:
-                target.threads.get(id)?.stoppedBy === "user"
-                  ? [{ type: "run_interrupt_request", cause: "user" }]
-                  : [],
+              // One request is kept per run: a later one replaces it.
+              turnItems: [
+                target.threads.get(id)?.stoppedBy ??
+                  target.dispatched
+                    .filter((sent) => sent.type === "run.interrupt" && sent.threadId === id)
+                    .map((sent) => ({ cause: sent.cause, message: sent.reason }))
+                    .at(-1),
+              ].flatMap((request) =>
+                request === undefined ? [] : [{ type: "run_interrupt_request", ...request }],
+              ),
             })),
         } as never),
       );

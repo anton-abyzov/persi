@@ -331,6 +331,15 @@ export function makeTransferRunner(deps: TransferRunnerDeps) {
       yield* deps.resumeTurn({ ...shell, activeRunId: runId });
     }).pipe(Effect.ignore);
 
+  /**
+   * Gives back an unsent hold this process did not take itself: a stop cut the move,
+   * maybe after it interrupted the turn, so that turn starts again with the release.
+   */
+  const releaseCut = (threadId: ThreadId, lastError: string | null) =>
+    releaseUnsent(threadId, lastError).pipe(
+      Effect.tap((released) => (released ? restartInterrupted(threadId) : Effect.void)),
+    );
+
   const result = (destination: EnvironmentId, response: TakeoverResponse): HandOffResult => ({
     environmentId: destination,
     machineLabel: response.machineLabel,
@@ -774,7 +783,7 @@ export function makeTransferRunner(deps: TransferRunnerDeps) {
           ? Effect.void
           : finish(planned.operationId, "stayed", error.message).pipe(
               Effect.andThen((ended) =>
-                resuming && ended ? releaseUnsent(threadId, error.message) : Effect.void,
+                resuming && ended ? releaseCut(threadId, error.message) : Effect.void,
               ),
             );
       if (current?.continuedOn != null) {
@@ -972,7 +981,7 @@ export function makeTransferRunner(deps: TransferRunnerDeps) {
       if (off) {
         const ended = yield* finish(operationId, "stayed", AUTOMATIC_OFF);
         // A hold an earlier start of this operation took is given back with it.
-        if (ended && held?.lease?.state === "handing-off") yield* releaseUnsent(threadId, null);
+        if (ended && held?.lease?.state === "handing-off") yield* releaseCut(threadId, null);
         return yield* failed("invalid", AUTOMATIC_OFF);
       }
       const epoch = (held?.lease?.epoch ?? 0) + 1;
@@ -981,15 +990,21 @@ export function makeTransferRunner(deps: TransferRunnerDeps) {
         lineage: { ...written.lineage, epoch },
       });
       if (holding === null) {
-        yield* releaseUnsent(threadId, null);
+        yield* releaseCut(threadId, null);
         return yield* failed("busy", RESUMED_HERE);
       }
-      /** Nothing was sent: the thread is given back, and the record says why it stayed. */
+      // The turn this move stopped, or that it had stopped before a restart cut it.
+      let resume = resuming ? restartInterrupted(threadId) : Effect.void;
+      /**
+       * Nothing was sent: the thread is given back, and the record says why it stayed.
+       * The stopped turn runs again only once the hold was really given back.
+       */
       const staysHeld = (message: string | null, detail: string) =>
         finish(operationId, "stayed", detail).pipe(
           Effect.flatMap((ended) =>
             ended ? releaseUnsent(threadId, message) : Effect.succeed(false),
           ),
+          Effect.tap((released) => (released ? resume : Effect.void)),
         );
       // Read the run after the hold: a turn that started before it is the one to stop.
       const heldShell = yield* deps
@@ -1018,9 +1033,6 @@ export function makeTransferRunner(deps: TransferRunnerDeps) {
         return yield* failed("invalid", changed);
       }
       let checkpoint = first.checkpoint;
-      const resume = deps.resumeTurn(heldShell);
-      /** The stopped turn runs again only once the hold was really given back. */
-      const resumeIf = (released: boolean) => (released ? resume : Effect.void);
       if (heldShell.activeRunId !== null) {
         yield* deps
           .updateRecord(threadId, (record) => ({
@@ -1030,13 +1042,14 @@ export function makeTransferRunner(deps: TransferRunnerDeps) {
           .pipe(Effect.ignore);
         const stopped = yield* deps.interruptRun(
           heldShell,
-          `Handing this thread to ${checked.machineLabel}.`,
+          Resume.handoffInterruptReason(checked.machineLabel),
         );
         if (!stopped) {
           // The destination must never start the next turn while this one still runs.
           yield* staysHeld(TURN_DID_NOT_STOP, TURN_DID_NOT_STOP);
           return yield* failed("busy", TURN_DID_NOT_STOP);
         }
+        resume = deps.resumeTurn(heldShell);
         const again = yield* sameReview(first.shell, deps.prepare(threadId, destination)).pipe(
           Effect.tapError((error) => {
             const message =
@@ -1044,13 +1057,13 @@ export function makeTransferRunner(deps: TransferRunnerDeps) {
                 0,
                 1000,
               );
-            return staysHeld(message, message).pipe(Effect.flatMap(resumeIf));
+            return staysHeld(message, message);
           }),
         );
         checkpoint = again.checkpoint;
       }
       if (Resume.hasUnsettledChild(checkpoint)) {
-        yield* staysHeld(null, Resume.UNSETTLED_CHILD_REFUSAL).pipe(Effect.flatMap(resumeIf));
+        yield* staysHeld(null, Resume.UNSETTLED_CHILD_REFUSAL);
         return yield* failed("failed", Resume.UNSETTLED_CHILD_REFUSAL);
       }
       // The stopped turn may have added children or receipts since that machine was asked.
@@ -1060,7 +1073,7 @@ export function makeTransferRunner(deps: TransferRunnerDeps) {
         checkpoint,
       });
       if (older !== null) {
-        yield* staysHeld(older.message, older.message).pipe(Effect.flatMap(resumeIf));
+        yield* staysHeld(older.message, older.message);
         return yield* deps.preflightError([older]);
       }
 
@@ -1070,9 +1083,7 @@ export function makeTransferRunner(deps: TransferRunnerDeps) {
         .launcherOf({ shell: first.shell, destination, epoch }, current?.launcher)
         .pipe(
           Effect.mapError(() => failed("failed", HandoffFollow.FOLLOW_NOT_RECORDED)),
-          Effect.tapError((error) =>
-            staysHeld(error.message, error.message).pipe(Effect.flatMap(resumeIf)),
-          ),
+          Effect.tapError((error) => staysHeld(error.message, error.message)),
         );
 
       // 4. "Sent" is on record before anything is sent. It and "Resume here"
@@ -1269,7 +1280,7 @@ export function makeTransferRunner(deps: TransferRunnerDeps) {
             });
             if (released === null) return false;
             planning.delete(open.operationId);
-            yield* releaseUnsent(threadId, null);
+            yield* releaseCut(threadId, null);
             return true;
           }),
         );
@@ -1318,7 +1329,7 @@ export function makeTransferRunner(deps: TransferRunnerDeps) {
                 entry.lineage.epoch === epoch,
             )
             .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
-          if (ended?.state === "stayed") return yield* releaseUnsent(threadId, ended.detail);
+          if (ended?.state === "stayed") return yield* releaseCut(threadId, ended.detail);
           if (ended?.state === "failed") {
             if (yield* releaseRefused(threadId, epoch, null)) yield* restartInterrupted(threadId);
             return;
@@ -1351,7 +1362,7 @@ export function makeTransferRunner(deps: TransferRunnerDeps) {
           }
           if (unsent && now - Date.parse(record.createdAt) > UNSENT_REPLAY_WINDOW_MS) {
             if (yield* finish(record.operationId, "stayed", UNSENT_TOO_OLD)) {
-              yield* releaseUnsent(threadId, UNSENT_TOO_OLD);
+              yield* releaseCut(threadId, UNSENT_TOO_OLD);
             }
             return;
           }

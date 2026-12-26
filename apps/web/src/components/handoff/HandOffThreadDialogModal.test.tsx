@@ -12,6 +12,7 @@ const stub = vi.hoisted(() => ({
     string,
     unknown
   >,
+  pickModel: (_selection: unknown): void => undefined,
   asked: [] as Array<{
     call: string;
     to: string;
@@ -41,7 +42,10 @@ vi.mock("./useHandoffDestinations", () => {
   return { useHandoffDestinations: () => paired };
 });
 vi.mock("./HandoffModelPicker", () => ({
-  HandoffModelPicker: () => null,
+  HandoffModelPicker: (props: { onChange: (selection: unknown) => void }) => {
+    stub.pickModel = props.onChange;
+    return null;
+  },
   useHandoffModelSummary: () => "Model",
 }));
 vi.mock("./HandoffDestinationUpdate", () => ({ HandoffDestinationUpdate: () => null }));
@@ -70,35 +74,55 @@ it("never shows a machine as ready on another machine's, or an earlier run's, an
       item.textContent?.includes(label),
     )!;
   const button = (label: string) =>
-    [...document.querySelectorAll("button")].find((item) => item.textContent === label);
+    [...document.querySelectorAll("button")].find((item) => item.textContent?.trim() === label);
+
+  const lastAsked = () => stub.asked.length - 1;
+  const outdated = {
+    ok: true,
+    value: [
+      {
+        threadId: "t-1",
+        ok: false,
+        failures: [{ check: "version", message: "Needs update: Minis." }],
+        resume: false,
+      },
+    ],
+  };
 
   await render();
-  await answer(0);
-  expect(text()).toContain("Ready.");
-
-  // Another machine: checking at once, and the first machine's late answers change nothing.
+  // Another machine while the first is still asked: its late answer changes nothing.
   await act(async () => row("Tower").click());
   expect(stub.asked.map((ask) => ask.to)).toEqual([MINIS, TOWER]);
+  await answer(0, outdated);
   expect(text()).not.toContain("Ready.");
+  expect(row("Minis").textContent).not.toContain("Needs update");
   await answer(1);
+  expect(text()).toContain("Ready.");
+
+  // Another model: the answer was for the one before.
+  await act(async () => button("More options")!.click());
+  await act(async () => stub.pickModel({ instanceId: "c", model: "other" }));
+  expect(stub.asked).toHaveLength(3);
+  expect(text()).not.toContain("Ready.");
+  await answer(lastAsked());
   expect(text()).toContain("Ready.");
 
   // A new run: what was checked is no longer the thread.
   stub.shell = { ...stub.shell, latestRun: { runId: "run-2", status: "running" } };
   await render();
   expect(text()).not.toContain("Ready.");
-  await answer(2);
+  await answer(lastAsked());
   expect(text()).toContain("Ready.");
 
   // The move stops the turn; that alone asks nothing. Its refusal asks again.
   await act(async () => button("Hand off to Tower")!.click());
   stub.shell = { ...stub.shell, latestRun: { runId: "run-2", status: "interrupted" } };
   await render();
-  expect(stub.asked.map((ask) => ask.call).slice(2)).toEqual(["preflight", "handOff"]);
-  await answer(3, { ok: false, error: "Tower: not now." });
+  expect(stub.asked.map((ask) => ask.call).slice(3)).toEqual(["preflight", "handOff"]);
+  await answer(lastAsked(), { ok: false, error: "Tower: not now." });
   expect(text()).toContain("Tower: not now.");
   expect(text()).not.toContain("Ready.");
-  expect(stub.asked).toHaveLength(5);
+  expect(stub.asked).toHaveLength(6);
 
   await act(async () => root.unmount());
   container.remove();

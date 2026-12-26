@@ -50,7 +50,9 @@ import {
   HANDOFF_CAPABILITIES,
   decodeFrame,
   encodeFrame,
+  HANDOFF_FRAME_META_MAX_BYTES,
   HANDOFF_PROTOCOL_VERSION,
+  metadataTooLarge,
   PeerPreflightRequest,
   PeerPreflightResponse,
   ReplicateMeta,
@@ -656,6 +658,48 @@ describe("a thread in a worktree set", () => {
       expect(rig.callsOf("takeover", b)).toHaveLength(0);
       expect(b.launches).toHaveLength(0);
       // Given back: the thread is this machine's again.
+      expect(leaseOf(a, t1)?.state).toBe("active");
+    }),
+  );
+
+  it.effect("is refused before any frame when only the set's own list puts it over", () =>
+    Effect.gen(function* () {
+      const rig = yield* makeRig(temporary);
+      const [a, b] = rig.machines as [RigMachine, RigMachine];
+      withSet(rig, t1, { running: true });
+      const thread = a.threads.get(t1)!;
+      const carry = (length: number) => {
+        thread.children = [
+          {
+            taskId: "task-1",
+            parentThreadId: t1,
+            childThreadId: null,
+            sourceEnvironmentId: a.environmentId,
+            ownerEpoch: 1,
+            origin: "app_owned",
+            providerThreadId: null,
+            status: "completed",
+            disposition: "settled",
+            context: "x".repeat(length),
+          },
+        ];
+      };
+      const ask = a.moves.preflight({
+        destinationEnvironmentId: b.environmentId,
+        threadIds: [t1],
+      });
+      carry(1000);
+      expect((yield* ask)[0]?.ok).toBe(true);
+      const { set: _set, ...alone } = replicated(rig, b).findLast((meta) => meta.set)!;
+      const most = HANDOFF_FRAME_META_MAX_BYTES - 8 * 1024;
+      carry(1000 + most - 150 - Buffer.byteLength(JSON.stringify(alone)));
+      const sent = replicated(rig, b).length;
+
+      expect(metadataTooLarge({ ...alone, checkpoint: { children: thread.children } })).toBeNull();
+      const refused = yield* handOffSet(a, b).pipe(Effect.flip);
+      expect(refused.message).toContain("a handoff carries at most 3.99 MiB");
+      expect(replicated(rig, b)).toHaveLength(sent);
+      expect(a.dispatched).toEqual([]);
       expect(leaseOf(a, t1)?.state).toBe("active");
     }),
   );

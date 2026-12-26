@@ -15,6 +15,8 @@ import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import { expect, it } from "@effect/vitest";
 import * as ServerConfig from "../../../config.ts";
+import * as WorkGrants from "../../../fleet/WorkGrants.ts";
+import { unscopedGrant } from "../../../fleet/workGrantPolicy.ts";
 import { openContinuation } from "../../../handoff/HandoffContextStore.ts";
 import { HandoffMode } from "../../../handoff/HandoffMode.ts";
 import { EMPTY_HANDOFF_DOCUMENT, emptyThreadRecord } from "../../../handoff/handoffState.ts";
@@ -199,6 +201,8 @@ it.effect(
       }),
       Layer.mock(Threads.ThreadManagementService)({
         getThreadShell: (id) => Effect.succeed(byId.get(id) ?? null),
+        getProjectThreadRecords: ((asked: { threadId: ThreadId }) =>
+          Effect.succeed({ thread: byId.get(asked.threadId) })) as never,
       }),
       Layer.mock(ThreadSearch.ThreadSearch)({
         search: () =>
@@ -243,7 +247,28 @@ it.effect(
         const pending = yield* toolkit
           .handle("studio_pending_request_list", { threadId: personalThreadId })
           .pipe(Stream.unwrap, Stream.runCollect);
+        const record = yield* toolkit
+          .handle("studio_handoff_context", { threadId: personalThreadId })
+          .pipe(Stream.unwrap, Stream.runCollect);
+        const ungranted = yield* toolkit
+          .handle("studio_handoff_context", { threadId: codeThreadId })
+          .pipe(
+            Stream.unwrap,
+            Stream.runCollect,
+            // A grant from another machine that covers no project here.
+            Effect.provideService(WorkGrants.WorkGrants, {
+              ...(WorkGrants.WorkGrants.defaultValue() as WorkGrants.WorkGrantsShape),
+              enabled: true,
+              forClient: () =>
+                Effect.succeed({
+                  ...unscopedGrant(EnvironmentId.make("peer")),
+                  projects: { kind: "listed" as const, projectIds: [] },
+                }),
+            }),
+          );
         return {
+          record: record.at(-1)?.result,
+          ungranted: ungranted.at(-1)?.result,
           search: search.at(-1)?.result,
           cfg: cfg.at(-1)?.result,
           queue: queue.at(-1)?.result,
@@ -274,6 +299,7 @@ it.effect(
       expect(asCode.cfg).toMatchObject({ code: "capability_denied" });
       expect(asCode.queue).toMatchObject({ code: "capability_denied" });
       expect(asCode.pending).toMatchObject({ code: "capability_denied" });
+      expect(asCode.record).toMatchObject({ code: "capability_denied" });
 
       const asRemoteCoordinator = yield* runWith({
         environmentId: EnvironmentId.make("test"),
@@ -292,6 +318,8 @@ it.effect(
       expect(asRemoteCoordinator.cfg).toMatchObject({ code: "outside_grant_scope" });
       expect(asRemoteCoordinator.queue).toMatchObject({ code: "outside_grant_scope" });
       expect(asRemoteCoordinator.pending).toMatchObject({ code: "outside_grant_scope" });
+      expect(asRemoteCoordinator.record).toMatchObject({ code: "outside_grant_scope" });
+      expect(asRemoteCoordinator.ungranted).toMatchObject({ code: "outside_grant_scope" });
     });
   },
 );

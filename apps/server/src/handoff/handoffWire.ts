@@ -136,12 +136,16 @@ export function capabilityFailure(input: {
   };
 }
 export const HANDOFF_FRAME_META_MAX_BYTES = 4 * 1024 * 1024;
+/** Room left for what the frame gains later: the destination's path and the bundle's upload. */
+const FRAME_META_RESERVE = 8 * 1024;
 /** Why this copy's metadata does not fit one frame, or null. Asked before any Git work or hold. */
 export function metadataTooLarge(meta: unknown): string | null {
   const bytes = new TextEncoder().encode(JSON.stringify(meta)).byteLength;
-  if (bytes <= HANDOFF_FRAME_META_MAX_BYTES) return null;
-  const mib = (value: number) => (Math.ceil((value / 1024 / 1024) * 100) / 100).toFixed(2);
-  return `This thread's children, receipts and notes come to ${mib(bytes)} MiB and a handoff carries at most ${mib(HANDOFF_FRAME_META_MAX_BYTES)} MiB, so it stays here. Ask it for a summary and start a new thread from that on the other machine.`;
+  const most = HANDOFF_FRAME_META_MAX_BYTES - FRAME_META_RESERVE;
+  if (bytes <= most) return null;
+  const mib = (value: number, round: (value: number) => number) =>
+    (round((value / 1024 / 1024) * 100) / 100).toFixed(2);
+  return `This thread's children, receipts and notes come to ${mib(bytes, Math.ceil)} MiB and a handoff carries at most ${mib(most, Math.floor)} MiB, so it stays here. Ask it for a summary and start a new thread from that on the other machine.`;
 }
 export const HANDOFF_JSON_MAX_BYTES = 1024 * 1024;
 export const HANDOFF_TRANSCRIPT_MAX_MESSAGES = 8;

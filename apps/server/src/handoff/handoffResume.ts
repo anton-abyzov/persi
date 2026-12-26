@@ -11,10 +11,17 @@ import * as Effect from "effect/Effect";
 
 import type * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import type * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import { isPersonStopRequest } from "../orchestration-v2/systemInterruptReasons.ts";
 
 /** What the resumed turn opens with on this machine. */
 export const HANDOFF_RESUME_TEXT =
   "The handoff to another machine did not happen, so this turn continues here. Continue where you left off.";
+
+const HANDOFF_INTERRUPT_PREFIX = "Handing this thread to ";
+
+/** The reason a move gives when it stops a running turn; its request is known by it later. */
+export const handoffInterruptReason = (machineLabel: string) =>
+  `${HANDOFF_INTERRUPT_PREFIX}${machineLabel}.`;
 
 /** Refused before anything on the thread changes: a child whose owner has not settled it. */
 export const UNSETTLED_CHILD_REFUSAL =
@@ -29,8 +36,10 @@ export const hasUnsettledChild = (checkpoint: {
 }) => checkpoint.children?.some((child) => child.disposition === "unknown") === true;
 
 /**
- * Did the handoff itself end this run? One a person stopped meanwhile, or that
- * finished by itself, is not started again; nor is one that cannot be read.
+ * Did the handoff itself end this run? Only its own request, the newest one, says
+ * so. A run a person stopped (Stop names no cause), an update, the server or
+ * another agent interrupted, or that finished by itself, is not started again; nor
+ * is one that cannot be read.
  */
 export const interruptedByHandoff = (
   projections: ProjectionStore.ProjectionStoreV2["Service"],
@@ -46,14 +55,19 @@ export const interruptedByHandoff = (
     .pipe(
       Effect.map((records) => {
         const run = records.runs.find((candidate) => candidate.id === runId);
-        const causes = records.turnItems.flatMap((item) =>
-          item.type === "run_interrupt_request" && item.cause !== undefined ? [item.cause] : [],
+        const requests = records.turnItems.flatMap((item) =>
+          item.type === "run_interrupt_request" ? [item] : [],
         );
-        if (run === undefined || causes.includes("user")) return false;
+        const newest = requests.at(-1);
+        if (run === undefined || newest === undefined) return false;
+        if (requests.some(isPersonStopRequest)) return false;
+        if (newest.cause !== "agent" || !newest.message.startsWith(HANDOFF_INTERRUPT_PREFIX)) {
+          return false;
+        }
         return isResumableHandoffEnding(
           handoffRunEnding({
             status: run.status,
-            interruptCause: causes.at(-1) ?? null,
+            interruptCause: newest.cause,
             fencedBy: "handoff",
           }),
         );

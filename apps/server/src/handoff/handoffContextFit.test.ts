@@ -14,13 +14,22 @@ import {
   type HandoffChildDisposition,
   ThreadId,
 } from "@specweave-studio/contracts";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as TestClock from "effect/testing/TestClock";
+
+import {
+  LIVE_SILENT_RUN_REASON,
+  STALE_FINISHED_RUN_REASON,
+} from "../orchestration-v2/systemInterruptReasons.ts";
 
 import {
   firstTurnRefusal,
   HANDOFF_CONTEXT_PAGE_CHARS,
   handoffContextPage,
   loadHandoffContext,
+  openContinuation,
 } from "./HandoffContextStore.ts";
 import { HANDOFF_SEED_MAX_CHARS, handoffSeed } from "./handoffPreflight.ts";
 import { HandoffRefusal } from "./HandoffReceiver.ts";
@@ -31,6 +40,7 @@ import {
   olderDestinationFailure,
   planHandoffSeed,
 } from "./handoffSeedPlan.ts";
+import { EMPTY_HANDOFF_DOCUMENT } from "./handoffState.ts";
 import { makeRig, type Rig, type RigMachine } from "./handoffTransfer.test.fixture.ts";
 import { HANDOFF_CAPABILITIES, HANDOFF_CONTEXT_FIT_CAPABILITY } from "./handoffWire.ts";
 
@@ -230,6 +240,39 @@ describe("a thread larger than its opening message", () => {
   );
 });
 
+describe("a record no thread names yet", () => {
+  it.effect("is kept by the repeat that uses it, however old, and removed otherwise", () =>
+    Effect.gen(function* () {
+      const { a, b } = yield* start(LARGE);
+      yield* move(a, b);
+      const replica = b.document.incoming[0]!;
+      const open = (text: string) =>
+        Effect.promise(() =>
+          openContinuation(b.stateDir, EMPTY_HANDOFF_DOCUMENT, {
+            replica,
+            detail: { transcript: [{ role: "user", text }] },
+            request: { reason: "handoff", epoch: 2 },
+            threadId: ThreadId.make("thread:retried"),
+            resume: true,
+          }),
+        );
+      const folder = NodePath.join(b.stateDir, "handoff-context");
+      const file = (digest: string | undefined) =>
+        NodePath.join(
+          folder,
+          NodeFS.readdirSync(folder).find((name) => name.endsWith(`-${digest}.txt`)) ?? "missing",
+        );
+      const refused = file((yield* open("First")).saved.contextRecord?.digest);
+      const retried = file((yield* open("Second")).saved.contextRecord?.digest);
+      expect(retried).not.toBe(refused);
+      for (const path of [refused, retried]) NodeFS.utimesSync(path, 1, 1);
+      yield* open("Second");
+      expect(NodeFS.existsSync(retried)).toBe(true);
+      expect(NodeFS.existsSync(refused)).toBe(false);
+    }),
+  );
+});
+
 describe("a destination from before the record", () => {
   it.effect("takes a small thread and is told to update for a large one, before any hold", () =>
     Effect.gen(function* () {
@@ -293,7 +336,7 @@ describe("the check says what the takeover would", () => {
       const { rig, a, b } = yield* start([child(1, 4_300_000)], { running: true });
       const refused = yield* move(a, b).pipe(Effect.flip);
       expect(refused.message).toMatch(
-        /come to 4\.\d\d MiB and a handoff carries at most 4\.00 MiB/u,
+        /come to 4\.\d\d MiB and a handoff carries at most 3\.99 MiB/u,
       );
       expect(rig.callsOf("replicate")).toEqual([]);
       expect(interrupts(a)).toEqual([]);
@@ -327,7 +370,13 @@ describe("a turn stopped for a handoff that was refused", () => {
 
   it.effect.each([
     ["the handoff", undefined, 1],
-    ["a person", "user", 0],
+    ["a person", { cause: "user", message: "Stopped by the user" }, 0],
+    // The Stop button names no cause.
+    ["a person's Stop button", { message: "Interrupt requested" }, 0],
+    ["the watchdog, after its answer", { message: STALE_FINISHED_RUN_REASON }, 0],
+    ["the watchdog, while silent", { message: LIVE_SILENT_RUN_REASON }, 0],
+    ["an update", { cause: "service_update", message: "Updating" }, 0],
+    ["another agent", { cause: "agent", message: "Wrong branch, stop." }, 0],
   ] as const)("stopped by %s", ([, stoppedBy, expected]) =>
     Effect.gen(function* () {
       const { rig, a, b, thread } = yield* start([], { running: true });
@@ -335,6 +384,48 @@ describe("a turn stopped for a handoff that was refused", () => {
       if (stoppedBy !== undefined) thread.stoppedBy = stoppedBy;
       yield* move(a, b).pipe(Effect.flip);
       expect(lease(a)?.state).toBe("active");
+      expect(restarts(a)).toHaveLength(expected);
+    }),
+  );
+});
+
+describe("a move cut by a restart after it stopped the turn", () => {
+  it.effect.each([
+    ["the other machine does not answer", 1],
+    ["the other machine refuses", 1],
+    ["resume here", 1],
+    ["too old", 1],
+    ["a person had stopped it", 0],
+  ] as const)("%s", ([how, expected]) =>
+    Effect.gen(function* () {
+      const { rig, a, b, thread } = yield* start([], { running: true });
+      const cut = yield* Deferred.make<void>();
+      // The last checkpoint is on its way when this machine stops.
+      rig.network.rule = (call) => {
+        if (call.path !== "replicate" || interrupts(a).length === 0) return undefined;
+        Deferred.doneUnsafe(cut, Effect.void);
+        return "hang";
+      };
+      const moving = yield* move(a, b).pipe(Effect.forkChild);
+      yield* Deferred.await(cut);
+      expect(lease(a)?.state).toBe("handing-off");
+      expect(thread.activeRunId).toBeNull();
+      yield* rig.restart(a);
+      yield* Fiber.interrupt(moving);
+      expect(restarts(a)).toEqual([]);
+
+      if (how === "the other machine refuses") refuseTakeover(rig, b);
+      else rig.network.rule = () => "lose-request";
+      if (how === "a person had stopped it") thread.stoppedBy = { message: "Interrupt requested" };
+      if (how === "resume here") yield* a.moves.resumeFenced;
+      if (how === "too old") yield* TestClock.adjust("16 minutes");
+      yield* a.moves.tick;
+      expect(lease(a)?.state).toBe("active");
+      expect(b.launches).toEqual([]);
+      expect(restarts(a).map((command) => command.manualContinuationOfRunId)).toEqual(
+        expected === 1 ? [runId] : [],
+      );
+      yield* a.moves.tick;
       expect(restarts(a)).toHaveLength(expected);
     }),
   );
@@ -437,5 +528,19 @@ describe("planHandoffSeed", () => {
     expect(shown).toBeGreaterThan(0);
     expect(planned.seed).toContain(`(${200 - shown} receipts more, only in the record)`);
     for (const entry of receipts) expect(planned.record).toContain(entry.target);
+  });
+
+  it.each([5, 200])("lists or counts the %s receipts of children too", (count) => {
+    const theirs = Array.from({ length: count }, (_, index) => receipt(`branch:child/${index}.`));
+    const { planned } = plan("Done", true, {
+      sideEffects: [receipt("branch:feat/parent")],
+      children: [{ ...child(1, 8_000), effects: theirs }],
+    });
+    expect(planned.seed.length).toBeLessThanOrEqual(HANDOFF_SEED_MAX_CHARS);
+    expect(planned.seed).toContain(`${count + 1} receipts`);
+    expect(planned.seed).toContain("branch:feat/parent");
+    const left = theirs.filter((entry) => !planned.seed.includes(entry.target)).length;
+    expect(left === 0).toBe(count === 5);
+    expect(planned.seed.includes(`(${left} receipts more, only in the record)`)).toBe(left > 0);
   });
 });

@@ -376,12 +376,20 @@ export const scenario = (
             _fields: ReadonlyArray<string>,
             only?: { readonly runIds?: ReadonlyArray<string> },
           ) =>
-            Effect.succeed({
+            Effect.sync(() => ({
               messages: [{ role: "user", text: "Fix the build", streaming: false }],
-              // The handoff's own stop ends the run it names, with no cause on record.
+              // The handoff's own stop ends the run it names, and its request is on record.
               runs: (only?.runIds ?? []).map((id) => ({ id, status: "interrupted" })),
-              turnItems: [],
-            }),
+              turnItems: target.dispatched
+                .map((sent) => sent as { type?: string; cause?: string; reason?: string })
+                .filter((sent) => sent.type === "run.interrupt")
+                .slice(-1)
+                .map(({ cause, reason }) => ({
+                  type: "run_interrupt_request",
+                  cause,
+                  message: reason,
+                })),
+            })),
         } as never),
       );
 

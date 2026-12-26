@@ -132,7 +132,7 @@ function compactSeed(
     let count = 0;
     for (const line of lines) {
       const next = `${kept}\n${line}`;
-      if (!fits(`\n\n${heading}${next}${left(lines.length)}`)) break;
+      if (!fits(`\n\n${heading}${next}${left(lines.length - count - 1)}`)) break;
       kept = next;
       count += 1;
     }
@@ -148,9 +148,12 @@ function compactSeed(
   );
   add(
     "Do not repeat these; they are already done:",
-    checkpoint.sideEffects.map(
-      (effect) => `- ${effect.kind} ${effect.target}${effect.result ? ` (${effect.result})` : ""}`,
-    ),
+    [
+      ...checkpoint.sideEffects.map((effect) => shortReceipt(effect)),
+      ...children.flatMap((child) =>
+        (child.effects ?? []).map((effect) => shortReceipt(effect, child.taskId)),
+      ),
+    ],
     "receipt",
   );
   if (note !== null && note.done.length > 0) add("Done:", [note.done], "part");
@@ -176,6 +179,11 @@ const childLine = (child: HandoffChildDisposition) =>
   `- Child ${child.taskId}: ${child.disposition}; owner ${child.sourceEnvironmentId}; epoch ${child.ownerEpoch}; thread ${child.childThreadId ?? "unavailable"}.`;
 
 type Receipt = HandoffIncomingReplica["checkpoint"]["sideEffects"][number];
+
+const shortReceipt = (effect: Receipt, taskId?: string) =>
+  `- ${effect.kind} ${effect.target}${effect.result ? ` (${effect.result})` : ""}${
+    taskId === undefined ? "" : `, by child ${taskId}`
+  }`;
 
 const receiptLine = (effect: Receipt) =>
   `- ${effect.kind} ${effect.target}; result ${effect.result ?? "not recorded"}; turn ${effect.turnKey}; epoch ${effect.epoch}; machine ${effect.environmentId}; at ${effect.at}`;

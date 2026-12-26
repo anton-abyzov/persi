@@ -73,18 +73,23 @@ async function saveHandoffContext(
   return digest;
 }
 
-/** Removes old files that no thread names: a takeover that was refused after it wrote one. */
+/**
+ * Removes old files that no thread names: a takeover that was refused after it wrote
+ * one. `keep` is the file a takeover is about to name; a repeat may find it that old.
+ */
 async function pruneHandoffContexts(
   stateDir: string,
   document: Pick<HandoffDocument, "threads">,
+  keep: string,
 ): Promise<void> {
   const now = Date.now();
   const folder = NodePath.join(stateDir, FOLDER);
-  const named = new Set(
-    Object.entries(document.threads).flatMap(([threadId, record]) =>
+  const named = new Set([
+    keep,
+    ...Object.entries(document.threads).flatMap(([threadId, record]) =>
       record.contextRecord == null ? [] : [fileName(threadId, record.contextRecord.digest)],
     ),
-  );
+  ]);
   for (const name of await NodeFSP.readdir(folder).catch(() => [])) {
     if (named.has(name)) continue;
     const path = NodePath.join(folder, name);
@@ -120,7 +125,7 @@ export async function openContinuation(
   );
   if (plan.record === null) return { seed: plan.seed, saved: {} };
   const digest = await saveHandoffContext(stateDir, threadId, plan.record);
-  await pruneHandoffContexts(stateDir, document).catch(() => undefined);
+  await pruneHandoffContexts(stateDir, document, fileName(threadId, digest)).catch(() => undefined);
   return {
     seed: plan.seed,
     saved: {
