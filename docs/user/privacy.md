@@ -4,13 +4,13 @@ Persi keeps your chats, files and settings on your own computers. This page cove
 receive, which reports and usage data Persi can send, and how to turn them off. The switches are in
 **Settings > App > Data & privacy**.
 
-| Data                                                  | At first   | How to stop it                                                |
-| ----------------------------------------------------- | ---------- | ------------------------------------------------------------- |
-| [Crash and error reports](#crash-and-error-reports)   | **On**     | **Send crash and error reports automatically**                |
-| [Product usage data](#product-usage-data)             | Off        | Nothing to do. A setting on the server turns it on            |
-| [Team usage](#team-usage)                             | Off        | **Share daily usage with my team**                            |
-| [Voluntary support report](#voluntary-support-report) | Never sent | You save a file and decide who gets it                        |
-| [Context for a turn](#what-providers-receive)         | Each turn  | Every turn sends it to the provider that runs it              |
+| Data                                                  | At first   | How to stop it                                     |
+| ----------------------------------------------------- | ---------- | -------------------------------------------------- |
+| [Crash and error reports](#crash-and-error-reports)   | **On**     | **Send crash and error reports automatically**     |
+| [Product usage data](#product-usage-data)             | Off        | Nothing to do. A setting on the server turns it on |
+| [Team usage](#team-usage)                             | Off        | **Share daily usage with my team**                 |
+| [Voluntary support report](#voluntary-support-report) | Never sent | You save a file and decide who gets it             |
+| [Context for a turn](#what-providers-receive)         | Each turn  | Every turn sends it to the provider that runs it   |
 
 ## What stays on your machines
 

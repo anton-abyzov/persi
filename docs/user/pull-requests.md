@@ -12,11 +12,11 @@ account](./source-control.md#connect-an-account).
 1. Open **Settings > Projects > Source Control**.
 2. Find **When a thread finishes** and pick one:
 
-| Choice                     | What Persi does                                                                       |
-| -------------------------- | ------------------------------------------------------------------------------------- |
-| **Leave branch**           | Nothing. The branch stays for you to read, push or delete.                            |
-| **Open PR**                | Opens a pull request and links it to the thread.                                      |
-| **Open PR and auto-merge** | Opens the same pull request, then merges it when the host allows it.                  |
+| Choice                     | What Persi does                                                      |
+| -------------------------- | -------------------------------------------------------------------- |
+| **Leave branch**           | Nothing. The branch stays for you to read, push or delete.           |
+| **Open PR**                | Opens a pull request and links it to the thread.                     |
+| **Open PR and auto-merge** | Opens the same pull request, then merges it when the host allows it. |
 
 The pull request goes into the base branch recorded for the thread's branch, or else the branch it
 follows on the host. Without either, it goes into the repository's default branch. Check the base
