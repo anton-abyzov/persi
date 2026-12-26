@@ -3,10 +3,15 @@
 Set your defaults once for every project and machine, then change them for the one project or
 machine that needs something else.
 
-On web and desktop, the "Applying settings for …" sentence at the top of Settings pages picks
-the project and environment a change applies to. Pages that only hold device preferences, such as
-Appearance, don't show it. They start at **All projects** and **All environments**
-and stay selected as you move between categories or search for a setting.
+On web and desktop, a line at the top of some Settings pages says what a change applies to:
+
+- **Projects → Project** and **Skills** let you pick the project and the machine.
+- Pages about one computer, such as **Providers**, **Tracks**, **Updates** and **Storage**, let you
+  pick the machine once you have more than one.
+- Other pages show no picker. In **Threads**, defaults for agents apply on every connected machine,
+  unless a project has its own. View choices such as **Diff layout** stay on the device you use.
+  **Appearance** is mostly kept on the device you use. In **Routines** you choose the project and the
+  machine for each routine.
 
 Preferences saved on this device, such as appearance, confirmations and browser profiles, always
 show and ignore the selection. Everything else is stored on a server. Choose one environment to
@@ -59,13 +64,9 @@ routines on web or desktop, in **Settings → Projects → Routines**. Each rout
 environment you choose, using its project and workspace settings. Fixed-time schedules use
 that environment's time zone, which may differ from the one you are in.
 
-A routine with no thread of its own goes to the project's coordinator, which answers
-it or starts the threads it needs in the routine's workspace, so every run shows up
-in the project's coordinator chat. The coordinator runs it on its own model, and
-the threads it starts use the project's **Recommended model for threads**, moving
-to a provider with room when one runs out. Turn on **Use a specific model** to run
-every turn of the routine on one model instead. See
-[choose a model for a routine](./routine-routing.md).
+A routine you make here runs in a thread of its own, named after the routine, and later runs continue
+it. An agent can also schedule a follow-up in the thread it works in. [Routines](./routines.md) explains how to create one, [choose its
+model](./routines.md#choose-the-model) and read its results.
 
 You can edit, pause, resume, run immediately, or delete a routine from the list.
 Webhook routines only run when their URL is called, so they can't be run

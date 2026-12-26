@@ -216,6 +216,8 @@ Tracks** set it for every project:
 - **Offer the fallback**: the banner shows the continue action and nothing switches by itself.
 - **Wait for the reset**: the banner keeps its resume actions only.
 
+![The three rules: switch automatically when a provider runs out, switch at 1% left, and wait when the reset is under 30 minutes away](../images/limits/rules.webp)
+
 A limited thread continues on your model tracks, on the first model with room. If you saved a
 **Fallback order** (under **Advanced**), Persi uses that list instead, best first. **Use tracks**
 clears the list. A thread already running on the fallback goes back to the
@@ -223,6 +225,8 @@ project's recommended model. A Claude instance billed per token (its own API key
 endpoint, or Amazon Bedrock) is never picked on its own, because its turns cost money. Listing it in
 the **Fallback order** does not change that. Persi moves a thread there only when it is the project's
 recommended model, or through **Use API credits first**.
+
+![The Daily track: four models in order, with the provider and state of each](../images/limits/order.webp)
 
 **Continue on a new subscription automatically** (under **Advanced**, on by default) covers a thread
 that waits on a limit while its CLI is signed in to another subscription with room. The thread
@@ -271,8 +275,8 @@ routing chip says when Jev decided ("the decision model judged it (88%)"). The c
 ask Jev any multiple-choice question with `studio_decide`, for example which thread should own a
 follow-up.
 
-A provider that reports no usage (Copilot and the other agents set up under
-[ACP providers](providers-acp.md)) counts as having room while it is signed in and ready, until a
+A provider that reports no usage, such as most agents set up under
+[ACP providers](providers-acp.md), counts as having room while it is signed in and ready, until a
 turn on it stops on a limit; Persi then leaves it alone until that limit resets, or for five
 hours when the stop named no reset time.
 

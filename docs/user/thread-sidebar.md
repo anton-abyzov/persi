@@ -1,14 +1,17 @@
 # Working with threads
 
 Threads let you run several tasks side by side, each with its own conversation and
-agent. Use a new thread for a separate task. Choose **New worktree** when its code
-changes need a separate branch and working directory.
+agent. Use a new thread for a separate task. To let threads that build something work on
+their own branch, in their own folder, turn on **Use worktrees** in
+**Project settings > Environment**. Questions and reviews still use the project folder, unless you ask
+for a worktree. A small change usually does too, but it gets its own worktree when another thread is
+already working in the project folder. Look for the change on that thread's branch.
 
 ## Find your threads
 
 On web and desktop, the sidebar lists your projects and chats. A project's **Threads**
-tab groups its threads by state, such as **Needs you**, **Working**, **Waiting**,
-**Finished** and **Resolved**.
+tab groups its threads by what they need, so the ones that wait for you come first. See
+[What each group means](#what-each-group-means).
 
 These shortcuts work on web and desktop. Use `Cmd` on macOS and `Ctrl` on Windows and Linux:
 
@@ -21,28 +24,75 @@ These shortcuts work on web and desktop. Use `Cmd` on macOS and `Ctrl` on Window
 A thread's menu also has **Move thread…**, **Switch model and continue…** and
 **Keep ready to move**, which [move work between machines and
 models](./portable-handoffs.md). **Adversarial review** asks a model from another family
-to check the thread's work.
+to check the thread's work. See [Review the work](./reviews.md#have-another-model-check-the-work).
+
+## What each group means
+
+A project's **Threads** tab shows these groups from top to bottom. A group without threads is
+hidden, and a click on a heading folds or opens it. **Resolved** starts folded.
+
+![A project with its coordinator on the left. The Threads tab on the right lists three threads under Needs you and one under Finished, not resolved](../images/coordinator/team.webp)
+
+| Group                      | What it tells you                                                                                                                                                                        |
+| -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Needs you**              | The thread cannot go on without you: an approval, a question, a sign-in, a proposed plan or a usage limit you must decide about.                                                         |
+| **Failed**                 | The last run broke, ran out of memory or hit a usage limit, or work it started has stalled.                                                                                              |
+| **Working**                | The agent is working now.                                                                                                                                                                |
+| **Waiting**                | The agent waits for something else, such as another thread, a subagent, a background task or a pull request it watches. The row says what. You do not have to act.                       |
+| **Stopped**                | You or someone else stopped the run, or its queued messages are on hold.                                                                                                                 |
+| **Planned & paused**       | The thread has not started yet, or it is snoozed or paused.                                                                                                                              |
+| **Unknown & offline**      | The app cannot reach the thread's machine, or its state is not known.                                                                                                                    |
+| **Finished, not resolved** | The last run ended and nothing is left open, but you have not resolved the thread. **Ready to resolve** marks the ones with a sign that the work is done, such as a merged pull request. |
+| **Resolved**               | The work is done and out of your way.                                                                                                                                                    |
+
+Failures older than 7 days are folded behind one line, such as **3 older**, so they do not push your
+running work down. They are not deleted or resolved.
+
+To see chats in the same groups, open **Filter and sort chats** beside **Chats** in the sidebar and
+choose **Group by**, then **Status**. In the phone apps, a project's **Threads** screen uses the
+same groups.
+
+## Follow the workers of a project
+
+In a project you talk to its coordinator, and it starts worker threads for the tasks. Each worker it
+starts appears as a card under the message that started it, so you can follow the work without leaving
+the conversation.
+
+![A request for two things, and the two threads the coordinator started for them, one waiting for approval and one working](../images/coordinator/ask-and-team.webp)
+
+A card shows the worker's name, what it is doing, its plan progress when it has a plan, and what it
+is waiting for. Click the card to open the worker beside the conversation. What you write there goes
+straight to that worker, not to the coordinator.
+
+The card offers the next step when there is one:
+
+- **Create PR** commits, pushes and opens a pull request. It shows when the worker has changes that no
+  pull request holds yet.
+- **View PR** opens the pull request.
+- **Resolve conflicts** asks the worker to repair a pull request that conflicts with its base
+  branch.
+
+The same workers are listed in the **Threads** tab. To let finished workers open or merge their pull
+requests by themselves, see [From finished work to a merged pull request](./pull-requests.md).
 
 ## Start a thread
 
-On web and desktop, a new thread keeps the current project and carries your model
-and mode selections, unless the destination project has its own model default.
-Its branch and workspace mode come from your configured defaults. To continue in
-an existing worktree, open the menu of a thread that uses it and choose **New thread
-on** followed by the branch name. You can also pick **Previous worktree** in a new
-thread's workspace menu.
+In a project, ask the coordinator for a thread. Press **+** in the **Threads** tab, say what you
+want, and name a model or branch if it matters.
 
-When you change a new thread's project, Persi stays in the current environment
-if that project exists there. Otherwise it selects an environment that has it.
+To go on in a branch a thread already uses, open that thread's menu and choose **New thread on**
+followed by the branch name. This adds the branch to the coordinator's message box. Write the task
+and send.
 
 ### Start without a project
 
-A thread does not need a project. To start one without a project, click **or
-start without a project** under a new thread's heading, pick **No project** from
-the project menu in that heading or from **New thread in...** in the command
-palette, or press `mod+alt+n`. It starts on your current machine; before sending,
-pick another machine from the machine menu to move it there. To move a draft into a
-project, pick the project in the heading.
+A thread does not need a project. Without one it is a chat. To start one, choose **New chat** in the
+sidebar, press `mod+alt+n`, or choose **New thread without a project** in the command palette. It
+starts on your current machine; before sending, pick another machine from the machine menu to move
+it there.
+
+Picking a project in the heading opens its coordinator. Your text stays in the chat. To move a chat
+you have sent, use **Move to project…** in its menu.
 
 Each thread without a project works in its own folder under `~/.specwithcode/scratch` (the
 `scratch` folder of your Persi data directory), named after its date, the first words
@@ -58,15 +108,19 @@ directory itself sits inside a Git checkout.
 
 ### Start in the background
 
-In a desktop browser or the desktop app, press `Cmd+Enter` on macOS or `Ctrl+Enter`
-on Windows and Linux to start a new thread and immediately open another draft. The
-next draft keeps the workspace mode and base branch you selected. With **New
-worktree**, each background submission creates its own worktree.
+In a new chat, press `Cmd+Enter` on macOS or `Ctrl+Enter` on Windows and Linux to send it and open
+another new chat. In a project, ask the coordinator for several tasks. It can run them side by side.
 
-To send the same prompt to several models on web or desktop, **Shift-click** models
-in a new thread's model picker to add or remove them. A regular click returns to a
-single model. Choose a base branch and send. Each selection starts a separate thread
-and worktree while you stay in the new thread composer. This requires a Git project.
+### Try one task on several models
+
+1. Turn on **Use worktrees** in **Project settings > Environment**.
+2. Ask the coordinator to start one thread per model, each in a new worktree, and name the models.
+   Say "in a new worktree": without it, a small task may run in your project folder.
+3. Before you compare, check that each thread has its own branch. Turn on
+   [Composer context](./appearance.md#composer-context) to see it below the message box.
+
+With **Sidebar (legacy)** on, you can also **Shift-click** several models in a new thread of a Git
+project. It is under **Legacy features** in **Settings > App > General**.
 
 ## Pin and reorder threads
 
@@ -76,8 +130,8 @@ automatically. Resolving a thread yourself removes its pin.
 On web and desktop, unpinning, resolving, snoozing, and archiving a thread each show
 a notification with **Undo** for five seconds. Undo restores the thread's previous
 state, including its pinned position, and reopens an archived thread you were
-viewing. Discarding an unsent draft from the sidebar works the same way: Undo brings
-back its text and attachments. `mod+z` triggers the most recent Undo when no text field is focused; see
+viewing. With **Sidebar (legacy)** on, discarding an unsent draft works the same way: Undo
+brings back its text and attachments. `mod+z` triggers the most recent Undo when no text field is focused; see
 [Keybindings](./keybindings.md#commands-with-special-behavior).
 
 In the phone apps, open a thread's menu to pin, unpin, resolve or reopen it. You cannot
@@ -176,9 +230,8 @@ choose **Auto-resolve behavior**, and pick **Disabled**. The current option is c
 yourself while it is disabled.
 
 Change these rules in **Settings → Projects → Threads** on web and desktop.
-They continue to run when your apps are closed. Choose an environment at the
-top to change only its rules, or **All environments** to update connected environments together.
-Mixed values show where the selected environments disagree. Offline environments
+They continue to run when your apps are closed. A change applies to every machine that is
+connected. Mixed values show where your machines disagree. Offline machines
 and older servers keep their previous values. Changing a rule does not reopen
 threads that are already resolved.
 

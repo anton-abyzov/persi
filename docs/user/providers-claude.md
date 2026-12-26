@@ -50,7 +50,7 @@ Check the account reported in provider settings after signing in. Existing
 threads can switch between Claude instances, also ones with different config
 directories. Persi copies the conversation to the other directory and resumes it
 there. If it cannot find the saved session, or the switch is to or from an
-[open-model preset](../studio/open-models.md), it starts a new session with
+[open-model preset](./open-models.md), it starts a new session with
 [selected history](./portable-handoffs.md) from the thread. Sign-ins stay separate.
 
 For presets that differ only in API keys or endpoints, use the instance's
@@ -135,7 +135,7 @@ tool, which refuses skills reserved for manual invocation.
 
 ## OpenRouter
 
-The app has presets that set this up for you, for OpenRouter and five other vendors and local runtimes: see [Open models](../studio/open-models.md).
+The app has presets that set this up for you, for OpenRouter and five other vendors and local runtimes: see [Open models](./open-models.md).
 
 Create a Claude instance with its own config directory, such as
 `~/.claude_openrouter`, and keep **Binary path** set to `claude`. In that instance's

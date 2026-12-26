@@ -15,9 +15,9 @@ inserts a new line. This applies to the web and desktop composer at desktop widt
 
 **Follow-up behavior**, in **Settings → Projects → Threads**, chooses Queue or
 Steer while the agent runs. Use `mod+Enter` to do the opposite for one message,
-even when the send shortcut requires a modifier. `mod+Alt+Enter` sends, keeps that
-thread running in the background, and opens a fresh new-thread composer. In a new
-thread, `mod+Enter` does the same. Change these shortcuts in
+even when the send shortcut requires a modifier. `mod+Alt+Enter` sends and keeps
+that thread running. From a chat it opens a new chat. From a project thread it opens
+the coordinator. In a new chat, `mod+Enter` also sends and opens a new chat. Change these shortcuts in
 **Settings → App → Keybindings** under
 **Composer: Opposite Queue or Steer Action**, **Composer: Start in Background**,
 or **Composer: Send and Start New Thread**. These bindings take priority over the
@@ -29,20 +29,32 @@ steer. Change it under **Queue: Send First Queued Message as Steer** in Keybindi
 Use `mod+shift+m` to choose a model and `mod+shift+h` to choose a host.
 To step a new thread to the next machine instead of opening the menu, bind
 **Composer: Cycle Host** in Keybindings. It has no default shortcut.
-Use `mod+shift+e` for effort, `mod+shift+a` for access mode, `mod+shift+x` for the
-workspace, and `mod+shift+g` for the Git branch. The workspace menu includes the
-current checkout, a new worktree, and the previous worktree when available.
-Use `mod+shift+l` to reuse the previous worktree directly.
+Use `mod+shift+e` for effort and `mod+shift+a` for access mode.
+With **Sidebar (legacy)** on, a new thread in a Git project also has `mod+shift+x` for
+the workspace, `mod+shift+g` for the branch and `mod+shift+l` for the previous worktree.
 
 In the model picker, press Left in an empty search field or Shift+Tab to reach
 the provider list. Use Up/Down to move and Enter to choose. Right returns to
 model search. `mod+shift+up` and `mod+shift+down` switch providers directly and clear the
 search. These provider shortcuts can also be changed in Settings.
 
+Model shortcuts work in Settings as well as in the composer.
+
 These shortcuts run inside the focused web or desktop client. `mod` uses Command
 on macOS and Ctrl on Windows and Linux, including GNOME, KDE Plasma, Niri, and
 Hyprland. If a custom desktop shortcut takes the same keys, choose another binding
 in Settings.
+
+## Where your typing goes
+
+You can move between the composer, the command palette and a terminal without the mouse:
+
+- The command palette keeps the keyboard while it is open. When you close it, typing goes back to
+  the composer.
+- While the palette or the model picker is open, number shortcuts choose an entry in it instead of
+  switching threads.
+- A terminal takes the keyboard when you open it or switch to it. If you go back to typing in the
+  composer while a terminal is still starting, the composer keeps the keyboard.
 
 ## Copy pull request references
 
@@ -120,8 +132,8 @@ a shortcut.
 shortcut; assign one in **Settings → App → Keybindings**.
 
 `thread.undo` (`mod+z` by default) reverses the actions shown in the notice at the
-bottom of the sidebar, such as unpin, settle, snooze, archive, or discarding a
-draft. Consecutive
+bottom of the sidebar, such as unpin, resolve, snooze or archive. With
+**Sidebar (legacy)** on, it also covers discarding a draft. Consecutive
 actions of the same kind undo together. The notice remains available for five
 seconds after the latest action. The default shortcut skips text fields and
 terminals so native undo keeps working there.
@@ -129,9 +141,9 @@ terminals so native undo keeps working there.
 `navigation.back` (`mod+[` by default) and `navigation.forward` (`mod+]`) move
 through the pages you have visited, like a browser's back and forward buttons.
 
-`chat.new` may ask you to choose a project when there is more than one.
-`chat.newLocal` skips that chooser. Both use your
-[new-thread defaults](./thread-sidebar.md#start-a-thread). `chat.newWithoutProject`
+`chat.new` (`mod+n` or `mod+shift+o`) starts a chat without a project. On a project page it
+goes to the coordinator's message box. `chat.newLocal` (`mod+shift+n`) opens the current
+project's coordinator. `chat.newWithoutProject`
 (`mod+alt+n`) starts a thread [without a project](./thread-sidebar.md#start-without-a-project).
 
 ## Reserved shortcuts

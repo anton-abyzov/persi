@@ -76,9 +76,12 @@ because paused turns would not continue.
 `STUDIO_ENABLE_SELF_UPDATE=true` is set) are your own choice and work either way. A fleet update that asks a machine to stop its work for the update is refused
 by a machine that has the setting off, and that machine is reported as left for later.
 
-Updates from the previous orchestration system preserve conversation transcripts but cannot carry
-every kind of runtime history forward. Read [Threads from older Persi versions](./thread-migration.md)
-before continuing an important older thread.
+### Threads from an older version
+
+Threads from a Persi version with the older database move over by themselves, with their messages.
+Tool activity, checkpoints and approval history may be missing. Read the recent messages before you
+continue an important thread, and repeat anything the agent still needs. See [what moves and what does
+not](../internals/legacy-orchestration-migration.md).
 
 ## Get pre-releases early
 

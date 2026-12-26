@@ -135,7 +135,7 @@ export default defineConfig({
       "apps/mobile/uniwind-types.d.ts",
       "*.icon/**",
       // A dated record: kept byte for byte.
-      "docs/benchmarks/**",
+      "docs/archive/benchmarks/**",
     ],
     sortPackageJson: {},
     overrides: [

@@ -9,8 +9,9 @@ then choose a browser under **Import from**. Under **Into**, choose **New profil
 your existing profiles. Close the source browser before importing, and allow an operating-system
 keyring unlock prompt if one appears.
 
-A profile keeps its own cookies. Agents use none of your profiles until you open a profile's menu
-and choose **Use for agents**. See [The browser](../studio/browser.md).
+A profile keeps its own cookies. Agents use none of your profiles until you choose one for them, for
+the machine with **Use for agents** in a profile's menu or for one project in its settings. See
+[The built-in browser](./browser.md#keep-accounts-apart).
 
 This is a one-time copy. Later login changes stay separate between the two browsers, and some
 sites may still require you to sign in again.

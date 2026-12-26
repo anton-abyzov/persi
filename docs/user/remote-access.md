@@ -10,7 +10,8 @@ connection lets you inspect work without starting it. This is control of
 Persi, not whole-desktop screen sharing. To see or control the whole screen of a
 Mac or Linux computer, see [Shared Desktop](./shared-desktop.md).
 
-**Run on** selects the initial execution machine for a new thread. **Runs on**
+**Run on** selects the machine for a new chat. For a project, set **Machines for workers** in its
+settings. **Runs on**
 reports the location of an existing thread. To change that location, use the
 separate **Move thread** action and review destination readiness. See
 [Move work between machines](./portable-handoffs.md).
@@ -24,6 +25,15 @@ Tailscale is optional: it adds a direct private route on your tailnet, which is
 often faster on the same network. A Linux VPS you rent can be reached the same
 ways; to let your main machine start work on it, see
 [Linux worker](./linux-worker.md).
+
+**Before you add a computer: a saved OpenAI key is copied without asking.** Your
+main machine can copy an OpenAI key saved on the new computer for live voice as
+soon as the two are paired: with **Allow** on the new computer, or with **Add** or a
+join line on the main machine. A newer key or removal on the new computer also
+replaces or deletes the main machine's own key. If either computer has ever held such
+a key, first read
+[what pairing does to it](./add-a-machine.md#the-openai-key-for-live-voice). A phone does
+not copy it.
 
 Open **Settings → Machines** to add or join a machine. The easiest way to add a
 phone or computer is **Add a device or machine** at the top of that page: say
@@ -192,6 +202,10 @@ you can still reach another way stays saved.
 
 ### Balance new threads across machines
 
+Auto balance applies to new project threads you start with **Sidebar (legacy)** on, under **Legacy
+features** in **Settings > App > General**. Without it, order **Machines for workers** in the
+project's settings instead.
+
 Auto balance is off by default. On web and desktop, enable it in
 **Settings → Machines → Load balancing** to automatically choose a machine for
 new threads in projects grouped across connected environments. The section
@@ -316,8 +330,8 @@ tab closes. Audio does not play on your device.
 
 In the floating preview, **Watch in a floating window (view only)** keeps the
 page in picture-in-picture over other apps. That window only shows the page:
-click and type in the panel or the floating preview. **Dock** closes it. On a
-phone, tap the floating preview's corner dot to show its controls first.
+click and type in the panel or the floating preview. **Dock** closes it. In a
+phone's web browser, tap the floating preview's corner dot to show its controls first.
 
 ### Browser host setup
 

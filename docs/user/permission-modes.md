@@ -18,8 +18,12 @@ after its current turn finishes.
 | **Auto**              | Uses the provider's automatic review to approve routine actions and ask about others. |
 | **Full access**       | Allows commands and edits without approval prompts.                                   |
 
+![An approval request shows the exact command, with Approve, Always allow this session, Decline, Switch chat to Full access and Cancel](../images/approvals/request.webp)
+
 Approve or reject requests in the conversation to let the agent continue. Permission modes do
 not prevent the agent from asking questions about the task.
+
+![A question card with three answers, the first one marked Recommended](../images/coordinator/decision.webp)
 
 On **Full access**, agents take the recommended option, say what they chose and keep going, and
 Persi refuses avoidable question cards (such as ordinary window management, routine process-step

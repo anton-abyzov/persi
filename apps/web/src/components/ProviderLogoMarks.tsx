@@ -1,4 +1,4 @@
-// Generated from the official provider marks; see docs/studio/provider-logos.md for
+// Generated from the official provider marks; see docs/internals/provider-logos.md for
 // sources. Every provider mark in the web app is drawn from this file through
 // ProviderLogo, so a mark looks the same in pickers, headers, settings and usage.
 import { useId } from "react";

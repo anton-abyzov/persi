@@ -143,6 +143,39 @@ Every six hours, starting five minutes after the app starts (never during startu
 
 The result is kept in `<baseDir>/userdata/home-usage.json`, shown in **Settings → Machines → Storage → App folder**, and raises a notice when the folder passes **Warn when the app folder is large** (50 GB by default) or a part grows by at least 10 GB and by half since the check before. The notice links to Storage settings. Evidence folders are reported, never removed.
 
+## Where new worktrees go
+
+**Settings → Machines → Storage → Worktree storage** decides where new checkouts are made. Existing worktrees stay where they are when it changes.
+
+| Choice             | Folder                                                 |
+| ------------------ | ------------------------------------------------------ |
+| **App-managed**    | `<app home>/worktrees`                                 |
+| **Inside project** | `<repository>/.specwithcode/worktrees`                 |
+| **Custom folder**  | The folder you set, for one selected machine at a time |
+
+The application itself, its private home (settings, history, attachments, caches, update recovery), your project folders and the worktrees are separate. A worktree holds source files and its own dependencies and build output. It shares Git objects and history with its repository, and its `.git` file points back there, so moving or copying the folder alone does not make it portable.
+
+## Chat history and the database
+
+**Settings → Machines → Storage → Chat history** has three retention rules, all on by default:
+
+| Rule                       | Default | What it does                                                                                                         |
+| -------------------------- | ------- | -------------------------------------------------------------------------------------------------------------------- |
+| **Purge deleted chats**    | 7 days  | Permanently removes the messages, steps and attachments of deleted chats. It cannot be undone.                       |
+| **Compact archived chats** | 2 days  | Drops the raw event log of archived, untouched chats. Messages, steps, titles and pull request links stay.           |
+| **Detailed history**       | 7 days  | Folds older events of every other chat into the chat itself. Skips chats linked to another machine or still working. |
+
+A large database is not a sign of corruption. The event log keeps history beside the current state, and pages that a deletion frees are used again without making the file smaller. To limit growth, the app skips unchanged nodes and updates that change only a time, joins streamed tool output, avoids duplicate edit patches and stores a repeated subagent prompt once, as a reference to an earlier event. An app version that does not know those references must not open a newer database, because the prompts would look empty; going back needs the snapshot taken before the update.
+
+Background maintenance works in short slices and rests nine times as long as each slice took, so it uses about a tenth of the time. That is not a limit on how long one SQL statement can take. For each tool step (`turn-item.updated`) and provider turn it keeps the first and the latest snapshot, plus the latest provider-turn snapshot that records token usage. Snapshots that carry a command id, and all subagent snapshots, are all kept because a replay needs them. What else it deletes and when is in [Database size](../studio/updates.md#database-size-compaction-and-db-reclaim).
+
+Two commands give space back to the disk. Both need Persi stopped, both accept `--dry-run` while it runs, and neither works on Windows:
+
+- `specweave-studio db reclaim` deletes event history that newer events replaced, then rewrites the file. It keeps the original beside the new one.
+- `specweave-studio db compact` also purges deleted chats and drops the event log of archived ones first. Its defaults are not the ones in Settings: `--archived-after-days` is 30 unless you set it.
+
+They are separate from worktree cleanup and from an update. Do not stop running work only to run them. To read the database, use `specweave-studio db query`; never open the file directly ([the live database](live-database.md)).
+
 ## Working copies for a thread
 
 Read the canonical SpecWeave increment, claim only the assigned task under your own identity and edit its files. Work in the existing checkout your thread was given, on your own branch: no `git worktree add` unless the project's Use worktrees switch is on, and no extra clones unless it is on or the user asks (owner's rule, 2026-11-02). While it is off, the `git` Persi puts on the PATH of a thread in the project's own checkout refuses `git worktree add`; do not work around it. If the user asks for a separate worktree, tell them to turn on Use worktrees in the project's settings first: while it is off, a thread launch asking for one gets the project's checkout. When the switch is on, put the worktree under Persi's configured worktree root (never a sibling of the checkout in ~/Projects/github) and create it without the vendored `.repos` tree: `git worktree add --no-checkout -b <branch> <path> origin/main`, then in it `git sparse-checkout set --no-cone '/*' '!/.repos/'` and `git checkout <branch>`. Run a normal `pnpm install` there, and never symlink another checkout's node_modules, because workspace packages would resolve to that checkout's source. Remove it (`git worktree remove`) once its PR merges or closes. Before removing any worktree, check no Persi thread still uses it. A copy of the repository you made in the scratch folder is yours to clean up the same way: remove it, or at least its `node_modules`, once its PR merges or closes, and keep only the evidence. The hourly cleanup removes the installs of a copy that sat unused for a day (docs/operations/merged-clones.md), but each one holds several gigabytes until then.

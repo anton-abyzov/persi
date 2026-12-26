@@ -24,8 +24,9 @@ Turning capture off releases the shortcut. It does not uninstall a helper or ext
 ## Taking a capture
 
 Switch to the window you want and press the shortcut. The default on macOS and Windows is both
-Shift keys together. Persi attaches the image to your draft and brings itself forward. If no thread
-is open it starts a draft in the current project.
+Shift keys together. Persi attaches the image to your draft and brings itself forward. On a
+project page it goes to the coordinator or the open thread. If nothing is open, it starts a new
+chat.
 
 Pressing the shortcut while Persi is in front captures Persi itself.
 

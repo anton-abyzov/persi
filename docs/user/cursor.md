@@ -6,7 +6,7 @@ Sign in or enter your Cursor API key in the provider settings. In the chat model
 choose **Grok Build (Cursor account)** or your custom label to see the models available
 to your account. Usage reporting is optional and does not unlock models.
 
-For the separate CLI connection, choose [Grok Build](../studio/copilot-and-grok.md).
+For the separate CLI connection, choose [Grok Build](./providers-copilot-grok-gemini.md#grok-build).
 
 Cursor V2 runs through the official [`@cursor/sdk`](https://cursor.com/docs/api/sdk/typescript)
 TypeScript package. It does not use Cursor's ACP transport for V2 execution.
