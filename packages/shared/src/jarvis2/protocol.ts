@@ -1,0 +1,606 @@
+/**
+ * Jarvis 2 shared contracts: feature flag, platform rollout order (Mac first, Windows next,
+ * Linux after), replaceable model / voice-input / text-parser / output-voice registries,
+ * honest capability states (never inventing unproven provider or Skydive internals), and
+ * isolated configuration schema with zero coupling to legacy `liveAgent`.
+ */
+import * as Schema from "effect/Schema";
+
+export const JARVIS2_ENV_FLAG = "JARVIS_2_ENABLED";
+export const JARVIS2_CONFIG_FILE = "jarvis2-config.json";
+const JARVIS2_CONSENT_VERSION = 1;
+export const JARVIS2_ROUTE_PREFIX = "/api/jarvis2";
+
+export const JARVIS2_ROUTES = {
+  status: `${JARVIS2_ROUTE_PREFIX}/status`,
+  capabilities: `${JARVIS2_ROUTE_PREFIX}/capabilities`,
+  config: `${JARVIS2_ROUTE_PREFIX}/config`,
+  instant: `${JARVIS2_ROUTE_PREFIX}/instant`,
+  turn: `${JARVIS2_ROUTE_PREFIX}/turn`,
+} as const;
+
+export const JARVIS2_SECRET_SLOTS = {
+  openaiApi: "jarvis2-openai-api",
+  openrouter: "jarvis2-openrouter",
+  anthropicApi: "jarvis2-anthropic-api",
+  openaiTranscribe: "jarvis2-openai-transcribe",
+  openaiTts: "jarvis2-openai-tts",
+  elevenlabsTts: "jarvis2-elevenlabs-tts",
+} as const;
+
+export type Jarvis2SecretSlot = (typeof JARVIS2_SECRET_SLOTS)[keyof typeof JARVIS2_SECRET_SLOTS];
+
+export function isJarvis2Enabled(env: Readonly<Record<string, string | undefined>>): boolean {
+  const raw = env[JARVIS2_ENV_FLAG]?.trim().toLowerCase();
+  return raw === "1" || raw === "true" || raw === "yes";
+}
+
+export const JARVIS2_PLATFORM_ORDER = ["macos", "windows", "linux"] as const;
+export type Jarvis2Platform = (typeof JARVIS2_PLATFORM_ORDER)[number];
+
+export type Jarvis2PlatformRolloutStatus =
+  | "implemented_local"
+  | "planned_next"
+  | "planned_after_windows";
+
+export interface Jarvis2PlatformRollout {
+  readonly platform: Jarvis2Platform;
+  readonly priorityRank: 1 | 2 | 3;
+  readonly status: Jarvis2PlatformRolloutStatus;
+  readonly nativeHelperTarget: string;
+  readonly summary: string;
+}
+
+export const JARVIS2_PLATFORM_MATRIX: Readonly<Record<Jarvis2Platform, Jarvis2PlatformRollout>> = {
+  macos: {
+    platform: "macos",
+    priorityRank: 1,
+    status: "implemented_local",
+    nativeHelperTarget: "native/jarvis2-control",
+    summary: "Mac first: clean-room Swift helper, fast single-shot look, AX tree, layout cache.",
+  },
+  windows: {
+    platform: "windows",
+    priorityRank: 2,
+    status: "planned_next",
+    nativeHelperTarget: "native/jarvis2-control-windows (planned)",
+    summary: "Windows next: follows Mac verification behind the shared platform adapter.",
+  },
+  linux: {
+    platform: "linux",
+    priorityRank: 3,
+    status: "planned_after_windows",
+    nativeHelperTarget: "native/jarvis2-control-linux (planned)",
+    summary: "Linux after Windows: Wayland/X11 adapter planned behind the shared contract.",
+  },
+};
+
+function jarvis2PlatformFor(nodePlatform: string): Jarvis2Platform {
+  if (nodePlatform === "darwin") return "macos";
+  if (nodePlatform === "win32") return "windows";
+  return "linux";
+}
+
+export function platformRolloutFor(nodePlatform: string): Jarvis2PlatformRollout {
+  return JARVIS2_PLATFORM_MATRIX[jarvis2PlatformFor(nodePlatform)];
+}
+
+export type Jarvis2CapabilityState =
+  | "verified"
+  | "unverified_unknown"
+  | "unsupported"
+  | "blocked_tos"
+  | "not_installed";
+
+export const Jarvis2ModelProviderIdSchema = Schema.Literals([
+  "machine-chatgpt-codex",
+  "openai-api",
+  "openrouter",
+  "anthropic-api",
+  "claude-code-subscription",
+  "local-openai-compatible",
+]);
+export type Jarvis2ModelProviderId = typeof Jarvis2ModelProviderIdSchema.Type;
+
+export const Jarvis2SpeedModeSchema = Schema.Literals(["balanced", "ultra-fast"]);
+export type Jarvis2SpeedMode = typeof Jarvis2SpeedModeSchema.Type;
+
+export const Jarvis2SpeechInputIdSchema = Schema.Literals([
+  "apple-speech",
+  "parakeet-local",
+  "whisper-local",
+  "openai-transcribe",
+]);
+export type Jarvis2SpeechInputId = typeof Jarvis2SpeechInputIdSchema.Type;
+
+export const Jarvis2TextParserIdSchema = Schema.Literals([
+  "instant-deterministic",
+  "fast-local-text",
+  "planner-direct",
+]);
+export type Jarvis2TextParserId = typeof Jarvis2TextParserIdSchema.Type;
+
+export const Jarvis2VoiceOutputIdSchema = Schema.Literals([
+  "macos-avspeech",
+  "local-neural-tts",
+  "elevenlabs-tts",
+  "openai-tts",
+]);
+export type Jarvis2VoiceOutputId = typeof Jarvis2VoiceOutputIdSchema.Type;
+
+export const Jarvis2BypassModeSchema = Schema.Literals(["modular", "openai-live-1.2"]);
+export type Jarvis2BypassMode = typeof Jarvis2BypassModeSchema.Type;
+
+export interface Jarvis2ModelDescriptor {
+  readonly id: Jarvis2ModelProviderId;
+  readonly label: string;
+  readonly billing: "subscription" | "api_key" | "local_free";
+  readonly recipient: string;
+  readonly defaultModel: string;
+  readonly secretSlot: Jarvis2SecretSlot | null;
+  readonly liveVoice: Jarvis2CapabilityState;
+  readonly vision: Jarvis2CapabilityState;
+  readonly toolCalls: Jarvis2CapabilityState;
+  readonly ultraFastMode: Jarvis2CapabilityState;
+  readonly status: Jarvis2CapabilityState;
+  readonly notes: string;
+}
+
+export const JARVIS2_MODEL_CATALOG: Readonly<Record<Jarvis2ModelProviderId, Jarvis2ModelDescriptor>> =
+  {
+    "machine-chatgpt-codex": {
+      id: "machine-chatgpt-codex",
+      label: "Machine-connected ChatGPT / Codex plan",
+      billing: "subscription",
+      recipient: "OpenAI (ChatGPT Plan)",
+      defaultModel: "gpt-6.2-sol",
+      secretSlot: null,
+      liveVoice: "unsupported",
+      vision: "verified",
+      toolCalls: "verified",
+      ultraFastMode: "unverified_unknown",
+      status: "verified",
+      notes:
+        "Uses existing machine subscription without per-token API spend. Skydive's private GPT-6.1 Terra video engine has no third-party API; sustained Codex Ultra Fast throughput on real visual loops is unknown.",
+    },
+    "openai-api": {
+      id: "openai-api",
+      label: "OpenAI API",
+      billing: "api_key",
+      recipient: "OpenAI API",
+      defaultModel: "gpt-6.1-terra",
+      secretSlot: JARVIS2_SECRET_SLOTS.openaiApi,
+      liveVoice: "verified",
+      vision: "verified",
+      toolCalls: "verified",
+      ultraFastMode: "unverified_unknown",
+      status: "verified",
+      notes:
+        "Separate user API key billing. Optional gpt-live-1.2 WebRTC mode delegates tool execution; real Mac visual-loop latency and cost remain unmeasured.",
+    },
+    openrouter: {
+      id: "openrouter",
+      label: "OpenRouter",
+      billing: "api_key",
+      recipient: "OpenRouter",
+      defaultModel: "anthropic/claude-sonnet-5.5",
+      secretSlot: JARVIS2_SECRET_SLOTS.openrouter,
+      liveVoice: "unverified_unknown",
+      vision: "verified",
+      toolCalls: "verified",
+      ultraFastMode: "unverified_unknown",
+      status: "verified",
+      notes:
+        "OpenAI-compatible vision/tool route. Fast-provider routing SLAs, live voice support, and per-model UI coordinate accuracy remain unknown.",
+    },
+    "anthropic-api": {
+      id: "anthropic-api",
+      label: "Anthropic API (direct key)",
+      billing: "api_key",
+      recipient: "Anthropic API",
+      defaultModel: "claude-haiku-5-5",
+      secretSlot: JARVIS2_SECRET_SLOTS.anthropicApi,
+      liveVoice: "unsupported",
+      vision: "verified",
+      toolCalls: "verified",
+      ultraFastMode: "unverified_unknown",
+      status: "verified",
+      notes:
+        "Direct user API key required. No native real-time audio stream; pairs with Slot 1 speech input and Slot 4 output voice.",
+    },
+    "claude-code-subscription": {
+      id: "claude-code-subscription",
+      label: "Claude Code consumer subscription",
+      billing: "subscription",
+      recipient: "Anthropic (Consumer Subscription)",
+      defaultModel: "claude-sonnet-5-5",
+      secretSlot: null,
+      liveVoice: "unsupported",
+      vision: "blocked_tos",
+      toolCalls: "blocked_tos",
+      ultraFastMode: "blocked_tos",
+      status: "blocked_tos",
+      notes:
+        "Blocked by ToS guard: routing third-party desktop screenshot requests through consumer Claude / Claude Code subscription credentials is restricted. Use anthropic-api with a direct API key instead.",
+    },
+    "local-openai-compatible": {
+      id: "local-openai-compatible",
+      label: "Free / local VLM (Ollama or MLX localhost)",
+      billing: "local_free",
+      recipient: "Local Machine",
+      defaultModel: "qwen2.5vl:7b",
+      secretSlot: null,
+      liveVoice: "unsupported",
+      vision: "verified",
+      toolCalls: "unverified_unknown",
+      ultraFastMode: "unverified_unknown",
+      status: "unverified_unknown",
+      notes:
+        "Zero marginal cost on local Apple Silicon. Unfamiliar-UI coordinate accuracy, latency, and RAM contention with local Parakeet/TTS remain unmeasured.",
+    },
+  };
+
+export interface Jarvis2SpeechInputDescriptor {
+  readonly id: Jarvis2SpeechInputId;
+  readonly label: string;
+  readonly billing: "local_free" | "api_key";
+  readonly recipient: string;
+  readonly secretSlot: Jarvis2SecretSlot | null;
+  readonly requiresLocalWeights: boolean;
+  readonly macosBuiltIn: boolean;
+  readonly status: Jarvis2CapabilityState;
+  readonly notes: string;
+}
+
+export const JARVIS2_SPEECH_INPUT_CATALOG: Readonly<
+  Record<Jarvis2SpeechInputId, Jarvis2SpeechInputDescriptor>
+> = {
+  "apple-speech": {
+    id: "apple-speech",
+    label: "Apple On-Device Speech (macOS)",
+    billing: "local_free",
+    recipient: "Local Machine",
+    secretSlot: null,
+    requiresLocalWeights: false,
+    macosBuiltIn: true,
+    status: "verified",
+    notes: "Built-in macOS on-device speech recognition; free and zero downloads.",
+  },
+  "parakeet-local": {
+    id: "parakeet-local",
+    label: "NVIDIA Parakeet TDT 0.6B v3 (local)",
+    billing: "local_free",
+    recipient: "Local Machine",
+    secretSlot: null,
+    requiresLocalWeights: true,
+    macosBuiltIn: false,
+    status: "not_installed",
+    notes:
+      "Replaceable local ASR slot. Uses pre-installed local weights only; no automatic downloads during local build.",
+  },
+  "whisper-local": {
+    id: "whisper-local",
+    label: "Local Whisper / MLX",
+    billing: "local_free",
+    recipient: "Local Machine",
+    secretSlot: null,
+    requiresLocalWeights: true,
+    macosBuiltIn: false,
+    status: "unverified_unknown",
+    notes:
+      "Replaceable local ASR contract. Streaming latency vs. Parakeet in Jarvis 2 is unmeasured and weights are not downloaded automatically.",
+  },
+  "openai-transcribe": {
+    id: "openai-transcribe",
+    label: "OpenAI gpt-live-transcribe (API key)",
+    billing: "api_key",
+    recipient: "OpenAI API (Audio)",
+    secretSlot: JARVIS2_SECRET_SLOTS.openaiTranscribe,
+    requiresLocalWeights: false,
+    macosBuiltIn: false,
+    status: "verified",
+    notes: "Cloud streaming STT billed on user OpenAI API key ($0.017/min); never silent fallback.",
+  },
+};
+
+export interface Jarvis2TextParserDescriptor {
+  readonly id: Jarvis2TextParserId;
+  readonly label: string;
+  readonly latencyClass: "zero_ms" | "fast_local" | "planner_bound";
+  readonly status: Jarvis2CapabilityState;
+  readonly notes: string;
+}
+
+export const JARVIS2_TEXT_PARSER_CATALOG: Readonly<
+  Record<Jarvis2TextParserId, Jarvis2TextParserDescriptor>
+> = {
+  "instant-deterministic": {
+    id: "instant-deterministic",
+    label: "0 ms Instant Mac Commands + Planner Handoff",
+    latencyClass: "zero_ms",
+    status: "verified",
+    notes: "Handles stop words and app launches locally in 0 ms before invoking the vision planner.",
+  },
+  "fast-local-text": {
+    id: "fast-local-text",
+    label: "Replaceable Fast Text / Intent Parser",
+    latencyClass: "fast_local",
+    status: "unverified_unknown",
+    notes:
+      "Optional Slot 2 lightweight text-normalization and intent-routing stage before Slot 3 planner.",
+  },
+  "planner-direct": {
+    id: "planner-direct",
+    label: "Direct to Planner Model",
+    latencyClass: "planner_bound",
+    status: "verified",
+    notes: "Passes transcript directly from Slot 1 voice parser to Slot 3 planner (stop words still guarded).",
+  },
+};
+
+export interface Jarvis2VoiceOutputDescriptor {
+  readonly id: Jarvis2VoiceOutputId;
+  readonly label: string;
+  readonly billing: "local_free" | "api_key";
+  readonly recipient: string;
+  readonly secretSlot: Jarvis2SecretSlot | null;
+  readonly requiresLocalWeights: boolean;
+  readonly status: Jarvis2CapabilityState;
+  readonly notes: string;
+}
+
+export const JARVIS2_VOICE_OUTPUT_CATALOG: Readonly<
+  Record<Jarvis2VoiceOutputId, Jarvis2VoiceOutputDescriptor>
+> = {
+  "macos-avspeech": {
+    id: "macos-avspeech",
+    label: "macOS Built-In Voice (AVSpeechSynthesizer)",
+    billing: "local_free",
+    recipient: "Local Machine",
+    secretSlot: null,
+    requiresLocalWeights: false,
+    status: "verified",
+    notes: "Reversible default on Mac: zero downloads, zero spend, immediate cancellation.",
+  },
+  "local-neural-tts": {
+    id: "local-neural-tts",
+    label: "Local Neural TTS (Kokoro / Piper contract)",
+    billing: "local_free",
+    recipient: "Local Machine",
+    secretSlot: null,
+    requiresLocalWeights: true,
+    status: "unverified_unknown",
+    notes: "Replaceable local neural voice contract; RAM footprint and streaming latency unmeasured; no automatic download.",
+  },
+  "elevenlabs-tts": {
+    id: "elevenlabs-tts",
+    label: "ElevenLabs Streaming Voice (API key)",
+    billing: "api_key",
+    recipient: "ElevenLabs API",
+    secretSlot: JARVIS2_SECRET_SLOTS.elevenlabsTts,
+    requiresLocalWeights: false,
+    status: "verified",
+    notes: "Cloud voice output using isolated jarvis2-elevenlabs-tts secret slot; never silent fallback.",
+  },
+  "openai-tts": {
+    id: "openai-tts",
+    label: "OpenAI TTS / GPT-Live Voices (API key)",
+    billing: "api_key",
+    recipient: "OpenAI API (TTS)",
+    secretSlot: JARVIS2_SECRET_SLOTS.openaiTts,
+    requiresLocalWeights: false,
+    status: "verified",
+    notes: "Cloud voice output using isolated jarvis2-openai-tts secret slot; never silent fallback.",
+  },
+};
+
+export const Jarvis2ConsentSchema = Schema.Struct({
+  version: Schema.Number,
+  recipients: Schema.Array(Schema.String),
+  agreedAtMs: Schema.Number,
+});
+export type Jarvis2Consent = typeof Jarvis2ConsentSchema.Type;
+
+export const Jarvis2ConfigSchema = Schema.Struct({
+  version: Schema.Number,
+  modelProvider: Jarvis2ModelProviderIdSchema,
+  modelName: Schema.String,
+  baseUrl: Schema.NullOr(Schema.String),
+  speedMode: Jarvis2SpeedModeSchema,
+  speechInput: Jarvis2SpeechInputIdSchema,
+  speechModelPath: Schema.NullOr(Schema.String),
+  textParser: Jarvis2TextParserIdSchema,
+  voiceOutput: Jarvis2VoiceOutputIdSchema,
+  voiceName: Schema.NullOr(Schema.String),
+  voiceModelPath: Schema.NullOr(Schema.String),
+  bypassMode: Jarvis2BypassModeSchema,
+  speakReplies: Schema.Boolean,
+  halfDuplexEchoSafe: Schema.Boolean,
+  allowPaidFallback: Schema.Literal(false),
+  consent: Schema.NullOr(Jarvis2ConsentSchema),
+});
+export type Jarvis2Config = typeof Jarvis2ConfigSchema.Type;
+
+export const Jarvis2ConfigPatchSchema = Schema.Struct({
+  modelProvider: Schema.optional(Jarvis2ModelProviderIdSchema),
+  modelName: Schema.optional(Schema.String),
+  baseUrl: Schema.optional(Schema.NullOr(Schema.String)),
+  speedMode: Schema.optional(Jarvis2SpeedModeSchema),
+  speechInput: Schema.optional(Jarvis2SpeechInputIdSchema),
+  speechModelPath: Schema.optional(Schema.NullOr(Schema.String)),
+  textParser: Schema.optional(Jarvis2TextParserIdSchema),
+  voiceOutput: Schema.optional(Jarvis2VoiceOutputIdSchema),
+  voiceName: Schema.optional(Schema.NullOr(Schema.String)),
+  voiceModelPath: Schema.optional(Schema.NullOr(Schema.String)),
+  bypassMode: Schema.optional(Jarvis2BypassModeSchema),
+  speakReplies: Schema.optional(Schema.Boolean),
+  halfDuplexEchoSafe: Schema.optional(Schema.Boolean),
+  agreeRecipients: Schema.optional(Schema.Boolean),
+});
+export type Jarvis2ConfigPatch = typeof Jarvis2ConfigPatchSchema.Type;
+
+export const JARVIS2_DEFAULT_CONFIG: Jarvis2Config = {
+  version: 1,
+  modelProvider: "machine-chatgpt-codex",
+  modelName: JARVIS2_MODEL_CATALOG["machine-chatgpt-codex"].defaultModel,
+  baseUrl: null,
+  speedMode: "balanced",
+  speechInput: "apple-speech",
+  speechModelPath: null,
+  textParser: "instant-deterministic",
+  voiceOutput: "macos-avspeech",
+  voiceName: null,
+  voiceModelPath: null,
+  bypassMode: "modular",
+  speakReplies: true,
+  halfDuplexEchoSafe: true,
+  allowPaidFallback: false,
+  consent: null,
+};
+
+export function jarvis2RecipientsOf(
+  config: Pick<
+    Jarvis2Config,
+    "modelProvider" | "speechInput" | "voiceOutput" | "speakReplies" | "bypassMode"
+  >,
+): readonly string[] {
+  const seen = new Set<string>();
+  const add = (recipient: string) => {
+    if (recipient !== "Local Machine") seen.add(recipient);
+  };
+  add(JARVIS2_MODEL_CATALOG[config.modelProvider].recipient);
+  add(JARVIS2_SPEECH_INPUT_CATALOG[config.speechInput].recipient);
+  if (config.speakReplies) {
+    add(JARVIS2_VOICE_OUTPUT_CATALOG[config.voiceOutput].recipient);
+  }
+  if (config.bypassMode === "openai-live-1.2") {
+    add("OpenAI API (GPT-Live 1.2)");
+  }
+  return [...seen].sort();
+}
+
+export function jarvis2ConsentValid(config: Jarvis2Config): boolean {
+  const needed = jarvis2RecipientsOf(config);
+  if (needed.length === 0) return true;
+  if (config.consent === null || config.consent.version !== JARVIS2_CONSENT_VERSION) {
+    return false;
+  }
+  const agreed = new Set(config.consent.recipients);
+  return needed.every((recipient) => agreed.has(recipient));
+}
+
+export type Jarvis2PatchResult =
+  | { readonly ok: true; readonly config: Jarvis2Config; readonly warnings: readonly string[] }
+  | { readonly ok: false; readonly code: "blocked_tos" | "invalid_base_url" | "invalid_bypass"; readonly message: string };
+
+const LOCALHOST_PREFIXES = ["http://127.0.0.1", "http://localhost", "http://[::1]"] as const;
+
+function isAllowedLocalBaseUrl(url: string): boolean {
+  const trimmed = url.trim().toLowerCase();
+  if (trimmed.includes("@")) return false;
+  return LOCALHOST_PREFIXES.some(
+    (prefix) => trimmed === prefix || trimmed.startsWith(`${prefix}:`) || trimmed.startsWith(`${prefix}/`),
+  );
+}
+
+export function applyJarvis2ConfigPatch(
+  current: Jarvis2Config,
+  patch: Jarvis2ConfigPatch,
+  nowMs: number,
+): Jarvis2PatchResult {
+  const nextProvider = patch.modelProvider ?? current.modelProvider;
+  if (nextProvider === "claude-code-subscription") {
+    return {
+      ok: false,
+      code: "blocked_tos",
+      message: JARVIS2_MODEL_CATALOG["claude-code-subscription"].notes,
+    };
+  }
+
+  const nextBypass = patch.bypassMode ?? current.bypassMode;
+  if (nextBypass === "openai-live-1.2" && nextProvider !== "openai-api") {
+    return {
+      ok: false,
+      code: "invalid_bypass",
+      message: "gpt-live-1.2 speech-to-speech bypass requires openai-api (separate API key).",
+    };
+  }
+
+  const nextBaseUrl = patch.baseUrl !== undefined ? patch.baseUrl : current.baseUrl;
+  if (nextProvider === "local-openai-compatible" && nextBaseUrl !== null && !isAllowedLocalBaseUrl(nextBaseUrl)) {
+    return {
+      ok: false,
+      code: "invalid_base_url",
+      message: "local-openai-compatible baseUrl must point to localhost / 127.0.0.1 / [::1] without embedded credentials.",
+    };
+  }
+
+  const providerChanged = nextProvider !== current.modelProvider;
+  const nextModelName =
+    patch.modelName !== undefined
+      ? patch.modelName.trim() || JARVIS2_MODEL_CATALOG[nextProvider].defaultModel
+      : providerChanged
+        ? JARVIS2_MODEL_CATALOG[nextProvider].defaultModel
+        : current.modelName;
+
+  const candidate: Jarvis2Config = {
+    version: current.version + 1,
+    modelProvider: nextProvider,
+    modelName: nextModelName,
+    baseUrl: nextBaseUrl,
+    speedMode: patch.speedMode ?? current.speedMode,
+    speechInput: patch.speechInput ?? current.speechInput,
+    speechModelPath:
+      patch.speechModelPath !== undefined ? patch.speechModelPath : current.speechModelPath,
+    textParser: patch.textParser ?? current.textParser,
+    voiceOutput: patch.voiceOutput ?? current.voiceOutput,
+    voiceName: patch.voiceName !== undefined ? patch.voiceName : current.voiceName,
+    voiceModelPath:
+      patch.voiceModelPath !== undefined ? patch.voiceModelPath : current.voiceModelPath,
+    bypassMode: nextBypass,
+    speakReplies: patch.speakReplies ?? current.speakReplies,
+    halfDuplexEchoSafe: patch.halfDuplexEchoSafe ?? current.halfDuplexEchoSafe,
+    allowPaidFallback: false,
+    consent: current.consent,
+  };
+
+  const prevRecipients = jarvis2RecipientsOf(current).join("|");
+  const nextRecipients = jarvis2RecipientsOf(candidate);
+  const recipientsChanged = prevRecipients !== nextRecipients.join("|");
+
+  const finalConsent: Jarvis2Consent | null = patch.agreeRecipients
+    ? {
+        version: JARVIS2_CONSENT_VERSION,
+        recipients: [...nextRecipients],
+        agreedAtMs: nowMs,
+      }
+    : recipientsChanged
+      ? null
+      : current.consent;
+
+  const warnings: string[] = [];
+  if (candidate.speedMode === "ultra-fast") {
+    const cap = JARVIS2_MODEL_CATALOG[candidate.modelProvider].ultraFastMode;
+    if (cap === "unverified_unknown") {
+      warnings.push(
+        `Ultra-fast capability for ${candidate.modelProvider} is unverified_unknown; Skydive's private GPT-6.1 Terra video engine has no third-party API.`,
+      );
+    }
+  }
+  if (candidate.speechInput === "parakeet-local" && candidate.speechModelPath === null) {
+    warnings.push(
+      "Parakeet local weights path is not set; local build does not download model weights automatically.",
+    );
+  }
+  if (candidate.voiceOutput === "local-neural-tts" && candidate.voiceModelPath === null) {
+    warnings.push(
+      "Local neural TTS weights path is not set; local build does not download TTS weights automatically.",
+    );
+  }
+
+  return {
+    ok: true,
+    config: { ...candidate, consent: finalConsent },
+    warnings,
+  };
+}

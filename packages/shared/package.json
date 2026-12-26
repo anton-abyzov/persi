@@ -1011,6 +1011,14 @@
     "./shareBundlePath": {
       "types": "./src/shareBundlePath.ts",
       "import": "./src/shareBundlePath.ts"
+    },
+    "./jarvis2/protocol": {
+      "types": "./src/jarvis2/protocol.ts",
+      "import": "./src/jarvis2/protocol.ts"
+    },
+    "./jarvis2/safetyAndCommands": {
+      "types": "./src/jarvis2/safetyAndCommands.ts",
+      "import": "./src/jarvis2/safetyAndCommands.ts"
     }
   },
   "scripts": {

@@ -12,6 +12,7 @@ import {
   LIVE_AGENT_ROUTE_PREFIX,
   LIVE_AGENT_ROUTES,
 } from "@specweave-studio/shared/liveAgent/protocol";
+import { JARVIS2_ROUTE_PREFIX } from "@specweave-studio/shared/jarvis2/protocol";
 import { LIVE_SELECTION_PATH } from "@specweave-studio/shared/liveSelection";
 import { decodeOtlpTraceRecords } from "@specweave-studio/shared/observability";
 import * as Data from "effect/Data";
@@ -369,6 +370,7 @@ const isMcpRequest = routeMatcher([
   LIVE_SELECTION_PATH,
   ...Object.values(LIVE_AGENT_ROUTES),
   `${LIVE_AGENT_ROUTE_PREFIX}/*`,
+  `${JARVIS2_ROUTE_PREFIX}/*`,
 ]);
 const isContainedView = routeMatcher([
   "/s",
