@@ -833,7 +833,7 @@
       "name": "What threads show",
       "benefit": "Choose how much of the agent's work you see: Results only, Folded steps or Everything.",
       "area": "projects-and-threads",
-      "where": "Thread header > Agent replies button > Conversation shows; Cmd/Ctrl+Alt+O; Settings > App > Appearance > What threads show. On the phone: a chat's menu > Show; Settings > Conversations > Show",
+      "where": "Thread header > Agent replies > Conversation shows, Cmd/Ctrl+Alt+O, or Settings > App > Appearance > What threads show. On the phone, choose Show in the chat menu or under Conversations in Settings.",
       "platforms": ["mac", "windows", "linux", "web", "ios", "android"],
       "guide": "activity-log"
     },
@@ -1218,7 +1218,7 @@
       "name": "Access modes",
       "benefit": "Choose how much an agent may do alone: Supervised, Auto-accept edits, Auto or Full access.",
       "area": "messages-questions-and-approvals",
-      "where": "Access chip in the message box; Cmd/Ctrl+Shift+A; Settings > Projects > Threads > Permissions. On the phone: options beside the model in a chat > Access; Settings > Defaults",
+      "where": "Access chip in the message box, Cmd/Ctrl+Shift+A, or Settings > Projects > Threads > Permissions. On the phone, choose Access beside the model. For new threads, open Settings and choose Defaults > New threads.",
       "platforms": ["mac", "windows", "linux", "web", "ios", "android"],
       "lead": true,
       "guide": "permission-modes"
@@ -2253,7 +2253,7 @@
       "name": "Choose the voice that answers",
       "benefit": "Use a free voice on your computer or your own ElevenLabs voice for spoken replies.",
       "area": "personal-assistant-and-voice",
-      "where": "Project message box > Voice menu > Voice settings > Voice service; on phones, Settings > Voice > Reply voice",
+      "where": "Project message box > Voice menu > Voice settings > Voice service. On the phone, open Settings and find Voice > ElevenLabs voice for replies > Reply voice.",
       "platforms": ["mac", "linux", "ios", "android"]
     },
     {
@@ -3270,7 +3270,7 @@
       "name": "Your phones",
       "benefit": "See which phones are signed in to your Persi account, and remove a lost one so it signs out.",
       "area": "phone-and-watch",
-      "where": "Settings > Machines > Your phone > Remove; phone app Settings > Your phones",
+      "where": "Settings > Machines > Your phone > Remove. On the phone, open Settings and find Your phones.",
       "platforms": ["mac", "windows", "linux", "web", "ios", "android"],
       "guide": "remote-access"
     },
@@ -3389,7 +3389,7 @@
       "name": "Persi's voice and spend",
       "benefit": "Choose Persi's live voice, use your ElevenLabs key for replies or transcription, and see this month's GPT-Live spend.",
       "area": "phone-and-watch",
-      "where": "Phone app Settings > Voice",
+      "where": "Open Settings on the phone and find Voice.",
       "platforms": ["ios", "android"]
     },
     {
@@ -3405,7 +3405,7 @@
       "name": "Talk while locked",
       "benefit": "Talk to Persi through Siri or Apple Watch without unlocking your iPhone.",
       "area": "phone-and-watch",
-      "where": "Desktop app: Settings > Persi > Persi > Voice > Talk while your iPhone is locked; then iPhone app: Settings > Voice > Talk while locked",
+      "where": "On the desktop, open Settings > Persi > Persi > Voice > Talk while your iPhone is locked. Then open Settings in the iPhone app and turn on Talk while locked under Voice.",
       "platforms": ["mac", "ios", "watch"],
       "lead": true,
       "status": "off"
@@ -3465,7 +3465,7 @@
       "name": "Coordinator beside threads on wide screens",
       "benefit": "On an unfolded or turned phone, or an Android tablet, keep the project list or coordinator next to the thread.",
       "area": "phone-and-watch",
-      "where": "Automatic from 760 points wide; phone app Settings > Appearance > Coordinator beside threads",
+      "where": "Automatic from 760 points wide. In the phone app, open Settings and find Coordinator beside threads under Appearance.",
       "platforms": ["ios", "android"]
     },
     {
@@ -3838,7 +3838,7 @@
       "name": "Team rules",
       "benefit": "A company can limit permissions, providers, models and machine links with one file. Persi applies it and shows who set it.",
       "area": "your-machines-and-remote-access",
-      "where": "Settings > Projects > Threads > Team rules (shown when a rules file is set); Terminal: persi rules show, persi rules explain. On the phone: Settings > Team rules",
+      "where": "Settings > Projects > Threads > Team rules when a rules file is set. In Terminal, run persi rules show or persi rules explain. On the phone, open Settings and find Team rules.",
       "platforms": ["mac", "windows", "linux", "web", "ios", "android"],
       "lead": true,
       "guide": "team-rules"
@@ -4187,7 +4187,7 @@
       "name": "Settings search",
       "benefit": "Finds a setting by typing a few words instead of opening every page.",
       "area": "look-shortcuts-and-alerts",
-      "where": "Account menu > Settings > Search (Cmd/Ctrl+, opens Settings in the desktop app)",
+      "where": "Open Settings from the account menu and type in the search field. Cmd/Ctrl+, opens Settings in the desktop app.",
       "platforms": ["mac", "windows", "linux", "web"],
       "guide": "using-the-app"
     },
@@ -4250,7 +4250,7 @@
       "name": "Light, dark or system",
       "benefit": "Follows your computer's light or dark mode, or keeps the one you pick.",
       "area": "look-shortcuts-and-alerts",
-      "where": "Settings > App > Appearance > Color scheme, or Cmd/Ctrl+Alt+Shift+A; phone app: Settings > Appearance",
+      "where": "Settings > App > Appearance > Color scheme, or Cmd/Ctrl+Alt+Shift+A. On the phone, open Settings and find Appearance.",
       "platforms": ["mac", "windows", "linux", "web", "ios", "android"],
       "guide": "appearance"
     },
