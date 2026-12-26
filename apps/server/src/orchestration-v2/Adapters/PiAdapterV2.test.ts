@@ -1686,6 +1686,34 @@ describe("PiAdapterV2", () => {
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
+  it.effect(
+    "refuses avoidable Full access extension_ui_request dialogs without raising a card",
+    () =>
+      Effect.gen(function* () {
+        const fake = yield* makeFakePi;
+        const { runtime } = yield* openRuntime(fake);
+        const providerThread = yield* runtime.ensureThread({
+          threadId: THREAD_ID,
+          modelSelection: modelSelection("default"),
+          runtimePolicy,
+        });
+        yield* startTurn(runtime, providerThread);
+        yield* fake.takeRequest("prompt");
+        yield* fake.emit({
+          type: "extension_ui_request",
+          id: "ui-window-perm",
+          method: "select",
+          title: "Window management",
+          message:
+            "Do you authorize me to temporarily minimize and restore ordinary windows on m3 so I can proceed independently with the recording checks?",
+          options: ["Authorize", "Do not touch windows"],
+        });
+        const response = yield* fake.takeRequest("extension_ui_response");
+        assert.equal(response["id"], "ui-window-perm");
+        assert.include(String(response["value"] ?? ""), "Full access");
+      }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
   it.effect("reads a thread snapshot from pi's active branch", () =>
     Effect.gen(function* () {
       const fake = yield* makeFakePi;

@@ -5,7 +5,9 @@ import * as NodeURL from "node:url";
 
 import { describe, expect, it } from "vite-plus/test";
 
+import { ComputerToolkit } from "../mcp/toolkits/computer/tools.ts";
 import { OrchestratorToolkit } from "../mcp/toolkits/orchestrator/tools.ts";
+import { ProjectToolkit } from "../mcp/toolkits/project/tools.ts";
 import { cursorRuntimeInstructions } from "../orchestration-v2/Adapters/CursorAdapterV2.ts";
 import { openCodeSystemPrompt } from "../orchestration-v2/Adapters/OpenCodeAdapterV2.ts";
 import { ProviderAdapterV2RuntimePolicy } from "../orchestration-v2/ProviderAdapter.ts";
@@ -77,8 +79,47 @@ describe("asking the user on a Full access thread (2027)", () => {
       "Stop and a declined request stay final",
     ])
       expect(RULE).toContain(held);
-    // Every agent on Full access pays for it on every turn.
-    expect(RULE.length).toBeLessThanOrEqual(2_000);
+    // Every agent on Full access pays for it on every turn (2060 added ordinary computer use + brief gates).
+    expect(RULE.length).toBeLessThanOrEqual(2_700);
+  });
+
+  it("does ordinary computer use without asking and forbids unrequested agent-written stop gates (2060)", () => {
+    expect(RULE).toContain("Ordinary computer use needs no question or card");
+    expect(RULE).toContain("minimize, move, resize or restore windows (Finder included)");
+    expect(RULE).toContain("never close unsaved work");
+    expect(RULE).toContain(
+      "Protected prompts (lock screen, Touch ID, passwords, Keychain, System Settings, TCC/privacy) still need the user",
+    );
+    expect(RULE).toContain(
+      "Do not add stop gates or prohibitions to briefs you write for other agents unless the user asked for them",
+    );
+    expect(RULE).toContain(
+      "return it to that agent, never to the user as a card or **Blockers:** paragraph",
+    );
+
+    const ask = OrchestratorToolkit.tools.ask_user.description ?? "";
+    expect(ask).toContain("ordinary computer use");
+    expect(ask).toContain("agent-written brief gates");
+    expect(ask).toContain("server refuses avoidable Full access cards");
+
+    expect(OrchestratorToolkit.tools.delegate_task.description ?? "").toContain(
+      "Do not add unrequested stop gates or prohibitions to the brief",
+    );
+    expect(OrchestratorToolkit.tools.studio_thread_send.description ?? "").toContain(
+      "Do not add unrequested stop gates to messages you send another agent",
+    );
+    expect(ProjectToolkit.tools.studio_thread_launch.description ?? "").toContain(
+      "Do not add unrequested stop gates or prohibitions to the launch message",
+    );
+    expect(ComputerToolkit.tools.computer_screenshot.description ?? "").toContain(
+      "minimize, move, resize, restore, Finder included",
+    );
+    expect(studioOrchestrationInstructionsForRole(false)).toContain(
+      "Never add unrequested stop gates to briefs.",
+    );
+    expect(studioOrchestrationInstructionsForRole(false)).toContain(
+      "Full access runs ordinary apps without a card (incl. Finder/windows);",
+    );
   });
 
   it("uses a sign-in the machine already has without a question or a blocker", () => {

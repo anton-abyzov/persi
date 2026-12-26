@@ -36,6 +36,7 @@ import {
 import { MODEL_FAMILY_LABELS } from "@specweave-studio/shared/fallbackOptions";
 import { isPersonalAssistantProject } from "@specweave-studio/shared/personalAssistant";
 import { repeatedOptionValue } from "@specweave-studio/shared/questionRecommendation";
+import { fullAccessAskRefusal } from "./fullAccessAskGuard.ts";
 import { type IncrementReviewPolicy, sameReviewModel } from "@specweave-studio/shared/reviewPolicy";
 import { orchestratorFeatures } from "./orchestratorFeatures.ts";
 import {
@@ -3856,6 +3857,14 @@ const make = Effect.gen(function* () {
               `Question ${index + 1} has two options labelled "${repeated.value}" (options ${repeated.first + 1} and ${repeated.second + 1}). Give every option its own label, then ask again.`,
             );
           }
+        }
+        const refusal = fullAccessAskRefusal({
+          runtimeMode: parent.thread.runtimeMode,
+          interactionMode: parent.thread.interactionMode,
+          questions: input.questions,
+        });
+        if (refusal !== null) {
+          return yield* failure("invalid_request", refusal.message);
         }
         yield* threadManagement
           .dispatch({

@@ -71,6 +71,7 @@ import {
   modelSelectionsEqual,
 } from "@specweave-studio/shared/model";
 import { readEnvPath, resolveSpawnCommand } from "@specweave-studio/shared/shell";
+import { fullAccessAskRefusal } from "../../mcp/fullAccessAskGuard.ts";
 import type {
   ChatAttachment,
   OrchestrationV2AppThread,
@@ -6515,6 +6516,26 @@ export function makeCodexAdapterV2(adapterOptions: CodexAdapterV2Options): Provi
                 `No active Codex turn context for user input request turn ${payload.turnId}.`,
                 payload,
               );
+            }
+
+            const refusal = fullAccessAskRefusal({
+              runtimeMode: context.input.runtimePolicy.runtimeMode,
+              interactionMode: context.input.runtimePolicy.interactionMode,
+              questions: payload.questions.map((question) => ({
+                header: question.header,
+                question: question.question,
+                options: question.options ?? [],
+              })),
+            });
+            if (refusal !== null) {
+              return {
+                answers: Object.fromEntries(
+                  payload.questions.map((question) => [
+                    question.id,
+                    { answers: [refusal.message] },
+                  ]),
+                ),
+              } satisfies CodexSchema.ToolRequestUserInputResponse;
             }
 
             const artifacts = yield* buildUserInputRequestArtifacts({

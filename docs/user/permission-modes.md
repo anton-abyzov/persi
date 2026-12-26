@@ -18,14 +18,21 @@ and modes you choose in a draft keep their permissions.
 Approve or reject requests in the conversation to let the agent continue. Permission modes do
 not prevent the agent from asking questions about the task.
 
-On **Full access**, agents are told to take the recommended option, say what they chose and keep
-going. They still ask before public posts, new spend, data migrations, sign-in or payment changes,
-discarding unique work and deleting cloud resources, and for steps only you can do. A sign-in
-already saved on the machine needs no question when the agent uses it in its own app for the task
-you gave. Git work for that task (commits, branches, pushes, pull requests and a repository's own
-Git settings) needs no question either: when an instruction file such as `AGENTS.md` says to ask
-before Git operations, or never to commit or push without approval, giving the task counts as that
-approval. An outright ban, such as "never push to main", and any limit you set for the task still
+On **Full access**, agents take the recommended option, say what they chose and keep going, and
+Persi refuses avoidable question cards (such as ordinary window management, routine process-step
+approvals, agent-written brief gates and verified duplicate cleanup) at the card boundary. Agents
+still ask before public posts, new spend, data migrations, sign-in or payment changes, discarding
+unique or unsaved work, deleting cloud resources, another person's device, protected system prompts
+(lock screen, Touch ID, passwords, Keychain, System Settings, macOS privacy permissions), and any
+limit you set. A sign-in already saved on the machine needs no question when the agent uses it in
+its own app for the task you gave. Ordinary computer use (minimizing, moving, resizing and restoring
+windows including Finder, switching apps, opening files and players, then restoring windows without
+closing unsaved work) needs no question either. Git work for that task (commits, branches, pushes,
+pull requests and a repository's own Git settings) needs no question: when an instruction file such
+as `AGENTS.md` says to ask before Git operations, or never to commit or push without approval,
+giving the task counts as that approval. Agents also do not add unrequested stop gates to briefs
+they write for other agents, and never escalate an agent-written gate on an ordinary reversible step
+to you. An outright ban, such as "never push to main", and any limit you set for the task still
 hold. Input the work can finish without, such as rotating a password, is listed in the final report
 as a recommended follow-up. The other modes, and plan mode, ask as before.
 

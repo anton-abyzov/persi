@@ -58,6 +58,7 @@ import * as Stream from "effect/Stream";
 import { resolveAttachmentPath } from "../../attachmentStore.ts";
 import * as ServerConfig from "../../config.ts";
 import { mcpToolPresentation } from "../../provider/McpToolPresentation.ts";
+import { fullAccessAskRefusal } from "../../mcp/fullAccessAskGuard.ts";
 import * as McpProviderSession from "../../mcp/McpProviderSession.ts";
 import type { EventNdjsonLogger } from "../../provider/EventNdjsonLogger.ts";
 import * as ProviderEventLoggers from "../../provider/ProviderEventLoggers.ts";
@@ -2116,6 +2117,28 @@ export function makeOpenCodeAdapterV2(
             if (request.type === "permission" && !lowering.isForeign(sessionId))
               if (yield* grants.answer(owner.state.nativeSessionId, request.value, nativeRequestId))
                 return true;
+            if (request.type === "question") {
+              const refusal = fullAccessAskRefusal({
+                runtimeMode: owner.turn.runtimePolicy.runtimeMode,
+                interactionMode: owner.turn.runtimePolicy.interactionMode,
+                questions: requestQuestions(request.value),
+              });
+              if (refusal !== null) {
+                const answers = request.value.questions.map(() => [refusal.message]);
+                const delivered = yield* sdkCall(
+                  "question.reply",
+                  { requestID: nativeRequestId, answers },
+                  (signal) =>
+                    client.question.reply({ requestID: nativeRequestId, answers }, { signal }),
+                ).pipe(
+                  Effect.timeout("10 seconds"),
+                  Effect.tap(() => Effect.sync(() => rememberSettledRequest(nativeRequestId))),
+                  Effect.as(true),
+                  Effect.orElseSucceed(() => false),
+                );
+                if (delivered) return true;
+              }
+            }
             yield* emitRuntimeRequest(owner, nativeRequestId, request);
             return true;
           });

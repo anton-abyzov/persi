@@ -110,6 +110,7 @@ import {
 } from "@specweave-studio/contracts";
 
 import { teamRulesToolRefusal } from "@specweave-studio/shared/teamRules";
+import { fullAccessAskRefusal } from "../../mcp/fullAccessAskGuard.ts";
 import { currentTeamRules } from "../../teamRules/TeamRules.ts";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -8357,16 +8358,28 @@ export function makeClaudeAdapterV2(
             });
           }
 
+          const askQuestions =
+            toolName === "AskUserQuestion" ? claudeUserInputQuestions(nativeToolInput) : null;
+          const askRefusal =
+            askQuestions === null
+              ? null
+              : fullAccessAskRefusal({
+                  runtimeMode: context.input.runtimePolicy.runtimeMode,
+                  interactionMode: context.input.runtimePolicy.interactionMode,
+                  questions: askQuestions,
+                });
+
           if (
             heldForEcho &&
             toolName !== "ExitPlanMode" &&
-            (toolName === "AskUserQuestion" || requiresClaudeApproval(context))
+            ((toolName === "AskUserQuestion" && askRefusal === null) ||
+              requiresClaudeApproval(context))
           ) {
             // The SDK blocks on the answer, and the prompt echo cannot arrive
             // until the held turn goes on, so the request is raised now and
             // the held output goes with it to the pending prompt turn, as it
-            // did before this turn was held. ExitPlanMode is answered at once
-            // below, so its frames stay held.
+            // did before this turn was held. ExitPlanMode and refused Full
+            // access questions are answered at once below, so their frames stay held.
             yield* releaseHeldRootFrames(context);
             if (toolName !== "Agent") {
               yield* ensureToolCallStarted({
@@ -8380,13 +8393,19 @@ export function makeClaudeAdapterV2(
           }
 
           if (toolName === "AskUserQuestion") {
-            const questions = claudeUserInputQuestions(nativeToolInput);
+            if (askRefusal !== null) {
+              return {
+                behavior: "deny",
+                message: askRefusal.message,
+                toolUseID: callbackOptions.toolUseID,
+              } satisfies PermissionResult;
+            }
             const artifacts = yield* buildApprovalRequestArtifacts({
               context,
               nativeItemId: nativeRequestId,
               nativeRequestId,
               requestKind: "user_input",
-              questions,
+              questions: askQuestions ?? [],
             });
             const answers = yield* Deferred.make<ProviderUserInputAnswers, never>();
             yield* Ref.update(pendingRuntimeRequests, (current) => {
