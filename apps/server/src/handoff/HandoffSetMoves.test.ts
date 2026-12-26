@@ -36,7 +36,6 @@ import {
   materializeSet,
   type PreparedMember,
   readSourceSet,
-  SET_REMOVED_HERE,
   SET_LIMITS,
   startedSetFolder,
 } from "./HandoffSetMoves.ts";
@@ -284,6 +283,7 @@ describe("a thread in a worktree set", () => {
       const rig = yield* makeRig(temporary);
       const [a, b] = rig.machines as [RigMachine, RigMachine];
       const { folder } = withSet(rig, t1);
+      rig.addThread(a, t2);
       const manifest = worktreeSetManifestPath(folder, NodePath);
       if (nested) {
         const list = JSON.parse(NodeFS.readFileSync(manifest, "utf8"));
@@ -292,7 +292,7 @@ describe("a thread in a worktree set", () => {
           JSON.stringify({ ...list, members: list.members.toReversed() }),
         );
       }
-      yield* a.moves.preflight({ destinationEnvironmentId: b.environmentId, threadIds: [t1] });
+      yield* a.moves.preflight({ destinationEnvironmentId: b.environmentId, threadIds: [t1, t2] });
       const record = a.document.threads[t1]!;
       expect(record.checkpoint).toMatchObject({ worktreeSet: true });
       const { worktreeSet: _, ...unmarked } = record.checkpoint!;
@@ -300,6 +300,7 @@ describe("a thread in a worktree set", () => {
         ...a.document,
         threads: {
           ...a.document.threads,
+          [t2]: { ...a.document.threads[t2]!, replicas: [] },
           [t1]: { ...record, replicas: [], checkpoint: marked ? record.checkpoint : unmarked },
         },
       };
@@ -309,10 +310,8 @@ describe("a thread in a worktree set", () => {
 
       yield* a.moves.replicate;
 
-      expect(replicated(rig, b)).toEqual([]);
-      expect(a.document.threads[t1]!.replicas).toMatchObject([
-        { state: "failed", detail: SET_REMOVED_HERE },
-      ]);
+      // The thread in one repository was copied; of the set, not one repository.
+      expect(replicated(rig, b).map((frame) => frame.sourceThreadId)).toEqual([t2]);
     }),
   );
 

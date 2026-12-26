@@ -329,7 +329,7 @@ describe("HandoffMode", () => {
     ["one repository", undefined],
     ["the first repository of a set", true],
   ] as const)("says what its checkpoint holds: %s", ([, inSet]) => {
-    const root = repo();
+    const root = repository();
     const manifest = worktreeSetManifestPath(root, NodePath);
     if (inSet)
       NodeFS.writeFileSync(
