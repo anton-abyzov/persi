@@ -545,7 +545,13 @@ export const make = Effect.gen(function* () {
                 uncertain: false,
                 local: true,
               })
-            : unreachable(target.label, false, true),
+            : // Nothing was sent, so this machine's own reason is the one to show.
+              new HandoffPeerError({
+                code: "unreachable",
+                message: `${target.label}: ${error.message}`,
+                uncertain: false,
+                local: true,
+              }),
       ),
     );
 

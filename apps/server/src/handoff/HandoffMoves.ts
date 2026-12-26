@@ -96,7 +96,13 @@ import {
   queuedMessagesFrom,
 } from "./handoffQueueCarry.ts";
 import { HandoffReceiver, type HandoffRefusal, type ReceiverCaller } from "./HandoffReceiver.ts";
-import { readSourceSet, SET_COPY_ON_HANDOFF, shipSetTo } from "./HandoffSetMoves.ts";
+import {
+  isOrphanedSetCheckpoint,
+  readSourceSet,
+  SET_COPY_ON_HANDOFF,
+  SET_REMOVED_HERE,
+  shipSetTo,
+} from "./HandoffSetMoves.ts";
 import {
   HandoffBatchAdmission,
   HandoffFolderWork,
@@ -323,15 +329,20 @@ export const make = Effect.gen(function* () {
             });
       if (set !== null && !moving) return yield* failed("invalid", SET_COPY_ON_HANDOFF);
       const worktree = shell.worktreePath;
+      if (
+        set === null &&
+        (yield* Effect.promise(() => isOrphanedSetCheckpoint(worktree, checkpoint)))
+      )
+        return yield* failed("invalid", SET_REMOVED_HERE);
       // The cleanup removes a worktree and leaves its path on the thread. Its repository
       // may be one nested in the project folder, so the checkpoint's ref says where to read.
       const cwd =
         set?.[0]?.path ??
         (yield* Effect.promise(async () => {
-          const folder = worktree ?? projectRoot;
+          const folder = checkpoint.sourceRoot.workspaceRoot;
           return (
             (await checkoutHolding({
-              folders: [folder, checkpoint.sourceRoot.workspaceRoot, projectRoot],
+              folders: [folder, worktree ?? projectRoot, projectRoot],
               projectRoot,
               ref: checkpoint.ref,
               commit: checkpoint.commit,
@@ -380,19 +391,8 @@ export const make = Effect.gen(function* () {
         destination === self
           ? receiver.replicate(selfCaller, meta, null)
           : Effect.gen(function* () {
-              const root = yield* Effect.promise(async () => {
-                const folder = checkpoint.sourceRoot.workspaceRoot;
-                return (
-                  (await checkoutHolding({
-                    folders: [folder, cwd],
-                    projectRoot,
-                    ref: checkpoint.ref,
-                    commit: checkpoint.commit,
-                  })) ?? checkpointRoot(folder, cwd)
-                );
-              });
               const { candidates, origin } = yield* Effect.tryPromise({
-                try: () => negotiationFacts(root, checkpoint.baseCommit),
+                try: () => negotiationFacts(cwd, checkpoint.baseCommit),
                 catch: (cause) =>
                   new HandoffPeerError({
                     code: "failed",
@@ -431,7 +431,7 @@ export const make = Effect.gen(function* () {
                 Effect.tryPromise({
                   try: () =>
                     createBundle({
-                      root,
+                      root: cwd,
                       ref: checkpoint.ref,
                       commit: checkpoint.commit,
                       exclude: known,

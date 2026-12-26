@@ -100,6 +100,10 @@ const SET_PARTS_LIMITS: SetLimits = {
 export const SET_COPY_ON_HANDOFF =
   "This thread works in a worktree set. Its repositories are copied to another machine together, when the thread is handed off.";
 
+/** Why a set whose folder was removed here is not copied: only its first repository is known. */
+export const SET_REMOVED_HERE =
+  "This thread worked in several repositories and their folder was removed from this machine, so they can't be copied together.";
+
 /** How long a machine that named the capability is not asked again. */
 /** How long a destination keeps an offered set's members before it drops them. */
 export const SET_OFFER_TTL_MS = 10 * 60_000;
@@ -180,9 +184,33 @@ export async function readSourceSet(
  * set (the thread folder itself when the project's own repository is one),
  * else the folder as it is.
  */
-export async function checkpointFolder(threadFolder: string): Promise<string> {
+export async function checkpointFolder(
+  threadFolder: string,
+): Promise<{ readonly path: string; readonly inSet: boolean }> {
   const members = await readSourceSet(threadFolder).catch(() => null);
-  return members?.[0]?.path ?? threadFolder;
+  return { path: members?.[0]?.path ?? threadFolder, inSet: members !== null };
+}
+
+/**
+ * Whether a checkpoint holds one repository of a set whose list is gone (the
+ * cleanup removes both), so shipping it would leave the others behind. One
+ * written before checkpoints said so is known by its folder, below the
+ * thread's own; a set led by the project's repository is not.
+ */
+export async function isOrphanedSetCheckpoint(
+  threadFolder: string | null,
+  checkpoint: HandoffCheckpoint,
+): Promise<boolean> {
+  if (checkpoint.worktreeSet === true) return true;
+  if (threadFolder === null) return false;
+  // Git reports real paths, and the folder itself may be gone.
+  const parent = NodePath.dirname(threadFolder);
+  const folder = NodePath.join(
+    await NodeFSP.realpath(parent).catch(() => parent),
+    NodePath.basename(threadFolder),
+  );
+  const written = checkpoint.sourceRoot.workspaceRoot;
+  return [threadFolder, folder].some((root) => written.startsWith(root + NodePath.sep));
 }
 
 export interface PreparedMember extends ReplicateSetMember {
