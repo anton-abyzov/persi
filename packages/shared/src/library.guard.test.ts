@@ -67,10 +67,7 @@ describe("The checks behind it", () => {
   });
 
   it("does not take a name inside a longer sentence for a label", () => {
-    const prose = new Set([
-      ...labels,
-      ...labelsIn('"Reclaim space removes finished worktrees."'),
-    ]);
+    const prose = new Set([...labels, ...labelsIn('"Reclaim space removes finished worktrees."')]);
     expect(missingSettingsNames("Settings > Machines > Storage > Reclaim space", prose)).toEqual([
       "Reclaim space",
     ]);

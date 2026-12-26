@@ -17,7 +17,10 @@ export function headingIds(markdown) {
   const seen = new Map();
   const ids = new Set();
   let fenced = false;
-  for (const line of markdown.replace(/\r\n/g, "\n").replace(/^# .+\n/, "").split("\n")) {
+  for (const line of markdown
+    .replace(/\r\n/g, "\n")
+    .replace(/^# .+\n/, "")
+    .split("\n")) {
     if (/^\s*(```|~~~)/.test(line)) fenced = !fenced;
     const heading = fenced ? null : /^#{2,4} (.+)$/.exec(line);
     if (!heading) continue;
@@ -64,5 +67,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     );
     process.exit(1);
   }
-  console.log(`docs/library.json: ${features.filter((f) => f.guide).length} guide links lead somewhere`);
+  console.log(
+    `docs/library.json: ${features.filter((f) => f.guide).length} guide links lead somewhere`,
+  );
 }

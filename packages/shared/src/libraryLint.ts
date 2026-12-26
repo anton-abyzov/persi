@@ -25,10 +25,7 @@ export function normalizeLibraryText(text: string): string {
 const withSlots = (text: string) => text.replace(/\{\w+\}|<[^<>]*>/g, "<>");
 
 /** One name as it is compared: no closing dots, one kind of slot. */
-const asLabel = (text: string) =>
-  withSlots(normalizeLibraryText(text))
-    .trim()
-    .replace(/\.+$/, "");
+const asLabel = (text: string) => withSlots(normalizeLibraryText(text)).trim().replace(/\.+$/, "");
 
 const STRING_LITERAL = /"((?:[^"\\\n]|\\.)+)"|`([^`$\n]+)`/g;
 const JSX_TEXT = /[>}]([^<>{}"`;=]+)(?=[<{])/g;
@@ -87,7 +84,11 @@ export function missingSettingsNames(where: string, labels: ReadonlySet<string>)
     .flatMap((sentence) => {
       const start = sentence.search(/\b(?:Project s|project s|S)ettings > /);
       if (start < 0 || /\bphone\b/i.test(sentence.slice(0, start))) return [];
-      const steps = sentence.slice(start).replace(/["“”`]/g, "").split(" > ").slice(1);
+      const steps = sentence
+        .slice(start)
+        .replace(/["“”`]/g, "")
+        .split(" > ")
+        .slice(1);
       return steps.flatMap((step) => unknownNames(step, labels));
     });
 }
