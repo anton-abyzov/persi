@@ -260,8 +260,9 @@ billed per token outside it, and a model you name for a thread always wins.
 **Decision model** (**Settings → Models → Tracks**, under **Advanced**) lets Jev, from TypeSafe,
 settle the choices the keyword rules can only guess. Under **Use Jev for decisions**, choose
 OpenRouter or TypeSafe (the same providers `specweave jev` uses) and save that provider's API key;
-the key stays in this machine's secret store and is only sent to that provider, and tokens and
-passwords in the task are masked before it is. When the coordinator starts a worker without saying whether the
+the key stays in this machine's secret store and is only sent to that provider. Jev also gets the
+task's text. Persi masks the key and common credential patterns first, but it can miss a secret
+written in an ordinary sentence, so keep passwords and tokens out of task text. When the coordinator starts a worker without saying whether the
 task is complex or routine, Jev picks the lane, and with Auto on it names the kind of work when the
 rules are unsure. Jev answers in well under a second and costs about
 $0.04 per million words read, with nothing charged for its answers. An answer below 70% sure, an

@@ -176,9 +176,10 @@ counts and input timings for lock-screen input.
 
 ## Share a Linux computer
 
-A Linux computer can show its screen, be controlled, be unlocked and, if you allow it, be signed in
-to after a restart. A small system service does this, so it also works while the Persi window is
-closed. The parts above about viewing, the 6-digit code, grants and time limits apply here too. This
+A Linux computer can show its screen, be controlled and be unlocked. It also has a permission for the
+login screen. A small system service does this, so it is built to work while the Persi window is
+closed. A live test of viewing, control, unlock and sign-in after a restart on a released build is
+still open, so test your computer while you are at it. The parts above about viewing, the 6-digit code, grants and time limits apply here too. This
 section says what is different.
 
 ### What it needs
@@ -203,6 +204,7 @@ section says what is different.
 5. Compare the ID in that dialog, four groups such as `7K3Q-ABCD-EFGH-JKMN`, with the one the viewing
    device shows while it waits. The ID is made from the device's own key. The name beside it is only
    what the device calls itself. If the IDs differ, deny.
+6. The first time, type the 6-digit code from the Linux screen on the viewing device within 60 seconds.
 
 The package installs this turned off, and an update never turns it on. It works for one user of the
 computer at a time: the one who turned it on.
@@ -211,7 +213,7 @@ Each of these is a permission of its own, and each new one needs the system's di
 view, control, **Can unlock this computer**, and **Can sign in at the login screen**, which is off
 until you turn it on for a device. Removing a permission needs no password and takes effect at once.
 
-### What works in each state
+### What to expect in each state
 
 | The Linux computer                        | Picture                                               | Keys and pointer                                    |
 | ----------------------------------------- | ----------------------------------------------------- | --------------------------------------------------- |
@@ -223,8 +225,8 @@ until you turn it on for a device. Removing a permission needs no password and t
 
 **Unlock.** Enter your login password in the viewer's **Locked** panel. The system checks it. Persi
 does not type it into your session, store it or log it. After 3 wrong passwords that device waits 15
-minutes, also if the service restarts. A computer unlocked this way locks again when the session
-ends, also after **Stop** at the computer and after a crash of the service. If somebody unlocks it at
+minutes, also if the service restarts. Persi locks a computer unlocked this way when the session
+ends (after 45 seconds in which the same device can come back), also after **Stop** at the computer and after a crash of the service. If somebody unlocks it at
 the computer instead, it stays unlocked. On a Mac, Stop leaves it
 unlocked; here it locks, because another program could press Stop.
 

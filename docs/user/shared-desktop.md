@@ -69,22 +69,26 @@ From now on that device opens the Mac's screen without anyone there.
 
 ### If it is a Linux computer
 
-Linux sharing came with Persi 1.3.36. It needs the `.deb` package and a connected display.
+Linux sharing came with Persi 1.3.36. It needs the `.deb` package, systemd and a connected display.
+The steps below follow the app. A full test on a released build, with sign-in after a restart, is
+still to come, so test your own computer before you rely on it from far away.
 
 1. Install or update the `.deb`, then sign out and in once.
 2. On that computer, open **Settings > Machines > Screen sharing** and turn on the switch.
    The system asks for an administrator password.
-3. From your other computer, press **View screen**. At the Linux computer, compare the four-group ID
-   in the dialog with the one on your other computer. If they match, allow it.
-4. Do the same for control and for **Can unlock this computer**. Each one is a separate permission,
-   and each one asks for an administrator password again.
+3. From your other computer, press **View screen**. At the Linux computer, choose **Always allow**.
+   The system's dialog shows an ID in four groups. If it matches the ID on your other computer, enter
+   the administrator password.
+4. Type the 6-digit code from the Linux screen on your other computer, within 60 seconds.
+5. Press **Request control** and allow it at the Linux computer. **Can unlock this computer** is a
+   permission of its own. Each new permission asks for the administrator password again.
 
 If you are already away and none of this was done, a person at the Linux computer has to do it.
 
 ### Test it once
 
-Lock the computer. Open its screen from your other computer, unlock it, move the pointer, then end the
-session and check that it locks again. Five minutes at home tells you more than any status line.
+Lock the computer. Open its screen from your other computer, unlock it, move the pointer, then choose
+**End (locks … again)** and check that it is locked about a minute later. Five minutes at home tells you more than any status line.
 
 Then make sure the computer stays reachable: plug it in, stop it from sleeping, and keep Persi
 running. On a Mac, **Ready while away** under your device in **Screen sharing** checks these for you.
@@ -98,7 +102,9 @@ running. On a Mac, **Ready while away** under your device in **Screen sharing** 
 2. Press **Request control** when you want to click or type.
 3. If the computer is locked, type its login password in the **Locked** panel. Persi passes it to the
    system and does not save it.
-4. Press **End** when you are done. A computer you unlocked this way locks again by itself.
+4. Press **End** when you are done. If you unlocked the computer, choose **End (locks … again)**. Persi
+   waits 45 seconds in case you come back, then locks it. **End and leave unlocked** skips that, and so
+   does **Stop** at a Mac.
 
 On a slow connection, turn on **Low bandwidth** in the viewer.
 
@@ -108,16 +114,17 @@ On a slow connection, turn on **Low bandwidth** in the viewer.
   machine cannot.
 - **You see when it is on.** While someone views an unlocked desktop, a banner names the device and
   has a **Stop** button.
-- **Viewing is not control.** They are two permissions, and you can remove either one at any time.
+- **Viewing is not control.** They are two permissions, and each one is allowed at the computer.
 - **Every visit is listed.** The Mac keeps its recent sessions under **Screen sharing**: which device,
   when, and whether it also had control.
-- **Permissions run out.** An **Always allow** ends 30 days after its last use. Connecting from the
-  installed desktop app renews it. Connecting from a browser does not.
+- **Permissions run out.** They end 30 days after the last use. Opening the screen renews viewing,
+  from a browser too. Only the installed desktop app also renews control and unlock.
 - **Sessions end.** One device views at a time, for at most 2 hours.
 
 ![The banner on the Mac names the device and has a Stop button](../images/shared-desktop/banner.webp)
 
-To take a permission back, press **Remove** next to the device on that Mac.
+**Remove** takes back everything the device was allowed: viewing, control and unlock. To leave it with
+viewing only, remove it, allow viewing again and decline control. **Can unlock** has its own switch.
 
 ![Always allowed devices, with Remove and the Can unlock switch](../images/shared-desktop/allowed-devices.webp)
 

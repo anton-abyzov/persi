@@ -23,8 +23,9 @@ machine with an older version of Persi says it needs an update.
 Because each machine has its own coordinator, there is nothing to hand over. To continue one
 machine's conversation on another, choose **Continue here** on the other machine. It shows
 on [threads kept ready to move](#when-a-machine-is-off-or-away) while the first machine is offline.
-To let a coordinator start workers on another machine, choose **Allow** on that machine's card in
-**Settings > Machines**.
+To let a coordinator start workers on another machine, open **Settings > Machines** on the
+coordinator's machine and find the other machine's card. On the line about this machine starting work there, choose **Set up…**, pick the most access workers may
+have and choose **Allow**. If the line says to allow it on the other machine, do it there.
 
 ## Add a project to another machine
 
@@ -140,8 +141,8 @@ example a shop-web folder on Studio Mac and another on Work Laptop.
 | Files                 | Not copied or changed. To bring an older folder up to date, use **Add to another machine…** and pick the existing folder: it shows what differs and asks before touching uncommitted changes. If you keep what is there, the newer commits arrive on a branch named `swc/from-<machine>/<branch>` for you to merge; your branch, edits and untracked files are left as they are.                                                         |
 
 After linking, threads on both machines keep running. A coordinator can start workers on the other
-machine once you choose **Allow** on that machine's card in **Settings > Machines**
-([Add a machine](./add-a-machine.md)).
+machine once its card in **Settings > Machines** says that this machine can start work there. Until then,
+that line has a **Set up…** button ([Add a machine](./add-a-machine.md)).
 
 ### When linking is refused
 

@@ -302,8 +302,9 @@ and its tunnel apart from the work agents start. Agent commands (typechecks,
 builds, tests, terminals) share one memory limit with no swap of their own; it
 follows what the machine has spare and never drops below the larger of 4 GB
 and a quarter of the machine's memory. It also has an upper limit: it leaves the
-larger of 6 GB and a quarter of the memory for the rest of the machine, but may
-always use up to half. On a machine with less than 8 GB, that half is the limit,
+larger of 6 GB and a quarter of the memory for the rest of the machine, but
+normally may use up to half. A memory limit you set on the service itself
+(systemd `MemoryMax`) lowers all of these. On a machine with less than 8 GB, that half is the limit,
 even though it is under 4 GB. When agent work passes the limit, the system ends the largest
 agent process within seconds, and the thread that started it gets a message
 saying what was ended and why. The server, the tunnel and apps
