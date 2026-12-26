@@ -19,7 +19,7 @@
   <a href="https://github.com/anton-abyzov/persi"><img alt="GitHub stars" src="https://img.shields.io/github/stars/anton-abyzov/persi?style=social" /></a>
   <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/license-MIT-blue" /></a>
   <a href="https://github.com/anton-abyzov/persi/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/anton-abyzov/persi" /></a>
-  <a href="https://apps.apple.com/app/id6824245458"><img alt="iPhone and iPad app on the App Store" src="https://img.shields.io/badge/App%20Store-iPhone%20and%20iPad-0D96F6?logo=apple&logoColor=white" /></a>
+  <a href="https://apps.apple.com/app/id6824245458"><img alt="iPhone app on the App Store" src="https://img.shields.io/badge/App%20Store-iPhone-0D96F6?logo=apple&logoColor=white" /></a>
   <a href="https://play.google.com/store/apps/details?id=com.specwithcode.android"><img alt="Android app on Google Play" src="https://img.shields.io/badge/Google%20Play-Android-34A853?logo=googleplay&logoColor=white" /></a>
 </p>
 

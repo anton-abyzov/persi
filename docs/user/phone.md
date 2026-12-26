@@ -89,7 +89,7 @@ The phone's **Settings > Voice > Engine** has two choices:
 1. In the desktop app on the computer that runs Persi, open **Settings > Persi > Persi**.
 2. Under **Voice > Live voice with OpenAI**, choose **Add key**.
 3. Paste your OpenAI API key and choose **Save key**.
-4. On the phone, open **Settings > Voice** and check that **Engine** says **GPT-Live**. If you never
+4. On the phone, open **Settings**, then **Voice**, and check that **Engine** says **GPT-Live**. If you never
    chose an engine, the phone switches by itself. You can also pick **Persi's voice** here.
 5. Tap the wave button in any chat and speak.
 6. To finish, tap the wave button again. On iPhone, a tap while Persi speaks only stops that answer,
@@ -128,7 +128,7 @@ This is off until you turn it on in two places:
 
 1. In the desktop app, open **Settings > Persi > Persi > Voice** and turn on
    **Talk while your iPhone is locked**. It applies to all your paired computers.
-2. On the iPhone, open **Settings > Voice** and turn on **Talk while locked**.
+2. On the iPhone, open **Settings**, then **Voice**, and turn on **Talk while locked**.
 
 Now Siri and a paired [Apple Watch](./apple-watch.md) can reach Persi with the iPhone locked. So can
 anyone else who uses Siri on your locked phone, or your watch. They can ask about your work and ask
