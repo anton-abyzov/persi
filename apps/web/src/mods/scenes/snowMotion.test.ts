@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { decideSnow, framesAreSlow } from "./snowMotion";
+import {
+  decideSnow,
+  framesAreSlow,
+  snowHeldBackBy,
+  isSnowStoppedBySlowFrames,
+  setSnowStoppedBySlowFrames,
+} from "./snowMotion";
 
 const desktop = { reducedMotion: false, saveData: false, cores: 10, memoryGb: 8, narrow: false };
 
@@ -20,6 +26,14 @@ describe("decideSnow", () => {
   });
 });
 
+describe("snowHeldBackBy", () => {
+  it("names the reason a person can act on, and none where snow may fall", () => {
+    expect(snowHeldBackBy({ ...desktop, reducedMotion: true, cores: 2 })).toBe("reduced-motion");
+    expect(snowHeldBackBy({ ...desktop, memoryGb: 2 })).toBe("device");
+    expect(snowHeldBackBy({ ...desktop, narrow: true })).toBeNull();
+  });
+});
+
 describe("framesAreSlow", () => {
   it("accepts a page held at 30 frames a second and a few dropped frames", () => {
     expect(framesAreSlow(Array.from({ length: 60 }, () => 33.4))).toBe(false);
@@ -33,5 +47,15 @@ describe("framesAreSlow", () => {
       true,
     );
     expect(framesAreSlow(Array.from({ length: 60 }, () => 5_000))).toBe(false);
+  });
+});
+
+describe("setSnowStoppedBySlowFrames", () => {
+  it("keeps what the falling snow last told", () => {
+    expect(isSnowStoppedBySlowFrames()).toBe(false);
+    setSnowStoppedBySlowFrames(true);
+    expect(isSnowStoppedBySlowFrames()).toBe(true);
+    setSnowStoppedBySlowFrames(false);
+    expect(isSnowStoppedBySlowFrames()).toBe(false);
   });
 });

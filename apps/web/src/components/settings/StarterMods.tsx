@@ -13,8 +13,42 @@ import {
 import { useLocale, useTx } from "../../i18n";
 import { useModsStore } from "../../mods/modsStore";
 import { winterSeasonLastDay } from "../../mods/scenes/season";
+import { useSnowflakesSetting } from "../../mods/scenes/snowflakesSetting";
+import {
+  snowHeldBackBy,
+  useSnowConditions,
+  useSnowStoppedBySlowFrames,
+} from "../../mods/scenes/snowMotion";
 import { Button } from "../ui/button";
 import { Badge } from "../ui/badge";
+import { Switch } from "../ui/switch";
+
+/** New Year mode's one choice. The app draws the snow, so the app keeps it, not the mod. */
+function SnowflakesSwitch() {
+  const tx = useTx();
+  const [on, setOn] = useSnowflakesSetting();
+  const heldBackBy = snowHeldBackBy(useSnowConditions());
+  const stopped = useSnowStoppedBySlowFrames();
+  return (
+    <div className="space-y-1" data-snowflakes-setting="">
+      <label className="flex min-h-7 cursor-pointer items-center justify-between gap-2 text-sm pointer-coarse:min-h-11">
+        {tx("Falling snowflakes")}
+        <Switch size="sm" checked={on} onCheckedChange={(checked) => setOn(checked)} />
+      </label>
+      <p role="status" className="text-xs text-muted-foreground empty:hidden">
+        {on && heldBackBy === "reduced-motion"
+          ? tx("Reduce Motion is on for this device, so the snowflakes stay hidden.")
+          : on && heldBackBy === "device"
+            ? tx(
+                "The snowflakes stay hidden here, because this device saves data or has little memory or few processor cores.",
+              )
+            : on && stopped
+              ? tx("The snowflakes stopped, because this window was running slowly.")
+              : null}
+      </p>
+    </div>
+  );
+}
 
 export function StarterMod({
   mod,
@@ -90,7 +124,7 @@ export function StarterMod({
         icon: SnowflakeIcon,
         title: tx("New Year mode"),
         detail: tx(
-          "A Santa hat on the logo, falling snow, and lights on the coordinator’s input. Ends after {date}.",
+          "A Santa hat on the logo, and settled snow with lights on the coordinator’s input. Ends after {date}.",
           {
             date: winterSeasonLastDay().toLocaleDateString(locale, {
               month: "long",
@@ -124,6 +158,7 @@ export function StarterMod({
         {mod.status === "disabled" && <Badge variant="secondary">{tx("Off")}</Badge>}
       </div>
       <p className="grow text-sm text-muted-foreground">{detail}</p>
+      {running && mod.name === "new-year" && <SnowflakesSwitch />}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <code className="text-xs text-muted-foreground">{mod.name}</code>
         <div className="flex gap-2">

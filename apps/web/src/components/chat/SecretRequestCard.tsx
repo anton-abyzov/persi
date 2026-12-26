@@ -15,6 +15,7 @@ import type { EnvironmentId, OrchestrationV2ProjectedTurnItem } from "@specweave
 import { CheckIcon, MinusIcon, ShieldCheckIcon } from "lucide-react";
 import { useId, useRef, useState, type FormEvent } from "react";
 
+import { shelterFromSnow } from "../../mods/scenes/snowShelter";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
@@ -127,6 +128,7 @@ function PendingSecretRequestForm(props: {
   // promise about where the value goes.
   return (
     <form
+      ref={shelterFromSnow}
       data-v2-item-type={item.type}
       className="flex min-w-0 flex-col gap-3 rounded-xl border border-border/60 bg-card p-4"
       onSubmit={onSubmit}
