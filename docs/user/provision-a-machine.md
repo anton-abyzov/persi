@@ -63,11 +63,17 @@ x64 PC joins as a worker through the desktop app instead ([Add a machine](./add-
    then `sudo tailscale up --operator="$(id -un)"`) and use
    `ssh you@its-tailscale-name`. Keep host-key checking on; accept its key once after comparing
    the fingerprint shown on the machine's console.
-3. **Install Persi and join** with the one-line installer from
+3. **Install Persi and join.** A saved OpenAI key is copied without asking: if the
+   new machine already runs Persi and holds an OpenAI key for live voice, your main
+   machine can copy it once you add the line. To keep the key only there, first
+   remove it on the new machine in **Settings > Persi > Persi**.
+
+   Then use the one-line installer from
    [Add a machine](./add-a-machine.md#with-the-one-line-installer). It
    verifies the release archive, starts the service and prints the
    `swc-machine-` line. Add that line on your main machine under **Settings >
    Machines > Another account, or no Connect > Add a machine**.
+
 4. **Provision.** Either:
    - on your main machine, open **Settings > Machines**, find the machine
      under **Other machines**, choose **Connection details** in its **…** menu

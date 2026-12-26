@@ -897,6 +897,7 @@ jobs:
         run: |
           (cd packages/shared && node --run test -- src/library.guard.test.ts)
           (cd apps/server && node --run test -- src/cli/library.guard.test.ts)
+          (cd apps/web && node --run test -- src/studio/library.guard.test.ts)
 
   security:
     name: Security

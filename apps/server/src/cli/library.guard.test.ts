@@ -9,6 +9,7 @@ import type { Command } from "effect/cli";
 import { describe, expect, it } from "vite-plus/test";
 
 import { makeCli } from "../binCli.ts";
+import { parseCodexGoalCommand } from "../orchestration-v2/Adapters/CodexAdapterV2.ts";
 
 const childrenOf = (command: Command.Command.Any): CommandNode[] =>
   command.subcommands
@@ -43,6 +44,12 @@ describe("The feature library (docs/library.json)", () => {
 
   it("names only persi commands that the CLI has", () => {
     expect(problemsWith(tree)).toEqual([]);
+  });
+
+  it("names /goal only while the Codex adapter reads it", () => {
+    const naming = features.filter(({ where }) => /(?<![\w/])\/goal\b/.test(where));
+    expect(naming.map(({ id }) => id)).toEqual(["thread-goal"]);
+    expect(parseCodexGoalCommand("/goal"), "thread-goal: Codex has no /goal").not.toBeNull();
   });
 
   it("names the entry when the second of two joined commands is removed", () => {

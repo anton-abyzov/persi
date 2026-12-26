@@ -1,8 +1,8 @@
 /**
  * Checks the feature library (`docs/library.json`) against the app: the
- * Settings names and the `persi` commands it tells people to use. Used by
- * guard tests; not imported by runtime code. Links to guides are checked by
- * `scripts/library-links.mjs`.
+ * Settings names, the `persi` commands, and the `/commands` and page addresses
+ * it tells people to use. Used by guard tests; not imported by runtime code.
+ * Links to guides are checked by `scripts/library-links.mjs`.
  */
 
 /** One feature entry, with the fields these checks read. */
@@ -74,6 +74,9 @@ function unknownNames(text: string, labels: ReadonlySet<string>, cut = 0): strin
   return name.split(CUTS[cut]!).flatMap((part) => unknownNames(part, labels, cut + 1));
 }
 
+/** The first place of a path to the settings of the assistant's own project, which has tabs of its own. */
+export const ASSISTANT_SETTINGS = "Persi's project settings";
+
 /**
  * The "Settings > ..." and "Project settings > ..." paths of one entry, step by
  * step. Paths on the phone are left out: its Settings differ.
@@ -82,11 +85,15 @@ function settingsPaths(where: string): string[][] {
   return normalizeLibraryText(where)
     .split(/;|\. (?=[A-Z])/)
     .flatMap((sentence) => {
-      const start = sentence.search(/\b(?:Project s|project s|S)ettings > /);
+      const start = sentence.search(
+        /\b(?:Persi > Project settings|[Pp]roject settings|Settings)(?: \(gear\))? > /,
+      );
       if (start < 0 || /\bphone\b/i.test(sentence.slice(0, start))) return [];
       return [
         sentence
           .slice(start)
+          .replace(/^Persi > Project settings/, ASSISTANT_SETTINGS)
+          .replace(/^([^>]*) \(gear\) > /, "$1 > ")
           .replace(/["“”`]/g, "")
           .split(" > "),
       ];
@@ -95,8 +102,10 @@ function settingsPaths(where: string): string[][] {
 
 /** The names in the Settings paths of one entry that are not in `labels` (from `labelsIn`). */
 export function missingSettingsNames(where: string, labels: ReadonlySet<string>): string[] {
-  return settingsPaths(where).flatMap((steps) =>
-    steps.slice(1).flatMap((step) => unknownNames(step, labels)),
+  return settingsPaths(where).flatMap(([root, ...steps]) =>
+    [root === ASSISTANT_SETTINGS ? "Project settings" : root!.replace(/^p/, "P"), ...steps].flatMap(
+      (step) => unknownNames(step, labels),
+    ),
   );
 }
 
@@ -105,6 +114,12 @@ export function missingSettingsNames(where: string, labels: ReadonlySet<string>)
  * area with tabs its tabs. A place that is not a key takes any name.
  */
 export type SettingsPlaces = ReadonlyMap<string, ReadonlySet<string>>;
+
+/**
+ * A place such as "Preview and recording". Cut at "and", it would pass for a
+ * place called "Preview": the lowercase half is not read as a name.
+ */
+const JOINED_NAME = /^[^,:(]* and [a-z]/;
 
 /**
  * The areas and tabs one entry names that are not at that place in the menu. A
@@ -117,9 +132,11 @@ export function missingSettingsPlaces(where: string, places: SettingsPlaces): st
     for (const step of steps) {
       const names = places.get(here);
       if (!names) return [];
-      const unknown = unknownNames(step, names);
+      const label = asLabel(step);
+      const unknown =
+        JOINED_NAME.test(label) && !names.has(label) ? [label] : unknownNames(step, names);
       if (unknown.length > 0) return unknown.map((name) => `${here} > ${name}`);
-      here = here === "Settings" ? asLabel(step) : "";
+      here = here === "Settings" ? label : "";
     }
     return [];
   });
@@ -158,4 +175,25 @@ export function missingCommands(where: string, root: readonly CommandNode[]): st
     }
   }
   return missing;
+}
+
+/** What the app does with a "/word": runs it as a command, or shows a page at that address. */
+export interface SlashNames {
+  readonly isCommand: (text: string) => boolean;
+  readonly pages: ReadonlySet<string>;
+}
+
+/** Not the slash in "Cmd/Ctrl" or "and/or", nor one inside a longer address. */
+const SLASH_NAME = /(?<![\w./<>:])(\/[a-z][\w/-]*)( address\b)?/g;
+
+/**
+ * The "/commands" and page addresses one entry names that the app does not
+ * have. Some words are both (`/status`), so an entry says "the /welcome
+ * address" for a page; any other "/word" has to be a command.
+ */
+export function missingSlashNames(where: string, { isCommand, pages }: SlashNames): string[] {
+  return [...where.matchAll(SLASH_NAME)].flatMap(([, name, address]) => {
+    if (address) return pages.has(name!) ? [] : [`${name} address`];
+    return isCommand(name!) ? [] : [name!];
+  });
 }

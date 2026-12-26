@@ -2320,7 +2320,7 @@
       "name": "Choose the model that sees and acts",
       "benefit": "Run Persi Jarvis on your ChatGPT plan, an OpenAI, Claude or OpenRouter key, or a model on your own Mac.",
       "area": "personal-assistant-and-voice",
-      "where": "Settings > Persi Jarvis > Model and spending > Where the model runs; right-click the sidebar button > Change model…; or the model name in the bar",
+      "where": "Settings > Persi Jarvis > Advanced > Where the model runs; right-click the sidebar button > Change model…; or the model name in the bar",
       "platforms": ["mac"],
       "guide": "computer-use"
     },
@@ -2329,7 +2329,7 @@
       "name": "It asks first",
       "benefit": "Persi Jarvis asks for your click before it sends, pays, deletes or submits a sign-in, and pressing Esc twice ends the session.",
       "area": "personal-assistant-and-voice",
-      "where": "Approve on the Persi Jarvis bar; Settings > Persi Jarvis > Model and spending > Action risk check",
+      "where": "Approve on the Persi Jarvis bar; Settings > Persi Jarvis > Advanced > Action risk check",
       "platforms": ["mac"],
       "lead": true,
       "status": "off",
@@ -2349,7 +2349,7 @@
       "name": "Spend cap per session",
       "benefit": "A session stops when its metered model cost reaches the dollar limit you set; OpenAI transcription is billed separately.",
       "area": "personal-assistant-and-voice",
-      "where": "Settings > Persi Jarvis > Model and spending > Spend cap per session",
+      "where": "Settings > Persi Jarvis > Advanced > Spend cap per session",
       "platforms": ["mac"],
       "guide": "computer-use"
     },
@@ -3680,7 +3680,7 @@
     {
       "id": "account-machines-join",
       "name": "Let another of your machines run work here",
-      "benefit": "Pick another computer on your Persi account and click Allow; its agents can then start work on this one.",
+      "benefit": "Let agents on another computer of your Persi account start work on this one. That computer can then also copy an OpenAI key saved here for live voice, without asking.",
       "area": "your-machines-and-remote-access",
       "where": "Settings > Machines > Let another of your machines run work here > Allow <machine>",
       "platforms": ["mac", "windows", "linux", "web"],
@@ -3690,7 +3690,7 @@
     {
       "id": "join-line",
       "name": "Join line",
-      "benefit": "Link a computer on another account by pasting a line of text made there. It needs Persi remote access or Tailscale first.",
+      "benefit": "Link a computer on another account with a line of text made there. The computer that adds the line can then copy an OpenAI key saved there for live voice, without asking. Needs Persi remote access or Tailscale first.",
       "area": "your-machines-and-remote-access",
       "where": "Settings > Machines > Other machines > Another account, or no Connect > Show > Add a machine, or Join one of your machines > Make a join line; Terminal: persi fleet invite --coordinator <main machine ID>, then persi fleet add",
       "platforms": ["mac", "windows", "linux", "web"],
@@ -3887,7 +3887,7 @@
     {
       "id": "ssh-bootstrap",
       "name": "Connect via SSH",
-      "benefit": "Turn an Ubuntu or Debian server you already reach by SSH into one of your machines; you read the whole plan before it runs.",
+      "benefit": "Turn an Ubuntu or Debian server you already reach by SSH into one of your machines; you read the whole plan before it runs. If it already runs Persi, this computer can then copy an OpenAI key saved there for live voice.",
       "area": "your-machines-and-remote-access",
       "where": "Settings > Machines > Cloud environments > Connect via SSH",
       "platforms": ["mac", "windows", "linux", "web"],

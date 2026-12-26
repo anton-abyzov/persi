@@ -85,12 +85,15 @@ When you already reach the host over SSH, your main machine can set it up for
 you. Open **Settings > Machines > Cloud environments > Connect via SSH**, give
 the host (a name, an address or an alias from `~/.ssh/config`), the user and
 the port, and choose **Preview plan**. The plan shows the exact `ssh` command,
-each step and the whole script. Choose **Run** to start it; it runs in the
-background and the card shows its output.
+each step and the whole script.
 
-If the host already runs Persi and holds an OpenAI key for live voice, your main
-machine can copy it without asking once the host joins. To keep the key only on
-the host, remove it in **Settings > Persi > Persi** there before you choose **Run**.
+**Before you choose Run: a saved OpenAI key is copied without asking.** The script
+uses the Persi of the host's `swc` account, and installs one if there is none. If
+that Persi already holds an OpenAI key for live voice, your main machine can copy
+it once the host joins. To keep the key only on the host, first remove it in
+**Settings > Persi > Persi** of that account's Persi.
+
+Then choose **Run**. It runs in the background and the card shows its output.
 
 - No password is asked for or kept. The system `ssh` runs with `BatchMode=yes`,
   so your own key, agent or `~/.ssh/config` signs in. An unknown host key is

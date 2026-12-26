@@ -4,6 +4,7 @@ import * as NodeFS from "node:fs";
 import * as NodeURL from "node:url";
 import { describe, expect, it } from "vite-plus/test";
 import {
+  ASSISTANT_SETTINGS,
   labelsIn,
   missingCommands,
   missingSettingsNames,
@@ -21,7 +22,7 @@ const read = (file: string) => NodeFS.readFileSync(`${REPO_ROOT}${file}`, "utf8"
 /** Where the names a person sees come from. Tests and translations would keep an old name alive. */
 const APP_SOURCE = /^(?:apps\/(?:web|desktop)|packages\/[^/]+)\/src\/.*\.tsx?$/;
 const NOT_APP_TEXT =
-  /\.test\.tsx?$|\/_generated\/|\/i18n\/(?:phrases|messages\/(?!en\.ts))|packages\/shared\/src\/(?:settingsMenuLint|libraryLint)/;
+  /\.test\.tsx?$|\/_generated\/|\/i18n\/(?:phrases|messages\/(?!en\.ts))|packages\/shared\/src\/(?:settingsMenu(?:Lint)?|libraryLint)/;
 
 /**
  * Sections people reach without naming the tab they are on: "Settings >
@@ -51,27 +52,36 @@ const readProjectSettings = () =>
   read("apps/web/src/components/studio/projectSettingsSearch.logic.ts");
 
 /**
- * The tabs an ordinary project shows. The personal assistant has a list of its
- * own, so a label alone does not prove that a project still has the tab.
+ * The tabs an ordinary project shows, and those of the personal assistant's own
+ * project. The two lists differ, so a label alone does not prove that either
+ * still has the tab.
  */
-function projectSettingsTabs(source: string): string[] {
+function projectSettingsTabs(source: string) {
   const record = /PROJECT_SETTINGS_TAB_LABELS[^{]*\{([^}]*)\}/.exec(source)?.[1] ?? "";
   const labels = new Map(
     [...record.matchAll(/(\w+): "([^"]+)"/g)].map((match) => [match[1]!, match[2]!]),
   );
-  const shown = /PROJECT_SETTINGS_TABS\b[^=]*= \[([^\]]*)\]/.exec(source)?.[1] ?? "";
-  return [...shown.matchAll(/"(\w+)"/g)].flatMap((match) => labels.get(match[1]!) ?? []);
+  const shown = (list: RegExp) =>
+    [...(list.exec(source)?.[1] ?? "").matchAll(/"(\w+)"/g)].flatMap(
+      (match) => labels.get(match[1]!) ?? [],
+    );
+  return {
+    ordinary: shown(/PROJECT_SETTINGS_TABS\b[^=]*= \[([^\]]*)\]/),
+    assistant: shown(/return personal\s*\? \[([^\]]*)\]/),
+  };
 }
 
 function settingsPlaces(
   menu: readonly { readonly label: string; readonly tabs: readonly { readonly label: string }[] }[],
   projectSettings = readProjectSettings(),
 ): SettingsPlaces {
+  const projectTabs = projectSettingsTabs(projectSettings);
   const after = (place: string, tabs: readonly string[]) =>
     [place, new Set([...tabs, ...(SECTIONS_WITHOUT_TAB[place] ?? [])])] as const;
   return new Map([
     ["Settings", new Set(menu.map((area) => area.label))],
-    after("Project settings", projectSettingsTabs(projectSettings)),
+    after("Project settings", projectTabs.ordinary),
+    after(ASSISTANT_SETTINGS, projectTabs.assistant),
     ...menu
       .filter((area) => area.tabs.length > 1)
       .map((area) =>
@@ -83,14 +93,30 @@ function settingsPlaces(
   ]);
 }
 
+/** The labels of the app, file by file. */
+function readAppLabels(): Map<string, string[]> {
+  const files = NodeChildProcess.execFileSync(
+    "git",
+    ["-C", REPO_ROOT, "ls-files", "apps", "packages"],
+    { encoding: "utf8", maxBuffer: 1 << 28 },
+  )
+    .split("\n")
+    .filter((file) => APP_SOURCE.test(file) && !NOT_APP_TEXT.test(file))
+    .filter((file) => NodeFS.existsSync(`${REPO_ROOT}${file}`));
+  return new Map(
+    files.map((file) => [file, labelsIn(read(file).replaceAll("{name}", LIVE_AGENT_NAME))]),
+  );
+}
+
 const libraryFeatures = () =>
   (JSON.parse(read("docs/library.json")) as { features: LibraryFeature[] }).features;
 
 /**
  * When one of these fails, the app and the public feature library
  * (persi.dev/docs) disagree. Correct the entry in `docs/library.json`, and the
- * guide it links to, in the same pull request. The commands it names are
- * checked in `apps/server/src/cli/library.guard.test.ts`.
+ * guide it links to, in the same pull request. The `persi` commands it names
+ * are checked in `apps/server/src/cli/library.guard.test.ts`, the "/commands"
+ * and page addresses in `apps/web/src/studio/library.guard.test.ts`.
  */
 describe("The feature library", () => {
   it("links to guides and headings that exist", () => {
@@ -100,26 +126,35 @@ describe("The feature library", () => {
     ).toContain("lead somewhere");
   });
 
-  it("names only settings that the app shows", () => {
-    const files = NodeChildProcess.execFileSync(
-      "git",
-      ["-C", REPO_ROOT, "ls-files", "apps", "packages"],
-      {
-        encoding: "utf8",
-        maxBuffer: 1 << 28,
-      },
-    )
-      .split("\n")
-      .filter((file) => APP_SOURCE.test(file) && !NOT_APP_TEXT.test(file))
-      .filter((file) => NodeFS.existsSync(`${REPO_ROOT}${file}`));
-    const labels = new Set<string>();
-    for (const file of files)
-      for (const label of labelsIn(read(file).replaceAll("{name}", LIVE_AGENT_NAME)))
-        labels.add(label);
-    const problems = libraryFeatures().flatMap(({ id, where }) =>
-      missingSettingsNames(where, labels).map((name) => `${id}: the app has no "${name}"`),
-    );
-    expect(problems).toEqual([]);
+  describe("names only settings that the app shows", () => {
+    const appLabels = readAppLabels();
+    /** What is wrong with the library once the apps call `renamed` something else. */
+    const problems = (renamed?: string) => {
+      const labels = new Set(
+        [...appLabels].flatMap(([file, found]) =>
+          file.startsWith("apps/") ? found.filter((label) => label !== renamed) : found,
+        ),
+      );
+      return libraryFeatures().flatMap(({ id, where }) =>
+        missingSettingsNames(where, labels).map((name) => `${id}: the app has no "${name}"`),
+      );
+    };
+
+    it("today", () => {
+      expect(problems()).toEqual([]);
+    });
+
+    it("and notices when the project settings page gets another name", () => {
+      expect(problems("Project settings")).toContain(
+        'project-usage: the app has no "Project settings"',
+      );
+    });
+
+    it("and notices when a page without a tab gets another name", () => {
+      expect(problems("Open source licenses")).toEqual([
+        'feedback-and-about: the app has no "Open source licenses"',
+      ]);
+    });
   });
 
   it("names areas and tabs that are in the Settings menu", () => {
@@ -139,6 +174,20 @@ describe("The feature library", () => {
     expect(missingSettingsPlaces(where, settingsPlaces(renamed))).toEqual(["Machines > Storage"]);
   });
 
+  it("notices a tab whose new name is the first half of the old one", () => {
+    const renamed = SETTINGS_MENU.map((area) => ({
+      label: area.label,
+      tabs: area.tabs.map(({ label }) => ({
+        label: label === "Preview and recording" ? "Preview" : label,
+      })),
+    }));
+    const where = libraryFeatures().find(({ id }) => id === "browser-recording")!.where;
+    expect(missingSettingsPlaces(where, settingsPlaces(SETTINGS_MENU))).toEqual([]);
+    expect(missingSettingsPlaces(where, settingsPlaces(renamed))).toEqual([
+      "Integrations > Preview and recording",
+    ]);
+  });
+
   it("notices a project tab that only the personal assistant still has", () => {
     const source = readProjectSettings();
     const withoutUsage = source.replace(
@@ -152,11 +201,30 @@ describe("The feature library", () => {
     expect(missing(source)).toEqual([]);
     expect(missing(withoutUsage)).toEqual(["Project settings > Usage"]);
   });
+
+  it("notices a tab that only the assistant's own project had", () => {
+    const source = readProjectSettings();
+    const withoutServices = source
+      .replace(/(return personal\s*\? \[[^\]]*?)"services", /, "$1")
+      .replace('services: "Services"', 'services: "Connections"');
+    const problems = (text: string) =>
+      libraryFeatures().flatMap(({ id, where }) =>
+        missingSettingsPlaces(where, settingsPlaces(SETTINGS_MENU, text)).map(
+          (place) => `${id}: ${place}`,
+        ),
+      );
+    expect(problems(source)).toEqual([]);
+    expect(problems(withoutServices)).toEqual([
+      "assistant-services: Persi's project settings > Services",
+    ]);
+  });
 });
 
 describe("The checks behind it", () => {
   const labels = new Set(
-    labelsIn('<Row title="Keep awake"><b>Storage</b> "Machines" {tx("Add key…")} "Device hub"'),
+    labelsIn(
+      '<Row title="Keep awake"><b>Storage</b> "Settings" "Machines" {tx("Add key…")} "Device hub"',
+    ),
   );
 
   it("finds a setting that was renamed", () => {
