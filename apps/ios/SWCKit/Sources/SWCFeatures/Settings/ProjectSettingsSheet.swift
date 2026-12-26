@@ -131,7 +131,7 @@ struct ProjectSettingsSheet: View {
           .accessibilityIdentifier("project.icon")
         }
         WeaveTextEditor("What should this project achieve?", text: $draft.goal, label: "Goal", minLines: 3, maxLines: 10)
-        WeaveTextEditor("Anything the coordinator should always keep in mind", text: $draft.instructions, label: "Instructions (optional)", minLines: 2, maxLines: 10)
+        WeaveTextEditor("Anything the coordinator should always keep in mind", text: $draft.instructions, label: "Instructions (optional)", minLines: 3, maxLines: 10)
         GroupedCard {
           WeaveRow("Coordinator model", symbol: "cpu", trailingText: draft.selectedChoice?.name ?? draft.coordinatorModel ?? "Default", showsChevron: !draft.coordinatorChoices.isEmpty) { pickingModel = true }
             .disabled(draft.coordinatorChoices.isEmpty)

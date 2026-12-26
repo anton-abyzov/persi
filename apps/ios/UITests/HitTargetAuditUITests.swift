@@ -32,16 +32,36 @@ final class HitTargetAuditUITests: SWCUITestCase {
     let line: String
   }
 
+  private func waitForRoot(showNavigation: Bool = false) {
+    if sceneBounds.width >= 760 {
+      // The unfolded phone already shows navigation alongside the chat.
+      visibleControl(button("Search projects and threads"))
+      waitFor(composer)
+    } else {
+      waitForHome()
+      if showNavigation { openDrawer() }
+    }
+  }
+
+  func testInstructionsAcceptsATapAtTheTopEdge() throws {
+    launch(route: "projectSettings")
+    let instructions = visibleControl(field("Instructions (optional)"))
+    attachScreenshot("Project instructions")
+    instructions.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.05)).tap()
+    XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: timeout))
+    app.typeText("Keep answers short")
+    XCTAssertTrue(waitUntil { (instructions.value as? String)?.contains("Keep answers short") == true })
+  }
+
   func testHitTargetsAndLabelsOnEveryRoute() throws {
     let screens: [Screen] = [
       Screen(name: "home") {
         self.launch()
-        self.waitForHome()
+        self.waitForRoot()
       },
       Screen(name: "drawer") {
         self.launch()
-        self.waitForHome()
-        self.openDrawer()
+        self.waitForRoot(showNavigation: true)
       },
       Screen(name: "overview") {
         self.launch(route: "overview")
@@ -75,7 +95,7 @@ final class HitTargetAuditUITests: SWCUITestCase {
       Screen(name: "sample data") {
         self.launch(fixture: "empty")
         self.tap(self.button("Explore with sample data"))
-        self.waitForHome()
+        self.waitForRoot()
         self.waitForHittable(self.button("Exit sample data"))
       },
     ]
@@ -97,7 +117,7 @@ final class HitTargetAuditUITests: SWCUITestCase {
       labelViolations += result.labels
       notes += result.notes
       repeats += result.repeats
-      summary.append("\(screen.name): \(result.checked) hittable controls checked, \(result.size.count) too small, \(result.labels.count) unlabeled")
+      summary.append("\(screen.name): \(result.checked) visible controls checked, \(result.size.count) too small, \(result.labels.count) unlabeled")
     }
 
     var lines: [String] = ["Summary"]

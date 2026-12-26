@@ -356,7 +356,10 @@ private struct ChatScreen: View {
         holdsReadingPosition = true
       }
     }
-    .defaultScrollAnchor(rows.isEmpty ? .top : .bottom)
+    // Empty content can align to the top without changing the initial
+    // scroll offset before the first replies and the app appearance load.
+    .defaultScrollAnchor(.bottom)
+    .defaultScrollAnchor(rows.isEmpty ? .top : .bottom, for: .alignment)
     .scrollDismissesKeyboard(.interactively)
     // A tap on the conversation puts the keyboard away, even when there is
     // too little to scroll.
@@ -842,7 +845,9 @@ private struct ChatScreen: View {
       TitleCapsule(
         title: project?.title ?? session.title,
         subtitle: kind?.text ?? session.subtitle,
-        compactSubtitle: kind?.shortText,
+        // On a folded Duo, "Coordinator · …" can hide which machine
+        // receives the message. Keep the complete spoken subtitle.
+        compactSubtitle: session.machineLabel.isEmpty ? nil : session.machineLabel,
         subtitleSymbol: kind?.symbol,
         hint: "Opens project settings",
         action: { router.sheet = .projectSettings(LinkedProjectState.settingsTarget(ref, in: model)) }

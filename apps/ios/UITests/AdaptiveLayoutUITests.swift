@@ -85,16 +85,18 @@ final class AdaptiveLayoutUITests: SWCUITestCase {
     launch(route: "thread", coordinatorBeside: true)
     try useWideScene()
     let threads = app.buttons["column.threads"]
-    waitForHittable(threads)
+    visibleControl(threads)
     XCTAssertLessThan(threads.frame.minX, sceneBounds.width / 2, "The switch belongs in the left column")
     attachScreenshot("Coordinator beside thread")
 
-    tap(threads)
-    let coordinator = app.buttons["column.coordinator"]
-    waitForHittable(coordinator)
+    // On a landscape phone these chips can report no hit point. Tap
+    // each visible target and verify the actual selection in both directions.
+    tapLow(threads)
+    XCTAssertTrue(waitUntil { threads.isSelected })
+    let coordinator = visibleControl(app.buttons["column.coordinator"])
     attachScreenshot("Threads in the column")
-    tap(coordinator)
-    waitForHittable(threads)
+    tapLow(coordinator)
+    XCTAssertTrue(waitUntil { coordinator.isSelected && !threads.isSelected })
   }
 
   /// A thread's header names its project. The adjacent shortcut opens
@@ -132,17 +134,13 @@ final class AdaptiveLayoutUITests: SWCUITestCase {
     saveShot("header-thread-wide")
     let wideAlone = app.buttons["column.panes.detail"]
     let wideBoth = app.buttons["column.panes.both"]
-    let hasPanes = wideAlone.exists
-    if hasPanes {
-      wideAlone.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-      XCTAssertTrue(waitUntil { !wideAlone.exists || wideAlone.isSelected }, "The thread did not take the whole detail")
-      waitFor(wideKind)
-    }
+    waitFor(wideAlone)
+    wideAlone.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+    XCTAssertTrue(waitUntil { !wideAlone.exists || wideAlone.isSelected }, "The thread did not take the whole detail")
+    waitFor(wideKind)
     wideKind.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
     settle()
-    if hasPanes {
-      XCTAssertTrue(waitUntil { wideBoth.exists && wideBoth.isSelected }, "The shortcut did not bring the coordinator back beside the thread")
-    }
+    XCTAssertTrue(waitUntil { wideBoth.exists && wideBoth.isSelected }, "The shortcut did not bring the coordinator back beside the thread")
     XCTAssertTrue(wideKind.exists, "The thread stays open beside its coordinator")
     saveShot("header-thread-wide-after-tap")
   }

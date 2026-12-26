@@ -79,6 +79,23 @@ final class DuoFoldUITests: SWCUITestCase {
     }
   }
 
+  /// Jumping to a checklist is a reading choice, even without a swipe.
+  func testFoldKeepsTheChecklistAfterTappingProgress() throws {
+    launch(route: "thread")
+    try pose("closed")
+    let progress = visibleControl(button("Provider checklist, 3 of 5 done"))
+    progress.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+    let step = element(containing: "Publish to npm with the next tag")
+    for target in ["initial", "open", "closed"] {
+      if target != "initial" { try pose(target) }
+      XCTAssertTrue(waitUntil {
+        self.onScreen(step) && step.frame.minY >= self.app.buttons["chat.kind"].frame.maxY &&
+          step.frame.maxY <= self.composer.frame.minY
+      }, "The chosen checklist must stay readable after \(target)")
+      attachScreenshot("Checklist after \(target)")
+    }
+  }
+
   func testFoldAndUnfoldKeepTheSelectedThread() throws {
     launch(fixture: "default", route: "thread")
     try pose("closed")
