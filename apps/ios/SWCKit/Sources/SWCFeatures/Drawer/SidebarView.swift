@@ -574,6 +574,7 @@ private struct SidebarItemRow: ViewModifier {
 /// One sidebar row: a 28-point icon, a title with an optional second line and
 /// trailing status. VoiceOver reads it as one element.
 private struct SidebarRow<Icon: View, Trailing: View>: View {
+  @Environment(\.dynamicTypeSize) private var typeSize
   let title: String
   var subtitle: String?
   var machines: [ProjectMachine] = []
@@ -588,7 +589,7 @@ private struct SidebarRow<Icon: View, Trailing: View>: View {
       VStack(alignment: .leading, spacing: 1) {
         Text(title)
           .font(.weave(.body))
-          .lineLimit(1)
+          .lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
         if let subtitle {
           Text(subtitle)
             .font(.weave(.footnote))
@@ -613,6 +614,7 @@ private struct SidebarRow<Icon: View, Trailing: View>: View {
 
 /// One thread: its status first, then the title using the whole row.
 private struct ThreadLine: View {
+  @Environment(\.dynamicTypeSize) private var typeSize
   let thread: ThreadSummary
   var detail: String?
   var machine: String?
@@ -625,13 +627,13 @@ private struct ThreadLine: View {
         Text(thread.title)
           .font(.weave(.callout))
           .foregroundStyle(Color.weave.ink)
-          .lineLimit(1)
+          .lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
           .truncationMode(.tail)
         if let line, !line.isEmpty {
           (showsPlacement ? MachineMark.joined([detail.flatMap { $0.isEmpty ? nil : Text($0) }, MachineMark.subtitle(thread.placement)]) : Text(line))
             .font(.weave(.footnote))
             .foregroundStyle(Color.weave.muted)
-            .lineLimit(1)
+            .lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
         } else if let model {
           // What runs the thread, as the desktop's model badge shows it.
           HStack(spacing: 4) {
@@ -640,7 +642,7 @@ private struct ThreadLine: View {
             Text(model)
               .font(.weave(.footnote))
               .foregroundStyle(Color.weave.muted)
-              .lineLimit(1)
+              .lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
           }
           .accessibilityIdentifier("sidebar.thread-model")
         }
@@ -650,11 +652,11 @@ private struct ThreadLine: View {
         MachineMark.text(machine, thread.placement.ownerColor)
           .font(.weave(.footnote))
           .foregroundStyle(Color.weave.muted)
-          .lineLimit(1)
+          .lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
       }
       if thread.isUnread { UnreadDot() }
     }
-    .frame(minHeight: 36)
+    .frame(minHeight: WeaveSize.minTap)
     .contentShape(Rectangle())
     .accessibilityElement(children: .combine)
     .accessibilityLabel(thread.title)

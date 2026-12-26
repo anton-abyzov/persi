@@ -47,11 +47,13 @@ private struct ChatScreen: View {
   @Environment(\.layoutClass) private var layoutClass
   @Environment(\.isBesideCoordinator) private var isBesideCoordinator
   @Environment(\.verticalSizeClass) private var verticalSizeClass
+  @Environment(\.dynamicTypeSize) private var typeSize
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   @FocusState private var composerFocused: Bool
   /// When the app went to the background, for `ComposerFocusPolicy.resignsOnReturn`.
   @State private var presence = ChatPresence()
-  @State private var position = ScrollPosition(edge: .bottom)
+  @State private var position = ScrollPosition(idType: TranscriptRow.ID.self, edge: .bottom)
   @State private var isNearBottom = true
   @State private var busyRequests: Set<String> = []
   @State private var renaming = false
@@ -312,6 +314,10 @@ private struct ChatScreen: View {
             .id(Self.typingId)
         }
       }
+      // A fold changes the wrapping of every row. Track the first visible
+      // message by identity once the reader scrolls. Until then the bottom
+      // anchor must follow late measurements of code and large text.
+      .scrollTargetLayout(isEnabled: readerMoved)
       // Not containerRelativeFrame: on iPhone Duo it resolves against the scene,
       // so the transcript, header and composer spill past the chat column.
       // A readable column, centered, once the detail is wider than that.
@@ -321,7 +327,7 @@ private struct ChatScreen: View {
       .padding(.top, WeaveSpacing.s4)
       .padding(.bottom, WeaveSpacing.s4)
     }
-    .scrollPosition($position)
+    .scrollPosition($position, anchor: readerMoved ? .top : nil)
     .onScrollPhaseChange { _, phase in
       if phase == .interacting { readerMoved = true }
     }
@@ -372,7 +378,7 @@ private struct ChatScreen: View {
       Spacer()
       if !isNearBottom {
         WeaveIconButton("arrow.down", label: "Scroll to latest") {
-          withAnimation(.easeOut(duration: 0.25)) { position.scrollTo(edge: .bottom) }
+          withAnimation(reduceMotion ? nil : .easeOut(duration: 0.25)) { position.scrollTo(edge: .bottom) }
         }
         .transition(.opacity)
       }
@@ -381,7 +387,7 @@ private struct ChatScreen: View {
     .frame(maxWidth: .infinity)
     .padding(.horizontal, WeaveSpacing.gutter)
     .padding(.bottom, WeaveSpacing.s2)
-    .animation(.snappy, value: isNearBottom)
+    .animation(reduceMotion ? nil : .snappy, value: isNearBottom)
   }
 
   /// A new conversation: the spark and a serif question, as in Claude.
@@ -691,7 +697,7 @@ private struct ChatScreen: View {
       } else if !isBesideCoordinator, target.threadRef != nil, let coordinator = router.besideCoordinator(in: model) {
         // The coordinator stays in the column; this returns the screen to its threads.
         Button {
-          withAnimation(.snappy) { router.openExact(coordinator) }
+          withAnimation(reduceMotion ? nil : .snappy) { router.openExact(coordinator) }
         } label: {
           Label("Threads", systemImage: "chevron.left")
             .font(.weave(.callout, weight: .semibold))
@@ -776,7 +782,7 @@ private struct ChatScreen: View {
       nav.push(.overview(project))
       return
     }
-    withAnimation(.snappy) {
+    withAnimation(reduceMotion ? nil : .snappy) {
       router.isSidebarCollapsed = false
       if router.showsColumnOnly(in: model) { router.choosePanes(.both, in: model) }
       router.sidebarShowsAllProjects = false
@@ -848,7 +854,7 @@ private struct ChatScreen: View {
   private func coordinatorLink(from ref: ThreadRef, hint: String?) -> TitleCapsuleLink? {
     guard let hint else { return nil }
     return TitleCapsuleLink(hint: hint, identifier: "chat.kind") {
-      withAnimation(.snappy) { router.returnToCoordinator(from: ref, on: nav, wide: wide, in: model) }
+      withAnimation(reduceMotion ? nil : .snappy) { router.returnToCoordinator(from: ref, on: nav, wide: wide, in: model) }
     }
   }
 
@@ -986,7 +992,7 @@ private struct ChatScreen: View {
   }
 
   /// Nothing may cover the chat when its composer takes focus by itself.
-  private var isUncovered: Bool { !router.isDrawerOpen && router.sheet == nil }
+  private var isUncovered: Bool { !router.isDrawerOpen && !router.isDrawerSearching && router.sheet == nil }
 
   /// A coordinator that a fold moved between the main stack and the column
   /// keeps the keyboard the person opened. Otherwise only a hardware keyboard
@@ -1045,16 +1051,16 @@ private struct ChatScreen: View {
     case let .aide(project), let .project(project):
       if isBesideCoordinator, router.showsThreadsBeside(in: model) {
         // The threads are already beside this coordinator; make sure they show.
-        if router.showsColumnOnly(in: model) { withAnimation(.snappy) { router.choosePanes(.both, in: model) } }
+        if router.showsColumnOnly(in: model) { withAnimation(reduceMotion ? nil : .snappy) { router.choosePanes(.both, in: model) } }
       } else if isBesideCoordinator {
-        withAnimation(.snappy) { router.showsCoordinatorBeside = false }
+        withAnimation(reduceMotion ? nil : .snappy) { router.showsCoordinatorBeside = false }
       } else {
         nav.push(.overview(project))
       }
     case .thread:
       if let first = session.rows.first(where: \.isRunningSubagent) {
         reveal(first.id)
-        withAnimation(.easeOut(duration: 0.25)) { position.scrollTo(id: first.id) }
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.25)) { position.scrollTo(id: first.id) }
       }
     }
   }
@@ -1069,10 +1075,10 @@ private struct ChatScreen: View {
             .padding(.horizontal, WeaveSpacing.s3)
             .frame(minHeight: 32)
             .weaveGlass(in: Capsule(), interactive: true)
-            .contentShape(Capsule())
+            .frame(minHeight: WeaveSize.minTap)
+            .contentShape(Rectangle())
         }
         .buttonStyle(PressableStyle())
-        .frame(minHeight: WeaveSize.minTap)
         .accessibilityLabel(workingAgents == 1 ? "1 agent working" : "\(workingAgents) agents working")
         .accessibilityIdentifier("chat.agents")
       }
@@ -1105,15 +1111,27 @@ private struct ChatScreen: View {
           }
           Spacer(minLength: 0)
           if let plan = session.plan {
+            let count = "\(plan.completed)/\(plan.total)"
             Button { scrollToPlan() } label: {
-              Text("Provider checklist · \(plan.completed)/\(plan.total)")
-                .font(.weave(.caption))
-                .frame(minHeight: WeaveSize.minTap)
-                .contentShape(Rectangle())
+              Group {
+                if typeSize.isAccessibilitySize || layoutClass == .compact || increment != nil {
+                  Label(count, systemImage: "checklist")
+                } else {
+                  Text("Provider checklist · \(count)")
+                }
+              }
+              .font(.weave(.caption))
+              .lineLimit(1)
+              .fixedSize()
+              .frame(minWidth: WeaveSize.minTap, minHeight: WeaveSize.minTap)
+              .contentShape(Rectangle())
             }
-              .transition(.opacity.combined(with: .scale(scale: 0.9)))
+            .accessibilityLabel("Provider checklist, \(plan.completed) of \(plan.total) done")
+            .transition(.opacity)
           }
         }
+        // Like the header, keep this one-line toolbar usable above the keyboard.
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
       }
       if let notice = connectionNotice {
         Banner(notice.message, kind: notice.kind, actionTitle: notice.action == nil ? nil : notice.actionTitle, action: notice.action, lineLimit: isShort ? 2 : nil)
@@ -1181,11 +1199,11 @@ private struct ChatScreen: View {
     .padding(.top, WeaveSpacing.s2)
     // Sits right on the home indicator area; leaves a gap above the keyboard.
     .padding(.bottom, composerFocused ? WeaveSpacing.s2 : 0)
-    .animation(.snappy, value: session.plan)
-    .animation(.snappy, value: increment)
-    .animation(.snappy, value: session.lastError)
-    .animation(.snappy, value: pendingAccess?.itemId)
-    .animation(.snappy, value: composerFocused)
+    .animation(reduceMotion ? nil : .snappy, value: session.plan)
+    .animation(reduceMotion ? nil : .snappy, value: increment)
+    .animation(reduceMotion ? nil : .snappy, value: session.lastError)
+    .animation(reduceMotion ? nil : .snappy, value: pendingAccess?.itemId)
+    .animation(reduceMotion ? nil : .snappy, value: composerFocused)
   }
 
   /// Reads the linked SpecWeave increment when the chat opens and again
@@ -1618,6 +1636,6 @@ private struct ChatScreen: View {
   private func scrollToPlan() {
     guard let row = session.rows.last(where: { if case .plan = $0.kind { true } else { false } }) else { return }
     reveal(row.id)
-    withAnimation(.easeOut(duration: 0.3)) { position.scrollTo(id: row.id, anchor: .top) }
+    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.3)) { position.scrollTo(id: row.id, anchor: .top) }
   }
 }

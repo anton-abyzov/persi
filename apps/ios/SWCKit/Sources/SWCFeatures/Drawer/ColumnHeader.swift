@@ -69,7 +69,7 @@ struct ColumnHeader<Actions: View, ModeTrailing: View>: View {
             .foregroundStyle(Color.weave.ink)
             .lineLimit(1)
         }
-        .frame(minHeight: WeaveSize.minTap)
+        .frame(minWidth: WeaveSize.minTap, minHeight: WeaveSize.minTap)
         .contentShape(Rectangle())
       }
       .buttonStyle(PressableStyle())
@@ -146,7 +146,7 @@ struct PaneSwitch: View {
       Image(systemName: symbol)
         .font(.system(size: 15, weight: .semibold))
         .foregroundStyle(selected ? Color.weave.gold : Color.weave.muted)
-        .frame(width: 36, height: WeaveSize.minTap)
+        .frame(width: WeaveSize.minTap, height: WeaveSize.minTap)
         .contentShape(Rectangle())
     }
     .buttonStyle(PressableStyle())
@@ -168,7 +168,7 @@ struct ColumnChip<Label: View>: View {
         .foregroundStyle(selected ? Color.weave.ink : Color.weave.muted)
         .lineLimit(1)
         .padding(.horizontal, WeaveSpacing.s3)
-        .frame(minHeight: WeaveSize.minTap)
+        .frame(minWidth: WeaveSize.minTap, minHeight: WeaveSize.minTap)
         .background(selected ? Color.weave.line : Color.clear, in: Capsule())
         .contentShape(Capsule())
     }

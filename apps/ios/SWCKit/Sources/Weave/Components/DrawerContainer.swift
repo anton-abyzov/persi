@@ -257,6 +257,7 @@ public struct DrawerContainer<Drawer: View, Content: View>: View {
           }
           .buttonStyle(.plain)
           .accessibilityLabel("Close menu")
+          .accessibilitySortPriority(-1)
           .simultaneousGesture(closeGesture(drawerWidth: drawerWidth))
         }
       }
@@ -467,7 +468,8 @@ private struct DrawerContainerPreview: View {
 /// The divider between the wide column and the content: a wide invisible
 /// grab area with a short grip that shows while dragging.
 private struct ResizeHandle: View {
-  static let width: CGFloat = 16
+  static let width = WeaveSize.minTap
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   let active: Bool
   let adjust: (CGFloat) -> Void
   let reset: () -> Void
@@ -477,14 +479,16 @@ private struct ResizeHandle: View {
       Rectangle()
         .fill(Color.weave.line)
         .frame(width: WeaveSize.hairline)
+        // Keep the full-height drag strip clear of controls on both sides.
+        .frame(width: 16)
+        .contentShape(Rectangle())
       Capsule()
         .fill(active ? Color.weave.iris : Color.weave.muted.opacity(0.35))
         .frame(width: active ? 4 : 3, height: 36)
-        .animation(.easeOut(duration: 0.15), value: active)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: active)
+        .frame(width: Self.width, height: Self.width)
+        .contentShape(Rectangle())
     }
-    .frame(width: Self.width)
-    .frame(maxHeight: .infinity)
-    .contentShape(Rectangle())
     .onTapGesture(count: 2, perform: reset)
     .accessibilityElement()
     .accessibilityLabel("Sidebar width")

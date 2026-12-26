@@ -50,13 +50,15 @@ struct ModelOptionsMenu: View, Equatable {
           }
           .padding(.leading, WeaveSpacing.s3)
           .padding(.trailing, hasOptions ? WeaveSpacing.s2 : WeaveSpacing.s3)
-          .frame(minHeight: WeaveSize.minTap)
+          .frame(minWidth: WeaveSize.minTap, minHeight: WeaveSize.minTap)
           .contentShape(Rectangle())
         }
         .buttonStyle(PressableStyle())
         .accessibilityLabel("Model, \(model)")
         .accessibilityHint("Shows the models this thread can switch to")
         .accessibilityIdentifier("chat.model-picker")
+        .accessibilityShowsLargeContentViewer { Text(model) }
+        .layoutPriority(1)
         if hasOptions {
           Rectangle()
             .fill(Color.weave.muted.opacity(0.35))
@@ -128,9 +130,14 @@ struct ModelOptionsMenu: View, Equatable {
         Image(systemName: "slider.horizontal.3")
           .font(.system(size: 12, weight: .semibold))
         if !canChooseModel || !summary.isEmpty {
-          Text(canChooseModel ? summary : label)
-            .lineLimit(1)
-            .truncationMode(canChooseModel ? .tail : .middle)
+          if canChooseModel {
+            ViewThatFits(in: .horizontal) {
+              Text(summary).fixedSize()
+              Color.clear.frame(width: 0, height: 0).accessibilityHidden(true)
+            }
+          } else {
+            Text(label).lineLimit(1).truncationMode(.middle)
+          }
         }
         if !(canChooseModel && hasPendingModel) { pendingDot }
         if !canChooseModel {
@@ -140,7 +147,7 @@ struct ModelOptionsMenu: View, Equatable {
       }
       .padding(.leading, canChooseModel ? WeaveSpacing.s2 : WeaveSpacing.s3)
       .padding(.trailing, WeaveSpacing.s3)
-      .frame(minHeight: WeaveSize.minTap)
+      .frame(minWidth: WeaveSize.minTap, minHeight: WeaveSize.minTap)
       .contentShape(Rectangle())
     }
     .menuIndicator(.hidden)
@@ -149,6 +156,7 @@ struct ModelOptionsMenu: View, Equatable {
     .accessibilityLabel("Model options, \(label)")
     .accessibilityHint(hasPendingChanges ? "Changes apply from your next message" : "Shows reasoning, Ultracode, fast mode and access")
     .accessibilityIdentifier("chat.model-options")
+    .accessibilityShowsLargeContentViewer { Text(label) }
   }
 
   private var label: String {

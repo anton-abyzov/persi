@@ -11,6 +11,8 @@ struct ProjectOverviewView: View {
   @Environment(AppModel.self) private var model
   @Environment(AppRouter.self) private var router
   @Environment(StackNavigator.self) private var nav
+  @Environment(\.dynamicTypeSize) private var typeSize
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var searching = false
   @State private var query = ""
   @State private var finder = FinderSearch()
@@ -101,7 +103,7 @@ struct ProjectOverviewView: View {
         HeaderTitle(title: isAssistant ? "Topics" : "Threads", subtitle: model.project(project)?.title)
       } trailing: {
         WeaveIconButton(searching ? "xmark" : "magnifyingglass", label: searching ? "Close search" : "Search threads") {
-          withAnimation(.snappy) {
+          withAnimation(reduceMotion ? nil : .snappy) {
             searching.toggle()
             if !searching {
               finder.close()
@@ -171,7 +173,7 @@ struct ProjectOverviewView: View {
 
   private func foldToggle(_ title: String, spoken: String, open: Bool, header: Bool, toggle: @escaping () -> Void) -> some View {
     Button {
-      withAnimation(.snappy) { toggle() }
+      withAnimation(reduceMotion ? nil : .snappy) { toggle() }
     } label: {
       HStack(spacing: WeaveSpacing.s2) {
         Text(title)
@@ -194,7 +196,7 @@ struct ProjectOverviewView: View {
   }
 
   private func row(_ thread: ThreadSummary, showsMachine: Bool) -> some View {
-    WeaveRow(thread.title, subtitle: thread.identity.label, note: Self.note(thread, showsMachine: showsMachine), styledNote: Self.styledNote(thread, showsMachine: showsMachine), titleLineLimit: 1, subtitleLineLimit: 1, insets: WeaveRowInsets.list, action: { finder.close(); nav.push(.chat(.thread(thread.ref))) }) {
+    WeaveRow(thread.title, subtitle: thread.identity.label, note: Self.note(thread, showsMachine: showsMachine), styledNote: Self.styledNote(thread, showsMachine: showsMachine), titleLineLimit: typeSize.isAccessibilitySize ? nil : 1, subtitleLineLimit: typeSize.isAccessibilitySize ? nil : 1, insets: WeaveRowInsets.list, stacksTrailing: typeSize.isAccessibilitySize, action: { finder.close(); nav.push(.chat(.thread(thread.ref))) }) {
       ThreadIdentityMarks(identity: thread.identity)
     } trailing: {
       HStack(spacing: WeaveSpacing.s2) {

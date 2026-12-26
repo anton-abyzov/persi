@@ -75,4 +75,24 @@ final class ComposerUITests: SWCUITestCase {
     capsule.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0)).withOffset(CGVector(dx: 0, dy: -120)).tap()
     waitForGone(app.keyboards.firstMatch, "A tap on the chat should hide the keyboard")
   }
+
+  /// Search replaces the column and mounts its coordinator on the right.
+  /// Type through the app so the test cannot refocus the field it expects.
+  func testWideSearchKeepsHardwareKeyboardInput() throws {
+    launch(route: "coordinator", coordinatorBeside: true, hardwareKeyboard: true)
+    defer { XCUIDevice.shared.orientation = .portrait }
+    try useWideScene()
+    let panes = app.descendants(matching: .any).matching(identifier: "column.panes").firstMatch
+    waitFor(panes, "The coordinator column should be available in the wide window")
+    let search = button("Search projects and threads")
+    waitFor(search)
+    search.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6)).tap()
+    let query = field("Search projects and threads")
+    waitFor(query)
+    waitFor(composer)
+    app.typeText("recipe")
+    XCTAssertEqual(query.value as? String, "recipe")
+    waitFor(button(startingWith: "Recipe app"))
+    attachScreenshot("Search owns hardware input")
+  }
 }

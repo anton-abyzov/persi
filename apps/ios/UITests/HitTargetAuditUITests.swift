@@ -49,8 +49,8 @@ final class HitTargetAuditUITests: SWCUITestCase {
       },
       Screen(name: "thread") {
         self.launch(route: "thread")
-        self.waitForHittable(self.button("Thread actions"))
-        self.waitForHittable(self.button("Approve"))
+        self.visibleControl(self.button("Thread actions"))
+        self.visibleControl(self.button("Approve"))
       },
       Screen(name: "settings") {
         self.launch(route: "settings")

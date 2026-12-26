@@ -41,7 +41,7 @@ final class DuoFoldUITests: SWCUITestCase {
       } else {
         waitForHittable(button("Menu"), "Menu not reachable after folding")
       }
-      if !expanded { attachScreenshot("After \(target)") }
+      attachScreenshot("After \(target)")
     }
   }
 
@@ -55,7 +55,7 @@ final class DuoFoldUITests: SWCUITestCase {
       waitForHittable(field("Message"))
       // Folded the title is a capsule button; beside the list it is plain text.
       let shown = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@ OR label BEGINSWITH %@", title, "\(title),"))
-      XCTAssertTrue(waitUntil { shown.allElementsBoundByIndex.contains { self.onScreen($0) && $0.frame.minY < self.app.frame.minY + 120 } },
+      XCTAssertTrue(waitUntil { shown.allElementsBoundByIndex.contains { self.onScreen($0) && $0.frame.minY < self.sceneBounds.minY + 120 } },
                     "Selected thread \(title) is not the open chat after \(target)")
     }
   }
@@ -84,38 +84,39 @@ final class DuoFoldUITests: SWCUITestCase {
   /// Asks the host script for a pose and waits until the scene has it.
   private func pose(_ name: String) throws {
     let signal = try XCTUnwrap(signal)
-    let before = app.frame.size
+    let before = sceneBounds.size
     let request = signal.appendingPathComponent("request")
     try name.write(to: request, atomically: true, encoding: .utf8)
     XCTAssertTrue(waitUntil(timeout: 60) { !FileManager.default.fileExists(atPath: request.path) },
                   "Host did not apply pose \(name)")
     let wantsWide = name == "open"
     let applied = waitUntil(timeout: 30) {
-      let size = self.app.frame.size
-      return wantsWide ? size.width > 600 : size.width < 600
+      let size = self.sceneBounds.size
+      return wantsWide ? size.width >= 760 : size.width < 600
     }
-    XCTAssertTrue(applied, "Scene did not change for \(name): was \(before), now \(app.frame.size)")
+    XCTAssertTrue(applied, "Scene did not change for \(name): was \(before), now \(sceneBounds.size)")
     settle(1.5)
   }
 
   private func onScreen(_ element: XCUIElement) -> Bool {
     guard element.exists else { return false }
     let frame = element.frame
-    return !frame.isEmpty && app.frame.contains(CGPoint(x: frame.midX, y: frame.midY))
+    return !frame.isEmpty && sceneBounds.contains(CGPoint(x: frame.midX, y: frame.midY))
   }
 
   private func visibleCheckIn() throws -> String {
     let texts = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Check-in")).allElementsBoundByIndex
-    let visible = texts.filter { onScreen($0) && $0.frame.minY > app.frame.minY + 120 }
+    let visible = texts.filter { onScreen($0) && $0.frame.minY > sceneBounds.minY + 120 }
     let anchor = try XCTUnwrap(visible.first?.label, "No check-in message on screen after scrolling")
     XCTAssertFalse(visible.contains { $0.label.hasPrefix("Check-in 60") }, "Still at the bottom; scrolling did not move")
     return anchor
   }
 
-  /// The title capsule's label, which starts with the chat's title.
+  /// The fixture opens a known thread. Read its own button, not a
+  /// machine label or a project row that also contains a comma.
   private func headerTitle() -> String? {
-    let capsule = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", ",")).allElementsBoundByIndex
-      .first { onScreen($0) && $0.frame.minY < app.frame.minY + 80 && $0.frame.width > 120 }
-    return capsule?.label.components(separatedBy: ",").first
+    let title = button("Release 3.1 checklist")
+    guard onScreen(title), title.frame.minY < sceneBounds.minY + 120 else { return nil }
+    return title.label
   }
 }
