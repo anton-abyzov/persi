@@ -747,7 +747,7 @@ describe("MessagesTimeline", () => {
     expect(markup).toContain("Do you approve these seven captions word for word?");
     expect(markup).toContain("Approve all");
     expect(markup).toContain("https://persi.dev/captions");
-    expect(markup).not.toContain("- Finding 20");
+    expect(markup).not.toContain("Finding 50");
   });
 
   it("keeps an answer inline when the question only mentions a report", () => {

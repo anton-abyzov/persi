@@ -535,6 +535,164 @@ describe("reportBlockerMarkdown", () => {
       ].join("\n"),
     );
   });
+
+  it("keeps Yes/No option lists under a question and strips negated items from loose lists", () => {
+    const yesNo = [
+      "**Blockers:** Approve the $40 spend?",
+      "",
+      "- Yes, spend it.",
+      "- No, keep the cap. (recommended)",
+    ].join("\n");
+    expect(reportBlockerVerdict(yesNo)?.kind).toBe("open");
+    expect(reportBlockerMarkdown(yesNo)).toBe(yesNo);
+
+    const looseMixed = [
+      "## Blockers",
+      "",
+      "- None for now.",
+      "",
+      "- On M5, reconnect the Work drive.",
+    ].join("\n");
+    expect(reportBlockerMarkdown(looseMixed)).toBe(
+      ["## Blockers", "", "- On M5, reconnect the Work drive."].join("\n"),
+    );
+
+    const fencedItem = [
+      "**Blockers:**",
+      "- None for now.",
+      "- Check this diff:",
+      "  ```",
+      "  - None",
+      "  ```",
+    ].join("\n");
+    expect(reportBlockerMarkdown(fencedItem)).toBe(
+      ["**Blockers:**", "- Check this diff:", "  ```", "  - None", "  ```"].join("\n"),
+    );
+  });
+
+  it("keeps bold-led options, bold opening sentences, and follow-up blocker labels", () => {
+    const boldOptions = [
+      "**Blockers:** Which database?",
+      "",
+      "**A. SQLite** (recommended): fast.",
+      "",
+      "**B. Postgres**: scales.",
+      "",
+      "**My recommendation:** use SQLite.",
+      "",
+      "**Why:** lower ops cost.",
+    ].join("\n");
+    expect(reportBlockerMarkdown(boldOptions)).toBe(boldOptions);
+
+    const boldOpening = [
+      "## Blockers",
+      "",
+      "**Approve the signing certificate.** It expires tomorrow.",
+    ].join("\n");
+    expect(reportBlockerVerdict(boldOpening)?.kind).toBe("open");
+    expect(reportBlockerMarkdown(boldOpening)).toBe(boldOpening);
+
+    const secondBlockerLabel = [
+      "**Blockers:** Need two calls.",
+      "",
+      "**Decision needed:** Approve the $40 spend?",
+    ].join("\n");
+    expect(reportBlockerMarkdown(secondBlockerLabel)).toBe(secondBlockerLabel);
+  });
+
+  it("handles subheadings with None, leading rules, sibling headings, and status On-phrases", () => {
+    expect(reportBlockerVerdict("## Blockers\n\n### For you\n\nNone.")).toEqual({ kind: "none" });
+    expect(reportBlockerMarkdown("## Blockers\n\n### For you\n\nNone.")).toBeNull();
+    expect(reportBlockerVerdict("## Blockers\n\n### None")).toEqual({ kind: "none" });
+    expect(reportBlockerMarkdown("## Blockers\n\n### CI\n\nWaiting for CI.")).toBeNull();
+
+    const leadingRule = "## Blockers\n\n---\n\nApprove the deploy?";
+    expect(reportBlockerVerdict(leadingRule)?.kind).toBe("open");
+    expect(reportBlockerMarkdown(leadingRule)).toBe("## Blockers\n\nApprove the deploy?");
+
+    const siblingRecommendations = [
+      "## Blockers",
+      "",
+      "Approve the $40 spend?",
+      "",
+      "## Recommendations",
+      "",
+      "1. Split the parser module.",
+      "",
+      "## Evidence",
+      "",
+      "logs",
+    ].join("\n");
+    expect(reportBlockerMarkdown(siblingRecommendations)).toBe(
+      "## Blockers\n\nApprove the $40 spend?",
+    );
+
+    const onHold = "**Blockers:** Approve the deploy?\n\n**On hold:** Android build.";
+    expect(reportBlockerMarkdown(onHold)).toBe("**Blockers:** Approve the deploy?");
+
+    const testResults = "## Blockers\n\nApprove the deploy?\n\n### Test results\n\n262 passed.";
+    expect(reportBlockerMarkdown(testResults)).toBe("## Blockers\n\nApprove the deploy?");
+  });
+
+  it("keeps mixed user steps and waits visible instead of suppressing as a pure wait", () => {
+    const stepThenWait = "**Blockers:** Unlock the M5 keychain. Waiting for CI.";
+    expect(reportBlockerMarkdown(stepThenWait)).toBe(stepThenWait);
+
+    const waitThenMachineStep = [
+      "**Blockers:** Waiting for CI.",
+      "",
+      "**On M5:** approve the keychain prompt so CI can run.",
+    ].join("\n");
+    expect(reportBlockerMarkdown(waitThenMachineStep)).toBe(waitThenMachineStep);
+
+    const waitThenStepSentence = "**Blockers:** Waiting for CI. Unlock the M5 keychain.";
+    expect(reportBlockerMarkdown(waitThenStepSentence)).toBe(waitThenStepSentence);
+  });
+
+  it("prefers an open body Blockers section over a frontmatter summary and preserves reference links", () => {
+    const fmAndBody = [
+      "---",
+      "blockers: Decision on release path",
+      "---",
+      "",
+      "**Blockers:** Pick one.",
+      "",
+      "**Options:**",
+      "- A",
+      "- B",
+    ].join("\n");
+    expect(reportBlockerMarkdown(fmAndBody)).toBe(
+      ["**Blockers:** Pick one.", "", "**Options:**", "- A", "- B"].join("\n"),
+    );
+
+    const fmNoneBodyOpen = [
+      "---",
+      "blockers: none",
+      "---",
+      "",
+      "**Blockers:** Approve the deploy?",
+    ].join("\n");
+    expect(reportBlockerVerdict(fmNoneBodyOpen)?.kind).toBe("open");
+    expect(reportBlockerMarkdown(fmNoneBodyOpen)).toBe("**Blockers:** Approve the deploy?");
+
+    const refLinks = [
+      "# Release",
+      "",
+      "Summary.",
+      "",
+      "**Blockers:** Approve the [rollout plan][1]?",
+      "",
+      "## Appendix",
+      "",
+      "Details.",
+      "",
+      "[1]: https://persi.dev/rollout",
+      "[unused]: https://persi.dev/unused",
+    ].join("\n");
+    expect(reportBlockerMarkdown(refLinks)).toBe(
+      "**Blockers:** Approve the [rollout plan][1]?\n\n[1]: https://persi.dev/rollout",
+    );
+  });
 });
 
 describe("markdownDocument", () => {
