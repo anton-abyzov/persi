@@ -15,7 +15,7 @@ export const REPORT_SAVE_TOOL_NAME = "studio_report_save";
  */
 const ReportSaveTool = Tool.make(REPORT_SAVE_TOOL_NAME, {
   description:
-    "Save Markdown as a Persi report. Lead numeric breakdowns with a chart fence. Use the named increment's reports/ folder, else this thread's increment, else .specweave/reports/threads/. Reports open in Persi's document viewer and appear on the project's Artifacts shelf across providers and machines. For documents from other tools, read them with your own access and pass Markdown with source and original. Link the returned file, never the original page. Flat front matter is kept. Saving identical text returns the same file.",
+    "Save Markdown as a Persi report. Lead numeric breakdowns with a chart fence. Use the named increment's reports/ folder, else this thread's increment, else .specweave/reports/threads/. Reports open in Persi's document viewer and appear on the project's Artifacts shelf across providers and machines. For documents from other tools, read them with your own access and pass Markdown with source and original. Link the returned file, never the original page; when the report has blockers, repeat them in chat below the link. Flat front matter is kept. Saving identical text returns the same file.",
   parameters: Schema.Struct({
     markdown: Schema.String.check(
       Schema.isMinLength(1),

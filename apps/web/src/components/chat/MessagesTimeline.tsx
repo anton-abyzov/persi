@@ -3531,6 +3531,7 @@ function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "mess
                   cwd={ctx.markdownCwd}
                   threadRef={ctx.threadRef ?? undefined}
                   isStreaming={false}
+                  lineBreaks={shouldPreserveAssistantLineBreaks(part)}
                   skills={ctx.skills}
                   headingLevelOffset={MESSAGE_HEADING_LEVEL}
                   onImageExpand={ctx.onImageExpand}

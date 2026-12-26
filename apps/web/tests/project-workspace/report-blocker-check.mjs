@@ -99,6 +99,13 @@ try {
           blockerBox && blockerBox.y + blockerBox.height <= height + 1,
           `${label}: blockers fit inside the viewport height (${JSON.stringify(blockerBox)})`,
         );
+        const overflow = await blockers.evaluate(
+          (element) => element.scrollWidth - element.clientWidth,
+        );
+        NodeAssert.ok(
+          overflow <= 1,
+          `${label}: blockers do not overflow horizontally (${overflow}px)`,
+        );
         NodeAssert.ok(
           blockerText.includes("Do you approve these seven captions word for word?"),
           `${label}: includes full blocker question`,

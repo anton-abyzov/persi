@@ -419,6 +419,121 @@ describe("reportBlockerMarkdown", () => {
       reportBlockerMarkdown("**Blockers:** Waiting for CI. Can you approve the deployment?"),
     ).toBe("**Blockers:** Waiting for CI. Can you approve the deployment?");
   });
+
+  it("keeps negated list blockers closed even when followed by Options or deeper headings", () => {
+    const withOptionsHeading = [
+      "## Blockers",
+      "",
+      "- None for now.",
+      "",
+      "### Options",
+      "- Option A: SQLite",
+      "- Option B: Postgres",
+    ].join("\n");
+    expect(reportBlockerVerdict(withOptionsHeading)).toEqual({ kind: "none" });
+    expect(reportBlockerMarkdown(withOptionsHeading)).toBeNull();
+
+    const withOptionsBold = [
+      "**Blockers:**",
+      "- None for now.",
+      "",
+      "**Options:**",
+      "- Option A",
+      "- Option B",
+    ].join("\n");
+    expect(reportBlockerVerdict(withOptionsBold)).toEqual({ kind: "none" });
+    expect(reportBlockerMarkdown(withOptionsBold)).toBeNull();
+
+    const withFollowups = [
+      "## Blockers",
+      "",
+      "- None.",
+      "",
+      "### Follow-ups",
+      "- Clean up legacy flags.",
+    ].join("\n");
+    expect(reportBlockerVerdict(withFollowups)).toEqual({ kind: "none" });
+    expect(reportBlockerMarkdown(withFollowups)).toBeNull();
+  });
+
+  it("does not suppress an open human decision when an option mentions waiting for CI or review", () => {
+    const report = [
+      "**Blockers:** Pick one of the two release paths below.",
+      "",
+      "**Options:**",
+      "- Ship 1.2.0 immediately.",
+      "- Wait for CI to finish on PR #886.",
+    ].join("\n");
+    expect(reportBlockerVerdict(report)).toEqual({
+      kind: "open",
+      text: "Pick one of the two release paths below.",
+    });
+    expect(reportBlockerMarkdown(report)).toBe(report);
+  });
+
+  it("keeps multi-word machine steps, annotated option labels, and subheadings under bold Blockers", () => {
+    const report = [
+      "**Blockers:** Choose how to proceed with the release.",
+      "",
+      "### Options",
+      "",
+      "**Option A (recommended):** Publish now.",
+      "",
+      "**Option 1 — Defer:** Wait until Monday.",
+      "",
+      "**On M4 Max:** Approve the keychain prompt.",
+      "",
+      "On Build Mac: click Always Allow.",
+      "",
+      "### Recommendation",
+      "Go with Option A.",
+      "",
+      "### Next steps",
+      "Tag the release after confirmation.",
+    ].join("\n");
+
+    expect(reportBlockerMarkdown(report)).toBe(
+      [
+        "**Blockers:** Choose how to proceed with the release.",
+        "",
+        "### Options",
+        "",
+        "**Option A (recommended):** Publish now.",
+        "",
+        "**Option 1 — Defer:** Wait until Monday.",
+        "",
+        "**On M4 Max:** Approve the keychain prompt.",
+        "",
+        "On Build Mac: click Always Allow.",
+        "",
+        "### Recommendation",
+        "Go with Option A.",
+      ].join("\n"),
+    );
+  });
+
+  it("strips negated bullets from mixed body blocker lists without touching options", () => {
+    const report = [
+      "**Blockers:**",
+      "- None for now.",
+      "- On M5, reconnect the Work drive.",
+      "",
+      "**Options:**",
+      "- No — leave it disconnected.",
+      "- Yes — reconnect now.",
+    ].join("\n");
+
+    expect(reportBlockerMarkdown(report)).toBe(
+      [
+        "**Blockers:**",
+        "- On M5, reconnect the Work drive.",
+        "",
+        "**Options:**",
+        "- No — leave it disconnected.",
+        "- Yes — reconnect now.",
+      ].join("\n"),
+    );
+  });
 });
 
 describe("markdownDocument", () => {

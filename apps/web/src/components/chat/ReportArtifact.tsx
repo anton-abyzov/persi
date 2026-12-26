@@ -187,7 +187,7 @@ export function ReportArtifactCard(props: {
           {props.renderMarkdown ? (
             props.renderMarkdown(blockerMarkdown)
           ) : (
-            <p className="whitespace-pre-wrap text-foreground text-sm leading-relaxed">
+            <p className="break-words whitespace-pre-wrap text-foreground text-sm leading-relaxed">
               {blockerMarkdown}
             </p>
           )}

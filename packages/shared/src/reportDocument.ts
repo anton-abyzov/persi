@@ -397,11 +397,15 @@ const BLOCKER_LABELS =
   /^(blockers?|blocked(?: on| by)?|decision needed|needs? from you|question for you)$/i;
 /**
  * Labels that belong inside a Blockers section rather than starting a new one:
- * options, recommendations, and machine-prefixed user steps (`On M5:`, `On Mac:`).
+ * options (including annotated labels like `Option A (recommended)`),
+ * recommendations, and machine-prefixed user steps (`On M5:`, `On M4 Max:`).
  * Unrelated trailing sections such as `Recommended follow-ups:` end the section.
  */
 const BLOCKER_SUBLABELS =
-  /^(?:options?|option\s+[a-z0-9]+|choices?|recommendations?|recommended|on\s+[a-z0-9-]+)$/i;
+  /^(?:options?|option\s+[a-z0-9]+(?:\b.*)?|choices?|recommendations?|recommended|on\s+[a-z0-9][a-z0-9'’ -]{0,30})$/i;
+/** Trailing report headings that end a Blockers section even when nested deeper. */
+const TRAILING_SECTION_LABELS =
+  /^(?:recommended\s+follow-?ups?|follow-?ups?|next\s+steps?|evidence|verification|summary|changes?|tests?|notes?|references?|links?)$/i;
 /** A Markdown thematic break (`---`, `***`, `___`) ends a Blockers section. */
 const THEMATIC_BREAK = /^\s*(?:[-*_]\s*){3,}$/;
 /** Human-action nouns that qualify a no-blocker verdict without naming a task scope. */
@@ -470,7 +474,7 @@ export type ReportBlockerVerdict =
 function blockerVerdictDetail(text: string) {
   const extracted = blockerPart(text);
   const { field, value } = extracted;
-  if (value === null) return { ...extracted, verdict: null, openText: null as string | null };
+  if (value === null) return { ...extracted, verdict: null };
   const plain = plainBlockerText(value);
   // A list says nothing blocks only when every item does: `none for now` in
   // the first item does not answer for a request in the second.
@@ -478,7 +482,7 @@ function blockerVerdictDetail(text: string) {
     field !== undefined && typeof field.value !== "string" ? field.value : listItems(value);
   const parts = items.length > 1 ? items.map(plainBlockerText) : [plain];
   if (parts.every(saysNoBlocker)) {
-    return { ...extracted, verdict: { kind: "none" } as const, openText: null as string | null };
+    return { ...extracted, verdict: { kind: "none" } as const };
   }
   const openText =
     items.length > 1
@@ -491,7 +495,7 @@ function blockerVerdictDetail(text: string) {
         ? `${openText.slice(0, MAX_REPORT_BLOCKER_LENGTH - 1).trimEnd()}…`
         : openText,
   };
-  return { ...extracted, verdict, openText };
+  return { ...extracted, verdict };
 }
 
 export function reportBlockerVerdict(text: string): ReportBlockerVerdict | null {
@@ -514,12 +518,14 @@ export function reportBlockerSource(text: string): string | null {
  * waiting for CI) rather than something needing the person.
  */
 export function reportBlockerMarkdown(text: string): string | null {
-  const { field, rawBlocks, verdict, openText } = blockerVerdictDetail(text);
-  if (verdict?.kind !== "open" || (openText !== null && reportWaitReason(openText) !== null)) {
+  const { field, rawBlocks, primaryBlockCount, verdict } = blockerVerdictDetail(text);
+  // Match `openDecisionOf` and `reportedBlockerState`: check wait reasons on `verdict.text`.
+  if (verdict?.kind !== "open" || reportWaitReason(verdict.text) !== null) {
     return null;
   }
   if (rawBlocks !== null && rawBlocks.length > 0) {
-    return rawBlocks.join("\n\n").trim() || null;
+    const cleaned = stripNegatedPrimaryListItems(rawBlocks, primaryBlockCount);
+    return cleaned.join("\n\n").trim() || null;
   }
   if (field !== undefined) {
     if (typeof field.value === "string") {
@@ -546,9 +552,14 @@ function blockerPart(text: string) {
         ? field.value
         : field.value.join("; ");
   let rawBlocks: string[] | null = null;
+  let primaryBlockCount = 0;
   if (value === null) {
-    // The part runs from its label to the next unrelated labeled part, as in the reader.
+    // `part` holds the primary blocker body for verdict/wait classification so
+    // continuation blocks (`Options:`, `Recommendation:`, deeper subheadings)
+    // cannot flip a `none` verdict to `open` or trigger false wait reasons.
+    // `rawBlocks` keeps the full display Markdown through those continuations.
     let part: string[] | null = null;
+    let inContinuation = false;
     let blockerHeadingLevel: number | null = null;
     for (const block of blocks(frontmatter.body)) {
       if (part !== null && THEMATIC_BREAK.test(block)) break;
@@ -558,10 +569,16 @@ function blockerPart(text: string) {
           const deeperHeading =
             blockerHeadingLevel !== null &&
             labeled.headingLevel !== undefined &&
-            labeled.headingLevel > blockerHeadingLevel;
-          const continuationLabel = !labeled.heading && BLOCKER_SUBLABELS.test(labeled.label);
+            labeled.headingLevel > blockerHeadingLevel &&
+            !TRAILING_SECTION_LABELS.test(labeled.label);
+          const continuationLabel = BLOCKER_SUBLABELS.test(labeled.label);
           if (deeperHeading || continuationLabel) {
-            part.push(block);
+            if (part.length === 0) {
+              part.push(block);
+              primaryBlockCount = rawBlocks!.length + 1;
+            } else {
+              inContinuation = true;
+            }
             rawBlocks!.push(block);
             continue;
           }
@@ -570,16 +587,90 @@ function blockerPart(text: string) {
         if (BLOCKER_LABELS.test(labeled.label)) {
           part = labeled.body ? [withFirstLineIndent(block, labeled.body)] : [];
           rawBlocks = [block];
+          primaryBlockCount = 1;
           blockerHeadingLevel = labeled.headingLevel ?? null;
         }
       } else if (part !== null) {
-        part.push(block);
+        if (!inContinuation) {
+          part.push(block);
+          primaryBlockCount = rawBlocks!.length + 1;
+        }
         rawBlocks!.push(block);
       }
     }
     if (part !== null) value = part.join("\n");
   }
-  return { field, value, rawBlocks };
+  return { field, value, rawBlocks, primaryBlockCount };
+}
+
+/**
+ * Drops top-level list items that say nothing blocks the work when a primary
+ * body list mixes negated and open items (matching frontmatter list behavior).
+ * Non-list blocks and continuation blocks (such as `Options:`) stay unchanged.
+ */
+function filterNegatedListBody(body: string): string {
+  const lines = body.split("\n");
+  const firstNonEmpty = lines.find((line) => line.trim().length > 0) ?? "";
+  const first = LIST_MARKER.exec(firstNonEmpty);
+  if (first === null) return body;
+  const groups: Array<{ readonly text: string; readonly lines: string[] }> = [];
+  for (const line of lines) {
+    if (line.trim().length === 0) {
+      if (groups.length > 0) groups.at(-1)!.lines.push(line);
+      continue;
+    }
+    const marker = LIST_MARKER.exec(line);
+    if (marker !== null && marker[1]!.length <= first[1]!.length) {
+      groups.push({ text: line.slice(marker[0].length), lines: [line] });
+    } else if (groups.length > 0) {
+      const current = groups.at(-1)!;
+      groups[groups.length - 1] = {
+        text: `${current.text}\n${line}`,
+        lines: [...current.lines, line],
+      };
+    } else {
+      return body;
+    }
+  }
+  if (groups.length <= 1) return body;
+  const kept = groups.filter((group) => !saysNoBlocker(plainBlockerText(group.text)));
+  if (kept.length === groups.length) return body;
+  return kept
+    .flatMap((group) => group.lines)
+    .join("\n")
+    .trimEnd();
+}
+
+function stripNegatedPrimaryListItems(
+  rawBlocks: readonly string[],
+  primaryBlockCount: number,
+): string[] {
+  const out: string[] = [];
+  rawBlocks.forEach((block, index) => {
+    if (index >= primaryBlockCount) {
+      out.push(block);
+      return;
+    }
+    if (index === 0) {
+      const labeled = labelOf(block);
+      if (labeled && labeled.body.length > 0) {
+        const bodyStart = block.trimEnd().length - labeled.body.length;
+        const lineStart = block.lastIndexOf("\n", bodyStart - 1) + 1;
+        const bodyWithIndent = withFirstLineIndent(block, labeled.body);
+        const filtered = filterNegatedListBody(bodyWithIndent);
+        if (filtered !== bodyWithIndent) {
+          const prefix = block.slice(0, lineStart).trimEnd();
+          out.push(filtered.length > 0 ? `${prefix}\n${filtered}` : prefix);
+          return;
+        }
+      }
+      out.push(block);
+      return;
+    }
+    const filtered = filterNegatedListBody(block);
+    if (filtered.trim().length > 0) out.push(filtered);
+  });
+  return out;
 }
 
 /**
