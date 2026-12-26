@@ -31,6 +31,8 @@ to check the thread's work. See [Review the work](./reviews.md#have-another-mode
 A project's **Threads** tab shows these groups from top to bottom. A group without threads is
 hidden, and a click on a heading folds or opens it. **Resolved** starts folded.
 
+![A project with its coordinator on the left. The Threads tab on the right lists three threads under Needs you and one under Finished, not resolved](../images/coordinator/team.webp)
+
 | Group                      | What it tells you                                                                                                                                                                        |
 | -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Needs you**              | The thread cannot go on without you: an approval, a question, a sign-in, a proposed plan or a usage limit you must decide about.                                                         |
@@ -55,6 +57,8 @@ same groups.
 In a project you talk to its coordinator, and it starts worker threads for the tasks. Each worker it
 starts appears as a card under the message that started it, so you can follow the work without leaving
 the conversation.
+
+![A request for two things, and the two threads the coordinator started for them, one waiting for approval and one working](../images/coordinator/ask-and-team.webp)
 
 A card shows the worker's name, what it is doing, its plan progress when it has a plan, and what it
 is waiting for. Click the card to open the worker beside the conversation. What you write there goes

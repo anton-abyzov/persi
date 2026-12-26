@@ -13,6 +13,8 @@ what is wrong on the page, and the agent gets the place, a picture and your note
 **Local servers** lists the web pages served on the machine that runs the thread, whichever app
 started them. If you see **No preview yet**, start your dev server and it appears there.
 
+![A thread on the left and the shop page it works on in the built-in browser on the right](../images/browser/open-page.webp)
+
 The **More** menu (three dots) has **Hard reload**, **Appearance** for light or dark, and **Zoom**.
 **Show device toolbar** gives the page a phone, tablet or custom size. In the desktop app the menu
 also has **Open DevTools** and **Open separate preview window**, which stays on top of other apps.
@@ -50,6 +52,8 @@ Press Esc to leave without attaching anything.
 Ask in the thread, for example: "Open the checkout page, buy the test product and tell me what
 breaks." The agent can open pages, click, type, scroll, upload files, change the page size, take
 screenshots and record a video.
+
+![An agent was asked to test a shop page. It reports one problem and shows a screenshot of the page](../images/browser/agent-test.webp)
 
 The page floats over the chat while the agent works, so you see each step. To stop that, turn off
 **Auto-show floating preview** in **Settings > Integrations > Preview and recording**. The page is

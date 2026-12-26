@@ -53,6 +53,13 @@ requirements and security problems. Claude never reviews Claude's work.
 The review is a thread of its own. It lists its findings by severity, each with the file and line. It
 does not fix them: take the ones you agree with back to the thread that did the work.
 
+![A finding names the file and line: a 10.10 dollar subtotal is rounded to 8.58 instead of 8.59](../images/reviews/finding.webp)
+
+Here GPT checked code that Claude wrote and found a rounding error of one cent. After the fix, a second
+review confirmed it and found one more thing:
+
+![The second review says the fix agrees with the page and finds that an empty cart shows two different totals](../images/reviews/second-review.webp)
+
 The reviewer comes from the **Review** track in **Settings > Models > Tracks**. Persi takes the first
 model on that list that can run now and belongs to another family than the work. If none can, it tells
 you why. You need access to models from at least two makers, through two sign-ins or through one provider
