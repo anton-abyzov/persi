@@ -2006,7 +2006,7 @@ export class CodexPlanClient {
         options.onThread?.(true, "continued", call.model);
       }
       if (this.limit === null) await this.readLimit(signal);
-      if (signal.aborted) throw new CodexRefused("provider_unavailable");
+      if (stopped()) throw new CodexRefused("provider_unavailable");
       this.checkSend(call.model, retry);
       await turn.show({
         context: continued ? wanted.lookContext : call.context,

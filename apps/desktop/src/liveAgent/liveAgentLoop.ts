@@ -7845,8 +7845,10 @@ export class LiveAgentLoop {
         once: tries > 0,
       });
       if (!fresh) return null;
-      turn.focus = fresh.focused;
-      if (onSheet(turn.obs.app.bundleId, fresh.focused)) return true;
+      const on = onSheet(turn.obs.app.bundleId, fresh.focused);
+      // A focus this turn knew stays, so the step that follows sees that the keyboard moved.
+      if (on || turn.focus === null) turn.focus = fresh.focused;
+      if (on) return true;
       if (tries >= SETTLE_LOOKS) return false;
       await new Promise<void>((resolve) => this.#deps.after(SETTLE_LOOK_MS, resolve));
       if (this.#stale(gen) || task.finished) return null;

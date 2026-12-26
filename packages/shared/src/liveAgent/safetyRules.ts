@@ -2851,7 +2851,7 @@ const FILLS_TRIP = /^(?:fill|enter|type|pick|choose|select)\b/;
 const TRIP_LOOKUP = /\b(?:flights?|hotels?|trains?|buses|ferr(?:y|ies))\b/;
 /** A detail, not an act: "2 adults", "one way", "from Austin", "the airline", "price". */
 const DETAIL =
-  /^(?:\d|(?:one|two|three|four|five|six|round|field|from|to|on|in|at|for|by|with|without|via|the|a|an|its|their|economy|premium|business|first|nonstop|non-stop|direct)\b|[\p{L}-]+(?:$| (?:for|of|in|from|at|per)\b))/u;
+  /^(?:\d|(?:one|two|three|four|five|six|round|field|from|to|on|in|at|for|by|with|without|via|the|a|an|its|their|economy|premium|business|first|nonstop|non-stop|direct)\b|(?:prices?|costs?|fares?|airlines?|titles?|totals?|status|dates?|times?|duration|stops|counts?|ratings?|names?|address(?:es)?|hours|weather|authors?|distance)(?:$| (?:for|of|in|from|at|per)\b))/;
 
 /**
  * Whether every part of a request only looks something up, so what the screen shows answers it.

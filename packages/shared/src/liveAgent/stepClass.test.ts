@@ -860,6 +860,8 @@ describe("canvas apps", () => {
       "open Drive and upload the photo, then tell me where it is",
       "fill in the form and tell me when it is there",
       "write the title down and let me know",
+      "open Drive and upload in Photos, then tell me where it is",
+      "tell me the title and write in Notes",
       "upload the photo",
     ])
       expect(onlyLooksUp(task), task).toBe(false);

@@ -13098,6 +13098,31 @@ describe("opening by name and the progress rule (t80)", () => {
       ]);
     });
 
+    it("types no table into a note that took the keyboard before the first step (2066)", async () => {
+      const grid = { role: "AXScrollArea", name: "", isTextField: true, isSecure: false };
+      const note = { role: "AXTextArea", name: "Comment", isTextField: true, isSecure: false };
+      let looks = 0;
+      const r = openRig({
+        grants: planGrants,
+        answers: {
+          observe: () =>
+            frameBody({
+              app: { bundleId: "com.apple.Numbers", name: "Numbers", pid: 7 },
+              focused: ++looks > 1 ? note : grid,
+              elements: [],
+            }),
+        },
+        turns: [stream('type "Item\\nCost"\n'), stream("done\n")],
+      });
+      r.typed("put Item and Cost in the first column");
+      await vi.waitFor(() => {
+        r.advance(200);
+        expect(r.turnRequests.length).toBeGreaterThan(1);
+      });
+      expect(r.count("act")).toBe(0);
+      expect(r.turnRequests[1]!.feedback).toContain("Keyboard focus moved");
+    });
+
     it("types over a field whose text was selected already, in one answer", async () => {
       let from = 20;
       const r = openRig({
