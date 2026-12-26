@@ -25,7 +25,7 @@ import {
   OrchestratorMcpMachineRef,
   OrchestratorMcpDelegation,
   OrchestratorMcpOriginHint,
-  OrchestratorMcpLaunchNeed,
+  MachineNeeds,
   OrchestratorMcpMachineTarget,
   OrchestratorMcpTaskClassHint,
   OrchestratorMcpTaskLaneHint,
@@ -385,14 +385,10 @@ const ThreadLaunchTool = Tool.make("studio_thread_launch", {
       description:
         "The project on that machine, when studio_machine_list reports no single match. Its id there, not here. A machine that grants this one only some projects refuses a worker outside them; pass the id of a project it allows.",
     }),
-    needs: Schema.optional(
-      Schema.Array(OrchestratorMcpLaunchNeed)
-        .check(Schema.isMinLength(1), Schema.isMaxLength(2))
-        .annotate({
-          description:
-            'What the work needs from its machine: "ios_simulator" for running or testing an app in an iOS Simulator, "macos" for an Xcode build or other Mac-only work. Without machine, the thread goes to a connected machine that has it, in the usual order, and placement.note says which and why; a named machine known not to have it is refused. When no connected machine has it the launch is refused and says what is missing. A Mac that reports full Xcode is preferred for "macos"; one without it is used last, and placement.note says an Xcode build will fail there. For a Mac build from Linux or Windows: commit and push the branch (if the Mac lacks the project, add it with studio_project_add_to_machine first), launch with needs ["macos"] and workspaceStrategy {type:"worktree",baseRef:"<branch>",startFromOrigin:true} (with Use worktrees off there it starts in the project folder, so name the branch in message), send untracked files and secrets the build needs with studio_file_transfer, and ask the build thread in message to report the result and where the built app or log is; reportBack wakes you when it finishes. Omit for work any machine can do.',
-        }),
-    ),
+    needs: Schema.optional(MachineNeeds).annotate({
+      description:
+        'Required OS and every installed program, e.g. ["macos","skydive"] or ["linux","ffmpeg","blender"]. Use "xcode" for a build, "ios_simulator" for simulator tests. Only verified machines qualify, even when named. Declare requirements explicitly. Persi also recognizes direct program use in the title and message. Omit for unconstrained work.',
+    }),
     reportBack: Schema.optional(
       Schema.Boolean.annotate({
         description:

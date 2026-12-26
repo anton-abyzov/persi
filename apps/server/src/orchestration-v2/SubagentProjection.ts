@@ -76,6 +76,7 @@ export function makeSubagentChildThread(input: {
     lifecycleRevision: _lifecycleRevision,
     advisorMode: _advisorMode,
     reviewMode: _reviewMode,
+    machineNeeds: _machineNeeds,
     reviewOf: _reviewOf,
     purpose: _purpose,
     ...parentThread

@@ -1,3 +1,4 @@
+import { MachineNeeds } from "./machineNeeds.ts";
 import { TeamRulesCarried } from "./teamRules.ts";
 import {
   LifecycleReceipt,
@@ -575,6 +576,7 @@ export const OrchestrationV2AppThread = Schema.Struct({
   reviewMode: Schema.optional(Schema.NullOr(ThreadReviewMode)),
   /** Set on a child that exists only to advise its parent; never changed. */
   purpose: Schema.optional(AdvisorTaskPurpose),
+  machineNeeds: Schema.optional(MachineNeeds),
   /** Set on a review thread: the work it reviews. A review thread is known by this, not its title. */
   reviewOf: Schema.optional(OrchestrationV2ReviewOf),
   // Fractional-index slot in the user-arranged pinned order. Optional so
@@ -2489,6 +2491,7 @@ export const OrchestrationV2ThreadPlanProgress = Schema.Struct({
 export type OrchestrationV2ThreadPlanProgress = typeof OrchestrationV2ThreadPlanProgress.Type;
 
 export const OrchestrationV2ThreadShell = Schema.Struct({
+  machineNeeds: Schema.optional(MachineNeeds),
   reviewOf: Schema.optional(OrchestrationV2ReviewOf),
   /** Authoritative current and preferred models, independent of client drafts. */
   modelIdentity: Schema.optional(
@@ -4169,6 +4172,7 @@ export type OrchestrationV2ServerCommand =
       readonly fromDeliveryReceipt?: true;
     })
   | (Extract<OrchestrationV2Command, { readonly type: "delegated_task.request" }> & {
+      readonly machineNeeds?: MachineNeeds;
       /** Only the host can bind a review to the resolved increment. */
       readonly reviewOf?: OrchestrationV2ReviewOf;
     })
@@ -4179,6 +4183,7 @@ export type OrchestrationV2ServerCommand =
        * no client can set a thread's origin badge.
        */
       readonly origin?: OrchestrationV2ThreadOrigin;
+      readonly machineNeeds?: MachineNeeds;
       /** Server only, like `origin`: marks a review thread, so no client can pose as one. */
       readonly reviewOf?: OrchestrationV2ReviewOf;
     })

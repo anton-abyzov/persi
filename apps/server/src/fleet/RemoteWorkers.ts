@@ -10,6 +10,7 @@ import {
   isLocalWorkerMachine,
   OrchestratorMcpFailure,
   type OrchestratorMcpDelegation,
+  type MachineNeeds,
   type OrchestratorMcpOriginHint,
   type OrchestratorMcpMachine,
   type OrchestratorMcpMachineListResult,
@@ -167,6 +168,7 @@ const launchedByKey = (row: RemoteWorkerStore.RemoteWorkerRecord, key: LauncherK
 };
 
 export interface RemoteLaunchInput extends LauncherKey {
+  readonly needs?: MachineNeeds | undefined;
   readonly machine: OrchestratorMcpMachineRef;
   readonly commandId: string;
   /**
@@ -270,6 +272,7 @@ export interface RemoteWorkersShape {
   readonly listMachines: (input: {
     readonly projectId: ProjectId | undefined;
     readonly probe: boolean;
+    readonly needs?: MachineNeeds | undefined;
     readonly only?: string | undefined;
     readonly fresh?: boolean | undefined;
   }) => Effect.Effect<OrchestratorMcpMachineListResult, OrchestratorMcpFailure>;
@@ -607,16 +610,17 @@ const make = Effect.gen(function* () {
       .pipe(Effect.catch(failedOn(machine)));
 
   /** The other machine's providers and projects, kept for a minute. */
-  const probe = (machine: OrchestratorMcpMachineRef, fresh = false) =>
+  const probe = (machine: OrchestratorMcpMachineRef, fresh = false, needs?: MachineNeeds) =>
     Effect.gen(function* () {
       const now = yield* Clock.currentTimeMillis;
       const cached = (yield* Ref.get(probes)).get(machine.environmentId);
-      if (!fresh && cached && now - cached.at < Duration.toMillis(PROBE_TTL)) return cached;
+      if (!needs && !fresh && cached && now - cached.at < Duration.toMillis(PROBE_TTL))
+        return cached;
       const probeToken = yield* factsStore.beginProbe(machine.environmentId);
       const capabilities = yield* client.call({
         machineId: machine.id,
         tool: "orchestrator_capabilities",
-        arguments: {},
+        arguments: needs ? { needs } : {},
       });
       const listed: Project[] = [];
       let cursor: number | null = 0;
@@ -659,7 +663,10 @@ const make = Effect.gen(function* () {
         scratchProjectIds,
         ...facts,
       };
-      if ((yield* factsStore.currentForgetEpoch(machine.environmentId)) === probeToken.forgetEpoch)
+      if (
+        !needs &&
+        (yield* factsStore.currentForgetEpoch(machine.environmentId)) === probeToken.forgetEpoch
+      )
         yield* Ref.update(probes, (current) => new Map(current).set(machine.environmentId, next));
       return next;
     });
@@ -693,6 +700,7 @@ const make = Effect.gen(function* () {
   const listMachines: RemoteWorkersShape["listMachines"] = ({
     projectId,
     probe: probing,
+    needs,
     only,
     fresh = false,
   }) =>
@@ -718,7 +726,7 @@ const make = Effect.gen(function* () {
               ...(persistedHardware === undefined ? {} : { hardware: persistedHardware }),
             };
             if (!probing || (status !== "ready" && status !== "grant_expiring")) return row;
-            let probed = yield* probe(machine, fresh).pipe(Effect.result);
+            let probed = yield* probe(machine, fresh, needs).pipe(Effect.result);
             if (probed._tag === "Failure") {
               const error = probed.failure;
               if (error.remoteCode === RemoteStudioMcpClient.TEAM_RULES_REMOTE_CODE) {
@@ -1128,6 +1136,7 @@ const make = Effect.gen(function* () {
               ? { scratch: true }
               : { projectId: target.projectId }),
             title: input.title,
+            ...(input.needs ? { needs: input.needs, machine: "local" } : {}),
             ...(selection === undefined ? {} : { modelSelection: selection }),
             // Nobody named this model's speed here: that machine fits it to its
             // catalog instead of refusing it. An older one ignores the flag (1907 AC-06).

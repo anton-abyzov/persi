@@ -1,3 +1,4 @@
+import { checkLocalNeeds, requiredNeeds } from "../fleet/thisMachinePlatform.ts";
 import { launchTierModel } from "./launchTier.ts";
 import { mcpCallerProvenance } from "../orchestration-v2/CardAnswerGate.ts";
 import {
@@ -3964,6 +3965,8 @@ const make = Effect.gen(function* () {
           "subagents",
           "messages",
         ]);
+        const machineNeeds = yield* requiredNeeds(input.needs, input.title, input.task);
+        yield* checkLocalNeeds(machineNeeds);
         const parentRun = yield* callerRun(scope, parent, "delegate");
         const parentNodeId = parentRun.rootNodeId;
         const project = yield* requireProject(parent.thread.projectId);
@@ -4323,6 +4326,7 @@ const make = Effect.gen(function* () {
             parentRunId: parentRun.id,
             parentNodeId,
             task: promptWithRoutingNote(prompt, routing),
+            ...(machineNeeds ? { machineNeeds } : {}),
             ...(input.title === undefined ? {} : { title: input.title }),
             modelSelection: target.modelSelection,
             ...(threadRouting === null ? {} : { routing: threadRouting }),
@@ -4650,6 +4654,11 @@ const make = Effect.gen(function* () {
         // Threads that another machine's work starts here stay under its grant.
         const work = yield* workGrantOf({ scope, caller: parent.thread });
         if (work !== undefined) yield* refuseRevoked(work);
+        const requirements = yield* Effect.forEach(input.threads, (request) =>
+          requiredNeeds(request.needs, request.title, request.prompt).pipe(
+            Effect.tap(checkLocalNeeds),
+          ),
+        );
         // Every entry's increment resolves before any thread exists: a bad ref creates none.
         const increments = yield* Effect.forEach(input.threads, (request) =>
           launchIncrementFor(project, parent.thread, { ref: request.increment }, stateDir),
@@ -4829,6 +4838,7 @@ const make = Effect.gen(function* () {
                       }),
                       threadId,
                       projectId: parent.thread.projectId,
+                      ...(requirements[index] ? { machineNeeds: requirements[index] } : {}),
                       title,
                       modelSelection: target.modelSelection,
                       ...(routing === null ? {} : { routing }),

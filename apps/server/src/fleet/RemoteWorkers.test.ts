@@ -128,14 +128,62 @@ describe("RemoteWorkers", () => {
     }).pipe(Effect.provide(layer));
   });
 
+  it.live("probes requested programs afresh without caching an inventory", () => {
+    let state = "enabled";
+    const { remote, layer } = setup({
+      orchestrator_capabilities: (args) => ({
+        result: {
+          ...capabilities,
+          platform: {
+            os: "linux",
+            arch: "x64",
+            ...(args.needs
+              ? { programs: [{ name: "ffmpeg", status: state, observedAt: Date.now() }] }
+              : {}),
+          },
+        },
+      }),
+    });
+    return Effect.gen(function* () {
+      yield* allow();
+      const workers = yield* RemoteWorkers.RemoteWorkers;
+      const read = (needs?: readonly ["ffmpeg"]) =>
+        workers
+          .listMachines({ projectId: undefined, probe: true, needs })
+          .pipe(
+            Effect.map(
+              (list) =>
+                list.machines.find((row) => row.id === M1.id)?.platform?.programs?.[0]?.status,
+            ),
+          );
+      expect(yield* read()).toBeUndefined();
+      expect(yield* read(["ffmpeg"])).toBe("enabled");
+      state = "disabled";
+      expect(yield* read(["ffmpeg"])).toBe("disabled");
+      expect(yield* read()).toBeUndefined();
+      expect(
+        remote.toolCalls.filter(
+          (call) => call.name === "orchestrator_capabilities" && call.args.needs,
+        ),
+      ).toHaveLength(2);
+    }).pipe(Effect.provide(layer));
+  });
+
   it.live("sends the increment and task class so that machine picks the workspace", () => {
     const { remote, layer } = setup({ studio_thread_launch: () => ({ result: launchAnswer }) });
     return Effect.gen(function* () {
       yield* allow();
       const workers = yield* RemoteWorkers.RemoteWorkers;
-      yield* workers.launch(launchInput({ increment: "none", taskClass: "review" }));
+      yield* workers.launch(
+        launchInput({ increment: "none", taskClass: "review", needs: ["ffmpeg"] }),
+      );
       const args = remote.toolCalls.find((call) => call.name === "studio_thread_launch")?.args;
-      expect(args).toMatchObject({ increment: "none", taskClass: "review" });
+      expect(args).toMatchObject({
+        increment: "none",
+        taskClass: "review",
+        needs: ["ffmpeg"],
+        machine: "local",
+      });
     }).pipe(Effect.provide(layer));
   });
 

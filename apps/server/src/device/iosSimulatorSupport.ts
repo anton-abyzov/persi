@@ -27,6 +27,7 @@ export interface IosSimulatorProbe {
    * on macOS: anywhere else the answer is no without checking.
    */
   readonly current: () => boolean | undefined;
+  readonly refresh?: () => Promise<boolean | undefined>;
 }
 
 /**
@@ -104,7 +105,7 @@ export const makeIosSimulatorProbe = (input: {
     onFailure: false,
     ...(input.now ? { now: input.now } : {}),
   });
-  return { current: kept.current };
+  return { current: kept.current, refresh: () => kept.read({ force: true }) };
 };
 
 /**
@@ -309,6 +310,10 @@ export const iosSimulatorSetup = makeIosSimulatorSetup({
  * exists. It reads the setup check, so a forced recheck updates it.
  */
 export const iosSimulatorProbeFrom = (setup: KeptCheck<IosSimulatorSetup>): IosSimulatorProbe => ({
+  refresh: async () => {
+    const answer = await setup.read({ force: true });
+    return answer.simctlAnswered ? true : answer.status === "unknown" ? undefined : false;
+  },
   current: () => {
     const answer = setup.current();
     if (answer === undefined) return undefined;

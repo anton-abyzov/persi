@@ -15,10 +15,12 @@ import {
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 
 import * as ServerConfig from "../../../config.ts";
+import { ProgramSupport } from "../../../fleet/programSupport.ts";
 import { IosSimulatorSupport } from "../../../device/iosSimulatorSupport.ts";
 import { XcodeBuildSupport } from "../../../device/xcodeBuildSupport.ts";
 import * as ServerEnvironment from "../../../environment/ServerEnvironment.ts";
@@ -88,6 +90,8 @@ const busyLoad = (reasons: ReadonlyArray<string>, activeRuns = 0): OrchestratorM
 const setup = (options: {
   readonly workerMachines: ReadonlyArray<MachineKey>;
   readonly loads?: Partial<Record<MachineKey, OrchestratorMcpMachineLoad | undefined>>;
+  readonly workspaceRoot?: string;
+  readonly offline?: MachineKey;
   readonly failingMachines?: ReadonlyArray<string>;
   readonly platforms?: Partial<Record<MachineKey, OrchestratorMcpMachinePlatform>>;
 }) => {
@@ -110,6 +114,7 @@ const setup = (options: {
 
   const project = projectFixture(projectId, {
     title: "Widgets",
+    ...(options.workspaceRoot ? { workspaceRoot: options.workspaceRoot } : {}),
     defaultModelSelection: workerModel,
     workspaceSettings: {
       ...DEFAULT_PROJECT_WORKSPACE_SETTINGS,
@@ -145,7 +150,7 @@ const setup = (options: {
               status: "ready" as const,
               access: "full-access" as const,
               grantExpiresAt: null,
-              reachable: true,
+              reachable: key !== options.offline,
               ...(platform === undefined ? {} : { platform }),
               ...(load === undefined ? {} : { load }),
             };
@@ -278,6 +283,11 @@ const setup = (options: {
               label: "Local",
               platform: { os: options.platforms.local.os, arch: options.platforms.local.arch },
             } as never),
+          }),
+          Layer.succeed(ProgramSupport, {
+            check: async (name) =>
+              options.platforms?.local?.programs?.find((entry) => entry.name === name)?.status ??
+              "unknown",
           }),
           Layer.succeed(IosSimulatorSupport, {
             current: () => options.platforms?.local?.iosSimulators,
@@ -597,3 +607,60 @@ describe("studio_thread_launch load-based skipping (Skip and say why)", () => {
       }),
   );
 });
+
+it.effect("checks the installed Skydive app before load ordering with no machine or needs", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const workspaceRoot = yield* fs.makeTempDirectoryScoped();
+    yield* fs.makeDirectory(workspaceRoot + "/.specweave/increments", { recursive: true });
+    yield* fs.writeFileString(workspaceRoot + "/.specweave/config.json", "{}");
+    for (const status of ["enabled", "missing", "disabled", "unknown"] as const) {
+      const env = setup({
+        workerMachines: ["local", "m3", "m1"],
+        workspaceRoot,
+        offline: "m3",
+        failingMachines: ["m3"],
+        platforms: {
+          local: {
+            os: "darwin",
+            arch: "arm64",
+            programs: [{ name: "skydive", status, observedAt: Date.now() }],
+          },
+          m3: {
+            os: "darwin",
+            arch: "arm64",
+            programs: [{ name: "skydive", status: "enabled", observedAt: Date.now() }],
+          },
+          m1: { os: "linux", arch: "x64" },
+        },
+        loads: { local: busyLoad(["high CPU load (4.47/core)"]), m1: freeLoad() },
+      });
+      const result = yield* env.launch({
+        title: "Skydive internals investigation for Jarvis 2",
+        message: "Investigate using the copy of Skydive and the tools already installed.",
+        taskLane: "complex",
+        taskClass: "research",
+        increment: "new",
+      });
+      expect(env.remoteLaunches).toEqual([]);
+      if (status === "enabled") {
+        expect(env.localLaunches).toMatchObject([{ machineNeeds: ["skydive"] }]);
+        expect(result.placement).toMatchObject({
+          machine: "this machine",
+          note: expect.stringContaining("Skydive"),
+        });
+      } else {
+        expect(env.localLaunches).toEqual([]);
+        expect(result.code).toBe("invalid_request");
+        for (const reason of [
+          "Linux",
+          "M3",
+          "unreachable",
+          "Skydive",
+          status === "missing" ? "not installed" : status,
+        ])
+          expect(String(result.message)).toContain(reason);
+      }
+    }
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);

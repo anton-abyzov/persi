@@ -1,3 +1,4 @@
+import { MachineNeeds, MachineProgramObservation } from "./machineNeeds.ts";
 import { TeamRulesCarried } from "./teamRules.ts";
 import { ExecutionEnvironmentPlatformArch, ExecutionEnvironmentPlatformOs } from "./environment.ts";
 import {
@@ -121,6 +122,7 @@ export const OrchestratorMcpMachinePlatform = Schema.Struct({
   iosSimulators: Schema.optional(Schema.Boolean),
   /** macOS with a full Xcode selected, so `xcodebuild` runs; Command Line Tools alone is false. */
   xcodeBuild: Schema.optional(Schema.Boolean),
+  programs: Schema.optional(Schema.Array(MachineProgramObservation).check(Schema.isMaxLength(8))),
 });
 export type OrchestratorMcpMachinePlatform = typeof OrchestratorMcpMachinePlatform.Type;
 
@@ -129,13 +131,6 @@ export {
   OrchestratorMcpMachineLoad,
   OrchestratorMcpMachineLoadSample,
 };
-
-/**
- * What a thread's work needs from the machine it runs on: "ios_simulator" is
- * macOS that can run iOS Simulators, "macos" is any Mac, best one with full Xcode.
- */
-export const OrchestratorMcpLaunchNeed = Schema.Literals(["ios_simulator", "macos"]);
-export type OrchestratorMcpLaunchNeed = typeof OrchestratorMcpLaunchNeed.Type;
 
 /** The most machines one chain of remote launches may name. */
 export const ORCHESTRATOR_MCP_DELEGATION_MAX_PATH = 16;
@@ -363,6 +358,7 @@ export const OrchestratorMcpTaskLaneHint = ModelLane.annotate({
 });
 
 export const OrchestratorMcpDelegateTaskInput = Schema.Struct({
+  needs: Schema.optional(MachineNeeds),
   task: OrchestratorMcpPrompt.annotate({
     description: "Self-contained task for one delegated child agent/subagent.",
   }),
@@ -535,6 +531,7 @@ export const OrchestratorMcpTaskCancelResult = Schema.Struct({
 export type OrchestratorMcpTaskCancelResult = typeof OrchestratorMcpTaskCancelResult.Type;
 
 export const OrchestratorMcpCreateThreadRequest = Schema.Struct({
+  needs: Schema.optional(MachineNeeds),
   prompt: Schema.optional(OrchestratorMcpPrompt),
   // The refined string's description does not reach the JSON Schema; the key carries it (1757).
   title: Schema.optional(OrchestratorMcpThreadTitle).annotate({
@@ -1143,6 +1140,7 @@ export const OrchestratorMcpProviderCapability = Schema.Struct({
 export type OrchestratorMcpProviderCapability = typeof OrchestratorMcpProviderCapability.Type;
 
 export const OrchestratorMcpCapabilitiesInput = Schema.Struct({
+  needs: Schema.optional(MachineNeeds),
   providerInstanceId: Schema.optional(
     ProviderInstanceId.annotate({ description: "One instance in full, with model options." }),
   ),
