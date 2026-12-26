@@ -24,6 +24,7 @@ import {
   type HandoffPreflightCheck,
   HandoffReplicaStatus,
   HandoffThreadModeSetting,
+  MachineNeeds,
   ModelSelection,
   NonNegativeInt,
   ProjectId,
@@ -126,6 +127,7 @@ export type HandoffThreadRecord = typeof HandoffThreadRecord.Type;
 
 /** What a destination keeps beside an incoming replica to continue it. */
 export const HandoffIncomingDetail = Schema.Struct({
+  machineNeeds: Schema.optional(MachineNeeds),
   sourceProjectId: ProjectId,
   repositoryPath: Schema.String,
   modelSelection: ModelSelection,
@@ -639,6 +641,7 @@ export function upsertIncoming(
     transcript: meta.transcript,
     execution: meta.execution,
     ...(meta.carried === undefined ? {} : { carried: meta.carried }),
+    ...(meta.machineNeeds ? { machineNeeds: meta.machineNeeds } : {}),
     ...(meta.reviewLock === undefined ? {} : { reviewLock: meta.reviewLock }),
     ...(meta.set === undefined ? {} : { set: meta.set }),
     takeoverEpoch: null,

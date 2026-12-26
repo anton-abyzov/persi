@@ -14,7 +14,9 @@ import {
   CoordinatorRoutineCopy,
   NonNegativeInt,
   ScheduledTaskId,
+  type ScheduledTask,
 } from "@specweave-studio/contracts";
+import { resolveNeeds } from "../fleet/launchNeeds.ts";
 import * as Data from "effect/Data";
 import * as Schema from "effect/Schema";
 
@@ -26,7 +28,19 @@ export const ROUTINE_RUNNER_CAPABILITY = "routine-runner.v1";
  */
 export const ROUTINE_RUNNER_KEEPS_CAPABILITY = "routine-runner.kept.v1";
 /** What this release answers with. */
-export const RUNNER_CAPABILITIES = [ROUTINE_RUNNER_CAPABILITY, ROUTINE_RUNNER_KEEPS_CAPABILITY];
+const RUNNER_NEEDS = "routine-runner.machine-needs";
+export const RUNNER_CAPABILITIES = [
+  ROUTINE_RUNNER_CAPABILITY,
+  ROUTINE_RUNNER_KEEPS_CAPABILITY,
+  RUNNER_NEEDS,
+];
+
+export function requiresRunnerCheck(task: Pick<ScheduledTask, "title" | "prompt" | "brief">) {
+  const { needs, unknown } = resolveNeeds(task.brief?.needs, task.title, task.prompt);
+  return needs.length > 0 || unknown !== undefined;
+}
+export const checksRunnerNeeds = (answer: Pick<RoutineRunnerResponse, "capabilities">) =>
+  answer.capabilities.includes(RUNNER_NEEDS);
 
 const bounded = (max: number) => Schema.String.check(Schema.isMaxLength(max));
 const OperationId = bounded(128).check(Schema.isMinLength(8));

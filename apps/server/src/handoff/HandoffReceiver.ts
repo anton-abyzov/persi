@@ -12,6 +12,7 @@
  * Every request names its source; a remote request arrives with the source's
  * work grant, and a project joins only through an explicit link (0948).
  */
+import { checkLocalNeeds, requiredNeeds } from "../fleet/thisMachinePlatform.ts";
 import {
   teamRulesArrivingCarried,
   teamRulesClampToCarried,
@@ -512,6 +513,15 @@ export const make = Effect.gen(function* () {
       });
     });
 
+  const replicaNeeds = (title: string, detail: HandoffIncomingDetail) =>
+    detail.machineNeeds
+      ? Effect.succeed(detail.machineNeeds)
+      : requiredNeeds(
+          undefined,
+          title,
+          detail.transcript.find((message) => message.role === "user")?.text,
+        );
+
   /** Every failing check for one thread, worded for the user. */
   const threadFailures = (
     caller: ReceiverCaller,
@@ -579,6 +589,16 @@ export const make = Effect.gen(function* () {
               modelSelection.instanceId,
             );
       if (account !== null) failures.push({ check: "grant", message: account });
+      // Shared by migration, automatic takeover and Continue here. Re-read at
+      // takeover, before any acceptance or lease is recorded.
+      if (replica && detail && project && inGrant(caller, project)) {
+        const fit = yield* replicaNeeds(replica.title, detail).pipe(
+          Effect.flatMap(checkLocalNeeds),
+          Effect.result,
+        );
+        if (fit._tag === "Failure")
+          failures.push({ check: "checkpoint", message: at(fit.failure.message).slice(0, 500) });
+      }
       if (replica?.continuedThreadId != null) {
         failures.push({ check: "lease", message: at("already continues this thread") });
       }
@@ -916,6 +936,9 @@ export const make = Effect.gen(function* () {
           "checkpoint",
         );
       }
+      const machineNeeds = yield* replicaNeeds(replica.title, detail).pipe(
+        Effect.mapError((error) => refuse(409, "invalid", at(error.message), "checkpoint")),
+      );
       const seed = handoffSeed({
         sourceLabel: replica.sourceLabel,
         reason: request.reason,
@@ -1189,6 +1212,7 @@ export const make = Effect.gen(function* () {
             threadId,
             projectId: project.id,
             title: replica.title,
+            ...(machineNeeds ? { machineNeeds } : {}),
             modelSelection,
             runtimeMode,
             interactionMode: detail.interactionMode,

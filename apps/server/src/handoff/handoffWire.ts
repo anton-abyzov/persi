@@ -27,6 +27,7 @@ import {
   hasHandoffBatch,
   hasHandoffV2,
   IsoDateTime,
+  MachineNeeds,
   LogicalProjectMember,
   ModelSelection,
   NonNegativeInt,
@@ -100,7 +101,9 @@ export const HANDOFF_BUNDLE_PARTS_CAPABILITY = "handoff.bundle-parts";
 export function hasBundleParts(capabilities: ReadonlyArray<string> | undefined): boolean {
   return capabilities?.includes(HANDOFF_BUNDLE_PARTS_CAPABILITY) === true;
 }
+export const HANDOFF_NEEDS_CAPABILITY = "handoff.machine-needs";
 export const HANDOFF_CAPABILITIES: ReadonlyArray<string> = [
+  HANDOFF_NEEDS_CAPABILITY,
   HANDOFF_V2_CAPABILITY,
   HANDOFF_PLAN_CAPABILITY,
   HANDOFF_TRACK_START_CAPABILITY,
@@ -239,6 +242,7 @@ export const ReplicateSet = Schema.Struct({
 export type ReplicateSet = typeof ReplicateSet.Type;
 
 export const ReplicateMeta = Schema.Struct({
+  machineNeeds: Schema.optional(MachineNeeds),
   sourceEnvironmentId: EnvironmentId,
   sourceLabel: text(120),
   sourceProjectId: ProjectId,

@@ -99,6 +99,7 @@ import {
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { makeHandoffPlanRead } from "./handoffPlanRead.ts";
+import { requiredNeeds } from "../fleet/thisMachinePlatform.ts";
 import { makeTransferRunner } from "./HandoffTransferRunner.ts";
 import * as HandoffTransferStore from "./HandoffTransferStore.ts";
 import {
@@ -123,6 +124,7 @@ import {
 } from "./handoffWire.ts";
 import {
   capabilityFailure,
+  HANDOFF_NEEDS_CAPABILITY,
   HANDOFF_APP_VERSION,
   HANDOFF_CAPABILITIES,
   HANDOFF_PROTOCOL_VERSION,
@@ -360,7 +362,28 @@ export const make = Effect.gen(function* () {
         shell.origin?.carried,
         self,
       );
+      const transcript = yield* transcriptOf(shell.id);
+      const machineNeeds =
+        shell.machineNeeds ??
+        thread.machineNeeds ??
+        (yield* requiredNeeds(
+          undefined,
+          shell.title,
+          transcript.find((message) => message.role === "user")?.text,
+        ).pipe(Effect.mapError((error) => failed("invalid", error.message))));
+      // Older peers silently strip unknown metadata, even on standby checkpoints.
+      if (
+        machineNeeds &&
+        destination !== self &&
+        !(yield* namedBy(destination)).capabilities?.includes(HANDOFF_NEEDS_CAPABILITY)
+      )
+        return yield* failed(
+          "invalid",
+          (yield* peerLabel(destination)) +
+            " cannot verify machine requirements. Update Persi there first.",
+        );
       const meta: ReplicateMeta = {
+        ...(machineNeeds ? { machineNeeds } : {}),
         sourceEnvironmentId: self,
         sourceLabel: selfLabel.slice(0, 120),
         sourceProjectId: shell.projectId,
@@ -372,7 +395,7 @@ export const make = Effect.gen(function* () {
         interactionMode: shell.interactionMode,
         checkpoint,
         lease: record?.lease ?? null,
-        transcript: yield* transcriptOf(shell.id),
+        transcript,
         execution: thread.execution ?? null,
         protocolVersion: HANDOFF_PROTOCOL_VERSION,
         appVersion: HANDOFF_APP_VERSION,

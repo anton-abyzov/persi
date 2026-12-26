@@ -1,3 +1,4 @@
+import { MachineNeeds } from "./machineNeeds.ts";
 import * as Schema from "effect/Schema";
 
 import {
@@ -337,6 +338,7 @@ export type ScheduledTaskBriefInput = typeof ScheduledTaskBriefInput.Type;
  * with it, so every run checks the same inputs and updates the same output.
  */
 export const ScheduledTaskBrief = Schema.Struct({
+  needs: Schema.optional(MachineNeeds),
   inputs: Schema.Array(ScheduledTaskBriefInput)
     .check(Schema.isMaxLength(ROUTINE_BRIEF_MAX_INPUTS))
     .annotate({

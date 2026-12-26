@@ -67,6 +67,8 @@ import { stringifyJson } from "../json.ts";
 import { isCoordinatorOwnedRoutine, routineCopyOf } from "./ScheduledTaskCopies.ts";
 import {
   affirmsRunner,
+  checksRunnerNeeds,
+  requiresRunnerCheck,
   keepsUnchanged,
   type RoutineRunnerEdit,
   type RoutineRunnerRequest,
@@ -1050,6 +1052,19 @@ export const makeRoutineRunner = (deps: RoutineRunnerDeps) =>
         const installed = record.installedRevision ?? null;
         if (seen.revision !== undefined && installed !== null && seen.revision !== installed)
           return yield* taskError(STALE_ROUTINE_EDIT_REFUSAL, { taskId: existing.id });
+        if (
+          (edit.kind === "save" && requiresRunnerCheck(edit.routine)) ||
+          (edit.kind === "enabled" && edit.enabled && requiresRunnerCheck(existing))
+        ) {
+          const probe = yield* peers
+            .post(record.runnerEnvironmentId, { op: "status" })
+            .pipe(Effect.result);
+          if (probe._tag === "Failure" || !checksRunnerNeeds(probe.success))
+            return yield* taskError(
+              runsElsewhereRefusal(record.runnerLabel, "cannot verify machine requirements"),
+              { taskId: existing.id },
+            );
+        }
         // A copy that shows the routine under its own limits leaves the fields its
         // caller did not change to the runner. One that cannot be asked to keep them
         // would write this copy's, so it is asked first whether it can.

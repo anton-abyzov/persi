@@ -97,7 +97,11 @@ import {
 } from "./ScheduledTaskGrantGate.ts";
 import { accountInGrant } from "../fleet/workGrantPolicy.ts";
 import * as ProjectAdmission from "../project/ProjectAdmission.ts";
-import { assertTaskAdmission, suspendedProjectState } from "./ScheduledTaskAdmission.ts";
+import {
+  assertTaskAdmission,
+  checkRoutineNeeds,
+  suspendedProjectState,
+} from "./ScheduledTaskAdmission.ts";
 import { reserveRun, completeRun } from "./ScheduledTaskRunReceipt.ts";
 import { DEFER_DEFAULT_MS, routeRoutineFire } from "./ScheduledTaskProviderRoute.ts";
 import { makeWebhookTrigger } from "./ScheduledTaskWebhookTrigger.ts";
@@ -1459,12 +1463,16 @@ export const layer = Layer.effect(
         // gets this run's prompt as a follow-up.
         const launchOwnThreadUnchecked = (replacing: string | null) =>
           Effect.gen(function* () {
+            const machineNeeds = yield* checkRoutineNeeds(active).pipe(
+              Effect.mapError((error) => taskError(error.message, { taskId: active.id })),
+            );
             const threadId = yield* grantedLaunch(runsUnder, active, replacing);
             return yield* threadLaunch.launch({
               ...(threadId === undefined ? {} : { threadId }),
               commandId: ownThreadLaunchCommandId(active, replacing),
               projectId: active.projectId,
               title: active.title,
+              ...(machineNeeds ? { machineNeeds } : {}),
               modelSelection: routedModel ?? active.modelSelection,
               ...(route?.type === "fire" && route.routing ? { routing: route.routing } : {}),
               runtimeMode: active.runtimeMode,
@@ -2073,6 +2081,10 @@ export const layer = Layer.effect(
         // Saved as it will run: a routine left without a thread, or pointed at
         // the coordinator, gets a thread of its own.
         const task = yield* ownThreadRoutine(saved);
+        if (task.enabled)
+          yield* checkRoutineNeeds(task).pipe(
+            Effect.mapError((error) => taskError(error.message, { taskId: task.id })),
+          );
         // Code may not raise the routine's existing thread to Full access (1550 AC-10).
         if (options?.appOwnSave !== true)
           yield* refuseOwnThreadRaise(task, options?.savedBy, threadManagement);
@@ -2095,6 +2107,9 @@ export const layer = Layer.effect(
         if (existing.enabled === input.enabled) return { task: existing };
         yield* checkBilling({ ...existing, enabled: input.enabled });
         if (input.enabled) {
+          yield* checkRoutineNeeds(existing).pipe(
+            Effect.mapError((error) => taskError(error.message, { taskId: existing.id })),
+          );
           const rules = yield* teamRulesForThread(projects, {
             projectId: ProjectId.make(existing.projectId),
           });

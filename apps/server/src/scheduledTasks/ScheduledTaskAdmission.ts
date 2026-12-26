@@ -1,5 +1,6 @@
 import { isPersonalAssistantProject } from "@specweave-studio/shared/personalAssistant";
 import {
+  MachineNeeds,
   projectExecutionIsFenced,
   type ProjectWorkspaceSettings,
   type ScheduledTask,
@@ -10,6 +11,7 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { checkLocalNeeds, requiredNeeds } from "../fleet/thisMachinePlatform.ts";
 import { taskError } from "./ScheduledTaskStorage.ts";
 
 /**
@@ -35,9 +37,20 @@ export function suspendedProjectState(
   return isRoutineProjectSuspended(cause) ? cause.state : null;
 }
 
+type RoutineRequirements = Partial<Pick<ScheduledTask, "title" | "prompt" | "brief">>;
+
+export const checkRoutineNeeds = (task: RoutineRequirements, threadNeeds?: MachineNeeds) =>
+  requiredNeeds(
+    [...(threadNeeds ?? []), ...(task.brief?.needs ?? [])],
+    task.title,
+    task.prompt,
+  ).pipe(Effect.tap(checkLocalNeeds));
+
+const decodeThreadNeeds = Schema.decodeUnknownOption(Schema.fromJsonString(MachineNeeds));
+
 /** Re-read project policy and destination immediately before every trigger dispatch. */
 export const assertTaskAdmission = Effect.fn("ScheduledTaskService.assertAdmission")(function* (
-  task: Pick<ScheduledTask, "id" | "projectId" | "threadId" | "ownThread">,
+  task: Pick<ScheduledTask, "id" | "projectId" | "threadId" | "ownThread"> & RoutineRequirements,
   /**
    * `byRunner`: this machine runs the routine by its settled runner record
    * (ScheduledTaskRunner), so the coordinator thread's handover does not fence
@@ -92,9 +105,15 @@ export const assertTaskAdmission = Effect.fn("ScheduledTaskService.assertAdmissi
       }
     }
   }
+  let threadNeeds: MachineNeeds | undefined;
   if (task.threadId !== null) {
-    const rows = yield* sql<{ readonly project_id: string; readonly deleted_at: string | null }>`
-      SELECT project_id, deleted_at FROM orchestration_v2_projection_threads WHERE thread_id = ${task.threadId}
+    const rows = yield* sql<{
+      readonly project_id: string;
+      readonly deleted_at: string | null;
+      readonly machine_needs: string | null;
+    }>`
+      SELECT project_id, deleted_at, json_extract(payload_json,'$.machineNeeds') AS machine_needs
+      FROM orchestration_v2_projection_threads WHERE thread_id = ${task.threadId}
     `.pipe(
       Effect.mapError((cause) =>
         taskError("Could not read routine destination.", { taskId: task.id, cause }),
@@ -104,5 +123,15 @@ export const assertTaskAdmission = Effect.fn("ScheduledTaskService.assertAdmissi
       return yield* taskError("Routine destination must be an existing thread in this project.", {
         taskId: task.id,
       });
+    if (rows[0].machine_needs != null) {
+      threadNeeds = Option.getOrUndefined(decodeThreadNeeds(rows[0].machine_needs));
+      if (!threadNeeds)
+        return yield* taskError("Cannot verify the destination thread's machine requirements.", {
+          taskId: task.id,
+        });
+    }
   }
+  yield* checkRoutineNeeds(task, threadNeeds).pipe(
+    Effect.mapError((error) => taskError(error.message, { taskId: task.id })),
+  );
 });

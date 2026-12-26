@@ -149,6 +149,7 @@ function launchedShell(target: Machine, id: ThreadId) {
 
 export const scenario = (
   options: {
+    readonly machineNeeds?: import("@specweave-studio/contracts").MachineNeeds;
     readonly linked?: boolean;
     readonly destinationSettings?: Partial<ServerSettingsValue>;
     /** The destination project's Use worktrees switch; on unless a case turns it off. */
@@ -264,6 +265,7 @@ export const scenario = (
       id: threadId,
       projectId: sourceProject,
       title: "Fix the build",
+      machineNeeds: options.machineNeeds,
       worktreePath: null,
       activeRunId: fixture.activeRunId,
       latestRunId: null,
