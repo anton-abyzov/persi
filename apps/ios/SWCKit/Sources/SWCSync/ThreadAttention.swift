@@ -74,7 +74,7 @@ enum ThreadAttention {
     let sentenceBreak = try! NSRegularExpression(pattern: "^\\s*[.!]+(?:\\s+|$)")
     let trailingMachineStep = try! NSRegularExpression(pattern: "\\bOn\\s+[A-Z0-9][\\w-]*\\s*[:,]")
     let trailingHumanActionCue = try! NSRegularExpression(
-      pattern: "\\?|\\b(?:you|your|you['’]re|yours|anton|user|owner|human|approve|approval|approved|decide|decision|confirm|confirmation|choose|pick|select|reply|sign[ -]?in|log[ -]?in|password|secret|token|credential|permission|billing|payment|checkout|please|action needed|action required|needs? your|waiting on (?:you|the user|the owner|a human))\\b",
+      pattern: "\\?|\\b(?:you|your|you['’]re|yours|anton|user|owner|human|approve|approval|approved|decide|decision|confirm|confirmation|choose|pick|select|reply|sign[ -]?in|log[ -]?in|unlock|connect|password|secret|token|credential|permission|billing|payment|checkout|please|action needed|action required|needs? your|waiting on (?:you|the user|the owner|a human))\\b",
       options: [.caseInsensitive]
     )
     return (
@@ -97,11 +97,16 @@ enum ThreadAttention {
   /// Whether an already-extracted `reportedBlocker` string states that no human
   /// action is needed (including multi-sentence peer-carried text whose opening
   /// explicitly negates human action and trailing prose asks nothing of the person).
-  private static let scopedNegative = try! NSRegularExpression(pattern: #"(?i)^(?:none|no(?: (?:current|remaining|open|known))? blockers?|nothing blocking|n/?a) (?:for|on|in|with) [^.;:,!?()—–]+[.!]*$"#)
-  private static let scopeException = try! NSRegularExpression(pattern: #"(?i)\b(?:but|except|however|though|although|unless|until|besides|other than|apart from|aside from|yet|save for|barring|only|needs?|requires?|pending|waiting|must|please|approve|confirm|choose|unlock|your approval|your decision|your call|my side|my end)\b|\s-\s"#)
+  private static let scopedNegative = try! NSRegularExpression(pattern: #"(?i)^(?:none|no(?: (?:current|remaining|open|known|outstanding|new))? blockers?|nothing blocking|n/?a) (?:for|on|in|with) [^.;:,!?()—–]+[.!]*$"#)
+  private static let scopeException = try! NSRegularExpression(pattern: #"(?i)\b(?:but|except|however|though|although|unless|until|besides|other than|apart from|aside from|yet|save for|barring|only|needs?|requires?|pending|waiting|must|please|approve|confirm|choose|unlock|connect|pick|decide|reply|select|sign[ -]?in|log[ -]?in|you|your|anton|me|my|our|us|agent|worker|owner|user|human|approval|action required|for ci)\b|\s-\s"#)
   private static let negativeNote = try! NSRegularExpression(pattern: #"(?i)^\((?:everything passed|all (?:checks )?passed|for now|CI is running)\)[.!]*$"#)
 
   static func isNoBlockerText(_ text: String) -> Bool {
+    let separated = text.replacingOccurrences(of: #"(?m)^[ \t]*(?:[-*+]|\d+[.)])[ \t]+"#, with: "\u{1E}", options: .regularExpression)
+    return separated.components(separatedBy: "\u{1E}").allSatisfy(noBlockerItem)
+  }
+
+  private static func noBlockerItem(_ text: String) -> Bool {
     let trimmed = text.replacingOccurrences(of: #"[*_`]"#, with: "", options: .regularExpression)
       .split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
     if trimmed.isEmpty { return true }

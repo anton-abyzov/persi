@@ -34,19 +34,23 @@ internal object NoBlocker {
     private val trailingSentenceBreak = Regex("""^\s*[.!]+(?:\s+|$)""")
     private val trailingMachineStep = Regex("""\bOn\s+[A-Z0-9][\w-]*\s*[:,]""")
     private val trailingHumanActionCue = Regex(
-        """\?|\b(?:you|your|you['’]re|yours|anton|user|owner|human|approve|approval|approved|decide|decision|confirm|confirmation|choose|pick|select|reply|sign[ -]?in|log[ -]?in|password|secret|token|credential|permission|billing|payment|checkout|please|action needed|action required|needs? your|waiting on (?:you|the user|the owner|a human))\b""",
+        """\?|\b(?:you|your|you['’]re|yours|anton|user|owner|human|approve|approval|approved|decide|decision|confirm|confirmation|choose|pick|select|reply|sign[ -]?in|log[ -]?in|unlock|connect|password|secret|token|credential|permission|billing|payment|checkout|please|action needed|action required|needs? your|waiting on (?:you|the user|the owner|a human))\b""",
         RegexOption.IGNORE_CASE,
     )
     private val dashes = Regex("^[-—]+$")
-    private val scopedNegative = Regex("""^(?:none|no(?: (?:current|remaining|open|known))? blockers?|nothing blocking|n/?a) (?:for|on|in|with) [^.;:,!?()—–]+[.!]*$""", RegexOption.IGNORE_CASE)
-    private val scopeException = Regex("""\b(?:but|except|however|though|although|unless|until|besides|other than|apart from|aside from|yet|save for|barring|only|needs?|requires?|pending|waiting|must|please|approve|confirm|choose|unlock|your approval|your decision|your call|my side|my end)\b|\s-\s""", RegexOption.IGNORE_CASE)
+    private val scopedNegative = Regex("""^(?:none|no(?: (?:current|remaining|open|known|outstanding|new))? blockers?|nothing blocking|n/?a) (?:for|on|in|with) [^.;:,!?()—–]+[.!]*$""", RegexOption.IGNORE_CASE)
+    private val scopeException = Regex("""\b(?:but|except|however|though|although|unless|until|besides|other than|apart from|aside from|yet|save for|barring|only|needs?|requires?|pending|waiting|must|please|approve|confirm|choose|unlock|connect|pick|decide|reply|select|sign[ -]?in|log[ -]?in|you|your|anton|me|my|our|us|agent|worker|owner|user|human|approval|action required|for ci)\b|\s-\s""", RegexOption.IGNORE_CASE)
     private val negativeNote = Regex("""^\((?:everything passed|all (?:checks )?passed|for now|CI is running)\)[.!]*$""", RegexOption.IGNORE_CASE)
     private val markup = Regex("""[*_`]""")
     private val spaces = Regex("""\s+""")
     private val leadingStops = Regex("""^\s*[.!]+""")
 
     /** True when a blocker line states that nothing blocks the work and no person needs to act. */
-    fun isNoBlockerText(text: String): Boolean {
+    fun isNoBlockerText(text: String): Boolean = text.split(listMarker).all(::noBlockerItem)
+
+    private val listMarker = Regex("""(?m)^[ \t]*(?:[-*+]|\d+[.)])[ \t]+""")
+
+    private fun noBlockerItem(text: String): Boolean {
         val trimmed = text.replace(markup, "").trim().replace(spaces, " ")
         if (trimmed.isEmpty()) return true
         if (!saysNoBlocker(trimmed)) return scopedNegative.matches(trimmed) && !scopeException.containsMatchIn(trimmed)

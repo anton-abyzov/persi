@@ -1058,4 +1058,27 @@ export const threadStatusScenarios: readonly ThreadStatusScenario[] = [
       active("thr_peer", "running"),
     ],
   },
+
+  one(
+    "negative list",
+    ran("thr_negative_list", "completed", { reportedBlocker: "- None for now.\n- None yet." }),
+  ),
+  one(
+    "mixed list",
+    ran("thr_mixed_list", "completed", {
+      reportedBlocker: "- None for now. Apple notarization key expired.\n- None yet.",
+    }),
+  ),
+  one(
+    "unlock request",
+    ran("thr_unlock_request", "completed", {
+      reportedBlocker: "No user action needed. Unlock M5.",
+    }),
+  ),
+  one(
+    "mixed scoped request",
+    ran("thr_mixed_scope", "completed", {
+      reportedBlocker: "none for the walkthrough and sign in on M5.",
+    }),
+  ),
 ];

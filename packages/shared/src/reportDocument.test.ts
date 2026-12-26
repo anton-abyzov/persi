@@ -726,6 +726,14 @@ describe("report and stored shell verdicts", () => {
     expect(isNoBlockerText(value)).toBe(true);
   });
   it.each([
+    "none for the walkthrough and sign in on M5.",
+    "none for the build and connect the iPhone.",
+    "none for the fix after you sign in on M5.",
+    "none for recording and cut selection remains with Anton.",
+    "none for recording so pick option A or B.",
+    "none on our side.",
+    "none for me.",
+    "No user action needed. Unlock M5.",
     "none for X, except Y needs your approval",
     "none for X but need your approval for Y",
     "none for X. Approve Y.",
@@ -738,4 +746,22 @@ describe("report and stored shell verdicts", () => {
     expect(reportBlockerMarkdown(report)).not.toBeNull();
     expect(isNoBlockerText(value)).toBe(false);
   });
+});
+
+it("keeps each stored list item subject to the same stale-shell checks", () => {
+  expect(isNoBlockerText("- None for now. Apple notarization key expired.\n- None yet.")).toBe(
+    false,
+  );
+  expect(isNoBlockerText("- None for now.\n- None yet.")).toBe(true);
+  expect(reportBlockerVerdict("Done.\n\n**All decisions resolved.**")).toEqual({ kind: "none" });
+  expect(reportBlockerVerdict("Done.\n\nAll decisions resolved")).toEqual({ kind: "none" });
+  expect(reportBlockerVerdict("blockers: Approve Y?")?.kind).toBe("open");
+});
+it.each([
+  "none for now. Checked PR #2088: reply banner cleared.",
+  "none. Fix: connect timeout increased.",
+  "none (reply banner verified).",
+  "none, confirm button renders cleanly.",
+])("ignores technical status nouns in %s", (value) => {
+  expect(reportBlockerVerdict("Blockers: " + value)).toEqual({ kind: "none" });
 });

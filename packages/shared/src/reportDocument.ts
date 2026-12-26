@@ -86,7 +86,7 @@ function labelOf(
   }
   const bold = BOLD_LABEL.exec(block);
   if (bold) return { label: bold[1]!.replace(/:$/, "").trim(), body: bold[2]!.trim() };
-  const blocker = /^(blockers?):(?:[ \t]*\n|[ \t]*$)([\s\S]*)$/i.exec(block);
+  const blocker = /^(blockers?):(?:\s+|$)([\s\S]*)$/i.exec(block);
   if (blocker) return { label: blocker[1]!, body: blocker[2]!.trim() };
   const plain = PLAIN_LABEL.exec(block);
   if (plain && !/^https?$/i.test(plain[1]!)) return { label: plain[1]!, body: plain[2]!.trim() };
@@ -477,8 +477,10 @@ function blockerVerdictDetail(text: string) {
   if (value === null) {
     // Only a standalone closing paragraph can settle a carried decision.
     const resolved =
-      text.trimEnd().endsWith("All decisions resolved.") &&
-      blocks(text.trim()).at(-1)?.trim() === "All decisions resolved.";
+      /resolved\b/i.test(text) &&
+      /^all decisions resolved\.?$/i.test(
+        (blocks(text.trim()).at(-1) ?? "").replace(/[*_`]/g, "").trim(),
+      );
     return { ...extracted, verdict: resolved ? ({ kind: "none" } as const) : null };
   }
   const plain = plainBlockerText(value);
@@ -746,10 +748,10 @@ function saysNoBlocker(plain: string): boolean {
     // Accept a scope only as a complete statement. Never consume a second
     // clause, exception, or an action embedded in the same sentence.
     return (
-      /^(?:none|no(?: (?:current|remaining|open|known))? blockers?|nothing blocking|n\/?a) (?:for|on|in|with) [^.;:,!?()—–]+[.!]*$/i.test(
+      /^(?:none|no(?: (?:current|remaining|open|known|outstanding|new))? blockers?|nothing blocking|n\/?a) (?:for|on|in|with) [^.;:,!?()—–]+[.!]*$/i.test(
         plain,
       ) &&
-      !/\b(?:but|except|however|though|although|unless|until|besides|other than|apart from|aside from|yet|save for|barring|only|needs?|requires?|pending|waiting|must|please|approve|confirm|choose|unlock|your approval|your decision|your call|my side|my end)\b|\s-\s/i.test(
+      !/\b(?:but|except|however|though|although|unless|until|besides|other than|apart from|aside from|yet|save for|barring|only|needs?|requires?|pending|waiting|must|please|approve|confirm|choose|unlock|connect|pick|decide|reply|select|sign[ -]?in|log[ -]?in|you|your|anton|me|my|our|us|agent|worker|owner|user|human|approval|action required|for ci)\b|\s-\s/i.test(
         plain,
       )
     );
@@ -758,7 +760,7 @@ function saysNoBlocker(plain: string): boolean {
   // notices ("You'll be asked ...") are informational.
   return (
     !TRAILING_MACHINE_STEP.test(tail.replace(/\b(?:once|when) [^.!?;:]+:\s*On\s+/gi, "")) &&
-    !/\?|\b(?:needs? your|you (?:must|need to)|please|requires? your|waiting (?:on|for) you|your (?:approval|decision) is (?:needed|required))\b|[.;:,(!—–]\s*(?:approve|confirm|choose|pick|unlock|connect|sign in|reply|decide)\b/i.test(
+    !/\?|\b(?:needs? your|you (?:must|need to)|please|requires? your|waiting (?:on|for) you|your (?:approval|decision) is (?:needed|required))\b|[.;:,(!—–]\s*(?:approve|confirm|choose|pick|unlock|connect|sign in|reply|decide|select)\b(?! (?:banner|timeout|button)\b)/i.test(
       tail,
     )
   );
@@ -775,7 +777,7 @@ const TRAILING_SENTENCE_BREAK = /^\s*[.!]+(?:\s+|$)/;
 const TRAILING_MACHINE_STEP = /\bOn\s+[A-Z0-9][\w-]*\s*[:,]/;
 /** Human-action or question cues in trailing prose of a flattened blocker. */
 const TRAILING_HUMAN_ACTION_CUE =
-  /\?|\b(?:you|your|you['’]re|yours|anton|user|owner|human|approve|approval|approved|decide|decision|confirm|confirmation|choose|pick|select|reply|sign[ -]?in|log[ -]?in|password|secret|token|credential|permission|billing|payment|checkout|please|action needed|action required|needs? your|waiting on (?:you|the user|the owner|a human))\b/i;
+  /\?|\b(?:you|your|you['’]re|yours|anton|user|owner|human|approve|approval|approved|decide|decision|confirm|confirmation|choose|pick|select|reply|sign[ -]?in|log[ -]?in|unlock|connect|password|secret|token|credential|permission|billing|payment|checkout|please|action needed|action required|needs? your|waiting on (?:you|the user|the owner|a human))\b/i;
 
 /**
  * Whether an already-extracted `reportedBlocker` string states that no human
@@ -789,7 +791,10 @@ const TRAILING_HUMAN_ACTION_CUE =
  */
 export function isNoBlockerText(text: string): boolean {
   const items = listItems(text);
-  if (items.length > 1) return items.every((item) => saysNoBlocker(plainBlockerText(item)));
+  return items.length ? items.every(isNoBlockerItem) : isNoBlockerItem(text);
+}
+
+function isNoBlockerItem(text: string): boolean {
   const trimmed = plainBlockerText(text);
   if (trimmed.length === 0) return true;
   if (!saysNoBlocker(trimmed)) return false;

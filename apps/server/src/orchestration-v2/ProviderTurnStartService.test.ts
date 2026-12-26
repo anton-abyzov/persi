@@ -2514,7 +2514,8 @@ effectIt.effect("tells the agent which decision is still open when a person writ
     const sent = harness.startRootRun.mock.calls[0]?.[0].message.text ?? "";
     expect(sent.startsWith("[Persi: this thread still shows the user a decision")).toBe(true);
     expect(sent).toContain(JSON.stringify(OPEN_DECISION));
-    expect(sent).toContain("**Blockers:** none");
+    expect(sent).toContain("All decisions resolved.");
+    expect(sent).not.toContain("**Blockers:** none");
     expect(sent).not.toContain("not from the user");
     expect(sent.endsWith("What do you mean by Glass?")).toBe(true);
   }),
