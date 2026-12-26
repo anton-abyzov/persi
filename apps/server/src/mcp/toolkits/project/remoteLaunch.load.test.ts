@@ -624,12 +624,12 @@ it.effect("checks the installed Skydive app before load ordering with no machine
           local: {
             os: "darwin",
             arch: "arm64",
-            programs: [{ name: "skydive", status, observedAt: Date.now() }],
+            programs: [{ name: "skydive", status, observedAt: 0 }],
           },
           m3: {
             os: "darwin",
             arch: "arm64",
-            programs: [{ name: "skydive", status: "enabled", observedAt: Date.now() }],
+            programs: [{ name: "skydive", status: "enabled", observedAt: 0 }],
           },
           m1: { os: "linux", arch: "x64" },
         },

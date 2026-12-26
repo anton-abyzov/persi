@@ -821,6 +821,15 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
         let landed: (typeof placed.candidates)[number] | undefined;
         for (const candidate of placed.candidates) {
           if (candidate.target.kind === "local") {
+            // A preceding attempt or slow peer may have delayed this choice.
+            if (!received && needs) {
+              const fit = yield* checkLocalNeeds(needs).pipe(Effect.result);
+              if (fit._tag === "Failure") {
+                if (explicit) return yield* fit.failure;
+                skipped.push({ machine: "this machine", reason: fit.failure.message });
+                continue;
+              }
+            }
             landedHere = true;
             landed = candidate;
             break;

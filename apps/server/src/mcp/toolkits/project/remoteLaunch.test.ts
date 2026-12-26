@@ -1564,7 +1564,7 @@ it.effect("checks named and received work locally and never relays a refused lau
     const target = setup({
       platforms: {
         local: linux,
-        m1: { ...mac, programs: [{ name: "skydive", status: "enabled", observedAt: Date.now() }] },
+        m1: { ...mac, programs: [{ name: "skydive", status: "enabled", observedAt: 0 }] },
       },
     });
     for (const input of [{ machine: "local" }, { delegation: { path: ["env-m3"], hops: 1 } }]) {

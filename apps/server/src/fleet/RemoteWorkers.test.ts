@@ -19,6 +19,7 @@ import * as RemoteWorkerFollower from "./RemoteWorkerFollower.ts";
 import * as RemoteWorkers from "./RemoteWorkers.ts";
 import * as RemoteWorkerStore from "./RemoteWorkerStore.ts";
 import { target } from "./fleetMachine.testkit.ts";
+import { unmetNeeds } from "./launchNeeds.ts";
 import {
   allow,
   allowLater,
@@ -137,8 +138,10 @@ describe("RemoteWorkers", () => {
           platform: {
             os: "linux",
             arch: "x64",
+            checksNeeds: true,
+            sampledAt: 42,
             ...(args.needs
-              ? { programs: [{ name: "ffmpeg", status: state, observedAt: Date.now() }] }
+              ? { programs: [{ name: "ffmpeg", status: state, observedAt: 42 }] }
               : {}),
           },
         },
@@ -166,11 +169,45 @@ describe("RemoteWorkers", () => {
           (call) => call.name === "orchestrator_capabilities" && call.args.needs,
         ),
       ).toHaveLength(2);
+      expect(remote.toolCalls.filter((call) => call.name === "studio_project_list")).toHaveLength(
+        1,
+      );
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.live("does not send new fields to a legacy peer, even when its OS matches", () => {
+    const { remote, layer } = setup({
+      orchestrator_capabilities: () => ({
+        result: { ...capabilities, platform: { os: "linux", arch: "x64" } },
+      }),
+    });
+    return Effect.gen(function* () {
+      yield* allow();
+      const workers = yield* RemoteWorkers.RemoteWorkers;
+      const listed = yield* workers.listMachines({
+        projectId: undefined,
+        probe: true,
+        needs: ["linux"],
+      });
+      const platform = listed.machines.find((row) => row.id === M1.id)?.platform;
+      expect(platform).toMatchObject({ os: "linux", checksNeeds: false });
+      expect(unmetNeeds(["linux"], platform)[0]).toContain("update Persi");
+      expect(unmetNeeds(["skydive"], platform)[0]).toContain("unavailable on Linux");
+      const refusal = yield* workers.launch(launchInput({ needs: ["linux"] })).pipe(Effect.flip);
+      expect(refusal.code).toBe("machine_unsupported");
+      expect(
+        remote.toolCalls.some((call) => call.args.needs || call.name === "studio_thread_launch"),
+      ).toBe(false);
     }).pipe(Effect.provide(layer));
   });
 
   it.live("sends the increment and task class so that machine picks the workspace", () => {
-    const { remote, layer } = setup({ studio_thread_launch: () => ({ result: launchAnswer }) });
+    const { remote, layer } = setup({
+      orchestrator_capabilities: () => ({
+        result: { ...capabilities, platform: { os: "linux", arch: "x64", checksNeeds: true } },
+      }),
+      studio_thread_launch: () => ({ result: launchAnswer }),
+    });
     return Effect.gen(function* () {
       yield* allow();
       const workers = yield* RemoteWorkers.RemoteWorkers;

@@ -45,41 +45,58 @@ export function resolveNeeds(
   message: string | undefined,
 ) {
   const needs = new Set(declared);
-  const text = [title, message].filter(Boolean).join("\n");
-  for (const name of ["skydive", "ffmpeg", "blender", "xcode"] as const) {
-    const use = new RegExp(
-      "\\b(?:(?:use|using|run|launch|open|inspect|execute|requires?|needs?|render with|build with)\\s+(?:the\\s+)?(?:(?:installed|local)\\s+)?(?:copy of\\s+)?|(?:locally )?installed\\s+|required (?:program|tool|app|executable):\\s*)" +
-        name +
-        "\\b|\\b" +
-        name +
-        "(?:\\.app\\b|\\s+(?:internals|binary|executable)\\b)",
-      "iu",
-    );
-    if (use.test(text)) needs.add(name);
+  let unknown: string | undefined;
+  // Keep a negative or a reference in one clause from affecting the next action.
+  const clauses = [title, message].join("\n").split(/[\n;!?]|[.,](?=\s)|\b(?:but|instead)\b/iu);
+  for (const clause of clauses) {
+    const text = clause.replace(/[‘’]/gu, "'").replace(/[\x60*]/gu, "");
+    const reference =
+      /\b(?:compare|comparison|alternatives?|document(?:ation)?|docs?|write about|describe how to|explain how to)\b/iu;
+    const negative = /\b(?:not|no|never|avoid|without|don't|doesn't|isn't|cannot|can't|skip)\b/iu;
+    // Do not interpret generic nouns in "use the installed dependencies/CLI" as program IDs.
+    const requirement =
+      /\b(?:required (?:program|app|executable|tool)\s*:\s*|(?:use|using|inspect|open|run|requires?|needs?) (?:the )?installed copy of )([a-z0-9_.+-]+)\b|\b(?:open|launch|run|inspect|use) (?:the )?([a-z0-9_+-]+)\.app\b/giu;
+    for (const match of text.matchAll(requirement)) {
+      if (negative.test(text.slice(0, match.index))) continue;
+      const program = (match[1] ?? match[2])!.toLowerCase().replace(/\.app$/u, "");
+      if (Schema.is(MachineProgram)(program) || program === "xcode") needs.add(program);
+      else unknown ??= program;
+    }
+    if (negative.test(text) || reference.test(text)) continue;
+    // A named installed app outside the catalog cannot safely be assigned by load.
+    // Require a proper name here, not nouns such as "dependencies" or "CLI".
+    const named =
+      /\b(?:(?:[Uu]se|[Uu]sing|[Rr]un|[Oo]pen|[Ii]nspect|[Rr]equires?|[Nn]eeds?) (?:the )?installed |(?:[Rr]equires?|[Nn]eeds?) (?:the )?(?:program|app|executable) )([A-Z][a-z][a-zA-Z0-9_-]*)\b/gu;
+    for (const match of text.matchAll(named)) {
+      const name = match[1]!.toLowerCase();
+      if (!Schema.is(MachineProgram)(name) && name !== "xcode") unknown ??= name;
+    }
+    for (const match of text.matchAll(/\b(skydive|ffmpeg|blender|xcode)\b/giu)) {
+      const before = text.slice(Math.max(0, match.index - 96), match.index);
+      const after = text.slice(match.index + match[0].length, match.index + match[0].length + 64);
+      const action =
+        /\b(?:use|using|run|launch|open|inspect|execute|requires?|needs?|with|via|installed|inside|in)\s+(?:the\s+)?(?:(?:installed|local)\s+)?(?:copy of\s+)?$/iu;
+      const artifact =
+        /^(?:\.app\b|(?:'s)?\s+(?:internals|binary|executable|debugger)\b|\s+(?:is )?(?:required|needed|installed)\b)/iu;
+      if (action.test(before) || artifact.test(after)) {
+        const name = match[0].toLowerCase();
+        if (Schema.is(MachineProgram)(name) || name === "xcode") needs.add(name);
+      }
+    }
+    if (/\b(?:run|build with|use)\s+xcodebuild\b|\bxcode build\b/iu.test(text)) needs.add("xcode");
+    if (/\b(?:run|test|launch|boot)\b.{0,60}\bios simulator\b/iu.test(text))
+      needs.add("ios_simulator");
+    for (const os of ["macos", "linux", "windows"] as const)
+      if (
+        new RegExp(
+          "\\b(?:requires? |must run on |OS: )" + os + "\\b|\\b" + os + "-only\\b",
+          "iu",
+        ).test(text)
+      )
+        needs.add(os);
+    if (/\b(?:mac-only|requires? (?:a )?mac|must run on (?:a )?mac)\b/iu.test(text))
+      needs.add("macos");
   }
-  if (/\b(?:run|build with|use)\s+xcodebuild\b|\bxcode build\b/iu.test(text)) needs.add("xcode");
-  if (/\b(?:run|test|launch|boot)\b[^\n.]{0,60}\bios simulator\b/iu.test(text))
-    needs.add("ios_simulator");
-  for (const os of ["macos", "linux", "windows"] as const)
-    if (
-      new RegExp(
-        "\\b(?:requires? |must run on |OS: )" + os + "\\b|\\b" + os + "-only\\b",
-        "iu",
-      ).test(text)
-    )
-      needs.add(os);
-  if (/\b(?:mac-only|requires? (?:a )?mac|must run on (?:a )?mac)\b/iu.test(text))
-    needs.add("macos");
-  const unknown = Array.from(
-    text.matchAll(
-      /\b(?:required (?:program|app|executable|tool):\s*|(?:requires?|needs?|use|using) (?:the )?installed (?:copy of )?)([a-z0-9_.+-]+)\b/giu,
-    ),
-    (match) => match[1]!.toLowerCase().replace(/\.app$/u, ""),
-  ).find(
-    (name) =>
-      !Schema.is(MachineProgram)(name) &&
-      !["xcode", "copy", "tools", "app", "version"].includes(name),
-  );
   return { needs: [...needs], unknown };
 }
 
@@ -104,11 +121,13 @@ export const localMachinePlatform = (
  */
 export const readMachinePlatform = (
   capabilities: unknown,
+  requestedAt?: number,
 ): OrchestratorMcpMachinePlatform | undefined => {
   if (typeof capabilities !== "object" || capabilities === null) return undefined;
   const platform = (capabilities as { readonly platform?: unknown }).platform;
   if (typeof platform !== "object" || platform === null) return undefined;
-  const { os, arch, iosSimulators, xcodeBuild, programs } = platform as Record<string, unknown>;
+  const { os, arch, iosSimulators, xcodeBuild, programs, checksNeeds, sampledAt } =
+    platform as Record<string, unknown>;
   if (typeof os !== "string") return undefined;
   return {
     os: OS_VALUES.has(os) ? (os as OrchestratorMcpMachinePlatform["os"]) : "unknown",
@@ -117,44 +136,66 @@ export const readMachinePlatform = (
         ? (arch as OrchestratorMcpMachinePlatform["arch"])
         : "other",
     ...(typeof iosSimulators === "boolean" ? { iosSimulators } : {}),
-    ...(Array.isArray(programs) &&
+    ...(typeof checksNeeds === "boolean" ? { checksNeeds } : {}),
+    // Only a fresh, requested check is evidence. Start its age on this machine
+    // before the round trip, so the peer's wall clock cannot bias eligibility.
+    ...(requestedAt !== undefined &&
+    typeof sampledAt === "number" &&
+    Number.isFinite(sampledAt) &&
+    Array.isArray(programs) &&
     programs.length <= 8 &&
-    programs.every(Schema.is(MachineProgramObservation))
-      ? { programs }
+    programs.every(Schema.is(MachineProgramObservation)) &&
+    programs.every(
+      (program) => sampledAt >= program.observedAt && sampledAt - program.observedAt <= 60_000,
+    )
+      ? {
+          programs: programs.map(({ name, status }) => ({ name, status, observedAt: requestedAt })),
+        }
       : {}),
     ...(typeof xcodeBuild === "boolean" ? { xcodeBuild } : {}),
   };
 };
 
+type Mismatch = { readonly fit: "unknown" | "no"; readonly reason: string };
 const missing = (
   need: OrchestratorMcpLaunchNeed,
   platform: OrchestratorMcpMachinePlatform | undefined,
-): string | undefined => {
+  now: number | undefined,
+): Mismatch | undefined => {
   const name = NEED_TEXT[need];
-  const unknown = name + " status unknown";
+  const unknown: Mismatch = { fit: "unknown", reason: name + " status unknown" };
+  const no = (reason: string): Mismatch => ({ fit: "no", reason });
   if (!platform || platform.os === "unknown") return unknown;
-  if (need === "linux" || need === "windows" || need === "macos")
-    return platform.os === (need === "macos" ? "darwin" : need) ? undefined : "requires " + name;
-  if (need === "ios_simulator" || need === "xcode") {
-    if (platform.os !== "darwin") return name + " requires macOS";
-    const ready = need === "xcode" ? platform.xcodeBuild : platform.iosSimulators;
-    return ready === undefined ? unknown : ready ? undefined : name + " unavailable";
+  if (need === "linux" || need === "windows" || need === "macos") {
+    if (platform.os !== (need === "macos" ? "darwin" : need)) return no("requires " + name);
+  } else if (need === "ios_simulator" || need === "xcode") {
+    if (platform.os !== "darwin") return no(name + " requires macOS");
+  } else if (!supported[need].includes(platform.os)) {
+    return no(name + " unavailable on " + OS_NAMES[platform.os]);
   }
-  if (!supported[need].includes(platform.os))
-    return name + " unavailable on " + OS_NAMES[platform.os];
+  if (platform.checksNeeds === false && need !== "macos")
+    return {
+      fit: "unknown",
+      reason: name + " status unknown (update Persi to check this requirement)",
+    };
+  if (need === "linux" || need === "windows" || need === "macos") return undefined;
+  if (need === "ios_simulator" || need === "xcode") {
+    const ready = need === "xcode" ? platform.xcodeBuild : platform.iosSimulators;
+    return ready === undefined ? unknown : ready ? undefined : no(name + " unavailable");
+  }
   const found = platform.programs?.filter((result) => result.name === need);
   const observation = found?.[0];
   if (!observation || found?.length !== 1 || !Schema.is(MachineProgramObservation)(observation))
     return unknown;
-  const age = Date.now() - observation.observedAt;
-  if (age < -5000 || age > 60000) return name + " status unknown (stale observation)";
+  if (now === undefined || now < observation.observedAt || now - observation.observedAt > 60000)
+    return { fit: "unknown", reason: name + " status unknown (stale observation)" };
   switch (observation.status) {
     case "enabled":
       return undefined;
     case "missing":
-      return name + " not installed";
+      return no(name + " not installed");
     case "disabled":
-      return name + " disabled";
+      return no(name + " disabled");
     case "unknown":
       return unknown;
   }
@@ -163,10 +204,12 @@ const missing = (
 export const unmetNeeds = (
   needs: readonly OrchestratorMcpLaunchNeed[],
   platform: OrchestratorMcpMachinePlatform | undefined,
+  now?: number,
 ) =>
-  needs
-    .map((need) => missing(need, platform))
-    .filter((reason): reason is string => reason !== undefined);
+  needs.flatMap((need) => {
+    const issue = missing(need, platform, now);
+    return issue ? [issue.reason] : [];
+  });
 
 /**
  * How well a Mac that meets the needs suits Mac work: 0 with full Xcode, 1
@@ -196,10 +239,11 @@ const withXcodeNote = <T>(
 export const needsFit = (
   needs: ReadonlyArray<OrchestratorMcpLaunchNeed>,
   platform: OrchestratorMcpMachinePlatform | undefined,
+  now?: number,
 ): NeedFit => {
-  const reasons = unmetNeeds(needs, platform);
-  if (reasons.some((reason) => !reason.includes("unknown"))) return "no";
-  return reasons.length ? "unknown" : "yes";
+  const issues = needs.map((need) => missing(need, platform, now));
+  if (issues.some((issue) => issue?.fit === "no")) return "no";
+  return issues.some(Boolean) ? "unknown" : "yes";
 };
 
 /** "Linux", "macOS without a working Xcode simctl", or "an unknown system". */
@@ -247,6 +291,7 @@ const listing = (labels: ReadonlyArray<string>) =>
 
 /** Eligibility precedes preference and load, including for a named machine. */
 export const chooseForNeeds = <T>(input: {
+  readonly now?: number;
   readonly needs: ReadonlyArray<OrchestratorMcpLaunchNeed>;
   readonly explicit?: NeedsCandidate<T> | undefined;
   readonly preferred: ReadonlyArray<NeedsCandidate<T>>;
@@ -264,13 +309,13 @@ export const chooseForNeeds = <T>(input: {
   const primary = unique(input.preferred);
   const extra = unique(input.fallback ?? []);
   const fits = (candidate: NeedsCandidate<T>) =>
-    !candidate.unavailable && needsFit(needs, candidate.platform) === "yes";
+    !candidate.unavailable && needsFit(needs, candidate.platform, input.now) === "yes";
   const reason = (candidate: NeedsCandidate<T>) =>
     candidate.unavailable ??
     "is " +
       platformDescription(candidate.platform) +
       " (" +
-      unmetNeeds(needs, candidate.platform).join(", ") +
+      unmetNeeds(needs, candidate.platform, input.now).join(", ") +
       ")";
   const qualifying = [...primary, ...extra].filter((candidate) => fits(candidate));
   const others =

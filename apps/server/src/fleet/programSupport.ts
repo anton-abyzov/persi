@@ -35,15 +35,18 @@ export const programFiles = (name: MachineProgram, os: string, home: string, pat
     : []),
   ...(name === "skydive"
     ? []
-    : path
-        .split(delimiter)
-        .filter(isAbsolute)
-        .map((root) => join(root, os === "windows" ? name + ".exe" : name))),
+    : [
+        ...new Set([
+          ...path.split(delimiter).filter(isAbsolute),
+          // A Finder launch can have a shorter search path than a terminal.
+          ...(os === "darwin" ? ["/opt/homebrew/bin", "/usr/local/bin"] : []),
+        ]),
+      ].map((root) => join(root, os === "windows" ? name + ".exe" : name))),
 ];
 
 export const ProgramSupport = Context.Reference<{
   readonly check: (name: MachineProgram, os: string) => Promise<Status>;
-}>("persi/fleet/ProgramSupport", {
+}>("specweave-studio/fleet/ProgramSupport", {
   defaultValue: () => ({
     check: async (name, os) => {
       const files = programFiles(name, os, homedir(), process.env.PATH ?? "");

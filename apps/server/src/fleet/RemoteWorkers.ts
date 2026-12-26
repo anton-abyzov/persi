@@ -50,6 +50,7 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import type { FleetTarget } from "../studioFleet.ts";
+import { readMachinePlatform } from "./launchNeeds.ts";
 import { ownerMachineNames } from "./machineNames.ts";
 import * as FleetTargets from "./FleetTargets.ts";
 import { incomingMachines, matchIncoming, reverseGrantMessage } from "./incomingMachines.ts";
@@ -610,17 +611,16 @@ const make = Effect.gen(function* () {
       .pipe(Effect.catch(failedOn(machine)));
 
   /** The other machine's providers and projects, kept for a minute. */
-  const probe = (machine: OrchestratorMcpMachineRef, fresh = false, needs?: MachineNeeds) =>
+  const probe = (machine: OrchestratorMcpMachineRef, fresh = false) =>
     Effect.gen(function* () {
       const now = yield* Clock.currentTimeMillis;
       const cached = (yield* Ref.get(probes)).get(machine.environmentId);
-      if (!needs && !fresh && cached && now - cached.at < Duration.toMillis(PROBE_TTL))
-        return cached;
+      if (!fresh && cached && now - cached.at < Duration.toMillis(PROBE_TTL)) return cached;
       const probeToken = yield* factsStore.beginProbe(machine.environmentId);
       const capabilities = yield* client.call({
         machineId: machine.id,
         tool: "orchestrator_capabilities",
-        arguments: needs ? { needs } : {},
+        arguments: {},
       });
       const listed: Project[] = [];
       let cursor: number | null = 0;
@@ -663,12 +663,34 @@ const make = Effect.gen(function* () {
         scratchProjectIds,
         ...facts,
       };
-      if (
-        !needs &&
-        (yield* factsStore.currentForgetEpoch(machine.environmentId)) === probeToken.forgetEpoch
-      )
+      if ((yield* factsStore.currentForgetEpoch(machine.environmentId)) === probeToken.forgetEpoch)
         yield* Ref.update(probes, (current) => new Map(current).set(machine.environmentId, next));
       return next;
+    });
+
+  // Discover support with the original, argument-free call. Keep project
+  // pagination cached separately from the one-use program evidence.
+  const probeForPlacement = (
+    machine: OrchestratorMcpMachineRef,
+    fresh: boolean,
+    needs?: MachineNeeds,
+  ) =>
+    Effect.gen(function* () {
+      const base = yield* probe(machine, fresh);
+      if (!needs || !base.platform) return base;
+      if (base.platform.checksNeeds !== true)
+        return { ...base, platform: { ...base.platform, checksNeeds: false } };
+      const started = yield* Clock.currentTimeMillis;
+      const reply = yield* client.call({
+        machineId: machine.id,
+        tool: "orchestrator_capabilities",
+        arguments: { needs },
+      });
+      const platform = readMachinePlatform(reply, started);
+      return {
+        ...base,
+        platform: platform?.checksNeeds === true ? platform : undefined,
+      };
     });
 
   const localProject = (projectId: ProjectId) =>
@@ -726,7 +748,7 @@ const make = Effect.gen(function* () {
               ...(persistedHardware === undefined ? {} : { hardware: persistedHardware }),
             };
             if (!probing || (status !== "ready" && status !== "grant_expiring")) return row;
-            let probed = yield* probe(machine, fresh, needs).pipe(Effect.result);
+            let probed = yield* probeForPlacement(machine, fresh, needs).pipe(Effect.result);
             if (probed._tag === "Failure") {
               const error = probed.failure;
               if (error.remoteCode === RemoteStudioMcpClient.TEAM_RULES_REMOTE_CODE) {
@@ -1011,6 +1033,16 @@ const make = Effect.gen(function* () {
           runtimeMode: clamped.mode,
           loweredFrom: clamped.loweredFrom,
         });
+      if (input.needs?.some((need) => need !== "macos")) {
+        const target = yield* probe(machine).pipe(Effect.catch(failedOn(machine)));
+        if (target.platform?.checksNeeds !== true)
+          return yield* failure(
+            "machine_unsupported",
+            "Update Persi on " +
+              machine.label +
+              " to verify required programs and operating systems.",
+          );
+      }
       // Without a project here there is nothing to map: the project named
       // there, or none, and that machine makes its own scratch folder.
       const target: LaunchTarget =

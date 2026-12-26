@@ -514,13 +514,14 @@ export const make = Effect.gen(function* () {
     });
 
   const replicaNeeds = (title: string, detail: HandoffIncomingDetail) =>
-    detail.machineNeeds
-      ? Effect.succeed(detail.machineNeeds)
-      : requiredNeeds(
-          undefined,
-          title,
-          detail.transcript.find((message) => message.role === "user")?.text,
-        );
+    Effect.gen(function* () {
+      if (detail.machineNeeds) return detail.machineNeeds;
+      return yield* requiredNeeds(
+        undefined,
+        title,
+        detail.transcript.find((message) => message.role === "user")?.text,
+      );
+    });
 
   /** Every failing check for one thread, worded for the user. */
   const threadFailures = (

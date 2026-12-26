@@ -3,6 +3,7 @@ import {
   type MachineNeeds,
   type OrchestratorMcpMachinePlatform,
 } from "@specweave-studio/contracts";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
@@ -53,13 +54,14 @@ export const platformForNeeds = (needs: MachineNeeds | undefined) =>
         undefined,
       );
     const support = yield* ProgramSupport;
+    const observedAt = yield* Clock.currentTimeMillis;
     const programs = yield* Effect.forEach(
       programsFor(needs, platform.os),
       (name) =>
         Effect.tryPromise(() => support.check(name, platform.os)).pipe(
           Effect.timeout("2 seconds"),
           Effect.orElseSucceed(() => "unknown" as const),
-          Effect.map((status) => ({ name, status, observedAt: Date.now() })),
+          Effect.map((status) => ({ name, status, observedAt })),
         ),
       { concurrency: 3 },
     );
@@ -79,7 +81,7 @@ export const platformForNeeds = (needs: MachineNeeds | undefined) =>
       ...(mac && needs.includes("xcode")
         ? { xcodeBuild: yield* refresh(yield* XcodeBuildSupport, platform.xcodeBuild) }
         : {}),
-      ...(programs.length ? { programs } : {}),
+      ...(programs.length ? { programs, sampledAt: yield* Clock.currentTimeMillis } : {}),
     };
   });
 
@@ -98,7 +100,11 @@ export const requiredNeeds = (declared?: MachineNeeds, title?: string, message?:
 export const checkLocalNeeds = (needs: MachineNeeds | undefined) =>
   Effect.gen(function* () {
     if (!needs?.length) return;
-    const missing = unmetNeeds(needs, yield* platformForNeeds(needs));
+    const missing = unmetNeeds(
+      needs,
+      yield* platformForNeeds(needs),
+      yield* Clock.currentTimeMillis,
+    );
     if (missing.length)
       return yield* new OrchestratorMcpFailure({
         code: "machine_unsupported",

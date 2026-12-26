@@ -12,6 +12,7 @@ import {
   type RuntimeMode,
   type TaskClass,
 } from "@specweave-studio/contracts";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -415,6 +416,7 @@ const placeByNeeds = Effect.fn("mcp.placeByNeeds")(function* (
   const here = candidate({ target: { kind: "local" }, reason: "needs" });
   const explicit = usual.candidates.find((launch) => launch.reason === "explicit");
   const choice = chooseForNeeds({
+    now: yield* Clock.currentTimeMillis,
     needs,
     explicit: explicit === undefined ? undefined : candidate(explicit),
     preferred: explicit === undefined ? usual.candidates.map(candidate) : [here],

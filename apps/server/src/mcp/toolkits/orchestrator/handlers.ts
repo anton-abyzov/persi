@@ -176,7 +176,7 @@ const handlers = {
       const capabilities = {
         ...(yield* service.capabilities(scope, input)),
         ...(yield* currentVerificationFields),
-        ...(platform === undefined ? {} : { platform }),
+        ...(platform === undefined ? {} : { platform: { ...platform, checksNeeds: true } }),
         hardware,
         ...(load === undefined ? {} : { load }),
       };

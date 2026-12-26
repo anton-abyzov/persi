@@ -122,6 +122,10 @@ export const OrchestratorMcpMachinePlatform = Schema.Struct({
   iosSimulators: Schema.optional(Schema.Boolean),
   /** macOS with a full Xcode selected, so `xcodebuild` runs; Command Line Tools alone is false. */
   xcodeBuild: Schema.optional(Schema.Boolean),
+  /** Whether this server rechecks launch requirements on receipt. Older versions omit it. */
+  checksNeeds: Schema.optional(Schema.Boolean),
+  /** Server time alongside program observations. Never compare clocks across hosts. */
+  sampledAt: Schema.optional(Schema.Finite),
   programs: Schema.optional(Schema.Array(MachineProgramObservation).check(Schema.isMaxLength(8))),
 });
 export type OrchestratorMcpMachinePlatform = typeof OrchestratorMcpMachinePlatform.Type;
