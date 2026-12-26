@@ -74,37 +74,27 @@ const change = (commit) => {
 const introduction = (unit, start) => {
   let finding = start;
   let from = `${unit}^1`;
-  let last;
   for (;;) {
     const [commit] = git(
       ROOT,
       ...["log", "--first-parent", "-m", "-1", "--format=%H", from, "--"],
       ...[finding.file, ...(finding.inputs ?? [])],
     ).split("\n");
-    if (!commit) return last ?? { why: "no change found" };
+    if (!commit) return { why: "no change found" };
     if (git(ROOT, "rev-list", "--parents", "-1", commit).trim().split(" ").length < 2) {
       return { why: "came with the first import" };
     }
-    const { added, removed, pairs } = change(commit);
+    const { added, pairs } = change(commit);
     const moved = pairs.find(([, now]) => same(now, finding));
     if (moved) finding = moved[0];
     else {
       const now = added.find((item) => same(item, finding));
       if (now) {
-        last = {
+        return {
           commit: commit.slice(0, 12),
           subject: git(ROOT, "show", "-s", "--format=%s", commit).trim(),
           blocked: blocks(REGISTRY, now),
         };
-        const older = removed.find(
-          (item) =>
-            item.rule === now.rule &&
-            item.file === now.file &&
-            item.symbol === now.symbol &&
-            item.message === now.message,
-        );
-        if (!older) return last;
-        finding = older;
       }
     }
     from = `${commit}^1`;
@@ -222,11 +212,24 @@ const main = async () => {
   const saved = values.from && JSON.parse(NodeFS.readFileSync(values.from, "utf8"));
   if (saved && saved.manifest !== manifest) throw new Error("--from holds rows of other data");
   const rows = saved ? saved.rows : await replay(units, cases);
-  if (rows.length !== units.length) throw new Error(`scored ${rows.length} of ${units.length}`);
 
   const verdicts = values.verdicts
     ? JSON.parse(NodeFS.readFileSync(values.verdicts, "utf8"))
     : { cases: {}, real: {} };
+  const unique = (names) => {
+    if (new Set(names).size !== names.length) throw new Error("the rows repeat a change or a bug");
+    return names;
+  };
+  const listed = new Set(cases.map((item) => `${item.unit.slice(0, 12)}#${item.n}`));
+  const traced = unique(
+    rows.flatMap((row) => row.candidates.map((item) => `${row.unit.slice(0, 12)}#${item.n}`)),
+  );
+  if (
+    !NodeUtil.isDeepStrictEqual(unique(rows.map((row) => row.unit)).sort(), units) ||
+    traced.some((name) => !listed.has(name))
+  ) {
+    throw new Error("the rows are not of these bugs and changes");
+  }
   const key = (unit, item) =>
     [
       unit.slice(0, 12),
@@ -267,12 +270,13 @@ const main = async () => {
     }
     for (const item of row.raised) item.real = verdicts.real[key(row.unit, item)] === true;
   }
-  for (const name of Object.keys(verdicts.cases)) {
-    if (
-      cases.some((item) => `${item.unit.slice(0, 12)}#${item.n}` === name) &&
-      !prevented.some((item) => item.case === name)
-    ) {
-      console.error(`${name}: confirmed by a judge, but the gate would not have stopped it`);
+  for (const [name, verdict] of Object.entries(verdicts.cases)) {
+    const [rule, commit] = verdict.split("|");
+    const hits = rows.flatMap((row) =>
+      row.candidates.filter((item) => item.case === name).flatMap((item) => item.hits),
+    );
+    if (!hits.some((hit) => hit.rule === rule && (!commit || hit.introduced.commit === commit))) {
+      throw new Error(`a verdict matches no candidate: ${name}`);
     }
   }
   const gating = [...REGISTRY.LINT_RULES, ...REGISTRY.INVARIANTS].filter((rule) => !rule.advisory);

@@ -44,9 +44,20 @@ describe("studio/no-bare-windows-system-tool", () => {
   `,
   );
 
+  rule.invalid(
+    "reports a tool started through a second name",
+    `
+    const tool = "reg";
+    const binary = tool;
+    spawn(binary, ["query"]);
+  `,
+  );
+
   rule.valid(
     "allows a name that is only shown",
     `
+    const shell = "cmd.exe";
+    console.log(shell);
     export const title = "reg.exe";
     label(\`Blocked: \${title}\`);
   `,

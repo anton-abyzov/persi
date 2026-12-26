@@ -5,8 +5,9 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
-import { enclosing, matchFindings, plain } from "./compare.mjs";
+import { matchFindings } from "./compare.mjs";
 import { isLintable, lintConfig, lintFiles } from "./lint.mjs";
+import { nativeScopes, syntaxOf } from "./syntax.mjs";
 import { commitTree } from "./tree.mjs";
 
 export const PARSE_ERROR = "parse-error";
@@ -38,6 +39,25 @@ export const blocks = (registry, finding) =>
     (rule) => rule.name === finding.rule && rule.advisory,
   );
 
+const newSide = (root, commit) => {
+  const tree = commitTree(root, commit);
+  const parsed = new Map();
+  const syntax = (file) => {
+    if (!parsed.has(file)) parsed.set(file, syntaxOf(file, tree.read(file) ?? ""));
+    return parsed.get(file);
+  };
+  return {
+    tree,
+    syntax,
+    files: new Set(tree.files),
+    scopes: (file) =>
+      isLintable(file)
+        ? (syntax(file)?.scopes ?? new Set())
+        : new Set(nativeScopes(tree.read(file) ?? "")),
+    found: [],
+  };
+};
+
 /**
  * For each `{ base, head }`: the changed files and what the change added and removed.
  */
@@ -46,7 +66,7 @@ export const compareChanges = (root, changes, registry) => {
   try {
     const work = changes.map(({ base, head }) => ({
       changed: changedFiles(root, base, head),
-      sides: [base, head].map((commit) => ({ tree: commitTree(root, commit), found: [] })),
+      sides: [base, head].map((commit) => newSide(root, commit)),
     }));
     const files = [];
     if (registry.LINT_RULES.length > 0) {
@@ -71,15 +91,14 @@ export const compareChanges = (root, changes, registry) => {
         );
         const file = rest.join("/");
         const side = work[at].sides[which];
-        const lines = (side.tree.read(file) ?? "").split("\n");
+        const syntax = item.start === undefined ? undefined : side.syntax(file);
         side.found.push({
           rule: rule?.name ?? item.rule,
           file,
           line: item.line,
           column: item.column,
           message: item.message,
-          text: plain(item.code || (lines[item.line - 1] ?? "")),
-          symbol: enclosing(lines, item.line),
+          ...(syntax?.at(item.start, item.end) ?? { symbol: "", text: item.message }),
         });
       }
     }

@@ -144,6 +144,37 @@ test("two uses of one flagged text are told apart, quote style is not", () => {
   assert.equal(added(swapped, quotes, registry).length, 0);
 });
 
+test("two functions that trade a call fail, whatever they call the result", () => {
+  const code = (one, two) =>
+    `export function one() {\n  const child = ${one};\n  return child;\n}\nexport function two() {\n  const child = ${two};\n  return child;\n}\n`;
+  assert.deepEqual(
+    both({ "o.ts": code("eval(x, 1)", "x") }, { "o.ts": code("x", "eval(x, 1)") }),
+    [1, 1],
+  );
+});
+
+test("a bracket inside a string does not cut the call short", () => {
+  assert.deepEqual(
+    both(
+      { "p.ts": `eval("say ')'; one");\n` },
+      { "p.ts": `eval(\n  // the other one\n  "say ')'; two",\n);\n` },
+    ),
+    [1, 1],
+  );
+});
+
+test("a second start of a tool already in a variable is a new finding", () => {
+  const registry = { LINT_RULES: [{ name: "studio/no-bare-windows-system-tool" }], INVARIANTS: [] };
+  const code = (more) =>
+    `export function run() {\n  const tool = "reg.exe";\n  spawn(tool, ["query"]);\n${more}}\n`;
+  const base = commit({ "q.ts": code("") });
+  const head = commit({ "q.ts": code('  execFile(tool, ["add"]);\n') });
+  assert.deepEqual(
+    added(base, head, registry).map((item) => item.line),
+    [4],
+  );
+});
+
 test("a file that does not parse fails", () => {
   const base = commit({ "k.ts": "export const k = 1;\n" });
   const broken = commit({ "k.ts": "export const k = ;\n" });

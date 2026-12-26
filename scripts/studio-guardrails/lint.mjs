@@ -33,36 +33,7 @@ export const lintConfig = (entries) => ({
     })),
 });
 
-const isWord = (text) => /^(?:if|for|while|switch|catch|return|await|typeof|in|of)$/u.test(text);
-/**
- * The call the code from `start` to `end` is an argument of, so two uses of one name stay apart.
- * Empty when there is none close by: the caller then takes the whole line.
- */
-const callAround = (text, start, end) => {
-  let depth = 0;
-  for (let at = start - 1; at >= Math.max(0, start - 400); at--) {
-    if (")]}".includes(text[at])) depth++;
-    else if (text[at] === ";" && depth === 0) return "";
-    else if ("([{".includes(text[at]) && --depth < 0) {
-      if (text[at] === "{" && /(?:=>|\))\s*$/u.test(text.slice(0, at))) return "";
-      if (text[at] !== "(") {
-        depth = 0;
-        continue;
-      }
-      const name = /[\w$.?]+$/u.exec(text.slice(Math.max(0, at - 200), at))?.[0] ?? "";
-      if (!name || isWord(name)) return "";
-      let open = 0;
-      for (let to = at; to < Math.min(text.length, end + 400); to++) {
-        if (text[to] === "(") open++;
-        else if (text[to] === ")" && --open === 0) return name + text.slice(at, to + 1);
-      }
-      return "";
-    }
-  }
-  return "";
-};
-
-/** `rules` is an oxlint rules object. Returns `{ file, line, column, code, rule, message }[]`, files relative to `cwd`. */
+/** `rules` is an oxlint rules object. Returns `{ file, line, column, start, end, rule, message }[]`, files relative to `cwd`. */
 export const lintFiles = (cwd, files, { rules, overrides = [], plugins = [] }) => {
   if (files.length === 0) return [];
   const scratch = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "guardrails-"));
@@ -86,25 +57,14 @@ export const lintFiles = (cwd, files, { rules, overrides = [], plugins = [] }) =
   const bin = oxlintBin();
   const findings = [];
   const bytes = new Map();
-  const code = (file, span) => {
-    if (!span?.length) return "";
+  /** oxlint counts bytes; the syntax tree counts characters. */
+  const place = (file, span) => {
+    if (!span) return {};
     if (!bytes.has(file)) bytes.set(file, NodeFS.readFileSync(NodePath.join(cwd, file)));
     const all = bytes.get(file);
-    const end = span.offset + span.length;
-    const text = all.subarray(span.offset, end).toString("utf8");
-    // A bare name or text says too little: take the call it starts or belongs to.
-    if (!/^(?:[\w$.?!]+|(["'`])[^\n]*\1)$/u.test(text)) return text;
-    const rest = all.subarray(end).toString("utf8");
-    if (!rest.startsWith("(")) {
-      const lead = all.subarray(0, span.offset).toString("utf8");
-      return callAround(lead + text + rest, lead.length, lead.length + text.length);
-    }
-    let depth = 0;
-    for (let at = 0; at < rest.length; at++) {
-      if (rest[at] === "(") depth++;
-      else if (rest[at] === ")" && --depth === 0) return text + rest.slice(0, at + 1);
-    }
-    return "";
+    const start = all.subarray(0, span.offset).toString("utf8").length;
+    const end = all.subarray(0, span.offset + span.length).toString("utf8").length;
+    return { start, end };
   };
   try {
     for (let start = 0; start < files.length; start += 600) {
@@ -124,7 +84,7 @@ export const lintFiles = (cwd, files, { rules, overrides = [], plugins = [] }) =
           file: item.filename.replaceAll("\\", "/"),
           line: item.labels[0]?.span.line ?? 1,
           column: item.labels[0]?.span.column ?? 1,
-          code: code(item.filename, item.labels[0]?.span),
+          ...place(item.filename, item.labels[0]?.span),
           rule: name,
           message: item.message,
         });

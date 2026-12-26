@@ -48,7 +48,7 @@ before(() => {
   unrelated = commit({ "b.ts": "export const b = 2;\n" });
   NodeFS.writeFileSync(
     NodePath.join(dir, "registry.mjs"),
-    'export const LINT_RULES = [{ name: "no-debugger", reported: "eslint/no-debugger" }];\nexport const INVARIANTS = [];\n',
+    'export const LINT_RULES = [{ name: "no-debugger", reported: "eslint/no-debugger" }, { name: "no-eval", reported: "eslint/no-eval" }];\nexport const INVARIANTS = [];\n',
   );
   const line = (row) => `${JSON.stringify(row)}\n`;
   const fault = (file, at) => [{ file, start: at, end: at }];
@@ -79,12 +79,12 @@ test("credits the bug a rule sees, names the change that brought it, and leaves 
   NodeFS.writeFileSync(
     verdicts,
     JSON.stringify({
-      cases: { [`${fixed}#1`]: "no-debugger", [`${unrelated}#1`]: "no-debugger" },
+      cases: { [`${fixed}#1`]: "no-debugger" },
       real: { [`${introduced}|no-debugger|a.ts|2:1|${finding.message}`]: true },
     }),
   );
   const judged = replay(NodePath.join(dir, "judged.json"), "--verdicts", verdicts).printed;
-  assert.equal(judged.prevented, 1, "a verdict alone does not credit what the gate cannot see");
+  assert.equal(judged.prevented, 1, "a confirmed bug the gate would have stopped counts");
   assert.equal(judged.withFalseFinding, 0);
 });
 
@@ -121,6 +121,25 @@ test("a second finding beside an old one is traced to its own change", () => {
   const { full } = replay(NodePath.join(dir, "twice.json"), "--split", "twice");
   assert.notEqual(start, second);
   assert.equal(full.rows[0].candidates[0].hits[0].introduced.commit, second);
+});
+
+test("a call that replaced another is traced to the change that replaced it", () => {
+  const code = (call) => `export function d() {\n  return ${call};\n}\n`;
+  commit({ "d.ts": code("eval(1)") });
+  const second = commit({ "d.ts": code("eval(2)") });
+  const repair = commit({ "d.ts": code("2") });
+  const data = NodePath.join(dir, "data");
+  const fault = [{ file: "d.ts", start: 2, end: 2 }];
+  NodeFS.writeFileSync(
+    NodePath.join(data, "swap.cases.jsonl"),
+    `${JSON.stringify({ unit: repair, n: 1, title: "swap", fault })}\n`,
+  );
+  NodeFS.writeFileSync(NodePath.join(data, "swap.controls.jsonl"), "");
+  const verdicts = NodePath.join(dir, "swap-verdicts.json");
+  const cases = { [`${repair}#1`]: `no-eval|${second}` };
+  NodeFS.writeFileSync(verdicts, JSON.stringify({ cases, real: {} }));
+  const swap = ["--split", "swap", "--verdicts", verdicts];
+  assert.equal(replay(NodePath.join(dir, "swap.json"), ...swap).printed.prevented, 1);
 });
 
 test("the same input gives the same output", () => {

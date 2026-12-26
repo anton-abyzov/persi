@@ -2,6 +2,8 @@
 // Any Swift switch, enum or list, or Kotlin when or set, in the wire modules that already repeats
 // at least half of one contract list must name every member of it. A member that a phone leaves
 // out on purpose has a comment in or just above that list, `// member: why`.
+import { nativeScopes } from "../syntax.mjs";
+
 const STRING = /"((?:[^"\\\n]|\\.)*)"/gu;
 const STRINGS_ONLY = /^\s*(?:"[^"\n]*",?\s*)+$/u;
 const CONTRACTS = /^packages\/contracts\/src\/(?![^/]*\.test\.)[^/]+\.ts$/u;
@@ -189,15 +191,6 @@ const explains = (note, member) => {
     at >= 0 && !/[\w.-]/u.test(note[at - 1] ?? "") && /\w/u.test(note.slice(at + member.length + 1))
   );
 };
-/** What names the list, so two lists of one file stay apart. */
-const declaration = (text, index) =>
-  text
-    .slice(0, text.indexOf("\n", index) < 0 ? undefined : text.indexOf("\n", index))
-    .split("\n")
-    .reverse()
-    .map((line) => /\b(?:func|fun|var|let|val|enum|init)\b\s*([\w`]*)/u.exec(line)?.[0])
-    .find(Boolean) ?? "";
-
 export default {
   name: "native-wire-parity",
   source: import.meta.filename,
@@ -211,17 +204,19 @@ export default {
     const findings = [];
     for (const file of native) {
       const text = tree.read(file) ?? "";
+      const scopes = nativeScopes(text);
       for (const item of file.endsWith(".swift") ? swiftLists(text) : kotlinLists(text)) {
         const members = [...new Set(item.members)];
         if (members.length < MIN_MEMBERS) continue;
         const list = counterpart(members, contracts, item.cover);
         const near = comments(text, item.index);
+        const line = lineOf(text, item.index);
         for (const member of list?.members ?? []) {
           if (members.includes(member) || near.some((note) => explains(note, member))) continue;
           findings.push({
             file,
-            line: lineOf(text, item.index),
-            symbol: declaration(text, item.index),
+            line,
+            symbol: scopes[line - 1],
             inputs: [list.file],
             message: `This list repeats ${list.name} from ${list.file} but leaves out "${member}", which the server can send. Handle it here, or say why the phone ignores it in a comment at this list: `, // ${member}: why`.`,
           });

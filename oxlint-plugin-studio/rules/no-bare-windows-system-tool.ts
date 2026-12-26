@@ -10,9 +10,9 @@ const TOOLS =
 const COMSPEC = /^comspec$/iu;
 // Properties that name the program to start.
 const PROGRAM_KEYS = new Set(["command", "file", "executable", "program", "shell"]);
-// Calls that build a full path or only look at a name.
+// Calls that build a full path, look at a name or show it.
 const NAME_ONLY_CALLS =
-  /^(?:windowsSystem32Path|join|resolve|basename|normalize|endsWith|startsWith|includes|indexOf|has|equals|test|replace|split|is[A-Z]\w*)$/u;
+  /^(?:windowsSystem32Path|debug|error|info|label|log|trace|warn|join|resolve|basename|normalize|endsWith|startsWith|includes|indexOf|has|equals|test|replace|split|is[A-Z]\w*)$/u;
 
 const helperFor = (tool: string) => {
   const name = tool.toLowerCase().replace(/\.exe$/u, "");
@@ -95,22 +95,32 @@ export default defineRule({
     },
   },
   create(context) {
-    /** `const file = "reg.exe"` counts when `file` is then started, not when it is only shown. */
-    const isStartedLater = (root: ESTree.Node): boolean => {
+    /**
+     * Where a value kept in a variable is started: `const file = "reg.exe"` and then
+     * `spawn(file, ...)`, also through a second name. Showing it is fine.
+     */
+    const laterStarts = (
+      root: ESTree.Node,
+      withExtension: boolean,
+      seen = new Set<unknown>(),
+    ): ESTree.Node[] => {
       const parent = root.parent;
-      if (parent?.type !== "VariableDeclarator" || parent.init !== root) return false;
-      if (parent.id.type !== "Identifier") return false;
+      if (parent?.type !== "VariableDeclarator" || parent.init !== root) return [];
+      if (parent.id.type !== "Identifier") return [];
       const { name } = parent.id;
-      for (let scope: any = context.sourceCode.getScope(root); scope; scope = scope.upper) {
-        const variable = scope.set.get(name);
-        if (!variable) continue;
-        return variable.references.some(
-          (reference: { identifier: ESTree.Node }) =>
-            reference.identifier !== parent.id &&
-            startsProgram(valueRoot(reference.identifier), true),
-        );
-      }
-      return false;
+      let scope: any = context.sourceCode.getScope(root);
+      while (scope && !scope.set.get(name)) scope = scope.upper;
+      const variable = scope?.set.get(name);
+      if (!variable || seen.has(variable)) return [];
+      seen.add(variable);
+      return variable.references.flatMap(({ identifier }: { identifier: ESTree.Node }) => {
+        if (identifier === parent.id) return [];
+        const use = valueRoot(identifier);
+        const type = use.parent?.type;
+        if (type === "VariableDeclarator") return laterStarts(use, withExtension, seen);
+        const passed = type === "CallExpression" || type === "NewExpression" || type === "Property";
+        return passed && startsProgram(use, withExtension) ? [identifier] : [];
+      });
     };
     return {
       Literal(node) {
@@ -118,8 +128,13 @@ export default defineRule({
         const tool = TOOLS.exec(node.value);
         if (!tool) return;
         const root = valueRoot(node);
-        if (!startsProgram(root, tool[1] !== undefined) && !isStartedLater(root)) return;
-        context.report({ node, message: bareMessage(node.value) });
+        const withExtension = tool[1] !== undefined;
+        const starts = startsProgram(root, withExtension)
+          ? [node]
+          : laterStarts(root, withExtension);
+        for (const start of starts) {
+          context.report({ node: start, message: bareMessage(node.value) });
+        }
       },
       MemberExpression(node) {
         const name = Option.getOrUndefined(getPropertyName(node.property));
