@@ -64,7 +64,7 @@ The composer's access selector also controls a provider's **Allow All** setting.
 
 ## Providers and models
 
-To connect Copilot, Grok or Gemini, use **Add or manage providers** in the model picker. [Provider setup](../studio/copilot-and-grok.md) explains installation, sign-in and model discovery; a connected usage source only reports quota.
+To connect Copilot, Grok or Gemini, use **Add or manage providers** in the model picker. [Provider setup](./providers-copilot-grok-gemini.md) explains installation, sign-in and model discovery; a connected usage source only reports quota.
 
 The model picker distinguishes the coding harness from the model and its billing source. See the [harness integration guide](../providers/harnesses.md) for OpenCode, Pi, native adapters and verification limits.
 

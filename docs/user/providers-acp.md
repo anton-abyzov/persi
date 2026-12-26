@@ -15,7 +15,7 @@ negotiates ACP v1 for Registry agents that have not migrated yet, so agents such
 work through the same generic integration.
 
 For Copilot models, native versus registry Grok Build, and authentication details, see
-[GitHub Copilot and Grok Build](../studio/copilot-and-grok.md).
+[GitHub Copilot, Grok Build and Gemini CLI](./providers-copilot-grok-gemini.md).
 
 ## Add an agent
 
@@ -58,14 +58,14 @@ but keeps package installs. To use an existing local binary, set **Executable ov
 ## Signing in
 
 Open the agent's account section in **Settings → Providers** on web or desktop. Choose
-**Sign in** and, if the agent offers several methods, select one. For an installed, configured
-provider, mobile also offers **Settings → Provider accounts** in the mobile app.
+**Sign in** and, if the agent offers several methods, select one. The phone apps cannot sign in to
+an agent.
 
 Browser sign-in shows the agent's URL and waits for you to open or copy it before telling the
 agent to proceed. The page opens on your device, while the agent runs on the environment.
-Terminal methods run in an in-app terminal on that environment. On mobile, send responses
-through the terminal response field. Persi reconnects after terminal login and waits for the
-agent to confirm sign-in before reporting success. You can cancel or retry an expired attempt.
+Terminal methods run in an in-app terminal on that environment. Persi reconnects after terminal
+login and waits for the agent to confirm sign-in before reporting success. You can cancel or retry
+an expired attempt.
 
 Browser and terminal sign-in leave credentials in the agent's own store. Agents that use API keys
 through environment variables still take those keys in the instance's environment settings.

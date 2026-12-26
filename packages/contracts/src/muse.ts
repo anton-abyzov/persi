@@ -16,7 +16,7 @@ export const MuseSettings = Schema.Struct({
   // The generic settings form has no list control yet, so the field is
   // hidden there; it is kept in settings.json and read by the server. The
   // path is `providerInstances.<id>.config.trustedWorkspaceRoots`
-  // (docs/studio/skills.md).
+  // (docs/user/providers-muse.md).
   trustedWorkspaceRoots: Schema.Array(Schema.String).pipe(
     Schema.withDecodingDefault(Effect.succeed([])),
     Schema.annotateKey({
