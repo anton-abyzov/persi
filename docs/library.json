@@ -834,7 +834,8 @@
       "benefit": "Choose how much of the agent's work you see: Results only, Folded steps or Everything.",
       "area": "projects-and-threads",
       "where": "Thread header > Agent replies button > Conversation shows; Cmd/Ctrl+Alt+O; Settings > App > Appearance > What threads show. On the phone: a chat's menu > Show; Settings > Conversations > Show",
-      "platforms": ["mac", "windows", "linux", "web", "ios", "android"]
+      "platforms": ["mac", "windows", "linux", "web", "ios", "android"],
+      "guide": "activity-log"
     },
     {
       "id": "agent-task-list",
@@ -1741,7 +1742,8 @@
       "area": "plans-reviews-and-routines",
       "where": "Settings > Models > Tracks > Review > Review each finished increment; Project settings > Models > Automatic review; model options menu in a thread > Adversarial review",
       "platforms": ["mac", "windows", "linux", "web"],
-      "status": "off"
+      "status": "off",
+      "guide": "project-settings"
     },
     {
       "id": "advisor",
@@ -1849,7 +1851,8 @@
       "area": "code-and-pull-requests",
       "where": "Cmd/Ctrl+J; or right panel > + > Terminal; Cmd/Ctrl+D splits while the terminal is focused",
       "platforms": ["mac", "windows", "linux", "web"],
-      "lead": true
+      "lead": true,
+      "guide": "terminal"
     },
     {
       "id": "ssh-keys-in-terminal",
@@ -2225,7 +2228,8 @@
       "area": "personal-assistant-and-voice",
       "where": "Microphone or Voice menu in the message box, or Cmd/Ctrl+Shift+D; language and mode in Settings > Persi > Persi > Voice; on phones, the microphone in the chat",
       "platforms": ["mac", "linux", "ios", "android"],
-      "lead": true
+      "lead": true,
+      "guide": "composer"
     },
     {
       "id": "dictate-search",
@@ -2841,7 +2845,8 @@
       "area": "pages-documents-and-design",
       "where": "Cmd+Option+W (Ctrl+Alt+W on Windows and Linux), command palette > Whiteboards…, or Project > Artifacts tab > New (+) > Whiteboard. On the phone: tap a board link in a chat",
       "platforms": ["mac", "windows", "linux", "web", "ios", "android"],
-      "lead": true
+      "lead": true,
+      "guide": "opening-files-and-links"
     },
     {
       "id": "open-boards-from-system",
@@ -4109,7 +4114,8 @@
       "benefit": "Name extra files to treat as secrets. A copy to another computer leaves them out when you untick Secrets.",
       "area": "moving-work-between-machines",
       "where": "Settings > Projects > Project > Secret files",
-      "platforms": ["mac", "windows", "linux", "web"]
+      "platforms": ["mac", "windows", "linux", "web"],
+      "guide": "moving-a-project"
     },
     {
       "id": "copy-credentials",
@@ -4117,7 +4123,8 @@
       "benefit": "Lists the tools and sign-ins a copied project needs on the other computer. Sign-ins are not copied; you sign in there.",
       "area": "moving-work-between-machines",
       "where": "A project's page > machine name in the message box row > Add to another machine… > Credentials this project uses",
-      "platforms": ["mac", "windows", "linux", "web"]
+      "platforms": ["mac", "windows", "linux", "web"],
+      "guide": "moving-a-project"
     },
     {
       "id": "send-files-between-machines",
@@ -4513,7 +4520,7 @@
       "area": "updates-storage-and-command-line",
       "where": "Settings > App > Data & privacy > Send crash and error reports automatically",
       "platforms": ["mac", "windows", "linux", "web"],
-      "guide": "privacy"
+      "guide": "telemetry"
     },
     {
       "id": "diagnostics-report",
