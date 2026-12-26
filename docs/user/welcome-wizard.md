@@ -176,6 +176,8 @@ with at least three conversations. Use the checkboxes, or "Select all" and
 directories under `Documents/Codex`, and anything under `Downloads` are not
 offered.
 
+![Choose your projects: two of three folders are selected, with the number of conversations in each](../images/welcome/projects.webp)
+
 **Add a folder on this machine** takes any other folder on the computer. An
 empty folder becomes a new project, and a box offers to start it with
 SpecWeave.
@@ -185,6 +187,8 @@ projects it found and warns when projects or conversations may be missing.
 
 Imported projects include Codex and Claude conversations active within the last
 30 days. You can continue those conversations in Persi.
+
+![After the import: both projects are in the sidebar, and shop-web lists its earlier conversations with the model each one used](../images/welcome/imported.webp)
 
 Conversation import is best effort. Persi keeps the first user prompt and the
 newest remaining visible user and assistant messages, with 200 messages total.
