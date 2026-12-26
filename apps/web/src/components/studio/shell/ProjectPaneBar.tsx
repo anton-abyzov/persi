@@ -10,9 +10,7 @@ import {
   CalendarClockIcon,
   FolderOpenIcon,
   KanbanIcon,
-  Maximize2Icon,
   MessagesSquareIcon,
-  Minimize2Icon,
   ShapesIcon,
   PlusIcon,
   XIcon,
@@ -31,6 +29,7 @@ import {
 import { paneWords } from "../../../studio/assistantTerms";
 import { PullRequestGlyph } from "../../pullRequest/pullRequestIcons";
 import { Tip } from "./Tip";
+import { ProjectPanelToggle } from "./ProjectPanelToggle";
 
 const TAB_ICONS: Record<ProjectPaneTab, LucideIcon> = {
   threads: MessagesSquareIcon,
@@ -140,17 +139,11 @@ export function ProjectPaneBar({ tools, ...props }: ProjectPaneBarProps & { tool
       </Tip>
       <div className="sws-threads-tools">
         {tools}
-        <Tip label={props.expanded ? "Restore panel" : "Expand panel"}>
-          <button
-            type="button"
-            className="sws-icon-button"
-            aria-label={props.expanded ? "Restore panel" : "Expand panel"}
-            aria-pressed={props.expanded}
-            onClick={props.onToggleExpanded}
-          >
-            {props.expanded ? <Minimize2Icon aria-hidden /> : <Maximize2Icon aria-hidden />}
-          </button>
-        </Tip>
+        <ProjectPanelToggle
+          expanded={props.expanded}
+          personal={props.personal}
+          onToggleExpanded={props.onToggleExpanded}
+        />
         <Tip label="Hide overview">
           <button
             type="button"

@@ -544,10 +544,11 @@ const withRequests = new WeakMap();
 export const useThreadProjection = (ref) => {
   const result = fixtureThreadProjection(ref);
   const projection = result?.projection;
-  if (!projection || (projection.runtimeRequests && projection.thread)) return result;
+  if (!projection || (projection.runtimeRequests && projection.thread && projection.turnItems))
+    return result;
   // The header reads the thread's routing from its projection; older fixtures carry none.
   if (!withRequests.has(projection))
-    withRequests.set(projection, { runtimeRequests: [], thread: {}, ...projection });
+    withRequests.set(projection, { runtimeRequests: [], turnItems: [], thread: {}, ...projection });
   return { ...result, projection: withRequests.get(projection) };
 };
 export const useThreadPart = (ref, select) => select(useThreadProjection(ref));
@@ -1122,6 +1123,8 @@ export const Link = ({ children, to, params, search, className, ...rest }) => {
     <a
       href={search ? `${path}?${new URLSearchParams(search)}` : path}
       className={className}
+      aria-current={rest["aria-current"]}
+      onClick={rest.onClick}
       {...data}
     >
       {children}

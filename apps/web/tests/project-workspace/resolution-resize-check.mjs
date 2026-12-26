@@ -51,7 +51,7 @@ try {
   assert.equal(await width(), after, "opened worker keeps panel width");
   await page.getByRole("button", { name: "Expand panel", exact: true }).click();
   assert.equal(await divider.count(), 0);
-  await page.getByRole("button", { name: "Restore panel", exact: true }).click();
+  await page.getByRole("button", { name: "Show coordinator chat", exact: true }).click();
   assert.equal(await width(), after);
   await page.setViewportSize({ width: 900, height: 900 });
   await page.waitForFunction(
