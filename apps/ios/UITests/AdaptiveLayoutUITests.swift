@@ -130,8 +130,19 @@ final class AdaptiveLayoutUITests: SWCUITestCase {
     let wideKind = app.buttons["chat.kind"]
     waitFor(wideKind)
     saveShot("header-thread-wide")
+    let wideAlone = app.buttons["column.panes.detail"]
+    let wideBoth = app.buttons["column.panes.both"]
+    let hasPanes = wideAlone.exists
+    if hasPanes {
+      wideAlone.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+      XCTAssertTrue(waitUntil { !wideAlone.exists || wideAlone.isSelected }, "The thread did not take the whole detail")
+      waitFor(wideKind)
+    }
     wideKind.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
     settle()
+    if hasPanes {
+      XCTAssertTrue(waitUntil { wideBoth.exists && wideBoth.isSelected }, "The shortcut did not bring the coordinator back beside the thread")
+    }
     XCTAssertTrue(wideKind.exists, "The thread stays open beside its coordinator")
     saveShot("header-thread-wide-after-tap")
   }

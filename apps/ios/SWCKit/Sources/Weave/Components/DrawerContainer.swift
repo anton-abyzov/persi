@@ -192,7 +192,8 @@ public struct DrawerContainer<Drawer: View, Content: View>: View {
   /// Width bounds of the wide column: a list stays wide enough for project
   /// names and at most 45% of the scene; a chat may take up to 62%. Both always
   /// leave 340 points for the chat beside them.
-  private var minColumn: CGFloat { isChatColumn ? 280 : 240 }
+  /// A chat column fits its header: the pane switch, a title and two actions.
+  private var minColumn: CGFloat { isChatColumn ? 328 : 240 }
   private func maxColumn(scene: CGFloat) -> CGFloat {
     let limit = isChatColumn ? scene * 0.62 : min(440, scene * 0.45)
     return max(minColumn, min(limit, scene - 340 - sceneInsets.trailing))
@@ -468,7 +469,8 @@ private struct DrawerContainerPreview: View {
 /// The divider between the wide column and the content: a wide invisible
 /// grab area with a short grip that shows while dragging.
 private struct ResizeHandle: View {
-  static let width = WeaveSize.minTap
+  /// As wide as the gutters on both sides of the divider, and no wider.
+  static let width = WeaveSpacing.gutter * 2
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   let active: Bool
   let adjust: (CGFloat) -> Void
@@ -488,7 +490,7 @@ private struct ResizeHandle: View {
         .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: active)
         // 44 pt tall, but no wider than the gutters beside the divider, so
         // the grip never takes a tap meant for a row or a line of the chat.
-        .frame(width: WeaveSpacing.gutter * 2, height: Self.width)
+        .frame(width: Self.width, height: WeaveSize.minTap)
         .contentShape(Rectangle())
     }
     .onTapGesture(count: 2, perform: reset)

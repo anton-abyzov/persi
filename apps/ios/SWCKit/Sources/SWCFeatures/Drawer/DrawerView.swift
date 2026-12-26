@@ -276,7 +276,7 @@ struct DrawerView: View {
 
   private func foldButton(_ title: String, open: Bool, toggle: @escaping () -> Void) -> some View {
     Button {
-      withAnimation(.snappy) { toggle() }
+      withAnimation(reduceMotion ? nil : .snappy) { toggle() }
     } label: {
       HStack(spacing: WeaveSpacing.s1) {
         Text(title)

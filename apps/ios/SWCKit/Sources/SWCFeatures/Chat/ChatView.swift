@@ -352,6 +352,8 @@ private struct ChatScreen: View {
         guard !Task.isCancelled, !readerMoved else { return }
         rowLimit = TranscriptWindow.limit(revealing: id, in: visibleRows, current: rowLimit)
         position.scrollTo(id: id, anchor: .top)
+        // Earlier messages were asked for from inside history: keep that row.
+        holdsReadingPosition = true
       }
     }
     .defaultScrollAnchor(rows.isEmpty ? .top : .bottom)
@@ -369,6 +371,11 @@ private struct ChatScreen: View {
     } action: { _, distance in
       if isNearBottom, distance > 200 { isNearBottom = false }
       else if !isNearBottom, distance < 80 { isNearBottom = true }
+    }
+    // Sending, a reply, a closed keyboard or a folded turn can all bring the
+    // reader back to the newest line without a scroll of their own.
+    .onChange(of: isNearBottom) {
+      if isNearBottom { holdsReadingPosition = false }
     }
     .onChange(of: threadSummary?.modelSelection) {
       // The thread's model changed: a sent model is now either applied or overruled.

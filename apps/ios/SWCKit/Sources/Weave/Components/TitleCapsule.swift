@@ -100,7 +100,7 @@ public struct TitleCapsule<Icon: View>: View {
       .accessibilityLabel(title)
       .accessibilityHint(hint ?? "")
       .accessibilityAddTraits(.isHeader)
-      .accessibilityShowsLargeContentViewer { Text(title) }
+      .accessibilityShowsLargeContentViewer { Text("\(title), \(subtitle)") }
       Button(action: link.action) {
         Image(systemName: "point.3.filled.connected.trianglepath.dotted")
           .font(.system(size: 16, weight: .medium))

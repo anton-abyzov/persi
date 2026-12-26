@@ -158,7 +158,11 @@ final class HitTargetAuditUITests: SWCUITestCase {
     let hosts = app.otherElements.matching(identifier: "composer").allElementsBoundByIndex
       .map(\.frame).filter { $0.height + Self.tolerance >= Self.minSide }
     for candidate in candidates {
-      guard let element = resolve(candidate), element.isHittable else { continue }
+      // SDK 27 reports no hit point for some visible controls, so a control
+      // whose middle is on screen is audited too.
+      guard let element = resolve(candidate),
+            element.isHittable || (element.isEnabled && sceneBounds.contains(CGPoint(x: candidate.frame.midX, y: candidate.frame.midY)))
+      else { continue }
       checked += 1
       let frame = candidate.frame
       let line = "\(screen): \(Self.name(of: candidate.type)) \"\(candidate.label)\" \(Self.format(frame.width)) x \(Self.format(frame.height)) at (\(Self.format(frame.minX)), \(Self.format(frame.minY)))"
