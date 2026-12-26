@@ -3,9 +3,7 @@
 import * as NodeAssert from "node:assert/strict";
 import { brokenGuideLinks, headingIds } from "./library-links.mjs";
 
-const { it } = process.env.VITEST
-  ? await import("vite-plus/test")
-  : await import("node:test");
+const { it } = process.env.VITEST ? await import("vite-plus/test") : await import("node:test");
 
 it("gives the heading ids the docs site gives", () => {
   const page = "# Title\n\n## Add a `key`\n\n### What's new?\n\n## What's new?\n\n##### Too deep\n";
