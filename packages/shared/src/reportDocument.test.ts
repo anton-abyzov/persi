@@ -692,6 +692,103 @@ describe("reportBlockerMarkdown", () => {
     expect(reportBlockerMarkdown(refLinks)).toBe(
       "**Blockers:** Approve the [rollout plan][1]?\n\n[1]: https://persi.dev/rollout",
     );
+
+    const fenced4 = [
+      "**Blockers:** Approve [plan][1]?",
+      "",
+      "## Appendix",
+      "",
+      "````md",
+      "```",
+      "````",
+      "",
+      "[1]: https://persi.dev/plan",
+    ].join("\n");
+    expect(reportBlockerMarkdown(fenced4)).toBe(
+      "**Blockers:** Approve [plan][1]?\n\n[1]: https://persi.dev/plan",
+    );
+
+    const codeSpanRef =
+      "**Blockers:** Approve `[a][1]`\n\n```\n[1]\n```\n\n## X\n\n[1]: https://persi.dev/a";
+    expect(reportBlockerMarkdown(codeSpanRef)).toBe(
+      "**Blockers:** Approve `[a][1]`\n\n```\n[1]\n```",
+    );
+  });
+
+  it("handles blocker subheadings, Yes/No lists under questions, colonless trailing sections, mixed waits, and same-level Options", () => {
+    expect(reportBlockerMarkdown("## Blockers\n\n### Approve the $40 spend?")).toBe(
+      "## Blockers\n\n### Approve the $40 spend?",
+    );
+    expect(
+      reportBlockerMarkdown(
+        "## Blockers\n\n### For CI\n\nNone.\n\n### For you\n\nApprove the $40 spend?",
+      ),
+    ).toBe("## Blockers\n\n### For CI\n\nNone.\n\n### For you\n\nApprove the $40 spend?");
+    expect(
+      reportBlockerMarkdown(
+        "## Blockers\n\n### Approve the signing certificate\n\nWaiting for CI.",
+      ),
+    ).toBe("## Blockers\n\n### Approve the signing certificate\n\nWaiting for CI.");
+
+    const headingYesNo = [
+      "## Blockers",
+      "",
+      "### Approve the $40 spend?",
+      "",
+      "- Yes, spend it.",
+      "- No, keep the cap. (recommended)",
+    ].join("\n");
+    expect(reportBlockerVerdict(headingYesNo)).toEqual({
+      kind: "open",
+      text: "Approve the $40 spend? Yes, spend it. No, keep the cap. (recommended)",
+    });
+    expect(reportBlockerMarkdown(headingYesNo)).toBe(headingYesNo);
+
+    const questionYesNo = "**Question for you:**\n\n- Yes, spend it\n- No, keep the cap";
+    expect(reportBlockerMarkdown(questionYesNo)).toBe(questionYesNo);
+
+    expect(reportBlockerVerdict("**Blockers:** None.\n\n**Next** Please review the PR.")).toEqual({
+      kind: "none",
+    });
+    expect(
+      reportBlockerVerdict(
+        "**Blockers:** None.\n\n**What changed.** Please note the parser moved.",
+      ),
+    ).toEqual({ kind: "none" });
+    expect(
+      reportBlockerMarkdown(
+        "**Blockers:** Approve the deploy?\n\n**Evidence** [log](https://persi.dev)",
+      ),
+    ).toBe("**Blockers:** Approve the deploy?");
+
+    expect(
+      reportBlockerMarkdown(
+        "---\nblockers: Approve the $40 spend\n---\n\n**Blockers:** Waiting for CI.",
+      ),
+    ).toBe("**Blockers:** Approve the $40 spend");
+
+    for (const mixedWait of [
+      "**Blockers:** Waiting for CI. Run `npm publish` on M5.",
+      "**Blockers:** Waiting for review. Restart the M4 server.",
+      "**Blockers:** Waiting for CI, and restart the M4 server.",
+      "**Blockers:**\n- Waiting for CI.\n- Rotate the Cloudflare key.",
+    ]) {
+      expect(reportBlockerMarkdown(mixedWait), mixedWait).toBe(mixedWait);
+    }
+
+    for (const boldOpening of [
+      "## Blockers\n\n**M5 keychain:** unlock it.",
+      "## Blockers\n\n**Signing certificate**: approve it today.",
+      "## Blockers\n\n**Approve the signing certificate**\n\nIt expires tomorrow.",
+    ]) {
+      expect(reportBlockerMarkdown(boldOpening), boldOpening).toBe(boldOpening);
+    }
+
+    const sameLevelOptions = "## Blockers\n\nWhich db?\n\n## Options\n\n- A\n- B";
+    expect(reportBlockerMarkdown(sameLevelOptions)).toBe(sameLevelOptions);
+
+    const onYourMac = "**Blockers:** Two steps.\n\n**On your Mac:** unlock keychain.";
+    expect(reportBlockerMarkdown(onYourMac)).toBe(onYourMac);
   });
 });
 

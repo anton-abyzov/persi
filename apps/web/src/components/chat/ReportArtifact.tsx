@@ -100,10 +100,6 @@ function SaveButton({ save, size }: { save: ReportSaveState; size: "xs" | "sm" }
 }
 
 /**
- * A long report shown the way an artifact is: a card with its title,
- * opening lines and increment, which opens the whole report in a reader.
- */
-/**
  * True when the card's opening summary repeats the start of the Blockers
  * section already rendered in full directly below the card.
  */
@@ -131,6 +127,10 @@ function summaryRepeatsBlocker(summary: string, blockerMarkdown: string): boolea
   return fullPlain.startsWith(needle) || withoutHeadings.startsWith(needle);
 }
 
+/**
+ * A long report shown the way an artifact is: a card with its title,
+ * opening lines and increment, which opens the whole report in a reader.
+ */
 export function ReportArtifactCard(props: {
   readonly text: string;
   readonly fallbackTitle: string;
