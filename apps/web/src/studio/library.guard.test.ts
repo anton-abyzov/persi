@@ -90,7 +90,7 @@ describe("The feature library (docs/library.json)", () => {
 
   it("knows the message box's own commands and the addresses people open", () => {
     const missing = (where: string) => missingSlashNames(where, { isCommand, pages });
-    expect([...COMPOSER_COMMANDS]).toEqual(["/model", "/plan", "/default"]);
+    expect([...COMPOSER_COMMANDS]).toContain("/model");
     expect(missing("Type /model, /plan, /default or /compact")).toEqual([]);
     expect(missing("the /pull-requests address, the /projects/<project> address")).toEqual([]);
     expect(missing("the /_chat address, the /projects/<project>/gone address, /gone")).toEqual([

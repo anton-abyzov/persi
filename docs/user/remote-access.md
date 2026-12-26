@@ -29,8 +29,10 @@ ways; to let your main machine start work on it, see
 **Before you add a computer: a saved OpenAI key is copied without asking.** Your
 main machine can copy an OpenAI key saved on the new computer for live voice as
 soon as the two are paired: with **Allow** on the new computer, or with **Add** or a
-join line on the main machine. If it must not, first read
-[how to keep a key private](./add-a-machine.md#the-openai-key-for-live-voice). A phone does
+join line on the main machine. A newer key or removal on the new computer also
+replaces or deletes the main machine's own key. If either computer has ever held such
+a key, first read
+[what pairing does to it](./add-a-machine.md#the-openai-key-for-live-voice). A phone does
 not copy it.
 
 Open **Settings → Machines** to add or join a machine. The easiest way to add a

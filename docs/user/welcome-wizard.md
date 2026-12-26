@@ -26,8 +26,9 @@ account links all your machines and your phone. Once you are signed in, this
 machine links by itself, and the card
 **Let another of your machines run work here** lists your other machines. If
 this machine already holds an OpenAI key for live voice, the machine you allow
-can copy it without asking. If it must not, first read
-[how to keep a key private](./add-a-machine.md#the-openai-key-for-live-voice). Then pick the machine that should start work here and press
+can copy it without asking. A newer key or removal here also replaces or deletes
+that machine's own key. If either machine has ever held such a key, first read
+[what pairing does to it](./add-a-machine.md#the-openai-key-for-live-voice). Then pick the machine that should start work here and press
 **Allow**. If this is your first machine there is nothing to choose, so
 continue. See
 [Add a machine](./add-a-machine.md) for what a main machine does.

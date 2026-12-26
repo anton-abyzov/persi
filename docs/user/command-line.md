@@ -63,7 +63,8 @@ Before it replaces or deletes its own command, the app checks the file is still 
 
 Before you join two machines with `persi fleet invite` and `persi fleet add`, read
 [what a join line gives](./add-a-machine.md#another-account-or-no-connect). The main machine can copy
-an OpenAI key saved for live voice without asking.
+an OpenAI key saved for live voice without asking, and
+[its own key can be replaced or deleted](./add-a-machine.md#the-openai-key-for-live-voice).
 
 | Task                                             | Example                                                            |
 | ------------------------------------------------ | ------------------------------------------------------------------ |

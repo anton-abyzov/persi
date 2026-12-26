@@ -91,8 +91,8 @@ The phone's **Settings > Voice > Engine** has two choices:
 ## Talk live with GPT-Live
 
 **Before you save a key: your other computers may copy it.** A paired computer that may change
-settings on this one copies the OpenAI key by itself, without asking again. Access in one direction
-is enough. Removing the key here may leave a copy there, so check each computer after you remove it.
+settings on this one copies the OpenAI key by itself, without asking again. It replaces an older key
+saved there. Access in one direction is enough. Removing the key here may leave a copy there, so check each computer after you remove it.
 Which computers may do this is in **Settings > Machines**.
 
 1. In the desktop app on the computer that runs Persi, open **Settings > Persi > Persi**.

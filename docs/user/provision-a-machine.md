@@ -65,8 +65,10 @@ x64 PC joins as a worker through the desktop app instead ([Add a machine](./add-
    the fingerprint shown on the machine's console.
 3. **Install Persi and join.** A saved OpenAI key is copied without asking: if the
    new machine already runs Persi and holds an OpenAI key for live voice, your main
-   machine can copy it once you add the line. If it must not, first read
-   [how to keep a key private](./add-a-machine.md#the-openai-key-for-live-voice).
+   machine can copy it once you add the line. A newer key or removal there also
+   replaces or deletes your main machine's own key. If either machine has ever held
+   such a key, first read
+   [what pairing does to it](./add-a-machine.md#the-openai-key-for-live-voice).
 
    Then use the one-line installer from
    [Add a machine](./add-a-machine.md#with-the-one-line-installer). It

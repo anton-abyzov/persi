@@ -1911,7 +1911,7 @@
       "name": "When a thread finishes",
       "benefit": "Choose what happens when a thread in its own worktree finishes: leave the branch, open a pull request, or also merge it by itself, which is what new projects start with.",
       "area": "code-and-pull-requests",
-      "where": "Settings > Projects > Source Control > When a thread finishes; for one project, pick it in Settings, then Projects > Project > When a thread finishes",
+      "where": "Settings > Projects > Source Control > When a thread finishes; for one project: Settings > Projects > Project > When a thread finishes",
       "platforms": ["mac", "windows", "linux", "web"],
       "lead": true,
       "guide": "pull-requests#choose-what-happens-when-a-thread-finishes"
@@ -3081,7 +3081,7 @@
       "name": "Your MCP servers",
       "benefit": "Lists the tool servers your AI tools use on one machine, and lets you turn off or remove the ones in your own settings files.",
       "area": "integrations-skills-and-mods",
-      "where": "Settings > Integrations > MCP servers > Your servers on <machine> > Turn off, Turn on or Remove; or Compare by AI tool",
+      "where": "Settings > Integrations > MCP servers > Your servers on <machine> > Turn off, Turn on or Remove; Settings > Integrations > MCP servers > Compare by AI tool",
       "platforms": ["mac", "windows", "linux", "web"],
       "guide": "mcp-servers#turn-off-or-remove-a-server"
     },
@@ -3155,7 +3155,7 @@
       "name": "Several Google accounts",
       "benefit": "Connect work and personal Google accounts, choose which projects may use each one, and set a default account per project.",
       "area": "integrations-skills-and-mods",
-      "where": "Settings > Persi > Google account > Add another Google account; then an account's Projects on this machine > Make default",
+      "where": "Settings > Persi > Google account > Add another Google account; Settings > Persi > Google account > Projects on this machine > Make default",
       "platforms": ["mac", "windows", "linux", "web"],
       "guide": "assistant#connect-google"
     },
@@ -3680,7 +3680,7 @@
     {
       "id": "account-machines-join",
       "name": "Let another of your machines run work here",
-      "benefit": "Let agents on another computer of your Persi account start work on this one. That computer can then also copy an OpenAI key saved here for live voice, without asking.",
+      "benefit": "Let agents on another computer of your Persi account start work on this one. That computer can then also copy an OpenAI key saved here for live voice, without asking, and a newer key or removal here replaces or deletes its own.",
       "area": "your-machines-and-remote-access",
       "where": "Settings > Machines > Let another of your machines run work here > Allow <machine>",
       "platforms": ["mac", "windows", "linux", "web"],
@@ -3690,7 +3690,7 @@
     {
       "id": "join-line",
       "name": "Join line",
-      "benefit": "Link a computer on another account with a line of text made there. The computer that adds the line can then copy an OpenAI key saved there for live voice, without asking. Needs Persi remote access or Tailscale first.",
+      "benefit": "Link a computer on another account with a line of text made there. The computer that adds the line can then copy an OpenAI key saved there for live voice, without asking, and a newer key or removal there replaces or deletes its own. Needs Persi remote access or Tailscale first.",
       "area": "your-machines-and-remote-access",
       "where": "Settings > Machines > Other machines > Another account, or no Connect > Show > Add a machine, or Join one of your machines > Make a join line; Terminal: persi fleet invite --coordinator <main machine ID>, then persi fleet add",
       "platforms": ["mac", "windows", "linux", "web"],
@@ -3887,7 +3887,7 @@
     {
       "id": "ssh-bootstrap",
       "name": "Connect via SSH",
-      "benefit": "Turn an Ubuntu or Debian server you already reach by SSH into one of your machines; you read the whole plan before it runs. If it already runs Persi, this computer can then copy an OpenAI key saved there for live voice.",
+      "benefit": "Turn an Ubuntu or Debian server you already reach by SSH into one of your machines; you read the whole plan before it runs. If it already runs Persi, this computer can then copy an OpenAI key saved there for live voice, and a newer key or removal there replaces or deletes its own.",
       "area": "your-machines-and-remote-access",
       "where": "Settings > Machines > Cloud environments > Connect via SSH",
       "platforms": ["mac", "windows", "linux", "web"],
@@ -4418,7 +4418,7 @@
       "name": "Thread notifications",
       "benefit": "Alerts you through your computer's own notifications when a thread needs you. Without it, a message shows only inside the app. You can add alerts for finished, failed and stalled threads.",
       "area": "look-shortcuts-and-alerts",
-      "where": "Settings > App > General > Behavior > Thread notifications > Connect notifications; Other thread alerts for the rest",
+      "where": "Settings > App > General > Behavior > Thread notifications > Connect notifications; Settings > App > General > Behavior > Other thread alerts, for the rest",
       "platforms": ["mac", "windows", "linux", "web"],
       "lead": true,
       "status": "off",
@@ -4467,7 +4467,7 @@
       "name": "Update your other machines",
       "benefit": "Update a connected computer that is behind your app without going to it, if your connection may maintain it.",
       "area": "updates-storage-and-command-line",
-      "where": "Settings > Machines > Update on the machine's row; Advanced > Saved connections > Update all; Terminal: persi fleet update --help",
+      "where": "Settings > Machines > Update on the machine's row; Settings > Machines > Advanced > Saved connections > Update all; Terminal: persi fleet update --help",
       "platforms": ["mac", "windows", "linux", "web"],
       "guide": "updating"
     },
@@ -4563,7 +4563,7 @@
       "name": "Worktree cleanup",
       "benefit": "Persi removes worktrees of finished threads by itself once their work is merged or pushed; Check lists what it would remove and why.",
       "area": "updates-storage-and-command-line",
-      "where": "Settings > Machines > Storage > Worktrees; What cleanup would remove > Check",
+      "where": "Settings > Machines > Storage > Worktrees; Settings > Machines > Storage > What cleanup would remove > Check",
       "platforms": ["mac", "windows", "linux", "web"]
     },
     {

@@ -90,9 +90,10 @@ each step and the whole script.
 **Before you choose Run: a saved OpenAI key is copied without asking.** The script
 uses the Persi of the host's `swc` account, and installs one if there is none. If
 that Persi already holds an OpenAI key for live voice, your main machine can copy
-it once the host joins. A server without the desktop app has no place to remove a
-key, so do not join a host whose key must stay private. See
-[how to keep a key private](./add-a-machine.md#the-openai-key-for-live-voice).
+it once the host joins, and a newer key there replaces your main machine's own. A
+server without the desktop app has no place to remove a key, so do not join a host
+whose key must stay private. If either machine has ever held such a key, first read
+[what pairing does to it](./add-a-machine.md#the-openai-key-for-live-voice).
 
 Then choose **Run**. It runs in the background and the card shows its output.
 
@@ -250,8 +251,9 @@ subscription on a VPS.
 Replace `<main-machine-environment-id>` below with the environment ID shown under **Settings → Machines** on your main machine; it approves that machine to manage this one.
 
 If this host already runs Persi and holds an OpenAI key for live voice, the main machine can copy it
-without asking once the line is added. If it must not, read
-[how to keep a key private](./add-a-machine.md#the-openai-key-for-live-voice) before you make the line.
+without asking once the line is added. A newer key or removal here also replaces or deletes the main
+machine's own key. If either machine has ever held such a key, read
+[what pairing does to it](./add-a-machine.md#the-openai-key-for-live-voice) before you make the line.
 
 On the Linux host, run:
 

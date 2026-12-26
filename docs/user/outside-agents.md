@@ -159,7 +159,8 @@ allows:
 A thread there never runs with more permissions than the lower of the agent's
 access and what that machine lets this one use. Allowing a machine for the first
 time also lets this one copy an OpenAI key saved there for live voice, without
-asking, so [read this first](./add-a-machine.md#allow-one-of-your-machines).
+asking, and a newer key or removal there replaces or deletes this machine's own
+key, so [read this first](./add-a-machine.md#the-openai-key-for-live-voice).
 Allow this in **Settings → Machines** with **Set up…** or **Change…** on the machine's card; each machine
 sets what others may use on it in **Settings → Machines → Who can run work here**.
 
