@@ -98,8 +98,11 @@ export class ThreadMoveService extends Context.Service<
 
 const HELPER_STAYS = "This is a helper of another thread. Move that thread instead.";
 
-/** Credentials only an agent holds. */
-const AGENT_ROUTES: ReadonlySet<string> = new Set(["mcp-client", "worker-grant"]);
+/**
+ * Credentials only agents and other machines' servers hold. `local-cli` is not one: a person's
+ * browser on a headless server signs in with the startup link, and a shell there is the owner.
+ */
+const AGENT_ROUTES: ReadonlySet<string> = new Set(["mcp-client", "worker-grant", "management-key"]);
 
 /**
  * A helper is part of the thread that started it. A coordinator's worker is a conversation of
@@ -268,7 +271,6 @@ const make = Effect.gen(function* () {
     if (command.createdBy !== "user") {
       return yield* refuse("Only you can move a thread to another project.");
     }
-    yield* refuseAgent(command.commandId, movedBy);
     if (command.targetThreadId === command.threadId) {
       return yield* refuse("The new thread needs its own id.");
     }
@@ -342,17 +344,26 @@ const make = Effect.gen(function* () {
         (message) => new ThreadMoveError({ commandId: command.commandId, message }),
       );
     }
+    // After the Full access rule, whose words say where the person can do it.
+    yield* refuseAgent(command.commandId, movedBy);
 
     const leftProject = source.leftProject ?? null;
-    if (
-      landed !== null ||
-      ((yield* folders.isScratch(source.projectId)) &&
-        (leftProject === null || leftProject.projectId === target.id))
-    ) {
-      if (landed === null) {
-        if (isHelper(source, null)) return yield* refuse(HELPER_STAYS);
-        yield* refuseBoundFamily(command.commandId, command.threadId);
+    const isChat = yield* folders.isScratch(source.projectId);
+    const inPlace =
+      landed !== null || (isChat && (leftProject === null || leftProject.projectId === target.id));
+    // A retry resumes what the first try began, so it is not asked again.
+    if (landed === null && source.movedTo == null) {
+      if (isHelper(source, isChat ? null : Option.getOrNull(sourceProject))) {
+        return yield* refuse(HELPER_STAYS);
       }
+      // A restart leaves the helpers behind, stopped; only the thread itself is replaced.
+      if (inPlace) yield* refuseBoundFamily(command.commandId, command.threadId);
+      else {
+        yield* refuseHandedOff(command.commandId, command.threadId);
+        yield* refuseWithRoutines(command.commandId, command.threadId);
+      }
+    }
+    if (inPlace) {
       const adopted =
         landed !== null
           ? { sequence: landed }
@@ -371,24 +382,30 @@ const make = Effect.gen(function* () {
               })
               .pipe(Effect.mapError(failed(`This chat could not be moved to ${target.title}.`)));
       // From its next turn it works with the project's access, like the project's other chats.
-      if (source.runtimeMode !== targetRuntimeMode) {
-        yield* threads
-          .dispatch({
-            type: "thread.runtime-mode.set",
-            commandId: step("runtime-mode"),
-            threadId: command.threadId,
-            runtimeMode: targetRuntimeMode,
-            applyOnNextTurn: true,
-            // Who moved it raised it (1550 AC-10).
-            ...(targetRuntimeMode === "full-access" ? { raisedBy: yield* movedBy } : {}),
-          })
-          .pipe(
-            Effect.mapError(
-              failed(`The chat moved to ${target.title}, but its access mode did not change.`),
-            ),
-          );
-      }
-      return { sequence: adopted.sequence, targetThreadId: command.threadId, started: false };
+      // Sent even when it has that access already: its receipt keeps a later retry of this move
+      // from undoing an access mode chosen since.
+      const access = yield* threads
+        .dispatch({
+          type: "thread.runtime-mode.set",
+          commandId: step("runtime-mode"),
+          threadId: command.threadId,
+          runtimeMode: targetRuntimeMode,
+          applyOnNextTurn: true,
+          // Who moved it raised it (1550 AC-10).
+          ...(targetRuntimeMode === "full-access" && source.runtimeMode !== "full-access"
+            ? { raisedBy: yield* movedBy }
+            : {}),
+        })
+        .pipe(
+          Effect.mapError(
+            failed(`The chat moved to ${target.title}, but its access mode did not change.`),
+          ),
+        );
+      return {
+        sequence: Math.max(adopted.sequence, access.sequence),
+        targetThreadId: command.threadId,
+        started: false,
+      };
     }
 
     // 1. The fresh thread, created like any new thread in the target project.
@@ -546,9 +563,21 @@ const make = Effect.gen(function* () {
     if (isHelper(thread, project)) return yield* refuse(HELPER_STAYS);
     yield* refuseBoundFamily(command.commandId, command.threadId);
 
-    // It goes on in the folder it works in now, never in the folder all chats share.
+    // It goes on in the folder it works in now, never in the folder all chats share. A helper
+    // can still work in the project folder after its thread went to a worktree.
     let pinnedFolder: string | null = null;
-    if (thread.worktreePath === null) {
+    const family = yield* familyOf(command.commandId, command.threadId);
+    const usesProjectFolder = yield* Effect.forEach(family, (id) =>
+      threads.getThreadRecords(id, []).pipe(
+        Effect.map(
+          (member) =>
+            member.thread.projectId === thread.projectId && member.thread.worktreePath === null,
+        ),
+        Effect.catchIf(isThreadNotFound, () => Effect.succeed(false)),
+        Effect.mapError(failed("This thread's helpers could not be read.")),
+      ),
+    );
+    if (usesProjectFolder.includes(true)) {
       const folder = yield* runFolderOf(project);
       if (folder.cwd === null || folder.missingProjectFolder !== undefined) {
         return yield* refuse(

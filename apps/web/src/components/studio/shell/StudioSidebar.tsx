@@ -509,13 +509,15 @@ export default function StudioSidebar() {
         // One the person put in Chats stays there, also when a project's thread asked for it.
         if (thread.listing === "chats") return false;
         if (requestedBy(thread)?.group !== undefined) return true;
+        // A chat without a project has no other page to be listed on.
+        if (thread.listing === "project" && isStandaloneChat(thread)) return false;
         const group = projectByMember.get(`${thread.environmentId}:${thread.projectId}`);
         return isProjectOwnedChat(thread, group, {
           displayedCheckout: group ? displayedCheckouts.get(group.projectKey) : undefined,
           lookup: (threadId) => threadByKey.get(`${thread.environmentId}:${threadId}`),
         });
       }),
-    [displayedCheckouts, projectByMember, requestedBy, threadByKey],
+    [displayedCheckouts, isStandaloneChat, projectByMember, requestedBy, threadByKey],
   );
   const chatGroupInput = useMemo(
     () => ({

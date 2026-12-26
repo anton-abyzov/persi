@@ -33,6 +33,14 @@ it("offers the other place for a person's thread and for a coordinator's worker"
   });
 });
 
+it("keeps offering it for a placed worker whose coordinator was replaced", () => {
+  const worker = child("previous-coordinator");
+  expect(place(thread("worker", { ...worker, listing: "project" }))).toEqual({
+    shownInChats: false,
+  });
+  expect(place(thread("worker", worker))).toBeNull();
+});
+
 it("offers nothing for a thread that belongs to something else", () => {
   expect(place(thread("coord"))).toBeNull();
   expect(place(thread("helper", child("mine")))).toBeNull();

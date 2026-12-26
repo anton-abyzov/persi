@@ -172,6 +172,15 @@ export const layerFromProjectStore: Layer.Layer<
         const projectOverrides = settings.projectSettingsOverrides[input.thread.projectId];
         const instance = yield* providerInstances.getInstance(input.modelSelection.instanceId);
         const worktreePath = input.thread.worktreePath;
+        // A chat that left a project keeps that project's folders, so it never runs in the
+        // folder all chats share.
+        if (worktreePath === null && input.thread.leftProject != null) {
+          return yield* new RuntimePolicyResolveError({
+            projectId: input.thread.projectId,
+            providerInstanceId: input.modelSelection.instanceId,
+            cause: "This chat's folder is not set. Move it back to its project to continue.",
+          });
+        }
         const localProject =
           worktreePath === null
             ? yield* projects.get(input.thread.projectId).pipe(

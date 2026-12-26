@@ -495,7 +495,7 @@ export type ThreadListing = typeof ThreadListing.Type;
 /**
  * The project a chat left when it moved to Chats as it was. It returns in place only there, since
  * its session and files are that project's. `pinnedFolder` is the project folder the move pinned
- * as the thread's own path; null when the thread already had one.
+ * as the path of the thread, or of a helper without one; null when they all had their own.
  */
 export const ThreadLeftProject = Schema.Struct({
   projectId: ProjectId,

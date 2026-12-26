@@ -34,6 +34,8 @@ export function threadPlacement(
   const parent = thread.lineage.parentThreadId;
   if (
     thread.lineage.relationshipToParent === "subagent" &&
+    // One the person placed is its own conversation, also after its coordinator is replaced.
+    thread.listing == null &&
     (parent === null || !isCoordinator(parent))
   ) {
     return null;

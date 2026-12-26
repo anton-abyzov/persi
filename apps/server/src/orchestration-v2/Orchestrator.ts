@@ -12269,6 +12269,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           family.push(child.value);
       }
     }
+    // Without a folder of its own a chat that left a project would run where all chats do.
+    if (
+      command.leftProject != null &&
+      command.pinFolder === undefined &&
+      family.some((member) => member.worktreePath === null)
+    ) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: CHAT_KEEPS_FOLDER,
+      });
+    }
     const now = yield* DateTime.now;
     for (const member of family) {
       const worktreePath =

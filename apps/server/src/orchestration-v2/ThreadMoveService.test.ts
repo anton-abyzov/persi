@@ -761,6 +761,78 @@ it.effect("takes a thread and its helpers to Chats as they are, and back to the 
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("keeps a helper in the project folder when its thread has a worktree", () =>
+  Effect.gen(function* () {
+    const moves = yield* ThreadMove.ThreadMoveService;
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const threadId = ThreadId.make("thread:chats-worktree");
+    yield* createThread(threadId);
+    yield* send(threadId, "work", "start_immediately");
+    const child = yield* delegate(threadId);
+    yield* stop(threadId);
+    yield* stop(child);
+    yield* orchestrator.dispatch({
+      type: "thread.metadata.update",
+      commandId: CommandId.make("to-worktree"),
+      threadId,
+      worktreePath: "/worktrees/one",
+    });
+    const pathOf = (id: ThreadId) =>
+      orchestrator.getThreadProjection(id).pipe(Effect.map(({ thread }) => thread.worktreePath));
+    // The adopt itself refuses to send a member without a folder among all chats.
+    const unpinned = yield* orchestrator
+      .dispatch({
+        type: "thread.project.adopt",
+        commandId: CommandId.make("adopt-unpinned"),
+        threadId,
+        fromProjectId: sourceProjectId,
+        projectId: scratchProjectId,
+        leftProject: {
+          projectId: sourceProjectId,
+          pinnedFolder: null,
+          additionalFolders: [],
+          repositoryIds: [],
+        },
+      })
+      .pipe(Effect.flip);
+    assert.include(String((unpinned as { cause?: unknown }).cause), "works in the folder it had");
+
+    yield* moves.moveToChats(toChats(threadId), byYou);
+    assert.equal(yield* pathOf(threadId), "/worktrees/one");
+    assert.equal(yield* pathOf(child), "/repos/specweave");
+    yield* moves.move(
+      moveCommand(threadId, ThreadId.make("thread:chats-worktree-unused"), {
+        targetProjectId: sourceProjectId,
+      }),
+      byYou,
+    );
+    assert.equal(yield* pathOf(threadId), "/worktrees/one");
+    assert.equal(yield* pathOf(child), null);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("a repeated move leaves an access mode chosen since alone", () =>
+  Effect.gen(function* () {
+    const moves = yield* ThreadMove.ThreadMoveService;
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const threadId = ThreadId.make("thread:adopt-then-mode");
+    // It has the project's access already, so the move itself changes nothing there.
+    yield* createThread(threadId, scratchProjectId, "approval-required");
+    const command = moveCommand(threadId, ThreadId.make("thread:adopt-then-mode-unused"));
+    yield* moves.move(command, byYou);
+    yield* orchestrator.dispatch({
+      type: "thread.runtime-mode.set",
+      commandId: CommandId.make("mode-since"),
+      threadId,
+      runtimeMode: "full-access",
+      raisedBy: yield* byYou,
+    });
+    yield* moves.move(command, byYou);
+    const moved = (yield* orchestrator.getThreadProjection(threadId)).thread;
+    assert.equal(moved.runtimeMode, "full-access");
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("a chat that came out of one project starts fresh in another", () =>
   Effect.gen(function* () {
     const moves = yield* ThreadMove.ThreadMoveService;
@@ -814,6 +886,12 @@ it.effect(
       );
       yield* stop(child);
       assert.include(yield* refused(child), "Move that thread instead");
+      const restart = (id: ThreadId) =>
+        moves.move(moveCommand(id, ThreadId.make(`${id}:restarted`)), byYou).pipe(
+          Effect.flip,
+          Effect.map((error) => error.message),
+        );
+      assert.include(yield* restart(child), "Move that thread instead");
       assert.include(yield* refused(coordinator), "coordinator stays");
       assert.include(yield* refused(topic), "topics stay private");
       const agent = yield* moves
@@ -847,6 +925,8 @@ it.effect(
         yield* refused(threadId, "routine"),
         '"Morning audit" is a routine that posts',
       );
+      // A restart in another project would leave the routine posting to an archived thread.
+      assert.include(yield* restart(threadId), "Morning audit");
       const kept = (yield* orchestrator.getThreadProjection(threadId)).thread;
       assert.equal(kept.projectId, sourceProjectId);
       assert.equal(kept.worktreePath, null);
