@@ -56,6 +56,50 @@ could lose the only successful RPC result. The client must then observe the
 prepared version after reconnecting. If installation fails, desktop restarts the
 stopped backends and replays the failure for the same token.
 
+## Relay ownership during updates
+
+The service can run its Connect relay from the pinned managed tools directory,
+PATH, or an explicit executable override. An update must not be refused because of
+that running relay, but its name and parent PID alone cannot distinguish it from work
+in a user terminal.
+
+After its own successful spawn, [`ManagedEndpointRuntime`](../../apps/server/src/cloud/ManagedEndpointRuntime.ts)
+records that exact child through a trusted local helper,
+[`relay_ownership.py`](../../scripts/studio-fleet/relay_ownership.py). The private
+`userdata/relay-process.json` record contains a version, installation home, lifecycle
+generation, service and child kernel identities, executable paths and fixed relay
+arguments. It contains no environment, connector token, authentication material or
+database payload.
+
+On macOS, the identities include kernel birth time with microsecond precision,
+UID, parent PID and executable path. Both processes must have no controlling
+terminal: `e_tdev == NODEV`, no `PROC_FLAG_CTTY` or `PROC_FLAG_CONTROLT`, and no
+terminal foreground process group. A terminal child that execs the same command
+therefore does not become an owned relay. Other systems do not use this proof.
+
+The updater accepts a PATH or override relay only when the record and fresh kernel
+observations agree. It verifies direct parentage, the owning UID, exact arguments,
+no child processes, and at most one relay; it rereads both identities and the
+record. Its existing process inventories bracket this check. Missing, stale,
+ambiguous, aliased, writable or inconsistent proof leaves the update refused.
+An unrelated daemon or user process receives no exemption and is never selected
+for a signal by this protocol. The existing service restart owns the connector's
+ordinary lifecycle.
+
+Publication and generation-matched cleanup use atomic replacement and a private,
+nonblocking writer lock. The local helper has a three-second execution limit.
+Failure preserves the running connector and leaves admission fail closed. There
+is no startup download, account change or connector restart.
+
+An older runtime that runs its own managed executable can update without a record,
+through the original managed-path proof. An older runtime that runs a PATH fallback
+cannot attest that child afterwards, so its update is still refused; newer updater
+helpers do not fabricate ownership for it. The relay installer returns an available
+PATH executable without reinstalling the managed one, and this proof does not change
+that choice. The record is evidence within the application's existing same-user trust
+boundary, not protection against an attacker who can rewrite the application and
+its private files.
+
 ## Recovering interrupted threads
 
 Restart continuation is an environment-owned preference, off by default. The

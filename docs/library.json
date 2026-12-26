@@ -483,7 +483,8 @@
       "area": "agents-and-accounts",
       "where": "Settings > Instructions > Agent instructions > Global instructions",
       "platforms": ["mac", "windows", "linux", "web"],
-      "lead": true
+      "lead": true,
+      "guide": "project-memory#write-your-global-instructions"
     },
     {
       "id": "response-style",
@@ -546,7 +547,8 @@
       "area": "projects-and-threads",
       "where": "Project > the coordinator's conversation, on the thread cards; also the Threads tab",
       "platforms": ["mac", "windows", "linux", "web"],
-      "lead": true
+      "lead": true,
+      "guide": "thread-sidebar#follow-the-workers-of-a-project"
     },
     {
       "id": "subagents",
@@ -591,7 +593,8 @@
       "area": "projects-and-threads",
       "where": "Project > Threads tab; Sidebar > Chats > filter button > Group by > Status; on a phone, a project's Threads",
       "platforms": ["mac", "windows", "linux", "web", "ios", "android"],
-      "lead": true
+      "lead": true,
+      "guide": "thread-sidebar#what-each-group-means"
     },
     {
       "id": "next-needs-you",
@@ -835,7 +838,7 @@
       "area": "projects-and-threads",
       "where": "Thread header > Agent replies > Conversation shows, Cmd/Ctrl+Alt+O, or Settings > App > Appearance > What threads show. On the phone, choose Show in the chat menu or under Conversations in Settings.",
       "platforms": ["mac", "windows", "linux", "web", "ios", "android"],
-      "guide": "activity-log"
+      "guide": "using-the-app#choose-how-much-of-the-agents-work-you-see"
     },
     {
       "id": "agent-task-list",
@@ -919,7 +922,7 @@
       "area": "projects-and-threads",
       "where": "Project settings > General > Goal; Project settings > Instructions > Project instructions. On the phone: project settings > Goal and Instructions",
       "platforms": ["mac", "windows", "linux", "web", "ios", "android"],
-      "guide": "project-settings"
+      "guide": "project-memory#write-the-rules-of-one-project"
     },
     {
       "id": "project-memory",
@@ -928,7 +931,8 @@
       "area": "projects-and-threads",
       "where": "Project settings > Instructions > Project memory",
       "platforms": ["mac", "windows", "linux", "web"],
-      "lead": true
+      "lead": true,
+      "guide": "project-memory#let-agents-remember"
     },
     {
       "id": "project-knowledge",
@@ -944,7 +948,8 @@
       "benefit": "A weekly routine tidies a large project memory by marking notes that look out of date.",
       "area": "projects-and-threads",
       "where": "Project settings > Routines > Start from a template > Memory Dream",
-      "platforms": ["mac", "windows", "linux", "web"]
+      "platforms": ["mac", "windows", "linux", "web"],
+      "guide": "project-memory#correct-or-remove-an-entry"
     },
     {
       "id": "other-folders",
@@ -1193,7 +1198,7 @@
       "where": "Card above the message box in the thread that asks. On the phone: question card in the chat, then reply in the message box. On the watch: pick, then Send answer",
       "platforms": ["mac", "windows", "linux", "web", "ios", "android", "watch"],
       "lead": true,
-      "guide": "question-attachments"
+      "guide": "composer#files-in-question-answers"
     },
     {
       "id": "decision-cards",
@@ -1386,7 +1391,7 @@
       "area": "models-limits-and-usage",
       "where": "Settings > Projects > Routines > New routine, or edit a routine > Routine track > Lightweight",
       "platforms": ["mac", "windows", "linux", "web"],
-      "guide": "routine-routing"
+      "guide": "routines#choose-the-model"
     },
     {
       "id": "routine-track",
@@ -1395,7 +1400,7 @@
       "area": "models-limits-and-usage",
       "where": "Settings > Projects > Routines > New routine, or edit a routine > Routine track",
       "platforms": ["mac", "windows", "linux", "web"],
-      "guide": "routine-routing"
+      "guide": "routines#choose-the-model"
     },
     {
       "id": "text-generation-model",
@@ -1654,7 +1659,7 @@
       "where": "Settings > App > Data & privacy > Team usage > Share daily usage with my team",
       "platforms": ["mac", "windows", "linux", "web"],
       "status": "off",
-      "guide": "privacy"
+      "guide": "privacy#team-usage"
     },
     {
       "id": "specweave-increments",
@@ -1733,7 +1738,8 @@
       "area": "plans-reviews-and-routines",
       "where": "Thread menu > Adversarial review, or Command palette > Adversarial review",
       "platforms": ["mac", "windows", "linux", "web"],
-      "lead": true
+      "lead": true,
+      "guide": "reviews#have-another-model-check-the-work"
     },
     {
       "id": "auto-review-increments",
@@ -1743,7 +1749,7 @@
       "where": "Settings > Models > Tracks > Review > Review each finished increment; Project settings > Models > Automatic review; model options menu in a thread > Adversarial review",
       "platforms": ["mac", "windows", "linux", "web"],
       "status": "off",
-      "guide": "project-settings"
+      "guide": "reviews#automatic-review"
     },
     {
       "id": "advisor",
@@ -1753,7 +1759,8 @@
       "where": "Settings > Models > Tracks > Advisor > Let threads ask a stronger model; model options menu in a thread > Advisor",
       "platforms": ["mac", "windows", "linux", "web"],
       "lead": true,
-      "status": "off"
+      "status": "off",
+      "guide": "reviews#let-the-agent-ask-a-stronger-model"
     },
     {
       "id": "routines",
@@ -1763,7 +1770,7 @@
       "where": "Project > Overview > Routines; Settings > Projects > Routines > New routine; or ask in chat",
       "platforms": ["mac", "windows", "linux", "web"],
       "lead": true,
-      "guide": "routine-routing"
+      "guide": "routines"
     },
     {
       "id": "routine-templates",
@@ -1771,7 +1778,8 @@
       "benefit": "Gives Persi, your personal assistant, ready jobs such as a daily briefing, email triage or monthly profit and loss.",
       "area": "plans-reviews-and-routines",
       "where": "Sidebar > Persi > Overview > Routines > Start from a template; other projects offer only the memory template",
-      "platforms": ["mac", "windows", "linux", "web"]
+      "platforms": ["mac", "windows", "linux", "web"],
+      "guide": "routines#start-from-a-template"
     },
     {
       "id": "webhook-routines",
@@ -1780,7 +1788,7 @@
       "area": "plans-reviews-and-routines",
       "where": "Settings > Projects > Routines > New routine > Schedule > On webhook",
       "platforms": ["mac", "windows", "linux", "web"],
-      "guide": "project-settings"
+      "guide": "project-settings#webhook-automations"
     },
     {
       "id": "github-pr-review-routine",
@@ -1789,7 +1797,7 @@
       "area": "plans-reviews-and-routines",
       "where": "Settings > Projects > Routines > GitHub PR review",
       "platforms": ["mac", "windows", "linux", "web"],
-      "guide": "project-settings"
+      "guide": "project-settings#cross-model-pr-review"
     },
     {
       "id": "routine-checks",
@@ -1797,8 +1805,8 @@
       "benefit": "Runs a quick shell check first and wakes the agent only when it passes, so quiet runs use no AI provider.",
       "area": "plans-reviews-and-routines",
       "where": "Terminal: persi routine create --prompt \"<task>\" --every 30m --check \"<command>\"; or ask an agent to watch something",
-      "platforms": ["mac", "windows", "linux", "web"],
-      "guide": "command-line"
+      "platforms": ["mac", "linux", "web"],
+      "guide": "routines#check-first-then-wake-the-agent"
     },
     {
       "id": "diff-viewer",
@@ -1807,7 +1815,8 @@
       "area": "code-and-pull-requests",
       "where": "Right panel > Diff (Cmd+D or Ctrl+D)",
       "platforms": ["mac", "windows", "linux", "web"],
-      "lead": true
+      "lead": true,
+      "guide": "reviews#read-the-changes"
     },
     {
       "id": "diff-comments",
@@ -1816,7 +1825,8 @@
       "area": "code-and-pull-requests",
       "where": "Right panel > Diff > the + beside a line; or a pull request > Code tab > select a line > Add to agent",
       "platforms": ["mac", "windows", "linux", "web"],
-      "lead": true
+      "lead": true,
+      "guide": "reviews#comment-on-a-line"
     },
     {
       "id": "files-panel",
@@ -1897,7 +1907,8 @@
       "area": "code-and-pull-requests",
       "where": "Settings > Projects > Source Control > When a thread finishes; for one project, pick it in Settings, then Projects > Project > When a thread finishes",
       "platforms": ["mac", "windows", "linux", "web"],
-      "lead": true
+      "lead": true,
+      "guide": "pull-requests#choose-what-happens-when-a-thread-finishes"
     },
     {
       "id": "default-merge-method",
@@ -1905,7 +1916,8 @@
       "benefit": "Choose the merge method offered first on pull requests, such as squash, or keep the one you used last.",
       "area": "code-and-pull-requests",
       "where": "Settings > Projects > Source Control > Default merge method",
-      "platforms": ["mac", "windows", "linux", "web"]
+      "platforms": ["mac", "windows", "linux", "web"],
+      "guide": "pull-requests#how-it-merges"
     },
     {
       "id": "code-review",
@@ -1956,9 +1968,10 @@
       "name": "Fix findings and checks in a thread",
       "benefit": "Turn review findings, a failing check or a merge conflict into a ready-written task for an agent.",
       "area": "code-and-pull-requests",
-      "where": "Pull request > Fix in this thread or Fix in a thread beside a finding; Resolve conflicts; or More pull request actions > Fix findings in a thread",
+      "where": "Pull request > Fix in this thread or Fix in a thread beside a finding; Fix beside a failing check in Code Review; Resolve conflicts; or More pull request actions > Fix findings in a thread",
       "platforms": ["mac", "windows", "linux", "web"],
-      "lead": true
+      "lead": true,
+      "guide": "pull-requests#fix-what-blocks-the-merge"
     },
     {
       "id": "watch-pull-request",
@@ -2191,9 +2204,10 @@
       "name": "Quick ask",
       "benefit": "A small window on top of your other apps where you type a question and read the answer without opening Persi.",
       "area": "personal-assistant-and-voice",
-      "where": "Option+Shift+Space on Mac, Alt+Shift+Space on Windows and Linux X11; File > Quick Ask; tray icon; Settings > App > Quick ask",
+      "where": "Option+Shift+Space on Mac, Alt+Shift+Space on Windows and Linux X11; File > Quick Ask; tray icon on Windows and Linux; Settings > App > Quick ask",
       "platforms": ["mac", "windows", "linux"],
-      "lead": true
+      "lead": true,
+      "guide": "quick-ask"
     },
     {
       "id": "telegram-channel",
@@ -2450,7 +2464,8 @@
       "area": "browser-apps-and-devices",
       "where": "Right panel > + > Browser, or Cmd/Ctrl+Shift+J",
       "platforms": ["mac", "windows", "linux", "web"],
-      "lead": true
+      "lead": true,
+      "guide": "browser"
     },
     {
       "id": "browser-take-over",
@@ -2468,7 +2483,8 @@
       "area": "browser-apps-and-devices",
       "where": "Runs in a thread; Settings > Integrations > Agent access > Agent browser access",
       "platforms": ["mac", "windows", "linux", "web"],
-      "lead": true
+      "lead": true,
+      "guide": "browser#let-an-agent-test-the-page"
     },
     {
       "id": "annotate-page",
@@ -2477,7 +2493,8 @@
       "area": "browser-apps-and-devices",
       "where": "Right panel > + > Browser > Annotate preview button",
       "platforms": ["mac", "windows", "linux"],
-      "lead": true
+      "lead": true,
+      "guide": "browser#show-the-agent-what-to-change"
     },
     {
       "id": "browser-recording",
@@ -2485,7 +2502,8 @@
       "benefit": "Save a screenshot or a video of the page, with key and mouse presses shown if you want.",
       "area": "browser-apps-and-devices",
       "where": "Built-in browser > Capture screenshot button (Shift-click to record); Settings > Integrations > Preview and recording",
-      "platforms": ["mac", "windows", "linux"]
+      "platforms": ["mac", "windows", "linux"],
+      "guide": "browser#take-a-screenshot-or-record"
     },
     {
       "id": "local-servers",
@@ -2493,15 +2511,17 @@
       "benefit": "A new browser tab lists web pages it finds being served on the machine, so you can open one with a click.",
       "area": "browser-apps-and-devices",
       "where": "Right panel > + > Browser > Local servers",
-      "platforms": ["mac", "windows", "linux", "web"]
+      "platforms": ["mac", "windows", "linux", "web"],
+      "guide": "browser#open-a-page"
     },
     {
       "id": "device-toolbar",
       "name": "Device sizes in the browser",
       "benefit": "See a page at phone, tablet or custom sizes, and switch light and dark.",
       "area": "browser-apps-and-devices",
-      "where": "Built-in browser > Preview menu > Show device toolbar; Preview menu > Appearance for light and dark",
-      "platforms": ["mac", "windows", "linux", "web"]
+      "where": "Built-in browser > More menu (three dots) > Show device toolbar; More > Appearance for light and dark",
+      "platforms": ["mac", "windows", "linux", "web"],
+      "guide": "browser#open-a-page"
     },
     {
       "id": "floating-preview",
@@ -2545,7 +2565,8 @@
       "benefit": "Checks what Persi's browser needs on a Linux server and, with root rights on Debian or Ubuntu, sets it up.",
       "area": "browser-apps-and-devices",
       "where": "Terminal: persi browser setup",
-      "platforms": ["linux"]
+      "platforms": ["linux"],
+      "guide": "remote-access#browser-host-setup"
     },
     {
       "id": "chrome-for-agents",
@@ -2699,7 +2720,8 @@
       "area": "pages-documents-and-design",
       "where": "Project > Artifacts tab, or the Artifacts button in the project header when the tab bar is hidden",
       "platforms": ["mac", "windows", "linux", "web"],
-      "lead": true
+      "lead": true,
+      "guide": "pages#find-a-page-again"
     },
     {
       "id": "artifact-copy-link",
@@ -2716,7 +2738,8 @@
       "benefit": "Find the reports, pages and files a thread produced in one menu.",
       "area": "pages-documents-and-design",
       "where": "Thread header > Artifacts in this thread (shown once the thread has some)",
-      "platforms": ["mac", "windows", "linux", "web"]
+      "platforms": ["mac", "windows", "linux", "web"],
+      "guide": "pages#find-a-page-again"
     },
     {
       "id": "artifact-new-import",
@@ -2724,7 +2747,8 @@
       "benefit": "Make a sheet, whiteboard, document, form, design, slide deck or design system, or turn an Excel or CSV file into a sheet.",
       "area": "pages-documents-and-design",
       "where": "Project > Artifacts tab > New (+), or Import beside it",
-      "platforms": ["mac", "windows", "linux", "web"]
+      "platforms": ["mac", "windows", "linux", "web"],
+      "guide": "sheets#make-a-sheet"
     },
     {
       "id": "project-library",
@@ -2768,7 +2792,8 @@
       "benefit": "Keeps an agent's report page open next to the chat while you go on talking.",
       "area": "pages-documents-and-design",
       "where": "Report page card in a thread > Pin to side panel",
-      "platforms": ["mac", "windows", "linux", "web"]
+      "platforms": ["mac", "windows", "linux", "web"],
+      "guide": "pages#ask-for-a-page"
     },
     {
       "id": "motion-pages",
@@ -2777,7 +2802,8 @@
       "area": "pages-documents-and-design",
       "where": "In a thread: the Motion presentation card > Play",
       "platforms": ["mac", "windows", "linux", "web"],
-      "lead": true
+      "lead": true,
+      "guide": "pages#play-a-motion-presentation"
     },
     {
       "id": "install-page-as-app",
@@ -2786,7 +2812,8 @@
       "area": "pages-documents-and-design",
       "where": "Report or motion card in a thread > Install as app; or Artifacts > ... on a page or a project .html file > Install as app",
       "platforms": ["mac", "windows", "linux"],
-      "lead": true
+      "lead": true,
+      "guide": "pages#use-a-page-as-an-app"
     },
     {
       "id": "installed-app-permissions",
@@ -2794,16 +2821,18 @@
       "benefit": "Decide whether an installed page that asks may notify you, sit in the menu bar, stay on top or use a global shortcut.",
       "area": "pages-documents-and-design",
       "where": "Installed page window > Permissions menu (shown when the page asks for a permission)",
-      "platforms": ["mac", "windows", "linux"]
+      "platforms": ["mac", "windows", "linux"],
+      "guide": "pages#use-a-page-as-an-app"
     },
     {
       "id": "sheets",
       "name": "Sheets",
       "benefit": "Gives you and your agents a spreadsheet with formulas, formatting and charts inside the project.",
       "area": "pages-documents-and-design",
-      "where": "Project > Artifacts tab > New (+) > Sheet, or open a sheet, .xlsx or .csv file",
+      "where": "Project > Artifacts tab > New (+) > Sheet, or open a sheet or .xlsx file. A .csv opens as a read-only table; use Import beside New (+) to turn it into a sheet",
       "platforms": ["mac", "windows", "linux", "web"],
-      "lead": true
+      "lead": true,
+      "guide": "sheets"
     },
     {
       "id": "excel-files",
@@ -2811,7 +2840,8 @@
       "benefit": "Edit an Excel workbook, unless it is very large, and save to the same file, with a warning first if saving would drop something.",
       "area": "pages-documents-and-design",
       "where": "Click an .xlsx link in a thread, or open one from Project > Artifacts tab or Library tab",
-      "platforms": ["mac", "windows", "linux", "web"]
+      "platforms": ["mac", "windows", "linux", "web"],
+      "guide": "sheets#excel-and-csv-files"
     },
     {
       "id": "live-sheet-editing",
@@ -2820,7 +2850,8 @@
       "area": "pages-documents-and-design",
       "where": "Open a project sheet while an agent or another window has it open; icons show in its header",
       "platforms": ["mac", "windows", "linux", "web"],
-      "lead": true
+      "lead": true,
+      "guide": "sheets#work-on-it-together"
     },
     {
       "id": "documents",
@@ -2828,7 +2859,8 @@
       "benefit": "Lets you write or edit a Word document inside Persi and export it as Word, PDF or Markdown.",
       "area": "pages-documents-and-design",
       "where": "Project > Artifacts tab > New (+) > Document, or open a .docx file; then Export",
-      "platforms": ["mac", "windows", "linux", "web"]
+      "platforms": ["mac", "windows", "linux", "web"],
+      "guide": "sheets#documents"
     },
     {
       "id": "forms",
@@ -2836,7 +2868,8 @@
       "benefit": "Lets you build a form, fill it in and collect the answers in a sheet, all inside the project.",
       "area": "pages-documents-and-design",
       "where": "Project > Artifacts tab > New (+) > Form; then the Edit, Fill in and Responses tabs",
-      "platforms": ["mac", "windows", "linux", "web"]
+      "platforms": ["mac", "windows", "linux", "web"],
+      "guide": "sheets#forms"
     },
     {
       "id": "whiteboards",
@@ -2846,7 +2879,7 @@
       "where": "Cmd+Option+W (Ctrl+Alt+W on Windows and Linux), command palette > Whiteboards…, or Project > Artifacts tab > New (+) > Whiteboard. On the phone: tap a board link in a chat",
       "platforms": ["mac", "windows", "linux", "web", "ios", "android"],
       "lead": true,
-      "guide": "opening-files-and-links"
+      "guide": "sheets#whiteboards"
     },
     {
       "id": "open-boards-from-system",
@@ -2876,12 +2909,13 @@
     },
     {
       "id": "design-studio",
-      "name": "Design studio",
+      "name": "Designs",
       "benefit": "Gives you a design canvas where you and an agent draw screens, which you can then send to a coding thread.",
       "area": "pages-documents-and-design",
       "where": "Cmd+Option+D (Ctrl+Alt+D on Windows and Linux), command palette > Open Design, or sidebar > project menu > Designs",
       "platforms": ["mac", "windows", "linux", "web"],
-      "lead": true
+      "lead": true,
+      "guide": "designs"
     },
     {
       "id": "design-access-levels",
@@ -2889,7 +2923,8 @@
       "benefit": "Set whether your other devices and agent threads can edit, comment on or only view a design, and copy a link to it.",
       "area": "pages-documents-and-design",
       "where": "Design editor > Share",
-      "platforms": ["mac", "windows", "linux", "web"]
+      "platforms": ["mac", "windows", "linux", "web"],
+      "guide": "designs#comment-share-and-export"
     },
     {
       "id": "design-from-code",
@@ -2897,7 +2932,8 @@
       "benefit": "Start a design from your project's code: the agent reads its components and styles before it draws.",
       "area": "pages-documents-and-design",
       "where": "Design gallery > Design from code",
-      "platforms": ["mac", "windows", "linux", "web"]
+      "platforms": ["mac", "windows", "linux", "web"],
+      "guide": "designs#draw-or-ask-for-a-screen"
     },
     {
       "id": "implement-frame",
@@ -2906,7 +2942,8 @@
       "area": "pages-documents-and-design",
       "where": "Project > Artifacts tab > open a design > select a frame > Implement this frame",
       "platforms": ["mac", "windows", "linux", "web"],
-      "lead": true
+      "lead": true,
+      "guide": "designs#turn-a-frame-into-code"
     },
     {
       "id": "slides",
@@ -2915,7 +2952,8 @@
       "area": "pages-documents-and-design",
       "where": "Project > Artifacts tab > New (+) > Slides, or Design gallery > Slides; then Presenter view in the editor",
       "platforms": ["mac", "windows", "linux", "web"],
-      "lead": true
+      "lead": true,
+      "guide": "slides"
     },
     {
       "id": "import-powerpoint",
@@ -2923,7 +2961,8 @@
       "benefit": "Turns a .pptx into slides you can edit in Persi and tells you what it could not keep.",
       "area": "pages-documents-and-design",
       "where": "Design gallery > Import PowerPoint...",
-      "platforms": ["mac", "windows", "linux", "web"]
+      "platforms": ["mac", "windows", "linux", "web"],
+      "guide": "slides#bring-in-a-powerpoint-file"
     },
     {
       "id": "design-export",
@@ -2931,7 +2970,8 @@
       "benefit": "Exports a frame as PNG, SVG or a standalone web page, all frames as a PDF, and slides as PowerPoint.",
       "area": "pages-documents-and-design",
       "where": "Design editor > Export",
-      "platforms": ["mac", "windows", "linux", "web"]
+      "platforms": ["mac", "windows", "linux", "web"],
+      "guide": "designs#comment-share-and-export"
     },
     {
       "id": "design-comments-versions",
@@ -2939,7 +2979,8 @@
       "benefit": "Lets you leave notes on a layer and go back to an earlier version of a design.",
       "area": "pages-documents-and-design",
       "where": "Design editor > Comments, Version history",
-      "platforms": ["mac", "windows", "linux", "web"]
+      "platforms": ["mac", "windows", "linux", "web"],
+      "guide": "designs#go-back-to-an-earlier-version"
     },
     {
       "id": "design-systems",
@@ -2948,7 +2989,8 @@
       "area": "pages-documents-and-design",
       "where": "Settings > Projects > Design systems",
       "platforms": ["mac", "windows", "linux", "web"],
-      "lead": true
+      "lead": true,
+      "guide": "designs#use-your-own-design-system"
     },
     {
       "id": "design-system-import",
@@ -2956,7 +2998,8 @@
       "benefit": "Builds a design system from your code, a tokens file or Figma, and shows the changes for you to confirm before saving.",
       "area": "pages-documents-and-design",
       "where": "Settings > Projects > Design systems > New design system > From this project's code, From a tokens file or From Figma desktop",
-      "platforms": ["mac", "windows", "linux", "web"]
+      "platforms": ["mac", "windows", "linux", "web"],
+      "guide": "designs#use-your-own-design-system"
     },
     {
       "id": "share-zip",
@@ -4520,7 +4563,7 @@
       "area": "updates-storage-and-command-line",
       "where": "Settings > App > Data & privacy > Send crash and error reports automatically",
       "platforms": ["mac", "windows", "linux", "web"],
-      "guide": "telemetry"
+      "guide": "privacy#crash-and-error-reports"
     },
     {
       "id": "diagnostics-report",
@@ -4529,7 +4572,7 @@
       "area": "updates-storage-and-command-line",
       "where": "Settings > App > Data & privacy > Preview diagnostic report",
       "platforms": ["mac", "windows", "linux", "web"],
-      "guide": "privacy"
+      "guide": "privacy#voluntary-support-report"
     },
     {
       "id": "feedback-and-about",
@@ -4538,7 +4581,7 @@
       "area": "updates-storage-and-command-line",
       "where": "Settings > App > General > About > Send feedback, Open source licenses",
       "platforms": ["mac", "windows", "linux", "web"],
-      "guide": "open-source-licenses"
+      "guide": "privacy#open-source-licenses"
     },
     {
       "id": "cli-install",

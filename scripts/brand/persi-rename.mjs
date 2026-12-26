@@ -50,7 +50,7 @@ export const FILE_RULES = [
   [/(^|\/)CHANGELOG\.md$/, "c", "past release notes"],
   [/^docs\/studio\/naming\.md$/, "c", "the naming record itself"],
   [/^docs\/(releases|history|archive)\//, "c", "past record"],
-  [/^docs\/benchmarks\//, "c", "dated benchmark record"],
+  [/^docs\/archive\/benchmarks\//, "c", "dated benchmark record"],
   [/\.ndjson$/, "b", "recorded provider transcript"],
   [/^scripts\/brand\//, "b", "this tool"],
   [/^scripts\/studio-brand-audit\.mjs$/, "b", "the audit names both brands on purpose"],

@@ -39,10 +39,23 @@ the provider list. Use Up/Down to move and Enter to choose. Right returns to
 model search. `mod+shift+up` and `mod+shift+down` switch providers directly and clear the
 search. These provider shortcuts can also be changed in Settings.
 
+Model shortcuts work in Settings as well as in the composer.
+
 These shortcuts run inside the focused web or desktop client. `mod` uses Command
 on macOS and Ctrl on Windows and Linux, including GNOME, KDE Plasma, Niri, and
 Hyprland. If a custom desktop shortcut takes the same keys, choose another binding
 in Settings.
+
+## Where your typing goes
+
+You can move between the composer, the command palette and a terminal without the mouse:
+
+- The command palette keeps the keyboard while it is open. When you close it, typing goes back to
+  the composer.
+- While the palette or the model picker is open, number shortcuts choose an entry in it instead of
+  switching threads.
+- A terminal takes the keyboard when you open it or switch to it. If you go back to typing in the
+  composer while a terminal is still starting, the composer keeps the keyboard.
 
 ## Copy pull request references
 

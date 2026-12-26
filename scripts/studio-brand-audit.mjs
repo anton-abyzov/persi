@@ -458,7 +458,7 @@ function isUpstreamReferenceFile(p, inUpstreamTree) {
 const QUOTED_CONTRACTS_IMPORT = /@t3tools\/contracts/g;
 
 // Published comparison evidence. A changed file or a new path gets the full name scan.
-const BENCHMARK = "docs/benchmarks/2026-12-04-t3-code/";
+const BENCHMARK = "docs/archive/benchmarks/2026-12-04-t3-code/";
 const BENCHMARK_BLOBS = new Map([
   [BENCHMARK + "README.md", "c64960963ad9c5794d453d6e0e8dd7f0f9222847"],
   [BENCHMARK + "harness/bench-provider-overhead.mjs", "d2f2867c0d27e1fade6dd33bf0fb52c1764166ab"],

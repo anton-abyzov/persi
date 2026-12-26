@@ -1,4 +1,9 @@
-# File links in reports
+# File and thread links in messages
+
+A report or message names files and threads, and a click should open the right one. The first part
+covers file links; [thread links](#thread-links) are at the end.
+
+## Why file links broke
 
 Workers rarely run in the thread's workspace. A delegated worker usually builds in a sibling worktree (`../specweave-wt-code-captures`, `~/Projects/github/studio-machine-label`) or a scratch folder (`/tmp/studio-machine-label`). Its report names files relative to wherever it was working, while the chat used to resolve every path against the thread's workspace. Two reports show what went wrong:
 
@@ -54,3 +59,21 @@ A report once linked `~/.specwithcode/audits/2026-10-20/findings-{B,C,D,E}.md`. 
 - A `*` in a file name lists that folder on the host and links the matches; before the host answers, and when nothing matches, the span stays code or a not-found chip.
 - The viewer and the docked reader list the folder when a read fails to find a file, and say so with the full path and the similarly named files beside it. A protected file keeps its refusal.
 - Workers are told to name each file on its own (`StudioOrchestrationInstructions.ts`, the project role in `ProjectWorkspaceService.ts`).
+
+## Thread links
+
+When a coordinator or any agent names another thread of its project, the person reading can open that thread with one click. The prompt asks agents to name threads with the `threadLink` a tool returned, but a model sometimes writes the bare title ("Sent to the Release Chrome extension worker."). The app links those mentions itself.
+
+- **Where.** On the project page (the coordinator conversation and the worker reports there) and in a thread's own timeline (assistant messages of any thread in a project).
+- **What matches.** A title must be unique among the project's live threads (ignoring case), 3 to 120 characters long and not a default title such as "New thread". It must also either have two or more words written in the thread's exact case, or be quoted or followed by "worker", "thread", "task" or "subagent". The longest matching title wins.
+- **What stays as written.** Code (fenced and inline), existing Markdown links, autolinks, HTML tags and URLs, and a title inside a longer word or hyphenated name. A thread's own messages never link to the thread itself, and deleted threads are never linked.
+- **Ready-made links.** `delegate_task`, `studio_thread_list`, `studio_thread_send` and the bulk stop and continue tools return a `threadLink`. A send to another machine returns a link that names that machine.
+
+Linked mentions use the canonical `studio://thread/<encoded id>` href, so they render as the same thread chips as links the agent wrote and count as mentions for the "Threads started" cards.
+
+| Part                      | File                                                                                                                                     |
+| ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| Plain-mention linker      | `apps/web/src/studio/plainThreadMentions.ts`                                                                                             |
+| Project page              | `prepareProjectMarkdown` in `apps/web/src/studio/projectWorkspaceModel.ts`                                                               |
+| Thread timeline           | `AssistantTimelineRow` in `apps/web/src/components/chat/MessagesTimeline.tsx`                                                            |
+| `studio_thread_send` link | `sendToThread` in `apps/server/src/mcp/OrchestratorMcpService.ts`, `sendRemote` in `apps/server/src/mcp/toolkits/orchestrator/remote.ts` |

@@ -7,8 +7,8 @@ changes need a separate branch and working directory.
 ## Find your threads
 
 On web and desktop, the sidebar lists your projects and chats. A project's **Threads**
-tab groups its threads by state, such as **Needs you**, **Working**, **Waiting**,
-**Finished** and **Resolved**.
+tab groups its threads by what they need, so the ones that wait for you come first. See
+[What each group means](#what-each-group-means).
 
 These shortcuts work on web and desktop. Use `Cmd` on macOS and `Ctrl` on Windows and Linux:
 
@@ -21,7 +21,52 @@ These shortcuts work on web and desktop. Use `Cmd` on macOS and `Ctrl` on Window
 A thread's menu also has **Move thread…**, **Switch model and continue…** and
 **Keep ready to move**, which [move work between machines and
 models](./portable-handoffs.md). **Adversarial review** asks a model from another family
-to check the thread's work.
+to check the thread's work. See [Review the work](./reviews.md#have-another-model-check-the-work).
+
+## What each group means
+
+A project's **Threads** tab shows these groups from top to bottom. A group without threads is
+hidden, and a click on a heading folds or opens it. **Resolved** starts folded.
+
+| Group                      | What it tells you                                                                                                                                                                        |
+| -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Needs you**              | The thread cannot go on without you: an approval, a question, a sign-in, a proposed plan or a usage limit you must decide about.                                                         |
+| **Failed**                 | The last run broke, ran out of memory or hit a usage limit, or work it started has stalled.                                                                                              |
+| **Working**                | The agent is working now.                                                                                                                                                                |
+| **Waiting**                | The agent waits for something else, such as another thread, a subagent, a background task or a pull request it watches. The row says what. You do not have to act.                       |
+| **Stopped**                | You or someone else stopped the run, or its queued messages are on hold.                                                                                                                 |
+| **Planned & paused**       | The thread has not started yet, or it is snoozed or paused.                                                                                                                              |
+| **Unknown & offline**      | The app cannot reach the thread's machine, or its state is not known.                                                                                                                    |
+| **Finished, not resolved** | The last run ended and nothing is left open, but you have not resolved the thread. **Ready to resolve** marks the ones with a sign that the work is done, such as a merged pull request. |
+| **Resolved**               | The work is done and out of your way.                                                                                                                                                    |
+
+Failures older than 7 days are folded behind one line, such as **3 older**, so they do not push your
+running work down. They are not deleted or resolved.
+
+To see chats in the same groups, open **Filter and sort chats** beside **Chats** in the sidebar and
+choose **Group by**, then **Status**. In the phone apps, a project's **Threads** screen uses the
+same groups.
+
+## Follow the workers of a project
+
+In a project you talk to its coordinator, and it starts worker threads for the tasks. Each worker it
+starts appears as a card under the message that started it, so you can follow the work without leaving
+the conversation.
+
+A card shows the worker's name, what it is doing, its plan progress when it has a plan, and what it
+is waiting for. Click the card to open the worker beside the conversation. What you write there goes
+straight to that worker, not to the coordinator.
+
+The card offers the next step when there is one:
+
+- **Create PR** commits, pushes and opens a pull request. It shows when the worker has changes that no
+  pull request holds yet.
+- **View PR** opens the pull request.
+- **Resolve conflicts** asks the worker to repair a pull request that conflicts with its base
+  branch.
+
+The same workers are listed in the **Threads** tab. To let finished workers open or merge their pull
+requests by themselves, see [From finished work to a merged pull request](./pull-requests.md).
 
 ## Start a thread
 
@@ -176,9 +221,8 @@ choose **Auto-resolve behavior**, and pick **Disabled**. The current option is c
 yourself while it is disabled.
 
 Change these rules in **Settings → Projects → Threads** on web and desktop.
-They continue to run when your apps are closed. Choose an environment at the
-top to change only its rules, or **All environments** to update connected environments together.
-Mixed values show where the selected environments disagree. Offline environments
+They continue to run when your apps are closed. A change applies to every machine that is
+connected. Mixed values show where your machines disagree. Offline machines
 and older servers keep their previous values. Changing a rule does not reopen
 threads that are already resolved.
 

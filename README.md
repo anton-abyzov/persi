@@ -171,7 +171,7 @@ Open **File → Live Control** (⌃⌘L) on Mac. Choose a supported window and t
 
 ### Schedule a routine
 
-In **Settings > Projects > Routines**, [choose a track](docs/user/routine-routing.md) for each routine. Lightweight tries subscription Haiku and Sonnet first. A command check can skip a run without calling a model.
+In **Settings > Projects > Routines**, [choose a track](docs/user/routines.md#choose-the-model) for each routine. Lightweight tries subscription Haiku and Sonnet first. A command check can skip a run without calling a model.
 
 ### The command line
 
@@ -251,7 +251,7 @@ More: [using the app](docs/user/using-the-app.md), [first run](docs/user/welcome
 
 ## Privacy
 
-Folders, sessions and project data stay on your machine. Product usage data and the hosted relay are off by default; crash and error reports are on by default. Model calls go to the providers you choose, as they would from your terminal. See [security boundaries](docs/studio/security.md) and [telemetry](docs/user/telemetry.md).
+Folders, sessions and project data stay on your machine. Product usage data and the hosted relay are off by default; crash and error reports are on by default. Model calls go to the providers you choose, as they would from your terminal. See [security boundaries](docs/studio/security.md) and [data and privacy](docs/user/privacy.md).
 
 ## Build from source
 

@@ -150,7 +150,7 @@ uses the project's instructions and recent commit subjects.
 
 ## Review and merge
 
-Open **Pull requests** to review changes and comments, request reviewers, check out a branch,
+Open **Code Review** from the account menu to review changes and comments, request reviewers, check out a branch,
 or merge. You can edit review titles and descriptions and your own comments where the host allows it.
 GitLab calls these merge requests.
 
@@ -245,9 +245,8 @@ watch. Subagents cannot watch pull requests; the thread that delegated to them d
 it yourself, use the row menu in the **Linked pull requests** panel. In the thread details card, a
 watched pull request shows an eye; click it to stop watching.
 
-A watched thread counts as working between wakes, so it stays in the **Working** section and is not
-resolved automatically. Agents stop watching when they hand the work back to you, and the thread then
-returns to your inbox.
+Between wakes a watched thread stands in the **Waiting** group and is not resolved automatically.
+Agents stop watching when they hand the work back to you, and the thread then returns to your inbox.
 
 Cross-repository links use a project on the same host. Azure DevOps reviews require a project checked
 out from the matching organization and repository.

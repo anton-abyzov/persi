@@ -620,7 +620,7 @@ export function auditPreservedPayloads(root, upstream) {
     ],
   ]);
   // A provider's mark that upstream embedded as a PNG and Studio replaced with
-  // that vendor's official vector (docs/studio/provider-logos.md). Named by
+  // that vendor's official vector (docs/internals/provider-logos.md). Named by
   // file and the SHA-256 of the exact payload; the file must still export the
   // mark and may hold no encoded image at all.
   const replacedProviderMarks = new Map([

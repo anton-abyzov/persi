@@ -1,6 +1,6 @@
 # Workflow dependency checks
 
-Persi checks whether a skill can run on a machine before you start it: whether the tools, programs and operating system the skill asks for are there.
+This page is for skill authors. Persi checks whether a skill can run on a machine before you start it: whether the tools, programs and operating system the skill asks for are there.
 
 A skill supplies instructions. A provider session supplies tools. Persi keeps those separate, with capability evidence scoped to the execution machine, provider instance, exact folder and native session/thread.
 

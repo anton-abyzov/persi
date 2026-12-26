@@ -37,6 +37,25 @@ Persi turns a memo into text, which you can check before you send it.
 
 See [images and videos](#images-and-videos-in-messages) for previewing and saving media.
 
+## Files in question answers
+
+When an agent asks you a question, you can answer with a file, for example a screenshot. On web and
+desktop, use **Attach files** or paste an image into the answer field. Send the file by itself, with a
+selected option or with a typed answer. In the phone apps, type your answer in the composer. You can
+add photos there, but not other files.
+
+Questions that accept only the listed choices do not take files. If the option is missing where you
+expect it, update Persi on the computer that runs the thread.
+
+Each question keeps its own files as you move between questions, and your normal draft stays
+separate. Wait for uploads to finish before you submit, and retry or remove a failed one. If sending
+the answer fails, the draft stays so you can try again.
+
+The files go to the computer that runs the thread, and the agent opens them there. One set of
+answers takes up to 100 files, of which at most 20 can be images. Size limits are the same as for a
+[message](#attach-files). Sent files stay in the thread history. Reverting a thread removes the files
+of the answers it discards, and deleting the thread removes its files like other attachments.
+
 ## Send while the agent is working
 
 On web and desktop, choose **Settings → Projects → Threads → Follow-up behavior** to queue
@@ -200,6 +219,11 @@ provider. These menus are on web and desktop.
 
 The slash menu also includes skills unless you turn off **Settings → App → General →
 Show skills in slash menu**. Only skills enabled for the provider are listed.
+
+A skill can name the tools, programs and operating system it needs. If one of them is missing on
+the computer that runs the thread, the skill is left out of the menu, and **Settings → Skills** shows
+**Cannot run here** with the reason. Skill authors can read how to
+[declare what a skill needs](../studio/workflow-capabilities.md).
 
 After you add or change skills, plugins, or MCP servers, use **Restart agent
 session** in the command palette on web and desktop. The conversation continues,
