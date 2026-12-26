@@ -114,10 +114,17 @@ another new chat. In a project, ask the coordinator for several tasks. It can ru
 ### Try one task on several models
 
 1. Turn on **Use worktrees** in **Project settings > Environment**.
+
+   ![The Use worktrees switch, on, in a project's Environment settings](../images/several-models/worktrees.webp)
+
 2. Ask the coordinator to start one thread per model, each in a new worktree, and name the models.
    Say "in a new worktree": without it, a small task may run in your project folder.
 3. Before you compare, check that each thread has its own branch. Turn on
    [Composer context](./appearance.md#composer-context) to see it below the message box.
+4. Ask the coordinator to compare the results. It can start one more thread that checks each branch
+   and says which one to merge.
+
+![A comparison of the same fix by Opus 5.6 and GPT-6.3 Astra: what each changes, its size, its tests and what an empty cart shows](../images/several-models/compared.webp)
 
 With **Sidebar (legacy)** on, you can also **Shift-click** several models in a new thread of a Git
 project. It is under **Legacy features** in **Settings > App > General**.

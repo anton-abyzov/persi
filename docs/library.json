@@ -127,7 +127,11 @@
       "where": "Set up Persi (welcome wizard) > Choose your projects",
       "platforms": ["mac", "windows", "linux", "web"],
       "lead": true,
-      "guide": "welcome-wizard"
+      "guide": "welcome-wizard",
+      "image": {
+        "src": "welcome/projects.webp",
+        "alt": "Two of three folders are selected, with the number of conversations in each"
+      }
     },
     {
       "id": "persi-account",
@@ -1123,7 +1127,11 @@
       "where": "Turn on Project settings > Environment > Use worktrees, then ask the coordinator for one thread per model, each in a new worktree; or with Settings > App > General > Legacy features > Sidebar (legacy) on: New thread > model button > Shift-click more models",
       "platforms": ["mac", "windows", "linux", "web"],
       "lead": true,
-      "guide": "thread-sidebar"
+      "guide": "thread-sidebar#try-one-task-on-several-models",
+      "image": {
+        "src": "several-models/compared.webp",
+        "alt": "A comparison of the same fix by Opus 5.6 and GPT-6.3 Astra"
+      }
     },
     {
       "id": "cite-reply",
@@ -2332,7 +2340,11 @@
       "platforms": ["mac"],
       "lead": true,
       "status": "off",
-      "guide": "computer-use"
+      "guide": "computer-use#persi-jarvis-on-mac",
+      "image": {
+        "src": "jarvis/welcome.webp",
+        "alt": "The welcome window of Persi Jarvis, with Try the mic and Turn on Persi Jarvis"
+      }
     },
     {
       "id": "jarvis-setup",
@@ -4170,7 +4182,11 @@
       "where": "A thread's menu > Move thread…; phone: a thread's menu > Check handoff options…",
       "platforms": ["mac", "windows", "linux", "web", "ios", "android"],
       "lead": true,
-      "guide": "portable-handoffs"
+      "guide": "portable-handoffs",
+      "image": {
+        "src": "move-thread/menu.webp",
+        "alt": "The machine menu under a chat's message box, with Move to Home Mac"
+      }
     },
     {
       "id": "move-running-threads",

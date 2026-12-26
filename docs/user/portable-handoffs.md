@@ -5,7 +5,17 @@ the conversation over and goes on there. Viewing a chat from another device does
 not move it. This is a checked handoff, not migration of a live process.
 Credentials remain on each machine.
 
-To move one chat, open its menu and choose **Move thread…**. To move several,
+To move one chat, open its menu and choose **Move thread…**. You can also open
+the machine menu under its message box and pick the other machine there.
+
+![The machine menu under a chat's message box, with Move to Home Mac](../images/move-thread/menu.webp)
+
+The chat goes on with its conversation and file changes. Its folder must be a Git
+repository. **Bring back** returns it.
+
+![The same chat on Home Mac: it ran the tests there and knows what was fixed before the move](../images/move-thread/continued.webp)
+
+To move several,
 choose **Move running threads…** in the project's machine menu. It lists the
 project's threads that can go and hands them off together. Review the source,
 destination, project folder and readiness before you confirm.
