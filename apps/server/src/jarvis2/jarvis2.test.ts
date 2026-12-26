@@ -90,7 +90,7 @@ describe("Jarvis 2 isolated config store and router", () => {
           Layer.provide(makeMemorySecretStoreLayer()),
           Layer.provide(
             ServerConfig.layerTest(process.cwd(), {
-              stateDir: `/tmp/jarvis2-test-${Math.floor(performance.now() * 1000)}`,
+              prefix: "jarvis2-test-",
             }),
           ),
           Layer.provide(NodeServices.layer),
