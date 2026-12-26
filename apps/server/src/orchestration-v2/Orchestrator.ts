@@ -12155,6 +12155,38 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     });
 
   /** A thread that changes project in place; see `thread.project.adopt`. */
+  /** The helpers a thread started. One whose own record is gone has nothing to move. */
+  const helpersOf = (threadId: ThreadId) =>
+    projectionStore.getThreadRecords(threadId, ["subagents"]).pipe(
+      Effect.map(({ subagents }) =>
+        subagents.flatMap(({ childThreadId }) => (childThreadId === null ? [] : [childThreadId])),
+      ),
+      Effect.catchIf(isProjectionThreadNotFound, () => Effect.succeed<ReadonlyArray<ThreadId>>([])),
+      Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })),
+    );
+
+  /**
+   * Holds the thread and every helper under it, parent before child, the order every other
+   * holder of two uses. None of them can start work or gain a helper while the family moves.
+   */
+  const withFamilyLocks = <A, E, R>(root: ThreadId, effect: Effect.Effect<A, E, R>) => {
+    const family = [root];
+    const lockFrom = (index: number): Effect.Effect<A, E | OrchestratorProjectionError, R> =>
+      index >= family.length
+        ? effect
+        : threadDispatch.withLock(
+            family[index]!,
+            helpersOf(family[index]!).pipe(
+              Effect.flatMap((helpers) => {
+                for (const id of helpers) if (!family.includes(id)) family.push(id);
+                return lockFrom(index + 1);
+              }),
+            ),
+          );
+    return lockFrom(0);
+  };
+
+  /** Callers hold the whole family's locks; see `withFamilyLocks`. */
   const dispatchProjectAdopt = Effect.fn("orchestrationV2.dispatch.projectAdopt")(function* (
     command: Extract<OrchestrationV2ServerCommand, { readonly type: "thread.project.adopt" }>,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
@@ -12207,7 +12239,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         if (childThreadId === null || seen.has(childThreadId)) continue;
         seen.add(childThreadId);
         // A child whose own record is gone has nothing to move.
-        const child = yield* projectionStore.getThread(childThreadId).pipe(Effect.option);
+        const child = yield* projectionStore.getThread(childThreadId).pipe(
+          Effect.asSome,
+          Effect.catchIf(isProjectionThreadNotFound, () => Effect.succeedNone),
+          Effect.mapError(
+            (cause) => new OrchestratorProjectionError({ threadId: childThreadId, cause }),
+          ),
+        );
         if (
           Option.isSome(child) &&
           child.value.deletedAt === null &&
@@ -14547,11 +14585,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ),
       );
 
+  const withCommandLock = <A, E, R>(
+    command: OrchestrationV2ServerCommand,
+    effect: Effect.Effect<A, E, R>,
+  ): Effect.Effect<A, E | OrchestratorProjectionError, R> =>
+    command.type === "thread.project.adopt"
+      ? withFamilyLocks(command.threadId, effect)
+      : threadDispatch.withLock(commandThreadId(command), effect);
+
   const dispatchWithoutPermissionGate = (command: OrchestrationV2ServerCommand) => {
     const dispatch = admitCreation(
       command,
-      threadDispatch.withLock(
-        commandThreadId(command),
+      withCommandLock(
+        command,
         command.type === "thread.archive" && command.inactive !== undefined
           ? // A thread another machine runs, holds or may continue is never swept here.
             handoffGate.check(command.threadId).pipe(

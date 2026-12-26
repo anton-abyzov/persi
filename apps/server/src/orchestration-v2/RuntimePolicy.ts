@@ -275,12 +275,15 @@ export const layerFromProjectStore: Layer.Layer<
         const threadFolderProjectRead =
           worktreePath === null
             ? { project: null, failed: false }
-            : yield* projects.get(input.thread.projectId).pipe(
-                Effect.map((found) => ({ project: Option.getOrNull(found), failed: false })),
-                // Best effort for the worktree guard below; the narrow check
-                // fails closed on a failed read instead (1687 AC-05).
-                Effect.catchCause(() => Effect.succeed({ project: null, failed: true })),
-              );
+            : // A chat that left a project still works beside that project's clones.
+              yield* projects
+                .get(input.thread.leftProject?.projectId ?? input.thread.projectId)
+                .pipe(
+                  Effect.map((found) => ({ project: Option.getOrNull(found), failed: false })),
+                  // Best effort for the worktree guard below; the narrow check
+                  // fails closed on a failed read instead (1687 AC-05).
+                  Effect.catchCause(() => Effect.succeed({ project: null, failed: true })),
+                );
         const threadFolderProject = threadFolderProjectRead.project;
         const manualWorktreesBlocked =
           localProject !== null
@@ -288,11 +291,17 @@ export const layerFromProjectStore: Layer.Layer<
                 resolveProjectSettings(settings, input.thread.projectId, localProject),
               )
             : threadFolderProject !== null &&
-                threadFolderProject.workspaceRoot !== null &&
-                worktreePath !== null &&
-                !isInsideFolder(threadFolderProject.workspaceRoot, worktreePath)
-              ? threadFolderProject.workspaceRoot
-              : false;
+                input.thread.leftProject?.pinnedFolder === worktreePath
+              ? // It is in the project folder itself, under that project's rule, as before it left.
+                !projectUsesWorktrees(
+                  resolveProjectSettings(settings, threadFolderProject.id, threadFolderProject),
+                )
+              : threadFolderProject !== null &&
+                  threadFolderProject.workspaceRoot !== null &&
+                  worktreePath !== null &&
+                  !isInsideFolder(threadFolderProject.workspaceRoot, worktreePath)
+                ? threadFolderProject.workspaceRoot
+                : false;
         const advisorChild = input.thread.purpose === "advisor";
         // A review thread follows "off" unless it chose On itself.
         const advisorMode = effectiveThreadAdvisorMode(input.thread);
@@ -415,7 +424,9 @@ export const layerFromProjectStore: Layer.Layer<
                     }),
                   catch: (cause) => resolveError(String(cause)),
                 }).pipe(
-                  Effect.map((folder) => folder.missingProjectFolder?.runFolder ?? narrowProjectRoot),
+                  Effect.map(
+                    (folder) => folder.missingProjectFolder?.runFolder ?? narrowProjectRoot,
+                  ),
                 )
               : narrowProjectRoot;
         return ProviderAdapterV2RuntimePolicy.make({

@@ -205,7 +205,20 @@ export const makeEnvironmentRuntime = Effect.gen(function* () {
         const project = found.value;
         if (projectExecutionIsFenced(project.workspaceSettings, project.id, input.threadId))
           return yield* new ProjectWorkspaceError({ projectId: project.id, code: "transferred" });
-        const environment = project.workspaceSettings?.environment ?? DEFAULT_PROJECT_ENVIRONMENT;
+        const current = project.workspaceSettings?.environment ?? DEFAULT_PROJECT_ENVIRONMENT;
+        // Only what it had when it left and the project still approves.
+        const environment =
+          left === null
+            ? current
+            : {
+                ...current,
+                additionalFolders: current.additionalFolders.filter((folder) =>
+                  left.additionalFolders.includes(folder),
+                ),
+                repositories: current.repositories.filter((repository) =>
+                  left.repositoryIds.includes(repository.id),
+                ),
+              };
         const emptyEnvironment =
           environment.additionalFolders.length === 0 && environment.repositories.length === 0;
         // A thread in a folder of its own (worktreeSet.ts) reads the project folder: its

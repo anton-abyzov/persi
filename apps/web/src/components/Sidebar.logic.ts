@@ -589,15 +589,15 @@ export function buildMultiSelectThreadContextMenuItems(input: {
 }
 
 /**
- * A subagent, or an advisor child (never listed, whoever started it). A coordinator's worker the
- * person put in Chats is a thread there.
+ * A subagent, or an advisor child (never listed, whoever started it). One the person gave a
+ * place of its own is a thread there, also after its coordinator was replaced.
  */
 export function isSidebarSubagentThread(
   thread: Pick<SidebarThreadSummary, "lineage"> &
     Partial<Pick<SidebarThreadSummary, "source" | "listing">>,
 ): boolean {
   if (thread.source?.purpose === "advisor") return true;
-  return thread.lineage.relationshipToParent === "subagent" && thread.listing !== "chats";
+  return thread.lineage.relationshipToParent === "subagent" && thread.listing == null;
 }
 
 export function filterSidebarV2VisibleThreads<

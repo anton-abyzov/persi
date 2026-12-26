@@ -500,6 +500,9 @@ export type ThreadListing = typeof ThreadListing.Type;
 export const ThreadLeftProject = Schema.Struct({
   projectId: ProjectId,
   pinnedFolder: Schema.NullOr(TrimmedNonEmptyString),
+  /** Folders and saved repositories (by id) it could use when it left; later ones are not its. */
+  additionalFolders: Schema.Array(Schema.String),
+  repositoryIds: Schema.Array(Schema.String),
 });
 export type ThreadLeftProject = typeof ThreadLeftProject.Type;
 

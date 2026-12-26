@@ -846,8 +846,9 @@ it.layer(NodeServices.layer)("project folder runtime boundary", (it) => {
           .pipe(Effect.flatMap((folder) => fs.realPath(folder)));
         const main = path.join(root, "main");
         const extra = path.join(root, "extra");
+        const later = path.join(root, "later");
         const scratch = path.join(root, "scratch");
-        for (const folder of [main, extra, scratch]) yield* fs.makeDirectory(folder);
+        for (const folder of [main, extra, later, scratch]) yield* fs.makeDirectory(folder);
         const project = (id: string, workspaceRoot: string, additionalFolders: string[]) =>
           ({
             id: ProjectId.make(id),
@@ -878,15 +879,24 @@ it.layer(NodeServices.layer)("project folder runtime boundary", (it) => {
           ...turn(),
           appThread: {
             projectId: ProjectId.make("chats"),
-            leftProject: { projectId: ProjectId.make("old"), pinnedFolder: main },
+            leftProject: {
+              projectId: ProjectId.make("old"),
+              pinnedFolder: main,
+              additionalFolders: [extra],
+              repositoryIds: [],
+            },
           },
           runtimePolicy: { ...turn().runtimePolicy, cwd: main },
         } as unknown as ProviderAdapterV2TurnInput;
         yield* runtime.startTurn(input);
         assert.deepEqual(received[0]?.projectAdditionalDirectories, [extra]);
+        // A folder the project gains later is the project's alone.
+        projects.set("old", project("old", main, [extra, later]));
+        yield* runtime.startTurn(input);
+        assert.deepEqual(received[1]?.projectAdditionalDirectories, [extra]);
         projects.delete("old");
         yield* runtime.startTurn(input);
-        assert.isUndefined(received[1]?.projectAdditionalDirectories);
+        assert.isUndefined(received[2]?.projectAdditionalDirectories);
       }),
   );
 

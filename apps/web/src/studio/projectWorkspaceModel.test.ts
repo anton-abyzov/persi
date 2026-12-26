@@ -150,6 +150,16 @@ describe("Project thread lifecycle", () => {
         coordinator,
       ).map((t) => t.id),
     ).toEqual(["both", "placed"]);
+    // A worker the person placed stays listed after its coordinator is replaced.
+    const worker = thread({
+      listing: "project",
+      lineage: {
+        parentThreadId: ThreadId.make("replaced-coordinator"),
+        relationshipToParent: "subagent",
+        rootThreadId: ThreadId.make("replaced-coordinator"),
+      },
+    });
+    expect(projectThreads([worker], "host-1", projectId, coordinator)).toEqual([worker]);
   });
   it("lists no coordinator, the previous one or the one not yet saved in the settings", () => {
     const rows = (current: ThreadId | null) =>

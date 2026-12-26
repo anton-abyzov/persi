@@ -25,6 +25,7 @@ import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import { runFolderOf } from "../project/ProjectRunFolder.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { isThreadNotFound } from "../serviceUpdate/ServiceUpdateReopenQuestions.ts";
 import { refuseFullAccessUnlessPerson } from "./CardAnswerIntake.ts";
 import { THREAD_HELPER_STILL_WORKING, THREAD_STILL_WORKING } from "./Orchestrator.ts";
 import * as ThreadLaunch from "./ThreadLaunchService.ts";
@@ -123,6 +124,44 @@ const make = Effect.gen(function* () {
     sql<{ readonly title: string }>`
       SELECT title FROM scheduled_tasks WHERE thread_id = ${threadId} AND enabled = 1
       ORDER BY title ASC`.pipe(Effect.map((rows) => rows.map((row) => row.title)));
+
+  /** The thread and every helper under it: they move together, so each one is checked. */
+  const familyOf = (commandId: CommandId, threadId: ThreadId) =>
+    Effect.gen(function* () {
+      const family = [threadId];
+      for (let index = 0; index < family.length; index += 1) {
+        const { subagents } = yield* threads.getThreadRecords(family[index]!, ["subagents"]).pipe(
+          // A helper whose own record is gone has nothing to move.
+          Effect.catchIf(
+            (error) => index > 0 && isThreadNotFound(error),
+            () => Effect.succeed({ subagents: [] }),
+          ),
+          Effect.mapError(
+            (cause) =>
+              new ThreadMoveError({
+                commandId,
+                message: "This thread's helpers could not be read.",
+                cause,
+              }),
+          ),
+        );
+        for (const { childThreadId } of subagents)
+          if (childThreadId !== null && !family.includes(childThreadId)) family.push(childThreadId);
+      }
+      return family;
+    });
+
+  /** Nothing in the family may be another machine's, or fed by a routine of this project. */
+  const refuseBoundFamily = (commandId: CommandId, threadId: ThreadId) =>
+    familyOf(commandId, threadId).pipe(
+      Effect.flatMap((family) =>
+        Effect.forEach(
+          family,
+          (id) => Effect.andThen(refuseHandedOff(commandId, id), refuseWithRoutines(commandId, id)),
+          { discard: true },
+        ),
+      ),
+    );
 
   const refuseWithRoutines = (commandId: CommandId, threadId: ThreadId) =>
     routinesPostingTo(threadId).pipe(
@@ -241,8 +280,7 @@ const make = Effect.gen(function* () {
       (yield* folders.isScratch(source.projectId)) &&
       (leftProject === null || leftProject.projectId === target.id)
     ) {
-      yield* refuseHandedOff(command.commandId, command.threadId);
-      yield* refuseWithRoutines(command.commandId, command.threadId);
+      yield* refuseBoundFamily(command.commandId, command.threadId);
       const adopted = yield* threads
         .dispatch({
           type: "thread.project.adopt",
@@ -434,8 +472,7 @@ const make = Effect.gen(function* () {
     ) {
       return yield* refuse("This is a helper of another thread. Move that thread instead.");
     }
-    yield* refuseHandedOff(command.commandId, command.threadId);
-    yield* refuseWithRoutines(command.commandId, command.threadId);
+    yield* refuseBoundFamily(command.commandId, command.threadId);
 
     // It goes on in the folder it works in now, never in the folder all chats share.
     let pinnedFolder: string | null = null;
@@ -451,6 +488,7 @@ const make = Effect.gen(function* () {
     const { projectId: chats } = yield* folders.ensureScratchProject.pipe(
       Effect.mapError(failed("This machine does not offer chats without a project.")),
     );
+    const environment = project.workspaceSettings?.environment;
     const adopted = yield* threads
       .dispatch({
         type: "thread.project.adopt",
@@ -459,7 +497,12 @@ const make = Effect.gen(function* () {
         fromProjectId: thread.projectId,
         projectId: chats,
         listing: "chats",
-        leftProject: { projectId: thread.projectId, pinnedFolder },
+        leftProject: {
+          projectId: thread.projectId,
+          pinnedFolder,
+          additionalFolders: environment?.additionalFolders ?? [],
+          repositoryIds: environment?.repositories.map((repository) => repository.id) ?? [],
+        },
         ...(pinnedFolder === null ? {} : { pinFolder: pinnedFolder }),
         requireIdle: true,
       })

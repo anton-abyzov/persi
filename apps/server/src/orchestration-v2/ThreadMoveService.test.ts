@@ -678,6 +678,8 @@ it.effect("takes a thread and its helpers to Chats as they are, and back to the 
     assert.deepEqual(chat.thread.leftProject, {
       projectId: sourceProjectId,
       pinnedFolder: "/repos/specweave",
+      additionalFolders: [],
+      repositoryIds: [],
     });
     assert.deepEqual(
       chat.runs.map((run) => [run.id, run.status]),
@@ -790,6 +792,10 @@ it.effect(
       const kept = (yield* orchestrator.getThreadProjection(threadId)).thread;
       assert.equal(kept.projectId, sourceProjectId);
       assert.equal(kept.worktreePath, null);
+
+      // One that posts to a helper would be cut off as well.
+      yield* sql`UPDATE scheduled_tasks SET thread_id = ${child}`;
+      assert.include(yield* refused(threadId, "helper-routine"), "Morning audit");
 
       yield* sql`UPDATE scheduled_tasks SET enabled = 0`;
       yield* moves.moveToChats(toChats(threadId, "idle"));
