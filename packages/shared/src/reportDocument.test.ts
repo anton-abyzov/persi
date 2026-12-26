@@ -7,6 +7,7 @@ import {
   isNoBlockerText,
   reportBlocker,
   reportBlockerMarkdown,
+  reportBlockerVerdict,
   reportWaitReason,
   reportDocument,
   reportSentences,

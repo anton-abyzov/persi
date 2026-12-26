@@ -659,7 +659,7 @@ function stripNegatedPrimaryListItems(
         const bodyWithIndent = withFirstLineIndent(block, labeled.body);
         const filtered = filterNegatedListBody(bodyWithIndent);
         if (filtered !== bodyWithIndent) {
-          const prefix = block.slice(0, lineStart).trimEnd();
+          const prefix = block.slice(0, lineStart > 0 ? lineStart : bodyStart).trimEnd();
           out.push(filtered.length > 0 ? `${prefix}\n${filtered}` : prefix);
           return;
         }
