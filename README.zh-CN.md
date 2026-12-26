@@ -78,7 +78,7 @@ curl -fsSL https://persi.dev/install.sh | bash
 
 ## 隐私
 
-文件夹、会话和项目数据留在你的电脑上。产品使用数据和托管中继默认关闭；崩溃和错误报告默认开启。模型请求直接发送给你选择的服务，与在终端中使用相同。详见[安全边界](docs/studio/security.md)和[遥测说明](docs/user/telemetry.md)。
+文件夹、会话和项目数据留在你的电脑上。产品使用数据和托管中继默认关闭；崩溃和错误报告默认开启。模型请求直接发送给你选择的服务，与在终端中使用相同。详见[安全边界](docs/studio/security.md)和[遥测说明](docs/user/privacy.md)。
 
 ## 状态
 

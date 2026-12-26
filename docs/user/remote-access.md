@@ -316,8 +316,8 @@ tab closes. Audio does not play on your device.
 
 In the floating preview, **Watch in a floating window (view only)** keeps the
 page in picture-in-picture over other apps. That window only shows the page:
-click and type in the panel or the floating preview. **Dock** closes it. On a
-phone, tap the floating preview's corner dot to show its controls first.
+click and type in the panel or the floating preview. **Dock** closes it. In a
+phone's web browser, tap the floating preview's corner dot to show its controls first.
 
 ### Browser host setup
 

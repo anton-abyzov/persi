@@ -165,6 +165,12 @@ In the transcript an image chip opens the gallery preview, a video chip opens th
 and another file chip opens or downloads the file. The gallery still shows every image; file rows
 remain only for files no chip references.
 
+Three image limits are easy to break. A macOS SnapShot is bounded in physical pixels (8000 × 8000,
+never upscaled), not in window points, or Retina text blurs. A preview annotation crop multiplies its
+CSS rectangle by the page's zoom factor before `capturePage()`, or it captures the wrong area. Pasted
+and dropped images are cut to 2000 px and 3.75 MiB, but SnapShots only to the 10 MiB provider limit.
+`node apps/desktop/tests/snapshot-quality/check.mjs <folder>` checks the first two headlessly.
+
 ## Clipboard
 
 Every copy path writes the canonical Markdown as `text/plain` and, when the selection holds chips, a

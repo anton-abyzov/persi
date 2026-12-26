@@ -107,6 +107,18 @@ Menus, popovers, selects, comboboxes, dialogs, sheets and toasts follow one stan
 
 Use Tailwind's spacing scale (multiples of 4px: `gap-1.5`, `px-2`, `py-1`). Shared insets have names in `base.css`: `--workspace-gutter`, `--sidebar-content-inset`, `--command-content-inset`, `--floating-content-inset`. Layout belongs to the parent, not the component.
 
+## Action names
+
+A command's visible label, tooltip, menu wording and accessible name describe the same action on the same object. An icon-only button keeps that meaning in its tooltip and accessible name. This applies to the web and desktop app and to the matching iOS and Android actions. It is a proposed rule for reviewers: the token guard does not check it.
+
+- Name the real target. A button that copies a message says "Copy message", also when the message holds links or structured context, and also when a long message is collapsed. "Copy link" would promise a screen reader user a different clipboard content.
+- Code and plan copy actions name their own targets. A menu inside a plan can say "Copy to clipboard"; a code button is never announced as copying a message.
+- A plain "Copy" is enough when its target is clear. Do not expand it everywhere.
+- "Copied" may replace the label for a moment. It never names another object.
+- Labels must agree in meaning, not letter by letter: native menus and assistive technologies may use other words or have no tooltip.
+
+Check the visible words together with the accessible name at runtime and the result of the action. Source code and screenshots do not show the accessibility tree. The rule follows Apple's [Writing](https://developer.apple.com/design/human-interface-guidelines/writing) and [Accessibility](https://developer.apple.com/design/human-interface-guidelines/accessibility) guidance.
+
 ## Adding a token
 
 Add it to the `@theme static` block in `base.css` with a comment saying what it is for, add a row to this page, and register a new text size with tailwind-merge in `apps/web/src/lib/utils.ts`. If a value is needed once, it is not a token: use the nearest step.

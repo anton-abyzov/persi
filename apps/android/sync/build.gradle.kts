@@ -38,7 +38,7 @@ tasks.named<Test>("test") {
     systemProperty("swc.transcriptDetailCases", transcriptDetailCases.absolutePath)
 }
 
-// The thread status tests run the desktop's own cases and group file (docs/studio/thread-status.md):
+// The thread status tests run the desktop's own cases and group file (docs/internals/thread-status.md):
 // a state, group or listing that drifts from the desktop fails here.
 // The status cases are a folder: index.json and the part files it lists.
 val sharedStatusFiles = mapOf(

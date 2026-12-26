@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Bundled vector copies of the desktop's official marks. See provider-logos.md.
+/// Bundled vector copies of the desktop's official marks. See docs/internals/provider-logos.md.
 public struct ProviderMark: View {
   let brand: String?
   let size: CGFloat

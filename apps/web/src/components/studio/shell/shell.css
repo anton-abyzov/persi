@@ -1649,8 +1649,7 @@ html.dark[data-theme-id=""] [data-app-sidebar] {
 }
 /* Coordinator turns read like the thread view: a person's message is a bubble on the
    right, the coordinator's answer is full-width prose under a "Worked for" line,
-   with copy and time under the answer that ends the turn. Spacing follows Codex
-   (docs/studio/assistant-turn-rendering-research.md). */
+   with copy and time under the answer that ends the turn. */
 .sws-coordinator .project-message {
   margin-bottom: 28px;
   font-size: var(--text-sm);
