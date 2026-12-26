@@ -33,6 +33,7 @@ struct ProviderChecklistSheet: View {
       .navigationTitle("Provider checklist")
       #if os(iOS)
       .navigationBarTitleDisplayMode(.inline)
+      .keepChecklistDismissalVisible()
       #endif
       .toolbar {
         ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
@@ -40,3 +41,21 @@ struct ProviderChecklistSheet: View {
     }
   }
 }
+
+#if os(iOS)
+private extension View {
+  /// On the folded Duo scrolling to the last step can hide the only Done button.
+  @ViewBuilder
+  func keepChecklistDismissalVisible() -> some View {
+    #if compiler(>=6.4)
+    if #available(iOS 27, *) {
+      self.toolbarMinimizationBehavior(.never, for: .navigationBar)
+    } else {
+      self
+    }
+    #else
+    self
+    #endif
+  }
+}
+#endif
