@@ -153,6 +153,26 @@ test("two functions that trade a call fail, whatever they call the result", () =
   );
 });
 
+test("types and brackets change nothing, and typed handlers keep their names", () => {
+  const typed = (one, two, wrap) =>
+    `export const handlers = {\n  one: ${wrap(`() => {\n    return ${one};\n  }`)},\n  two: ${wrap(`() => {\n    return ${two};\n  }`)},\n};\n`;
+  const wraps = [
+    (code) => code,
+    (code) => `(${code})`,
+    (code) => `(${code}) satisfies Handler`,
+    (code) => `(${code}) as Handler`,
+    (code) => `<Handler>(${code})`,
+    (code) => `guard(${code})`,
+  ];
+  for (const wrap of wraps) {
+    const plain = { "r.ts": typed("eval(x, 1)", "x", (code) => code) };
+    const same = { "r.ts": typed("eval(x as string, 1)", "x", wrap) };
+    const swapped = { "r.ts": typed("x", "eval(x, 1)", wrap) };
+    assert.deepEqual(both(plain, same), [0, 0], `${wrap("f")} adds nothing`);
+    assert.deepEqual(both(same, swapped), [1, 1], `${wrap("f")} hides no swap`);
+  }
+});
+
 test("a bracket inside a string does not cut the call short", () => {
   assert.deepEqual(
     both(

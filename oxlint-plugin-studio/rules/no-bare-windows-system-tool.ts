@@ -14,6 +14,9 @@ const PROGRAM_KEYS = new Set(["command", "file", "executable", "program", "shell
 const NAME_ONLY_CALLS =
   /^(?:windowsSystem32Path|debug|error|info|label|log|trace|warn|join|resolve|basename|normalize|endsWith|startsWith|includes|indexOf|has|equals|test|replace|split|is[A-Z]\w*)$/u;
 
+// Calls that can only start a program, whatever comes after its name.
+const LAUNCHERS = /^(?:spawn|spawnSync|execFile|execFileSync|fork)$/u;
+
 const helperFor = (tool: string) => {
   const name = tool.toLowerCase().replace(/\.exe$/u, "");
   if (name === "powershell") return "windowsPowerShellPath()";
@@ -49,19 +52,22 @@ const valueRoot = (node: ESTree.Node): ESTree.Node => {
   }
 };
 
-const isArrayLike = (node: unknown) => {
-  const value = Option.getOrUndefined(unwrapExpression(node));
-  return value?.type === "ArrayExpression";
-};
-
-/** Whether the value at `root` names a program to start. A name without .exe needs an argument list beside it. */
-const startsProgram = (root: ESTree.Node, withExtension: boolean): boolean => {
+/**
+ * Whether the value at `root` names a program to start. A name without .exe needs a call that only
+ * starts programs, or an argument list beside it.
+ */
+const startsProgram = (
+  root: ESTree.Node,
+  withExtension: boolean,
+  isList: (node: unknown) => boolean,
+): boolean => {
   const parent = root.parent;
   if (!parent) return false;
   if (parent.type === "CallExpression" || parent.type === "NewExpression") {
     if (parent.arguments[0] !== root) return false;
-    if (NAME_ONLY_CALLS.test(calleeName(parent.callee))) return false;
-    return withExtension || isArrayLike(parent.arguments[1]);
+    const callee = calleeName(parent.callee);
+    if (NAME_ONLY_CALLS.test(callee)) return false;
+    return withExtension || LAUNCHERS.test(callee) || isList(parent.arguments[1]);
   }
   if (parent.type === "Property") {
     if (parent.value !== root) return false;
@@ -95,6 +101,21 @@ export default defineRule({
     },
   },
   create(context) {
+    const variableOf = (node: ESTree.Node, name: string): any => {
+      let scope: any = context.sourceCode.getScope(node);
+      while (scope && !scope.set.get(name)) scope = scope.upper;
+      return scope?.set.get(name);
+    };
+    /** An array, written in place or kept in a variable. */
+    const isList = (node: unknown): boolean => {
+      const value = Option.getOrUndefined(unwrapExpression(node));
+      if (value?.type !== "Identifier") return value?.type === "ArrayExpression";
+      const declaration = variableOf(value, value.name)?.defs[0]?.node;
+      return (
+        declaration?.type === "VariableDeclarator" &&
+        Option.getOrUndefined(unwrapExpression(declaration.init))?.type === "ArrayExpression"
+      );
+    };
     /**
      * Where a value kept in a variable is started: `const file = "reg.exe"` and then
      * `spawn(file, ...)`, also through a second name. Showing it is fine.
@@ -107,10 +128,7 @@ export default defineRule({
       const parent = root.parent;
       if (parent?.type !== "VariableDeclarator" || parent.init !== root) return [];
       if (parent.id.type !== "Identifier") return [];
-      const { name } = parent.id;
-      let scope: any = context.sourceCode.getScope(root);
-      while (scope && !scope.set.get(name)) scope = scope.upper;
-      const variable = scope?.set.get(name);
+      const variable = variableOf(root, parent.id.name);
       if (!variable || seen.has(variable)) return [];
       seen.add(variable);
       return variable.references.flatMap(({ identifier }: { identifier: ESTree.Node }) => {
@@ -119,7 +137,7 @@ export default defineRule({
         const type = use.parent?.type;
         if (type === "VariableDeclarator") return laterStarts(use, withExtension, seen);
         const passed = type === "CallExpression" || type === "NewExpression" || type === "Property";
-        return passed && startsProgram(use, withExtension) ? [identifier] : [];
+        return passed && startsProgram(use, withExtension, isList) ? [identifier] : [];
       });
     };
     return {
@@ -129,7 +147,7 @@ export default defineRule({
         if (!tool) return;
         const root = valueRoot(node);
         const withExtension = tool[1] !== undefined;
-        const starts = startsProgram(root, withExtension)
+        const starts = startsProgram(root, withExtension, isList)
           ? [node]
           : laterStarts(root, withExtension);
         for (const start of starts) {

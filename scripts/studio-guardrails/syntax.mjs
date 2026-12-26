@@ -27,23 +27,30 @@ const declared = (node) => {
   if (node.type === "VariableDeclarator" || /^(?:Function|Class)/u.test(node.type)) {
     return nameOf(node.id);
   }
-  if (node.type === "MethodDefinition" || node.type === "PropertyDefinition")
+  if (/^(?:Property|MethodDefinition|PropertyDefinition|AccessorProperty)$/u.test(node.type)) {
     return nameOf(node.key);
-  if (node.type === "Property" && isNode(node.value) && isFunction(node.value))
-    return nameOf(node.key);
+  }
+  if (node.type === "AssignmentExpression") return nameOf(node.left.property ?? node.left);
   return undefined;
 };
 
-/** A node without places, comments and quote style. Nested functions only leave a mark. */
+// Types and brackets around an expression, which change nothing when it runs.
+const WRAPPER =
+  /^(?:ParenthesizedExpression|TS(?:As|Satisfies|NonNull|Instantiation)Expression|TSTypeAssertion)$/u;
+const NOT_CODE = new Set([
+  ...["start", "end", "range", "loc", "raw", "decorators"],
+  ...["typeAnnotation", "typeArguments", "typeParameters", "returnType"],
+]);
+/** A node without places, comments, quote style and types. Nested functions only leave a mark. */
 const shape = (node, top = true) => {
   if (Array.isArray(node)) return node.map((item) => shape(item, false));
   if (typeof node === "bigint") return `${node}n`;
   if (node === null || typeof node !== "object") return node;
-  if (node.type === "ParenthesizedExpression") return shape(node.expression, top);
+  if (WRAPPER.test(node.type)) return shape(node.expression, top);
   if (node.type === "Literal") return [node.regex ?? null, node.bigint ?? node.value];
   if (!top && isNode(node) && isFunction(node)) return "function";
   return Object.entries(node)
-    .filter(([key]) => !["start", "end", "range", "loc", "raw"].includes(key))
+    .filter(([key]) => !NOT_CODE.has(key))
     .map(([key, value]) => [key, shape(value, false)]);
 };
 const digest = (value) =>

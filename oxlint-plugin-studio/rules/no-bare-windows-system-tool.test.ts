@@ -53,6 +53,28 @@ describe("studio/no-bare-windows-system-tool", () => {
   `,
   );
 
+  rule.invalid(
+    "reports a tool whose arguments are in a variable",
+    `
+    const args: string[] = ["query", key];
+    runTool("reg", args);
+  `,
+  );
+
+  rule.invalid(
+    "reports a launcher without an argument list in sight",
+    `
+    export const open = (tool = "cmd", args: string[]) => {
+      const name = "reg";
+      execFile(name, args);
+    };
+  `,
+  );
+
+  rule.invalid("reports a launcher without arguments", 'spawn("cmd");');
+
+  rule.valid("allows a pattern run on a tool name", 'const found = NAME.exec("cmd");');
+
   rule.valid(
     "allows a name that is only shown",
     `
