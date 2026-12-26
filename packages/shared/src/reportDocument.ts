@@ -50,10 +50,6 @@ const LEAD_LABELS = /^(outcome|result|summary|tl;?dr|answer|status|verdict)$/i;
 const LIST_LINE = /^\s*(?:[-*+]|\d+[.)])\s+/;
 const ABBREVIATION = /(?:\b(?:e\.g|i\.e|etc|vs|cf|approx|incl|no|fig)|\b[A-Z])\.$/i;
 
-function normalized(text: string): string {
-  return text.replace(/\r\n?/g, "\n").trim();
-}
-
 /** Paragraph blocks; a fenced code block stays whole with the blank lines inside it. */
 function blocks(text: string): string[] {
   const out: string[] = [];
@@ -427,8 +423,12 @@ const BLOCKER_LABELS =
  * and machine-prefixed user steps (`On M5:`, `On M4 Max:`, `On your Mac:`).
  * Status idioms (`On hold:`, `On track:`) and unrelated sections end the section.
  */
-const BLOCKER_SUBLABELS =
-  /^(?:options?|option\s+[a-z0-9]+(?:\b.*)?|choices?|choice\s+[a-z0-9]+(?:\b.*)?|(?:my\s+|our\s+)?recommendations?|recommended|questions?|why|[a-z0-9](?:[.)]\s+.*)?|on\s+(?!(?:hold|track|target|schedule|time|file|disk|main|master|develop|ci|cd|pr|branch|commit|prod|production|staging|the|a|an|my|our|your\s+(?:side|behalf|own|end)|this|that|its|their|any|each|every|some|top|side|balance|average|record|paper|hand|guard|site|call|duty|board|line|demand|request|purpose|behalf|review|deck|display|screen|page|error|failure|success|exit|start|load|click|hover|focus|blur|change|submit)\b)[a-z0-9][a-z0-9'’ -]{0,28})$/i;
+/** Machine-prefixed user step labels (`On M5:`, `On M4 Max:`, `On your Mac:`); peer subsections, never hidden continuations. */
+const ON_MACHINE_LABEL =
+  /^on\s+(?!(?:hold|track|target|schedule|time|file|disk|main|master|develop|ci|cd|pr|branch|commit|prod|production|staging|the|a|an|my|our|your\s+(?:side|behalf|own|end)|this|that|its|their|any|each|every|some|top|side|balance|average|record|paper|hand|guard|site|call|duty|board|line|demand|request|purpose|behalf|review|deck|display|screen|page|error|failure|success|exit|start|load|click|hover|focus|blur|change|submit)\b)[a-z0-9][a-z0-9'’ -]{0,28}$/i;
+/** Supporting continuation sublabels (options, choices, recommendations, rationale) that stay attached to a blocker without reopening `none`. */
+const BLOCKER_CONTINUATION_SUBLABELS =
+  /^(?:options?|option\s+[a-z0-9]+(?:\b.*)?|choices?|choice\s+[a-z0-9]+(?:\b.*)?|(?:my\s+|our\s+)?recommendations?|recommended|questions?|why|[a-z0-9](?:[.)]\s+.*)?)$/i;
 /** Same-level headings that still belong to the preceding Blockers section (`## Options`). */
 const SAME_LEVEL_BLOCKER_HEADINGS = /^(?:options?|choices?)$/i;
 /**
@@ -443,10 +443,13 @@ const REOPENING_SUBHEADING =
   /^(?:(?:for\s+)?(?:you|the\s+(?:user|owner)|anton)|needs?\s+(?:you|anton)|decision needed|question for you|blockers?)$/i;
 /** Explicit human-request pattern that lets a non-addressee subsection reopen a top-level `None.`. */
 const SUBSECTION_REQUEST_CUE =
-  /\?|\b(?:needs? your|you (?:must|need to)|please|requires? your|waiting (?:on|for) you|your (?:approval|decision) is (?:needed|required))\b|(?:^|[.;:,(!—–\n])\s*(?:approve|confirm|choose|pick|unlock|connect|sign[ -]?in|log[ -]?in|reply|decide|select)\b(?! (?:banner|timeout|button)\b)/i;
+  /\?|\b(?:needs? your|you (?:must|need to)|please(?!\s+note\b)|requires? your|waiting (?:on|for) you|your (?:approval|decision) is (?:needed|required))\b|(?:^|[.;:,(!—–\n])\s*(?:approve|confirm|choose|pick|unlock|connect|sign[ -]?in|log[ -]?in|reply|decide|select)\b(?! (?:banner|timeout|button)\b)/i;
 /** Trailing report headings/labels that end a Blockers section once it already has content. */
 const TRAILING_SECTION_LABELS =
-  /^(?:recommended\s+follow-?ups?|follow-?ups?|next(?:\s+steps?)?|outcome|result|status|verdict|what\s+changed|evidence|verification(?:\s+results?)?|summary|changes?|tests?|(?:test|build|check|ci)\s+results?|notes?|references?|links?|artifacts?|files?(?:\s+changed)?)$/i;
+  /^(?:recommended\s+follow-?ups?|follow-?ups?|next\s+steps?|evidence|verification(?:\s+results?)?|tests?|(?:test|build|check|ci)\s+results?|references?|links?|artifacts?|files?(?:\s+changed)?)$/i;
+/** Short bold section labels that end a non-heading Blockers block once it has content, without breaking nested `### Status` headings. */
+const BOLD_TRAILING_SECTION_LABELS =
+  /^(?:next|outcome|result|status|verdict|what\s+changed|summary|changes?|notes?)$/i;
 /** Unconditional non-blocker section labels that end even an empty bold `**Blockers:**` block. */
 const UNCONDITIONAL_TRAILING_LABELS =
   /^(?:recommended\s+follow-?ups?|follow-?ups?|next\s+steps?|evidence|verification(?:\s+results?)?|references?|links?|artifacts?|files?(?:\s+changed)?)$/i;
@@ -455,9 +458,11 @@ const LINK_DEFINITION = /^\s{0,3}\[([^\]]+)\]:[ \t]*\S/m;
 /** First-person agent or automated-system status sentences allowed after a pure dependency wait. */
 const PURE_WAIT_STATUS_SENTENCE =
   /^(?:(?:i['’]ll|i will|we['’]ll|we will|will)\s+(?:merge|ship|close|continue|resume|finish|proceed|retry|follow up|report|re-?run|check|update|post|ping)\b|(?:ci|checks?|builds?|tests?|review|pr|pull request|merge|subagents?|workers?|agents?)\s+(?:is|are)\s+(?:still\s+)?(?:running|in progress|pending|queued|building|checking)\b|(?:merging|continuing|resuming|proceeding|checking)\s+(?:once|when|after)\b)[^,]*$/i;
-/** Dependency noun phrases after `and` that stay part of the wait (`CI and review`, `#198 and #890`). */
-const WAIT_DEPENDENCY_NOUN =
-  /^(?:the\s+|a\s+|my\s+)?(?:#\d+|ci|checks?|builds?|tests?|review|reviewer|prs?|pull requests?|merge|subagents?|agents?|workers?|deploy|deployment|release)(?:\b|$)/i;
+/** Dependency noun phrases joined by `,` or `and` that stay part of a pure wait (`the Round 3 review`, `the Windows build`, `#890`). */
+const WAIT_DEPENDENCY_PHRASE =
+  /^(?:(?:the|a|an|my|our)\s+(?:(?!(?:approve|confirm|choose|pick|select|reply|unlock|connect|restart|run|deploy|publish|rotate|renew|fix|update|delete|open|close|install|enable|disable|send|post|share|grant|create|add|edit|change|please|you|your|yourself)\b)[a-z0-9#.-]+\s+){0,2}(?:ci|checks?|builds?|tests?|review|reviewer|prs?|pull requests?|merge|subagents?|agents?|workers?|deploy|deployment|release)|(?:#\d+|ci|checks?|builds?|tests?|review|reviewer|prs?\s+#?\d+|pull requests?|subagents?|agents?|workers?|deployment|release))(?:\s+(?:on|for|of|in)\s+[^,;]+)?[.!;]*$/i;
+/** Harmless non-restrictive relative clauses after a wait (`, which takes 10 minutes.`). */
+const WAIT_RELATIVE_CLAUSE = /^which\s+(?:is|are|will|should|takes?|runs?|usually)\b/i;
 /** A Markdown thematic break (`---`, `***`, `___`) ends a Blockers section. */
 const THEMATIC_BREAK = /^\s*(?:[-*_]\s*){3,}$/;
 /** Human-action nouns that qualify a no-blocker verdict without naming a task scope. */
@@ -570,11 +575,7 @@ function evaluateSubsection(sub: BlockerSubsection): {
     // If the body says nothing blocks (`### M5` -> `None.`, `**For you:** None.`),
     // ignore a non-question heading/scope label so it does not turn `none` into `open`.
     if (bodyResult.verdict.kind === "none") {
-      if (heading.length > 0 && heading.endsWith("?")) {
-        result = verdictForPlainValue(`${heading}\n${bodyText}`, undefined);
-      } else {
-        return bodyResult;
-      }
+      return bodyResult;
     } else if (heading.length === 0 || sub.scopeOnly) {
       result = bodyResult;
     } else {
@@ -765,37 +766,52 @@ function isPureWaitSentence(sentence: string): boolean {
   );
 }
 
+function isPureWaitListItem(part: string): boolean {
+  const trimmed = part.trim();
+  if (trimmed.length === 0 || /^#\d+(?:\b|$)/.test(trimmed)) return true;
+  if (isPureWaitSentence(trimmed)) return true;
+  if (
+    WAIT_RELATIVE_CLAUSE.test(trimmed) &&
+    !TRAILING_HUMAN_ACTION_CUE.test(trimmed) &&
+    !TRAILING_MACHINE_STEP.test(trimmed)
+  ) {
+    return true;
+  }
+  return (
+    WAIT_DEPENDENCY_PHRASE.test(trimmed) &&
+    !TRAILING_HUMAN_ACTION_CUE.test(trimmed) &&
+    !TRAILING_MACHINE_STEP.test(trimmed)
+  );
+}
+
 function isPureWaitUnit(plainUnit: string): boolean {
   const trimmed = plainUnit.trim();
   if (trimmed.length === 0) return false;
   if (reportWaitReason(trimmed) === null || !OPENS_WITH_WAIT.test(trimmed)) return false;
   const sentences = reportSentences(trimmed);
   const head = sentences[0]!;
-  // Split compound clauses joined by `, and/then`, `;`, `—`, or `and <action>`
-  // so `Waiting for CI; restart the M4 server.` or `Waiting for CI and restart ...`
-  // is never mistaken for a pure wait.
-  const headParts = head.split(
-    /(?:,\s*(?:(?:and|then|plus|also)\s+)?|;\s+|\s+[—–-]\s+(?:then\s+)?)/i,
+  // Strip harmless parentheticals like `(server 3, web 2)`; reject any carrying a user step.
+  let hasActionParen = false;
+  const normalizedHead = head.replace(/\(([^()]*)\)/g, (_full, inner: string) => {
+    if (TRAILING_HUMAN_ACTION_CUE.test(inner) || TRAILING_MACHINE_STEP.test(inner)) {
+      hasActionParen = true;
+    }
+    return "";
+  });
+  if (hasActionParen) return false;
+  // Hard clause boundaries (`;`, `—`, `then`) never accept bare dependency nouns,
+  // so `, then deploy to production.` and `; review the spec.` stay visible.
+  const hardParts = normalizedHead.split(
+    /(?:;\s+|\s+[—–-]\s+(?:then\s+)?|(?:,\s*(?:and\s+)?|\s+and\s+)then\s+)/i,
   );
-  if (headParts.length > 1) {
-    const trailingParts = headParts.slice(1).filter((part) => !/^#\d+\b/.test(part.trim()));
-    if (
-      trailingParts.some(
-        (part) => !isPureWaitSentence(part) && !WAIT_DEPENDENCY_NOUN.test(part.trim()),
-      )
-    ) {
-      return false;
-    }
+  if (hardParts.length > 1 && hardParts.slice(1).some((part) => !isPureWaitSentence(part))) {
+    return false;
   }
-  const andSplit = headParts[0]!.split(/\s+and\s+(?:then\s+)?/i);
-  if (andSplit.length > 1) {
-    if (
-      andSplit
-        .slice(1)
-        .some((part) => !WAIT_DEPENDENCY_NOUN.test(part.trim()) && !isPureWaitSentence(part))
-    ) {
-      return false;
-    }
+  // Soft list separators (`,` and `and`) accept additional dependency noun phrases
+  // (`#198 and #890`, `the Round 3 review`) or pure-wait status clauses.
+  const softParts = hardParts[0]!.split(/(?:,\s*(?:(?:and|plus|also)\s+)?|\s+and\s+)/i);
+  if (softParts.length > 1 && softParts.slice(1).some((part) => !isPureWaitListItem(part))) {
+    return false;
   }
   if (sentences.length <= 1) return true;
   return sentences.slice(1).every(isPureWaitSentence);
@@ -940,9 +956,14 @@ function scanBodyBlocker(body: string): {
   let subsections: BlockerSubsection[] = [];
   let rawBlocks: string[] | null = null;
   let primaryBlockCount = 0;
-  let inContinuation = false;
+  let continuationHeadingLevel: number | null = null;
+  let inBoldContinuation = false;
   let blockerHeadingLevel: number | null = null;
   let hadTopLevelBody = false;
+  let topLevelOnlyNone = false;
+  let evaluatedTopLevelCount = 0;
+
+  const isInContinuation = () => continuationHeadingLevel !== null || inBoldContinuation;
 
   const ensureCurrentSubsection = (): BlockerSubsection => {
     if (subsections.length === 0) {
@@ -957,11 +978,53 @@ function scanBodyBlocker(body: string): {
     primaryBlockCount = rawBlockCount;
   };
 
-  const topLevelSettledAsNone = () =>
-    hadTopLevelBody &&
-    subsections.length > 0 &&
-    subsections[0]!.heading === null &&
-    subsections.every((sub) => evaluateSubsection(sub).verdict.kind === "none");
+  const pushLabeledSubsection = (
+    block: string,
+    rawLabeled: BlockLabel,
+    scopeOnly: boolean,
+    afterTopLevelNone = false,
+  ) => {
+    const bodyItem =
+      rawLabeled.body.length > 0 ? withFirstLineIndent(block, rawLabeled.body) : null;
+    if (rawLabeled.heading) {
+      subsections.push({
+        heading: rawLabeled.label,
+        scopeOnly,
+        afterTopLevelNone,
+        body: bodyItem !== null ? [bodyItem] : [],
+      });
+      if (!scopeOnly) part!.push(rawLabeled.label);
+      if (bodyItem !== null) part!.push(bodyItem);
+    } else {
+      subsections.push({
+        heading: rawLabeled.hasColon ? `${rawLabeled.label}:` : rawLabeled.label,
+        scopeOnly,
+        afterTopLevelNone,
+        body: bodyItem !== null ? [bodyItem] : [],
+      });
+      part!.push(block);
+    }
+    primaryBlockCount = rawBlocks!.length + 1;
+  };
+
+  // O(1) amortized check: evaluates each finished subsection at most once so
+  // hundreds of subheadings after a top-level `None.` stay linear time.
+  const topLevelSettledAsNone = (): boolean => {
+    if (!hadTopLevelBody || subsections.length === 0 || subsections[0]!.heading !== null) {
+      return false;
+    }
+    if (evaluatedTopLevelCount === 0) {
+      topLevelOnlyNone = evaluateSubsection(subsections[0]!).verdict.kind === "none";
+      evaluatedTopLevelCount = 1;
+    }
+    while (topLevelOnlyNone && evaluatedTopLevelCount < subsections.length) {
+      if (evaluateSubsection(subsections[evaluatedTopLevelCount]!).verdict.kind !== "none") {
+        topLevelOnlyNone = false;
+      }
+      evaluatedTopLevelCount++;
+    }
+    return topLevelOnlyNone;
+  };
 
   for (const block of blocks(body)) {
     if (part !== null && THEMATIC_BREAK.test(block)) {
@@ -974,6 +1037,10 @@ function scanBodyBlocker(body: string): {
       rawLabeled !== null &&
       (TRAILING_SECTION_LABELS.test(rawLabeled.label) ||
         TRAILING_SECTION_LABELS.test(cleanedLabel));
+    const isBoldOnlyTrailing =
+      rawLabeled !== null &&
+      (BOLD_TRAILING_SECTION_LABELS.test(rawLabeled.label) ||
+        BOLD_TRAILING_SECTION_LABELS.test(cleanedLabel));
     const isUnconditionalTrailing =
       rawLabeled !== null &&
       (UNCONDITIONAL_TRAILING_LABELS.test(rawLabeled.label) ||
@@ -995,69 +1062,88 @@ function scanBodyBlocker(body: string): {
           blockerHeadingLevel !== null &&
           rawLabeled.headingLevel !== undefined &&
           rawLabeled.headingLevel > blockerHeadingLevel;
-        const isSupportingSublabel =
-          (BLOCKER_SUBLABELS.test(rawLabeled.label) || BLOCKER_LABELS.test(rawLabeled.label)) &&
-          !(deeperHeading && /^[a-z0-9][.)]\s/i.test(rawLabeled.label));
+
+        // A heading at the same or shallower level as a continuation heading
+        // (e.g. `### Options` followed by `### Approve the $40 spend?`) ends
+        // the continuation; strictly deeper headings (`## Options` -> `### Caching`) stay inside it.
+        if (rawLabeled.headingLevel !== undefined) {
+          if (
+            continuationHeadingLevel !== null &&
+            rawLabeled.headingLevel <= continuationHeadingLevel
+          ) {
+            continuationHeadingLevel = null;
+          }
+          if (deeperHeading && inBoldContinuation) {
+            inBoldContinuation = false;
+          }
+        }
+
+        const isPeerBlockerLabel =
+          BLOCKER_LABELS.test(rawLabeled.label) || ON_MACHINE_LABEL.test(rawLabeled.label);
+        const isContinuationSublabel =
+          !isPeerBlockerLabel &&
+          BLOCKER_CONTINUATION_SUBLABELS.test(rawLabeled.label) &&
+          !(deeperHeading && /^[a-z0-9][.)]\s/i.test(rawLabeled.label)) &&
+          !(
+            rawLabeled.bold &&
+            blockerHeadingLevel !== null &&
+            /^\d+[.)]\s/i.test(rawLabeled.label)
+          );
 
         // Trailing labels stop the section once content exists (or unconditionally
-        // for bold non-blocker headings like `**Files changed:**`). A nested
-        // heading like `### Status` or `### Tests` right at the start of `## Blockers`
-        // (`part.length === 0 && subsections.length === 0`) is a subsection, not a trailer.
+        // for bold non-blocker headings like `**Files changed:**`). Nested headings
+        // like `### Status` stay subsections, while `### Evidence` / `### Test results` break.
         const isEmptyStart = part.length === 0 && subsections.length === 0;
         if (isUnconditionalTrailing) break;
         if (isTrailingLabel && !isEmptyStart) break;
+        if (isBoldOnlyTrailing && !deeperHeading && !isEmptyStart) break;
 
-        // Inside an already-started supporting continuation (`## Options` -> `### Caching`),
-        // deeper headings belong to that continuation and never reopen `none`.
-        if (deeperHeading && inContinuation) {
+        // Inside an active heading continuation (`## Options` -> `### Caching`),
+        // strictly deeper headings stay in the continuation and never reopen `none`.
+        if (
+          deeperHeading &&
+          continuationHeadingLevel !== null &&
+          rawLabeled.headingLevel! > continuationHeadingLevel
+        ) {
           rawBlocks!.push(block);
           continue;
         }
 
-        if (deeperHeading && !isSupportingSublabel) {
-          const afterTopLevelNone =
-            topLevelSettledAsNone() &&
-            !REOPENING_SUBHEADING.test(rawLabeled.label) &&
-            !rawLabeled.label.endsWith("?");
-          const scopeOnly = SCOPE_SUBHEADING.test(rawLabeled.label);
-          const sub: BlockerSubsection = {
-            heading: rawLabeled.label,
-            scopeOnly,
-            afterTopLevelNone,
-            body: rawLabeled.body.length > 0 ? [withFirstLineIndent(block, rawLabeled.body)] : [],
-          };
-          subsections.push(sub);
-          if (!scopeOnly) part.push(rawLabeled.label);
-          if (rawLabeled.body.length > 0) part.push(withFirstLineIndent(block, rawLabeled.body));
-          primaryBlockCount = rawBlocks!.length + 1;
+        // Peer machine-step and decision labels (`On M4:`, `Decision needed:`,
+        // `Question for you:`) always open a peer subsection instead of hiding
+        // behind a previous group's `None.` or continuation.
+        if (isPeerBlockerLabel) {
+          continuationHeadingLevel = null;
+          inBoldContinuation = false;
+          pushLabeledSubsection(block, rawLabeled, BLOCKER_LABELS.test(rawLabeled.label));
           rawBlocks!.push(block);
           continue;
         }
 
-        if (isSupportingSublabel) {
+        const isAfterTopLevelNone = () =>
+          topLevelSettledAsNone() &&
+          !REOPENING_SUBHEADING.test(rawLabeled.label) &&
+          !rawLabeled.label.endsWith("?");
+
+        if (deeperHeading && !isContinuationSublabel) {
+          pushLabeledSubsection(
+            block,
+            rawLabeled,
+            SCOPE_SUBHEADING.test(rawLabeled.label),
+            isAfterTopLevelNone(),
+          );
+          rawBlocks!.push(block);
+          continue;
+        }
+
+        if (isContinuationSublabel) {
           if (isEmptyStart) {
-            if (rawLabeled.heading) {
-              const sub: BlockerSubsection = {
-                heading: rawLabeled.label,
-                scopeOnly: true,
-                body:
-                  rawLabeled.body.length > 0 ? [withFirstLineIndent(block, rawLabeled.body)] : [],
-              };
-              subsections.push(sub);
-              if (rawLabeled.body.length > 0) {
-                part.push(withFirstLineIndent(block, rawLabeled.body));
-              }
-            } else {
-              subsections.push({
-                heading: rawLabeled.hasColon ? `${rawLabeled.label}:` : rawLabeled.label,
-                scopeOnly: false,
-                body: rawLabeled.body.length > 0 ? [rawLabeled.body] : [],
-              });
-              part.push(block);
-            }
-            primaryBlockCount = rawBlocks!.length + 1;
+            pushLabeledSubsection(block, rawLabeled, rawLabeled.heading === true);
+          } else if (rawLabeled.headingLevel !== undefined) {
+            continuationHeadingLevel = rawLabeled.headingLevel;
+            inBoldContinuation = false;
           } else {
-            inContinuation = true;
+            inBoldContinuation = true;
           }
           rawBlocks!.push(block);
           continue;
@@ -1071,36 +1157,20 @@ function scanBodyBlocker(body: string): {
           rawLabeled.bold === true && !rawLabeled.hasColon && /[.?!]$/.test(rawLabeled.label);
 
         if (isBoldInsideHeaded) {
-          if (inContinuation) {
+          if (isInContinuation()) {
             rawBlocks!.push(block);
             continue;
           }
-          const afterTopLevelNone =
-            topLevelSettledAsNone() &&
-            !REOPENING_SUBHEADING.test(rawLabeled.label) &&
-            !rawLabeled.label.endsWith("?");
           if (rawLabeled.hasColon) {
-            const sub: BlockerSubsection = {
-              heading: `${rawLabeled.label}:`,
-              scopeOnly: SCOPE_SUBHEADING.test(rawLabeled.label),
-              afterTopLevelNone,
-              body: rawLabeled.body.length > 0 ? [withFirstLineIndent(block, rawLabeled.body)] : [],
-            };
-            subsections.push(sub);
-            part.push(block);
-            primaryBlockCount = rawBlocks!.length + 1;
+            pushLabeledSubsection(
+              block,
+              rawLabeled,
+              SCOPE_SUBHEADING.test(rawLabeled.label),
+              isAfterTopLevelNone(),
+            );
           } else if (!rawLabeled.inlineProseAfterBold && rawLabeled.body.length === 0) {
-            // Standalone bold heading line inside `## Blockers` (`**Approve the cert**`).
-            subsections.push({
-              heading: rawLabeled.label,
-              scopeOnly: false,
-              afterTopLevelNone,
-              body: [],
-            });
-            part.push(block);
-            primaryBlockCount = rawBlocks!.length + 1;
+            pushLabeledSubsection(block, rawLabeled, false, isAfterTopLevelNone());
           } else {
-            // Inline bold prose inside `## Blockers` (`**M5 keychain** needs unlocking.`).
             if (subsections.length === 0) hadTopLevelBody = true;
             pushPrimaryBody(block, rawBlocks!.length + 1);
           }
@@ -1109,7 +1179,7 @@ function scanBodyBlocker(body: string): {
         }
 
         if (isBoldSentenceContinuation) {
-          inContinuation = true;
+          inBoldContinuation = true;
           rawBlocks!.push(block);
           continue;
         }
@@ -1121,15 +1191,19 @@ function scanBodyBlocker(body: string): {
         subsections = [];
         rawBlocks = [block];
         primaryBlockCount = 1;
+        continuationHeadingLevel = null;
+        inBoldContinuation = false;
         blockerHeadingLevel = rawLabeled.headingLevel ?? null;
         hadTopLevelBody = false;
+        topLevelOnlyNone = false;
+        evaluatedTopLevelCount = 0;
         if (rawLabeled.body) {
           hadTopLevelBody = true;
           pushPrimaryBody(withFirstLineIndent(block, rawLabeled.body), 1);
         }
       }
     } else if (part !== null) {
-      if (!inContinuation) {
+      if (!isInContinuation()) {
         if (subsections.length === 0) hadTopLevelBody = true;
         pushPrimaryBody(block, rawBlocks!.length + 1);
       }
@@ -1324,7 +1398,7 @@ const TRAILING_SENTENCE_BREAK = /^\s*[.!]+(?:\s+|$)/;
 const TRAILING_MACHINE_STEP = /\bOn\s+[A-Z0-9][\w-]*\s*[:,]/;
 /** Human-action or question cues in trailing prose of a flattened blocker. */
 const TRAILING_HUMAN_ACTION_CUE =
-  /\?|\b(?:you|your|you['’]re|yours|anton|user|owner|human|approve|approval|approved|decide|decision|confirm|confirmation|choose|pick|select|reply|sign[ -]?in|log[ -]?in|unlock|connect|password|secret|token|credential|permission|billing|payment|checkout|please|action needed|action required|needs? your|waiting on (?:you|the user|the owner|a human))\b/i;
+  /\?|\b(?:you|your|you['’]re|yours|yourself|anton|user|owner|human|approve|approval|approved|decide|decision|confirm|confirmation|choose|pick|select|reply|sign[ -]?in|log[ -]?in|unlock|connect|password|secret|token|credential|permission|billing|payment|checkout|please|action needed|action required|needs? your|waiting on (?:you|the user|the owner|a human))\b/i;
 
 /**
  * Whether an already-extracted `reportedBlocker` string states that no human

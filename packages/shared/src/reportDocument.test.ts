@@ -899,6 +899,70 @@ describe("reportBlockerMarkdown", () => {
       "**Blockers:** Approve [the plan][1]: it expires tomorrow.\n\n[1]: https://persi.dev/plan",
     );
   });
+
+  it("keeps peer On-machine and Decision labels open after None, exits Options at peer headings, and distinguishes pure waits from steps", () => {
+    for (const peerAfterNone of [
+      "## Blockers\n\n**On m5:** none.\n\n**On m4:** approve the $40 spend.",
+      "**Blockers:**\n\n**On m5:** none.\n\n**On m4:** approve the $40 spend.",
+      "## Blockers\n\n### On M5\n\nNone.\n\n### On M4\n\nUnlock the keychain.",
+      "## Blockers\n\n### CI\n\nNone.\n\n### Decision needed\n\nApprove the $40 spend.",
+      "## Blockers\n\n### CI\n\nNone.\n\n### Question for you\n\nApprove the $40 spend?",
+      "## Blockers\n\n**CI:** none.\n\n**Decision needed:** approve the $40 spend.",
+      "**Blockers:** None.\n\n**Decision needed:** Approve the $40 spend?",
+      "## Blockers\n\n### CI\n\nNone.\n\n### Status\n\nI need your approval to spend $40.",
+    ]) {
+      expect(reportBlockerVerdict(peerAfterNone)?.kind, peerAfterNone).toBe("open");
+      expect(reportBlockerMarkdown(peerAfterNone), peerAfterNone).toBe(peerAfterNone);
+    }
+
+    const afterOptions =
+      "## Blockers\n\n### CI\n\nNone.\n\n### Options\n\n- A\n\n### Approve the $40 spend?\n\nIt is urgent.";
+    expect(reportBlockerVerdict(afterOptions)).toEqual({
+      kind: "open",
+      text: "Approve the $40 spend? It is urgent.",
+    });
+    expect(reportBlockerMarkdown(afterOptions)).toBe(afterOptions);
+
+    const certOptsUnlock =
+      "## Blockers\n\n### Approve cert\n\n### Options\n\n- A\n\n### Unlock keychain";
+    expect(reportBlockerVerdict(certOptsUnlock)).toEqual({
+      kind: "open",
+      text: "Approve cert Unlock keychain",
+    });
+
+    const boldNumbered =
+      "## Blockers\n\n**1. Unlock keychain**\n\nOn M5.\n\n**2. Approve spend**\n\n$40.";
+    expect(reportBlockerVerdict(boldNumbered)).toEqual({
+      kind: "open",
+      text: "Unlock keychain On M5. Approve spend $40.",
+    });
+
+    for (const answeredNone of [
+      "## Blockers\n\n### Anything needed from you?\n\nNone.",
+      "## Blockers\n\nNone.\n\n### Details\n\nPlease note the parser moved.",
+    ]) {
+      expect(reportBlockerVerdict(answeredNone), answeredNone).toEqual({ kind: "none" });
+      expect(reportBlockerMarkdown(answeredNone), answeredNone).toBeNull();
+    }
+
+    for (const ordinaryWait of [
+      "**Blockers:** Waiting for CI on PR #2098 and the Round 3 review; I will merge PR #2098 once both clear.",
+      "**Blockers:** Waiting for CI (server 3, web 2).",
+      "**Blockers:** Waiting for CI, which takes 10 minutes.",
+      "**Blockers:** Waiting for the reviewer and the Windows build.",
+    ]) {
+      expect(reportBlockerMarkdown(ordinaryWait), ordinaryWait).toBeNull();
+    }
+
+    for (const actionAfterWait of [
+      "**Blockers:** Waiting for CI, then deploy to production.",
+      "**Blockers:** Waiting for CI; review the spec.",
+      "**Blockers:** Waiting for CI and merge PR #12 yourself.",
+      "**Blockers:** Waiting for CI (please unlock M5).",
+    ]) {
+      expect(reportBlockerMarkdown(actionAfterWait), actionAfterWait).toBe(actionAfterWait);
+    }
+  });
 });
 
 describe("markdownDocument", () => {
