@@ -74,12 +74,13 @@ test("credits the bug a rule sees, names the change that brought it, and leaves 
   const row = full.rows.find((item) => item.unit === fixed);
   assert.equal(row.candidates[0].hits[0].introduced.commit, introduced);
 
+  const [finding] = full.rows.find((item) => item.unit === introduced).raised;
   const verdicts = NodePath.join(dir, "verdicts.json");
   NodeFS.writeFileSync(
     verdicts,
     JSON.stringify({
       cases: { [`${fixed}#1`]: "no-debugger", [`${unrelated}#1`]: "no-debugger" },
-      real: { [`${introduced}|no-debugger|a.ts|2`]: true },
+      real: { [`${introduced}|no-debugger|a.ts|2|${finding.message}`]: true },
     }),
   );
   const judged = replay(NodePath.join(dir, "judged.json"), "--verdicts", verdicts).printed;

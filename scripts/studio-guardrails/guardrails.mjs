@@ -19,15 +19,17 @@ const NOT_PRODUCT = [
 const HOST = ["**/apps/server/src/**", "**/apps/desktop/src/**", "**/packages/*/src/**"];
 const PRODUCT = [...HOST, "**/apps/web/src/**", "**/infra/*/src/**"];
 const product = (name, files) => ({ name, files, exclude: NOT_PRODUCT });
+// False on more than 1% of the changes that were not used to write it, so it only warns.
+const advisory = (name, files) => ({ ...product(name, files), advisory: true });
 
 export const LINT_RULES = [
-  product("studio/no-posix-only-path-test", PRODUCT),
+  advisory("studio/no-posix-only-path-test", PRODUCT),
   product("studio/redact-url-login", PRODUCT),
-  product("studio/open-untrusted-file-safely", HOST),
+  advisory("studio/open-untrusted-file-safely", HOST),
   product("studio/guard-refuses-unknown", PRODUCT),
   product("studio/require-settled-machine-lists", ["**/apps/web/src/**"]),
   product("studio/no-bare-windows-system-tool", HOST),
-  product("studio/mask-account-in-ui", ["**/apps/web/src/**"]),
+  advisory("studio/mask-account-in-ui", ["**/apps/web/src/**"]),
 ];
 
 /** Cross-file checks: `{ name, source, reads: RegExp, run(tree) => { file, line, message }[] }`.

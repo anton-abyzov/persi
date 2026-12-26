@@ -213,11 +213,17 @@ const main = async () => {
   const verdicts = values.verdicts
     ? JSON.parse(NodeFS.readFileSync(values.verdicts, "utf8"))
     : { cases: {}, real: {} };
-  const key = (unit, item) => [unit.slice(0, 12), item.rule, item.file, item.line].join("|");
+  const key = (unit, item) =>
+    [unit.slice(0, 12), item.rule, item.file, item.line, item.message].join("|");
   const prevented = [];
   let candidates = 0;
   for (const row of rows) {
+    // Saved rows keep what was found; whether it blocks is up to the registry of this run.
+    for (const item of row.raised) item.blocks = blocks(REGISTRY, item);
     for (const item of row.candidates) {
+      for (const hit of item.hits) {
+        hit.introduced.blocked = Boolean(hit.introduced.commit) && blocks(REGISTRY, hit);
+      }
       item.case = `${row.unit.slice(0, 12)}#${item.n}`;
       const ready = item.hits.filter((hit) => hit.introduced.blocked);
       if (ready.length > 0) candidates++;
