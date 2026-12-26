@@ -175,12 +175,13 @@ practice. Appearance changes in practice last until the walkthrough closes.
 
 ### Which model does what
 
-Persi Jarvis has three jobs, and each one is set on its own. The top of
-**Settings > Persi Jarvis** shows them under **Who does what**.
+Persi Jarvis has three jobs, and each one is set on its own. **Settings >
+Persi Jarvis** names the model that plans under **Model and speed**, and who
+hears you under **Speak replies**.
 
 | Job                | What it does                             | Default or recommended                                                                                  | Who pays                                                                                                    |
 | ------------------ | ---------------------------------------- | ------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| **Plans and acts** | Looks at your screen and picks each step | **GPT-6.1 Terra** is recommended for planning                                                           | Your ChatGPT plan, through your signed-in Codex, or your OpenAI API key                                     |
+| **Plans and acts** | Looks at your screen and picks each step | **GPT-6.2 Sol** on your ChatGPT plan, **GPT-6.1 Terra** on an OpenAI API key                            | Your ChatGPT plan, through your signed-in Codex, or your OpenAI API key                                     |
 | **Hears you**      | Turns your speech into text              | **Apple speech on this Mac** is the default. **OpenAI transcription (GPT-Live Transcribe)** is optional | Apple speech is free and stays on this Mac. OpenAI transcription costs $0.017 a minute on an OpenAI API key |
 | **Speaks**         | Reads short replies aloud                | Off by default. When on, it uses your Mac voice                                                         | Free, on this Mac                                                                                           |
 
@@ -188,6 +189,14 @@ The recommended model is for planning, because that job must see your
 screen and act. Voice models listen and talk, but they cannot see your
 screen or act, so they cannot plan. A **Recommended for planning** mark is
 about the first job only.
+
+With Persi Jarvis on, **Settings > Persi Jarvis** shows the switch, **Start**,
+**Model and speed**, **Speak replies** and **Shortcut**. Everything else is under
+**Advanced**, which starts closed: what it sees, where the model runs, speech to
+text, the action risk check, the spend cap and display choices. If something is
+missing, **Finish setup** opens the setup window at that step. Your agreement and
+required permissions stay in sight until they are settled. If your ChatGPT plan
+cannot run now, the **Start** row says why and what to do next.
 
 The action risk check is a separate role. It rates each planned step for risk
 before it runs and never picks a step. You choose it in setup and in
@@ -231,7 +240,7 @@ Otherwise it asks for a model or for access first. Nothing opens Settings.
      planning only: the **OpenAI Decisions** action risk check needs its own OpenAI
      key, or choose **Jev**. Voice is set up separately.
      Once the plan is ready, pick its model and speed. The models your plan
-     offers with pictures are listed, **GPT-6.1 Terra** first and marked
+     offers with pictures are listed, **GPT-6.2 Sol** first and marked
      recommended for planning; one that was not tested says so. Another model
      of the plan keeps your agreement to who receives your screen. **Standard** uses your plan
      at its normal rate, and each step also readies the next one, about one
@@ -243,7 +252,10 @@ Otherwise it asks for a model or for access first. Nothing opens Settings.
      model without Ultrafast runs at Faster, and one without a faster tier
      runs at Standard. One line under the speeds says which speed the steps
      run at and how fast that uses your plan, such as about 2.5 times as fast
-     as Standard for Faster on GPT-6.1 Terra. No
+     as Standard for Faster on GPT-6.1 Terra. OpenAI also limits how many steps
+     a minute each model takes on a plan. In tests in December 2026, GPT-6.1 Terra was refused
+     after about 5 quick steps and GPT-6.2 Sol after about 20, so Sol is recommended
+     for the plan. No
      speed ever buys credits: a step is refused once the plan allowance is
      used up. Both are saved with **Continue**. When you choose the plan for
      the first time and never saved a speed, **Faster** starts selected on a
@@ -354,16 +366,17 @@ Otherwise it asks for a model or for access first. Nothing opens Settings.
    Speech Recognition enabled. You can switch back to **On this Mac** at any time.
 
    **GPT-Live voice** appears only in builds that offer it, and Persi never
-   picks it for you. OpenAI GPT-Live listens to you, and with **Speak replies**
-   on it also speaks Persi's answers. Persi still plans and acts, and
-   confirmations stay clicks. It costs
+   picks it for you. With **Speak replies** on, OpenAI GPT-Live listens to you
+   and speaks Persi's answers. With it off, Persi hears you with speech
+   recognition on this Mac and opens no paid GPT-Live session. Persi still
+   plans and acts, and confirmations stay clicks. It costs
    $0.05 a minute while the session is open, silence included, billed to your
    OpenAI API key, not your ChatGPT plan. OpenAI bills at least 15 seconds of
    every session. It counts toward the spend cap per session. Microphone audio
    streams to OpenAI for the whole open session, and Persi's replies, which
    describe the screen, go to OpenAI as text to be spoken, so you agree again
    when you choose it or change the paying key. Choose **GPT-Live 1.2**
-   (Recommended) or **GPT-Live 1.1** in Settings > Persi Jarvis. Changing only
+   (Recommended) or **GPT-Live 1.1** in Settings > Persi Jarvis > Advanced. Changing only
    the model keeps your agreement. Listening pauses while it speaks. GPT-Live
    speaks only after Persi has a reply, and it may put the reply in its own
    words. A sentence of its own that is not part of the reply is not played.
@@ -520,7 +533,7 @@ With a session running, switch to an app other than Persi. Try one request at a 
 - **“Put Safari and Notes side by side”** places Safari on the left and Notes on the right. Open one resizable window in each app on the same display and bring one to the front first.
 - **“Find the Search button”** points to a uniquely named visible control. It does not press the button. A descriptive search may use your model.
 
-Persi Jarvis finds an app or a folder by its name on this Mac, with no model, and never opens Spotlight to look for it. If two apps or folders fit, it asks once, such as “I found Visual Studio Code and Visual Studio Code - Insiders. Which one?”. Answer “the second one” or say the name. If nothing fits, it says so and names any close ones. “The browser” or “my code editor” opens the one in front or the one running, and asks if several fit. If an app is missing but has a website, such as Slack, it opens the site and says so. Apart from a file of the project in front, it opens folders only, and never opens a folder in a terminal. Project and folder names stay on this Mac. When the model asks to open an app that is not here, it is told the closest app names on this Mac.
+Persi Jarvis finds an app or a folder by its name on this Mac, with no model, and never opens Spotlight to look for it. If two apps or folders fit, it asks once, such as “I found Visual Studio Code and Visual Studio Code - Insiders. Which one?”. Answer “the second one” or say the name. If only close names fit, it says so and names them. If no name is even close, your model looks for it in the window in front, such as a tab or a file, but never in a terminal. “The browser” or “my code editor” opens the one in front or the one running, and asks if several fit. If an app is missing but has a website, such as Slack, it opens the site and says so. Apart from a file of the project in front, it opens folders only, and never opens a folder in a terminal. Project and folder names stay on this Mac. When the model asks to open an app that is not here, it is told the closest app names on this Mac.
 
 Persi Jarvis matches these direct requests on this Mac. You can also name the app in front, as in “Maximize VS Code”. To resize another app, it opens that app first. Persi Jarvis never clicks a window's buttons or double clicks a title bar to do this. It reads the size back before it reports done, and a window that cannot change size gets a plain answer. A split checks both windows before moving either, then checks both sizes. If you interrupt a move or an app needs more space, the layout may be partly changed. Check the windows before asking again. Persi Jarvis never acts in Persi itself.
 With Persi in front, **“Make this window bigger”** looks for a window you recently used.
@@ -607,14 +620,12 @@ The quickest way there: right-click the Persi Jarvis button in the sidebar (or
 focus it and press **Shift+F10**). Its menu shows the model and the action risk
 check now in use, with **Change model…**, **Change action risk check…** and **All
 Persi Jarvis settings**. Each opens Settings at that row; closing Settings
-brings you back. At the top of the section, **Who does what** shows what is
-chosen now for each job: **Plans and acts**, **Hears you**, **Speaks** and
-**Action risk check**. The first and the last have **Change**; the other two are
-set in the rows below. On your ChatGPT plan the model line includes the speed that
-really runs. Changing the check asks you to agree again before the next
+brings you back. **Model and speed** shows the model chosen now, with
+**Change**. On your ChatGPT plan that line includes the speed that
+really runs. The action risk check is under **Advanced**. Changing the check asks you to agree again before the next
 start, and so does changing the model, except to another model of your ChatGPT plan.
 
-1. Turn on **Use Persi Jarvis**.
+1. Turn on **Use Persi Jarvis** and open **Advanced**.
 2. Choose **Where the model runs**. The model sees the screen and decides each step:
    - **OpenAI key**: your own OpenAI API key. OpenAI bills your API account.
    - **Claude** uses your Anthropic API key. Enter it and select **List Claude
@@ -745,7 +756,7 @@ model's name. **Settings…** in the same menu opens the Persi Jarvis settings.
 
 The bar, the bubble, the text window and the practice check show your own
 words while you speak and while Persi Jarvis works on them. To see only Persi Jarvis's replies, open
-**More options** in **Settings → Persi Jarvis** and turn off **Show what Persi
+**Advanced** in **Settings → Persi Jarvis** and turn off **Show what Persi
 Jarvis heard**. It works with every speech choice. The change applies at once,
 including during a session, and does not end the session.
 
@@ -755,8 +766,8 @@ Jarvis sends to the model and what it records stay the same.
 ### Show Persi Jarvis in screen recordings
 
 The pill, labels, highlights and your request text are hidden from screen
-recordings and screen sharing by default. To record a demo, open **More
-options** in **Settings → Persi Jarvis** and turn on **Show Persi
+recordings and screen sharing by default. To record a demo, open
+**Advanced** in **Settings → Persi Jarvis** and turn on **Show Persi
 Jarvis in screen recordings**. When it is on, screen recorders, screenshots
 and the people you share your screen with see the pill, labels and your
 request text. The change applies at once, including during a session, and
@@ -770,7 +781,7 @@ off.
 
 Persi Jarvis can also show its replies and your request in a separate window,
 away from the microphone and the pill. It is off by default. Turn on **Text
-window** under **More options** in **Settings → Persi Jarvis**, or
+window** under **Advanced** in **Settings → Persi Jarvis**, or
 right-click the Persi mark and choose **Show text window**. The window shows
 while a session runs.
 
@@ -809,11 +820,13 @@ points with a label, highlights an area, circles or draws an arrow. It does
 not click. Say "repeat", "back" or "stop".
 
 A short pause does not cut a request in two. If your words stop mid-phrase,
-such as "what is" or "type hello into the", or the next words start with
-"and", "then" or "with", and you go on within 2 seconds, Persi Jarvis waits up
-to 2.5 seconds and treats both as one request. Words that take something
+such as "what is" or "type hello into the", and you go on within 2 seconds,
+Persi Jarvis waits up to 2.5 seconds and treats both as one request. Words that
+start with "and", "then" or "with" also join after a longer pause, as long as
+Persi Jarvis has not run a step, answered or pointed yet. Words that take something
 back, such as "don't" or "leave it", are always a request of their own, and
-so is anything you say after a step has run.
+so is anything else you ask for after a step has run. A word such as "okay"
+leaves the running request alone.
 
 One stretch of speech lasts at most 20 seconds. If you keep talking past that,
 Persi Jarvis keeps listening and joins what you say next to it. Cut off on its
@@ -873,7 +886,7 @@ initials. Persi Jarvis never clicks, drags, types or draws on them. It says
 ### Share one app or the whole screen
 
 Choose what to share in setup under **What leaves this Mac**, or on
-**Settings > Persi Jarvis** under **What Persi Jarvis sees**. The pill shows
+**Settings > Persi Jarvis** under **Advanced**, **What Persi Jarvis sees**. The pill shows
 your choice. Your agreement names what you share, so any change (one app to
 the whole screen, the whole screen to one app, or one app to another) asks you
 to agree again before the next start, whether you start from setup, Settings,
@@ -1029,7 +1042,7 @@ The pill names the step, its target, the app and the exact text to type. For
 a click it names the button and the count, such as "Right-click twice"; for a
 key it names the field that has focus. Each key typed into a password or card
 field asks, and pasting into one is refused. It
-cancels after 8 seconds or when you press Esc, and a click after the countdown
+cancels after 30 seconds or when you press Esc, and a click after the countdown
 does not count. One approval covers one step on one target.
 
 Persi Jarvis never types or presses keys in a terminal, never types a
@@ -1048,9 +1061,11 @@ it planned. A click on an icon or label is judged as a click on the control
 around it, and a step whose click could reach a control nobody judged is
 refused. When the helper refuses a step for safety, or the screen changes
 between the parts of one step, the request ends. A step whose result is
-unclear is reported as unknown and never retried, and Persi Jarvis takes no
-further step for that request: check the screen and ask again. It says a task
-is done only when every step of the request was followed by a change on the
+unclear is never retried. After a harmless step you did not have to approve, such as a
+press or a scroll, whose confirmation came late, Persi Jarvis may look at the
+screen again and go on, once for each request. After typing, Return or an
+approved step it stops there: it reports the result as unknown, so check the
+screen and ask again. It says a task is done only when every step of the request was followed by a change on the
 screen, and an opened app only when that app is in front. After a refused,
 failed or retried step it only says it could not confirm that it worked.
 Text that could not finish typing in the time left is refused before any
@@ -1115,7 +1130,8 @@ the development copy selected by Finder. Its permissions are separate from
 the installed app. If macOS asks you to reopen the app, quit Persi and
 open it again. Persi asks only for what it uses and never grants a
 permission for you. **Settings → Persi Jarvis** shows the same
-states under **Permissions**.
+states under **Permissions**, which moves into **Advanced** once the required
+ones are allowed.
 
 ### Limits
 
@@ -1281,8 +1297,8 @@ drag to the Recycle Bin asks as a drag to the Trash does.
 ### Share one app on a PC
 
 Choose **Whole screen** or one running app under **What leaves this PC**
-in setup, or under **What Persi Jarvis sees** in **Settings > Persi
-Jarvis**. With **Only one app**, the model sees only that app's windows,
+in setup, or under **Advanced**, **What Persi Jarvis sees** in **Settings >
+Persi Jarvis**. With **Only one app**, the model sees only that app's windows,
 on black, and gets controls only from that app.
 
 The rules are the ones in [Share one app or the whole

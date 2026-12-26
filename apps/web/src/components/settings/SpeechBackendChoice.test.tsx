@@ -447,7 +447,7 @@ describe("SpeechBackendChoice", () => {
     expect(group().props["data-value"]).toBe("apple");
     expect(text()).toContain("GPT-Live voice");
     expect(text()).toContain(
-      "OpenAI GPT-Live listens to you. With Speak replies on, it also speaks Persi's answers. Persi still plans and acts.",
+      "With Speak replies on, OpenAI GPT-Live listens to you and speaks Persi's answers. Persi still plans and acts.",
     );
     expect(text()).toContain(LIVE_PRICE_LINE);
     expect(groupNamed("GPT-Live model")).toBeUndefined();
@@ -461,9 +461,11 @@ describe("SpeechBackendChoice", () => {
     expect(text()).toContain("OpenAI bills at least 15 seconds of every session.");
     expect(text()).toContain(LIVE_FALLBACK_LINE);
     expect(text()).not.toContain(FALLBACK_LINE);
-    // Speak replies is off by default: GPT-Live then only listens. The row says so and offers it,
-    // and nothing turns it on but that click.
-    expect(text()).toContain("Speak replies is off, so GPT-Live only listens.");
+    // Speak replies is off by default: this Mac then hears and GPT-Live opens no session. The row
+    // says so and offers it, and nothing turns it on but that click.
+    expect(text()).toContain(
+      "Speak replies is off, so Persi hears you with speech recognition on this Mac and opens no paid GPT-Live session. Replies show as text.",
+    );
     expect(save).toHaveBeenCalledTimes(1);
     await click("Turn on Speak replies");
     expect(save).toHaveBeenLastCalledWith({ speak: true });
@@ -472,6 +474,17 @@ describe("SpeechBackendChoice", () => {
     expect(text()).not.toContain("Speak replies is off");
     // No speed claim: the measurement does not back one.
     expect(text()).not.toMatch(/fast|speed|experimental|beta/i);
+  });
+
+  it("names the paying key only for when Speak replies is on, while GPT-Live is not used", async () => {
+    const saved = { hasKey: true, speechBackend: "openai-live" } as const;
+    const save = await render(saved, true, true);
+    const source = "Uses the OpenAI API key saved for the model.";
+    expect(text()).toContain(`With Speak replies on: ${source}`);
+    await click("Turn on Speak replies");
+    expect(save).toHaveBeenCalledExactlyOnceWith({ speak: true });
+    expect(text()).toContain(source);
+    expect(text()).not.toContain("With Speak replies on: ");
   });
 
   describe("ChatGPT voice", () => {

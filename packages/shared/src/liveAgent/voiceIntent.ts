@@ -16,7 +16,12 @@
  * - replace: the final differs; drop the plan and run the final text.
  * - run: a final with no plan.
  * - stop: a stop word as the whole final or as the first word of a partial. It is emitted once,
- *   at once, and latches: nothing more from that utterance runs.
+ *   at once, and latches: no plan starts from the rest of that utterance.
+ * - afterStop: the final of a stopped utterance goes on past the stop words and may ask for
+ *   something ("stop the music"). The caller knows whether the stop ended a task, so it decides
+ *   with `requestAfterStop`, and says so when the words start nothing.
+ * - missed: an utterance with words was open when Persi started speaking and was cut off there. It
+ *   comes with the utterance's final, which the helper sends empty, and never runs.
  *
  * Every utterance at or below the retired high-water mark is closed, so a replayed, repeated or
  * late final never runs. Speech heard while muted, while Persi speaks or within the tail after it
@@ -27,7 +32,7 @@
  * most once, so words that change without a new revision never revive an old plan's id. A final
  * older than the last partial closes the utterance without running it.
  */
-import { matchInstant, namedControl, withoutFillers } from "./instantCommands.ts";
+import { matchInstant, namedControl, onlyLaunches, withoutFillers } from "./instantCommands.ts";
 import { mayBeFileRequest, parseFileRequest } from "./openFiles.ts";
 import { parseOpenRequest } from "./openRequests.ts";
 import { parseRunTests } from "./runTests.ts";
@@ -37,8 +42,9 @@ export const VOICE_MIN_WORDS = 3;
 export const VOICE_SPEAKING_TAIL_MS = 600;
 export const VOICE_MAX_PLANS = 2;
 /**
- * New speech that starts this soon after a request's final may finish that request's sentence:
- * the recognizer ends an utterance after half a second of silence, often mid-thought.
+ * New speech that starts this soon after a request's final may finish that request's sentence
+ * when it stopped mid-phrase: the recognizer ends an utterance after half a second of silence,
+ * often mid-thought. Speech that opens by carrying on ("and ...") needs no limit.
  */
 export const VOICE_CONTINUE_MS = 2_000;
 export const VOICE_STOP_PHRASES: readonly string[] = [
@@ -49,6 +55,8 @@ export const VOICE_STOP_PHRASES: readonly string[] = [
   "never mind",
   "nevermind",
   "hold on",
+  "actually no",
+  "actually wait",
   // The local model sometimes writes a spoken "Stop" in Cyrillic.
   "стоп",
 ];
@@ -83,7 +91,9 @@ export type VoiceAction =
       readonly revision: number;
       readonly text: string;
     }
-  | { readonly type: "stop"; readonly utterance: number };
+  | { readonly type: "stop"; readonly utterance: number }
+  | { readonly type: "afterStop"; readonly utterance: number; readonly text: string }
+  | { readonly type: "missed"; readonly utterance: number; readonly text: string };
 
 export interface VoiceIntentOptions {
   readonly stableMs?: number;
@@ -135,11 +145,7 @@ const CARRIES_ON =
 export function continuesRequest(text: string): boolean {
   const words = normalizeUtterance(text);
   return (
-    words !== "" &&
-    !STARTS_OVER.test(words) &&
-    !declines(text) &&
-    stopPhrase(text) === null &&
-    lessonCommand(text) === null
+    words !== "" && !takesBack(text) && stopPhrase(text) === null && lessonCommand(text) === null
   );
 }
 
@@ -150,6 +156,76 @@ export function continuesRequest(text: string): boolean {
  */
 export function finishesSentence(before: string, text: string): boolean {
   return continuesRequest(text) && (endsOpen(before) || CARRIES_ON.test(spoken(text)));
+}
+
+/** Words about a step that was not wanted: "leave that alone", "that's the wrong one", "undo that". */
+const REGRET = [
+  String.raw`\bleave (?:it|that|this|them|those|these|everything)(?: (?:alone|be|as (?:it|that) is))\b`,
+  String.raw`\b(?:that|this|it|that one|this one)(?:'s| is| was|s) (?:just )?(?:the |a |all )?(?:wrong|incorrect|mistake)\b`,
+  String.raw`\b(?:the )?wrong (?:one|button|window|tab|app|page|place|thing|link|field|file|spot|key)\b`,
+  String.raw`^(?:oh |oops |ah )?wrong\b`,
+  String.raw`^(?:oh |oops |ah )?(?:undo (?:that|it|this)|take (?:that|it) back|hang on)\b`,
+  String.raw`\b(?:i|you|we) (?:didn't|didnt|did not|shouldn't|should not|wouldn't) (?:\S+ )?(?:mean|want|ask|say|press|click|touch|do|have)\b`,
+  // Only as the remark itself: "pick one that isn't expensive" is a detail.
+  String.raw`^(?:(?:and|but|or|oh|well) )?(?:that|this|it)(?: one)? (?:isn't|isnt|wasn't|wasnt)\b`,
+  String.raw`\bchanged my mind\b`,
+].join("|");
+const REGRETS = new RegExp(REGRET);
+/**
+ * Such words as the content of a message: "say it wasn't ready", "tell her I didn't have time".
+ * They follow the verb of saying directly, so a refusal later in the sentence is still heard.
+ */
+const REPORTED = new RegExp(
+  String.raw`\b(?:(?:tell|ask|remind|email|message|text)(?: (?!(?:it|this|that|why|if)\b)\S+){1,2}?|let \S+ know|say(?:ing)?(?: sorry)?|ask|mention|explain|write|reply)(?: (?:that|why|if|whether|because))? (?:${REGRET})`,
+  "g",
+);
+
+/** Words that take back or correct what runs: "don't send that", "actually, the blue one". */
+export function takesBack(text: string): boolean {
+  const words = normalizeUtterance(text);
+  if (declines(text) || STARTS_OVER.test(words)) return true;
+  const said = spoken(text);
+  // Only a carried-on detail ("and say it wasn't ready") brings content for the running request.
+  return REGRETS.test(CARRIES_ON.test(said) ? said.replace(REPORTED, " ") : said);
+}
+
+/** Sounds, greetings and thanks: words that ask for nothing while a request runs. */
+const FILLER_ONLY =
+  /^(?:(?:um+|uh+|erm?|hmm*|mm+|mhm|ah|oh|ok|okay|yeah|yes|yep|sure|right|cool|great|good|nice|perfect|thanks|thank you|please|hello|hi|hey|persi|jarvis)(?: |$))+$/;
+
+/** The words as said, for telling a repeat: signs and inner punctuation still count. */
+const saidAs = (text: string): string =>
+  withoutFillers(text)
+    .text.toLowerCase()
+    .replace(/[.,!?;:\u2026]+(?=\s|$)/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+
+/** A view is enough for the grammar: only whether it matches is read, never the lines. */
+const ANY_VIEW = {
+  pointer: { x: 0, y: 0 },
+  frame: { width: 1, height: 1 },
+  nowMs: 0,
+  lastScroll: { dy: 1, atMs: 0 },
+} as const;
+
+/**
+ * What new final words are to the request `before` that still runs. A refusal or a correction is
+ * always `new`, and so is a repeated scroll or key press: "scroll down" twice means two scrolls.
+ */
+export function relatesTo(before: string, text: string): "repeat" | "filler" | "detail" | "new" {
+  if (takesBack(text) || stopPhrase(text) !== null || lessonCommand(text) !== null) return "new";
+  if (FILLER_ONLY.test(normalizeUtterance(text))) return "filler";
+  if (saidAs(text) !== "" && saidAs(before) === saidAs(text))
+    return matchInstant(text, ANY_VIEW) !== null && !onlyLaunches(text) ? "new" : "repeat";
+  return finishesSentence(before, text) ? "detail" : "new";
+}
+
+/** Whether the words an utterance was cut off with are mostly the reply's own words. */
+export function echoesReply(text: string, reply: string): boolean {
+  const heard = normalizeUtterance(text).split(" ").filter(Boolean);
+  const said = new Set(normalizeUtterance(reply).split(" "));
+  return heard.length > 0 && heard.filter((word) => said.has(word)).length / heard.length >= 0.7;
 }
 
 const ASKS =
@@ -170,18 +246,38 @@ export function wantsAction(text: string): boolean {
   return !ASKS.test(rest) && ACTION_VERB.test(rest);
 }
 
+/** An app or a page by name, or an act that only a screen has. */
+const SCREEN_WORK =
+  /\b(?:(?:in|on|using|with) (?:my |the )?(?:google )?(?:chrome|safari|firefox|edge|arc|brave|browser|finder|numbers|excel|sheets|keynote|powerpoint|pages|word|notes|textedit|maps|calendar|calculator|spotify|music|youtube|wikipedia|screen)|open (?!source\b)\S+|go to \S+|visit \S+|fill (?:in|out)|scroll|click|[\w-]+\.(?:com|org|net|dev|io|gov|edu))\b/;
+/** Work that is Persi's: the person names it, or it is about code or many files. */
+const FOR_PERSI =
+  /\b(?:persi|threads?|agents?|codex|claude|code|repo(?:sitory)?|pull requests?|commits?|branch|script|codebase|bug|(?:all|every|each|my|these) (?:files?|documents?|folders?))\b/;
+
+/**
+ * Whether a request plainly is work on this screen: "in Chrome, fill in the form". A planner that
+ * wants to hand such a request to Persi is told once to do it here.
+ */
+export const doneOnScreen = (text: string): boolean => {
+  const words = normalizeUtterance(text);
+  return SCREEN_WORK.test(words) && !FOR_PERSI.test(words);
+};
+
 /**
  * Lower case, spaces collapsed, punctuation removed unless it sits between two letters or digits:
  * "Find the weather." equals "find the weather", but "A-B" differs from "A B" and "1,000" from
- * "1000".
+ * "1000". A typeset apostrophe is a plain one, or "don’t" would not read as a refusal.
  */
 export function normalizeUtterance(text: string): string {
-  return text
-    .toLowerCase()
+  return tidy(text.toLowerCase());
+}
+
+/** `normalizeUtterance` with the case kept, for telling a name from a word. */
+const tidy = (text: string): string =>
+  text
+    .replace(/\u2019/g, "'")
     .replace(/(?<![\p{L}\p{N}])\p{P}+|\p{P}+(?![\p{L}\p{N}])/gu, " ")
     .replace(/\s+/g, " ")
     .trim();
-}
 
 /**
  * The words as a plan reads them: spacing, the case of the first letter and one trailing full stop
@@ -198,12 +294,24 @@ export function planKey(text: string): string {
   return words.charAt(0).toLowerCase() + words.slice(1);
 }
 
+/** Courtesy, the assistant's name and fillers in front of a stop. */
+const BEFORE_STOP =
+  /^(?:(?:please|ok|okay|just|can you|could you|hey|persi|jarvis|um+|uh+|oh)(?: |$))+/;
+
+/** The same in the words as they were written down. */
+const SPOKEN_BEFORE_STOP =
+  /^(?:(?:please|ok|okay|just|can you|could you|hey|persi|jarvis|um+|uh+|oh)(?:[\s,.!]+|$))+/i;
+
 /**
  * Whether the words stop the running task: `whole` when they are only stop words ("no", "stop
  * stop"), `first` when a stop word opens them ("wait, not that one"), otherwise null.
  */
 export function stopPhrase(text: string): "whole" | "first" | null {
-  const words = normalizeUtterance(text).split(" ").filter(Boolean);
+  const said = normalizeUtterance(text);
+  const bare = said.replace(BEFORE_STOP, "");
+  // "Please stop" and "Jarvis, stop" are only a stop. "Please stop the music" is a request.
+  if (bare !== said) return stopPhrase(bare) === "whole" ? "whole" : null;
+  const words = said.split(" ").filter(Boolean);
   if (words.length === 0) return null;
   const at = (i: number): number => {
     for (const phrase of VOICE_STOP_PHRASES) {
@@ -231,49 +339,6 @@ export function opensWithNo(text: string): boolean {
   return words[0] === "no" && stopPhrase(words.slice(1).join(" ")) === null;
 }
 
-/** What may follow a stop word and still only stop: a refusal, a pause, "not that one". */
-const STOP_ONLY_REST =
-  /^(?:(?:no|not|don't|dont|do not|never)(?: (?:do|that|this|it|the|one|that one|this one|anything|yet|now|please|again))*|(?:that|this) one|(?:that's|thats|it's|its) (?:wrong|not it)|(?:leave|forget|stop) it|(?:a|one|just a) (?:second|sec|moment|minute|bit)|(?:hold|wait) on|please|right there|go back|stop|enough)$/;
-
-const STOP_FILLER = new Set([
-  "it",
-  "that",
-  "this",
-  "now",
-  "please",
-  "already",
-  "right",
-  "there",
-  "the",
-  "one",
-  "just",
-  "ok",
-  "okay",
-  "i",
-  "said",
-  "you",
-  "guys",
-  "everything",
-  "all",
-  "thing",
-  "stuff",
-  "for",
-  "a",
-  "second",
-  "moment",
-  "minute",
-  "sec",
-  "on",
-  "doing",
-  "do",
-  "dont",
-  "don't",
-  "not",
-  "no",
-  "yet",
-  "again",
-]);
-
 /** Stop words that only ever stop: what follows them is never run as a new request. */
 const HARD_STOP_WORDS = new Set(["stop", "cancel", "never", "nevermind", "стоп"]);
 
@@ -283,8 +348,8 @@ const CORRECTION_SHAPE =
 
 /**
  * The correction after a stop word ("no, d4 instead", "wait, it was 18.90 not 18.40"), or null
- * when the words only stop ("wait, not that one", "stop", "no no"). For a typed line only, which
- * arrives whole: speech stops at its first stop word and its final never runs (Astra 5).
+ * when the words only stop ("wait, not that one", "stop", "no no"). This alone decides for a typed
+ * line; `requestAfterStop` holds speech to a narrower shape.
  * t101: a line that opens with "stop" or "cancel" only stops, and the rest runs only in an
  * explicit correction shape, so "wait, don't close that tab" never becomes a new action.
  */
@@ -304,11 +369,130 @@ export function correctionAfterStop(text: string): string | null {
     i += n;
   }
   const rest = words.slice(i).join(" ");
-  if (words.length - i < 2 || STOP_ONLY_REST.test(rest)) return null;
-  // Only filler after the stop ("stop, stop it now please") is still only a stop.
-  if (words.slice(i).every((word) => STOP_FILLER.has(word))) return null;
-  if (!CORRECTION_SHAPE.test(rest)) return null;
-  return rest;
+  return words.length - i >= 2 && CORRECTION_SHAPE.test(rest) ? rest : null;
+}
+
+/** One stop phrase at the start of the words, with the pause after it. */
+const STOP_OPENING =
+  /^[\s\p{P}]*(stop|cancel|no|wait|actually[\s\p{P}]+(?:no|wait)|never\s+mind|nevermind|hold\s+on|стоп)(?![\p{L}\p{N}]|['’-][\p{L}\p{N}])([\s.,!?;:\u2026\u2013\u2014]*)/iu;
+
+/** "hold on a second, then ...": the pause itself asks for nothing. */
+const PAUSE_WORDS =
+  /^(?:just\s+)?(?:a|one)\s+(?:second|sec|moment|minute|bit)\b[\s.,!?;:\u2026\u2013\u2014]*(?:(?:and|then)\s+)*/i;
+
+/** The words past the stop words. `verb`: the "stop" or "cancel" they are the object of. */
+function pastStop(text: string): { readonly rest: string; readonly verb: string | null } {
+  let rest = text.trim();
+  let verb: string | null = null;
+  for (let m = STOP_OPENING.exec(rest); m; m = STOP_OPENING.exec(rest)) {
+    verb = /^(?:stop|cancel)$/i.test(m[1]!) && /^\s+$/.test(m[2]!) ? rest : null;
+    rest = rest.slice(m[0].length);
+  }
+  return { rest: verb === null ? rest.replace(PAUSE_WORDS, "") : rest, verb };
+}
+
+/** Words that add nothing to a stop: "stop it right now", "cancel that", "no, I said stop". */
+const BARE_STOP =
+  /(?<!\S)(?:i said (?:stop|no|wait)|doing (?:it|that|this)|right (?:now|there)|(?:just )?(?:a|one) (?:second|sec|moment|minute|bit)|it|that|this|everything|now|already|just|enough|stop|cancel|no|wait|hold on)(?!\S)/g;
+/** One plain refusal of the step: "don't press that", "not the red one", "leave it". */
+const REFUSAL =
+  /^(?:please )?(?:(?:don't|dont|do not)(?: (?!stop\b)\S+(?: (?:the|my|that|this))?(?: (?!the\b|my\b|that\b|this\b)\S+)?)?|not(?: (?:the|my|that|this)(?: \S+)?(?: (?!the\b|my\b|that\b|this\b)\S+)?)?|(?:leave|forget) (?:it|that|this)(?: alone)?)(?: (?:now|yet|please|again))*$/;
+
+/** Whether the final words only stop: no more than a pause, thanks or one refusal follows. */
+export function onlyStops(text: string): boolean {
+  const words = normalizeUtterance(pastStop(text).rest);
+  const more = words.replace(BARE_STOP, " ").replace(/\s+/g, " ").trim();
+  return more === "" || FILLER_ONLY.test(more) || REFUSAL.test(words);
+}
+
+/** What a person stops or cancels on a computer. */
+const STOPPABLE =
+  "(?:music|songs?|tracks?|videos?|movies?|playback|podcasts?|radio|timers?|alarms?|(?:screen )?(?:recording|sharing)|screen ?share|downloads?|meetings?|events?|appointments?)";
+/** "stop the music that's playing", "cancel my 3 pm meeting with Bob", and no other object. */
+const STOP_REQUEST = new RegExp(
+  String.raw`^(?:stop|cancel) (?:(?:sharing|recording) (?:my|the|this) screen|(?:playing )?(?:(?:all )?(?:the|my|our|this|that|these|those|next|all|(?!(?:that|it|there)'s)\S+'s) (?:(?!(?:the|my|this|that|on|in|to|of|and)\b)\S+ ){0,3})?${STOPPABLE})(?: that's)?(?: (?:playing|running|ringing|at|on|in|with|from|for|about|called|now|right|please|today|tonight|tomorrow|later|this|next)(?: \S+){0,6})?$`,
+);
+
+/** Words that tell what happened or who acts, so the sentence is no request. */
+const TELLS =
+  /\b(?:i|you|he|she|we|they|is|are|was|were|will|would|can|can't|could|should|has|had|did|does|let|went|sent|sends|took|takes|goes|skips|loses|opens|closes|wrong|mistake|myself|nothing|\p{L}{3,}(?<!e)ed)\b/u;
+/** The words in lower case, with a description ("the tab that is open") made one word. */
+const described = (words: string): string =>
+  words.toLowerCase().replace(/ (?:(?:that|which) (?:is|are|was)|which's|i have)(?= )/g, " that's");
+
+/** Names and numbers: "Safari", "Google Chrome", "d4", "18.90", "3 pm", "page 3". */
+const NAME =
+  /^(?:(?:page|number|option|row|line|slide) (?=\d))?(?:\p{Lu}[\p{L}\p{N}'.&-]*|[$€£]?\p{L}?\d\S*)(?: (?:\p{Lu}[\p{L}\p{N}'.&-]*|\d\S*|[ap]\.?m|percent|dollars|euros)){0,3}$/u;
+/** A choice: "blue", "the left", "the second one". */
+const CHOICE =
+  /^(?:(?:the )?(?:red|green|blue|yellow|orange|purple|pink|black|white|gr[ae]y|left|right|top|bottom|first|second|third|last|next|previous|other|today|tomorrow)|(?:the|this|that)(?: (?!the\b|my\b)\S+){0,2} one)$/;
+/** Something on the screen: "the other window", "my last email", "the one on the left". */
+const ON_SCREEN = new RegExp(
+  String.raw`^(?:(?:the|my) (?:(?!(?:the|my)\b)\S+ ){0,2}|this |that )(?:one|button|tab|window|link|file|folder|page|app|field|box|menu|icon|row|column|line|slide|message|e-?mail|document|invoice|report|note|list|chat|project|photo|picture|image|account|number|date|name|${STOPPABLE})(?: (?:on|at|in|from) (?:(?:the|my) )?\S+)?$`,
+);
+const isValue = (words: string): boolean => NAME.test(words) || CHOICE.test(words.toLowerCase());
+const isThing = (words: string): boolean => isValue(words) || ON_SCREEN.test(words.toLowerCase());
+
+const LEAD_IN =
+  /^(?:(?:actually|oh|sorry|well|please|hey|ok|okay|now|then|and|just|(?:can|could|would|will) you|i want you to|i'd like you to) )+/i;
+/** Verbs that open as many remarks ("quit clicking", "call my boss") as requests. */
+const LOOSE_VERB = /^(?:quit|call|check|do|leave|like|mark|take|try) /i;
+
+const DOES = new RegExp(String.raw`${ACTION_VERB.source}|^(?:show|find|get|read)\b`, "i");
+
+/** Whether the words name what should have been done: "d4 instead", "I meant the blue one". */
+function corrects(rest: string): boolean {
+  const words = tidy(rest)
+    .replace(LEAD_IN, "")
+    .replace(/ please$/i, "");
+  const fits = (parts: readonly string[], of: (part: string) => boolean): boolean =>
+    parts.every((part) => !TELLS.test(described(part)) && !declines(part) && of(part));
+  const meant = /^i (meant|mean) (?:to say )?(.+?)(?: not (.+))?$/i.exec(words);
+  // "I mean the kids" is as often said to somebody else.
+  if (meant)
+    return fits(meant.slice(2).filter(Boolean), /^mean$/i.test(meant[1]!) ? isValue : isThing);
+  const swap = /^(it was|it's|its|it is|it should be|make it) (.+?) not (.+)$/i.exec(words);
+  if (swap) return fits(swap.slice(2), /^make/i.test(swap[1]!) ? () => true : isValue);
+  const instead = /^(?:instead (.+)|(.+?) instead(?: of (.+))?)$/i.exec(words);
+  if (!instead) return false;
+  const named = (instead[1] ?? instead[2]!).replace(LEAD_IN, "");
+  const asked = !LOOSE_VERB.test(named) && DOES.test(named);
+  return (
+    fits([instead[3] ?? ""], (part) => part.split(" ").length <= 6) &&
+    fits([named], (part) =>
+      asked ? /^\S+(?: \S+){1,11}$/.test(part) : isThing(part.replace(LOOSE_VERB, "")),
+    )
+  );
+}
+
+/**
+ * What the final words of a stopped utterance still ask for, or null when they start nothing: a
+ * second press is worse than asking once more. After "no", "wait" or "hold on" only an explicit
+ * correction runs ("the blue one instead", "I meant Safari", "it was 18.90 not 18.40"). "stop" and
+ * "cancel" only ever stop the task that ran (`stopped`); with none they may be the request itself,
+ * for the few things a person stops on a computer ("stop the music"). The answer has no stop word:
+ * the caller keeps the original words for every safety check.
+ */
+export function requestAfterStop(text: string, stopped: boolean): string | null {
+  // The first partial read as a stop word and the final did not.
+  if (stopPhrase(text) === null) {
+    // "Please stop" went on as "please stop the music".
+    const bare = text.trim().replace(SPOKEN_BEFORE_STOP, "");
+    if (bare !== text.trim() && stopPhrase(bare) === "first")
+      return requestAfterStop(bare, stopped);
+    return stopped || declines(text) ? null : text.trim() || null;
+  }
+  const { rest, verb } = pastStop(text);
+  if (verb !== null) {
+    const words = described(normalizeUtterance(verb));
+    const asks = !stopped && !declines(rest) && !TELLS.test(words) && STOP_REQUEST.test(words);
+    return asks ? verb : null;
+  }
+  if (correctionAfterStop(text) === null || !corrects(rest)) return null;
+  // "Open Safari instead" is a plain request once the first one is over.
+  return DOES.test(tidy(rest).replace(LEAD_IN, ""))
+    ? rest.replace(/,?\s+instead\s*[.!]*$/i, "")
+    : rest;
 }
 
 const LESSON_REPEAT = new Set([
@@ -385,12 +569,7 @@ const isInstantPhrase = (text: string): boolean =>
     text.trim(),
   ) ||
   // A prior scroll is only needed at dispatch. Defer every possible repeat until the final.
-  matchInstant(text, {
-    pointer: { x: 0, y: 0 },
-    frame: { width: 1, height: 1 },
-    nowMs: 0,
-    lastScroll: { dy: 1, atMs: 0 },
-  }) !== null;
+  matchInstant(text, ANY_VIEW) !== null;
 
 interface Utterance {
   readonly id: number;
@@ -420,6 +599,8 @@ export class VoiceIntent {
   #muted = false;
   #speaking = false;
   #quietUntil = Number.NEGATIVE_INFINITY;
+  /** The words of the utterance Persi's voice cut off; reported once, with its final. */
+  #unheard: { readonly utterance: number; readonly text: string } | null = null;
 
   constructor(options: VoiceIntentOptions = {}) {
     this.#stableMs = options.stableMs ?? VOICE_STABLE_MS;
@@ -445,6 +626,11 @@ export class VoiceIntent {
   /** The words heard so far in the open utterance, or "". */
   get heard(): string {
     return this.#current?.text ?? "";
+  }
+
+  /** Whether the open utterance's words stood still long enough to act on them. */
+  stable(nowMs: number): boolean {
+    return this.#current !== null && nowMs - this.#current.changedAt >= this.#stableMs;
   }
 
   /** A stop word was heard and no newer utterance has started. */
@@ -575,23 +761,23 @@ export class VoiceIntent {
     nowMs: number,
     answers = false,
   ): VoiceAction[] {
-    if (this.#deaf(nowMs)) return this.#ignore(utterance);
+    if (this.#deaf(nowMs)) return [...this.#ignore(utterance), ...this.#missed(utterance)];
     const out: VoiceAction[] = [];
     const u = this.#open(utterance, revision, nowMs, out);
-    if (!u) return out;
+    if (!u) return [...out, ...this.#missed(utterance)];
     if (revision < u.revision) return [...out, ...this.#retire()];
     const plan = u.plan;
     const stopped = u.stopped;
     u.plan = null;
     this.#current = null;
     this.#retired = Math.max(this.#retired, u.id);
-    if (stopped) return out;
+    if (stopped) return [...out, ...this.#afterStop(u.id, text)];
     const normalized = normalizeUtterance(text);
     if (!answers && stopPhrase(text) !== null) {
       this.#latched = true;
       if (plan) out.push({ type: "drop", utterance: u.id, revision: plan.revision });
       out.push({ type: "stop", utterance: u.id });
-      return out;
+      return [...out, ...this.#afterStop(u.id, text)];
     }
     if (!plan)
       return normalized
@@ -615,6 +801,17 @@ export class VoiceIntent {
         ];
   }
 
+  #afterStop(utterance: number, text: string): VoiceAction[] {
+    return onlyStops(text) ? [] : [{ type: "afterStop", utterance, text: text.trim() }];
+  }
+
+  #missed(utterance: number): VoiceAction[] {
+    const cut = this.#unheard;
+    if (cut?.utterance !== utterance) return [];
+    this.#unheard = null;
+    return [{ type: "missed", ...cut }];
+  }
+
   /** Speech while deaf retires its utterance, so its later final never runs either. */
   #ignore(utterance: number): VoiceAction[] {
     if (!Number.isInteger(utterance) || utterance <= this.#retired) return [];
@@ -628,12 +825,14 @@ export class VoiceIntent {
    * Call it for a typed request before running the typed text, which has no utterance of its own.
    */
   retire(): VoiceAction[] {
+    this.#unheard = null;
     return this.#retire();
   }
 
   /** Mute stops listening without ending the session; the open utterance is dropped. */
   onMute(on: boolean): VoiceAction[] {
     this.#muted = on;
+    this.#unheard = null;
     return on ? this.#retire() : [];
   }
 
@@ -641,6 +840,10 @@ export class VoiceIntent {
   onSpeaking(on: boolean, nowMs: number): VoiceAction[] {
     if (on) {
       this.#speaking = true;
+      // The helper stops listening now and ends this utterance with an empty final. Its stop words
+      // already acted; the rest of a stopped utterance is not worth a repeat.
+      const u = this.#current;
+      if (u && !u.stopped && u.normalized) this.#unheard = { utterance: u.id, text: u.text };
       return this.#retire();
     }
     if (this.#speaking) this.#quietUntil = nowMs + this.#tailMs;

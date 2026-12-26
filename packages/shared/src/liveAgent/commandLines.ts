@@ -253,6 +253,11 @@ const KEY_ALIASES: Readonly<Record<string, string>> = {
   plus: "+",
   minus: "-",
   equals: "=",
+  equal: "=",
+  comma: ",",
+  period: ".",
+  dot: ".",
+  slash: "/",
 };
 const NAMED = new Set<string>([...MODIFIER_KEYS, ...NAMED_KEYS]);
 const MODIFIER_ORDER = new Map<string, number>(MODIFIER_KEYS.map((key, i) => [key, i]));
@@ -1319,7 +1324,7 @@ function parsePlace(tokens: readonly Token[]): LineResult {
 function visitCommand(url: string, app: string | null): AgentCommand {
   if (!isVisitUrl(url))
     throw new LineError(
-      "visit takes an https address on a public host name, with no port, query or fragment, up to 200 characters",
+      "visit takes an https address on a public host name, with no port or fragment, up to 200 characters",
     );
   return { verb: "visit", url, app };
 }

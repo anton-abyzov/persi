@@ -1058,7 +1058,7 @@ final class LiveInput {
 
   /// How a run of events ended.
   /// `late`: the typing budget ran out before the next run, so it was not posted.
-  private enum Posted { case ok, stopped, changed, failed, late }
+  private enum Posted { case ok, stopped, untouched, changed, partial, failed, late }
 
   private func locked<T>(_ work: () -> T) -> T {
     lock.lock()
@@ -1314,11 +1314,12 @@ final class LiveInput {
   /// readable path to its window, which counts as secure. Nothing is posted meanwhile, and only the
   /// focus the desktop judged lets the key through.
   private func keyGate(typing: Bool, keys: [String], _ observation: AgentObservation, focus: AgentExpectedFocus?,
-                       pinned: AgentExpectedFocus?, terminalHost: Bool, approved: Bool, _ token: Int) -> KeyGate {
+                       pinned: AgentExpectedFocus?, terminalHost: Bool, approved: Bool, sum: Bool = false,
+                       _ token: Int) -> KeyGate {
     let until = now + Self.focusSettle
     return AgentRules.settled(read: {
       self.readKeyGate(typing: typing, keys: keys, observation, focus: focus, pinned: pinned,
-                       terminalHost: terminalHost, approved: approved, AgentAX(budget: 0.3))
+                       terminalHost: terminalHost, approved: approved, sum: sum, AgentAX(budget: 0.3))
     }, unsettled: { focus != nil && AgentRules.focusUnsettled($0.refusal) }, wait: {
       guard self.now < until, self.live(token) else { return false }
       usleep(30_000)
@@ -1328,7 +1329,8 @@ final class LiveInput {
 
   /// Key and text facts the input queue reads again just before posting, from one AX object.
   private func readKeyGate(typing: Bool, keys: [String], _ observation: AgentObservation, focus: AgentExpectedFocus?,
-                           pinned: AgentExpectedFocus?, terminalHost: Bool, approved: Bool, _ ax: AgentAX) -> KeyGate {
+                           pinned: AgentExpectedFocus?, terminalHost: Bool, approved: Bool, sum: Bool,
+                           _ ax: AgentAX) -> KeyGate {
     // Keys under secure input can be routed to its holder: refused whoever holds it.
     switch SecureInputHold.now() {
     case .off: break
@@ -1347,7 +1349,7 @@ final class LiveInput {
       } ?? false)
     } ?? .unknown
     switch AgentRules.keyFocus(typing: typing, keys: keys, focus: actual?.facts, pid: observation.pid,
-                               terminalHost: terminalHost, binding: binding) {
+                               terminalHost: terminalHost, binding: binding, sum: sum) {
     case "stale": return (("stale_target", nil), nil, nil)
     case let reason?: return (("refused", reason), nil, nil)
     case nil: break
@@ -1458,7 +1460,16 @@ final class LiveInput {
     switch posted {
     case .ok: return confirmed(baseline)
     case .stopped: return stopped(baseline.token)
-    case .changed: return ("unknown_effect", changed)
+    // Refused before the first button went down: nothing happened, so the desktop looks again.
+    case .changed: return attempted ? ("unknown_effect", changed) : ("stale_target", changed)
+    // Only the pointer moved, and no button went down: nothing happened.
+    case .untouched:
+      let hover = confirmed(baseline)
+      return hover.0 == "done" ? ("stale_target", changed) : hover
+    // A double click whose first click went in and was seen by the tap. What it did shows in the next look.
+    case .partial:
+      let first = confirmed(baseline)
+      return first.0 == "done" ? ("stale_target", "one_click") : first
     case .late: return attempted ? ("unknown_effect", AgentTyping.deadlineReason) : ("refused", AgentTyping.deadlineReason)
     case .failed: return attempted ? ("unknown_effect", "event_failed") : ("refused", "event_failed")
     }
@@ -1467,7 +1478,7 @@ final class LiveInput {
   /// Why a pointer act may not post at this pixel now, or nil. Read before the first event and
   /// again before every further button down.
   private func pointerRefusal(_ command: AgentCommand, point: CGPoint, x: Int, y: Int,
-                              _ observation: AgentObservation, _ ax: AgentAX) -> (String, String?)? {
+                              _ observation: AgentObservation) -> (String, String?)? {
     let hold = SecureInputHold.now()
     if hold.blocksLook { return ("refused", "secure_input") }
     // A background app holding secure input: never a pointer step on its window, and its
@@ -1475,14 +1486,22 @@ final class LiveInput {
     if let holder = hold.holder, SecureInputHold.holderOwns(point, holder: holder) {
       return ("refused", AgentRules.heldInput)
     }
-    guard let hit = LiveElements.hit(at: point, ax), let pid = AgentAX.pid(hit) else { return ("stale_target", "no_hit") }
+    // The element the desktop judged at this pixel, picked the way it picks it.
+    var under = AgentRules.elementAt(observation.elements.map(\.pixels), x: x, y: y).map { observation.elements[$0] }
+    guard let hit = Self.settledHit(at: point, target: under?.element), let pid = AgentAX.pid(hit)
+    else { return ("stale_target", "no_hit") }
+    let ax = AgentAX(budget: 0.6 * patience)
     if AgentRules.systemMessage(pid) { return ("stale_target", "system_message") }
     if !permitsHit(pid) { return ("refused", "other_app") }
     if host(pid) { return ("refused", "persi_target") }
     if hold.holder != nil && hold.blocks(pid) { return ("refused", AgentRules.heldInput) }
     var isClick = false
     var isScroll = false
-    if case .click = command { isClick = true }
+    var bare = false
+    if case .click(_, _, let button, let count) = command {
+      isClick = true
+      bare = button == .left && count == 1
+    }
     if case .scroll = command { isScroll = true }
     // A terminal app, or an editor's integrated terminal along the hit's path: a click pastes or
     // presses, a scroll can reach a text UI. Read from the app under the pixel, not the front one.
@@ -1499,10 +1518,12 @@ final class LiveInput {
         return ("refused", "terminal")
       }
     }
-    // The element the desktop judged at this pixel, picked the way it picks it.
-    let under = AgentRules.elementAt(observation.elements.map(\.pixels), x: x, y: y).map { observation.elements[$0] }
+    // A page is deep and moves under the pointer. A wheel step presses nothing, so when the element
+    // of the look is no longer there it needs only the same window, as over a blank spot.
+    if isScroll, let element = under?.element,
+       !LiveElements.covers(hit, target: element, ax, click: true) { under = nil }
     if let under {
-      guard LiveElements.covers(hit, target: under.element, ax, click: isClick) else {
+      guard LiveElements.covers(hit, target: under.element, ax, click: isClick || isScroll) else {
         if isClick && ax.expired { return ("refused", "unknown_target") }
         return ("stale_target", "target_not_hit")
       }
@@ -1518,9 +1539,10 @@ final class LiveInput {
       }
     }
     // The whole path to the window: the control that handles the click, and no secure field.
-    let chain = LiveElements.hitChain(hit, target: under?.element, AgentAX(budget: 0.5 * patience))
+    let chain = LiveElements.hitChain(hit, target: under?.element, listed: LiveElements.judged(observation.elements, x: x, y: y),
+                                      AgentAX(budget: 0.5 * patience))
     if let reason = AgentRules.pointerHit(chain, click: isClick, scroll: isScroll, listed: under != nil,
-                                          targetName: under?.name ?? "") {
+                                          targetName: under?.name ?? "", bare: bare) {
       if reason == "secure_field" {
         fputs("pointer secure_field causes=\(LiveElements.secureCauses(hit, AgentAX(budget: 0.3 * patience)))\n", stderr)
       }
@@ -1560,7 +1582,7 @@ final class LiveInput {
       return ("refused", "key_tap_blind")
     }
     let pointer = inputBaseline(token, keyboard: false)
-    let ax = AgentAX(budget: 0.6 * patience)
+    var ax = AgentAX(budget: 0.6 * patience)
     switch command {
     case .pressElement(let n), .focusElement(let n), .typeElement(let n, _):
       guard let element = observation.element(n) else { return ("refused", "no_element") }
@@ -1600,10 +1622,12 @@ final class LiveInput {
           ?? AgentRules.pointHoldRefusal(hold) { SecureInputHold.holderOwns(centre, holder: $0) }
       }
       if let reason = pointHold() { return ("refused", reason) }
-      guard let hit = LiveElements.hit(at: centre, ax) else { return ("stale_target", "no_hit") }
-      if AgentRules.systemMessage(AgentAX.pid(hit)) { return ("stale_target", "system_message") }
       let pressing: Bool
       if case .pressElement = command { pressing = true } else { pressing = false }
+      guard let hit = Self.settledHit(at: centre, target: element.element, below: pressing, live: { self.live(token) })
+      else { return ("stale_target", "no_hit") }
+      if AgentRules.systemMessage(AgentAX.pid(hit)) { return ("stale_target", "system_message") }
+      ax = AgentAX(budget: 0.6 * patience)
       guard LiveElements.covers(hit, target: element.element, ax, click: pressing) else {
         if pressing && ax.expired { return ("refused", "unknown_target") }
         return ("stale_target", "target_not_hit")
@@ -1632,13 +1656,18 @@ final class LiveInput {
         return LiveElements.matches(latest, role: element.role, name: element.name,
                                     frame: element.frame, pid: element.pid)
       }
+      let pixel = LiveElements.judgedCentre(element.pixels, width: observation.map.frameWidth,
+                                            height: observation.map.frameHeight)
       let clickCheck = { () -> (String, String?)? in
         if let reason = pointHold() { return ("refused", reason) }
+        // AXPress goes to the element itself, so Persi's own bar above it is no obstacle.
+        guard let now = Self.settledHit(at: centre, target: element.element, below: delivery == .axPress,
+                                        live: { self.live(token) }) else { return ("stale_target", "no_hit") }
         let check = AgentAX(budget: 0.4 * self.patience)
-        guard let now = LiveElements.hit(at: centre, check) else { return ("stale_target", "no_hit") }
         if AgentRules.systemMessage(AgentAX.pid(now)) { return ("stale_target", "system_message") }
         guard self.permitsHit(AgentAX.pid(now)) else { return ("refused", "other_app") }
-        let chain = LiveElements.hitChain(now, target: element.element, check)
+        let chain = LiveElements.hitChain(now, target: element.element,
+                                          listed: pressing ? LiveElements.judged(observation.elements, x: pixel.x, y: pixel.y) : [], check)
         if let reason = AgentRules.elementClickPath(chain, targetName: element.name, directPress: delivery == .axPress) {
           if reason == "stale_target" {
             return (reason, chain?.contains(where: \.isTarget) == true ? "target_renamed" : "target_not_hit")
@@ -1719,11 +1748,11 @@ final class LiveInput {
       }
     case .click(let x, let y, _, _), .move(let x, let y), .scroll(let x, let y, _, _):
       let point = observation.map.quartz(CGPoint(x: CGFloat(x) + 0.5, y: CGFloat(y) + 0.5))
-      if let refusal = pointerRefusal(command, point: point, x: x, y: y, observation, ax) { return refusal }
+      if let refusal = pointerRefusal(command, point: point, x: x, y: y, observation) { return refusal }
       if simulate { return ("done", "would_events") }
       // Round 2, H1: every further button down reads the pixel again; a sheet the first click
       // dismissed may have put another control there.
-      let recheck = { [self] in pointerRefusal(command, point: point, x: x, y: y, observation, AgentAX(budget: 0.6)) == nil }
+      let recheck = { [self] in pointerRefusal(command, point: point, x: x, y: y, observation) == nil }
       switch command {
       case .click(_, _, let button, let count):
         return outcome(click(point, button, count, token, recheck: recheck), pointer, changed: "target_changed")
@@ -1749,8 +1778,9 @@ final class LiveInput {
       default: return ("refused", "bad_request")
       }
     case .type(let text):
+      let sum = AgentRules.isSum(text, bundle: observation.bundleID)
       let gate = keyGate(typing: true, keys: [], observation, focus: focus, pinned: pinned, terminalHost: terminalHost,
-                         approved: approved, token)
+                         approved: approved, sum: sum, token)
       guard live(token) else { return stopped(token) }
       if let refusal = gate.refusal { return refusal }
       guard let focused = gate.element, let current = gate.facts else { return ("stale_target", nil) }
@@ -1861,7 +1891,8 @@ final class LiveInput {
       guard let browser = name.map({ Self.resolveSpoken($0).url }) ?? NSWorkspace.shared.urlForApplication(toOpen: page),
             let bundle = Bundle(url: browser)?.bundleIdentifier else { return ("refused", "app_not_found") }
       guard NSWorkspace.shared.urlsForApplications(toOpen: page).contains(where: {
-        $0.standardizedFileURL == browser.standardizedFileURL
+        // Safari in /Applications is a link into a system volume, and macOS lists it there.
+        Self.sameApp($0, browser)
       }) else { return ("refused", "not_browser") }
       if AgentExclusions.isProtected(bundle: bundle, url: browser) || AgentPolicy.isTerminal(bundle)
         || AgentExclusions.isHostApp(bundle: bundle, url: browser) {
@@ -1920,7 +1951,40 @@ final class LiveInput {
     return found
   }
 
+  /// `hit`, asked again until it settled (see `LiveElements.settledHit`). A blank layer over the
+  /// target answers as the target. `below` looks through this helper's own panels too, for a press
+  /// that no pointer delivers.
+  static func settledHit(at point: CGPoint, target: AXUIElement? = nil, below: Bool = false,
+                         live: () -> Bool = { true }) -> AXUIElement? {
+    let ax = AgentAX(budget: 0.8)
+    let at = { (point: CGPoint, ax: AgentAX) in below ? hit(at: point, ax) : LiveElements.hit(at: point, ax) }
+    let found = LiveElements.settledHit(
+      target: target != nil, ask: { at(point, ax) },
+      reaches: { now in target.map { LiveElements.covers(now, target: $0, ax, click: true) } ?? false },
+      blank: { now in target.map { LiveElements.isBlank(now, over: $0, ax) } ?? false },
+      wait: { pause in
+        guard live() else { return false }
+        usleep(pause)
+        return live()
+      })
+    guard !found.blank, let target, let old = found.hit, live() else { return found.blank ? target : found.hit }
+    let again = AgentAX(budget: 0.8)
+    guard !LiveElements.covers(old, target: target, again, click: true), LiveElements.maybeOld(old, for: target, again),
+          let box = again.frame(target) else { return old }
+    return LiveElements.freshHit(
+      spots: LiveElements.spots(in: box, awayFrom: point).map { spot in { at(spot, again) } },
+      ask: { at(point, again) }, reaches: { LiveElements.covers($0, target: target, again, click: true) },
+      wait: { pause in
+        guard live() else { return false }
+        usleep(pause)
+        return live()
+      }) ?? old
+  }
+
   static func hitReading(at point: CGPoint, _ ax: AgentAX, share: AgentShare? = nil) -> HitReading? {
+    // Asked twice: the first answer of a browser can miss the control under the point.
+    guard hit(at: point, ax) != nil else { return nil }
+    usleep(LiveElements.hitWaits[0])
     guard let hit = hit(at: point, ax), let pid = AgentAX.pid(hit),
           share?.admits(pid: pid) != false,
           let reading = LiveElements.read(hit, ax, restrictedTo: share == nil ? nil : pid) else { return nil }
@@ -2321,6 +2385,10 @@ final class LiveInput {
 
   /// An app by exact name first, then by the name a person says, from the app index. Only one
   /// clear winner opens; a tie answers `app_ambiguous`, nothing found `app_not_found`.
+  static func sameApp(_ one: URL, _ other: URL) -> Bool {
+    one.resolvingSymlinksInPath().standardizedFileURL.path == other.resolvingSymlinksInPath().standardizedFileURL.path
+  }
+
   static func resolveSpoken(_ raw: String) -> (url: URL?, reason: String?) {
     let index = AgentAppIndex.shared.snapshot()
     // A spoken name uses the same exact-name tie rules as the desktop.
@@ -2889,7 +2957,7 @@ final class LiveInput {
     guard move(point, token, positioning: true) else { return .stopped }
     for index in 1...count {
       guard live(token) else { return .stopped }
-      guard recheck() else { return .changed }
+      guard recheck() else { return index > 1 ? .partial : .untouched }
       guard let pair = Self.clickEvents(point, button, index: index, source: source) else { return .failed }
       let (down, up) = pair
       guard send(down, token, down: .button(button), releasing: up) else { return .stopped }
@@ -3738,9 +3806,25 @@ enum AgentFolders {
     }.map { paths[$0] }
   }
 
+  /// The folders every Mac account has. "Downloads" means this one, whatever Spotlight finds: a
+  /// busy Mac's index often answers late or not at all (2066).
+  static func personal(_ query: String, home: String = NSHomeDirectory(),
+                       isDirectory: (String) -> Bool) -> (name: String, path: String)? {
+    let wanted = AgentAppNames.queryWords(query, folder: true).joined(separator: " ")
+    guard let name = ["Desktop", "Documents", "Downloads", "Movies", "Music", "Pictures"]
+      .first(where: { $0.lowercased() == wanted }) else { return nil }
+    let path = home + "/" + name
+    return isDirectory(path) ? (name, path) : nil
+  }
+
   /// Runs on a background thread. Stops after `within` seconds; `complete` false when cut short.
-  static func search(_ query: String, limit: Int, within: TimeInterval = 0.3) -> (folders: [(name: String, path: String)], complete: Bool) {
+  static func search(_ query: String, limit: Int, within: TimeInterval = 1) -> (folders: [(name: String, path: String)], complete: Bool) {
     guard let pattern = Self.pattern(query) else { return ([], true) }
+    let own = personal(query) { path in
+      var directory: ObjCBool = false
+      return FileManager.default.fileExists(atPath: path, isDirectory: &directory) && directory.boolValue
+    }
+    if let own { return ([own], true) }
     let predicate = NSPredicate(format: "kMDItemContentType == %@ && kMDItemFSName LIKE[cd] %@",
                                 "public.folder", pattern)
     let found = AgentSpotlight.paths(predicate, scopes: [NSMetadataQueryUserHomeScope], within: within, cap: 200)

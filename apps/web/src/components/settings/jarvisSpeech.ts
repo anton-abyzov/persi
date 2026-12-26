@@ -34,12 +34,15 @@ export function speechBilling(tx: Tx) {
 }
 
 /**
- * GPT-Live voice (1953): OpenAI hears the person and speaks the lines Persi released. Persi still
- * plans and acts. No speed wording: the measurement does not back one.
+ * GPT-Live voice (1953): with Speak replies on, OpenAI hears the person and speaks the lines Persi
+ * released. Persi still plans and acts. No speed wording: the measurement does not back one.
  */
 export const LIVE_VOICE_LABEL = "GPT-Live voice";
 export const LIVE_VOICE_DETAIL =
-  "OpenAI GPT-Live listens to you. With Speak replies on, it also speaks Persi's answers. Persi still plans and acts.";
+  "With Speak replies on, OpenAI GPT-Live listens to you and speaks Persi's answers. Persi still plans and acts.";
+/** With Speak replies off the choice stays saved, but this Mac hears and nothing is paid. */
+export const LIVE_VOICE_QUIET =
+  "Speak replies is off, so Persi hears you with speech recognition on this Mac and opens no paid GPT-Live session. Replies show as text.";
 
 /** The price line, always shown with GPT-Live voice. */
 export function liveVoiceBilling(tx: Tx) {

@@ -146,6 +146,7 @@ export const LIVE_AGENT_REFUSAL_DETAILS = [
   "element_changed",
   "unlisted_control",
   "target_not_hit",
+  "one_click",
   "target_renamed",
   "outside_window",
   "system_message",

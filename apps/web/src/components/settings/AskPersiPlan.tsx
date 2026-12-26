@@ -1,6 +1,5 @@
 import { LIVE_AGENT_NAME } from "@specweave-studio/shared/liveAgent/names";
 import {
-  LIVE_AGENT_VISION_MODELS,
   STEP_TIME_PHRASE,
   stepSeconds,
   type LiveAgentPlatform,
@@ -39,6 +38,7 @@ import { renderRich } from "../../i18n/rich";
 import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
 import { InfoTip } from "./AskPersiInfoTip";
+import { friendlyModel } from "./liveAgentDeciderText";
 import { liveAgentErrorText, platformTx, type HandsBridge } from "./liveAgentBridge";
 
 type Tx = ReturnType<typeof useTx>;
@@ -244,6 +244,7 @@ export function PlanChoicePanel({
   model,
   tier,
   savedModel,
+  modelNote,
   showRecommended = true,
   onModel,
   onTier,
@@ -255,6 +256,8 @@ export function PlanChoicePanel({
   tier: LiveAgentPlanTier;
   /** The model consent was given for, when there is one; a different choice asks again. */
   savedModel?: string;
+  /** One more sentence under the model list. */
+  modelNote?: string;
   /** Marks the speed recommended for the chosen model (Faster where it is offered). */
   showRecommended?: boolean;
   onModel: (id: string) => void;
@@ -312,6 +315,11 @@ export function PlanChoicePanel({
                 )
               : tx("Changing the model asks you to agree again before the next start.")}
           </p>
+          {modelNote ? (
+            <p className="text-xs text-muted-foreground" role="note">
+              {modelNote}
+            </p>
+          ) : null}
         </div>
       )}
       <div className="grid gap-1.5">
@@ -561,8 +569,7 @@ export function planText(
         tone: "problem",
         label: tx("Model not offered"),
         sentence: tx("Your plan does not offer {model} with pictures.", {
-          model:
-            LIVE_AGENT_VISION_MODELS.find((m) => m.value === status.model)?.label ?? status.model,
+          model: friendlyModel(status.model),
         }),
         next:
           status.models.length > 0
@@ -608,6 +615,24 @@ export function planBadge(
 ): PlanText | null {
   if (check.kind === "read") return planText(check.status, tx, platform);
   return null;
+}
+
+/**
+ * What keeps the plan from running now and the next step, or null: the plan is ready, or a check
+ * still runs and nothing is known yet.
+ */
+export function planProblem(
+  check: PlanCheck,
+  tx: Tx,
+  platform: LiveAgentPlatform = "macos",
+): Pick<PlanText, "sentence" | "next" | "command"> | null {
+  if (check.kind === "failed")
+    return {
+      sentence: tx("Persi could not check your ChatGPT plan."),
+      next: liveAgentErrorText(check.error, tx, platform),
+    };
+  if (check.kind !== "read" || check.status.state === "ready") return null;
+  return planText(check.status, tx, platform);
 }
 
 export function CopyCommand({ command }: { command: string }) {

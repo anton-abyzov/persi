@@ -87,6 +87,8 @@ export interface OpenHost {
   readonly answer: (id: unknown, result: unknown) => void;
   readonly refuse: (id: unknown) => void;
   readonly failure: (error: unknown) => LiveAgentTurnError;
+  /** Whether OpenAI holds this model back and another one can answer instead. */
+  readonly heldBack: (error: unknown, model: string) => boolean;
   /** Unsubscribes the thread and forgets this turn. */
   readonly closed: (turn: OpenTurn) => void;
 }
@@ -427,6 +429,8 @@ export class OpenTurn {
         return this.done ? this.finish() : this.settle();
       }
       case "error":
+        if (this.host.heldBack(params.error, this.key.model))
+          return this.close({ type: "end", reason: "error", code: "provider_rate_limited" });
         // Codex asks the service again by itself. Lines that left may have run already, so an
         // answer that would write them a second time ends here instead.
         if (params.willRetry === true && this.written === 0 && this.call === null) {

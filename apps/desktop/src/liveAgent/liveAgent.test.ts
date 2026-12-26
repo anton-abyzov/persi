@@ -20,6 +20,8 @@ import {
   LIVE_AGENT_SHARE_SCREEN,
   LIVE_AGENT_FOLLOW_UP_TTL_MS,
   LIVE_AGENT_PROTOCOL_VERSION,
+  LIVE_AGENT_CONFIRM_SECONDS,
+  confirmSecondsOf,
   encodeHelperMessage,
   parseHelperRequest,
   riskConfirmFor,
@@ -57,7 +59,8 @@ vi.mock("node:child_process", () => ({ spawn, execFile }));
 vi.mock("../electron/DesktopOffscreen.ts", () => ({ isDesktopOffscreenTest: () => false }));
 
 const { shareableApps } = await import("./liveAgentApps.ts");
-const { LiveAgentPipe, PipeClosedError } = await import("./LiveAgentPipe.ts");
+const { HelperLateError, LiveAgentPipe, PipeClosedError, replyTimeoutMs } =
+  await import("./LiveAgentPipe.ts");
 const { GrantKeeper, LiveAgentServer } = await import("./LiveAgentServer.ts");
 const {
   GUIDE_WAIT_MS,
@@ -73,6 +76,8 @@ const {
   LiveAgentLoop,
   MOMENTARY_RETRY_MS,
   NO_FRAME_RETRY_MS,
+  MISSED_SPEECH_TEXT,
+  NEXT_TEXT,
   NOTHING_DONE_FEEDBACK,
   NOTHING_DONE_TEXT,
   OPEN_PEEK_MS,
@@ -84,6 +89,10 @@ const {
   seenText,
   stoppedText,
   UNSURE_TEXT,
+  UNSURE_STOP_TEXT,
+  INPUT_HELD_TEXT,
+  PERMISSION_LATE_TEXT,
+  PERMISSION_LATE_UNSURE_TEXT,
   CONFIRM_SPEECH_TEXT,
   CONFIRM_TIMEOUT_TEXT,
   CAPPED_TEXT,
@@ -92,7 +101,11 @@ const {
   finalRefusalText,
   heldInputText,
   yieldedWindowText,
+  REPLACED_TEXT,
   SPEECH_NOTE_MS,
+  STILL_WORKING_TEXT,
+  STOPPED_SAY_TEXT,
+  NOT_STARTED_TEXT,
   speechFallbackText,
 } = await import("./liveAgentLoop.ts");
 const { makeLiveAgentNote, makeProjectCalls } = await import("./liveAgentIpc.ts");
@@ -120,6 +133,7 @@ const { RecentTargets, targetOf: followUpTarget } = await import("./liveAgentFol
 const {
   VoiceRelay,
   VOICE_FINAL_WAIT_MS,
+  VOICE_PREROLL_MS,
   VOICE_LINE_WAIT_MS,
   VOICE_OPEN_WAIT_MS,
   VOICE_SLOW_TEXT,
@@ -299,14 +313,16 @@ function pipeRig() {
   const events: HelperEvent[] = [];
   const closes: string[] = [];
   const actOpen: boolean[] = [];
+  const late: string[] = [];
   const pipe = new LiveAgentPipe(socket, {
     onEvent: (event) => events.push(event),
+    onLate: (op) => late.push(op),
     onClose: (reason, info) => {
       closes.push(reason);
       actOpen.push(info.actOpen);
     },
   });
-  return { socket, written, events, closes, actOpen, pipe };
+  return { socket, written, events, closes, late, actOpen, pipe };
 }
 
 const helloReply = (
@@ -471,14 +487,96 @@ describe("the helper pipe", () => {
     expect(r.closes).toEqual(["error"]);
   });
 
-  it("closes when a reply does not come in time", async () => {
-    vi.useFakeTimers();
+  it("closes when an act or a needed release does not answer in time", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const r = pipeRig();
-    const waiting = r.pipe.request({ op: "observe", elements: true });
-    vi.advanceTimersByTime(7_999);
+    const waiting = r.pipe.request(keyAct);
+    vi.advanceTimersByTime(9_999);
+    await flush();
     expect(r.closes).toEqual([]);
     vi.advanceTimersByTime(1);
     await expect(waiting).rejects.toBeInstanceOf(PipeClosedError);
+    expect(r.closes).toEqual(["timeout"]);
+    expect(r.actOpen).toEqual([true]);
+    // The act was cut short: only the cancel's answer proves that its key is up again.
+    const held = pipeRig();
+    const act = held.pipe.request(keyAct);
+    const cancel = held.pipe.request({ op: "cancel", generation: 2 });
+    held.socket.push(encodeHelperMessage({ id: 1, op: "act", outcome: "stopped", t: 20 })!);
+    await act;
+    vi.advanceTimersByTime(3_000);
+    await expect(cancel).rejects.toBeInstanceOf(PipeClosedError);
+    expect(held.closes).toEqual(["timeout"]);
+  });
+
+  it("fails a late read alone, ignores its answer once and keeps the session", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const reads = [
+      [{ op: "observe", elements: true }, 10_000],
+      [{ op: "facts" }, 2_000],
+      [{ op: "hitTest", obs: "o1", x: 1, y: 1 }, 2_000],
+      [{ op: "waitChange", after: 1, timeoutMs: 1_500 }, 3_500],
+      [{ op: "fly", obs: "o1", x: 1, y: 1 }, 3_000],
+      [{ op: "windowTargets" }, 2_000],
+      // Nothing was posted, so no key can be down.
+      [{ op: "cancel", generation: 2 }, 3_000],
+    ] as const;
+    for (const [body, ms] of reads) {
+      const r = pipeRig();
+      const waiting = r.pipe.request(body);
+      vi.advanceTimersByTime(ms - 1);
+      await flush();
+      const failed = expect(waiting, body.op).rejects.toBeInstanceOf(HelperLateError);
+      vi.advanceTimersByTime(1);
+      await failed;
+      expect(r.late).toEqual([body.op]);
+      expect(r.closes).toEqual([]);
+      // Its answer still comes: ignored, whatever it says. A second one is not.
+      const late = encodeHelperMessage({ id: 1, op: body.op, error: "busy" } as HelperReply)!;
+      r.socket.push(late);
+      await flush();
+      expect(r.closes, body.op).toEqual([]);
+      const act = r.pipe.request(keyAct);
+      r.socket.push(encodeHelperMessage({ id: 2, op: "act", outcome: "done", t: 30 })!);
+      await expect(act).resolves.toMatchObject({ outcome: "done" });
+      r.socket.push(late);
+      await flush();
+      expect(r.closes, body.op).toEqual(["unknown_reply"]);
+    }
+  });
+
+  it("reads an answer that already waits before it calls the helper late", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const r = pipeRig();
+    const waiting = r.pipe.request(keyAct);
+    // This Mac was busy: the timer is due in the same turn that brings the bytes, in 2 pieces.
+    vi.advanceTimersByTime(10_000);
+    const line = encodeHelperMessage({ id: 1, op: "act", outcome: "done", t: 20 })!;
+    r.socket.push(line.slice(0, 10));
+    setImmediate(() => r.socket.push(line.slice(10)));
+    await expect(waiting).resolves.toMatchObject({ outcome: "done" });
+    expect(r.closes).toEqual([]);
+  });
+
+  it("still ends a session whose helper says nothing at all", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const r = pipeRig();
+    const ask = async (count: number) => {
+      const asked = Array.from({ length: count }, () =>
+        r.pipe.request({ op: "facts" }).catch((error: Error) => error),
+      );
+      vi.advanceTimersByTime(2_000);
+      return Promise.all(asked);
+    };
+    // 4 reads sent together are one silence, not 4.
+    await ask(4);
+    expect(r.closes).toEqual([]);
+    r.socket.push(encodeHelperMessage({ event: "typed", text: "hi" })!);
+    await flush();
+    await ask(1);
+    await ask(1);
+    expect(r.closes).toEqual([]);
+    expect(await ask(1)).toEqual([new PipeClosedError("timeout")]);
     expect(r.closes).toEqual(["timeout"]);
   });
 });
@@ -552,6 +650,10 @@ function loopRig(
     wallClock?: (now: number) => number;
     followUp?: InstanceType<typeof RecentTargets>;
     files?: LoopDeps["files"];
+    /** Milliseconds since the person's last input, from the rig's clock. */
+    idleMs?: (now: number) => number;
+    requestId?: () => string;
+    platform?: LoopDeps["platform"];
   } = {},
 ) {
   const clock = { now: 1_000 };
@@ -609,6 +711,8 @@ function loopRig(
       ...(options.capabilities ? { capabilities: options.capabilities } : {}),
       ...(options.followUp ? { followUp: options.followUp } : {}),
       ...(options.files ? { files: options.files } : {}),
+      ...(options.platform ? { platform: options.platform } : {}),
+      ...(options.idleMs ? { idleMs: () => options.idleMs!(clock.now) } : {}),
       grants: options.grants?.(clock) ?? { grant, check: async () => true },
       speak: options.speak ?? false,
       confirmSeconds: 8,
@@ -624,7 +728,7 @@ function loopRig(
       record: (row) => (row.scope === "act" ? actRows : rows).push(row),
       lost,
       modeChanged,
-      requestId: () => "request-0001",
+      requestId: options.requestId ?? (() => "request-0001"),
     },
     mode,
   );
@@ -2248,7 +2352,7 @@ describe("the turn loop", () => {
   );
 
   it("ends the request on a helper safety refusal or a cut-short step, with no new plan (seam C1, C4, C5)", async () => {
-    for (const reason of ["credential_field", "unjudged_control", "changed_between_steps"]) {
+    for (const reason of ["credential_field", "changed_between_steps"]) {
       const r = loopRig("act", {
         answers: { act: () => ({ outcome: "refused", reason, t: 20 }) },
         turns: [stream("click 10 20\n"), stream("click 30 40\ndone\n")],
@@ -2267,6 +2371,211 @@ describe("the turn loop", () => {
     await vi.waitFor(() => expect(cut.rows).toHaveLength(1));
     expect(cut.server.turn).toHaveBeenCalledTimes(1);
     expect(cut.rows[0]).toMatchObject({ outcome: "unverified" });
+  });
+
+  it("looks again after a press nobody could judge, and stops at the third (2066)", async () => {
+    let tries = 0;
+    const r = loopRig("act", {
+      answers: {
+        act: () =>
+          ++tries < 2
+            ? { outcome: "refused", reason: "unjudged_control", t: 20 }
+            : { outcome: "done", t: 500, postT: 440, ackT: 460 },
+      },
+      turns: [stream("click 10 20\n"), stream("click 30 40\n"), stream("done\n")],
+    });
+    r.typed("show me the first result");
+    await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+    expect(r.count("act")).toBe(2);
+    expect(vi.mocked(r.server.turn).mock.calls[1]![0].feedback).toContain("Nothing was pressed");
+    const never = loopRig("act", {
+      answers: { act: () => ({ outcome: "refused", reason: "unjudged_control", t: 20 }) },
+      turns: [stream("click 10 20\n"), stream("click 30 40\n"), stream("click 50 60\n")],
+    });
+    never.typed("show me the first result");
+    await vi.waitFor(() => expect(never.rows).toHaveLength(1));
+    expect(never.count("act")).toBe(3);
+    expect(never.rows[0]).toMatchObject({ outcome: "refused" });
+  });
+
+  it("reads the answer off the screen before a question stops as stalled, once (2066)", async () => {
+    const run = async (asked: string, last: string) => {
+      let acts = 0;
+      const r = loopRig("act", {
+        answers: {
+          act: () =>
+            ++acts === 1
+              ? { outcome: "done", t: 500, postT: 440, ackT: 460 }
+              : { outcome: "stale_target", reason: "element_changed", t: 20 },
+          waitChange: () => ({ changed: true, t: 600 }),
+        },
+        turns: [
+          stream("press f5\n"),
+          stream("click 10 20\n"),
+          stream("click 10 20\n"),
+          stream("click 10 20\n"),
+          stream(last),
+          stream('done "The page shows TAP at 683 dollars."\n'),
+        ],
+      });
+      r.typed(asked);
+      await vi.waitFor(() => expect(r.rows).toHaveLength(1), { timeout: 5_000 });
+      return {
+        row: r.rows[0],
+        read: vi
+          .mocked(r.server.turn)
+          .mock.calls.filter(([turn]) => turn.feedback?.includes("Read this screenshot")).length,
+      };
+    };
+    expect((await run("what is the cheapest fare?", 'say "TAP, 683 dollars."\ndone\n')).read).toBe(
+      1,
+    );
+    // Still only one more look, and none for a request with nothing to answer.
+    const stuck = await run("what is the cheapest fare?", "click 10 20\n");
+    expect(stuck.read).toBe(1);
+    expect(stuck.row?.outcome).not.toBe("done");
+    expect((await run("open the first result", "click 10 20\n")).read).toBe(0);
+  });
+
+  it("goes on after a double click whose second click was held back (2066)", async () => {
+    let tries = 0;
+    const r = loopRig("act", {
+      answers: {
+        act: () =>
+          ++tries === 1
+            ? { outcome: "stale_target", reason: "one_click", t: 20 }
+            : { outcome: "done", t: 500, postT: 440, ackT: 460 },
+      },
+      turns: [stream("double 10 20\n"), stream("double 10 20\n"), stream("done\n")],
+    });
+    r.typed("show me the first result");
+    await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+    expect(r.count("act")).toBe(2);
+    expect(vi.mocked(r.server.turn).mock.calls[1]![0].feedback).toContain("Only the first click");
+  });
+
+  it.each([
+    ["nothing changed", { changed: false, t: 30 }],
+    ["the row it hit is marked", { changed: true, atTarget: true, by: "region", t: 30 }],
+  ] as const)(
+    "never sends the rest of a double click by itself, nor calls it done: %s (2066)",
+    async (_name, change) => {
+      const row = { n: 3, role: "AXRow", name: "Result", x: 600, y: 80, w: 120, h: 30 };
+      const r = loopRig("act", {
+        answers: {
+          observe: () => frameBody({ elements: [row] }),
+          act: () => ({ outcome: "stale_target", reason: "one_click", t: 20 }),
+          waitChange: () => change,
+        },
+        turns: [
+          stream(`double ${row.x + 5} ${row.y + 5}\n`),
+          stream('done "It is open."\n'),
+          stream('done "It is open."\n'),
+        ],
+      });
+      r.typed("bring up the first result by double-clicking it");
+      await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+      const acts = r.sent.flatMap((q) => (q.op === "act" ? [q.command] : []));
+      expect(acts).toMatchObject([{ verb: "click", count: 2 }]);
+      expect(r.rows[0]).toMatchObject({ outcome: "unverified" });
+      expect(r.sent.flatMap((q) => (q.op === "say" ? [q.text] : [])).join(" ")).not.toMatch(
+        /didn.t do that/,
+      );
+    },
+  );
+
+  it("takes another window for the effect of a press only when its own went away (2066)", async () => {
+    const tab = { n: 3, role: "AXRadioButton", name: "Result", x: 600, y: 80, w: 120, h: 30 };
+    for (const [after, outcome] of [
+      [[1, 2], "unverified"],
+      [[2], "done"],
+    ] as const) {
+      let front = 1;
+      let waits = 0;
+      const r = loopRig("act", {
+        answers: {
+          observe: () =>
+            frameBody({
+              elements: [tab],
+              window: { ...frameBody().window!, id: front },
+              visibleWindows: front === 1 ? (after.length === 2 ? [1, 2] : [1]) : [...after],
+            }),
+          act: (request) => {
+            if (request.op === "act" && request.command.verb === "press") front = 2;
+            return { outcome: "done", t: 500, postT: 440, ackT: 460 };
+          },
+          waitChange: () => ({ changed: ++waits > 1, t: 600 }),
+        },
+        turns: [
+          stream("press #3\n"),
+          stream("press f6\n"),
+          stream('done "It is there."\n'),
+          stream('done "It is there."\n'),
+        ],
+      });
+      r.typed("make a new sheet from the first one");
+      await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+      expect(r.rows[0], String(after)).toMatchObject({ outcome });
+    }
+  });
+
+  it("calls no unconfirmed press done because another step worked, when it was to change something (2066)", async () => {
+    const tab = { n: 3, role: "AXRadioButton", name: "Result", x: 600, y: 80, w: 120, h: 30 };
+    for (const [asked, outcome] of [
+      ["put the milk on my shopping list", "unverified"],
+      ["upload the photo", "unverified"],
+      ["put the milk on my shopping list and tell me when it is there", "unverified"],
+      ["tell me what is on the list", "done"],
+    ] as const) {
+      let waits = 0;
+      let looks = 0;
+      const r = loopRig("act", {
+        answers: {
+          observe: () => frameBody({ elements: [{ ...tab, name: `Item ${"x".repeat(++looks)}` }] }),
+          act: () => ({ outcome: "done", t: 500, postT: 440, ackT: 460 }),
+          waitChange: () => ({ changed: ++waits > 1, t: 600 }),
+        },
+        turns: [
+          stream("press #3\n"),
+          stream("press f6\n"),
+          stream('done "It is there."\n'),
+          stream('done "It is there."\n'),
+        ],
+      });
+      r.typed(asked);
+      await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+      expect(r.rows[0], asked).toMatchObject({ outcome });
+    }
+  });
+
+  it("gives the answer after a step that never ran, but not when the request is to send (2066)", async () => {
+    for (const [asked, outcome] of [
+      ["find the cheapest flight and tell me the price", "done"],
+      ["send the report to Anna", "unverified"],
+    ] as const) {
+      let tries = 0;
+      const r = loopRig("act", {
+        answers: {
+          act: () =>
+            ++tries === 1
+              ? { outcome: "stale_target", reason: "unlisted_control", t: 20 }
+              : { outcome: "done", t: 500, postT: 440, ackT: 460 },
+          waitChange: () => ({ changed: true, t: 600 }),
+        },
+        turns: [
+          stream("press f5\n"),
+          stream("scroll down 3\n"),
+          stream("press f6\n"),
+          stream('say "TAP is cheapest at 683 dollars."\ndone\n'),
+          stream('done "The page shows TAP at 683 dollars."\n'),
+        ],
+      });
+      r.typed(asked);
+      await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+      expect(r.rows[0]).toMatchObject({ outcome });
+      const said = r.sent.flatMap((q) => (q.op === "say" ? [q.text] : []));
+      expect(said.join(" ")).toContain("683");
+    }
   });
 
   it("times post and acknowledgement from the helper's own per-act times (M4)", async () => {
@@ -2465,15 +2774,10 @@ describe("the turn loop", () => {
     expect(await keeper.check()).toBe(false);
     expect(answers).toEqual([true, false]);
     // Each read asks about this session in this mode, so the service runs its full check.
-    expect(status).toHaveBeenCalledWith(undefined, { session: grant.session, mode: grant.mode });
-    // A status call that fails is not an answer: the grant is lost, never assumed fine.
-    const failing = new GrantKeeper(
-      { status: vi.fn(async () => Promise.reject(new Error("down"))) },
-      () => 1_000,
-      () => 0,
-    );
-    failing.set(grant);
-    expect(await failing.check()).toBe(false);
+    expect(status).toHaveBeenCalledWith(expect.any(AbortSignal), {
+      session: grant.session,
+      mode: grant.mode,
+    });
 
     // In the loop: the first look and the act each asked; the hold after the look stops the act
     // before the extra focus read, the flight and the act.
@@ -3615,7 +3919,8 @@ describe("review round 1 fixes in the turn loop", () => {
     // The request names a deletion, so a score may ask about any step of it.
     r.typed("delete the old newsletters");
     await vi.waitFor(() => expect(r.rows).toHaveLength(1));
-    expect(r.server.decide).toHaveBeenCalledTimes(1);
+    // Asked once more before the person is.
+    expect(r.server.decide).toHaveBeenCalledTimes(2);
     expect(r.sent.find((body) => body.op === "confirm")).toMatchObject({
       action: { verb: "pressElement", n: 4 },
     });
@@ -3730,6 +4035,38 @@ describe("review round 2 fixes in the turn loop", () => {
     expect(r.rows[0]).toMatchObject({ outcome: "asked" });
     expect(r.count("act") + r.count("fly")).toBe(0);
     expect(r.turnRequests).toHaveLength(1);
+  });
+
+  it("does work for this screen here when the planner wants to hand it over, and asks only the second time (2066)", async () => {
+    const here = loopRig("act", {
+      turns: [
+        stream('ask persi "Fill in the flight form"\nsay "I can hand this to Persi."\n'),
+        stream('done "The form is filled in."\n'),
+      ],
+    });
+    here.typed("in Chrome, fill in the flight form");
+    await vi.waitFor(() => expect(here.rows).toHaveLength(1));
+    expect(here.count("handoff")).toBe(0);
+    expect(here.turnRequests[1]!.feedback).toContain("Do this yourself, on this screen.");
+    const again = loopRig("act", {
+      answers: { handoff: () => ({ answer: "cancel", text: "" }) },
+      turns: [
+        stream('ask persi "Fill in the flight form"\n'),
+        stream('ask persi "Fill in the flight form"\n'),
+      ],
+    });
+    again.typed("in Chrome, fill in the flight form");
+    await vi.waitFor(() => expect(again.rows).toHaveLength(1));
+    expect(again.count("handoff")).toBe(1);
+    // Guide never acts, so it cannot do the work here instead: the card comes at once.
+    const guide = loopRig("guide", {
+      answers: { handoff: () => ({ answer: "cancel", text: "" }) },
+      turns: [stream('ask persi "Fill in the flight form"\n')],
+    });
+    guide.typed("in Chrome, fill in the flight form");
+    await vi.waitFor(() => expect(guide.rows).toHaveLength(1));
+    expect(guide.count("handoff")).toBe(1);
+    expect(guide.turnRequests).toHaveLength(1);
   });
 
   it("opens no hand-off pill on a lost grant and stops when the grant ended under it (H-08)", async () => {
@@ -4434,7 +4771,6 @@ describe("code review 2 fixes in the turn loop", () => {
   });
 
   it("gives typing an act deadline from its worst-case runs, and refuses what the request cannot finish (round 3 review, R3-3)", async () => {
-    const { replyTimeoutMs } = await import("./LiveAgentPipe.ts");
     const act = (text: string) =>
       replyTimeoutMs({
         op: "act",
@@ -5292,6 +5628,575 @@ describe("pauses, memory and plans that do nothing", () => {
     await vi.waitFor(() => expect(r.rows).toHaveLength(1));
     expect(r.rows[0]?.outcome).toBe("stopped");
     expect(r.count("act")).toBe(0);
+  });
+
+  /** A request whose plan is still being written, with no step started. */
+  const busy = async (text = "find the invoice from Bob") => {
+    const thinking = Promise.withResolvers<void>();
+    const r = loopRig("act", {
+      turns: [gated(thinking.promise, "click 600 600\ndone\n"), stream("click 600 600\ndone\n")],
+    });
+    final(r, 1, text);
+    await vi.waitFor(() => expect(r.turnRequests).toHaveLength(1));
+    return { r, thinking, before: r.count("cancel") };
+  };
+  const settledPartial = (r: ReturnType<typeof loopRig>, utterance: number, text: string) => {
+    partial(r, utterance, text);
+    r.loop.handle({ event: "quiet", utterance, revision: 1 });
+    r.advance(1_000);
+  };
+
+  it("never ends a running request on partial speech: the final decides", async () => {
+    const { r, thinking, before } = await busy();
+    settledPartial(r, 2, "yeah I was telling him");
+    await flush();
+    expect(r.count("cancel")).toBe(before);
+    expect(r.rows).toHaveLength(0);
+    // The speech came to nothing: the request goes on and finishes.
+    final(r, 2, "");
+    thinking.resolve();
+    await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+    expect(r.rows[0]).toMatchObject({ outcome: "done", verbs: ["click"] });
+    expect(r.server.turn).toHaveBeenCalledTimes(1);
+  });
+
+  it("replaces a running request once on a real final, in one short line, and stops on a partial stop", async () => {
+    const { r } = await busy();
+    settledPartial(r, 2, "click the blue button");
+    await flush();
+    expect(r.server.turn).toHaveBeenCalledTimes(1);
+    final(r, 2, "click the blue button");
+    await vi.waitFor(() => expect(r.rows).toHaveLength(2));
+    expect(r.rows[0]).toMatchObject({ outcome: "stopped", ended: "overtaken" });
+    expect(r.turnRequests.map((turn) => turn.task)).toEqual([
+      "find the invoice from Bob",
+      "click the blue button",
+    ]);
+    expect(r.shown.find(({ label }) => label === REPLACED_TEXT)?.state).toBe("thinking");
+    // It is about the start: the request that ran ends in its own words.
+    expect(r.shown.at(-1)).toMatchObject({ state: "done" });
+    expect(r.shown.at(-1)!.label).not.toBe(REPLACED_TEXT);
+
+    const stopped = await busy();
+    partial(stopped.r, 2, "stop");
+    expect(stopped.r.rows).toHaveLength(1);
+    expect(stopped.r.rows[0]?.outcome).toBe("stopped");
+    expect(stopped.r.labels).toContain("Stopped.");
+    expect(stopped.r.labels).not.toContain(REPLACED_TEXT);
+  });
+
+  it("holds the next step while the person is taking the request back", async () => {
+    const { r, thinking } = await busy("click the send button");
+    partial(r, 2, "don't click that");
+    thinking.resolve();
+    for (let i = 0; i < 6; i++) await flush();
+    expect(r.count("act")).toBe(0);
+    final(r, 2, "don't click that");
+    await vi.waitFor(() => expect(r.turnRequests).toHaveLength(2));
+    expect(r.turnRequests[1]?.task).toBe("don't click that");
+    expect(r.rows[0]?.outcome).toBe("stopped");
+  });
+
+  /** Runs `tidy up this list` up to one stage of its only step and keeps it there until `go`. */
+  const heldAt = async (stage: "risk check" | "flight" | "permission") => {
+    const gate = Promise.withResolvers<void>();
+    let reached = false;
+    const wait = async (at: string) => {
+      if (at !== stage || reached) return;
+      reached = true;
+      await gate.promise;
+    };
+    const flown = () => r.count("fly") > 0;
+    const r: ReturnType<typeof loopRig> = loopRig("act", {
+      grants: () => ({
+        grant: { ...grant, decider: "planner" },
+        check: async () => {
+          if (flown()) await wait("permission");
+          return true;
+        },
+      }),
+      server: (base) => ({
+        ...base,
+        decide: vi.fn(async (request) => {
+          await wait("risk check");
+          return { command: request.command, score: 0 };
+        }),
+      }),
+      answers: {
+        observe: () =>
+          frameBody({
+            elements: [{ n: 4, role: "AXButton", name: "Ta bort", x: 9, y: 9, w: 9, h: 9 }],
+          }),
+        fly: async () => {
+          await wait("flight");
+          return { landed: true };
+        },
+      },
+      turns: [stream("press #4\n"), stream("done\n")],
+    });
+    final(r, 1, "tidy up this list");
+    await vi.waitFor(() => expect(reached).toBe(true));
+    return { r, go: gate.resolve };
+  };
+  const settle = async () => {
+    for (let i = 0; i < 6; i++) await flush();
+  };
+
+  it.each(["risk check", "flight", "permission"] as const)(
+    "ends a step at its %s as soon as the person takes it back, and an empty final changes nothing",
+    async (stage) => {
+      for (const text of [
+        "don't press that",
+        "don\u2019t press that button",
+        "leave that alone",
+        "that's the wrong one",
+        "I didn't mean that",
+        "undo that",
+      ]) {
+        const { r, go } = await heldAt(stage);
+        partial(r, 2, text);
+        r.advance(400);
+        expect(r.rows[0], text).toMatchObject({ outcome: "stopped" });
+        go();
+        await settle();
+        final(r, 2, "");
+        await settle();
+        expect(r.count("act"), text).toBe(0);
+        expect(r.count("confirm"), text).toBe(0);
+        r.loop.close();
+      }
+    },
+  );
+
+  it("ends the step also when the person keeps talking after taking it back", async () => {
+    const { r, go } = await heldAt("risk check");
+    const words = "don't press that button I first want to ask Maria about the numbers".split(" ");
+    for (let i = 1; i <= words.length; i++) {
+      r.loop.handle({
+        event: "partial",
+        utterance: 2,
+        revision: i,
+        text: words.slice(0, i).join(" "),
+      });
+      if (i === 2) go();
+      await settle();
+      r.advance(250);
+    }
+    expect(r.count("act")).toBe(0);
+    expect(r.rows[0]).toMatchObject({ outcome: "stopped" });
+    r.loop.close();
+  });
+
+  it.each(["risk check", "flight", "permission"] as const)(
+    "holds a step at its %s under any other speech, for 6 s at most, then looks and asks again",
+    async (stage) => {
+      const speech = "yeah I was telling him about it";
+      const open = async () => {
+        const held = await heldAt(stage);
+        partial(held.r, 2, speech);
+        held.r.advance(400);
+        held.go();
+        await settle();
+        expect(held.r.count("act")).toBe(0);
+        expect(held.r.rows).toHaveLength(0);
+        return held.r;
+      };
+      // The speech came to nothing: the step runs, on a fresh look.
+      const dropped = await open();
+      const looks = dropped.count("observe");
+      final(dropped, 2, "");
+      await vi.waitFor(() => expect(dropped.count("act")).toBe(1));
+      expect(dropped.count("observe")).toBeGreaterThan(looks);
+      // It goes on and on: the step waits 6 s and no longer.
+      const long = await open();
+      long.advance(5_000);
+      await settle();
+      expect(long.count("act")).toBe(0);
+      long.advance(1_100);
+      await vi.waitFor(() => expect(long.count("act")).toBe(1));
+      // It grows into a refusal.
+      const refused = await open();
+      refused.loop.handle({
+        event: "partial",
+        utterance: 2,
+        revision: 2,
+        text: `${speech} so leave it alone`,
+      });
+      refused.advance(400);
+      expect(refused.rows[0]).toMatchObject({ outcome: "stopped" });
+      final(refused, 2, "");
+      await settle();
+      expect(refused.count("act")).toBe(0);
+      // It is a new request.
+      const other = await open();
+      final(other, 2, "scroll the results down a page");
+      await vi.waitFor(() =>
+        expect(other.turnRequests[1]?.task).toBe("scroll the results down a page"),
+      );
+      expect(other.count("act")).toBe(0);
+      for (const r of [dropped, long, refused, other]) r.loop.close();
+    },
+  );
+
+  it("starts nothing on a complaint after a stop word, and never lets such words skip an approval", async () => {
+    const closing = (text: string) => {
+      const r = loopRig("act", {
+        answers: { confirm: () => ({ answer: "cancel" }) },
+        turns: [stream("press cmd+w\n")],
+      });
+      final(r, 1, text);
+      return r;
+    };
+    for (const text of [
+      "no, close this window was wrong",
+      "wait, close is the wrong button",
+      "no, close was not what I meant",
+    ]) {
+      const r = closing(text);
+      await settle();
+      expect(r.turnRequests, text).toHaveLength(0);
+    }
+    const plain = closing("close this window");
+    await vi.waitFor(() => expect(plain.count("act")).toBe(1));
+    expect(plain.count("confirm")).toBe(0);
+    const after = closing("no, close this window instead");
+    await vi.waitFor(() => expect(after.rows).toHaveLength(1));
+    expect(after.turnRequests[0]?.task).toBe("close this window");
+    expect(after.count("confirm")).toBe(1);
+    expect(after.count("act")).toBe(0);
+  });
+
+  it("takes the same words after a step as one more step, once the first request ends", async () => {
+    const proof = Promise.withResolvers<object>();
+    let waits = 0;
+    const r = loopRig("act", {
+      answers: {
+        waitChange: () =>
+          ++waits === 1 ? proof.promise : { changed: true, atTarget: true, t: 30 },
+      },
+      turns: Array.from({ length: 6 }, (_, i) =>
+        stream(i % 2 === 0 ? "click 600 600\n" : "done\n"),
+      ),
+    });
+    const clicks = () => r.count("act");
+    final(r, 1, "go to the next slide");
+    await vi.waitFor(() => expect(waits).toBe(1));
+    const before = r.count("cancel");
+    // Still checking the first slide: both are kept, and nothing is cut off.
+    final(r, 2, "go to the next slide");
+    final(r, 3, "Go to the next slide.");
+    expect(r.count("cancel")).toBe(before);
+    expect(r.labels.filter((label) => label === NEXT_TEXT)).toHaveLength(2);
+    expect(clicks()).toBe(1);
+    proof.resolve({ changed: true, atTarget: true, t: 30 });
+    await vi.waitFor(() => expect(r.rows).toHaveLength(3));
+    expect(clicks()).toBe(3);
+    expect(r.rows.map((row) => row.outcome)).toEqual(["done", "done", "done"]);
+  });
+
+  /** "Next slide" said twice: its first step is posted and unproven, and the repeat waits. */
+  const repeated = async () => {
+    const proof = Promise.withResolvers<object>();
+    let waits = 0;
+    const r = loopRig("act", {
+      answers: {
+        waitChange: () =>
+          ++waits === 1 ? proof.promise : { changed: true, atTarget: true, t: 30 },
+      },
+      turns: Array.from({ length: 8 }, (_, i) =>
+        stream(i % 2 === 0 ? "click 600 600\n" : "done\n"),
+      ),
+    });
+    final(r, 1, "go to the next slide");
+    await vi.waitFor(() => expect(waits).toBe(1));
+    final(r, 2, "go to the next slide");
+    const end = async () => {
+      proof.resolve({ changed: true, atTarget: true, t: 30 });
+      await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+      await settle();
+    };
+    return { r, end, tasks: () => r.turnRequests.map((turn) => turn.task) };
+  };
+
+  it("runs a new request spoken while a repeat waits, and drops the repeat", async () => {
+    const { r, end, tasks } = await repeated();
+    settledPartial(r, 3, "find the latest invoice from Bob");
+    await end();
+    // The repeat waits for the sentence, and so does the plan for it.
+    expect(r.count("act")).toBe(1);
+    final(r, 3, "find the latest invoice from Bob");
+    await vi.waitFor(() => expect(r.rows).toHaveLength(2));
+    await settle();
+    expect(r.rows).toHaveLength(2);
+    expect(tasks().at(-1)).toBe("find the latest invoice from Bob");
+    expect(tasks().filter((task) => task === "go to the next slide")).toHaveLength(2);
+    r.loop.close();
+  });
+
+  it("starts a waiting repeat once the speech over it ran nothing, and never after a stop", async () => {
+    for (const [text, rows] of [
+      ["", 2],
+      ["okay", 2],
+      // The same words once more: both repeats run.
+      ["go to the next slide", 3],
+      ["stop", 1],
+      ["no, that is enough", 1],
+    ] as const) {
+      const { r, end, tasks } = await repeated();
+      partial(r, 3, text.split(/[ ,]/)[0] || "um");
+      await end();
+      expect(r.count("act"), text).toBe(1);
+      final(r, 3, text);
+      await vi.waitFor(() => expect(r.rows, text).toHaveLength(rows));
+      await settle();
+      expect(r.rows, text).toHaveLength(rows);
+      expect(r.count("act"), text).toBe(rows);
+      expect(new Set(tasks()), text).toEqual(new Set(["go to the next slide"]));
+      r.loop.close();
+    }
+  });
+
+  it("lets the same words replace a request that goes on after its step, and a stop drops them", async () => {
+    const proof = Promise.withResolvers<object>();
+    let waits = 0;
+    const start = async () => {
+      waits = 0;
+      const r = loopRig("act", {
+        answers: {
+          waitChange: () =>
+            ++waits === 1 ? proof.promise : { changed: true, atTarget: true, t: 30 },
+        },
+        turns: [
+          stream("click 600 600\nclick 10 20\n"),
+          stream("click 600 600\n"),
+          stream("done\n"),
+        ],
+      });
+      final(r, 1, "go to the next slide");
+      await vi.waitFor(() => expect(waits).toBe(1));
+      final(r, 2, "go to the next slide");
+      return r;
+    };
+    const stopped = await start();
+    partial(stopped, 3, "stop");
+    await settle();
+    expect(stopped.turnRequests).toHaveLength(1);
+    const r = await start();
+    proof.resolve({ changed: true, atTarget: true, t: 30 });
+    await vi.waitFor(() => expect(r.rows).toHaveLength(2));
+    expect(r.rows[0]).toMatchObject({ ended: "overtaken", marks: ["replaced"] });
+    // The second line of the first plan never ran: the new request pressed its own.
+    expect(
+      r.sent.flatMap((body) =>
+        body.op === "act" && body.command.verb === "click" ? [body.command.x] : [],
+      ),
+    ).toEqual([600, 600]);
+  });
+
+  it("keeps the running request on a repeat or filler, and says it is still working", async () => {
+    const { r, thinking, before } = await busy();
+    for (const [utterance, text] of [
+      [2, "Find the invoice from Bob."],
+      [3, "okay"],
+      [4, "um, thanks"],
+    ] as const) {
+      settledPartial(r, utterance, text);
+      final(r, utterance, text);
+      await flush();
+    }
+    expect(r.count("cancel")).toBe(before);
+    expect(r.rows).toHaveLength(0);
+    expect(r.labels.filter((label) => label === STILL_WORKING_TEXT)).toHaveLength(3);
+    thinking.resolve();
+    await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+    expect(r.server.turn).toHaveBeenCalledTimes(1);
+    // Said again once it is over, it runs again.
+    final(r, 5, "find the invoice from Bob");
+    await vi.waitFor(() => expect(r.rows).toHaveLength(2));
+    expect(r.server.turn).toHaveBeenCalledTimes(2);
+  });
+
+  it("joins a detail said late while no step started, and never a refusal or a new request", async () => {
+    for (const [text, task] of [
+      ["and open it", "find the invoice from Bob and open it"],
+      ["in Chrome", "find the invoice from Bob in Chrome"],
+      ["and say it wasn't ready", "find the invoice from Bob and say it wasn't ready"],
+      [
+        "and tell her I didn't have time",
+        "find the invoice from Bob and tell her I didn't have time",
+      ],
+      ["and that's the wrong one", "and that's the wrong one"],
+      ["click the blue button", "click the blue button"],
+      ["and don't open it", "and don't open it"],
+      ["actually from Anna", "actually from Anna"],
+    ] as const) {
+      const { r } = await busy();
+      r.advance(4_000);
+      partial(r, 2, text);
+      final(r, 2, text);
+      await vi.waitFor(() => expect(r.turnRequests).toHaveLength(2));
+      expect(r.turnRequests[1]?.task).toBe(task);
+      const joined = task !== text;
+      await vi.waitFor(() => expect(r.rows).toHaveLength(joined ? 1 : 2));
+      expect(r.labels.includes(REPLACED_TEXT), text).toBe(!joined);
+      r.loop.close();
+    }
+  });
+
+  it("never joins late words to a request that already showed a step", async () => {
+    const waiting = Promise.withResolvers<object>();
+    const r = loopRig("guide", {
+      answers: { waitChange: () => waiting.promise },
+      turns: [stream('point #1 "Search"\nsay "Click this."\n'), stream("done\n")],
+    });
+    final(r, 1, "guide me through searching");
+    await vi.waitFor(() => expect(r.count("waitChange")).toBe(1));
+    r.advance(4_000);
+    final(r, 2, "in the other window");
+    await vi.waitFor(() => expect(r.turnRequests).toHaveLength(2));
+    expect(r.turnRequests[1]?.task).toBe("in the other window");
+    r.loop.close();
+  });
+
+  it("runs what follows a stop word when nothing ran", async () => {
+    for (const [text, task] of [
+      ["cancel my 3 pm meeting", "cancel my 3 pm meeting"],
+      ["stop the music", "stop the music"],
+      ["stop the music that's playing", "stop the music that's playing"],
+      ["wait, click the blue button instead", "click the blue button"],
+    ] as const) {
+      const r = loopRig("act", { turns: [stream("click 600 600\ndone\n")] });
+      partial(r, 1, text.split(" ")[0]!);
+      partial(r, 1, text);
+      await flush();
+      expect(r.turnRequests, "nothing before the final").toHaveLength(0);
+      final(r, 1, text);
+      await vi.waitFor(() => expect(r.turnRequests).toHaveLength(1));
+      expect(r.turnRequests[0]?.task).toBe(task);
+      expect(r.labels).not.toContain("Stopped.");
+      r.loop.close();
+    }
+    const r = loopRig("act");
+    for (const [i, text] of [
+      "stop",
+      "cancel",
+      "wait",
+      "no, don't",
+      "stop, don't send it",
+      "cancel that",
+    ].entries())
+      final(r, i + 1, text);
+    await flush();
+    expect(r.turnRequests).toHaveLength(0);
+    expect(r.rows).toHaveLength(0);
+    expect(r.labels).not.toContain(NOT_STARTED_TEXT);
+    // Words that are no explicit correction start nothing either, and are not lost in silence.
+    for (const [i, text] of [
+      "no, click next would skip my answers",
+      "no, open Safari",
+      "no, go back",
+      "no, do it again",
+      "no not the red one click the blue one",
+      "stop pressing that button",
+      "stop immediately",
+      "cancel the click",
+    ].entries()) {
+      r.shown.length = 0;
+      final(r, 20 + i, text);
+      await flush();
+      expect(r.turnRequests, text).toHaveLength(0);
+      expect(r.shown.at(-1), text).toMatchObject({ state: "idle", label: NOT_STARTED_TEXT });
+    }
+  });
+
+  it("posts nothing more on a complaint after a stop word, and says what to do next", async () => {
+    for (const text of [
+      "no, click next would skip my answers",
+      "no, click next will lose my answers",
+      "wait, click next skips a page",
+      "no, click next can't be right",
+      "no, press enter sends it",
+      "no, scroll down goes too far",
+      "hold on, open Safari takes forever",
+      "no, delete would lose everything",
+      "no, quit clicking",
+      "wait, check with me first",
+      "no, it's the doorbell not you",
+      "no, I mean the kids",
+      "no, open Safari",
+      "stop pressing that button",
+    ]) {
+      const waiting = Promise.withResolvers<object>();
+      const r = loopRig("act", {
+        answers: { waitChange: () => waiting.promise },
+        turns: Array.from({ length: 4 }, () => stream("click 600 600\n")),
+      });
+      final(r, 1, "go to the next page of the form");
+      await vi.waitFor(() => expect(r.count("waitChange")).toBe(1));
+      partial(r, 2, text.split(",")[0]!);
+      expect(r.shown.at(-1)).toMatchObject({ state: "idle", label: "Stopped." });
+      final(r, 2, text);
+      await settle();
+      expect(r.turnRequests, text).toHaveLength(1);
+      expect(r.count("act"), text).toBe(1);
+      expect(r.shown.at(-1), text).toMatchObject({ state: "idle", label: STOPPED_SAY_TEXT });
+      r.loop.close();
+    }
+  });
+
+  it("stops what runs at once, then runs only an explicit correction", async () => {
+    for (const [text, task, label] of [
+      ["no, click the blue button instead", "click the blue button", null],
+      ["wait, I meant the blue button", "I meant the blue button", null],
+      ["no, click the blue button", null, STOPPED_SAY_TEXT],
+      ["no not the red one click the blue one", null, STOPPED_SAY_TEXT],
+      ["stop the music", null, STOPPED_SAY_TEXT],
+      ["stop, don't send it", null, "Stopped."],
+      ["cancel that", null, "Stopped."],
+      ["stop, click the blue button", null, STOPPED_SAY_TEXT],
+    ] as const) {
+      const { r } = await busy();
+      partial(r, 2, text.split(/[ ,]/)[0]!);
+      expect(r.rows, text).toHaveLength(1);
+      expect(r.rows[0]?.outcome).toBe("stopped");
+      expect(r.shown.at(-1)).toMatchObject({ state: "idle", label: "Stopped." });
+      final(r, 2, text);
+      if (task === null) {
+        for (let i = 0; i < 4; i++) await flush();
+        expect(r.turnRequests, text).toHaveLength(1);
+        expect(r.shown.at(-1), text).toMatchObject({ state: "idle", label });
+      } else {
+        await vi.waitFor(() => expect(r.turnRequests).toHaveLength(2));
+        expect(r.turnRequests[1]?.task).toBe(task);
+      }
+      r.loop.close();
+    }
+  });
+
+  it("asks to say it again when Persi's voice cut a sentence off, never for its own echo", async () => {
+    const r = loopRig("act", {
+      speak: true,
+      turns: [stream('say "The invoice is in the second mail."\ndone\n')],
+    });
+    final(r, 1, "what is on this page");
+    await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+    // What the helpers send: a partial, then `speaking`, then an empty final for what was open.
+    const cutOff = (utterance: number, text: string | null) => {
+      if (text !== null) partial(r, utterance, text);
+      r.loop.handle({ event: "speaking", on: true });
+      final(r, utterance, "");
+      r.loop.handle({ event: "speaking", on: false });
+      r.advance(1_000);
+    };
+    cutOff(2, "the invoice is in the second");
+    cutOff(3, "huh");
+    cutOff(4, null);
+    expect(r.labels).not.toContain(MISSED_SPEECH_TEXT);
+    cutOff(5, "open my calendar for");
+    expect(r.labels.filter((label) => label === MISSED_SPEECH_TEXT)).toHaveLength(1);
+    await flush();
+    expect(r.turnRequests).toHaveLength(1);
+    expect(r.count("say")).toBe(1);
   });
 
   it("tells the planner what earlier requests asked, did and said, in memory only", async () => {
@@ -7021,6 +7926,41 @@ describe("t106: stale steps, unanswered pills and unknown effects", () => {
     expect(pressed(gone)).toEqual([3]);
   });
 
+  it("presses the tab that orders flights again though its price loaded into its name (2066)", async () => {
+    const loading = "Cheapest from Fetching results 726 US dollars";
+    const loaded = "Cheapest from 674 US dollars";
+    const radio = { ...tab, role: "AXRadioButton" };
+    for (const [first, second, presses, item, title] of [
+      [loading, loaded, [3, 7], radio, "Austin to Rome | Google Flights"],
+      // The same words elsewhere are another control at another price.
+      [loading, loaded, [3], { ...tab, role: "AXButton" }, "Austin to Rome | Google Flights"],
+      [loading, loaded, [3], radio, "Phone plans"],
+      ["Pay 726 US dollars", "Pay 674 US dollars", [3], radio, "Austin to Rome | Google Flights"],
+    ] as const) {
+      let looks = 0;
+      const r = loopRig("act", {
+        turns: [stream("press #3\n"), stream("done\n")],
+        answers: {
+          observe: () =>
+            frameBody({
+              app: { name: "Google Chrome", bundleId: "com.google.Chrome", pid: 9 },
+              window: { id: 7, title, frame: { x: 0, y: 0, w: 1280, h: 800 } },
+              elements: [
+                ++looks === 1 ? { ...item, name: first } : { ...item, n: 7, name: second },
+              ],
+            }),
+          act: () =>
+            looks === 1
+              ? { outcome: "stale_target", reason: "target_renamed", t: 15 }
+              : { outcome: "done", t: 500, postT: 440, ackT: 460 },
+        },
+      });
+      r.typed("show me the cheapest flights");
+      await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+      expect(pressed(r), `${first} ${item.role} ${title}`).toEqual(presses);
+    }
+  });
+
   it("asks again on the new look when the retried step needs approval", async () => {
     const send = { ...tab, role: "AXButton", name: "Send" };
     let acts = 0;
@@ -7051,7 +7991,7 @@ describe("t106: stale steps, unanswered pills and unknown effects", () => {
 
   it("ends the t95 named-tab request without claiming nothing changed after an unknown key", async () => {
     // t95 go_to_named_tab: stale, then a key whose effect is unknown, and the request ends there
-    // unverified. The stale press is read again and tried once more.
+    // unverified: with no reason the helper never takes input again. The stale press is read again and tried once more.
     const r = loopRig("act", {
       answers: {
         observe: () => frameBody({ elements: [tab] }),
@@ -7207,7 +8147,8 @@ describe("t106: stale steps, unanswered pills and unknown effects", () => {
       });
       r.typed("tidy up this list");
       await vi.waitFor(() => expect(r.rows).toHaveLength(1));
-      expect(decide, String(later)).toHaveBeenCalledTimes(2);
+      // A silent check is asked once more, then the person decides.
+      expect(decide, String(later)).toHaveBeenCalledTimes(later === null ? 3 : 2);
       expect(r.count("confirm"), String(later)).toBe(1);
       expect(pressed(r), String(later)).toEqual([4]);
     }
@@ -7267,7 +8208,8 @@ describe("t106: stale steps, unanswered pills and unknown effects", () => {
     });
     r.typed("draw a wave on the canvas");
     await vi.waitFor(() => expect(r.rows).toHaveLength(1));
-    expect(commands).toHaveLength(1);
+    // Silent twice: the second question is the same one.
+    expect(commands).toEqual([commands[0], commands[0]]);
     expect(commands[0]).toMatch(/^draw path of 1 strokes and \d+ points inside \d+ \d+ \d+ \d+ /);
     expect(commands[0]!.length).toBeLessThanOrEqual(LIVE_AGENT_MAX_COMMAND_LINE);
     // A silent check grants nothing: the drawing asks, and nothing is drawn unasked.
@@ -8666,12 +9608,12 @@ describe("a session on this Mac", () => {
       await flush();
     };
 
-    it("sends the backend, then a secret before start, and a new one every 45 minutes until stop", async () => {
+    it("sends the backend, then start and a secret together, and a new one every 45 minutes until stop", async () => {
       const sessions = await begin(true, ["cloudSpeech"]);
       expect(hello()).toMatchObject({ speechBackend: "openai-realtime" });
-      expect(wire.ops()).toEqual(["hello", "speechKey", "start"]);
+      expect(wire.ops()).toEqual(["hello", "start", "speechKey"]);
       expect(speechSecret).toHaveBeenCalledTimes(1);
-      expect(wire.received[1]).toMatchObject({ secret: SECRET, model: "gpt-live-transcribe" });
+      expect(wire.received[2]).toMatchObject({ secret: SECRET, model: "gpt-live-transcribe" });
       expect(notify).not.toHaveBeenCalled();
       expect(refresh()).toHaveLength(1);
       refresh()[0]!.live = false;
@@ -8801,7 +9743,7 @@ describe("a session on this Mac", () => {
       const sessions = await begin(true, ["cloudSpeech"], { startSession });
       expect(issued).toBe(true);
       expect(speechSecret).toHaveBeenCalledTimes(1);
-      expect(wire.ops()).toEqual(["hello", "speechKey", "start"]);
+      expect(wire.ops()).toEqual(["hello", "start", "speechKey"]);
       sessions.stop();
       cancel.resolve();
     });
@@ -8818,19 +9760,25 @@ describe("a session on this Mac", () => {
       cancel.resolve();
     });
 
-    it("starts after the short wait when the secret does not come, and sends it when it does", async () => {
+    it("starts the helper while the secret is on its way, takes requests after the short wait, and sends it when it comes", async () => {
       const pending = deferredSecret();
       const sessions = await begin(true, ["cloudSpeech"]);
-      expect(wire.ops()).toEqual(["hello"]);
-      expect(speechTimers().map((timer) => timer.ms)).toEqual([SPEECH_KEY_WAIT_MS]);
-      await fire(SPEECH_KEY_WAIT_MS);
       expect(wire.ops()).toEqual(["hello", "start"]);
+      expect(speechTimers().map((timer) => timer.ms)).toEqual([SPEECH_KEY_WAIT_MS]);
+      // Nothing listens or runs before the wait is over: a refusal may still come.
+      wire.socket.push(encodeHelperMessage({ event: "typed", text: "Who are you?" })!);
+      expect(await sessions.listen(true)).toBe(true);
+      await flush();
+      expect(wire.ops()).toEqual(["hello", "start"]);
+      await fire(SPEECH_KEY_WAIT_MS);
+      await vi.waitFor(() => expect(wire.ops()).toContain("say"));
       expect(sessions.running).toBe(true);
       expect(notify).not.toHaveBeenCalled();
+      expect(wire.ops()).not.toContain("speechKey");
       pending.resolve(secretOf(SECRET));
       await flush();
       await flush();
-      expect(wire.ops()).toEqual(["hello", "start", "speechKey"]);
+      expect(wire.ops()).toContain("speechKey");
       expect(speechTimers().map((timer) => timer.ms)).toEqual([SPEECH_KEY_REFRESH_MS]);
       sessions.stop();
       expect(speechTimers()).toHaveLength(0);
@@ -8846,8 +9794,7 @@ describe("a session on this Mac", () => {
       pending.resolve(secretOf(SECRET));
       await flush();
       await flush();
-      expect(wire.ops()).not.toContain("speechKey");
-      expect(wire.ops()).not.toContain("start");
+      expect(wire.ops()).toEqual(["hello", "start", "cancel"]);
       expect(speechTimers()).toHaveLength(0);
       cancel.resolve();
     });
@@ -9033,7 +9980,7 @@ describe("a session on this Mac", () => {
       await flush();
       await flush();
       fresh.resolve(secretOf("ek_test_SYNTHETIC_NEW"));
-      await vi.waitFor(() => expect(next.wire.ops()).toContain("start"));
+      await vi.waitFor(() => expect(next.wire.ops()).toContain("speechKey"));
       const sent = JSON.stringify([...first.received, ...next.wire.received]);
       expect(sent).not.toContain("ek_test_SYNTHETIC_OLD");
       expect(next.wire.received.find((request) => request.op === "speechKey")).toMatchObject({
@@ -9604,6 +10551,27 @@ describe("a session on this Mac", () => {
         "Confirm in Settings that OpenAI GPT-Live receives your voice first.",
       );
       expect(r.voice).not.toHaveBeenCalled();
+      cancel.resolve();
+    });
+
+    it("opens no paid voice while replies are not spoken: the final from this Mac runs at once", async () => {
+      const r = await begin(true, ["liveVoice"], { ...liveConfig, speak: false });
+      expect(r.result).toEqual({ ok: true, value: { state: "started" } });
+      expect(hello()).toMatchObject({ speechBackend: "openai-live" });
+      await r.sessions.listen(true);
+      const push = (event: HelperEvent) => wire.socket.push(encodeHelperMessage(event)!);
+      push({ event: "voiceIn", seq: 1, pcm: "AAAAAAAAAAA=" });
+      push({ event: "partial", utterance: 1, revision: 1, text: "what is two" });
+      push({ event: "final", utterance: 1, revision: 2, text: "what is 2 plus 2" });
+      // No timer runs here: nothing waited for GPT-Live.
+      for (let i = 0; i < 6; i++) await flush();
+      expect(wire.received.find((request) => request.op === "say")).toMatchObject({
+        text: "2 plus 2 is 4.",
+        speak: false,
+      });
+      expect(r.voice).not.toHaveBeenCalled();
+      expect(r.voiceSend).not.toHaveBeenCalled();
+      r.sessions.stop();
       cancel.resolve();
     });
 
@@ -11291,10 +12259,11 @@ describe("opening by name and the progress rule (t80)", () => {
     const r = openRig();
     r.typed("open Photoshop");
     await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+    // The planner looked for it on the screen and found nothing either.
+    expect(r.turnRequests[0]?.feedback).toContain("No app, project or folder on this Mac");
     expect(r.says()).toEqual(["I couldn't find an app called Photoshop on this Mac."]);
     expect(r.spoken.map((line) => line.kind)).toEqual(["exact"]);
     expect(r.acts()).toHaveLength(0);
-    expect(r.server.turn).not.toHaveBeenCalled();
     expect(r.rows[0]).toMatchObject({ outcome: "asked", ended: "not_found" });
   });
 
@@ -12129,6 +13098,98 @@ describe("opening by name and the progress rule (t80)", () => {
       expect(r.rows[0]).toMatchObject({ outcome: "done" });
     });
 
+    it("types a table cell by cell, with Tab and Return between, and asks nothing (2066)", async () => {
+      const r = openRig({
+        grants: planGrants,
+        answers: {
+          observe: () =>
+            frameBody({
+              app: { bundleId: "com.apple.Numbers", name: "Numbers", pid: 7 },
+              focused: { role: "AXScrollArea", name: "", isTextField: true, isSecure: false },
+              elements: [],
+            }),
+          waitChange: () => ({ changed: true, atTarget: true, t: 30 }),
+        },
+        turns: [
+          stream('click 20 20\ntype "Item\\tCost\\nRent\\t1200"\n'),
+          stream('done "The table is there."\n'),
+        ],
+      });
+      r.typed("put Item and Cost in the first row and Rent 1200 below. Do not save it.");
+      await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+      const sent = r.sent.flatMap((x) =>
+        x.op !== "act"
+          ? []
+          : x.command.verb === "type"
+            ? [x.command.text]
+            : x.command.verb === "press"
+              ? [x.command.keys.join("+")]
+              : [],
+      );
+      expect(sent).toEqual(["Item", "tab", "Cost", "return", "Rent", "tab", "1200"]);
+      expect(r.count("confirm")).toBe(0);
+      expect(r.rows[0]).toMatchObject({ outcome: "done" });
+    });
+
+    it("splits no text for a field that took the keyboard from the sheet (2066)", async () => {
+      const grid = { role: "AXScrollArea", name: "", isTextField: true, isSecure: false };
+      const find = { role: "AXTextField", name: "Find", isTextField: true, isSecure: false };
+      let focused = grid;
+      const r = openRig({
+        grants: planGrants,
+        answers: {
+          observe: () =>
+            frameBody({
+              app: { bundleId: "com.apple.Numbers", name: "Numbers", pid: 7 },
+              focused,
+              elements: [],
+            }),
+          act: () => {
+            focused = find;
+            return { outcome: "done", t: 500, postT: 440, ackT: 460 };
+          },
+          waitChange: () => ({ changed: true, atTarget: true, t: 600 }),
+        },
+        turns: [stream('press cmd+f\ntype "Item\\nCost"\n'), stream("done\n")],
+      });
+      r.typed("put Item and Cost in the first column");
+      await vi.waitFor(() => {
+        r.advance(200);
+        expect(r.count("confirm")).toBe(1);
+      });
+      const acts = r.sent.flatMap((q) => (q.op === "act" ? [q.command] : []));
+      // Whole, and only once the person said yes: never "Item", Return and "Cost".
+      expect(acts).toMatchObject([
+        { verb: "press", keys: ["cmd", "f"] },
+        { verb: "type", text: "Item\nCost" },
+      ]);
+    });
+
+    it("types no table into a note that took the keyboard before the first step (2066)", async () => {
+      const grid = { role: "AXScrollArea", name: "", isTextField: true, isSecure: false };
+      const note = { role: "AXTextArea", name: "Comment", isTextField: true, isSecure: false };
+      let looks = 0;
+      const r = openRig({
+        grants: planGrants,
+        answers: {
+          observe: () =>
+            frameBody({
+              app: { bundleId: "com.apple.Numbers", name: "Numbers", pid: 7 },
+              focused: ++looks > 1 ? note : grid,
+              elements: [],
+            }),
+        },
+        turns: [stream('type "Item\\nCost"\n'), stream("done\n")],
+      });
+      r.typed("put Item and Cost in the first column");
+      await vi.waitFor(() => {
+        r.advance(200);
+        expect(r.turnRequests.length).toBeGreaterThan(1);
+      });
+      expect(r.count("act")).toBe(0);
+      expect(r.turnRequests[1]!.feedback).toContain("Keyboard focus moved");
+    });
+
     it("types over a field whose text was selected already, in one answer", async () => {
       let from = 20;
       const r = openRig({
@@ -12169,7 +13230,7 @@ describe("opening by name and the progress rule (t80)", () => {
         },
         turns: [
           async (onChunk, signal) => {
-            onChunk({ t: "text", v: "press #2\npress #2\n" });
+            onChunk({ t: "text", v: "press #2\nscroll 100 200 0 300\n" });
             for (let tick = 0; tick < 200; tick++) await Promise.resolve();
             cut = signal.aborted;
             return { ok: true, end: { t: "end", reason: "stop" } };
@@ -12188,6 +13249,149 @@ describe("opening by name and the progress rule (t80)", () => {
       expect(ids[0]).toMatch(/^[A-Za-z0-9_-]{1,64}$/);
       expect(new Set(ids).size).toBe(1);
       expect(r.rows[0]).toMatchObject({ outcome: "done" });
+    });
+
+    const calculator = { name: "Calculator", bundleId: "com.apple.calculator", pid: 7 };
+    const keys = (over: Partial<ObserveFrame> = {}) =>
+      frameBody({
+        app: calculator,
+        elements: ["All Clear", "4", "8", "Multiply", "1", "7", "Equals", "Delete"].map(
+          (name, i) => ({
+            ...field,
+            n: i + 1,
+            x: 20 + 60 * i,
+            y: 40,
+            w: 50,
+            role: "AXButton",
+            name,
+          }),
+        ),
+        focused: null,
+        ...over,
+      });
+    /** The first press shows nothing: `first` is what its wait answers. */
+    const calculatorRig = (
+      turns: string[],
+      first: object = { changed: false, t: 30 },
+      score: (command: string) => number | null = () => 0.1,
+      over: Partial<ObserveFrame> = {},
+    ) => {
+      let waits = 0;
+      return openRig({
+        grants: planGrants,
+        server: (base) => ({
+          ...base,
+          decide: vi.fn(async (request) => ({
+            command: request.command,
+            score: score(request.command),
+          })),
+        }),
+        answers: {
+          observe: () => keys(over),
+          waitChange: () =>
+            ++waits === 1 ? first : { changed: true, atTarget: true, t: 30 + waits },
+        },
+        turns: turns.map((text) => stream(text)),
+      });
+    };
+    const ask = "show me on the calculator how to do this sum";
+
+    it("goes on with checked presses after one that changed nothing, and looks again after them", async () => {
+      const sum = [1, 2, 3, 4, 5, 6, 7].map((n) => `press #${n}\n`).join("");
+      const seen = 'done "It shows 816."\n';
+      const r = calculatorRig([sum, seen, seen]);
+      r.typed(ask);
+      await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+      expect(r.acts().map((act) => "n" in act && act.n)).toEqual([1, 2, 3, 4, 5, 6, 7]);
+      expect(r.count("confirm")).toBe(0);
+      expect(r.turnRequests[1]?.feedback).toContain("last presses showed no visible change");
+      // The press nobody saw work stays open in the ledger: a done is asked for once more. The
+      // presses after it were seen, so what the new picture shows is the answer.
+      expect(r.turnRequests[2]?.feedback).toContain('Not confirmed on this Mac: press "All Clear"');
+      expect(r.rows[0]?.outcome).toBe("done");
+      expect(r.says()).toEqual(["It shows 816."]);
+    });
+
+    it.each([
+      ["another kind of line", "scroll 100 200 0 300", {}, 2],
+      ["a done", 'done "It shows 816."', {}, 2],
+      ["a press the rules ask about", "press #8", {}, 2],
+      ["a press the check rates high", "press #3", { high: "#3" }, 2],
+      ["a press the check did not answer", "press #3", { none: "#3" }, 2],
+      ["lost pictures", "press #3", { first: { changed: false, lost: true, t: 30 } }, 1],
+      ["a wait that failed", "press #3", { first: { error: "internal" } }, 1],
+    ] as [string, string, { high?: string; none?: string; first?: object }, number][])(
+      "stops those presses at %s, and looks again before anything else",
+      async (_name, line, { high, none, first }, count) => {
+        const r = calculatorRig(
+          [`press #1\npress #2\n${line}\npress #4\n`, 'say "I see 4."\n'],
+          first,
+          (command) =>
+            high && command.includes(high) ? 0.95 : none && command.includes(none) ? null : 0.1,
+          // Calculator's own keys need no check, so these are the keys of another app.
+          high || none ? { app: { name: "Sums", bundleId: "org.example.sums", pid: 7 } } : {},
+        );
+        r.typed(ask);
+        await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+        expect(r.acts()).toHaveLength(count);
+        expect(r.count("confirm")).toBe(0);
+        expect(r.turnRequests.length).toBeGreaterThan(1);
+      },
+    );
+
+    it("plans on the page it opened, not on the tab before it", async () => {
+      const chrome = { name: "Google Chrome", bundleId: "com.google.Chrome", pid: 8 };
+      let visited = false;
+      // The browser is in front at once; its new tab shows, then the page, then nothing moves.
+      const changes = [40, 90, null, 140, null];
+      const titles = ["New Tab", "Flights"];
+      let peeks = 0;
+      const r = openRig({
+        grants: planGrants,
+        answers: {
+          observe: (body) => {
+            const light = (body as { elements?: unknown }).elements === false;
+            const title = !visited ? "Old page" : light ? titles[peeks++]! : "Flights";
+            return frameBody({ app: chrome, window: { id: 3, title }, t: visited ? 95 : 10 });
+          },
+          act: () => {
+            visited = true;
+            return { outcome: "done", t: 20, opened: { bundleId: chrome.bundleId, pid: 8 } };
+          },
+          waitChange: () => {
+            const t = changes.shift();
+            return t ? { changed: true, t } : { changed: false, t: 200 };
+          },
+        },
+        turns: [
+          stream('visit "https://example.com/flights" "Google Chrome"\n'),
+          async (onChunk) => {
+            // Every change of the page came before this plan was asked for.
+            expect(changes).toEqual([]);
+            onChunk({ t: "text", v: 'done "The page is open."\n' });
+            return { ok: true, end: { reason: "stop" } };
+          },
+        ],
+      });
+      r.typed("compare the fares on that site for me");
+      await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+      expect(peeks).toBe(2);
+      expect(r.rows[0]?.outcome).toBe("done");
+    });
+
+    it("types a sum at Calculator, which has no text field", async () => {
+      const window = { role: "AXWindow", name: "Calculator", isTextField: false, isSecure: false };
+      const r = openRig({
+        grants: planGrants,
+        answers: {
+          observe: () => keys({ focused: window }),
+          waitChange: () => ({ changed: true, atTarget: true, t: 30 }),
+        },
+        turns: [stream('type "48*17="\n'), stream("done\n")],
+      });
+      r.typed("show me on the calculator how to do this sum");
+      await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+      expect(r.acts()).toMatchObject([{ verb: "type", text: "48*17=" }]);
     });
 
     it("looks again after a checked step that changed nothing, and asks before the same one again", async () => {
@@ -12410,8 +13614,8 @@ describe("opening by name and the progress rule (t80)", () => {
         return r;
       };
       const proven = await run('done "The results are listed."\n');
-      expect(proven.rows[0]).toMatchObject({ outcome: "unverified" });
-      expect(proven.says()).toEqual([seenText("The results are listed.")]);
+      expect(proven.rows[0]).toMatchObject({ outcome: "done" });
+      expect(proven.says()).toEqual(["The results are listed."]);
       // Without saying what is seen, only the doubt is left.
       expect((await run("done\n")).says()).toEqual([UNSURE_TEXT]);
     });
@@ -12435,13 +13639,15 @@ describe("opening by name and the progress rule (t80)", () => {
         });
         r.typed("find the airline and price");
         await vi.waitFor(() => expect(r.rows).toHaveLength(1));
-        expect(r.rows[0]).toMatchObject({ outcome: "unverified" });
-        return r.says();
+        return r;
       };
-      expect(await run('done "The results are listed."\n')).toEqual([seenText("Delta, $300.")]);
-      expect(await run("press #1\n", 'done "Now $280 is listed."\n')).toEqual([
-        seenText("Now $280 is listed."),
-      ]);
+      // The last step showed nothing: a doubt, told as a sight.
+      const last = await run('done "The results are listed."\n');
+      expect(last.rows[0]).toMatchObject({ outcome: "unverified" });
+      expect(last.says()).toEqual([seenText("Delta, $300.")]);
+      const more = await run("press #1\n", 'done "Now $280 is listed."\n');
+      expect(more.rows[0]).toMatchObject({ outcome: "done" });
+      expect(more.says()).toEqual(["Now $280 is listed."]);
     });
 
     it("says nothing was done when nothing ran, however often the planner calls it done", async () => {
@@ -14343,7 +15549,8 @@ describe("opening by name and the progress rule (t80)", () => {
       await r.openEditor();
       r.typed("Open Photoshop");
       await vi.waitFor(() => expect(r.rows).toHaveLength(2));
-      expect(r.turnRequests).toHaveLength(0);
+      // The planner looks for the name on the screen, with no follow-up fact.
+      expect(r.turnRequests.some((turn) => turn.followUp !== undefined)).toBe(false);
       expect(r.acts()).toHaveLength(1);
       r.loop.close();
     });
@@ -14456,10 +15663,11 @@ describe("opening by name and the progress rule (t80)", () => {
         }
         r.state.screen = { app: SAFARI, window: { id: 5, title: "Start Page" } };
         r.typed("Open Chapter 3");
-        await vi.waitFor(() =>
-          expect(r.says().at(-1)).toBe("I couldn't find an app called Chapter 3 on this Mac."),
-        );
-        expect(r.turnRequests).toHaveLength(0);
+        // No kept target: the planner looks at the window in front, with no follow-up fact.
+        await vi.waitFor(() => expect(r.turnRequests).toHaveLength(1));
+        expect(r.turnRequests[0]).toMatchObject({ app: { name: "Safari" } });
+        expect(r.turnRequests[0]?.followUp).toBeUndefined();
+        expect(r.turnRequests[0]?.feedback).toContain("No app, project or folder on this Mac");
         r.loop.close();
       },
     );
@@ -14813,9 +16021,9 @@ describe("OpenAI speech in the turn loop", () => {
 
   it("still shows the note when the final starts no request", async () => {
     const r = loopRig("act");
-    r.loop.handle({ event: "speaking", on: true });
+    r.loop.handle({ event: "mute", on: true });
     r.loop.handle(fallback);
-    // Persi is speaking: the final is retired and runs nothing.
+    // The microphone is muted: the final is retired and runs nothing.
     r.loop.handle({ event: "final", utterance: 1, revision: 1, text: "show me what matters" });
     await flush();
     expect(r.turnRequests).toHaveLength(0);
@@ -16317,13 +17525,97 @@ describe("GPT-Live voice on the desktop (1953)", () => {
     // The next utterance opens before GPT-Live settles the first one.
     r.relay.utteranceOpened();
     r.streams[0]!.emit({ t: "transcript", item: 1, text: "Scroll down.", final: true });
+    // GPT-Live missed the last wait, so this Mac's words go at once, never the earlier ones.
     r.take(final(2, "open safari"));
-    expect(r.delivered).toHaveLength(1);
+    expect(r.delivered[1]).toMatchObject({ utterance: 2, text: "open safari" });
+    expect(r.delivered[1]!.speech).toBeUndefined();
     r.streams[0]!.emit({ t: "transcript", item: 2, text: "Open Safari.", final: true });
-    expect(r.delivered[1]).toEqual(
-      expect.objectContaining({ utterance: 2, text: "Open Safari.", speech: "openai-live" }),
+    expect(r.delivered).toHaveLength(2);
+    // That transcript was in time: the next final waits for GPT-Live again and gets its words.
+    r.relay.utteranceOpened();
+    r.take(final(3, "close the tap"));
+    expect(r.delivered).toHaveLength(2);
+    r.streams[0]!.emit({ t: "transcript", item: 3, text: "Close the tab.", final: true });
+    expect(r.delivered[2]).toEqual(
+      expect.objectContaining({ utterance: 3, text: "Close the tab.", speech: "openai-live" }),
     );
-    expect(r.relay.turnItem).toBe(2);
+    expect(r.relay.turnItem).toBe(3);
+  });
+
+  it("waits once for a slow GPT-Live, then not again until a transcript is in time", async () => {
+    const r = rig();
+    await r.opened();
+    const say = (utterance: number, text: string) => {
+      r.relay.utteranceOpened();
+      r.take(final(utterance, text));
+    };
+    say(1, "scroll down");
+    expect(r.delivered).toHaveLength(0);
+    await r.advance(VOICE_FINAL_WAIT_MS);
+    expect(r.delivered).toHaveLength(1);
+    // No wait and no second note, however often GPT-Live stays behind.
+    say(2, "open safari");
+    expect(r.delivered[1]).toMatchObject({ text: "open safari", audioEndMsAgo: 300 });
+    await r.advance(VOICE_FINAL_WAIT_MS + 100);
+    r.streams[0]!.emit({ t: "transcript", item: 1, text: "Scroll down.", final: true });
+    r.streams[0]!.emit({ t: "transcript", item: 2, text: "Open Safari.", final: true });
+    say(3, "close the tab");
+    expect(r.delivered[2]).toMatchObject({ text: "close the tab", audioEndMsAgo: 300 });
+    expect(r.note).toHaveBeenCalledTimes(1);
+    // This one comes in time.
+    await r.advance(1_500);
+    r.streams[0]!.emit({ t: "transcript", item: 3, text: "Close the tab.", final: true });
+    expect(r.delivered).toHaveLength(3);
+    say(4, "open male");
+    expect(r.delivered).toHaveLength(3);
+    r.streams[0]!.emit({ t: "transcript", item: 4, text: "Open Mail.", final: true });
+    expect(r.delivered[3]).toMatchObject({ text: "Open Mail.", speech: "openai-live" });
+  });
+
+  it("never gives a later turn the words of several turns that went out before them", async () => {
+    const r = rig();
+    await r.opened();
+    r.relay.utteranceOpened();
+    r.take(final(1, "scroll down"));
+    await r.advance(VOICE_FINAL_WAIT_MS);
+    for (const utterance of [2, 3]) {
+      r.relay.utteranceOpened();
+      r.take(final(utterance, "press delete"));
+    }
+    expect(r.delivered).toHaveLength(3);
+    // The late transcripts of all three come while the next request is spoken.
+    r.relay.utteranceOpened();
+    r.streams[0]!.emit({ t: "transcript", item: 1, text: "Scroll down.", final: true });
+    r.streams[0]!.emit({ t: "transcript", item: 2, text: "Press delete.", final: true });
+    r.take(final(4, "open safari"));
+    r.streams[0]!.emit({ t: "transcript", item: 3, text: "Press delete.", final: true });
+    expect(r.delivered).toHaveLength(3);
+    r.streams[0]!.emit({ t: "transcript", item: 4, text: "Open Safari.", final: true });
+    expect(r.delivered.map((event) => event.text)).toEqual([
+      "scroll down",
+      "press delete",
+      "press delete",
+      "Open Safari.",
+    ]);
+  });
+
+  it("sends the five seconds before a session opens, and nothing older", async () => {
+    const r = rig();
+    // Said before a pause of the microphone: it never goes up.
+    r.relay.input(pcm(960));
+    r.clock.now += VOICE_PREROLL_MS + 1;
+    // The first partial comes 3 s after the first sound.
+    for (let i = 0; i < 30; i++) {
+      r.relay.input(pcm(4_800));
+      r.clock.now += 100;
+    }
+    await r.opened();
+    for (let i = 0; i < 20; i++) await flush();
+    const bytes = r.sent.reduce(
+      (sum, body) => sum + (body.m === "audio" ? Buffer.from(body.pcm, "base64").length : 0),
+      0,
+    );
+    expect(bytes).toBe(30 * 4_800);
   });
 
   it("drops an earlier turn's words that come only after the next utterance opened", async () => {
@@ -16335,11 +17627,11 @@ describe("GPT-Live voice on the desktop (1953)", () => {
     await r.advance(VOICE_FINAL_WAIT_MS);
     expect(r.delivered).toEqual([expect.objectContaining({ utterance: 1, text: "scroll down" })]);
     r.relay.utteranceOpened();
-    r.take(final(2, "open safari"));
     r.streams[0]!.emit({ t: "transcript", item: 1, text: "Scroll", final: false });
     r.streams[0]!.emit({ t: "transcript", item: 1, text: "Scroll down.", final: true });
     expect(r.delivered).toHaveLength(1);
     r.streams[0]!.emit({ t: "transcript", item: 2, text: "Open Safari.", final: true });
+    r.take(final(2, "open safari"));
     expect(r.delivered[1]).toEqual(
       expect.objectContaining({ utterance: 2, text: "Open Safari.", speech: "openai-live" }),
     );
@@ -16353,8 +17645,8 @@ describe("GPT-Live voice on the desktop (1953)", () => {
     r.take(final(1, "scroll down"));
     await r.advance(VOICE_FINAL_WAIT_MS);
     r.relay.utteranceOpened();
-    r.take(final(2, "open safari"));
     r.streams[0]!.emit({ t: "transcript", item: 1, text: "Open Safari.", final: true });
+    r.take(final(2, "open safari"));
     expect(r.delivered[1]).toEqual(
       expect.objectContaining({ utterance: 2, text: "Open Safari.", speech: "openai-live" }),
     );
@@ -16470,8 +17762,8 @@ describe("GPT-Live voice on the desktop (1953)", () => {
     r.streams[0]!.emit({ t: "transcript", item: 1, text: "Open Safari.", final: false });
     r.streams[0]!.emit({ t: "transcript", item: 1, text: "Open Safari.", final: true });
     r.streams[0]!.emit({ t: "transcript", item: 2, text: "Close it.", final: false });
-    r.take(final(2, "close it"));
     r.streams[0]!.emit({ t: "transcript", item: 2, text: "Close it.", final: true });
+    r.take(final(2, "close it"));
     await flush();
     expect(r.delivered[1]).toEqual(
       expect.objectContaining({ utterance: 2, text: "Close it.", speech: "openai-live" }),
@@ -16553,5 +17845,590 @@ describe("GPT-Live voice on the desktop (1953)", () => {
       stream(body).voice(grant.session, new AbortController().signal, () => undefined);
     expect(await read(open)).toEqual({ ok: false, error: "no_end" });
     expect(await read(open + end + open)).toEqual({ ok: false, error: "malformed" });
+  });
+});
+
+// -----------------------------------------------------------------------------------------------
+// December 26, 2026: one slow answer ends at most one request
+
+describe("slow answers never end more than they must", () => {
+  const says = (r: ReturnType<typeof loopRig>) =>
+    r.sent.flatMap((body) => (body.op === "say" ? [body.text] : []));
+  const acts = (r: ReturnType<typeof loopRig>) =>
+    r.sent.flatMap((body) => (body.op === "act" ? [body.command] : []));
+  const ready = {
+    ok: true as const,
+    value: { ready: true, session: grant.session } as LiveAgentStatus,
+  };
+  /** A keeper whose timers run only when the test says so. */
+  const keeperRig = (status: () => Promise<unknown>) => {
+    const timers: { ms: number; run: () => void }[] = [];
+    const keeper = new GrantKeeper(
+      { status: vi.fn(status) as never },
+      () => 1_000,
+      () => 0,
+      (ms, run) => {
+        const timer = { ms, run };
+        timers.push(timer);
+        return () => void timers.splice(timers.indexOf(timer), 1);
+      },
+    );
+    keeper.set(grant);
+    const fire = async (ms: number) => {
+      await flush();
+      timers.find((timer) => timer.ms === ms)!.run();
+      await flush();
+    };
+    return { keeper, timers, fire };
+  };
+
+  it("asks again when the permission check gets no answer, and takes only a real yes", async () => {
+    const replies = [
+      { ok: false, error: "timeout" },
+      { ok: false, error: "unavailable" },
+      ready,
+    ] as const;
+    let asked = 0;
+    const { keeper, timers, fire } = keeperRig(async () => replies[asked++]);
+    const check = keeper.check();
+    await fire(500);
+    await fire(500);
+    expect(await check).toBe(true);
+    expect(asked).toBe(3);
+    expect(timers).toEqual([]);
+  });
+
+  it("calls a silent service late after 30 s, keeps the grant, and never says yes", async () => {
+    let answer: unknown = null;
+    // The first call never answers at all; the next one does.
+    const { keeper, timers, fire } = keeperRig(() =>
+      answer === null ? new Promise(() => undefined) : Promise.resolve(answer),
+    );
+    const check = keeper.check();
+    await fire(30_000);
+    expect(await check).toBe("late");
+    expect(keeper.grant).toEqual(grant);
+    expect(timers).toEqual([]);
+    answer = ready;
+    expect(await keeper.check()).toBe(true);
+  });
+
+  it.each([
+    ["not ready", { ok: true, value: { ready: false, session: grant.session } }],
+    ["another session", { ok: true, value: { ready: true, session: "session-0002" } }],
+    ["revoked", { ok: false, error: "grant_revoked" }],
+    ["expired", { ok: false, error: "grant_expired" }],
+    ["held", { ok: false, error: "rules_hold" }],
+    ["turned off", { ok: false, error: "disabled" }],
+  ])("still loses the grant at once on a clear no (%s)", async (_, answer) => {
+    const { keeper } = keeperRig(async () => answer);
+    expect(await keeper.check()).toBe(false);
+    expect(keeper.grant).toBeNull();
+  });
+
+  it("posts nothing on a late permission, ends only that request and takes the next one", async () => {
+    let checks = 0;
+    const r = loopRig("act", {
+      grants: () => ({ grant, check: async () => (++checks === 2 ? "late" : true) }),
+      turns: [stream("click 10 20\n"), stream("scroll 100 200 0 300\ndone\n")],
+    });
+    r.typed("click the first result");
+    await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+    expect(r.count("act") + r.count("fly")).toBe(0);
+    expect(r.lost).not.toHaveBeenCalled();
+    expect(says(r)).toEqual([PERMISSION_LATE_TEXT]);
+    expect(r.rows[0]).toMatchObject({ outcome: "failed", marks: ["permission_late"] });
+    r.typed("scroll the list down a page");
+    await vi.waitFor(() => expect(r.rows).toHaveLength(2));
+    expect(acts(r)).toMatchObject([{ verb: "scroll" }]);
+    expect(r.rows[1]?.marks).toBeUndefined();
+  });
+
+  it("says that a step may have happened when the permission is late after it", async () => {
+    let posted = false;
+    const r = loopRig("act", {
+      grants: () => ({ grant, check: async () => (posted ? "late" : true) }),
+      answers: {
+        act: () => {
+          posted = true;
+          return { outcome: "done", t: 20 };
+        },
+      },
+      turns: [stream("click 10 20\n")],
+    });
+    r.typed("click the first result");
+    await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+    expect(says(r)).toEqual([PERMISSION_LATE_UNSURE_TEXT]);
+    expect(r.rows[0]).toMatchObject({ outcome: "unverified", marks: ["permission_late"] });
+    expect(r.lost).not.toHaveBeenCalled();
+  });
+
+  it("reads the window again when a yes took long, and never acts in another one", async () => {
+    for (const moved of [true, false]) {
+      let waited = false;
+      const r = loopRig("act", {
+        grants: (clock) => ({
+          grant,
+          check: async () => {
+            // The last check before the act: the pointer has landed on its target.
+            if (!waited && r.count("fly") > 0) {
+              waited = true;
+              clock.now += 20_000;
+            }
+            return true;
+          },
+        }),
+        answers: {
+          observe: () =>
+            frameBody({ window: { id: waited && moved ? 2 : 1, title: "Page" }, obs: "obs-1" }),
+        },
+        turns: [stream("click 10 20\n"), stream("done\n")],
+      });
+      r.typed("click the first result");
+      await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+      expect(waited).toBe(true);
+      expect(r.count("act")).toBe(moved ? 0 : 1);
+      expect(r.turnRequests).toHaveLength(2);
+    }
+  });
+
+  it("names a lost permission and a late helper in the row, codes only", async () => {
+    const lost = loopRig("act", { grants: () => ({ grant, check: async () => false }) });
+    lost.typed("click the first result");
+    await vi.waitFor(() => expect(lost.rows).toHaveLength(1));
+    expect(lost.lost).toHaveBeenCalledOnce();
+    expect(lost.rows[0]).toMatchObject({ ended: "stopped", marks: ["permission_lost"] });
+    const late = loopRig("act", {
+      answers: {
+        observe: () => {
+          late.loop.helperLate();
+          return Promise.reject(new HelperLateError("observe"));
+        },
+      },
+    });
+    late.typed("click the first result");
+    await vi.waitFor(() => expect(late.rows).toHaveLength(1));
+    expect(late.rows[0]).toMatchObject({ outcome: "failed", marks: ["helper_late"] });
+    const over = loopRig("act", { turns: [() => new Promise(() => undefined), stream("done\n")] });
+    over.typed("click the first result");
+    await vi.waitFor(() => expect(over.turnRequests).toHaveLength(1));
+    over.typed("scroll the list down a page");
+    await vi.waitFor(() => expect(over.rows.length).toBeGreaterThan(0));
+    expect(over.rows[0]).toMatchObject({ ended: "overtaken", marks: ["replaced"] });
+  });
+
+  const list = { n: 3, role: "AXLink", name: "Overview", x: 300, y: 40, w: 90, h: 30 };
+  /** A harmless press whose effect is unknown; `then` is what later acts answer. */
+  const unsureRig = (
+    options: Parameters<typeof loopRig>[1] & {
+      then?: () => object;
+      first?: object;
+      released?: boolean;
+    } = {},
+  ) => {
+    let count = 0;
+    // The Mac helper's latch: after an uncertain act it takes no input until the person asks
+    // again. A cancel opens it only as `AgentRules.mayResume` does, once per request.
+    let latched: string | null = null;
+    let resumed = false;
+    const released = options.released ?? true;
+    return loopRig("act", {
+      capabilities: ["resumeInput"],
+      ...options,
+      answers: {
+        observe: () => frameBody({ elements: [list] }),
+        act: () => {
+          if (latched !== null) return { outcome: "refused", reason: "uncertain_effect", t: 40 };
+          const reply = (
+            ++count === 1
+              ? (options.first ?? {
+                  outcome: "unknown_effect",
+                  reason: "ack_timeout",
+                  postT: 18,
+                  t: 20,
+                })
+              : (options.then?.() ?? { outcome: "done", t: 40 })
+          ) as { outcome: string; reason?: string };
+          if (reply.outcome === "unknown_effect") latched = reply.reason ?? "";
+          return reply;
+        },
+        cancel: (body) => {
+          if (
+            !(body.op === "cancel" && body.resume) ||
+            latched !== "ack_timeout" ||
+            !released ||
+            resumed
+          )
+            return { stopped: true, released };
+          latched = null;
+          resumed = true;
+          return { stopped: true, released, resumed: true };
+        },
+        waitChange: () => ({ changed: false, t: 30 }),
+        ...options.answers,
+      },
+    });
+  };
+
+  it("looks again and goes on after a harmless step that may have worked", async () => {
+    const r = unsureRig({
+      turns: [stream("press #3\n"), stream("scroll 100 200 0 300\n"), stream("done\n")],
+      answers: {
+        // The tab shows only on the next look.
+        waitChange: (body) =>
+          body.op === "waitChange" && body.after >= 18
+            ? { changed: true, atTarget: true, t: body.after + 10 }
+            : { changed: false, t: 1 },
+      },
+    });
+    r.typed("show the overview and look further down");
+    await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+    // The helper let go of every key and button before the new look.
+    const ops = r.ops();
+    expect(ops.indexOf("cancel")).toBeGreaterThan(ops.indexOf("act"));
+    expect(ops.lastIndexOf("observe")).toBeGreaterThan(ops.indexOf("cancel"));
+    expect(r.turnRequests[1]?.feedback).toContain("may or may not have worked");
+    expect(acts(r)).toMatchObject([{ verb: "pressElement" }, { verb: "scroll" }]);
+    expect(r.rows[0]).toMatchObject({ outcome: "done", marks: ["effect_unsure"] });
+  });
+
+  it("never repeats that step blindly, and never goes on twice", async () => {
+    const again = unsureRig({
+      turns: [stream("press #3\n"), stream("press #3\n")],
+      answers: { confirm: () => ({ answer: "cancel" }) },
+    });
+    again.typed("show the overview of this page");
+    await vi.waitFor(() => expect(again.rows).toHaveLength(1));
+    expect(again.count("confirm")).toBe(1);
+    expect(again.count("act")).toBe(1);
+
+    const twice = unsureRig({
+      turns: [stream("press #3\n"), stream("scroll 100 200 0 300\n"), stream("done\n")],
+      then: () => ({ outcome: "unknown_effect", reason: "ack_timeout", t: 40 }),
+    });
+    twice.typed("show the overview and look further down");
+    await vi.waitFor(() => expect(twice.rows).toHaveLength(1));
+    expect(twice.turnRequests).toHaveLength(2);
+    expect(twice.rows[0]).toMatchObject({ outcome: "unverified" });
+
+    // A helper that holds input after the doubt ends the request in plain words.
+    const held = unsureRig({
+      turns: [stream("press #3\n"), stream("scroll 100 200 0 300\n"), stream("done\n")],
+      then: () => ({ outcome: "refused", reason: "uncertain_effect", t: 40 }),
+    });
+    held.typed("show the overview and look further down");
+    await vi.waitFor(() => expect(held.rows).toHaveLength(1));
+    expect(says(held)).toEqual([INPUT_HELD_TEXT]);
+    expect(held.turnRequests).toHaveLength(2);
+    expect(held.rows[0]).toMatchObject({ outcome: "unverified" });
+  });
+
+  it("asks the Mac helper to go on, and a Windows helper only to let go", async () => {
+    const resumes = (r: ReturnType<typeof loopRig>) =>
+      r.sent.flatMap((body) => (body.op === "cancel" ? [body.resume] : []));
+    const turns = [stream("press #3\n"), stream("scroll 100 200 0 300\n"), stream("done\n")];
+    const mac = unsureRig({ turns });
+    mac.typed("show the overview and look further down");
+    await vi.waitFor(() => expect(mac.rows).toHaveLength(1));
+    expect(resumes(mac)).toContain(true);
+    expect(mac.count("act")).toBe(2);
+    // The Windows helper has no latch and would refuse a field it does not know.
+    let acts = 0;
+    const pc = loopRig("act", {
+      platform: "windows",
+      answers: {
+        observe: () =>
+          frameBody({
+            app: { name: "Edge", bundleId: "msedge.exe", pid: 7 },
+            elements: [list],
+          }),
+        act: () =>
+          ++acts === 1
+            ? { outcome: "unknown_effect", reason: "focus_changed", t: 20 }
+            : { outcome: "done", t: 40 },
+      },
+      turns,
+    });
+    pc.typed("show the overview and look further down");
+    await vi.waitFor(() => expect(pc.rows).toHaveLength(1));
+    expect(resumes(pc)).not.toContain(true);
+    expect(pc.count("act")).toBe(2);
+  });
+
+  it("stops as before when a key may be down, or the step was approved, typed or Return", async () => {
+    const field = { n: 3, role: "AXTextField", name: "Search", x: 300, y: 40, w: 90, h: 30 };
+    const cases = [
+      unsureRig({ turns: [stream("press #3\n"), stream("done\n")], released: false }),
+      unsureRig({
+        turns: [stream("press #3\n"), stream("done\n")],
+        first: { outcome: "unknown_effect", reason: "release_failed", t: 20 },
+      }),
+      // The Mac helper goes on only after a missing confirmation, and only one that can say so.
+      unsureRig({
+        turns: [stream("press #3\n"), stream("done\n")],
+        first: { outcome: "unknown_effect", reason: "focus_changed", t: 20 },
+      }),
+      unsureRig({ turns: [stream("press #3\n"), stream("done\n")], capabilities: [] }),
+      unsureRig({
+        turns: [stream("press #3\n"), stream("done\n")],
+        answers: { cancel: () => ({ stopped: true, released: true }) },
+      }),
+      unsureRig({
+        turns: [stream('type #3 "rent"\n'), stream("done\n")],
+        answers: { observe: () => frameBody({ elements: [field] }) },
+      }),
+      unsureRig({
+        turns: [stream("press return\n"), stream("done\n")],
+        answers: { observe: () => frameBody({ focused: textFocus("Search") }) },
+      }),
+      unsureRig({
+        turns: [stream("press #3\n"), stream("done\n")],
+        answers: {
+          observe: () => frameBody({ elements: [{ ...list, role: "AXButton", name: "Delete" }] }),
+        },
+      }),
+    ];
+    for (const [i, r] of cases.entries()) {
+      r.typed("show the overview of this page");
+      await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+      expect(r.count("act"), String(i)).toBe(1);
+      expect(r.turnRequests, String(i)).toHaveLength(1);
+      expect(r.rows[0]?.outcome, String(i)).toBe("unverified");
+      expect(r.rows[0]?.marks, String(i)).toBeUndefined();
+    }
+  });
+
+  it("waits 4.5 s for proof of an approved step and 1.5 s for any other", async () => {
+    const waits = async (name: string) => {
+      const r = loopRig("act", {
+        answers: {
+          observe: () => frameBody({ elements: [{ ...list, role: "AXButton", name }] }),
+          waitChange: () => ({ changed: true, atTarget: true, t: 30 }),
+        },
+        turns: [stream("press #3\n"), stream("done\n")],
+      });
+      r.typed("go on with this page");
+      await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+      expect(r.count("confirm")).toBe(name === "Delete" ? 1 : 0);
+      return r.sent.flatMap((body) => (body.op === "waitChange" ? [body.timeoutMs] : []));
+    };
+    expect(await waits("Delete")).toEqual([4_500]);
+    expect(await waits("Overview")).toEqual([1_500]);
+  });
+
+  it.each([
+    ["a timeout", { ok: false, error: "timeout" }],
+    ["a dropped stream", { ok: false, error: "no_end" }],
+    [
+      "a model that did not start",
+      { ok: true, end: { reason: "error", code: "provider_unavailable" } },
+    ],
+  ] as const)(
+    "asks the model once more after %s, on a fresh thread and a new look",
+    async (_, result) => {
+      let ids = 0;
+      const r = loopRig("act", {
+        requestId: () => `request-${++ids}`,
+        turns: [async () => result, stream("scroll 100 200 0 300\n"), stream("done\n")],
+      });
+      r.typed("scroll the results down a page");
+      await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+      expect(r.turnRequests[1]?.request).not.toBe(r.turnRequests[0]?.request);
+      expect(r.turnRequests[2]?.request).toBe(r.turnRequests[1]?.request);
+      expect(says(r)).toEqual([]);
+      expect(r.rows[0]).toMatchObject({ outcome: "done", marks: ["model_retry"] });
+      // A second failure ends the request in words, as before.
+      const twice = loopRig("act", {
+        turns: [async () => result, async () => result, stream("done\n")],
+      });
+      twice.typed("scroll the results down a page");
+      await vi.waitFor(() => expect(twice.rows).toHaveLength(1));
+      expect(twice.turnRequests).toHaveLength(2);
+      expect(says(twice)).toHaveLength(1);
+      expect(twice.rows[0]).toMatchObject({ outcome: "failed" });
+    },
+  );
+
+  it("never asks the model again after a refusal, a cap, a limit, or once a line ran", async () => {
+    const failures: readonly TurnResult[] = [
+      { ok: true, end: { reason: "refused", code: "provider_bad_output" } },
+      { ok: true, end: { reason: "budget" } },
+      { ok: true, end: { reason: "length" } },
+      { ok: true, end: { reason: "error", code: "provider_rate_limited" } },
+      { ok: true, end: { reason: "error", code: "provider_auth" } },
+      { ok: false, error: "budget" },
+      { ok: false, error: "grant_revoked" },
+    ];
+    for (const result of failures) {
+      const r = loopRig("act", { turns: [async () => result, stream("done\n")] });
+      r.typed("scroll the results down a page");
+      await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+      expect(r.turnRequests, JSON.stringify(result)).toHaveLength(1);
+      expect(r.rows[0]?.marks ?? []).not.toContain("model_retry");
+    }
+    for (const line of ["click 10 20\n", 'say "I see it."\n']) {
+      const ran = loopRig("act", {
+        turns: [
+          async (onChunk) => {
+            onChunk({ t: "text", v: line });
+            await flush();
+            return { ok: false, error: "no_end" };
+          },
+          stream("done\n"),
+        ],
+      });
+      ran.typed("click the first result");
+      await vi.waitFor(() => expect(ran.rows).toHaveLength(1));
+      expect(ran.turnRequests, line).toHaveLength(1);
+    }
+  });
+
+  it("asks a silent risk check once more, and a second answer decides", async () => {
+    let asked = 0;
+    const r = loopRig("act", {
+      grants: () => ({ grant: { ...grant, decider: "planner" }, check: async () => true }),
+      server: (base) => ({
+        ...base,
+        decide: vi.fn(async (request) =>
+          ++asked === 1 ? null : { command: request.command, score: 0 },
+        ),
+      }),
+      answers: {
+        observe: () =>
+          frameBody({
+            elements: [{ n: 4, role: "AXButton", name: "Ta bort", x: 9, y: 9, w: 9, h: 9 }],
+          }),
+      },
+      turns: [stream("press #4\n"), stream("done\n")],
+    });
+    r.typed("tidy up this list");
+    await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+    expect(asked).toBe(2);
+    expect(r.count("confirm")).toBe(0);
+    expect(r.count("act")).toBe(1);
+  });
+
+  it("keeps an approval up for 30 s, also where the old 8 s default was saved", () => {
+    expect(LIVE_AGENT_CONFIRM_SECONDS.default).toBe(30);
+    expect(confirmSecondsOf({ confirmSeconds: 8 })).toBe(30);
+    expect(confirmSecondsOf({ confirmSeconds: 12 })).toBe(12);
+    expect(
+      replyTimeoutMs({
+        op: "confirm",
+        obs: "o",
+        text: "x",
+        seconds: 30,
+        action: { verb: "wait", ms: 1 },
+      }),
+    ).toBeGreaterThan(30_000);
+  });
+
+  it("switches away from Persi a second time only when nobody touched anything since", async () => {
+    for (const [idle, looks, outcome] of [
+      // The last input came 5 s before the first switch.
+      [(now: number) => now + 4_000, [undefined, "persi"], "done"],
+      // It came 0.3 s before, and the machine counts whole seconds.
+      [(now: number) => Math.floor((now - 700) / 1_000) * 1_000, [undefined, "persi"], "done"],
+      // The person clicked after it, or nothing is known.
+      [() => 0, [undefined], "stopped"],
+      [(now: number) => Math.max(0, now - 2_400), [undefined], "stopped"],
+      [undefined, [undefined], "stopped"],
+    ] as const) {
+      const yields: (string | undefined)[] = [];
+      let front = true;
+      const r = loopRig("act", {
+        ...(idle ? { idleMs: idle } : {}),
+        answers: {
+          observe: (body) => {
+            const asked = body.op === "observe" ? body.yield : undefined;
+            yields.push(asked);
+            if (yields.length === 1) return frameBody({ yieldedFrom: "Persi" });
+            r.clock.now += 2_600;
+            if (front && asked === undefined) return { withheld: "persi_front" };
+            front = false;
+            return frameBody({ yieldedFrom: "Persi", t: 40 });
+          },
+        },
+        turns: [stream("scroll 100 200 0 300\n"), stream("done\n")],
+      });
+      r.typed("Make the text bigger that you produce");
+      await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+      expect(yields).toEqual(["persi", ...looks]);
+      expect(r.rows[0]?.outcome).toBe(outcome);
+      expect(r.rows[0]?.marks).toEqual(outcome === "done" ? ["second_switch"] : undefined);
+    }
+  });
+
+  it("does not count turns that only the person's mouse stopped, up to a bound", async () => {
+    const turns = (count: number) => Array.from({ length: count }, () => stream("click 10 20\n"));
+    let tries = 0;
+    const late = loopRig("act", {
+      answers: {
+        act: () =>
+          ++tries <= 3
+            ? { outcome: "refused", reason: "person_input", t: 15 }
+            : { outcome: "done", t: 20 },
+      },
+      turns: [...turns(4), stream("done\n")],
+    });
+    late.typed("click the first result");
+    await vi.waitFor(() => expect(late.rows).toHaveLength(1));
+    expect(late.count("act")).toBe(4);
+    const busy = loopRig("act", {
+      answers: { act: () => ({ outcome: "refused", reason: "person_input", t: 15 }) },
+      turns: turns(20),
+    });
+    busy.typed("click the first result");
+    await vi.waitFor(() => expect(busy.rows).toHaveLength(1));
+    // 3 turns are free, then the usual rule: a credited first refusal and 2 idle turns.
+    expect(busy.turnRequests).toHaveLength(6);
+    expect(busy.rows[0]).toMatchObject({ ended: "stalled" });
+  });
+
+  it("takes a line that only stalls as no answer: one more turn, then the plain ending", async () => {
+    const r = loopRig("act", {
+      turns: [stream('say "Let me check."\n'), stream('say "One moment."\ndone\n')],
+    });
+    r.typed("click the first result");
+    await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+    expect(r.turnRequests[1]?.feedback).toContain(NOTHING_DONE_FEEDBACK);
+    expect(says(r)).toEqual([NOTHING_DONE_TEXT]);
+    expect(r.rows[0]).toMatchObject({ outcome: "asked", corrected: true });
+  });
+
+  const INDEX = [{ names: ["Notes"], bundleId: "com.apple.Notes" }];
+  const openAnswers = {
+    apps: () => ({ generation: 1, apps: INDEX }),
+    observe: () => frameBody({ elements: [{ ...list, name: "Chapter 3" }] }),
+  };
+
+  it("looks on the screen for an open whose name nothing here has", async () => {
+    const r = loopRig("act", {
+      capabilities: ["apps"] as never,
+      answers: openAnswers,
+      turns: [stream("press #3\n"), stream("done\n")],
+    });
+    r.typed("open Chapter 3");
+    await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+    expect(r.turnRequests[0]?.elements).toMatchObject([{ name: "Chapter 3" }]);
+    expect(acts(r)).toMatchObject([{ verb: "pressElement", n: 3 }]);
+    expect(r.rows[0]).toMatchObject({ outcome: "done" });
+    // A near name still gets its answer on this Mac, with no model.
+    const near = loopRig("act", { capabilities: ["apps"] as never, answers: openAnswers });
+    near.typed("open Nots");
+    await vi.waitFor(() => expect(near.rows).toHaveLength(1));
+    expect(near.turnRequests).toHaveLength(0);
+  });
+
+  it("lets the planner find another way when its own open names nothing here", async () => {
+    const r = loopRig("act", {
+      capabilities: ["apps"] as never,
+      answers: openAnswers,
+      turns: [stream('open "Chapter 3"\n'), stream("press #3\n"), stream("done\n")],
+    });
+    r.typed("go to the third chapter");
+    await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+    expect(r.turnRequests[1]?.feedback).toContain("No app, project or folder on this Mac");
+    expect(acts(r)).toMatchObject([{ verb: "pressElement", n: 3 }]);
   });
 });

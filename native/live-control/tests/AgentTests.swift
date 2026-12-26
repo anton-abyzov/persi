@@ -364,6 +364,20 @@ struct AgentTests {
            "a replacement command may start after older input drains")
     expect(!AgentRules.canResumeInput(requestEpoch: 1, inputEpoch: 1, idle: true, released: true),
            "cancelling a turn is not a new request")
+    let resumes = { (reason: String?, last: Int?, idle: Bool, released: Bool, paused: Bool) in
+      AgentRules.mayResume(reason: reason, resumedEpoch: last, requestEpoch: 3, idle: idle, released: released,
+                           paused: paused)
+    }
+    expect(resumes("ack_timeout", nil, true, true, false) && resumes("ack_timeout", 2, true, true, false),
+           "one late confirmation for each request may be gone on after")
+    expect(!resumes("ack_timeout", 3, true, true, false) && !resumes("user_input", nil, true, true, false)
+      && !resumes("release_failed", nil, true, true, false) && !resumes(nil, nil, true, true, false)
+      && !resumes("ack_timeout", nil, false, true, false) && !resumes("ack_timeout", nil, true, false, false)
+      && !resumes("ack_timeout", nil, true, true, true),
+           "never twice, after the person's input, with something down, or while they have control")
+    expect(AgentRules.isSum("48*17=", bundle: "com.apple.calculator") && !AgentRules.isSum("48*17=", bundle: "com.apple.mail")
+      && !AgentRules.isSum("4e", bundle: "com.apple.calculator") && !AgentRules.isSum("4\n", bundle: "com.apple.calculator")
+      && !AgentRules.isSum("", bundle: "com.apple.calculator"), "only a sum is typed without a field, only at Calculator")
     expect(!AgentRules.canResumeInput(requestEpoch: 2, inputEpoch: 1, idle: false, released: true)
       && !AgentRules.canResumeInput(requestEpoch: 2, inputEpoch: 1, idle: true, released: false),
            "no replacement until the release is proven")
@@ -692,6 +706,9 @@ struct AgentTests {
     expect(AgentMessages.window(["id": 7, "title": "main.py", "document": "/Users/someone/work/billing/main.py"])
       && !AgentMessages.window(["id": 7, "title": "main.py", "document": "/Users/someone/.ssh/config"]),
            "the observe window carries only a plain document path")
+    let own = { (query: String) in AgentFolders.personal(query, home: "/Users/a") { $0 != "/Users/a/Movies" }?.path }
+    expect(own("Downloads") == "/Users/a/Downloads" && own("my downloads folder") == "/Users/a/Downloads"
+      && own("downloads-old") == nil && own("Movies") == nil, "an account's own folders need no search")
     expect(AgentFolders.pattern("bill*ing?") == "*billing*" && AgentFolders.pattern(" * ") == nil,
            "a folder query is a name, never a pattern")
     expect(AgentFolders.order("billing", ["/Users/a/x/billing-old", "/Users/a/billing", "/Users/a/x/y/billing"])
@@ -722,10 +739,33 @@ struct AgentTests {
     store.add(AgentFrame(image: image, t: 20, map: map), grid: grid, admitted: true, epoch: 0,
               fine: FineGrid(cells: before))
     let area = (rect: CGRect(x: 600, y: 400, width: 20, height: 20), width: 1280, height: 800)
-    expect(store.change(after: 15, epoch: 0, region: area) == .region(20), "the acted area changed")
-    expect(store.change(after: 15, epoch: 0) == .pending, "without the area the change is missed")
-    expect(store.change(after: 15, epoch: 0, region: (area.rect, 640, 400)) == .pending,
+    expect(store.change(after: 15, line: 0, region: area) == .region(20), "the acted area changed")
+    expect(store.change(after: 15, line: 0) == .pending, "without the area the change is missed")
+    expect(store.change(after: 15, line: 0, region: (area.rect, 640, 400)) == .pending,
            "another frame size is never compared")
+    // The digits of a calculator, away from the pressed key: a change that stays in the window.
+    let steady = { (hold: Bool, frames: [(Double, FineGrid)], now: Double) -> FrameStore.Change in
+      var store = FrameStore()
+      for (t, detail) in [(10, base)] + frames {
+        store.add(AgentFrame(image: image, t: t, map: map), grid: grid, admitted: true, epoch: 0, fine: detail)
+      }
+      return store.change(after: 15, line: 0, window: AgentWaitWindow(
+        rect: CGRect(x: 500, y: 300, width: 200, height: 300), width: 1280, height: 800, caret: hold), nowMs: now)
+    }
+    let digit = FineGrid(cells: before)
+    expect(steady(false, [(20, digit), (150, digit)], 280) == .changed(20), "a digit that stays is a change")
+    expect(steady(false, [(20, digit)], 280) == .pending, "a change without a later picture proves nothing")
+    expect(steady(false, [(20, digit), (150, digit)], 200) == .pending, "it must stay for the whole hold")
+    expect(steady(false, [(20, digit), (120, base), (200, base)], 400) == .pending, "a flash is no change")
+    expect(steady(false, [(20, digit), (140, digit), (220, base)], 400) == .pending, "a spinner is no change")
+    expect(steady(true, [(20, digit), (320, digit), (550, base)], 640) == .pending
+      && steady(true, [(20, digit), (320, digit), (550, digit)], 400) == .pending
+      && steady(true, [(20, digit), (320, digit), (550, digit)], 640) == .changed(20),
+           "with a text field in focus it must outlast a caret's blink")
+    before[near[4]] = 200
+    before[0] = 100
+    expect(steady(false, [(20, FineGrid(cells: before)), (150, FineGrid(cells: before))], 280) == .pending,
+           "a small change in another window is no sign")
     expect(AgentRules.waitChangeReply(.region(20), t: 21, targeted: true)["by"] as? String == "region"
       && AgentRules.waitChangeReply(.changed(20), t: 21, targeted: true)["by"] as? String == "frame"
       && AgentRules.waitChangeReply(.changed(20), t: 21)["by"] == nil, "by names what showed the change")
@@ -1946,25 +1986,57 @@ struct AgentTests {
       && !sampled.usable(in: nil, epoch: 5, nowMs: 200),
       "reject old, invalidated, mismatched and unknown views even after warm reads")
     var detail = FrameStore()
-    // An idle sample confirms the kept frame only when it follows that very sample.
+    // A new picture of a static screen keeps the frame fresh.
     var still = FrameStore()
-    still.add(AgentFrame(image: dark, t: 100, map: tiny, view: CaptureView(pid: 10, windows: [81]), epoch: 0,
-                         displayed: 7), grid: grid(10), admitted: true, epoch: 0)
-    still.confirm(t: 900, lastComplete: 6, view: CaptureView(pid: 10, windows: [81]), epoch: 0)
-    expect(still.newest?.t == 100, "an idle sample after a newer, unkept sample confirms nothing")
-    still.confirm(t: 900, lastComplete: 7, view: CaptureView(pid: 10, windows: [82]), epoch: 0)
-    expect(still.newest?.t == 100, "nor under another front view")
-    still.confirm(t: 900, lastComplete: 7, view: CaptureView(pid: 10, windows: [81]), epoch: 1)
-    expect(still.newest?.t == 100, "nor from another epoch")
+    let kept = { (t: Double) in
+      AgentFrame(image: dark, t: t, map: tiny, view: CaptureView(pid: 10, windows: [81]), epoch: 0)
+    }
+    still.add(kept(100), grid: grid(10), admitted: true, epoch: 0)
     let refresh = LiveCapture.Refresh(epoch: still.epoch, previous: still.newest?.t)
     expect(!refresh.accepts(still.newest!, nowMs: 200, current: { _ in true }),
            "a rejected frame cannot win a refresh just because its window returned")
-    still.confirm(t: 900, lastComplete: 7, view: CaptureView(pid: 10, windows: [81]), epoch: 0)
-    expect(still.newest?.t == 900, "a static screen keeps a fresh frame without a new stream")
+    still.add(kept(900), grid: grid(10), admitted: true, epoch: 0)
     expect(refresh.accepts(still.newest!, nowMs: 1700, current: { _ in true })
       && !refresh.accepts(still.newest!, nowMs: 1700, current: { _ in false })
       && !refresh.accepts(still.newest!, nowMs: 2400, current: { _ in true }),
-      "only a confirmed, current and still fresh frame can cancel the rebuild")
+      "only a newer, current and still fresh frame can cancel the rebuild")
+    // 2066: a list of suggestions or a tab's card belongs to the window it covers. The comparison
+    // goes on over it, but no picture from before it is ever used again.
+    do {
+      let page = CGRect(x: 0, y: 40, width: 1200, height: 700), list = CGRect(x: 100, y: 90, width: 700, height: 300)
+      let browser = CaptureView(pid: 10, windows: [81, 60], bounds: [81: page, 60: page])
+      let listed = CaptureView(pid: 10, windows: [90, 81, 60], bounds: [90: list, 81: page, 60: page])
+      expect(browser.besides(listed) && listed.besides(browser), "a list that opens or closes")
+      expect(!browser.besides(CaptureView(pid: 10, windows: [60, 81], bounds: [81: page, 60: page])),
+             "another window in front is another view")
+      expect(!browser.besides(CaptureView(pid: 11, windows: [90, 81, 60], bounds: listed.bounds)), "another app")
+      expect(!browser.besides(CaptureView(pid: 10, windows: [91, 81, 60], bounds: [91: page, 81: page, 60: page])),
+             "a new main window is another view")
+      expect(!browser.besides(CaptureView(pid: 10, windows: [92], bounds: [92: list])), "no window stayed")
+      var shared = listed
+      shared.regions = [page]
+      expect(!browser.besides(shared), "an app shared by itself keeps the strict rule")
+      var over = FrameStore()
+      over.add(AgentFrame(image: dark, t: 100, map: tiny, view: browser), grid: grid(10), admitted: true, epoch: 0)
+      let line = over.line
+      over.turn()
+      expect(over.newest == nil && over.epoch == 1 && over.line == line, "the picture goes, the comparison stays")
+      over.add(AgentFrame(image: lit, t: 200, map: tiny, view: listed, epoch: 1), grid: grid(200), admitted: true, epoch: 1)
+      expect(over.change(after: 150, line: line) == .changed(200), "the step behind the list is seen")
+      over.invalidate()
+      expect(over.change(after: 150, line: line) == .lost, "a real break still loses it")
+    }
+    expect(LiveElements.oneLine == ["AXTextField", "AXComboBox", "AXSearchField"], "a browser's one-line fields get keys")
+    // 2066: a shot under way when the step went out may already show its effect. It is not the
+    // "before" picture, so the change is still found.
+    var during = FrameStore()
+    let shot = { (image: CGImage, t: Double, done: Double) in
+      AgentFrame(image: image, t: t, map: tiny, view: CaptureView(pid: 10, windows: [81]), epoch: 0, done: done)
+    }
+    during.add(shot(dark, 100, 170), grid: grid(10), admitted: true, epoch: 0)
+    during.add(shot(lit, 300, 370), grid: grid(200), admitted: true, epoch: 0)
+    expect(during.change(after: 340, line: 0) == .changed(370), "a change seen by a shot under way still counts")
+    expect(during.change(after: 370, line: 0) == .pending, "a shot that answered before the step is its before picture")
     still.invalidate()
     still.add(AgentFrame(image: lit, t: 1800, map: tiny, view: sampled.view, epoch: still.epoch),
               grid: grid(20), admitted: true, epoch: still.epoch)
@@ -1986,10 +2058,10 @@ struct AgentTests {
     detail.add(AgentFrame(image: dark, t: 300, map: tiny), grid: grid(10), admitted: true, epoch: 0)
     detail.watch(AgentInk.point(x: 308, y: 208, label: nil).guideArea)
     detail.add(AgentFrame(image: lit, t: 400, map: tiny), grid: grid(10), admitted: true, epoch: 0)
-    expect(detail.change(after: 310, epoch: 0) == .atTarget(400), "a 16px Guide target changes inside a quiet global cell")
+    expect(detail.change(after: 310, line: 0) == .atTarget(400), "a 16px Guide target changes inside a quiet global cell")
     detail.watch(AgentInk.arrow(x1: 308, y1: 208, x2: 100, y2: 100).guideArea)
     detail.add(AgentFrame(image: dark, t: 500, map: tiny), grid: grid(10), admitted: true, epoch: 0)
-    expect(detail.change(after: 410, epoch: 0) == .pending, "a change away from the arrow tip is not target evidence")
+    expect(detail.change(after: 410, line: 0) == .pending, "a change away from the arrow tip is not target evidence")
     // "+" beside a count: the button stays the same and the digit left of it changes.
     let plus = CGRect(x: 511, y: 496, width: 26, height: 26)
     let beside = GuidePatch.beside(plus)
@@ -2006,10 +2078,10 @@ struct AgentTests {
       near.add(AgentFrame(image: dark, t: 1000, map: tiny), grid: grid(10), admitted: true, epoch: 0)
       near.watch(spot, columns: GuidePatch.besideColumns, beside: button)
       near.add(AgentFrame(image: lit, t: 1100, map: tiny), grid: grid(10), admitted: true, epoch: 0)
-      expect(near.change(after: 1050, epoch: 0, nowMs: 1200) == .pending, "a small change beside a control waits for a larger one")
+      expect(near.change(after: 1050, line: 0, nowMs: 1200) == .pending, "a small change beside a control waits for a larger one")
       near.add(AgentFrame(image: lit, t: 1450, map: tiny), grid: grid(10), admitted: true, epoch: 0)
       near.add(AgentFrame(image: second, t: 1600, map: tiny), grid: grid(10), admitted: true, epoch: 0)
-      expect(near.change(after: 1050, epoch: 0, nowMs: 1750) == expected, "a mark beside a control counts only when it stays")
+      expect(near.change(after: 1050, line: 0, nowMs: 1750) == expected, "a mark beside a control counts only when it stays")
     }
     // A press highlight that is gone at once, and a change nobody saw a later picture of.
     for (after, late) in [([1200.0, 1450, 1600], dark), ([], dark)] {
@@ -2018,7 +2090,7 @@ struct AgentTests {
       flash.watch(spot, columns: GuidePatch.besideColumns, beside: button)
       flash.add(AgentFrame(image: lit, t: 1100, map: tiny), grid: grid(10), admitted: true, epoch: 0)
       for t in after { flash.add(AgentFrame(image: late, t: t, map: tiny), grid: grid(10), admitted: true, epoch: 0) }
-      expect(flash.change(after: 1050, epoch: 0, nowMs: 1800) == .pending, "a flash beside a control proves nothing")
+      expect(flash.change(after: 1050, line: 0, nowMs: 1800) == .pending, "a flash beside a control proves nothing")
     }
     var pressed = FrameStore()
     pressed.add(AgentFrame(image: dark, t: 1000, map: tiny), grid: grid(10), admitted: true, epoch: 0)
@@ -2026,12 +2098,12 @@ struct AgentTests {
     for t in [1100.0, 1450, 1600] {
       pressed.add(AgentFrame(image: lit, t: t, map: tiny), grid: grid(10), admitted: true, epoch: 0)
     }
-    expect(pressed.change(after: 1050, epoch: 0, nowMs: 1800) == .pending, "the control's own look is no sign beside it")
+    expect(pressed.change(after: 1050, line: 0, nowMs: 1800) == .pending, "the control's own look is no sign beside it")
     expect(["tab", "return", "down"].allSatisfy { AgentRules.movesCell([$0]) } && AgentRules.movesCell(["shift", "tab"])
       && !AgentRules.movesCell(["cmd", "return"]) && !AgentRules.movesCell(["delete"]), "the keys that choose another cell")
     expect(AgentRules.systemMessage(bundle: "com.apple.coreservices.uiagent")
       && !AgentRules.systemMessage(bundle: "com.apple.finder") && !AgentRules.systemMessage(bundle: nil), "a message of macOS itself")
-    expect(LiveElements.windowOnly == ["com.apple.garageband10"], "a window stands in for the focus only where it was measured")
+    expect(LiveElements.windowOnly == ["com.apple.garageband10", "com.spotify.client"], "a window stands in for the focus only where it was measured")
     // A page's field and its suggestions: 1 page, 2 field, 3 list, 4 suggestion, 5 another field.
     let above = [2: 1, 3: 1, 4: 3, 5: 1], kinds = [1: "AXWebArea", 2: "AXComboBox", 3: "AXList", 4: "AXStaticText", 5: "AXTextField"]
     let owner = { (lists: [Int: [Int]], from: Int) in
@@ -2042,14 +2114,18 @@ struct AgentTests {
     expect(owner([2: [3]], 4) == 2 && owner([5: [3]], 4) == 5, "a marked suggestion stands for the field that owns its list")
     expect(owner([:], 4) == nil && owner([2: [5]], 4) == nil, "a list no field owns changes no focus")
     expect(LiveElements.takesCells(bundle: "com.apple.Numbers", role: "AXScrollArea")
+      && LiveElements.takesCells(bundle: "com.apple.Keynote", role: "AXScrollArea")
       && !LiveElements.takesCells(bundle: "com.apple.Numbers", role: "AXButton")
+      && !LiveElements.takesCells(bundle: nil, role: "AXScrollArea")
+      && LiveElements.takesCells(bundle: "com.spotify.client", role: "AXWindow")
+      && !LiveElements.takesCells(bundle: "com.apple.garageband10", role: "AXWindow")
       && !LiveElements.takesCells(bundle: "com.apple.finder", role: "AXScrollArea"), "only a sheet's grid takes typed text")
     expect(LiveInput.unread(("refused", "unknown_target"), attempted: false)
       && !LiveInput.unread(("refused", "unknown_target"), attempted: true)
       && !LiveInput.unread(("refused", "unjudged_control"), attempted: false), "only an unread check is tried again")
     detail.watch(nil, localOnly: true)
     detail.add(AgentFrame(image: lit, t: 600, map: tiny), grid: grid(200), admitted: true, epoch: 0)
-    expect(detail.change(after: 550, epoch: 0) == .pending, "a global repaint never proves typing")
+    expect(detail.change(after: 550, line: 0) == .pending, "a global repaint never proves typing")
     expect(AgentMessages.reply(["id": 1, "op": "waitChange", "changed": true, "atTarget": true, "t": 400])
       && !AgentMessages.reply(["id": 1, "op": "waitChange", "changed": false, "atTarget": true, "t": 400]),
       "a target flag requires a changed sample")
@@ -2148,9 +2224,9 @@ struct AgentTests {
     expect(CaptureAdmission.decide(before: before, after: facts(300, secure: true), displayed: 200) == .withhold,
            "secure input on after the sample")
 
-    // observe tries again with a fresh stream while the miss may be transient, inside 5 s.
+    // observe tries again with a fresh stream while the miss may be transient, inside 10 s.
     expect(AgentObserveRetry.deadline(started: 10, now: 10) == 13.5
-      && AgentObserveRetry.deadline(started: 10, now: 11.5) == 14, "3.5 s of tries, never past 4 s from the request")
+      && AgentObserveRetry.deadline(started: 10, now: 16) == 18, "3.5 s of tries, never past 8 s from the request")
     expect(AgentObserveRetry.again(now: 12, deadline: 13.5) && !AgentObserveRetry.again(now: 13.2, deadline: 13.5),
            "no try with too little time left for a stream to deliver")
     expect(AgentObserveRetry.frameWait(now: 10, deadline: 13.5) == 1.2
@@ -2268,13 +2344,16 @@ struct AgentTests {
            "process ids are read in order, in either form macOS prints")
     // Review neon-39 finding 6: Stop, a cancel or a takeover during the wait ends it at once; the
     // Launch Services reopen at 300 ms never runs after that.
-    expect(AgentYieldRules.step(alive: true, inFront: false, now: 10.3, until: 11.5, terminated: false, reopened: false)
-      == .reopen && AgentYieldRules.step(alive: true, inFront: true, now: 10.1, until: 11.5, terminated: false,
+    expect(AgentYieldRules.step(alive: true, inFront: false, now: 10.35, until: 13.5, terminated: false, reopened: false)
+      == .reopen && AgentYieldRules.step(alive: true, inFront: true, now: 10.1, until: 13.5, terminated: false,
                                          reopened: false) == .finish(true),
       "a live yield reopens at 300 ms and finishes once the app is in front")
-    expect(AgentYieldRules.step(alive: false, inFront: false, now: 10.3, until: 11.5, terminated: false,
+    expect(AgentYieldRules.step(alive: true, inFront: false, now: 13.4, until: 13.5, terminated: false, reopened: true)
+      == .wait && AgentYieldRules.switchBy + AgentObserveRetry.budget < 10,
+      "a slow switch from a full-screen Persi gets 3.5 s, and the look still ends inside the desktop's 10 s")
+    expect(AgentYieldRules.step(alive: false, inFront: false, now: 10.35, until: 13.5, terminated: false,
                                 reopened: false) == .finish(false)
-      && AgentYieldRules.step(alive: false, inFront: true, now: 10.1, until: 11.5, terminated: false,
+      && AgentYieldRules.step(alive: false, inFront: true, now: 10.1, until: 13.5, terminated: false,
                               reopened: false) == .finish(false),
       "a yield that is no longer pending activates nothing and never reports success")
     var recent = AgentRecentApps()
@@ -2311,12 +2390,13 @@ struct AgentTests {
 
     // visit: the same rule as isVisitUrl.
     for url in ["https://www.linkedin.com/", "https://example.com", "https://docs.example.co.uk/guide/start",
-                "HTTPS://Example.COM/a-b_c~d", "https://xn--bcher-kva.example/"] {
+                "HTTPS://Example.COM/a-b_c~d", "https://xn--bcher-kva.example/",
+                "https://example.com/results?q=lofi+music&page=2"] {
       expect(AgentVisit.isURL(url), "visit accepts \(url)")
     }
     for url in ["http://example.com/", "https://localhost/", "https://printer.local/", "https://10.0.0.1/",
                 "https://8.8.8.8/", "https://[::1]/", "https://user:pw@example.com/", "https://user@example.com/",
-                "https://example.com:8443/", "https://example.com/?q=1", "https://example.com/#top", "https://example/",
+                "https://example.com:8443/", "https://example.com?q=1", "https://example.com/?q=1#top", "https://example.com/#top", "https://example/",
                 "https://example.com./", "https://exa%6dple.com/", "https://metadata.google.internal/",
                 "https://a.localhost/", "https://example.com/a b", "https://bücher.example/", "file:///etc/passwd",
                 "javascript:alert(1)", "https://example.com\\@evil.com/", "",
@@ -2378,15 +2458,15 @@ struct AgentTests {
                                frameHeight: 10)
     var store = FrameStore()
     store.add(AgentFrame(image: image, t: 1, map: tiny), grid: grid(10), admitted: true, epoch: store.epoch)
-    let started = store.epoch
-    expect(store.change(after: 1, epoch: started) == .pending, "no change yet")
+    let started = store.line
+    expect(store.change(after: 1, line: started) == .pending, "no change yet")
     store.add(AgentFrame(image: image, t: 2, map: tiny), grid: grid(200), admitted: true, epoch: store.epoch)
-    expect(store.change(after: 1, epoch: started) == .changed(2), "a change after the base frame")
+    expect(store.change(after: 1, line: started) == .changed(2), "a change after the base frame")
     // A new app's first window ends the epoch before its frame is compared.
     store.invalidate()
     store.add(AgentFrame(image: image, t: 3, map: tiny), grid: grid(200), admitted: true, epoch: store.epoch)
-    expect(store.change(after: 1, epoch: started) == .lost, "an invalidation is never 'no change'")
-    expect(store.change(after: 2.5, epoch: store.epoch) == .lost,
+    expect(store.change(after: 1, line: started) == .lost, "an invalidation is never 'no change'")
+    expect(store.change(after: 2.5, line: store.line) == .lost,
            "no base frame at or before the wait in this epoch: lost, never compared with a later frame")
     expect(AgentRules.waitChangeReply(.lost, t: 5)["lost"] as? Bool == true
       && AgentRules.waitChangeReply(.lost, t: 5)["changed"] as? Bool == false, "lost goes on the wire")
@@ -4034,6 +4114,43 @@ struct AgentTests {
     expect(!LiveElements.matches(current, role: "AXButton", name: "Continue",
                                  frame: frame.offsetBy(dx: 3, dy: 0), pid: 123),
            "even an exact nested hit cannot authorize a moved button")
+    // A browser's first answer at a new point is a rough container (0); the control is 7.
+    func settle(_ answers: [Int?], target: Bool = true, blank: Int = -1, live: Int = 9) -> (Int?, Bool, Int) {
+      var asked = 0, waits = 0
+      let found = LiveElements.settledHit(target: target, ask: { () -> Int? in
+        defer { asked += 1 }
+        return answers[min(asked, answers.count - 1)]
+      }, reaches: { $0 == 7 }, blank: { $0 == blank }, wait: { _ in waits += 1; return waits <= live })
+      return (found.hit, found.blank, asked)
+    }
+    expect(settle([7]) == (7, false, 1), "a control that answers at once costs no wait")
+    expect(settle([0, 7]) == (7, false, 2) && settle([0, 0, 0, 7]) == (7, false, 4), "a late answer still finds it")
+    expect(settle([5]) == (5, false, 5), "another control over it stays the answer")
+    expect(settle([3], blank: 3) == (3, true, 2), "a blank layer counts only on a second answer")
+    expect(settle([0, 5], target: false) == (5, false, 2), "without a target the second answer counts")
+    expect(settle([nil]) == (nil, false, 1) && settle([0, 7], live: 0) == (0, false, 1), "nothing there, or stopped")
+    // A menu opened there: the point keeps its old answer (0) until another spot in the item was asked.
+    func fresh(_ near: [[Int?]], _ back: [Int?], live: Int = 99) -> Int? {
+      var asked = 0, waits = 0
+      var each = near.map { _ in 0 }
+      return LiveElements.freshHit(spots: near.indices.map { at in { defer { each[at] += 1 }
+        return near[at][min(each[at], near[at].count - 1)] } },
+        ask: { () -> Int? in defer { asked += 1 }; return back[min(asked, back.count - 1)] },
+        reaches: { $0 == 7 }, wait: { _ in waits += 1; return waits <= live })
+    }
+    expect(fresh([[0, 7]], [7]) == 7 && fresh([[0], [0, 7]], [7]) == 7, "another spot brings the new answer")
+    expect(fresh([[0, 7]], [7, 5]) == nil && fresh([[0, 7]], [7, 7, 5]) == nil, "what lies over the point is still seen")
+    expect(fresh([[0], [5]], [7]) == nil && fresh([[0, 7]], [7], live: 1) == nil, "no spot reaches it, or stopped")
+    expect(LiveElements.spots(in: CGRect(x: 0, y: 0, width: 200, height: 40), awayFrom: CGPoint(x: 100, y: 20)).count == 4
+      && LiveElements.spots(in: CGRect(x: 0, y: 0, width: 20, height: 20), awayFrom: CGPoint(x: 10, y: 10)).isEmpty,
+           "only spots well away from the point")
+    expect(LiveElements.blankLayer(actions: [], texts: ["", ""], children: 0)
+      && LiveElements.blankLayer(actions: ["AXShowMenu"], texts: [""], children: 0)
+      && !LiveElements.blankLayer(actions: ["AXPress"], texts: [""], children: 0)
+      && !LiveElements.blankLayer(actions: nil, texts: [""], children: 0)
+      && !LiveElements.blankLayer(actions: [], texts: ["Close"], children: 0)
+      && !LiveElements.blankLayer(actions: [], texts: [""], children: 1)
+      && !LiveElements.blankLayer(actions: [], texts: [""], children: nil), "only an empty layer is looked through")
     var changed = path
     changed[7].name = "Delete"
     expect(pixel(changed) == "stale_target" && press(changed) == "stale_target", "hover changed the control")
@@ -4680,13 +4797,53 @@ struct AgentTests {
            "an explicitly pressed button may sit inside a tab with an inherited icon")
     expect(AgentRules.elementClickPath([icon, search, sendGroup, window], targetName: "Search", directPress: true)
       == "unjudged_control", "a differently named handler above a button still blocks it")
+    do {
+      // 2066: what a list on a page and the page itself add around a press.
+      var row = AgentHitFacts(roleControl: false, pressable: true, secure: false, isTarget: false,
+                              name: "Boston Logan International Airport (BOS)", staticLabel: true)
+      let words = AgentHitFacts(roleControl: false, pressable: false, secure: false, isTarget: true, staticLabel: true)
+      let inRow = { AgentRules.pointerHit([words, row, window], click: true, scroll: false, listed: true, targetName: "Boston Logan") }
+      expect(inRow() == "unjudged_control", "a row nobody listed is not judged")
+      let app = AXUIElementCreateApplication(getpid())
+      let near = { (n: Int, role: String, x: CGFloat) in
+        AgentElement(n: n, role: role, name: "Row", frame: .zero, pixels: CGRect(x: x, y: 0, width: 50, height: 50), element: app, pid: 1)
+      }
+      let judgedHere = LiveElements.judged([near(1, "AXGroup", 0), near(2, "AXGroup", 60), near(3, "AXScrollArea", 0)], x: 10, y: 10)
+      expect(judgedHere.map(\.n) == [1], "only a listed element under the point counts, and no layout one")
+      // The desktop rounds the middle of a 101 pixel label up to 151, just outside a row that ends there.
+      let label = LiveElements.judgedCentre(CGRect(x: 100, y: 50, width: 101, height: 20), width: 1512, height: 982)
+      let ends = AgentElement(n: 4, role: "AXRow", name: "Book now", frame: CGRect(x: 20, y: 40, width: 131, height: 40),
+                              pixels: CGRect(x: 20, y: 40, width: 131, height: 40), element: app, pid: 1)
+      expect(label == (151, 60) && LiveElements.judged([ends], x: label.x, y: label.y).isEmpty
+        && LiveElements.judged([ends], x: 150, y: 60).count == 1, "a row the desktop did not judge is not judged here")
+      let edge = LiveElements.judgedCentre(CGRect(x: 1500, y: -30, width: 60, height: 20), width: 1512, height: 982)
+      expect(edge == (1511, 0), "a clipped element is judged at the edge of the picture")
+      row.listed = true
+      expect(inRow() == nil, "a row in the look was judged with its words")
+      var body = AgentHitFacts(roleControl: false, pressable: true, secure: false, isTarget: false, name: "Skip to main")
+      expect(hitRule([search, body, window], true, "Search") == "unjudged_control", "a box around a control still counts")
+      body.page = true
+      expect(hitRule([search, body, window], true, "Search") == nil, "the page's outermost box does not")
+      expect(AgentRules.pointerHit([words, body, window], click: true, scroll: false, listed: true, targetName: "Boston")
+        == "unjudged_control", "but it does for words that are no control")
+      let box = AgentHitFacts(roleControl: true, pressable: true, secure: false, isTarget: false, field: true)
+      let bare = { (chain: [AgentHitFacts], bare: Bool) in
+        AgentRules.pointerHit(chain, click: true, scroll: false, listed: false, targetName: "", bare: bare)
+      }
+      expect(bare([box, window], true) == nil, "a click into an open field nobody listed only places the caret")
+      expect(bare([box, window], false) == "stale_target", "another button or a double click still needs a look")
+      expect(bare([box, sendButton, window], true) == "stale_target", "a field inside a button is no open field")
+    }
     expect(AgentRules.elementClickPath([icon, judged(sendButton), window], targetName: "Send", directPress: true)
       == "unjudged_control", "an unrelated icon is not decorative")
     expect(hitRule([icon, search, tab, window], true, "Search") == "unjudged_control", "pixel clicks stay strict")
     for code: AXError in [.noValue, .actionUnsupported, .attributeUnsupported] {
       expect(AgentAX.actionList(code, names: nil) == [], "no supported actions on this node")
     }
-    for code: AXError in [.cannotComplete, .invalidUIElement, .notImplemented] {
+    expect(LiveElements.boxActions(names: [nil, ""]) == [], "a box with no name holds other things")
+    expect(LiveElements.boxActions(names: [nil, "Send"]) == [kAXPressAction as String], "a named one is judged by it")
+    expect(!LiveElements.boxRoles.contains("AXTextField") && !LiveElements.boxRoles.contains("AXTextArea"), "never a field")
+    for code: AXError in [.cannotComplete, .invalidUIElement, .notImplemented, .failure] {
       expect(AgentAX.actionList(code, names: nil) == nil, "unknown actions still withhold input")
     }
     var compound = search

@@ -660,6 +660,23 @@ struct CaptureView: Equatable {
     lhs.pid == rhs.pid && lhs.windows == rhs.windows && lhs.regions == rhs.regions
   }
 
+  /// Whether only small windows came or went: a browser's list of suggestions, a tab's card, a menu,
+  /// a sheet. The windows they lie on stay in the same order. Never for another app, another main
+  /// window, or an app shared by itself.
+  func besides(_ next: CaptureView) -> Bool {
+    guard pid == next.pid, regions.isEmpty, next.regions.isEmpty else { return false }
+    let stay = windows.filter(next.windows.contains)
+    guard !stay.isEmpty, stay == next.windows.filter(windows.contains) else { return false }
+    let boxes = windows.filter { !stay.contains($0) }.map { bounds[$0] }
+      + next.windows.filter { !stay.contains($0) }.map { next.bounds[$0] }
+    let hosts = stay.compactMap { next.bounds[$0] }
+    let area = { (box: CGRect) in box.width * box.height }
+    return boxes.allSatisfy { box in
+      guard let box else { return false }
+      return hosts.contains { area(box) <= 0.6 * area($0) && area(box.intersection($0)) >= 0.8 * area(box) }
+    }
+  }
+
   func matches(pid: pid_t, window: UInt32?) -> Bool {
     self.pid == pid && (window.map { windows.contains($0) } ?? true)
   }
@@ -671,8 +688,11 @@ struct AgentFrame {
   let map: AgentDisplayMap
   var view: CaptureView? = nil
   var epoch: Int = 0
-  /// The host-clock display time of the sample this image came from.
-  var displayed: UInt64 = 0
+  /// When the shot had answered, in ms. The picture shows a moment between `t` and this, so it is a
+  /// "before" picture only for an action after `done`. Zero: the moment is exactly `t`.
+  var done: Double = 0
+  /// The time change detection uses for this picture.
+  var settled: Double { max(t, done) }
 
   /// Background windows that open or close do not matter here: the filter opts in known
   /// processes, so a window of any other process is never in the image. The front app and its
@@ -738,6 +758,22 @@ struct GuidePatch {
   static let outlineColumns = 24
 }
 
+/// The window an act went to, in the pixels of its look. `hold`: how long a small change must stay
+/// (ms): over a caret's whole blink while a text field may have focus.
+struct AgentWaitWindow {
+  let rect: CGRect
+  let width: Int
+  let height: Int
+  let hold: Double
+
+  init(rect: CGRect, width: Int, height: Int, caret: Bool) {
+    self.rect = rect
+    self.width = width
+    self.height = height
+    hold = caret ? FrameStore.besideMs : 250
+  }
+}
+
 /// The newest frame and recent luma grids, in memory only. A frame that arrives while capture is
 /// withheld (secure input, lock, Persi or a protected app in front) is dropped with every frame
 /// before it, so a later `observe` never returns the screen as it was then. Pure.
@@ -746,12 +782,17 @@ struct GuidePatch {
 /// epoch, a sample is kept only under the epoch it was read in, and a change wait started in one
 /// epoch can only be answered from frames of that same epoch: when the epoch ends first, the wait
 /// is answered "lost", never "no change".
+///
+/// `line` is the same for change waits alone. It ends with the epoch, except when only a small window
+/// of the front app came or went (`turn`): no picture from before is used again, but what it showed
+/// may still be compared, or a browser's list of suggestions would hide what a step did.
 struct FrameStore {
   private(set) var newest: AgentFrame?
   private(set) var recent: [(t: Double, grid: LumaGrid)] = []
   /// Fix 1: the finer grids of the same frames, for a change wait aimed at one area.
   private(set) var fine: [(t: Double, grid: FineGrid, width: Int, height: Int)] = []
   private(set) var epoch = 0
+  private(set) var line = 0
   private var guideArea: CGRect?
   private var localOnly = false
   private var columns = 1
@@ -773,7 +814,7 @@ struct FrameStore {
 
   private mutating func sample(_ frame: AgentFrame) {
     guard let guideArea, let patch = GuidePatch(frame.image, guideArea, limit: limit, without: control) else { return }
-    patches.append((frame.t, patch))
+    patches.append((frame.settled, patch))
     // The first one is what the rest compare with, so it stays. Large ones are kept briefly.
     if patches.count > (limit > GuidePatch.limit ? 90 : 600) { patches.remove(at: 1) }
   }
@@ -791,13 +832,36 @@ struct FrameStore {
 
   static let besideMs: Double = 600
 
+  /// When a small change inside the window showed, once it stayed and nothing moved after it.
+  private func settledIn(_ window: AgentWaitWindow, after: Double, nowMs: Double) -> Double? {
+    let sized = fine.filter { $0.width == window.width && $0.height == window.height }
+    let indices = FineGrid.cells(covering: window.rect, width: window.width, height: window.height)
+    // One cell must move: a faint mean over a whole window says nothing.
+    let moved = { (a: FineGrid, b: FineGrid) in a.changed(from: b, at: indices, mean: .infinity) }
+    guard let prior = sized.last(where: { $0.t <= after }),
+          let t = sized.first(where: { $0.t > after && moved($0.grid, prior.grid) })?.t,
+          nowMs >= t + window.hold, let newest, newest.t >= t + window.hold / 2,
+          let settled = sized.last(where: { $0.t <= t + window.hold / 2 }), moved(settled.grid, prior.grid),
+          !sized.contains(where: { $0.t > settled.t && moved($0.grid, settled.grid) })
+    else { return nil }
+    return t
+  }
+
   /// Ends the epoch: every cached frame goes, and every sample read before now is refused.
   mutating func invalidate() {
     epoch += 1
+    line += 1
     newest = nil
     recent.removeAll()
     fine.removeAll()
     watch(nil)
+  }
+
+  /// Ends the epoch and keeps what change waits compare with. A list that opens over a field counts
+  /// there: it opened because of what was typed into it.
+  mutating func turn() {
+    epoch += 1
+    newest = nil
   }
 
   /// Same as `invalidate`: no drop of cached frames keeps the epoch.
@@ -812,32 +876,25 @@ struct FrameStore {
     newest = frame
     sample(frame)
     if let grid {
-      recent.append((frame.t, grid))
+      recent.append((frame.settled, grid))
       // At eight frames/s, retain a full bounded typing action and its change wait.
       if recent.count > 600 { recent.removeFirst(recent.count - 600) }
     }
     if let detail {
-      fine.append((frame.t, detail, frame.map.frameWidth, frame.map.frameHeight))
+      fine.append((frame.settled, detail, frame.map.frameWidth, frame.map.frameHeight))
       if fine.count > 240 { fine.removeFirst(fine.count - 240) }
     }
   }
 
-  /// An idle sample says nothing changed since the last complete sample. When that sample is the
-  /// newest kept frame and the view is the same, the frame is confirmed as of `t`: a static screen
-  /// keeps a fresh frame without a new stream.
-  mutating func confirm(t: Double, lastComplete: UInt64?, view: CaptureView?, epoch captured: Int) {
-    guard captured == epoch, let newest, let lastComplete, newest.displayed == lastComplete,
-          newest.view == view, view != nil, t > newest.t else { return }
-    self.newest?.t = t
-  }
-
-  /// A change wait registered in `epoch` for a change after `after`. It needs a frame at or before
-  /// `after` in this epoch to compare with; without one it cannot prove anything.
+  /// A change wait registered in `line` for a change after `after`. It needs a frame at or before
+  /// `after` in this line to compare with; without one it cannot prove anything.
   /// `region`: the acted area in the frame pixels of a look of that size (fix 1). It is compared
   /// only on frames of the same size; the earliest change wins and a tie counts as the region.
-  func change(after: Double, epoch started: Int, region: (rect: CGRect, width: Int, height: Int)? = nil,
-              nowMs: Double = .infinity) -> Change {
-    guard started == epoch, let base = recent.last(where: { $0.t <= after }) else { return .lost }
+  /// `window`: the acted window, for a small change away from the control (the digits of a
+  /// calculator). It counts only once it stayed for `hold`, so a caret or a spinner never does.
+  func change(after: Double, line started: Int, region: (rect: CGRect, width: Int, height: Int)? = nil,
+              window: AgentWaitWindow? = nil, nowMs: Double = .infinity) -> Change {
+    guard started == line, let base = recent.last(where: { $0.t <= after }) else { return .lost }
     let beside = control != nil
     if !beside, let prior = patches.last(where: { $0.t <= after }),
        let t = patches.first(where: { $0.t > after && $0.patch.changed(from: prior.patch, columns: columns) })?.t {
@@ -857,6 +914,7 @@ struct FrameStore {
     let whole = recent.first(where: { $0.t > after && $0.grid.changed(from: base.grid) })?.t
     if let near, whole.map({ near <= $0 }) ?? true { return .region(near) }
     if let whole { return .changed(whole) }
+    if let window, let t = settledIn(window, after: after, nowMs: nowMs) { return .changed(t) }
     // The weakest sign: a few pixels beside the control. Anything larger may still follow, so it
     // counts only once nothing larger came for a moment.
     if beside, let prior = patches.last(where: { $0.t <= after }),
@@ -1038,7 +1096,7 @@ struct AgentObservation {
 
 /// How long one `observe` keeps trying for a frame. A miss on a busy Mac is usually transient (a
 /// window that changed during the read, a slow first frame), so `observe` tries again with a fresh
-/// stream before it answers `no_frame`, well inside the desktop's 5 s deadline. Pure.
+/// stream before it answers `no_frame`, well inside the desktop's 10 s deadline. Pure.
 enum AgentObserveRetry {
   static let budget: TimeInterval = 3.5
   /// Less than this left is too little for another stream to start and deliver.
@@ -1052,9 +1110,9 @@ enum AgentObserveRetry {
   }
 
   /// The end of the tries for a look that began at `started`: the full budget from now, but never
-  /// past 4 s after the request, so the AX read and the encode still finish before the desktop's 5 s.
+  /// past 8 s after the request, so the AX read and the encode still finish before the desktop's 10 s.
   static func deadline(started: TimeInterval, now: TimeInterval) -> TimeInterval {
-    min(now + budget, started + 4)
+    min(now + budget, started + 8)
   }
 
   /// Seconds one preparation may take (`LiveCapture.prepareDeadline`).
@@ -1174,13 +1232,21 @@ enum AgentYieldRules {
     case wait
   }
 
-  /// One 50 ms check while bringing an app forward for 1.5 s (`until`). A request that is no
+  /// How long an app may take to come forward. On a busy Mac a switch from a full-screen Persi
+  /// took over 1.5 s (2066).
+  static let switchWait = 3.5
+  /// Then Launch Services is asked as well.
+  static let reopenAfter = 0.3
+  /// No app is waited for past this, counted from the request.
+  static let switchBy = 5.0
+
+  /// One 50 ms check while bringing an app forward for `switchWait` (`until`). A request that is no
   /// longer live (Stop, a cancel, a takeover) finishes at once and activates nothing.
   static func step(alive: Bool, inFront: Bool, now: Double, until: Double, terminated: Bool, reopened: Bool) -> Step {
     guard alive else { return .finish(false) }
     if inFront { return .finish(true) }
     guard now < until, !terminated else { return .finish(false) }
-    return !reopened && now >= until - 1.2 ? .reopen : .wait
+    return !reopened && now >= until - switchWait + reopenAfter ? .reopen : .wait
   }
 
   static func yields(reason: String, scope: AgentYield?) -> Bool {
@@ -1225,7 +1291,7 @@ enum AgentYieldRules {
 
   static let arrivalWait = 0.6
   /// Seconds after the request in which another app may still be tried.
-  static let nextTargetWithin = 1.6
+  static let nextTargetWithin = 4.2
   /// The longest a first look waits for the order of use read at the start.
   static let orderWait = 0.4
   static let arrivalSettle = 0.7
@@ -1349,16 +1415,16 @@ struct CaptureGate {
   func isCurrent(_ value: Int) -> Bool { !stopped && value == generation }
 }
 
-/// ScreenCaptureKit stream of one display, at most 8 frames a second. The newest complete frame
-/// stays in memory only. Persi, this helper and denylisted apps are excluded before encoding.
+/// Screenshots of one display, at most 8 a second (`ScreenshotFeed`). The newest one stays in
+/// memory only. Persi, this helper and denylisted apps are excluded before encoding.
 ///
 /// Round 3, third pass. Two invariants, each enforced in one place:
-/// - A sample is used only when `CaptureAdmission.decide` admits it (see `stream(_:didOutputSampleBuffer:of:)`).
+/// - A sample is used only when `CaptureAdmission.decide` admits it (see `admit`).
 /// - Every waiter of a capture generation (a preparation, a frame wait, a change wait) is settled
 ///   exactly once, and an invalidation or stop settles them all at that moment with a failure:
 ///   `endGeneration` is the only place that does it.
 @available(macOS 14, *)
-final class LiveCapture: NSObject, SCStreamOutput, SCStreamDelegate {
+final class LiveCapture: NSObject {
   // SCStreamConfiguration's background color is unretained.
   private static let black = CGColor(gray: 0, alpha: 1)
   var exclusions = AgentExclusions(pids: [], hostRoot: nil)
@@ -1368,7 +1434,7 @@ final class LiveCapture: NSObject, SCStreamOutput, SCStreamDelegate {
   private let queue = DispatchQueue(label: "persi.agent.capture", qos: .userInitiated)
   /// Starts, stops and holds every stream until it has really ended (LiveCaptureStreams.swift).
   var streams = CaptureStreamOwner.shared
-  private var stream: SCStream?
+  private var stream: ScreenshotFeed?
   /// The display, the exclusions the filter was built under and the processes it opted in.
   private var streaming: (display: AgentDisplayMap, exclusions: AgentExclusions, included: Set<pid_t>)?
   /// The preparation in flight: its generation, its display and everyone waiting on it.
@@ -1383,19 +1449,12 @@ final class LiveCapture: NSObject, SCStreamOutput, SCStreamDelegate {
   /// changed, oldest first. Every one agrees with the newest; a sample is judged from the newest
   /// read that ended before it was displayed.
   private var trail: (stream: ObjectIdentifier, reads: [CaptureFacts])?
-  /// Capture queue only: the display time of the stream's last complete sample. An idle sample
-  /// confirms the frame only when that sample is the one kept.
-  private var lastComplete: (stream: ObjectIdentifier, displayed: UInt64)?
-  /// Main queue only: the newest complete sample whose timing could not be proved. A later idle
-  /// sample that is admitted shows the screen still had exactly these pixels, so they are kept
-  /// then. Otherwise a static screen that skipped its one complete sample never gives a frame.
-  private var skipped: (stream: ObjectIdentifier, displayed: UInt64, pixels: CVPixelBuffer)?
   /// The front view on screen now; a test replaces it.
   var windowStateNow: (AgentDisplayMap) -> CaptureView? = CaptureOwners.read
   private var frameWaiters: [(display: UInt32, deadline: TimeInterval, done: (AgentFrame?) -> Void)] = []
-  private var changeWaiters: [(after: Double, epoch: Int, deadline: TimeInterval,
+  private var changeWaiters: [(after: Double, line: Int, deadline: TimeInterval,
                                actionTime: (() -> Double?)?, region: (rect: CGRect, width: Int, height: Int)?,
-                               done: (FrameStore.Change, Double) -> Void)] = []
+                               window: AgentWaitWindow?, done: (FrameStore.Change, Double) -> Void)] = []
   private var timer: Timer?
   private var leaseUntil: TimeInterval = 0
 
@@ -1404,7 +1463,6 @@ final class LiveCapture: NSObject, SCStreamOutput, SCStreamDelegate {
   // Never log pixels, labels, window identifiers or application names.
   private var preparationStarted: TimeInterval = 0
   private var preparationMs = 0
-  private var idleSamples = 0
   /// Stage timings of the current preparation (t85, F2): when the window list answered, the
   /// owner's id for its stream, when its first sample arrived, and the stage it ended in.
   private var listedAt: TimeInterval?
@@ -1420,7 +1478,7 @@ final class LiveCapture: NSObject, SCStreamOutput, SCStreamDelegate {
   }
   private var decisions: [CaptureAdmission.Verdict: Int] = [:]
   private func reportSamples(_ result: String) {
-    let counts = "complete=\(decisions.values.reduce(0, +)) idle=\(idleSamples) "
+    let counts = "complete=\(decisions.values.reduce(0, +)) "
       + "admit=\(decisions[.admit, default: 0]) skip=\(decisions[.skip, default: 0]) "
       + "withhold=\(decisions[.withhold, default: 0]) end=\(decisions[.end, default: 0])"
     let ms = { (seconds: TimeInterval?) in seconds.map { String(Int(($0 * 1000).rounded())) } ?? "none" }
@@ -1585,8 +1643,7 @@ final class LiveCapture: NSObject, SCStreamOutput, SCStreamDelegate {
     return streaming.included.contains(pid)
   }
 
-  /// A running stream without an admitted image can emit only idle samples
-  /// indefinitely. A stream still starting is coalesced separately below.
+  /// A feed still starting is coalesced separately below.
   static func reusable(_ frame: AgentFrame?, nowMs: Double, current: (AgentFrame) -> Bool) -> Bool {
     guard let frame, nowMs >= frame.t, nowMs - frame.t < 1500 else { return false }
     return current(frame)
@@ -1657,7 +1714,6 @@ final class LiveCapture: NSObject, SCStreamOutput, SCStreamDelegate {
     preparationStarted = now
     preparationMs = 0
     decisions.removeAll()
-    idleSamples = 0
     listedAt = nil
     diagnosticStream = nil
     firstSampleAt = nil
@@ -1675,7 +1731,7 @@ final class LiveCapture: NSObject, SCStreamOutput, SCStreamDelegate {
     }
   }
 
-  /// Seconds a preparation may take; under the desktop's 5 s observe deadline.
+  /// Seconds a preparation may take; under the desktop's 10 s observe deadline.
   static let prepareDeadline = AgentObserveRetry.prepareCap
 
   /// Whether no filter built under `wanted` can include the front app: Persi, a protected app, or
@@ -1746,21 +1802,22 @@ final class LiveCapture: NSObject, SCStreamOutput, SCStreamDelegate {
     let configuration = SCStreamConfiguration()
     configuration.width = size.width
     configuration.height = size.height
-    configuration.minimumFrameInterval = CMTime(value: 1, timescale: 8)
     configuration.pixelFormat = kCVPixelFormatType_32BGRA
     configuration.showsCursor = false
     if wanted.share != nil { configuration.backgroundColor = Self.black }
-    configuration.queueDepth = 4
-    let stream = SCStream(filter: filter, configuration: configuration, delegate: self)
-    do {
-      try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue)
-    } catch {
-      settle(generation, false)
-      return
-    }
+    let stream = ScreenshotFeed(shoot: { done in
+      SCScreenshotManager.captureSampleBuffer(contentFilter: filter, configuration: configuration) { buffer, error in
+        if let pixels = buffer.flatMap(CMSampleBufferGetImageBuffer) { done(.success(pixels)) } else {
+          done(.failure(error ?? CaptureStreamOwnerError.unanswered))
+        }
+      }
+    }, sample: { [weak self] feed, pixels, times in
+      guard let self, self.stream === feed, self.streams.isLive(ObjectIdentifier(feed)) else { return }
+      self.admit(feed, pixels: pixels, times: times, display: display)
+    }, failed: { [weak self] feed, error in self?.ended(feed, error) })
     self.stream = stream
     streaming = (display, wanted, Set(included.map(\.processID)))
-    // Read before the stream starts: the "before" facts of the first sample.
+    // Read before the first shot: its "before" facts.
     let facts = readFacts(display)
     lock.lock()
     store.invalidate()
@@ -1768,7 +1825,7 @@ final class LiveCapture: NSObject, SCStreamOutput, SCStreamDelegate {
                                                      epoch: store.epoch, view: facts.view)])
     lock.unlock()
     // The owner sends a stop asked for during the start once the start answers.
-    let streamID = streams.begin(SCStreamControl(stream, output: self)) { [weak self] error in
+    let streamID = streams.begin(stream) { [weak self] error in
       DispatchQueue.main.async {
         guard let self else { return }
         guard self.gate.isCurrent(generation), self.stream === stream else {
@@ -1791,40 +1848,9 @@ final class LiveCapture: NSObject, SCStreamOutput, SCStreamDelegate {
     #endif
   }
 
-  func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
-    guard type == .screen, sampleBuffer.isValid,
-          let attachments = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, createIfNecessary: false)
-            as? [[SCStreamFrameInfo: Any]],
-          let raw = attachments.first?[.status] as? Int,
-          streams.isLive(ObjectIdentifier(stream)) else { return }
-    let status = SCFrameStatus(rawValue: raw)
-    let displayed = (attachments.first?[.displayTime] as? NSNumber)?.uint64Value
-    let id = ObjectIdentifier(stream)
-    if status == .idle {
-      // Read on this serial queue, in sample order: the complete sample this idle one follows.
-      let confirms = lastComplete?.stream == id ? lastComplete?.displayed : nil
-      DispatchQueue.main.async { [weak self] in
-        guard let self, self.stream === stream, let display = self.streaming?.display else { return }
-        #if PERSI_FIXTURE_DIAGNOSTICS
-        self.idleSamples += 1
-        #endif
-        self.admit(stream, pixels: nil, displayed: displayed, confirms: confirms, display: display)
-      }
-      return
-    }
-    guard status == .complete, let pixels = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
-    lastComplete = displayed.map { (id, $0) }
-    // Keep NSWorkspace reads on the main queue. The display stamp still
-    // has to fall strictly between the preceding and following fact reads.
-    DispatchQueue.main.async { [weak self] in
-      guard let self, self.stream === stream, let display = self.streaming?.display else { return }
-      self.admit(stream, pixels: pixels, displayed: displayed, confirms: nil, display: display)
-    }
-  }
-
-  /// One sample on the main queue: complete with `pixels`, or idle (nothing changed since the
-  /// complete sample displayed at `confirms`).
-  private func admit(_ stream: SCStream, pixels: CVPixelBuffer?, displayed: UInt64?, confirms: UInt64?,
+  /// One picture, on the main queue. It is judged by the newest facts read before it was asked for
+  /// and by the facts read now, after it answered.
+  private func admit(_ stream: ScreenshotFeed, pixels: CVPixelBuffer, times: ScreenshotFeed.Times,
                      display: AgentDisplayMap) {
     #if PERSI_FIXTURE_DIAGNOSTICS
     if firstSampleAt == nil { firstSampleAt = now }
@@ -1838,51 +1864,31 @@ final class LiveCapture: NSObject, SCStreamOutput, SCStreamDelegate {
     let after = CaptureFacts(start: read.start, end: read.end, secure: read.secure, epoch: store.epoch,
                              view: read.view)
     // The newest read agrees with every one kept; a change against it ends the run.
-    let verdict = CaptureAdmission.decide(before: CaptureAdmission.before(held.reads, displayed: displayed),
-                                          after: after, displayed: displayed)
+    let verdict = CaptureAdmission.decide(before: CaptureAdmission.before(held.reads, displayed: times.asked),
+                                          after: after, displayed: times.asked)
     let changed = held.reads.last.map { CaptureAdmission.decide(before: $0, after: after, displayed: nil) }
     #if PERSI_FIXTURE_DIAGNOSTICS
-    if pixels != nil { decisions[verdict, default: 0] += 1 }
+    decisions[verdict, default: 0] += 1
     #endif
-    if verdict == .withhold || verdict == .end || changed == .withhold { store.invalidate() }
+    if verdict == .withhold || verdict == .end || changed == .withhold {
+      if verdict != .end, let last = held.reads.last, !last.secure, !after.secure,
+         let from = last.view, let to = after.view, from.besides(to) { store.turn() } else { store.invalidate() }
+    }
     // The next sample may use this read as its starting point. The rejected
     // sample itself is never retained in the new epoch.
     let kept = CaptureFacts(start: after.start, end: after.end, secure: after.secure, epoch: store.epoch,
                             view: after.view)
     let reads = verdict == .admit || verdict == .skip ? held.reads + [kept] : [kept]
     trail = (held.stream, Array(reads.suffix(32)))
-    var late: CVPixelBuffer?
-    if verdict == .admit, pixels == nil, let displayed {
-      let seconds = CMTimeGetSeconds(CMClockMakeHostTimeFromSystemUnits(displayed))
-      if store.newest?.displayed == confirms, seconds.isFinite {
-        store.confirm(t: (seconds * 10_000).rounded() / 10, lastComplete: confirms, view: after.view,
-                      epoch: after.epoch)
-      } else if let held = skipped, held.stream == ObjectIdentifier(stream), held.displayed == confirms {
-        late = held.pixels
-      }
-    }
     lock.unlock()
-    let id = ObjectIdentifier(stream)
-    if pixels != nil || verdict == .withhold || verdict == .end || late != nil { skipped = nil }
-    if verdict == .skip, let pixels, let displayed { skipped = (id, displayed, pixels) }
     guard verdict == .admit else {
       if verdict == .end { invalidate() } else if verdict == .withhold { deliver() }
       return
     }
-    guard let displayed else { return }
-    guard let image = pixels ?? late else {
-      deliver()
-      return
-    }
-    // A late sample is the skipped one, shown unchanged at the idle sample's time.
-    let source = pixels == nil ? confirms ?? displayed : displayed
-    queue.async { [weak self] in
-      self?.convert(stream, pixels: image, displayed: source, shown: displayed, after: after)
-    }
+    queue.async { [weak self] in self?.convert(stream, pixels: pixels, times: times, after: after) }
   }
 
-  /// `displayed`: the sample the pixels came from; `shown`: when they were proved on screen.
-  private func convert(_ stream: SCStream, pixels: CVPixelBuffer, displayed: UInt64, shown: UInt64,
+  private func convert(_ stream: ScreenshotFeed, pixels: CVPixelBuffer, times: ScreenshotFeed.Times,
                        after: CaptureFacts) {
     var image: CGImage?
     guard VTCreateCGImageFromCVPixelBuffer(pixels, options: nil, imageOut: &image) == noErr, let image else { return }
@@ -1896,11 +1902,12 @@ final class LiveCapture: NSObject, SCStreamOutput, SCStreamDelegate {
       FineGrid(bgra: $0, width: width, height: height, bytesPerRow: CVPixelBufferGetBytesPerRow(pixels))
     }
     CVPixelBufferUnlockBaseAddress(pixels, .readOnly)
-    // The compositor and mach_absolute_time use host ticks. Account for time
-    // spent queued and converting the sample before the main thread sees it.
-    let seconds = CMTimeGetSeconds(CMClockMakeHostTimeFromSystemUnits(shown))
-    guard seconds.isFinite else { return }
-    let t = (seconds * 10_000).rounded() / 10
+    // Host ticks to ms, so the time spent queued and converting counts as age.
+    let ms = { (ticks: UInt64) in
+      (CMTimeGetSeconds(CMClockMakeHostTimeFromSystemUnits(ticks)) * 10_000).rounded() / 10
+    }
+    let t = ms(times.asked), done = ms(times.answered)
+    guard t.isFinite, done.isFinite else { return }
     DispatchQueue.main.async { [weak self] in
       guard let self, let streaming = self.streaming, self.stream === stream else { return }
       // A process the filter opted in is excluded now (a reused pid): it may be in this sample.
@@ -1926,21 +1933,19 @@ final class LiveCapture: NSObject, SCStreamOutput, SCStreamDelegate {
       // A conversion may finish after a drop and a new admission. An older
       // callback must neither repopulate nor empty the replacement cache.
       guard self.store.epoch == after.epoch else { self.lock.unlock(); return }
-      let frame = AgentFrame(image: visible, t: t, map: map, view: after.view, epoch: after.epoch, displayed: displayed)
+      let frame = AgentFrame(image: visible, t: t, map: map, view: after.view, epoch: after.epoch, done: done)
       self.store.add(frame, grid: grid, admitted: admitted, epoch: after.epoch, fine: detail)
       self.lock.unlock()
       self.deliver()
     }
   }
 
-  func stream(_ stream: SCStream, didStopWithError error: Error) {
-    // Once per stream, and never for one this helper is already ending.
-    guard streams.systemStopped(ObjectIdentifier(stream), error: error) else { return }
-    DispatchQueue.main.async { [weak self] in
-      guard let self, self.stream === stream else { return }
-      self.invalidate()
-      self.onFailure?((error as NSError).code == SCStreamError.userDeclined.rawValue)
-    }
+  /// The feed gave up by itself: several shots in a row failed, or the permission is gone.
+  private func ended(_ feed: ScreenshotFeed, _ error: Error) {
+    // Once per feed, and never for one this helper is already ending.
+    guard streams.systemStopped(ObjectIdentifier(feed), error: error), stream === feed else { return }
+    invalidate()
+    onFailure?((error as NSError).code == SCStreamError.userDeclined.rawValue)
   }
 
   /// Answers every waiter that is due. The waiter lists are reassigned before any callback runs,
@@ -1979,8 +1984,8 @@ final class LiveCapture: NSObject, SCStreamOutput, SCStreamDelegate {
       // During a pointed lesson hover and unrelated repainting must not use
       // up the learner's wait. Compare from the click or key, never before it.
       let action = waiter.actionTime?()
-      let change = snapshot.change(after: max(waiter.after, action ?? waiter.after), epoch: waiter.epoch,
-                                   region: waiter.region, nowMs: stamp)
+      let change = snapshot.change(after: max(waiter.after, action ?? waiter.after), line: waiter.line,
+                                   region: waiter.region, window: waiter.window, nowMs: stamp)
       let answer = { (value: FrameStore.Change) in answers.append { waiter.done(value, stamp) } }
       if waiter.actionTime != nil && action == nil && change != .lost {
         if time >= waiter.deadline { answer(.pending); return false }
@@ -2008,10 +2013,10 @@ final class LiveCapture: NSObject, SCStreamOutput, SCStreamDelegate {
   }
 
   /// An AX change and the frame waiter need the same surviving comparison frame.
-  func canCompare(_ wait: (after: Double, epoch: Int)) -> Bool {
+  func canCompare(_ wait: (after: Double, line: Int)) -> Bool {
     lock.lock()
     defer { lock.unlock() }
-    return store.epoch == wait.epoch && store.recent.contains { $0.t <= wait.after }
+    return store.line == wait.line && store.recent.contains { $0.t <= wait.after }
   }
 
   func latest(for display: UInt32, wait: TimeInterval, completion: @escaping (AgentFrame?) -> Void) {
@@ -2022,24 +2027,23 @@ final class LiveCapture: NSObject, SCStreamOutput, SCStreamDelegate {
   /// `.changed` with the change time, `.lost` when the frames it compares with were dropped (an
   /// invalidation, a withheld moment), or `.pending` when the timeout passed with no change.
   @discardableResult func waitChange(after: Double, timeout: TimeInterval, actionTime: (() -> Double?)? = nil,
-                  region: (rect: CGRect, width: Int, height: Int)? = nil,
-                  completion: @escaping (FrameStore.Change, Double) -> Void) -> (after: Double, epoch: Int) {
+                  region: (rect: CGRect, width: Int, height: Int)? = nil, window: AgentWaitWindow? = nil,
+                  completion: @escaping (FrameStore.Change, Double) -> Void) -> (after: Double, line: Int) {
     lock.lock()
-    let epoch = store.epoch
+    let line = store.line
     lock.unlock()
     // A freshly authorized wait lasts for its own bounded deadline even
     // when planning or typing already used up most of the idle lease.
     leaseUntil = max(leaseUntil, now + timeout + 0.25)
-    changeWaiters.append((after, epoch, now + timeout, actionTime, region, completion))
+    changeWaiters.append((after, line, now + timeout, actionTime, region, window, completion))
     deliver()
-    return (after, epoch)
+    return (after, line)
   }
 
   private func stopStream() {
     if let stream { streams.end(ObjectIdentifier(stream)) }
     stream = nil
     streaming = nil
-    skipped = nil
     lock.lock()
     trail = nil
     store.invalidate()

@@ -125,6 +125,10 @@ import {
 } from "./safetyRules.ts";
 import {
   VoiceIntent,
+  echoesReply,
+  relatesTo,
+  requestAfterStop,
+  takesBack,
   continuesRequest,
   correctionAfterStop,
   stopPhrase,
@@ -133,6 +137,7 @@ import {
   finishesSentence,
   lessonCommand,
   wantsAction,
+  doneOnScreen,
 } from "./voiceIntent.ts";
 
 const frame = { width: 1280, height: 800 };
@@ -1041,7 +1046,16 @@ describe("voice intent", () => {
     expect(voice.onPartial(21, 1, "wait not that one", 3200)).toEqual([
       { type: "stop", utterance: 21 },
     ]);
-    expect(voice.onFinal(21, 2, "wait not that one open the other", 3300)).toEqual([]);
+    expect(voice.onFinal(21, 2, "wait not that one open the other", 3300)).toEqual([
+      { type: "afterStop", utterance: 21, text: "wait not that one open the other" },
+    ]);
+  });
+
+  it("stops on a stop with courtesy or a name before it, and not on a request to stop something", () => {
+    for (const text of ["please stop", "Jarvis, stop.", "ok, stop", "hey Persi, can you stop"])
+      expect(stopPhrase(text), text).toBe("whole");
+    for (const text of ["please stop the music", "ok", "Jarvis", "please open Notes"])
+      expect(stopPhrase(text), text).toBeNull();
   });
 
   it("stops on the Cyrillic spelling the local model sometimes writes for Stop", () => {
@@ -1123,6 +1137,444 @@ describe("voice intent", () => {
     expect(voice.onFinal(6, 1, "open calendar", 3100)).toMatchObject([
       { type: "run", utterance: 6 },
     ]);
+  });
+
+  it("reports a sentence that Persi's voice cut off, with its empty final and only once", () => {
+    const voice = new VoiceIntent({ speakingTailMs: 600 });
+    const missed = [{ type: "missed", utterance: 1, text: "open my calendar" }];
+    voice.onPartial(1, 1, "open my calendar", 0);
+    voice.onSpeaking(true, 100);
+    expect(voice.onFinal(1, 1, "", 110)).toEqual(missed);
+    expect(voice.onFinal(1, 1, "", 120), "reported once").toEqual([]);
+    voice.onSpeaking(false, 200);
+    // The final may also come after the tail.
+    const late = new VoiceIntent({ speakingTailMs: 600 });
+    late.onPartial(1, 1, "open my calendar", 0);
+    late.onSpeaking(true, 100);
+    late.onSpeaking(false, 200);
+    expect(late.onFinal(1, 1, "", 900)).toEqual(missed);
+    // Nothing for an utterance with no words yet, one a stop word ended, or one dropped by mute or
+    // a typed request.
+    voice.onPartial(2, 1, "", 1_000);
+    voice.onSpeaking(true, 1_100);
+    expect(voice.onFinal(2, 1, "", 1_110)).toEqual([]);
+    voice.onSpeaking(false, 1_200);
+    voice.onPartial(3, 1, "stop", 2_000);
+    voice.onSpeaking(true, 2_100);
+    expect(voice.onFinal(3, 1, "", 2_110)).toEqual([]);
+    voice.onSpeaking(false, 2_200);
+    voice.onPartial(4, 1, "open my calendar", 3_000);
+    voice.onMute(true);
+    expect(voice.onFinal(4, 1, "", 3_100)).toEqual([]);
+    voice.onMute(false);
+    voice.onPartial(5, 1, "open my calendar", 3_200);
+    voice.retire();
+    expect(voice.onFinal(5, 1, "", 3_300)).toEqual([]);
+  });
+
+  it("tells an echo of the reply from the person", () => {
+    expect(echoesReply("your mail is open", "Your mail is open now.")).toBe(true);
+    expect(echoesReply("open my calendar", "Your mail is open now.")).toBe(false);
+    expect(echoesReply("open my calendar", "")).toBe(false);
+  });
+
+  it("hands on what a final asks for after its stop word, once, and nothing that only stops", () => {
+    const voice = new VoiceIntent();
+    expect(voice.onPartial(1, 1, "stop", 0)).toEqual([{ type: "stop", utterance: 1 }]);
+    expect(voice.onPartial(1, 2, "stop the music", 100)).toEqual([]);
+    expect(voice.onTick(2_000)).toEqual([]);
+    expect(voice.onFinal(1, 3, "Stop the music.", 2_100)).toEqual([
+      { type: "afterStop", utterance: 1, text: "Stop the music." },
+    ]);
+    expect(voice.onFinal(1, 3, "Stop the music.", 2_200), "replayed").toEqual([]);
+    expect(voice.onFinal(2, 1, "wait, open Safari", 2_300)).toEqual([
+      { type: "stop", utterance: 2 },
+      { type: "afterStop", utterance: 2, text: "wait, open Safari" },
+    ]);
+    expect(voice.onFinal(3, 1, "stop, don't send it", 2_400)).toEqual([
+      { type: "stop", utterance: 3 },
+    ]);
+  });
+
+  it.each([
+    "stop",
+    "cancel",
+    "no",
+    "no no",
+    "стоп",
+    "stop please",
+    "stop it right now",
+    "wait a second",
+    "hold on just a minute",
+    "actually, no",
+    "no thanks",
+    "no, I said stop",
+    "cancel that",
+    "no, don't",
+    "no, don't press that",
+    "stop don\u2019t send it",
+    "wait, not that one",
+    "no, not the red one",
+    "no, leave it",
+  ])("adds no line to %j, which only stops", (text) => {
+    expect(new VoiceIntent().onFinal(1, 1, text, 0)).toEqual([{ type: "stop", utterance: 1 }]);
+  });
+
+  it.each([
+    "no, go back",
+    "no, do it again",
+    "no, again",
+    "no, the second one",
+    "no, this one",
+    "no, don't stop",
+    "no, that's wrong",
+    "no, open Safari",
+    "no not the red one the blue one",
+    "no, not the red one, the blue one",
+    "no not the red one click the blue one",
+    "no don't click Save click Cancel",
+    "wait don't open Safari open Chrome",
+    "no don't click that click this",
+    "stop pressing that button",
+    "stop immediately",
+  ])("starts nothing on %j and never drops it in silence", (text) => {
+    expect(new VoiceIntent().onFinal(1, 1, text, 0)).toEqual([
+      { type: "stop", utterance: 1 },
+      { type: "afterStop", utterance: 1, text },
+    ]);
+    expect(requestAfterStop(text, false)).toBeNull();
+    expect(requestAfterStop(text, true)).toBeNull();
+  });
+
+  it("knows a request for this screen from work for Persi (2066)", () => {
+    for (const text of [
+      "In Chrome, open google.com/travel/flights and fill in the form there",
+      "Open Numbers and make a budget",
+      "Look it up on Wikipedia",
+    ])
+      expect(doneOnScreen(text), text).toBe(true);
+    for (const text of [
+      "compare my invoices",
+      "Open Chrome and ask Persi to fix the login bug",
+      "open the repository and explain the code",
+      "in Finder, rename all files in my project",
+      "find an open source calculator",
+    ])
+      expect(doneOnScreen(text), text).toBe(false);
+  });
+
+  it("runs a final whose first partial only looked like a stop word, when nothing ran", () => {
+    expect(requestAfterStop("notes app please", false)).toBe("notes app please");
+    expect(requestAfterStop("notes app please", true)).toBeNull();
+    expect(requestAfterStop("don't send it", false)).toBeNull();
+    // "Please stop" went on: the same as without the courtesy (2066).
+    for (const text of [
+      "please stop the music",
+      "Jarvis, stop the music",
+      "OK, please stop the music",
+    ]) {
+      expect(requestAfterStop(text, false), text).toBe("stop the music");
+      expect(requestAfterStop(text, true), text).toBeNull();
+    }
+    expect(requestAfterStop("please stop what you're doing", false)).toBeNull();
+    expect(requestAfterStop("please don't send it", false)).toBeNull();
+  });
+
+  it.each([
+    "stop",
+    "cancel",
+    "wait",
+    "no no",
+    "no, don't",
+    "стоп",
+    "stop, don't send it",
+    "stop don't send it",
+    "wait, don't close that tab",
+    "wait, not that one, open the other",
+    "cancel that",
+    "cancel it please",
+    "cancel this request",
+    "cancel, delete nothing",
+    "stop it now",
+    "stop right there",
+    "stop sending that",
+    "stop what you're doing",
+    "stop you are typing in the wrong window",
+    "stop, that is my bank",
+    "hold on a second",
+    "wait a minute",
+    "no thanks",
+    "no it's fine",
+    "no like I said",
+    "never mind that",
+    "no, leave it",
+    "don't send it",
+    // Words about what happened, not a request.
+    "no, close this window was wrong",
+    "no, close was wrong",
+    "wait, close is the wrong button",
+    "no, open that was too early",
+    "hold on, delete was by accident",
+    "no, close this tab was not what I meant",
+    "cancel was the wrong button",
+  ])("never starts anything on %j", (text) => {
+    expect(requestAfterStop(text, false)).toBeNull();
+    expect(requestAfterStop(text, true)).toBeNull();
+  });
+
+  it("starts nothing on words that tell something after a stop word", () => {
+    for (const text of [
+      "no, click next would skip my answers",
+      "no click next would skip my answers",
+      "no, click next will lose my answers",
+      "wait, click next skips a page",
+      "wait, click Next skips a page.",
+      "no, click next can't be right",
+      "no, click next can\u2019t be right",
+      "no, press enter sends it",
+      "no, press enter sent it",
+      "no, press enter. That sends it.",
+      "no, press enter, that would send it",
+      "no, scroll down goes too far",
+      "hold on, open Safari takes forever",
+      "No, open Safari crashed.",
+      "no, delete would lose everything",
+      "no, close the window loses my work",
+      "no, close the window, that's my bank",
+      "no, click next and lose my answers",
+      "no, click next and my answers disappear",
+      "no, click next if you want to lose everything",
+      "wait, submit charges my card",
+      "wait, press send and Bob gets it",
+      "no, save fails",
+      "no, Mark sent it already",
+      "no, close enough",
+      "wait, let me click it",
+      "no, I want to check the numbers first",
+      "no, leave the window alone",
+      "wait, send it later",
+      // Plain requests and questions are no explicit correction.
+      "No. Open Safari.",
+      "no no, can you open Safari",
+      "hold on a second, then open Mail",
+      "no, close the tab that was open",
+      "wait, click the button that's blue",
+      "wait, click the button that\u2019s blue",
+      "no, open the file that's on my desktop",
+      "no, open settings",
+      "no, click Settings",
+      "wait, scroll down two pages",
+      "no, click Save and close the window",
+      "no, send me the file",
+      "no, undo that",
+      "wait, what time is it",
+      "wait, is it on",
+      "stop, open Safari",
+      "never mind, open Safari",
+      "never mind, the blue one instead",
+      "actually no, open Safari",
+      // Said to Persi about its work, or to somebody else.
+      "no, quit it",
+      "no, quit clicking",
+      "actually no, quit clicking",
+      "no, quit messing around",
+      "no, cut it out",
+      "no, call it off",
+      "no, skip it",
+      "wait, take your time",
+      "wait, check with me first",
+      "no, take your hands off the mouse",
+      "wait, update still running",
+      "no, download still going",
+      "wait, call from my boss",
+      "no, submit form empty",
+      "no, it's the doorbell not you",
+      "wait, that's my boss not you",
+      "no, I mean the kids",
+      "no, I meant the kids",
+      "no, I meant what I said",
+      "no, I meant yes",
+      "no, I meant to do that myself",
+      "no, it's my turn not yours",
+      "no, it's raining not sunny",
+      "no, it should be safe not risky",
+      // The shape of a correction alone is not enough.
+      "no, Safari crashed instead",
+      "no, Mail opened instead of Safari",
+      "wait, the page went blank instead",
+      "no, you clicked the wrong one instead",
+      "no, the wrong one instead",
+      "no, click next skips a page instead",
+      "no, quit clicking instead",
+      "wait, call my boss instead",
+      "no, it closed my window instead",
+      "no, click next instead would skip it",
+      "wait, let me do it instead",
+      "no, that's wrong, not what I asked",
+      "wait, I mean it goes too far",
+      "no, it should be fine",
+      // The stop word itself is what the words are about.
+      "cancel would lose my answers",
+      "cancel takes forever",
+      "cancel closes my window",
+      "cancel this was wrong",
+      "cancel the meeting was a mistake",
+      "cancel the meeting at 3 was wrong",
+      "cancel print job",
+      "cancel the click",
+      "cancel my subscription",
+      "stop at once",
+      "stop right now Persi",
+      "stop here",
+      "stop all actions",
+      "stop once you are done",
+      "stop opening Safari",
+      "stop closing my windows",
+      "stop changing my settings",
+      "stop touching my mouse",
+      "stop deleting my files",
+      "stop playing around",
+      "stop clicking the video",
+      "stop moving my meeting",
+      "stop that's my meeting",
+      "stop the music app from opening",
+      "stop the download no wait",
+      "stop whatever is playing",
+    ]) {
+      expect(requestAfterStop(text, true), text).toBeNull();
+      expect(requestAfterStop(text, false), `${text} (nothing ran)`).toBeNull();
+    }
+  });
+
+  it.each([
+    ["no, d4 instead", "d4 instead"],
+    ["No. The second one instead.", "The second one instead."],
+    ["wait, it was 18.90 not 18.40", "it was 18.90 not 18.40"],
+    ["no, make it blue not red", "make it blue not red"],
+    ["no, I meant the blue one", "I meant the blue one"],
+    ["no, I meant Safari", "I meant Safari"],
+    ["no, I mean the second one", "I mean the second one"],
+    ["no, I meant Thursday not Tuesday", "I meant Thursday not Tuesday"],
+    ["no, it's Maria not Marie", "it's Maria not Marie"],
+    ["no, it should be 5 not 6", "it should be 5 not 6"],
+    ["no, open Safari instead of Mail", "open Safari instead of Mail"],
+    ["No. Safari instead.", "Safari instead."],
+    ["no, the one on the left instead", "the one on the left instead"],
+    ["actually no, the blue one instead", "the blue one instead"],
+    ["hold on a second, the other window instead", "the other window instead"],
+    ["no, do the second one instead", "do the second one"],
+    // A plain request once "instead" has said that it is a correction.
+    ["wait, open Safari instead", "open Safari"],
+    ["no, can you open Safari instead", "can you open Safari"],
+    ["no, find the invoice instead", "find the invoice"],
+    ["wait, click the button that's blue instead", "click the button that's blue"],
+  ] as const)(
+    "runs the explicit correction in %j, whether or not something ran",
+    (text, request) => {
+      expect(requestAfterStop(text, true)).toBe(request);
+      expect(requestAfterStop(text, false)).toBe(request);
+    },
+  );
+
+  it.each([
+    "stop the music",
+    "Stop the music, please.",
+    "stop the music that's playing",
+    "stop the music that\u2019s playing",
+    "stop music that's playing",
+    "stop playing music",
+    "stop my 10 minute timer",
+    "stop recording",
+    "stop screen sharing",
+    "stop sharing my screen",
+    "cancel the download",
+    "Cancel my 3 p.m. meeting.",
+    "cancel the meeting that's at 3 pm",
+    "cancel the meeting I have with Bob",
+    "cancel tomorrow's meeting",
+    "cancel the meeting later today",
+    "cancel my dentist appointment",
+  ])("runs %j as a request only when nothing ran", (text) => {
+    expect(requestAfterStop(text, false)).toBe(text);
+    expect(requestAfterStop(`no, ${text}`, false)).toBe(text);
+    expect(requestAfterStop(text, true)).toBeNull();
+  });
+
+  it.each([
+    "don't press that",
+    "don\u2019t press that",
+    "leave that alone",
+    "please leave it alone",
+    "that's the wrong one",
+    "that is wrong",
+    "wrong button",
+    "undo that",
+    "take that back",
+    "I didn't mean that",
+    "you shouldn't click there",
+    "not that one",
+    "I changed my mind",
+    "actually, the blue one",
+  ])("hears %j as taking a step back", (text) => {
+    expect(takesBack(text)).toBe(true);
+    expect(relatesTo("open settings", text)).toBe("new");
+  });
+
+  it.each([
+    "open the left tab",
+    "undo the last change",
+    "what went wrong with the build",
+    "and open it",
+  ])("hears no refusal in %j", (text) => expect(takesBack(text)).toBe(false));
+
+  it.each([
+    "and say it wasn't ready",
+    "and say it wasn\u2019t ready",
+    "and tell her I didn't have time",
+    "and say that it's the wrong file",
+    "and ask why that is wrong",
+    "and pick one that isn't expensive",
+  ])("joins %j to the request it finishes", (text) => {
+    expect(takesBack(text)).toBe(false);
+    expect(relatesTo("email Maria about the report", text)).toBe("detail");
+  });
+
+  it.each([
+    "and don't press that",
+    "no wait, that's wrong",
+    "and that's the wrong one",
+    "but that isn't it",
+    "but I didn't mean that",
+    "and leave it alone",
+    "and type it that's the wrong one",
+    "and say it wasn't ready, oh that's the wrong window",
+    "and say it wasn't ready, no wait",
+  ])("still hears the refusal in %j", (text) => {
+    expect(takesBack(text)).toBe(true);
+    expect(relatesTo("email Maria about the report", text)).toBe("new");
+  });
+
+  it.each([
+    ["open settings", "Open settings.", "repeat"],
+    ["open settings", "hey Persi, open settings", "repeat"],
+    ["open settings", "okay", "filler"],
+    ["open settings", "um, thank you", "filler"],
+    ["open settings", "Hello, Jarvis?", "filler"],
+    ["open my mail", "and find the invoice", "detail"],
+    ["type hello into the", "search field", "detail"],
+    ["open my mail", "open Safari", "new"],
+    ["open my mail", "okay open Safari", "new"],
+    // A sign or a number is never a repeat, and a second scroll is a second scroll.
+    ["set the value to -1", "set the value to 1", "new"],
+    ["scroll down", "scroll down", "new"],
+    // Refusals and corrections, whatever else they look like.
+    ["open settings", "no, don't", "new"],
+    ["don't open settings", "don't open settings", "new"],
+    ["open settings", "and don't send it", "new"],
+    ["open settings", "actually open settings", "new"],
+    ["open settings", "again", "new"],
+  ] as const)("reads %j then %j as %s", (before, text, relation) => {
+    expect(relatesTo(before, text)).toBe(relation);
   });
 });
 
@@ -1943,6 +2395,35 @@ describe("review round 1 fixes in the shared rules", () => {
     isSecure: false,
   });
 
+  it("types a sum at Calculator, which has no text field, and nothing else there", () => {
+    const at = (text: string, bundleId = "com.apple.calculator", role = "AXWindow") =>
+      assessCommand(
+        { verb: "type", text },
+        {
+          ...mail,
+          app: { name: "Calculator", bundleId },
+          focused: focusOn(role, "Calculator", false),
+        },
+      ).verdict;
+    for (const text of ["48*17=", "48 x 17", "1,000.5 ÷ 2 × (3 + 4) - 10%", "6/3="])
+      expect(at(text), text).toBe("allow");
+    for (const text of ["", "4e", "rm", "48\n", "4\t8", "$5", "=A1"])
+      expect(at(text), text).toBe("deny");
+    expect(at("48*17=", "com.apple.mail")).toBe("deny");
+    expect(at("48*17=", "com.apple.calculator.other")).toBe("deny");
+    expect(
+      assessCommand(
+        { verb: "type", text: "48*17=" },
+        {
+          ...mail,
+          app: { name: "Calculator", bundleId: "com.apple.calculator" },
+          focused: { ...focusOn("AXTextField", "Password", true), isSecure: true },
+        },
+      ).verdict,
+      "a secure field",
+    ).toBe("deny");
+  });
+
   it("never types at a button, by #N or into a focus that is not a field (finding 1)", () => {
     const typeAt = (n: number, text = "x"): AgentCommand => ({ verb: "typeElement", n, text });
     expect(assessCommand(typeAt(1), { ...mail, target: send }).verdict).toBe("deny");
@@ -2406,6 +2887,7 @@ describe("the owner's first real test", () => {
       "https://www.linkedin.com/",
       "https://x.com/",
       "https://docs.google.com/a/b",
+      "https://www.youtube.com/results?search_query=lofi+music",
     ])
       expect(isVisitUrl(url), url).toBe(true);
     for (const url of [
@@ -2416,9 +2898,14 @@ describe("the owner's first real test", () => {
       "https://intranet/",
       "https://user:pw@example.com/",
       "https://example.com:8443/",
-      "https://example.com/?q=1",
+      "https://example.com?q=1",
+      "https://example.com/?q=1#top",
+      "https://user@example.com/?q=1",
       "https://example.com/#top",
       "https://example.com./",
+      'https://example.com/?q="a"',
+      "https://example.com/?q=a%20b|c",
+      "https://example.com/?q=100%",
       `https://example.com/${"a".repeat(200)}`,
       "javascript:alert(1)",
     ])

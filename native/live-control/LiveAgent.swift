@@ -53,7 +53,8 @@ enum AgentWire {
                              "handoff", "apps", "folders", "openContext", "focusFrame", "facts", "waitTarget",
                              "micWatch", "quiet", "recordable", "listen", "textWindow", "cloudSpeech",
                              "localSpeech", "speechBackup", "labels", "chords", "files", "showInput", "windowTargets",
-                             "talkShortcut", "confirmNote", "micStop", "inlineReview", "barOptions"]
+                             "talkShortcut", "confirmNote", "micStop", "inlineReview", "barOptions",
+                             "resumeInput"]
   static let withheld = ["secure_input", "locked", "persi_front", "denied_app", "no_permission", "no_display",
                          "no_frame", "stopped", "other_app", "shared_app_away"]
   /// What the last try of an `observe` missed when it answers `no_frame`.
@@ -938,7 +939,7 @@ enum AgentCommand: Equatable {
 }
 
 /// Mirror of `isVisitUrl` in protocol.ts: `https` to a public dotted host name, at most 200
-/// characters, with no user name, password, port, query or fragment. Never an IP address,
+/// characters, with no user name, password, port, quote or fragment. Never an IP address,
 /// `localhost`, a `.local` or `.internal` name or a cloud metadata host. Pure.
 enum AgentVisit {
   static let maxURL = 200
@@ -955,8 +956,8 @@ enum AgentVisit {
   static func isURL(_ value: String) -> Bool {
     let units = Array(value.utf8)
     guard (1...maxURL).contains(units.count), units.allSatisfy({ (0x21...0x7e).contains($0) }),
-          !value.contains("\\") else { return false }
-    guard value.range(of: #"^https://[^/?#@:]+(?:/[^?#]*)?$"#, options: [.regularExpression, .caseInsensitive])
+          value.range(of: #"["<>\[\]^`{|}\\]|%(?![0-9A-Fa-f]{2})"#, options: .regularExpression) == nil else { return false }
+    guard value.range(of: #"^https://[^/?#@:]+(?:/[^#]*)?$"#, options: [.regularExpression, .caseInsensitive])
       != nil else { return false }
     let rest = value.dropFirst("https://".count)
     let host = rest.prefix { $0 != "/" }.lowercased()
@@ -1186,7 +1187,7 @@ struct AgentRequest {
     case handoff(text: String, destination: String, editable: Bool = true)
     case say(text: String, speak: Bool, windowQuestion: Bool = false)
     case state(state: String, label: String?, transcript: String?, recipient: String?)
-    case cancel(generation: Int)
+    case cancel(generation: Int, resume: Bool)
     case apps(since: Int?)
     case folders(query: String, limit: Int)
     case facts(openBundle: String?, frontOnly: Bool)
@@ -1332,7 +1333,9 @@ struct AgentRequest {
       if let label { result["label"] = label }
       if let transcript { result["transcript"] = transcript }
       if let recipient { result["recipient"] = recipient }
-    case .cancel(let generation): result["generation"] = generation
+    case .cancel(let generation, let resume):
+      result["generation"] = generation
+      if resume { result["resume"] = true }
     case .apps(let since): if let since { result["since"] = since }
     case .folders(let query, let limit):
       result["query"] = query
@@ -1552,9 +1555,10 @@ struct AgentRequest {
       return make(.state(state: state, label: v["label"] as? String, transcript: v["transcript"] as? String,
                          recipient: v["recipient"] as? String))
     case "cancel":
-      guard J.keys(v, ["id", "op", "generation"]), let generation = J.int(v["generation"], 0, AgentWire.maxID)
-      else { return nil }
-      return make(.cancel(generation: generation))
+      guard J.keys(v, ["id", "op", "generation"], ["resume"]),
+            let generation = J.int(v["generation"], 0, AgentWire.maxID),
+            J.optional(v["resume"], { J.bool($0) == true }) else { return nil }
+      return make(.cancel(generation: generation, resume: v["resume"] != nil))
     case "apps":
       guard J.keys(v, ["id", "op"], ["since"]), J.optional(v["since"], { J.int($0, 0, AgentWire.maxID) != nil })
       else { return nil }
@@ -1794,8 +1798,10 @@ enum AgentMessages {
     case "speechKey", "voicePlay", "voiceStop": return J.keys(v, ["id", "op", "ok"]) && J.bool(v["ok"]) == true
     case "cancel":
       // `held`: what may still be down when `released` is false, as a stop event names it.
-      return J.keys(v, ["id", "op", "stopped", "released"], ["held"]) && J.bool(v["stopped"]) != nil
+      // `resumed`: input may follow the step the desktop asked to go on after.
+      return J.keys(v, ["id", "op", "stopped", "released"], ["held", "resumed"]) && J.bool(v["stopped"]) != nil
         && J.bool(v["released"]) != nil && J.optional(v["held"], { heldList($0) })
+        && J.optional(v["resumed"], { J.bool($0) == true }) && !(v["resumed"] != nil && J.bool(v["released"]) != true)
         && !(v["held"] != nil && J.bool(v["released"]) == true)
     case "facts": return facts(v)
     case "labels": return labels(v)
@@ -2441,6 +2447,14 @@ enum AgentRules {
     return (x, y, right - x, bottom - y)
   }
 
+  /// Where a small change may show after an act: the look's window, when it is wholly on the display.
+  static func waitWindow(_ look: AgentObservation) -> AgentWaitWindow? {
+    guard let pixels = look.windowFrame.flatMap({ windowPixels($0, map: look.map) }) else { return nil }
+    let caret = look.focused.map { $0.isTextField || $0.isSecure } ?? (look.bundleID != "com.apple.calculator")
+    return AgentWaitWindow(rect: CGRect(x: pixels.x, y: pixels.y, width: pixels.w, height: pixels.h),
+                           width: look.map.frameWidth, height: look.map.frameHeight, caret: caret)
+  }
+
   /// The `hitTest` answer. A denied, protected or Persi app is withheld; a secure element keeps
   /// no name; a hit on this helper's panels answers for the window below; nothing readable is an
   /// empty answer the desktop treats as unknown.
@@ -2472,7 +2486,7 @@ enum AgentRules {
   /// Whether a key press or typed text may go to the focus as it is now: nil to post, "stale"
   /// when it is not the element the desktop judged, or a refusal. Read on the input queue.
   static func keyFocus(typing: Bool, keys: [String], focus: AgentFocusFacts?, pid: pid_t, terminalHost: Bool,
-                       binding: AgentFocusBinding) -> String? {
+                       binding: AgentFocusBinding, sum: Bool = false) -> String? {
     guard let focus else { return terminalHost ? "terminal" : "stale" }
     if focus.pid != pid { return "stale" }
     if focus.secure { return "secure_field" }
@@ -2482,8 +2496,21 @@ enum AgentRules {
     // Round 2, C2: keys and text go only to the focus the desktop judged. When an earlier step may
     // have moved focus somewhere unnamed, nothing is posted until a new look names it.
     guard binding == .bound(matches: true) else { return "stale" }
-    if typing { return focus.editable ? nil : "not_editable" }
+    if typing { return focus.editable || sum ? nil : "not_editable" }
     return nil
+  }
+
+  /// Digits and signs typed at Calculator, which has no text field: its keys are the only input.
+  static func isSum(_ text: String, bundle: String) -> Bool {
+    bundle == "com.apple.calculator" && !text.isEmpty
+      && text.allSatisfy { "0123456789 .,+-*/x×÷=()%".contains($0) }
+  }
+
+  /// A step whose last event this helper's own tap did not confirm in time may have worked. The
+  /// desktop may go on after it once for each request of the person, when nothing is still down.
+  static func mayResume(reason: String?, resumedEpoch: Int?, requestEpoch: Int, idle: Bool, released: Bool,
+                        paused: Bool) -> Bool {
+    reason == "ack_timeout" && resumedEpoch != requestEpoch && idle && released && !paused
   }
 
   /// The oldest look to forget, by whether each is a short one, oldest first. Every key takes a
@@ -2636,13 +2663,16 @@ enum AgentRules {
   /// readable (unknown refuses a click or scroll) and free of secure fields. With a judged element,
   /// the control that would handle the click must be that element: never a control inside it, and
   /// never a control above it, except an unnamed pressable container (or one named as the label)
-  /// whose click the judged label describes. With none, a click never lands on anything pressable.
+  /// whose click the judged label describes. With none, a click never lands on anything pressable
+  /// but an open text field (`bare`): a page's search box opens a larger one where it was.
   /// Check the whole path even when the leaf inherits a press from its parent.
   static func pointerHit(_ chain: [AgentHitFacts]?, click: Bool, scroll: Bool, listed: Bool,
-                         targetName: String) -> String? {
+                         targetName: String, bare: Bool = false) -> String? {
     guard let chain else { return click || scroll ? "unknown_target" : nil }
     if (click || scroll) && chain.contains(where: \.secure) { return "secure_field" }
-    guard listed else { return click && chain.contains(where: \.pressable) ? "stale_target" : nil }
+    guard listed else {
+      return click && chain.contains(where: { $0.pressable && !(bare && $0.field) }) ? "stale_target" : nil
+    }
     guard let target = chain.firstIndex(where: \.isTarget) else { return "stale_target" }
     guard click else { return nil }
     if chain[target].pressable && chain[target].name != targetName { return "stale_target" }
@@ -2670,6 +2700,11 @@ enum AgentRules {
     }
     return chain[(target + 1)...].contains { above in
       if directControl && above.tab { return false }
+      // A page's row of a list around its own words, both in the look: the desktop judged both. And
+      // many pages listen for clicks on their outermost box, which says nothing about a control in it.
+      if !above.roleControl && (above.listed || (above.page && chain[target].roleControl && !targetName.isEmpty)) {
+        return false
+      }
       return above.pressable && (above.roleControl || !(above.name.isEmpty || above.name == targetName))
     }
   }
@@ -3530,6 +3565,9 @@ final class AgentController {
   private var expectedFocus: (obs: String, focus: AgentExpectedFocus?)?
   /// Set by an uncertain effect; no more input until the person makes a new request.
   private var uncertain = false
+  /// Why the last act was uncertain, and the request that already went on after one.
+  private var uncertainReason: String?
+  private var resumedEpoch: Int?
   private var requestEpoch = 0
   private var inputEpoch = 0
   /// Step ids already posted. The same step is never posted twice.
@@ -3545,6 +3583,9 @@ final class AgentController {
   private var confirmPid: pid_t?
   /// The last act's element and a hash of its value and title just before it (fix 1).
   private var actBaseline: AgentElementValue.Baseline?
+  /// The act before this wait was one the person approved: a clock that ticks somewhere in the
+  /// window is no sign that a Send went out.
+  private var actApproved = false
   /// When the last typed request was sent.
   private var typedAt: Double?
   /// Why each ended utterance ended, until its final goes out.
@@ -4018,7 +4059,7 @@ final class AgentController {
       if let transcript { textWindow.setRequest(transcript) }
       companion.setState(state, label: label, transcript: transcript, recipient: recipient)
       takeover.setWorking(state == "working")
-    case .cancel: cancel(id)
+    case .cancel(_, let resume): cancel(id, resume: resume)
     default:
       guard phase == .running else {
         fail(id, op, phase == .starting ? "busy" : "not_started")
@@ -4115,7 +4156,8 @@ final class AgentController {
       let look = obs.flatMap { observations[$0] }.flatMap { $0.frameless ? nil : $0 }
       let targeted = obs != nil
       let area = look.flatMap { look in region.map { (rect: $0, width: look.map.frameWidth, height: look.map.frameHeight) } }
-      let wait = capture.waitChange(after: after, timeout: Double(timeout) / 1000, actionTime: actionTime, region: area) {
+      let wait = capture.waitChange(after: after, timeout: Double(timeout) / 1000, actionTime: actionTime, region: area,
+                                    window: mode == .guide || actApproved ? nil : look.flatMap(AgentRules.waitWindow)) {
         [weak self] change, t in
         guard let self else { return }
         var body = AgentRules.waitChangeReply(change, t: t, targeted: targeted)
@@ -4537,7 +4579,7 @@ final class AgentController {
   /// The AX read runs off the main thread, so a slow app never holds up Stop or a takeover; the
   /// answer comes back to main, where the wait is checked again before any reply.
   private func watchElement(_ id: Int, _ target: AgentElement, obs: String,
-                            baseline: AgentElementValue.Baseline, wait: (after: Double, epoch: Int), until: TimeInterval) {
+                            baseline: AgentElementValue.Baseline, wait: (after: Double, line: Int), until: TimeInterval) {
     guard pending[id] != nil, phase == .running, actBaseline === baseline else { return }
     let element = AgentAXHandle(element: target.element)
     DispatchQueue.global(qos: .userInitiated).async { [weak self] in
@@ -4616,7 +4658,8 @@ final class AgentController {
     capabilities.append("micStop")
     // inlineReview: approvals and messages show in the bar, and a message may be read-only.
     // barOptions: the bar's model and speed chip.
-    capabilities += ["inlineReview", "barOptions"]
+    // resumeInput: a cancel may ask to go on after one unconfirmed step.
+    capabilities += ["inlineReview", "barOptions", "resumeInput"]
     // t83: drag, draw, text and path ink that can stay, window places, the drop hit test and the
     // window frame. Held keys, insert and zoom are not in this helper.
     // 1953 liveVoice: GPT-Live microphone frames, its reply player and half duplex. heard: the
@@ -5331,7 +5374,7 @@ final class AgentController {
     return line.isEmpty ? "Persi" : line
   }
 
-  /// Brings the most recently used ordinary app forward and waits up to 1.5 s for it to be in front.
+  /// Brings the most recently used ordinary app forward and waits up to 3.5 s for it to be in front.
   /// `alive` false (Stop, a cancel, a takeover) ends it at once, so nothing is activated late.
   /// `failed`: apps on another Space whose window did not come for this look.
   private func yieldFront(started: TimeInterval, failed: Set<pid_t> = [], alive: @escaping () -> Bool,
@@ -5365,7 +5408,7 @@ final class AgentController {
     // This helper's own panel may hold activation: hand it over first.
     if NSApp.isActive { NSApp.yieldActivation(to: app) }
     app.activate()
-    let until = now + 1.5
+    let until = min(now + AgentYieldRules.switchWait, started + AgentYieldRules.switchBy)
     var reopened = false
     func check() {
       switch AgentYieldRules.step(alive: alive(), inFront: NSWorkspace.shared.frontmostApplication?.processIdentifier
@@ -5772,6 +5815,7 @@ final class AgentController {
     takeover.setWorking(true)
     // Fix 1: the acted element's value just before the act, for the change wait that follows.
     actBaseline = nil
+    actApproved = held != nil
     let acted = command.element ?? command.point.flatMap { point in
       AgentRules.elementAt(observation.elements.map(\.pixels), x: point.x, y: point.y).map { observation.elements[$0].n }
     }
@@ -5836,7 +5880,11 @@ final class AgentController {
         if self.input.inFlight == 0 { self.textWindow.setPassThrough(false) }
         if !admission.simulate {
           self.capture.endInput()
-          if outcome == "unknown_effect" || reason == "release_failed" { self.uncertain = true }
+          if outcome == "unknown_effect" || reason == "release_failed" {
+            // A second doubt, or one a cancel left, is never taken for a late confirmation.
+            self.uncertainReason = self.uncertain ? nil : reason
+            self.uncertain = true
+          }
           // A step refused before anything posted may be tried again on a fresh frame.
           let posted = (outcome != "refused" && outcome != "stale_target") || self.input.attempted
           if posted {
@@ -5892,6 +5940,7 @@ final class AgentController {
       // it is answered as uncertain and no input follows until a new request.
       if pending[key]?.op == "act", input.inFlight > 0, input.attempted {
         uncertain = true
+        uncertainReason = nil
         reply(key, "act", ["outcome": "unknown_effect", "reason": "cancelled", "t": helperTime])
         continue
       }
@@ -5903,7 +5952,7 @@ final class AgentController {
     }
   }
 
-  private func cancel(_ id: Int) {
+  private func cancel(_ id: Int, resume: Bool = false) {
     windowOffer = nil
     approval = nil
     forgetLaunch()
@@ -5932,7 +5981,19 @@ final class AgentController {
           self.input.clearUncertain()
           self.expectedFocus = nil
         }
-        self.reply(id, "cancel", AgentStopReport.cancelReply(kept: kept))
+        var body = AgentStopReport.cancelReply(kept: kept)
+        if resume, self.phase == .running, self.uncertain,
+           AgentRules.mayResume(reason: self.uncertainReason, resumedEpoch: self.resumedEpoch,
+                                requestEpoch: self.requestEpoch, idle: self.input.inFlight == 0,
+                                released: kept.isEmpty, paused: self.takeover.paused) {
+          self.resumedEpoch = self.requestEpoch
+          self.uncertain = false
+          self.uncertainReason = nil
+          self.input.clearUncertain()
+          self.expectedFocus = nil
+          body["resumed"] = true
+        }
+        self.reply(id, "cancel", body)
         if !kept.isEmpty { self.stop("error") }
       }
     }
@@ -6014,7 +6075,10 @@ final class AgentController {
       input.cancelAll()
       // Round 2, C4: the act in flight settles as uncertain on the input queue when it had
       // posted anything; this holds input meanwhile.
-      if input.inFlight > 0 && input.attempted { uncertain = true }
+      if input.inFlight > 0 && input.attempted {
+        uncertain = true
+        uncertainReason = nil
+      }
       companion.setPaused(true)
       emit(["event": "takeover"])
     case .idle:

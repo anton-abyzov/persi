@@ -123,7 +123,7 @@ const oneLine = (text: string) =>
  * Persi never acts in a terminal or a denied app, so neither is ever a follow-up window. On a PC
  * the Windows protected apps, Persi and the terminals count too, by app id (increment 1954).
  */
-const offLimits = (bundleId: string, platform: LiveAgentPlatform) =>
+export const offLimits = (bundleId: string, platform: LiveAgentPlatform) =>
   isDeniedApp(bundleId) ||
   isTerminalApp(bundleId) ||
   (platform === "windows" && (isDeniedWindowsApp(bundleId) || isWindowsShellApp(bundleId)));

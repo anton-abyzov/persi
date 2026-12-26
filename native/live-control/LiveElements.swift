@@ -145,6 +145,15 @@ struct AgentAX {
     return Self.actionList(result, names: names as? [String])
   }
 
+  /// The app answers that listing the actions failed, twice: not a slow or a closed element.
+  func actionsFail(_ element: AXUIElement) -> Bool {
+    var names: CFArray?
+    for _ in 0..<2 {
+      guard !expired, AXUIElementCopyActionNames(element, &names) == .failure else { return false }
+    }
+    return !expired
+  }
+
   static func actionList(_ result: AXError, names: [String]?) -> [String]? {
     switch result {
     case .noValue, .actionUnsupported, .attributeUnsupported: return []
@@ -201,13 +210,18 @@ enum LiveElements {
   }
 
   /// Numbers keeps the keyboard on the scroll area around its sheet, whichever cell is chosen and
-  /// also while one is edited: typed text goes into that cell. Measured in Numbers only. Pure.
+  /// also while one is edited: typed text goes into that cell. Keynote does the same around its
+  /// slide, for the text box chosen or edited there. Spotify names no field at all, so its window
+  /// stands in; a password field there still turns on secure input. Measured in all three. Pure.
   static func takesCells(bundle: String?, role: String) -> Bool {
-    role == "AXScrollArea" && (bundle == "com.apple.Numbers" || bundle == "com.apple.iWork.Numbers")
+    guard let bundle else { return false }
+    return role == "AXScrollArea" && canvasBundles.contains(bundle) || role == "AXWindow" && bundle == "com.spotify.client"
   }
+  static let canvasBundles: Set<String> = ["com.apple.Numbers", "com.apple.iWork.Numbers",
+                                           "com.apple.Keynote", "com.apple.iWork.Keynote"]
 
   static func takesCells(_ element: AXUIElement, role: String) -> Bool {
-    guard role == "AXScrollArea", let pid = AgentAX.pid(element) else { return false }
+    guard ["AXScrollArea", "AXWindow"].contains(role), let pid = AgentAX.pid(element) else { return false }
     return takesCells(bundle: NSRunningApplication(processIdentifier: pid)?.bundleIdentifier, role: role)
   }
 
@@ -383,9 +397,9 @@ enum LiveElements {
 
   /// GarageBand says no element of its has the keyboard: its keys go to the window, which is where
   /// Blender's focus sits too. The window then stands for the focus, so a shortcut can be bound to
-  /// it, and it is never a text field, so typing stays refused. Only for an app where this was
+  /// it. Typing there stays refused but for Spotify (`takesCells`). Only for an app where this was
   /// measured: a browser, or an app with a web view inside, says the same with a field focused.
-  static let windowOnly: Set<String> = ["com.apple.garageband10"]
+  static let windowOnly: Set<String> = ["com.apple.garageband10", "com.spotify.client"]
 
   static func windowFocus(_ application: AXUIElement, _ ax: AgentAX) -> AXUIElement? {
     guard case .absent = ax.read(application, kAXFocusedUIElementAttribute), let pid = AgentAX.pid(application),
@@ -395,14 +409,18 @@ enum LiveElements {
     return window
   }
 
-  /// Whether text can go in as one Accessibility write. A page's field with suggestions answers that
-  /// it took the text and shows nothing, because the page listens for keys: it gets keys.
+  /// Whether text can go in as one Accessibility write. A browser's one-line field may answer that
+  /// it took the text and then not use it: a page's field with suggestions shows nothing, and
+  /// Chrome's address bar shows the text but opens nothing on Return. Both listen for keys, so
+  /// they get keys.
   static func takesInsert(_ element: AXUIElement, role: String, _ ax: AgentAX) -> Bool {
     guard ax.settable(element, kAXSelectedTextAttribute) else { return false }
-    guard role == kAXComboBoxRole as String else { return true }
+    guard oneLine.contains(role) else { return true }
     guard let pid = AgentAX.pid(element), let app = NSRunningApplication(processIdentifier: pid) else { return false }
     return !AgentWebAccess.hostsWeb(app)
   }
+
+  static let oneLine: Set<String> = [kAXComboBoxRole as String, kAXTextFieldRole as String, "AXSearchField"]
 
   /// A field with a list of suggestions on a page: the browser names the marked suggestion as the
   /// focus, while every key goes to the field. The field says which list is its own (`AXOwns`), so
@@ -647,6 +665,88 @@ enum LiveElements {
     return hit
   }
 
+  /// How long to wait before each new question about one point (µs), 0.3 s in all.
+  static let hitWaits: [UInt32] = [30_000, 50_000, 90_000, 130_000]
+
+  /// The hit at a point once it settled. Chrome answers the first question at a new point with a
+  /// rough container and names the control only from the second one on, so one answer refused a
+  /// third of a page's controls (measured December 26, 2026). With a target it asks until the
+  /// answer reaches it; without one the second answer counts. Pure but for its closures.
+  static func settledHit<Node>(target: Bool, ask: () -> Node?, reaches: (Node) -> Bool, blank: (Node) -> Bool,
+                               wait: (UInt32) -> Bool) -> (hit: Node?, blank: Bool) {
+    var last = ask()
+    for (index, pause) in hitWaits.enumerated() {
+      guard let now = last else { return (nil, false) }
+      if target ? reaches(now) : index > 0 { return (now, false) }
+      if target, index > 0, blank(now) { return (now, true) }
+      guard wait(pause) else { return (now, false) }
+      last = ask()
+    }
+    return (last, false)
+  }
+
+  /// The hit at a point where a browser keeps an answer from before a menu opened there. Chrome
+  /// never corrects that one by being asked again (over 3 s), only by being asked inside the same
+  /// element some way off, `spots` (measured December 26, 2026). The point itself is then asked
+  /// again until three answers in a row reach the target: whatever really lies over it would be
+  /// named by the second. Nil when that does not happen. Pure but for its closures.
+  static func freshHit<Node>(spots: [() -> Node?], ask: () -> Node?, reaches: (Node) -> Bool,
+                             wait: (UInt32) -> Bool) -> Node? {
+    for spot in spots {
+      _ = spot()
+      guard wait(60_000) else { return nil }
+      guard let near = spot(), reaches(near) else { continue }
+      var last: Node?
+      for turn in 0..<3 {
+        guard let now = ask(), reaches(now) else { last = nil; break }
+        last = now
+        guard turn == 2 || wait(50_000) else { return nil }
+      }
+      if let last { return last }
+    }
+    return nil
+  }
+
+  /// Points inside a box to ask at, all well away from the one that gave an old answer.
+  static func spots(in box: CGRect, awayFrom point: CGPoint) -> [CGPoint] {
+    [(0.25, 0.5), (0.5, 0.75), (0.75, 0.5), (0.5, 0.25)]
+      .map { CGPoint(x: box.minX + box.width * $0.0, y: box.minY + box.height * $0.1) }
+      .filter { abs($0.x - point.x) >= 8 || abs($0.y - point.y) >= 8 }
+  }
+
+  /// Only a plain box of the same app that takes no press can be such an old answer.
+  static func maybeOld(_ hit: AXUIElement, for target: AXUIElement, _ ax: AgentAX) -> Bool {
+    guard AgentAX.pid(hit) == AgentAX.pid(target), ax.string(hit, kAXRoleAttribute) == kAXGroupRole as String,
+          let actions = ax.knownActions(hit) else { return false }
+    return !actions.contains(kAXPressAction as String)
+  }
+
+  /// An empty layer over the target: a plain group with no name, no content and nothing to press,
+  /// beside the target's own path. Chrome lays one over its tabs. Whatever could take the press
+  /// itself, or cannot be read, is never looked through.
+  static func isBlank(_ hit: AXUIElement, over target: AXUIElement, _ ax: AgentAX) -> Bool {
+    guard AgentAX.pid(hit) == AgentAX.pid(target), ax.string(hit, kAXRoleAttribute) == kAXGroupRole as String,
+          blankLayer(actions: ax.knownActions(hit),
+                     texts: [kAXTitleAttribute, kAXDescriptionAttribute].map { ax.string(hit, $0) ?? "" },
+                     children: childCount(hit)),
+          let parent = ax.element(hit, kAXParentAttribute) else { return false }
+    return covers(target, target: parent, ax, click: true)
+  }
+
+  static func blankLayer(actions: [String]?, texts: [String], children: Int?) -> Bool {
+    guard let actions, let children else { return false }
+    return children == 0 && !actions.contains(kAXPressAction as String) && texts.allSatisfy(\.isEmpty)
+  }
+
+  private static func childCount(_ element: AXUIElement) -> Int? {
+    var count: CFIndex = 0
+    switch AXUIElementGetAttributeValueCount(element, kAXChildrenAttribute as CFString, &count) {
+    case .success: return count
+    case .noValue, .attributeUnsupported: return 0
+    default: return nil
+    }
+  }
+
   /// Whether the snapshot lists an element: a control always, a readable label or image only when
   /// no listed control sits above it.
   static func listsElement(role: String, insideControl: Bool) -> Bool {
@@ -719,6 +819,12 @@ enum LiveElements {
     return causes.isEmpty ? "none depth=\(path.count)" : causes.joined(separator: " ")
   }
 
+  /// Containers that hold other things and take no text.
+  static let boxRoles: Set<String> = ["AXGroup", "AXLayoutArea", "AXLayoutItem", "AXScrollArea", "AXSplitGroup"]
+  static func boxActions(names: [String?]) -> [String] {
+    names.contains { $0?.isEmpty == false } ? [kAXPressAction as String] : []
+  }
+
   /// The facts the pointer rules need about one element of a chain. A missing role or an
   /// unreadable subrole is secure; no name is read here (see `hitChain`).
   static func hitFacts(_ element: AXUIElement, target: AXUIElement?, _ ax: AgentAX)
@@ -726,23 +832,55 @@ enum LiveElements {
     let role = ax.string(element, kAXRoleAttribute)
     let readable = open(ax, element)
     let byRole = role.map { controlRoles.contains($0) } ?? false
-    let actions = byRole ? [] : ax.knownActions(element)
+    var actions = byRole ? [] : ax.knownActions(element)
+    // Keynote's slides and templates sit in boxes that fail the question itself. Such a box is no
+    // password field; one with a name counts as something to press, and is judged by that name.
+    if actions == nil, let role, boxRoles.contains(role), ax.actionsFail(element) {
+      actions = Self.boxActions(names: [ax.string(element, kAXTitleAttribute), ax.string(element, kAXDescriptionAttribute)])
+    }
     let pressable = byRole || actions?.contains(kAXPressAction as String) == true
     return (AgentHitFacts(roleControl: byRole, pressable: pressable, secure: readable == nil || actions == nil,
                           isTarget: target.map { CFEqual(element, $0) } ?? false,
-                          staticLabel: role == "AXStaticText", icon: role == "AXImage", tab: role == "AXTab"), readable)
+                          staticLabel: role == "AXStaticText", icon: role == "AXImage", tab: role == "AXTab",
+                          field: role.map(textRoles.contains) ?? false), readable)
   }
+
+  /// The desktop judges the listed elements around the point of a click or a press, by their boxes
+  /// in the picture, less the layout ones (`reachableElements`). No other one counts as judged. Pure.
+  /// The pixel and the whole-pixel boxes are the desktop's own: half a pixel beside them it judged
+  /// another set, and an element it never saw there must stay unjudged.
+  static func judged(_ elements: [AgentElement], x: Int, y: Int) -> [AgentElement] {
+    elements.filter { AgentRules.elementAt([$0.pixels], x: x, y: y) != nil && !layoutRoles.contains($0.role) }
+  }
+
+  /// The pixel the desktop judges a press of an element at: `centre` in `liveAgentLoop.ts`.
+  static func judgedCentre(_ pixels: CGRect, width: Int, height: Int) -> (x: Int, y: Int) {
+    let middle = { (start: CGFloat, size: CGFloat, limit: Int) in
+      min(limit - 1, max(0, Int((start + size / 2 + 0.5).rounded(.down))))
+    }
+    return (middle(pixels.minX, pixels.width, width), middle(pixels.minY, pixels.height, height))
+  }
+  static let layoutRoles: Set<String> = ["AXWindow", "AXApplication", "AXScrollArea", "AXWebArea", "AXSplitGroup",
+                                         "AXSplitter", "AXLayoutArea"]
 
   /// The hit's chain as facts, or nil when it cannot be read to the window. Names are read only
   /// when no element of the chain is secure or unreadable (H12).
-  static func hitChain(_ hit: AXUIElement, target: AXUIElement?, _ ax: AgentAX) -> [AgentHitFacts]? {
-    guard let read = chain(from: hit, ax)?.map({ hitFacts($0, target: target, ax) }) else { return nil }
+  /// `listed`: the look's own elements, to mark those of the chain the desktop judged.
+  static func hitChain(_ hit: AXUIElement, target: AXUIElement?, listed: [AgentElement] = [],
+                       _ ax: AgentAX) -> [AgentHitFacts]? {
+    guard let path = chain(from: hit, ax) else { return nil }
+    let read = path.map { hitFacts($0, target: target, ax) }
     var known = true
     var parts: [Int: [String]] = [:]
     var facts = namedChain(read.map(\.facts)) { index in
       read[index].open.map { name(ax, $0, unreadable: { known = false }, components: { parts[index] = $0 }) } ?? ""
     }
     for (index, labels) in parts { facts[index].components = labels }
+    for index in facts.indices where facts[index].pressable && !facts[index].name.isEmpty {
+      facts[index].page = index + 1 < path.count && !facts[index].roleControl
+        && ax.string(path[index + 1], kAXRoleAttribute) == "AXWebArea"
+      facts[index].listed = listed.contains { $0.name == facts[index].name && CFEqual($0.element, path[index]) }
+    }
     return ax.expired || !known ? nil : facts
   }
 
@@ -861,6 +999,12 @@ struct AgentHitFacts: Equatable {
   var staticLabel: Bool = false
   var icon: Bool = false
   var tab: Bool = false
+  /// An open text field: a click there only puts the caret in it.
+  var field: Bool = false
+  /// Listed in the look under this name, so the desktop judged it with every click that reaches it.
+  var listed: Bool = false
+  /// The outermost box of a web page.
+  var page: Bool = false
   var components: [String] = []
 }
 

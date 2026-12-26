@@ -5,12 +5,7 @@ import {
 } from "@specweave-studio/shared/liveAgent/protocol";
 import { describe, expect, it } from "vite-plus/test";
 
-import {
-  JARVIS_JOBS,
-  JARVIS_JOBS_NOTE,
-  JARVIS_MARK_TEXT,
-  jarvisModelRoles,
-} from "./jarvisModelRoles";
+import { JARVIS_JOBS, jarvisModelRoles } from "./jarvisModelRoles";
 
 const tx = (phrase: string, values?: Record<string, string>) =>
   phrase.replace(/\{(\w+)\}/g, (_, key: string) => values?.[key] ?? `{${key}}`);
@@ -43,7 +38,6 @@ describe("jarvisModelRoles", () => {
     const key = job({ provider: "openai", model: "gpt-6.1-terra", hasKey: true }, "plans");
     expect(key).toMatchObject({ payer: "openai-key", mark: "recommended" });
     expect(key.why).toBe("This job must see your screen and act. About 1.7 s a step in testing.");
-    expect(JARVIS_MARK_TEXT.recommended).toBe("Recommended for planning");
   });
 
   it("never marks another planner recommended and names the recommended one instead", () => {
@@ -147,6 +141,23 @@ describe("jarvisModelRoles", () => {
     ).toBe("Apple speech on this Mac");
   });
 
+  it("hears with GPT-Live only while Speak replies is on: off, this Mac hears for free", () => {
+    const live = { speechBackend: "openai-live", provider: "openai", hasKey: true } as const;
+    expect(job({ ...live, speak: false }, "hears")).toMatchObject({
+      value: "Apple speech on this Mac",
+      payer: "this-mac",
+    });
+    expect(job({ ...live, speak: true }, "hears")).toMatchObject({
+      value: "OpenAI GPT-Live voice",
+      payer: "openai-key",
+      why: "Paid with your OpenAI API key, $0.05 a minute while open. A ChatGPT plan does not cover it.",
+    });
+    // ChatGPT voice hears with Speak replies off too: this Mac speaks its answers.
+    expect(job({ speechBackend: "chatgpt-voice", speak: false }, "hears").payer).toBe(
+      "chatgpt-plan",
+    );
+  });
+
   it("has a hearing entry for every speech backend", () => {
     for (const speechBackend of LIVE_AGENT_SPEECH_BACKENDS) {
       const row = job(
@@ -174,14 +185,14 @@ describe("jarvisModelRoles", () => {
     });
   });
 
-  it("says why a voice model is not the planner, with no product claims", () => {
-    expect(JARVIS_JOBS_NOTE).toContain("The recommended model is for planning");
-    expect(JARVIS_JOBS_NOTE).toContain("cannot see your screen or act");
+  it("gives the planner's measured step time, with no product claims", () => {
     expect(job({}, "plans").why).toContain("About 1.7 s a step in testing.");
     expect(job({ provider: "anthropic", model: "claude-sonnet-5-5" }, "plans").why).toContain(
       "About 1.7 s a step in testing.",
     );
-    const all = [JARVIS_JOBS_NOTE, ...roles({}).flatMap((row) => [row.value, row.why])].join(" ");
+    const all = roles({})
+      .flatMap((row) => [row.value, row.why])
+      .join(" ");
     expect(all).not.toMatch(/Studio|SpecWithCode|experimental|beta|fast|—/i); // persi-rename-keep
   });
 });

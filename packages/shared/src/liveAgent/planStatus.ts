@@ -24,8 +24,15 @@ export const LIVE_AGENT_PLAN_WARM_ROUTE = `${LIVE_AGENT_ROUTE_PREFIX}/plan/warm`
 /** Response header of a plan turn: the model, effort and tier this turn runs on, as JSON. */
 export const LIVE_AGENT_PLAN_TURN_HEADER = "x-persi-plan-turn";
 
-/** The model Ask Persi names to Codex on the plan. Never the Codex default. */
-export const LIVE_AGENT_PLAN_DEFAULT_MODEL = "gpt-6.1-terra";
+/**
+ * The model Ask Persi names to Codex on the plan. Never the Codex default. Sol, since December 26,
+ * 2026: it did every task of the comparison, like Terra and Astra, and OpenAI lets it take about 20
+ * calls in a minute, against 5 for Terra and 8 for Astra. One request can need that many.
+ */
+export const LIVE_AGENT_PLAN_DEFAULT_MODEL = "gpt-6.2-sol";
+
+/** Tested models that answer while OpenAI holds the chosen one back, the quickest first. */
+export const PLAN_STAND_INS: readonly string[] = ["gpt-6.2-sol", "gpt-6.3-astra", "gpt-6.1-terra"];
 
 /**
  * `standard` uses the plan at its normal rate; `faster` asks for the model's priority tier;
@@ -112,8 +119,8 @@ const MODEL_TESTS: Record<
   }
 > = {
   "gpt-6.1-terra": {
-    result: "recommended",
-    note: "Right on every test screen, and the fastest.",
+    result: "tested",
+    note: "Right on every test screen, but OpenAI allows it few steps a minute.",
     stepMs: 1876,
   },
   "gpt-6.3-astra": {
@@ -121,7 +128,10 @@ const MODEL_TESTS: Record<
     note: "Right on every test screen, but slower.",
     stepMs: 2346,
   },
-  "gpt-6.2-sol": { result: "tested", note: "Missed 3 of 20 test screens." },
+  "gpt-6.2-sol": {
+    result: "recommended",
+    note: "Does long tasks without waiting. Missed 3 of 20 test screens.",
+  },
 };
 
 export type LiveAgentPlanModelResult = "recommended" | "tested" | "untested";

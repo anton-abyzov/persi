@@ -87,6 +87,7 @@ import * as NodeReadline from "node:readline";
 import { parseCommandLine } from "@specweave-studio/shared/liveAgent/commandLines";
 import {
   LIVE_AGENT_PLAN_TESTED_CODEX,
+  PLAN_STAND_INS,
   planCodexTested,
   planModelLeftOut,
   planTierRuns,
@@ -99,6 +100,11 @@ import type { LiveAgentTurnError } from "@specweave-studio/shared/liveAgent/prot
 import { memoEnvironment } from "../../assets/recordedMemo.ts";
 import { codexNativeRouteVerified } from "../../provider/CodexProvider.ts";
 import { CODEX_TEXT_GENERATION_FEATURES_OFF } from "../../provider/codexLaunchArgs.ts";
+import {
+  codexRateLimitsToLimits,
+  type CodexRateLimitSnapshot,
+} from "../../provider/codexUsageLimits.ts";
+import { spentModelWindow } from "../../studio/capacitySnapshot.ts";
 import {
   LOOK_TOOL,
   OPEN_DEVELOPER_TEXT,
@@ -418,12 +424,35 @@ const PRIORITY_TIER = "priority";
 const ULTRAFAST_TIER = "ultrafast";
 /** Warm-ups a session may run ahead of its requests: the first warm thread and one spare. */
 export const MAX_UNUSED_WARMUPS = 2;
+/**
+ * Calls to one model in a minute after which nothing is warmed for it. A warm-up saves about 0.7 s
+ * but counts against OpenAI's limit like any other call, and a refused call costs far more. Tiny
+ * calls refused after (December 26, 2026): Terra 5, Astra 8, Sol about 20.
+ */
+const WARM_CALLS_A_MINUTE = 8;
+const MINUTE_MS = 60_000;
 /** Warm-ups that fail in a row before a session stops warming. */
 export const MAX_WARM_FAILURES = 2;
 /** A session not used for this long drops its threads, like an idle grant. */
 export const LANE_IDLE_MS = 10 * 60_000;
 /** How long a refused turn holds the limit as reached when no reset time is known. */
 export const REFUSAL_HOLD_MS = 15 * 60_000;
+/**
+ * How long a refused turn holds a limit the reading no longer calls reached, on a plan with no
+ * credits to spend: then one real request goes out, and its answer counts.
+ */
+export const REFUSAL_RETRY_MS = 60_000;
+/**
+ * How long a model OpenAI answers "too many requests" for is not asked: the first time, the next
+ * and from then on. The limit counts by the minute, and each try costs the request about a second.
+ */
+const BUSY_MODEL_MS = [60_000, 5 * 60_000, 15 * 60_000] as const;
+/** After this long without a refusal the next one is a first one again. */
+const BUSY_MEMORY_MS = 30 * 60_000;
+/** How long a passed `stillServes` stands for the sign-in and the limit reading. */
+export const STILL_SERVED_MS = 60_000;
+/** How old a complete reading may be to answer for the fields a sparse update leaves out. */
+export const LIMIT_READING_FRESH_MS = 60_000;
 /** Risk checks of one session that may run at once, and the warm threads kept for them at most. */
 export const MAX_PLAN_CHECKS = 3;
 /** Threads let go that are remembered, so a late request from one refuses only itself. */
@@ -502,8 +531,15 @@ export interface CodexRunOptions {
     readonly elements: readonly number[];
     readonly grid: boolean;
   };
-  /** Told whether the turn ran on a warm thread, once its thread is known. */
-  readonly onThread?: (warm: boolean, open?: "started" | "continued") => void;
+  /**
+   * Told whether the turn ran on a warm thread, and on which model, once its thread is known. Told
+   * again when another model stands in: the last one ran.
+   */
+  readonly onThread?: (
+    warm: boolean,
+    open: "started" | "continued" | undefined,
+    model: string,
+  ) => void;
   /**
    * The request this screen belongs to: its turns share one open model turn (`codexOpenTurn.ts`)
    * when the client can isolate it. Needs `session`, `lines` and a picture.
@@ -540,6 +576,8 @@ export interface CodexPlanStats {
   openLooks: number;
   /** Screens that ran the other way because one isolated thread did not start. */
   openFallbacks: number;
+  /** Calls sent to another model of the plan while OpenAI held the chosen one back. */
+  standIns: number;
   /** Risk checks on a warmed thread, and on a new one. */
   warmChecks: number;
   freshChecks: number;
@@ -560,10 +598,22 @@ interface Sink {
   readonly toolCall?: (id: unknown, params: Rec) => boolean;
 }
 
+/** A turn Codex refused with its usage limit, while it still holds. */
+interface LimitRefusal {
+  windowResetMs: number | null;
+  usedPercent: number | null;
+  readonly atMs: number;
+  /** One real request is asking again; no other passes until it is answered. */
+  retrying: boolean;
+}
+
 /** One open session's warm threads, of one kind. */
 interface Lane {
   readonly session: string;
-  readonly model: string;
+  /** The model the session was opened for. */
+  readonly chosen: string;
+  /** The model its threads run on: another one only while it stands in (`follow`). */
+  model: string;
   readonly system: string;
   /** Warms isolated threads for open turns; otherwise threads for one screen each. */
   readonly open: boolean;
@@ -582,7 +632,7 @@ interface Lane {
 
 /** One open session's threads for risk checks: a lane for each check seen running at once. */
 interface CheckPool {
-  readonly model: string;
+  readonly chosen: string;
   readonly system: string;
   readonly lanes: Lane[];
   running: number;
@@ -605,6 +655,8 @@ export class CodexPlanClient {
   private readonly efforts = new Map<string, ReadonlySet<unknown>>();
   /** Models a check or a turn found missing since the last list. */
   private readonly missing = new Set<string>();
+  /** Models OpenAI answers "too many requests" for, and until when they are not asked. */
+  private readonly busy = new Map<string, { untilMs: number; strikes: number }>();
   /** A session's warm threads for one screen each, by session. */
   private readonly lanes = new Map<string, Lane>();
   /** A session's warm isolated threads, by session. */
@@ -635,14 +687,29 @@ export class CodexPlanClient {
    * A turn Codex refused with its usage limit: the window reset the last read named (null until
    * one is known) and when the refusal came. It outlives a process, since the plan is the same.
    */
-  private refusal: {
-    windowResetMs: number | null;
-    usedPercent: number | null;
+  private refusal: LimitRefusal | null = null;
+  /**
+   * The last complete limit reading, with the updates since merged in, when it was read, and
+   * whether a window was full then: only such a reading says what a full window still allows.
+   */
+  private reading: {
+    value: Rec;
     readonly atMs: number;
+    readonly full: readonly FullWindow[];
   } | null = null;
+  /** A window filled up that no complete reading has shown full: the limit is unknown until one. */
+  private unread = false;
   /** The fullest window's used percent from the last reading. Null: not known. */
   private usage: number | null = null;
   private readonly now: () => number;
+  /** Whether the rules allow another model of the plan to stand in now. Asked on every use. */
+  private readonly allowed: (model: string) => boolean;
+  /** When each model's turns of the last minute were sent. */
+  private readonly calls = new Map<string, number[]>();
+  /** When `stillServes` last passed in full on this process. Null: not since a refusal. */
+  private servedAtMs: number | null = null;
+  /** The running process passed its whole handshake: the native route and a ChatGPT sign-in. */
+  private verified = false;
   /** Steps inside `run`, from entry to exit, so a recheck never restarts under one. */
   private active = 0;
   private servers: Rec = {};
@@ -658,17 +725,25 @@ export class CodexPlanClient {
     openTurns: 0,
     openLooks: 0,
     openFallbacks: 0,
+    standIns: 0,
     warmChecks: 0,
     freshChecks: 0,
     warmupInputTokens: 0,
     warmupOutputTokens: 0,
   };
 
-  // @effect-diagnostics-next-line globalDate:off - a plain class; tests pass their own clock.
-  constructor(open: CodexOpen, cwd: string, now: () => number = () => Date.now()) {
+  /** Without `allowed` no other model ever stands in. */
+  constructor(
+    open: CodexOpen,
+    cwd: string,
+    // @effect-diagnostics-next-line globalDate:off - a plain class; tests pass their own clock.
+    now: () => number = () => Date.now(),
+    allowed: (model: string) => boolean = () => false,
+  ) {
     this.open = open;
     this.cwd = cwd;
     this.now = now;
+    this.allowed = allowed;
   }
 
   close(): void {
@@ -699,11 +774,57 @@ export class CodexPlanClient {
    */
   private forgetLimit(): void {
     if (this.limit?.reached !== true) this.limit = null;
+    this.reading = null;
+    this.unread = false;
   }
 
   /** The last plan limit seen; a recheck reads it again. */
   lastLimit(): CodexPlanLimit | null {
     return this.limit;
+  }
+
+  /** Whether a process that passed the handshake is running. */
+  get serving(): boolean {
+    return this.verified && this.transport !== null;
+  }
+
+  /**
+   * Whether the running process may go on when a status check beside it only ran out of time: its
+   * account and route are read again, and so is the limit. A sign-out or an API key ends it. A
+   * pass stands for `STILL_SERVED_MS`; the route, a local read, is read every time.
+   */
+  async stillServes(signal: AbortSignal): Promise<boolean> {
+    if (!this.serving) return false;
+    const lately = this.servedLately;
+    try {
+      if (!lately) await this.accountHeld(signal);
+      const read = await this.request(
+        "config/read",
+        { cwd: this.cwd, includeLayers: false },
+        signal,
+      );
+      const config = rec(read.config);
+      if (config === null || !codexNativeRouteVerified(config as never)) {
+        this.forgetServed();
+        return false;
+      }
+      if (lately) return this.serving;
+      if (!(await this.readLimit(signal)) || !this.serving) return false;
+      this.servedAtMs = this.now();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /** Whether a pass of `stillServes` still stands. */
+  get servedLately(): boolean {
+    return this.servedAtMs !== null && this.now() - this.servedAtMs < STILL_SERVED_MS;
+  }
+
+  /** Codex or the capacity gate refused outright: an earlier pass proves nothing more. */
+  forgetServed(): void {
+    this.servedAtMs = null;
   }
 
   /** Whether a check or a turn found this model gone from the plan since it was last listed. */
@@ -784,29 +905,30 @@ export class CodexPlanClient {
   }
 
   /** The session's lane of this kind, made when there is none for this model and text. */
-  private laneFor(session: string, model: string, system: string, open: boolean): Lane {
+  private laneFor(session: string, chosen: string, system: string, open: boolean): Lane {
     const lanes = open ? this.openLanes : this.lanes;
     const existing = lanes.get(session);
-    if (existing !== undefined && existing.model === model && existing.system === system) {
+    if (existing !== undefined && existing.chosen === chosen && existing.system === system) {
       this.touch(existing);
       return existing;
     }
     if (existing !== undefined) this.endLane(existing);
-    const lane = this.newLane(session, model, system, open, false);
+    const lane = this.newLane(session, chosen, system, open, false);
     lanes.set(session, lane);
     return lane;
   }
 
   private newLane(
     session: string,
-    model: string,
+    chosen: string,
     system: string,
     open: boolean,
     check: boolean,
   ): Lane {
     const lane: Lane = {
       session,
-      model,
+      chosen,
+      model: this.answering(chosen),
       system,
       open,
       check,
@@ -824,27 +946,30 @@ export class CodexPlanClient {
   }
 
   /** The session's threads for checks with this text. Undefined: the session is not open. */
-  private checkPool(session: string, model: string, system: string): CheckPool | undefined {
+  private checkPool(session: string, chosen: string, system: string): CheckPool | undefined {
     if (
       this.ended.has(session) ||
       !(this.lanes.has(session) || this.openLanes.has(session) || this.checks.has(session))
     )
       return undefined;
     const existing = this.checks.get(session);
-    if (existing?.model === model && existing.system === system) return existing;
+    if (existing?.chosen === chosen && existing.system === system) return existing;
     this.endChecks(session);
-    const lanes = [this.newLane(session, model, system, false, true)];
-    const pool: CheckPool = { model, system, lanes, running: 0, closed: false };
+    const lanes = [this.newLane(session, chosen, system, false, true)];
+    const pool: CheckPool = { chosen, system, lanes, running: 0, closed: false };
     this.checks.set(session, pool);
     return pool;
   }
 
-  /** A lane with a thread ready, else one more while more checks run at once than it has lanes. */
-  private checkLane(session: string, pool: CheckPool): Lane {
-    const ready = pool.lanes.find((lane) => lane.ready !== null);
+  /**
+   * A lane with a thread of this model ready, else one more while more checks run at once than it
+   * has lanes.
+   */
+  private checkLane(session: string, pool: CheckPool, model: string): Lane {
+    const ready = pool.lanes.find((lane) => lane.ready !== null && lane.model === model);
     if (ready !== undefined) return ready;
     if (pool.lanes.length < Math.min(pool.running, MAX_PLAN_CHECKS))
-      pool.lanes.push(this.newLane(session, pool.model, pool.system, false, true));
+      pool.lanes.push(this.newLane(session, pool.chosen, pool.system, false, true));
     return pool.lanes.at(-1)!;
   }
 
@@ -976,12 +1101,91 @@ export class CodexPlanClient {
       this.request("thread/unsubscribe", { threadId: thread }).catch(() => undefined);
   }
 
+  /** Whether this model may answer for another now: tested, on the plan, free, unspent, allowed. */
+  private standsIn(model: string): boolean {
+    return (
+      PLAN_STAND_INS.includes(model) &&
+      this.models.has(model) &&
+      !this.isBusy(model) &&
+      !this.spent(model) &&
+      this.allowed(model)
+    );
+  }
+
+  /**
+   * Whether the model's own limit is used up in the latest reading, by the rule the capacity gate
+   * applies to a chosen model. Going on would draw on bought credits. An unknown limit is no denial.
+   */
+  spent(model: string): boolean {
+    if (this.reading === null) return false;
+    return spentModelWindow(modelLimits(this.reading.value), this.now(), model) !== undefined;
+  }
+
+  private isBusy(model: string): boolean {
+    return (this.busy.get(model)?.untilMs ?? 0) > this.now();
+  }
+
+  /**
+   * The model that answers now: the chosen one, or one that stands in while it is held back. With
+   * none allowed it stays the chosen one, and Codex waits and asks again by itself. A request whose
+   * open turn runs on a stand-in goes on there, also once the chosen model is free again.
+   */
+  answering(model: string, session?: string, request?: string): string {
+    const held = session === undefined ? undefined : this.opens.get(session)?.key;
+    if (held !== undefined && held.request === request && this.standsIn(held.model))
+      return held.model;
+    if (!this.isBusy(model)) return model;
+    return PLAN_STAND_INS.find((id) => this.standsIn(id)) ?? model;
+  }
+
+  /**
+   * OpenAI limits requests per minute for each model. Codex then waits up to a minute without a
+   * word, so a request would look dead (measured December 26, 2026: 48, 39 and 30 s). True when
+   * another model of the same plan can answer instead: the caller ends its turn at once.
+   */
+  private heldBack(error: unknown, model: string): boolean {
+    if (!tooManyRequests(error)) return false;
+    const now = this.now();
+    const last = this.busy.get(model);
+    // Turns sent before the first refusal came back are the same refusal.
+    if (last === undefined || last.untilMs <= now) {
+      const recent = last !== undefined && now - last.untilMs < BUSY_MEMORY_MS;
+      const strikes = recent ? last.strikes + 1 : 1;
+      const hold = BUSY_MODEL_MS[Math.min(strikes, BUSY_MODEL_MS.length) - 1]!;
+      this.busy.set(model, { untilMs: now + hold, strikes });
+    }
+    return this.answering(model) !== model;
+  }
+
+  /** Puts a lane on the model that answers now. A thread of another model is let go. */
+  private follow(lane: Lane): void {
+    const model = this.answering(lane.chosen);
+    if (model === lane.model) return;
+    lane.warming?.abort.abort();
+    lane.warming = null;
+    if (lane.ready !== null) this.drop(lane.ready);
+    lane.ready = null;
+    lane.failures = 0;
+    lane.model = model;
+  }
+
+  /** Turns sent to this model in the last minute, warm-ups included. */
+  private callsLately(model: string): number {
+    const since = this.now() - MINUTE_MS;
+    const recent = (this.calls.get(model) ?? []).filter((at) => at > since);
+    this.calls.set(model, recent);
+    return recent.length;
+  }
+
   /** Starts one warm-up when the session has none ready or on its way, within the caps. */
   private refill(lane: Lane): void {
-    if (lane.closed || lane.ready !== null || lane.warming !== null) return;
+    if (lane.closed) return;
+    this.follow(lane);
+    if (lane.ready !== null || lane.warming !== null) return;
     if (lane.failures >= MAX_WARM_FAILURES) return;
     if (lane.warmups >= lane.requests + MAX_UNUSED_WARMUPS) return;
     if (this.limit?.reached === true) return;
+    if (this.callsLately(lane.model) >= WARM_CALLS_A_MINUTE) return;
     if (lane.open && this.noIsolation) return;
     if (lane.check && this.starting > 0) return;
     const abort = new AbortController();
@@ -997,6 +1201,11 @@ export class CodexPlanClient {
         if (lane.warming?.abort === abort) lane.warming = null;
         // A plan limit is no failure of the warm-up: warming starts again once it resets.
         const limited = cause instanceof CodexRefused && cause.plan === "limit_reached";
+        // Held back: the same warm-up starts again on the model that answers now.
+        if (!abort.signal.aborted && !lane.closed && this.answering(lane.chosen) !== lane.model) {
+          this.refill(lane);
+          return lane.warming?.done;
+        }
         if (!abort.signal.aborted && !limited && !(lane.open && this.noIsolation)) {
           lane.failures += 1;
           this.stats.warmupsFailed += 1;
@@ -1009,14 +1218,15 @@ export class CodexPlanClient {
   /** A new thread for this session that has run the warm-up turn, or a rejection. */
   private async warmThread(lane: Lane, cancel: AbortSignal): Promise<string> {
     const signal = AbortSignal.any([cancel, AbortSignal.timeout(PLANNER_DEADLINE_MS)]);
+    const { model } = lane;
     await this.connect(signal);
     if (signal.aborted) throw new CodexRefused("provider_unavailable");
-    const info = await this.modelReady(lane.model, signal);
+    const info = await this.modelReady(model, signal);
     if (signal.aborted) throw new CodexRefused("provider_unavailable");
     // A warm-up is a plan turn too: never on a spent plan, so never on bought credits.
-    await this.admitLimit(signal);
+    await this.admitLimit(signal, model, model === lane.chosen ? null : model);
     if (signal.aborted) throw new CodexRefused("provider_unavailable");
-    const thread = await this.startThread(lane.model, lane.system, info.effort, signal, lane.open);
+    const thread = await this.startThread(model, lane.system, info.effort, signal, lane.open);
     if (thread === null) throw new CodexRefused("provider_unavailable");
     let turnId: string | null = null;
     let interrupted = false;
@@ -1067,8 +1277,10 @@ export class CodexPlanClient {
         else fail(this.failureCode(turn?.error));
         return;
       }
+      if (method !== "error") return;
+      if (this.heldBack(params.error, info.id)) fail("provider_rate_limited");
       // Codex asks the service again by itself: the warm-up goes on.
-      if (method === "error" && params.willRetry !== true) fail(this.failureCode(params.error));
+      else if (params.willRetry !== true) fail(this.failureCode(params.error));
     };
     this.sinks.set(thread, {
       push: (event) => {
@@ -1080,14 +1292,16 @@ export class CodexPlanClient {
     const onAbort = () => fail("provider_unavailable");
     signal.addEventListener("abort", onAbort, { once: true });
     try {
+      if (this.limit === null) await this.readLimit(signal);
       if (signal.aborted) throw new CodexRefused("provider_unavailable");
+      this.checkSend(model, null);
       lane.warmups += 1;
       this.stats.warmupsStarted += 1;
       const started = await this.request(
         "turn/start",
         {
           threadId: thread,
-          model: lane.model,
+          model,
           ...(info.effort === null ? {} : { effort: info.effort }),
           // The tier its turn will run on, so both reach the same capacity.
           serviceTierForTurn: resolvePlanTier(lane.tier, info).wire,
@@ -1125,15 +1339,23 @@ export class CodexPlanClient {
    * The plan check: version, sign-in, the image models the plan offers and the chosen one's
    * effort, then the limit. `fresh` starts a new process when no step or warm thread holds it, and
    * otherwise reads the account again, so a sign-in, a sign-out or an API-key login made since is
-   * seen. The model list is read again on every check.
+   * seen. The model list is read again on every check. `keep` never starts a new process over a
+   * verified one: the look at the installed Codex ran out of time, so nothing better is known.
    */
-  async check(model: string, fresh: boolean, signal: AbortSignal): Promise<CodexPlanCheck> {
+  async check(
+    model: string,
+    fresh: boolean,
+    signal: AbortSignal,
+    keep = false,
+  ): Promise<CodexPlanCheck> {
     // A warm thread waiting for a request counts as running: a recheck never throws it away.
     const warm = this.allLanes().some((lane) => lane.ready !== null || lane.warming !== null);
     // A process that stays (a step or a warm thread holds it) has its account read again below.
     // A step counts from the moment it enters `run`, before its thread exists.
     const kept =
-      fresh && this.transport !== null && (this.active > 0 || this.sinks.size > 0 || warm);
+      fresh &&
+      this.transport !== null &&
+      (this.active > 0 || this.sinks.size > 0 || warm || (keep && this.verified));
     if (fresh && !kept) this.restart();
     let effort: string | null = null;
     let models: readonly CodexPlanModel[] = [];
@@ -1180,10 +1402,7 @@ export class CodexPlanClient {
       this.holdRefusal(null);
       return "provider_rate_limited";
     }
-    // Too many requests also comes as a lost stream that carries the status.
-    const status = Object.values(rec(info) ?? {}).map((each) => rec(each)?.httpStatusCode);
-    if (info === "rateLimitExceeded" || info === "serverOverloaded" || status.includes(429))
-      return "provider_rate_limited";
+    if (tooManyRequests(error)) return "provider_rate_limited";
     if (info === "unauthorized") return "provider_auth";
     return "provider_unavailable";
   }
@@ -1192,8 +1411,48 @@ export class CodexPlanClient {
   private async readLimit(signal: AbortSignal): Promise<boolean> {
     const read = await this.request("account/rateLimits/read", null, signal).catch(() => null);
     if (read === null) return false;
-    this.limit = this.held(limitOf(read), fullestWindow(read)?.usedPercent ?? null);
+    const limit = limitOf(read);
+    const used = fullestWindow(read)?.usedPercent ?? null;
+    this.reading =
+      limit === null ? null : { value: read, atMs: this.now(), full: fullWindows(read) };
+    this.unread = false;
+    this.limit = this.held(limit, used);
     return true;
+  }
+
+  /**
+   * A limit update is sparse: what it leaves out keeps the last complete reading's value and is
+   * never permission by itself. When a window is full and only an older reading, or one from before
+   * that very window was full, would still allow use, the limit is unknown until the next complete
+   * reading, whatever other updates say. The next step takes that reading before it sends anything.
+   */
+  private limitUpdated(params: Rec): void {
+    const { reading } = this;
+    if (reading !== null) reading.value = mergedReading(reading.value, params);
+    const update = limitOf(params);
+    if (update === null) return;
+    const value = reading?.value ?? params;
+    const limit = limitOf(value) ?? update;
+    if (reading !== null && !limit.reached) {
+      const full = fullWindows(value);
+      const old = this.now() - reading.atMs > LIMIT_READING_FRESH_MS;
+      if (full.some((window) => old || !reading.full.some((known) => sameWindow(known, window))))
+        this.unread = true;
+    }
+    if (this.unread && !limit.reached) this.limit = this.held(null);
+    else this.limit = this.held(limit, fullestWindow(value)?.usedPercent ?? null);
+  }
+
+  /** Codex answers the one request that asked again after a refusal: the plan has room. */
+  private retryAnswered(): void {
+    if (this.refusal?.retrying !== true) return;
+    this.refusal = null;
+    this.limit = this.reading === null || this.unread ? null : limitOf(this.reading.value);
+  }
+
+  /** The request that asked again is over. Without an answer, the next one may ask. */
+  private endRetry(retry: LimitRefusal | null): void {
+    if (retry !== null) retry.retrying = false;
   }
 
   /**
@@ -1202,7 +1461,7 @@ export class CodexPlanClient {
    */
   holdRefusal(resetsAtMs: number | null): void {
     const windowResetMs = resetsAtMs ?? this.limit?.resetsAtMs ?? null;
-    this.refusal = { windowResetMs, usedPercent: this.usage, atMs: this.now() };
+    this.refusal = { windowResetMs, usedPercent: this.usage, atMs: this.now(), retrying: false };
     this.limit = { reached: true, resetsAtMs: windowResetMs };
   }
 
@@ -1243,13 +1502,72 @@ export class CodexPlanClient {
    * Refuses a step while the plan limit is reached, so a spent plan never runs on bought credits.
    * A reached or unknown limit is read again first. A limit that stays unknown (the read failed or
    * was not understood) refuses too: a spent plan would draw on bought credits.
+   *
+   * Answers the refusal this request may ask again under, or null. Only a `real` request asks, one
+   * at a time, `REFUSAL_RETRY_MS` after the refusal, and only when a reading taken now shows room
+   * and no credits it could spend.
+   *
+   * A full window that was still allowed is read again once that reading is old: credits bought
+   * since would pay for the step.
+   *
+   * The capacity gate asked only about the chosen model, so a `standIn` must also have room in its
+   * own limit, and an old reading is taken again for it. A `model` that the last reading shows
+   * used up is asked about again too: its limit may have reset since.
    */
-  private async admitLimit(signal: AbortSignal): Promise<void> {
+  private async admitLimit(
+    signal: AbortSignal,
+    model: string,
+    standIn: string | null,
+    real = false,
+  ): Promise<LimitRefusal | null> {
+    const old = this.reading === null || this.now() - this.reading.atMs > LIMIT_READING_FRESH_MS;
+    if (
+      this.limit?.reached === false &&
+      this.reading !== null &&
+      old &&
+      (fullestWindow(this.reading.value)?.usedPercent ?? 0) >= 100
+    )
+      this.limit = null;
     // A new process starts with no limit known; a turn refusal still holds over it.
     if (this.limit === null) this.limit = this.held(null);
-    if (this.limit === null || this.limit.reached) await this.readLimit(signal);
+    const read =
+      (this.limit === null ||
+        this.limit.reached ||
+        this.spent(model) ||
+        (standIn !== null && old)) &&
+      (await this.readLimit(signal))
+        ? this.reading
+        : null;
     if (this.limit === null) throw new CodexRefused("provider_unavailable", "check_failed");
-    if (this.limit.reached) throw new CodexRefused("provider_rate_limited", "limit_reached");
+    // The old reading says nothing about a stand-in's limit now.
+    if (standIn !== null && old && read === null)
+      throw new CodexRefused("provider_unavailable", "check_failed");
+    if (this.spent(model)) throw new CodexRefused("provider_rate_limited", "limit_reached");
+    if (!this.limit.reached) return null;
+    const { refusal } = this;
+    if (
+      real &&
+      read !== null &&
+      refusal !== null &&
+      !refusal.retrying &&
+      this.now() - refusal.atMs >= REFUSAL_RETRY_MS &&
+      provesNoCredits(codexSnapshot(read.value))
+    ) {
+      refusal.retrying = true;
+      return refusal;
+    }
+    throw new CodexRefused("provider_rate_limited", "limit_reached");
+  }
+
+  /**
+   * The last check before a turn goes out, warm-ups too: the plan and the very model it runs on may
+   * have filled up since `admitLimit`. The caller first reads an unknown limit again. A reached
+   * limit passes only for the request that asks again.
+   */
+  private checkSend(model: string, retry: LimitRefusal | null): void {
+    if (this.limit === null) throw new CodexRefused("provider_unavailable", "check_failed");
+    if (this.spent(model) || (this.limit.reached && (retry === null || this.refusal !== retry)))
+      throw new CodexRefused("provider_rate_limited", "limit_reached");
   }
 
   /** The shared handshake, started once per process. */
@@ -1275,9 +1593,12 @@ export class CodexPlanClient {
     late?: (result: Rec) => void,
   ): Promise<Rec> {
     const id = this.nextId++;
+    const model = method === "turn/start" ? rec(params)?.model : undefined;
     return new Promise((resolve, reject) => {
       const transport = this.transport;
       if (transport === null) return reject(new CodexRefused("provider_unavailable"));
+      if (typeof model === "string" && this.callsLately(model) >= 0)
+        this.calls.get(model)!.push(this.now());
       if (signal?.aborted) return reject(new CodexRefused("provider_unavailable"));
       const onAbort = () => {
         reject(new CodexRefused("provider_unavailable"));
@@ -1313,6 +1634,8 @@ export class CodexPlanClient {
   private onClosed = () => {
     this.transport = null;
     this.ready = null;
+    this.verified = false;
+    this.forgetServed();
     this.models.clear();
     // The next process may be another account: its limit and version are read again.
     this.forgetLimit();
@@ -1343,7 +1666,8 @@ export class CodexPlanClient {
       // The one request ever taken: the `look` call of an open turn, answered by its next screen.
       const asked = rec(message.params);
       if (message.method === "item/tool/call" && typeof asked?.threadId === "string") {
-        if (this.sinks.get(asked.threadId)?.toolCall?.(id, asked) === true) return;
+        if (this.sinks.get(asked.threadId)?.toolCall?.(id, asked) === true)
+          return this.retryAnswered();
       }
       // An approval or any other request from the server: answer no, and refuse its turn.
       this.refuseRequest(id);
@@ -1364,11 +1688,10 @@ export class CodexPlanClient {
     const params = rec(message.params);
     if (typeof message.method !== "string" || params === null) return;
     if (message.method === "account/rateLimits/updated") {
-      const update = limitOf(params);
-      if (update !== null)
-        this.limit = this.held(update, fullestWindow(params)?.usedPercent ?? null);
+      this.limitUpdated(params);
       return;
     }
+    if (message.method === "item/agentMessage/delta") this.retryAnswered();
     const thread = params.threadId;
     if (typeof thread !== "string") return;
     this.sinks.get(thread)?.notify(message.method, params);
@@ -1418,6 +1741,7 @@ export class CodexPlanClient {
       if (signedIn === null) throw new CodexRefused("provider_auth", "signed_out");
       // An API key (or a cloud account) bills per use: refused, never used instead of the plan.
       if (signedIn.type !== "chatgpt") throw new CodexRefused("provider_auth", "api_key");
+      this.verified = true;
     })();
     return withTimeout(steps, HANDSHAKE_MS);
   }
@@ -1563,6 +1887,7 @@ export class CodexPlanClient {
       this.transport?.write(JSON.stringify({ jsonrpc: "2.0", id, result }) + "\n"),
     refuse: (id) => this.refuseRequest(id),
     failure: (error) => this.failureCode(error),
+    heldBack: (error, model) => this.heldBack(error, model),
     closed: (turn) => {
       if (this.opens.get(turn.key.session) === turn) this.opens.delete(turn.key.session);
       this.drop(turn.thread);
@@ -1589,15 +1914,17 @@ export class CodexPlanClient {
     wanted: NonNullable<CodexRunOptions["open"]>,
     frame: NonNullable<CodexRunOptions["lines"]>,
     screenSent: () => void,
+    chosen: string,
+    deadline: AbortSignal,
   ): AsyncGenerator<PlannerEvent, boolean> {
     this.active++;
+    const standIn = call.model === chosen ? null : call.model;
     const queue: PlannerEvent[] = [];
     let wake: (() => void) | null = null;
     const push = (event: PlannerEvent) => {
       queue.push(event);
       wake?.();
     };
-    const deadline = AbortSignal.timeout(PLANNER_DEADLINE_MS);
     const signal = AbortSignal.any([call.signal, deadline]);
     const stopped = () => signal.aborted || this.ended.has(session);
     let turn: OpenTurn | null = null;
@@ -1606,6 +1933,7 @@ export class CodexPlanClient {
     const foundAt = found?.screens;
     /** The model looked or finished: the thread outlives this reply. */
     let clean = false;
+    let retry: LimitRefusal | null = null;
     const onAbort = () => {
       if (!clean) turn?.close();
       wake?.();
@@ -1617,7 +1945,7 @@ export class CodexPlanClient {
       const info = await this.modelReady(call.model, signal);
       if (stopped()) throw new CodexRefused("provider_unavailable");
       // Every screen passes the plan limit, also one that answers a waiting call.
-      await this.admitLimit(signal);
+      retry = await this.admitLimit(signal, call.model, standIn, true);
       if (stopped()) throw new CodexRefused("provider_unavailable");
       const key: OpenKey = {
         session,
@@ -1672,14 +2000,14 @@ export class CodexPlanClient {
         if (warm) this.stats.warmTurns += 1;
         else this.stats.freshTurns += 1;
         this.stats.openTurns += 1;
-        options.onThread?.(warm, "started");
+        options.onThread?.(warm, "started", call.model);
       } else {
         this.stats.openLooks += 1;
-        options.onThread?.(true, "continued");
+        options.onThread?.(true, "continued", call.model);
       }
-      // The last check before the screen is sent: a limit reached since.
-      if (this.limit?.reached === true)
-        throw new CodexRefused("provider_rate_limited", "limit_reached");
+      if (this.limit === null) await this.readLimit(signal);
+      if (stopped()) throw new CodexRefused("provider_unavailable");
+      this.checkSend(call.model, retry);
       await turn.show({
         context: continued ? wanted.lookContext : call.context,
         jpeg: call.jpeg,
@@ -1723,6 +2051,7 @@ export class CodexPlanClient {
       return true;
     } finally {
       this.active--;
+      this.endRetry(retry);
       signal.removeEventListener("abort", onAbort);
       // Cancelled, refused, timed out or left unread: nothing of this request stays open.
       // A later reply of the same request may hold the session by now: that turn is not closed.
@@ -1733,20 +2062,68 @@ export class CodexPlanClient {
     }
   }
 
-  /** One planner call. A screen that names its request runs on that request's open turn. */
+  /**
+   * One planner call. When OpenAI holds the chosen model back before it wrote anything, the same
+   * call runs on another allowed model of the same plan, for the same recipient, at no other cost
+   * and within the same deadline.
+   */
   async *run(call: PlannerCall, options: CodexRunOptions = {}): AsyncGenerator<PlannerEvent> {
+    const { session, open } = options;
+    const deadline = AbortSignal.timeout(PLANNER_DEADLINE_MS);
+    let headers = false;
+    for (;;) {
+      const model = this.answering(call.model, session, open?.request);
+      if (session !== undefined)
+        for (const lane of [
+          this.openLanes.get(session),
+          this.lanes.get(session),
+          ...(this.checks.get(session)?.lanes ?? []),
+        ])
+          if (lane !== undefined) this.follow(lane);
+      if (model !== call.model) this.stats.standIns += 1;
+      let wrote = false;
+      let again = false;
+      for await (const event of this.runOn({ ...call, model }, options, call.model, deadline)) {
+        if (event.type === "headers") {
+          if (headers) continue;
+          headers = true;
+        }
+        if (event.type === "text") wrote = true;
+        // Each pass rules out one more model, so this ends once none is left.
+        again =
+          event.type === "end" &&
+          event.code === "provider_rate_limited" &&
+          !wrote &&
+          !call.signal.aborted &&
+          (this.answering(model) !== model || (model !== call.model && this.spent(model)));
+        if (again) break;
+        yield event;
+      }
+      if (!again) return;
+    }
+  }
+
+  /** The call on one model. A screen that names its request runs on that request's open turn. */
+  private async *runOn(
+    call: PlannerCall,
+    options: CodexRunOptions,
+    chosen: string,
+    deadline: AbortSignal,
+  ): AsyncGenerator<PlannerEvent> {
     const { session, open, lines } = options;
     const { jpeg } = call;
     const sent = jpeg === undefined ? null : this.screenStarts();
     try {
       if (session !== undefined && open !== undefined && lines !== undefined && jpeg && sent) {
-        if (yield* this.runOpen({ ...call, jpeg }, options, session, open, lines, sent)) return;
+        const screen = { ...call, jpeg };
+        if (yield* this.runOpen(screen, options, session, open, lines, sent, chosen, deadline))
+          return;
         if (call.signal.aborted) return;
       } else if (session !== undefined && jpeg !== undefined) {
         // A screen outside the open request: what waited for the next one is over.
         this.opens.get(session)?.close();
       }
-      yield* this.runClosed(call, options, sent);
+      yield* this.runClosed(call, options, sent, chosen, deadline);
     } finally {
       sent?.();
     }
@@ -1756,8 +2133,11 @@ export class CodexPlanClient {
     call: PlannerCall,
     options: CodexRunOptions,
     screenSent: (() => void) | null,
+    chosen: string,
+    deadline: AbortSignal,
   ): AsyncGenerator<PlannerEvent> {
     this.active++;
+    const standIn = call.model === chosen ? null : call.model;
     const queue: PlannerEvent[] = [];
     let wake: (() => void) | null = null;
     let finished = false;
@@ -1775,6 +2155,7 @@ export class CodexPlanClient {
     /** The process the warm thread lives in. */
     let process = 0;
     let interrupted = false;
+    let retry: LimitRefusal | null = null;
     /** The app-server said this turn is over; anything else still running is interrupted. */
     let completed = false;
     // At most once per turn, and only once the turn has an id.
@@ -1788,7 +2169,6 @@ export class CodexPlanClient {
       finished = true;
       wake?.();
     };
-    const deadline = AbortSignal.timeout(PLANNER_DEADLINE_MS);
     const signal = AbortSignal.any([call.signal, deadline]);
     signal.addEventListener("abort", onAbort, { once: true });
     // Only a screen turn of an open session for the same model and instructions takes its thread.
@@ -1800,7 +2180,7 @@ export class CodexPlanClient {
       !this.lanes.has(session) &&
       this.openLanes.has(session)
     )
-      this.laneFor(session, call.model, call.system, false);
+      this.laneFor(session, chosen, call.system, false);
     const found = session === undefined ? undefined : this.lanes.get(session);
     let lane =
       found !== undefined &&
@@ -1812,7 +2192,7 @@ export class CodexPlanClient {
         : undefined;
     const pool =
       options.check === true && session !== undefined && call.jpeg === undefined
-        ? this.checkPool(session, call.model, call.system)
+        ? this.checkPool(session, chosen, call.system)
         : undefined;
     if (pool !== undefined) pool.running += 1;
     /** The session closed while this check was on its way: its text is not sent. */
@@ -1831,12 +2211,13 @@ export class CodexPlanClient {
           : info.effort;
       const tier = resolvePlanTier(options.tier, info).wire;
       if (signal.aborted) throw new CodexRefused("provider_unavailable");
-      await this.admitLimit(signal);
+      retry = await this.admitLimit(signal, call.model, standIn, true);
       if (signal.aborted) throw new CodexRefused("provider_unavailable");
       if (checkEnded()) throw new CodexRefused("provider_unavailable");
-      if (pool !== undefined) lane = this.checkLane(session!, pool);
+      if (pool !== undefined) lane = this.checkLane(session!, pool, call.model);
       let thread: string;
-      if (lane !== undefined && lane.ready !== null && !lane.closed) {
+      // Another call may have moved the lane to another model while this one waited.
+      if (lane !== undefined && lane.ready !== null && lane.model === call.model && !lane.closed) {
         thread = lane.ready;
         lane.ready = null;
         warm = true;
@@ -1848,7 +2229,7 @@ export class CodexPlanClient {
         this.touch(lane);
         lane.tier = options.tier;
       }
-      options.onThread?.(warm);
+      options.onThread?.(warm, undefined, call.model);
       if (signal.aborted || checkEnded()) throw new CodexRefused("provider_unavailable");
       /**
        * Each agent message by id: `held` waits for its completion, `dropped` is commentary and
@@ -2040,6 +2421,11 @@ export class CodexPlanClient {
             return;
           }
           if (method === "error") {
+            if (this.heldBack(params.error, call.model)) {
+              interrupt();
+              push({ type: "end", reason: "error", code: "provider_rate_limited" });
+              return;
+            }
             // Codex asks the service again by itself. Only an answer with nothing out yet may
             // start over; what it held so far is not part of the new one.
             if (params.willRetry === true && written === 0) {
@@ -2056,9 +2442,9 @@ export class CodexPlanClient {
         },
       });
       // The last checks before the screen is sent: a cancel, or a limit reached since.
-      if (signal.aborted) throw new CodexRefused("provider_unavailable");
-      if (this.limit?.reached === true)
-        throw new CodexRefused("provider_rate_limited", "limit_reached");
+      if (this.limit === null) await this.readLimit(signal);
+      if (signal.aborted || checkEnded()) throw new CodexRefused("provider_unavailable");
+      this.checkSend(call.model, retry);
       // A turn whose start answers after a cancel is interrupted as soon as its id is known.
       const interruptLate = (result: Rec) => {
         const late = rec(result.turn)?.id;
@@ -2135,6 +2521,7 @@ export class CodexPlanClient {
       };
     } finally {
       this.active--;
+      this.endRetry(retry);
       signal.removeEventListener("abort", onAbort);
       // A reader that left early (the stream closed, a cap, an error) never leaves the turn running.
       if (!completed) interrupt();
@@ -2146,6 +2533,7 @@ export class CodexPlanClient {
           !sent &&
           lane !== undefined &&
           !lane.closed &&
+          lane.model === call.model &&
           lane.ready === null &&
           this.transport !== null &&
           this.stats.processes === process
@@ -2165,6 +2553,17 @@ export class CodexPlanClient {
  * command, `done` or a handoff waits for the completion that names the item an answer.
  */
 const STREAMED_KINDS = new Set(["ink", "say"]);
+
+/** Too many requests in a short time, not a used-up plan: another model may still answer. */
+function tooManyRequests(error: unknown): boolean {
+  const info = rec(error)?.codexErrorInfo;
+  return (
+    info === "rateLimitExceeded" ||
+    info === "serverOverloaded" ||
+    // It also comes as a lost stream that carries the status.
+    Object.values(rec(info) ?? {}).some((each) => rec(each)?.httpStatusCode === 429)
+  );
+}
 
 /** One image model from a `model/list` entry, or null for any other or a left-out model. */
 function modelOf(entry: Rec | null): CodexPlanModel | null {
@@ -2203,7 +2602,8 @@ export function lowestEffort(supported: unknown): string | null | undefined {
  * Whether the plan's limit is reached and when it resets, from an `account/rateLimits/read`
  * reply or an `account/rateLimits/updated` notification. The Codex bucket wins over the summary;
  * a snapshot for another bucket is no reading of the plan limit (`codexSnapshot`). Bought credits never lift it: a spent plan with credits left is reached, since a step would
- * then be paid for from the credits.
+ * then be paid for from the credits. A window at 100% is not reached when the same reading proves
+ * that included use goes on (`usageAllowed`): OpenAI still answers then.
  */
 export function limitOf(value: Rec): CodexPlanLimit | null {
   const snapshot = codexSnapshot(value);
@@ -2214,12 +2614,7 @@ export function limitOf(value: Rec): CodexPlanLimit | null {
   const full = windows.filter(
     (window) => typeof window.usedPercent === "number" && window.usedPercent >= 100,
   );
-  const reached =
-    full.length > 0 ||
-    (typeof snapshot.rateLimitReachedType === "string" && snapshot.rateLimitReachedType !== "") ||
-    snapshot.ordinaryUsageAllowed === false ||
-    snapshot.spendControlReached === true ||
-    value.ordinaryUsageAllowed === false;
+  const reached = usageDenied(value) || (full.length > 0 && !usageAllowed(value, snapshot));
   // A limit not reached keeps the fullest window's reset: a turn refused now holds until then.
   if (!reached) return { reached: false, resetsAtMs: fullestWindow(value)?.resetsAtMs ?? null };
   // The later reset of the full windows; with none full, the later of any window.
@@ -2227,6 +2622,87 @@ export function limitOf(value: Rec): CodexPlanLimit | null {
     .map((window) => window.resetsAt)
     .filter((at): at is number => typeof at === "number" && Number.isSafeInteger(at) && at > 0);
   return { reached: true, resetsAtMs: resets.length > 0 ? Math.max(...resets) * 1000 : null };
+}
+
+/** Whether a reading or an update says outright that the plan allows no more use. */
+export function usageDenied(value: Rec): boolean {
+  const snapshot = codexSnapshot(value);
+  return (
+    value.ordinaryUsageAllowed === false ||
+    snapshot?.ordinaryUsageAllowed === false ||
+    snapshot?.spendControlReached === true ||
+    (typeof snapshot?.rateLimitReachedType === "string" && snapshot.rateLimitReachedType !== "")
+  );
+}
+
+/**
+ * Whether a reading that denies nothing proves that a full window still allows included use: the
+ * backend's own permission, a reached type it names as none, and no credits. Only a complete
+ * reading can: a sparse update carries no permission, and a missing field is none.
+ */
+function usageAllowed(value: Rec, snapshot: Rec): boolean {
+  return (
+    value.ordinaryUsageAllowed === true &&
+    (snapshot.rateLimitReachedType === null || snapshot.rateLimitReachedType === "") &&
+    provesNoCredits(snapshot)
+  );
+}
+
+/** Whether a limit snapshot shows that there are no bought credits a turn could spend. */
+export function provesNoCredits(snapshot: Rec | null): boolean {
+  const credits = rec(snapshot?.credits);
+  if (credits === null || credits.hasCredits !== false || credits.unlimited !== false) return false;
+  const { balance } = credits;
+  if (balance === null || balance === undefined) return true;
+  const amount = typeof balance === "string" && balance.trim() !== "" ? Number(balance) : NaN;
+  return Number.isFinite(amount) && amount <= 0;
+}
+
+/**
+ * A complete reading with a sparse update's values over it. An empty value clears nothing. An
+ * update for a model's own limit changes only that one.
+ */
+function mergedReading(reading: Rec, update: Rec): Rec {
+  const snapshot = codexSnapshot(update);
+  const other = snapshot === null ? rec(update.rateLimits) : null;
+  const values = Object.fromEntries(
+    Object.entries(snapshot ?? other ?? {}).filter(([, value]) => value != null),
+  );
+  const { codex: _codex, ...models } = rec(reading.rateLimitsByLimitId) ?? {};
+  if (typeof other?.limitId === "string")
+    models[other.limitId] = { ...rec(models[other.limitId]), ...values };
+  return {
+    ordinaryUsageAllowed:
+      (snapshot === null ? null : update.ordinaryUsageAllowed) ?? reading.ordinaryUsageAllowed,
+    rateLimits: {
+      ...codexSnapshot(reading),
+      ...(snapshot === null ? {} : values),
+      limitId: "codex",
+    },
+    rateLimitsByLimitId: models,
+  };
+}
+
+/** The models' own limits in a reading, for `spentModelWindow`. One marked reached counts as full. */
+function modelLimits(reading: Rec) {
+  const models = Object.entries(rec(reading.rateLimitsByLimitId) ?? {}).flatMap(([id, value]) => {
+    const bucket = rec(value);
+    if (bucket === null || id === "codex") return [];
+    const full = usageDenied({ rateLimits: { ...bucket, limitId: "codex" } });
+    const window = (at: unknown) => (full && rec(at) ? { ...rec(at), usedPercent: 100 } : at);
+    const windowless = rec(bucket.primary) === null && rec(bucket.secondary) === null;
+    const limit = {
+      limitName: typeof bucket.limitName === "string" ? bucket.limitName : null,
+      primary: full && windowless ? { usedPercent: 100 } : window(bucket.primary),
+      secondary: window(bucket.secondary),
+    };
+    return [[id, limit as CodexRateLimitSnapshot] as const];
+  });
+  return codexRateLimitsToLimits({
+    snapshot: { limitId: "codex" },
+    rateLimitsByLimitId: Object.fromEntries(models),
+    checkedAt: "",
+  });
 }
 
 /**
@@ -2252,6 +2728,27 @@ export function fullestWindow(
   }
   return best;
 }
+
+/** A window of a reading at 100%: which one, and when it resets. */
+interface FullWindow {
+  readonly slot: "primary" | "secondary";
+  readonly resetsAt: number | null;
+}
+
+function fullWindows(value: Rec): FullWindow[] {
+  const snapshot = codexSnapshot(value);
+  return (["primary", "secondary"] as const).flatMap((slot) => {
+    const window = rec(snapshot?.[slot]);
+    if (typeof window?.usedPercent !== "number" || window.usedPercent < 100) return [];
+    return [{ slot, resetsAt: typeof window.resetsAt === "number" ? window.resetsAt : null }];
+  });
+}
+
+/** The same full window in the same period. Its reset time may differ by seconds between reads. */
+const sameWindow = (a: FullWindow, b: FullWindow): boolean =>
+  a.slot === b.slot &&
+  (a.resetsAt === b.resetsAt ||
+    (a.resetsAt !== null && b.resetsAt !== null && Math.abs(a.resetsAt - b.resetsAt) <= 120));
 
 /**
  * The Codex bucket of a limit reading, else the summary, unless the summary names another bucket

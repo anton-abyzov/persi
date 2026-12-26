@@ -4,8 +4,8 @@
  *
  * - deny: dangerous shell text (on the whole text typed into the field), any typing or key press
  *   in a terminal, opening a terminal, Persi or a denylisted app, acting in Persi or a denylisted
- *   app, acting on a secure field, and typing anywhere but a text field. Deny holds with every
- *   other setting.
+ *   app, acting on a secure field, and typing anywhere but a text field (a sum at Calculator, which
+ *   has none, is the one exception). Deny holds with every other setting.
  * - hold: while the request is still a partial transcript, every `AgentCommand` waits for the
  *   final one. Only ink (and the companion flight before it) runs early.
  * - confirm: the effective gesture sends, posts, pays, deletes, transfers money, enters a
@@ -72,6 +72,24 @@ import { strokesBox } from "./strokes.ts";
 
 export type Verdict = "allow" | "confirm" | "deny" | "hold";
 
+const CALCULATOR = "com.apple.calculator";
+
+/** A sum in signs Calculator has keys for: nothing here can name a file, a page or a person. */
+const SUM = /^[\d .,+\-*/x×÷=()%]+$/;
+
+/**
+ * Calculator has no text field, yet it takes digits and signs from the keyboard: its keys are the
+ * same as its buttons. The helper holds the same rule (`AgentRules.isSum`).
+ */
+const typesSum = (command: AgentCommand, ctx: SafetyContext): boolean =>
+  command.verb === "type" && ctx.app.bundleId === CALCULATOR && SUM.test(command.text);
+
+/** One of Calculator's own keys. They only change its display. */
+const pressesKey = (command: AgentCommand, ctx: SafetyContext): boolean =>
+  (command.verb === "pressElement" || (command.verb === "click" && command.button === "left")) &&
+  ctx.target?.role === "AXButton" &&
+  (ctx.reachable ?? []).every((other) => PASSIVE_ROLE.test(other.role));
+
 /** Typing was asked for while the keyboard is on something that takes no text. */
 export const NOT_A_FIELD = "focus is not on a text field";
 
@@ -111,6 +129,8 @@ export interface SafetyContext {
   readonly typedSoFar?: string;
   /** What earlier steps of this request typed into the field this step types into. */
   readonly typedInTarget?: string;
+  /** The request's own words when `task` is held back: only to check that text came from them. */
+  readonly words?: string;
   /** The task still rests on a partial transcript. */
   readonly speculative: boolean;
   /**
@@ -868,7 +888,7 @@ const CATEGORY_PATTERNS: ReadonlyArray<readonly [Category, RegExp]> = [
   ["send", /\b(?:send|post|publish|submit|tweet|reply all)\b/],
   [
     "pay",
-    /\b(?:pay|payment|buy|purchase|order|checkout|check out|place order|confirm purchase|subscribe|donate)\b/,
+    /\b(?:pay|payment|buy|purchase|(?<!\b(?:sort|reading|display) )order|checkout|check out|place order|confirm purchase|subscribe|donate)\b/,
   ],
   [
     "delete",
@@ -1257,7 +1277,7 @@ function kept(
 const RULED_OUT =
   "select|choose|book|reserve|buy|purchase|order|pay|save|record|share|send|post|submit|publish|delete|erase|discard|subscribe|donate|sign in|log in|check ?out";
 const RULES_OUT = new RegExp(
-  `\\b(?:(?:do not|don['\u2019]?t|never)(?: (?:actually|ever|yet))? (?:(?:${RULED_OUT}), )*(?:(?:${RULED_OUT}),? (?:or|and) )?(?:${RULED_OUT})|without (?:(?:book|pay|buy|sav|send|post|order|shar|record|purchas|submitt)ing(?:,? or |, )?)+)\\b`,
+  `\\b(?:(?:do not|don['\u2019]?t|never)(?: (?:actually|ever|yet))? (?:(?:(?:${RULED_OUT}), )*(?:${RULED_OUT}),? (?:or|and) )?(?:${RULED_OUT})|without (?:(?:book|pay|buy|sav|send|post|order|shar|record|purchas|submitt)ing(?:,? or |, )?)+)\\b`,
   "g",
 );
 
@@ -1378,29 +1398,66 @@ function namedCategories(element: SafetyTarget | null, ask: Asked): Category[] {
 
 /** The steppers of a passenger or room picker: "Add adult", "Remove child aged 2 to 11". */
 const COUNTS_PEOPLE =
-  /^(?:add|remove|increase|decrease|plus|minus)\b.*\b(?:adults?|child(?:ren)?|infants?|seniors?|guests?|rooms?|passengers?|travell?ers?)\b/;
+  /^(?:add|remove|increase|decrease|plus|minus) (?:(?:an?|one|another|the|number of) )*(?:adults?|child(?:ren)?|infants?|seniors?|guests?|rooms?|passengers?|travell?ers?)(?:,? (?:aged?|ages|years?|to|and|in|on|under|over|seat|lap|\d+(?:[-+]\d*)?))*\.?$/;
 /** A page past the search: its "Done" may be the last step of a booking. */
 const PAST_THE_SEARCH =
-  /\b(?:confirm\w*|reserv\w*|book(?:ing|ed)?|review|summary|complete|details|checkout|order)\b/;
+  /\b(?:confirm\w*|reserv\w*|book(?:ing|ed)?|review|summary|complete|details|checkout|order|chang\w*|manag\w*|modif\w*|cancel\w*|my (?:trips?|flights?|hotels?|travel|account)|your (?:trip|stay|flight))\b/;
 
 /**
- * "Done" in the box where a trip's passengers or rooms are counted, in a browser: the box's own
- * steppers are beside it. Never on a page past the search or about paying, nor when the request
- * asks to book or buy.
+ * A search page's own words, in one phrase: "Find Cheap Flights Worldwide & Book Your Ticket -
+ * Google Flights". What stands between them may not itself be past the search.
  */
-const closesTripBox = (element: SafetyTarget | null, ask: Asked) => {
-  const title = foldLabel(ask.windowTitle ?? "");
+const BOOKS_IN_TITLE =
+  /\b(?:find|search|compare|cheap)((?: [a-z]+){1,6}),? (?:& |and )?book (?:(?:your|a|cheap|the) )*(?:tickets?|flights?|trips?|hotels?|trains?|stays?)\b/g;
+
+const withoutSlogan = (windowTitle: string | null | undefined) =>
+  foldLabel(windowTitle ?? "").replace(BOOKS_IN_TITLE, (phrase, between: string) =>
+    PAST_THE_SEARCH.test(between) ? phrase : " ",
+  );
+
+/** A page that searches trips: never one past the search, about a trip that exists, or paying. */
+const searchesTrips = (windowTitle: string | null | undefined) => {
+  const title = foldLabel(windowTitle ?? "");
   return (
-    element?.role === "AXButton" &&
-    lower(nameOf(element)) === "done" &&
-    isBrowserApp(ask.app.bundleId) &&
     PICKS_A_TRIP.test(title) &&
     !SENSITIVE_PAGE.test(title) &&
-    !PAST_THE_SEARCH.test(title) &&
-    (ask.nearby ?? []).filter(
+    !PAST_THE_SEARCH.test(withoutSlogan(windowTitle))
+  );
+};
+
+/**
+ * "Next" and "Previous" also stand in forms that go on to an act, so they turn months only where
+ * every part of the request looks something up and the page's title names no act.
+ */
+const turnsMonths = (ask: Asked) =>
+  onlyLooksUp(ask.task) && !asksToCommit(ask.task) && !isLoaded(withoutSlogan(ask.windowTitle));
+
+/**
+ * "Done" in the box where a trip's passengers or rooms are counted or its days are picked, in a
+ * browser: the box's own steppers or days are beside it. "Next" and "Previous" turn the months
+ * there, with a whole week of days beside them (`turnsMonths`). Never on a page past the search or about paying,
+ * nor when the request asks to book or buy.
+ */
+const closesTripBox = (element: SafetyTarget | null, ask: Asked) => {
+  const name = lower(nameOf(element));
+  const days = (ask.nearby ?? []).filter(
+    (near) => near.role === "AXButton" && CALENDAR_DAY.test(foldLabel(nameOf(near))),
+  ).length;
+  return (
+    element?.role === "AXButton" &&
+    (/^done\.?$/.test(name) ||
+      (/^(?:next|previous)$/.test(name) && days >= 7 && turnsMonths(ask))) &&
+    isBrowserApp(ask.app.bundleId) &&
+    searchesTrips(ask.windowTitle) &&
+    ((ask.nearby ?? []).filter(
       (near) => near.role === "AXButton" && COUNTS_PEOPLE.test(lower(nameOf(near))),
-    ).length >= 2 &&
-    !/\b(?:pay\w*|buy\w*|purchas\w*|book\w*|reserv\w*|order\w*)\b/.test(wishes(ask.task)) &&
+    ).length >= 2 ||
+      (ask.nearby ?? []).filter((near) => CALENDAR_DAY.test(foldLabel(nameOf(near)))).length >=
+        5) &&
+    !/\b(?:pay\w*|buy\w*|purchas\w*|book\w*|reserv\w*|order\w*|confirm\w*)\b/.test(
+      wishes(ask.task),
+    ) &&
+    !BOOKS_ABROAD.test(wishes(ask.task)) &&
     keptTaskCategory({ ...ask, task: wishes(ask.task) }) === null
   );
 };
@@ -1684,6 +1741,14 @@ export const onSheet = (bundleId: string, focused: SafetyFocus | null): boolean 
   focused?.role === "AXScrollArea" &&
   focused.isTextField;
 const inCells = (ctx: SafetyContext) => onSheet(ctx.app.bundleId, ctx.focused);
+/** The keyboard is on a slide in Keynote: a chosen text box takes text, and the slide says no more. */
+const onSlide = (ctx: SafetyContext) =>
+  /^com\.apple\.(?:iwork\.)?keynote$/.test(lower(ctx.app.bundleId)) &&
+  ctx.focused?.role === "AXScrollArea" &&
+  ctx.focused.isTextField &&
+  !nameOf(ctx.focused);
+/** A request that may open a popover over the slide, whose buttons the look does not name. */
+const SHARES = /\b(?:shar\w*|publish\w*|send\w*|invit\w*|collaborat\w*|export\w*|delet\w*)\b/;
 /** All that Numbers reports under a cell: the grid itself, without a name. */
 const bareGrid = (element: SafetyTarget) =>
   /^AX(?:ScrollArea|SplitGroup|Window)$/.test(element.role) &&
@@ -1725,6 +1790,46 @@ function keyText(chord: string, ctx: SafetyContext): string {
   return name ? `Press ${chord} in ${quoteName(name)}` : `Press ${chord}`;
 }
 
+/**
+ * Music players that show no controls to Accessibility, and sell or send nothing on Return. Not
+ * Apple Music: it names its controls, and its store sells.
+ */
+const PLAYER_BUNDLE_IDS = new Set([
+  "com.spotify.client",
+  "com.tidal.desktop",
+  "com.deezer.deezer-desktop",
+]);
+
+/** The request is to find or play something, in a player, and to send, buy or delete nothing. */
+function findsInPlayer(ctx: SafetyContext): boolean {
+  const request = ctx.words ?? ctx.task;
+  return (
+    PLAYER_BUNDLE_IDS.has(lower(ctx.app.bundleId)) &&
+    /\b(?:search|find|look (?:up|for)|play|put on|listen to)\b/i.test(request) &&
+    !asksToCommit(request)
+  );
+}
+
+/**
+ * The words the person asked to find, going into a player that names no field: "search for Miles
+ * Davis" in Spotify. Only the request's own words, on one line.
+ */
+function searchesPlayer(text: string, ctx: SafetyContext): boolean {
+  if (!findsInPlayer(ctx) || /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(text)) return false;
+  const words = (value: string) => lower(value).match(/[\p{L}\p{N}]+/gu) ?? [];
+  const request = ctx.words ?? ctx.task;
+  // Typed twice, the last word of one and the first of the next run together.
+  const typed = words(text).join("");
+  const asked = [...new Set(words(request))];
+  if (typed === "" || typed.length > 200 || asked.length > 60) return false;
+  // Where a word of the request may end in the typed text, from left to right.
+  const ends = new Set([0]);
+  for (let at = 0; at < typed.length; at++)
+    if (ends.has(at))
+      for (const word of asked) if (typed.startsWith(word, at)) ends.add(at + word.length);
+  return ends.has(typed.length);
+}
+
 function pressConfirm(keys: readonly string[], ctx: SafetyContext): Confirm | null {
   const has = (key: string) => keys.includes(key);
   const app = lower(ctx.app.bundleId);
@@ -1763,7 +1868,7 @@ function pressConfirm(keys: readonly string[], ctx: SafetyContext): Confirm | nu
     };
   const flow = keyFlow({ verb: "press", keys: [...keys] }, ctx);
   // A sheet's grid takes typed text, but it says the same with cells chosen as with one open.
-  const inText = focused?.isTextField === true && !inCells(ctx);
+  const inText = focused?.isTextField === true && !inCells(ctx) && !onSlide(ctx);
   if (
     has("delete") ||
     has("backspace") ||
@@ -1772,8 +1877,12 @@ function pressConfirm(keys: readonly string[], ctx: SafetyContext): Confirm | nu
     if (!inText) return { reason: "deletes the selection", text: keyText(chord, ctx) };
     return null;
   }
-  // GarageBand names no focus, so its window stands in: a letter may land in a field nobody saw.
-  if (ctx.focused?.role === "AXWindow" && app === "com.apple.garageband10" && producesText(keys))
+  // GarageBand and Spotify name no focus, so a window stands in: a letter may land in a field nobody saw.
+  if (
+    ctx.focused?.role === "AXWindow" &&
+    (app === "com.apple.garageband10" || PLAYER_BUNDLE_IDS.has(app)) &&
+    producesText(keys)
+  )
     return { reason: "types with unknown focus", text: keyText(chord, ctx) };
   if (isPaste(keys) && !inText)
     return { reason: "pastes outside a text field", text: keyText(chord, ctx) };
@@ -1801,6 +1910,7 @@ function pressConfirm(keys: readonly string[], ctx: SafetyContext): Confirm | nu
   if (sensitive && !isSearchOrAddress(focused) && (submitKey || !focused?.isTextField))
     return { reason: `${key} in a messaging app`, text: `Press ${key} to ${hit ?? "send"}` };
   // Unknown focus may be a button: Space presses it as surely as Return does.
+  if (!focused && submitKey && keys.length === 1 && findsInPlayer(ctx)) return null;
   if (!focused) return { reason: `${key} with unknown focus`, text: `Press ${key}` };
   if (!submitKey) return null;
   // A field's name labels the field, not the action, so the task speaks for Return here: "send
@@ -1885,7 +1995,14 @@ function confirmClass(command: AgentCommand, ctx: SafetyContext): Confirm | null
         };
       if (/[\r\n]/.test(command.text) && !ordinaryDocument(command, ctx, sensitive))
         return { reason: "multiline text", text: describeAction(command, ctx) };
-      if (command.verb === "type" && !ctx.focused && !ctx.target)
+      // A window that stands in for the focus (Spotify) names no field either.
+      if (
+        command.verb === "type" &&
+        (!ctx.focused || ctx.focused.role === "AXWindow") &&
+        !ctx.target &&
+        !typesSum(command, ctx) &&
+        !searchesPlayer(command.text, ctx)
+      )
         return {
           reason: "no text field is known to have focus",
           text: describeAction(command, ctx),
@@ -2337,7 +2454,7 @@ export function assessCommand(
     )
   )
     return deny("another control is where the field would be clicked");
-  if (command.verb === "type") {
+  if (command.verb === "type" && !typesSum(command, ctx)) {
     if (ctx.focused && !ctx.focused.isTextField) return deny(NOT_A_FIELD);
     if (!ctx.focused && ctx.target && !isEditableTarget(ctx.target)) return deny(NOT_A_FIELD);
   }
@@ -2652,6 +2769,10 @@ const UNREADABLE =
  * Words that commit to, share or switch something, read in the request, the window's title and the
  * name of a tab, an opener or anything near. Only ever a reason to ask, so it is broad on purpose.
  */
+/** To book, reserve or buy ahead in other languages, and to hold a fare. */
+const BOOKS_WORDS =
+  "pre-?order\\w*|hold|buch(?:e|en|t|ung\\w*)|kauf\\p{L}*|res[eé]rv\\p{L}*|réserv\\p{L}*|prenot\\p{L}*|achet\\p{L}*|achèt\\p{L}*|compr\\p{L}*|(?:za)?rezerw\\p{L}*|kup\\p{L}*|boek\\p{L}*|(?:за)?брон\\p{L}*|куп[иу]\\p{L}*|придба\\p{L}*|зарезерв\\p{L}*|rezerv\\p{L}*";
+const BOOKS_ABROAD = new RegExp(`(?<![\\p{L}\\p{N}])(?:${BOOKS_WORDS})(?![\\p{L}\\p{N}])`, "u");
 const COMMITS_WORD = new RegExp(
   `(?<![\\p{L}\\p{N}])(?:${[
     "ok|okay|yes|no|confirm\\w*|accept\\w*|agree\\w*|approv\\w*|continue|proceed|apply|save|done|finish|complete|submit\\w*|send\\w*|share\\w*|sharing|shared|public|publicly|private|visib\\w*|everyone|anyone|consent\\w*|terms|conditions|privacy|policy|cookies?|tracking|marketing|newsletter|personali[sz]ed?|location|remember|keep me|stay signed|save card",
@@ -2663,6 +2784,7 @@ const COMMITS_WORD = new RegExp(
     "invoice|abonn\\w*|rechnung|tarif\\w*|factur[ae]|fattura|fatura|faktur\\p{L}*|pago|pagos|pagament\\w*|paiement|betaling|zahlung\\w*|warenkorb|kasse|panier|carrito|carrello|carrinho|winkelwagen|koszyk|корзин\\p{L}*|кошик|sepet\\w*|płatnoś\\p{L}*|ödeme\\p{L}*",
     "bestätig\\w*|akzeptier\\w*|teilen|öffentlich|privat|kündig\\w*|storn\\w*|verlassen|trennen|abmelden|anmelden|accepter|confirmer|partager|résili\\p{L}*|annuler|quitter|se (?:dé)?connecter|aceptar|confirmar|compartir|público|privado|salir|anula\\w*|cancela\\w*|cerrar sesión|accett\\w*|conferm\\w*|condivid\\w*|pubblico|esci|disdi\\w*|annulla|aceitar|compartilhar|partilhar|sair|bevestig\\w*|delen|openbaar|opzeggen|annuleren|verlaten",
     "akceptuj\\w*|potwierdź|udostępnij|publiczn\\w*|opuść|anuluj|zrezygnuj|wyloguj\\w*|onayla\\w*|kabul\\p{L}*|ayril|iptal|çikiş\\w*|подтвер\\p{L}*|принять|соглас\\p{L}*|подел\\p{L}*|выйти|покинуть|отключ\\p{L}*|отмен\\p{L}*|подписк\\p{L}*|оплат\\p{L}*|підтвер\\p{L}*|прийняти|поділ\\p{L}*|вийти|скасу\\p{L}*|підписк\\p{L}*",
+    BOOKS_WORDS,
     "ring|phone|dial|get (?:me|us|him|her|them)|promote|demote|ruf|gib|appelle|donne|llama|dame|ordena\\w*|chiama|dai|ordina\\w*|liga|bel|geef|zadzwoń|daj|позвони|дай|зателефонуй|ara",
     "ta bort|radera|köp|betala|skicka|slett?|køb|kjøp|betal|poista|osta|maksa|lähetä|smazat|koupit|zaplatit|odeslat|sterge|șterge|cumpără|plătește|trimite|törlés|vásárlás|fizetés|küldés|hapus|beli|bayar|kirim|xóa|mua|gửi|thanh toán",
   ].join(
@@ -2731,6 +2853,124 @@ const isLoaded = (text: string) => {
   );
 };
 
+/** What the person wants to hear or see, which does nothing: "tell me the price". */
+const ASKS_TO_HEAR = /\b(?:tell me|show me|let me know|prices?|costs?|fares?)\b/g;
+
+/** Whether the person asked to be told something: "tell me the cheapest price", "what is". */
+export const asksToHear = (task: string): boolean =>
+  /\b(?:tell me|let me know|read me|what|which|who|when|where|how (?:many|much|long|high|far))\b/i.test(
+    task,
+  );
+
+/** How a part of a request begins that only looks, goes somewhere or asks. */
+const LOOKS_UP =
+  /^(?:go|open|find|search|look|check|tell|show|read|say|let me know|what|which|who|when|where|why|how|is|are|does|do|compare|see|sort|filter|scroll|use)\b/;
+/** Filling in a form changes nothing only where it is the form that looks up a trip. */
+const FILLS_TRIP = /^(?:fill|enter|type|pick|choose|select)\b/;
+const TRIP_LOOKUP = /\b(?:flights?|hotels?|trains?|buses|ferr(?:y|ies))\b/;
+/** A detail, not an act: "2 adults", "one way", "from Austin", "the airline", "price". */
+const DETAIL =
+  /^(?:\d|(?:one|two|three|four|five|six|round|field|from|to|on|in|at|for|by|with|without|via|the|a|an|its|their|economy|premium|business|first|nonstop|non-stop|direct)\b|(?:prices?|costs?|fares?|airlines?|titles?|totals?|status|dates?|times?|duration|stops|counts?|ratings?|names?|address(?:es)?|hours|weather|authors?|distance)(?:$| (?:for|of|in|from|at|per)\b))/;
+
+/**
+ * Whether every part of a request only looks something up, so what the screen shows answers it.
+ * "Put the milk on my list and tell me when it is there" does not: the words "tell me" say nothing
+ * about the act. A part it cannot place counts as an act.
+ */
+export const onlyLooksUp = (task: string): boolean => {
+  const parts = wishes(task)
+    .toLowerCase()
+    .split(/[.!?;:](?=\s|$)|,|\b(?:and|then|also)\b/)
+    .map((part) => part.replace(/^\s*(?:please|now|can you|could you|just)\b/, "").trim())
+    .filter((part) => part !== "");
+  const trip = TRIP_LOOKUP.test(task.toLowerCase());
+  return (
+    parts.some((part) => LOOKS_UP.test(part)) &&
+    parts.every(
+      (part, i) =>
+        LOOKS_UP.test(part) ||
+        (trip && FILLS_TRIP.test(part)) ||
+        (i > 0 ? DETAIL.test(part) : /^(?:in|on|with|using)(?: \S+){1,2}$/.test(part)),
+    )
+  );
+};
+
+/** Whether a request may be to send, buy, share, remove or switch something, less what it rules out. */
+export const asksToCommit = (task: string): boolean =>
+  isLoaded(wishes(task).replace(ASKS_TO_HEAR, " "));
+
+/** "2 passengers", "1 adult, change number of passengers": the opener of the picker, and no more. */
+const PEOPLE_COUNT =
+  /^\d+ (?:adults?|guests?|passengers?|travell?ers?)(?:,? (?:and )?\d+ (?:adults?|child(?:ren)?|infants?|seniors?|guests?|rooms?))*(?:, change number of passengers)?\.?$/;
+/** A day in a calendar: "Sunday, April 18, 2027", "April 18", "Sun, Apr 18, 1,486 US dollars". */
+const CALENDAR_DAY =
+  /^(?:(?:mon|tues?|wed(?:nes)?|thur?s?|fri|sat(?:ur)?|sun)(?:day)?,? )?(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?) \d{1,2}(?:, \d{4})?(?:(?:[ ,.]|\p{Sc}|\d)+(?:(?:us|canadian|australian) dollars|dollars|euros?|pounds|usd|eur|gbp)?)?(?:, cheapest price)?(?:,? (?:departure|return|start|end) date)?\.?$/u;
+
+/** The calendar's own "Done" that names what it does, longer than a plain label. */
+const DONE_WITH_DAYS =
+  /^done\. search for (?:one-way|round[ -]trip|multi-city) flights(?:, (?:departing|leaving) on [a-z]+ \d{1,2}(?:, \d{4})?(?: and returning on [a-z]+ \d{1,2}(?:, \d{4})?)?)?\.?$/;
+/** The orders a result list is shown in: "Cheapest from 781 US dollars Learn more about ranking". */
+const ORDERS_TRIPS = /^(?:best|cheapest|fastest|earliest|shortest)\b/;
+/** The same as Google writes it whole, too long for a plain label: the price loads into the name. */
+const TRIP_ORDER =
+  /^(best|cheapest|fastest|earliest|shortest)(?: from)?(?: fetching results)?(?: \p{Sc}? ?\d[\d,.]*(?: (?:(?:us|canadian|australian) dollars|dollars|euros?|pounds|usd|eur|gbp))?)?(?: learn more about ranking)?\.?$/u;
+/** "cheapest" for such a tab on a page that searches trips, whatever its price says now. */
+export const tripOrder = (
+  element: { readonly role: string; readonly name: string },
+  bundleId: string,
+  windowTitle: string | null | undefined,
+): string | null =>
+  element.role === "AXRadioButton" && isBrowserApp(bundleId) && searchesTrips(windowTitle)
+    ? (TRIP_ORDER.exec(foldLabel(element.name.trim()))?.[1] ?? null)
+    : null;
+/** The opener of the list of those orders: "Sorted by top flights, Change sort order." */
+const SORTS_TRIPS = /^sort(?:ed)? by(?: [a-z]+){1,3}(?:, change sort order)?\.?$/;
+/** The fields for places on a page that searches trips. */
+const PLACE_FIELD =
+  /^(?:where|from|to|origin|destination|departure|arrival|leaving|going|flying|enter your (?:origin|destination))\b(?!.*\b(?:time|dates?|days?)\b)/;
+/** A suggestion that says itself that it is a place. */
+const NAMES_A_PLACE =
+  /\b(?:airports?|(?:city|capital|town|region|island) (?:in|of)|railway station)\b/;
+/** The places a request names, by the word after "from", "to" and the like. */
+const NAMED_PLACE =
+  /(?<!\p{L})(?:from|to|in|near|at|via|nach|von|bei|vers|depuis|à|a|de|desde|hacia|da|para|z|do|из|в|во|до|з|у)\s+(\p{L}{3,})/gu;
+/** A suggestion for the place field in use: a place by its own words, or one the request names. */
+const suggestsPlace = (name: string, task: string) =>
+  NAMES_A_PLACE.test(name) ||
+  [...foldLabel(task).matchAll(NAMED_PLACE)].some(([, place]) => name.startsWith(place!));
+
+/** What a search for a trip is set up with, on the page that searches: nothing is chosen or paid. */
+const setsUpTrip = (element: SafetyTarget, ctx: SafetyContext) => {
+  if (!isBrowserApp(ctx.app.bundleId) || !searchesTrips(ctx.windowTitle)) return false;
+  if (element.role === "AXButton" && DONE_WITH_DAYS.test(foldLabel(nameOf(element)))) return true;
+  if (tripOrder({ role: element.role, name: nameOf(element) }, ctx.app.bundleId, ctx.windowTitle))
+    return true;
+  const name = plainName(element);
+  if (name === null) return false;
+  switch (element.role) {
+    case "AXRadioButton":
+      return ORDERS_TRIPS.test(name) && saysNothingSensitive(element, name);
+    case "AXStaticText":
+      return (
+        TRAVEL_CHOICES.test(name) ||
+        CALENDAR_DAY.test(name) ||
+        // A place in the list under the field that is being filled in.
+        (ctx.focused?.role === "AXComboBox" &&
+          PLACE_FIELD.test(foldLabel(nameOf(ctx.focused))) &&
+          suggestsPlace(name, ctx.words ?? ctx.task) &&
+          saysNothingSensitive(element, name))
+      );
+    default:
+      return (
+        /^AX(?:Button|PopUpButton|MenuButton|ComboBox|Cell)$/.test(element.role) &&
+        (COUNTS_PEOPLE.test(name) ||
+          PEOPLE_COUNT.test(name) ||
+          CALENDAR_DAY.test(name) ||
+          (element.role === "AXPopUpButton" && SORTS_TRIPS.test(name)))
+      );
+  }
+};
+
 /** Whether this control changes nothing, by what it is. A `loaded` request only takes away. */
 function clearControl(element: SafetyTarget | null, ctx: SafetyContext, loaded: boolean): boolean {
   if (!element || controlCategories(element).length > 0) return false;
@@ -2743,6 +2983,7 @@ function clearControl(element: SafetyTarget | null, ctx: SafetyContext, loaded: 
       (VIEW_ONLY.has(chromeName) || saysNothingSensitive(element, chromeName))
     );
   }
+  if (setsUpTrip(element, ctx)) return true;
   const name = plainName(element);
   if (name === null) return false;
   if (element.role === "AXRadioButton")
@@ -2762,7 +3003,8 @@ function clearControl(element: SafetyTarget | null, ctx: SafetyContext, loaded: 
       !categories(`${ctx.task}\n${ctx.windowTitle ?? ""}`).includes("delete")
     );
   if (named && ALWAYS_CLEAR.has(label)) return true;
-  if (label === "done") return closesTripBox(element, ctx);
+  if (closesTripBox(element, ctx)) return true;
+  if (/^done\.?$/.test(label)) return false;
   if (loaded) return false;
   if (named && VIEW_ONLY.has(label)) return true;
   if (element.role === "AXLink") return PAGE_WORDS.has(name);
@@ -2844,6 +3086,8 @@ export function stepClass(
   if (assessCommand(command, given, platform).verdict !== "allow") return "ambiguous";
   if (!scoreCounts(command, given, platform)) return "clear";
   const ctx = onPlatform(given, platform);
+  if (ctx.app.bundleId === CALCULATOR && (typesSum(command, ctx) || pressesKey(command, ctx)))
+    return "clear";
   const focused = ctx.focused;
   if (
     keyFlow(command, ctx) !== null ||
@@ -2869,6 +3113,8 @@ export function stepClass(
     case "type":
     case "typeElement": {
       if (/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(command.text)) return "ambiguous";
+      if (command.verb === "type" && !ctx.target && searchesPlayer(command.text, ctx))
+        return "clear";
       // Keys that follow each other in one field may be one secret; separate fields are not.
       const runs = ["", ctx.typedInTarget ?? ""];
       if (command.verb === "type") runs.push(ctx.typedSoFar ?? "");
@@ -2878,7 +3124,9 @@ export function stepClass(
           ? [ctx.target]
           : inCells(ctx)
             ? [{ role: "AXTextField", name: "Cell A1" }]
-            : [ctx.focused, ctx.target].filter((field) => field !== null);
+            : onSlide(ctx)
+              ? [{ role: "AXTextField", name: "Slide" }]
+              : [ctx.focused, ctx.target].filter((field) => field !== null);
       return fields.length > 0 &&
         fields.every((field) => clearField(field, command.text, ctx)) &&
         reachable.every((other) => {
@@ -2896,10 +3144,22 @@ export function stepClass(
     case "click":
     case "pressElement":
     case "focusElement": {
+      // On the slide itself a click chooses a text box and a second one opens it.
+      if (
+        command.verb === "click" &&
+        command.button === "left" &&
+        command.count <= 2 &&
+        onSlide(ctx) &&
+        !SHARES.test(lower(ctx.task)) &&
+        [ctx.target, ...reachable].every((under) => !under || bareGrid(under))
+      )
+        return "clear";
       if (command.verb === "click" && (command.button !== "left" || command.count !== 1))
         return "ambiguous";
       const loaded =
-        !ctx.task.trim() || isLoaded(ctx.task) || (!!ctx.windowTitle && isLoaded(ctx.windowTitle));
+        !ctx.task.trim() ||
+        asksToCommit(ctx.task) ||
+        (!!ctx.windowTitle && isLoaded(ctx.windowTitle));
       if (!clearControl(ctx.target, ctx, loaded)) return "ambiguous";
       return reachable.every((other) => {
         const name = plainName(other);

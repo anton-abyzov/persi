@@ -644,6 +644,12 @@ export const LIVE_AGENT_CAPABILITIES = [
   "inlineReview",
   /** Answers `options` and sends `choose` and `openSettings`: the bar's model and speed chip. */
   "barOptions",
+  /**
+   * Reads `cancel`'s `resume`: once per request of the person, the helper takes input again after a
+   * step it could not confirm in time (`ack_timeout`), and only its `resumed: true` says so. Without
+   * it the desktop ends the request there.
+   */
+  "resumeInput",
 ] as const;
 /**
  * Capabilities of the t83 gestures, kept in their own list until the helper lane joins the two:
@@ -1149,7 +1155,8 @@ export type HelperRequest =
         readonly recipient?: string;
       }
     >
-  | Req<"cancel", { readonly generation: number }>
+  /** `resume` (capability `resumeInput`): asks to take input again after an unconfirmed step. */
+  | Req<"cancel", { readonly generation: number; readonly resume?: true }>
   /**
    * Capability `apps`: the helper's index of installed and running apps. With `since` equal to
    * the current generation the reply is `unchanged`, so the desktop asks freely.
@@ -1509,10 +1516,18 @@ export type HelperReply =
   | Req<"handoff", { readonly answer: HandoffAnswer; readonly text: string }>
   /** `t`: when the line was said, on the helper's clock. */
   | Req<"say", { readonly spoken: boolean; readonly t: number }>
-  /** Optional `held` (round 3, H3): what may still be down when `released` is false. */
+  /**
+   * Optional `held` (round 3, H3): what may still be down when `released` is false. `resumed`: the
+   * helper takes input again, as `resume` asked; left out when it does not.
+   */
   | Req<
       "cancel",
-      { readonly stopped: boolean; readonly released: boolean; readonly held?: readonly string[] }
+      {
+        readonly stopped: boolean;
+        readonly released: boolean;
+        readonly held?: readonly string[];
+        readonly resumed?: true;
+      }
     >
   /** `generation` changes whenever the index does; `unchanged` answers a current `since`. */
   | Req<"apps", { readonly generation: number; readonly apps: readonly LiveAgentAppEntry[] }>
@@ -2600,7 +2615,11 @@ function readRequest(v: Rec, platform: LiveAgentPlatform): HelperRequest | null 
           optional(v.recipient, (x) => label(x, 100))
         );
       case "cancel":
-        return keys(v, ["id", "op", "generation"]) && int(v.generation, 0, MAX_ID);
+        return (
+          keys(v, ["id", "op", "generation"], ["resume"]) &&
+          int(v.generation, 0, MAX_ID) &&
+          (v.resume === undefined || v.resume === true)
+        );
       case "apps":
         return keys(v, ["id", "op"], ["since"]) && optional(v.since, (x) => int(x, 0, MAX_ID));
       case "hitTest":
@@ -2991,11 +3010,13 @@ function readReply(v: Rec, platform: LiveAgentPlatform): HelperReply | null {
         return keys(v, ["id", "op", "ok"]) && v.ok === true;
       case "cancel":
         return (
-          keys(v, ["id", "op", "stopped", "released"], ["held"]) &&
+          keys(v, ["id", "op", "stopped", "released"], ["held", "resumed"]) &&
           bool(v.stopped) &&
           bool(v.released) &&
           optional(v.held, heldList) &&
-          !(v.held !== undefined && v.released === true)
+          !(v.held !== undefined && v.released === true) &&
+          // Input never opens again with a key or button still down.
+          (v.resumed === undefined || (v.resumed === true && v.stopped && v.released === true))
         );
       case "apps":
         if (!int(v.generation, 0, MAX_ID)) return false;
@@ -3653,7 +3674,14 @@ export type LiveAgentConfigPatch = {
 };
 
 export const LIVE_AGENT_CAP_USD = { min: 0.1, max: 50, default: 2 } as const;
-export const LIVE_AGENT_CONFIRM_SECONDS = { min: 3, max: 30, default: 8 } as const;
+export const LIVE_AGENT_CONFIRM_SECONDS = { min: 3, max: 30, default: 30 } as const;
+/**
+ * How long an approval question stays up for a saved config. The default was 8 s and no setting
+ * ever changed it, but the whole config is saved at once: a saved 8 is that old default, not a
+ * choice. Any other saved value stands, and the file is not rewritten.
+ */
+export const confirmSecondsOf = (config: Pick<LiveAgentConfig, "confirmSeconds">): number =>
+  config.confirmSeconds === 8 ? LIVE_AGENT_CONFIRM_SECONDS.default : config.confirmSeconds;
 export const LIVE_AGENT_DEFAULT_SHORTCUT = "Control+Alt+H";
 /** Text window font size in points: small to very large, for reading from across a room. */
 export const LIVE_AGENT_TEXT_SIZE = { min: 12, max: 160, default: 22 } as const;
@@ -3781,15 +3809,16 @@ export const LIVE_AGENT_MAX_VISIT_URL = 200;
 
 /**
  * A page `visit` may open: `https` to a public dotted host name, at most 200 characters, with no
- * user name, password, port, query or fragment. Never an IP address, `localhost`, a `.local` or
- * `.internal` name, or a host written with percent escapes. The Swift helper checks the same rule.
+ * user name, password, port, quote or fragment. A query may follow a path, as a site's own search
+ * has it. Never an IP address, `localhost`, a `.local` or `.internal` name, or a host written with percent escapes. The Swift helper checks the same rule.
  */
 export function isVisitUrl(value: string): boolean {
   if (typeof value !== "string" || value.length === 0 || value.length > LIVE_AGENT_MAX_VISIT_URL)
     return false;
   // Plain ASCII only, so both sides read the same host; a trailing dot is not a name either.
-  if (!/^[\x21-\x7e]+$/.test(value) || value.includes("\\")) return false;
-  if (!/^https:\/\/[^/?#@:]+(?:\/[^?#]*)?$/i.test(value)) return false;
+  // Nothing the helpers would have to escape: that would change the escapes beside it.
+  if (!/^[\x21-\x7e]+$/.test(value) || /["<>[\]^`{|}\\]|%(?![\da-f]{2})/i.test(value)) return false;
+  if (!/^https:\/\/[^/?#@:]+(?:\/[^#]*)?$/i.test(value)) return false;
   let url: URL;
   try {
     url = new URL(value);
@@ -3797,7 +3826,7 @@ export function isVisitUrl(value: string): boolean {
     return false;
   }
   if (url.protocol !== "https:" || url.username || url.password || url.port) return false;
-  if (url.search || url.hash) return false;
+  if (url.hash) return false;
   const host = url.hostname.toLowerCase();
   // The host as written: URL parsing decodes `%61` and the helper does not, so both read it raw.
   if (value.slice("https://".length).split("/")[0]!.toLowerCase() !== host) return false;

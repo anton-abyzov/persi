@@ -281,12 +281,15 @@ export function setupSummary(
     .filter(Boolean)
     .join(" ");
 
+  // With Speak replies off GPT-Live opens no session: this Mac hears, and no key is used.
+  const quietLive = talking && !config.speak;
+
   // Windows has no Speech Recognition switch: the local speech model hears on this PC.
   const input = !hearAllowed
     ? tx("Type your request.")
     : onWindows
       ? windowsInput(cloud && hasSpeechKey(config), localSpeechReady, tx)
-      : talking && hasSpeechKey(config)
+      : talking && !quietLive && hasSpeechKey(config)
         ? appleSpeech
           ? tx("GPT-Live voice, with this Mac as backup.")
           : tx("GPT-Live voice. Turn on Speech Recognition on this Mac before speaking.")
@@ -294,13 +297,13 @@ export function setupSummary(
           ? appleSpeech
             ? tx("ChatGPT voice, with this Mac as backup.")
             : tx("ChatGPT voice. Turn on Speech Recognition on this Mac before speaking.")
-          : cloud && hasSpeechKey(config)
+          : cloud && !quietLive && hasSpeechKey(config)
             ? appleSpeech
               ? tx("GPT-Live Transcribe, with this Mac as backup.")
               : tx("GPT-Live Transcribe. Speech Recognition is off, so this Mac is not a backup.")
             : tx("Speech to text on this Mac.");
   const replies =
-    // Speak replies stays the person's choice: with it off, GPT-Live only listens.
+    // Speak replies stays the person's choice: with it off, GPT-Live is not used at all.
     talking && hearAllowed && hasSpeechKey(config) && config.speak
       ? tx("GPT-Live speaks replies, with your Mac voice as backup.")
       : config.speak
@@ -310,7 +313,7 @@ export function setupSummary(
         : tx("Text replies only.");
   const voice = [
     input,
-    hearAllowed && cloud && !planned ? speechKeySource(config, tx, platform) : "",
+    hearAllowed && cloud && !planned && !quietLive ? speechKeySource(config, tx, platform) : "",
     replies,
   ]
     .filter(Boolean)

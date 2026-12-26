@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vite-plus/test";
 import { type AgentCommand } from "./protocol.ts";
 import {
+  asksToCommit,
+  onlyLooksUp,
   assessCommand,
   keyFlow,
   scoreCounts,
@@ -719,6 +721,195 @@ describe("canvas apps", () => {
     expect(cls("AXButton", "Done", { task: "find a flight for 2" })).toBe("ambiguous");
   });
 
+  it("clears what a trip search is set up with, and nothing past the search (2066)", () => {
+    const trip = {
+      windowTitle: "Find Cheap Flights Worldwide & Book Your Ticket - Google Flights - Chrome",
+      task: "find the cheapest flight from Boston to Porto and tell me the price",
+      focused: field("Where from?", "AXComboBox"),
+    };
+    const controls = [
+      ["AXPopUpButton", "1 passenger, change number of passengers."],
+      ["AXPopUpButton", "Sorted by top flights, Change sort order."],
+      ["AXButton", "Add adult"],
+      ["AXButton", "Sunday, April 18, 2027"],
+      ["AXButton", "Done. Search for one-way flights, departing on April 18, 2027"],
+      ["AXStaticText", "One way"],
+      ["AXStaticText", "Boston, Massachusetts"],
+      ["AXRadioButton", "Cheapest from 781 US dollars Learn more about ranking"],
+    ] as const;
+    for (const [role, name] of controls) {
+      expect(cls(role, name, trip), name).toBe("clear");
+      for (const windowTitle of [
+        "Review your trip - Flights",
+        "Flights: payment",
+        "Book your ticket | Flights",
+        "Team settings",
+      ])
+        expect(cls(role, name, { ...trip, windowTitle }), `${windowTitle}: ${name}`).toBe(
+          "ambiguous",
+        );
+      expect(cls(role, name, { ...trip, app: slack }), name).not.toBe("clear");
+    }
+    // A named act stays one on the search page, and so does text with no place field in use.
+    for (const [role, name] of [
+      ["AXButton", "Book for 2 adults"],
+      ["AXButton", "Select flight"],
+      ["AXPopUpButton", "Sorted by price, place order"],
+      ["AXStaticText", "Pay now"],
+      ["AXRadioButton", "Premium plan"],
+      ["AXButton", "Done. Search for one-way flights and buy"],
+    ] as const)
+      expect(cls(role, name, trip), name).not.toBe("clear");
+    expect(cls("AXStaticText", "Boston, Massachusetts", { ...trip, focused: null })).toBe(
+      "ambiguous",
+    );
+    // The days are proof enough that "Done" closes a calendar.
+    const days = [18, 19, 20, 21, 22].map((day) => ({ role: "AXButton", name: `April ${day}` }));
+    expect(cls("AXButton", "Done.", { ...trip, nearby: days })).toBe("clear");
+    expect(cls("AXButton", "Done.", { ...trip, nearby: days.slice(1) })).toBe("ambiguous");
+  });
+
+  it("asks about a trip control that says more than a count, a day or a place (2066)", () => {
+    const trip = {
+      windowTitle: "Find Cheap Flights Worldwide & Book Your Ticket - Google Flights",
+      task: "find a flight from Boston to Porto and tell me the price",
+      focused: field("Where from?", "AXComboBox"),
+    };
+    for (const name of [
+      "2 guests, reserve",
+      "2 guests, Accept terms and continue",
+      "2 guests buchen",
+      "April 18, confirm change",
+      "April 18 festhalten",
+      "Remove passenger Anna Smith",
+      "Remove infant from flight",
+      "Add 2 passengers for $80",
+    ])
+      expect(cls("AXButton", name, trip), name).toBe("ambiguous");
+    for (const name of [
+      "2 adults, 1 child",
+      "Remove child aged 2 to 11",
+      "Add infant in seat",
+      "Sun, Apr 18, 1,486 US dollars",
+    ])
+      expect(cls("AXButton", name, trip), name).toBe("clear");
+    for (const name of ["Jetzt buchen", "Забронировать", "Hold this fare", "Next"])
+      expect(cls("AXStaticText", name, trip), name).toBe("ambiguous");
+    expect(cls("AXStaticText", "Logan International Airport", trip)).toBe("clear");
+    // Turning the month of the date picker, and nothing that only shares its name.
+    const month = [1, 2, 3, 4, 5, 6, 7].map((day) => ({
+      role: "AXButton",
+      name: `Friday, January ${day}, 2027 , 1157 US dollars, Cheapest price`,
+    }));
+    expect(cls("AXButton", month[0]!.name, trip)).toBe("clear");
+    // The tab that orders the results, while its price is loading too.
+    for (const name of [
+      "Cheapest from Fetching results 726 US dollars Learn more about ranking",
+      "Cheapest from 1,311 US dollars Learn more about ranking",
+      "Best",
+    ])
+      expect(cls("AXRadioButton", name, trip), name).toBe("clear");
+    for (const name of [
+      "Cheapest from 726 US dollars Learn more about ranking and book it",
+      "Cheapest plan, billed yearly at 726 US dollars with automatic renewal",
+    ])
+      expect(cls("AXRadioButton", name, trip), name).toBe("ambiguous");
+    for (const name of ["Next", "Previous"]) {
+      expect(cls("AXButton", name, { ...trip, nearby: month }), name).toBe("clear");
+      for (const over of [
+        { nearby: month.slice(2) },
+        { nearby: month, task: "book a flight from Boston to Porto" },
+        { nearby: month, windowTitle: "Find flights, confirm order and book your trip" },
+        { nearby: month, windowTitle: "Passenger details - Example Air" },
+        ...[
+          "sign in to my account",
+          "go sign in to my account",
+          "share this flight with Anna",
+          "save my card on Google Flights",
+          "upgrade my seat to business",
+          "Flug bezahlen",
+          "отправить билет Анне",
+          "フライトを予約して",
+          "احجز رحلة",
+          "",
+        ].map((task) => ({ nearby: month, task })),
+        ...["Purchase flights - Delta", "Sign in - Google Flights", "Flights - Оплата"].map(
+          (windowTitle) => ({ nearby: month, windowTitle }),
+        ),
+      ])
+        expect(cls("AXButton", name, { ...trip, ...over }), JSON.stringify(over)).not.toBe("clear");
+    }
+    expect(
+      cls("AXStaticText", "Boston", { ...trip, focused: field("Arrival time", "AXComboBox") }),
+    ).toBe("ambiguous");
+    const days = [18, 19, 20, 21, 22].map((day) => ({ role: "AXButton", name: `April ${day}` }));
+    for (const windowTitle of [
+      "Cheap Flights - Confirm & Book Your Ticket",
+      "Search Hotels - Review Reservation & Book Your Stay",
+      "Compare Flights | Order Summary | Book Your Trip",
+      "Find flights, confirm order and book your trip",
+      "Change Flight | Southwest Airlines",
+      "My trips - flights | Delta",
+    ]) {
+      expect(cls("AXButton", "Add adult", { ...trip, windowTitle }), windowTitle).toBe("ambiguous");
+      expect(cls("AXButton", "Done", { ...trip, windowTitle, nearby: days }), windowTitle).toBe(
+        "ambiguous",
+      );
+    }
+    for (const task of [
+      "забронируй рейс на 18 апреля",
+      "buche den Flug am 18. April",
+      "don't pay, book the flight on April 18",
+    ])
+      expect(cls("AXButton", "Done", { ...trip, task, nearby: days }), task).toBe("ambiguous");
+  });
+
+  it("does not take a wish to hear the price for a wish to pay (2066)", () => {
+    for (const task of [
+      "find a train to Rome and tell me the price",
+      "show me the fares",
+      "find a hotel. Do not select, book or pay.",
+      "look up what the ticket costs and let me know",
+    ])
+      expect(asksToCommit(task), task).toBe(false);
+    for (const task of [
+      "tell me the price and pay it",
+      "show me the invoice, then send it",
+      "change the price",
+      "book the cheapest one",
+      "don't forget to pay",
+      "don't save, send it",
+      "найди рейс и забронируй его",
+      "busca el vuelo y resérvalo",
+      "buche den Flug",
+      "réserve une table",
+      "zarezerwuj stolik",
+      "find Midnights and preorder it",
+    ])
+      expect(asksToCommit(task), task).toBe(true);
+  });
+
+  it("tells a request that only looks something up from one that also acts (2066)", () => {
+    for (const task of [
+      "tell me what is on the list",
+      "In Chrome, open google.com/travel/flights and fill in the form there, field by field: one way, 2 adults, economy, from Austin to Dublin on September 8, 2027. Then search and tell me the cheapest airline and price.",
+      "find the cheapest one-way flight from Tampa to Lisbon on March 14, 2027 for 3 passengers in economy. Tell me the airline and price. Do not select, book or pay.",
+      "open Hacker News in a new tab and tell me the title of the top story",
+    ])
+      expect(onlyLooksUp(task), task).toBe(true);
+    for (const task of [
+      "put the milk on my shopping list and tell me when it is there",
+      "tell me the title, upload the photo",
+      "open Drive and upload the photo, then tell me where it is",
+      "fill in the form and tell me when it is there",
+      "write the title down and let me know",
+      "open Drive and upload in Photos, then tell me where it is",
+      "tell me the title and write in Notes",
+      "upload the photo",
+    ])
+      expect(onlyLooksUp(task), task).toBe(false);
+  });
+
   it("clears reversible window shortcuts, non-destructive window chrome, and ordinary window/media tasks (2060)", () => {
     for (const keys of [
       ["cmd", "m"],
@@ -791,5 +982,54 @@ describe("canvas apps", () => {
         },
       ),
     ).toBe("ambiguous");
+  });
+
+  it("types the asked words into a player that names no field, and nothing else (2066)", () => {
+    const spotify = { name: "Spotify", bundleId: "com.spotify.client" };
+    const ask = (command: AgentCommand, over: Partial<SafetyContext> = {}) =>
+      assessCommand(command, {
+        ...base,
+        task: "Open Spotify and search for Miles Davis. Do not play anything.",
+        app: spotify,
+        ...over,
+      }).verdict;
+    const words: AgentCommand = { verb: "type", text: "Miles Davis" };
+    const enter: AgentCommand = { verb: "press", keys: ["return"] };
+    expect(ask(words)).toBe("allow");
+    expect(ask(enter, { typedSoFar: "Miles Davis" })).toBe("allow");
+    // "Do not play" holds the request back from every waiver, but its words are still its words.
+    expect(ask(words, { task: "", words: "search for Miles Davis, do not play it" })).toBe("allow");
+    expect(ask(enter, { typedSoFar: "Miles DavisMiles Davis" })).toBe("allow");
+    // The Mac helper names Spotify's window where its focus should be.
+    const window: SafetyFocus = { role: "AXWindow", name: "", isTextField: true, isSecure: false };
+    expect(ask(words, { focused: window })).toBe("allow");
+    expect(ask(enter, { focused: window, typedSoFar: "Miles Davis" })).toBe("allow");
+    expect(ask({ verb: "type", text: "hunter2" }, { focused: window })).toBe("confirm");
+    expect(ask({ verb: "press", keys: ["h"] }, { focused: window })).toBe("confirm");
+    expect(ask({ verb: "type", text: "hunter2" })).toBe("confirm");
+    expect(ask(words, { app: slack })).toBe("confirm");
+    expect(ask(words, { app: chrome })).toBe("confirm");
+    expect(ask(words, { task: "search for Miles Davis and delete the playlist" })).toBe("confirm");
+    expect(ask(enter)).toBe("allow");
+    expect(ask(enter, { task: "delete the playlist Miles Davis" })).toBe("confirm");
+    expect(ask(enter, { app: slack })).toBe("confirm");
+    expect(ask({ verb: "press", keys: ["space"] }, { typedSoFar: "Miles Davis" })).toBe("confirm");
+  });
+
+  it("writes on a slide in Keynote, and still asks before it deletes from one (2066)", () => {
+    const slide: SafetyContext = {
+      ...base,
+      task: "make a presentation with the title Winter Plan",
+      app: { name: "Keynote", bundleId: "com.apple.Keynote" },
+      focused: { role: "AXScrollArea", name: "", isTextField: true, isSecure: false },
+    };
+    const twice: AgentCommand = { verb: "click", x: 390, y: 415, button: "left", count: 2 };
+    expect(stepClass({ verb: "type", text: "Winter Plan" }, slide)).toBe("clear");
+    expect(stepClass(twice, slide)).toBe("clear");
+    expect(stepClass(twice, { ...slide, target: { role: "AXButton", name: "Share" } })).toBe(
+      "ambiguous",
+    );
+    expect(assessCommand({ verb: "press", keys: ["delete"] }, slide).verdict).toBe("confirm");
+    expect(assessCommand({ verb: "press", keys: ["cmd", "v"] }, slide).verdict).toBe("confirm");
   });
 });

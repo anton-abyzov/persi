@@ -825,13 +825,26 @@ export class LiveAgentServer {
   }
 }
 
+/** How long one check may keep asking a service that does not answer. */
+const GRANT_CHECK_MS = 30_000;
+/** The pause before the service is asked again after no answer. */
+const GRANT_RETRY_MS = 500;
+/** What `status` says when the service did not judge the grant at all. */
+const NO_VERDICT: readonly string[] = ["timeout", "unavailable", "busy", "internal"];
+
+const plainTimer = (ms: number, run: () => void) => {
+  const timer = setTimeout(run, ms);
+  return () => clearTimeout(timer);
+};
+
 /**
  * The session grant, as the desktop holds it. `check` runs before every capture and every
  * effect, instant commands included, and every call asks this Mac's Persi service: there is no
  * cached confirmation (round 3 review, H5), so a hold or revoke stops the next capture, not one
- * up to seconds later. A settings save drops any answer already on its way. Any doubt (no answer,
- * another session, not ready, expired, a newer grant that was not itself confirmed) loses the
- * grant or answers false; nothing is assumed fine.
+ * up to seconds later. A settings save drops any answer already on its way. A clear no (another
+ * session, not ready, a refusal, expired, a newer grant that was not itself confirmed) loses the
+ * grant or answers false. No answer is neither yes nor no: the service is asked again for up to
+ * `GRANT_CHECK_MS`, and then the check answers "late", which never lets anything run.
  */
 export class GrantKeeper {
   #grant: LiveAgentGrant | null = null;
@@ -848,14 +861,17 @@ export class GrantKeeper {
   #pending: Promise<unknown> | null = null;
   readonly #server: Pick<LiveAgentServer, "status">;
   readonly #wallNow: () => number;
+  readonly #after: (ms: number, run: () => void) => () => void;
 
   constructor(
     server: Pick<LiveAgentServer, "status">,
     _now: () => number,
     wallNow: () => number = () => Date.now(),
+    after: (ms: number, run: () => void) => () => void = plainTimer,
   ) {
     this.#server = server;
     this.#wallNow = wallNow;
+    this.#after = after;
   }
 
   get grant(): LiveAgentGrant | null {
@@ -893,8 +909,29 @@ export class GrantKeeper {
     return pending;
   }
 
-  /** Asks the server about the grant now. True only for a confirmed, unexpired current grant. */
-  async check(signal?: AbortSignal): Promise<boolean> {
+  /**
+   * Asks the server about the grant now. True only for a confirmed, unexpired current grant;
+   * "late" when no answer came in time, which keeps the grant and permits nothing.
+   */
+  async check(signal?: AbortSignal): Promise<boolean | "late"> {
+    const limit = new AbortController();
+    const over = Promise.withResolvers<null>();
+    const cancel = this.#after(GRANT_CHECK_MS, () => {
+      limit.abort();
+      over.resolve(null);
+    });
+    try {
+      return await this.#check(signal, limit.signal, over.promise);
+    } finally {
+      cancel();
+    }
+  }
+
+  async #check(
+    signal: AbortSignal | undefined,
+    limit: AbortSignal,
+    over: Promise<null>,
+  ): Promise<boolean | "late"> {
     for (;;) {
       while (this.#pending !== null) await this.#pending.catch(() => undefined);
       const grant = this.grant;
@@ -905,18 +942,35 @@ export class GrantKeeper {
       }
       const epoch = this.#epoch;
       // The session-scoped read runs the service's full check, mode included, with nothing cached.
-      const status = await this.#server
-        .status(signal, { session: grant.session, mode: grant.mode })
-        .catch(() => null);
+      const status = await Promise.race([
+        this.#server
+          .status(signal ? AbortSignal.any([signal, limit]) : limit, {
+            session: grant.session,
+            mode: grant.mode,
+          })
+          .catch(() => null),
+        over,
+      ]);
       if (signal?.aborted) return false;
       // The grant, a settings save or a new grant request moved while the answer was on its way:
       // the answer says nothing about what holds now, so the grant that holds is asked about.
       if (this.#pending !== null || this.#epoch !== epoch || this.#grant !== grant) {
         if (this.#lost) return false;
+        if (limit.aborted) return "late";
         continue;
       }
       if (this.#lost) return false;
-      if (!status?.ok || !status.value.ready || status.value.session !== grant.session) {
+      if (status === null || (!status.ok && NO_VERDICT.includes(status.error))) {
+        if (limit.aborted) return "late";
+        const pause = Promise.withResolvers<void>();
+        const cancel = this.#after(GRANT_RETRY_MS, pause.resolve);
+        await Promise.race([pause.promise, over]);
+        cancel();
+        if (limit.aborted) return this.#lost ? false : "late";
+        if (signal?.aborted) return false;
+        continue;
+      }
+      if (!status.ok || !status.value.ready || status.value.session !== grant.session) {
         this.#lost = true;
         return false;
       }

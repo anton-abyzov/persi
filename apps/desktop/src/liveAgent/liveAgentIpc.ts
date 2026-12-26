@@ -500,6 +500,9 @@ export const make = Effect.gen(function* () {
     // The pill or the text window's close button: saved like a Settings change, display only.
     saveDisplay: (patch) => settings.saveConfig(patch),
     record: timingLog(environment.path.join(environment.logDir, LIVE_AGENT_TIMING_FILE)),
+    // Whole seconds, rounded down, and Persi's own input counts too: it never claims more quiet
+    // than there was.
+    idleMs: () => Electron.powerMonitor.getSystemIdleTime() * 1_000,
     // The pill names the talk shortcut only while this app holds it and a press reaches it: not
     // while Settings records a new chord (M3-07).
     talkShortcut: () => shortcut.active(),
