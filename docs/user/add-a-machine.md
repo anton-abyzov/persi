@@ -277,8 +277,8 @@ Options go after `--join`, for example `bash -s -- --join --coordinator '<main-m
 
 Run the installer with `--help` for every option.
 
-To install the tools a worker needs (git, `gh`, Node.js 22, Claude Code, Codex)
-at pinned versions, use [Provision a machine](./provision-a-machine.md) next:
+To check a worker and install the tools it is missing (`gh`, Node.js 22, Claude Code and
+Codex at pinned versions; git where possible), use [Provision a machine](./provision-a-machine.md) next:
 `persi provision` on the worker, or **Provision** in its
 **Connection details** here.
 

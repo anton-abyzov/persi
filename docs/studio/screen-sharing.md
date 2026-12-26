@@ -164,10 +164,10 @@ A successful Unlock or the Mac becoming unlocked while remote lock-screen input 
 counts as an unlock for this session, even if someone at the Mac entered the password.
 
 **End**, **Stop control**, a disconnection, silence or the session time limit starts a 45-second
-reconnect window. The Mac locks again unless the same approved device reconnects. Choose
+reconnect window. Unless the same approved device reconnects, Persi then tries to lock the Mac. Choose
 **End and leave unlocked** to keep it open. **Stop** on the Mac also leaves it unlocked.
 Revoking access, turning sharing off, losing the banner or quitting the app triggers an
-immediate lock. The helper also locks on unexpected exit after an unlock. Persi checks
+immediate lock attempt. The helper also tries to lock on unexpected exit after an unlock. Persi checks
 the result after 2 seconds. Check the session list for a failed re-lock and lock the Mac
 yourself if needed.
 
@@ -176,8 +176,7 @@ counts and input timings for lock-screen input.
 
 ## Share a Linux computer
 
-A Linux computer can show its screen, be controlled and be unlocked. It also has a permission for the
-login screen. A small system service does this, so it is built to work while the Persi window is
+The Linux controls cover viewing, control, unlocking and access to the login screen. A small system service does this, so it is built to work while the Persi window is
 closed. A live test of viewing, control, unlock and sign-in after a restart on a released build is
 still open, so test your computer while you are at it. The parts above about viewing, the 6-digit code, grants and time limits apply here too. This
 section says what is different.
@@ -225,10 +224,11 @@ until you turn it on for a device. Removing a permission needs no password and t
 
 **Unlock.** Enter your login password in the viewer's **Locked** panel. The system checks it. Persi
 does not type it into your session, store it or log it. After 3 wrong passwords that device waits 15
-minutes, also if the service restarts. Persi locks a computer unlocked this way when the session
-ends (after 45 seconds in which the same device can come back), also after **Stop** at the computer and after a crash of the service. If somebody unlocks it at
-the computer instead, it stays unlocked. On a Mac, Stop leaves it
-unlocked; here it locks, because another program could press Stop.
+minutes, also if the service restarts. After a remote unlock, Persi tries to lock
+the computer again when the session ends, once the same device has had 45 seconds to come back. Check
+that it locked. On Linux, **Stop** at the computer is designed to try the lock at once. Locking after a
+crash of the service is not proven. If somebody unlocks it at the computer instead, it stays unlocked. On a Mac, Stop leaves it
+unlocked.
 
 **Login screen.** What you type there goes to the login screen itself, so its keyboard layout counts,
 and it can differ from yours. No banner is possible there: a person at the computer sees what happens

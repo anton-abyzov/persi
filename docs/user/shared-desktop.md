@@ -88,7 +88,7 @@ If you are already away and none of this was done, a person at the Linux compute
 ### Test it once
 
 Lock the computer. Open its screen from your other computer, unlock it, move the pointer, then choose
-**End (locks … again)** and check that it is locked about a minute later. Five minutes at home tells you more than any status line.
+**End (locks … again)**. Wait a minute and check that the computer really locked. Five minutes at home tells you more than any status line.
 
 Then make sure the computer stays reachable: plug it in, stop it from sleeping, and keep Persi
 running. On a Mac, **Ready while away** under your device in **Screen sharing** checks these for you.
@@ -103,8 +103,9 @@ running. On a Mac, **Ready while away** under your device in **Screen sharing** 
 3. If the computer is locked, type its login password in the **Locked** panel. Persi passes it to the
    system and does not save it.
 4. Press **End** when you are done. If you unlocked the computer, choose **End (locks … again)**. Persi
-   waits 45 seconds in case you come back, then locks it. **End and leave unlocked** skips that, and so
-   does **Stop** at a Mac.
+   waits 45 seconds for the same device to come back, then tries to lock the computer. Check that it
+   locked: the system can refuse, and Persi then lists the failed lock under **Screen sharing** on that
+   computer. **End and leave unlocked** skips this step, and so does **Stop** at a Mac.
 
 On a slow connection, turn on **Low bandwidth** in the viewer.
 
