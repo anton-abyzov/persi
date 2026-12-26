@@ -1238,8 +1238,8 @@ pub fn chord_leaves_shared_app(keys: &[&str], platform: Platform) -> bool {
     }
 }
 
-/// `isVisitUrl`: `https` to a public dotted host, at most 200 characters, no user, port, query or
-/// fragment, and the host written plainly.
+/// `isVisitUrl`: `https` to a public dotted host, at most 200 characters, no user, port or
+/// fragment, and the host written plainly. A query may follow a path.
 fn is_visit_url(s: &str) -> bool {
     if s.is_empty()
         || units(s) > MAX_VISIT_URL
@@ -1256,7 +1256,7 @@ fn is_visit_url(s: &str) -> bool {
         Some(i) => (&rest[..i], &rest[i..]),
         None => (rest, ""),
     };
-    if host.is_empty() || host.contains(['?', '#', '@', ':']) || path.contains(['?', '#']) {
+    if host.is_empty() || host.contains(['?', '#', '@', ':']) || path.contains('#') {
         return false;
     }
     let host = host.to_ascii_lowercase();
@@ -2075,7 +2075,9 @@ pub fn read_request(v: &Rec, platform: Platform) -> bool {
                 && optional(g("recipient"), |x| label(x, 100))
         }
         Some("cancel") => {
-            keys(v, &["id", "op", "generation"], &[]) && int(g("generation"), 0.0, MAX_ID)
+            keys(v, &["id", "op", "generation"], &["resume"])
+                && int(g("generation"), 0.0, MAX_ID)
+                && optional(g("resume"), is_true)
         }
         Some("apps") => {
             keys(v, &["id", "op"], &["since"]) && optional(g("since"), |x| int(x, 0.0, MAX_ID))
@@ -2545,11 +2547,16 @@ fn read_reply(v: &Rec, platform: Platform) -> bool {
         Some("textWindow") => keys(v, &["id", "op", "visible"], &[]) && boolean(g("visible")),
         Some("speechKey") => keys(v, &["id", "op", "ok"], &[]) && is_true(g("ok")),
         Some("cancel") => {
-            keys(v, &["id", "op", "stopped", "released"], &["held"])
-                && boolean(g("stopped"))
+            keys(
+                v,
+                &["id", "op", "stopped", "released"],
+                &["held", "resumed"],
+            ) && boolean(g("stopped"))
                 && boolean(g("released"))
                 && optional(g("held"), held_list)
                 && !(g("held").is_some() && is_true(g("released")))
+                && optional(g("resumed"), is_true)
+                && !(g("resumed").is_some() && !(is_true(g("stopped")) && is_true(g("released"))))
         }
         Some("apps") => {
             if !int(g("generation"), 0.0, MAX_ID) {

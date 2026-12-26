@@ -99,6 +99,8 @@ import {
   codexConfigIsolated,
   codexVersion,
   limitOf,
+  provesNoCredits,
+  usageDenied,
   mcpServerNames,
   planCodexBinary,
   type CodexOpen,
@@ -119,6 +121,8 @@ const VOICE_TICK_MS = 1_000;
 const HANDSHAKE_MS = 15_000;
 /** `thread/realtime/stop` gets this long before the process is killed anyway. */
 const STOP_MS = 500;
+/** How long a running session waits for a complete limit reading before it ends. */
+const LIMIT_READ_MS = 5_000;
 /** The check: words of the sentence that come after the turn's end are waited for this long. */
 const CHECK_TAIL_MS = 300;
 /** The check: an interrupted handoff turn must complete within this long. */
@@ -192,7 +196,8 @@ const rec = (value: unknown): Rec | null =>
 /**
  * Whether an `account/rateLimits/read` answer lets voice run on the plan alone: usage allowed, no
  * reached limit, and a credits snapshot that shows no credits, no unlimited credits and no
- * positive balance. An unknown shape is `credits` too: Persi cannot tell it is not paid use.
+ * positive balance. An unknown shape is `credits` too: Persi cannot tell it is not paid use. A
+ * window at 100% that this answer still allows is not reached, as for the planner (`limitOf`).
  */
 export function planVoiceBilling(read: unknown): "free" | "limit_reached" | "credits" {
   const value = rec(read);
@@ -201,13 +206,7 @@ export function planVoiceBilling(read: unknown): "free" | "limit_reached" | "cre
   const limit = limitOf(value);
   if (value.ordinaryUsageAllowed === false || limit?.reached === true) return "limit_reached";
   if (value.ordinaryUsageAllowed !== true || snapshot === null || limit === null) return "credits";
-  const credits = rec(snapshot.credits);
-  if (credits === null || credits.hasCredits !== false || credits.unlimited !== false)
-    return "credits";
-  const balance = credits.balance;
-  if (balance === null || balance === undefined) return "free";
-  const amount = typeof balance === "string" ? Number(balance) : Number.NaN;
-  return Number.isFinite(amount) && amount <= 0 ? "free" : "credits";
+  return provesNoCredits(snapshot) ? "free" : "credits";
 }
 
 /**
@@ -549,6 +548,8 @@ interface PlanVoiceSession {
   threadId: string | null;
   finished: boolean;
   closeSent: boolean;
+  /** A limit reading is on its way. */
+  limitReading: boolean;
   readonly startedAt: number;
   activeAt: number;
   /** The highest utterance the helper opened. */
@@ -730,17 +731,40 @@ const make = Effect.gen(function* () {
   };
 
   /**
+   * Reads the limit again, one read at a time. Anything but plan use without credits ends the
+   * session, and so does no answer within `LIMIT_READ_MS`.
+   */
+  const readLimit = (s: PlanVoiceSession) =>
+    Effect.gen(function* () {
+      const { rpc } = s;
+      if (s.limitReading || rpc === null) return;
+      s.limitReading = true;
+      const billing = yield* Effect.tryPromise(() =>
+        rpc.request("account/rateLimits/read", null),
+      ).pipe(
+        Effect.timeout(LIMIT_READ_MS),
+        Effect.map(planVoiceBilling),
+        Effect.orElseSucceed(() => "limit_reached" as const),
+      );
+      s.limitReading = false;
+      if (billing !== "free") yield* fail(s, billing);
+    });
+
+  /**
    * One notification from the app-server, in order. Answers the fallback that ends the session,
-   * or null.
+   * `read_limit` when a complete limit reading must decide, or null.
    */
   const onNotify = (
     s: PlanVoiceSession,
     method: string,
     params: Rec,
-  ): LiveAgentPlanVoiceFallbackReason | null => {
+  ): LiveAgentPlanVoiceFallbackReason | "read_limit" | null => {
     if (s.finished) return null;
-    if (method === "account/rateLimits/updated")
-      return limitOf(params)?.reached === true ? "limit_reached" : null;
+    if (method === "account/rateLimits/updated") {
+      if (usageDenied(params)) return "limit_reached";
+      // A full window alone: an update is sparse, so a complete reading decides.
+      return limitOf(params)?.reached === true ? "read_limit" : null;
+    }
     // An MCP server starting means a tool runs beside the voice: the read-back missed it.
     if (method === "mcpServer/startupStatus/updated") return "not_isolated";
     // A turn on any thread but this session's, or a second thread, is not this voice: it ends.
@@ -1068,6 +1092,7 @@ const make = Effect.gen(function* () {
         threadId: null,
         finished: false,
         closeSent: false,
+        limitReading: false,
         startedAt: openedAt,
         activeAt: openedAt,
         latest: 0,
@@ -1086,6 +1111,7 @@ const make = Effect.gen(function* () {
               return s.finished ? Effect.void : fail(s, "unreachable");
             }
             const reason = onNotify(s, message.method, message.params);
+            if (reason === "read_limit") return Effect.asVoid(Effect.forkIn(readLimit(s), scope));
             return reason === null ? Effect.void : fail(s, reason);
           }),
         ),

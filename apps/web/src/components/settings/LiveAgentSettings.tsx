@@ -8,9 +8,12 @@ import {
   LIVE_AGENT_CAP_USD,
   LIVE_AGENT_CLOUD_SPEECH,
   LIVE_AGENT_CONSENT_VERSION,
+  LIVE_AGENT_LIVE_AUDIO_RECIPIENT,
+  LIVE_AGENT_LIVE_USD_PER_MINUTE,
   LIVE_AGENT_LIVE_VOICE,
   LIVE_AGENT_PERMISSION_NAMES,
   LIVE_AGENT_PLAN_VOICE,
+  LIVE_AGENT_PLAN_VOICE_AUDIO_RECIPIENT,
   LIVE_AGENT_REVEAL_PERMISSIONS,
   consentCovers,
   isAllowedBaseUrl,
@@ -41,18 +44,20 @@ import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 
 import { modelShareText } from "./askPersiSummary";
 import { SharePicker } from "./SharePicker";
 import { useTx } from "../../i18n";
+import { renderRich } from "../../i18n/rich";
 import { ArrowRightIcon, MonitorIcon, MousePointer2Icon } from "lucide-react";
 import { PersiMark } from "../PersiMark";
 import { AskPersiMark } from "./AskPersiMark";
-import { StarOnGitHubButton } from "../github/StarOnGitHub";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Radio, RadioGroup } from "../ui/radio-group";
 import { Switch } from "../ui/switch";
 import {
+  CopyCommand,
   PlanChoicePanel,
   PlanStatusPanel,
   planChoosable,
+  planProblem,
   planSummary,
   savePlanChoice,
   usePlanStatus,
@@ -61,6 +66,7 @@ import type { LiveAgentPlanChoice } from "@specweave-studio/shared/liveAgent/pla
 import {
   type HandsBridge,
   type HandsConfig,
+  HANDS_WELCOME_CLOSED,
   WINDOWS_ACCESS_ROWS,
   forPlatform,
   keyRejected,
@@ -82,7 +88,6 @@ import {
   JEV_SUGGESTED,
   MISSING_DECISIONS_KEY,
   SAFETY_CHECK_ROLE,
-  SAFETY_CHECK_ROLE_SHORT,
   claudeModelLabel,
   deciderNote,
   deciderOrder,
@@ -106,11 +111,16 @@ import {
   usesSpeechKey,
 } from "./jarvisSpeech";
 import { SpeechBackendChoice, usePlanVoiceCheck } from "./SpeechBackendChoice";
-import { JarvisJobsGlance, type JarvisGlanceRow } from "./JarvisJobsGlance";
 import { jarvisModelRoles } from "./jarvisModelRoles";
-import { helperRunsLocalSpeech, localSpeechOption, WithLocalSpeech } from "./LocalSpeechModel";
-import { voiceGrantMet } from "./speechAccess";
+import {
+  helperRunsLocalSpeech,
+  localSpeechMissing,
+  localSpeechOption,
+  WithLocalSpeech,
+} from "./LocalSpeechModel";
+import { appleSpeechRole, speechGrantMet, voiceGrantMet } from "./speechAccess";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
+import { ShortcutRecorder } from "./TalkShortcut";
 
 type Tx = ReturnType<typeof useTx>;
 
@@ -260,7 +270,6 @@ export function LiveAgentSettings(props: {
       title={LIVE_AGENT_SETTINGS_LABEL}
       literal
       icon={<AskPersiMark small className="w-4 shrink-0" />}
-      headerAction={<StarOnGitHubButton />}
     >
       {bridge === null ? (
         <SettingsRow
@@ -319,7 +328,6 @@ function LiveAgentControls({
   const [permissions, setPermissions] = useState<LiveAgentPermissionReport | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
-  const shortcutField = useRef<HTMLInputElement>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [practice, setPractice] = useState<"idle" | "access" | "opened">("idle");
@@ -421,6 +429,23 @@ function LiveAgentControls({
     // oxlint-disable-next-line react/set-state-in-effect -- state changes only after the bridge answers.
     void load();
   }, [jevKey, load]);
+  // The setup window saves on its own: read again once it closes, and the plan's last choice too.
+  const acceptPlan = plan.accept;
+  const onPlan = config?.provider === "codex-plan";
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.addEventListener !== "function") return;
+    const onClosed = () => {
+      setCustomModel(false);
+      void load();
+      if (onPlan && bridge.planStatus)
+        void bridge.planStatus(false).then(
+          (result) => (alive.current && result.ok ? acceptPlan(result.value) : undefined),
+          () => undefined,
+        );
+    };
+    window.addEventListener(HANDS_WELCOME_CLOSED, onClosed);
+    return () => window.removeEventListener(HANDS_WELCOME_CLOSED, onClosed);
+  }, [acceptPlan, bridge, load, onPlan]);
   // The launcher's tooltip names the shortcut this page last read.
   const shortcutEnabled = config?.shortcutTaken ? false : config?.enabled;
   const shortcutKeys = config?.shortcut;
@@ -768,44 +793,22 @@ function LiveAgentControls({
         : manual
           ? "custom-model"
           : "model";
-  const setupStep =
-    providerShown === "anthropic" &&
-    (choosingClaude ||
-      blockingReason === "no_model" ||
-      blockingReason === "no_key" ||
-      blockingReason === "no_price")
-      ? (["claude", tx("Choose a Claude model")] as const)
-      : blockingReason === "no_model"
-        ? ([modelStep, tx("Choose a model")] as const)
-        : blockingReason === "no_key"
-          ? (["key", tx("Add an API key")] as const)
-          : blockingReason === "no_base_url"
-            ? (["endpoint", tx("Set the server address")] as const)
-            : blockingReason === "no_price"
-              ? (["prices", tx("Set model prices")] as const)
-              : blockingReason === "no_decision_key"
-                ? (["decider", tx("Choose an action risk check")] as const)
-                : blockingReason === "codex_unavailable"
-                  ? // The setup window walks through each way to connect a model.
-                    (["setup", tx("Connect a model")] as const)
-                  : blockingReason === "vision_failed"
-                    ? (["setup", tx("Check pictures again")] as const)
-                    : blockingReason
-                      ? null
-                      : !consented
-                        ? ([
-                            "consent",
-                            audio.length > 0
-                              ? tx("Review screen and audio sharing")
-                              : tx("Review screen sharing"),
-                          ] as const)
-                        : !permissions?.ready
-                          ? (["permissions", pc(tx("Review Mac permissions"))] as const)
-                          : (["start", tx("Go to Start")] as const);
+  // What the setup window can fix. Agreeing and permissions have their own rows under Start.
+  const needsSetup =
+    blockingReason !== undefined &&
+    !["disabled", "rules_hold", "unsupported_os"].includes(blockingReason);
+  const draftingClaude = choosingClaude || !!claude;
+  // The service still calls itself ready while the plan cannot run, so Start says it. A reason that
+  // turns Start off says it already.
+  const planTrouble =
+    providerShown === "codex-plan" && plan.supported && blockingReason === undefined
+      ? planProblem(plan.check, tx, platform)
+      : null;
   // The model now, as the run will use it: a plan speed the model lacks says what runs instead.
   const planRead = plan.check.kind === "read" ? plan.check.status : null;
-  const modelNow =
-    config.provider === "codex-plan"
+  const modelNow = !config.model
+    ? tx("Not chosen yet")
+    : config.provider === "codex-plan"
       ? tx("{model} on your ChatGPT plan", {
           model:
             planRead && planRead.model === config.model
@@ -822,39 +825,55 @@ function LiveAgentControls({
         : config.provider === "openai"
           ? tx("{model} with your OpenAI key", { model: plannerName })
           : tx("{model} on your own server", { model: plannerName });
-  // Who does what: the three jobs, then the safety check. Only the model and the check have a
-  // Change here; hearing and speaking are set in the rows right below.
-  const buildGlanceRows = (local: boolean): readonly JarvisGlanceRow[] => {
-    const [plansJob, hearsJob, speaksJob] = jarvisModelRoles(
-      config,
-      { planner: modelNow, cloud, local, live, plan: planVoice, platform },
-      tx,
-    );
-    return [
-      {
-        ...plansJob!,
-        id: "model",
-        changeLabel: tx("Change the planning model"),
-        onChange: () => goToStep(modelStep),
-      },
-      { ...hearsJob!, id: "hears" },
-      { ...speaksJob!, id: "speaks" },
-      {
-        id: "check",
-        label: tx("Action risk check"),
-        role: tx(SAFETY_CHECK_ROLE_SHORT),
-        value: deciderTitle(config.decider, tx),
-        ...(blockingReason === "no_decision_key"
-          ? {
-              alert: statusReasonText(blockingReason, config.decider, tx, undefined, platform),
-            }
-          : {}),
-        onChange: () => goToStep("decider"),
-      },
-    ];
+  /** Who hears and who speaks, as this config really runs. */
+  const voiceNow = (local: boolean) => {
+    const read = (speak: boolean) => {
+      const [, hears, speaks] = jarvisModelRoles(
+        { ...config, speak },
+        { cloud, local, live, plan: planVoice, platform },
+        tx,
+      );
+      return { hears: hears!, speaks: speaks! };
+    };
+    const { hears } = read(config.speak);
+    const spoken = read(true);
+    return {
+      hears,
+      liveSpeaks: spoken.speaks.payer === "openai-key",
+      // GPT-Live is chosen and could run, but Speak replies is off: it opens no session.
+      quietLive: !config.speak && spoken.speaks.payer === "openai-key",
+    };
   };
+  // A summary for Start. The full text stays in the consent row. Audio is named only while it
+  // really leaves: OpenAI speech without a key, and GPT-Live with Speak replies off, hear here.
+  const voiceNames: readonly string[] = [
+    LIVE_AGENT_LIVE_AUDIO_RECIPIENT,
+    LIVE_AGENT_PLAN_VOICE_AUDIO_RECIPIENT,
+  ];
+  const screenNames = recipients.filter((name) => !voiceNames.includes(name)).join(", ");
+  const audioLeaves = audio.length > 0 && voiceNow(false).hears.payer !== "this-mac";
+  const sendsNow = (
+    <>
+      <span>
+        {config.share?.kind === "app"
+          ? tx("Sends {app} and your requests to {names}.", {
+              app: config.share.name,
+              names: screenNames,
+            })
+          : tx("Sends your screen and requests to {names}.", { names: screenNames })}
+      </span>
+      {audioLeaves ? (
+        <span>
+          {speech === "openai-live"
+            ? tx("Sends microphone audio and Persi's replies to {names}.", {
+                names: audio.join(", "),
+              })
+            : tx("Sends microphone audio to {names}.", { names: audio.join(", ") })}
+        </span>
+      ) : null}
+    </>
+  );
   function goToStep(id: string) {
-    if (id === "setup") return showHandsWelcome();
     const row = document.getElementById("live-agent-" + id);
     if (!row) return;
     const section = row.closest("details");
@@ -865,25 +884,87 @@ function LiveAgentControls({
       ?.focus({ preventScroll: true });
   }
 
+  const consentRow = (
+    <ConsentRow
+      share={config.share}
+      recipients={recipients}
+      consented={consented}
+      changed={config.consent !== null && !consented}
+      outdated={
+        config.consent !== null &&
+        config.consent.version !== LIVE_AGENT_CONSENT_VERSION &&
+        recipients.length > 0 &&
+        consentCovers(
+          {
+            ...config,
+            consent: {
+              ...config.consent,
+              version: LIVE_AGENT_CONSENT_VERSION,
+              share: config.consent.share ?? config.share,
+            },
+          },
+          recipients,
+          audio,
+          platform,
+        )
+      }
+      checks={config.decider !== "off"}
+      modelChanged={modelChanged && !consented}
+      speechChanged={speechChanged && !consented}
+      speech={speech}
+      audio={audio}
+      speechKeyNote={speechKeySource(config, tx, platform)}
+      statusRead={status !== null}
+      disabled={busy || draftingClaude}
+      onRetry={() => void refreshStatus()}
+      {...(onWindows ? { platform } : {})}
+      onAgree={(audio) => {
+        setSpeechChanged(false);
+        // The agreement names what this page shows as shared; a save in between refuses it.
+        void save({
+          expectedVersion: config.version,
+          consent: {
+            recipients: [...recipients],
+            version: LIVE_AGENT_CONSENT_VERSION,
+            share: config.share,
+            ...(audio.length > 0 ? { audio: [...audio] } : {}),
+          },
+        });
+      }}
+    />
+  );
+  const permissionsRow = onWindows ? (
+    <WindowsPermissionsRow
+      report={permissions}
+      busy={busy || checkingVoice}
+      canAct={bridge.permissionAction !== undefined}
+      onCheck={() => void refreshPermissions()}
+      onMicrophone={(action) => void runPermissionAction("microphone", action)}
+    />
+  ) : (
+    <PermissionsRow
+      report={permissions}
+      busy={busy || checkingVoice}
+      canAct={bridge.permissionAction !== undefined}
+      onCheck={() => void refreshPermissions()}
+      onAction={(name, action) => void runPermissionAction(name, action)}
+    />
+  );
+  // Both stay in sight until they are settled, then rest under Advanced. A report still being
+  // read keeps the row there, so it does not jump.
+  const permissionsMissing = permissions === null ? error !== null : !permissions.ready;
+
+  // Optional, so it never blocks Start, but the row that says who hears you must not hide it.
+  const voiceBlocked =
+    permissions !== null &&
+    (!voiceGrantMet(permissions.permissions.microphone) ||
+      !speechGrantMet(
+        appleSpeechRole(speech, permissions.speechBackup),
+        permissions.permissions.speech,
+      ));
+
   return (
     <>
-      {bridge.permissionAction ? (
-        <VoiceIntroduction
-          busy={busy || checkingVoice}
-          enabled={config.enabled}
-          shortcut={config.shortcut}
-          practice={practice}
-          report={permissions}
-          speechBackup={
-            speech === "openai-realtime" &&
-            permissions?.speechBackup === true &&
-            hasSpeechKey(config)
-          }
-          onTry={() => void tryVoice()}
-          onPermission={(name, action) => void runPermissionAction(name, action)}
-          {...(onWindows ? { platform } : {})}
-        />
-      ) : null}
       {error && (
         <p role="alert" className="px-4 py-3 text-sm text-error-foreground">
           {error}
@@ -915,228 +996,431 @@ function LiveAgentControls({
         }
       />
 
-      {config.enabled && setupStep ? (
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 bg-primary/5 px-4 py-3">
-          <span className="text-compact font-medium" role="status">
-            {tx("Next step")}
-          </span>
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={busy}
-            onClick={() => goToStep(setupStep[0])}
-          >
-            {setupStep[1]} <ArrowRightIcon aria-hidden="true" className="size-4" />
-          </Button>
-        </div>
-      ) : null}
-      <WithLocalSpeech helper={helperRunsLocalSpeech(permissions, config)}>
-        {(local) => (
-          <>
-            {config.enabled ? (
-              <JarvisJobsGlance busy={busy} rows={buildGlanceRows(Boolean(local))} />
-            ) : null}
-            <SpeechBackendChoice
-              config={config}
-              busy={busy}
-              cloud={cloud}
-              live={offerLive}
-              plan={offerPlanVoice}
-              planCheck={planVoiceCheck}
-              save={saveSpeechChoice}
-              extra={local ? [localSpeechOption(local, config, tx)] : []}
-              // A PC renders its own row: the local model is its on-device default.
-              {...(onWindows ? { platform } : {})}
-            />
-          </>
-        )}
-      </WithLocalSpeech>
-      <SettingsRow
-        id="live-agent-speak"
-        title={tx("Speak replies")}
-        description={
-          speech === "openai-live"
-            ? tx(
-                "Off by default. GPT-Live reads short replies aloud. Listening pauses while it speaks.",
-              )
-            : onWindows
-              ? tx(
-                  "Off by default. Reads short replies aloud with the Windows voice. Listening pauses while it speaks.",
-                )
-              : tx(
-                  "Off by default. Reads short replies aloud with your Mac voice. Listening pauses while it speaks.",
-                )
-        }
-        control={
-          <Switch
-            checked={config.speak}
-            disabled={busy}
-            aria-label={tx("Speak replies")}
-            onCheckedChange={(speak) => void save({ speak })}
-          />
-        }
-      />
-      <details open={config.enabled || undefined}>
-        <summary className="cursor-pointer px-4 py-3 text-sm font-medium">
-          {tx("Model and spending")}
-        </summary>
-        <ChoiceRow
-          id="live-agent-provider"
-          title={tx("Where the model runs")}
-          description={tx("The model sees your screen and picks each step.")}
-          value={providerShown}
-          options={providerOptions(config.provider, plan.supported).map((option) => ({
-            ...option,
-            label: tx(option.label),
-            hint: pc(tx(option.hint)),
-          }))}
-          disabled={busy}
-          onChange={(provider) => {
-            setCustomModel(false);
-            setClaudeDraft(null);
-            setChoosingClaude(provider === "anthropic");
-            if (provider !== "anthropic" && provider !== config.provider) void save({ provider });
-          }}
-        />
-
-        {providerShown === "anthropic" && (
+      {config.enabled ? (
+        <>
           <SettingsRow
-            id="live-agent-claude"
-            title={tx("Claude model")}
+            id="live-agent-start"
+            title={tx("Start {name}", { name: LIVE_AGENT_NAME })}
             literal
-            description={tx(
-              "Choose a model that can read images. Your current model stays in use until you save.",
-            )}
-          >
-            <div className="grid min-w-0 gap-3 pb-3">
-              <ClaudePlanner
-                key={String(config.version) + "/" + claudeVisit}
-                config={config}
-                bridge={bridge}
-                busy={busy}
-                selected={claude?.model}
-                onSelect={setClaudeDraft}
-              />
-              <div className="flex flex-wrap items-center gap-2">
+            description={
+              <span className="grid gap-1">
+                {checkingVoice ? (
+                  <span>{tx("Click Stop to finish voice practice before starting.")}</span>
+                ) : null}
+                {draftingClaude ? (
+                  <span>{tx("Save or cancel the Claude model in Advanced first.")}</span>
+                ) : null}
+                {/* Just turned on: the status still says off until it is read again. */}
+                {blockingReason === "disabled" ? null : blockingReason !== undefined ? (
+                  <span role="alert" className="text-warning-foreground">
+                    {statusReasonText(
+                      blockingReason,
+                      status?.decider ?? config.decider,
+                      tx,
+                      config.provider,
+                      platform,
+                    )}
+                  </span>
+                ) : status !== null && !consented ? (
+                  <span>
+                    {statusReasonText(
+                      "consent_required",
+                      config.decider,
+                      tx,
+                      config.provider,
+                      platform,
+                    )}
+                  </span>
+                ) : null}
+                {planTrouble !== null ? (
+                  <span data-plan-trouble className="grid justify-items-start gap-1.5 pb-1">
+                    <span role="alert" className="text-warning-foreground">
+                      {planTrouble.sentence}{" "}
+                      {planTrouble.command
+                        ? renderRich(planTrouble.next, {
+                            command: <CopyCommand command={planTrouble.command} />,
+                          })
+                        : planTrouble.next}
+                    </span>
+                    <Button size="xs" variant="outline" onClick={() => goToStep("plan")}>
+                      {tx("Show plan details")}
+                    </Button>
+                  </span>
+                ) : null}
+                {notice !== null ? <span role="status">{notice}</span> : null}
+                {consented && blockingReason === undefined ? sendsNow : null}
+              </span>
+            }
+            control={
+              <>
+                {needsSetup ? (
+                  <Button
+                    size="sm"
+                    disabled={busy || checkingVoice}
+                    onClick={() => showHandsWelcome(undefined, { resume: true })}
+                  >
+                    {tx("Finish setup")}
+                  </Button>
+                ) : null}
                 <Button
                   size="sm"
-                  disabled={busy || !claude}
-                  onClick={() => {
-                    if (claude) void save(claude);
-                  }}
+                  variant={needsSetup ? "outline" : "default"}
+                  disabled={
+                    busy ||
+                    checkingVoice ||
+                    draftingClaude ||
+                    !config.enabled ||
+                    !consented ||
+                    blockingReason !== undefined
+                  }
+                  onClick={() => void start()}
                 >
-                  {tx("Save Claude model")}
+                  {tx("Start")}
                 </Button>
-                {(choosingClaude || claude) && (
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    disabled={busy}
-                    onClick={() => {
-                      setChoosingClaude(false);
-                      setClaudeDraft(null);
-                      setClaudeVisit((visit) => visit + 1);
-                    }}
-                  >
-                    {tx("Cancel")}
-                  </Button>
-                )}
-                {config.provider === "anthropic" && config.hasKey && (
-                  <Button
-                    size="sm"
-                    variant="destructive-outline"
-                    disabled={busy}
-                    onClick={() =>
-                      void save({
-                        provider: "anthropic",
-                        apiKey: "",
-                        expectedVersion: config.version,
-                      })
-                    }
-                  >
-                    {tx("Remove Anthropic key")}
-                  </Button>
-                )}
-              </div>
-            </div>
-          </SettingsRow>
-        )}
-        {providerShown === "codex-plan" && plan.supported ? (
+              </>
+            }
+          />
+          {consented ? null : consentRow}
+          {permissionsMissing ? permissionsRow : null}
           <SettingsRow
-            id="live-agent-plan"
-            title={tx("ChatGPT plan")}
+            id="live-agent-model-summary"
+            title={tx("Model and speed")}
             literal
-            description={pc(
-              tx("Checked with the Codex app on this Mac. No screen is sent by a check."),
-            )}
-          >
-            <PlanStatusPanel
-              className="mb-3"
-              check={plan.check}
-              disabled={busy}
-              onRecheck={() => void plan.recheck()}
-              platform={platform}
-            />
-            {plan.check.kind === "read" && bridge.planChoose && planChoosable(plan.check) ? (
-              <PlanChoicePanel
-                className="mb-3"
-                status={plan.check.status}
-                model={plan.check.status.model}
-                tier={plan.check.status.tier}
-                savedModel={plan.check.status.model}
+            description={modelNow}
+            control={
+              <Button
+                size="sm"
+                variant="outline"
                 disabled={busy}
-                onModel={(model) => void choosePlan({ model })}
-                onTier={(tier) => void choosePlan({ tier })}
+                aria-label={tx("Change the planning model")}
+                onClick={() => goToStep(modelStep)}
+              >
+                {tx("Change")}
+              </Button>
+            }
+          />
+          <SettingsRow
+            id="live-agent-speak"
+            title={tx("Speak replies")}
+            literal
+            description={
+              <WithLocalSpeech helper={helperRunsLocalSpeech(permissions, config)}>
+                {(local) => {
+                  // A local model that is not downloaded yet leaves Apple speech hearing.
+                  const now = voiceNow(local !== null && !localSpeechMissing(config, local));
+                  return (
+                    <span className="grid gap-1">
+                      {now.quietLive ? null : (
+                        <span>
+                          {now.liveSpeaks
+                            ? tx(
+                                "Off by default. GPT-Live reads short replies aloud. Listening pauses while it speaks.",
+                              )
+                            : onWindows
+                              ? tx(
+                                  "Off by default. Reads short replies aloud with the Windows voice. Listening pauses while it speaks.",
+                                )
+                              : tx(
+                                  "Off by default. Reads short replies aloud with your Mac voice. Listening pauses while it speaks.",
+                                )}
+                        </span>
+                      )}
+                      <span data-hears>
+                        {`${tx("Hears you: {engine}.", { engine: now.hears.value })} ${now.hears.why}`}
+                      </span>
+                      {voiceBlocked ? (
+                        <span className="flex flex-wrap items-center gap-2">
+                          <span className="text-warning-foreground">
+                            {tx("Voice still needs access. Allow it under Permissions, or type.")}
+                          </span>
+                          <Button
+                            size="xs"
+                            variant="outline"
+                            onClick={() => goToStep("permissions")}
+                          >
+                            {tx("Allow voice access")}
+                          </Button>
+                        </span>
+                      ) : null}
+                      {now.quietLive ? (
+                        <span data-live-quiet>
+                          {tx(
+                            "While this is off, no paid GPT-Live session opens. Turn it on and GPT-Live hears you and speaks for {price} a minute on your OpenAI API key.",
+                            { price: usd.format(LIVE_AGENT_LIVE_USD_PER_MINUTE) },
+                          )}
+                        </span>
+                      ) : null}
+                    </span>
+                  );
+                }}
+              </WithLocalSpeech>
+            }
+            control={
+              <Switch
+                checked={config.speak}
+                disabled={busy}
+                aria-label={tx("Speak replies")}
+                onCheckedChange={(speak) => void save({ speak })}
+              />
+            }
+          />
+          <SettingsRow
+            id="live-agent-shortcut"
+            title={tx("Shortcut")}
+            literal
+            description={
+              config.shortcutTaken ? (
+                <>
+                  <span className="block font-medium text-foreground">
+                    {platformShortcut(config.shortcut, platform)}
+                  </span>
+                  <span role="alert" className="text-error-foreground">
+                    {errorText("shortcut_taken")}
+                  </span>
+                </>
+              ) : shortcutClashesWithAltGr(config, platform) ? (
+                <span role="alert" data-altgr-clash="" className="text-warning-foreground">
+                  {tx(
+                    "{shortcut} types a character with AltGr on this keyboard layout. Choose Change to pick another.",
+                    { shortcut: platformShortcut(config.shortcut, platform) },
+                  )}
+                </span>
+              ) : (
+                tx("{shortcut} starts {name} from any app.", {
+                  shortcut: platformShortcut(config.shortcut, platform),
+                  name: LIVE_AGENT_NAME,
+                })
+              )
+            }
+            control={
+              <ShortcutRecorder
+                size="sm"
+                disabled={busy}
+                label={tx("Change {topic}", { topic: tx("Shortcut") })}
+                onRecord={(shortcut) => {
+                  if (shortcut !== config.shortcut) void save({ shortcut });
+                }}
+              />
+            }
+          />
+        </>
+      ) : (
+        <SettingsRow
+          id="live-agent-setup"
+          title={tx("Set up {name}", { name: LIVE_AGENT_NAME })}
+          literal
+          description={tx("Connect a model, allow access and try your voice, one step at a time.")}
+          control={
+            <Button
+              size="sm"
+              disabled={busy || checkingVoice}
+              onClick={() => showHandsWelcome(undefined, { resume: true })}
+            >
+              {tx("Set up")}
+            </Button>
+          }
+        />
+      )}
+      {/* Never opened by the page itself: a search or a Change button opens it for one row. */}
+      <details id="live-agent-advanced">
+        <summary className="cursor-pointer px-3 py-3 text-sm font-medium focus-visible:outline-2 focus-visible:outline-ring sm:px-4">
+          {tx("Advanced")}
+        </summary>
+        {config.enabled && (bridge.shareableApps || consented || !permissionsMissing) ? (
+          <AdvancedGroup title={tx("Sharing and access")}>
+            {bridge.shareableApps ? (
+              <SettingsRow
+                id="live-agent-share"
+                title={tx("What {name} sees", { name: LIVE_AGENT_NAME })}
+                literal
+                description={tx(
+                  "The whole screen, or only the windows of one app you choose. A new choice asks you to agree again before the next start.",
+                )}
+                control={
+                  <SharePicker
+                    bridge={bridge}
+                    share={config.share}
+                    busy={busy || draftingClaude}
+                    // The same save as setup: the server ends the old agreement for a new choice.
+                    choose={(share) => void save({ share, expectedVersion: config.version })}
+                    platform={platform}
+                  />
+                }
               />
             ) : null}
-          </SettingsRow>
+            {consented ? consentRow : null}
+            {permissionsMissing ? null : permissionsRow}
+          </AdvancedGroup>
         ) : null}
-        {providerShown === "openai" ? (
-          <SettingsRow
-            id="live-agent-model"
-            title={tx("Model")}
-            literal
-            description={tx(
-              "Choose a model your OpenAI API account can use. Prices are per million tokens read and written.",
-            )}
-          >
-            <div className="grid gap-2 pb-3" role="group" aria-label={tx("Model")}>
-              {config.enabled && bridge.visionModels ? (
-                <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+        <AdvancedGroup title={tx("Model")}>
+          <ChoiceRow
+            id="live-agent-provider"
+            title={tx("Where the model runs")}
+            description={tx("The model sees your screen and picks each step.")}
+            value={providerShown}
+            options={providerOptions(config.provider, plan.supported).map((option) => ({
+              ...option,
+              label: tx(option.label),
+              hint: pc(tx(option.hint)),
+            }))}
+            disabled={busy}
+            onChange={(provider) => {
+              setCustomModel(false);
+              setClaudeDraft(null);
+              setChoosingClaude(provider === "anthropic");
+              if (provider !== "anthropic" && provider !== config.provider) void save({ provider });
+            }}
+          />
+
+          {providerShown === "anthropic" && (
+            <SettingsRow
+              id="live-agent-claude"
+              title={tx("Claude model")}
+              literal
+              description={tx(
+                "Choose a model that can read images. Your current model stays in use until you save.",
+              )}
+            >
+              <div className="grid min-w-0 gap-3 pb-3">
+                <ClaudePlanner
+                  key={String(config.version) + "/" + claudeVisit}
+                  config={config}
+                  bridge={bridge}
+                  busy={busy}
+                  selected={claude?.model}
+                  onSelect={setClaudeDraft}
+                />
+                <div className="flex flex-wrap items-center gap-2">
                   <Button
-                    variant="outline"
                     size="sm"
-                    disabled={busy}
-                    onClick={config.hasKey ? checkModels : () => goToStep("key")}
+                    disabled={busy || !claude}
+                    onClick={() => {
+                      if (claude) void save(claude);
+                    }}
                   >
-                    {!config.hasKey
-                      ? tx("Add key to check availability")
-                      : discovery === "checking"
-                        ? tx("Checking…")
-                        : tx("Check availability")}
+                    {tx("Save Claude model")}
                   </Button>
-                  {listed ? (
+                  {(choosingClaude || claude) && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={busy}
+                      onClick={() => {
+                        setChoosingClaude(false);
+                        setClaudeDraft(null);
+                        setClaudeVisit((visit) => visit + 1);
+                      }}
+                    >
+                      {tx("Cancel")}
+                    </Button>
+                  )}
+                  {config.provider === "anthropic" && config.hasKey && (
+                    <Button
+                      size="sm"
+                      variant="destructive-outline"
+                      disabled={busy}
+                      onClick={() =>
+                        void save({
+                          provider: "anthropic",
+                          apiKey: "",
+                          expectedVersion: config.version,
+                        })
+                      }
+                    >
+                      {tx("Remove Anthropic key")}
+                    </Button>
+                  )}
+                </div>
+              </div>
+            </SettingsRow>
+          )}
+          {providerShown === "codex-plan" && plan.supported ? (
+            <SettingsRow
+              id="live-agent-plan"
+              title={tx("ChatGPT plan")}
+              literal
+              description={pc(
+                tx("Checked with the Codex app on this Mac. No screen is sent by a check."),
+              )}
+            >
+              <PlanStatusPanel
+                className="mb-3"
+                check={plan.check}
+                disabled={busy}
+                onRecheck={() => void plan.recheck()}
+                platform={platform}
+              />
+              {plan.check.kind === "read" && bridge.planChoose && planChoosable(plan.check) ? (
+                <PlanChoicePanel
+                  className="mb-3"
+                  status={plan.check.status}
+                  model={plan.check.status.model}
+                  tier={plan.check.status.tier}
+                  savedModel={plan.check.status.model}
+                  modelNote={tx(
+                    "When OpenAI limits the chosen model for a moment, {name} uses another tested model of your plan until it is free again.",
+                    { name: LIVE_AGENT_NAME },
+                  )}
+                  disabled={busy}
+                  onModel={(model) => void choosePlan({ model })}
+                  onTier={(tier) => void choosePlan({ tier })}
+                />
+              ) : null}
+            </SettingsRow>
+          ) : null}
+          {providerShown === "openai" ? (
+            <SettingsRow
+              id="live-agent-model"
+              title={tx("Model")}
+              literal
+              description={tx(
+                "Choose a model your OpenAI API account can use. Prices are per million tokens read and written.",
+              )}
+            >
+              <div className="grid gap-2 pb-3" role="group" aria-label={tx("Model")}>
+                {config.enabled && bridge.visionModels ? (
+                  <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                     <Button
                       variant="outline"
                       size="sm"
                       disabled={busy}
-                      onClick={() => setListed(null)}
+                      onClick={config.hasKey ? checkModels : () => goToStep("key")}
                     >
-                      {tx("Show all presets")}
+                      {!config.hasKey
+                        ? tx("Add key to check availability")
+                        : discovery === "checking"
+                          ? tx("Checking…")
+                          : tx("Check availability")}
                     </Button>
-                  ) : null}
-                  <span role="status">{modelListStatus()}</span>
-                </div>
-              ) : null}
-              {listed && preset && !listed.includes(preset.value) ? (
-                <p className="text-xs text-muted-foreground">
-                  {tx("Your saved model, {model}, wasn’t listed. Your selection hasn’t changed.", {
-                    model: preset.label,
-                  })}
-                </p>
-              ) : null}
-              {VISION_MODELS.filter((model) => !listed || listed.includes(model.value)).map(
-                (model) => {
+                    {listed ? (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={busy}
+                        onClick={() => setListed(null)}
+                      >
+                        {tx("Show all presets")}
+                      </Button>
+                    ) : null}
+                    <span role="status">{modelListStatus()}</span>
+                  </div>
+                ) : null}
+                {listed && preset && !listed.includes(preset.value) ? (
+                  <p className="text-xs text-muted-foreground">
+                    {tx(
+                      "Your saved model, {model}, wasn’t listed. Your selection hasn’t changed.",
+                      {
+                        model: preset.label,
+                      },
+                    )}
+                  </p>
+                ) : null}
+                {VISION_MODELS.filter((model) =>
+                  listed
+                    ? listed.includes(model.value)
+                    : // A retired model is not offered; a saved one stays in sight.
+                      !model.retired || model.value === config.model,
+                ).map((model) => {
                   const selected = !manual && model === preset;
                   return (
                     <Button
@@ -1174,457 +1458,310 @@ function LiveAgentControls({
                       </span>
                     </Button>
                   );
-                },
-              )}
-              {!manual ? (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="justify-self-start"
-                  disabled={busy}
-                  onClick={() => setCustomModel(true)}
-                >
-                  {tx("Custom model or prices")}
-                </Button>
-              ) : null}
-            </div>
-          </SettingsRow>
-        ) : null}
-        {/* The plan's own model list above is how a plan model is chosen. */}
-        {manual && !(config.provider === "codex-plan" && plan.supported) ? (
-          <TextRow
-            id="live-agent-custom-model"
-            title={tx("Custom model")}
-            description={tx("Use the exact ID of a model that accepts images.")}
-            key={config.model}
-            saved={config.model}
-            placeholder={tx("Model name")}
-            disabled={busy}
-            valid={(value) => parseConfigPatch({ model: value }) !== null}
-            onSave={(model) => save({ model })}
-          />
-        ) : null}
-
-        {providerShown === "openai-compatible" ? (
-          <TextRow
-            id="live-agent-endpoint"
-            title={tx("Server address")}
-            description={pc(tx("Use https, or http only for a server on this Mac."))}
-            key={config.baseUrl}
-            saved={config.baseUrl}
-            placeholder="https://api.example.com/v1"
-            disabled={busy}
-            valid={(value) => value === "" || isAllowedBaseUrl(value)}
-            onSave={(baseUrl) => save({ baseUrl })}
-          />
-        ) : null}
-
-        {providerShown === "codex-plan" || providerShown === "anthropic" ? null : (
-          <KeyRow
-            id="live-agent-key"
-            title={tx("API key")}
-            description={pc(
-              tx(
-                "Kept in this Mac's secret store and sent only to the model's company. It is never shown again.",
-              ),
-            )}
-            hasKey={config.hasKey}
-            disabled={busy}
-            onSave={(apiKey) =>
-              config.provider === "openai" ? saveSpeechChoice({ apiKey }) : save({ apiKey })
-            }
-          />
-        )}
-
-        {config.provider === "codex-plan" || !manual ? null : (
-          <PricesRow
-            key={
-              config.prices === null
-                ? "none"
-                : `${config.prices.inputPerM}/${config.prices.outputPerM}`
-            }
-            saved={config.prices}
-            disabled={busy}
-            onSave={(prices) => save({ prices })}
-          />
-        )}
-
-        <ChoiceRow
-          id="live-agent-decider"
-          title={tx("Action risk check")}
-          titleInfo={
-            <InfoTip label={tx("About {topic}", { topic: tx("Action risk check") })}>
-              {tx(SAFETY_CHECK_ROLE)}
-            </InfoTip>
-          }
-          description={`${tx(SAFETY_CHECK_ROLE)} ${tx(DECIDER_MEASURED)}`}
-          value={config.decider}
-          options={deciderOrder(config).map((value) => ({
-            value,
-            label: deciderTitle(value, tx),
-            hint: [
-              deciderNote(
-                value,
-                {
-                  provider: config.provider,
-                  model: plannerName,
-                  needsOwnKey: decisionsNeedsOwnKey(config),
-                },
-                tx,
-              ),
-              deciderSends(value, tx),
-            ]
-              .filter(Boolean)
-              .join(" "),
-          }))}
-          disabled={busy}
-          onChange={(decider) => void save({ decider })}
-        />
-
-        {suggestsJev(config, jev) ? (
-          <SettingsRow
-            id="live-agent-jev-suggested"
-            title={tx("Suggested action risk check")}
-            description={tx(JEV_SUGGESTED)}
-            control={
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={busy}
-                onClick={() => void save({ decider: "jev" })}
-              >
-                {tx("Use Jev")}
-              </Button>
-            }
-          />
-        ) : null}
-
-        {/* Shown whenever the slot holds a key, in every mode: a saved key is used first, so it
-          must stay visible and removable even when the planner's own OpenAI key could serve. */}
-        {(config.decider === "openai-decisions" && config.provider !== "openai") ||
-        config.hasDecisionsKey === true ? (
-          <KeyRow
-            id="live-agent-decisions-key"
-            title={tx("OpenAI key for checks")}
-            description={`${
-              blockingReason === "no_decision_key" && config.decider === "openai-decisions"
-                ? `${tx(MISSING_DECISIONS_KEY)} `
-                : ""
-            }${
-              usesSpeechKey(speech) && speechKeyFrom(config) === "decisions"
-                ? pc(
-                    tx(
-                      "OpenAI Decisions needs an OpenAI API key. Kept in this Mac's secret store and sent only to OpenAI, for checks and for OpenAI speech. It is never shown again.",
-                    ),
-                  )
-                : pc(
-                    tx(
-                      "OpenAI Decisions needs an OpenAI API key. Kept in this Mac's secret store and sent only to OpenAI for checks. It is never shown again.",
-                    ),
-                  )
-            } ${decisionsKeySource(
-              config,
-              tx,
-              usesSpeechKey(speech) && speechKeyFrom(config) === "decisions",
-            )}`}
-            hasKey={config.hasDecisionsKey === true}
-            disabled={busy}
-            onSave={(decisionsApiKey) => save({ decisionsApiKey })}
-          />
-        ) : null}
-
-        {/* An OpenAI key saved while the model was OpenAI stays on this Mac after the model
-          moved, and it can pay for OpenAI speech (M3-06): it stays visible and removable. */}
-        {config.hasEarlierOpenAIKey === true ? (
-          <KeyRow
-            id="live-agent-earlier-openai-key"
-            title={tx("OpenAI API key from an earlier model")}
-            description={
-              usesSpeechKey(speech) && speechKeyFrom(config) === "model"
-                ? pc(
-                    tx(
-                      "Saved while the model was OpenAI and kept in this Mac's secret store. OpenAI speech uses it now, and it is sent only to OpenAI. Removing it asks you to agree again before speech uses another key.",
-                    ),
-                  )
-                : pc(
-                    tx(
-                      "Saved while the model was OpenAI and kept in this Mac's secret store. It is not used now, but OpenAI speech would use it if no other OpenAI key is saved. Remove it if you no longer need it.",
-                    ),
-                  )
-            }
-            hasKey
-            removeOnly
-            disabled={busy}
-            // Only the key this window saw: another window may have made the slot active since.
-            onSave={(apiKey) => save({ apiKey, expectedVersion: config.version })}
-          />
-        ) : null}
-
-        <TextRow
-          id="live-agent-cap"
-          title={tx("Spend cap per session")}
-          description={
-            (status === null
-              ? tx("In US dollars, from {min} to {max}. A session stops when it is reached.", {
-                  min: usd.format(LIVE_AGENT_CAP_USD.min),
-                  max: usd.format(LIVE_AGENT_CAP_USD.max),
-                })
-              : tx("{spent} of {cap} spent. A session stops when it reaches the cap.", {
-                  spent: usd.format(status.spentUsd),
-                  cap: usd.format(status.capUsd),
-                })) +
-            (speech === "openai-realtime"
-              ? " " + tx("OpenAI transcription is billed separately.")
-              : speech === "openai-live"
-                ? " " + tx("GPT-Live voice time counts toward it.")
-                : "")
-          }
-          key={String(config.capUsd)}
-          saved={String(config.capUsd)}
-          inputMode="decimal"
-          disabled={busy}
-          valid={(value) => parseConfigPatch({ capUsd: Number(value) }) !== null && value !== ""}
-          onSave={(value) => save({ capUsd: Number(value) })}
-        />
-      </details>
-      <details open={config.enabled || undefined}>
-        <summary className="cursor-pointer px-4 py-3 text-sm font-medium">{tx("Shortcut")}</summary>
-        <TextRow
-          id="live-agent-shortcut"
-          fieldRef={shortcutField}
-          title={tx("Shortcut")}
-          description={
-            config.shortcutTaken ? (
-              <span role="alert" className="text-error-foreground">
-                {errorText("shortcut_taken")}
-              </span>
-            ) : shortcutClashesWithAltGr(config, platform) ? (
-              <span role="alert" data-altgr-clash="" className="text-warning-foreground">
-                {tx(
-                  "{shortcut} types a character with AltGr on this keyboard layout. Choose Change to pick another.",
-                  { shortcut: platformShortcut(config.shortcut, platform) },
-                )}
-              </span>
-            ) : onWindows ? (
-              tx("Starts {name} from any app. The default is Control+Alt+H.", {
-                name: LIVE_AGENT_NAME,
-              })
-            ) : (
-              tx("Starts {name} from any app. The default is Control+Option+H.", {
-                name: LIVE_AGENT_NAME,
-              })
-            )
-          }
-          key={config.shortcut}
-          saved={config.shortcut}
-          mono
-          disabled={busy}
-          valid={(value) => parseConfigPatch({ shortcut: value }) !== null}
-          onSave={(shortcut) => save({ shortcut })}
-        />
-        <Button
-          variant="link"
-          size="sm"
-          className="mx-4 mb-2"
-          disabled={busy}
-          onClick={() => {
-            shortcutField.current?.focus();
-            shortcutField.current?.select();
-          }}
-        >
-          {tx("Change")}
-        </Button>
-      </details>
-      <details>
-        <summary className="cursor-pointer px-4 py-3 text-sm font-medium">
-          {tx("More options")}
-        </summary>
-        <SettingsRow
-          id="live-agent-heard"
-          title={tx("Show what {name} heard", { name: LIVE_AGENT_NAME })}
-          description={pc(
-            tx(
-              "On by default. When off, the bar, the bubble and the practice check show only {name}'s replies, not your words. It changes only what shows on this Mac, for every speech choice.",
-              { name: LIVE_AGENT_NAME },
-            ),
-          )}
-          control={
-            <Switch
-              checked={showsHeard(config)}
+                })}
+                {!manual ? (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="justify-self-start"
+                    disabled={busy}
+                    onClick={() => setCustomModel(true)}
+                  >
+                    {tx("Custom model or prices")}
+                  </Button>
+                ) : null}
+              </div>
+            </SettingsRow>
+          ) : null}
+          {/* The plan's own model list above is how a plan model is chosen. */}
+          {manual && !(config.provider === "codex-plan" && plan.supported) ? (
+            <TextRow
+              id="live-agent-custom-model"
+              title={tx("Custom model")}
+              description={tx("Use the exact ID of a model that accepts images.")}
+              key={config.model}
+              saved={config.model}
+              placeholder={tx("Model name")}
               disabled={busy}
-              aria-label={tx("Show what {name} heard", { name: LIVE_AGENT_NAME })}
-              onCheckedChange={(showHeard) => void save({ showHeard })}
+              valid={(value) => parseConfigPatch({ model: value }) !== null}
+              onSave={(model) => save({ model })}
             />
-          }
-        />
-        {/* Windows has one flag for recordings and the model's frames, so it is not offered there
-            (design 8): turning it on would put the overlays into what the model sees. */}
-        {onWindows ? null : (
-          <SettingsRow
-            id="live-agent-recordings"
-            title={tx("Show {name} in screen recordings", { name: LIVE_AGENT_NAME })}
-            description={tx(
-              "Off by default. When on, the pill, labels and your request text are visible to screen recordings and screen sharing.",
-            )}
-            control={
-              <Switch
-                checked={showsInRecordings(config)}
-                disabled={busy}
-                aria-label={tx("Show {name} in screen recordings", { name: LIVE_AGENT_NAME })}
-                onCheckedChange={(showInRecordings) => void save({ showInRecordings })}
-              />
-            }
-          />
-        )}
-        <LiveAgentTextWindowRows config={config} busy={busy} save={save} />
-      </details>
-      {config.enabled ? (
-        <>
-          {onWindows ? (
-            <WindowsPermissionsRow
-              report={permissions}
-              busy={busy || checkingVoice}
-              canAct={bridge.permissionAction !== undefined}
-              onCheck={() => void refreshPermissions()}
-              onMicrophone={(action) => void runPermissionAction("microphone", action)}
+          ) : null}
+
+          {providerShown === "openai-compatible" ? (
+            <TextRow
+              id="live-agent-endpoint"
+              title={tx("Server address")}
+              description={pc(tx("Use https, or http only for a server on this Mac."))}
+              key={config.baseUrl}
+              saved={config.baseUrl}
+              placeholder="https://api.example.com/v1"
+              disabled={busy}
+              valid={(value) => value === "" || isAllowedBaseUrl(value)}
+              onSave={(baseUrl) => save({ baseUrl })}
             />
-          ) : (
-            <PermissionsRow
-              report={permissions}
-              busy={busy || checkingVoice}
-              canAct={bridge.permissionAction !== undefined}
-              onCheck={() => void refreshPermissions()}
-              onAction={(name, action) => void runPermissionAction(name, action)}
+          ) : null}
+
+          {providerShown === "codex-plan" || providerShown === "anthropic" ? null : (
+            <KeyRow
+              id="live-agent-key"
+              title={tx("API key")}
+              description={pc(
+                tx(
+                  "Kept in this Mac's secret store and sent only to the model's company. It is never shown again.",
+                ),
+              )}
+              hasKey={config.hasKey}
+              disabled={busy}
+              onSave={(apiKey) =>
+                config.provider === "openai" ? saveSpeechChoice({ apiKey }) : save({ apiKey })
+              }
             />
           )}
 
-          {bridge.shareableApps ? (
+          {config.provider === "codex-plan" || !manual ? null : (
+            <PricesRow
+              key={
+                config.prices === null
+                  ? "none"
+                  : `${config.prices.inputPerM}/${config.prices.outputPerM}`
+              }
+              saved={config.prices}
+              disabled={busy}
+              onSave={(prices) => save({ prices })}
+            />
+          )}
+        </AdvancedGroup>
+        <AdvancedGroup title={tx("Voice")}>
+          <WithLocalSpeech helper={helperRunsLocalSpeech(permissions, config)}>
+            {(local) => (
+              <SpeechBackendChoice
+                config={config}
+                busy={busy}
+                cloud={cloud}
+                live={offerLive}
+                plan={offerPlanVoice}
+                planCheck={planVoiceCheck}
+                save={saveSpeechChoice}
+                extra={local ? [localSpeechOption(local, config, tx)] : []}
+                // A PC renders its own row: the local model is its on-device default.
+                {...(onWindows ? { platform } : {})}
+              />
+            )}
+          </WithLocalSpeech>
+          {bridge.permissionAction ? (
+            <VoiceIntroduction
+              busy={busy || checkingVoice}
+              enabled={config.enabled}
+              shortcut={config.shortcut}
+              practice={practice}
+              report={permissions}
+              speechBackup={
+                speech === "openai-realtime" &&
+                permissions?.speechBackup === true &&
+                hasSpeechKey(config)
+              }
+              onTry={() => void tryVoice()}
+              onPermission={(name, action) => void runPermissionAction(name, action)}
+              {...(onWindows ? { platform } : {})}
+            />
+          ) : null}
+        </AdvancedGroup>
+        <AdvancedGroup title={tx("Safety and spending")}>
+          <ChoiceRow
+            id="live-agent-decider"
+            title={tx("Action risk check")}
+            titleInfo={
+              <InfoTip label={tx("About {topic}", { topic: tx("Action risk check") })}>
+                {tx(SAFETY_CHECK_ROLE)}
+              </InfoTip>
+            }
+            description={`${tx(SAFETY_CHECK_ROLE)} ${tx(DECIDER_MEASURED)}`}
+            value={config.decider}
+            options={deciderOrder(config).map((value) => ({
+              value,
+              label: deciderTitle(value, tx),
+              hint: [
+                deciderNote(
+                  value,
+                  {
+                    provider: config.provider,
+                    model: plannerName,
+                    needsOwnKey: decisionsNeedsOwnKey(config),
+                  },
+                  tx,
+                ),
+                deciderSends(value, tx),
+              ]
+                .filter(Boolean)
+                .join(" "),
+            }))}
+            disabled={busy}
+            onChange={(decider) => void save({ decider })}
+          />
+
+          {suggestsJev(config, jev) ? (
             <SettingsRow
-              id="live-agent-share"
-              title={tx("What {name} sees", { name: LIVE_AGENT_NAME })}
-              literal
-              description={tx(
-                "The whole screen, or only the windows of one app you choose. A new choice asks you to agree again before the next start.",
-              )}
+              id="live-agent-jev-suggested"
+              title={tx("Suggested action risk check")}
+              description={tx(JEV_SUGGESTED)}
               control={
-                <SharePicker
-                  bridge={bridge}
-                  share={config.share}
-                  busy={busy || choosingClaude || !!claude}
-                  // The same save as setup: the server ends the old agreement for a new choice.
-                  choose={(share) => void save({ share, expectedVersion: config.version })}
-                  platform={platform}
-                />
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={busy}
+                  onClick={() => void save({ decider: "jev" })}
+                >
+                  {tx("Use Jev")}
+                </Button>
               }
             />
           ) : null}
 
-          <ConsentRow
-            share={config.share}
-            recipients={recipients}
-            consented={consented}
-            changed={config.consent !== null && !consented}
-            outdated={
-              config.consent !== null &&
-              config.consent.version !== LIVE_AGENT_CONSENT_VERSION &&
-              recipients.length > 0 &&
-              consentCovers(
-                {
-                  ...config,
-                  consent: {
-                    ...config.consent,
-                    version: LIVE_AGENT_CONSENT_VERSION,
-                    share: config.consent.share ?? config.share,
-                  },
-                },
-                recipients,
-                audio,
-                platform,
-              )
-            }
-            checks={config.decider !== "off"}
-            modelChanged={modelChanged && !consented}
-            speechChanged={speechChanged && !consented}
-            speech={speech}
-            audio={audio}
-            speechKeyNote={speechKeySource(config, tx, platform)}
-            statusRead={status !== null}
-            disabled={busy || choosingClaude || !!claude}
-            onRetry={() => void refreshStatus()}
-            {...(onWindows ? { platform } : {})}
-            onAgree={(audio) => {
-              setSpeechChanged(false);
-              // The agreement names what this page shows as shared; a save in between refuses it.
-              void save({
-                expectedVersion: config.version,
-                consent: {
-                  recipients: [...recipients],
-                  version: LIVE_AGENT_CONSENT_VERSION,
-                  share: config.share,
-                  ...(audio.length > 0 ? { audio: [...audio] } : {}),
-                },
-              });
-            }}
-          />
+          {/* Shown whenever the slot holds a key, in every mode: a saved key is used first, so it
+            must stay visible and removable even when the planner's own OpenAI key could serve. */}
+          {(config.decider === "openai-decisions" && config.provider !== "openai") ||
+          config.hasDecisionsKey === true ? (
+            <KeyRow
+              id="live-agent-decisions-key"
+              title={tx("OpenAI key for checks")}
+              description={`${
+                blockingReason === "no_decision_key" && config.decider === "openai-decisions"
+                  ? `${tx(MISSING_DECISIONS_KEY)} `
+                  : ""
+              }${
+                usesSpeechKey(speech) && speechKeyFrom(config) === "decisions"
+                  ? pc(
+                      tx(
+                        "OpenAI Decisions needs an OpenAI API key. Kept in this Mac's secret store and sent only to OpenAI, for checks and for OpenAI speech. It is never shown again.",
+                      ),
+                    )
+                  : pc(
+                      tx(
+                        "OpenAI Decisions needs an OpenAI API key. Kept in this Mac's secret store and sent only to OpenAI for checks. It is never shown again.",
+                      ),
+                    )
+              } ${decisionsKeySource(
+                config,
+                tx,
+                usesSpeechKey(speech) && speechKeyFrom(config) === "decisions",
+              )}`}
+              hasKey={config.hasDecisionsKey === true}
+              disabled={busy}
+              onSave={(decisionsApiKey) => save({ decisionsApiKey })}
+            />
+          ) : null}
 
-          <SettingsRow
-            id="live-agent-start"
-            title={tx("Start {name}", { name: LIVE_AGENT_NAME })}
-            literal
+          {/* An OpenAI key saved while the model was OpenAI stays on this Mac after the model
+            moved, and it can pay for OpenAI speech (M3-06): it stays visible and removable. */}
+          {config.hasEarlierOpenAIKey === true ? (
+            <KeyRow
+              id="live-agent-earlier-openai-key"
+              title={tx("OpenAI API key from an earlier model")}
+              description={
+                usesSpeechKey(speech) && speechKeyFrom(config) === "model"
+                  ? pc(
+                      tx(
+                        "Saved while the model was OpenAI and kept in this Mac's secret store. OpenAI speech uses it now, and it is sent only to OpenAI. Removing it asks you to agree again before speech uses another key.",
+                      ),
+                    )
+                  : pc(
+                      tx(
+                        "Saved while the model was OpenAI and kept in this Mac's secret store. It is not used now, but OpenAI speech would use it if no other OpenAI key is saved. Remove it if you no longer need it.",
+                      ),
+                    )
+              }
+              hasKey
+              removeOnly
+              disabled={busy}
+              // Only the key this window saw: another window may have made the slot active since.
+              onSave={(apiKey) => save({ apiKey, expectedVersion: config.version })}
+            />
+          ) : null}
+
+          <TextRow
+            id="live-agent-cap"
+            title={tx("Spend cap per session")}
             description={
-              <span className="grid gap-1">
-                {checkingVoice ? (
-                  <span>{tx("Click Stop to finish voice practice before starting.")}</span>
-                ) : null}
-                {blockingReason !== undefined ? (
-                  <span>
-                    {statusReasonText(
-                      blockingReason,
-                      status?.decider ?? config.decider,
-                      tx,
-                      config.provider,
-                      platform,
-                    )}
-                  </span>
-                ) : null}
-                {error !== null ? <span className="text-error-foreground">{error}</span> : null}
-                {notice !== null ? <span role="status">{notice}</span> : null}
-                {!checkingVoice &&
-                error === null &&
-                notice === null &&
-                blockingReason === undefined ? (
-                  <span className="inline-flex items-center gap-1">
-                    {tx("Esc twice or Stop ends a session at once.")}
-                    <InfoTip label={tx("About {topic}", { topic: tx("Stop") })}>
-                      {tx(
-                        "Click Stop on the floating bar. Esc twice works in any app. Moving the pointer only pauses.",
-                      )}
-                    </InfoTip>
-                  </span>
-                ) : null}
-              </span>
+              (status === null
+                ? tx("In US dollars, from {min} to {max}. A session stops when it is reached.", {
+                    min: usd.format(LIVE_AGENT_CAP_USD.min),
+                    max: usd.format(LIVE_AGENT_CAP_USD.max),
+                  })
+                : tx("{spent} of {cap} spent. A session stops when it reaches the cap.", {
+                    spent: usd.format(status.spentUsd),
+                    cap: usd.format(status.capUsd),
+                  })) +
+              (speech === "openai-realtime"
+                ? " " + tx("OpenAI transcription is billed separately.")
+                : speech === "openai-live"
+                  ? " " + tx("GPT-Live voice time counts toward it.")
+                  : "")
             }
+            key={String(config.capUsd)}
+            saved={String(config.capUsd)}
+            inputMode="decimal"
+            disabled={busy}
+            valid={(value) => parseConfigPatch({ capUsd: Number(value) }) !== null && value !== ""}
+            onSave={(value) => save({ capUsd: Number(value) })}
+          />
+        </AdvancedGroup>
+        <AdvancedGroup title={tx("Display")}>
+          <SettingsRow
+            id="live-agent-heard"
+            title={tx("Show what {name} heard", { name: LIVE_AGENT_NAME })}
+            description={pc(
+              tx(
+                "On by default. When off, the bar, the bubble and the practice check show only {name}'s replies, not your words. It changes only what shows on this Mac, for every speech choice.",
+                { name: LIVE_AGENT_NAME },
+              ),
+            )}
             control={
-              <Button
-                size="sm"
-                disabled={
-                  busy ||
-                  checkingVoice ||
-                  choosingClaude ||
-                  !!claude ||
-                  !config.enabled ||
-                  !consented ||
-                  blockingReason !== undefined
-                }
-                onClick={() => void start()}
-              >
-                {tx("Start")}
-              </Button>
+              <Switch
+                checked={showsHeard(config)}
+                disabled={busy}
+                aria-label={tx("Show what {name} heard", { name: LIVE_AGENT_NAME })}
+                onCheckedChange={(showHeard) => void save({ showHeard })}
+              />
             }
           />
-        </>
-      ) : null}
+          {/* Windows has one flag for recordings and the model's frames, so it is not offered there
+              (design 8): turning it on would put the overlays into what the model sees. */}
+          {onWindows ? null : (
+            <SettingsRow
+              id="live-agent-recordings"
+              title={tx("Show {name} in screen recordings", { name: LIVE_AGENT_NAME })}
+              description={tx(
+                "Off by default. When on, the pill, labels and your request text are visible to screen recordings and screen sharing.",
+              )}
+              control={
+                <Switch
+                  checked={showsInRecordings(config)}
+                  disabled={busy}
+                  aria-label={tx("Show {name} in screen recordings", { name: LIVE_AGENT_NAME })}
+                  onCheckedChange={(showInRecordings) => void save({ showInRecordings })}
+                />
+              }
+            />
+          )}
+          <LiveAgentTextWindowRows config={config} busy={busy} save={save} />
+        </AdvancedGroup>
+      </details>
     </>
+  );
+}
+
+/** One heading inside Advanced, with the same lines between rows as the page has. */
+function AdvancedGroup(props: { readonly title: string; readonly children: ReactNode }) {
+  return (
+    <div className="border-t border-border/50">
+      <h3 className="px-3 pt-4 pb-1 text-xs font-semibold text-muted-foreground sm:px-4">
+        {props.title}
+      </h3>
+      <div className="[&>*+[data-slot=settings-row]]:border-t [&>[data-slot=settings-row]]:rounded-none [&>[data-slot=settings-row]]:border-border/50">
+        {props.children}
+      </div>
+    </div>
   );
 }
 
@@ -1677,7 +1814,7 @@ function VoiceIntroduction(props: {
       : [];
   const sample = tx("Open Persi releases on GitHub in a new tab.");
   return (
-    <div className="rounded-t-xl bg-linear-to-b from-primary/5 to-transparent px-4 py-5 text-center">
+    <div className="border-t border-border/50 px-4 py-5 text-center">
       {opened ? (
         <VoiceIllustration />
       ) : (
@@ -1770,7 +1907,7 @@ function VoiceIntroduction(props: {
       <p className="mx-auto mt-2 max-w-md text-compact text-muted-foreground" role="status">
         {opened
           ? tx(
-              "Click the mic on the floating bar and say the phrase. Click Stop to finish. You can change settings below while you practice.",
+              "Click the mic on the floating bar and say the phrase. Click Stop to finish. You can change settings while you practice.",
             )
           : forPlatform(
               tx(

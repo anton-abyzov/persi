@@ -3,6 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { ProviderInstanceId, ProviderDriverKind } from "@specweave-studio/contracts";
 import type { ServerProvider } from "@specweave-studio/contracts";
 import { HostProcessEnvironment } from "@specweave-studio/shared/hostProcess";
+import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Clock from "effect/Clock";
 import * as Fiber from "effect/Fiber";
@@ -956,6 +957,163 @@ describe("native session admission", () => {
     if (outcome === "admits") await result.resolves.toBeUndefined();
     else await result.rejects.toThrow(/status check timed out/);
   });
+  describe("with a caller's own status limit", () => {
+    const LIMIT = "5 seconds";
+    const TIMED_OUT = /status check timed out/;
+    /** Starts one after the other, each with the caller's limit, over a status read this slow. */
+    const starts = async (
+      input: {
+        readonly native: (now: number) => ReturnType<typeof provider>;
+        readonly answer?: (now: number) => ReturnType<typeof provider>;
+        readonly statusDelay: Duration.Input;
+        readonly routeDelay?: Duration.Input;
+        readonly config?: typeof settings;
+      },
+      waits: ReadonlyArray<Duration.Input>,
+    ) => {
+      const now = DateTime.toEpochMillis(DateTime.nowUnsafe());
+      let native = [input.native(now)];
+      let reads = 0;
+      const results = await Effect.runPromise(
+        Effect.gen(function* () {
+          yield* TestClock.setTime(now);
+          const capacity = yield* Capacity.Capacity;
+          const out: string[] = [];
+          for (const wait of waits) {
+            const fiber = yield* Effect.forkChild(
+              capacity
+                .assertNativeStart(
+                  ProviderInstanceId.make("codex"),
+                  "/workspace",
+                  undefined,
+                  null,
+                  LIMIT,
+                )
+                .pipe(
+                  Effect.match({ onSuccess: () => "admitted", onFailure: (error) => error.detail }),
+                ),
+            );
+            yield* TestClock.adjust(wait);
+            out.push(fiber.pollUnsafe() === undefined ? "waiting" : yield* Fiber.join(fiber));
+          }
+          return out;
+        }).pipe(
+          Effect.provide(Capacity.layer),
+          Effect.provide(
+            Layer.mergeAll(
+              Layer.succeed(NativeRoute.NativeRoute, {
+                verify: () => Effect.sleep(input.routeDelay ?? 0).pipe(Effect.as(true)),
+              }),
+              Layer.mock(Settings.ServerSettingsService)({
+                getSettings: Effect.succeed(input.config ?? settings),
+              }),
+              Layer.mock(Providers.ProviderRegistry)({
+                getProviders: Effect.sync(() => native),
+                refreshInstance: () =>
+                  Effect.suspend(() => {
+                    reads += 1;
+                    return Effect.sleep(input.statusDelay).pipe(
+                      Effect.map(() => (native = [(input.answer ?? provider0)(now)])),
+                    );
+                  }),
+              }),
+            ),
+          ),
+          Effect.provideService(HostProcessEnvironment, {}),
+          Effect.provideService(SwitchFetch, (async () =>
+            Response.json(rawSnapshot(now))) as unknown as typeof fetch),
+          Effect.provide(TestClock.layer()),
+        ),
+      );
+      return { results, reads };
+    };
+    const at = (ms: number) => DateTime.formatIso(DateTime.makeUnsafe(ms));
+    const provider0 = (now: number) => provider("codex", "codex", now);
+    const old = (now: number) => ({ ...provider0(now), checkedAt: at(now - 16 * 60_000) });
+    const signedOut = (now: number) => ({
+      ...provider0(now),
+      status: "error" as const,
+      auth: { status: "unauthenticated" as const },
+      message: "Codex is not signed in.",
+    });
+    const spent = (now: number) => ({
+      ...old(now),
+      usageLimits: {
+        ...provider0(now).usageLimits!,
+        nativeAllowanceObservedAt: at(now),
+        ordinaryUsageAllowed: false,
+      },
+    });
+
+    it("gives up on a hung check then, and the check goes on behind it", async () => {
+      const { results, reads } = await starts({ native: old, statusDelay: "12 seconds" }, [
+        "5 seconds",
+        "5 seconds",
+        "2 seconds",
+        "0 seconds",
+      ]);
+      expect(results.slice(0, 2)).toEqual([
+        expect.stringMatching(TIMED_OUT),
+        expect.stringMatching(TIMED_OUT),
+      ]);
+      // One read for all of them; its answer admits the start that waited and the next one.
+      expect(results.slice(2)).toEqual(["admitted", "admitted"]);
+      expect(reads).toBe(1);
+    });
+
+    it("bounds a read that never ends, and a hung route check too", async () => {
+      const hung = await starts({ native: old, statusDelay: "10 minutes" }, [
+        "5 seconds",
+        "56 seconds",
+        "5 seconds",
+      ]);
+      expect(hung.results).toEqual(Array(3).fill(expect.stringMatching(TIMED_OUT)));
+      expect(hung.reads).toBe(2);
+      const route = await starts({ native: provider0, statusDelay: 0, routeDelay: "50 seconds" }, [
+        "5 seconds",
+      ]);
+      expect(route.results).toEqual([expect.stringMatching(/route check timed out/)]);
+    });
+
+    it.each<[string, Parameters<typeof starts>[0], RegExp]>([
+      [
+        "a sign-out found within that time",
+        { native: old, answer: signedOut, statusDelay: "3 seconds" },
+        /not signed in/,
+      ],
+      ["a known sign-out", { native: signedOut, statusDelay: "20 seconds" }, /not signed in/],
+      [
+        "a known API key",
+        {
+          native: (now) => ({
+            ...provider0(now),
+            auth: { status: "authenticated" as const, type: "apiKey" },
+          }),
+          statusDelay: "20 seconds",
+        },
+        /authorization is unverified/,
+      ],
+      ["a known spent plan", { native: spent, statusDelay: "20 seconds" }, /^(?!.*timed out)/],
+    ])("still refuses outright %s", async (_name, input, detail) => {
+      const { results } = await starts(input, ["5 seconds"]);
+      expect(results).toEqual([expect.stringMatching(detail)]);
+      expect(results).not.toContain("admitted");
+      expect(results).not.toContain("waiting");
+    });
+
+    it("a sign-out found behind a start refuses the next one", async () => {
+      const { results } = await starts(
+        { native: old, answer: signedOut, statusDelay: "8 seconds" },
+        ["5 seconds", "5 seconds", "5 seconds"],
+      );
+      expect(results).toEqual([
+        expect.stringMatching(TIMED_OUT),
+        expect.stringMatching(/not signed in/),
+        expect.stringMatching(/not signed in/),
+      ]);
+    });
+  });
+
   it("never authorizes a refresh that remains stale", async () => {
     const old = [
       {

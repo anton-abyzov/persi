@@ -167,6 +167,8 @@ export type OpenPlan =
       readonly resolved: OpenResolved;
       readonly end: "ambiguous" | "not_found";
       readonly choice: Omit<OpenChoice, "at"> | null;
+      /** Nothing here has even a close name: it may be a tab, a file or a control on the screen. */
+      readonly unmatched?: true;
     }
   /**
    * Not an open this module can settle: the site grammar and the planner take it. `missing` is
@@ -329,6 +331,7 @@ function missing(
     resolved: { kind: "none" },
     end: "not_found",
     choice: null,
+    ...(match.nearest.length === 0 ? { unmatched: true as const } : {}),
   };
 }
 

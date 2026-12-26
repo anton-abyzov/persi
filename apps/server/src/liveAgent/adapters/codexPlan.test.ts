@@ -13,6 +13,9 @@ import {
   MAX_PLAN_CHECKS,
   MAX_UNUSED_WARMUPS,
   MAX_WARM_FAILURES,
+  LIMIT_READING_FRESH_MS,
+  REFUSAL_RETRY_MS,
+  STILL_SERVED_MS,
   WARMUP_TEXT,
   codexArgs,
   mcpServerNames,
@@ -587,6 +590,238 @@ describe("rate-limit buckets", () => {
   });
 });
 
+/** A complete reading of a plan at 100% that the backend still allows, with no credits. */
+const fullButAllowed = (
+  snapshot: Record<string, unknown> = {},
+  top: Record<string, unknown> = {},
+) => ({
+  ordinaryUsageAllowed: true,
+  ...top,
+  rateLimits: {
+    limitId: "codex",
+    primary: { usedPercent: 100 },
+    secondary: null,
+    credits: { hasCredits: false, unlimited: false, balance: "0" },
+    rateLimitReachedType: null,
+    spendControlReached: null,
+    ...snapshot,
+  },
+});
+
+describe("a plan at 100% that OpenAI still serves", () => {
+  it("is not reached only when a complete reading proves it", () => {
+    expect(limitOf(fullButAllowed())?.reached).toBe(false);
+    const credits = { hasCredits: false, unlimited: false, balance: null };
+    expect(limitOf(fullButAllowed({ credits }))?.reached).toBe(false);
+    expect(limitOf(fullButAllowed({ credits: { ...credits, balance: "0E-10" } }))?.reached).toBe(
+      false,
+    );
+    const { rateLimits } = fullButAllowed();
+    expect(
+      limitOf({ ordinaryUsageAllowed: true, rateLimitsByLimitId: { codex: rateLimits } })?.reached,
+    ).toBe(false);
+    for (const top of [
+      { ordinaryUsageAllowed: undefined },
+      { ordinaryUsageAllowed: null },
+      { ordinaryUsageAllowed: false },
+    ])
+      expect(limitOf(fullButAllowed({}, top))?.reached, JSON.stringify(top)).toBe(true);
+    for (const snapshot of [
+      { rateLimitReachedType: "rate_limit_reached" },
+      { rateLimitReachedType: undefined },
+      { spendControlReached: true },
+      { ordinaryUsageAllowed: false },
+      { credits: null },
+      { credits: { ...credits, hasCredits: true } },
+      { credits: { ...credits, unlimited: true } },
+      { credits: { ...credits, balance: "3" } },
+      { credits: { ...credits, balance: "" } },
+      { credits: { unlimited: false, balance: null } },
+    ])
+      expect(limitOf(fullButAllowed(snapshot))?.reached, JSON.stringify(snapshot)).toBe(true);
+  });
+
+  it("warms and runs its steps, and a sparse update at 100% does not stop them", async () => {
+    const stub = appServer({ limits: { value: fullButAllowed() } });
+    const clock = { now: 1_000_000 };
+    const client = new CodexPlanClient(stub.open, "/Users/example/plan", () => clock.now);
+    await client.openSession("hands-session-1", MODEL, SYSTEM);
+    await client.warmSettled("hands-session-1");
+    expect(client.warmReady("hands-session-1")).toBe(true);
+    const sparse = {
+      rateLimits: { limitId: "codex", primary: { usedPercent: 100 }, credits: null },
+    };
+    const reads = () => stub.methods("account/rateLimits/read").length;
+    const before = reads();
+    stub.send([{ method: "account/rateLimits/updated", params: sparse }]);
+    expect(client.lastLimit()?.reached).toBe(false);
+    const step = () => collect(client.run(call(), { session: "hands-session-1", lines: LINES }));
+    expect((await step()).at(-1)).toMatchObject({ reason: "stop" });
+    expect(reads()).toBe(before);
+    // The reading is old now: it is read again before the next screen, not trusted.
+    clock.now += LIMIT_READING_FRESH_MS + 1;
+    stub.send([{ method: "account/rateLimits/updated", params: sparse }]);
+    expect(client.lastLimit()).toBeNull();
+    expect((await step()).at(-1)).toMatchObject({ reason: "stop" });
+    expect(reads()).toBe(before + 1);
+  });
+
+  it("is read again before a later step, so credits bought since pay for nothing", async () => {
+    const limits = { value: fullButAllowed() as unknown };
+    const stub = appServer({ limits });
+    const clock = { now: 1_000_000 };
+    const client = new CodexPlanClient(stub.open, "/Users/example/plan", () => clock.now);
+    const step = () => collect(client.run(call()));
+    expect((await step()).at(-1)).toMatchObject({ reason: "stop" });
+    limits.value = fullButAllowed(
+      { credits: { hasCredits: true, unlimited: false, balance: "50" } },
+      { ordinaryUsageAllowed: false },
+    );
+    clock.now += LIMIT_READING_FRESH_MS + 1;
+    expect(await step()).toEqual([{ type: "end", reason: "error", code: "provider_rate_limited" }]);
+    // A reading that fails proves nothing either.
+    const other = { value: fullButAllowed() as unknown };
+    const failing = appServer({ limits: other });
+    const second = new CodexPlanClient(failing.open, "/Users/example/plan", () => clock.now);
+    await collect(second.run(call()));
+    other.value = READ_FAILS;
+    clock.now += LIMIT_READING_FRESH_MS + 1;
+    expect(await collect(second.run(call()))).toMatchObject([{ code: "provider_unavailable" }]);
+    expect([stub.turns.length, failing.turns.length]).toEqual([1, 1]);
+  });
+
+  it.each([
+    { name: "names a reached limit", update: { rateLimitReachedType: "rate_limit_reached" } },
+    { name: "reaches the spend control", update: { spendControlReached: true } },
+    {
+      name: "shows credits",
+      update: {
+        primary: { usedPercent: 100 },
+        credits: { hasCredits: true, unlimited: false, balance: "9" },
+      },
+    },
+  ])("an update that $name stops the plan, and a later sparse one lifts nothing", async (row) => {
+    const limits = { value: fullButAllowed() as unknown };
+    const stub = appServer({ limits });
+    const client = await opened(stub);
+    stub.send([{ method: "account/rateLimits/updated", params: { rateLimits: row.update } }]);
+    expect(client.lastLimit()?.reached).toBe(true);
+    stub.send([
+      {
+        method: "account/rateLimits/updated",
+        params: { rateLimits: { primary: { usedPercent: 100 } } },
+      },
+    ]);
+    expect(client.lastLimit()?.reached).toBe(true);
+    // The next complete reading says the same: nothing is sent.
+    limits.value = fullButAllowed(row.update);
+    const events = await collect(client.run(call()));
+    expect(events).toEqual([{ type: "end", reason: "error", code: "provider_rate_limited" }]);
+    expect(stub.turns.filter((turn) => !turn.warmup)).toHaveLength(0);
+  });
+});
+
+describe("a real usage refusal", () => {
+  const RATE_LIMITED = [{ type: "end", reason: "error", code: "provider_rate_limited" }];
+  const refusing = (value: unknown) => {
+    const state = { refuse: true, hold: false };
+    const clock = { now: 1_000_000 };
+    const stub = appServer({
+      limits: { value },
+      screen: (at) => {
+        if (state.hold) return null;
+        return state.refuse
+          ? [
+              turnDone(at.thread, at.turn, "failed", {
+                message: "limit",
+                codexErrorInfo: "usageLimitExceeded",
+              }),
+            ]
+          : answer("click 1 2\n")(at);
+      },
+    });
+    const client = new CodexPlanClient(stub.open, "/Users/example/plan", () => clock.now);
+    const step = () => collect(client.run(call()));
+    return { state, clock, stub, client, step };
+  };
+
+  it("lets one real request ask again after the short hold, and its answer counts", async () => {
+    // At 100% and still allowed, no reset time known: only the refusal holds.
+    const { state, clock, stub, client, step } = refusing(fullButAllowed());
+    expect((await step()).at(-1)).toEqual(RATE_LIMITED[0]);
+    expect(stub.turns).toHaveLength(1);
+    clock.now += REFUSAL_RETRY_MS - 1;
+    expect(await step()).toEqual(RATE_LIMITED);
+    expect(stub.turns).toHaveLength(1);
+    // Refused again: the hold starts again.
+    clock.now += 1;
+    expect((await step()).at(-1)).toEqual(RATE_LIMITED[0]);
+    expect(stub.turns).toHaveLength(2);
+    expect(await step()).toEqual(RATE_LIMITED);
+    expect(stub.turns).toHaveLength(2);
+    // One asks at a time; the others wait for its answer.
+    clock.now += REFUSAL_RETRY_MS;
+    state.refuse = false;
+    state.hold = true;
+    const asked = stub.next("turn/start");
+    const asking = step();
+    await asked;
+    expect(await step()).toEqual(RATE_LIMITED);
+    expect(client.lastLimit()?.reached).toBe(true);
+    expect(stub.turns).toHaveLength(3);
+    state.hold = false;
+    stub.send(answer("click 1 2\n")(stub.turns[2]!)!);
+    expect((await asking).at(-1)).toEqual({ type: "end", reason: "stop" });
+    // Answered: the plan has room, and the next step goes out at once.
+    expect(client.lastLimit()?.reached).toBe(false);
+    expect((await step()).at(-1)).toEqual({ type: "end", reason: "stop" });
+    expect(stub.turns).toHaveLength(4);
+  });
+
+  it("asks again before a known reset once the reading shows room", async () => {
+    const reset = 1_800_000_000;
+    const { state, clock, stub, step } = refusing(
+      fullButAllowed({ primary: { usedPercent: 99, resetsAt: reset } }),
+    );
+    clock.now = (reset - 3_600) * 1000;
+    await step();
+    state.refuse = false;
+    clock.now += REFUSAL_RETRY_MS;
+    expect((await step()).at(-1)).toEqual({ type: "end", reason: "stop" });
+    expect(stub.turns).toHaveLength(2);
+  });
+
+  it("gives the retry back when a cancel ends it before an answer", async () => {
+    const { state, clock, stub, client, step } = refusing(fullButAllowed());
+    await step();
+    clock.now += REFUSAL_RETRY_MS;
+    Object.assign(state, { refuse: false, hold: true });
+    const cancel = new AbortController();
+    const asked = stub.next("turn/start");
+    const asking = collect(client.run(call({ signal: cancel.signal })));
+    await asked;
+    cancel.abort();
+    await asking;
+    state.hold = false;
+    expect((await step()).at(-1)).toEqual({ type: "end", reason: "stop" });
+  });
+
+  it.each([
+    { name: "credits are left", credits: { hasCredits: true, unlimited: false, balance: "5" } },
+    { name: "credits are unlimited", credits: { hasCredits: false, unlimited: true } },
+    { name: "credits are not named", credits: null },
+  ])("never asks again early when $name", async ({ credits }) => {
+    const { state, clock, stub, step } = refusing(
+      fullButAllowed({ primary: { usedPercent: 99 }, credits }),
+    );
+    await step();
+    state.refuse = false;
+    clock.now += 2 * REFUSAL_RETRY_MS;
+    expect(await step()).toEqual(RATE_LIMITED);
+    expect(stub.turns).toHaveLength(1);
+  });
+});
+
 describe("a plan limit that cannot be read", () => {
   it("refuses the warm-up and the step on a new process, so a spent plan never runs on credits", async () => {
     const stub = appServer({ limits: { value: READ_FAILS } });
@@ -847,8 +1082,8 @@ describe("tiers and models", () => {
       {
         id: MODEL,
         label: "GPT-6.1 Terra",
-        result: "recommended",
-        note: "Right on every test screen, and the fastest.",
+        result: "tested",
+        note: "Right on every test screen, but OpenAI allows it few steps a minute.",
         faster: true,
         ultrafast: false,
       },
@@ -1070,6 +1305,54 @@ it("turns each named MCP server off by a bare per-server flag, and nothing it ca
   expect(mcpServerNames({})).toBeNull();
 });
 
+describe("a running Codex that still serves", () => {
+  it("passes for a minute without another account or limit read, and never a changed route", async () => {
+    const stub = appServer();
+    const clock = { now: 1_000_000 };
+    const config = { value: STRICT_CONFIG as object };
+    const open: CodexOpen = (handlers) => {
+      const inner = stub.open(handlers);
+      return {
+        ...inner,
+        write: (text) => {
+          const rpc = JSON.parse(text) as Rpc;
+          if (rpc.method !== "config/read") return inner.write(text);
+          handlers.line(JSON.stringify({ id: rpc.id, result: { config: config.value } }));
+        },
+      };
+    };
+    const client = new CodexPlanClient(open, "/Users/example/plan", () => clock.now);
+    const serves = () => client.stillServes(new AbortController().signal);
+    expect(await serves()).toBe(false);
+    await collect(client.run(call()));
+    const reads = () =>
+      stub.methods("account/read").length + stub.methods("account/rateLimits/read").length;
+    const before = reads();
+    expect(client.servedLately).toBe(false);
+    expect(await serves()).toBe(true);
+    expect(reads()).toBe(before + 2);
+    clock.now += STILL_SERVED_MS - 1;
+    expect(await serves()).toBe(true);
+    expect(reads()).toBe(before + 2);
+    // The pass is not renewed by being used.
+    clock.now += 1;
+    expect(client.servedLately).toBe(false);
+    expect(await serves()).toBe(true);
+    expect(reads()).toBe(before + 4);
+    config.value = { ...STRICT_CONFIG, model_provider: "proxy" };
+    expect(await serves()).toBe(false);
+    expect(client.servedLately).toBe(false);
+    config.value = STRICT_CONFIG;
+    expect(await serves()).toBe(true);
+    client.forgetServed();
+    expect(client.servedLately).toBe(false);
+    expect(await serves()).toBe(true);
+    stub.crash();
+    expect(client.servedLately).toBe(false);
+    expect(await serves()).toBe(false);
+  });
+});
+
 describe("open turns", () => {
   const SESSION = "hands-session-1";
   const OPEN_SYSTEM = "fixed open text";
@@ -1197,7 +1480,7 @@ describe("open turns", () => {
     expect(client.stats).toMatchObject({ openTurns: 1, openLooks: 2 });
   });
 
-  const reconnecting = (at: StartedTurn, willRetry: boolean) => ({
+  const reconnecting = (at: StartedTurn, willRetry: boolean, status = 429) => ({
     method: "error",
     params: {
       threadId: at.thread,
@@ -1205,7 +1488,7 @@ describe("open turns", () => {
       willRetry,
       error: {
         message: "Reconnecting... 1/5",
-        codexErrorInfo: { responseStreamDisconnected: { httpStatusCode: 429 } },
+        codexErrorInfo: { responseStreamDisconnected: { httpStatusCode: status } },
       },
     },
   });
@@ -1219,7 +1502,7 @@ describe("open turns", () => {
     const whole = await answer((at) => [
       started(at.thread, at.turn, "cut", "commentary"),
       delta_(at.thread, at.turn, "cut", "press"),
-      reconnecting(at, true),
+      reconnecting(at, true, 502),
       ...message(at, "m1", ["press #1\n"]),
       lookCall(at, "call-1"),
     ]);
@@ -1236,7 +1519,7 @@ describe("open turns", () => {
     });
     const again = await answer((at) => [
       looking(at, "t1"),
-      reconnecting(at, true),
+      reconnecting(at, true, 502),
       looking(at, "t2"),
       lookCall(at, "call-1"),
     ]);
@@ -1251,6 +1534,155 @@ describe("open turns", () => {
     expect(texts(late)).toEqual(["press #1\n"]);
     expect(late.at(-1)).toEqual(limited);
     expect((await answer((at) => [reconnecting(at, false)])).at(-1)).toEqual(limited);
+  });
+
+  it("another model of the plan answers at once while OpenAI holds the chosen one back", async () => {
+    const asked: string[] = [];
+    let nowMs = 1_000_000;
+    let limited = new Set([MODEL]);
+    const stub = appServer({
+      isolates: true,
+      screen: (at) => {
+        const start = stub.methods("turn/start").at(-1)!.params as { model: string };
+        asked.push(start.model);
+        return limited.has(start.model)
+          ? [reconnecting(at, true)]
+          : [
+              ...message(at, `m${asked.length}`, ["done\n"], "final_answer"),
+              turnDone(at.thread, at.turn),
+            ];
+      },
+    });
+    const allowed = (model: string) => model === "gpt-6.3-astra";
+    const client = new CodexPlanClient(stub.open, "/Users/example/plan", () => nowMs, allowed);
+    const ran: string[] = [];
+    const onThread: CodexRunOptions["onThread"] = (_warm, _open, model) => ran.push(model);
+    const ask = (id: string) =>
+      collect(client.run(call({ jpeg: "SCREEN" }), open(id, { onThread })));
+    const first = await ask("req-1");
+    expect(texts(first)).toEqual(["done\n"]);
+    expect(first.at(-1)).toEqual({ type: "end", reason: "stop" });
+    expect(first.filter((event) => event.type === "headers")).toHaveLength(1);
+    expect(asked).toEqual([MODEL, "gpt-6.3-astra"]);
+    // The last model named is the one that answered.
+    expect(ran).toEqual([MODEL, "gpt-6.3-astra"]);
+    // The held model is not asked again for a minute, then it is.
+    await ask("req-2");
+    expect(asked.slice(2)).toEqual(["gpt-6.3-astra"]);
+    limited = new Set();
+    nowMs += 60_001;
+    await ask("req-3");
+    expect(asked.slice(3)).toEqual([MODEL]);
+    expect(client.stats.standIns).toBe(2);
+  });
+
+  it("no model the rules refuse stands in: Codex waits and asks again by itself", async () => {
+    const rules = { allowed: false };
+    const held: StartedTurn[] = [];
+    const holding: Script = (at) => {
+      held.push(at);
+      return at.params.model === MODEL ? [reconnecting(at, true)] : null;
+    };
+    const stub = appServer({ warmup: holding, screen: holding });
+    const client = new CodexPlanClient(
+      stub.open,
+      "/Users/example/plan",
+      () => 1_000_000,
+      () => rules.allowed,
+    );
+    await client.openSession(SESSION, MODEL, SYSTEM);
+    const sent = stub.next("turn/start");
+    const events = collect(client.run(call(), { session: SESSION, lines: LINES }));
+    await sent;
+    // The warm-up and the step both wait on the chosen model, as Codex asks again for each.
+    expect(held.map((at) => [at.params.model, at.warmup])).toEqual([
+      [MODEL, true],
+      [MODEL, false],
+    ]);
+    expect(client.answering(MODEL)).toBe(MODEL);
+    stub.send(answer("click 1 2\n")(held[1]!)!);
+    expect(texts(await events)).toEqual(["click 1 2\n"]);
+    // Refused for good: the plain limit, with no second model.
+    const again = stub.next("turn/start");
+    const refused = collect(client.run(call()));
+    await again;
+    stub.send([reconnecting(held.at(-1)!, false)]);
+    expect((await refused).at(-1)).toMatchObject({ code: "provider_rate_limited" });
+    expect(new Set(stub.turns.map((at) => at.params.model))).toEqual(new Set([MODEL]));
+    expect(client.stats.standIns).toBe(0);
+    // The rules are asked on every use: a change counts at once, both ways.
+    rules.allowed = true;
+    expect(client.answering(MODEL)).toBe("gpt-6.3-astra");
+    rules.allowed = false;
+    expect(client.answering(MODEL)).toBe(MODEL);
+    client.close();
+  });
+
+  it("a request goes on in the open turn of its stand-in, while the rules allow it", async () => {
+    let nowMs = 1_000_000;
+    const rules = { allowed: true };
+    let looks = 0;
+    const stub = appServer({
+      isolates: true,
+      screen: (at) =>
+        at.params.model === MODEL && looks === 0
+          ? [reconnecting(at, true)]
+          : [lookCall(at, `call-${(looks += 1)}`)],
+    });
+    const client = new CodexPlanClient(
+      stub.open,
+      "/Users/example/plan",
+      () => nowMs,
+      () => rules.allowed,
+    );
+    const next = () => client.run(call({ jpeg: "SCREEN" }), open("req-1"));
+    await collect(next());
+    // The chosen model is free again, but this request's turn waits on the other one.
+    nowMs += 60_001;
+    expect(client.answering(MODEL)).toBe(MODEL);
+    const events = collect(next());
+    await vi.waitFor(() => expect(replies(stub, "call-1")).toHaveLength(1));
+    const at = stub.turns[1]!;
+    stub.send([lookCall(at, "call-2")]);
+    await events;
+    expect(stub.turns.map((turn) => turn.params.model)).toEqual([MODEL, "gpt-6.3-astra"]);
+    // Refused by a rules change: the next screen never reaches it.
+    rules.allowed = false;
+    await collect(next());
+    expect(stub.turns.map((turn) => turn.params.model)).toEqual([MODEL, "gpt-6.3-astra", MODEL]);
+    expect(stub.unsubscribed()).toContain(at.thread);
+    expect(replies(stub, "call-2")[0]).toHaveProperty("error");
+    client.close();
+  });
+
+  it("no second model is tried after a line left, or for a used-up plan", async () => {
+    const run = async (screen: (at: StartedTurn) => object[]) => {
+      const stub = appServer({ isolates: true, screen });
+      const client = new CodexPlanClient(
+        stub.open,
+        "/Users/example/plan",
+        () => 1_000_000,
+        () => true,
+      );
+      const events = await collect(client.run(call({ jpeg: "SCREEN" }), open("req-1")));
+      return { events, turns: stub.methods("turn/start").length };
+    };
+    const late = await run((at) => [...message(at, "m1", ["press #1\n"]), reconnecting(at, true)]);
+    expect(texts(late.events)).toEqual(["press #1\n"]);
+    expect(late.turns).toBe(1);
+    const spent = await run((at) => [
+      {
+        method: "error",
+        params: {
+          threadId: at.thread,
+          turnId: at.turn,
+          willRetry: false,
+          error: { message: "limit", codexErrorInfo: "usageLimitExceeded" },
+        },
+      },
+    ]);
+    expect(spent.events.at(-1)).toMatchObject({ code: "provider_rate_limited" });
+    expect(spent.turns).toBe(1);
   });
 
   it("goes on in a new turn of the same thread when the model stopped without done", async () => {
@@ -1683,6 +2115,289 @@ describe("risk checks", () => {
     await client.warmSettled(SESSION);
     expect(checkThreads()).toBe(2);
     expect(client.checksReady(SESSION)).toBe(1);
+  });
+
+  /** OpenAI holds this turn's model back; Codex says it asks again by itself. */
+  const heldBack = (at: StartedTurn) => ({
+    method: "error",
+    params: {
+      threadId: at.thread,
+      turnId: at.turn,
+      willRetry: true,
+      error: { codexErrorInfo: { responseStreamDisconnected: { httpStatusCode: 429 } } },
+    },
+  });
+  const STAND_IN = "gpt-6.3-astra";
+  /** The threads that were started on the check's text. */
+  const checkThreads = (stub: ReturnType<typeof appServer>) =>
+    new Set(
+      stub
+        .methods("thread/start")
+        .flatMap((rpc, index) =>
+          rpc.params!.baseInstructions === CHECK ? [`th-${index + 1}`] : [],
+        ),
+    );
+
+  it("a held-back warm-up starts once more on the stand-in, and stops when none is left", async () => {
+    let nowMs = 1_000_000;
+    const busy = new Set([MODEL]);
+    const stub = appServer({
+      warmup: (at) => (busy.has(at.params.model as string) ? [heldBack(at)] : answer("done")(at)),
+    });
+    const make = () =>
+      new CodexPlanClient(
+        stub.open,
+        "/Users/example/plan",
+        () => nowMs,
+        () => true,
+      );
+    const client = make();
+    await client.openSession(SESSION, MODEL, SYSTEM, { checkSystem: CHECK });
+    await client.warmSettled(SESSION);
+    const warmed = () => stub.turns.filter((at) => at.warmup).map((at) => at.params.model);
+    // The check's thread starts where the screen's ended up.
+    expect(warmed()).toEqual([MODEL, STAND_IN, STAND_IN]);
+    expect([client.warmReady(SESSION), client.checksReady(SESSION)]).toEqual([true, 1]);
+    await collect(client.run(call(), { session: SESSION }));
+    expect(client.stats).toMatchObject({ warmTurns: 1, standIns: 1 });
+    // The chosen model is free again: the next request is back on it, within the same cap.
+    await client.warmSettled(SESSION);
+    busy.clear();
+    nowMs += 60_001;
+    client.prepare(SESSION);
+    expect(client.warmReady(SESSION)).toBe(false);
+    await collect(client.run(call(), { session: SESSION }));
+    expect(stub.turns.filter((at) => !at.warmup).map((at) => at.params.model)).toEqual([
+      STAND_IN,
+      MODEL,
+    ]);
+    await client.warmSettled(SESSION);
+    const screenWarmups = stub.turns.filter(
+      (at) => at.warmup && !checkThreads(stub).has(at.thread),
+    ).length;
+    expect(screenWarmups).toBeLessThanOrEqual(2 + MAX_UNUSED_WARMUPS);
+    expect(client.warmReady(SESSION)).toBe(true);
+    client.close();
+    // Every model held back: one warm-up each, then Codex waits by itself.
+    stub.turns.length = 0;
+    for (const id of [MODEL, STAND_IN]) busy.add(id);
+    const stuck = make();
+    void stuck.openSession(SESSION, MODEL, SYSTEM);
+    await vi.waitFor(() => expect(stub.turns).toHaveLength(2));
+    for (let index = 0; index < 5; index++) stuck.prepare(SESSION);
+    for (let index = 0; index < 50; index++) await Promise.resolve();
+    expect(warmed()).toEqual([MODEL, STAND_IN]);
+    stuck.close();
+  });
+
+  describe("a stand-in's own limit", () => {
+    const FULL = { limitName: "GPT-6.3-Astra", primary: { usedPercent: 100 } };
+    /** A plan with room and bought credits; `bucket` is the stand-in's own limit. */
+    const plan = (bucket?: Record<string, unknown>, id = "codex_astra") => ({
+      ordinaryUsageAllowed: true,
+      rateLimitsByLimitId: {
+        codex: {
+          limitId: "codex",
+          primary: { usedPercent: 30 },
+          credits: { hasCredits: true, unlimited: false, balance: "50" },
+        },
+        ...(bucket === undefined ? {} : { [id]: { limitId: id, ...bucket } }),
+      },
+    });
+    const updated = (rateLimits: Record<string, unknown>) => ({
+      method: "account/rateLimits/updated",
+      params: { rateLimits },
+    });
+    /** OpenAI holds the first screen of the chosen model back, and answers every later one. */
+    const setup = (value: unknown, warmup?: Script) => {
+      const limits = { value };
+      const clock = { now: 1_000_000 };
+      let screens = 0;
+      const options = {
+        limits,
+        holdThreads: false,
+        isolates: true,
+        ...(warmup === undefined ? {} : { warmup }),
+        screen: ((at) =>
+          (screens += 1) === 1 ? [heldBack(at)] : answer("done\n")(at)) satisfies Script,
+      };
+      const stub = appServer(options);
+      const client = new CodexPlanClient(
+        stub.open,
+        "/Users/example/plan",
+        () => clock.now,
+        () => true,
+      );
+      const ran = () => stub.turns.map((at) => at.params.model);
+      return { limits, clock, options, stub, client, ran };
+    };
+
+    it.each<[string, unknown, string]>([
+      ["full", plan(FULL), MODEL],
+      ["full, named by its id alone", plan({ primary: FULL.primary }, "gpt-6_3-astra"), MODEL],
+      [
+        "full in its longer window",
+        plan({ ...FULL, primary: null, secondary: FULL.primary }),
+        MODEL,
+      ],
+      [
+        "marked reached",
+        plan({ ...FULL, primary: { usedPercent: 60 }, rateLimitReachedType: "rate_limit_reached" }),
+        MODEL,
+      ],
+      [
+        "marked reached with no window",
+        plan({ ...FULL, primary: null, spendControlReached: true }),
+        MODEL,
+      ],
+      // As for a chosen model: only its own used-up limit counts.
+      ["not reported", plan(), STAND_IN],
+      ["not full", plan({ ...FULL, primary: { usedPercent: 99 } }), STAND_IN],
+      ["reset since", plan({ ...FULL, primary: { usedPercent: 100, resetsAt: 900 } }), STAND_IN],
+      ["another model's", plan({ ...FULL, limitName: "GPT-6-Luna" }), STAND_IN],
+    ])("%s", async (_name, value, expected) => {
+      const { client, stub, ran } = setup(value);
+      const events = collect(client.run(call()));
+      await vi.waitFor(() => expect(stub.turns).toHaveLength(expected === MODEL ? 1 : 2));
+      expect(client.answering(MODEL)).toBe(expected);
+      // With no stand-in the request stays on the chosen model, where Codex asks again by itself.
+      if (expected === MODEL) stub.send(answer("done\n")(stub.turns[0]!)!);
+      expect(texts(await events)).toEqual(["done\n"]);
+      expect(ran()).toEqual(expected === MODEL ? [MODEL] : [MODEL, STAND_IN]);
+    });
+
+    it("stops the warm-ups for a screen and for a risk check too", async () => {
+      const { client, stub, ran } = setup(plan(FULL), (at) =>
+        at.params.model === MODEL ? [heldBack(at)] : answer("done")(at),
+      );
+      void client.openSession(SESSION, MODEL, SYSTEM, { checkSystem: CHECK });
+      await vi.waitFor(() => expect(stub.turns).toHaveLength(1));
+      const checked = collect(client.run(check("a"), checking));
+      await vi.waitFor(() => expect(stub.turns.length).toBeGreaterThan(1));
+      for (let index = 0; index < 50; index++) await Promise.resolve();
+      expect(new Set(ran())).toEqual(new Set([MODEL]));
+      client.close();
+      await checked;
+    });
+
+    it("is kept up to date by the updates Codex sends, also past one for the plan", async () => {
+      const { client, ran, stub } = setup(plan({ ...FULL, primary: { usedPercent: 40 } }));
+      await collect(client.run(call()));
+      expect(ran()).toEqual([MODEL, STAND_IN]);
+      expect(client.answering(MODEL)).toBe(STAND_IN);
+      stub.send([updated({ limitId: "codex_astra", primary: { usedPercent: 100 } })]);
+      expect(client.answering(MODEL)).toBe(MODEL);
+      stub.send([updated({ limitId: "codex", primary: { usedPercent: 31 } })]);
+      expect(client.answering(MODEL)).toBe(MODEL);
+      // It says nothing about the plan's own limit.
+      expect(client.lastLimit()?.reached).toBe(false);
+    });
+
+    it("an old reading is taken again before a stand-in is asked", async () => {
+      const { client, clock, limits, ran, stub } = setup(
+        plan({ ...FULL, primary: { usedPercent: 40 } }),
+      );
+      await client.openSession(SESSION, MODEL, SYSTEM);
+      clock.now += 30_000;
+      await collect(client.run(call()));
+      stub.turns.length = 0;
+      // The chosen model is still held back, and other work used the stand-in's limit up.
+      clock.now += 31_000;
+      limits.value = plan(FULL);
+      expect(client.answering(MODEL)).toBe(STAND_IN);
+      expect(texts(await collect(client.run(call())))).toEqual(["done\n"]);
+      expect(ran()).toEqual([MODEL]);
+    });
+
+    it.each<[string, CodexRunOptions]>([
+      ["a turn for one screen", {}],
+      [
+        "an open turn",
+        {
+          session: SESSION,
+          lines: LINES,
+          open: { request: "req-1", system: "open system text", lookContext: "next" },
+        },
+      ],
+    ])("used up while the thread of %s starts: no screen goes to it", async (_name, run) => {
+      const { client, options, ran, stub } = setup(plan({ ...FULL, primary: { usedPercent: 40 } }));
+      await collect(client.run(call(), run));
+      options.holdThreads = true;
+      const starts = stub.next("thread/start");
+      const events = collect(client.run(call(), run));
+      expect((await starts).params!.model).toBe(STAND_IN);
+      options.holdThreads = false;
+      stub.send([updated({ limitId: "codex_astra", primary: { usedPercent: 100 } })]);
+      stub.releaseThreads();
+      expect(texts(await events)).toEqual(["done\n"]);
+      expect(ran()).toEqual([MODEL, STAND_IN, MODEL]);
+    });
+  });
+
+  it("a check never takes a thread that was warmed for another model while it waited", async () => {
+    let nowMs = 1_000_000;
+    const limits = { value: fullButAllowed() as unknown };
+    let screens = 0;
+    const stub = appServer({
+      limits,
+      screen: (at) => {
+        const text = JSON.stringify(at.params.input);
+        if (text.includes("action ")) return answer('{"score":0.1}')(at);
+        return (screens += 1) === 1 ? null : answer("done\n")(at);
+      },
+    });
+    /** Limit replies held back, so a check waits between its start and its thread. */
+    const held: string[] = [];
+    let holding = false;
+    let release: (text: string) => void = () => undefined;
+    const open: CodexOpen = (handlers) => {
+      const inner = stub.open(handlers);
+      release = inner.write;
+      return {
+        ...inner,
+        write: (text) => {
+          const { method } = JSON.parse(text) as Rpc;
+          if (holding && method === "account/rateLimits/read") held.push(text);
+          else inner.write(text);
+        },
+      };
+    };
+    const client = new CodexPlanClient(
+      open,
+      "/Users/example/plan",
+      () => nowMs,
+      () => true,
+    );
+    await client.openSession(SESSION, MODEL, SYSTEM, { checkSystem: CHECK });
+    await client.warmSettled(SESSION);
+    const sent = stub.next("turn/start");
+    const screen = collect(client.run(call(), { session: SESSION }));
+    await sent;
+    await vi.waitFor(() => expect(client.warmReady(SESSION)).toBe(true));
+    // The check waits for a new limit reading.
+    nowMs += LIMIT_READING_FRESH_MS + 1;
+    holding = true;
+    const waiting = collect(client.run(check("a"), checking));
+    await vi.waitFor(() => expect(held).toHaveLength(1));
+    holding = false;
+    stub.send([
+      {
+        method: "account/rateLimits/updated",
+        params: { rateLimits: { limitId: "codex", primary: { usedPercent: 40 } } },
+      },
+      // Meanwhile the chosen model is held back, and the session's threads move.
+      heldBack(stub.turns.find((at) => !at.warmup)!),
+    ]);
+    await screen;
+    await client.warmSettled(SESSION);
+    expect(client.checksReady(SESSION)).toBe(1);
+    release(held[0]!);
+    expect(texts(await waiting)).toEqual(['{"score":0.1}']);
+    const models = new Map(
+      stub.methods("thread/start").map((rpc, index) => [`th-${index + 1}`, rpc.params!.model]),
+    );
+    for (const at of stub.turns) expect(at.params.model).toBe(models.get(at.thread));
+    client.close();
   });
 
   it("every check passes the plan limit, on a warm thread too", async () => {

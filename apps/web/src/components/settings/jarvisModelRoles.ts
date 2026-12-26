@@ -56,16 +56,6 @@ const JOB_TEXT: Readonly<Record<JarvisJob, { readonly label: string; readonly ro
   speaks: { label: "Speaks", role: "Reads replies aloud" },
 };
 
-/** The text under the three jobs: answers "why is a voice model not recommended here?". */
-export const JARVIS_JOBS_NOTE =
-  "Each job is set on its own. The recommended model is for planning, because that job must see your screen and act. Voice models listen and talk, but they cannot see your screen or act, so they cannot plan.";
-
-/** Badge text per mark, named with its job so it never reads as the model for all of Persi Jarvis. */
-export const JARVIS_MARK_TEXT: Readonly<Record<Exclude<JarvisMark, null>, string>> = {
-  recommended: "Recommended for planning",
-  default: "Default",
-};
-
 const PLANNER_PAYER: Readonly<Record<LiveAgentProvider, JarvisPayer>> = {
   "codex-plan": "chatgpt-plan",
   openai: "openai-key",
@@ -134,8 +124,9 @@ const HEARS_ON_WINDOWS: Partial<Record<LiveAgentSpeechBackend, (typeof HEARS)["a
  * The three jobs as they are set in this config. `planner` is the planning model's text as
  * Settings shows it ("GPT-6.1 Terra on your ChatGPT plan"). `cloud` and `local` are the same
  * flags `speechBackendOf` takes in Settings, so the hearing row names what really runs: OpenAI
- * speech without a usable key runs on this Mac. `platform` is the helper's: on Windows the
- * on-device choice is the local speech model and replies use the Windows voice.
+ * speech without a usable key, and GPT-Live with Speak replies off, run on this Mac. `platform` is
+ * the helper's: on Windows the on-device choice is the local speech model and replies use the
+ * Windows voice.
  */
 export function jarvisModelRoles(
   config: Pick<
@@ -181,9 +172,10 @@ export function jarvisModelRoles(
     platform,
   );
   // OpenAI speech without a usable key hears on the machine itself: Apple speech on a Mac, the
-  // local speech model on a PC.
+  // local speech model on a PC. So does GPT-Live while Speak replies is off: no session opens.
   const backend: LiveAgentSpeechBackend =
-    (chosen === "openai-realtime" || chosen === "openai-live") && !hasSpeechKey(config)
+    (chosen === "openai-live" && !config.speak) ||
+    ((chosen === "openai-realtime" || chosen === "openai-live") && !hasSpeechKey(config))
       ? onWindows
         ? "parakeet-v3"
         : "apple"

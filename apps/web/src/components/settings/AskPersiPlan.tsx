@@ -244,6 +244,7 @@ export function PlanChoicePanel({
   model,
   tier,
   savedModel,
+  modelNote,
   showRecommended = true,
   onModel,
   onTier,
@@ -255,6 +256,8 @@ export function PlanChoicePanel({
   tier: LiveAgentPlanTier;
   /** The model consent was given for, when there is one; a different choice asks again. */
   savedModel?: string;
+  /** One more sentence under the model list. */
+  modelNote?: string;
   /** Marks the speed recommended for the chosen model (Faster where it is offered). */
   showRecommended?: boolean;
   onModel: (id: string) => void;
@@ -312,6 +315,11 @@ export function PlanChoicePanel({
                 )
               : tx("Changing the model asks you to agree again before the next start.")}
           </p>
+          {modelNote ? (
+            <p className="text-xs text-muted-foreground" role="note">
+              {modelNote}
+            </p>
+          ) : null}
         </div>
       )}
       <div className="grid gap-1.5">
@@ -608,6 +616,24 @@ export function planBadge(
 ): PlanText | null {
   if (check.kind === "read") return planText(check.status, tx, platform);
   return null;
+}
+
+/**
+ * What keeps the plan from running now and the next step, or null: the plan is ready, or a check
+ * still runs and nothing is known yet.
+ */
+export function planProblem(
+  check: PlanCheck,
+  tx: Tx,
+  platform: LiveAgentPlatform = "macos",
+): Pick<PlanText, "sentence" | "next" | "command"> | null {
+  if (check.kind === "failed")
+    return {
+      sentence: tx("Persi could not check your ChatGPT plan."),
+      next: liveAgentErrorText(check.error, tx, platform),
+    };
+  if (check.kind !== "read" || check.status.state === "ready") return null;
+  return planText(check.status, tx, platform);
 }
 
 export function CopyCommand({ command }: { command: string }) {

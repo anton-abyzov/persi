@@ -106,7 +106,13 @@ import { projectsForOpen, routeLayer } from "./LiveAgentHttp.ts";
 import { KEEP_ALIVE_MS, keptAlive } from "./adapters/keepAlive.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as LiveAgentModels from "./LiveAgentModels.ts";
-import { LIVE_AGENT_PLAN_CHOICE_FILE, planStatusOf, readPlanTierChoice } from "./LiveAgentPlan.ts";
+import {
+  LIVE_AGENT_PLAN_CHOICE_FILE,
+  PLAN_CHECK_FRESH_MS,
+  PLAN_CHECK_MS,
+  planStatusOf,
+  readPlanTierChoice,
+} from "./LiveAgentPlan.ts";
 import * as LiveAgentSpend from "./LiveAgentSpend.ts";
 import { LiveAgentLocalSpeech } from "./LiveAgentLocalSpeech.ts";
 import { LiveAgentLiveVoice } from "./LiveAgentLiveVoice.ts";
@@ -218,6 +224,10 @@ function harness(
     };
     /** The plan's capacity gate refuses with this usage limit instead of admitting the step. */
     readonly capacityLimit?: { readonly resetAt?: string };
+    /** Why the gate refuses a start now, in its own words; null admits it. */
+    readonly capacityRefusal?: () => string | null;
+    /** Told how long the gate may wait for a hung status check, on each start. */
+    readonly onGate?: (statusTimeout: unknown) => void;
     /** OpenAI speech switched on; off, as it ships, by default. */
     readonly cloudSpeech?: boolean;
     readonly localSpeech?: boolean;
@@ -325,17 +335,20 @@ function harness(
             Layer.succeed(LiveAgentModels.LiveAgentCodexOpen, options.codex),
             // The plan's own capacity gate admits the step; the stub decides the rest.
             Layer.succeed(Capacity, {
-              assertNativeStart: () =>
-                options.capacityLimit === undefined
-                  ? Effect.void
-                  : Effect.fail(
-                      new ProviderSetupError({
-                        instanceId: ProviderInstanceId.make("codex"),
-                        operation: "session",
-                        detail: "usage limit",
-                        usageLimit: options.capacityLimit,
-                      }),
-                    ),
+              assertNativeStart: (...args: readonly unknown[]) =>
+                Effect.suspend(() => {
+                  options.onGate?.(args[4]);
+                  const refusal = options.capacityRefusal?.() ?? null;
+                  if (options.capacityLimit === undefined && refusal === null) return Effect.void;
+                  return Effect.fail(
+                    new ProviderSetupError({
+                      instanceId: ProviderInstanceId.make("codex"),
+                      operation: "session",
+                      detail: refusal ?? "usage limit",
+                      ...(refusal === null ? { usageLimit: options.capacityLimit } : {}),
+                    }),
+                  );
+                }),
             } as never),
           ),
     ),
@@ -3729,6 +3742,22 @@ const PLAN_MODELS = {
 const planStub = (replies: Record<string, unknown> = {}, script = answerScript) =>
   stubAppServer(script, "chatgpt", { "model/list": PLAN_MODELS, ...replies });
 
+/** The app-server with these replies laid over its own, as they are when a request comes. */
+const replying =
+  (open: CodexOpen, replies: Readonly<Record<string, unknown>>): CodexOpen =>
+  (handlers) => {
+    const inner = open(handlers);
+    return {
+      ...inner,
+      write: (text) => {
+        const rpc = JSON.parse(text) as Rpc;
+        const reply = rpc.method === undefined ? undefined : replies[rpc.method];
+        if (reply === undefined) return inner.write(text);
+        handlers.line(JSON.stringify({ id: rpc.id, result: reply }));
+      },
+    };
+  };
+
 function answerScript(turn: string, thread: string): readonly unknown[] {
   return [
     {
@@ -4133,7 +4162,8 @@ it.effect("Check again ends the running Codex when Codex is no longer installed"
   }).pipe(Effect.provide(h.socket));
 });
 
-it.effect("Check again keeps the running Codex when its probe runs out of time", () => {
+it.effect("Check again keeps and reports the running Codex when its probe runs out of time", () => {
+  const replies: Record<string, unknown> = {};
   const found: CodexExecutable = {
     executablePath: "/usr/local/bin/codex",
     source: "local",
@@ -4152,19 +4182,36 @@ it.effect("Check again keeps the running Codex when its probe runs out of time",
       spawn: () => (handlers) => {
         started += 1;
         running += 1;
-        return planStub().open({ ...handlers, closed: () => ((running -= 1), handlers.closed()) });
+        return replying(
+          planStub().open,
+          replies,
+        )({
+          ...handlers,
+          closed: () => ((running -= 1), handlers.closed()),
+        });
       },
     },
   });
   return Effect.gen(function* () {
     const { json } = yield* h.client;
+    // Nothing runs yet, so a probe out of time leaves nothing to report.
+    local = "timed_out";
+    expect(parsePlanStatus((yield* json("GET", LIVE_AGENT_PLAN_ROUTE)).body)).toMatchObject({
+      state: "check_failed",
+    });
+    expect(started).toBe(0);
+    local = found;
     expect(parsePlanStatus((yield* json("GET", LIVE_AGENT_PLAN_ROUTE)).body)).toMatchObject({
       state: "ready",
     });
-    // Codex slow to answer under load: the check could not finish, and Codex is not missing.
+    // Codex slow to answer under load: the verified process goes on, and is what is checked.
     local = "timed_out";
-    const again = yield* json("POST", LIVE_AGENT_PLAN_ROUTE, JSON.stringify("recheck"));
-    expect(parsePlanStatus(again.body)).toMatchObject({ state: "check_failed" });
+    const recheck = () => json("POST", LIVE_AGENT_PLAN_ROUTE, JSON.stringify("recheck"));
+    expect(parsePlanStatus((yield* recheck()).body)).toMatchObject({
+      state: "ready",
+      version: "0.177.3",
+    });
+    expect(started).toBe(1);
     expect(running).toBe(1);
     // The next check runs on the same warm process.
     local = found;
@@ -4174,6 +4221,205 @@ it.effect("Check again keeps the running Codex when its probe runs out of time",
     });
     expect(started).toBe(1);
     expect(running).toBe(1);
+    // Signed out meanwhile: the account is read again, so the process ends and says so.
+    local = "timed_out";
+    replies["account/read"] = { account: null };
+    expect(parsePlanStatus((yield* recheck()).body)).toMatchObject({ state: "signed_out" });
+    expect(running).toBe(0);
+    expect(parsePlanStatus((yield* recheck()).body)).toMatchObject({ state: "check_failed" });
+  }).pipe(Effect.provide(h.socket));
+});
+
+it.effect("a plan check that runs out of time keeps the last result of the running Codex", () => {
+  const stub = planStub();
+  /** Codex answers no `model/list` while this holds. */
+  let slow = false;
+  let asked: () => void = () => undefined;
+  const h = harness({
+    codex: (handlers) => {
+      const inner = stub.open(handlers);
+      return {
+        ...inner,
+        write: (text) => {
+          if (slow && (JSON.parse(text) as Rpc).method === "model/list") return asked();
+          inner.write(text);
+        },
+      };
+    },
+  });
+  return Effect.gen(function* () {
+    const { json } = yield* h.client;
+    const first = parsePlanStatus((yield* json("GET", LIVE_AGENT_PLAN_ROUTE)).body);
+    expect(first).toMatchObject({ state: "ready" });
+    slow = true;
+    // The check is old, so the page's read runs a new one, which never finishes.
+    yield* TestClock.adjust(PLAN_CHECK_FRESH_MS);
+    const waiting = new Promise<void>((resolve) => (asked = resolve));
+    const again = yield* Effect.forkChild(json("GET", LIVE_AGENT_PLAN_ROUTE));
+    yield* Effect.promise(() => waiting);
+    yield* TestClock.adjust(PLAN_CHECK_MS);
+    expect(parsePlanStatus((yield* Fiber.join(again)).body)).toEqual(first);
+  }).pipe(Effect.provide(h.socket));
+});
+
+const STATUS_TIMED_OUT =
+  "The native provider status check timed out. Refresh Providers on this machine and try again.";
+const ROUTE_TIMED_OUT =
+  "The native Codex route check timed out for this workspace. Refresh Providers on this machine and try again.";
+
+it.effect("a gate check that ran out of time keeps a verified, signed-in Codex in use", () => {
+  const replies: Record<string, unknown> = {};
+  let refusal: string | null = null;
+  const stub = planStub();
+  const waits: unknown[] = [];
+  const h = harness({
+    codex: replying(stub.open, replies),
+    capacityRefusal: () => refusal,
+    onGate: (statusTimeout) => waits.push(statusTimeout),
+  });
+  return Effect.gen(function* () {
+    const { call, json, main } = yield* h.client;
+    yield* json("PUT", LIVE_AGENT_ROUTES.config, READY);
+    yield* json("PUT", LIVE_AGENT_ROUTES.config, {
+      provider: "codex-plan",
+      consent: {
+        recipients: ["OpenAI"],
+        version: LIVE_AGENT_CONSENT_VERSION,
+        share: LIVE_AGENT_SHARE_SCREEN,
+      },
+    });
+    let turn = 0;
+    const step = (session: string) =>
+      Effect.promise(async () => {
+        const body = { ...turnBody(session), turn: ((turn += 1) % 6) + 1 };
+        return (await call("POST", LIVE_AGENT_ROUTES.turn, body, main)).text();
+      });
+    // Nothing verified runs yet: a check that ran out of time still refuses.
+    refusal = STATUS_TIMED_OUT;
+    const session = yield* startGrant(json, "guide");
+    expect(yield* step(session)).toContain(`"code":"provider_unavailable"`);
+    expect(stub.seen).toHaveLength(0);
+    refusal = null;
+    expect(yield* step(session)).not.toContain(`"code"`);
+    // With no Codex running yet, a slow check had the gate's own time to finish.
+    expect(new Set(waits.splice(0))).toEqual(new Set([undefined]));
+    // The gate waits 5 s for a hung check, not its own 60, and the running Codex is asked.
+    const reads = () => stub.seen.filter((rpc) => rpc.method === "account/read").length;
+    const asked = reads();
+    for (refusal of [STATUS_TIMED_OUT, ROUTE_TIMED_OUT])
+      expect(yield* step(session), refusal).not.toContain(`"code"`);
+    // Its answer stands for the next step, which neither asks nor waits as long again.
+    expect(reads()).toBe(asked + 1);
+    expect(waits).toEqual([LiveAgentModels.GATE_STATUS_MS, LiveAgentModels.GATE_STATUS_AGAIN_MS]);
+    // Any other refusal stands, the usage check's own timeout too.
+    for (refusal of [
+      "The subscription capacity check timed out. Refresh Hosts capacity on this machine and try again.",
+      "This provider instance is disabled.",
+      "The native Codex route check failed for this workspace. Refresh Providers on this machine and try again.",
+    ])
+      expect(yield* step(session), refusal).toContain(`"code":"provider_unavailable"`);
+    // The limit is read again: a spent plan is a spent plan, not a missing provider.
+    refusal = STATUS_TIMED_OUT;
+    replies["account/rateLimits/read"] = {
+      rateLimits: { primary: { usedPercent: 100 } },
+      ordinaryUsageAllowed: false,
+    };
+    expect(yield* step(session)).toContain(`"code":"provider_rate_limited"`);
+    delete replies["account/rateLimits/read"];
+    // A route that is no longer OpenAI's, an API key or a sign-out: refused, with nothing sent.
+    const sent = () => stub.seen.filter((rpc) => rpc.method === "turn/start").length;
+    const before = sent();
+    for (const [method, reply] of [
+      ["config/read", { config: { ...STRICT_CONFIG, model_provider: "proxy" } }],
+      ["account/read", { account: { type: "apiKey" } }],
+      ["account/read", { account: null }],
+    ] as const) {
+      replies[method] = reply;
+      expect(yield* step(session), method).toContain(`"code":"provider_unavailable"`);
+      delete replies[method];
+      // A verified process again for the next case.
+      refusal = null;
+      expect(yield* step(session)).not.toContain(`"code"`);
+      refusal = STATUS_TIMED_OUT;
+    }
+    expect(sent()).toBe(before + 3);
+    // Codex turned off in Settings: the check that ran out of time changes nothing.
+    const settings = yield* ServerSettings.ServerSettingsService;
+    yield* settings.updateSettings({ providers: { codex: { enabled: false } } });
+    expect(yield* step(session)).toContain("grant_revoked");
+    expect(sent()).toBe(before + 3);
+  }).pipe(Effect.provide(h.socket));
+});
+
+it.effect("a stand-in model passes the team rules, and the header and the log name it", () => {
+  const STAND_IN = "gpt-6.3-astra";
+  const busy = { on: true };
+  const stub: ReturnType<typeof planStub> = planStub({}, (turn, thread) => {
+    const { model } = stub.seen.findLast((rpc) => rpc.method === "turn/start")!.params!;
+    if (!busy.on || model !== LIVE_AGENT_PLAN_DEFAULT_MODEL) return answerScript(turn, thread);
+    const error = { codexErrorInfo: { responseStreamDisconnected: { httpStatusCode: 429 } } };
+    const params = { threadId: thread, turnId: turn, error };
+    // OpenAI holds it back; Codex asks again by itself and is refused for good.
+    return [
+      { method: "error", params: { ...params, willRetry: true } },
+      { method: "error", params: { ...params, willRetry: false } },
+    ];
+  });
+  const h = harness({ codex: stub.open });
+  const only = (models: readonly string[]) =>
+    ({
+      status: "active",
+      rules: { ai: { providers: ["codex"], models } },
+      fingerprint: "f",
+      warnings: [],
+    }) as unknown as TeamRulesState;
+  h.rules.state = only([LIVE_AGENT_PLAN_DEFAULT_MODEL]);
+  return Effect.gen(function* () {
+    const { call, json, main } = yield* h.client;
+    yield* json("PUT", LIVE_AGENT_ROUTES.config, READY);
+    yield* json("PUT", LIVE_AGENT_ROUTES.config, {
+      provider: "codex-plan",
+      consent: {
+        recipients: ["OpenAI"],
+        version: LIVE_AGENT_CONSENT_VERSION,
+        share: LIVE_AGENT_SHARE_SCREEN,
+      },
+    });
+    const session = yield* startGrant(json, "guide");
+    let turn = 0;
+    const step = Effect.promise(async () => {
+      const body = { ...turnBody(session), turn: (turn += 1) };
+      const response = await call("POST", LIVE_AGENT_ROUTES.turn, body, main);
+      const header = parsePlanTurnHeader(response.headers.get(LIVE_AGENT_PLAN_TURN_HEADER));
+      return { model: header?.model, text: await response.text() };
+    });
+    const models = () =>
+      new Set(
+        stub.seen
+          .filter((rpc) => rpc.method === "turn/start" || rpc.method === "thread/start")
+          .map((rpc) => rpc.params!.model),
+      );
+    // The rules approve only the chosen model: no other one gets the screen or a warm-up.
+    const refused = yield* step;
+    expect(refused.text).toContain(`"code":"provider_rate_limited"`);
+    expect(refused.model).toBe(LIVE_AGENT_PLAN_DEFAULT_MODEL);
+    expect(models()).toEqual(new Set([LIVE_AGENT_PLAN_DEFAULT_MODEL]));
+    // A rules change counts on the next step.
+    h.rules.state = only([LIVE_AGENT_PLAN_DEFAULT_MODEL, STAND_IN]);
+    const stood = yield* step;
+    expect(stood.text).not.toContain(`"code"`);
+    expect(stood.model).toBe(STAND_IN);
+    const settled = h.logs.filter((line) => line.includes("live-agent turn settled"));
+    expect(settled.map((line) => JSON.parse(line).annotations)).toMatchObject([
+      { planModel: LIVE_AGENT_PLAN_DEFAULT_MODEL, standIn: false },
+      { planModel: STAND_IN, standIn: true },
+    ]);
+    // Taken back: the chosen model is asked again, though it is still held back.
+    h.rules.state = only([LIVE_AGENT_PLAN_DEFAULT_MODEL]);
+    busy.on = false;
+    const back = yield* step;
+    expect(back.model).toBe(LIVE_AGENT_PLAN_DEFAULT_MODEL);
+    expect(back.text).not.toContain(`"code"`);
   }).pipe(Effect.provide(h.socket));
 });
 
@@ -6411,12 +6657,12 @@ describe("the planner on a PC (1954)", () => {
   const sha256 = (text: string) => NodeCrypto.createHash("sha256").update(text).digest("hex");
   // Hashes of the Mac texts, so a change made for the PC never changes them unseen.
   const MAC_PIXEL = {
-    length: 7330,
-    sha256: "03b27212280b7345365226e675aa268448925af085d387bab875107d770491cf",
+    length: 7369,
+    sha256: "18f7c53f359a958d05e86f6f4153d5bf5a3fa50b25b2d8fbb6453282e9021907",
   };
   const MAC_GRID = {
-    length: 7447,
-    sha256: "2283f7cbc6fb36f4e718b951f42cc46117eca469c7d5dc67a044fc968d209813",
+    length: 7486,
+    sha256: "b955e9d2320a834ca94c52bb1ded2f10f69f052ce77a4863cdfba9bb97485b16",
   };
   const MAC_CONTEXT = {
     length: 662,

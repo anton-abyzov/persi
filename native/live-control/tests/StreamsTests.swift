@@ -991,6 +991,103 @@ func threaded() throws {
 // MARK: Wiring
 
 /// The helper's use of the owner, read from its source: reverting any of these leaves the fakes green.
+/// The screenshot feed with shots answered by hand and a clock moved by hand.
+final class FeedBench {
+  var now: TimeInterval = 0
+  var due: [(at: TimeInterval, work: () -> Void)] = []
+  var shots: [(Result<CVPixelBuffer, Error>) -> Void] = []
+  var samples = 0
+  var failures: [Error] = []
+  var starts: [Error?] = []
+  let picture: CVPixelBuffer
+  private(set) var feed: ScreenshotFeed!
+
+  init() {
+    var made: CVPixelBuffer?
+    CVPixelBufferCreate(nil, 4, 4, kCVPixelFormatType_32BGRA, nil, &made)
+    picture = made!
+    feed = ScreenshotFeed(shoot: { [unowned self] in shots.append($0) },
+                          sample: { [unowned self] _, _, times in
+                            precondition(times.asked <= times.answered)
+                            samples += 1
+                          },
+                          failed: { [unowned self] _, error in failures.append(error) },
+                          schedule: { [unowned self] seconds, work in due.append((now + seconds, work)) })
+    feed.start { [unowned self] in starts.append($0) }
+  }
+
+  func advance(_ seconds: TimeInterval) {
+    let until = now + seconds
+    while let next = due.enumerated().filter({ $0.element.at <= until }).min(by: { ($0.element.at, $0.offset) < ($1.element.at, $1.offset) }) {
+      due.remove(at: next.offset)
+      now = max(now, next.element.at)
+      next.element.work()
+    }
+    now = until
+  }
+}
+
+func feeds() throws {
+  let steady = FeedBench()
+  steady.advance(0)
+  try check(steady.shots.count == 1 && steady.starts.isEmpty, "a start answers before its first picture")
+  steady.shots[0](.success(steady.picture)); steady.advance(0)
+  try check(steady.samples == 1 && steady.starts.count == 1 && steady.starts[0] == nil, "the first picture did not answer the start")
+  steady.advance(0.2)
+  try check(steady.shots.count == 2, "no second picture, or two at once")
+
+  // One stuck shot: a new one goes out, its late answer is dropped, the feed goes on.
+  steady.advance(ScreenshotFeed.shotLimit + ScreenshotFeed.interval)
+  try check(steady.shots.count == 3 && steady.failures.isEmpty, "a stuck shot ended the feed")
+  steady.shots[1](.success(steady.picture)); steady.advance(0)
+  try check(steady.samples == 1, "a late picture was used")
+  steady.shots[2](.success(steady.picture)); steady.advance(0)
+  try check(steady.samples == 2 && steady.starts.count == 1, "the feed did not recover")
+
+  // Stopped with a shot under way: nothing more is taken, sampled or reported.
+  steady.advance(0.2)
+  var stops: [Error?] = []
+  steady.feed.stop { stops.append($0) }
+  steady.advance(0)
+  try check(stops.isEmpty, "a stop was done with a shot still queued: macOS would ask for access again")
+  let asked = steady.shots.count
+  steady.shots[asked - 1](.success(steady.picture)); steady.advance(10)
+  try check(stops.count == 1 && stops[0] == nil && steady.samples == 2 && steady.shots.count == asked
+            && steady.failures.isEmpty, "a stopped feed went on")
+
+  // Failures in a row end it once: at the start through the start's answer, later through `failed`.
+  let broken = FeedBench()
+  for _ in 0..<ScreenshotFeed.maxMisses {
+    broken.advance(ScreenshotFeed.interval)
+    broken.shots.last!(.failure(stopError(-3815))); broken.advance(0)
+  }
+  broken.advance(10)
+  try check(broken.starts.count == 1 && broken.starts[0] != nil && broken.failures.isEmpty
+            && broken.shots.count == ScreenshotFeed.maxMisses, "a start that cannot take a picture was not refused once")
+
+  let declined = FeedBench()
+  declined.advance(0)
+  declined.shots[0](.success(declined.picture)); declined.advance(0.2)
+  declined.shots[1](.failure(stopError(SCStreamError.userDeclined.rawValue))); declined.advance(10)
+  try check(declined.failures.count == 1 && declined.shots.count == 2, "a withdrawn permission was asked again")
+
+  // Stopped before its first picture: the start is answered, never left waiting.
+  let early = FeedBench()
+  early.advance(0)
+  early.feed.stop { _ in }
+  early.advance(0)
+  try check(early.starts.count == 1 && early.starts[0] != nil, "a start stopped early was never answered")
+  // A shot that never answers holds a stop for one shot's time at most.
+  let stuck = FeedBench()
+  stuck.advance(0)
+  var ended = 0
+  stuck.feed.stop { _ in ended += 1 }
+  stuck.advance(ScreenshotFeed.shotLimit + 0.1)
+  stuck.shots[0](.success(stuck.picture)); stuck.advance(1)
+  try check(ended == 1, "a stop waited for a stuck shot, or was answered twice")
+  print("feed: pictures, a stuck shot, late answers, failures, a withdrawn permission and stops")
+}
+
 func wiring(_ dir: String) throws {
   func read(_ name: String) throws -> String {
     guard let text = try? String(contentsOfFile: "\(dir)/\(name)", encoding: .utf8) else {
@@ -1012,12 +1109,13 @@ func wiring(_ dir: String) throws {
     try check(!text.contains(".stopCapture(") && !text.contains(".startCapture("),
               "\(name) starts or stops a stream past the owner")
   }
-  try check(!streams.contains("completionHandler: nil"), "a stop or start drops its answer")
+  for (name, text) in [("LiveCapture.swift", capture), ("LiveCaptureStreams.swift", streams)] {
+    try check(!text.contains(" SCStream("), "\(name) opens an SCStream: its start takes seconds on a busy Mac")
+  }
   try check(try body(capture, "private func stopStream() {").contains("streams.end("), "stopStream does not end through the owner")
-  try check(try body(capture, "didStopWithError error: Error) {").contains("streams.systemStopped("),
-            "the delegate stop does not go through the owner")
-  try check(try body(capture, "didOutputSampleBuffer sampleBuffer").contains("streams.isLive("),
-            "frames of an ending stream are not dropped")
+  try check(try body(capture, "private func ended(_ feed: ScreenshotFeed").contains("streams.systemStopped("),
+            "a feed that gave up does not go through the owner")
+  try check(capture.contains("self.streams.isLive(ObjectIdentifier(feed))"), "pictures of an ending feed are not dropped")
   try check(capture.contains("streams.begin("), "streams do not start through the owner")
   let exits = agent.components(separatedBy: "_exit(").count - 1
   try check(exits == 2 && agent.contains("_exit(2)") && agent.contains("_exit(3)"),
@@ -1044,7 +1142,7 @@ func wiring(_ dir: String) throws {
   }
   // t102: a cancel during the start ends it through the capture, answers it cancelled and keeps
   // the permission refusal for real permission failures only.
-  let cancel = try body(agent, "private func cancel(_ id: Int) {")
+  let cancel = try body(agent, "private func cancel(_ id: Int, resume: Bool = false) {")
   try check(cancel.contains("cancelStart(before: id)"), "a cancel leaves a start in flight running")
   let cancelStart = try body(agent, "private func cancelStart(before id: Int) {")
   try check(!cancelStart.contains("takeover.stop()"), "a cancelled start disables the tap and can end the helper as tap_lost")
@@ -1148,6 +1246,10 @@ struct StreamsTests {
     } catch {
       failed = true
       print("FAIL threads: \(error)")
+    }
+    do { try feeds() } catch {
+      failed = true
+      print("FAIL feed: \(error)")
     }
     if let index = CommandLine.arguments.firstIndex(of: "--sources"), index + 1 < CommandLine.arguments.count {
       do {

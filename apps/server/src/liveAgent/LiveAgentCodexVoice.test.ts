@@ -107,6 +107,14 @@ const PLAN_LIMITS = {
     rateLimitReachedType: null,
   },
 };
+/** The same plan at 100%, which the backend still allows. */
+const FULL_LIMITS = {
+  ...PLAN_LIMITS,
+  rateLimits: {
+    ...PLAN_LIMITS.rateLimits,
+    primary: { ...PLAN_LIMITS.rateLimits.primary, usedPercent: 100 },
+  },
+};
 const agreed = {
   recipients: ["OpenAI", LIVE_AGENT_PLAN_VOICE_AUDIO_RECIPIENT],
   version: LIVE_AGENT_CONSENT_VERSION,
@@ -628,7 +636,11 @@ it("also kills a process the voice Codex starts while it is being closed", async
     { mode: 0o755 },
   );
   const left = () =>
-    NodeChildProcess.execFileSync("/bin/ps", ["-A", "-o", "pid=,command="], { encoding: "utf8" })
+    NodeChildProcess.execFileSync("/bin/ps", ["-A", "-o", "pid=,command="], {
+      encoding: "utf8",
+      // Every command line of a busy machine passes the default 1 MB.
+      maxBuffer: 64 * 1024 * 1024,
+    })
       .split("\n")
       .filter((row) => /^\s*\d+ \/bin\/sleep 31\.4159$/.test(row))
       .map((row) => Number(row.trim().split(/\s+/)[0]));
@@ -710,6 +722,17 @@ it("runs on the plan alone: no credits, no reached limit, and an unknown shape r
   );
   expect(planVoiceBilling({ ...PLAN_LIMITS, ordinaryUsageAllowed: false })).toBe("limit_reached");
   expect(planVoiceBilling({ rateLimits: PLAN_LIMITS.rateLimits })).toBe("credits");
+  // At 100% the planner's rule holds: only a complete reading that proves included use is free.
+  expect(planVoiceBilling(FULL_LIMITS)).toBe("free");
+  expect(planVoiceBilling({ rateLimits: FULL_LIMITS.rateLimits })).toBe("limit_reached");
+  for (const change of [
+    { rateLimitReachedType: "rate_limit_reached" },
+    { spendControlReached: true },
+    { credits: { hasCredits: true, unlimited: false, balance: "3" } },
+  ])
+    expect(
+      planVoiceBilling({ ...FULL_LIMITS, rateLimits: { ...FULL_LIMITS.rateLimits, ...change } }),
+    ).toBe("limit_reached");
   expect(planVoiceBilling(null)).toBe("credits");
 });
 
@@ -1345,6 +1368,58 @@ it.effect("Stop, idle, the session cap and a revoked grant stop realtime and end
   }),
 );
 
+it.effect("at 100% runs on only while a complete reading allows it without credits", () =>
+  Effect.gen(function* () {
+    const reads = (fake: FakeAppServer) =>
+      fake.methods().filter((method) => method === "account/rateLimits/read").length;
+    yield* withVoice(
+      {},
+      ({ voice, fake }) =>
+        Effect.gen(function* () {
+          const { chunks } = yield* reading(voice);
+          expect(chunks[0]?.t).toBe("answer");
+          // A sparse update names no permission: the limit is read again, and voice goes on.
+          fake.notify("account/rateLimits/updated", {
+            rateLimits: { limitId: "codex", primary: { usedPercent: 100 } },
+          });
+          yield* until(() => reads(fake) === 2);
+          yield* flush;
+          expect(chunks).toHaveLength(1);
+          expect(fake.closed).toBe(false);
+          // Credits appeared since: the next reading ends it.
+          fake.limits = {
+            ...FULL_LIMITS,
+            rateLimits: {
+              ...FULL_LIMITS.rateLimits,
+              credits: { hasCredits: true, unlimited: false, balance: "8" },
+            },
+          };
+          fake.notify("account/rateLimits/updated", { rateLimits: FULL_LIMITS.rateLimits });
+          yield* until(() => chunks.at(-1)?.t === "end");
+          expect(chunks.slice(-2)).toEqual([
+            { t: "fallback", reason: "limit_reached" },
+            { t: "end", reason: "fallback" },
+          ]);
+        }),
+      (fake) => {
+        fake.limits = FULL_LIMITS;
+      },
+    );
+    // An update that says it outright ends voice at once, with no reading to wait for.
+    yield* withVoice({}, ({ voice, fake }) =>
+      Effect.gen(function* () {
+        const { chunks } = yield* reading(voice);
+        fake.notify("account/rateLimits/updated", {
+          rateLimits: { limitId: "codex", rateLimitReachedType: "rate_limit_reached" },
+        });
+        yield* until(() => chunks.at(-1)?.t === "end");
+        expect(chunks.at(-2)).toEqual({ t: "fallback", reason: "limit_reached" });
+        expect(reads(fake)).toBe(1);
+      }),
+    );
+  }),
+);
+
 it.effect("falls back on a realtime error, a refused start, no answer in time, or a crash", () =>
   Effect.gen(function* () {
     yield* withVoice({}, ({ voice, fake, logs }) =>
@@ -1366,12 +1441,8 @@ it.effect("falls back on a realtime error, a refused start, no answer in time, o
     yield* withVoice({}, ({ voice, fake }) =>
       Effect.gen(function* () {
         const { chunks } = yield* reading(voice);
-        fake.notify("account/rateLimits/updated", {
-          rateLimits: {
-            ...PLAN_LIMITS.rateLimits,
-            primary: { usedPercent: 100, windowDurationMins: 10080, resetsAt: 1798130695 },
-          },
-        });
+        fake.limits = { ...FULL_LIMITS, ordinaryUsageAllowed: false };
+        fake.notify("account/rateLimits/updated", { rateLimits: FULL_LIMITS.rateLimits });
         yield* until(() => chunks.at(-1)?.t === "end");
         expect(chunks.slice(-2)).toEqual([
           { t: "fallback", reason: "limit_reached" },
@@ -1795,12 +1866,8 @@ it.effect("keeps a plan with credits or a reached limit as a failed check, and s
     yield* withVoice({ checked: null }, ({ voice, fake }) =>
       Effect.gen(function* () {
         const run = yield* checking(voice);
-        fake.notify("account/rateLimits/updated", {
-          rateLimits: {
-            ...PLAN_LIMITS.rateLimits,
-            primary: { usedPercent: 100, windowDurationMins: 10080, resetsAt: 1798130695 },
-          },
-        });
+        fake.limits = { ...FULL_LIMITS, ordinaryUsageAllowed: false };
+        fake.notify("account/rateLimits/updated", { rateLimits: FULL_LIMITS.rateLimits });
         yield* until(() => resultOf(run.chunks) !== null);
         expect(resultOf(run.chunks)).toMatchObject({ state: "failed", failure: "limit_reached" });
         expect(fake.request("thread/realtime/stop")?.params).toEqual({ threadId: THREAD });

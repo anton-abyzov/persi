@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import { type AgentCommand } from "./protocol.ts";
 import {
+  asksToCommit,
   assessCommand,
   keyFlow,
   scoreCounts,
@@ -719,6 +720,70 @@ describe("canvas apps", () => {
     expect(cls("AXButton", "Done", { task: "find a flight for 2" })).toBe("ambiguous");
   });
 
+  it("clears what a trip search is set up with, and nothing past the search (2066)", () => {
+    const trip = {
+      windowTitle: "Find Cheap Flights Worldwide & Book Your Ticket - Google Flights - Chrome",
+      task: "find the cheapest flight from Boston to Porto and tell me the price",
+      focused: field("Where from?", "AXComboBox"),
+    };
+    const controls = [
+      ["AXPopUpButton", "1 passenger, change number of passengers."],
+      ["AXButton", "Add adult"],
+      ["AXButton", "Sunday, April 18, 2027"],
+      ["AXButton", "Done. Search for one-way flights, departing on April 18, 2027"],
+      ["AXStaticText", "One way"],
+      ["AXStaticText", "Boston, Massachusetts"],
+      ["AXRadioButton", "Cheapest from 781 US dollars Learn more about ranking"],
+    ] as const;
+    for (const [role, name] of controls) {
+      expect(cls(role, name, trip), name).toBe("clear");
+      for (const windowTitle of [
+        "Review your trip - Flights",
+        "Flights: payment",
+        "Book your ticket | Flights",
+        "Team settings",
+      ])
+        expect(cls(role, name, { ...trip, windowTitle }), `${windowTitle}: ${name}`).toBe(
+          "ambiguous",
+        );
+      expect(cls(role, name, { ...trip, app: slack }), name).not.toBe("clear");
+    }
+    // A named act stays one on the search page, and so does text with no place field in use.
+    for (const [role, name] of [
+      ["AXButton", "Book for 2 adults"],
+      ["AXButton", "Select flight"],
+      ["AXStaticText", "Pay now"],
+      ["AXRadioButton", "Premium plan"],
+      ["AXButton", "Done. Search for one-way flights and buy"],
+    ] as const)
+      expect(cls(role, name, trip), name).not.toBe("clear");
+    expect(cls("AXStaticText", "Boston, Massachusetts", { ...trip, focused: null })).toBe(
+      "ambiguous",
+    );
+    // The days are proof enough that "Done" closes a calendar.
+    const days = [18, 19, 20, 21, 22].map((day) => ({ role: "AXButton", name: `April ${day}` }));
+    expect(cls("AXButton", "Done.", { ...trip, nearby: days })).toBe("clear");
+    expect(cls("AXButton", "Done.", { ...trip, nearby: days.slice(1) })).toBe("ambiguous");
+  });
+
+  it("does not take a wish to hear the price for a wish to pay (2066)", () => {
+    for (const task of [
+      "find a train to Rome and tell me the price",
+      "show me the fares",
+      "find a hotel. Do not select, book or pay.",
+      "look up what the ticket costs and let me know",
+    ])
+      expect(asksToCommit(task), task).toBe(false);
+    for (const task of [
+      "tell me the price and pay it",
+      "show me the invoice, then send it",
+      "change the price",
+      "book the cheapest one",
+      "don't forget to pay",
+    ])
+      expect(asksToCommit(task), task).toBe(true);
+  });
+
   it("clears reversible window shortcuts, non-destructive window chrome, and ordinary window/media tasks (2060)", () => {
     for (const keys of [
       ["cmd", "m"],
@@ -791,5 +856,54 @@ describe("canvas apps", () => {
         },
       ),
     ).toBe("ambiguous");
+  });
+
+  it("types the asked words into a player that names no field, and nothing else (2066)", () => {
+    const spotify = { name: "Spotify", bundleId: "com.spotify.client" };
+    const ask = (command: AgentCommand, over: Partial<SafetyContext> = {}) =>
+      assessCommand(command, {
+        ...base,
+        task: "Open Spotify and search for Miles Davis. Do not play anything.",
+        app: spotify,
+        ...over,
+      }).verdict;
+    const words: AgentCommand = { verb: "type", text: "Miles Davis" };
+    const enter: AgentCommand = { verb: "press", keys: ["return"] };
+    expect(ask(words)).toBe("allow");
+    expect(ask(enter, { typedSoFar: "Miles Davis" })).toBe("allow");
+    // "Do not play" holds the request back from every waiver, but its words are still its words.
+    expect(ask(words, { task: "", words: "search for Miles Davis, do not play it" })).toBe("allow");
+    expect(ask(enter, { typedSoFar: "Miles DavisMiles Davis" })).toBe("allow");
+    // The Mac helper names Spotify's window where its focus should be.
+    const window: SafetyFocus = { role: "AXWindow", name: "", isTextField: true, isSecure: false };
+    expect(ask(words, { focused: window })).toBe("allow");
+    expect(ask(enter, { focused: window, typedSoFar: "Miles Davis" })).toBe("allow");
+    expect(ask({ verb: "type", text: "hunter2" }, { focused: window })).toBe("confirm");
+    expect(ask({ verb: "press", keys: ["h"] }, { focused: window })).toBe("confirm");
+    expect(ask({ verb: "type", text: "hunter2" })).toBe("confirm");
+    expect(ask(words, { app: slack })).toBe("confirm");
+    expect(ask(words, { app: chrome })).toBe("confirm");
+    expect(ask(words, { task: "search for Miles Davis and delete the playlist" })).toBe("confirm");
+    expect(ask(enter)).toBe("allow");
+    expect(ask(enter, { task: "delete the playlist Miles Davis" })).toBe("confirm");
+    expect(ask(enter, { app: slack })).toBe("confirm");
+    expect(ask({ verb: "press", keys: ["space"] }, { typedSoFar: "Miles Davis" })).toBe("confirm");
+  });
+
+  it("writes on a slide in Keynote, and still asks before it deletes from one (2066)", () => {
+    const slide: SafetyContext = {
+      ...base,
+      task: "make a presentation with the title Winter Plan",
+      app: { name: "Keynote", bundleId: "com.apple.Keynote" },
+      focused: { role: "AXScrollArea", name: "", isTextField: true, isSecure: false },
+    };
+    const twice: AgentCommand = { verb: "click", x: 390, y: 415, button: "left", count: 2 };
+    expect(stepClass({ verb: "type", text: "Winter Plan" }, slide)).toBe("clear");
+    expect(stepClass(twice, slide)).toBe("clear");
+    expect(stepClass(twice, { ...slide, target: { role: "AXButton", name: "Share" } })).toBe(
+      "ambiguous",
+    );
+    expect(assessCommand({ verb: "press", keys: ["delete"] }, slide).verdict).toBe("confirm");
+    expect(assessCommand({ verb: "press", keys: ["cmd", "v"] }, slide).verdict).toBe("confirm");
   });
 });

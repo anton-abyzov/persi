@@ -67,8 +67,16 @@ export const VOICE_OPEN_WAIT_MS = 25_000;
 /** Microphone audio queued for the server, at most: older frames are dropped first. */
 export const VOICE_BACKLOG_BYTES = 5 * SECOND_BYTES;
 
-/** Kept while no session is open, so a reopen still hears the first word. */
-export const VOICE_PREROLL_BYTES = SECOND_BYTES;
+/**
+ * Kept while no session is open, so a reopen still hears the first word: the helper's first
+ * partial can come over 3 s after the person started. Older frames, as from before a muted
+ * microphone, never go up.
+ */
+export const VOICE_PREROLL_MS = 5_000;
+export const VOICE_PREROLL_BYTES = 5 * SECOND_BYTES;
+
+/** Turns that may still get a late transcript, at most. */
+const MAX_OWED = 8;
 
 /** Reply chunks waiting for the helper, at most: older ones are dropped first. */
 const MAX_PLAY_QUEUE = 64;
@@ -243,7 +251,7 @@ export class VoiceRelay {
    */
   #streamSession: string | null = null;
   /** Microphone audio kept while closed, and queued for the server while opening or open. */
-  #preroll: Buffer[] = [];
+  #preroll: { readonly pcm: Buffer; readonly at: number }[] = [];
   #prerollBytes = 0;
   #out: Outgoing[] = [];
   #outAudioBytes = 0;
@@ -256,14 +264,16 @@ export class VoiceRelay {
   #floorItem = 0;
   #settled: { readonly item: number; readonly text: string }[] = [];
   /**
-   * A turn that went out with this Mac's words before GPT-Live sent anything for it: the next new
-   * GPT-Live utterance may be its late transcript. Its words are compared before any turn takes it.
+   * Turns that went out with this Mac's words before GPT-Live settled its own, oldest first: a new
+   * GPT-Live utterance may be the late transcript of one. Its words are compared before any turn
+   * takes it. Before `until` the transcript still counts as in time.
    */
-  #owed: string | null = null;
-  #owedItem: number | null = null;
+  #owed: { readonly text: string; readonly until: number }[] = [];
   /** The GPT-Live utterance the newest turn's words came from; null for words from this Mac. */
   #turnItem: number | null = null;
   #held: Held | null = null;
+  /** GPT-Live missed the wait: finals go out at once until a transcript is in time again. */
+  #slow = false;
   /** After a talk press: reply audio is dropped until the next released line. */
   #squelched = false;
   #play: string[] = [];
@@ -313,14 +323,14 @@ export class VoiceRelay {
     this.#settled = [];
     this.#seenItem = 0;
     this.#floorItem = 0;
-    this.#owed = null;
-    this.#owedItem = null;
+    this.#owed = [];
     this.#lineSeq = 0;
     this.#lineFloor = 0;
     this.#macItem = null;
     this.#early.clear();
     // What was heard just before is the start of what the person says now.
-    for (const pcm of this.#preroll) this.#queueAudio(pcm);
+    const since = this.#deps.now() - VOICE_PREROLL_MS;
+    for (const { pcm, at } of this.#preroll) if (at >= since) this.#queueAudio(pcm);
     this.#preroll = [];
     this.#prerollBytes = 0;
     this.#cancelOpenWait = this.#deps.after(VOICE_OPEN_WAIT_MS, () => {
@@ -342,10 +352,10 @@ export class VoiceRelay {
     if (this.#state === "fallback" || this.#state === "over" || !isVoicePcm(pcm)) return;
     const bytes = Buffer.from(pcm, "base64");
     if (this.#state === "closed") {
-      this.#preroll.push(bytes);
+      this.#preroll.push({ pcm: bytes, at: this.#deps.now() });
       this.#prerollBytes += bytes.length;
       while (this.#prerollBytes > VOICE_PREROLL_BYTES && this.#preroll.length > 1)
-        this.#prerollBytes -= this.#preroll.shift()!.length;
+        this.#prerollBytes -= this.#preroll.shift()!.pcm.length;
       return;
     }
     this.#queueAudio(bytes);
@@ -368,7 +378,8 @@ export class VoiceRelay {
 
   /**
    * The helper's final: the one place a voice turn starts. Delivered at once when GPT-Live is not
-   * serving or the final is a cancel; else held until GPT-Live's settled words for it arrive.
+   * serving or the final is a cancel; else held until GPT-Live's settled words for it arrive. After
+   * one wait ran out, a final whose words are not there yet is delivered at once.
    */
   final(event: FinalEvent, deliver: (event: FinalEvent) => void): void {
     this.#release(false);
@@ -382,6 +393,7 @@ export class VoiceRelay {
     });
     this.#held = { event, deliver, at: this.#deps.now(), cancel };
     this.#settle();
+    if (this.#slow) this.#release(false);
   }
 
   /** A typed request: its replies have no GPT-Live utterance to be about. */
@@ -512,22 +524,27 @@ export class VoiceRelay {
         this.#pump();
         return;
       case "transcript": {
+        const late = chunk.final
+          ? this.#owed.findIndex((turn) =>
+              isLateWords(chunk.text, turn.text, this.#held?.event.text),
+            )
+          : -1;
+        if (late >= 0) {
+          // The late words of a turn that already went out: dropped, and nothing up to them is used.
+          if (this.#deps.now() < this.#owed[late]!.until) this.#slow = false;
+          this.#owed.splice(0, late + 1);
+          this.#seenItem = Math.max(this.#seenItem, chunk.item);
+          this.#floorItem = Math.max(this.#floorItem, chunk.item);
+          this.#unsettled.delete(chunk.item);
+          this.#settled = this.#settled.filter((entry) => entry.item > this.#floorItem);
+          this.#settle();
+          return;
+        }
         if (chunk.item <= this.#floorItem) return;
         this.#seenItem = Math.max(this.#seenItem, chunk.item);
-        if (this.#owed !== null && this.#owedItem === null) this.#owedItem = chunk.item;
-        if (chunk.final && chunk.item === this.#owedItem) {
-          const owed = this.#owed!;
-          this.#owed = null;
-          this.#owedItem = null;
-          if (isLateWords(chunk.text, owed, this.#held?.event.text)) {
-            // The earlier turn's late words: dropped, and nothing up to them is used.
-            this.#unsettled.delete(chunk.item);
-            this.#floorItem = Math.max(this.#floorItem, chunk.item);
-            this.#settle();
-            return;
-          }
-        }
         if (chunk.final) {
+          // Newer than every turn that is owed one: those never come.
+          this.#owed = [];
           this.#unsettled.delete(chunk.item);
           const text = chunk.text.trim();
           // A corrected final (late words of the same utterance) replaces the words not used yet.
@@ -669,13 +686,15 @@ export class VoiceRelay {
    * A held final takes GPT-Live's words once every utterance it heard has settled, unless the
    * helper heard clearly more: a pause mid-sentence can settle GPT-Live's words before the rest
    * of the sentence arrives. Then it waits for them, at most until `VOICE_FINAL_WAIT_MS`, and uses
-   * the words from this Mac after that.
+   * the words from this Mac after that. While GPT-Live is slow, its words must also be about the
+   * same speech: they may be an earlier turn's.
    */
   #settle(): void {
     const held = this.#held;
     if (!held || this.#settled.length === 0 || this.#unsettled.size > 0) return;
-    const live = wordCount(this.#settled.map((entry) => entry.text).join(" "));
-    if (live + VOICE_SHORT_WORDS <= wordCount(held.event.text)) return;
+    const live = this.#settled.map((entry) => entry.text).join(" ");
+    if (wordCount(live) + VOICE_SHORT_WORDS <= wordCount(held.event.text)) return;
+    if (this.#slow && !isLateWords(live, held.event.text)) return;
     this.#release(true);
   }
 
@@ -700,10 +719,11 @@ export class VoiceRelay {
       const value = later(held.event[key], 120_000);
       if (value !== undefined) Object.assign(timing, { [key]: value });
     }
-    const owes = this.#seenItem === this.#floorItem && this.#unsettled.size === 0;
-    this.#owed = null;
-    this.#owedItem = null;
+    // GPT-Live sent nothing for it yet, or was not waited for.
+    const owes = this.#slow || (this.#seenItem === this.#floorItem && this.#unsettled.size === 0);
     if (live && this.#settled.length > 0) {
+      this.#slow = false;
+      this.#owed = [];
       const words = this.#settled.map((entry) => entry.text).join(" ");
       this.#turnItem = Math.max(...this.#settled.map((entry) => entry.item));
       this.#floorItem = Math.max(this.#floorItem, this.#turnItem);
@@ -719,15 +739,21 @@ export class VoiceRelay {
     this.#turnItem = null;
     // What GPT-Live heard so far belonged to this final: no later turn takes it.
     this.#passOver();
-    // GPT-Live sent nothing for it yet: its words may still come, as the next utterance.
+    // Its words may still come, as the next utterance.
     // While the session is still opening, the backlog of this speech goes up once it opens.
     if (
       owes &&
       (this.#state === "open" || this.#state === "opening") &&
       held.event.text.trim() !== ""
     )
-      this.#owed = held.event.text;
-    if (slow) this.#deps.note(VOICE_SLOW_TEXT);
+      this.#owed = [
+        ...this.#owed,
+        { text: held.event.text, until: held.at + VOICE_FINAL_WAIT_MS },
+      ].slice(-MAX_OWED);
+    if (slow) {
+      this.#slow = true;
+      this.#deps.note(VOICE_SLOW_TEXT);
+    }
     held.deliver({ ...held.event, ...timing });
   }
 

@@ -144,6 +144,16 @@ export function planStatusOf(input: {
   };
 }
 
+/** A check with no result. `ranOut`: only because its time was up, which proves nothing. */
+const notChecked = (ranOut: boolean) => ({
+  state: "check_failed" as const,
+  version: null,
+  effort: null,
+  resetsAtMs: null,
+  models: [] as LiveAgentPlanModel[],
+  ranOut,
+});
+
 /**
  * One check on the client, or the state that stopped it before a client existed. A check that
  * fails or times out is `check_failed`, never `ready`.
@@ -152,17 +162,12 @@ export const probePlan = (
   client: CodexPlanClient | "codex_missing" | "check_failed",
   model: string,
   fresh: boolean,
+  /** The look at the installed Codex ran out of time: a verified process is kept. */
+  keep = false,
 ) =>
   typeof client === "string"
-    ? Effect.succeed({
-        state: client,
-        version: null,
-        effort: null,
-        resetsAtMs: null,
-        models: [] as LiveAgentPlanModel[],
-      })
-    : Effect.tryPromise((signal) => client.check(model, fresh, signal)).pipe(
-        Effect.timeout(PLAN_CHECK_MS),
+    ? Effect.succeed({ ...notChecked(false), state: client })
+    : Effect.tryPromise((signal) => client.check(model, fresh, signal, keep)).pipe(
         Effect.map((checked) => ({
           state: checked.state,
           version: checked.version,
@@ -170,12 +175,11 @@ export const probePlan = (
           models: planModelsOf(checked.models),
           resetsAtMs:
             checked.state === "limit_reached" ? (client.lastLimit()?.resetsAtMs ?? null) : null,
+          ranOut: false,
         })),
-        Effect.orElseSucceed(() => ({
-          state: "check_failed" as const,
-          version: null,
-          effort: null,
-          resetsAtMs: null,
-          models: [] as LiveAgentPlanModel[],
-        })),
+        Effect.orElseSucceed(() => notChecked(false)),
+        Effect.timeoutOrElse({
+          duration: PLAN_CHECK_MS,
+          orElse: () => Effect.succeed(notChecked(true)),
+        }),
       );

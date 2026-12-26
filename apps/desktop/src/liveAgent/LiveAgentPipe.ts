@@ -9,6 +9,9 @@
  *   time limit. `state` gets none.
  * - EOF, a malformed record, an unknown or repeated reply id, a reply for another op or a missing
  *   reply closes the pipe and fails every request still waiting. The session then stops.
+ * - A missing reply to a call that posts no input fails that call alone (`failsAlone`), and its
+ *   late reply is ignored once. A helper that stays silent through `MAX_SILENT_LATE` such calls
+ *   in a row still closes the pipe.
  * - Writes go out one after another and wait for `drain`, so a slow helper never loses a line.
  */
 import {
@@ -57,6 +60,15 @@ export class PipeClosedError extends Error {
   }
 }
 
+/** One call got no answer in time; the pipe and every other call go on. */
+export class HelperLateError extends Error {
+  readonly op: HelperReplyOp;
+  constructor(op: HelperReplyOp) {
+    super(`The helper did not answer ${op} in time.`);
+    this.op = op;
+  }
+}
+
 /** How long each op may take to answer. A person-facing op allows for the person. */
 export function replyTimeoutMs(request: HelperRequestBody): number {
   switch (request.op) {
@@ -69,8 +81,8 @@ export function replyTimeoutMs(request: HelperRequestBody): number {
     case "start":
       return 10_000;
     case "observe":
-      // Yielding the front app (1.5 s) and capture (4 s) can both precede AX and JPEG work.
-      return 8_000;
+      // Yielding the front app (3.5 s) and the picture share one 7 s limit in the helper.
+      return 10_000;
     case "facts":
     case "hitTest":
       return 2_000;
@@ -131,6 +143,46 @@ export function replyTimeoutMs(request: HelperRequestBody): number {
   }
 }
 
+/**
+ * Whether a missing reply fails only its own call. These read the screen, draw Persi's own
+ * overlay, speak, or bring a window forward: none can leave a key or button down, and the next
+ * step looks again anyway. An act, an approval, a handoff, a start and turning the microphone or
+ * the voice off are never in this list: without their answer the session cannot go on safely.
+ */
+function failsAlone(body: HelperRequestBody): boolean {
+  switch (body.op) {
+    case "observe":
+    case "facts":
+    case "hitTest":
+    case "apps":
+    case "folders":
+    case "labels":
+    case "waitChange":
+    case "windowTargets":
+    case "selectWindow":
+    case "fly":
+    case "ink":
+    case "options":
+    case "showInput":
+    case "recordable":
+    case "textWindow":
+    case "heard":
+    case "say":
+    case "speechKey":
+    case "voicePlay":
+      return true;
+    case "listen":
+      return body.on;
+    default:
+      return false;
+  }
+}
+
+/** Late calls one after another, with nothing heard from the helper, before it counts as gone. */
+const MAX_SILENT_LATE = 3;
+/** Event-loop turns a due reply may use to come in while its bytes are still arriving. */
+const MAX_LATE_READS = 256;
+
 const MAX_ID = 2 ** 31 - 1;
 /** Requests waiting to be written; the loop sends one at a time, so this only bounds a bug. */
 const MAX_BACKLOG = 64;
@@ -151,6 +203,8 @@ export interface LiveAgentPipeOptions {
   readonly platform?: LiveAgentPlatform;
   readonly onEvent: (event: HelperEvent) => void;
   readonly onReleaseFailure?: (held: readonly string[]) => void;
+  /** A call that failed alone because its answer did not come in time. */
+  readonly onLate?: (op: HelperReplyOp) => void;
   /**
    * Once, with the first reason. `actOpen` includes a cancelled act whose
    * independent release receipt has not arrived.
@@ -178,6 +232,13 @@ export class LiveAgentPipe {
   #parts: Buffer[] = [];
   #partBytes = 0;
   #nextId = 1;
+  /** Calls that failed alone: the one late reply each may still get. */
+  readonly #late = new Map<number, HelperReplyOp>();
+  /** Late calls in a row since the helper last said anything; calls sent together count once. */
+  #silentLate = 0;
+  #lateThrough = 0;
+  /** Chunks read so far. */
+  #reads = 0;
   #closed = false;
   #draining = false;
   #backlog: string[] = [];
@@ -212,7 +273,10 @@ export class LiveAgentPipe {
     return this.#releasedOnStop;
   }
 
-  /** One request and its one reply. Rejects with `PipeClosedError` when the pipe closes first. */
+  /**
+   * One request and its one reply. Rejects with `PipeClosedError` when the pipe closes first, and
+   * with `HelperLateError` when only this call got no answer.
+   */
   request<R extends Exclude<HelperRequestBody, { readonly op: "state" }>>(
     body: R,
   ): Promise<ReplyFor<R["op"]>> {
@@ -234,7 +298,7 @@ export class LiveAgentPipe {
     }
     if (body.op === "cancel") this.#lastCancelId = id;
     return new Promise<ReplyFor<R["op"]>>((resolve, reject) => {
-      const timer = setTimeout(() => this.close("timeout"), replyTimeoutMs(body));
+      const timer = setTimeout(() => this.#overdue(id, body), replyTimeoutMs(body));
       this.#waiting.set(id, {
         op: body.op,
         resolve: resolve as (reply: HelperReply) => void,
@@ -242,6 +306,32 @@ export class LiveAgentPipe {
         timer,
       });
       this.#write(line);
+    });
+  }
+
+  /**
+   * A reply is due. When this Mac was busy the reply may already wait in the socket, so the event
+   * loop reads what is there before the call counts as unanswered.
+   */
+  #overdue(id: number, body: HelperRequestBody, turns = 0): void {
+    const reads = this.#reads;
+    setImmediate(() => {
+      const waiting = this.#waiting.get(id);
+      if (this.#closed || waiting === undefined) return;
+      if (this.#reads !== reads && turns < MAX_LATE_READS)
+        return this.#overdue(id, body, turns + 1);
+      // A cancel is the only proof that an earlier act let go of its keys and buttons.
+      const proven = body.op === "cancel" && ![...this.#unreleased].some((act) => act < id);
+      if (!proven && !failsAlone(body)) return this.close("timeout");
+      if (id > this.#lateThrough) {
+        this.#silentLate++;
+        this.#lateThrough = this.#nextId - 1;
+      }
+      if (this.#silentLate >= MAX_SILENT_LATE) return this.close("timeout");
+      this.#waiting.delete(id);
+      this.#late.set(id, waiting.op);
+      waiting.reject(new HelperLateError(waiting.op));
+      this.#options.onLate?.(waiting.op);
     });
   }
 
@@ -314,6 +404,7 @@ export class LiveAgentPipe {
   }
 
   #receive(chunk: Buffer): void {
+    this.#reads++;
     let start = 0;
     while (!this.#closed) {
       const end = chunk.indexOf(10, start);
@@ -348,6 +439,7 @@ export class LiveAgentPipe {
     }
     const message = parseHelperMessage(line, this.#platform);
     if (message === null) return this.close("malformed");
+    this.#silentLate = 0;
     if (message.type === "event") {
       const event = message.event;
       if (event.event === "stop" && event.released === true) {
@@ -365,11 +457,18 @@ export class LiveAgentPipe {
       return;
     }
     const reply = message.reply;
-    const waiting = this.#waiting.get(reply.id);
+    // The one late answer to a call that already failed alone: it changes nothing any more, except
+    // that a cancel's release receipt is still read.
+    const late = this.#late.get(reply.id) === reply.op;
+    if (late) {
+      this.#late.delete(reply.id);
+      if (reply.op !== "cancel") return;
+    }
+    const waiting = late ? undefined : this.#waiting.get(reply.id);
     // A reply nobody asked for, a second reply or one for another op: the helper is not trusted.
-    if (waiting === undefined || waiting.op !== reply.op) return this.close("unknown_reply");
+    if (!late && waiting?.op !== reply.op) return this.close("unknown_reply");
     this.#waiting.delete(reply.id);
-    clearTimeout(waiting.timer);
+    clearTimeout(waiting?.timer);
     if (reply.op === "act" && this.#unreleased.has(reply.id)) {
       // A cancellation answers the act first. Even "stopped" can arrive
       // while the helper's input queue is still draining.
@@ -403,6 +502,6 @@ export class LiveAgentPipe {
         this.#options.onReleaseFailure?.("error" in reply ? [] : (reply.held ?? []));
       }
     }
-    waiting.resolve(reply);
+    waiting?.resolve(reply);
   }
 }

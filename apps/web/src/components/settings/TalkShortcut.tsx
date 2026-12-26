@@ -1,8 +1,10 @@
 import type { LiveAgentPlatform } from "@specweave-studio/shared/liveAgent/protocol";
 import { CheckCircle2Icon } from "lucide-react";
-import { useEffectEvent, useLayoutEffect, useState } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { useTx } from "../../i18n";
 import { cn } from "../../lib/utils";
+import { Button } from "../ui/button";
+import { holdAppShortcuts } from "./appShortcutHold";
 import { macShortcut } from "./HandsArtwork";
 import { shortcutParts, type ShortcutPart } from "./HandsKeyboard";
 import { platformShortcut, type HandsBridge } from "./liveAgentBridge";
@@ -187,5 +189,103 @@ export function TalkKeys({
         </div>
       )}
     </div>
+  );
+}
+
+const MODIFIER_NAMES: Readonly<Record<string, string>> = {
+  ControlLeft: "Control",
+  ControlRight: "Control",
+  AltLeft: "Alt",
+  AltRight: "Alt",
+  MetaLeft: "Command",
+  MetaRight: "Command",
+  ShiftLeft: "Shift",
+  ShiftRight: "Shift",
+};
+
+/** Turns the next chord pressed into an accelerator. Only physical key positions are read. */
+function acceleratorFromKeys(codes: readonly string[], code: string): string | null {
+  const key = /^Key([A-Z])$/.exec(code)?.[1] ?? /^Digit(\d)$/.exec(code)?.[1];
+  if (!key) return null;
+  const order = ["Command", "Control", "Alt", "Shift"];
+  const modifiers = order.filter((name) => codes.some((held) => MODIFIER_NAMES[held] === name));
+  if (modifiers.length === 0 || (modifiers.length === 1 && modifiers[0] === "Shift")) return null;
+  return [...modifiers, key].join("+");
+}
+
+/** Records the next chord pressed. The setup window and Settings share it. */
+export function ShortcutRecorder({
+  disabled,
+  onRecord,
+  variant = "outline",
+  size = variant === "link" ? "sm" : "default",
+  label,
+}: {
+  disabled: boolean;
+  onRecord: (shortcut: string) => void;
+  variant?: "outline" | "link";
+  size?: "sm" | "default";
+  /** The resting button's name for screen readers, where Change alone does not say what. */
+  label?: string;
+}) {
+  const tx = useTx();
+  const [recording, setRecording] = useState(false);
+  const record = useRef(onRecord);
+  useEffect(() => {
+    record.current = onRecord;
+  }, [onRecord]);
+  useEffect(() => {
+    if (!recording) return;
+    // The app's own shortcuts are let go while recording, so pressing one records it instead
+    // of starting that feature. They come back before the new shortcut is saved.
+    const release = holdAppShortcuts();
+    const held = new Set<string>();
+    const onDown = (event: KeyboardEvent) => {
+      event.preventDefault();
+      event.stopPropagation();
+      // Escape cancels the recording only; the page or window stays open.
+      if (event.code === "Escape") {
+        setRecording(false);
+        return;
+      }
+      if (MODIFIER_NAMES[event.code]) {
+        held.add(event.code);
+        return;
+      }
+      const shortcut = acceleratorFromKeys([...held], event.code);
+      if (!shortcut) return;
+      setRecording(false);
+      void release().then(() => record.current(shortcut));
+    };
+    const onUp = (event: KeyboardEvent) => held.delete(event.code);
+    const stop = () => setRecording(false);
+    const onVisibility = () => {
+      if (document.visibilityState === "hidden") stop();
+    };
+    window.addEventListener("keydown", onDown, true);
+    window.addEventListener("keyup", onUp, true);
+    window.addEventListener("blur", stop);
+    window.addEventListener("pagehide", stop);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.removeEventListener("keydown", onDown, true);
+      window.removeEventListener("keyup", onUp, true);
+      window.removeEventListener("blur", stop);
+      window.removeEventListener("pagehide", stop);
+      document.removeEventListener("visibilitychange", onVisibility);
+      void release();
+    };
+  }, [recording]);
+  return (
+    <Button
+      variant={recording ? "default" : variant}
+      size={size}
+      disabled={disabled}
+      aria-pressed={recording}
+      aria-label={recording ? undefined : label}
+      onClick={() => setRecording(!recording)}
+    >
+      {recording ? tx("Press your shortcut…") : tx("Change")}
+    </Button>
   );
 }

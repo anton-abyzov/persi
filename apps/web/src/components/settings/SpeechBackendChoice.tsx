@@ -31,6 +31,7 @@ import {
   LIVE_MODEL_OPTIONS,
   LIVE_VOICE_DETAIL,
   LIVE_VOICE_LABEL,
+  LIVE_VOICE_QUIET,
   liveVoiceBilling,
   liveVoiceFallback,
   liveVoiceMinimum,
@@ -478,15 +479,10 @@ function MacSpeechChoice(props: SpeechBackendChoiceProps) {
           data-speech-notes
           className="max-w-xl space-y-1 px-3 pb-3 text-xs leading-normal text-muted-foreground sm:px-4"
         >
-          <p>{speechKeySource(props.config, tx)}</p>
-          {openai ? <SpeechKeyWhy config={props.config} /> : null}
-          {talking ? <p>{liveVoiceMinimum(tx)}</p> : null}
           {talking && !props.config.speak ? (
             // Offered here, where GPT-Live was chosen, and changed only by this click.
             <p data-speak-offer className="flex flex-wrap items-center gap-2">
-              <span>
-                {tx("Speak replies is off, so GPT-Live only listens. Replies show as text.")}
-              </span>
+              <span>{tx(LIVE_VOICE_QUIET)}</span>
               <Button
                 size="xs"
                 variant="outline"
@@ -497,6 +493,15 @@ function MacSpeechChoice(props: SpeechBackendChoiceProps) {
               </Button>
             </p>
           ) : null}
+          <p>
+            {talking && !props.config.speak && hasSpeechKey(props.config)
+              ? tx("With Speak replies on: {details}", {
+                  details: speechKeySource(props.config, tx),
+                })
+              : speechKeySource(props.config, tx)}
+          </p>
+          {openai ? <SpeechKeyWhy config={props.config} /> : null}
+          {talking ? <p>{liveVoiceMinimum(tx)}</p> : null}
           <p>
             {talking
               ? liveVoiceFallback(tx)

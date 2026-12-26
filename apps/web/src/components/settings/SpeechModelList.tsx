@@ -48,7 +48,7 @@ export function speechModelSize(value: number): string {
     : `${bytes.format(Math.max(1, Math.round(value / 1e6)))} MB`;
 }
 
-/** The mark on the recommended speech choice, as `JarvisJobsGlance` draws its own. */
+/** The mark on the recommended speech choice. */
 export function RecommendedBadge() {
   const tx = useTx();
   return (

@@ -63,99 +63,105 @@ export function LiveAgentTextWindowRows(props: {
           />
         }
       />
-      <SettingsRow
-        id="live-agent-text-font"
-        title={tx("Text window font")}
-        description={tx("A system style, or the name of any font installed on this Mac.")}
-        control={
-          <div className="flex flex-wrap items-center justify-end gap-2">
-            <Select
-              value={choice}
-              disabled={props.busy}
-              onValueChange={(value) => {
-                if (value === INSTALLED) {
-                  setPicking(true);
-                  return;
-                }
-                if (typeof value !== "string" || !isDesign(value)) return;
-                setPicking(false);
-                if (value !== text.font) void props.save({ textFont: value });
-              }}
-            >
-              <SelectTrigger size="sm" className="w-44" aria-label={tx("Text window font")}>
-                <SelectValue>{tx(FONT_LABELS[choice])}</SelectValue>
-              </SelectTrigger>
-              <SelectPopup align="end" alignItemWithTrigger={false}>
-                {[...LIVE_AGENT_TEXT_FONTS, INSTALLED].map((value) => (
-                  <SelectItem key={value} value={value}>
-                    {tx(FONT_LABELS[value as FontChoice])}
-                  </SelectItem>
-                ))}
-              </SelectPopup>
-            </Select>
-            {choice === INSTALLED ? (
-              <FieldDraft
-                key={text.font}
-                label={tx("Font name")}
-                saved={isDesign(text.font) ? "" : text.font}
-                placeholder="Georgia"
-                disabled={props.busy}
-                valid={(value) => value !== "" && parseConfigPatch({ textFont: value }) !== null}
-                onSave={(value) => props.save({ textFont: value })}
-              />
-            ) : null}
-          </div>
-        }
-      />
-      <SettingsRow
-        id="live-agent-text-size"
-        title={tx("Text window size")}
-        description={tx(
-          "Points, from {min} to {max}. Use a large size to read from across a room.",
-          {
-            min: String(LIVE_AGENT_TEXT_SIZE.min),
-            max: String(LIVE_AGENT_TEXT_SIZE.max),
-          },
-        )}
-        control={
-          <FieldDraft
-            key={String(text.size)}
-            label={tx("Text window size")}
-            saved={String(text.size)}
-            narrow
-            inputMode="numeric"
-            disabled={props.busy}
-            valid={(value) =>
-              /^\d+$/.test(value) && parseConfigPatch({ textSize: Number(value) }) !== null
+      {text.visible ? (
+        <>
+          <SettingsRow
+            id="live-agent-text-font"
+            title={tx("Text window font")}
+            description={tx("A system style, or the name of any font installed on this Mac.")}
+            control={
+              <div className="flex flex-wrap items-center justify-end gap-2">
+                <Select
+                  value={choice}
+                  disabled={props.busy}
+                  onValueChange={(value) => {
+                    if (value === INSTALLED) {
+                      setPicking(true);
+                      return;
+                    }
+                    if (typeof value !== "string" || !isDesign(value)) return;
+                    setPicking(false);
+                    if (value !== text.font) void props.save({ textFont: value });
+                  }}
+                >
+                  <SelectTrigger size="sm" className="w-44" aria-label={tx("Text window font")}>
+                    <SelectValue>{tx(FONT_LABELS[choice])}</SelectValue>
+                  </SelectTrigger>
+                  <SelectPopup align="end" alignItemWithTrigger={false}>
+                    {[...LIVE_AGENT_TEXT_FONTS, INSTALLED].map((value) => (
+                      <SelectItem key={value} value={value}>
+                        {tx(FONT_LABELS[value as FontChoice])}
+                      </SelectItem>
+                    ))}
+                  </SelectPopup>
+                </Select>
+                {choice === INSTALLED ? (
+                  <FieldDraft
+                    key={text.font}
+                    label={tx("Font name")}
+                    saved={isDesign(text.font) ? "" : text.font}
+                    placeholder="Georgia"
+                    disabled={props.busy}
+                    valid={(value) =>
+                      value !== "" && parseConfigPatch({ textFont: value }) !== null
+                    }
+                    onSave={(value) => props.save({ textFont: value })}
+                  />
+                ) : null}
+              </div>
             }
-            onSave={(value) => props.save({ textSize: Number(value) })}
           />
-        }
-      />
-      <SettingsRow
-        id="live-agent-text-reset"
-        title={tx("Reset text window")}
-        description={tx(
-          "Puts the window back, centred low on the main display, with the system font at the default size.",
-        )}
-        control={
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={props.busy}
-            onClick={() => {
-              setPicking(false);
-              void props.save({
-                textFont: "system",
-                textSize: LIVE_AGENT_TEXT_SIZE.default,
-                textReset: text.reset + 1,
-              });
-            }}
-          >
-            {tx("Reset")}
-          </Button>
-        }
-      />
+          <SettingsRow
+            id="live-agent-text-size"
+            title={tx("Text window size")}
+            description={tx(
+              "Points, from {min} to {max}. Use a large size to read from across a room.",
+              {
+                min: String(LIVE_AGENT_TEXT_SIZE.min),
+                max: String(LIVE_AGENT_TEXT_SIZE.max),
+              },
+            )}
+            control={
+              <FieldDraft
+                key={String(text.size)}
+                label={tx("Text window size")}
+                saved={String(text.size)}
+                narrow
+                inputMode="numeric"
+                disabled={props.busy}
+                valid={(value) =>
+                  /^\d+$/.test(value) && parseConfigPatch({ textSize: Number(value) }) !== null
+                }
+                onSave={(value) => props.save({ textSize: Number(value) })}
+              />
+            }
+          />
+          <SettingsRow
+            id="live-agent-text-reset"
+            title={tx("Reset text window")}
+            description={tx(
+              "Puts the window back, centred low on the main display, with the system font at the default size.",
+            )}
+            control={
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={props.busy}
+                onClick={() => {
+                  setPicking(false);
+                  void props.save({
+                    textFont: "system",
+                    textSize: LIVE_AGENT_TEXT_SIZE.default,
+                    textReset: text.reset + 1,
+                  });
+                }}
+              >
+                {tx("Reset")}
+              </Button>
+            }
+          />
+        </>
+      ) : null}
     </>
   );
 }

@@ -1,3 +1,4 @@
+import CoreMedia
 import Darwin
 import Foundation
 import ScreenCaptureKit
@@ -80,6 +81,8 @@ enum CaptureStreamOwnerError: Error {
   case closed
   /// Too many earlier streams were never confirmed stopped; no new one starts beside them.
   case wedged
+  /// A screenshot did not answer in time.
+  case unanswered
 }
 
 /// The one owner of capture stream lifecycles in this process.
@@ -710,19 +713,131 @@ enum CaptureExit {
   }
 }
 
-/// ScreenCaptureKit behind `CaptureStreamControl`. Holds the stream and its output strongly; the
-/// owner holds this until the stream has ended.
+/// One screenshot after another behind `CaptureStreamControl`, at most 8 a second (2066).
+///
+/// An `SCStream` with the same filter is not used: on a busy Mac macOS first lists the processes of
+/// every app in the filter for audio nobody asked for, which took 2 to 8 s (December 26, 2026),
+/// while a screenshot under the same filter took 0.1 s. A look could then never finish.
+///
+/// Every call runs on the main queue. A shot that does not answer in `shotLimit` is given up and
+/// its late answer dropped, so one stuck shot never ends the feed.
 @available(macOS 14, *)
-final class SCStreamControl: CaptureStreamControl {
-  let stream: SCStream
-  let output: AnyObject
+final class ScreenshotFeed: CaptureStreamControl {
+  /// Host ticks around one shot: the picture shows the screen at some moment between them.
+  struct Times: Equatable {
+    let asked: UInt64
+    let answered: UInt64
+  }
+  typealias Shot<Picture> = (@escaping (Result<Picture, Error>) -> Void) -> Void
 
-  init(_ stream: SCStream, output: AnyObject) {
-    self.stream = stream
-    self.output = output
+  static let interval: TimeInterval = 0.125
+  static let shotLimit: TimeInterval = 1.2
+  /// Failed or given up shots in a row that end the feed.
+  static let maxMisses = 3
+
+  private let shoot: Shot<CVPixelBuffer>
+  private let sample: (ScreenshotFeed, CVPixelBuffer, Times) -> Void
+  private let failed: (ScreenshotFeed, Error) -> Void
+  private let schedule: (TimeInterval, @escaping () -> Void) -> Void
+  private var started: ((Error?) -> Void)?
+  private var stopped = false
+  private var number = 0
+  private var misses = 0
+  /// Shots macOS has not answered yet, and the stops waiting for them.
+  private var open = 0
+  private var stopping: [(Error?) -> Void] = []
+
+  init(shoot: @escaping Shot<CVPixelBuffer>, sample: @escaping (ScreenshotFeed, CVPixelBuffer, Times) -> Void,
+       failed: @escaping (ScreenshotFeed, Error) -> Void,
+       schedule: @escaping (TimeInterval, @escaping () -> Void) -> Void = { seconds, work in
+         DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: work)
+       }) {
+    self.shoot = shoot
+    self.sample = sample
+    self.failed = failed
+    self.schedule = schedule
   }
 
-  var identity: ObjectIdentifier { ObjectIdentifier(stream) }
-  func start(_ done: @escaping (Error?) -> Void) { stream.startCapture(completionHandler: done) }
-  func stop(_ done: @escaping (Error?) -> Void) { stream.stopCapture(completionHandler: done) }
+  /// Answers after the first picture, or with the error that ended the feed.
+  func start(_ done: @escaping (Error?) -> Void) {
+    schedule(0) { [self] in
+      guard !stopped else { return done(CaptureStreamOwnerError.ended) }
+      started = done
+      next()
+    }
+  }
+
+  func stop(_ done: @escaping (Error?) -> Void) {
+    schedule(0) { [self] in
+      stopped = true
+      let waiting = started
+      started = nil
+      waiting?(CaptureStreamOwnerError.ended)
+      guard open > 0 else { return done(nil) }
+      // A helper that ends with a capture still queued makes macOS ask for screen access again:
+      // it can no longer tell which app asked. So a stop is done once the last shot answered.
+      stopping.append(done)
+      schedule(Self.shotLimit) { [self] in settleStops() }
+    }
+  }
+
+  private func settleStops() {
+    let waiting = stopping
+    stopping.removeAll()
+    waiting.forEach { $0(nil) }
+  }
+
+  private func next() {
+    guard !stopped else { return }
+    number += 1
+    let shot = number
+    let asked = mach_absolute_time()
+    open += 1
+    shoot { [self] result in
+      let answered = mach_absolute_time()
+      schedule(0) { [self] in
+        open -= 1
+        if open == 0 { settleStops() }
+        self.answered(shot, result, Times(asked: asked, answered: answered))
+      }
+    }
+    schedule(Self.shotLimit) { [weak self] in
+      guard let self, !self.stopped, self.number == shot else { return }
+      self.missed(CaptureStreamOwnerError.unanswered)
+    }
+  }
+
+  private func answered(_ shot: Int, _ result: Result<CVPixelBuffer, Error>, _ times: Times) {
+    guard !stopped, shot == number else { return }
+    switch result {
+    case .success(let picture):
+      misses = 0
+      // Past this shot: its time limit no longer applies while the pause runs.
+      number += 1
+      sample(self, picture, times)
+      let waiting = started
+      started = nil
+      waiting?(nil)
+      let took = CMTimeGetSeconds(CMClockMakeHostTimeFromSystemUnits(times.answered))
+        - CMTimeGetSeconds(CMClockMakeHostTimeFromSystemUnits(times.asked))
+      schedule(max(0.02, Self.interval - took)) { [weak self] in self?.next() }
+    case .failure(let error):
+      missed(error)
+    }
+  }
+
+  private func missed(_ error: Error) {
+    misses += 1
+    number += 1
+    // A refused permission never comes back by itself.
+    if misses >= Self.maxMisses || (error as NSError).code == SCStreamError.userDeclined.rawValue {
+      stopped = true
+      if let waiting = started {
+        started = nil
+        waiting(error)
+      } else { failed(self, error) }
+      return
+    }
+    schedule(Self.interval) { [weak self] in self?.next() }
+  }
 }

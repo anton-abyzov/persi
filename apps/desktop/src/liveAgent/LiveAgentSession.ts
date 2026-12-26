@@ -48,6 +48,7 @@ import {
   LIVE_AGENT_PERMISSION_NAMES,
   LIVE_AGENT_PROTOCOL_VERSION,
   LIVE_AGENT_REVEAL_PERMISSIONS,
+  confirmSecondsOf,
   consentCovers,
   isCompatibleHello,
   liveAgentPlatformOf,
@@ -200,6 +201,8 @@ export interface LiveAgentSessionDeps {
   /** Wall time, for a speech secret's expiry; `Date.now` when left out. */
   readonly wallNow?: () => number;
   readonly after?: (ms: number, run: () => void) => () => void;
+  /** Milliseconds since any mouse or keyboard input on this machine, never more than it was. */
+  readonly idleMs?: () => number;
   /** Whether this build offers OpenAI speech; `LIVE_AGENT_CLOUD_SPEECH` when left out. */
   readonly cloudSpeech?: boolean;
   /** Whether the local model may run here; `LIVE_AGENT_LOCAL_SPEECH` on Apple silicon when left out. */
@@ -1199,7 +1202,9 @@ export class LiveAgentSessions {
               this.#warnRelease(live, live.pipe?.heldButtons);
               if (!live.halted) this.#stop(live);
             },
+            onLate: () => live.loop?.helperLate(),
             onClose: (reason, { actOpen, buttons }) => {
+              if (reason === "timeout") live.loop?.helperLate();
               // The helper went away mid-act (a crash, a kill): it may not have let go of a key.
               // A stop this Mac started counts too (round 3, H3): halting proves no release.
               if (actOpen && reason !== "closed" && !live.probe) {
@@ -1942,14 +1947,17 @@ export class LiveAgentSessions {
     const grant = await this.#grant(live, live.mode);
     if (!grant) return this.#stop(live);
     const config = live.config!;
-    // Start waits at most SPEECH_KEY_WAIT_MS; without Speech Recognition only listen holds longer.
+    // The secret is asked for while the helper starts. The loop then waits for it at most
+    // SPEECH_KEY_WAIT_MS from here, so a refusal is known before anything listens; without
+    // Speech Recognition only listen holds longer.
+    let keyed: Promise<void> | null = null;
     if (live.speech === "openai-realtime") {
       const ready = this.#speechKeys(live);
       live.firstKey = ready;
       void ready.then(() => {
         if (live.firstKey === ready) live.firstKey = null;
       });
-      await new Promise<void>((resolve) => {
+      keyed = new Promise<void>((resolve) => {
         let cancel = () => {};
         const done = () => {
           if (live.speechWait !== done) return;
@@ -1961,17 +1969,20 @@ export class LiveAgentSessions {
         cancel = this.#after(SPEECH_KEY_WAIT_MS, done);
         void ready.then(done);
       });
-      if (live.halted) return;
     }
     live.early = live.localFallback ? [live.localFallback] : [];
     const started = await this.#startHelper(live, pipe, grant);
     if (live.halted) return;
     if (!started) return this.#stop(live);
+    await keyed;
+    if (live.halted) return;
     // The person may have picked another mode while the grant was on its way: the helper keeps
     // the narrower one, and so does the loop until a grant for the choice arrives.
     live.applied = grant.mode;
     const server = this.#deps.server;
-    if (live.speech === "openai-live" && server.voice && server.voiceSend) {
+    // GPT-Live adds only its voice: with replies not spoken it would cost money and time and give
+    // nothing back, so the words from this Mac go straight to the loop.
+    if (live.speech === "openai-live" && config.speak && server.voice && server.voiceSend) {
       const { voice, voiceSend } = server;
       live.voice = new VoiceRelay({
         server: { voice: voice.bind(server), voiceSend: voiceSend.bind(server) },
@@ -2073,9 +2084,10 @@ export class LiveAgentSessions {
         server: this.#deps.server,
         grants: live.grants,
         speak: config.speak,
-        confirmSeconds: config.confirmSeconds,
+        confirmSeconds: confirmSecondsOf(config),
         now: this.#now,
         after: this.#after,
+        ...(this.#deps.idleMs ? { idleMs: this.#deps.idleMs } : {}),
         record: this.#deps.record,
         followUp: this.#followUp,
         lost: () => {

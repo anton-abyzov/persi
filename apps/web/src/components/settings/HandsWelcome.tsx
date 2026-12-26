@@ -119,8 +119,7 @@ import { HearingCheckWords, hearingCheckCopy, hearingOutcome } from "./AskPersiH
 import { AskPersiHero, type FlightOrigin, type Listening } from "./AskPersiHero";
 import { reducedMotion, springCurve } from "./askPersiMotion";
 import { macShortcut } from "./HandsArtwork";
-import { holdAppShortcuts } from "./appShortcutHold";
-import { ShortcutWorks, TalkKeys, useShortcutTest } from "./TalkShortcut";
+import { ShortcutRecorder, ShortcutWorks, TalkKeys, useShortcutTest } from "./TalkShortcut";
 import { statusReasonText } from "./LiveAgentSettings";
 import {
   DECIDER_MEASURED,
@@ -3329,95 +3328,4 @@ function usePageMotion(page: Page): RefObject<HTMLDivElement | null> {
     el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 180, easing: "ease-out" });
   }, [page]);
   return root;
-}
-
-const MODIFIER_NAMES: Readonly<Record<string, string>> = {
-  ControlLeft: "Control",
-  ControlRight: "Control",
-  AltLeft: "Alt",
-  AltRight: "Alt",
-  MetaLeft: "Command",
-  MetaRight: "Command",
-  ShiftLeft: "Shift",
-  ShiftRight: "Shift",
-};
-
-/** Turns the next chord pressed into an accelerator. Only physical key positions are read. */
-export function acceleratorFromKeys(codes: readonly string[], code: string): string | null {
-  const key = /^Key([A-Z])$/.exec(code)?.[1] ?? /^Digit(\d)$/.exec(code)?.[1];
-  if (!key) return null;
-  const order = ["Command", "Control", "Alt", "Shift"];
-  const modifiers = order.filter((name) => codes.some((held) => MODIFIER_NAMES[held] === name));
-  if (modifiers.length === 0 || (modifiers.length === 1 && modifiers[0] === "Shift")) return null;
-  return [...modifiers, key].join("+");
-}
-
-function ShortcutRecorder({
-  disabled,
-  onRecord,
-  variant = "outline",
-}: {
-  disabled: boolean;
-  onRecord: (shortcut: string) => void;
-  variant?: "outline" | "link";
-}) {
-  const tx = useTx();
-  const [recording, setRecording] = useState(false);
-  const record = useRef(onRecord);
-  useEffect(() => {
-    record.current = onRecord;
-  }, [onRecord]);
-  useEffect(() => {
-    if (!recording) return;
-    // The app's own shortcuts are let go while recording, so pressing one records it instead
-    // of starting that feature. They come back before the new shortcut is saved.
-    const release = holdAppShortcuts();
-    const held = new Set<string>();
-    const onDown = (event: KeyboardEvent) => {
-      event.preventDefault();
-      event.stopPropagation();
-      // Escape cancels the recording only; the setup window stays open.
-      if (event.code === "Escape") {
-        setRecording(false);
-        return;
-      }
-      if (MODIFIER_NAMES[event.code]) {
-        held.add(event.code);
-        return;
-      }
-      const shortcut = acceleratorFromKeys([...held], event.code);
-      if (!shortcut) return;
-      setRecording(false);
-      void release().then(() => record.current(shortcut));
-    };
-    const onUp = (event: KeyboardEvent) => held.delete(event.code);
-    const stop = () => setRecording(false);
-    const onVisibility = () => {
-      if (document.visibilityState === "hidden") stop();
-    };
-    window.addEventListener("keydown", onDown, true);
-    window.addEventListener("keyup", onUp, true);
-    window.addEventListener("blur", stop);
-    window.addEventListener("pagehide", stop);
-    document.addEventListener("visibilitychange", onVisibility);
-    return () => {
-      window.removeEventListener("keydown", onDown, true);
-      window.removeEventListener("keyup", onUp, true);
-      window.removeEventListener("blur", stop);
-      window.removeEventListener("pagehide", stop);
-      document.removeEventListener("visibilitychange", onVisibility);
-      void release();
-    };
-  }, [recording]);
-  return (
-    <Button
-      variant={recording ? "default" : variant}
-      size={variant === "link" ? "sm" : "default"}
-      disabled={disabled}
-      aria-pressed={recording}
-      onClick={() => setRecording(!recording)}
-    >
-      {recording ? tx("Press your shortcut…") : tx("Change")}
-    </Button>
-  );
 }

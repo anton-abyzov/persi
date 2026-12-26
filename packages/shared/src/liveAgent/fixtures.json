@@ -455,6 +455,16 @@
       "valid": true
     },
     {
+      "name": "cancel that asks to go on",
+      "line": "{\"id\":13,\"op\":\"cancel\",\"generation\":4,\"resume\":true}",
+      "valid": true
+    },
+    {
+      "name": "cancel resume is only ever true",
+      "line": "{\"id\":13,\"op\":\"cancel\",\"generation\":4,\"resume\":false}",
+      "valid": false
+    },
+    {
       "name": "act without an observation id",
       "line": "{\"id\":5,\"op\":\"act\",\"command\":{\"verb\":\"click\",\"x\":5,\"y\":6,\"button\":\"left\",\"count\":1},\"dryRun\":false}",
       "valid": false
@@ -657,7 +667,7 @@
     {
       "name": "visit with query",
       "line": "{\"id\":67,\"op\":\"act\",\"obs\":\"a\",\"command\":{\"verb\":\"visit\",\"url\":\"https://x.com/?q=1\",\"app\":null},\"dryRun\":false}",
-      "valid": false
+      "valid": true
     },
     {
       "name": "visit with user info",
@@ -1185,6 +1195,21 @@
       "name": "typed keeps a double space",
       "line": "{\"event\":\"typed\",\"text\":\"type \\\"a  b\\\"\"}",
       "type": "event"
+    },
+    {
+      "name": "cancel that takes input again",
+      "line": "{\"id\":13,\"op\":\"cancel\",\"stopped\":true,\"released\":true,\"resumed\":true}",
+      "type": "reply"
+    },
+    {
+      "name": "cancel resumed is only ever true",
+      "line": "{\"id\":13,\"op\":\"cancel\",\"stopped\":true,\"released\":true,\"resumed\":false}",
+      "type": null
+    },
+    {
+      "name": "cancel that took input again with something held",
+      "line": "{\"id\":13,\"op\":\"cancel\",\"stopped\":true,\"released\":false,\"resumed\":true}",
+      "type": null
     },
     {
       "name": "cancel that could not release",

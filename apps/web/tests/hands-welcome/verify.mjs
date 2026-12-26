@@ -1214,7 +1214,7 @@ for (const pass of ["light", "dark", "reduced"].filter((p) => !only[0] || only.i
       if (disabled && !(await why.isVisible()))
         failures.push(`plan ${state} ${pass} ${width}: Continue is off with no reason`);
     }
-    // The plan's model and speed: Terra first and recommended, the cost of Faster and Ultrafast
+    // The plan's model and speed: Sol first and recommended, the cost of Faster and Ultrafast
     // said plainly.
     await open("fresh", "&plan=ready");
     await button("Turn on Persi Jarvis").click();
@@ -1224,7 +1224,7 @@ for (const pass of ["light", "dark", "reduced"].filter((p) => !only[0] || only.i
     await radio("Your ChatGPT plan").click();
     await dialog.locator("[data-plan-state=ready]").waitFor();
     // The first setup saved the recommended Faster.
-    await shot("35a-plan-chosen-summary", ["Model and speed: GPT-6.1 Terra, Faster"]);
+    await shot("35a-plan-chosen-summary", ["Model and speed: GPT-6.2 Sol, Faster"]);
     await dialog.locator("[data-plan-choice-open]").click();
     const choice = dialog.locator("[data-plan-choice]");
     await choice.waitFor();
@@ -1241,8 +1241,8 @@ for (const pass of ["light", "dark", "reduced"].filter((p) => !only[0] || only.i
       "Not tested with Persi Jarvis yet.",
     ]);
     const firstModel = await choice.getByRole("radio").first().innerText();
-    if (!/Terra/.test(firstModel) || !/Recommended/.test(firstModel))
-      failures.push(`plan choice ${pass} ${width}: Terra is not first and recommended`);
+    if (!/Sol/.test(firstModel) || !/Recommended/.test(firstModel))
+      failures.push(`plan choice ${pass} ${width}: Sol is not first and recommended`);
     if ((await choice.getByRole("radio", { name: /Luna/ }).count()) !== 0)
       failures.push(`plan choice ${pass} ${width}: a left-out model is offered`);
     // Only a model that lists Ultrafast is marked with it (the fixture's GPT-6.2 Sol).
