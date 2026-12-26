@@ -117,9 +117,10 @@ export type SettingsPlaces = ReadonlyMap<string, ReadonlySet<string>>;
 
 /**
  * A place such as "Preview and recording". Cut at "and", it would pass for a
- * place called "Preview": the lowercase half is not read as a name.
+ * place called "Preview": the lowercase half is not read as a name. So a
+ * lowercase "and ..." is part of the name: put a comma before any other prose.
  */
-const JOINED_NAME = /^[^,:(]* and [a-z]/;
+const JOINED_NAME = / and [a-z]/;
 
 /**
  * The areas and tabs one entry names that are not at that place in the menu. A
@@ -133,8 +134,12 @@ export function missingSettingsPlaces(where: string, places: SettingsPlaces): st
       const names = places.get(here);
       if (!names) return [];
       const label = asLabel(step);
-      const unknown =
-        JOINED_NAME.test(label) && !names.has(label) ? [label] : unknownNames(step, names);
+      const name = asLabel(label.split(/\s*[,:]|\s+\((?![a-z]+\))/)[0]!);
+      const unknown = !JOINED_NAME.test(name)
+        ? unknownNames(step, names)
+        : names.has(name)
+          ? unknownNames(label.slice(name.length), names)
+          : [name];
       if (unknown.length > 0) return unknown.map((name) => `${here} > ${name}`);
       here = here === "Settings" ? label : "";
     }
@@ -177,14 +182,18 @@ export function missingCommands(where: string, root: readonly CommandNode[]): st
   return missing;
 }
 
-/** What the app does with a "/word": runs it as a command, or shows a page at that address. */
+/**
+ * What the app does with a "/word": runs it as a command, or shows a page at
+ * that address. `pages` are the addresses a person opens, with "<>" for each part
+ * filled in later.
+ */
 export interface SlashNames {
   readonly isCommand: (text: string) => boolean;
   readonly pages: ReadonlySet<string>;
 }
 
 /** Not the slash in "Cmd/Ctrl" or "and/or", nor one inside a longer address. */
-const SLASH_NAME = /(?<![\w./<>:])(\/[a-z][\w/-]*)( address\b)?/g;
+const SLASH_NAME = /(?<![\w./<>:])(\/[a-z](?:[\w/-]|(?<=\/)<[^<>]*>)*)( address\b)?/g;
 
 /**
  * The "/commands" and page addresses one entry names that the app does not
@@ -193,7 +202,7 @@ const SLASH_NAME = /(?<![\w./<>:])(\/[a-z][\w/-]*)( address\b)?/g;
  */
 export function missingSlashNames(where: string, { isCommand, pages }: SlashNames): string[] {
   return [...where.matchAll(SLASH_NAME)].flatMap(([, name, address]) => {
-    if (address) return pages.has(name!) ? [] : [`${name} address`];
+    if (address) return pages.has(withSlots(name!)) ? [] : [`${name} address`];
     return isCommand(name!) ? [] : [name!];
   });
 }

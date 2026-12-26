@@ -182,8 +182,8 @@ this machine from your other devices, run `persi connect` instead; see
 [Remote access](./remote-access.md#remote-access-through-persi).
 
 If this machine already runs Persi and holds an OpenAI key for live voice, your main machine can copy
-it without asking once the line is added. To keep the key here, remove it in **Settings > Persi >
-Persi** before you make the line.
+it without asking once the line is added. If it must not, read
+[how to keep a key private](./add-a-machine.md#the-openai-key-for-live-voice) before you make the line.
 
 ```bash
 curl -fsSL https://persi.dev/download/install.sh | bash -s -- --join --coordinator '<main-machine-environment-id>'
@@ -220,8 +220,8 @@ persi --version
 ```
 
 If the desktop app is already running on this Mac, use its server. A main machine you join can copy an
-OpenAI key saved for live voice here without asking, so first remove a key you want to keep on this
-Mac in **Settings > Persi > Persi**. Then run
+OpenAI key saved for live voice here without asking. If it must not, first read
+[how to keep a key private](./add-a-machine.md#the-openai-key-for-live-voice). Then run
 `persi fleet invite --coordinator '<main-machine-environment-id>'` to
 [add the machine](./add-a-machine.md#with-npm). Otherwise, choose how to run the server.
 

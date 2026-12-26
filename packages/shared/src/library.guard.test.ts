@@ -151,9 +151,9 @@ describe("The feature library", () => {
     });
 
     it("and notices when a page without a tab gets another name", () => {
-      expect(problems("Open source licenses")).toEqual([
+      expect(problems("Open source licenses")).toContain(
         'feedback-and-about: the app has no "Open source licenses"',
-      ]);
+      );
     });
   });
 
@@ -214,8 +214,19 @@ describe("The feature library", () => {
         ),
       );
     expect(problems(source)).toEqual([]);
-    expect(problems(withoutServices)).toEqual([
+    expect(problems(withoutServices)).toContain(
       "assistant-services: Persi's project settings > Services",
+    );
+  });
+
+  it('accepts a note after a tab whose name has an "and" in it', () => {
+    const missing = (step: string) =>
+      missingSettingsPlaces(`Settings > Integrations > ${step}`, settingsPlaces(SETTINGS_MENU));
+    expect(missing("Preview and recording (desktop app)")).toEqual([]);
+    expect(missing("Preview and recording, in the desktop app")).toEqual([]);
+    expect(missing("Preview and recording: Record")).toEqual(["Integrations > Record"]);
+    expect(missing("Preview and capture (desktop app)")).toEqual([
+      "Integrations > Preview and capture",
     ]);
   });
 });

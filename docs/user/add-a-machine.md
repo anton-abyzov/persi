@@ -18,10 +18,9 @@ on both.
 **Before you pair: a saved OpenAI key is copied without asking.** If the computer that will do the
 work holds an OpenAI key for [live voice](./phone.md#talk-live-with-gpt-live), the other computer can
 copy it as soon as the two are paired. Access in one direction is enough. Other secrets ask first,
-so this is the exception. If you do not want that, remove the key in **Settings > Persi > Persi** on
-the computer that holds it before you choose **Allow**, **Add** or **Add machine**, or run
-`persi fleet add`. **Add** alone is enough for the copy, even if you never choose **Allow**. Removing
-the key later may leave a copy behind, so check each computer.
+so this is the exception. **Add** alone is enough for the copy, even if you never choose **Allow**.
+If you do not want that, read [how to keep a key private](#the-openai-key-for-live-voice) before you
+choose **Allow**, **Add** or **Add machine**, or run `persi fleet add`.
 
 1. On the computer that will do the work (Studio Mac), open **Settings > Machines**.
 2. Find **Let another of your machines run work here**. If it is folded, choose **Show**.
@@ -43,8 +42,9 @@ machine's card in **Settings > Machines** shows both directions, for example "Wo
 work on Studio Mac".
 
 You can also start from the sending machine when it already has a full access connection to the
-other one. If the other machine holds an OpenAI key you want to keep there, remove it first. Then
-choose **Set up…** on that machine's card, then **Add** and **Allow**.
+other one. If the other machine holds an OpenAI key that this one must not get, first read
+[how to keep a key private](#the-openai-key-for-live-voice). Then choose **Set up…** on that
+machine's card, then **Add** and **Allow**.
 
 ### What Allow gives
 
@@ -54,10 +54,24 @@ choose **Set up…** on that machine's card, then **Add** and **Allow**.
   machine, plus access, updates and skills. So allow only a computer that is yours.
 - **Secret files ask first.** Each transfer of a secret file asks you, on the machine that asks for
   it.
-- **The live voice key does not ask.** See the note above the steps.
+- **The live voice key does not ask.** See the next section.
 
 If the machine was added but allowing work failed, open **Settings > Machines** on the sending
 machine, choose **Set up…** on the other one's card, then **Allow**.
+
+### The OpenAI key for live voice
+
+Paired computers share this key, and no setting turns that off. About once a minute, a computer that
+can manage another one asks it for its key and takes the newest change.
+
+- **To keep a key private,** remove it before you pair. In the desktop app on the computer that holds
+  it, open **Settings > Persi > Persi** and choose **Remove key** under **Live voice with OpenAI**. Do
+  not save it there again while the two are paired.
+- **A removal is copied too.** If the other computer has an older key of its own, Persi removes that
+  one soon after you pair. Save it there again afterwards.
+- **Removing a key after it was copied** may leave a copy behind, so check each computer.
+- **A server without the desktop app** has no place to remove a key. If it holds one that must stay
+  private, do not add that server.
 
 ## Give it a project and check it
 
@@ -105,8 +119,8 @@ the same memory, instructions, name and attached repositories on every machine y
 
 **Before you choose Allow in this list: a saved OpenAI key is copied without asking.** If two
 computers are not paired yet, **Allow** pairs them. The other computer can then copy an OpenAI key
-saved for [live voice](./phone.md#talk-live-with-gpt-live) on this one. To keep the key on one
-computer, first remove it there in **Settings > Persi > Persi**. If the computers are already paired,
+saved for [live voice](./phone.md#talk-live-with-gpt-live) on this one. If it must not, first read
+[how to keep a key private](#the-openai-key-for-live-voice). If the computers are already paired,
 check each one, because a copy may be there. **Add** in this list only adds a computer to the list,
 and **Turn on** does not pair computers.
 
@@ -196,8 +210,8 @@ it like a password. Use it between your own machines only. To let another person
 
 **A saved OpenAI key goes with it, without asking.** If the machine that makes the line holds an
 OpenAI key for live voice, the main machine can copy it as soon as the line is added, before you
-choose **Allow**. To keep the key on one machine, remove it in **Settings > Persi > Persi** there
-before you make the line. Removing it later may leave a copy behind, so check each computer.
+choose **Allow**. If it must not, read [how to keep a key private](#the-openai-key-for-live-voice)
+before you make the line.
 
 ### Choose the route
 

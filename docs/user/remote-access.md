@@ -26,11 +26,12 @@ often faster on the same network. A Linux VPS you rent can be reached the same
 ways; to let your main machine start work on it, see
 [Linux worker](./linux-worker.md).
 
-**Before you add a computer: a saved OpenAI key is copied without asking.** When you
-choose **Allow** on the new computer, the main machine you pick there can copy an
-OpenAI key saved on the new computer for live voice. To keep the key only there,
-first remove it on that computer in **Settings > Persi > Persi**. A phone does not
-copy it.
+**Before you add a computer: a saved OpenAI key is copied without asking.** Your
+main machine can copy an OpenAI key saved on the new computer for live voice as
+soon as the two are paired: with **Allow** on the new computer, or with **Add** or a
+join line on the main machine. If it must not, first read
+[how to keep a key private](./add-a-machine.md#the-openai-key-for-live-voice). A phone does
+not copy it.
 
 Open **Settings → Machines** to add or join a machine. The easiest way to add a
 phone or computer is **Add a device or machine** at the top of that page: say
