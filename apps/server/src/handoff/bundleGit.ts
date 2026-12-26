@@ -108,6 +108,24 @@ export async function originOf(
   return canonicalOrigin(result.stdout.trim());
 }
 
+/**
+ * Where a checkpoint is read: the folder it was written in, or `fallback` once
+ * that worktree was removed. The checkpoint's ref lives in the repository, so
+ * any other checkout of it still holds the work.
+ */
+export async function checkpointRoot(root: string, fallback: string): Promise<string> {
+  const stat = await NodeFSP.stat(root).catch(() => null);
+  return stat?.isDirectory() === true ? root : fallback;
+}
+
+/** What a destination is asked before a bundle is cut. Rejects when the folder does not read. */
+export async function negotiationFacts(root: string, baseCommit: string) {
+  return {
+    candidates: await negotiationCandidates(root, baseCommit),
+    origin: await originOf(root),
+  };
+}
+
 /** How deep under the project folder a checkout of the wanted origin is looked for. */
 const LOCATE_MAX_DEPTH = 4;
 /** How many folders one search may read before it gives up and reports what it found. */

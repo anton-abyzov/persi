@@ -46,7 +46,7 @@ export const HANDOFF_TRANSFER_FINISHED_MAX = 300;
 export const HANDOFF_TRANSFER_ACCEPTANCE_MAX = 1000;
 
 const decodeDocument = Schema.decodeUnknownOption(HandoffTransferDocument);
-const encodeDocument = Schema.encodeSync(HandoffTransferDocument);
+const encodeDocument = Schema.encodeEffect(HandoffTransferDocument);
 
 export const EMPTY_HANDOFF_TRANSFER_DOCUMENT: HandoffTransferDocument = {
   version: 1,
@@ -99,17 +99,29 @@ const make = Effect.gen(function* () {
 
   const writeFile = (document: HandoffTransferDocument) =>
     Effect.gen(function* () {
+      // A value the file cannot hold is this write's failure, never the server's.
+      const encoded = yield* encodeDocument(document).pipe(
+        Effect.mapError((error) =>
+          storageFailed(`This machine could not save its handoff state: ${error.message}`),
+        ),
+      );
       yield* fs.makeDirectory(config.stateDir, { recursive: true, mode: 0o700 });
       const temporary = `${target}.${yield* crypto.randomUUIDv4}.tmp`;
       yield* Effect.scoped(
         Effect.gen(function* () {
           const file = yield* fs.open(temporary, { flag: "wx", mode: 0o600 });
-          yield* file.writeAll(new TextEncoder().encode(stringifyJson(encodeDocument(document))));
+          yield* file.writeAll(new TextEncoder().encode(stringifyJson(encoded)));
           yield* file.sync;
         }),
       );
       yield* fs.rename(temporary, target);
-    }).pipe(Effect.mapError(() => storageFailed("Could not save the handoff transfer records.")));
+    }).pipe(
+      Effect.mapError((error) =>
+        error._tag === "HandoffModeError"
+          ? error
+          : storageFailed("Could not save the handoff transfer records."),
+      ),
+    );
 
   let cache: HandoffTransferDocument | null = null;
   const current = Effect.suspend(() =>

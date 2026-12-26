@@ -275,6 +275,11 @@ import {
   ThreadForkServiceV2,
 } from "./ThreadForkService.ts";
 import { planThreadDeletion } from "./ThreadDeletion.ts";
+import {
+  HandoffResumeWaits,
+  isHandoffResume,
+  isUndecidedResume,
+} from "../handoff/handoffResume.ts";
 import * as HandoffTurnGate from "../handoff/HandoffTurnGate.ts";
 import * as CoordinatorWakeGate from "../project/CoordinatorWakeGate.ts";
 import { ThreadIncrementProgressService } from "../project/ThreadIncrementProgressService.ts";
@@ -6239,7 +6244,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
           commandType: command.type,
-          cause: handoffRefusal,
+          cause: isHandoffResume(command) ? new HandoffResumeWaits(handoffRefusal) : handoffRefusal,
         });
       }
       // A tick or recovery selected before Resolve may arrive after it.
@@ -6307,6 +6312,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           }
         }
       }
+      // Stop can land after the handoff read who stopped the turn and before this.
+      if (
+        isHandoffResume(command) &&
+        command.manualContinuationOfRunId !== undefined &&
+        (yield* stopHoldsLimitResume(command, projection, command.manualContinuationOfRunId))
+      ) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: STOPPED_THREAD_REFUSAL,
+        });
+      }
       if (command.manualContinuationOfRunId !== undefined) {
         const source = projection.runs.find((run) => run.id === command.manualContinuationOfRunId);
         const limited = latestRootProviderFailure(source ?? null, projection.turnItems);
@@ -6348,8 +6365,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         if (
           !isLimitRecoveryResume(command) &&
           source.status === "failed" &&
-          (limited?.class === "usage_limit" ||
-            (gatewayRetry && isAdvisorSourceFailure(limited))) &&
+          (limited?.class === "usage_limit" || (gatewayRetry && isAdvisorSourceFailure(limited))) &&
           (yield* providerSessions.replacementPending?.(continuesOn) ?? Effect.succeed(false))
         ) {
           return yield* new OrchestratorDispatchError({
@@ -14288,6 +14304,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 cause.cause === START_AUTHORITY_ENDED))
           )
             return yield* cause;
+          // The turn a handoff stopped is asked for again under one id until it starts.
+          if (isUndecidedResume(command, cause)) return yield* cause;
           // An answer's id is stable per request and answer, so a retry after a
           // refusal that has since cleared (a handoff fence, a session not yet
           // projected) must be judged again, not replay that refusal.

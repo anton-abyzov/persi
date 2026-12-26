@@ -22,10 +22,10 @@ import {
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
   type HandoffCheckpoint,
+  type HandoffChildDisposition,
   type HandoffRunEnding,
   ProjectId,
   type ThreadId,
-  threadTurnKey,
 } from "@specweave-studio/contracts";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
@@ -44,6 +44,7 @@ import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { writeCheckpoint } from "./checkpointGit.ts";
 import { HandoffConnectivity } from "./handoffConnectivity.ts";
+import { threadTurnKey } from "./handoffIds.ts";
 import { HandoffMode } from "./HandoffMode.ts";
 import {
   type FolderWorkReceiver,
@@ -136,6 +137,13 @@ export interface RigThread {
   readonly title: string;
   activeRunId: string | null;
   worktreePath: string | null;
+  /** Its newest run, for the thread and its checkpoints; absent means none is named. */
+  latestRunId?: string | null;
+  /** The run's stop request when it replaced the handoff's own, as the thread stores it. */
+  stoppedBy?: { readonly cause?: string; readonly message: string };
+  /** What its next checkpoint says of its children and receipts; absent means none. */
+  children?: ReadonlyArray<HandoffChildDisposition>;
+  sideEffects?: HandoffCheckpoint["sideEffects"];
   /** A question, approval or sign-in the thread waits on; absent means none. */
   /** Messages held behind its turn; absent means none. */
   heldQueuedCount?: number;
@@ -175,6 +183,8 @@ export interface RigMachine {
     | null;
   /** Runs after each change to the handoff document, with the document as written. */
   onDocument: ((document: HandoffDocument) => Effect.Effect<void>) | null;
+  /** Asked before each change to the handoff document; true makes that write fail. */
+  failDocument: ((next: HandoffDocument) => boolean) | null;
   /** Makes this machine's thread lookups fail, as an unreadable projection does. */
   threadLookupFails: boolean;
   /** How many times this machine was started. */
@@ -299,6 +309,7 @@ export const makeRig = (
         onDispatch: null,
         onLaunch: null,
         onDocument: null,
+        failDocument: null,
         threadLookupFails: false,
         boots: 0,
         stateDir: NodeFS.mkdtempSync(NodePath.join(base, "state-")),
@@ -330,6 +341,9 @@ export const makeRig = (
         updateDocument: <A>(change: (document: HandoffDocument) => readonly [A, HandoffDocument]) =>
           Effect.suspend(() => {
             const [result, next] = change(target.document);
+            if (target.failDocument?.(next) === true) {
+              return Effect.fail(new Error("The document could not be written.") as never);
+            }
             target.document = next;
             return (target.onDocument?.(next) ?? Effect.void).pipe(Effect.as(result));
           }),
@@ -364,11 +378,12 @@ export const makeRig = (
               },
               pushedToOrigin: false,
               epoch: record.lease?.epoch ?? 0,
-              latestRunId: null,
+              latestRunId: (thread?.latestRunId ?? null) as HandoffCheckpoint["latestRunId"],
               turnKey: threadTurnKey(threadId, "run-1"),
               runEnding:
                 record.fencedBy ?? (thread?.activeRunId == null ? target.runEnding : "active"),
-              sideEffects: [],
+              sideEffects: thread?.sideEffects ?? [],
+              ...(thread?.children === undefined ? {} : { children: thread.children }),
               sourceRoot: {
                 environmentId: target.environmentId,
                 machineLabel: target.label,
@@ -403,7 +418,7 @@ export const makeRig = (
             title: thread.title,
             worktreePath: thread.worktreePath,
             activeRunId: thread.activeRunId,
-            latestRunId: null,
+            latestRunId: thread.latestRunId ?? null,
             pendingRuntimeRequest: thread.pendingRuntimeRequest ?? null,
             status: thread.activeRunId === null ? "idle" : "running",
             archivedAt: null,
@@ -552,10 +567,25 @@ export const makeRig = (
               }),
             })),
           getThread: () => Effect.succeed({ execution: null }),
-          getThreadRecords: () =>
-            Effect.succeed({
+          getThreadRecords: (
+            id: ThreadId,
+            _fields: ReadonlyArray<string>,
+            only?: { readonly runIds?: ReadonlyArray<string> },
+          ) =>
+            Effect.sync(() => ({
               messages: [{ role: "user", text: "Fix the build", streaming: false }],
-            }),
+              runs: (only?.runIds ?? []).map((run) => ({ id: run, status: "interrupted" })),
+              // One request is kept per run: a later one replaces it.
+              turnItems: [
+                target.threads.get(id)?.stoppedBy ??
+                  target.dispatched
+                    .filter((sent) => sent.type === "run.interrupt" && sent.threadId === id)
+                    .map((sent) => ({ cause: sent.cause, message: sent.reason }))
+                    .at(-1),
+              ].flatMap((request) =>
+                request === undefined ? [] : [{ type: "run_interrupt_request", ...request }],
+              ),
+            })),
         } as never),
       );
 

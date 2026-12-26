@@ -48,8 +48,7 @@ import {
   knownCommits,
   measureCommitRange,
   missingFiles,
-  negotiationCandidates,
-  originOf,
+  negotiationFacts,
   pinCommit,
   refCommit,
   repositoryPathFor,
@@ -69,6 +68,7 @@ import {
   type BundlePartMeta,
   hasBundleParts,
   hasWorktreeSets,
+  metadataTooLarge,
   type ReplicateMeta,
   type ReplicateResponse,
   type ReplicateSet,
@@ -446,10 +446,10 @@ const shipSet = (input: {
         targets.push(null);
         continue;
       }
-      const candidates = yield* Effect.promise(() =>
-        negotiationCandidates(member.root, member.baseCommit),
-      );
-      const origin = yield* Effect.promise(() => originOf(member.root));
+      const { candidates, origin } = yield* Effect.tryPromise({
+        try: () => negotiationFacts(member.root, member.baseCommit),
+        catch: (cause) => named(member)(local(cause)),
+      });
       const answer = yield* input
         .negotiate(member.repositoryPath, candidates, origin)
         .pipe(Effect.mapError(named(member)));
@@ -518,15 +518,7 @@ const shipSet = (input: {
             failed: (message) => local(new SetMoveError("failed", message)),
           });
     };
-    for (const [index, member] of members.entries()) {
-      if (index === 0) continue;
-      yield* send(index, {
-        ...input.meta,
-        repositoryPath: HANDOFF_SET_FRAME_PATH,
-        setPart: { offer, repositoryPath: member.repositoryPath, commit: member.commit },
-      }).pipe(Effect.mapError(named(member)));
-    }
-    return yield* send(0, {
+    const whole: ReplicateMeta = {
       ...input.meta,
       repositoryPath: HANDOFF_SET_FRAME_PATH,
       // A member's folder inside the project's own worktree is not something left behind.
@@ -540,7 +532,25 @@ const shipSet = (input: {
         offer,
         members: members.map(({ root: _root, ref: _ref, ...member }) => member),
       },
-    });
+    };
+    // The frame that names every member goes last and is the largest: measured before any leaves.
+    const tooLarge = input.self ? null : metadataTooLarge(whole);
+    if (tooLarge !== null) {
+      return yield* new HandoffPeerError({
+        code: "too_large",
+        message: tooLarge,
+        uncertain: false,
+      });
+    }
+    for (const [index, member] of members.entries()) {
+      if (index === 0) continue;
+      yield* send(index, {
+        ...input.meta,
+        repositoryPath: HANDOFF_SET_FRAME_PATH,
+        setPart: { offer, repositoryPath: member.repositoryPath, commit: member.commit },
+      }).pipe(Effect.mapError(named(member)));
+    }
+    return yield* send(0, whole);
   }).pipe(Effect.scoped);
 
 /** `shipSet` over this machine's peers, or its own receiver for a move that stays here. */

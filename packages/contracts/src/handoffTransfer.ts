@@ -235,6 +235,12 @@ export const HandoffFolderWorkJournal = Schema.Struct({
 export type HandoffFolderWorkJournal = typeof HandoffFolderWorkJournal.Type;
 
 /**
+ * A row's id is the thread's own, and a nested thread's id holds its parents':
+ * the window acts on it, so it is never shortened.
+ */
+export const HANDOFF_ROW_ID_MAX = 8192;
+
+/**
  * One row of a batch as the source keeps it. A thread row with an operation
  * reads its state from that thread's transfer record; a thread that never got
  * a record, and project folder work (which has no lineage), keep their own.
@@ -242,7 +248,7 @@ export type HandoffFolderWorkJournal = typeof HandoffFolderWorkJournal.Type;
 export const HandoffBatchStoredRow = Schema.Struct({
   kind: Schema.Literals(["thread", "folder-work"]),
   /** The thread's id, or the project's for folder work. */
-  id: text(256),
+  id: text(HANDOFF_ROW_ID_MAX),
   title: text(500),
   projectId: Schema.NullOr(ProjectId),
   operationId: Schema.NullOr(HandoffTransferOperationId),
@@ -344,7 +350,7 @@ export type HandoffBatchInput = typeof HandoffBatchInput.Type;
 
 export const HandoffBatchRow = Schema.Struct({
   kind: Schema.Literals(["thread", "folder-work"]),
-  id: text(256),
+  id: text(HANDOFF_ROW_ID_MAX),
   title: text(500),
   projectId: Schema.NullOr(ProjectId),
   operationId: Schema.NullOr(HandoffTransferOperationId),

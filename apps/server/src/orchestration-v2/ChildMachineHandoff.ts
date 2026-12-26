@@ -3,6 +3,7 @@ import type {
   HandoffChildDisposition,
   OrchestrationV2AppThread,
   OrchestrationV2Subagent,
+  ThreadSideEffect,
 } from "@specweave-studio/contracts";
 import { childContinuationContext } from "./ChildContinuationContext.ts";
 
@@ -16,17 +17,21 @@ export function localChildOwnership(
   return local !== null && thread.execution.executionMachineId === local;
 }
 
+/** What a later child's brief says where the first one holds the parent's instruction. */
+const INSTRUCTIONS_ONCE = "The same as in the first child of this handoff.";
+const PARENT_RECEIPTS_ONCE =
+  "The parent's own receipts are listed once, with this handoff. They hold here too.";
+
 export function childHandoffDisposition(input: {
   readonly child: OrchestrationV2Subagent;
   readonly sourceEnvironmentId: EnvironmentId;
   readonly ownerEpoch: number;
-  readonly parentInstructions: string;
+  /** Null once an earlier child of the same handoff carries it: it travels once. */
+  readonly parentInstructions: string | null;
   readonly remote?: boolean;
-  readonly effects?: ReadonlyArray<{
-    readonly id: string;
-    readonly target: string;
-    readonly outcome: string;
-  }>;
+  /** The child's own receipts. The parent's travel in the checkpoint's journal. */
+  readonly effects?: ReadonlyArray<ThreadSideEffect>;
+  readonly parentHasReceipts?: boolean;
 }): HandoffChildDisposition {
   const child = input.child;
   const terminal = ["completed", "failed", "cancelled", "interrupted"].includes(child.status);
@@ -44,11 +49,23 @@ export function childHandoffDisposition(input: {
       : input.remote || child.origin === "provider_native" || child.childThreadId === null
         ? "unknown"
         : "leased",
-    context: childContinuationContext({
-      child,
-      parentInstructions: input.parentInstructions,
-      ...(input.effects === undefined ? {} : { effects: input.effects }),
-    }),
+    context: [
+      childContinuationContext({
+        child,
+        parentInstructions: input.parentInstructions ?? INSTRUCTIONS_ONCE,
+        ...(input.effects === undefined
+          ? {}
+          : {
+              effects: input.effects.map((effect) => ({
+                id: `${effect.turnKey}:${effect.kind}:${effect.epoch}`,
+                target: effect.target,
+                outcome: `committed; ${effect.result ?? "consult its receipt"}`,
+              })),
+            }),
+      }),
+      ...(input.parentHasReceipts === true ? [PARENT_RECEIPTS_ONCE] : []),
+    ].join("\n\n"),
+    ...(input.effects === undefined ? {} : { effects: [...input.effects] }),
   };
 }
 

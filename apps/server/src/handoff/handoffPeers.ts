@@ -145,6 +145,11 @@ const encodeLocal = <S extends Schema.Top>(schema: S, value: S["Type"]) =>
         }),
     ),
   );
+const encoder =
+  <S extends Schema.Top & { readonly EncodingServices: never }>(schema: S) =>
+  (value: S["Type"]) =>
+    encodeLocal(schema, value);
+
 const TIMEOUT_MS: Record<PeerPath, number> = {
   // The destination may look for its checkout and ask its origin (8 s) first.
   negotiate: 25_000,
@@ -404,34 +409,34 @@ export class HandoffPeers extends Context.Service<
   }
 >()("specweave-studio/handoff/handoffPeers") {}
 
-const encodeNegotiate = Schema.encodeSync(NegotiateRequest);
-const encodeExtrasNegotiate = Schema.encodeSync(ExtrasNegotiateRequest);
-const encodeExtrasMeta = Schema.encodeSync(ExtrasReplicateMeta);
+const encodeNegotiate = encoder(NegotiateRequest);
+const encodeExtrasNegotiate = encoder(ExtrasNegotiateRequest);
+const encodeExtrasMeta = encoder(ExtrasReplicateMeta);
 const decodeExtrasReplicate = Schema.decodeUnknownOption(ExtrasReplicateResponse);
-const encodeMeta = Schema.encodeSync(ReplicateMeta);
-const encodePartMeta = Schema.encodeSync(BundlePartMeta);
+const encodeMeta = encoder(ReplicateMeta);
+const encodePartMeta = encoder(BundlePartMeta);
 const decodePart = Schema.decodeUnknownOption(BundlePartResponse);
-const encodePreflight = Schema.encodeSync(PeerPreflightRequest);
-const encodeFolderWork = Schema.encodeSync(FolderWorkRequest);
+const encodePreflight = encoder(PeerPreflightRequest);
+const encodeFolderWork = encoder(FolderWorkRequest);
 const decodeFolderWork = Schema.decodeUnknownOption(FolderWorkResponse);
-const encodeCheck = Schema.encodeSync(PeerCheckRequest);
+const encodeCheck = encoder(PeerCheckRequest);
 const decodeCheck = Schema.decodeUnknownOption(PeerCheckResponse);
-const encodeTakeover = Schema.encodeSync(TakeoverRequest);
-const encodeHeartbeat = Schema.encodeSync(HeartbeatRequest);
-const encodeCoordinatorLease = Schema.encodeSync(CoordinatorLeaseRequest);
-const encodeCoordinatorReplica = Schema.encodeSync(CoordinatorReplicaRequest);
-const encodeMemoryExport = Schema.encodeSync(LinkedMemoryExportInput);
-const encodeMemoryMerge = Schema.encodeSync(LinkedMemoryMergeInput);
+const encodeTakeover = encoder(TakeoverRequest);
+const encodeHeartbeat = encoder(HeartbeatRequest);
+const encodeCoordinatorLease = encoder(CoordinatorLeaseRequest);
+const encodeCoordinatorReplica = encoder(CoordinatorReplicaRequest);
+const encodeMemoryExport = encoder(LinkedMemoryExportInput);
+const encodeMemoryMerge = encoder(LinkedMemoryMergeInput);
 const decodeMemoryExport = Schema.decodeUnknownOption(LinkedMemoryExport);
 const decodeMemoryMerge = Schema.decodeUnknownOption(LinkedMemoryMergeResult);
 const decodeError = Schema.decodeUnknownOption(PeerErrorBody);
-const encodeLinkedDigest = Schema.encodeSync(LinkedDigestRequest);
-const encodeLinkedContent = Schema.encodeSync(LinkedContentRequest);
-const encodeLinkedReplica = Schema.encodeSync(LinkedReplicaRequest);
-const encodeLinkedSupersede = Schema.encodeSync(LinkedSupersedeRequest);
-const encodeLinkedMembers = Schema.encodeSync(LinkedMembersRequest);
-const encodePlanExport = Schema.encodeSync(LinkedPlanExportRequest);
-const encodePlanMerge = Schema.encodeSync(LinkedPlanMergeRequest);
+const encodeLinkedDigest = encoder(LinkedDigestRequest);
+const encodeLinkedContent = encoder(LinkedContentRequest);
+const encodeLinkedReplica = encoder(LinkedReplicaRequest);
+const encodeLinkedSupersede = encoder(LinkedSupersedeRequest);
+const encodeLinkedMembers = encoder(LinkedMembersRequest);
+const encodePlanExport = encoder(LinkedPlanExportRequest);
+const encodePlanMerge = encoder(LinkedPlanMergeRequest);
 const decodeLinkedDigest = Schema.decodeUnknownOption(LinkedDigestResponse);
 const decodeLinkedContent = Schema.decodeUnknownOption(LinkedContentResponse);
 const decodeLinkedReplica = Schema.decodeUnknownOption(LinkedReplicaResponse);
@@ -444,13 +449,13 @@ const decodeReplicate = Schema.decodeUnknownOption(ReplicateResponse);
 const decodePreflight = Schema.decodeUnknownOption(PeerPreflightResponse);
 const decodeTakeover = Schema.decodeUnknownOption(TakeoverResponse);
 const decodeHeartbeat = Schema.decodeUnknownOption(HeartbeatResponse);
-const encodeTransferStatus = Schema.encodeSync(TransferStatusRequest);
+const encodeTransferStatus = encoder(TransferStatusRequest);
 const decodeTransferStatus = Schema.decodeUnknownOption(TransferStatusResponse);
-const encodeTransferPull = Schema.encodeSync(TransferPullRequest);
+const encodeTransferPull = encoder(TransferPullRequest);
 const decodeCoordinatorLease = Schema.decodeUnknownOption(CoordinatorLeaseResponse);
 const decodeCoordinatorReplica = Schema.decodeUnknownOption(CoordinatorReplicaResponse);
 
-const encodePersonalShare = Schema.encodeSync(PersonalShareRequest);
+const encodePersonalShare = encoder(PersonalShareRequest);
 const decodePersonalShare = Schema.decodeUnknownOption(PersonalShareResponse);
 const jsonBody = (value: unknown) => new TextEncoder().encode(stringifyJson(value));
 
@@ -838,10 +843,15 @@ export const make = Effect.gen(function* () {
   const postJson = <A>(
     environmentId: EnvironmentId,
     path: PeerPath,
-    value: unknown,
+    value: Effect.Effect<unknown, HandoffPeerError>,
     decode: (input: unknown) => Option.Option<A>,
     options?: PersonalSyncCallOptions,
-  ) => post(environmentId, path, jsonBody(value), "application/json", decode, options);
+  ) =>
+    value.pipe(
+      Effect.flatMap((body) =>
+        post(environmentId, path, jsonBody(body), "application/json", decode, options),
+      ),
+    );
 
   return HandoffPeers.of({
     target: (environmentId) => findTarget(environmentId).pipe(Effect.map(toPeerTarget)),
@@ -858,16 +868,19 @@ export const make = Effect.gen(function* () {
     negotiate: (environmentId, request) =>
       postJson(environmentId, "negotiate", encodeNegotiate(request), decodeNegotiate),
     replicate: (environmentId, meta, bundle) =>
-      Effect.try({
-        try: () => encodeFrame(encodeMeta(meta), bundle),
-        catch: (cause) =>
-          new HandoffPeerError({
-            code: "too_large",
-            message: cause instanceof Error ? cause.message : "The checkpoint is too large.",
-            uncertain: false,
-            local: true,
+      encodeMeta(meta).pipe(
+        Effect.flatMap((encoded) =>
+          Effect.try({
+            try: () => encodeFrame(encoded, bundle),
+            catch: (cause) =>
+              new HandoffPeerError({
+                code: "too_large",
+                message: cause instanceof Error ? cause.message : "The checkpoint is too large.",
+                uncertain: false,
+                local: true,
+              }),
           }),
-      }).pipe(
+        ),
         Effect.tap(() =>
           meta.carried === undefined ? Effect.void : refuseUncarried(environmentId),
         ),
@@ -883,16 +896,19 @@ export const make = Effect.gen(function* () {
         ),
       ),
     bundlePart: (environmentId, meta, bytes) =>
-      Effect.try({
-        try: () => encodeFrame(encodePartMeta(meta), bytes),
-        catch: (cause) =>
-          new HandoffPeerError({
-            code: "invalid",
-            message: cause instanceof Error ? cause.message : "The part could not be sent.",
-            uncertain: false,
-            local: true,
+      encodePartMeta(meta).pipe(
+        Effect.flatMap((encoded) =>
+          Effect.try({
+            try: () => encodeFrame(encoded, bytes),
+            catch: (cause) =>
+              new HandoffPeerError({
+                code: "invalid",
+                message: cause instanceof Error ? cause.message : "The part could not be sent.",
+                uncertain: false,
+                local: true,
+              }),
           }),
-      }).pipe(
+        ),
         Effect.flatMap((frame) =>
           post(environmentId, "bundle-part", frame, "application/octet-stream", decodePart),
         ),
@@ -913,37 +929,25 @@ export const make = Effect.gen(function* () {
     heartbeat: (environmentId, request) =>
       postJson(environmentId, "heartbeat", encodeHeartbeat(request), decodeHeartbeat),
     coordinatorMessageReceipt: (environmentId, request) =>
-      encodeLocal(CoordinatorMessageReceiptRequest, request).pipe(
-        Effect.flatMap((body) =>
-          postJson(
-            environmentId,
-            "coordinator-message-receipt",
-            body,
-            Schema.decodeUnknownOption(CoordinatorMessageReceiptResponse),
-          ),
-        ),
+      postJson(
+        environmentId,
+        "coordinator-message-receipt",
+        encodeLocal(CoordinatorMessageReceiptRequest, request),
+        Schema.decodeUnknownOption(CoordinatorMessageReceiptResponse),
       ),
     coordinatorMessageRead: (environmentId, request) =>
-      encodeLocal(CoordinatorMessageReadRequest, request).pipe(
-        Effect.flatMap((body) =>
-          postJson(
-            environmentId,
-            "coordinator-message-read",
-            body,
-            Schema.decodeUnknownOption(CoordinatorMessageReadResponse),
-          ),
-        ),
+      postJson(
+        environmentId,
+        "coordinator-message-read",
+        encodeLocal(CoordinatorMessageReadRequest, request),
+        Schema.decodeUnknownOption(CoordinatorMessageReadResponse),
       ),
     coordinatorMessage: (environmentId, request) =>
-      encodeLocal(CoordinatorMessageDeliverRequest, request).pipe(
-        Effect.flatMap((body) =>
-          postJson(
-            environmentId,
-            "coordinator-message",
-            body,
-            Schema.decodeUnknownOption(CoordinatorMessageDeliverResponse),
-          ),
-        ),
+      postJson(
+        environmentId,
+        "coordinator-message",
+        encodeLocal(CoordinatorMessageDeliverRequest, request),
+        Schema.decodeUnknownOption(CoordinatorMessageDeliverResponse),
       ),
     coordinatorLease: (environmentId, request) =>
       postJson(
@@ -987,7 +991,7 @@ export const make = Effect.gen(function* () {
       postJson(
         environmentId,
         "personal-continuation",
-        request,
+        Effect.succeed(request),
         Schema.decodeUnknownOption(PersonalContinuationResponse),
         {
           personal: true,
@@ -1028,16 +1032,19 @@ export const make = Effect.gen(function* () {
     extrasNegotiate: (environmentId, request) =>
       postJson(environmentId, "extras-negotiate", encodeExtrasNegotiate(request), decodeNegotiate),
     extrasReplicate: (environmentId, meta, bundle) =>
-      Effect.try({
-        try: () => encodeFrame(encodeExtrasMeta(meta), bundle),
-        catch: (cause) =>
-          new HandoffPeerError({
-            code: "too_large",
-            message: cause instanceof Error ? cause.message : "The bundle is too large.",
-            uncertain: false,
-            local: true,
+      encodeExtrasMeta(meta).pipe(
+        Effect.flatMap((encoded) =>
+          Effect.try({
+            try: () => encodeFrame(encoded, bundle),
+            catch: (cause) =>
+              new HandoffPeerError({
+                code: "too_large",
+                message: cause instanceof Error ? cause.message : "The bundle is too large.",
+                uncertain: false,
+                local: true,
+              }),
           }),
-      }).pipe(
+        ),
         Effect.flatMap((frame) =>
           post(
             environmentId,

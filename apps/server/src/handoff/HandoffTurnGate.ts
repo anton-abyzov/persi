@@ -13,8 +13,10 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 
+import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { autoFenceRefusal } from "./HandoffAutoContinue.ts";
+import { firstTurnRefusal } from "./HandoffContextStore.ts";
 import * as HandoffModeStore from "./HandoffModeStore.ts";
 import type { HandoffDocument } from "./handoffState.ts";
 
@@ -131,10 +133,17 @@ export const layer = Layer.effect(
     const environment = yield* Effect.serviceOption(ServerEnvironment.ServerEnvironment);
     if (Option.isNone(environment)) return HandoffTurnGate.defaultValue();
     const environmentId = yield* environment.value.getEnvironmentId;
+    const { stateDir } = yield* ServerConfig.ServerConfig;
     return {
       check: (threadId: ThreadId) =>
         store.read.pipe(
-          Effect.map((document) => turnRefusal(document, threadId, environmentId)),
+          Effect.flatMap((document) => {
+            const refusal = turnRefusal(document, threadId, environmentId);
+            // A continuation whose opening message left things out starts only with the rest here.
+            return refusal === null
+              ? Effect.promise(() => firstTurnRefusal(stateDir, document, threadId))
+              : Effect.succeed(refusal);
+          }),
           // A lease state that does not read may say another machine continued this
           // thread, so no turn starts until it reads again (1390 AC-36).
           Effect.catchCause((cause) =>
