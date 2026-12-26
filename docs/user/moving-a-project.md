@@ -131,6 +131,12 @@ The review and the last screen show **Credentials this project uses**. The list 
 Azure, Google Cloud, AWS, Kubernetes, Hetzner Cloud, Cloudflare, npm, a container registry and SSH
 keys.
 
+**Before you choose Install there or Check again, be sure you trust the project and its
+dependencies.** Some rows use a tool from the project itself, such as Wrangler. Installing the
+project's packages then runs that copy by itself to check the row, and it can use the Cloudflare
+sign-in set on that machine. **Check again** at the top does the same for every row, so with a
+project you are not sure about, check single rows instead. Opening the list never runs project code.
+
 1. Choose **Sign in there** on a row. It shows the commands to run on the other machine.
 2. If a tool is missing, choose **Install there**. It runs the command you see, in a terminal on
    that machine. Nothing installs before you click.
@@ -138,11 +144,6 @@ keys.
    one is trusted.
 4. Choose **Check again**. Rows that are done fold under **Ready on** that machine.
 5. Choose **Skip** for a row this project does not need. **Bring back** returns it.
-
-A row can say **Uses this project's own** tool, for example Wrangler. **Check again** then runs that
-copy from the project on the other machine, with the Cloudflare sign-in set there. It is the
-project's code, so do this only for a project you trust. If you are not sure, check the other rows
-one by one. Opening the list never runs it.
 
 **Save list to project** keeps the list in `.specweave/project/credentials.json`, so the next copy
 starts from it. It holds names and short notes, never a value, and is safe to commit.
@@ -178,7 +179,9 @@ stays. For everything Sync leaves, choose **Compare all files…**, which opens 
 the same two machines.
 
 **A secret that is already in a commit travels with that commit**, even if a later commit deleted
-it. Persi does not look inside commits. Check your unpushed branches before you tick them.
+it. Persi does not look inside commits. This also holds when you tick only uncommitted files: Persi
+sends the earlier commits they build on if the other machine lacks them. Look through your unpushed
+commits before you choose **Sync**.
 
 A machine listed as **Separate project** has the repository as its own project. Link the two first.
 **Needs update** means the other machine runs an older Persi.

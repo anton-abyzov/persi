@@ -1,8 +1,8 @@
 # Working with threads
 
 Threads let you run several tasks side by side, each with its own conversation and
-agent. Use a new thread for a separate task. Choose **New worktree** when its code
-changes need a separate branch and working directory.
+agent. Use a new thread for a separate task. To give each new thread in a project its
+own branch and folder, turn on **Use worktrees** in **Project settings > Environment**.
 
 ## Find your threads
 
@@ -70,24 +70,22 @@ requests by themselves, see [From finished work to a merged pull request](./pull
 
 ## Start a thread
 
-On web and desktop, a new thread keeps the current project and carries your model
-and mode selections, unless the destination project has its own model default.
-Its branch and workspace mode come from your configured defaults. To continue in
-an existing worktree, open the menu of a thread that uses it and choose **New thread
-on** followed by the branch name. You can also pick **Previous worktree** in a new
-thread's workspace menu.
+In a project, ask the coordinator for a thread. Press **+** in the **Threads** tab, say what you
+want, and name a model or branch if it matters.
 
-When you change a new thread's project, Persi stays in the current environment
-if that project exists there. Otherwise it selects an environment that has it.
+To go on in a branch a thread already uses, open that thread's menu and choose **New thread on**
+followed by the branch name. This adds the branch to the coordinator's message box. Write the task
+and send.
 
 ### Start without a project
 
-A thread does not need a project. To start one without a project, click **or
-start without a project** under a new thread's heading, pick **No project** from
-the project menu in that heading or from **New thread in...** in the command
-palette, or press `mod+alt+n`. It starts on your current machine; before sending,
-pick another machine from the machine menu to move it there. To move a draft into a
-project, pick the project in the heading.
+A thread does not need a project. Without one it is a chat. To start one, choose **New chat** in the
+sidebar, press `mod+alt+n`, or choose **New thread without a project** in the command palette. It
+starts on your current machine; before sending, pick another machine from the machine menu to move
+it there.
+
+Picking a project in the heading opens its coordinator. Your text stays in the chat. To move a chat
+you have sent, use **Move to project…** in its menu.
 
 Each thread without a project works in its own folder under `~/.specwithcode/scratch` (the
 `scratch` folder of your Persi data directory), named after its date, the first words
@@ -103,15 +101,17 @@ directory itself sits inside a Git checkout.
 
 ### Start in the background
 
-In a desktop browser or the desktop app, press `Cmd+Enter` on macOS or `Ctrl+Enter`
-on Windows and Linux to start a new thread and immediately open another draft. The
-next draft keeps the workspace mode and base branch you selected. With **New
-worktree**, each background submission creates its own worktree.
+In a new chat, press `Cmd+Enter` on macOS or `Ctrl+Enter` on Windows and Linux to send it and open
+another new chat. In a project, ask the coordinator for several tasks. It can run them side by side.
 
-To send the same prompt to several models on web or desktop, **Shift-click** models
-in a new thread's model picker to add or remove them. A regular click returns to a
-single model. Choose a base branch and send. Each selection starts a separate thread
-and worktree while you stay in the new thread composer. This requires a Git project.
+### Try one task on several models
+
+Turn on **Use worktrees** in **Project settings > Environment**, then ask the coordinator to start
+one thread per model and name the models. Each works in its own folder, so you can compare the
+results.
+
+With **Sidebar (legacy)** on, you can also **Shift-click** several models in a new thread of a Git
+project. It is under **Legacy features** in **Settings > App > General**.
 
 ## Pin and reorder threads
 
@@ -121,8 +121,8 @@ automatically. Resolving a thread yourself removes its pin.
 On web and desktop, unpinning, resolving, snoozing, and archiving a thread each show
 a notification with **Undo** for five seconds. Undo restores the thread's previous
 state, including its pinned position, and reopens an archived thread you were
-viewing. Discarding an unsent draft from the sidebar works the same way: Undo brings
-back its text and attachments. `mod+z` triggers the most recent Undo when no text field is focused; see
+viewing. With **Sidebar (legacy)** on, discarding an unsent draft works the same way: Undo
+brings back its text and attachments. `mod+z` triggers the most recent Undo when no text field is focused; see
 [Keybindings](./keybindings.md#commands-with-special-behavior).
 
 In the phone apps, open a thread's menu to pin, unpin, resolve or reopen it. You cannot

@@ -10,7 +10,8 @@ connection lets you inspect work without starting it. This is control of
 Persi, not whole-desktop screen sharing. To see or control the whole screen of a
 Mac or Linux computer, see [Shared Desktop](./shared-desktop.md).
 
-**Run on** selects the initial execution machine for a new thread. **Runs on**
+**Run on** selects the machine for a new chat. For a project, set **Machines for workers** in its
+settings. **Runs on**
 reports the location of an existing thread. To change that location, use the
 separate **Move thread** action and review destination readiness. See
 [Move work between machines](./portable-handoffs.md).
@@ -191,6 +192,10 @@ machines. Signing out of Persi removes only that route; a machine
 you can still reach another way stays saved.
 
 ### Balance new threads across machines
+
+Auto balance applies to new project threads you start with **Sidebar (legacy)** on, under **Legacy
+features** in **Settings > App > General**. Without it, order **Machines for workers** in the
+project's settings instead.
 
 Auto balance is off by default. On web and desktop, enable it in
 **Settings → Machines → Load balancing** to automatically choose a machine for

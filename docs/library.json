@@ -380,7 +380,7 @@
       "name": "Several accounts for one provider",
       "benefit": "Keeps a work and a personal Claude, ChatGPT or GitHub Copilot account side by side, each with its own sign-in and limits.",
       "area": "agents-and-accounts",
-      "where": "Settings > Providers > Add provider > Claude > Add Claude account, or Codex > Continue with ChatGPT, or ACP Registry > GitHub Copilot > Add another GitHub account (once Copilot is added)",
+      "where": "Settings > Providers > Add provider > Claude > Add Claude account, or Codex > Continue with ChatGPT, or ACP Registry > GitHub Copilot > Add another GitHub account (after the first one is added)",
       "platforms": ["mac", "windows", "linux", "web"],
       "lead": true,
       "guide": "providers-claude"
@@ -1029,7 +1029,7 @@
       "name": "Message box",
       "benefit": "Write a task, choose the model and how much the agent may do, and send.",
       "area": "messages-questions-and-approvals",
-      "where": "Bottom of a thread; on the computer it also has the machine and workspace for a new thread",
+      "where": "Bottom of a chat or thread; on the computer a new chat also has the machine",
       "platforms": ["mac", "windows", "linux", "web", "ios", "android"],
       "lead": true,
       "guide": "composer"
@@ -1092,18 +1092,18 @@
     {
       "id": "start-in-background",
       "name": "Start in the background",
-      "benefit": "Fire off a new thread and stay on a fresh draft for the next one.",
+      "benefit": "Send a new chat and stay on a fresh one for the next question.",
       "area": "messages-questions-and-approvals",
-      "where": "New thread > Cmd/Ctrl+Enter",
+      "where": "New chat > Cmd/Ctrl+Enter",
       "platforms": ["mac", "windows", "linux", "web"],
       "guide": "thread-sidebar"
     },
     {
       "id": "send-and-new-thread",
-      "name": "Send and start a new thread",
-      "benefit": "Send your message in an open thread and go straight to a new thread draft.",
+      "name": "Send and start a new chat",
+      "benefit": "Send your message in an open chat and go straight to a new chat.",
       "area": "messages-questions-and-approvals",
-      "where": "In an open thread: Cmd/Ctrl+Alt+Enter in the message box",
+      "where": "In an open chat: Cmd/Ctrl+Alt+Enter in the message box",
       "platforms": ["mac", "windows", "linux", "web"],
       "guide": "composer"
     },
@@ -1112,7 +1112,7 @@
       "name": "Send one task to several models",
       "benefit": "In a Git project, run the same prompt on several models, each in its own thread and worktree, and compare.",
       "area": "messages-questions-and-approvals",
-      "where": "New thread > model button > Shift-click more models",
+      "where": "Turn on Project settings > Environment > Use worktrees, then ask the coordinator for one thread per model; or with Settings > App > General > Legacy features > Sidebar (legacy) on: New thread > model button > Shift-click more models",
       "platforms": ["mac", "windows", "linux", "web"],
       "lead": true,
       "guide": "thread-sidebar"
@@ -1949,7 +1949,7 @@
       "name": "Check out a pull request",
       "benefit": "Put a pull request's branch in a separate worktree or in your repository folder with one menu.",
       "area": "code-and-pull-requests",
-      "where": "Code Review > an open pull request > Check out > In a separate worktree or In this repository",
+      "where": "Code Review > an open pull request > Check out > In a separate worktree or In this repository, then send the request in the coordinator's message box",
       "platforms": ["mac", "windows", "linux", "web"]
     },
     {
@@ -2030,7 +2030,7 @@
       "name": "Worktrees",
       "benefit": "Give a thread its own branch and folder, so agents working in parallel do not share one checkout.",
       "area": "code-and-pull-requests",
-      "where": "Project settings > Environment > Use worktrees; for one new thread, tick the box under the message box, which reads Current checkout until it is on and then Use worktree",
+      "where": "Project settings > Environment > Use worktrees",
       "platforms": ["mac", "windows", "linux", "web"],
       "lead": true,
       "guide": "thread-sidebar"
@@ -2058,7 +2058,7 @@
       "name": "Pick a branch",
       "benefit": "Start a thread from the branch you choose, or reuse the worktree you used last.",
       "area": "code-and-pull-requests",
-      "where": "New thread > branch control under the message box; Cmd/Ctrl+Shift+G; Cmd/Ctrl+Shift+L for the previous worktree",
+      "where": "Ask the coordinator and name the branch; or with Settings > App > General > Legacy features > Sidebar (legacy) on: New thread > branch control under the message box; Cmd/Ctrl+Shift+G; Cmd/Ctrl+Shift+L for the previous worktree",
       "platforms": ["mac", "windows", "linux", "web"],
       "guide": "keybindings"
     },
@@ -2067,7 +2067,7 @@
       "name": "New thread on the same branch",
       "benefit": "Starts another thread on the branch a thread already uses.",
       "area": "code-and-pull-requests",
-      "where": "Thread menu > New thread on <branch> (shown when the thread has a branch)",
+      "where": "Thread menu > New thread on <branch> (shown when the thread has a branch), then send the request in the coordinator's message box",
       "platforms": ["mac", "windows", "linux", "web"]
     },
     {
@@ -2167,7 +2167,7 @@
       "name": "Use my Persi on this machine",
       "benefit": "One Persi with the same memory, instructions and name on each of your computers where you turn it on.",
       "area": "personal-assistant-and-voice",
-      "where": "Settings > Persi > Persi > Assistant > Use my Persi on (this machine's name); Terminal: persi persi on",
+      "where": "Settings > Persi > Persi > Assistant > Use my Persi on <machine>; Terminal: persi persi on",
       "platforms": ["mac", "windows", "linux", "web"],
       "lead": true,
       "status": "off",
@@ -2178,7 +2178,7 @@
       "name": "Proactive briefing",
       "benefit": "A daily routine that lists mail and events that may need you and can draft replies; nothing is sent until you choose Send.",
       "area": "personal-assistant-and-voice",
-      "where": "Settings > Persi > Google account > Proactive briefing, once Persi may read Gmail or Calendar; it then runs from Settings > Projects > Routines",
+      "where": "Settings > Persi > Google account > Proactive briefing (after you connect Google); it then runs from Settings > Projects > Routines",
       "platforms": ["mac", "windows", "linux", "web"],
       "lead": true,
       "guide": "assistant#a-briefing-every-morning"
@@ -3081,7 +3081,7 @@
       "name": "Your MCP servers",
       "benefit": "Lists the tool servers your AI tools use on one machine, and lets you turn off or remove the ones in your own settings files.",
       "area": "integrations-skills-and-mods",
-      "where": "Settings > Integrations > MCP servers > Your servers on (machine) > Turn off, Turn on or Remove; or Compare by AI tool",
+      "where": "Settings > Integrations > MCP servers > Your servers on <machine> > Turn off, Turn on or Remove; or Compare by AI tool",
       "platforms": ["mac", "windows", "linux", "web"],
       "guide": "mcp-servers#turn-off-or-remove-a-server"
     },
@@ -3099,7 +3099,7 @@
       "name": "Connectors from your claude.ai account",
       "benefit": "Shows the connectors Claude Code gets from your claude.ai account on a machine, and which ones still need a sign-in. You add or remove them on claude.ai.",
       "area": "integrations-skills-and-mods",
-      "where": "Settings > Integrations > MCP servers > From your claude.ai account (machine) > Check connectors",
+      "where": "Settings > Integrations > MCP servers > From your claude.ai account (<machine>) > Check connectors",
       "platforms": ["mac", "windows", "linux", "web"],
       "guide": "mcp-servers#connectors-from-claudeai"
     },
@@ -3578,7 +3578,7 @@
       "name": "Persi in the phone's browser",
       "benefit": "Open your computer's Persi page on a phone without installing an app.",
       "area": "phone-and-watch",
-      "where": "Settings > Machines > Your phone > Pair with a private QR code > Computer address; open it in the phone's browser",
+      "where": "Settings > Machines > Your phone > Pair with a private QR code > Computer address · no pairing code; open it in the phone's browser",
       "platforms": ["web"],
       "guide": "remote-access"
     },
@@ -4100,7 +4100,7 @@
       "name": "Load balancing",
       "benefit": "Starts new threads in shared projects on the computer with the most free CPU and memory, weighted by your preference.",
       "area": "moving-work-between-machines",
-      "where": "Settings > Machines > Load balancing (shown with two or more machines)",
+      "where": "Settings > Machines > Load balancing (shown with two or more machines); applies to new project threads with Settings > App > General > Legacy features > Sidebar (legacy) on",
       "platforms": ["mac", "windows", "linux", "web"],
       "status": "off",
       "guide": "shared-projects"
@@ -4202,7 +4202,7 @@
       "name": "Add a project to another machine",
       "benefit": "Put a project on a second computer by downloading it from GitHub or copying its folder, then link the two copies.",
       "area": "moving-work-between-machines",
-      "where": "A project's page > machine name in the message box row > Add to another machine…; New chat > Run on > Add to another machine…",
+      "where": "A project's page > machine name in the message box row > Add to another machine…",
       "platforms": ["mac", "windows", "linux", "web"],
       "lead": true,
       "guide": "moving-a-project#copy-a-project"
@@ -4571,7 +4571,7 @@
       "name": "Reclaim space",
       "benefit": "See what fills Persi's folder and remove what is safe to delete, one kind of data at a time.",
       "area": "updates-storage-and-command-line",
-      "where": "Settings > Machines > Storage > Reclaim space (shown when the Persi folder is over its warning size, 50 GB by default)",
+      "where": "Settings > Machines > Storage > Reclaim space (shown when storage is over its warning size, 50 GB by default)",
       "platforms": ["mac", "windows", "linux", "web"]
     },
     {

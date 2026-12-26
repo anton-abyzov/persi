@@ -110,8 +110,8 @@ was printed; for npm and SSH, whether the error output held the service's own re
 name, token or output is returned, logged or shown.
 
 A project's own copy of a tool is the project's code, so it never runs when the list opens. The row
-says so, and it runs when the user clicks **Check again**. The button at the top does this for every
-row at once. The program then runs with the environment below, so the user must trust the project.
+says so. It runs when the user clicks **Check again**, and by itself after a successful **Install
+there** on that row. The button at the top does this for every row at once. The program then runs with the environment below, so the user must trust the project.
 
 ### Environment
 

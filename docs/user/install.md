@@ -284,7 +284,7 @@ persi app
 ```
 
 If your install has no `persi` command, run `specwithcode app` instead. This opens
-a new thread for the current directory, adding the project if needed.
+the project for the current directory, adding it if needed.
 Pass a path, such as `persi app ../my-project`, to open another directory. It requires
 the desktop app, so a standalone server or an SSH session is not enough. If the
 command cannot reach the app, start or update the desktop app and try again.

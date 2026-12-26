@@ -14,7 +14,7 @@ You can [choose how much of the agent's work you see](#choose-how-much-of-the-ag
 
 ## Threads, projects and machines
 
-- **Start a thread**: pick a folder, a provider and a model, and talk to the agent. Plans, approvals, steering, queued turns and git checkpoints work as in the agent's own app.
+- **Start a chat** for a quick question: choose **New chat**, pick a model and ask. It needs no project. Plans, approvals, steering, queued turns and git checkpoints work as in the agent's own app.
 - **Start a project** when the work is bigger than one thread: give it a goal and let the coordinator hand tasks to workers. See [project orchestration](../studio/project-orchestration.md).
 - **Add a machine**: run Persi on it, then pair it. Being reachable is not permission; every machine and browser is paired separately. To pair a browser:
 

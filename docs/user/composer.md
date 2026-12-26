@@ -86,10 +86,9 @@ use web or desktop.
 
 ## Start in background
 
-In a new thread, press `Cmd+Enter` on macOS or `Ctrl+Enter` on Windows and Linux to
-submit the task and open a fresh composer, so you can start another thread.
-`Cmd+Option+Enter` or `Ctrl+Alt+Enter` does the same. In an existing thread,
-`Cmd+Option+Enter` or `Ctrl+Alt+Enter` sends the message and opens a new thread.
+In a new chat, press `Cmd+Enter` on macOS or `Ctrl+Enter` on Windows and Linux to send it
+and open another new chat. In an open chat, `Cmd+Option+Enter` or `Ctrl+Alt+Enter` sends
+and opens a new chat. In a project thread it sends and opens the coordinator.
 
 A success notice appears after the server accepts the launch. If
 launching fails, the failed draft remains recoverable. Background work still runs on

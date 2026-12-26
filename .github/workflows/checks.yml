@@ -19,6 +19,8 @@ name: Checks
 #   - PR Gate (Linux worker rollout): the rollout's Linux-only cases, with the fleet inputs.
 #   - PR Gate (release): release.sh --self-test, every release stage with stubbed commands, for
 #     changes to the release scripts and what they call.
+#   - PR Gate (feature library): every guide link in docs/library.json leads to a real heading, for
+#     changes to the library or the user guides, docs-only ones included.
 #   - Security: security.yml's gitleaks on every PR, osv-scanner when the lockfile changed and
 #     zizmor when .github changed (security.yml keeps its own daily and manual runs).
 # Draft PRs and release PRs skip the gates. workflow_dispatch runs every gate on the chosen ref.
@@ -47,6 +49,7 @@ jobs:
     outputs:
       pr: ${{ steps.paths.outputs.pr }}
       code: ${{ steps.paths.outputs.code }}
+      library: ${{ steps.paths.outputs.library }}
       web: ${{ steps.paths.outputs.web }}
       web_changed_only: ${{ steps.paths.outputs.web_changed_only }}
       web_matrix: ${{ steps.paths.outputs.web_matrix }}
@@ -88,7 +91,7 @@ jobs:
           single_web='[{"shard":1,"total":1}]'
           full_server='[{"job":1,"run":"1,2"},{"job":2,"run":"3,4"},{"job":3,"run":"5,6"},{"job":4,"run":"7,8"},{"job":5,"run":"9,10"},{"job":6,"run":"11,12"},{"job":7,"run":"13,14"},{"job":8,"run":"15,16"},{"job":9,"run":"17,18"}]'
           if [ "$EVENT" = workflow_dispatch ]; then
-            for k in pr code web server first_run google slack fleet native release deps workflows; do out "$k" true; done
+            for k in pr code library web server first_run google slack fleet native release deps workflows; do out "$k" true; done
             out web_changed_only false
             out web_matrix "$full_web"
             out server_full true
@@ -97,7 +100,7 @@ jobs:
             exit 0
           fi
           if [ "$EVENT" != pull_request ] || [ "$SKIP_PR" = true ]; then
-            for k in pr code web web_changed_only server first_run google slack fleet native release release_request deps workflows; do out "$k" false; done
+            for k in pr code library web web_changed_only server first_run google slack fleet native release release_request deps workflows; do out "$k" false; done
             out web_matrix '[]'
             out server_full false
             out server_matrix '[]'
@@ -145,6 +148,7 @@ jobs:
           fi
           out pr true
           out code "$is_code"
+          out library "$(any "^(docs/(library\.json$|user/)|scripts/library-links\.|$wf$)")"
           out web "$is_web"
           out web_changed_only "$web_changed_only"
           if [ "$is_web" = true ]; then
@@ -586,6 +590,7 @@ jobs:
         server,
         web,
         typecheck,
+        library,
         security,
         google,
         slack,
@@ -614,6 +619,7 @@ jobs:
             server: out.server === 'true',
             web: out.web === 'true',
             typecheck: out.code === 'true',
+            library: out.library === 'true',
             security: out.pr === 'true',
             google: out.google === 'true',
             slack: out.slack === 'true',
@@ -846,6 +852,30 @@ jobs:
           path: ${{ runner.temp }}/typecheck
           if-no-files-found: ignore
           retention-days: 7
+
+  # The public feature library (persi.dev/docs) links to headings in docs/user. The package gate
+  # checks its settings and commands; this also runs when a pull request changes only docs.
+  library:
+    name: PR Gate (feature library)
+    needs: changes
+    if: needs.changes.outputs.library == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            /docs/library.json
+            /docs/user/
+            /scripts/library-links.*
+          sparse-checkout-cone-mode: false
+
+      - name: Check the guide links
+        run: |
+          node --test scripts/library-links.test.mjs
+          node scripts/library-links.mjs
 
   security:
     name: Security

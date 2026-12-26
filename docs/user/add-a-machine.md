@@ -46,8 +46,9 @@ other one. Choose **Set up…** on that machine's card, then **Add** and **Allow
 - **Secret files ask first.** Each transfer of a secret file asks you, on the machine that asks for
   it.
 - **One key is shared without asking.** If you saved an OpenAI key for
-  [live voice](./phone.md#talk-live-with-gpt-live), your paired computers that may change each
-  other's settings copy it by themselves. Removing the key on one removes it on the others.
+  [live voice](./phone.md#talk-live-with-gpt-live), a paired computer that may change settings here
+  copies it by itself. Access in one direction is enough. If you remove the key here, that computer
+  removes its copy the next time it connects. To be sure the key is gone, check each computer.
 
 If the machine was added but allowing work failed, open **Settings > Machines** on the sending
 machine, choose **Set up…** on the other one's card, then **Allow**.
