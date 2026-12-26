@@ -10,6 +10,7 @@ const NO_FOLLOW = /no_?follow/iu;
 const CREATES = /\bO_(?:CREAT|DIRECTORY|EXCL)\b/u;
 
 const escaped = (text: string) => text.replaceAll(/[$()*+.?[\\\]^{|}]/gu, "\\$&");
+const withoutComments = (code: string) => code.replaceAll(/\/\*[\s\S]*?\*\/|(?<!:)\/\/.*/gu, "");
 /** `lstat(path)` before the open, for the same path. */
 const asksAbout = (code: string, call: string, path: string) =>
   new RegExp(`\\b${call}\\(\\s*${escaped(path)}\\s*[,)]`, "u").test(code);
@@ -60,13 +61,15 @@ export default defineRule({
           if (/Function/u.test(at.type)) outer = at;
         }
         const whole = context.sourceCode.getText(outer as never);
-        const earlier = whole.slice(0, (node as unknown as Node).start - outer.start);
+        const earlier = withoutComments(
+          whole.slice(0, (node as unknown as Node).start - outer.start),
+        );
         const path = context.sourceCode.getText(node.arguments[0] as never);
         const looked = earlier.includes("lstat") && asksAbout(earlier, "lstat\\w*", path);
         const resolved =
           asksAbout(earlier, "realpath\\w*", path) || setFrom(earlier, path, "realpath");
         // Comparing the opened file with the one checked by name also refuses a link.
-        const later = whole.slice((node as unknown as Node).end - outer.start);
+        const later = withoutComments(whole.slice((node as unknown as Node).end - outer.start));
         const matched = compares(later, "dev") && compares(later, "ino");
         if (!looked && !resolved && !matched) {
           context.report({

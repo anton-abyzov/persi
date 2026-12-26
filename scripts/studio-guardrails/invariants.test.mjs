@@ -38,6 +38,20 @@ test("a full list, a stated gap and an unrelated list pass", () => {
   assert.deepEqual(missing('let sizes = ["small", "medium", "large", "huge"]\n'), []);
 });
 
+test("a reason covers its own list only, and two lists have two names", () => {
+  const two =
+    "// lizard: not shown.\nenum One: String {\n  case cat, dog, bird, fish\n}\nenum Two: String {\n  case cat, dog, bird, fish\n}\n";
+  const run = (swift) => nativeWireParity.run(tree({ ...CONTRACT, [WIRE]: swift }));
+  assert.deepEqual(
+    run(two).map((item) => item.symbol),
+    ["enum Two"],
+  );
+  assert.deepEqual(
+    run(two.replace(/^.*\n/u, "")).map((item) => item.symbol),
+    ["enum One", "enum Two"],
+  );
+});
+
 const LIST = "apps/server/src/provider/providerSpawnSites.ts";
 const list = (agents, probes) => `export const PROVIDER_SPAWN_SCAN_DIRECTORIES = ["provider"];
 export const PROCESS_SPAWN_PATTERN = /\\bspawn\\(/u;
@@ -63,6 +77,14 @@ test("a provider file that starts a process must be in the list", () => {
   assert.deepEqual(
     spawns({ ...files, [LIST]: list(["provider/run.ts"], ["provider/probe.ts"]) }),
     [],
+  );
+});
+
+test("quote style does not switch the check off", () => {
+  const files = { "apps/server/src/provider/probe.ts": "spawn(git);\n" };
+  assert.equal(
+    spawns({ ...files, [LIST]: list([], []).replace('["provider"]', "['provider']") }).length,
+    1,
   );
 });
 

@@ -11,7 +11,13 @@
 // removes a finding in a file it changed or the fault names, and the change that brought the
 // finding in fails the gate for it. That is a candidate: a judge still has to confirm that the
 // finding names the bug. --verdicts holds those answers; what has none counts as not prevented,
-// or as a false alarm.
+// or as a false alarm:
+//
+//   { "cases": { "<commit, 12 characters>#<n>": "<rule>|<introducing commit>" },
+//     "real": { "<commit>|<rule>|<file>|<line>:<column>|<message>": true } }
+//
+// A verdict that matches no finding is an error. The introducing commit may be left out.
+import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -31,18 +37,22 @@ const REGISTRY = await import(
 );
 const CHUNK = 20;
 
-const compact = ({ rule, file, line, message, text, symbol, inputs }) => ({
+const compact = ({ rule, file, line, column, message, text, symbol, inputs }) => ({
   rule,
   file,
   line,
+  column,
   message,
   text,
   symbol,
   inputs,
 });
+/** The same occurrence, on one side of a comparison: two alike in one function stay apart. */
 const same = (left, right) =>
   left.rule === right.rule &&
   left.file === right.file &&
+  left.line === right.line &&
+  left.column === right.column &&
   left.message === right.message &&
   left.symbol === right.symbol &&
   left.text === right.text;
@@ -205,16 +215,37 @@ const main = async () => {
   const cases = lines(NodePath.join(values.data, `${values.split}.cases.jsonl`));
   const controls = lines(NodePath.join(values.data, `${values.split}.controls.jsonl`));
   const units = [...new Set([...cases, ...controls].map((item) => item.unit))].sort();
-  const rows = values.from
-    ? JSON.parse(NodeFS.readFileSync(values.from, "utf8")).rows
-    : await replay(units, cases);
+  // What the rows were made from, so saved ones are never counted for another list of bugs.
+  const manifest = NodeCrypto.createHash("sha256")
+    .update(JSON.stringify([values.split, cases, controls]))
+    .digest("hex");
+  const saved = values.from && JSON.parse(NodeFS.readFileSync(values.from, "utf8"));
+  if (saved && saved.manifest !== manifest) throw new Error("--from holds rows of other data");
+  const rows = saved ? saved.rows : await replay(units, cases);
   if (rows.length !== units.length) throw new Error(`scored ${rows.length} of ${units.length}`);
 
   const verdicts = values.verdicts
     ? JSON.parse(NodeFS.readFileSync(values.verdicts, "utf8"))
     : { cases: {}, real: {} };
   const key = (unit, item) =>
-    [unit.slice(0, 12), item.rule, item.file, item.line, item.message].join("|");
+    [
+      unit.slice(0, 12),
+      item.rule,
+      item.file,
+      `${item.line}:${item.column ?? 0}`,
+      item.message,
+    ].join("|");
+  const known = new Set([...REGISTRY.LINT_RULES, ...REGISTRY.INVARIANTS].map((rule) => rule.name));
+  for (const { rule } of rows.flatMap((row) => [
+    ...row.raised,
+    ...row.candidates.flatMap((item) => item.hits),
+  ])) {
+    if (!known.has(rule)) throw new Error(`the rows hold ${rule}, which the registry lacks`);
+  }
+  const raisedKeys = new Set(rows.flatMap((row) => row.raised.map((item) => key(row.unit, item))));
+  for (const name of Object.keys(verdicts.real)) {
+    if (!raisedKeys.has(name)) throw new Error(`a verdict matches no finding: ${name}`);
+  }
   const prevented = [];
   let candidates = 0;
   for (const row of rows) {
@@ -225,10 +256,13 @@ const main = async () => {
         hit.introduced.blocked = Boolean(hit.introduced.commit) && blocks(REGISTRY, hit);
       }
       item.case = `${row.unit.slice(0, 12)}#${item.n}`;
-      const ready = item.hits.filter((hit) => hit.introduced.blocked);
+      // A file that did not parse on one side only looks repaired.
+      const ready = row.parseErrors > 0 ? [] : item.hits.filter((hit) => hit.introduced.blocked);
       if (ready.length > 0) candidates++;
-      const rule = verdicts.cases[item.case];
-      const hit = ready.find((one) => one.rule === rule);
+      const [rule, commit] = (verdicts.cases[item.case] ?? "").split("|");
+      const hit = ready.find(
+        (one) => one.rule === rule && (!commit || one.introduced.commit === commit),
+      );
       if (hit) prevented.push({ case: item.case, rule, introduced: hit.introduced });
     }
     for (const item of row.raised) item.real = verdicts.real[key(row.unit, item)] === true;
@@ -277,7 +311,10 @@ const main = async () => {
   };
   console.log(JSON.stringify(result, null, 1));
   if (values.json) {
-    NodeFS.writeFileSync(values.json, JSON.stringify({ ...result, prevented, rows }, null, 1));
+    NodeFS.writeFileSync(
+      values.json,
+      JSON.stringify({ ...result, prevented, manifest, rows }, null, 1),
+    );
   }
 };
 

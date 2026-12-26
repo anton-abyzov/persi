@@ -4,7 +4,7 @@
 // out on purpose has a comment in or just above that list, `// member: why`.
 const STRING = /"((?:[^"\\\n]|\\.)*)"/gu;
 const STRINGS_ONLY = /^\s*(?:"[^"\n]*",?\s*)+$/u;
-const CONTRACTS = /^packages\/contracts\/src\/[^/]+\.ts$/u;
+const CONTRACTS = /^packages\/contracts\/src\/(?![^/]*\.test\.)[^/]+\.ts$/u;
 const WIRE =
   /^apps\/(?:ios\/SWCKit\/Sources\/SWCWire|android\/wire\/src\/main)\/.+\.(?:swift|kt)$/u;
 const MIN_MEMBERS = 4;
@@ -172,11 +172,16 @@ const counterpart = (members, contracts, minCover = MIN_COVER) => {
   return best?.list;
 };
 
-/** The line comments inside the list at `index` and in the lines just above it. */
+/** The line comments inside the list at `index` and those directly above its line. */
 const comments = (text, index) => {
   const open = index + text.slice(index).search(/[([{]/u);
-  const above = text.slice(0, index).split("\n").slice(-9).join("\n");
-  return `${above}${text.slice(index, open)}${block(text, open)}`.match(/\/\/.*/gu) ?? [];
+  const before = text.slice(0, index).split("\n").slice(0, -1);
+  const from = before.findLastIndex((line) => !/^\s*\/\//u.test(line)) + 1;
+  return (
+    `${before.slice(from).join("\n")}\n${text.slice(index, open)}${block(text, open)}`.match(
+      /\/\/.*/gu,
+    ) ?? []
+  );
 };
 const explains = (note, member) => {
   const at = note.indexOf(`${member}:`);
@@ -187,7 +192,7 @@ const explains = (note, member) => {
 /** What names the list, so two lists of one file stay apart. */
 const declaration = (text, index) =>
   text
-    .slice(0, index + 1)
+    .slice(0, text.indexOf("\n", index) < 0 ? undefined : text.indexOf("\n", index))
     .split("\n")
     .reverse()
     .map((line) => /\b(?:func|fun|var|let|val|enum|init)\b\s*([\w`]*)/u.exec(line)?.[0])
@@ -200,7 +205,7 @@ export default {
   run(tree) {
     const native = tree.files.filter((file) => WIRE.test(file));
     if (native.length === 0) return [];
-    const sources = tree.files.filter((file) => CONTRACTS.test(file) && !file.includes(".test."));
+    const sources = tree.files.filter((file) => CONTRACTS.test(file));
     tree.prefetch?.([...native, ...sources]);
     const contracts = sources.flatMap((file) => contractLists(file, tree.read(file) ?? ""));
     const findings = [];

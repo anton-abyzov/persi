@@ -76,6 +76,7 @@ export const compareChanges = (root, changes, registry) => {
           rule: rule?.name ?? item.rule,
           file,
           line: item.line,
+          column: item.column,
           message: item.message,
           text: plain(item.code || (lines[item.line - 1] ?? "")),
           symbol: enclosing(lines, item.line),

@@ -77,7 +77,6 @@ const startsProgram = (root: ESTree.Node, withExtension: boolean): boolean => {
     );
   }
   if (!withExtension) return false;
-  if (parent.type === "VariableDeclarator") return parent.init === root;
   if (parent.type === "AssignmentExpression") return parent.right === root;
   if (parent.type === "ArrowFunctionExpression") return parent.body === root;
   return parent.type === "ReturnStatement";
@@ -96,11 +95,30 @@ export default defineRule({
     },
   },
   create(context) {
+    /** `const file = "reg.exe"` counts when `file` is then started, not when it is only shown. */
+    const isStartedLater = (root: ESTree.Node): boolean => {
+      const parent = root.parent;
+      if (parent?.type !== "VariableDeclarator" || parent.init !== root) return false;
+      if (parent.id.type !== "Identifier") return false;
+      const { name } = parent.id;
+      for (let scope: any = context.sourceCode.getScope(root); scope; scope = scope.upper) {
+        const variable = scope.set.get(name);
+        if (!variable) continue;
+        return variable.references.some(
+          (reference: { identifier: ESTree.Node }) =>
+            reference.identifier !== parent.id &&
+            startsProgram(valueRoot(reference.identifier), true),
+        );
+      }
+      return false;
+    };
     return {
       Literal(node) {
         if (typeof node.value !== "string") return;
         const tool = TOOLS.exec(node.value);
-        if (!tool || !startsProgram(valueRoot(node), tool[1] !== undefined)) return;
+        if (!tool) return;
+        const root = valueRoot(node);
+        if (!startsProgram(root, tool[1] !== undefined) && !isStartedLater(root)) return;
         context.report({ node, message: bareMessage(node.value) });
       },
       MemberExpression(node) {

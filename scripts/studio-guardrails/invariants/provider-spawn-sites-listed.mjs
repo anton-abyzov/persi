@@ -17,7 +17,10 @@ const lineOf = (text, index) => text.slice(0, index).split("\n").length;
 export default {
   name: "provider-spawn-sites-listed",
   source: import.meta.filename,
-  reads: /^apps\/server\/src\/(?:cli|orchestration-v2|provider|textGeneration)\/.*\.[cm]?[jt]s$/u,
+  reads: new RegExp(
+    `^(?!.*(?:${TEST_ONLY.source}))apps/server/src/(?:cli|orchestration-v2|provider|textGeneration)/.*\\.[cm]?[jt]s$`,
+    "u",
+  ),
   run(tree) {
     const list = tree.read(LIST);
     if (list === undefined) return [];
@@ -26,16 +29,20 @@ export default {
     const pattern = /\/((?:[^/\\\n]|\\.)+)\/[a-z]*;/u.exec(
       block(list, "PROCESS_SPAWN_PATTERN") ?? "",
     );
-    if (records.includes(undefined) || folders === undefined || pattern === null) {
+    const directories = [...(folders ?? "").matchAll(/["']([^"'\n]+)["']/gu)].map(
+      (match) => `${ROOT}${match[1]}/`,
+    );
+    if (records.includes(undefined) || directories.length === 0 || pattern === null) {
       const message =
         "The provider spawn list no longer has the shape this check reads, so nothing is checked. Update scripts/studio-guardrails/invariants/provider-spawn-sites-listed.mjs with it.";
       return [{ file: LIST, line: 1, message }];
     }
     const spawns = new RegExp(pattern[1], "u");
     const listed = new Set(
-      records.flatMap((text) => [...text.matchAll(/^ {2}"([^"]+)":/gmu)].map((match) => match[1])),
+      records.flatMap((text) =>
+        [...text.matchAll(/^ {2}["']([^"'\n]+)["']:/gmu)].map((match) => match[1]),
+      ),
     );
-    const directories = [...folders.matchAll(/"([^"]+)"/gu)].map((match) => `${ROOT}${match[1]}/`);
     const files = tree.files.filter(
       (file) =>
         directories.some((directory) => file.startsWith(directory)) &&
@@ -64,7 +71,7 @@ export default {
       if (spawning.has(name)) continue;
       findings.push({
         file: LIST,
-        line: lineOf(list, list.indexOf(`"${name}":`)),
+        line: lineOf(list, list.indexOf(`${name}`)),
         message: `${name} is listed as a spawn site but starts no process. Remove its entry, or correct the path when the file moved.`,
       });
     }

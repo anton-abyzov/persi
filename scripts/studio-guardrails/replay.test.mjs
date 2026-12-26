@@ -80,12 +80,47 @@ test("credits the bug a rule sees, names the change that brought it, and leaves 
     verdicts,
     JSON.stringify({
       cases: { [`${fixed}#1`]: "no-debugger", [`${unrelated}#1`]: "no-debugger" },
-      real: { [`${introduced}|no-debugger|a.ts|2|${finding.message}`]: true },
+      real: { [`${introduced}|no-debugger|a.ts|2:1|${finding.message}`]: true },
     }),
   );
   const judged = replay(NodePath.join(dir, "judged.json"), "--verdicts", verdicts).printed;
   assert.equal(judged.prevented, 1, "a verdict alone does not credit what the gate cannot see");
   assert.equal(judged.withFalseFinding, 0);
+});
+
+test("rows of other bugs and verdicts without a finding are refused", () => {
+  const saved = NodePath.join(dir, "one.json");
+  replay(saved);
+  const data = JSON.parse(NodeFS.readFileSync(saved, "utf8"));
+  const other = NodePath.join(dir, "other.json");
+  NodeFS.writeFileSync(other, JSON.stringify({ ...data, manifest: "x" }));
+  assert.throws(() => replay(NodePath.join(dir, "again.json"), "--from", other), /other data/u);
+  const verdicts = NodePath.join(dir, "old-verdicts.json");
+  NodeFS.writeFileSync(
+    verdicts,
+    JSON.stringify({ cases: {}, real: { [`${introduced}|no-debugger|a.ts|2`]: true } }),
+  );
+  assert.throws(
+    () => replay(NodePath.join(dir, "again.json"), "--from", saved, "--verdicts", verdicts),
+    /matches no finding/u,
+  );
+});
+
+test("a second finding beside an old one is traced to its own change", () => {
+  const start = commit({ "c.ts": "export function c() {\n  eval(1);\n  debugger;\n}\n" });
+  const second = commit({
+    "c.ts": "export function c() {\n  eval(1);\n  debugger;\n  debugger;\n}\n",
+  });
+  const repair = commit({ "c.ts": "export function c() {\n  eval(1);\n  debugger;\n}\n" });
+  const data = NodePath.join(dir, "data");
+  NodeFS.writeFileSync(
+    NodePath.join(data, "twice.cases.jsonl"),
+    `${JSON.stringify({ unit: repair, n: 1, title: "twice", fault: [{ file: "c.ts", start: 4, end: 4 }] })}\n`,
+  );
+  NodeFS.writeFileSync(NodePath.join(data, "twice.controls.jsonl"), "");
+  const { full } = replay(NodePath.join(dir, "twice.json"), "--split", "twice");
+  assert.notEqual(start, second);
+  assert.equal(full.rows[0].candidates[0].hits[0].introduced.commit, second);
 });
 
 test("the same input gives the same output", () => {

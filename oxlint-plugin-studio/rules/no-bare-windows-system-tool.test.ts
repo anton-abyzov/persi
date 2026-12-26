@@ -18,6 +18,7 @@ describe("studio/no-bare-windows-system-tool", () => {
     "reports a tool picked by a ternary",
     `
     const file = win ? "wscript.exe" : "sh";
+    spawn(file, [script]);
   `,
   );
 
@@ -40,6 +41,14 @@ describe("studio/no-bare-windows-system-tool", () => {
     `
     if (name === "cmd.exe" || name.endsWith("pwsh.exe")) quote(name);
     const KNOWN = new Set(["cmd.exe", "powershell.exe"]);
+  `,
+  );
+
+  rule.valid(
+    "allows a name that is only shown",
+    `
+    export const title = "reg.exe";
+    label(\`Blocked: \${title}\`);
   `,
   );
 

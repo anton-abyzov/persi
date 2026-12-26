@@ -120,6 +120,30 @@ test("a renamed file, a renamed function and new layout add nothing", () => {
   );
 });
 
+test("a new file or function does not inherit an old finding", () => {
+  const code = (args) => `export function run(x) {\n  return eval(x, ${args});\n}\n`;
+  const fixed = "export function run(x) {\n  return x;\n}\n";
+  const other = "export function start(x) {\n  return eval(x, 1);\n}\n";
+  const base = commit({ "l.ts": code(1) });
+  assert.equal(added(base, commit({ "l.ts": "export {};\n", "m.ts": code(1) })).length, 0, "moved");
+  const again = commit({ "l.ts": code(1), "m.ts": null });
+  assert.equal(added(again, commit({ "l.ts": fixed, "m.ts": other })).length, 1, "swapped");
+  assert.equal(added(again, commit({ "l.ts": fixed + other, "m.ts": null })).length, 1);
+});
+
+test("two uses of one flagged text are told apart, quote style is not", () => {
+  const registry = {
+    LINT_RULES: [{ name: "studio/no-bare-windows-system-tool" }],
+    INVARIANTS: [],
+  };
+  const run = (call) => `export function run() {\n  return ${call};\n}\n`;
+  const old = commit({ "n.ts": run('spawn("reg.exe", ["query"])') });
+  const swapped = commit({ "n.ts": run('execFile("reg.exe", ["add"])') });
+  assert.equal(added(old, swapped, registry).length, 1);
+  const quotes = commit({ "n.ts": run("execFile('reg.exe', ['add'])") });
+  assert.equal(added(swapped, quotes, registry).length, 0);
+});
+
 test("a file that does not parse fails", () => {
   const base = commit({ "k.ts": "export const k = 1;\n" });
   const broken = commit({ "k.ts": "export const k = ;\n" });
