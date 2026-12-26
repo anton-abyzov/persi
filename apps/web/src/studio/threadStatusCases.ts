@@ -1081,4 +1081,17 @@ export const threadStatusScenarios: readonly ThreadStatusScenario[] = [
       reportedBlocker: "none for the walkthrough and sign in on M5.",
     }),
   ),
+
+  one(
+    "nested status note",
+    ran("thr_nested_note", "completed", {
+      reportedBlocker: "- No user action needed.\n  - Merge and live verification remain pending.",
+    }),
+  ),
+  one(
+    "status note after prose",
+    ran("thr_prose_note", "completed", {
+      reportedBlocker: "No user action needed.\n- Merge and live verification remain pending.",
+    }),
+  ),
 ];

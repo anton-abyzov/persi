@@ -98,12 +98,26 @@ enum ThreadAttention {
   /// action is needed (including multi-sentence peer-carried text whose opening
   /// explicitly negates human action and trailing prose asks nothing of the person).
   private static let scopedNegative = try! NSRegularExpression(pattern: #"(?i)^(?:none|no(?: (?:current|remaining|open|known|outstanding|new))? blockers?|nothing blocking|n/?a) (?:for|on|in|with) [^.;:,!?()—–]+[.!]*$"#)
-  private static let scopeException = try! NSRegularExpression(pattern: #"(?i)\b(?:but|except|however|though|although|unless|until|besides|other than|apart from|aside from|yet|save for|barring|only|needs?|requires?|pending|waiting|must|please|approve|confirm|choose|unlock|connect|pick|decide|reply|select|sign[ -]?in|log[ -]?in|you|your|anton|me|my|our|us|agent|worker|owner|user|human|approval|action required|for ci)\b|\s-\s"#)
+  private static let scopeException = try! NSRegularExpression(pattern: #"(?i)\b(?:but|except|however|though|although|unless|until|besides|other than|apart from|aside from|yet|save for|barring|only|needs?|requires?|pending|waiting|must|please|approve|confirm|choose|unlock|connect|pick|decide|reply|select|sign[ -]?in|log[ -]?in|you|your|anton|me|my|our|us|agent|worker|owner|user|human|approval|secret|token|password|credential|permission|action required|for ci)\b|\s-\s"#)
   private static let negativeNote = try! NSRegularExpression(pattern: #"(?i)^\((?:everything passed|all (?:checks )?passed|for now|CI is running)\)[.!]*$"#)
 
+  private static let listMarker = try! NSRegularExpression(pattern: #"^(\s*)(?:[-*+]|\d+[.)])\s+"#)
+
   static func isNoBlockerText(_ text: String) -> Bool {
-    let separated = text.replacingOccurrences(of: #"(?m)^[ \t]*(?:[-*+]|\d+[.)])[ \t]+"#, with: "\u{1E}", options: .regularExpression)
-    return separated.components(separatedBy: "\u{1E}").allSatisfy(noBlockerItem)
+    // Only a leading list creates independent verdicts. Indented notes stay with their parent.
+    var firstIndent: Int?
+    var item = ""
+    for line in text.components(separatedBy: .newlines) where !line.trimmingCharacters(in: .whitespaces).isEmpty {
+      let marker = listMarker.firstMatch(in: line, range: NSRange(line.startIndex..., in: line))
+      let indent = marker?.range(at: 1).length
+      if firstIndent == nil { firstIndent = indent ?? -1 }
+      if let indent, let firstIndent, indent <= firstIndent {
+        if !noBlockerItem(item) { return false }
+        item = ""
+      }
+      item += " " + listMarker.stringByReplacingMatches(in: line, range: NSRange(line.startIndex..., in: line), withTemplate: "")
+    }
+    return noBlockerItem(item)
   }
 
   private static func noBlockerItem(_ text: String) -> Bool {

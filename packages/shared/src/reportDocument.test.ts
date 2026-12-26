@@ -765,3 +765,15 @@ it.each([
 ])("ignores technical status nouns in %s", (value) => {
   expect(reportBlockerVerdict("Blockers: " + value)).toEqual({ kind: "none" });
 });
+
+it("keeps login requests open and ignores fenced resolution examples", () => {
+  for (const value of [
+    "No user action needed. Log in on M5.",
+    "none for now. Sign-in on M5.",
+    "none for the build and share the secret.",
+  ]) {
+    expect(reportBlockerVerdict("Blockers: " + value)?.kind).toBe("open");
+    expect(isNoBlockerText(value)).toBe(false);
+  }
+  expect(reportBlockerVerdict("Done.\n\n```\nAll decisions resolved.\n```")).toBeNull();
+});

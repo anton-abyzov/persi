@@ -476,11 +476,11 @@ function blockerVerdictDetail(text: string) {
   const { field, value } = extracted;
   if (value === null) {
     // Only a standalone closing paragraph can settle a carried decision.
+    const last = /resolved\b/i.test(text) ? blocks(text.trim()).at(-1) : undefined;
     const resolved =
-      /resolved\b/i.test(text) &&
-      /^all decisions resolved\.?$/i.test(
-        (blocks(text.trim()).at(-1) ?? "").replace(/[*_`]/g, "").trim(),
-      );
+      last !== undefined &&
+      !FENCE.test(last) &&
+      /^all decisions resolved\.?$/i.test(last.replace(/[*_`]/g, "").trim());
     return { ...extracted, verdict: resolved ? ({ kind: "none" } as const) : null };
   }
   const plain = plainBlockerText(value);
@@ -751,7 +751,7 @@ function saysNoBlocker(plain: string): boolean {
       /^(?:none|no(?: (?:current|remaining|open|known|outstanding|new))? blockers?|nothing blocking|n\/?a) (?:for|on|in|with) [^.;:,!?()—–]+[.!]*$/i.test(
         plain,
       ) &&
-      !/\b(?:but|except|however|though|although|unless|until|besides|other than|apart from|aside from|yet|save for|barring|only|needs?|requires?|pending|waiting|must|please|approve|confirm|choose|unlock|connect|pick|decide|reply|select|sign[ -]?in|log[ -]?in|you|your|anton|me|my|our|us|agent|worker|owner|user|human|approval|action required|for ci)\b|\s-\s/i.test(
+      !/\b(?:but|except|however|though|although|unless|until|besides|other than|apart from|aside from|yet|save for|barring|only|needs?|requires?|pending|waiting|must|please|approve|confirm|choose|unlock|connect|pick|decide|reply|select|sign[ -]?in|log[ -]?in|you|your|anton|me|my|our|us|agent|worker|owner|user|human|approval|secret|token|password|credential|permission|action required|for ci)\b|\s-\s/i.test(
         plain,
       )
     );
@@ -760,7 +760,7 @@ function saysNoBlocker(plain: string): boolean {
   // notices ("You'll be asked ...") are informational.
   return (
     !TRAILING_MACHINE_STEP.test(tail.replace(/\b(?:once|when) [^.!?;:]+:\s*On\s+/gi, "")) &&
-    !/\?|\b(?:needs? your|you (?:must|need to)|please|requires? your|waiting (?:on|for) you|your (?:approval|decision) is (?:needed|required))\b|[.;:,(!—–]\s*(?:approve|confirm|choose|pick|unlock|connect|sign in|reply|decide|select)\b(?! (?:banner|timeout|button)\b)/i.test(
+    !/\?|\b(?:needs? your|you (?:must|need to)|please|requires? your|waiting (?:on|for) you|your (?:approval|decision) is (?:needed|required))\b|[.;:,(!—–]\s*(?:approve|confirm|choose|pick|unlock|connect|sign[ -]?in|log[ -]?in|reply|decide|select)\b(?! (?:banner|timeout|button)\b)/i.test(
       tail,
     )
   );

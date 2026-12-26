@@ -39,16 +39,31 @@ internal object NoBlocker {
     )
     private val dashes = Regex("^[-—]+$")
     private val scopedNegative = Regex("""^(?:none|no(?: (?:current|remaining|open|known|outstanding|new))? blockers?|nothing blocking|n/?a) (?:for|on|in|with) [^.;:,!?()—–]+[.!]*$""", RegexOption.IGNORE_CASE)
-    private val scopeException = Regex("""\b(?:but|except|however|though|although|unless|until|besides|other than|apart from|aside from|yet|save for|barring|only|needs?|requires?|pending|waiting|must|please|approve|confirm|choose|unlock|connect|pick|decide|reply|select|sign[ -]?in|log[ -]?in|you|your|anton|me|my|our|us|agent|worker|owner|user|human|approval|action required|for ci)\b|\s-\s""", RegexOption.IGNORE_CASE)
+    private val scopeException = Regex("""\b(?:but|except|however|though|although|unless|until|besides|other than|apart from|aside from|yet|save for|barring|only|needs?|requires?|pending|waiting|must|please|approve|confirm|choose|unlock|connect|pick|decide|reply|select|sign[ -]?in|log[ -]?in|you|your|anton|me|my|our|us|agent|worker|owner|user|human|approval|secret|token|password|credential|permission|action required|for ci)\b|\s-\s""", RegexOption.IGNORE_CASE)
     private val negativeNote = Regex("""^\((?:everything passed|all (?:checks )?passed|for now|CI is running)\)[.!]*$""", RegexOption.IGNORE_CASE)
     private val markup = Regex("""[*_`]""")
     private val spaces = Regex("""\s+""")
     private val leadingStops = Regex("""^\s*[.!]+""")
 
     /** True when a blocker line states that nothing blocks the work and no person needs to act. */
-    fun isNoBlockerText(text: String): Boolean = text.split(listMarker).all(::noBlockerItem)
+    fun isNoBlockerText(text: String): Boolean {
+        // Match reportDocument.listItems: keep nested notes with their parent.
+        var firstIndent: Int? = null
+        val item = StringBuilder()
+        for (line in text.lineSequence().filter { it.isNotBlank() }) {
+            val marker = listMarker.find(line)
+            val indent = marker?.groupValues?.get(1)?.length
+            val limit = firstIndent ?: (indent ?: -1).also { firstIndent = it }
+            if (indent != null && indent <= limit) {
+                if (!noBlockerItem(item.toString())) return false
+                item.clear()
+            }
+            item.append(' ').append(line.drop(marker?.value?.length ?: 0))
+        }
+        return noBlockerItem(item.toString())
+    }
 
-    private val listMarker = Regex("""(?m)^[ \t]*(?:[-*+]|\d+[.)])[ \t]+""")
+    private val listMarker = Regex("""^(\s*)(?:[-*+]|\d+[.)])\s+""")
 
     private fun noBlockerItem(text: String): Boolean {
         val trimmed = text.replace(markup, "").trim().replace(spaces, " ")
