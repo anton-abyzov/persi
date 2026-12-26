@@ -46,6 +46,7 @@ import { writeCheckpoint } from "./checkpointGit.ts";
 import { HandoffConnectivity } from "./handoffConnectivity.ts";
 import { threadTurnKey } from "./handoffIds.ts";
 import { HandoffMode } from "./HandoffMode.ts";
+import { checkpointFolder } from "./HandoffSetMoves.ts";
 import {
   type FolderWorkReceiver,
   HandoffBatchAdmission,
@@ -361,7 +362,10 @@ export const makeRig = (
         checkpoint: (threadId: ThreadId) =>
           Effect.promise(async () => {
             const thread = target.threads.get(threadId);
-            const cwd = thread?.worktreePath ?? target.root;
+            const { path: cwd, inSet } =
+              thread?.worktreePath == null
+                ? { path: target.root, inSet: false }
+                : await checkpointFolder(thread.worktreePath);
             const written = await writeCheckpoint({ cwd, threadId });
             const key = `${target.environmentId}/${threadId}`;
             const sequence = (sequences.get(key) ?? 0) + 1;
@@ -402,6 +406,7 @@ export const makeRig = (
                 workspaceRoot: written.root,
                 branch: written.branch,
               },
+              ...(inSet ? { worktreeSet: true } : {}),
             };
             target.document = {
               ...target.document,

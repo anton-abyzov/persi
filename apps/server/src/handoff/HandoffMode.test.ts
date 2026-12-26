@@ -27,6 +27,7 @@ import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import { makeSubagentLaunchHooks } from "../orchestration-v2/Adapters/ClaudeSubagentLaunchHook.ts";
 import * as SubagentLaunchCheckpoints from "../orchestration-v2/SubagentLaunchCheckpoints.ts";
 import { threadTurnKey } from "./handoffIds.ts";
+import { worktreeSetManifestPath } from "../worktreeSet.ts";
 import * as HandoffMode from "./HandoffMode.ts";
 import { launchCheckpoint } from "./HandoffModeReactor.ts";
 import * as HandoffModeStore from "./HandoffModeStore.ts";
@@ -70,6 +71,7 @@ interface Fixture {
   activeRunId: string | null;
   latestRunId: string | null;
   kind?: "personal";
+  worktreePath?: string;
   subagents?: ReadonlyArray<unknown>;
   reply?: string;
 }
@@ -99,7 +101,7 @@ function layerFor(root: string, fixture: Fixture) {
             ? {
                 id,
                 projectId,
-                worktreePath: null,
+                worktreePath: fixture.worktreePath ?? null,
                 activeRunId: fixture.activeRunId,
                 latestRunId: fixture.latestRunId,
                 lastErrorClass: null,
@@ -321,6 +323,34 @@ describe("HandoffMode", () => {
 
       expect(yield* handoff.checkpoint(threadId, "turn-end")).toBeNull();
     }).pipe(Effect.provide(layerFor(root, fixture)));
+  });
+
+  it.effect.each([
+    ["one repository", undefined],
+    ["the first repository of a set", true],
+  ] as const)("says what its checkpoint holds: %s", ([, inSet]) => {
+    const root = repo();
+    const manifest = worktreeSetManifestPath(root, NodePath);
+    if (inSet)
+      NodeFS.writeFileSync(
+        manifest,
+        JSON.stringify({ version: 1, members: [{ repository: root, relativePath: "" }] }),
+      );
+    return Effect.gen(function* () {
+      const handoff = yield* HandoffMode.HandoffMode;
+      const saved = yield* handoff.checkpoint(threadId, "manual");
+      expect(saved?.worktreeSet).toBe(inSet);
+    }).pipe(
+      Effect.ensuring(Effect.sync(() => NodeFS.rmSync(manifest, { force: true }))),
+      Effect.provide(
+        layerFor(root, {
+          runStatus: "completed",
+          activeRunId: null,
+          latestRunId: "run-1",
+          worktreePath: root,
+        }),
+      ),
+    );
   });
 
   it.effect("saves a checkpoint and a side effect whatever the length of their texts", () => {
