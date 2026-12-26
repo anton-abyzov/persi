@@ -1563,7 +1563,9 @@ export const useEnvironments = () => ({
     ? REACH_ENVIRONMENTS
     : overridesFixture
       ? OVERRIDES_ENVIRONMENTS
-      : new URLSearchParams(location.search).has("attention")
+      : resolutionFixture ||
+          new URLSearchParams(location.search).has("projectRows") ||
+          new URLSearchParams(location.search).has("attention")
         ? [{ environmentId: "host", label: "Fixture host", connection: { phase: "connected" } }]
         : [],
   presentationById: new Map(),
@@ -1584,7 +1586,10 @@ const CONNECTED_FIXTURE_MACHINES =
   reachFixture && reachConnection().phase !== "connected" ? ["host"] : Object.keys(machineLabels);
 export const useConnectedEnvironmentIds = () => CONNECTED_FIXTURE_MACHINES;
 export const usePrimaryEnvironment = () => ({ environmentId: "host" });
-export const useServerConfigs = () => new Map();
+export const useServerConfigs = () =>
+  resolutionFixture
+    ? new Map([["host", { environment: { capabilities: { threadSettlement: true } } }]])
+    : new Map();
 export const useServerConfigFacts = () => null;
 const EMPTY_FACTS_ATOM = Atom.make(null);
 export const environmentFacts = {

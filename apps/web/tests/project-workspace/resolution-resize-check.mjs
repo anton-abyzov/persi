@@ -20,18 +20,23 @@ try {
     await page
       .locator(".sws-thread-group")
       .evaluateAll((nodes) => nodes.map((n) => n.dataset.group)),
-    ["Needs you", "Working", "Idle", "Resolved"],
+    ["Needs you", "Failed"],
   );
-  for (const id of ["failed-worker", "limited-worker"]) {
+  for (const [id, initialGroup] of [
+    ["failed-worker", "Failed"],
+    ["limited-worker", "Needs you"],
+  ]) {
     await row(id).getByRole("button", { name: "Resolve", exact: true }).click();
+    const resolved = group("Resolved").locator(".sws-group-bar");
+    if ((await resolved.getAttribute("aria-expanded")) === "false") await resolved.click();
     await group("Resolved").locator(`[data-thread-id="${id}"]`).waitFor();
-    assert.equal(await group("Needs you").locator(`[data-thread-id="${id}"]`).count(), 0);
+    assert.equal(await group(initialGroup).locator(`[data-thread-id="${id}"]`).count(), 0);
     assert.equal(await row(id).locator(".sws-thread-status").count(), 0);
   }
   assert.match(await page.locator(".sws-threads-head").innerText(), /Nothing needs you/);
   await page.screenshot({ path: `${output}/resolved.png` });
   await row("failed-worker").getByRole("button", { name: "Reopen", exact: true }).click();
-  await group("Needs you").locator('[data-thread-id="failed-worker"]').waitFor();
+  await group("Failed").locator('[data-thread-id="failed-worker"]').waitFor();
   const panel = page.locator("#project-threads-pane");
   const divider = page.getByRole("separator", { name: "Resize project panel" });
   const width = async () => (await panel.boundingBox()).width;
@@ -51,7 +56,9 @@ try {
   assert.equal(await width(), after, "opened worker keeps panel width");
   await page.getByRole("button", { name: "Expand panel", exact: true }).click();
   assert.equal(await divider.count(), 0);
-  await page.getByRole("button", { name: "Show coordinator chat", exact: true }).click();
+  const chat = page.getByRole("button", { name: "Show coordinator chat", exact: true });
+  await chat.click();
+  await page.locator("#project-prompt:visible").waitFor();
   assert.equal(await width(), after);
   await page.setViewportSize({ width: 900, height: 900 });
   await page.waitForFunction(
@@ -63,6 +70,9 @@ try {
   await page.waitForFunction(() => !document.querySelector(".sws-project-divider"));
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await page.screenshot({ path: `${output}/mobile.png` });
+  await chat.press("Enter");
+  await page.locator("#project-prompt:visible").waitFor();
+  assert.equal(await panel.isVisible(), false);
   assert.deepEqual(errors, []);
   await fs.writeFile(
     `${output}/receipt.json`,
@@ -72,7 +82,7 @@ try {
         before,
         after,
         checks: [
-          "all groups",
+          "failed and limited groups",
           "resolve failures and limits",
           "reopen",
           "waiting badge",
@@ -82,6 +92,7 @@ try {
           "expand",
           "clamp",
           "mobile",
+          "return from worker with Enter",
         ],
         errors,
       },
