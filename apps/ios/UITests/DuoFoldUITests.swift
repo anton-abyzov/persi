@@ -87,14 +87,15 @@ final class DuoFoldUITests: SWCUITestCase {
     visibleControl(button("Approve"))
     let progress = visibleControl(button("Provider checklist, 3 of 5 done"))
     progress.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-    let step = element(containing: "Publish to npm with the next tag")
+    let step = app.descendants(matching: .any).matching(identifier: "checklist.step.r4").firstMatch
     let done = button("Done")
     for target in ["initial", "open", "closed"] {
       if target != "initial" { try pose(target) }
       waitForHittable(done)
       XCTAssertTrue(waitUntil {
         self.onScreen(step) && step.frame.minY >= done.frame.maxY &&
-          self.sceneBounds.contains(step.frame) && step.label.contains("Running")
+          self.sceneBounds.contains(step.frame) && step.label.contains("Running") &&
+          step.label.contains("Publish to npm with the next tag")
       }, "The chosen checklist must stay readable after \(target)")
       attachScreenshot("Checklist after \(target)")
     }

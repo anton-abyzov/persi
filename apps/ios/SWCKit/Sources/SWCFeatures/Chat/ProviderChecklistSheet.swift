@@ -21,6 +21,7 @@ struct ProviderChecklistSheet: View {
                   .fixedSize(horizontal: false, vertical: true)
               }
               .accessibilityElement(children: .combine)
+              .accessibilityIdentifier("checklist.step.\(step.id)")
             }
           } header: {
             Text("\(plan.completed) of \(plan.total) done")
