@@ -118,7 +118,9 @@ before review. Each question to the advisor adds about 2 minutes.
 - A turn that failed has no diff of its own. Use **Uncommitted** or **Changes** to see its work.
 - A turn's diff over 10 MB is cut. The panel lists the files it left out.
 - The reviewer is told to change nothing. That is an instruction, not a lock: it works in the same
-  folder and with the same [permission mode](./permission-modes.md) as the thread it reviews.
+  folder as the thread it reviews. If the project has a saved [access mode](./permission-modes.md),
+  the reviewer gets that one, which can allow more than the thread it reviews. Otherwise it gets the
+  thread's own mode. Team rules still apply.
 - Automatic review covers threads a person starts and the work they hand to workers. It does not cover
   work that a routine started, unless that thread's own review is **On**.
 - A review can miss things. Read the diff before you merge something that matters.

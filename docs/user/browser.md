@@ -83,9 +83,13 @@ Incognito data is cleared when the app closes.
    sign-ins. [Import browser sessions](./browser-import.md) says which browsers work.
 3. To open a tab in a profile, press **+** in the right panel, point at **Browser** and choose it.
 
-Agents start every tab signed out. To let them use the sign-ins of one profile, open its menu in
-**Manage profiles** and choose **Use for agents**. They can then act as you on every site in that
+Agents start new tabs signed out, unless you choose a profile for them. To choose one, open its menu
+in **Manage profiles** and press **Use for agents**. They can then act as you on every site in that
 profile, so give them a separate one with only the accounts they need.
+
+A project can have its own choice, which wins over the one for the machine. Look under **Browser
+profile for agents** in **Settings > Projects > Project**. To keep a project's agents signed out,
+choose **Isolated, no logins** there and close the signed-in tabs they still have open.
 
 ## Use your own browser instead
 

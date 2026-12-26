@@ -18,7 +18,8 @@ Use web or the desktop app.
    what it must not touch, because nobody is there to answer questions.
 6. Leave **Use a specific model** off, or [choose a model](#choose-the-model).
 7. Pick a **Schedule** and press **Create routine**.
-8. Press **Run** on its row to try it now.
+8. Press **Run** on its row to try it now. A webhook routine has no **Run**: send a test request to its
+   URL.
 
 You can also ask an agent in a thread: "Every weekday at 9:00, check for failed CI runs and tell me
 what broke."
@@ -34,7 +35,8 @@ what broke."
 | **When I ask**     | Runs only when you press **Run**, or when an agent runs it for you        |
 | **On webhook**     | Runs when a service such as GitHub calls the routine's URL                |
 
-Times use the clock of the computer the routine runs on, which may be in another time zone than you.
+**At a time** and **Monthly** use the clock of the computer the routine runs on, which may be in
+another time zone than you. **Once** uses the time zone of the device where you fill in the form.
 [Webhook automations](./project-settings.md#webhook-automations) explains URLs and signatures, and
 the ready-made **GitHub PR review**.
 
@@ -69,6 +71,10 @@ reads, and leave changes to the prompt. The form has no field for a check: use t
 line](./command-line.md#threads-worktrees-and-routines), or ask an agent. The check needs Full
 access, because it runs without asking. It runs with `/bin/sh`, which Windows does not have.
 
+When the check passes, the agent also receives the command and up to 4,000 characters of what it
+printed, errors included. That text goes to the model's provider, so keep passwords and tokens out of
+both. If the agent only needs a yes or no, use a command that prints nothing, like the one above.
+
 ## Choose the model
 
 Leave **Use a specific model** off and pick a **Routine track**. Persi then looks for a model with
@@ -93,12 +99,14 @@ saved track.
 ## What happens at a limit
 
 - **On a track**, Persi moves the run to another model you allow, if the project's limit rule is
-  **Switch automatically**. If no model is ready, the run waits. A limit in the middle of a run is
+  **Switch automatically**. If no model is ready, a scheduled run waits. A limit in the middle of a run is
   handled the same way, and your prompt is not sent twice.
-- **With a specific model**, the run waits for that model, also when the limit comes mid-run.
+- **With a specific model**, a scheduled run waits for that model, also when the limit comes mid-run.
 - **While it waits**, Persi looks again after 5 to 15 minutes and keeps the same run. A check
-  command runs again first, so a problem that has gone does not start old work. A run you start with
-  **Run** does not wait: it is skipped, and the list shows why.
+  command runs again first, so a problem that has gone does not start old work.
+- **Runs that do not wait:** one you start with **Run**, and one a webhook starts. If no model is
+  ready, that run is skipped. The list or the webhook's delivery log shows it. Send the event again if
+  you still need it.
 - **If the provider names a reset time**, Persi tries that model again after it. If not, it leaves
   the model alone for one hour, then two, four and five hours when refusals repeat within a day. A
   successful turn on the same account and model ends the pause.
@@ -140,11 +148,13 @@ A finished one-time routine leaves the list after a week.
 - **Runs use your subscription's limits**, like any other thread. Automatic choices skip models that
   bill per use.
 - **A routine made in the form or from a template is saved with Full access**, and neither form lets
-  you change it. If the project has a lower access mode of its own, only the first run uses that
-  mode; later runs use Full access. Your [team rules](./team-rules.md) can lower it. A routine an agent makes gets the
+  you change it. If the project has a lower access mode of its own, only the first run in the
+  routine's thread uses that mode. Later runs in that thread use Full access. [Team
+  rules](./team-rules.md) can lower the saved mode or stop a run. A routine an agent makes gets the
   access mode of the thread that made it.
 - **The phone apps cannot create or change routines.**
-- **Only the text the prompt names reaches the agent** on a webhook run.
+- **On a webhook run, the agent sees only the parts of the request that your prompt names.** If the
+  routine has a check, it also sees the check's command and output.
 
 ## Routines from a script
 

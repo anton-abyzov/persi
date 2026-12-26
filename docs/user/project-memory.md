@@ -51,8 +51,9 @@ Open **Project settings > Instructions** and go to **Project memory** to see eve
 **`CORE.md` is the one that matters most.** Every thread in the project receives it. Keep it to standing
 rules, up to 4,500 characters. If a project has no `CORE.md`, threads receive the start of `MEMORY.md`.
 
-**Other files are found by search.** While a project's memory is small, its workers get these notes in
-full. Once it has grown past about 24,000 characters, agents search it and read what they need.
+**Other files are found by search.** While the project's notes and saved pages fit in about 24,000
+characters together, most workers get them in full. After that, agents search them and read what they
+need.
 
 To add a note by hand, type a name such as `decision_payments.md` under the list and press **New
 file**. Write the note, then press **Save memory**.

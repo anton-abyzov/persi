@@ -10,7 +10,7 @@ receive, which reports and usage data Persi can send, and how to turn them off. 
 | [Product usage data](#product-usage-data)             | Off        | Nothing to do. A setting on the server turns it on            |
 | [Team usage](#team-usage)                             | Off        | **Share daily usage with my team**                            |
 | [Voluntary support report](#voluntary-support-report) | Never sent | You save a file and decide who gets it                        |
-| [Context for a turn](#what-providers-receive)         | Each turn  | It goes to the provider you chose, only when you start a turn |
+| [Context for a turn](#what-providers-receive)         | Each turn  | Every turn sends it to the provider that runs it              |
 
 ## What stays on your machines
 
@@ -24,8 +24,15 @@ not share a whole logs directory without looking through it.
 
 ## What providers receive
 
-When you start an agent turn, the provider you chose receives the context that turn needs. Connected
-services receive the requests you start. They have their own privacy policies, and the settings on
+In every agent turn, the provider that runs it receives the context that turn needs. You start most
+turns yourself. [Routines](./routines.md), automatic reviews and repairs start turns without you, and
+a [fallback](./usage-subscriptions.md) can move a turn to another provider you allow.
+
+Persi also asks a model to write commit messages and pull request descriptions. That model, or its
+fallback, receives parts of your code changes, also when a thread [opens its pull request by
+itself](./pull-requests.md).
+
+Connected services receive the requests that you or your agents make. They have their own privacy policies, and the settings on
 this page do not change how they handle or keep your data.
 
 ## Crash and error reports
@@ -67,8 +74,8 @@ Each report is a small JSON object of at most 16 KiB:
 - `installId`: a random id made once per installation and kept in a file in the app's data folder.
   It is not your account id and is not linked to it.
 - `machine`: the operating system, the architecture and the first characters of a hash. The hash is
-  made from the install id and the machine name together. The machine name itself is not sent, and
-  the label cannot be matched against a list of likely names.
+  made from the install id and the machine name together. The machine name itself is not sent. The
+  label stays the same for one machine, so reports from it can be recognized as belonging together.
 - `surface` (desktop or server), `kind` (for example uncaught exception or turn failed) and
   `category`, the type of failure.
 - `appVersion`, `os`, `osVersion` and `arch`.
@@ -113,7 +120,8 @@ collector you chose.
 ## Team usage
 
 **Team usage** is off by default. When you turn on **Share daily usage with my team**, this machine
-sends your team at most one small summary an hour: the machine's name, each provider account's label
+sends your team a small summary, usually no more than once an hour. Saving the settings or a new day
+(UTC) can send one sooner. It holds a label for the machine, which is its name until you change it, each provider account's label
 and plan, how much of its limits is left, and today's counts of limit hits, handoffs and provider
 switches. It goes to your organization on verified-skill.com or to an address your team runs. It
 never sends prompts, code, file names, project names or credentials. **What would be sent** shows

@@ -8,8 +8,9 @@ On web and desktop, a line at the top of some Settings pages says what a change 
 - **Projects → Project** and **Skills** let you pick the project and the machine.
 - Pages about one computer, such as **Providers**, **Tracks**, **Updates** and **Storage**, let you
   pick the machine once you have more than one.
-- Other pages, such as **Threads**, **Appearance** and **Routines**, show no picker. A change there
-  applies everywhere.
+- Other pages show no picker. A change in **Threads** applies to every project and machine.
+  **Appearance** is mostly kept on the device you use. In **Routines** you choose the project and the
+  machine for each routine.
 
 Preferences saved on this device, such as appearance, confirmations and browser profiles, always
 show and ignore the selection. Everything else is stored on a server. Choose one environment to
@@ -62,8 +63,8 @@ routines on web or desktop, in **Settings → Projects → Routines**. Each rout
 environment you choose, using its project and workspace settings. Fixed-time schedules use
 that environment's time zone, which may differ from the one you are in.
 
-Each routine runs in a thread of its own, named after the routine, and later runs continue
-it. [Routines](./routines.md) explains how to create one, [choose its
+A routine you make here runs in a thread of its own, named after the routine, and later runs continue
+it. An agent can also schedule a follow-up in the thread it works in. [Routines](./routines.md) explains how to create one, [choose its
 model](./routines.md#choose-the-model) and read its results.
 
 You can edit, pause, resume, run immediately, or delete a routine from the list.
