@@ -2,7 +2,7 @@
 
 ## Projects, repositories and folders
 
-A project is the identity of the work — a product, an initiative, a body of intent. It spans repositories and machines; it is not a folder. A repository is where code is versioned: work lands as a branch and a pull request into that repository's own trunk. There is no branch that spans repositories and no lockstep merging across them. The increment and its threads coordinate the work; each repository merges on its own evidence.
+A project is the identity of the work: a product, an initiative, a body of intent. It spans repositories and machines; it is not a folder. A repository is where code is versioned: work lands as a branch and a pull request into that repository's own trunk. There is no branch that spans repositories and no lockstep merging across them. The increment and its threads coordinate the work; each repository merges on its own evidence.
 
 How checkouts sit on disk is a local arrangement, never a structure Persi imposes. All of these work:
 
@@ -10,17 +10,17 @@ How checkouts sit on disk is a local arrangement, never a structure Persi impose
 - **Several checkouts, wherever they live.** Sibling folders, service clones in different places, checkouts other tools made. The project lists its repositories by path or URL, and existing checkouts are matched where they are.
 - **An umbrella folder.** One folder holding clones of several repositories, for example under `repositories/<owner>/<repo>`. This is the layout Persi uses when it prepares a new checkout for you, and how multi-repository products such as EasyChamp (its service repositories behind one product) and SpecWeave itself (the framework and this app) sit on our machines. It is a working example, not a requirement: renaming the folder, nesting differently, or not nesting at all changes nothing about how threads run.
 
-Persi only _detects_ the layout, to give advice. What matters to behavior is whether the folder holds clones of other repositories — anywhere inside it, not only under a `repositories/` folder — because a worktree of such a folder would hold none of their code.
+Persi only _detects_ the layout, to give advice. What matters to behavior is whether the folder holds clones of other repositories (anywhere inside it, not only under a `repositories/` folder), because a worktree of such a folder would hold none of their code.
 
 ## Where new threads start
 
-Worktrees are optional, and the choice belongs to each project. New threads start in the project's current checkout. Turn on **Use worktrees** for a project, on its General tab or in **Settings → Projects → New threads** (the same setting), to give its new threads their own worktree instead. There is no machine-wide workspace default above the project. A repository can check the same preference in for everyone who opens it:
+Worktrees are optional, and the choice belongs to each project. New threads start in the project's current checkout. Turn on **Use worktrees** for a project, on its Environment tab or in **Settings → Projects → New threads** with that project picked (the same setting), to give its new threads their own worktree instead. There is no machine-wide workspace default above the project. A repository can check the same preference in for everyone who opens it:
 
 ```json
 { "defaultThreadEnvMode": "worktree" }
 ```
 
-The project's own setting wins over `specweave-studio.json`. An explicit choice for one thread — the composer's **Use worktree** tick, starting from a branch, a launch's `workspaceStrategy`, a scheduled task's stored strategy — wins over both. The platform does not pre-create worktrees for every repository a project touches.
+The project's own setting wins over `specweave-studio.json`. An explicit choice for one thread wins over both: the composer's **Use worktree** tick, starting from a branch, a launch's `workspaceStrategy`, or a scheduled task's stored strategy. The platform does not pre-create worktrees for every repository a project touches.
 
 ### Worktree sets for an increment
 
@@ -42,7 +42,9 @@ Work that arrives from another machine, or moves to another sign-in on the same 
 
 A linked Git worktree shares the repository's Git object database. It is not another full clone of Git history. Each worktree still has its own checked-out files, dependencies, build output and caches. Dependencies can be much larger than the source tree. Git branches themselves are small references; deleting a branch usually saves little disk space.
 
-**Settings → Machines → Storage** lets you choose another worktree location, including a mounted external drive, and enable cleanup rules. Existing checkouts are not automatically moved. Persi does not currently display a complete per-worktree byte inventory or impose a disk budget.
+**Settings → Machines → Storage** lets you choose another worktree location, including a mounted external drive, and enable cleanup rules. Existing checkouts are not automatically moved. The page shows the size of the app folder by part and the number of worktrees, and warns above 50 GB unless you change the limit. Persi does not currently display a complete per-worktree byte inventory or impose a disk budget.
+
+**What cleanup would remove** lists what would go and what stays, and why. Press **Check**, then **Clean up now**. When the app folder is over its warning size, **Reclaim space** shows what is safe to remove now.
 
 ## Getting the latest changes
 
@@ -64,7 +66,9 @@ Persi's PR controls perform explicit merge/update operations and check the host'
 
 ## Cleanup safeguards
 
-Worktree cleanup is opt-in. Scheduled cleanup considers only linked worktrees under managed storage locations. It preserves project roots, shared checkouts, live or queued work, retained native sessions, terminals, dirty or untracked changes, and valuable ignored data. Reproducible `node_modules` folders are the only ignored-content exception in scheduled cleanup. Build output or ignored local data can therefore keep a worktree on disk.
+Two worktree cleanups are on by default: worktrees whose pull request is merged, and worktrees of resolved or archived chats once everything is committed and pushed. Both wait for 2 quiet days. A chat that finished without being resolved also loses its worktree after 7 quiet days, once its work is pushed. The branch stays. The other worktree rules are off until you turn them on. Scheduled cleanup considers only linked worktrees under managed storage locations. It preserves project roots, shared checkouts, live or queued work, retained native sessions, terminals, dirty or untracked changes, and valuable ignored data. Reproducible `node_modules` folders and known build output, such as `dist`, never block cleanup. Screenshots, videos, test results and other ignored data still keep a worktree on disk.
+
+Merged scratch clones, and scratch folders unused for 14 days, are removed by default. Folders with media, more than 500 MB or unsaved Git work are only offered for removal.
 
 Merged-worktree cleanup fetches the default branch before checking integration. Ordinary merges use commit ancestry. For squash/rebase merges it additionally requires a merged PR and proves that merging the exact feature HEAD would add no content to the fetched default commit. Conflicts, missing commits, unsupported Git operations and additional work keep the checkout. The branch reference is retained when the checkout is removed, so its commit history remains available.
 

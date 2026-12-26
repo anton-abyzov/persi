@@ -1,15 +1,28 @@
 # Move work between machines
 
-Remote control keeps execution on the machine you are viewing. Moving a thread
-changes where supported continuation runs. Review the source, destination,
-project folder and readiness before confirming a move. This is a checked handoff,
-not migration of a live process. Credentials remain on each machine.
+Continue a chat on another of your machines. Persi checks the destination, brings
+the conversation over and goes on there. Viewing a chat from another device does
+not move it. This is a checked handoff, not migration of a live process.
+Credentials remain on each machine.
+
+To move one chat, open its menu and choose **Move thread…**. To move several,
+choose **Move running threads…** in the project's machine menu. It lists the
+project's threads that can go and hands them off together. Review the source,
+destination, project folder and readiness before you confirm.
+
+When you leave the computer you are at, choose **Leave this machine…** in the same
+menu. It covers every project there: running and queued threads and routines go to
+the machine you pick. Before you leave, the window shows what
+moves and what stays.
 
 Preparing or copying a project folder does not start work or move an existing
-thread. Moving a coordinator is a separate action from moving one thread or
-changing the machine you view. Existing Stop holds and destination permissions
-still apply. When moving several threads, check each outcome; partial success
-does not mean every thread moved.
+thread. You can move threads between machines. A coordinator does not move: each
+machine runs its own. Existing Stop holds and destination permissions still
+apply. When moving several threads, check each outcome; partial success does not
+mean every thread moved.
+
+In **Settings → Machines** you can turn on **Keep threads ready to move**, choose
+an **Away target** and choose what happens **When this machine wakes**.
 
 ## Context in portable handoffs
 
@@ -68,20 +81,11 @@ native context can differ, so the provider may still reject an input.
 
 ## Moving a project between machines
 
-A project keeps one logical identity across machines. Each machine can have one or more saved
-execution folders for that project. In **Handoff**, choose the machine and its saved folder, or
-expand **Choose another folder on a machine** to browse that machine's filesystem and save an
-existing checkout. The folder must contain the same umbrella repository. Selecting a folder does
-not move work yet; **Review handoff** checks the source and destination before transfer.
+A project keeps one identity across machines, and each machine has its own folder for it. To add
+the project to another machine, open the machine menu under the project's message box and choose
+**Add to another machine…**. Pick the machine and check **Folder on &lt;machine&gt;**; **Browse…** picks
+another folder.
 
-New handoffs advance the chosen folder and its nested repositories in place. They do not create
-another project checkout under the application's data directory. The destination must be clean,
-not ahead of or diverged from the transferred commits, and free of conflicting active work.
-Ignored files are preserved; an incoming tracked file that would overwrite one stops the move.
-Commit or otherwise preserve local changes before trying again. Both machines must support
-handoff into a saved project folder.
-
-Temporary transfer folders are omitted from the destination picker. Older transfers retain their
-original recovery path and history. An unpublished old preview can be restarted to choose a saved
-folder; a transfer already published must be recovered before beginning another. Application data
-still stores private conversation context and recovery receipts, separate from source code.
+Choosing a folder copies nothing yet. **Copy to &lt;machine&gt;** compares the two sides and shows a
+review before anything is written. See
+[Add or sync a project on another machine](./moving-a-project.md).

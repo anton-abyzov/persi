@@ -8,6 +8,9 @@ Disabled or unconfigured collection also avoids reading native-provider identity
 identifier. Local diagnostics and explicitly configured OpenTelemetry export are separate; see
 [Data and privacy](privacy.md) for a voluntary support-report workflow.
 
+**Team usage** in **Settings > App > Data & privacy** is a separate switch, off by default. See
+[Data and privacy](privacy.md#team-usage).
+
 To turn it on, set `STUDIO_TELEMETRY_ENABLED=true` in the server's environment before starting it,
 together with `STUDIO_POSTHOG_HOST` and `STUDIO_POSTHOG_KEY` for the PostHog project that should
 receive the events. The server then sends product usage events there, associated with a hashed
@@ -27,9 +30,9 @@ Windows, set all three as user environment variables.
 
 ## Crash and error reports
 
-When the app, the server or the mobile app crashes, or a turn fails, Persi sends a short
-crash report automatically. This is on by default so failures can be found and fixed without you
-having to file them.
+When the desktop app or the server crashes, or a turn fails, Persi sends a short crash report
+automatically. The iPhone and Android apps send none. This is on by default so failures can be
+found and fixed without you having to file them.
 
 Each report is a small JSON object with these fields:
 
@@ -58,7 +61,9 @@ recognise. Turn reports off if that is not acceptable for your work. A report is
 
 Reports go to the Persi relay on Cloudflare at `relay.spec-weave.com`. The relay checks
 each report again and writes it as one log line in Cloudflare Workers Logs. Reports are kept only
-as long as Workers Logs keeps them and are then deleted. Nothing else stores them.
+as long as Workers Logs keeps them and are then deleted. Nothing else stores them. To send reports
+to your own server instead, set `STUDIO_CRASH_REPORT_URL` to its https address. Persi uses only the
+host and port, and posts to `/v1/crash-reports` there.
 
 Sending is best effort. A report that cannot be delivered is dropped after a short timeout, and
 sending never slows down startup or shutdown.

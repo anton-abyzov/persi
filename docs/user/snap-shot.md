@@ -60,8 +60,9 @@ it to inspect what was captured.
 ## Sound, flash, and animation
 
 Settings controls the capture sound, the brief flash on the captured window, and the animation that
-flies the image into your draft. Each can be turned off independently. The operating system's
-reduced-motion setting also disables the animation.
+flies the image into your draft. Each can be turned off independently. The capture sound can be
+**Whoosh** (the default), **Click** or **Off**. The operating system's reduced-motion setting also
+disables the animation.
 
 ## Linux desktops
 

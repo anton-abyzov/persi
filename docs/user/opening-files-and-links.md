@@ -1,5 +1,8 @@
 # Opening files and links
 
+Open any file an agent names with one click, without leaving Persi. It works on this machine, for
+files on your other machines, and on the phone.
+
 Agents name files in their replies: `/Users/you/project/reports/summary.md`, `~/Downloads/clip.mp4`
 or `C:\Users\you\notes.txt`. Persi turns each one into a file chip. A path in backticks or in a
 Markdown link is always a chip. A path written as plain text becomes one when it is a full path
@@ -26,7 +29,8 @@ An HTML page opened in the viewer works like a page on disk, within limits:
   viewer. The same folders apply. A link that leads anywhere else does nothing, and a notice
   shows the path it pointed to.
 - `http` and `https` links open in your browser. A `#section` link scrolls the page.
-- Scripts in the page do not run.
+- Scripts in the page do not run. When a page has scripts, a notice says so and offers **Open in
+  browser**.
 
 In a Markdown file, relative links and images resolve from the file's own folder.
 
@@ -98,10 +102,10 @@ for files on the machine you are using.
 
 ## On the phone
 
-In the Persi phone app, a path in backticks or a Markdown link is a file chip. Press and
-hold a chip for **Open in file viewer**, **Save or share** and **Copy full path**. The file is
-read from the machine the thread runs on, read-only. The phone has no **Reveal** or **Open with
-default app**.
+In the Persi phone app, a path in backticks or a Markdown link opens a file. Tap it to open the
+file in the viewer. On iPhone the viewer has **Copy path**. On Android it has **Share path** and,
+under **More**, **Copy path**. The file is read from the machine the thread runs on, read-only. The
+phone has no **Reveal** or **Open with default app**.
 
 The phone app does not make chips from paths written as plain text or paths that start with `~/`.
 Copy the path and open it from that machine, or open the thread on a computer, where those paths

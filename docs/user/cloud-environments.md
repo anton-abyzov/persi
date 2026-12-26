@@ -4,11 +4,13 @@ A cloud environment is a Linux machine that Persi creates in your own Hetzner Cl
 
 Open **Settings → Machines → Cloud environments** on the machine that should own the VMs, usually your laptop or desktop.
 
+Already have a server you reach over SSH? Use **Connect via SSH** in the same section. See [Linux worker](./linux-worker.md#connect-via-ssh).
+
 ## 1. Give Persi a Hetzner token
 
 1. In the [Hetzner Cloud Console](https://console.hetzner.cloud/), create a project used only by Persi. The app labels everything it makes (`managed-by=specwithcode`), but a dedicated project keeps its token away from your other servers.
 2. In that project, open **Security → API tokens → Generate API token** and choose **Read & Write**.
-3. Paste the token into **Hetzner API token** and press **Save token**. The app checks it with Hetzner first.
+3. In Persi, press **Set up**, paste the token into **Hetzner API token** and press **Save token**. The app checks it with Hetzner first.
 
 On a Mac the token is kept in your login Keychain; on Linux, or when the Keychain is locked, in the server's private secret store (a folder only your user can read). It is never sent to Persi servers, written to logs, or shown to agents, and no call returns it. **Remove token** deletes it.
 

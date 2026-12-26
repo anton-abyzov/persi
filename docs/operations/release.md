@@ -8,10 +8,10 @@ publishes the signed macOS app, the fleet assets and the npm package, and by
 same release. The runbook for both, including Windows code signing and the Linux glibc floor, is
 [Releasing Persi](../studio/releasing.md). This page keeps the pieces that sit beside it.
 
-The upstream six-target pipeline (`.github/workflows/release.yml` with `release-desktop.yml`:
-nightly and preview channels every 30 minutes, npm OIDC publishing, the Vercel hosted web app and
-marketing deployments, Discord announcements) was disabled and has been removed. None of those
-channels, aliases or announcements are produced any more.
+The upstream six-target pipeline (nightly and preview channels every 30 minutes, the Vercel hosted web
+app and marketing deployments, Discord announcements) has been removed. Today's
+`.github/workflows/release.yml` is a different file: it runs the stages of `release.sh` as separate
+jobs.
 
 ## Pull request macOS previews
 
@@ -25,11 +25,12 @@ The relay is a shared control plane versioned separately from client releases. E
 must point at the same relay so users see the same linked environments on every device and
 version.
 
-`.github/workflows/deploy-relay.yml` deploys Alchemy stage `prod` on every push to `main`. Client
-releases do not read that environment: `release.sh` and `release-macos.yml` build with the public
-relay URL and Clerk identifiers from `release.env` or the repository variables
-`STUDIO_RELAY_URL`, `STUDIO_CLERK_PUBLISHABLE_KEY`, `STUDIO_CLERK_JWT_TEMPLATE` and
-`STUDIO_CLERK_CLI_OAUTH_CLIENT_ID` (see the header of `release-macos.yml`).
+`.github/workflows/deploy-relay.yml` deploys Alchemy stage `prod` on a push to `main` that changes
+the relay or what it imports, or when someone starts it by hand. Client releases do not read that
+environment: `release.sh` and `release-macos.yml` build with the public relay URL and Clerk
+identifiers from `release.env` or the repository variables `STUDIO_RELAY_URL`,
+`STUDIO_CLERK_PUBLISHABLE_KEY`, `STUDIO_CLERK_JWT_TEMPLATE` and `STUDIO_CLERK_CLI_OAUTH_CLIENT_ID`
+(see the header of `release-macos.yml`).
 
 Required repository variables shared by relay deployments:
 
@@ -43,10 +44,11 @@ Required `production` environment variables:
 
 - `RELAY_API_ZONE_NAME`
 - `RELAY_TUNNEL_ZONE_NAME`
+- `RELAY_TUNNEL_CLEANUP_MODE`, set to `enabled`
+- `RELAY_GLOBAL_MANAGED_TUNNEL_CAP`
+- `RELAY_FREE_MANAGED_TUNNEL_CAP`, which may not be above the global cap
 - `CLERK_PUBLISHABLE_KEY`
 - `CLERK_JWT_AUDIENCE`
-- `CLERK_JWT_TEMPLATE`
-- `CLERK_CLI_OAUTH_CLIENT_ID`
 - `APNS_ENVIRONMENT`
 - `APNS_TEAM_ID`
 - `APNS_KEY_ID`
@@ -55,10 +57,8 @@ Required `production` environment variables:
 Optional `production` environment variables:
 
 - `RELAY_DOMAIN` when overriding the derived `relay.<RELAY_API_ZONE_NAME>` domain
-- `RELAY_TUNNEL_CLEANUP_MODE` with `off`, `dry-run`, or `enabled`. Missing and blank values use
-  `off`.
-- `RELAY_LEGACY_TUNNEL_CLEANUP_MODE` with the same values, for tunnels whose host never registered
-  recovery. Missing and blank values use `off`.
+- `RELAY_LEGACY_TUNNEL_CLEANUP_MODE` with `off`, `dry-run`, or `enabled`, for tunnels whose host
+  never registered recovery. Missing and blank values use `off`.
 
 Required `production` environment secrets:
 
@@ -83,29 +83,33 @@ vp run --filter studio-relay deploy -- --stage "$USER" --env-file .env.local
 
 ### Managed tunnel cleanup rollout
 
-Keep `RELAY_TUNNEL_CLEANUP_MODE=off` for the first production deploy. That deploy applies the
-nullable allocation migration and adds the recovery endpoints. Web and mobile clients need no
-coordinated release. CLI and desktop server builds must reach users before cleanup is enabled,
-because those builds register recovery and replace a deleted tunnel after wake.
+Set `RELAY_TUNNEL_CLEANUP_MODE=enabled` for every production deploy; the deploy is refused otherwise.
+Use `off` and `dry-run` only on other stages, where missing and blank values mean `off`.
 
-1. Deploy the relay and migration with cleanup `off`.
-2. Release the server build and confirm current hosts register recovery. Older hosts stay marked
-   legacy and are only candidates under the legacy switch below.
-3. Set `dry-run`, run a relay deploy, and read the sweep counters (`scanned`, `wouldDelete`,
+CLI and desktop server builds register recovery and replace a deleted tunnel after wake. Hosts on
+builds that predate recovery stay marked legacy and are only candidates under the legacy switch
+below.
+
+To try a cleanup change on a stage other than `prod`:
+
+1. Set `dry-run`, run a relay deploy, and read the sweep counters (`scanned`, `wouldDelete`,
    `skippedLegacy`, `skippedOrphan`, `failed`, `truncated`) across several sweeps. Each sweep that
    finds candidates logs them, and the active `mode`, on a `Finished managed tunnel cleanup` line
    in the relay Worker's Workers Logs.
-4. Run the disposable-host canary below.
-5. Set `enabled` only after the canary recovers without a server restart.
+2. Run the disposable-host canary below.
+3. Set `enabled` only after the canary recovers without a server restart.
 
 The job runs every five minutes with a five-minute grace period for tunnels that lost their
 connector, so a candidate is usually removed five to ten minutes after it goes down. Tunnels that
 never connected wait an hour. One sweep attempts at most 200 deletions, so a backlog takes longer.
-Changing `RELAY_TUNNEL_CLEANUP_MODE`, including turning cleanup off during an incident, needs a relay
-deploy without force. Confirm the new `mode` on the next sweep span.
+Changing `RELAY_TUNNEL_CLEANUP_MODE` needs a relay deploy without force. Confirm the new `mode` on
+the next sweep span.
 
-To roll back, set cleanup to `off` and run a relay deploy before downgrading any host. Keep the
-recovery endpoints deployed while current server builds are in use. The nullable columns can stay.
+To roll back on a stage other than `prod`, set cleanup to `off` and run a relay deploy before
+downgrading any host. The `prod` deploy refuses any mode but `enabled`, so stopping cleanup there,
+also during an incident, needs a code change to that check (`checkProductionTunnelCaps` in
+`infra/relay/src/Config.ts`). Keep the recovery endpoints deployed while current server builds are
+in use. The nullable columns can stay.
 
 ### Legacy tunnel cleanup
 
@@ -152,7 +156,7 @@ Set the legacy mode back to `off` and deploy if any of these happen:
 
 - `failed` stays above a few per sweep. Read the warning log for the Cloudflare error.
 - Users report an environment that is offline with the update message after they have updated Persi
-  Code on that computer and restarted it.
+  on that computer and restarted it.
 - Relay request errors rise while sweeps run. Deletions share the D1 database with request
   handlers.
 
@@ -163,8 +167,8 @@ recover as described above.
 ### Disposable-host canary
 
 This test has not been run against a real Cloudflare account. Run it against a disposable relay
-stage, test Cloudflare account, disposable host, and disposable Persi home. Keep production cleanup at
-`off` or `dry-run` until it passes. Do not stop a daily-use Persi server.
+stage, test Cloudflare account, disposable host, and disposable Persi home. Do not stop a daily-use
+Persi server.
 
 1. Deploy the disposable stage with cleanup `dry-run`. Link a first disposable environment through
    web or mobile settings and confirm its tunnel is healthy and recovery is registered.
@@ -200,7 +204,7 @@ Legacy cleanup, on the same disposable stage:
 
 ## Server self-update and npm
 
-The removed `release.yml` published `specweave-studio@<version>` (and its
+The removed upstream pipeline published `specweave-studio@<version>` (and its
 `@specweave-studio/studio-<platform>-<arch>` packages) to npm before exposing a client, because
 connected servers updated to the client's exact npm version. No workflow publishes those packages
 any more. Runtimes are installed from the release's CLI archives, verified against `SHA256SUMS`,
@@ -215,8 +219,8 @@ version, confirm which source it installs from on that version.
 - `apps/desktop/src/main.ts` only wires the updater layers into the desktop runtime.
 - Update UX:
   - Background checks run on startup delay + interval.
-  - No automatic download or install.
-  - The desktop UI shows a rocket update button when an update is available; click once to download, click again after download to restart/install.
+  - By default the app checks, downloads and installs updates by itself. **Download in the background** and **Install automatically** each have a switch in Settings > Machines > Updates.
+  - **Restart to update** appears at the bottom of the sidebar when a download finishes. With **Download in the background** off, a download button appears there first.
 - Provider: GitHub Releases (`provider: github`) configured at build time.
 - Repository slug source:
   - `STUDIO_DESKTOP_UPDATE_REPOSITORY` (format `owner/repo`), if set. Release builds set it to
@@ -229,7 +233,7 @@ version, confirm which source it installs from on that version.
     `latest-linux-arm64.yml` (from `release-windows-linux.yml`)
   - `*.blockmap` files (used for differential downloads)
 - macOS metadata note: `electron-updater` reads `latest-mac.yml`. Releases ship Apple silicon only
-  (`SpecWithCode-<version>-arm64.dmg` and `.zip`); there is no Intel Mac desktop build.
+  (`Persi-<version>-arm64.dmg` and `.zip`); there is no Intel Mac desktop build.
 - Windows metadata note: one `latest.yml` lists both the x64 and the arm64 installer
   (`release-windows-linux.ts merge-feeds`); electron-updater picks the entry whose name holds the
   running arch.
@@ -246,7 +250,7 @@ the archive in place through Electron. Packaged Windows builds also ship
 the same arch as the Windows host), copied in verbatim so WSL runs the exact
 bytes a Linux user downloads. `release-windows-linux.yml` does not pass it yet,
 so released Windows builds have no WSL backend. WSL verifies and extracts that archive
-into `~/.specweave-studio/wsl-runtime/sha256-<archive-digest>` inside the selected distro,
+into `~/.specwithcode/wsl-runtime/sha256-<archive-digest>` inside the selected distro,
 then reuses it for later launches of the same update.
 
 Windows keeps JavaScript and package metadata inside `app.asar` and unpacks only

@@ -1,6 +1,8 @@
 # Data and privacy
 
-Open **Settings > App > Data & privacy** to inspect diagnostic export settings and prepare a voluntary support report.
+This page says what Persi stores on your machines, what it can send elsewhere, and how to turn
+that off. Open **Settings > App > Data & privacy** to see these settings and prepare a voluntary
+support report.
 
 Chat history, uploaded attachments, server settings, provider activity and diagnostic logs are
 stored on the selected environment's host. Drafts, preferences and cached interface data can also
@@ -23,6 +25,15 @@ create a telemetry identifier. Operator setup instructions are under **Technical
 Local tracing and explicitly configured OpenTelemetry export are separate from product usage
 events. The privacy page shows whether trace, metric or log export is configured on the selected
 environment. External exporters may carry diagnostic information to the configured collector.
+
+## Team usage
+
+**Team usage** is off by default. When you turn on **Share daily usage with my team**, this
+machine sends your team at most one small summary an hour: the machine's name, each provider
+account's label and plan, how much of its limits is left, and today's counts of limit hits,
+handoffs and provider switches. It goes to your organization on verified-skill.com or to an
+address your team runs. It never sends prompts, code, file names, project names or credentials.
+**What would be sent** shows the exact summary.
 
 ## Voluntary support report
 

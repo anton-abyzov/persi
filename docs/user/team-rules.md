@@ -41,24 +41,24 @@ variable names that look like credentials are an error.
 }
 ```
 
-| Key                 | What it does                                                                |
-| ------------------- | --------------------------------------------------------------------------- |
-| `owner`, `contact`  | Named on every lock and refusal                                             |
-| `agents.ceiling`    | The broadest permission mode for people and agents                          |
-| `agents.routines`   | The broadest mode for routines; the tighter of this and the ceiling applies |
-| `ai.providers`      | Providers that may start. Others stay listed as disabled                    |
-| `ai.models`         | Allowed model names; `*` matches any text                                   |
-| `ai.pin`            | Environment, launch arguments and binary path for a provider                |
-| `reach.phones`      | `false` refuses phone pairing and phones already paired                     |
-| `reach.connect`     | `false` refuses Persi and stops a running tunnel                            |
-| `reach.machines`    | `any`, `same-rules` or `none`: which machines this one works with           |
-| `reach.webhooks`    | `false` refuses webhooks and webhook routines                               |
-| `tools.*`           | `false` turns off `chrome`, `computerUse`, `google`, `telegram` or `slack`  |
-| `telemetry.export`  | `false` turns off OTLP export                                               |
-| `connections.allow` | Connection names agents may use; `*` matches any text                       |
-| `updates.automatic` | `true` or `false` locks automatic updates on or off                         |
-| `updates.feed`      | Where your team delivers updates; turns off the app's public feed           |
-| `zones`             | Further limits for repositories matched by Git remote; see below            |
+| Key                 | What it does                                                                  |
+| ------------------- | ----------------------------------------------------------------------------- |
+| `owner`, `contact`  | Named on every lock and refusal                                               |
+| `agents.ceiling`    | The broadest permission mode for people and agents                            |
+| `agents.routines`   | The broadest mode for routines; the tighter of this and the ceiling applies   |
+| `ai.providers`      | Providers that may start. Others stay listed as disabled                      |
+| `ai.models`         | Allowed model names; `*` matches any text                                     |
+| `ai.pin`            | Environment, launch arguments and binary path for a provider                  |
+| `reach.phones`      | `false` refuses phone pairing and phones already paired                       |
+| `reach.connect`     | `false` refuses remote access through Persi and stops a running tunnel        |
+| `reach.machines`    | `any`, `same-rules` or `none`: which machines this one works with             |
+| `reach.webhooks`    | `false` refuses webhooks and webhook routines                                 |
+| `tools.*`           | `false` turns off `chrome`, `computerUse`, `google`, `telegram` or `slack`    |
+| `telemetry.export`  | `false` turns off OTLP export, automatic crash reports and product usage data |
+| `connections.allow` | Connection names agents may use; `*` matches any text                         |
+| `updates.automatic` | `true` or `false` locks automatic updates on or off                           |
+| `updates.feed`      | Where your team delivers updates; turns off the app's public feed             |
+| `zones`             | Further limits for repositories matched by Git remote; see below              |
 
 Unknown keys are errors.
 
@@ -139,7 +139,7 @@ server self-update. The app never downloads from that address: deliver updates w
 
 ## Companion files
 
-`specweave-studio rules companion` prints provider settings that match the rules. Install them
+`persi rules companion` prints provider settings that match the rules. Install them
 yourself so a provider CLI run outside the app follows the same limits.
 
 | Provider | File                    | macOS                                      | Linux               | Windows                        |
@@ -153,7 +153,7 @@ convenience, not a security control.
 
 ## Records
 
-`specweave-studio rules records` prints one JSON object per line: this machine's events and settings
+`persi rules records` prints one JSON object per line: this machine's events and settings
 changes, with the person and device behind them. `--since` and `--until` limit the dates, and
 `--output <new file>` writes a private file. Person and device are recorded only while a machine file
 exists. Records stay on this machine, nothing uploads them, and message text and setting values are never
@@ -162,17 +162,17 @@ exported; settings changes name only the paths that changed.
 ## Commands
 
 ```bash
-specweave-studio rules check             # exit 0 for valid or absent, non-zero for invalid
-specweave-studio rules check --file x.json
-specweave-studio rules show              # rules, fingerprint, path and what they cannot do
-specweave-studio rules show --json
-specweave-studio rules explain --mode full-access
-specweave-studio rules explain --provider codex --model gpt-5
-specweave-studio rules check --repository .          # the committed repository rules
-specweave-studio rules check --repository-file x.json
-specweave-studio rules show --repository .           # adds this folder's zones and repository rules
-specweave-studio rules companion
-specweave-studio rules records --output records.jsonl
+persi rules check                       # exit 0 for valid or absent, non-zero for invalid
+persi rules check --file x.json
+persi rules show                        # rules, fingerprint, path and what they cannot do
+persi rules show --json
+persi rules explain --mode full-access
+persi rules explain --provider codex --model gpt-5
+persi rules check --repository .        # the committed repository rules
+persi rules check --repository-file x.json
+persi rules show --repository .         # adds this folder's zones and repository rules
+persi rules companion
+persi rules records --output records.jsonl
 ```
 
 `--file` validates a candidate and has no effect on enforcement.
@@ -182,8 +182,8 @@ specweave-studio rules records --output records.jsonl
 - **Chat permission menu**: modes above the limit are disabled and read "Above your team's limit".
 - **A chat already above the limit**: a notice offers one click to switch down. Until then, its next
   message is refused rather than run at a lower mode without telling anyone.
-- **Settings**: controls the rules decide say "Set by Acme Engineering", and General settings gains a
-  Team rules section.
+- **Settings**: controls the rules decide say "Set by Acme Engineering", and
+  **Settings > Projects > Threads** gains a Team rules section.
 - **Models**: unapproved models do not appear in pickers. Fallback at a usage limit stays inside the
   list and stops with a reason when nothing is left.
 - **Routines**: a routine above the limit is refused at save and fails at run with a recorded reason.

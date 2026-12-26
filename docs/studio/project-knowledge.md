@@ -278,7 +278,7 @@ The tools exist in both modes. In inline mode an agent uses them to search the L
 
 ## In the app
 
-Project settings, Memory tab, has a **Project knowledge** card:
+Project settings, Instructions tab, has a **Project knowledge** card:
 
 - The mode, with what it means for the project's threads:
   - **Memory sent in full**: memory files and hub artifacts fit, and the Library is searched;

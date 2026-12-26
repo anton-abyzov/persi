@@ -1,9 +1,10 @@
 # Updating Persi
 
-The app you use and the server running your agents can be on different machines.
-When a server is behind your web or desktop app, an update notice appears in the
-conversation and **Settings → Machines**. Update the machine named in that
-notice.
+This page shows how to keep the Persi app, the servers that run your agents and
+the agents' own command line tools up to date. The app you use and the server
+running your agents can be on different machines. When a server is behind your
+web or desktop app, an update notice appears at the bottom of the sidebar and in
+**Settings → Machines**. Update the machine named in that notice.
 
 ## Before you update
 
@@ -19,14 +20,25 @@ lists what was lost and tells the agent to check what finished and carry on.
 This also happens without a restart, about two minutes after the provider's
 process ends between turns. It reads **Resumed after restart** in the thread.
 A thread you stopped, settled or archived, a paused project and a loss older
-than 24 hours are left alone. Changes are saved to connected environments that support this setting;
-update older servers first. If a supported environment was offline or has a
-different value, use **Apply to all** in Settings after it connects.
-Persi must start again on that machine;
-the setting does not enable automatic startup. Terminal commands may still be
-interrupted, and threads without saved provider resume state need a new message.
-If you previously enabled continuation for updates, enable this setting once
-to allow recovery without a connected client.
+than 24 hours are left alone. Changes are saved to connected environments that
+support this setting; update older servers first. If your machines have
+different values, the switch says so, for example **On for 1 of 2 machines**.
+Click it once to turn the setting on for every connected machine. A machine that
+was offline needs this after it connects. Persi must start again on that
+machine; the setting does not enable automatic startup. Terminal commands may
+still be interrupted, and threads without saved provider resume state need a new
+message. If you previously enabled continuation for updates, enable this setting
+once to allow recovery without a connected client.
+
+### Choose how updates install
+
+In the desktop app, **Settings → Machines → Updates** has switches to check for,
+download and install updates on their own. **Restart automatically when idle**
+restarts the app for an update after five minutes without keyboard or mouse use,
+once no work or questions are waiting. It never stops running work. If you press
+**Wait until quiet** when an update asks to restart,
+**Restart when idle waits up to** sets how long it waits. After that, running
+work is stopped, the app restarts and the work continues.
 
 ### When a machine is busy
 
@@ -60,8 +72,8 @@ running work after their wait, as they did before. With it on:
 The setting has no effect while **Continue threads after restarts** is off on that machine,
 because paused turns would not continue.
 
-**Update now**, **Restart now** and `specweave-studio update` are your own choice and work
-either way. A fleet update that asks a machine to stop its work for the update is refused
+**Update now**, **Restart now** and `persi update` (off unless
+`STUDIO_ENABLE_SELF_UPDATE=true` is set) are your own choice and work either way. A fleet update that asks a machine to stop its work for the update is refused
 by a machine that has the setting off, and that machine is reported as left for later.
 
 Updates from the previous orchestration system preserve conversation transcripts but cannot carry
@@ -85,22 +97,22 @@ switch locked until you update it.
 What to expect with it on:
 
 - Pre-releases arrive earlier and may be unstable or incomplete on some platforms.
-- A Mac, and `specweave-studio update` on a Mac or Linux, can get a new version right away,
+- A Mac, and `persi update` on a Mac or Linux, can get a new version right away,
   usually only a few minutes before it becomes the regular release. Windows and Linux apps
   rarely gain anything: their files arrive after the version is already the regular release.
 - A version held back because of a problem is never installed, with the switch on or off. The
   next regular release replaces any pre-release.
 - The card says when the machine runs a pre-release, and when the update it found is one.
 - On a Linux or Windows service, nothing updates by itself. The setting changes what
-  `specweave-studio update` and **Update server** from another machine will install.
+  `persi update` and **Update** from another machine will install.
 
 To go back, turn the switch off. Nothing installs an older version: a pre-release you already
 installed stays until a newer regular release comes out, and a pre-release the app downloaded but
 did not install is dropped. One exception: on a Mac, a pre-release the app had already prepared
 to install when you quit cannot be taken back, so it still installs the next time you quit Persi.
 Its card says it is a pre-release, and your next update after it is the first regular release
-above it. A machine with the switch off also refuses an **Update server** to a pre-release sent
-from another machine.
+above it. A machine with the switch off also refuses an **Update** to a pre-release sent from
+another machine.
 
 ## When versions don't match
 
@@ -117,11 +129,14 @@ Update the side the notice names, then reconnect.
 
 The offered action depends on how the server runs:
 
-| Action                     | What to do                                                                                                                                                                                      |
-| -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Update server**          | Keep the client open while it installs and reconnects. Supported background services update remotely. For a desktop-hosted server, this also closes and relaunches the desktop app on the host. |
-| **Update the desktop app** | Update the desktop app on the machine running the server, then reopen it if needed.                                                                                                             |
-| **Copy update steps**      | The server cannot update itself. Follow the copied steps on the named host, then start the server again with your usual options.                                                                |
+| Action                                     | What to do                                                                                                                                                                                      |
+| ------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Update**, or **Update to** and a version | Keep the client open while it installs and reconnects. Supported background services update remotely. For a desktop-hosted server, this also closes and relaunches the desktop app on the host. |
+| **Update the desktop app**                 | Update the desktop app on the machine running the server, then reopen it if needed.                                                                                                             |
+| **No button**                              | The server cannot update itself. Update it on its own machine in one of the ways below, then start it again with your usual options.                                                            |
+
+Some managed machines ask you to press **Grant update permission** first.
+**Revoke update permission** takes it back.
 
 If the server was installed from npm (`npm i -g persi`), update it with
 `npm i -g persi@<version>` and then `persi service install`, which
@@ -150,38 +165,27 @@ update can roll back to the previous version. If the update still fails:
 ## Update providers
 
 **Settings → Providers** shows provider updates for the selected environment.
-**Update all** updates every outdated provider on every connected environment
-at once. Hover it to see which providers it will update. Providers that only
-offer a manual update command are not included.
+**Update CLIs…** lists every outdated CLI on your machines. Tick the ones to
+update, then press **Update N selected**. A CLI that cannot be updated from here
+shows the reason. See [Provider CLIs](#provider-clis) for the details.
 
 ## Mobile updates
 
-To update an environment from your phone, open the mobile app's **Settings → Environments** and
-select it. **Check for updates** finds the latest release on that environment's
-current release channel. Keep the app open while the environment updates and
-reconnects. Hosts that cannot update remotely show instructions for updating on
-the machine instead.
+The iPhone and Android apps cannot update a computer. Update it from the web or
+desktop app, or on the computer itself. Provider update checks and
+**Continue threads after restarts** are in **Settings → Machines → Updates** in
+the web and desktop app.
 
-The same page lets you refresh provider status and update supported providers.
-These controls require a connected environment and permission to operate it.
-Provider update checks and restart continuation preferences are in
-**Settings → Maintenance** in the mobile app. If provider update checks are disabled, enable them
-there before refreshing to find newer versions.
-
-The phone app updates through the App Store and Google Play. A build you make
-from `apps/mobile` can download updates in the background and apply them when you next leave the app.
-It saves drafts and queued messages before restarting. If you keep the app open
-for a long time, it may ask to install immediately; choosing **Later** leaves the
-update queued for the next suitable moment.
+The phone app updates through the App Store and Google Play.
 
 ## Provider CLIs
 
-Open **Settings > Providers** and use the update action beside a CLI version. Only that instance on the selected machine starts checked. **Select eligible connected machines** includes other machines explicitly; review their current and target versions and installer actions, then press **Update selected**. The header's **Update CLIs…** opens the same flow for all outdated CLIs.
+Open **Settings > Providers** and use the update action beside a CLI version. Only that instance on the selected machine starts checked. **Select all N machines** ticks every machine that can be updated. Review their current and target versions, then press **Update N selected**. The header's **Update CLIs…** opens the same flow for all outdated CLIs.
 
 Each destination checks its existing provider-management permission again. Offline machines, unknown ownership, incompatible releases and missing permission show a reason instead of being updated. No permission is granted by this action. A CLI update does not change model entitlement.
 
 A verified staged Codex fleet wrapper uses its owning Node/npm to install a fresh exact version beside the old release. The app verifies the package and executable before switching the wrapper, preserving its configured path and old files for running sessions. Unknown or edited wrappers remain manual. Homebrew, native and package-manager installs retain their own installer; the app never substitutes a global npm install for them.
 
-Other installers refuse while their configured CLI is in use. Retry after those sessions finish. A host process check also detects configured renamed executables and Node package entrypoints; a new external session can still start after that check. On Windows, inability to establish idle state remains manual. Nothing kills sessions or restarts the app or service.
+Other installers refuse while their configured CLI is in use. Retry after those sessions finish, or press **Update anyway** on that row. A host process check also detects configured renamed executables and Node package entrypoints; a new external session can still start after that check. On Windows, inability to establish idle state remains manual. Nothing kills sessions or restarts the app or service.
 
 Results appear per machine. At most two updates run concurrently. **Cancel queued** skips items that have not started; an installer already running finishes normally. Keep the page open until the batch finishes. This batch is not a saved job across app closure or service restart. Retry failed items by selecting them again.

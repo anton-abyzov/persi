@@ -1,12 +1,13 @@
 # ACP providers
 
-Persi can run installed ACP commands or coding agents from the official
-[ACP Registry](https://agentclientprotocol.com/get-started/registry). Registry agents bring their
-own models, tools, and sign-in, while Persi provides projects, threads, checkpoints, and task
-delegation.
+Use a coding agent that Persi has no built-in provider for, such as GitHub Copilot or Gemini CLI.
+Persi can run agents from the official
+[ACP Registry](https://agentclientprotocol.com/get-started/registry), or an installed command that
+speaks the Agent Client Protocol (ACP). Registry agents bring their own models, tools, and sign-in,
+while Persi provides projects, threads, checkpoints, and task delegation.
 
-Google Antigravity is available through its official `antigravity-acp` Registry entry. Add it like
-any other Registry agent; it does not need an Antigravity-specific Persi provider.
+Google Antigravity has its own built-in provider. Choose **Antigravity** in **Add provider**. See
+[Antigravity](./providers-antigravity.md).
 
 Persi prefers the current ACP v2 preview protocol and uses its richer messages, usage, plans,
 configuration, compaction, and agent-terminal updates when the agent supports them. It also
@@ -19,18 +20,23 @@ For Copilot models, native versus registry Grok Build, and authentication detail
 ## Add an agent
 
 1. Open **Settings → Providers**.
-2. Select **Add provider** and search the ACP Registry.
-3. Search for the agent and select **Add** on its result.
+2. Select **Add provider**, then **ACP Registry**.
+3. Select **Add** on **GitHub Copilot** or **Gemini CLI**, or open **More agents**, search the full
+   registry and select **Add** on a result.
 4. Confirm the name and instance ID, then complete the agent's sign-in step.
 
 Search only shows agents that can run on the connected server. Registry agents are third-party
 code; review an agent's source and license before adding it.
 
+The search does not list Codex, Claude, Cursor, Grok Build, OpenCode, Antigravity or Pi. Persi has a
+built-in provider for each; choose it by name in **Add provider**.
+
 ## Add a local command
 
-In **Settings → Providers → Add provider**, select **Local ACP command**. Enter the executable
-name or path on the selected environment, add one literal argument per row, and choose a display
-name. For DeepSeek Harness, use `dsh` with arguments `--profile` and `acp`.
+In **Settings → Providers → Add provider**, choose **ACP Registry**, open **More agents** and select
+**Local ACP command**. Enter the executable name or path on the selected environment, add one
+literal argument per row, and choose a display name. For DeepSeek Harness, use `dsh` with arguments
+`--profile` and `acp`.
 
 Local commands require no registry entry or download. Environment overrides apply to the command;
 credentials and skills remain managed by the installed agent or its wrapper. Models and reasoning
@@ -40,7 +46,7 @@ without expanding shell expressions.
 ## Where agents run
 
 Registry agents always run on the machine that hosts your Persi server. That stays true when you
-connect through a hosted web app, Persi, or a relay.
+connect through a hosted web app, Connect, or a relay.
 
 Agents install under `tools/<agent-id>/<version>/` inside Persi home. Persi verifies SHA-256 when the Registry entry
 provides one; entries without a checksum retain the Registry's HTTPS distribution guarantee.

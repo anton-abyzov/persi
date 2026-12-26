@@ -1,5 +1,8 @@
 # Usage and limits
 
+See how many tokens your agents use, what that would cost at API prices, and how much is left of each
+subscription. You can also choose what a thread does when a subscription runs out.
+
 Open **Usage** from the account menu at the bottom of the sidebar or the command palette, or press `mod+u` on web and
 desktop when the terminal is not focused. Customize `usage.open` in
 **Settings → App → Keybindings**.
@@ -173,8 +176,7 @@ estimate, shown with a range and a confidence. It is an estimate, not a measurem
 - A limit reading that drops and is back within 30 minutes is taken as a misread, not a reset,
   unless the limit's reset time had passed. The estimate says when it read one that way.
 
-On iPhone, Machines shows the bars and the estimate; the days and the breakdown are on web and
-desktop.
+Usage is on web and desktop. The phone apps do not have this page.
 
 ## When a provider runs out
 
@@ -185,9 +187,10 @@ the coordinator alike. A second checkbox, **Auto-continue this project's threads
 reset**, turns it on for the whole project (the same switch as in project settings): every thread
 there that stops on a limit continues at its reset, including threads already waiting, unless you
 turned a thread's own auto-continue off. Claude threads get the reset from Claude's limit message (for example
-"resets 5:20am (America/New_York)") when the CLI sends no reset event. Under the checkbox,
-**Hand off now** offers **Continue with Codex** (or whichever provider is the fallback) and
-**Continue on** another device of the project, for when waiting is not an option. Codex threads
+"resets 5:20am (America/New_York)") when the CLI sends no reset event.
+
+If you do not want to wait, the banner also offers **Continue with** the fallback provider and
+model, **Other models**, and **Continue on** another machine that has the project. Codex threads
 also get **Check now**. Continuing hands the thread over with its context, in the
 same worktree, and the stopped turn picks up where it left off. A thread the limit stopped on its
 very first message has nothing to continue, so Persi sends that message again on the fallback. See
@@ -195,26 +198,35 @@ very first message has nothing to continue, so Persi sends that message again on
 works the same way from the model picker.
 
 When another device has the same project and a provider there has room (its own account, below
-**Switch before the limit**), the banner also offers **Continue on** that device. Persi starts a
+**Switch before the limit**), the banner offers **Continue on** that device. Persi starts a
 new thread there with a written handoff: the thread's title, its branch, the first request and the
 latest messages. The thread runs in a new worktree from the branch as pushed, so the other device's
 own checkout is never switched; anything this device had not pushed stays behind. A device signed
 in to the same full account is not offered, and a Claude instance billed per token never is.
 
-The **When a provider runs out** rows under **Usage limits** in a project's settings (General tab)
-set the rule for that project; the same rows under **Settings → Models → Tracks** set it for every project:
+If the project lists machines for limits (**Other machines**, under **Advanced**), the banner offers
+**Hand off to** the best one instead. **Start fresh on** a machine opens a new thread there with only
+a written summary.
+
+The **When a provider runs out** rows under **When a limit hits**, on the **Models** tab of a
+project's settings, set the rule for that project; the same rows under **Settings → Models →
+Tracks** set it for every project:
 
 - **Switch automatically** (default): Persi continues a limited turn on the fallback without asking.
 - **Offer the fallback**: the banner shows the continue action and nothing switches by itself.
 - **Wait for the reset**: the banner keeps its resume actions only.
 
-**Fallback model** picks the provider and model to continue on. Without one, Persi picks another
-signed-in provider that is not full. A thread already running on the fallback goes back to the
+A limited thread continues on your model tracks, on the first model with room. If you saved a
+**Fallback order** (under **Advanced**), Persi uses that list instead, best first. **Use tracks**
+clears the list. A thread already running on the fallback goes back to the
 project's recommended model. A Claude instance billed per token (its own API key, a token for another
-endpoint, or Amazon Bedrock) is never picked as "another signed-in provider", because its turns
-cost money: it
-takes a thread only as the **Fallback model** you chose, as the project's recommended model, or through
-**Use API credits first**.
+endpoint, or Amazon Bedrock) is never picked on its own, because its turns cost money. Listing it in
+the **Fallback order** does not change that. Persi moves a thread there only when it is the project's
+recommended model, or through **Use API credits first**.
+
+**Continue on a new subscription automatically** (under **Advanced**, on by default) covers a thread
+that waits on a limit while its CLI is signed in to another subscription with room. The thread
+continues there without asking, on the same provider and model.
 
 A thread on its fallback names the model it runs on, then a small amber fallback mark, in the
 thread list, the thread header and the model picker. The mark takes no words; hover over it (or,
@@ -238,20 +250,21 @@ moves the same way, first to the same model elsewhere. Threads run on the coordi
 unless the project's **Machines for workers** lists others; a limit never moves them to another
 machine by itself.
 
-**Use quota before it resets** (Settings > Providers, under the model lanes, on by default) starts a
-worker on a later model in its lane when that model's subscription quota resets soon with at least
-40% left: the 5-hour window within 90 minutes, or the weekly within its last day. The lane's first
+**Use quota before it resets** (**Settings → Models → Tracks**, under **When a limit hits**, on by
+default) starts a worker on a later model in its lane when that model's subscription quota resets
+soon with at least 40% left: the 5-hour window within 90 minutes, or the weekly within its last day. The lane's first
 model keeps its own quota for later, and the routing chip says which quota was spent, for example
 "80% of its 5-hour quota resets in 30 min". It only picks models already in the lane, never one
 billed per token outside it, and a model you name for a thread always wins.
 
-**Decision model** (Settings > Providers) lets Jev, from TypeSafe, settle the choices the keyword
-rules can only guess. Under **Use Jev for decisions**, choose OpenRouter or TypeSafe (the same
-providers `specweave jev` uses) and save that provider's API key; the key stays in this machine's
-secret store and is only sent to that provider, and tokens and passwords in the task are masked
-before it is. When the coordinator starts a worker
-without saying whether the task is complex or routine, Jev picks the lane, and with Auto on it names
-the kind of work when the rules are unsure. Jev answers in well under a second and costs about
+**Decision model** (**Settings → Models → Tracks**, under **Advanced**) lets Jev, from TypeSafe,
+settle the choices the keyword rules can only guess. Under **Use Jev for decisions**, choose
+OpenRouter or TypeSafe (the same providers `specweave jev` uses) and save that provider's API key;
+the key stays in this machine's secret store and is only sent to that provider. Jev also gets the
+task's text. Persi masks the key and common credential patterns first, but it can miss a secret
+written in an ordinary sentence, so keep passwords and tokens out of task text. When the coordinator starts a worker without saying whether the
+task is complex or routine, Jev picks the lane, and with Auto on it names the kind of work when the
+rules are unsure. Jev answers in well under a second and costs about
 $0.04 per million words read, with nothing charged for its answers. An answer below 70% sure, an
 answer that takes more than two seconds, or a failed request keeps the rules' choice, and the
 routing chip says when Jev decided ("the decision model judged it (88%)"). The coordinator can also
@@ -288,8 +301,9 @@ off. If the thread is still stopped 10 minutes after the reset, the rule acts as
 without a reset time, or a full weekly window next to a nearly reset session one, counts as far
 off. **Never wait** turns this off.
 
-Three more rows run before any fallback, under **Offer the fallback** and **Switch automatically**
-alike (never under **Wait for the reset**), and all are off until you turn them on:
+Three more rows, under **Advanced**, run before any fallback. They apply with **Offer the fallback**
+and **Switch automatically** alike (never under **Wait for the reset**), and all are off until you
+turn them on:
 
 - **Redeem a banked reset first**: when a turn stops on the limit and the account holds a banked
   reset (Codex's own reset grants, the ones **Use reset** redeems by hand), Persi
@@ -301,7 +315,7 @@ alike (never under **Wait for the reset**), and all are off until you turn them 
 - **Spend Codex credits first**: when a Codex turn stops on the plan limit and the account holds
   paid credits (**Credits** on ChatGPT's usage page), Persi continues that turn on credits. Turning
   it on asks you to confirm, because credits cost money. The continuation is the same one-request
-  permission as **Send using credits** in the composer: Codex re-reads the account before the turn
+  permission as **Continue using credits** in the chat: Codex re-reads the account before the turn
   and refuses if the account, model or balance changed. Persi never buys credits and never touches
   ChatGPT's **Automatic reload** setting. Claude's pay-as-you-go extra usage is a ChatGPT-style
   billing setting on the Claude side with no CLI switch; the Claude equivalent is the next row.
@@ -325,7 +339,7 @@ alike (never under **Wait for the reset**), and all are off until you turn them 
   reset is tried the same way before any API credit is spent. A stop on a limit the usage read
   does not show as full (some per-model weekly limits, or a window read just under 100%) is not
   confirmed, so that turn stays stopped and you continue it yourself. Just before it moves the turn, Persi looks at
-  the thread again, so one you snoozed, settled or moved in the meantime stays put. It never moves
+  the thread again, so one you snoozed, resolved or moved in the meantime stays put. It never moves
   while `STUDIO_SIMULATE_USAGE_LIMIT` is set.
 
   A moved thread stays on the API-key instance, and its later turns are billed there, until the
@@ -335,7 +349,7 @@ alike (never under **Wait for the reset**), and all are off until you turn them 
   while it is working, while its session still hosts background work, or while a message is queued
   for it. A thread you moved to the
   API-key instance yourself stays there, and so does one you move back there after Persi
-  returned it. Two limits remain: a thread you settled while it was on the API-key instance goes
+  returned it. Two limits remain: a thread you resolved while it was on the API-key instance goes
   back only after its next turn, and a thread or scheduled task started from a moved thread
   starts on the API-key instance and stays there until you change its model. Persi cannot read
   or cap the API organization's balance: set a spend limit in the Claude Console.
@@ -406,7 +420,7 @@ relay Claude.ai sign-ins ([Claude Code legal and compliance](https://code.claude
 ### A hub on the same machine
 
 When CLIProxyAPI is installed on the machine an environment runs on, **Usage reporting** lists it as
-**CLI Proxy found on** that environment, with its loopback address and whether it is running. Persi
+**CLIProxyAPI found on** that machine, with its loopback address and whether it is running. Persi
 looks in `~/.local/share/specweave/proxy`, `~/.cli-proxy-api` and Homebrew's `etc` folder, and reads
 the port from the hub's own config.
 
@@ -466,17 +480,11 @@ While a turn runs, the picker names the model it runs on; a new pick applies fro
 A model that ran out while selected stays selected; what your next message does follows
 [When a provider runs out](#when-a-provider-runs-out).
 
-## Subscription usage widget
-
-Add **Subscription usage** from your iOS or Android widget gallery to see remaining Codex and
-Claude quotas. Tap it to open **Usage → Limits**; on Android this works while Persi is running in
-the background, otherwise open the app from the launcher. On iOS, use **Edit Widget** to choose
-Session, Weekly, or both for each provider. Reopen Persi to refresh expired readings.
-
 ## Keyboard shortcuts
 
 On web and desktop, open Usage from the command palette. While on Usage,
-press `C`, `T`, `L`, or `M` for Cost, Tokens, Limits, or Machines while not typing in a field.
+press `C`, `T`, `L`, `A`, `M`, or `D` for Cost, Tokens, Limits, Accounts, Machines, or Delivered
+while not typing in a field.
 Use `Ctrl+Shift+1/2/3/4` (`Cmd+Shift+1/2/3/4` on macOS) for the past
 24 hours, 7 days, 30 days, or 90 days. Period shortcuts do nothing on Limits or Machines.
 Press `Escape` to return to the previous page. Customize these shortcuts in
@@ -497,7 +505,7 @@ and return to the chat. The account, model, route and credit observation must st
 match; a stale balance is not spending permission. A provider rejection remains
 visible even when credits are reported. **Check now** checks included usage; it does
 not authorize paid continuation. For automatic recovery, explicitly enable
-**Spend Codex credits first** in the provider fallback settings.
+**Spend Codex credits first** under **Advanced** in **Settings → Models → Tracks**.
 
 Once a later run starts successfully or completes, the earlier timeline warning
 reads **Usage limit resolved — chat continued** in muted text. This records chat

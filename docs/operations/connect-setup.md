@@ -71,9 +71,8 @@ Create a Clerk JWT template named `studio-relay` with claims:
 ```
 
 Set `STUDIO_CLERK_JWT_TEMPLATE=studio-relay` for clients and
-`CLERK_JWT_AUDIENCE=studio-code-relay` for the relay. The production relay deployment environment
-also defines `CLERK_JWT_TEMPLATE`. The audience stays the same across relay stages; the relay
-URL selects the deployment.
+`CLERK_JWT_AUDIENCE=studio-code-relay` for the relay. The audience stays the same across relay
+stages; the relay URL selects the deployment.
 
 ## Desktop OAuth redirects
 
@@ -121,7 +120,7 @@ For a production macOS app with bundle ID `com.specweave.studio`:
    This setting also configures Electron/macOS passkeys.
 4. Check `https://<frontend-api>/.well-known/apple-app-site-association`. Its
    `webcredentials.apps` must include `<TEAM_ID>.com.specweave.studio`.
-5. Configure signing as described in the [release runbook](./release.md#2-apple-signing--notarization-setup-macos).
+5. Configure signing as described in the [release runbook](./release.md#signing).
 
 Local signed builds additionally use:
 
@@ -143,15 +142,15 @@ actual web and server ports. For example, with the default ports:
 ```sh
 VITE_DEV_SERVER_URL=http://127.0.0.1:5733 \
 STUDIO_PORT=13773 \
-  "/Applications/SpecWithCode.app/Contents/MacOS/SpecWithCode"
+  "/Applications/Persi.app/Contents/MacOS/Persi"
 ```
 
 Rebuild the signed app after native dependency, main-process, preload, entitlement, provisioning,
 or signing changes. Renderer edits can reuse it. Verify the installed bundle before testing:
 
 ```sh
-codesign --verify --deep --strict "/Applications/SpecWithCode.app"
-codesign -d --entitlements :- "/Applications/SpecWithCode.app"
+codesign --verify --deep --strict "/Applications/Persi.app"
+codesign -d --entitlements :- "/Applications/Persi.app"
 ```
 
 ## Restricting sign-ups

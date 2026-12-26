@@ -4,30 +4,27 @@ A project is the identity of the work: its name, intent, coordinator conversatio
 
 ```mermaid
 flowchart TD
-  P[Logical project] --> C[One coordinator conversation]
+  P[Logical project] --> M4[M4 binding]
+  P --> M1[M1 binding]
+  P --> M3[M3 binding]
   P --> T[Project threads]
-  C --> S[Ordered execution segments]
-  S --> M4[M4 binding]
-  S --> M1[M1 binding]
-  S --> M3[M3 binding]
+  M4 --> C4[M4 coordinator conversation]
+  M1 --> C1[M1 coordinator conversation]
+  M3 --> C3[M3 coordinator conversation]
   T --> R[Runs with recorded machine and model]
 ```
 
-The sidebar and project link use the logical identity. The coordinator runs on one admitted binding, and a linked machine can run its own coordinator beside it ([An orchestrator on each machine](#an-orchestrator-on-each-machine)). A worker keeps its own machine and provider. Thread references contain both the environment and thread ID, so identical local IDs on two hosts cannot open the wrong conversation.
+The sidebar and project link use the logical identity. Every machine that has the project runs its own coordinator, with its own conversation ([An orchestrator on each machine](#an-orchestrator-on-each-machine)). A worker keeps its own machine and provider. Thread references contain both the environment and thread ID, so identical local IDs on two hosts cannot open the wrong conversation.
 
 The logical project's name appears in its sidebar, coordinator header, desktop window, settings, and handoff review. A checkout named for an old handoff does not replace that name. Renaming through settings targets the current active coordinator's project, even when those settings are scoped to an earlier machine. A disconnected, denied, conflicting, or transferring owner must be resolved before renaming. Checkout-specific settings and deletion keep their original scope.
 
 Legacy repository grouping can display a selected handoff checkout's title while the original project and its threads still exist. That is not evidence that either project was deleted or that their histories belong together. Such records require explicit association; the app does not recover a name or merge history by guessing from repository URLs or handoff labels.
 
-## Switching the coordinator
+## Choosing another machine
 
-Choosing another machine starts a checked handoff. The review names the destination and the committed Git checkpoint. The source persists its transfer state before publication or destination execution. The bundle is pinned to the chosen environment and project; another matching repository cannot receive it accidentally.
+Choosing another machine changes only what you see. Each machine runs its own coordinator, and none is moved ([Equal coordinators](#equal-coordinators)). A handoff moves threads only, and both machines keep an active coordinator.
 
-The destination retains the context, creates a safe execution checkout, and returns the accepted coordinator receipt. That checkout belongs to the same logical project. The source then records the completed transfer and remains unable to run the old coordinator. Ordinary workers can continue on their own machines after acknowledgment.
-
-A lost response does not authorize a second coordinator. Retry the same handoff operation. While its outcome is unresolved, the UI shows the pending transfer and the source does not silently resume. Project settings cannot clear an ownership fence.
-
-Recovery stays available across the logical project's bindings after the active coordinator moves or the page reloads. If the destination already started, retry confirms its receipt and acknowledges the source without launching it again.
+A coordinator move that was already under way before the upgrade may still finish or be released. Retry the same handoff operation; it does not start a second one.
 
 Joining a previously independent destination is an explicit association. Existing history is retained. Repository URLs and project names can suggest a location, but do not establish domain membership or authorize merging an already linked fleet.
 
@@ -37,14 +34,14 @@ Two independent projects for the same work, one per machine, become one project 
 
 1. `projectLink.preview` on both copies: identity, binding, repository fingerprint, notes, goal, instructions, last coordinator activity and any refusal.
 2. `projectLink.prepare` on the kept copy. A project created before shared identities gets one first (`adopt-identity`: `logical:<uuid>`, itself as the only member, binding epoch 0 active). Project IDs never change.
-3. `projectLink.accept` on the joining copy (`join-as-member`): it checks that the fingerprints match at the root, then adopts the kept identity with a relinquished binding at the kept epoch, `successor` = the kept member. Its coordinator is fenced; ordinary workers continue.
+3. `projectLink.accept` on the joining copy (`join-as-member`): it checks that the fingerprints match at the root, then adopts the kept identity with its own active binding at the kept epoch. Its coordinator keeps running.
 4. `projectLink.commit` on the kept copy: writes the chosen notes, then lists the joining copy (`link-member`: same identity, binding unchanged).
 
 Agents run the same prepare, accept and commit steps through `studio_project_add_to_machine`. Adding a project links the copy by default; a copy that already has threads is linked only when `linkExisting` names it, and `separate: true` keeps a project on its own. Which copy is a candidate is decided by `sameRepositoryPlace` in `packages/shared/src/existingCopy.ts`, for the server and the app.
 
 A fingerprint's optional `within` (`{ repositoryKey, place }`) names the repository a tracked folder sits in, below its root, so `apps/web` links with `apps/web` of the same repository and never with `apps/api`.
 
-Each step is idempotent by state, and project command IDs include the project revision, so retrying the same operation never applies a step twice. A missing step 4 leaves the joining copy deferring to the kept coordinator, which keeps sending safe; the UI offers Finish linking. Remote workers then use the copy because `isLogicalProjectBinding` holds in both directions.
+Each step is idempotent by state, and project command IDs include the project revision, so retrying the same operation never applies a step twice. A missing step 4 leaves the kept copy without the joining one in its list; both coordinators run, and the UI offers Finish linking. Remote workers then use the copy because `isLogicalProjectBinding` holds in both directions.
 
 `projectLink.unlink` with `side: "member"` gives the member a fresh identity and an active epoch-0 binding (`unlink`, the only non-handoff path from relinquished to active), copying the kept notes it lacks; `side: "coordinator"` removes the member from the kept identity (`remove-member`). Every ownership update names its mode, and `ownershipRejection` in `ProjectCommands.ts` refuses any other transition. Servers without the `projectLink` capability are reported as needing an update.
 
@@ -81,7 +78,7 @@ Server code that should act only where this machine coordinates a project (routi
 
 ### Routines follow the coordinator
 
-With a standby armed, the lease loop also sends the standby the project's coordinator-owned routines (`ownThread`, not webhook) as `routines` on `coordinator-replica`, at most 200 and 256 KiB of JSON (larger sets send none), with `routinesDigest` on every lease (`apps/server/src/scheduledTasks/ScheduledTaskCopies.ts`). Both fields are optional and kept apart from `contentDigest`, so a standby that predates them still accepts the notes; the lease protocol version is unchanged. The standby asks for content again when the digest it holds differs, and keeps the routines under the same ids in its own copy, marked `copiedFrom: <logicalProjectId>` in `run_policy_json`; the coordinator marks the routines it sends the same way. Marked routines no longer sent are deleted unless the list was full, so a routine deleted on a new coordinator also leaves the old one once it stands by. Unchanged copies are not saved again. An id another project uses on the standby is skipped. Webhook URLs and signing secrets never travel.
+Standbys are retired ([Equal coordinators](#equal-coordinators)), so routines are no longer sent to another machine this way. Each project's routines keep one owner (`routineOwner`). The code that sent them (`apps/server/src/scheduledTasks/ScheduledTaskCopies.ts`) is still in the tree, but nothing starts it.
 
 `ScheduledTaskCoordinatorGate.ts` reads `CoordinatorRole.roleOf` before every fire of a coordinator-owned routine: `transferring` waits (stays due), a copy that is not active rests (moves to its next time with a note, cleared on `took-over`), an active copy fenced by `CoordinatorWakeGate` waits. Unlinked projects, webhook and worker-bound routines are not gated. A daily or monthly run missed by more than 10 minutes records a skip note in `lastRunError` (`missedRunNote` in `Schedule.ts`). Limits: the linked sync path does not carry routines, so a person's takeover on a copy that was never the standby starts without them.
 
@@ -111,17 +108,20 @@ The servers sync memory for the pairs they drive ([Server-driven sync](#server-d
 
 ## An orchestrator on each machine
 
-A linked project can run an active coordinator on every member machine, so the project keeps going while one machine is off. `projectLink.startCoordinator` (capability `coordinatorPerMachine`) gives the calling member its own active binding; it does not move or fence the other coordinator. Each coordinator owns the threads it started or that were migrated to it. Another coordinator reads those threads but cannot send to, steer or stop them (`apps/server/src/mcp/workGrantAccess.ts`). Pairing grants work both ways for the linked project only, and `apps/server/src/fleet/workGrantPolicy.ts` still refuses delegation loops.
+A linked project runs an active coordinator on every member machine, so the project keeps going while one machine is off. `projectLink.startCoordinator` (capability `coordinatorPerMachine`) gives the calling member its own active binding; it does not move or fence the other coordinator. Each coordinator owns the threads it started or that were migrated to it. Another coordinator reads those threads but cannot send to, steer or stop them (`apps/server/src/mcp/workGrantAccess.ts`). Pairing grants work both ways for the linked project only, and `apps/server/src/fleet/workGrantPolicy.ts` still refuses delegation loops.
 
 ### Viewing, moving and migrating
 
-The machine switcher under the project composer (`apps/web/src/components/studio/OrchestratorSwitcher.tsx`) has three separate actions:
+The machine switcher under the project composer (`apps/web/src/components/studio/OrchestratorSwitcher.tsx`) keeps viewing a machine apart from moving threads:
 
-| Action                                | What it does                                                                                                                                                             | What moves                                                            |
-| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------- |
-| _machine_, under View this project on | Reads that machine's coordinator conversation, threads, plan and memory from its own server. A message typed there is sent to and handled by that machine's coordinator. | Nothing. The device only remembers which orchestrator it last viewed. |
-| Move to _machine_…                    | Opens the checked handoff in [Switching the coordinator](#switching-the-coordinator) for review before anything moves.                                                   | The coordinator, recorded as a transfer.                              |
-| Move running threads…                 | Moves selected threads through thread handoff, with a preflight result per thread. Disabled until thread handoff ships.                                                  | Only the threads chosen.                                              |
+| Action                                      | What it does                                                                                                                                                             | What moves                                                                                           |
+| ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------- |
+| _machine_, under _project_ on your machines | Reads that machine's coordinator conversation, threads, plan and memory from its own server. A message typed there is sent to and handled by that machine's coordinator. | Nothing. The device only remembers which orchestrator it last viewed.                                |
+| Sync…                                       | Brings the project's repositories on two linked machines up to date through Git.                                                                                         | Commits, by fast-forward, and any unpushed work you tick, as a branch. No coordinator and no thread. |
+| Add to another machine…                     | Copies the project folder to a machine that does not have it, after a review.                                                                                            | A copy of the files. No coordinator and no thread.                                                   |
+| Move running threads…                       | Moves selected threads through thread handoff, with a check for each thread. Greyed out while the machine is offline.                                                    | Only the threads chosen.                                                                             |
+
+The menu also has **Link _machine_ to this project…**, **Rename…** and **Leave this machine…**.
 
 ### Online and offline
 
@@ -161,7 +161,7 @@ The project shows threads from its explicit machine bindings, including archived
 
 The coordinator's default `studio_thread_list` reads the authorized logical-project inventory across reachable bindings. Results include environment-qualified thread links, pagination, and per-binding status. A machine that is disconnected, denied, or too old to provide the requested inventory is reported as unavailable or partial. It is never presented as an empty successful project.
 
-This is private federation, not an always-on central transcript server. Unreachable hosts can have newer history that is not available to the current coordinator. The app does not elect another coordinator merely because the current host disconnects; a member runs its own coordinator only when the user starts one there.
+This is private federation, not an always-on central transcript server. Unreachable hosts can have newer history that is not available to the current coordinator. The app does not elect another coordinator merely because the current host disconnects; every member machine already runs its own.
 
 ## Continuity limits
 

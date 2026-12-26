@@ -2,6 +2,8 @@
 
 A page from a chat can be installed as an app. It gets a launcher in the system's app folder and opens in its own window, with no chat around it.
 
+To install a page, open the desktop app, find the page in its thread and press **Install as app** on its card. You can also install an `.html` file of a project: open its menu in the project's Artifacts and choose **Install as app**.
+
 ## Where launchers go
 
 | System                   | Launcher                                                                             | How it opens                                                                                |
@@ -51,6 +53,10 @@ A page with the same title in another thread is checked before the usual "Instal
 
 When several installs match, the most recently installed one is offered. The other thread's install is never changed or removed by this check.
 
+## Permissions
+
+A page can ask to show notifications, add an item to the menu bar or system tray, keep its window above others, and respond to keyboard shortcuts while you use other apps. You agree first, and Persi asks again when the page changes. **Turn off all** in the window's **Permissions** menu takes them back. A page that asks for nothing has no such menu.
+
 ## Uninstall
 
 Uninstall is not a button in the page's window. It is in two quieter places:
@@ -62,7 +68,7 @@ Both open the same confirm inside the page's window: "Uninstall <Name>?", with C
 
 ## macOS: one app per page
 
-The launcher's executable is a copy of `app_shim_loader` from Persi's Electron framework. Its `Info.plist` names the running SpecWithCode.app (`ElectronAppShimHostPath`), its bundle id, and the shim server's name (`<bundle id>.artifact-apps`).
+The launcher's executable is a copy of `app_shim_loader` from Persi's Electron framework. Its `Info.plist` names the running Persi.app (`ElectronAppShimHostPath`), its bundle id, and the shim server's name (`<bundle id>.artifact-apps`).
 
 When the page's app starts, the loader connects to Persi. If Persi is not running, the loader starts it first. Persi then creates the page's window inside the shim process, so macOS treats the page as an app of its own.
 
@@ -89,7 +95,7 @@ Persi itself opens normally when a page's app starts it.
 
 ### Upgrades
 
-At start, Persi rebuilds every recorded install's launcher as a shim. That covers older script launchers, shims that point at a SpecWithCode.app path which is no longer the running one, and launchers that do not have their page's own icon yet (see [Icons](#icons)). A launcher that was changed by hand or is missing is left alone and logged. The new bundle is staged and signed, swapped in, and then its hash is recorded; the old one goes to the Trash. A failed swap or a failed record write puts the old launcher back. If Persi stops part way through, the next start puts a launcher left aside back in place, but only one that is exactly what the install's records describe, and rebuilds a new bundle that has no record yet rather than trusting it. Old copies an upgrade set aside are trashed on every start once the launcher is current, and first thing when the page is uninstalled; never through a linked folder. An empty launcher path beside a copy that an uninstall could not trash is left empty. A page's app that was already running the old bundle (it started Persi, for example after Persi was moved) is still accepted with the old hash until Persi quits.
+At start, Persi rebuilds every recorded install's launcher as a shim. That covers older script launchers, shims that point at an app path which is no longer the running one (for example SpecWithCode.app from before the rename), and launchers that do not have their page's own icon yet (see [Icons](#icons)). A launcher that was changed by hand or is missing is left alone and logged. The new bundle is staged and signed, swapped in, and then its hash is recorded; the old one goes to the Trash. A failed swap or a failed record write puts the old launcher back. If Persi stops part way through, the next start puts a launcher left aside back in place, but only one that is exactly what the install's records describe, and rebuilds a new bundle that has no record yet rather than trusting it. Old copies an upgrade set aside are trashed on every start once the launcher is current, and first thing when the page is uninstalled; never through a linked folder. An empty launcher path beside a copy that an uninstall could not trash is left empty. A page's app that was already running the old bundle (it started Persi, for example after Persi was moved) is still accepted with the old hash until Persi quits.
 
 If the shim server cannot start, new installs get script launchers that open windows of Persi.
 

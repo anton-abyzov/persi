@@ -11,15 +11,14 @@ Use **Change appearance** in the command palette to choose System, Light, or Dar
 the theme. **Cmd+Option+Shift+A** on macOS or **Ctrl+Alt+Shift+A** on Windows/Linux cycles through
 those modes. Customize these shortcuts under **Settings → App → Keybindings**.
 
-On mobile, open the mobile app's **Settings → Appearance**. Mobile has its own themes and text,
-code, and terminal preferences. It does not follow environment themes or defaults.
+The same page also sets the language, contrast, ambient glow, glass opacity, diff colors, chat
+width, what threads show, and the fonts.
 
-On Android 12 or newer, choose the **Material You** theme in Appearance to use colors from
-your wallpaper. Selecting another theme replaces those colors. Like other themes, Material You
-can be selected separately for light and dark appearances.
-Android uses **Material You Layout** by default unless you have turned it off in Appearance.
-It changes shapes, spacing, and controls independently
-of the selected theme.
+On the phone, open **Settings** and find **Appearance** to follow the system or stay light or dark.
+The phone apps have no themes and do not follow the themes of your computers.
+
+On Android 12 or newer, turn on **Use wallpaper colors** under **Settings → Appearance** to take
+colors from your wallpaper. It is off by default.
 
 ## Composer context
 
@@ -40,7 +39,8 @@ without replaying its transitions.
 
 On web and desktop, choose **Create theme** to adjust a palette, or import a Persi or VS Code
 theme. The theme editor's color picker lets you select an area of the app to find the color to
-change. Export your theme as JSON to share it.
+change. Export your theme as JSON to share it. **Add theme** also lets you search for a theme and
+install it.
 
 ## Environment themes
 
@@ -55,22 +55,23 @@ standard theme.
 Run this on the server to set a default and switch connected clients to it:
 
 ```bash
-specweave-studio theme set nightfall
+persi theme set nightfall
 ```
 
 Clients that are offline apply it when they reconnect. Each client applies the setting once;
-choosing another theme afterward sticks until the next `specweave-studio theme set`. Run the command again to
+choosing another theme afterward sticks until the next `persi theme set`. Run the command again to
 reapply it, even if the name is unchanged.
 
-`specweave-studio theme clear` removes the default without changing anyone's current theme. `specweave-studio theme show` lists
-the default and published themes.
+`persi theme clear` removes the default without changing anyone's current theme. `persi theme show`
+lists the default and published themes.
 
 ### Publish a theme
 
-Save a theme exported from Persi into `~/.specweave-studio/userdata/themes/` on the server, or the `themes`
-directory under your custom state directory. The filename supplies the theme ID: `nightfall.json`
-can be selected with `specweave-studio theme set nightfall`. Keep the filename stable when updating its colors.
-Do not use `system`, `light`, `dark`, or a built-in theme's ID.
+Save a theme exported from Persi into `~/.specwithcode/userdata/themes/` on the server, or the
+`themes` directory under your custom state directory. Older installs may use `~/.specweave-studio`.
+The filename supplies the theme ID: `nightfall.json` can be selected with
+`persi theme set nightfall`. Keep the filename stable when updating its colors. Do not use
+`system`, `light`, `dark`, or a built-in theme's ID.
 
 For an integration that generates a palette, this shorter format also works:
 

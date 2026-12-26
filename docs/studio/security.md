@@ -1,8 +1,8 @@
 # Persi security boundaries
 
-This page covers one person's setup: their own Macs, their own subscription accounts, Persi in the
-browser today and a Mac desktop app next. It ranks what can actually go wrong with the CLIProxyAPI
-hub and Tailscale, and says what Persi enforces versus what you configure.
+This page covers one person's setup: their own computers, their own subscription accounts, and Persi
+in the desktop app, a browser or the phone app. It ranks what can actually go wrong with the
+CLIProxyAPI hub and Tailscale, and says what Persi enforces versus what you configure.
 
 ## How machines connect, with or without Tailscale
 
@@ -10,13 +10,13 @@ Tailscale is not required to connect machines. A machine can have several routes
 LAN address, SSH, Tailscale or a public URL. Persi (**Settings → Machines → Persi remote access**,
 or `specwithcode connect link`) is the default way to reach a machine from anywhere. What each gives you:
 
-| Route                                                                  | Works off your home network | Notes                                                                                                                                   |
-| ---------------------------------------------------------------------- | --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| Persi                                                                  | Yes                         | Encrypted Cloudflare tunnel to the desktop app, a browser or the phone. No Tailscale and no port forwarding. Each client still signs in |
-| SSH port forward (fleet tunnels, or desktop **Add environment → SSH**) | Only if SSH is reachable    | Encrypted and pinned; today's workers use this over the LAN from the primary Mac                                                        |
-| Plain LAN address                                                      | No                          | Needs the server bound beyond loopback; traffic is unencrypted http unless you add TLS. Avoid                                           |
-| Tailscale Serve                                                        | Yes                         | Optional. Encrypted, private https on your tailnet, often faster on the same network. Tried first for worker delegation and folder copy |
-| Public URL                                                             | Yes                         | Exposes Persi to the internet behind pairing alone. Avoid                                                                               |
+| Route                                                                                                              | Works off your home network | Notes                                                                                                                                   |
+| ------------------------------------------------------------------------------------------------------------------ | --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| Persi                                                                                                              | Yes                         | Encrypted Cloudflare tunnel to the desktop app, a browser or the phone. No Tailscale and no port forwarding. Each client still signs in |
+| SSH port forward (fleet tunnels, or **Settings → Machines → Advanced → Saved connections → Add connection → SSH**) | Only if SSH is reachable    | Encrypted and pinned; today's workers use this over the LAN from the primary Mac                                                        |
+| Plain LAN address                                                                                                  | No                          | Needs the server bound beyond loopback; traffic is unencrypted http unless you add TLS. Avoid                                           |
+| Tailscale Serve                                                                                                    | Yes                         | Optional. Encrypted, private https on your tailnet, often faster on the same network. Tried first for worker delegation and folder copy |
+| Public URL                                                                                                         | Yes                         | Exposes Persi to the internet behind pairing alone. Avoid                                                                               |
 
 Recommendation: link each machine with Persi to reach it from your other devices, including the phone.
 Connect is also enough for a main machine to start work on another machine, manage it or copy folders to it. Over
@@ -99,15 +99,14 @@ Check without printing secrets: `lsof -nP -iTCP:8317 -sTCP:LISTEN` should show o
 
 ### 2. Provider terms for subscription accounts
 
-Persi's native path runs the official Codex and Claude Code binaries with their own sign-in. That
-is the lowest-risk way to use a subscription. Routing a Claude or ChatGPT subscription's OAuth token
+Persi's native path runs the official Codex and Claude Code binaries with their own sign-in. That is
+the lowest-risk way to use a subscription. Routing a Claude or ChatGPT subscription's OAuth token
 through a proxy such as CLIProxyAPI, pooling several subscriptions behind one endpoint, or rotating
 accounts to get past limits can break the provider's terms and get an account suspended. Anthropic's
 Claude Code documentation says subscription OAuth is meant for Claude Code and Claude.ai, and that
-third-party products should use API keys. Persi's hub client also calls undocumented provider
-endpoints (`/api/oauth/usage`, `/api/oauth/profile`, Claude's `reset_rate_limits`, the ChatGPT
-`wham` usage and reset-credit endpoints) with
-Codex-client headers; these can change or be refused without notice.
+third-party products should use API keys. Persi's hub client also calls undocumented ChatGPT
+endpoints (the `wham` usage and reset-credit addresses) with Codex-client headers; these can change
+or be refused without notice.
 
 For a desktop app offered to other people, do not ship a flow that signs in with someone's Claude
 subscription inside Persi. Let each provider's own CLI or app own its sign-in, and use API keys for
@@ -148,28 +147,30 @@ you no longer use. Use `--scope orchestration:read` for a view-only device.
 
 ### 6. Project connections and repository preparation
 
-The Personal projects work (increment 0888) adds per-project MCP connections and repository
-preparation with the device's Git login. Review findings against that branch:
+Projects can have their own MCP connections and prepare repositories with the device's Git login.
+What to know:
 
-- A connection is a local stdio command started in the project's workspace with the listed
-  environment secrets and no sandbox. A relative or `PATH`-resolved command (`node ./mcp.js`,
-  `npx …`) lets an agent that can write the workspace plant code that runs outside its sandbox on
-  the next check or call. Require an absolute executable outside every writable root and start it in
-  a Persi-owned empty folder.
+- A connection is a local stdio command that runs with the listed environment secrets and no
+  sandbox. Persi refuses a relative command and `./` or `../` arguments. A program found on `PATH`,
+  such as `npx`, is allowed, and without a saved secret it starts in the project's folder, where an
+  agent could plant a package it would run. Prefer an absolute program outside every folder agents
+  can write.
 - Granted connection tools run without a per-call approval, even in approval-required threads.
-- `envKeys` secrets must sit in the server environment, which provider processes inherit, so agents
-  can usually read them directly. Prefer the secret store and pass values only to the connection.
-- Approved folders have no denylist: `/`, your home folder, `~/.ssh` or Persi's own state folder
-  can be approved and become writable roots. Refuse those.
+- A value saved in Persi's secret store is used first, and that connection starts in an empty Persi
+  folder. The personal assistant's **Services** tab saves values this way. Any other `envKeys` value
+  must be in the server environment, which agents can usually read.
+- Persi refuses to approve `/`, your home folder, and folders that hold credentials or Persi's own
+  data, such as `~/.ssh` and `~/.specwithcode`. Credential folders moved with `CODEX_HOME`,
+  `CLAUDE_CONFIG_DIR` or `XDG_CONFIG_HOME` are not guarded.
 - Repository preparation runs `git clone` with your credential helper and SSH agent, so it reaches
   every repository your login can. Its URL host is unrestricted; refuse loopback, link-local and
   this machine's own addresses.
 
 ### 7. Screen sharing shows a whole screen
 
-[Screen sharing](./screen-sharing.md) lets one of your approved devices see a Mac's screen through
-Persi. A screen can show anything: passwords being typed, private windows, other
-accounts. What keeps that narrow:
+[Screen sharing](./screen-sharing.md) lets one of your approved devices see the screen of a Mac or a
+Linux computer through Persi. A screen can show anything: passwords being typed, private windows,
+other accounts. What keeps that narrow:
 
 - It is off on every machine. Only a person at the machine can turn it on, with Touch ID or the
   account password. No setting, RPC, MCP tool or agent can.

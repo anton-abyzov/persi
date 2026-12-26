@@ -6,9 +6,11 @@ Talk to one project's coordinator from your phone. A message you send in Telegra
 
 1. In Telegram, message **@BotFather**, send `/newbot`, and copy the token it gives you.
 2. In Persi, open **Settings > Persi > Messaging**. Paste the token, choose a project, and press **Connect bot**. A Personal project suits everyday errands. A code project lets you check on its work from your phone.
-3. Scan the QR code with your phone, or send `/start <code>` to your bot. The page changes to **Paired** once the chat is accepted.
+3. Scan the QR code with your phone, or send `/start <code>` to your bot. The page changes to **Paired** once the chat is accepted. If the code expires before you use it, press **Save** to get a new one.
 
 Open the project in Persi at least once so that its coordinator thread exists. Until then, the bot replies that the coordinator has not started.
+
+To pause the channel, turn **On** off and press **Save**. Persi stops listening and keeps the pairing.
 
 ## What the chat does
 
@@ -27,9 +29,10 @@ When a coordinator run finishes, the chat gets its last answer if you started th
 - Only one private chat is accepted: the first one that sends the current pairing code. The code is ten characters, can be used once, and expires after 30 minutes. Once a chat is paired, the bot ignores every other chat without replying. **Unpair chat** issues a new code.
 - The bot token is kept in the host's secret store (`<stateDir>/secrets`, mode 0600). Clients never receive it back. It is left out of request traces and error messages, because it is part of every Bot API URL.
 - Changing the channel requires settings-write access to the environment. Reading its status requires orchestration-read access, and the status shows only the paired person's Telegram name.
+- A Team rules file can turn Telegram off ([Team rules](../user/team-rules.md)). The pairing stays, so removing the rule brings the channel back.
 - Telegram stores chat messages on its own servers. Do not send secrets through the chat.
 
-Answers arrive only while the machine running Persi is awake. Turn on **Keep awake while sessions work** if the chat should keep working overnight.
+Answers arrive only while the machine running Persi is awake. Turn on **Keep awake while sessions work** under **Settings > Machines > Updates** in the desktop app if the chat should keep working overnight.
 
 ## Verify
 

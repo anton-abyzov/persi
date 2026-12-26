@@ -1,6 +1,7 @@
 # Grok Build with a Cursor account
 
-Choose **Settings > Providers > Add provider > Cursor**, then **Add Cursor**.
+Use your Cursor account to run Grok Build, and the other models on your plan, as an agent in
+Persi. Choose **Settings > Providers > Add provider > Cursor**, then **Add Cursor**.
 Sign in or enter your Cursor API key in the provider settings. In the chat model picker,
 choose **Grok Build (Cursor account)** or your custom label to see the models available
 to your account. Usage reporting is optional and does not unlock models.

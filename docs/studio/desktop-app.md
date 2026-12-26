@@ -1,8 +1,9 @@
-# Desktop app (macOS and Windows)
+# Desktop app (macOS, Windows and Linux)
 
 The desktop app wraps the same web UI as the browser workbench in an Electron
-shell, so every browser feature is available on desktop. macOS is the first
-target; Windows builds from the same code as an unsigned x64 installer.
+shell, so every browser feature is available on desktop. It runs on macOS,
+Windows and Linux. Releases carry Windows and Linux builds for x64 and arm64;
+Windows installers are signed only when the signing account is set up.
 
 ## One server per Persi home
 
@@ -33,7 +34,8 @@ macOS reports an item someone removed exactly like one that was never added. So 
 records the bundle path macOS confirmed as enabled. Once confirmed and no longer enabled,
 the person turned it off, and the app does not register again until they use the switch.
 macOS reports an app that was moved by hand the same way, so a move also needs the switch.
-A denial in System Settings is never registered over.
+A denial in System Settings is never registered over. The switch is **Open Persi when you
+sign in** in Settings > Machines > Updates.
 
 At sign-in the app can start beside a `persi service install` agent. It waits for that
 agent and attaches to it. If the agent stays down for 15 seconds, the app starts its own
@@ -48,14 +50,17 @@ or newer).
 
 ```sh
 pnpm install
-pnpm dist:desktop:dmg:arm64      # release/SpecWithCode-<version>-arm64.dmg and .zip, plus SpecWithCode-arm64.dmg
+pnpm dist:desktop:dmg:arm64      # release/Persi-<version>-arm64.dmg and .zip
 ```
+
+A plain `X.Y.Z` version also gets `Persi-arm64.dmg`, and a
+`SpecWithCode-arm64.dmg` copy for old links.
 
 The build is unsigned unless `--signed` is passed. To open an unsigned or
 unnotarized app the first time, open it once, then open **System Settings →
 Privacy & Security** and choose **Open Anyway** (macOS 15 and later no longer
 offer Open from the Finder right-click menu for this), or run
-`xattr -dr com.apple.quarantine "/Applications/SpecWithCode.app"`.
+`xattr -dr com.apple.quarantine "/Applications/Persi.app"`.
 
 Known build issues:
 
@@ -80,8 +85,8 @@ pnpm install
 node scripts/build-desktop-artifact.ts --platform win --target nsis --arch x64
 ```
 
-The installer lands in `release/SpecWithCode-<version>-x64.exe`. It is
-unsigned, so SmartScreen warns on first run: choose More info, then Run anyway.
+The installer lands in `release/Persi-<version>-x64.exe`. It is unsigned,
+so SmartScreen warns on first run: choose More info, then Run anyway.
 
 Without a Windows PC, run the **Desktop Windows unsigned build** workflow
 (`.github/workflows/desktop-windows-unsigned.yml`) from the Actions tab. It
@@ -116,6 +121,16 @@ Windows differences:
   explains why it cannot.
 - Keep-awake uses the same Electron power blocker on Windows.
 
+## Linux
+
+Releases carry `Persi-<version>-x86_64.AppImage`, `Persi-<version>-amd64.deb`
+and arm64 versions of both. To build the x64 AppImage and `.deb` yourself:
+
+```sh
+pnpm install
+pnpm dist:desktop:linux
+```
+
 ## Smoke test
 
 ```sh
@@ -148,9 +163,16 @@ These follow [security.md](security.md) where it covers the desktop:
   Persi (**Settings → Machines → Persi remote access**), not
   the `0.0.0.0` exposure mode. Tailscale Serve is optional, as a direct
   route tried first for worker delegation and folder copy.
+- That mode is **Network access** in Settings > Machines, and it is off by
+  default. It lets other devices on your local network connect over plain
+  HTTP, so anyone on the same network can capture the sign-in. Use it only on
+  a network you trust.
 - The connection catalog is encrypted with the OS secure store (Keychain on
   macOS) and kept in the Persi state folder, never in web storage.
 - The CLIProxyAPI management key and provider tokens stay server-side; the
   renderer never receives them.
-- Telemetry stays off. Self-update is on by default and
-  reads only Persi's own releases; see [updates.md](updates.md).
+- Usage analytics are off by default. Crash and error reports are on by
+  default. Turn them off with **Send crash and error reports automatically** in
+  Settings > App > Data & privacy, or with `STUDIO_CRASH_REPORTS=false`.
+- Self-update is on by default and reads only Persi's own releases; see
+  [updates.md](updates.md).

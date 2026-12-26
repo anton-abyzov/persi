@@ -1,5 +1,6 @@
 # Threads from older Persi versions
 
+Your threads from a Persi version that used the V1 database move to the current app by themselves.
 On your first V2 launch, Persi copies the V1 database, `state.sqlite`, into `statev2.sqlite`
 in the same data directory and migrates the copy. Your threads appear automatically, with full
 transcripts imported as needed. You do not need to run an import command.
@@ -15,7 +16,7 @@ the V2 desktop app copies stashed prompts, unsent drafts, layout, and theme from
 change in V2 afterwards stays in V2.
 
 The migrated thread keeps its title, project, provider and model selection, permission and
-interaction modes, branch or worktree, archive state, settlement state, snooze and pin state, and
+interaction modes, branch or worktree, archive state, resolved state, snooze and pin state, and
 linked pull request. Persi also brings over user and assistant messages, their timestamps, and
 supported attachments. Large histories may appear in stages while the server imports transcripts.
 
@@ -40,7 +41,8 @@ handoff is also a good choice when the old conversation contains conflicting ins
 
 Persi does not currently have a whole-thread export command. Before a major server update, stop
 the server and copy its `userdata` directory to a safe location. The default is
-`~/.specweave-studio/userdata`; a server started with `--home-dir <path>` uses `<path>/userdata`.
+`~/.specwithcode/userdata`, or `~/.specweave-studio/userdata` on an older install that has not
+been moved yet. A server started with `--base-dir <path>` uses `<path>/userdata`.
 
 If a migrated transcript is missing from the app, keep that copy unchanged. You can inspect the
 old transcript without starting a server against it:

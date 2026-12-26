@@ -125,7 +125,6 @@ team that signs the iPhone app:
 | `RELAY_ADMIN_USER_IDS`              | unset (admin routes off)       | `production` variable       |
 | `CLERK_PUBLISHABLE_KEY`             | `pk_live_...`                  | `production` variable       |
 | `CLERK_JWT_AUDIENCE`                | `studio-code-relay`            | `production` variable       |
-| `CLERK_JWT_TEMPLATE`                | `studio-relay`                 | `production` variable       |
 | `APNS_ENVIRONMENT`                  | `production`                   | `production` variable       |
 | `APNS_TEAM_ID`                      | step 2.3                       | `production` variable       |
 | `APNS_KEY_ID`                       | step 2.3                       | `production` variable       |
@@ -189,9 +188,11 @@ on the page. When a person deletes their account, the records of changes made to
 deleted with it.
 
 Leave `RELAY_DOMAIN` unset: the `prod` stage derives `relay.spec-weave.com` from the zone. Leave
-`RELAY_TUNNEL_BASE_DOMAIN` unset so tunnels sit directly under `spec-weave.com`. Leave
-`FCM_SERVICE_ACCOUNT` unset until there is an Android app. `APNS_ENVIRONMENT=production` serves
-TestFlight and App Store builds. A phone running an Xcode debug build gets no push from this relay.
+`RELAY_TUNNEL_BASE_DOMAIN` unset so tunnels sit directly under `spec-weave.com`. Set the
+`FCM_SERVICE_ACCOUNT` secret to send push to Android phones (see
+[Android notifications](./android-notifications.md)); without it only iPhones get push.
+`APNS_ENVIRONMENT=production` serves TestFlight and App Store builds. A phone running an Xcode debug
+build gets no push from this relay.
 
 ## 5. Set them in GitHub (10 minutes)
 
@@ -220,7 +221,6 @@ gh variable set RELAY_GLOBAL_MANAGED_TUNNEL_CAP $E -b '950'
 gh variable set RELAY_FREE_MANAGED_TUNNEL_CAP $E -b '800'
 gh variable set CLERK_PUBLISHABLE_KEY     $E -b 'pk_live_...'
 gh variable set CLERK_JWT_AUDIENCE        $E -b 'studio-code-relay'
-gh variable set CLERK_JWT_TEMPLATE        $E -b 'studio-relay'
 gh variable set APNS_ENVIRONMENT          $E -b 'production'
 gh variable set APNS_TEAM_ID              $E -b '<team id>'
 gh variable set APNS_KEY_ID               $E -b '<key id>'
@@ -248,9 +248,9 @@ gh workflow run deploy-relay.yml -R $R --ref main
 gh run watch -R $R "$(gh run list -R $R -w deploy-relay.yml -L 1 --json databaseId -q '.[0].databaseId')"
 ```
 
-The first deploy takes about 10 minutes. It creates the D1 database and applies its migrations,
-the queues and the Worker on `relay.spec-weave.com`. From then on, every push to `main` redeploys
-the relay.
+The first deploy takes about 10 minutes. It creates the D1 database and applies its migrations, the
+queues and the Worker on `relay.spec-weave.com`. From then on, a push to `main` that changes
+`infra/relay/`, `packages/`, the root package files, `patches/` or the workflow redeploys the relay.
 
 ## 7. Check the relay (5 minutes)
 
@@ -268,8 +268,8 @@ attached yet. Wait two minutes and try again before reading the deploy log.
 
 1. Run the release: `bash scripts/release/request-release.sh --urgent "Connect launch"` (the workflow picks the version), or leave it to the next scheduled window. The run log prints
    `build: Persi Connect on (relay https://relay.spec-weave.com)` when it picked up the values.
-2. After the update installs, open Persi > Settings > Machines > **Use Persi on
-   your phone** and sign in with Apple. The Mac publishes itself and starts its tunnel.
+2. After the update installs, open Persi > Settings > Machines > **Your phone**
+   and sign in to Persi with Apple. The Mac publishes itself and starts its tunnel.
 3. In a terminal on the Mac: `specweave-studio connect status`. It should show the account,
    this Mac as linked, and a `https://prod-....spec-weave.com/` endpoint. Then
    `curl -sI <that endpoint>` should return an HTTP status, not a TLS error.
@@ -285,10 +285,10 @@ first and falls back to its Connect address. Tailscale on both machines is optio
 
 - In Cloudflare, open Workers & Pages > the relay Worker > Logs and search for
   `Finished managed tunnel cleanup`. The five-minute cron logs it whenever it found inactive
-  tunnels. In `dry-run` mode, its `wouldDelete` field counts the tunnels it would remove (and
-  `wouldDeleteLegacy` the legacy ones). If that count matches Macs that are really gone, run
-  `gh variable set RELAY_TUNNEL_CLEANUP_MODE $E -b enabled` and then
-  `gh workflow run deploy-relay.yml -R $R --ref main`.
+  tunnels. Production always runs with `RELAY_TUNNEL_CLEANUP_MODE=enabled`, so its `deleted` field
+  counts tunnels already removed. With `RELAY_LEGACY_TUNNEL_CLEANUP_MODE=dry-run`, its
+  `wouldDeleteLegacy` field counts the legacy tunnels it would remove. To remove those too, follow
+  [legacy tunnel cleanup](./release.md#legacy-tunnel-cleanup).
 - Each linked Mac holds one Cloudflare Tunnel. Check Zero Trust > Networks > Tunnels against
   Cloudflare's per-account tunnel limit once sign-ups grow.
 

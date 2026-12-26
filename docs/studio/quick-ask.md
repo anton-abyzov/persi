@@ -2,6 +2,8 @@
 
 A small window that opens over any app, so a question reaches an agent without switching to Persi first. Press the shortcut, type or speak, press Enter. The answer arrives in the same window, which grows to show it.
 
+Quick ask is on by default. It sends to Persi, opens at the regular size (680 px wide) and has glass on.
+
 ## Shortcut
 
 | System  | Default                |
@@ -10,7 +12,7 @@ A small window that opens over any app, so a question reaches an agent without s
 | Windows | Alt+Shift+Space        |
 | Linux   | Alt+Shift+Space on X11 |
 
-The chord is registered with the system while the app runs. It also opens from File > Quick Ask and from the tray icon, which is the only way on Wayland: a Wayland session gives an app no shortcut that works in every other app.
+The chord is registered with the system while the app runs. It also opens from File > Quick Ask and from the tray icon. On Wayland these two are the only ways: a Wayland session gives an app no shortcut that works in every other app.
 
 Change the chord in Settings > App > Quick ask. The recorder refuses a chord the system keeps for itself, one the app menu uses, one with no Control, Alt or Command key, and one that capture or an installed page already holds, and names the holder. It records in the main window only. When the saved chord cannot be registered, for example because another app took it, the page says "No shortcut is active." and nothing else is tried in its place.
 
@@ -34,7 +36,7 @@ The machine is this one unless another is chosen in Settings; a machine that is 
 - Escape or a click elsewhere hides it. It stays open while a file picker it opened is in front.
 - It hides when the screen locks or the computer sleeps, and does not open over a locked screen.
 - It keeps its conversation until "New" is pressed, so reopening continues it.
-- Glass shows the desktop blurred through it on macOS and Windows 11; Windows 10 and Linux get the plain surface. It follows the system's Reduce transparency setting and can be turned off.
+- Glass shows the desktop blurred through it on macOS and on Windows 11 22H2 or later; older Windows and Linux get the plain surface. It follows the system's Reduce transparency setting and can be turned off.
 
 ## Limits
 

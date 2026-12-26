@@ -15,7 +15,9 @@ The shared client asks only for scopes Google reviews without a security audit. 
 
 ## Set it up
 
-Official releases include Persi's shared Google OAuth client. Open **Settings > Persi > Google account** on the host running your project, choose the services, and press **Connect Google**. Approve Google's consent screen, then under **Projects that may read it** enable the services for your project. Every project starts with no access. Connecting Google to another app does not connect it to Persi.
+Official releases include Persi's shared Google OAuth client. Open **Settings > Persi > Google account** on the host running your project, choose the services, and press **Connect Google**. If Google says it has not verified Persi yet, choose **Advanced**, then **Go to Persi**. Approve Google's consent screen, then under **Projects on this machine** enable the services for your project. When an account is first connected, your Personal projects can read it. Every other project starts with no access. Connecting Google to another app does not connect it to Persi.
+
+**Enable for all active projects** turns one read service on for every active project, and **Disable all** turns a service off for every project in the list, archived ones included. Neither button changes the assistant's own switches under **Persi**. **Change Google permissions** asks Google for more or fewer services.
 
 With the shared client, agents see only the Drive files you hand them: press **Choose Drive files** and pick them in Google Picker. Files you pick stay readable until you remove Persi's access in your Google account.
 
@@ -24,7 +26,7 @@ To let agents read mail and search all of Drive, choose **Use your own OAuth cli
 1. Open [Google Cloud Personal mode](https://console.cloud.google.com/auth/overview/personal) and create a project. Personal mode works only for your own account and needs no verification, so Google shows no warning.
 2. Enable the Gmail API, the Google Calendar API and the Google Drive API.
 3. Create an OAuth client of type **Desktop app**, tick **Use this client for an AI-powered agent**, and download its JSON file.
-4. Upload that file under **Client JSON file**, or paste the client ID and secret. The file is read in the page and the secret goes straight to the host's secret store.
+4. Upload that file under **Client JSON file**, or paste the client ID and secret. The file is read in the page and the secret goes straight to the host.
 
 Then press **Connect Google** again. An organisation can use the same steps with an Internal client in its Google Workspace.
 
@@ -32,7 +34,7 @@ Then press **Connect Google** again. An organisation can use the same steps with
 
 After the first account connects, **Add another Google account** opens Google's account chooser; pick another account there and approve. Up to ten accounts can be kept on one host. Each has its own sign-in, the services Google granted it, and its own project switches. A new account starts on for your Personal projects only, like the first.
 
-Give each account a label, such as Work or Personal, so you and your agents can name it. Under **Projects that may read each account**, pick an account to see and change its switches. When a project may read more than one account, **Make default** chooses the account its agents use when nobody names one; otherwise it is the first account it may read.
+Give each account a label, such as Work or Personal, so you and your agents can name it. Under **Projects on this machine (per account)**, pick an account to see and change its switches. When a project may read more than one account, **Make default** chooses the account its agents use when nobody names one; otherwise it is the first account it may read.
 
 **Reconnect** on an account signs in to that account again and keeps its switches and label. **Disconnect** on one account revokes only its sign-in and keeps its switches for the next sign-in; **Remove** on one account also forgets it and its switches. The other accounts keep working.
 
@@ -49,7 +51,7 @@ Threads in a project with access get these tools. Search and list tools take an 
 | `studio_google_status`             | Project access and setup guidance, with each account the project may read and which is the default; `checkConnection: true` verifies allowed APIs without returning mail, events or file contents. |
 | `studio_google_gmail_search`       | Messages matching a Gmail search such as `is:unread newer_than:1d`: sender, subject, date, snippet.                                                                                                |
 | `studio_google_gmail_read`         | One message as text, with its attachments listed but not opened.                                                                                                                                   |
-| `studio_google_gmail_create_draft` | Saves a reply as a draft in the mailbox that received the message, threaded under it (needs **Gmail drafts** and your own client).                                                                 |
+| `studio_google_gmail_create_draft` | Saves a reply as a draft in the mailbox that received the message, threaded under it (needs **Draft replies** and your own client).                                                                |
 | `studio_google_gmail_compose`      | Writes a new plain-text email kept inside Persi for two days, never in the mailbox; works on either client. Nothing is sent until you choose **Send** on the card.                                 |
 | `studio_google_gmail_propose_send` | Shows a reply card in the thread with each draft as Gmail holds it, the address it is sent from, and **Send** / **Don't send**; the thread waits on you.                                           |
 | `studio_google_gmail_send_draft`   | Sends one draft you chose **Send** for on that card. Persi checks your answer; without it nothing is sent.                                                                                         |
@@ -63,19 +65,20 @@ With **Reference my writing style** on, Persi can learn how you write from your 
 
 ## Proactive briefing
 
-When the personal assistant (Persi) is on and it may read Gmail or Calendar, Persi gives it a **Proactive briefing** routine. With several accounts it covers all of them, grouped by account, and saves each reply draft in the mailbox the message came to: every day at 08:00, in a thread of its own, it lists up to five messages that need your reply and five other things that need your attention, with today's schedule, and saves reply drafts in Gmail. It is set up once: a briefing you retime, turn off or delete stays that way, and adding another account does not make a second one. Ask the assistant to change its time or what it covers.
+When the personal assistant (Persi) is on and it may read Gmail or Calendar, Persi gives it a **Proactive briefing** routine. With several accounts it covers all of them, grouped by account, and saves each reply draft in the mailbox the message came to: every day at 08:00, in a thread of its own, it lists up to five messages that need your reply and five other things that need your attention, with today's schedule, and saves reply drafts in Gmail. It is set up once: a briefing you retime, turn off or delete stays that way, and adding another account does not make a second one. When Persi is linked across your machines, only the machine that runs its routines creates the briefing. Ask the assistant to change its time or what it covers.
 
-When it saved drafts, the briefing ends with a reply card: each draft with its recipient, subject and text, and **Send** or **Don't send**. The card leaves the thread waiting on you, so you are notified on your desktop and phone like any question. Drafts you choose **Send** for are sent from your Gmail; the others stay as drafts. Typing an answer instead asks the assistant to change that reply and show it again. The assistant never answers invitations, archives or deletes mail, or sends anything you did not choose **Send** for.
+When it saved drafts, the briefing ends with a reply card: each draft with its recipient, subject and text, and **Send** or **Don't send**. The card leaves the thread waiting on you, so you are notified on your desktop and phone like any question. Drafts you choose **Send** for are sent from your Gmail. Every draft, sent or not, stays in Gmail, so do not send a sent one again there. Typing an answer instead asks the assistant to change that reply and show it again. The assistant never answers invitations, archives or deletes mail, or sends anything you did not choose **Send** for.
 
 **Morning briefing**, next to a project with access, still opens a scheduled task with the prompt written for any other project.
 
 ## Security
 
-- With the shared client Persi asks Google only for `calendar.readonly`, `drive.file` and, when you tick **Send mail you approve**, `gmail.send`, plus your address. With your own client it asks for `gmail.readonly`, `calendar.readonly` and `drive.readonly`, and `gmail.compose` when you tick **Gmail drafts**. Either way, agents send a message only after you choose **Send** for it on a reply card in the same thread; the server checks that answer before each send. If you untick a service on Google's consent screen, Persi cannot turn it on for any project.
+- With the shared client Persi asks Google only for `calendar.readonly`, `drive.file` and, when you tick **Send mail you approve**, `gmail.send`, plus your address. With your own client it asks for `gmail.readonly`, `calendar.readonly` and `drive.readonly`, and `gmail.compose` when you tick **Draft replies (you send)**, which needs **Read mail**. Either way, agents send a message only after you choose **Send** for it on a reply card in the same thread; the server checks that answer before each send. If you untick a service on Google's consent screen, Persi cannot turn it on for any project.
 - **Choose Drive files** opens a single-use page on this host that holds a short-lived Google access token for Google Picker. It expires after ten minutes or one use.
 - Sign-in uses PKCE and a single-use state value. The callback address answers only a sign-in that Persi itself started.
-- The client secret and refresh token are kept in the host's secret store (`<stateDir>/secrets`, mode 0600). Clients never receive them. Requests to Google are kept out of traces, and errors report only the operation and Google's error code.
+- On a Mac the client secret and refresh token are kept in the Keychain. On other systems, or when the Keychain refuses, they are kept in the host's secret store (`<stateDir>/secrets`, mode 0600). Clients never receive them. Requests to Google are kept out of traces, and errors report only the operation and Google's error code.
 - Access is granted per project and per service. Outside MCP clients, and threads of other projects, get nothing.
+- Under **Other machines** you can let work from another machine read a source here. It is off until you turn it on, and it is always read only. Your own joined machines are not limited by it.
 - Signing in with a different Google account adds it beside the saved ones; it never inherits another account's project switches.
 - **Disconnect** revokes the refresh token at Google and forgets it. Project switches are kept for the next sign-in of that account. **Remove** at the bottom of the page forgets every account, the client and every switch.
 - If Google ends Persi's access, for example after you remove it under Google Account > Security, the next agent call fails, and the settings page asks you to sign in again.

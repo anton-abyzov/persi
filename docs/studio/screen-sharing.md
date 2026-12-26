@@ -12,7 +12,7 @@ Screen sharing is off on every machine until a person turns it on at that machin
 ## Turn it on
 
 1. At the Mac you want to view, open Settings > Machines and find this Mac's card.
-2. Turn on "Screen sharing". macOS asks for Touch ID or your account password. That is the app
+2. Turn on "Let your approved devices view this machine's screen". macOS asks for Touch ID or your account password. That is the app
    checking that a person is at the machine; a click alone never turns it on.
 3. The first time, macOS also asks for Screen Recording for Persi
    (System Settings > Privacy & Security > Screen & System Audio Recording). Without it there is
@@ -60,6 +60,11 @@ what is missing and ask that person, nothing more.
   the pane. Screen Recording also has **Quit and reopen**, because macOS applies a new grant
   only after the app restarts. The rows read again every 5 seconds and at once when you come back to
   the window.
+- **On macOS 27.3**, adding Persi to the control list takes more steps than a switch: press **+** and
+  choose Persi under "Recently Requested" (or drag it in from the helper Persi shows), choose
+  **Override System Protections**, confirm each of the five warnings, then **Allow System & App
+  Protection Override** and enter the password. The first live view can also bring up "Persi is
+  requesting to bypass the system private window picker". Press **Allow** at the Mac.
 - **A switch that reads as on but does not work.** First turn Persi off and on again in the
   list. For control, if it is still refused, use **Reset and ask again** or remove Persi with
   the minus button and add it again. Do not remove Persi from Screen & System Audio Recording:
@@ -159,10 +164,10 @@ A successful Unlock or the Mac becoming unlocked while remote lock-screen input 
 counts as an unlock for this session, even if someone at the Mac entered the password.
 
 **End**, **Stop control**, a disconnection, silence or the session time limit starts a 45-second
-reconnect window. The Mac locks again unless the same approved device reconnects. Choose
+reconnect window. Unless the same approved device reconnects, Persi then tries to lock the Mac. Choose
 **End and leave unlocked** to keep it open. **Stop** on the Mac also leaves it unlocked.
 Revoking access, turning sharing off, losing the banner or quitting the app triggers an
-immediate lock. The helper also locks on unexpected exit after an unlock. Persi checks
+immediate lock attempt. The helper also tries to lock on unexpected exit after an unlock. Persi checks
 the result after 2 seconds. Check the session list for a failed re-lock and lock the Mac
 yourself if needed.
 
@@ -171,9 +176,9 @@ counts and input timings for lock-screen input.
 
 ## Share a Linux computer
 
-A Linux computer can show its screen, be controlled, be unlocked and, if you allow it, be signed in
-to after a restart. A small system service does this, so it also works while the Persi window is
-closed. The parts above about viewing, the 6-digit code, grants and time limits apply here too. This
+The Linux controls cover viewing, control, unlocking and access to the login screen. A small system service does this, so it is built to work while the Persi window is
+closed. A live test of viewing, control, unlock and sign-in after a restart on a released build is
+still open, so test your computer while you are at it. The parts above about viewing, the 6-digit code, grants and time limits apply here too. This
 section says what is different.
 
 ### What it needs
@@ -198,6 +203,7 @@ section says what is different.
 5. Compare the ID in that dialog, four groups such as `7K3Q-ABCD-EFGH-JKMN`, with the one the viewing
    device shows while it waits. The ID is made from the device's own key. The name beside it is only
    what the device calls itself. If the IDs differ, deny.
+6. The first time, type the 6-digit code from the Linux screen on the viewing device within 60 seconds.
 
 The package installs this turned off, and an update never turns it on. It works for one user of the
 computer at a time: the one who turned it on.
@@ -206,7 +212,7 @@ Each of these is a permission of its own, and each new one needs the system's di
 view, control, **Can unlock this computer**, and **Can sign in at the login screen**, which is off
 until you turn it on for a device. Removing a permission needs no password and takes effect at once.
 
-### What works in each state
+### What to expect in each state
 
 | The Linux computer                        | Picture                                               | Keys and pointer                                    |
 | ----------------------------------------- | ----------------------------------------------------- | --------------------------------------------------- |
@@ -218,10 +224,11 @@ until you turn it on for a device. Removing a permission needs no password and t
 
 **Unlock.** Enter your login password in the viewer's **Locked** panel. The system checks it. Persi
 does not type it into your session, store it or log it. After 3 wrong passwords that device waits 15
-minutes, also if the service restarts. A computer unlocked this way locks again when the session
-ends, also after **Stop** at the computer and after a crash of the service. If somebody unlocks it at
-the computer instead, it stays unlocked. On a Mac, Stop leaves it
-unlocked; here it locks, because another program could press Stop.
+minutes, also if the service restarts. After a remote unlock, Persi tries to lock
+the computer again when the session ends, once the same device has had 45 seconds to come back. Check
+that it locked. On Linux, **Stop** at the computer is designed to try the lock at once. Locking after a
+crash of the service is not proven. If somebody unlocks it at the computer instead, it stays unlocked. On a Mac, Stop leaves it
+unlocked.
 
 **Login screen.** What you type there goes to the login screen itself, so its keyboard layout counts,
 and it can differ from yours. No banner is possible there: a person at the computer sees what happens
@@ -377,7 +384,8 @@ While a device controls the Mac:
 
 Control needs Persi turned on in the Mac's list of apps that may control it
 (System Settings > Privacy & Security > Device Control and Data Access on macOS 27; Accessibility on
-older macOS) and the input helper in the app. The Mac says which name its macOS uses, so the viewer
+older macOS) and the input helper in the app. macOS 27.3 titles the same list "System & App
+Protection Override", which the app does not name yet. The Mac says which name its macOS uses, so the viewer
 names the list as that Mac shows it; a Mac older than this gets both names. While a view is live
 the Mac checks every 3 seconds whether control could work, and tells the viewer why not:
 **Request control** shows disabled with "On Mac Studio: turn on Persi in System Settings >
@@ -472,10 +480,10 @@ macOS shows (`TISCopyCurrentKeyboardInputSource`, in the Mac's own language) and
 layout types on 16 sampled keys with no modifier (`UCKeyTranslate`). Each controlling state carries
 both. The viewer reads its own layout for the same keys with `navigator.keyboard.getLayoutMap()`
 where the browser has it. While typing as keys, when the same keys type other characters on the two
-sides, a line under the Keys bar says so, for example "Mac Studio types with ABC: these keys type
-qwerty there and йцукен here.", with **Switch to characters**. Names are never compared: ABC and
-U.S. type the same and say nothing. When the viewing device's layout cannot be read, the line names
-only the Mac's input source.
+sides, a line under the Keys bar says so, for example "Mac Studio types with ABC, this device uses
+Russian: these keys type qwerty there and йцукен here.", with **Switch to characters**. Names are
+never compared: ABC and U.S. type the same and say nothing. When the viewing device's layout cannot
+be read, the line names only the Mac's input source.
 
 A Mac on the app from November 30, 2026 also takes the keys older ones lacked (Help, the numeric
 pad's Clear, F20, the Japanese and Korean input keys, the context menu key), keeps Caps Lock as it is
