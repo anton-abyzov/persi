@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - one private file per record, written with fsync and rename.
+// @effect-diagnostics nodeBuiltinImport:off globalDate:off - one private file per record, written with fsync and rename; its age is wall time, as its mtime is.
 /**
  * The full handoff record of a continuation whose opening message left things
  * out (handoffSeedPlan.ts). One file per thread and digest under the state

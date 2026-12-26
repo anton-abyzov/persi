@@ -222,9 +222,6 @@ export function renderHandoffRecord(source: HandoffContextSource): string {
   ].join("\n\n");
 }
 
-export const UNKNOWN_CHILD_REFUSAL =
-  "A child still has unknown execution ownership. Reconcile it on its owning host before takeover.";
-
 /**
  * Why a destination from before the handoff record cannot open this thread, or
  * null. It is asked on the source, with the formatter that destination runs, so
