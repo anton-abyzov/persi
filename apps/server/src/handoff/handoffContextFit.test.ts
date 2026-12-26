@@ -25,7 +25,12 @@ import {
 import { HANDOFF_SEED_MAX_CHARS, handoffSeed } from "./handoffPreflight.ts";
 import { HandoffRefusal } from "./HandoffReceiver.ts";
 import { UNKNOWN_CHILD_REFUSAL, UNSETTLED_CHILD_REFUSAL } from "./handoffResume.ts";
-import { type HandoffContextSource, idleSeed, planHandoffSeed } from "./handoffSeedPlan.ts";
+import {
+  type HandoffContextSource,
+  idleSeed,
+  olderDestinationFailure,
+  planHandoffSeed,
+} from "./handoffSeedPlan.ts";
 import { makeRig, type Rig, type RigMachine } from "./handoffTransfer.test.fixture.ts";
 import { HANDOFF_CAPABILITIES, HANDOFF_CONTEXT_FIT_CAPABILITY } from "./handoffWire.ts";
 
@@ -389,6 +394,36 @@ describe("planHandoffSeed", () => {
         expect(planned.seed).toBe(resume ? whole : idleSeed(whole));
       }
     }
+  });
+
+  it("measures for an older machine exactly what that machine refuses", () => {
+    const of = (length: number) => {
+      const { checkpoint } = plan("x".repeat(length), true).input.replica;
+      const sent = { sourceLabel: "A", reason: "handoff", checkpoint };
+      return {
+        length: handoffSeed({ ...sent, lastMessages: [] }).length,
+        failure: olderDestinationFailure({ machineLabel: "B", capabilities: olderRelease }, sent),
+      };
+    };
+    const room = HANDOFF_SEED_MAX_CHARS - of(1).length + 1;
+    expect(of(room)).toEqual({ length: HANDOFF_SEED_MAX_CHARS, failure: null });
+    expect(of(room + 1).length).toBe(HANDOFF_SEED_MAX_CHARS + 1);
+    expect(of(room + 1).failure?.check).toBe("version");
+  });
+
+  it("holds its rules at the longest names a checkpoint may carry", () => {
+    const { input } = plan("Done", false, {
+      branch: "b".repeat(512),
+      children: Array.from({ length: 200 }, (_, index) => child(index, 400, "leased")),
+    });
+    const planned = planHandoffSeed(
+      { ...input, replica: { ...input.replica, sourceLabel: "L".repeat(120) } },
+      { threadId: ThreadId.make(`thread:${"t".repeat(120)}`), resume: false },
+    );
+    expect(planned.seed.length).toBeLessThanOrEqual(HANDOFF_SEED_MAX_CHARS);
+    expect(planned.seed).toContain("0 of 200 children settled; 200 still belong");
+    expect(planned.seed).toContain("A person's Stop stays final");
+    expect(planned.seed).toContain("read every receipt in the record");
   });
 
   it("counts the receipts it leaves out and keeps every one in the record", () => {
