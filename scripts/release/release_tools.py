@@ -264,7 +264,7 @@ PREFIX = re.compile(
 INTERNAL = re.compile(
     r'\b(?:CI|sharding|shards?|evals?|test suite|gate lane|gated run|worktree owners|linked memory digests|'
     r'retired .+ views|review round|lint|typecheck|dependabot)\b|'
-    r'^(?:clarify where agent sessions may run|tests?|format|refactor|bump|update dependencies|merge branch|fixup!|squash!)\b|'
+    r'^(?:clarify where agent sessions may run|tests?|format|refactor|bump|update dependencies|merge branch)\b|^(?:fixup|squash)!(?:\s|$)|'
     r'^(?:cover|add|fix|update|split)\b.*\btests?\b', re.I)
 SEVERE = re.compile(r'\b(?:data loss|lost work|crash(?:es|ing)?|security fix|corruption)\b', re.I)
 NEW = re.compile(r'^(?:add|introduce|enable|support|allow|launch|bring)\b|'
@@ -277,6 +277,8 @@ def unpack_title(title):
         prefix = PREFIX.match(title)
         if not prefix:
             return title.strip(), fields
+        if (prefix.group('kind') or '').lower() == 'revert':
+            fields['reverted'] = True
         fields.update({k: v.lower() for k, v in prefix.groupdict().items() if v})
         title = title[prefix.end():]
 
@@ -297,30 +299,46 @@ EDITORIAL_COPY = {
 
 def release_sections(records, refs=False):
     candidates = []
+    rolled_back = set()
     for subject, copy, priority in records:
-        subject = subject.strip()
+        subject, copy, priority = subject.strip(), copy.strip(), priority.strip()
+        quoted = re.fullmatch(r'Revert "(.+)"', subject)
+        if quoted:
+            subject = 'revert: ' + quoted.group(1)
         pr = re.search(r'\s*\(#(\d+)\)$', subject)
         title, fields = unpack_title(subject[:pr.start()] if pr else subject)
         if BUMP_SUBJECT.fullmatch(title) or copy.lower() == 'skip' or PUBLIC_UPSTREAM_NAME.search(subject):
             continue
         kind = fields.get('kind')
+        override = priority.lower() == 'highlight' or fields.get('breaking')
+        # Newest first: a rollback must also suppress the original in this range.
+        if title.casefold() in rolled_back:
+            continue
+        if fields.get('reverted'):
+            rolled_back.add(title.casefold())
         if copy:
             title, _ = unpack_title(re.sub(r'\s*\(#\d+\)$', '', copy))
-        elif (kind in ('chore', 'build', 'ci', 'docs', 'test', 'refactor', 'style', 'maintenance', 'release')
-              or fields.get('scope') in ('ci', 'tests', 'eval', 'build') or INTERNAL.search(title)):
+        elif not override and (kind in ('chore', 'build', 'ci', 'docs', 'test', 'refactor', 'style', 'maintenance', 'release')
+              or fields.get('scope') in ('ci', 'test', 'tests', 'eval', 'evals', 'build') or INTERNAL.search(title)):
             continue
         if not title or PUBLIC_UPSTREAM_NAME.search(title):
             continue
-        title = re.sub(r'spec\s*with\s*code', 'Persi', title, flags=re.I)
-        if priority.lower() == 'highlight' or fields.get('breaking'):
+        # Brand prose only. Preserve paths, package names and inline code.
+        title = re.sub(r'`[^`]*`|(?<![\w./-])spec\s*with\s*code(?![\w/-]|\.\w)',
+                       lambda m: m[0] if m[0].startswith('`') else 'Persi', title, flags=re.I)
+        if fields.get('reverted') and not copy:
+            title = f'Rolled back “{title}”'
+        if override:
             rank = 0
+        elif fields.get('reverted'):
+            rank = 3
         elif SEVERE.search(title):
             rank = 1
         elif kind in ('feat', 'feature') or NEW.search(title):
             rank = 2
         else:
             rank = 3 if copy or kind in ('fix', 'perf') else 4
-        if not copy:
+        if not copy and not fields.get('reverted'):
             title = EDITORIAL_COPY.get(title, title)
             title = re.sub(r'^detect and link (.+) by default$', r'Persi now detects and links \1 by default', title)
             title = re.sub(r'^skip rebuilding unchanged (.+)$', r'Reuse unchanged \1', title)
@@ -339,9 +357,9 @@ def release_sections(records, refs=False):
         seen_titles.add(key)
         if duplicate:
             continue
-        if title[:2].islower():
+        if title.split()[0].islower():
             title = title[0].upper() + title[1:]
-        if refs and pr and PRIVATE_REPO == PUBLIC_REPO:
+        if refs and pr and PRIVATE_REPO.lower() == PUBLIC_REPO.lower():
             title += f' ([#{pr}](https://github.com/{PUBLIC_REPO}/pull/{pr}))'
         section = 'Highlights' if rank <= 2 else 'Improvements and fixes'
         sections[section].append('- ' + title)
@@ -353,12 +371,15 @@ def notes(repo, to, release, base=None, refs=False):
     if base:
         fmt = '%s%x00%(trailers:key=Release-note,valueonly,unfold,separator=%x20)%x00' \
               '%(trailers:key=Release-priority,valueonly,unfold,separator=%x20)'
-        log = subprocess.run(['git', '-C', str(repo), 'log', '--no-merges', '--format=' + fmt, '%s..%s' % (base, to)],
+        log = subprocess.run(['git', '-C', str(repo), 'log', '--no-merges', '-z', '--format=' + fmt, '%s..%s' % (base, to)],
                              capture_output=True, text=True, env=dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull))
         if log.returncode != 0:
             lines.extend(['<!-- %s is not in this history; write the notes by hand. -->' % base[:12], ''])
         else:
-            records = [line.split('\0') for line in log.stdout.split('\n') if line.count('\0') == 2]
+            # Git terminates each three-field record with NUL. Folded trailers
+            # may still contain CR/LF, so line boundaries are not record boundaries.
+            fields = [re.sub(r'[\r\n]\s*', ' ', value) for value in log.stdout.split('\0')]
+            records = zip(*[iter(fields)] * 3)
             lines.extend(release_sections(records, refs))
     return '\n'.join(lines + VERIFY_NOTES) + '\n'
 

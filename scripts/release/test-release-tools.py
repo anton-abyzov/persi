@@ -220,6 +220,35 @@ class Notes(Temporary):
             '### Improvements and fixes', '', '- Load projects faster', ''])
         self.assertEqual(release_tools.release_sections(records[4:7]), [])
 
+    def test_reverts_are_not_features(self):
+        result = release_tools.release_sections([
+            ('revert: 2018: feat: add dark mode (#400)', '', ''),
+            ('2018: feat: add dark mode (#399)', '', ''),
+            ('Revert "feat: add wallpapers (#123)"', '', ''),
+            ('feat: add wallpapers (#123)', '', ''),
+        ])
+        self.assertEqual(result, ['### Improvements and fixes', '',
+                                  '- Rolled back “add dark mode”', '- Rolled back “add wallpapers”', ''])
+
+    def test_priority_override_and_filtering(self):
+        result = release_tools.release_sections([
+            ('chore!: drop macOS 13 support', '', ''),
+            ('refactor: new workspace switcher', '', ' highlight '),
+            ('feat!: unfinished', ' skip ', 'highlight'),
+            ('fixup! add themes', '', ''), ('squash! add themes', '', ''),
+            ('fix(test): flaky login', '', ''), ('fix(evals): tighten checks', '', ''),
+        ])
+        self.assertEqual(result, ['### Highlights', '', '- Drop macOS 13 support',
+                                  '- New workspace switcher', ''])
+
+    def test_brand_and_technical_identifiers(self):
+        result = release_tools.release_sections([
+            ('fix: macOS preserves ~/.specwithcode and com.specwithcode.ios', '', ''),
+            ('fix: Spec With Code supports the `specwithcode` command', '', ''),
+        ])
+        self.assertIn('- macOS preserves ~/.specwithcode and com.specwithcode.ios', result)
+        self.assertIn('- Persi supports the `specwithcode` command', result)
+
     def test_december_25_range(self):
         # git log --no-merges --format=%s v1.3.35..v1.3.36 (f0dee2308..8f3b79e2a)
         subjects = """Prepare Persi 1.3.36 release
@@ -260,7 +289,7 @@ Full access: Git work for the task needs no approval (#2068)
         def commit(subject):
             (repo / 'file.txt').write_text(subject)
             subprocess.run(GIT + ['-C', str(repo), 'add', '-A'], check=True, env=GIT_ENV)
-            subprocess.run(GIT + ['-C', str(repo), 'commit', '-q', '-m', subject], check=True, env=GIT_ENV)
+            subprocess.run(GIT + ['-C', str(repo), 'commit', '--cleanup=verbatim', '-q', '-m', subject], check=True, env=GIT_ENV)
             return subprocess.run(['git', '-C', str(repo), 'rev-parse', 'HEAD'], check=True, capture_output=True,
                                   text=True, env=GIT_ENV).stdout.strip()
 
@@ -273,10 +302,11 @@ Full access: Git work for the task needs no approval (#2068)
         commit('Prepare Persi for offline use')
         commit('feat: internal title (#252)\n\nRelease-note: Share a project\nRelease-priority: highlight')
         commit('feat: unfinished\n\nRelease-note: skip')
+        commit('fix: folded (#253)\r\n\r\nRelease-note: First part\r\n  second part\r\nRelease-priority: highlight\r\n')
         head = commit('Prepare Persi 1.2.0 release')
         text = release_tools.notes(repo, head, '1.2.0', base)
         self.assertNotIn('unfinished', text)
-        self.assertIn('### Highlights\n\n- Share a project\n', text)
+        self.assertIn('### Highlights\n\n- First part second part\n- Share a project\n', text)
         self.assertIn('Share a project ([#252]', release_tools.notes(repo, head, '1.2.0', base, True))
         self.assertNotIn('README', text)
         self.assertEqual(release_tools.public_notes(text), text)
