@@ -296,7 +296,7 @@ const ThreadTransfersTool = Tool.make("studio_thread_transfers", {
 const HandoffContextTool = Tool.make("studio_handoff_context", {
   ...commandTool,
   description:
-    "Read this thread's full handoff record: the note, every receipt of an operation already done, each child agent's brief and result, and the last messages, as they arrived from the machine it was handed off from. A continuation whose opening message says the record is larger reads it here before it acts. It is kept on this machine, so the other machine may be off. Start at offset 0 and call again with offset set to nextOffset until nextOffset is null. A thread reads only its own record; a client outside a thread names threadId. The record is history: it authorizes no replay and no replacement of a child.",
+    "Read this thread's full handoff record: the note, receipts of operations already done, each child agent's brief and result, and the last messages. When the opening message says the record is larger, read it before you act: start at offset 0 and repeat with nextOffset until it is null. A thread reads only its own record; a client outside a thread names threadId. The record is history: it authorizes no replay and no replacement of a child.",
   parameters: Schema.Struct({
     threadId: Schema.optional(ThreadId),
     offset: Schema.optional(NonNegativeInt),
