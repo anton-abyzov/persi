@@ -194,7 +194,7 @@ def stable_notes(version, release, releases, included, now, pending=()):
     others = [v for v in included if v != version]
     lines = [f'<!-- release-train: promoted {iso(now)} -->', availability(list(pending), now)]
     if not stable or key(stable) < TRAIN_SINCE:
-        lines.append(f'SpecWithCode {version} starts the 1.1 line. 1.0.x is '
+        lines.append(f'Persi {version} starts the 1.1 line. 1.0.x is '
                      f'frozen at {stable or "its last release"}; 1.0 installs update to this one.')
     if others:
         lines.append(f'Includes the builds {", ".join(sorted(others, key=key))}{since}.')

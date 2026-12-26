@@ -200,6 +200,100 @@ class Versions(unittest.TestCase):
 
 
 class Notes(Temporary):
+    def test_priority_and_identity(self):
+        records = [
+            ('fix(web): 1234: repaint button (#11)', '', ''),
+            ('1234: feat(web): add themes (#12)', '', ''),
+            ('Add themes. (#13)', '', ''),
+            ('fix: prevent data loss (#14)', '', ''),
+            ('chore: update deps', '', ''),
+            ('ci: builds', '', ''),
+            ('test: smoke', '', ''),
+            ('perf(server): load projects faster', '', ''),
+            ('feat: hidden', 'skip', ''),
+            ('feat: new layout', '2048: fix(web): Try SpecWithCode offline', 'highlight'),
+        ]
+        self.assertEqual(release_tools.release_sections(records, True), [
+            '### Highlights', '', '- Try Persi offline',
+            '- Prevent data loss ([#14](https://github.com/anton-abyzov/persi/pull/14))',
+            '- Add themes ([#12](https://github.com/anton-abyzov/persi/pull/12))', '',
+            '### Improvements and fixes', '', '- Load projects faster', ''])
+        self.assertEqual(release_tools.release_sections(records[4:7]), [])
+
+    def test_reverts_are_not_features(self):
+        result = release_tools.release_sections([
+            ('revert: 2018: feat: add dark mode (#400)', '', ''),
+            ('2018: feat: add dark mode (#399)', '', ''),
+            ('Revert "feat: add wallpapers (#123)"', '', ''),
+            ('feat: add wallpapers (#123)', '', ''),
+        ])
+        self.assertEqual(result, ['### Improvements and fixes', '',
+                                  '- Rolled back “add dark mode”', '- Rolled back “add wallpapers”', ''])
+
+    def test_squash_rollback_only_links_the_outer_pr(self):
+        original = '2018: feat!: add themes (#2090)'
+        records = [(f'Revert "{original}" (#2091)', '', ''), (original, '', '')]
+        self.assertEqual(release_tools.release_sections(records),
+                         ['### Improvements and fixes', '', '- Rolled back “add themes”', ''])
+        self.assertEqual(release_tools.release_sections(records, True)[2],
+                         '- Rolled back “add themes” ([#2091](https://github.com/anton-abyzov/persi/pull/2091))')
+        records[0] = (f'Revert "{original}" (#2091)', 'skip', '')
+        self.assertEqual(release_tools.release_sections(records), [])
+        self.assertEqual(release_tools.release_sections([('revert: feat!: add themes', '', '')])[0],
+                         '### Improvements and fixes')
+
+    def test_priority_override_and_filtering(self):
+        result = release_tools.release_sections([
+            ('chore!: drop macOS 13 support', '', ''),
+            ('refactor: new workspace switcher', '', ' highlight '),
+            ('feat!: unfinished', ' skip ', 'highlight'),
+            ('fixup! add themes', '', ''), ('squash! add themes', '', ''),
+            ('fix(test): flaky login', '', ''), ('fix(evals): tighten checks', '', ''),
+        ])
+        self.assertEqual(result, ['### Highlights', '', '- Drop macOS 13 support',
+                                  '- New workspace switcher', ''])
+
+    def test_brand_and_technical_identifiers(self):
+        result = release_tools.release_sections([
+            ('fix: macOS preserves ~/.specwithcode and com.specwithcode.ios and specwithcode://thread', '', ''),
+            ('fix: Spec With Code supports the `specwithcode` command', '', ''),
+        ])
+        self.assertIn('- macOS preserves ~/.specwithcode and com.specwithcode.ios and specwithcode://thread', result)
+        self.assertIn('- Persi supports the `specwithcode` command', result)
+
+    def test_december_25_range(self):
+        # git log --no-merges --format=%s v1.3.35..v1.3.36 (f0dee2308..8f3b79e2a)
+        subjects = """Prepare Persi 1.3.36 release
+2018: Shared Desktop hosting on Linux, with unlock (#1993)
+Keep the working lights moving while the preview has the focus (#2083)
+Keep the React Compiler's results between CI web builds (#2080)
+Read worktree owners once per hourly clean-up (#2082)
+2048: grep patterns are not paths in the eval's folder check (#2081)
+Split web tests into 6 shards and server tests into 12 (#2074)
+2048: offline agent failure eval (#2078)
+2050: smaller tool results for threads, clearer refusals (#2076)
+Queue renders in their own gate lane and time every gated run (#2075)
+2049: Advisor consults move on when a provider cannot sandbox (#2077)
+perf(server): skip rebuilding unchanged linked memory digests (#2072)
+2042: Remove two retired coordinator views (#2073)
+Clarify where agent sessions may run (#2070)
+2041: reduce repeated background work on busy machines (#2069)
+Full access: Git work for the task needs no approval (#2068)
+2038: detect and link project copies by default
+""".splitlines()
+        self.assertEqual(len(subjects), 17)
+        result = release_tools.release_sections((subject, '', '') for subject in subjects)
+        self.assertEqual(result, [
+            '### Highlights', '',
+            '- Host Shared Desktop on Linux and unlock it from an approved device',
+            '- In Full access mode, Git work for the task no longer needs approval',
+            '- Persi now detects and links project copies by default', '',
+            '### Improvements and fixes', '',
+            '- Activity lights keep moving while you work in the preview',
+            '- Smaller tool results for threads, clearer refusals',
+            '- Advisor tries the next provider if sandboxing is unavailable',
+            '- Reduce repeated background work on busy machines', ''])
+
     def test_subjects_since_the_previous_release_without_the_bump(self):
         repo = self.root / 'repo'
         subprocess.run(GIT + ['init', '-q', str(repo)], check=True, env=GIT_ENV)
@@ -207,7 +301,7 @@ class Notes(Temporary):
         def commit(subject):
             (repo / 'file.txt').write_text(subject)
             subprocess.run(GIT + ['-C', str(repo), 'add', '-A'], check=True, env=GIT_ENV)
-            subprocess.run(GIT + ['-C', str(repo), 'commit', '-q', '-m', subject], check=True, env=GIT_ENV)
+            subprocess.run(GIT + ['-C', str(repo), 'commit', '--cleanup=verbatim', '-q', '-m', subject], check=True, env=GIT_ENV)
             return subprocess.run(['git', '-C', str(repo), 'rev-parse', 'HEAD'], check=True, capture_output=True,
                                   text=True, env=GIT_ENV).stdout.strip()
 
@@ -218,8 +312,14 @@ class Notes(Temporary):
         commit('README: when %s resumes (#251)' % ('T' + '3 Code'))
         commit('Prepare SpecWithCode 1.1.0 release')
         commit('Prepare Persi for offline use')
+        commit('feat: internal title (#252)\n\nRelease-note: Share a project\nRelease-priority: highlight')
+        commit('feat: unfinished\n\nRelease-note: skip')
+        commit('fix: folded (#253)\r\n\r\nRelease-note: First part\r\n  second part\r\nRelease-priority: highlight\r\n')
         head = commit('Prepare Persi 1.2.0 release')
         text = release_tools.notes(repo, head, '1.2.0', base)
+        self.assertNotIn('unfinished', text)
+        self.assertIn('### Highlights\n\n- First part second part\n- Share a project\n', text)
+        self.assertIn('Share a project ([#252]', release_tools.notes(repo, head, '1.2.0', base, True))
         self.assertNotIn('README', text)
         self.assertEqual(release_tools.public_notes(text), text)
         self.assertNotIn('<!--', text)

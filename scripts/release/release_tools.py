@@ -13,7 +13,7 @@
     previous --version V                   newest published X.Y.Z below V from `gh release list
                                            --json tagName,isDraft` on stdin
     newer A B                              exit 0 when version A is above B
-    notes --repo R --to SHA --version V --out F [--base SHA]
+    notes --repo R --to SHA --version V --out F [--base SHA] [--refs]
                                            draft release notes from commit subjects
     public-notes --in F --out F [--rules F]
                                            notes with the private repository renamed and the
@@ -256,25 +256,138 @@ def google_copy(source, target):
 
 # ---------------------------------------------------------------- release notes
 
-def notes(repo, to, release, base=None):
+# Optional commit trailers: Release-note: <public sentence> or "skip",
+# Release-priority: highlight. Without them prefer outcomes over implementation work.
+PREFIX = re.compile(
+    r'^(?:(?P<id>\d{4,})|(?P<kind>feat|feature|fix|perf|revert|chore|build|ci|docs|test|'
+    r'refactor|style|release|maintenance)(?:\((?P<scope>[^)]*)\))?(?P<breaking>!)?):\s*', re.I)
+INTERNAL = re.compile(
+    r'\b(?:CI|sharding|shards?|evals?|test suite|gate lane|gated run|worktree owners|linked memory digests|'
+    r'retired .+ views|review round|lint|typecheck|dependabot)\b|'
+    r'^(?:clarify where agent sessions may run|tests?|format|refactor|bump|update dependencies|merge branch)\b|^(?:fixup|squash)!(?:\s|$)|'
+    r'^(?:cover|add|fix|update|split)\b.*\btests?\b', re.I)
+SEVERE = re.compile(r'\b(?:data loss|lost work|crash(?:es|ing)?|security fix|corruption)\b', re.I)
+NEW = re.compile(r'^(?:add|introduce|enable|support|allow|launch|bring)\b|'
+                 r'\b(?:by default|needs no approval|hosting on|new setting)\b', re.I)
+
+
+def unpack_title(title):
+    fields = {}
+    while True:
+        prefix = PREFIX.match(title)
+        if not prefix:
+            return title.strip(), fields
+        if (prefix.group('kind') or '').lower() == 'revert':
+            fields['reverted'] = True
+        fields.update({k: v.lower() for k, v in prefix.groupdict().items() if v})
+        title = title[prefix.end():]
+
+
+# Reviewed wording for older titles without trailers. Match exactly so a similar
+# future change never inherits a claim about permissions or device support.
+EDITORIAL_COPY = {
+    'Shared Desktop hosting on Linux, with unlock':
+        'Host Shared Desktop on Linux and unlock it from an approved device',
+    'Full access: Git work for the task needs no approval':
+        'In Full access mode, Git work for the task no longer needs approval',
+    'Keep the working lights moving while the preview has the focus':
+        'Activity lights keep moving while you work in the preview',
+    'Advisor consults move on when a provider cannot sandbox':
+        'Advisor tries the next provider if sandboxing is unavailable',
+}
+
+
+def release_sections(records, refs=False):
+    candidates = []
+    rolled_back = set()
+    for subject, copy, priority in records:
+        subject, copy, priority = subject.strip(), copy.strip(), priority.strip()
+        # A squash-merged revert can have two PRs. Only the outer one
+        # belongs to the rollback, the inner one is part of the original title.
+        pr = re.search(r'\s*\(#(\d+)\)$', subject)
+        title, fields = unpack_title(subject[:pr.start()] if pr else subject)
+        quoted = re.fullmatch(r'Revert "(.+)"', title, re.I)
+        if not quoted and fields.get('reverted'):
+            quoted = re.fullmatch(r'"(.+)"', title)
+        if quoted:
+            original = re.sub(r'\s*\(#\d+\)$', '', quoted.group(1))
+            title, inner = unpack_title(original)
+            fields = {**inner, **fields, 'reverted': True}
+        kind = fields.get('kind')
+        override = priority.lower() == 'highlight' or (fields.get('breaking') and not fields.get('reverted'))
+        # Newest first: a rollback must also suppress the original in this range.
+        if title.casefold() in rolled_back:
+            continue
+        if fields.get('reverted'):
+            rolled_back.add(title.casefold())
+        if BUMP_SUBJECT.fullmatch(title) or copy.lower() == 'skip' or PUBLIC_UPSTREAM_NAME.search(subject):
+            continue
+        if copy:
+            title, _ = unpack_title(re.sub(r'\s*\(#\d+\)$', '', copy))
+        elif not override and (kind in ('chore', 'build', 'ci', 'docs', 'test', 'refactor', 'style', 'maintenance', 'release')
+              or fields.get('scope') in ('ci', 'test', 'tests', 'eval', 'evals', 'build') or INTERNAL.search(title)):
+            continue
+        if not title or PUBLIC_UPSTREAM_NAME.search(title):
+            continue
+        # Brand prose only. Preserve paths, package names and inline code.
+        title = re.sub(r'`[^`]*`|(?<![\w./-])spec\s*with\s*code(?![\w/-]|\.\w|://)',
+                       lambda m: m[0] if m[0].startswith('`') else 'Persi', title, flags=re.I)
+        if fields.get('reverted') and not copy:
+            title = f'Rolled back “{title}”'
+        if override:
+            rank = 0
+        elif fields.get('reverted'):
+            rank = 3
+        elif SEVERE.search(title):
+            rank = 1
+        elif kind in ('feat', 'feature') or NEW.search(title):
+            rank = 2
+        else:
+            rank = 3 if copy or kind in ('fix', 'perf') else 4
+        if not copy and not fields.get('reverted'):
+            title = EDITORIAL_COPY.get(title, title)
+            title = re.sub(r'^detect and link (.+) by default$', r'Persi now detects and links \1 by default', title)
+            title = re.sub(r'^skip rebuilding unchanged (.+)$', r'Reuse unchanged \1', title)
+        candidates.append((rank, fields.get('id'), title, pr.group(1) if pr else None))
+
+    # Git supplies newest first. Stable ties keep the most recent description.
+    seen_ids, seen_titles, seen_prs = set(), set(), set()
+    sections = {'Highlights': [], 'Improvements and fixes': []}
+    for rank, increment, title, pr in sorted(candidates, key=lambda item: item[0]):
+        key = ' '.join(title.casefold().rstrip('.').split())
+        duplicate = increment in seen_ids or key in seen_titles or pr in seen_prs
+        if increment:
+            seen_ids.add(increment)
+        if pr:
+            seen_prs.add(pr)
+        seen_titles.add(key)
+        if duplicate:
+            continue
+        if title.split()[0].islower():
+            title = title[0].upper() + title[1:]
+        if refs and pr and PRIVATE_REPO.lower() == PUBLIC_REPO.lower():
+            title += f' ([#{pr}](https://github.com/{PUBLIC_REPO}/pull/{pr}))'
+        section = 'Highlights' if rank <= 2 else 'Improvements and fixes'
+        sections[section].append('- ' + title)
+    return [line for heading, bullets in sections.items() if bullets for line in ['### ' + heading, '', *bullets, '']]
+
+
+def notes(repo, to, release, base=None, refs=False):
     lines = ['## Persi %s' % release, '']
     if base:
-        log = subprocess.run(['git', '-C', str(repo), 'log', '--no-merges', '--format=%s', '%s..%s' % (base, to)],
+        fmt = '%s%x00%(trailers:key=Release-note,valueonly,unfold,separator=%x20)%x00' \
+              '%(trailers:key=Release-priority,valueonly,unfold,separator=%x20)'
+        log = subprocess.run(['git', '-C', str(repo), 'log', '--no-merges', '-z', '--format=' + fmt, '%s..%s' % (base, to)],
                              capture_output=True, text=True, env=dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull))
-        subjects = log.stdout.splitlines() if log.returncode == 0 else []
         if log.returncode != 0:
-            lines.append('<!-- %s is not in this history; write the notes by hand. -->' % base[:12])
-    else:
-        subjects = []
-    for subject in subjects:
-        if not subject.strip() or BUMP_SUBJECT.fullmatch(subject):
-            continue
-        # A subject the public notes check would refuse stays out of the draft: a release cut by a
-        # workflow has nobody to edit notes.md, and the commit keeps its own subject in the log.
-        if PUBLIC_UPSTREAM_NAME.search(subject):
-            continue
-        lines.append('- ' + re.sub(r'\s*\(#\d+\)$', '', subject.strip()))
-    return '\n'.join(lines + [''] + VERIFY_NOTES) + '\n'
+            lines.extend(['<!-- %s is not in this history; write the notes by hand. -->' % base[:12], ''])
+        else:
+            # Git terminates each three-field record with NUL. Folded trailers
+            # may still contain CR/LF, so line boundaries are not record boundaries.
+            fields = [re.sub(r'[\r\n]\s*', ' ', value) for value in log.stdout.split('\0')]
+            records = zip(*[iter(fields)] * 3)
+            lines.extend(release_sections(records, refs))
+    return '\n'.join(lines + VERIFY_NOTES) + '\n'
 
 
 # Every release's notes end with how to check a download; release-windows-linux.yml adds the
@@ -576,6 +689,7 @@ def main(argv=None):
     command.add_argument('first')
     command.add_argument('second')
     command = commands.add_parser('notes')
+    command.add_argument('--refs', action='store_true')
     command.add_argument('--repo', required=True)
     command.add_argument('--to', required=True)
     command.add_argument('--version', required=True)
@@ -661,7 +775,7 @@ def main(argv=None):
                 raise ToolError('Invalid version')
             return 0 if first > second else 1
         elif args.command == 'notes':
-            write_atomic(args.out, notes(args.repo, args.to, args.version, args.base).encode(), 0o644)
+            write_atomic(args.out, notes(args.repo, args.to, args.version, args.base, args.refs).encode(), 0o644)
         elif args.command == 'public-notes':
             write_atomic(args.out, public_notes(pathlib.Path(args.source).read_text(), args.rules).encode(), 0o644)
         elif args.command == 'timing':
