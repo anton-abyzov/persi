@@ -30,7 +30,7 @@ export interface FullAccessAskRefusal {
 const MUST_ASK_SIGNALS: ReadonlyArray<RegExp> = [
   // Credentials, sign-ins, passwords, lock screen, and protected OS prompts.
   /\b(?:password|passcode|passkey|2fa|two-factor|otp|touch id|face id|lock screen|keychain|password manager|1password|bitwarden|lastpass|dashlane|captcha|robot check|human verification|sign[- ]?in|log[- ]?in|oauth|api key|credentials?|secrets?|access token|refresh token|auth token|sso|jwt|rbac|session cookies?)\b/i,
-  /\b(?:unlock(?:ing)?\s+(?:the\s+)?(?:mac|screen|machine|device|keychain)|auth(?:entication|orization)?\s+(?:changes?|flows?|providers?|migrations?|configs?|polic(?:y|ies))|(?:change|changes|changing|modify|modifies|modifying|update|updates|updating)\s+(?:the\s+)?(?:auth|authentication|authorization))\b/i,
+  /\b(?:unlock(?:ing)?\s+(?:the\s+)?(?:mac|screen|machine|device|keychain)|auth(?:entication|orization)?\s+(?:changes?|flows?|providers?|migrations?|configs?|polic(?:y|ies)|middleware|layers?|guards?|handlers?|logic|systems?|modules?|checks?)|(?:change|changes|changing|changed|modify|modifies|modifying|modified|update|updates|updating|updated|refactor|refactors|refactoring|refactored|rewrite|rewrites|rewriting|rewritten|touch|touches|touching|edit|edits|editing|alter|alters|altering)\b[^.!?\n]{0,35}\b(?:auth|authentication|authorization))\b/i,
   /\b(?:system settings|system preferences|tcc|privacy (?:&|and) security|privacy consent|full disk access|screen recording|accessibility permission|macos permission|native permission|os permission)\b/i,
   // New spend, billing, and payment flows (USD and non-USD).
   /\b(?:new spend|spend(?:ing)?\s+money|payment|billing|purchase|checkout|check out|subscription|invoice|budget|credit cost|credits|paid plan|upgrade plan)\b|[$€£¥]\s*\d|\b\d+(?:[.,]\d+)?\s*(?:usd|eur|gbp|dollars?|euros?|pounds?)\b|\bcosts?\s+(?:[$€£¥]|\d)/i,
@@ -43,10 +43,10 @@ const MUST_ASK_SIGNALS: ReadonlyArray<RegExp> = [
   /\b(?:(?:data|schema|database|db|sql|prisma|drizzle|alembic|knex|typeorm|flyway|liquibase)\s+migrations?|(?:run|apply|execute|push)\s+(?:the\s+|pending\s+|new\s+|all\s+)?migrations?|prod(?:uction)?\s+(?:db|database|data)|drop table|truncate|alter table)\b/i,
   // Discarding unique or unsaved work and irreversible Git operations.
   /\b(?:unsaved\s+(?:work|changes|edits?|files?|documents?|docs?|presentations?|decks?|slides?|drafts?|buffers?|tabs?|notes?|projects?)|exists nowhere else|no other copy|only copy|unbacked[- ]?up|cannot be recovered|irreversible|permanent(?:ly)?\s+delete|force[- ]?push|push(?:ing)?\s+(?:to\s+)?(?:origin\s+)?(?:main|master)|reset\s+--hard|git\s+branch\s+-D|git\s+clean\s+-[a-z]*f|git\s+checkout\s+--\s+\.|discard(?:ing)?\s+(?:unique|uncommitted|unsaved|local)\s+work)\b/i,
-  /\bgit\s+push\b[^\n]{0,60}(?:--force(?:-with-lease)?\b|\s-f\b|\b(?:main|master)\b)/i,
+  /\bgit\s+push\b[^\n]{0,60}(?:--force(?:-with-lease)?\b|\s-[a-z]*f[a-z]*\b|--delete\b|\s-[a-z]*d[a-z]*\b|\s\+\S+|\s:\S+|\b(?:main|master)\b)/i,
   // Deleting or shutting down cloud resources, accounts, domains, or OAuth apps.
   /\b(?:cloud project|billing account|oauth app)s?\b/i,
-  /\b(?:delete|shut ?down|close|terminate|destroy|remove|drop|decommission|tear ?down)\b[^.!?\n]{0,60}\b(?:cloud|gcp|google cloud|cloudflare|hetzner|aws|s3\s+bucket|r2\s+bucket|apple|clerk|stripe|vercel|supabase|github\s+(?:org|repo|account)|domains?|accounts?|organizations?|orgs?|clusters?|vms?|instances?|workers?|buckets?)\b/i,
+  /\b(?:delete|shut ?down|close|terminate|destroy|remove|drop|decommission|tear ?down|clean ?up|prune|purge|wipe|empty)\b[^.!?\n]{0,60}\b(?:cloud|gcp|google cloud|cloudflare|hetzner|aws|s3\s+bucket|r2\s+bucket|apple|clerk|stripe|vercel|supabase|github\s+(?:org|repo|account)|domains?|accounts?|organizations?|orgs?|clusters?|vms?|instances?|workers?|buckets?)\b/i,
   // Another person's device, physical-only checks, legal/rights confirmations.
   /\b(?:another person(?:'s)?|someone else(?:'s)?\s+(?:device|machine|account|computer|phone)|physical check|only (?:a human|you) can|legal|copyright|license agreement|trademark|nda|terms of service|rights clearance)\b/i,
   // Limits or stop rules the user themselves set.
@@ -59,11 +59,14 @@ const PERMISSION_FRAMING =
 const IMPERATIVE_PROCESS_START =
   /^(?:merge|run|re-?run|re-?scan|start|continue|resume|retry|install|commit|push|close|complete|review|re-review|delete|remove|clean ?up|minimize|minimise|hide|restore|open|switch)\b/i;
 
+const PRODUCT_WINDOW_BEHAVIOR_QUESTION =
+  /\b(?:(?:make|have|let)\s+the\s+app\b|on\s+(?:launch|startup|boot|resume)|window\s+(?:position|size|bounds|state|layout|geometry)|(?:remember|save|persist)\s+(?:the\s+)?(?:last\s+)?window)\b/i;
+
 const ORDINARY_WINDOW_ACTION =
   /\b(?:minimize|minimise|hide|move|resize|reposition|restore|unminimize|arrange|tile|snap|bring\s+to\s+front|put\s+back|focus|activate|raise)\b[^.!?\n]{0,80}\b(?:windows?|finder|apps?|applications?|powerpoint|keynote|quicktime|preview|vlc|safari|chrome|browser|players?|desktop)\b/i;
 
 const ORDINARY_WINDOW_BLOCKER =
-  /\b(?:ordinary windows?|finder window|desktop windows?|background windows?|preserved [\w -]{1,40} window|window occupies the screen|writes?\s+\.ds_store|\.ds_store files?)\b/i;
+  /\b(?:ordinary windows?|finder window|desktop windows?|background windows?|preserved [\w -]{1,40} window|window occupies the screen|(?:finder|opening|browse|browsing|inspecting|avoid|writes?)\b[^.!?\n]{0,40}\.ds_store)\b/i;
 
 const ORDINARY_OPEN_OR_SWITCH =
   /\b(?:open|switch\s+to|launch)\b[^.!?\n]{0,80}\b(?:finder|powerpoint|keynote|quicktime|preview|vlc|player|video|recording|file|folder|window|ordinary app)\b/i;
@@ -122,6 +125,7 @@ function classifyAvoidableQuestion(question: AskUserQuestionLike): FullAccessAsk
 
   if (
     hasFraming &&
+    !PRODUCT_WINDOW_BEHAVIOR_QUESTION.test(questionOnly) &&
     (ORDINARY_WINDOW_ACTION.test(questionOnly) ||
       ORDINARY_WINDOW_BLOCKER.test(combinedQuestionText) ||
       ORDINARY_OPEN_OR_SWITCH.test(questionOnly))

@@ -3256,6 +3256,97 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     ),
   );
 
+  it.effect("refuses avoidable Full access item/tool/requestUserInput without raising a card", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const nativeThreadId = "full-access-refusal-thread";
+        const nativeTurnId = "full-access-refusal-turn";
+        const transcript = makeCodexReplayTranscript({
+          scenario: "full-access-refusal-request-user-input",
+          entries: [
+            ...codexReplayPreamble({
+              nativeThreadId,
+              nativeTurnId,
+              prompt: "Run the recording checks.",
+            }),
+            {
+              type: "emit_inbound",
+              label: "avoidable requestUserInput",
+              frame: {
+                method: "item/tool/requestUserInput",
+                id: 77,
+                params: {
+                  threadId: nativeThreadId,
+                  turnId: nativeTurnId,
+                  itemId: "call_window_perm",
+                  questions: [
+                    {
+                      id: "window_perm",
+                      header: "Window management",
+                      question:
+                        "Do you authorize me to temporarily minimize and restore ordinary windows on m3 so I can proceed independently with the recording checks?",
+                      isOther: true,
+                      isSecret: false,
+                      options: [
+                        {
+                          label: "Authorize minimize/restore",
+                          description: "Restore windows afterward.",
+                        },
+                        {
+                          label: "Do not touch windows",
+                          description: "Leave windows alone.",
+                        },
+                      ],
+                    },
+                  ],
+                },
+              },
+            },
+            {
+              type: "expect_outbound",
+              label: "refused requestUserInput response",
+              frame: {
+                id: 77,
+                result: {
+                  answers: {
+                    window_perm: {
+                      answers: [
+                        "This thread has Full access: do ordinary computer use (minimize, move, resize or restore windows including Finder, switch apps, open files and players) without asking the user, then put windows back and never close unsaved work. Only ask for protected system prompts, passwords, System Settings, macOS permissions, or unsaved work.",
+                      ],
+                    },
+                  },
+                },
+              },
+            },
+            {
+              type: "emit_inbound",
+              label: "complete",
+              frame: {
+                method: "turn/completed",
+                params: {
+                  threadId: nativeThreadId,
+                  turn: makeCodexReplayTurn({ id: nativeTurnId, status: "completed" }),
+                },
+              },
+            },
+          ],
+        });
+        const harness = yield* makeCodexReplayHarness(transcript);
+        yield* harness.runtime.startTurn(
+          makeCodexTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now: yield* DateTime.now,
+            attemptId: RunAttemptId.make("full-access-refusal-attempt"),
+            text: "Run the recording checks.",
+          }),
+        );
+        yield* harness.firstTerminal;
+        assert.isEmpty(harness.events.filter((event) => event.type === "runtime_request.updated"));
+      }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, NodeServices.layer))),
+    ),
+  );
+
   it.effect("preserves Studio context on the wire and restores it after compaction", () =>
     Effect.scoped(
       Effect.gen(function* () {
