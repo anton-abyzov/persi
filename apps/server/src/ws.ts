@@ -2977,6 +2977,16 @@ const layerWsRpc = (
                 discard: true,
               });
             }
+            // A view that opened asks for nothing fresh. A provider that only
+            // learns usage from a live agent starts its own rare read.
+            if (!input.refreshModels && input.instanceId === undefined && input.fresh !== true) {
+              const instances = yield* providerInstances.listInstances;
+              yield* Effect.forEach(
+                instances,
+                (instance) => instance.readStaleUsage ?? Effect.void,
+                { concurrency: "unbounded", discard: true },
+              );
+            }
             let providers = yield* input.cwd !== undefined && input.instanceId !== undefined
               ? providerRegistry.refreshWorkspaceSnapshot({
                   instanceId: input.instanceId,

@@ -6,11 +6,13 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Logger from "effect/Logger";
 import * as Path from "effect/Path";
+import * as References from "effect/References";
 import * as TestClock from "effect/testing/TestClock";
 import { HttpClient, HttpClientResponse } from "effect/http";
 
 import {
   type AntigravitySavedSignIn,
+  antigravityLookupFailureReason,
   antigravitySavedSignIn,
   GOOGLE_TOKEN_URL,
   GOOGLE_USERINFO_URL,
@@ -62,6 +64,31 @@ describe("antigravitySavedSignIn", () => {
       "[]",
     ]) {
       expect(antigravitySavedSignIn(contents)).toBeUndefined();
+    }
+  });
+});
+
+describe("antigravityLookupFailureReason", () => {
+  it("names a status or an error kind and never quotes a message", () => {
+    expect(antigravityLookupFailureReason({ response: { status: 400 } })).toBe("HTTP 400");
+    expect(
+      antigravityLookupFailureReason({
+        _tag: "HttpClientError",
+        reason: { _tag: "StatusCodeError", response: { status: 401 } },
+        message: `refused ${REFRESH}`,
+      }),
+    ).toBe("HTTP 401");
+    expect(
+      antigravityLookupFailureReason({ _tag: "TimeoutError", message: `sent ${SECRET}` }),
+    ).toBe("TimeoutError");
+    for (const odd of [
+      { _tag: `Bearer ${ACCESS}` },
+      { _tag: REFRESH, response: { status: REFRESH } },
+      new Error(`refused ${REFRESH}`),
+      REFRESH,
+      null,
+    ]) {
+      expect(antigravityLookupFailureReason(odd)).toBe("unknown");
     }
   });
 });
@@ -163,6 +190,49 @@ describe("lookUpAntigravityAccountEmail", () => {
       expect(result).toBeUndefined();
       expect(logged.join("\n")).not.toContain(REFRESH);
       expect(logged.join("\n")).not.toContain(SECRET);
+    }),
+  );
+
+  it.effect("logs a refused lookup as its step and status, and nothing it was sent", () =>
+    Effect.gen(function* () {
+      const logged: Array<string> = [];
+      const refusing = HttpClient.make((request) =>
+        Effect.succeed(
+          HttpClientResponse.fromWeb(
+            request,
+            new Response(JSON.stringify({ error: `invalid_grant for ${REFRESH} ${SECRET}` }), {
+              status: 400,
+              headers: { "x-echo": `${REFRESH} ${ACCESS}` },
+            }),
+          ),
+        ),
+      );
+      const result = yield* lookUp(refusing).pipe(
+        Effect.provide(
+          Logger.layer(
+            [
+              Logger.make((entry) => {
+                logged.push(
+                  JSON.stringify([
+                    entry.message,
+                    String(entry.cause),
+                    entry.fiber.getRef(References.CurrentLogAnnotations),
+                  ]),
+                );
+              }),
+            ],
+            { mergeWithExisting: false },
+          ),
+        ),
+      );
+      expect(result).toBeUndefined();
+      expect(logged).toHaveLength(1);
+      expect(logged[0]).toContain("Antigravity account email lookup failed");
+      expect(logged[0]).toContain("token");
+      expect(logged[0]).toContain("HTTP 400");
+      for (const secret of [REFRESH, SECRET, ACCESS, "invalid_grant"]) {
+        expect(logged[0]).not.toContain(secret);
+      }
     }),
   );
 });
