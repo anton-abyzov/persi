@@ -437,17 +437,27 @@ const SAME_LEVEL_BLOCKER_HEADINGS = /^(?:options?|choices?)$/i;
  * Any other subheading (`### Approve the $40 spend?`) carries blocker text itself.
  */
 const SCOPE_SUBHEADING =
-  /^(?:for\s+(?:you|me|us|ci|cd|builds?|tests?|review|now|later|the\s+(?:user|owner|agent|worker|team))|ci|cd|builds?|tests?|none|n\/?a|status|summary|details?|context|background|overview)$/i;
-/** Trailing report headings/labels that end a Blockers section even when nested or colonless. */
+  /^(?:for\s+(?:you|me|us|ci|cd|builds?|tests?|review|now|later|the\s+(?:user|owner|agent|worker|team))|ci|cd|builds?|tests?|none|n\/?a|status|outcome|result|next|summary|details?|context|background|overview)$/i;
+/** Subheadings that can still reopen a blocker even after a top-level `None.`. */
+const REOPENING_SUBHEADING =
+  /^(?:(?:for\s+)?(?:you|the\s+(?:user|owner)|anton)|needs?\s+(?:you|anton)|decision needed|question for you|blockers?)$/i;
+/** Explicit human-request pattern that lets a non-addressee subsection reopen a top-level `None.`. */
+const SUBSECTION_REQUEST_CUE =
+  /\?|\b(?:needs? your|you (?:must|need to)|please|requires? your|waiting (?:on|for) you|your (?:approval|decision) is (?:needed|required))\b|(?:^|[.;:,(!—–\n])\s*(?:approve|confirm|choose|pick|unlock|connect|sign[ -]?in|log[ -]?in|reply|decide|select)\b(?! (?:banner|timeout|button)\b)/i;
+/** Trailing report headings/labels that end a Blockers section once it already has content. */
 const TRAILING_SECTION_LABELS =
-  /^(?:recommended\s+follow-?ups?|follow-?ups?|next(?:\s+steps?)?|outcome|result|status|verdict|what\s+changed|evidence|verification(?:\s+results?)?|summary|changes?|tests?|(?:test|build|check|ci)\s+results?|notes?|references?|links?|artifacts?|files?)$/i;
-/** Blocker opener labels that frame an answer list rather than independent blocker bullets. */
-const QUESTION_OPENER_LABELS = /^(?:question for you|decision needed)$/i;
+  /^(?:recommended\s+follow-?ups?|follow-?ups?|next(?:\s+steps?)?|outcome|result|status|verdict|what\s+changed|evidence|verification(?:\s+results?)?|summary|changes?|tests?|(?:test|build|check|ci)\s+results?|notes?|references?|links?|artifacts?|files?(?:\s+changed)?)$/i;
+/** Unconditional non-blocker section labels that end even an empty bold `**Blockers:**` block. */
+const UNCONDITIONAL_TRAILING_LABELS =
+  /^(?:recommended\s+follow-?ups?|follow-?ups?|next\s+steps?|evidence|verification(?:\s+results?)?|references?|links?|artifacts?|files?(?:\s+changed)?)$/i;
 /** Markdown reference-style link definition line (`[id]: https://...`). */
 const LINK_DEFINITION = /^\s{0,3}\[([^\]]+)\]:[ \t]*\S/m;
 /** First-person agent or automated-system status sentences allowed after a pure dependency wait. */
 const PURE_WAIT_STATUS_SENTENCE =
-  /^(?:(?:i['’]ll|i will|we['’]ll|we will|will)\s+(?:merge|ship|close|continue|resume|finish|proceed|retry|follow up|report|re-?run|check|update|post|ping)\b|(?:ci|checks?|builds?|tests?|review|pr|pull request|merge|subagents?|workers?|agents?)\s+(?:is|are)\s+(?:still\s+)?(?:running|in progress|pending|queued|building|checking)\b|(?:merging|continuing|resuming|proceeding|checking)\s+(?:once|when|after)\b)/i;
+  /^(?:(?:i['’]ll|i will|we['’]ll|we will|will)\s+(?:merge|ship|close|continue|resume|finish|proceed|retry|follow up|report|re-?run|check|update|post|ping)\b|(?:ci|checks?|builds?|tests?|review|pr|pull request|merge|subagents?|workers?|agents?)\s+(?:is|are)\s+(?:still\s+)?(?:running|in progress|pending|queued|building|checking)\b|(?:merging|continuing|resuming|proceeding|checking)\s+(?:once|when|after)\b)[^,]*$/i;
+/** Dependency noun phrases after `and` that stay part of the wait (`CI and review`, `#198 and #890`). */
+const WAIT_DEPENDENCY_NOUN =
+  /^(?:the\s+|a\s+|my\s+)?(?:#\d+|ci|checks?|builds?|tests?|review|reviewer|prs?|pull requests?|merge|subagents?|agents?|workers?|deploy|deployment|release)(?:\b|$)/i;
 /** A Markdown thematic break (`---`, `***`, `___`) ends a Blockers section. */
 const THEMATIC_BREAK = /^\s*(?:[-*_]\s*){3,}$/;
 /** Human-action nouns that qualify a no-blocker verdict without naming a task scope. */
@@ -511,29 +521,144 @@ export type ReportBlockerVerdict =
  * the report has no Blockers part at all. A report without the part says
  * nothing about a decision an earlier report asked for.
  */
+const YES_OPTION_ITEM = /^yes(?![/\\])(?:\s*[,.:;—–-]|\s+\S|\s*$)/i;
+const NO_OPTION_ITEM =
+  /^no(?:\s*[,.:;—–-]|\s+(?!(?:(?:open|outstanding|known|remaining|current|new)\s+)?blockers?\b|(?:(?:open|outstanding|further|immediate|additional|pending|remaining|current)\s+)?(?:(?:human|user|owner|manual|your)\s+)?(?:action|actions|decision|decisions|input|attention|approval|approvals|intervention|reply|response|review|sign[- ]?off|confirmation|help|step|steps)\b)|\s*$)/i;
+
 /** True when a list pairs a `Yes` choice with a `No` choice, so `- No, ...` is an option, not "no blocker". */
 function isYesNoOptionList(items: readonly string[]): boolean {
-  return items.some((item) => /^yes\b/i.test(plainBlockerText(item)));
+  const plains = items.map(plainBlockerText);
+  return (
+    plains.some((item) => YES_OPTION_ITEM.test(item)) &&
+    plains.some((item) => NO_OPTION_ITEM.test(item))
+  );
 }
 
-function verdictForBlocker(
+interface BlockerSubsection {
+  /** Heading or bold scope label (`### M5`, `**For you:**`), or null for plain body blocks. */
+  readonly heading: string | null;
+  /** Whether the heading itself should be ignored as a scope/addressee label. */
+  readonly scopeOnly: boolean;
+  /** True when this subsection follows a top-level `None.` under a non-addressee heading. */
+  readonly afterTopLevelNone?: boolean;
+  /** Body blocks under this subsection. */
+  readonly body: string[];
+}
+
+function evaluateSubsection(sub: BlockerSubsection): {
+  readonly verdict: ReportBlockerVerdict;
+  readonly plain: string;
+  readonly openUnits: readonly string[];
+  readonly multiItemList: boolean;
+} {
+  const bodyText = sub.body.join("\n").trim();
+  const heading = sub.heading?.trim() ?? "";
+
+  let result: {
+    readonly verdict: ReportBlockerVerdict;
+    readonly plain: string;
+    readonly openUnits: readonly string[];
+    readonly multiItemList: boolean;
+  };
+  if (bodyText.length === 0) {
+    if (heading.length === 0 || sub.scopeOnly) {
+      return { verdict: { kind: "none" }, plain: "", openUnits: [], multiItemList: false };
+    }
+    result = verdictForPlainValue(heading, undefined);
+  } else {
+    const bodyResult = verdictForPlainValue(bodyText, undefined);
+    // If the body says nothing blocks (`### M5` -> `None.`, `**For you:** None.`),
+    // ignore a non-question heading/scope label so it does not turn `none` into `open`.
+    if (bodyResult.verdict.kind === "none") {
+      if (heading.length > 0 && heading.endsWith("?")) {
+        result = verdictForPlainValue(`${heading}\n${bodyText}`, undefined);
+      } else {
+        return bodyResult;
+      }
+    } else if (heading.length === 0 || sub.scopeOnly) {
+      result = bodyResult;
+    } else {
+      // Non-scope heading with an open body (`### Approve $40?` + `- Yes / - No`,
+      // `**M5 keychain:** unlock it.`): combine heading and body so the question or
+      // subject stays in verdict text and prevents false list filtering or wait hiding.
+      const combined = `${heading}\n${bodyText}`;
+      result = verdictForPlainValue(combined, undefined);
+    }
+  }
+
+  if (
+    sub.afterTopLevelNone &&
+    result.verdict.kind === "open" &&
+    !SUBSECTION_REQUEST_CUE.test(bodyText || heading) &&
+    !TRAILING_MACHINE_STEP.test(bodyText || heading)
+  ) {
+    return { verdict: { kind: "none" }, plain: "", openUnits: [], multiItemList: false };
+  }
+  return result;
+}
+
+function verdictForPlainValue(
   value: string,
   field: ReportFrontmatterField | undefined,
-  openerLabel = "",
-  subsections?: ReadonlyArray<readonly string[]>,
 ): {
   readonly verdict: ReportBlockerVerdict;
   readonly plain: string;
   readonly openUnits: readonly string[];
   readonly multiItemList: boolean;
 } {
-  // Multi-subsection body (`### For CI` / `None.` + `### For you` / `Approve ...`):
-  // verdict is `none` only when every subsection says nothing blocks.
-  if (subsections !== undefined && subsections.length > 1) {
-    const unitResults = subsections
-      .map((blocksInSub) => blocksInSub.join("\n").trim())
-      .filter((subValue) => subValue.length > 0)
-      .map((subValue) => verdictForBlocker(subValue, undefined, openerLabel));
+  const plain = plainBlockerText(value);
+  // A list says nothing blocks only when every item does: `none for now` in
+  // the first item does not answer for a request in the second.
+  const rawItems =
+    field !== undefined && typeof field.value !== "string" ? field.value : listItems(value);
+  const isList = rawItems.length > 1;
+  if (isList && isYesNoOptionList(rawItems)) {
+    const itemTexts = rawItems.map(plainBlockerText);
+    const openText = itemTexts.join(field !== undefined ? "; " : " ");
+    return {
+      verdict: {
+        kind: "open",
+        text:
+          openText.length > MAX_REPORT_BLOCKER_LENGTH
+            ? `${openText.slice(0, MAX_REPORT_BLOCKER_LENGTH - 1).trimEnd()}…`
+            : openText,
+      },
+      plain: openText,
+      openUnits: itemTexts,
+      multiItemList: false,
+    };
+  }
+  const parts = isList ? rawItems.map(plainBlockerText) : [plain];
+  if (parts.every(saysNoBlocker)) {
+    return { verdict: { kind: "none" }, plain, openUnits: [], multiItemList: isList };
+  }
+  const openUnits = isList ? parts.filter((part) => !saysNoBlocker(part)) : [plain];
+  const openText = isList ? openUnits.join(field !== undefined ? "; " : " ") : plain;
+  const verdict: ReportBlockerVerdict = {
+    kind: "open",
+    text:
+      openText.length > MAX_REPORT_BLOCKER_LENGTH
+        ? `${openText.slice(0, MAX_REPORT_BLOCKER_LENGTH - 1).trimEnd()}…`
+        : openText,
+  };
+  return { verdict, plain: openText, openUnits, multiItemList: isList };
+}
+
+function verdictForBlocker(
+  value: string,
+  field: ReportFrontmatterField | undefined,
+  subsections?: ReadonlyArray<BlockerSubsection>,
+): {
+  readonly verdict: ReportBlockerVerdict;
+  readonly plain: string;
+  readonly openUnits: readonly string[];
+  readonly multiItemList: boolean;
+} {
+  if (subsections !== undefined && subsections.length > 0) {
+    if (subsections.length === 1) {
+      return evaluateSubsection(subsections[0]!);
+    }
+    const unitResults = subsections.map(evaluateSubsection);
     const openResults = unitResults.filter((res) => res.verdict.kind === "open");
     if (openResults.length === 0) {
       return { verdict: { kind: "none" }, plain: "", openUnits: [], multiItemList: false };
@@ -553,30 +678,7 @@ function verdictForBlocker(
       multiItemList: false,
     };
   }
-
-  const plain = plainBlockerText(value);
-  // A list says nothing blocks only when every item does: `none for now` in
-  // the first item does not answer for a request in the second.
-  const rawItems =
-    field !== undefined && typeof field.value !== "string" ? field.value : listItems(value);
-  const preserveAnswerOptions =
-    rawItems.length > 1 &&
-    (isYesNoOptionList(rawItems) || QUESTION_OPENER_LABELS.test(openerLabel));
-  const multiItemList = rawItems.length > 1 && !preserveAnswerOptions;
-  const parts = multiItemList ? rawItems.map(plainBlockerText) : [plain];
-  if (parts.every(saysNoBlocker)) {
-    return { verdict: { kind: "none" }, plain, openUnits: [], multiItemList };
-  }
-  const openUnits = multiItemList ? parts.filter((part) => !saysNoBlocker(part)) : [plain];
-  const openText = multiItemList ? openUnits.join(field !== undefined ? "; " : " ") : plain;
-  const verdict: ReportBlockerVerdict = {
-    kind: "open",
-    text:
-      openText.length > MAX_REPORT_BLOCKER_LENGTH
-        ? `${openText.slice(0, MAX_REPORT_BLOCKER_LENGTH - 1).trimEnd()}…`
-        : openText,
-  };
-  return { verdict, plain: openText, openUnits, multiItemList };
+  return verdictForPlainValue(value, field);
 }
 
 function blockerVerdictDetail(text: string) {
@@ -588,7 +690,7 @@ function blockerVerdictDetail(text: string) {
   // `blockers` field so options, recommendations and links are preserved in full.
   // A pure dependency wait in the body never hides an open frontmatter blocker.
   if (body.value !== null) {
-    const bodyResult = verdictForBlocker(body.value, undefined, body.openerLabel, body.subsections);
+    const bodyResult = verdictForBlocker(body.value, undefined, body.subsections);
     const bodyHasContinuations =
       body.rawBlocks !== null && body.rawBlocks.length > body.primaryBlockCount;
     const bodyIsPureWait =
@@ -607,7 +709,7 @@ function blockerVerdictDetail(text: string) {
 
   if (field !== undefined) {
     const fmValue = typeof field.value === "string" ? field.value : field.value.join("; ");
-    const fmResult = verdictForBlocker(fmValue, field, field.label);
+    const fmResult = verdictForBlocker(fmValue, field);
     return {
       field,
       value: fmValue,
@@ -668,9 +770,32 @@ function isPureWaitUnit(plainUnit: string): boolean {
   if (trimmed.length === 0) return false;
   if (reportWaitReason(trimmed) === null || !OPENS_WITH_WAIT.test(trimmed)) return false;
   const sentences = reportSentences(trimmed);
-  const headClauses = sentences[0]!.split(/,\s+(?:and|then|plus|also)\s+/i);
-  if (headClauses.length > 1 && !headClauses.slice(1).every(isPureWaitSentence)) {
-    return false;
+  const head = sentences[0]!;
+  // Split compound clauses joined by `, and/then`, `;`, `—`, or `and <action>`
+  // so `Waiting for CI; restart the M4 server.` or `Waiting for CI and restart ...`
+  // is never mistaken for a pure wait.
+  const headParts = head.split(
+    /(?:,\s*(?:(?:and|then|plus|also)\s+)?|;\s+|\s+[—–-]\s+(?:then\s+)?)/i,
+  );
+  if (headParts.length > 1) {
+    const trailingParts = headParts.slice(1).filter((part) => !/^#\d+\b/.test(part.trim()));
+    if (
+      trailingParts.some(
+        (part) => !isPureWaitSentence(part) && !WAIT_DEPENDENCY_NOUN.test(part.trim()),
+      )
+    ) {
+      return false;
+    }
+  }
+  const andSplit = headParts[0]!.split(/\s+and\s+(?:then\s+)?/i);
+  if (andSplit.length > 1) {
+    if (
+      andSplit
+        .slice(1)
+        .some((part) => !WAIT_DEPENDENCY_NOUN.test(part.trim()) && !isPureWaitSentence(part))
+    ) {
+      return false;
+    }
   }
   if (sentences.length <= 1) return true;
   return sentences.slice(1).every(isPureWaitSentence);
@@ -686,11 +811,6 @@ function isPureBlockerWait(openUnits: readonly string[], hasContinuations: boole
   return openUnits.every(isPureWaitUnit);
 }
 
-/**
- * Appends any Markdown reference-style link definitions (`[id]: url`) from the
- * full report that are referenced inside the extracted Blockers fragment so
- * reference links render as clickable links below a collapsed report card.
- */
 function stepFence(
   line: string,
   active: { readonly char: string; readonly len: number } | null,
@@ -711,6 +831,11 @@ function stepFence(
   return { active, toggled: false };
 }
 
+/**
+ * Appends any Markdown reference-style link definitions (`[id]: url`) from the
+ * full report that are referenced inside the extracted Blockers fragment so
+ * reference links render as clickable links below a collapsed report card.
+ */
 function appendMissingLinkDefinitions(fragment: string, fullText: string): string {
   if (!LINK_DEFINITION.test(fullText)) return fragment;
   const defs = new Map<string, string>();
@@ -744,7 +869,8 @@ function appendMissingLinkDefinitions(fragment: string, fullText: string): strin
   const needed: string[] = [];
   const seen = new Set<string>();
   // Exclude `[` and `\n` and bound length so malformed `[` runs stay linear time.
-  const refPattern = /\[([^\[\]\n]{1,200})\](?:\[([^\[\]\n]{0,200})\](?!:)|(?![(:]))/g;
+  // Definition lines are already removed from `searchable`, so `[plan][1]:` stays matched.
+  const refPattern = /\[([^\[\]\n]{1,200})\](?:\[([^\[\]\n]{0,200})\]|(?!\())/g;
   for (const match of searchable.matchAll(refPattern)) {
     const rawKey = match[2] && match[2].trim().length > 0 ? match[2] : match[1]!;
     const key = rawKey.trim().replace(/\s+/g, " ").toLowerCase();
@@ -784,9 +910,12 @@ export function reportBlockerMarkdown(text: string): string | null {
         ? appendMissingLinkDefinitions(`**${field.label}:** ${trimmed}`, text)
         : null;
     }
+    const keepAllOptions = isYesNoOptionList(field.value);
     const openItems = field.value
       .map((item) => item.trim())
-      .filter((item) => item.length > 0 && !saysNoBlocker(plainBlockerText(item)));
+      .filter(
+        (item) => item.length > 0 && (keepAllOptions || !saysNoBlocker(plainBlockerText(item))),
+      );
     if (openItems.length === 0) return null;
     const formatted =
       openItems.length === 1
@@ -801,32 +930,42 @@ function scanBodyBlocker(body: string): {
   readonly value: string | null;
   readonly rawBlocks: string[] | null;
   readonly primaryBlockCount: number;
-  readonly openerLabel: string;
-  readonly subsections: readonly (readonly string[])[];
+  readonly subsections: readonly BlockerSubsection[];
 } {
-  // `part` holds the primary blocker body for verdict/wait classification so
-  // continuation blocks (`Options:`, `Recommendation:`) cannot flip a `none`
-  // verdict to `open` or trigger false wait reasons. `subsections` tracks peer
-  // deeper subheadings (`### For CI` + `### For you`) so `none` in one never
-  // hides an open blocker in another. `rawBlocks` keeps full display Markdown.
+  // `part` holds the primary blocker body for `reportBlockerSource`; `subsections`
+  // tracks peer subheadings and bold-labeled items independently so `None.` in one
+  // never hides an open blocker in another, while a top-level `None.` stays closed
+  // across informational subheadings (`### Known risks`, `### Details`).
   let part: string[] | null = null;
-  let subsections: string[][] = [];
+  let subsections: BlockerSubsection[] = [];
   let rawBlocks: string[] | null = null;
   let primaryBlockCount = 0;
   let inContinuation = false;
   let blockerHeadingLevel: number | null = null;
-  let openerLabel = "";
+  let hadTopLevelBody = false;
 
-  const pushPrimary = (entry: string, rawBlockCount: number) => {
+  const ensureCurrentSubsection = (): BlockerSubsection => {
+    if (subsections.length === 0) {
+      subsections.push({ heading: null, scopeOnly: false, body: [] });
+    }
+    return subsections.at(-1)!;
+  };
+
+  const pushPrimaryBody = (entry: string, rawBlockCount: number) => {
     part!.push(entry);
-    if (subsections.length === 0) subsections.push([]);
-    subsections.at(-1)!.push(entry);
+    ensureCurrentSubsection().body.push(entry);
     primaryBlockCount = rawBlockCount;
   };
 
+  const topLevelSettledAsNone = () =>
+    hadTopLevelBody &&
+    subsections.length > 0 &&
+    subsections[0]!.heading === null &&
+    subsections.every((sub) => evaluateSubsection(sub).verdict.kind === "none");
+
   for (const block of blocks(body)) {
     if (part !== null && THEMATIC_BREAK.test(block)) {
-      if (part.length === 0) continue;
+      if (part.length === 0 && subsections.length === 0) continue;
       break;
     }
     const rawLabeled = labelOf(block);
@@ -835,101 +974,175 @@ function scanBodyBlocker(body: string): {
       rawLabeled !== null &&
       (TRAILING_SECTION_LABELS.test(rawLabeled.label) ||
         TRAILING_SECTION_LABELS.test(cleanedLabel));
+    const isUnconditionalTrailing =
+      rawLabeled !== null &&
+      (UNCONDITIONAL_TRAILING_LABELS.test(rawLabeled.label) ||
+        UNCONDITIONAL_TRAILING_LABELS.test(cleanedLabel));
 
-    // When `part` is still empty right after `## Blockers` / `**Blockers:**`,
-    // any bold-led block that is not a trailing section label (e.g.
-    // `**M5 keychain:** unlock it.`, `**Approve the cert.** It expires tomorrow.`,
-    // `**Approve the signing certificate**`) is the blocker body itself.
-    const labeled: BlockLabel | null =
-      part !== null && rawLabeled?.bold && !isTrailingLabel && part.length === 0
-        ? null
-        : rawLabeled;
-
-    if (labeled) {
+    if (rawLabeled) {
       if (part !== null) {
-        if (isTrailingLabel) break;
         const sameOrHigherHeading =
-          labeled.headingLevel !== undefined &&
-          labeled.headingLevel <= (blockerHeadingLevel ?? 2) &&
+          rawLabeled.headingLevel !== undefined &&
+          rawLabeled.headingLevel <= (blockerHeadingLevel ?? 2) &&
           !(
             blockerHeadingLevel !== null &&
-            labeled.headingLevel === blockerHeadingLevel &&
-            SAME_LEVEL_BLOCKER_HEADINGS.test(labeled.label)
+            rawLabeled.headingLevel === blockerHeadingLevel &&
+            SAME_LEVEL_BLOCKER_HEADINGS.test(rawLabeled.label)
           );
         if (sameOrHigherHeading) break;
 
         const deeperHeading =
           blockerHeadingLevel !== null &&
-          labeled.headingLevel !== undefined &&
-          labeled.headingLevel > blockerHeadingLevel;
+          rawLabeled.headingLevel !== undefined &&
+          rawLabeled.headingLevel > blockerHeadingLevel;
         const isSupportingSublabel =
-          BLOCKER_SUBLABELS.test(labeled.label) || BLOCKER_LABELS.test(labeled.label);
-        const isBoldSentenceContinuation =
-          labeled.bold === true && !labeled.hasColon && /[.?!]$/.test(labeled.label);
+          (BLOCKER_SUBLABELS.test(rawLabeled.label) || BLOCKER_LABELS.test(rawLabeled.label)) &&
+          !(deeperHeading && /^[a-z0-9][.)]\s/i.test(rawLabeled.label));
 
-        if (deeperHeading && !isSupportingSublabel) {
-          // A peer subsection under `## Blockers` (e.g. `### For you`, `### Approve $40?`).
-          // Start a fresh subsection so an earlier `None.` cannot suppress this one.
-          inContinuation = false;
-          if (subsections.length === 0 || subsections.at(-1)!.length > 0) {
-            subsections.push([]);
-          }
-          const isScopeOnly = SCOPE_SUBHEADING.test(labeled.label);
-          if (!isScopeOnly) {
-            pushPrimary(labeled.label, rawBlocks!.length + 1);
-          }
-          if (labeled.body.length > 0) {
-            pushPrimary(withFirstLineIndent(block, labeled.body), rawBlocks!.length + 1);
-          } else if (isScopeOnly) {
-            primaryBlockCount = rawBlocks!.length + 1;
-          }
+        // Trailing labels stop the section once content exists (or unconditionally
+        // for bold non-blocker headings like `**Files changed:**`). A nested
+        // heading like `### Status` or `### Tests` right at the start of `## Blockers`
+        // (`part.length === 0 && subsections.length === 0`) is a subsection, not a trailer.
+        const isEmptyStart = part.length === 0 && subsections.length === 0;
+        if (isUnconditionalTrailing) break;
+        if (isTrailingLabel && !isEmptyStart) break;
+
+        // Inside an already-started supporting continuation (`## Options` -> `### Caching`),
+        // deeper headings belong to that continuation and never reopen `none`.
+        if (deeperHeading && inContinuation) {
           rawBlocks!.push(block);
           continue;
         }
 
-        if (isSupportingSublabel || isBoldSentenceContinuation) {
-          if (part.length === 0) {
-            if (labeled.heading) {
-              if (labeled.body.length > 0) {
-                pushPrimary(withFirstLineIndent(block, labeled.body), rawBlocks!.length + 1);
-              } else {
-                primaryBlockCount = rawBlocks!.length + 1;
+        if (deeperHeading && !isSupportingSublabel) {
+          const afterTopLevelNone =
+            topLevelSettledAsNone() &&
+            !REOPENING_SUBHEADING.test(rawLabeled.label) &&
+            !rawLabeled.label.endsWith("?");
+          const scopeOnly = SCOPE_SUBHEADING.test(rawLabeled.label);
+          const sub: BlockerSubsection = {
+            heading: rawLabeled.label,
+            scopeOnly,
+            afterTopLevelNone,
+            body: rawLabeled.body.length > 0 ? [withFirstLineIndent(block, rawLabeled.body)] : [],
+          };
+          subsections.push(sub);
+          if (!scopeOnly) part.push(rawLabeled.label);
+          if (rawLabeled.body.length > 0) part.push(withFirstLineIndent(block, rawLabeled.body));
+          primaryBlockCount = rawBlocks!.length + 1;
+          rawBlocks!.push(block);
+          continue;
+        }
+
+        if (isSupportingSublabel) {
+          if (isEmptyStart) {
+            if (rawLabeled.heading) {
+              const sub: BlockerSubsection = {
+                heading: rawLabeled.label,
+                scopeOnly: true,
+                body:
+                  rawLabeled.body.length > 0 ? [withFirstLineIndent(block, rawLabeled.body)] : [],
+              };
+              subsections.push(sub);
+              if (rawLabeled.body.length > 0) {
+                part.push(withFirstLineIndent(block, rawLabeled.body));
               }
             } else {
-              pushPrimary(block, rawBlocks!.length + 1);
+              subsections.push({
+                heading: rawLabeled.hasColon ? `${rawLabeled.label}:` : rawLabeled.label,
+                scopeOnly: false,
+                body: rawLabeled.body.length > 0 ? [rawLabeled.body] : [],
+              });
+              part.push(block);
             }
+            primaryBlockCount = rawBlocks!.length + 1;
           } else {
             inContinuation = true;
           }
           rawBlocks!.push(block);
           continue;
         }
+
+        // Bold paragraphs inside a headed `## Blockers` section (or at the start of
+        // an empty `**Blockers:**` section) are blocker items/prose unless trailing.
+        const isBoldInsideHeaded =
+          rawLabeled.bold === true && (blockerHeadingLevel !== null || isEmptyStart);
+        const isBoldSentenceContinuation =
+          rawLabeled.bold === true && !rawLabeled.hasColon && /[.?!]$/.test(rawLabeled.label);
+
+        if (isBoldInsideHeaded) {
+          if (inContinuation) {
+            rawBlocks!.push(block);
+            continue;
+          }
+          const afterTopLevelNone =
+            topLevelSettledAsNone() &&
+            !REOPENING_SUBHEADING.test(rawLabeled.label) &&
+            !rawLabeled.label.endsWith("?");
+          if (rawLabeled.hasColon) {
+            const sub: BlockerSubsection = {
+              heading: `${rawLabeled.label}:`,
+              scopeOnly: SCOPE_SUBHEADING.test(rawLabeled.label),
+              afterTopLevelNone,
+              body: rawLabeled.body.length > 0 ? [withFirstLineIndent(block, rawLabeled.body)] : [],
+            };
+            subsections.push(sub);
+            part.push(block);
+            primaryBlockCount = rawBlocks!.length + 1;
+          } else if (!rawLabeled.inlineProseAfterBold && rawLabeled.body.length === 0) {
+            // Standalone bold heading line inside `## Blockers` (`**Approve the cert**`).
+            subsections.push({
+              heading: rawLabeled.label,
+              scopeOnly: false,
+              afterTopLevelNone,
+              body: [],
+            });
+            part.push(block);
+            primaryBlockCount = rawBlocks!.length + 1;
+          } else {
+            // Inline bold prose inside `## Blockers` (`**M5 keychain** needs unlocking.`).
+            if (subsections.length === 0) hadTopLevelBody = true;
+            pushPrimaryBody(block, rawBlocks!.length + 1);
+          }
+          rawBlocks!.push(block);
+          continue;
+        }
+
+        if (isBoldSentenceContinuation) {
+          inContinuation = true;
+          rawBlocks!.push(block);
+          continue;
+        }
+
         break;
       }
-      if (BLOCKER_LABELS.test(labeled.label)) {
+      if (BLOCKER_LABELS.test(rawLabeled.label)) {
         part = [];
-        subsections = [[]];
+        subsections = [];
         rawBlocks = [block];
         primaryBlockCount = 1;
-        blockerHeadingLevel = labeled.headingLevel ?? null;
-        openerLabel = labeled.label;
-        if (labeled.body) {
-          pushPrimary(withFirstLineIndent(block, labeled.body), 1);
+        blockerHeadingLevel = rawLabeled.headingLevel ?? null;
+        hadTopLevelBody = false;
+        if (rawLabeled.body) {
+          hadTopLevelBody = true;
+          pushPrimaryBody(withFirstLineIndent(block, rawLabeled.body), 1);
         }
       }
     } else if (part !== null) {
       if (!inContinuation) {
-        pushPrimary(block, rawBlocks!.length + 1);
+        if (subsections.length === 0) hadTopLevelBody = true;
+        pushPrimaryBody(block, rawBlocks!.length + 1);
       }
       rawBlocks!.push(block);
     }
   }
-  const nonEmptySubsections = subsections.filter((sub) => sub.length > 0);
+  const nonEmptySubsections = subsections.filter(
+    (sub) => sub.body.length > 0 || (sub.heading !== null && !sub.scopeOnly),
+  );
   return {
     value: part !== null ? part.join("\n") : null,
     rawBlocks,
     primaryBlockCount,
-    openerLabel,
     subsections: nonEmptySubsections,
   };
 }
