@@ -406,6 +406,8 @@ const layerAdversarialReviewProvided = AdversarialReviewService.layer.pipe(
 const layerThreadMoveProvided = ThreadMoveService.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
+      HandoffTurnGate.layer,
+      layerCommandReceiptStoreProvided,
       layerProjectService,
       layerThreadLaunchProvided,
       layerThreadManagementProvided,

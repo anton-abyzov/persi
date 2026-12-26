@@ -217,6 +217,10 @@ export interface EnvironmentThreadShell {
   readonly movedTo: OrchestrationV2ThreadProjectMoveLink | null;
   /** The thread this one restarted from, in another project. */
   readonly movedFrom: OrchestrationV2ThreadProjectMoveLink | null;
+  /** Where the person wants it listed; absent follows who started it. */
+  readonly listing?: OrchestrationV2ThreadShell["listing"];
+  /** The project a chat came out of; it returns in place only there. */
+  readonly leftProject?: OrchestrationV2ThreadShell["leftProject"];
   /**
    * Where it lives and runs, when it moved through handoff mode. Absent means
    * the serving machine (environmentId); read with resolveThreadExecution.
@@ -436,6 +440,8 @@ export function presentThreadShell(
     forkedFrom: thread.forkedFrom,
     movedTo: thread.movedTo ?? null,
     movedFrom: thread.movedFrom ?? null,
+    ...(thread.listing == null ? {} : { listing: thread.listing }),
+    ...(thread.leftProject == null ? {} : { leftProject: thread.leftProject }),
     ...(thread.ownerMachineId === undefined ? {} : { ownerMachineId: thread.ownerMachineId }),
     ...(thread.executionMachineId === undefined
       ? {}

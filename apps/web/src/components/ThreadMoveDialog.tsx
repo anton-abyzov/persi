@@ -19,9 +19,14 @@ import {
 import { threadEnvironment } from "../state/threads";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { buildThreadRouteParams } from "../threadRoutes";
+import { useEnvironment } from "../state/environments";
+import { useMachineNicknames } from "../studio/machineNickname";
 import { isScratchMember } from "../studio/projectListVisibility";
+import { useHostOffline } from "../studio/unreachableHosts";
 import {
   type MoveTargetLabel,
+  offlineMoveMessage,
+  threadMoveKeepsThread,
   threadMoveStartsByDefault,
   threadMoveTargetLabels,
   threadMoveTargets,
@@ -82,6 +87,9 @@ function ThreadMoveDialog({ threadRef }: { readonly threadRef: ScopedThreadRef }
   const router = useRouter();
   const projects = useProjects();
   const configs = useServerConfigs();
+  const offline = useHostOffline(threadRef.environmentId);
+  const environment = useEnvironment(threadRef.environmentId);
+  const machine = useMachineNicknames()(threadRef.environmentId, environment?.label ?? null);
   const readOpeningRequest = useOrchestrationCommand(threadEnvironment.readOpeningRequest, {
     reportFailure: false,
   });
@@ -102,19 +110,23 @@ function ThreadMoveDialog({ threadRef }: { readonly threadRef: ScopedThreadRef }
           ),
     [configs, projects, thread],
   );
+  const supportsListing =
+    configs.get(threadRef.environmentId)?.environment.capabilities.threadMoveToChats === true;
   const labels = useMemo(() => threadMoveTargetLabels(targets, projects), [projects, targets]);
   const sourceProject = projects.find(
     (project) =>
       project.environmentId === threadRef.environmentId && project.id === thread?.projectId,
   );
-  // A chat outside every project has nothing to leave behind, so it moves as it is.
-  const keepsThread =
+  const fromChats =
     sourceProject !== undefined &&
     isScratchMember(
       sourceProject,
       (environmentId) => configs.get(environmentId)?.scratchWorkspaceRoot ?? null,
     );
   const [targetProjectId, setTargetProjectId] = useState<ProjectId | null>(null);
+  // A chat outside every project has nothing to leave behind, so it moves as it is.
+  const keepsThread = thread !== null && threadMoveKeepsThread(thread, fromChats, targetProjectId);
+  const [alsoInChats, setAlsoInChats] = useState(false);
   const [text, setText] = useState("");
   const [attachmentCount, setAttachmentCount] = useState(0);
   const [startNow, setStartNow] = useState(() =>
@@ -161,6 +173,7 @@ function ThreadMoveDialog({ threadRef }: { readonly threadRef: ScopedThreadRef }
         threadId: threadRef.threadId,
         targetProjectId: target.id,
         targetThreadId: ids.targetThreadId,
+        ...(alsoInChats ? { listing: "chats" as const } : {}),
         ...(startNow && !keepsThread ? { start: { messageId: ids.messageId, text: request } } : {}),
       },
     });
@@ -227,13 +240,13 @@ function ThreadMoveDialog({ threadRef }: { readonly threadRef: ScopedThreadRef }
           }}
         >
           <DialogHeader>
-            <DialogTitle>
-              {keepsThread ? "Move to a project" : "Move to another project"}
-            </DialogTitle>
+            <DialogTitle>{fromChats ? "Move to a project" : "Move to another project"}</DialogTitle>
             <DialogDescription>
               {keepsThread
                 ? `"${thread.title}" has no project. It moves as it is: it keeps its conversation and folder, and running work goes on.`
-                : `"${thread.title}" stops in ${sourceProject?.title ?? "this project"} and starts over as a new thread in the project you choose.`}
+                : fromChats
+                  ? `"${thread.title}" came out of another project, so it starts over as a new thread in this one.`
+                  : `"${thread.title}" stops in ${sourceProject?.title ?? "this project"} and starts over as a new thread in the project you choose.`}
             </DialogDescription>
           </DialogHeader>
           <DialogPanel>
@@ -274,8 +287,8 @@ function ThreadMoveDialog({ threadRef }: { readonly threadRef: ScopedThreadRef }
               </div>
               {keepsThread ? (
                 <p className="text-xs text-muted-foreground">
-                  From then on it runs with that project's settings and memory, and it is listed
-                  with the project's threads.
+                  From then on it runs with that project's settings and memory. It leaves Chats and
+                  is listed with the project's threads.
                 </p>
               ) : (
                 <>
@@ -312,7 +325,7 @@ function ThreadMoveDialog({ threadRef }: { readonly threadRef: ScopedThreadRef }
                   <ul className="list-disc space-y-1 ps-5 text-xs text-muted-foreground">
                     <li>
                       Nothing carries over: no conversation, file changes, worktree, project memory
-                      or sign-ins. Files it changed stay in this project's folder.
+                      or sign-ins. Files it changed stay in the folder it works in now.
                     </li>
                     <li>
                       Its running turn and delegated tasks stop, and queued messages are discarded.
@@ -325,14 +338,35 @@ function ThreadMoveDialog({ threadRef }: { readonly threadRef: ScopedThreadRef }
                   </ul>
                 </>
               )}
-              {error ? <p className="text-sm text-destructive-foreground">{error}</p> : null}
+              {supportsListing ? (
+                <label className="flex items-start gap-2 text-sm">
+                  <Checkbox
+                    checked={alsoInChats}
+                    onCheckedChange={(checked) => {
+                      setAlsoInChats(checked === true);
+                      setIds(newMoveIds());
+                    }}
+                  />
+                  <span className="flex flex-col gap-0.5">
+                    <span>Also keep it in Chats</span>
+                    <span className="text-xs text-muted-foreground">
+                      It belongs to the project and stays in your Chats list too.
+                    </span>
+                  </span>
+                </label>
+              ) : null}
+              {offline || error ? (
+                <p role="alert" className="text-sm text-destructive-foreground">
+                  {offline ? offlineMoveMessage(machine) : error}
+                </p>
+              ) : null}
             </div>
           </DialogPanel>
           <DialogFooter>
             <Button type="button" variant="outline" disabled={submitting} onClick={() => finish()}>
               Cancel
             </Button>
-            <Button type="submit" disabled={submitting || target === null}>
+            <Button type="submit" disabled={submitting || offline || target === null}>
               {submitting ? "Moving…" : target ? `Move to ${target.title}` : "Move"}
             </Button>
           </DialogFooter>

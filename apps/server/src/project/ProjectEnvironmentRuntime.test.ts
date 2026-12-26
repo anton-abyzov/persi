@@ -835,6 +835,71 @@ it.layer(NodeServices.layer)("project folder runtime boundary", (it) => {
       }),
   );
 
+  it.effect(
+    "keeps a chat that left a project in that project's folders, never in every chat's",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs
+          .makeTempDirectoryScoped({ prefix: "environment-left-project-" })
+          .pipe(Effect.flatMap((folder) => fs.realPath(folder)));
+        const main = path.join(root, "main");
+        const extra = path.join(root, "extra");
+        const later = path.join(root, "later");
+        const scratch = path.join(root, "scratch");
+        for (const folder of [main, extra, later, scratch]) yield* fs.makeDirectory(folder);
+        const project = (id: string, workspaceRoot: string, additionalFolders: string[]) =>
+          ({
+            id: ProjectId.make(id),
+            workspaceRoot,
+            deletedAt: null,
+            workspaceSettings: {
+              ...DEFAULT_PROJECT_WORKSPACE_SETTINGS,
+              environment: { additionalFolders, repositories: [] },
+            },
+          }) as unknown as Project;
+        const projects = new Map([
+          ["old", project("old", main, [extra])],
+          ["chats", project("chats", scratch, [])],
+        ]);
+        const received: ProviderAdapterV2TurnInput[] = [];
+        const wrap = yield* makeEnvironmentRuntime;
+        const runtime = wrap(
+          {
+            driver: ProviderDriverKind.make("codex"),
+            startTurn: (input: ProviderAdapterV2TurnInput) =>
+              Effect.sync(() => {
+                received.push(input);
+              }),
+          } as unknown as ProviderAdapterV2SessionRuntime,
+          (id) => Effect.succeed(Option.fromNullishOr(projects.get(id))),
+        );
+        const input = {
+          ...turn(),
+          appThread: {
+            projectId: ProjectId.make("chats"),
+            leftProject: {
+              projectId: ProjectId.make("old"),
+              pinnedFolder: main,
+              additionalFolders: [extra],
+              repositoryIds: [],
+            },
+          },
+          runtimePolicy: { ...turn().runtimePolicy, cwd: main },
+        } as unknown as ProviderAdapterV2TurnInput;
+        yield* runtime.startTurn(input);
+        assert.deepEqual(received[0]?.projectAdditionalDirectories, [extra]);
+        // A folder the project gains later is the project's alone.
+        projects.set("old", project("old", main, [extra, later]));
+        yield* runtime.startTurn(input);
+        assert.deepEqual(received[1]?.projectAdditionalDirectories, [extra]);
+        projects.delete("old");
+        yield* runtime.startTurn(input);
+        assert.isUndefined(received[2]?.projectAdditionalDirectories);
+      }),
+  );
+
   it.effect("follows a linked project folder with approvals only on a saved repository", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

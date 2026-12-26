@@ -79,6 +79,10 @@ export const withoutChatContext = <
 export const CHAT_CONTEXT_ROLE =
   "This is a chat without a project. Nothing in it is shared with other chats: there is no project goal, instructions, memory or knowledge, and its folder is its own. Do not save project memory here. If the user wants this work to share context, they can move the chat into a project (Move to project… keeps the conversation and folder); lasting facts about the user belong with their personal assistant.";
 
+/** Added for a chat that came out of a project, whose conversation still holds that project's context. */
+export const CHAT_LEFT_PROJECT =
+  "It used to belong to a project and was moved out of it. That project's goal, instructions, memory and knowledge earlier in this conversation no longer apply. It keeps the folder it was working in, which other threads may share.";
+
 /** Why a chat cannot write project memory. */
 export const CHAT_MEMORY_REFUSAL =
   "This chat has no project, so it has no project memory: nothing written here would be private to it. Keep notes in the chat's own folder, or ask the user to move the chat into a project with Move to project….";

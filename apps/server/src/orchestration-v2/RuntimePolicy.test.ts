@@ -384,6 +384,55 @@ it.layer(layerTest)("RuntimePolicyV2", (it) => {
     }),
   );
 
+  it.effect("keeps the old project's clones guarded for a chat that left it", () =>
+    Effect.gen(function* () {
+      const policy = yield* RuntimePolicy.RuntimePolicyV2;
+      const now = yield* DateTime.now;
+      const resolved = yield* policy.resolve({
+        thread: {
+          ...makeThread({ now, worktreePath: "/project-worktree" }),
+          projectId: ProjectId.make("chats"),
+          leftProject: { projectId, pinnedFolder: null, additionalFolders: [], repositoryIds: [] },
+        },
+        modelSelection,
+      });
+      assert.equal(resolved.manualWorktreesBlocked, projectRoot);
+    }),
+  );
+
+  it.effect("keeps the old project's Use worktrees choice for a chat pinned to its folder", () =>
+    Effect.gen(function* () {
+      const policy = yield* RuntimePolicy.RuntimePolicyV2;
+      const settings = yield* ServerSettings.ServerSettingsService;
+      const now = yield* DateTime.now;
+      const projectRule = {
+        agentInstructions: "Project rule",
+        claudeWorkflowMode: "disabled",
+      } as const;
+      const thread = {
+        ...makeThread({ now, worktreePath: projectRoot }),
+        projectId: ProjectId.make("chats"),
+        leftProject: {
+          projectId,
+          pinnedFolder: projectRoot,
+          additionalFolders: [],
+          repositoryIds: [],
+        },
+      };
+      const blocked = policy
+        .resolve({ thread, modelSelection })
+        .pipe(Effect.map((resolved) => resolved.manualWorktreesBlocked));
+      yield* settings.updateSettings({
+        projectSettingsOverrides: {
+          [projectId]: { ...projectRule, defaultThreadEnvMode: "worktree" },
+        },
+      });
+      assert.isFalse(yield* blocked);
+      yield* settings.updateSettings({ projectSettingsOverrides: { [projectId]: projectRule } });
+      assert.isTrue(yield* blocked);
+    }),
+  );
+
   it.effect("prefers a provisioned worktree over the project root", () =>
     Effect.gen(function* () {
       const policy = yield* RuntimePolicy.RuntimePolicyV2;

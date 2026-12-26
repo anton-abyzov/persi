@@ -67,6 +67,7 @@ import {
   forkThreadFromRun,
   markThreadUnread,
   mergeThreadBack,
+  moveThreadToChats,
   moveThreadToProject,
   readThreadOpeningRequest,
   promoteQueuedRun,
@@ -366,6 +367,12 @@ export function createThreadEnvironmentAtoms<R, E>(
     moveToProject: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:move-to-project",
       execute: (input: MoveThreadToProjectInput) => moveThreadToProject(input),
+      scheduler,
+      concurrency,
+    }),
+    moveToChats: createEnvironmentCommand(runtime, {
+      label: "environment-data:commands:thread:move-to-chats",
+      execute: (input: ThreadCommandInput) => moveThreadToChats(input),
       scheduler,
       concurrency,
     }),

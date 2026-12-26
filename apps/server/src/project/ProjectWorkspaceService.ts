@@ -105,6 +105,7 @@ import { discoverProjectRepositories } from "./ProjectRepositoryDiscovery.ts";
 import { projectEnvironmentContext } from "./projectEnvironmentContext.ts";
 import {
   CHAT_CONTEXT_ROLE,
+  CHAT_LEFT_PROJECT,
   CHAT_MEMORY_REFUSAL,
   isScratchWorkspaceRoot,
   storedScratchRootMatcher,
@@ -1046,12 +1047,17 @@ const make = Effect.gen(function* () {
       // shared with every other chat on this machine.
       if (isChatProject(project)) {
         const here = yield* ownLabel;
+        const left = yield* sql<{ readonly left_project: string | null }>`
+          SELECT json_extract(payload_json, '$.leftProject.projectId') AS left_project
+          FROM orchestration_v2_projection_threads WHERE thread_id = ${threadId}`;
         return projectContextSnapshot([
           [
             "role",
-            here === undefined
-              ? CHAT_CONTEXT_ROLE
-              : `${CHAT_CONTEXT_ROLE}\n${workerMachineLine(here)}`,
+            [
+              CHAT_CONTEXT_ROLE,
+              ...(left[0]?.left_project == null ? [] : [CHAT_LEFT_PROJECT]),
+              ...(here === undefined ? [] : [workerMachineLine(here)]),
+            ].join("\n"),
           ],
         ]);
       }

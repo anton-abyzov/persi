@@ -384,6 +384,22 @@ export function readEnvironmentSupportsServerBrowser(environmentId: EnvironmentI
   );
 }
 
+/** Whether the environment's server accepts thread.move-to-chats and a thread's `listing`. */
+export function readEnvironmentSupportsMoveToChats(environmentId: EnvironmentId): boolean {
+  return (
+    appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId)?.environment.capabilities
+      .threadMoveToChats === true
+  );
+}
+
+/** The folder that holds the machine's chats without a project, when its server says. */
+export function readScratchWorkspaceRoot(environmentId: EnvironmentId): string | null {
+  return (
+    appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId)?.scratchWorkspaceRoot ??
+    null
+  );
+}
+
 /** Whether the environment's server accepts thread.move-to-project. */
 export function readEnvironmentSupportsProjectMove(environmentId: EnvironmentId): boolean {
   return (

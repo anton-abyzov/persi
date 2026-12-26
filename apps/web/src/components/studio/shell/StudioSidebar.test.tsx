@@ -16,6 +16,7 @@ const state = vi.hoisted(() => ({
   start: vi.fn(async () => true),
   settle: vi.fn(),
   requestMove: vi.fn(async () => undefined),
+  requestMoveToChats: vi.fn(async () => undefined),
   pathname: "/",
   params: {} as Record<string, string>,
   search: {} as Record<string, string>,
@@ -118,6 +119,10 @@ vi.mock("../../sidebar/SidebarPlanProgress", () => ({
 vi.mock("../../../env", () => ({ isElectron: false }));
 // The banner reads every machine's limits; its own test covers it.
 vi.mock("../../usage/alerts/QuotaAlertBanner", () => ({ QuotaAlerts: () => null }));
+vi.mock("../../../state/session", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../../state/session")>()),
+  awaitEnvironmentScope: async () => true,
+}));
 vi.mock("../../../state/server", () => ({
   primaryServerKeybindingsAtom: {},
   primaryServerConfigAtom: {},
@@ -180,6 +185,7 @@ vi.mock("../../../hooks/useThreadActions", () => ({
     archiveThread: state.settle,
   }),
 }));
+vi.mock("../../MoveToChatsDialog", () => ({ requestMoveToChats: state.requestMoveToChats }));
 vi.mock("../../ThreadMoveDialog", () => ({ requestThreadMove: state.requestMove }));
 vi.mock("../../../lib/chatThreadActions", () => ({ startNewThreadFromContext: state.start }));
 vi.mock("../../../threadRoutes", () => ({
@@ -1198,6 +1204,41 @@ describe("cleaning up the projects list", () => {
     ) as HTMLElement;
     await act(async () => move.click());
     expect(state.requestMove).toHaveBeenCalledWith({ environmentId: "host", threadId: "loose" });
+  });
+
+  it("moves a project's thread to Chats, or out of the Chats list, from its row", async () => {
+    state.scratchRoots = new Map([
+      ["host", { environment: { capabilities: { threadMoveToChats: true } } } as never],
+    ]);
+    state.shells = [
+      shell("mine", { createdBy: "user" }),
+      shell("placed", { createdBy: "user", listing: "project" }),
+    ];
+    await render();
+    expect(chats()).toEqual(["Chat mine"]);
+    const pick = async (label: string) => {
+      const trigger = container.querySelector<HTMLButtonElement>(
+        '[aria-label="Actions for Chat mine"]',
+      )!;
+      await act(async () => {
+        trigger.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0 }));
+        trigger.click();
+      });
+      const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+        (entry) => entry.textContent === label,
+      )!;
+      await act(async () => item.click());
+    };
+    await pick("Move to Chats…");
+    expect(state.requestMoveToChats).toHaveBeenCalledWith({
+      environmentId: "host",
+      threadId: "mine",
+    });
+    await pick("Show only in the project");
+    expect(state.updateProject).toHaveBeenCalledWith({
+      environmentId: "host",
+      input: { threadId: "mine", listing: "project" },
+    });
   });
 
   it("keeps archived projects out of the sidebar; Settings > Projects > Archive lists them", async () => {

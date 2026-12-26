@@ -106,6 +106,27 @@ Branch, worktree, and diff controls stay hidden because
 these folders are not Git repositories. This is unavailable when the data
 directory itself sits inside a Git checkout.
 
+### Move between Chats and a project
+
+To put a chat into a project on the same machine, open its menu and choose **Move to
+project…**. It keeps its conversation and its folder, leaves **Chats** and is listed with the
+project's threads. From its next turn it uses the project's settings, instructions and memory.
+Tick **Also keep it in Chats** to list it in both places.
+
+To take a thread out of its project, open its menu and choose **Move to Chats…**. It becomes a
+chat without a project and keeps its conversation, subagents and the folder it works in. The
+project's goal, instructions, memory and knowledge no longer reach it. What it already read
+stays in the conversation, and reports it saved stay with the project. You can move it back to
+that project later and it goes on as the same thread. In any other project it starts over as a
+new thread.
+
+Persi leaves the thread where it is and says why when it or one of its helpers is still working,
+when an active routine posts to it, when the project's folder is missing, or when its machine is
+offline. A project's coordinator and your personal assistant's topics cannot move.
+
+To change only where a project's thread is listed, choose **Show in Chats** or **Show only in
+the project** in its menu. The phone apps show where a thread belongs but cannot move it.
+
 ### Start in the background
 
 In a new chat, press `Cmd+Enter` on macOS or `Ctrl+Enter` on Windows and Linux to send it and open

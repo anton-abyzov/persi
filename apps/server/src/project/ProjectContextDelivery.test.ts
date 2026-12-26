@@ -73,6 +73,30 @@ const compact = (
   });
 
 it.layer(layer)("Project context durable delivery", (it) => {
+  it.effect("sends the full context again after the thread was in another project", () =>
+    Effect.gen(function* () {
+      const home = yield* seed("round-trip-home");
+      const away = {
+        ...(yield* seed("round-trip-away")),
+        threadId: home.threadId,
+        nativeThreadId: home.nativeThreadId,
+      };
+      const delivery = yield* Delivery.ProjectContextDelivery;
+      const deliver = (input: Delivery.ProjectContextIdentity) =>
+        Effect.gen(function* () {
+          const prepared = yield* delivery.prepare(input);
+          yield* prepared.accepted;
+          return prepared.text;
+        });
+      const first = yield* deliver(home);
+      assert.include(first, "Ship a useful project");
+      assert.notInclude(yield* deliver({ ...home, runId: "run-2" }), "Ship a useful project");
+      yield* deliver({ ...away, runId: "run-3" });
+      assert.include(yield* deliver({ ...home, runId: "run-4" }), "Ship a useful project");
+      assert.notInclude(yield* deliver({ ...home, runId: "run-5" }), "Ship a useful project");
+    }),
+  );
+
   it.effect.each(["{broken", '[{"name":"goal","value":"stale"}]'])(
     "restores full context from a corrupt accepted receipt without acknowledging it early: %s",
     (corrupt) =>

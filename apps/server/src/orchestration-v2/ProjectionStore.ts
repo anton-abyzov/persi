@@ -1960,6 +1960,10 @@ export function threadShellFromProjection(
     forkedFrom: projection.thread.forkedFrom,
     ...(projection.thread.movedTo == null ? {} : { movedTo: projection.thread.movedTo }),
     ...(projection.thread.movedFrom == null ? {} : { movedFrom: projection.thread.movedFrom }),
+    ...(projection.thread.listing == null ? {} : { listing: projection.thread.listing }),
+    ...(projection.thread.leftProject == null
+      ? {}
+      : { leftProject: projection.thread.leftProject }),
     ...threadExecutionSummary(projection.thread),
     activeProviderThreadId: projection.thread.activeProviderThreadId,
     ...(projection.thread.historyOrigin === undefined
@@ -2491,6 +2495,10 @@ function shellFromState(input: {
     forkedFrom: input.state.thread.forkedFrom,
     ...(input.state.thread.movedTo == null ? {} : { movedTo: input.state.thread.movedTo }),
     ...(input.state.thread.movedFrom == null ? {} : { movedFrom: input.state.thread.movedFrom }),
+    ...(input.state.thread.listing == null ? {} : { listing: input.state.thread.listing }),
+    ...(input.state.thread.leftProject == null
+      ? {}
+      : { leftProject: input.state.thread.leftProject }),
     ...threadExecutionSummary(input.state.thread),
     activeProviderThreadId: input.state.thread.activeProviderThreadId,
     ...(input.state.thread.historyOrigin === undefined
