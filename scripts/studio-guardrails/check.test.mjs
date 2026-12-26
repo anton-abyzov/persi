@@ -5,7 +5,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { after, before, test } from "node:test";
 
-import { newFindings } from "./check.mjs";
+import { blocks, compareChanges, exposedRules } from "./gate.mjs";
 
 let root;
 const git = (...args) =>
@@ -20,11 +20,23 @@ const commit = (files) => {
     }
   }
   git("add", "-A");
-  git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "change");
+  git(
+    "-c",
+    "user.name=t",
+    "-c",
+    "user.email=t@example.com",
+    "commit",
+    "--allow-empty",
+    "-qm",
+    "change",
+  );
   return git("rev-parse", "HEAD");
 };
 const lint = {
-  LINT_RULES: [{ name: "no-debugger", reported: "eslint/no-debugger" }],
+  LINT_RULES: [
+    { name: "no-debugger", reported: "eslint/no-debugger" },
+    { name: "no-eval", reported: "eslint/no-eval" },
+  ],
   INVARIANTS: [],
 };
 const listed = {
@@ -37,9 +49,17 @@ const listed = {
         tree.files
           .filter((file) => file.startsWith("src/"))
           .filter((file) => !(tree.read("list.txt") ?? "").split("\n").includes(file))
-          .map((file) => ({ file, line: 1, message: `${file} is not in list.txt` })),
+          .map((file) => ({ file: "list.txt", line: 1, message: `${file} is not listed` })),
     },
   ],
+};
+const added = (base, head, registry = lint) =>
+  compareChanges(root, [{ base, head }], registry)[0].added;
+/** How many findings the change adds, and how many its reverse does. */
+const both = (first, second) => {
+  const base = commit(first);
+  const head = commit(second);
+  return [added(base, head).length, added(head, base).length];
 };
 
 before(() => {
@@ -50,44 +70,91 @@ after(() => NodeFS.rmSync(root, { recursive: true, force: true }));
 
 test("fails on an added finding, not on one the merge base has", () => {
   const base = commit({ "a.ts": "export const a = 1;\ndebugger;\n" });
-  const same = commit({ "a.ts": "export const a = 2;\ndebugger;\n" });
-  assert.deepEqual(newFindings(root, base, same, lint), []);
+  const same = commit({ "a.ts": "export const a = 2;\n\ndebugger;\n" });
+  assert.deepEqual(added(base, same), []);
   const more = commit({ "b.ts": "export const b = 1;\ndebugger;\n" });
   assert.deepEqual(
-    newFindings(root, base, more, lint).map((item) => [item.file, item.line, item.rule]),
+    added(base, more).map((item) => [item.file, item.line, item.rule]),
     [["b.ts", 2, "no-debugger"]],
   );
 });
 
-test("a moved file adds nothing", () => {
-  const base = commit({ "old.ts": "export const o = 1;\ndebugger;\n" });
-  const moved = commit({ "old.ts": null, "dir/new.ts": "export const o = 1;\ndebugger;\n" });
-  assert.deepEqual(newFindings(root, base, moved, lint), []);
+test("a swap fails, however alike the two findings look", () => {
+  const guard = (name) => `export const f = (role, token) => {\n  return eval(${name});\n};\n`;
+  assert.deepEqual(both({ "c.ts": guard("role") }, { "c.ts": guard("token") }), [1, 1]);
 });
 
-test("fixing one finding makes no room for a different one", () => {
-  const flagged = { LINT_RULES: [{ name: "no-eval", reported: "eslint/no-eval" }], INVARIANTS: [] };
-  const base = commit({ "c.ts": 'export const c = eval("readOldSetting()");\n' });
-  const swapped = commit({ "c.ts": "window.run = (userText) => eval(userText);\n" });
-  assert.equal(newFindings(root, base, swapped, flagged).length, 1);
-});
-
-test("a file that does not parse is reported", () => {
-  const base = commit({ "d.ts": "export const d = 1;\n" });
-  const broken = commit({ "d.ts": "export const d = ;\n" });
+test("the same code in another function is a new finding", () => {
+  const code = (one, two) =>
+    `export function one(x) {\n  return ${one};\n}\nexport function two(x) {\n  return ${two};\n}\n`;
   assert.deepEqual(
-    newFindings(root, base, broken, lint).map((item) => item.rule),
+    both({ "d.ts": code("eval(x)", "x") }, { "d.ts": code("x", "eval(x)") }),
+    [1, 1],
+  );
+});
+
+test("the same code in an unrelated file is a new finding", () => {
+  assert.deepEqual(
+    both(
+      { "e.ts": "export const e = eval(x);\n", "f.ts": "export const f = 1;\n" },
+      { "e.ts": "export const e = 1;\n", "f.ts": "export const f = eval(x);\n" },
+    ),
+    [1, 1],
+  );
+});
+
+test("a copy adds one finding, reordering adds none", () => {
+  const one = "export function g(x) {\n  eval(x);\n}\n";
+  const two = "export function h(x) {\n  eval(x);\n}\n";
+  assert.deepEqual(both({ "g.ts": one }, { "g.ts": one + two }), [1, 0]);
+  assert.deepEqual(both({ "g.ts": one + two }, { "g.ts": two + one }), [0, 0]);
+});
+
+test("a renamed file, a renamed function and new layout add nothing", () => {
+  const text = "export function old(x) {\n  return eval(x, 1);\n}\n";
+  assert.deepEqual(both({ "old.ts": text }, { "old.ts": null, "dir/new.ts": text }), [0, 0]);
+  assert.deepEqual(both({ "i.ts": text }, { "i.ts": text.replace("old", "fresh") }), [0, 0]);
+  assert.deepEqual(
+    both({ "j.ts": text }, { "j.ts": text.replace("(x, 1)", "(\n    x,\n    1,\n  )") }),
+    [0, 0],
+  );
+});
+
+test("a file that does not parse fails", () => {
+  const base = commit({ "k.ts": "export const k = 1;\n" });
+  const broken = commit({ "k.ts": "export const k = ;\n" });
+  const found = added(base, broken);
+  assert.deepEqual(
+    found.map((item) => item.rule),
     ["parse-error"],
   );
+  assert.ok(blocks(lint, found[0]));
 });
 
 test("a cross-file check compares whole trees", () => {
   const base = commit({ "src/one.ts": "export {};\n", "list.txt": "src/one.ts\n" });
   const missing = commit({ "src/two.ts": "export {};\n" });
   assert.deepEqual(
-    newFindings(root, base, missing, listed).map((item) => item.message),
-    ["src/two.ts is not in list.txt"],
+    added(base, missing, listed).map((item) => item.message),
+    ["src/two.ts is not listed"],
   );
-  const added = commit({ "list.txt": "src/one.ts\nsrc/two.ts\n" });
-  assert.deepEqual(newFindings(root, base, added, listed), []);
+  const swapped = commit({
+    "src/three.ts": "export {};\n",
+    "list.txt": "src/one.ts\nsrc/two.ts\n",
+  });
+  assert.deepEqual(
+    added(missing, swapped, listed).map((item) => item.message),
+    ["src/three.ts is not listed"],
+  );
+});
+
+test("an advisory rule does not fail the gate, and a rule reads only its own paths", () => {
+  const rule = { name: "r", files: ["**/apps/server/src/**"], exclude: ["**/*.test.ts"] };
+  const registry = { LINT_RULES: [{ ...rule, advisory: true }], INVARIANTS: [] };
+  assert.ok(!blocks(registry, { rule: "r" }));
+  assert.equal(exposedRules(registry, ["apps/server/src/a.ts"]).length, 1);
+  assert.equal(
+    exposedRules(registry, ["apps/server/src/a.test.ts", "apps/web/src/a.ts"]).length,
+    0,
+  );
 });

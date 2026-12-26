@@ -26,8 +26,8 @@ export const LINT_RULES = [
   product("studio/open-untrusted-file-safely", HOST),
   product("studio/guard-refuses-unknown", PRODUCT),
   product("studio/require-settled-machine-lists", ["**/apps/web/src/**"]),
-  // One past bug, below the two a gate needs.
-  { ...product("studio/no-bare-windows-system-tool", HOST), advisory: true },
+  product("studio/no-bare-windows-system-tool", HOST),
+  product("studio/mask-account-in-ui", ["**/apps/web/src/**"]),
 ];
 
 /** Cross-file checks: `{ name, source, reads: RegExp, run(tree) => { file, line, message }[] }`.

@@ -1,7 +1,7 @@
 // The phone apps repeat the contract's closed lists (error codes, item types, statuses) by hand.
 // Any Swift switch, enum or list, or Kotlin when or set, in the wire modules that already repeats
 // at least half of one contract list must name every member of it. A member that a phone leaves
-// out on purpose is named in a comment of that file, so the next reader knows it is a decision.
+// out on purpose has a comment in or just above that list, `// member: why`.
 const STRING = /"((?:[^"\\\n]|\\.)*)"/gu;
 const STRINGS_ONLY = /^\s*(?:"[^"\n]*",?\s*)+$/u;
 const CONTRACTS = /^packages\/contracts\/src\/[^/]+\.ts$/u;
@@ -172,6 +172,27 @@ const counterpart = (members, contracts, minCover = MIN_COVER) => {
   return best?.list;
 };
 
+/** The line comments inside the list at `index` and in the lines just above it. */
+const comments = (text, index) => {
+  const open = index + text.slice(index).search(/[([{]/u);
+  const above = text.slice(0, index).split("\n").slice(-9).join("\n");
+  return `${above}${text.slice(index, open)}${block(text, open)}`.match(/\/\/.*/gu) ?? [];
+};
+const explains = (note, member) => {
+  const at = note.indexOf(`${member}:`);
+  return (
+    at >= 0 && !/[\w.-]/u.test(note[at - 1] ?? "") && /\w/u.test(note.slice(at + member.length + 1))
+  );
+};
+/** What names the list, so two lists of one file stay apart. */
+const declaration = (text, index) =>
+  text
+    .slice(0, index + 1)
+    .split("\n")
+    .reverse()
+    .map((line) => /\b(?:func|fun|var|let|val|enum|init)\b\s*([\w`]*)/u.exec(line)?.[0])
+    .find(Boolean) ?? "";
+
 export default {
   name: "native-wire-parity",
   source: import.meta.filename,
@@ -185,18 +206,19 @@ export default {
     const findings = [];
     for (const file of native) {
       const text = tree.read(file) ?? "";
-      const comments = [...text.matchAll(/\/\/.*|\/\*[\s\S]*?\*\//gu)].map((m) => m[0]).join("\n");
-      const named = new Set(comments.match(/[\w.-]+/gu));
       for (const item of file.endsWith(".swift") ? swiftLists(text) : kotlinLists(text)) {
         const members = [...new Set(item.members)];
         if (members.length < MIN_MEMBERS) continue;
         const list = counterpart(members, contracts, item.cover);
+        const near = comments(text, item.index);
         for (const member of list?.members ?? []) {
-          if (members.includes(member) || named.has(member)) continue;
+          if (members.includes(member) || near.some((note) => explains(note, member))) continue;
           findings.push({
             file,
             line: lineOf(text, item.index),
-            message: `This list repeats ${list.name} from ${list.file} but leaves out "${member}", which the server can send. Handle it here, or name it in a comment in this file that says why the phone ignores it.`,
+            symbol: declaration(text, item.index),
+            inputs: [list.file],
+            message: `This list repeats ${list.name} from ${list.file} but leaves out "${member}", which the server can send. Handle it here, or say why the phone ignores it in a comment at this list: `, // ${member}: why`.`,
           });
         }
       }

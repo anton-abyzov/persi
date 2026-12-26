@@ -17,10 +17,10 @@ const commit = (files) => {
   git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "change");
   return git("rev-parse", "HEAD").slice(0, 12);
 };
-const replay = (json) => {
+const replay = (json, ...more) => {
   const out = NodeChildProcess.execFileSync(
     process.execPath,
-    [REPLAY, "--data", NodePath.join(dir, "data"), "--split", "train", "--json", json],
+    [REPLAY, "--data", NodePath.join(dir, "data"), "--split", "train", "--json", json, ...more],
     {
       encoding: "utf8",
       env: {
@@ -66,24 +66,28 @@ after(() => NodeFS.rmSync(dir, { recursive: true, force: true }));
 
 test("credits the bug a rule sees, names the change that brought it, and leaves the rest", () => {
   const { printed, full } = replay(NodePath.join(dir, "one.json"));
-  assert.deepEqual(printed, {
-    split: "train",
-    cases: 2,
-    candidates: 1,
-    changes: 3,
-    raised: 1,
-    rules: { "no-debugger": { candidates: 1, raised: 1 } },
-  });
-  assert.equal(full.catches[0].unit, fixed);
-  assert.equal(full.catches[0].hits[0].since, introduced);
-  assert.deepEqual(
-    full.raised.map((item) => item.unit),
-    [introduced],
+  assert.equal(printed.cases, 2);
+  assert.equal(printed.candidates, 1);
+  assert.equal(printed.prevented, 0, "nothing counts before a judge confirms it");
+  assert.equal(printed.blocked, 1);
+  assert.equal(printed.withFalseFinding, 1, "an unjudged finding is a false alarm");
+  const row = full.rows.find((item) => item.unit === fixed);
+  assert.equal(row.candidates[0].hits[0].introduced.commit, introduced);
+
+  const verdicts = NodePath.join(dir, "verdicts.json");
+  NodeFS.writeFileSync(
+    verdicts,
+    JSON.stringify({
+      cases: { [`${fixed}#1`]: "no-debugger", [`${unrelated}#1`]: "no-debugger" },
+      real: { [`${introduced}|no-debugger|a.ts|2`]: true },
+    }),
   );
+  const judged = replay(NodePath.join(dir, "judged.json"), "--verdicts", verdicts).printed;
+  assert.equal(judged.prevented, 1, "a verdict alone does not credit what the gate cannot see");
+  assert.equal(judged.withFalseFinding, 0);
 });
 
 test("the same input gives the same output", () => {
   const first = replay(NodePath.join(dir, "one.json")).full;
-  NodeFS.rmSync(NodePath.join(dir, "data", "cache"), { recursive: true });
   assert.deepEqual(replay(NodePath.join(dir, "two.json")).full, first);
 });

@@ -6,10 +6,20 @@ import { getPropertyName } from "../utils.ts";
 type Node = { type: string; parent: Node; [key: string]: any };
 
 const NO_FOLLOW = /no_?follow/iu;
-// lstat sees a link or a pipe before the open; comparing inodes sees one after it.
-const CHECKED = /\blstat|\bisSymbolicLink\b|\brealpath|\.ino\b/iu;
 // A new file cannot be a link or a pipe, and a folder is not read.
 const CREATES = /\bO_(?:CREAT|DIRECTORY|EXCL)\b/u;
+
+const escaped = (text: string) => text.replaceAll(/[$()*+.?[\\\]^{|}]/gu, "\\$&");
+/** `lstat(path)` before the open, for the same path. */
+const asksAbout = (code: string, call: string, path: string) =>
+  new RegExp(`\\b${call}\\(\\s*${escaped(path)}\\s*[,)]`, "u").test(code);
+/** `path = await realpath(...)` before the open. */
+const setFrom = (code: string, path: string, call: string) =>
+  new RegExp(`${escaped(path)}\\s*=[^;]*\\b${call}`, "u").test(code);
+
+/** `opened.dev !== checked.dev`: the opened file is compared with one checked by name. */
+const compares = (code: string, field: string) =>
+  new RegExp(`\\.${field}\\s*[!=]==\\s*[\\w$.?!]+\\.${field}\\b`, "u").test(code);
 
 /**
  * An open that asks not to follow links expects a path someone else controls. The flag alone
@@ -49,13 +59,23 @@ export default defineRule({
         for (let at: Node | undefined = outer.parent; at; at = at.parent) {
           if (/Function/u.test(at.type)) outer = at;
         }
-        if (CHECKED.test(context.sourceCode.getText(outer as never))) return;
-        context.report({
-          node,
-          message:
-            "Windows has no O_NOFOLLOW, so this open follows a link there. Refuse one with lstat first, then check that the opened file is the one lstat saw.",
-        });
-        if (!/NONBLOCK/iu.test(text)) {
+        const whole = context.sourceCode.getText(outer as never);
+        const earlier = whole.slice(0, (node as unknown as Node).start - outer.start);
+        const path = context.sourceCode.getText(node.arguments[0] as never);
+        const looked = earlier.includes("lstat") && asksAbout(earlier, "lstat\\w*", path);
+        const resolved =
+          asksAbout(earlier, "realpath\\w*", path) || setFrom(earlier, path, "realpath");
+        // Comparing the opened file with the one checked by name also refuses a link.
+        const later = whole.slice((node as unknown as Node).end - outer.start);
+        const matched = compares(later, "dev") && compares(later, "ino");
+        if (!looked && !resolved && !matched) {
+          context.report({
+            node,
+            message:
+              "Windows has no O_NOFOLLOW, so this open follows a link there. Refuse one with lstat first, then check that the opened file is the one lstat saw.",
+          });
+        }
+        if (!/NONBLOCK/iu.test(text) && !(looked && /\bisFile\b/u.test(earlier))) {
           context.report({
             node,
             message:

@@ -342,7 +342,10 @@ jobs:
       # does not have fails, so nothing already on main blocks a pull request.
       - name: Guardrails
         if: matrix.group == 1
-        run: node scripts/studio-guardrails/check.mjs
+        env:
+          # The merge result's own base, also for a pull request stacked on another branch.
+          BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || 'origin/main' }}
+        run: node scripts/studio-guardrails/check.mjs --base "$BASE"
 
       - name: Ensure Electron runtime is installed
         run: vp run --filter @specweave-studio/desktop ensure:electron

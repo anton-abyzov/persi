@@ -33,7 +33,7 @@ export const lintConfig = (entries) => ({
     })),
 });
 
-/** `rules` is an oxlint rules object. Returns `{ file, line, rule, message }[]`, files relative to `cwd`. */
+/** `rules` is an oxlint rules object. Returns `{ file, line, code, rule, message }[]`, files relative to `cwd`. */
 export const lintFiles = (cwd, files, { rules, overrides = [], plugins = [] }) => {
   if (files.length === 0) return [];
   const scratch = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "guardrails-"));
@@ -56,6 +56,24 @@ export const lintFiles = (cwd, files, { rules, overrides = [], plugins = [] }) =
   );
   const bin = oxlintBin();
   const findings = [];
+  const bytes = new Map();
+  const code = (file, span) => {
+    if (!span?.length) return "";
+    if (!bytes.has(file)) bytes.set(file, NodeFS.readFileSync(NodePath.join(cwd, file)));
+    const all = bytes.get(file);
+    const end = span.offset + span.length;
+    const text = all.subarray(span.offset, end).toString("utf8");
+    // A bare name says too little: take the call it starts, or leave it to the whole line.
+    if (!/^[\w$.]+$/u.test(text)) return text;
+    const rest = all.subarray(end).toString("utf8");
+    if (!rest.startsWith("(")) return "";
+    let depth = 0;
+    for (let at = 0; at < rest.length; at++) {
+      if (rest[at] === "(") depth++;
+      else if (rest[at] === ")" && --depth === 0) return text + rest.slice(0, at + 1);
+    }
+    return "";
+  };
   try {
     for (let start = 0; start < files.length; start += 600) {
       const run = NodeChildProcess.spawnSync(
@@ -73,6 +91,7 @@ export const lintFiles = (cwd, files, { rules, overrides = [], plugins = [] }) =
         findings.push({
           file: item.filename.replaceAll("\\", "/"),
           line: item.labels[0]?.span.line ?? 1,
+          code: code(item.filename, item.labels[0]?.span),
           rule: name,
           message: item.message,
         });

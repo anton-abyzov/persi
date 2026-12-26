@@ -28,6 +28,13 @@ test("a full list, a stated gap and an unrelated list pass", () => {
     ),
     [],
   );
+  // A comment elsewhere, or a name without a reason, does not count.
+  const found = "enum Known: String {\n  case cat, dog, bird, fish\n}\n";
+  assert.equal(
+    missing(`${found}${"\n".repeat(20)}// lizard: no phone screen shows one.\n`).length,
+    1,
+  );
+  assert.equal(missing(`// lizard\n${found}`).length, 1);
   assert.deepEqual(missing('let sizes = ["small", "medium", "large", "huge"]\n'), []);
 });
 
@@ -42,7 +49,7 @@ ${probes.map((file) => `  "${file}": "probe",`).join("\n")}
 };
 `;
 const spawns = (files) =>
-  providerSpawnSitesListed.run(tree(files)).map((item) => [item.file, item.text ?? item.message]);
+  providerSpawnSitesListed.run(tree(files)).map((item) => [item.file, item.message.split(" ")[0]]);
 
 test("a provider file that starts a process must be in the list", () => {
   const files = {
@@ -62,5 +69,10 @@ test("a provider file that starts a process must be in the list", () => {
 test("a listed file that starts nothing is reported", () => {
   const found = spawns({ [LIST]: list([], ["provider/gone.ts"]) });
   assert.equal(found.length, 1);
-  assert.match(found[0][1], /provider\/gone\.ts is listed/u);
+  assert.equal(found[0][1], "provider/gone.ts");
+});
+
+test("a list the check cannot read is reported, a missing one is not", () => {
+  assert.equal(spawns({ [LIST]: "export const OTHER = {};\n" }).length, 1);
+  assert.deepEqual(spawns({ "apps/server/src/provider/run.ts": "spawn(bin);\n" }), []);
 });

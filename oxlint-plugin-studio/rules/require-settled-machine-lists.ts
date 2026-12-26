@@ -14,8 +14,9 @@ const MACHINE_LISTS = new Set([
   "useThreadShellsForProjectRefs",
 ]);
 // Hooks and variables that say whether those machines have answered.
-const SETTLED_HOOK = /^use\w*(?:Bootstrapped|Live|Ready|Settled|Settling|Checking|Reports)$/u;
-const SETTLED_NAME = /bootstrap|settled|answered/iu;
+const SETTLED_HOOK =
+  /^use(?=\w*(?:Environment|Machine|Project|Shell|Thread))\w*(?:Bootstrapped|Live|Ready|Settled|Settling|Checking|Reports)$/u;
+const SETTLED_NAME = /bootstrap|(?<!un|not)(?:settled|answered)/iu;
 const EFFECTS = new Set(["useEffect", "useLayoutEffect"]);
 const LOADING_NAME = /^(?:is|are|still)?(?:loading|waiting|pending)/iu;
 

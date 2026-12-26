@@ -1,31 +1,9 @@
-// One way to read the repository for invariants: the working copy (CI) or any commit (replay).
+// Reads any commit of the repository without checking it out.
 import * as NodeChildProcess from "node:child_process";
-import * as NodeFS from "node:fs";
-import * as NodePath from "node:path";
 
 const MAX = 1 << 30;
 const git = (root, args, input) =>
   NodeChildProcess.execFileSync("git", args, { cwd: root, maxBuffer: MAX, input });
-
-/** `{ files: string[], read(path): string | undefined }` over the checked-out files Git tracks. */
-export const workingTree = (root) => {
-  const files = git(root, ["ls-files", "-z"])
-    .toString("utf8")
-    .split("\0")
-    .filter((file) => file && !file.startsWith(".repos/"));
-  const known = new Set(files);
-  return {
-    files: files.filter((file) => NodeFS.existsSync(NodePath.join(root, file))),
-    read: (file) => {
-      if (!known.has(file)) return undefined;
-      try {
-        return NodeFS.readFileSync(NodePath.join(root, file), "utf8");
-      } catch {
-        return undefined;
-      }
-    },
-  };
-};
 
 /** The text of each Git object name (`<commit>:<path>` or a blob id), undefined when absent. */
 export const readObjects = (root, names) => {
@@ -51,8 +29,10 @@ export const readObjects = (root, names) => {
 };
 
 const blobs = new Map();
+/** Forgets the files read so far. */
+export const clearBlobs = () => blobs.clear();
 
-/** The same over a commit. `prefetch` loads many files with one Git process. */
+/** `{ files, read(path) }` over a commit. `prefetch` loads many files with one Git process. */
 export const commitTree = (root, commit) => {
   const ids = new Map();
   for (const row of git(root, ["ls-tree", "-r", "-z", commit]).toString("utf8").split("\0")) {

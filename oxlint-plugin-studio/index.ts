@@ -19,6 +19,7 @@ import noUnscopedHas from "./rules/no-unscoped-has.ts";
 import preferCatchTags from "./rules/prefer-catch-tags.ts";
 import requireSuppressionReason from "./rules/require-suppression-reason.ts";
 import guardRefusesUnknown from "./rules/guard-refuses-unknown.ts";
+import maskAccountInUi from "./rules/mask-account-in-ui.ts";
 import noBareWindowsSystemTool from "./rules/no-bare-windows-system-tool.ts";
 import noPosixOnlyPathTest from "./rules/no-posix-only-path-test.ts";
 import openUntrustedFileSafely from "./rules/open-untrusted-file-safely.ts";
@@ -49,6 +50,7 @@ export default definePlugin({
     "prefer-catch-tags": preferCatchTags,
     "require-suppression-reason": requireSuppressionReason,
     "guard-refuses-unknown": guardRefusesUnknown,
+    "mask-account-in-ui": maskAccountInUi,
     "no-bare-windows-system-tool": noBareWindowsSystemTool,
     "no-posix-only-path-test": noPosixOnlyPathTest,
     "open-untrusted-file-safely": openUntrustedFileSafely,

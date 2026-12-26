@@ -32,6 +32,20 @@ describe("studio/require-settled-machine-lists", () => {
   `,
   );
 
+  rule.invalid(
+    "reports a leave behind an unrelated ready flag",
+    `
+    export function M({ id }: { id: string }) {
+      const navigate = useNavigate();
+      const ready = useEditorReady();
+      const project = useProjects().find((entry) => entry.id === id);
+      useEffect(() => {
+        if (!project && ready) void navigate({ to: "/" });
+      }, [navigate, project, ready]);
+    }
+  `,
+  );
+
   rule.valid(
     "allows asking whether the machines answered",
     `

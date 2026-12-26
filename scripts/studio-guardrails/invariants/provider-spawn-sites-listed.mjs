@@ -26,7 +26,11 @@ export default {
     const pattern = /\/((?:[^/\\\n]|\\.)+)\/[a-z]*;/u.exec(
       block(list, "PROCESS_SPAWN_PATTERN") ?? "",
     );
-    if (records.includes(undefined) || folders === undefined || pattern === null) return [];
+    if (records.includes(undefined) || folders === undefined || pattern === null) {
+      const message =
+        "The provider spawn list no longer has the shape this check reads, so nothing is checked. Update scripts/studio-guardrails/invariants/provider-spawn-sites-listed.mjs with it.";
+      return [{ file: LIST, line: 1, message }];
+    }
     const spawns = new RegExp(pattern[1], "u");
     const listed = new Set(
       records.flatMap((text) => [...text.matchAll(/^ {2}"([^"]+)":/gmu)].map((match) => match[1])),
@@ -47,13 +51,12 @@ export default {
       const name = file.slice(ROOT.length);
       spawning.add(name);
       if (listed.has(name)) continue;
-      // The list is what has to change, so the finding sits there; `text` keeps two
-      // missing files apart and `from` is the file that brought it.
+      // The list is what has to change, so the finding sits there and
+      // `inputs` names the file that brought it.
       findings.push({
         file: LIST,
         line: lineOf(list, list.indexOf(`export const ${RECORDS[1]}`)),
-        text: name,
-        from: file,
+        inputs: [file],
         message: `${name} starts a process but is not in this list. Add it to PROVIDER_PROCESS_SPAWN_SITES when it runs an agent, or to NON_AGENT_PROVIDER_SPAWNS when it does not.`,
       });
     }
