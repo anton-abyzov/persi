@@ -23,7 +23,7 @@ import { excalidrawAssetsPlugin } from "./vite/excalidrawAssets";
 import { localModulePreloadPlugin } from "./vite/localModulePreload";
 import { scopeFreeCallbacksPreset } from "./vite/scopeFreeCallbacks";
 import {
-  transformCacheSalt,
+  webTransformCacheSalt,
   withTransformCache,
   type TransformPlugin,
 } from "./vite/transformCache";
@@ -190,18 +190,11 @@ const compilerPlugin = <P extends TransformPlugin>(
   // Only a build: the dev server and the tests run the compiler with other settings, and a
   // test run ending would remove a build's stored results.
   if (transformCacheDirectory === undefined || command !== "build") return plugin;
-  const here = (path: string) => NodeURL.fileURLToPath(new URL(path, import.meta.url));
-  const salt = transformCacheSalt(
-    [
-      here("../../pnpm-lock.yaml"),
-      here("./package.json"),
-      here("./vite.config.ts"),
-      here("./vite/compiledComponents.ts"),
-      here("./vite/scopeFreeCallbacks.ts"),
-      here("./vite/transformCache.ts"),
-    ],
-    [process.version, command, mode, process.env.NODE_ENV ?? "", process.env.BABEL_ENV ?? ""],
-  );
+  const salt = webTransformCacheSalt({
+    webDir: NodeURL.fileURLToPath(new URL(".", import.meta.url)),
+    command,
+    mode,
+  });
   return plugin.then((resolved) =>
     withTransformCache(resolved, {
       directory: transformCacheDirectory,

@@ -1,11 +1,13 @@
-// @effect-diagnostics nodeBuiltinImport:off -- The cache under test stores files with node:fs.
+// @effect-diagnostics nodeBuiltinImport:off -- The cache under test stores files with node:fs and runs the CLI with node:child_process.
+import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import * as NodeURL from "node:url";
 
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 
-import { transformCacheSalt, withTransformCache } from "./transformCache";
+import { webTransformCacheSalt, withTransformCache } from "./transformCache";
 
 let directory: string;
 beforeEach(() => {
@@ -35,8 +37,24 @@ const build = (salt: string, always?: (id: string) => boolean) => {
     plugin.transform.handler.call({ environment: { name: environment } }, code, id, {
       moduleType,
     });
-  const end = (error?: Error) => (plugin as unknown as { buildEnd: (error?: Error) => void }).buildEnd(error);
+  const end = (error?: Error) =>
+    (plugin as unknown as { buildEnd: (error?: Error) => void }).buildEnd(error);
   return { plugin, runs, transform, end };
+};
+
+/** Creates a minimal synthetic repo layout matching the files `webTransformCacheSalt` reads. */
+const createSaltFixture = (root: string, pkg: Record<string, unknown>) => {
+  const webDir = NodePath.join(root, "apps/web");
+  const viteDir = NodePath.join(webDir, "vite");
+  NodeFS.mkdirSync(viteDir, { recursive: true });
+  const lockfile = NodePath.join(root, "pnpm-lock.yaml");
+  NodeFS.writeFileSync(lockfile, "lockfileVersion: '9.0'\n");
+  NodeFS.writeFileSync(NodePath.join(webDir, "package.json"), JSON.stringify(pkg, null, 2));
+  NodeFS.writeFileSync(NodePath.join(webDir, "vite.config.ts"), "export default {};\n");
+  NodeFS.writeFileSync(NodePath.join(viteDir, "compiledComponents.ts"), "export const C = {};\n");
+  NodeFS.writeFileSync(NodePath.join(viteDir, "scopeFreeCallbacks.ts"), "export const s = 1;\n");
+  NodeFS.writeFileSync(NodePath.join(viteDir, "transformCache.ts"), "export const t = 1;\n");
+  return { webDir, lockfile };
 };
 
 describe("withTransformCache", () => {
@@ -139,14 +157,96 @@ describe("withTransformCache", () => {
   });
 });
 
-describe("transformCacheSalt", () => {
-  it("changes with a file's text and with the extra values", () => {
-    const file = NodePath.join(directory, "lock");
-    NodeFS.writeFileSync(file, "one");
-    const before = transformCacheSalt([file], ["v22"]);
-    expect(transformCacheSalt([file], ["v22"])).toBe(before);
-    expect(transformCacheSalt([file], ["v24"])).not.toBe(before);
-    NodeFS.writeFileSync(file, "two");
-    expect(transformCacheSalt([file], ["v22"])).not.toBe(before);
+describe("webTransformCacheSalt", () => {
+  it("keeps the salt when only package.json version changes, and alters it on dependency, config or runtime changes", () => {
+    const basePkg = {
+      name: "@specweave-studio/web",
+      version: "1.3.36",
+      dependencies: { react: "19.2.6" },
+      devDependencies: { "babel-plugin-react-compiler": "1.0.0" },
+    };
+    const { webDir, lockfile } = createSaltFixture(directory, basePkg);
+    const opts = {
+      webDir,
+      lockfile,
+      nodeVersion: "v22.20.0",
+      command: "build",
+      mode: "production",
+      nodeEnv: "production",
+      babelEnv: "",
+    };
+
+    const before = webTransformCacheSalt(opts);
+    expect(webTransformCacheSalt(opts)).toBe(before);
+
+    // Release version bump alone must keep the exact same salt.
+    NodeFS.writeFileSync(
+      NodePath.join(webDir, "package.json"),
+      JSON.stringify({ ...basePkg, version: "1.3.37" }, null, 2),
+    );
+    expect(webTransformCacheSalt(opts)).toBe(before);
+
+    // A dependency change in package.json alters the salt.
+    NodeFS.writeFileSync(
+      NodePath.join(webDir, "package.json"),
+      JSON.stringify(
+        {
+          ...basePkg,
+          version: "1.3.37",
+          devDependencies: { "babel-plugin-react-compiler": "1.0.1" },
+        },
+        null,
+        2,
+      ),
+    );
+    expect(webTransformCacheSalt(opts)).not.toBe(before);
+
+    // Restore package.json; changing vite.config.ts alters the salt.
+    NodeFS.writeFileSync(NodePath.join(webDir, "package.json"), JSON.stringify(basePkg, null, 2));
+    expect(webTransformCacheSalt(opts)).toBe(before);
+    NodeFS.writeFileSync(
+      NodePath.join(webDir, "vite.config.ts"),
+      "export default { base: '/' };\n",
+    );
+    expect(webTransformCacheSalt(opts)).not.toBe(before);
+
+    // Restore vite.config.ts; changing pnpm-lock.yaml or Node version alters the salt.
+    NodeFS.writeFileSync(NodePath.join(webDir, "vite.config.ts"), "export default {};\n");
+    expect(webTransformCacheSalt({ ...opts, nodeVersion: "v22.24.0" })).not.toBe(before);
+    NodeFS.writeFileSync(lockfile, "lockfileVersion: '9.1'\n");
+    expect(webTransformCacheSalt(opts)).not.toBe(before);
+  });
+
+  it("matches across different checkout paths with identical contents", () => {
+    const pkg = {
+      name: "@specweave-studio/web",
+      version: "1.3.36",
+      dependencies: { react: "19.2.6" },
+    };
+    const first = createSaltFixture(NodePath.join(directory, "checkout-a"), pkg);
+    const second = createSaltFixture(NodePath.join(directory, "checkout-b"), {
+      ...pkg,
+      version: "1.3.40",
+    });
+    expect(webTransformCacheSalt({ ...first, nodeVersion: "v22.20.0" })).toBe(
+      webTransformCacheSalt({ ...second, nodeVersion: "v22.20.0" }),
+    );
+  });
+
+  it("prints the same salt from the --print-key CLI as webTransformCacheSalt()", () => {
+    const scriptPath = NodeURL.fileURLToPath(new URL("./transformCache.ts", import.meta.url));
+    const printed = NodeChildProcess.execFileSync(process.execPath, [scriptPath, "--print-key"], {
+      encoding: "utf8",
+      env: { ...process.env, NODE_ENV: "", BABEL_ENV: "" },
+    }).trim();
+    expect(printed).toMatch(/^[0-9a-f]{64}$/);
+    expect(
+      webTransformCacheSalt({
+        command: "build",
+        mode: "production",
+        nodeEnv: "production",
+        babelEnv: "",
+      }),
+    ).toBe(printed);
   });
 });

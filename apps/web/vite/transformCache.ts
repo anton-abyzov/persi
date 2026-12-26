@@ -1,7 +1,8 @@
-// @effect-diagnostics nodeBuiltinImport:off -- A build plugin stores transform results with node:fs.
+// @effect-diagnostics nodeBuiltinImport:off -- A build plugin and CI cache-key helper reads files with node:fs.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
+import * as NodeURL from "node:url";
 
 /**
  * Keeps what a slow per-file transform returned, on disk, between builds.
@@ -27,19 +28,109 @@ export interface TransformPlugin {
 export interface TransformCacheOptions {
   /** Folder for the stored results. */
   readonly directory: string;
-  /** Changes whenever the transform itself may answer differently: see `transformCacheSalt`. */
+  /** Changes whenever the transform itself may answer differently: see `webTransformCacheSalt`. */
   readonly salt: string;
   /** Files whose transform must run every time, for example because it reports to a logger. */
   readonly always?: ((id: string) => boolean) | undefined;
 }
 
-/** One hash over the files that decide what the transform does: lockfile, config, own plugins. */
-export function transformCacheSalt(files: ReadonlyArray<string>, extra: ReadonlyArray<string>) {
-  const hash = NodeCrypto.createHash("sha256");
-  for (const file of files) {
-    hash.update(file).update("\0").update(NodeFS.readFileSync(file)).update("\0");
+export interface WebTransformCacheSaltOptions {
+  /** Directory holding `apps/web/package.json` and `vite.config.ts`. Defaults to `apps/web`. */
+  readonly webDir?: string | undefined;
+  /** Path to `pnpm-lock.yaml`. Defaults to `../../pnpm-lock.yaml` from `webDir`. */
+  readonly lockfile?: string | undefined;
+  /** Node version string (e.g. `v22.20.0`). Defaults to `process.version`. */
+  readonly nodeVersion?: string | undefined;
+  /** Vite command (`"build"`). Defaults to `"build"`. */
+  readonly command?: string | undefined;
+  /** Vite mode (`"production"`). Defaults to `"production"`. */
+  readonly mode?: string | undefined;
+  /** `NODE_ENV` value; defaults to `process.env.NODE_ENV`, or `"production"` for production builds. */
+  readonly nodeEnv?: string | undefined;
+  /** `BABEL_ENV` value; defaults to `process.env.BABEL_ENV ?? ""`. */
+  readonly babelEnv?: string | undefined;
+}
+
+function canonicalizeJson(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonicalizeJson);
+  if (typeof value === "object" && value !== null) {
+    const record = value as Record<string, unknown>;
+    const sorted: Record<string, unknown> = {};
+    for (const key of Object.keys(record).sort()) {
+      sorted[key] = canonicalizeJson(record[key]);
+    }
+    return sorted;
   }
-  for (const value of extra) hash.update(value).update("\0");
+  return value;
+}
+
+/**
+ * Normalizes `package.json` for cache salting by dropping only the top-level `"version"` field.
+ * Automated 6-hour releases bump `"version"` without changing dependencies, scripts or compiler
+ * inputs; Vite injects `APP_VERSION` via `define` rather than the Babel transform plugin.
+ * Falls back to raw bytes when the file is not a JSON object so changes never hide.
+ */
+function readPackageManifestForSalt(filePath: string): Buffer | string {
+  const raw = NodeFS.readFileSync(filePath);
+  try {
+    const parsed: unknown = JSON.parse(raw.toString("utf8"));
+    if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
+      const rest: Record<string, unknown> = {};
+      for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
+        if (key !== "version") rest[key] = value;
+      }
+      return JSON.stringify(canonicalizeJson(rest));
+    }
+  } catch {
+    // Fall back to raw bytes when the manifest is unreadable JSON so changes never hide.
+  }
+  return raw;
+}
+
+/**
+ * Single source of truth for both the per-file transform cache salt in `apps/web/vite.config.ts`
+ * and the GitHub Actions cache keys in `checks.yml` and `desktop-windows-linux.yml`.
+ */
+export function webTransformCacheSalt(options: WebTransformCacheSaltOptions = {}): string {
+  const defaultWebDir = NodePath.resolve(
+    NodePath.dirname(NodeURL.fileURLToPath(import.meta.url)),
+    "..",
+  );
+  const webDir = options.webDir ?? defaultWebDir;
+  const lockfile = options.lockfile ?? NodePath.resolve(webDir, "../../pnpm-lock.yaml");
+  const command = options.command ?? "build";
+  const mode = options.mode ?? "production";
+  const nodeVersion = options.nodeVersion ?? process.version;
+  const nodeEnv =
+    options.nodeEnv ??
+    (process.env.NODE_ENV || (command === "build" && mode === "production" ? "production" : ""));
+  const babelEnv = options.babelEnv ?? process.env.BABEL_ENV ?? "";
+
+  const entries: ReadonlyArray<readonly [label: string, content: Buffer | string]> = [
+    ["pnpm-lock.yaml", NodeFS.readFileSync(lockfile)],
+    ["apps/web/package.json", readPackageManifestForSalt(NodePath.join(webDir, "package.json"))],
+    ["apps/web/vite.config.ts", NodeFS.readFileSync(NodePath.join(webDir, "vite.config.ts"))],
+    [
+      "apps/web/vite/compiledComponents.ts",
+      NodeFS.readFileSync(NodePath.join(webDir, "vite/compiledComponents.ts")),
+    ],
+    [
+      "apps/web/vite/scopeFreeCallbacks.ts",
+      NodeFS.readFileSync(NodePath.join(webDir, "vite/scopeFreeCallbacks.ts")),
+    ],
+    [
+      "apps/web/vite/transformCache.ts",
+      NodeFS.readFileSync(NodePath.join(webDir, "vite/transformCache.ts")),
+    ],
+  ];
+
+  const hash = NodeCrypto.createHash("sha256");
+  for (const [label, content] of entries) {
+    hash.update(label).update("\0").update(content).update("\0");
+  }
+  for (const value of [nodeVersion, command, mode, nodeEnv, babelEnv]) {
+    hash.update(value).update("\0");
+  }
   return hash.digest("hex");
 }
 
@@ -135,4 +226,47 @@ function removeUnused(directory: string, used: ReadonlySet<string>) {
       if (!used.has(file)) NodeFS.rmSync(file, { force: true });
     }
   }
+}
+
+function isDirectExecution(): boolean {
+  const entry = process.argv[1];
+  if (typeof entry !== "string" || entry.length === 0) return false;
+  const self = NodeURL.fileURLToPath(import.meta.url);
+  const normalize = (filePath: string) =>
+    process.platform === "win32" ? filePath.toLowerCase() : filePath;
+  try {
+    return normalize(NodeFS.realpathSync(entry)) === normalize(NodeFS.realpathSync(self));
+  } catch {
+    return normalize(NodePath.resolve(entry)) === normalize(NodePath.resolve(self));
+  }
+}
+
+if (isDirectExecution()) {
+  const args = process.argv.slice(2);
+  let printKey = false;
+  let command: string | undefined;
+  let mode: string | undefined;
+  let nodeVersion: string | undefined;
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === "--print-key") {
+      printKey = true;
+    } else if (arg === "--command" && i + 1 < args.length) {
+      command = args[++i];
+    } else if (arg === "--mode" && i + 1 < args.length) {
+      mode = args[++i];
+    } else if (arg === "--node-version" && i + 1 < args.length) {
+      nodeVersion = args[++i];
+    } else {
+      process.stderr.write(`Unknown argument: ${arg}\n`);
+      process.exit(2);
+    }
+  }
+  if (!printKey) {
+    process.stderr.write(
+      "Usage: node apps/web/vite/transformCache.ts --print-key [--mode <mode>] [--command <cmd>] [--node-version <ver>]\n",
+    );
+    process.exit(2);
+  }
+  process.stdout.write(`${webTransformCacheSalt({ command, mode, nodeVersion })}\n`);
 }
