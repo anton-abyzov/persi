@@ -294,7 +294,11 @@ export const layerFromProjectStore: Layer.Layer<
                 input.thread.leftProject?.pinnedFolder === worktreePath
               ? // It is in the project folder itself, under that project's rule, as before it left.
                 !projectUsesWorktrees(
-                  resolveProjectSettings(settings, threadFolderProject.id, threadFolderProject),
+                  resolveProjectSettings(
+                    settings,
+                    threadFolderProject.projectId,
+                    threadFolderProject,
+                  ),
                 )
               : threadFolderProject !== null &&
                   threadFolderProject.workspaceRoot !== null &&

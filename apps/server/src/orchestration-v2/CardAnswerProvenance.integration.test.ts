@@ -93,6 +93,7 @@ import {
   SESSION_NAMES,
   type SessionName,
 } from "./CardAnswerProvenance.sessions.testkit.ts";
+import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as FullAccessApprovals from "./FullAccessApprovals.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -723,6 +724,7 @@ describe("raising Full access by a settings save or a move", () => {
       Layer.provide(
         Layer.mergeAll(
           ThreadManagementService.layer,
+          CommandReceiptStore.layer.pipe(Layer.provide(layerDatabase)),
           // The card's project has no folder of its own, so the chat moves as it is.
           Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
             namedProjectsRoot: "/projects",

@@ -51,6 +51,7 @@ type Row = {
   pending_json: string | null;
   pending_epoch: string | null;
   pending_text: string | null;
+  updated_at: string;
 };
 export class ProjectContextDelivery extends Context.Service<
   ProjectContextDelivery,
