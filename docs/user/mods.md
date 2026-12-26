@@ -65,8 +65,8 @@ change a setting or start an agent.
 
 ## Change, turn off or remove a mod
 
-- **Change:** any edit to its files pauses the mod. It shows **Changed, paused** until you approve
-  it again.
+- **Change:** an edit to `mod.json` or to the mod's main file pauses the mod. It shows **Changed,
+  paused** until you approve it again. Other files in the folder are not part of the check.
 - **Turn off:** press **Turn off** on its row. Its files stay.
 - **Remove:** delete its folder from the mods folder and press **Refresh**. You can turn off a
   starter, but not delete it.

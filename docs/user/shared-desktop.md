@@ -84,8 +84,13 @@ still to come, so test your own computer before you rely on it from far away.
    The system's dialog shows an ID in four groups. If it matches the ID on your other computer,
    enter the administrator password.
 4. Type the 6-digit code from the Linux screen on your other computer, within 60 seconds.
-5. Press **Request control** and allow it at the Linux computer. **Can unlock this computer** is a
-   permission of its own. Each new permission asks for the administrator password again.
+5. Press **Request control** and allow it at the Linux computer. **Can unlock this computer** is
+   ticked for you. Clear it if you want control only. Each new permission asks for the administrator
+   password again.
+6. The login screen is separate. To let the device use it when nobody is signed in, for example
+   after a restart, turn on **Can sign in at the login screen** under **Always allowed devices**. It
+   needs control and unlock first, and the administrator password. Nothing on the Linux computer's
+   screen shows that someone is connected then. This is the part that still waits for a full test.
 
 If you are already away and none of this was done, ask a person at the Linux computer to do it. The
 first approval of a device, and every new permission, needs an administrator password there.

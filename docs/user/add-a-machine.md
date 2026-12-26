@@ -43,8 +43,11 @@ other one. Choose **Set up…** on that machine's card, then **Add** and **Allow
   stop it.
 - **A management key, for a year.** It covers terminals, files, settings and sign-ins on this
   machine, plus access, updates and skills. So allow only a computer that is yours.
-- **No secrets by themselves.** Each transfer of a secret file asks you first, on the machine that
-  asks for it.
+- **Secret files ask first.** Each transfer of a secret file asks you, on the machine that asks for
+  it.
+- **One key is shared without asking.** If you saved an OpenAI key for
+  [live voice](./phone.md#talk-live-with-gpt-live), your paired computers that may change each
+  other's settings copy it by themselves. Removing the key on one removes it on the others.
 
 If the machine was added but allowing work failed, open **Settings > Machines** on the sending
 machine, choose **Set up…** on the other one's card, then **Allow**.

@@ -32,8 +32,12 @@ To look around first, tap **Explore with sample data**. It shows made-up compute
 3. Type in the message box and send. If the agent is still working, your message waits its turn.
    While the box is empty, the square button stops the reply.
 
-**+** adds photos, or a voice or video memo of up to 6 minutes. The microphone types what you say,
-and nothing is sent until you tap send. See
+**+** adds photos, or a voice or video memo of up to 6 minutes. On iPhone, a video must have sound
+and be under 50 MB. You can also record a memo
+[on your Apple Watch](./apple-watch.md#change-how-it-talks). Send it to the iPhone and choose
+**Use Watch memo** within 10 minutes.
+
+The microphone types what you say, and nothing is sent until you tap send. See
 [Dictate a message](./composer.md#dictate-a-message).
 
 To start new work, tell Persi or a project's coordinator what you want. On Android you can also tap
@@ -88,9 +92,11 @@ The phone's **Settings > Voice > Engine** has two choices:
 
 1. In the desktop app on the computer that runs Persi, open **Settings > Persi > Persi**.
 2. Under **Voice > Live voice with OpenAI**, choose **Add key**.
-3. Paste your OpenAI API key and choose **Save key**.
-4. On the phone, open **Settings**, then **Voice**, and check that **Engine** says **GPT-Live**. If you never
-   chose an engine, the phone switches by itself. You can also pick **Persi's voice** here.
+3. Paste your OpenAI API key and choose **Save key**. Persi also copies the key to your paired
+   computers that may change each other's settings, without asking again. Removing it removes it
+   there too.
+4. On the phone, open **Settings**, then **Voice**, and check that **Engine** says **GPT-Live**. If
+   you never chose an engine, the phone switches by itself. You can also pick **Persi's voice** here.
 5. Tap the wave button in any chat and speak.
 6. To finish, tap the wave button again. On iPhone, a tap while Persi speaks only stops that answer,
    so tap once more. Android has two buttons at the bottom: **Stop reply** and **End**.
@@ -102,6 +108,8 @@ The phone's **Settings > Voice > Engine** has two choices:
   the real cost.
 - Persi stops at $10 a month, by its own count, and at 20 minutes for one conversation. The app has
   no setting to change these limits.
+- Each computer counts for itself. If your phone talks through two computers, each has its own $10.
+  For a hard limit on the key, set one in your OpenAI account.
 - Live talk closes after 2 quiet minutes. Quiet time counts too.
 - Work you ask Persi to do uses your agent plan as usual. This is true for **Built-in** too.
 
@@ -134,7 +142,8 @@ Now Siri and a paired [Apple Watch](./apple-watch.md) can reach Persi with the i
 anyone else who uses Siri on your locked phone, or your watch. They can ask about your work and ask
 Persi to act. Your usual approvals still need a tap.
 
-A locked phone can only talk to Persi. Threads, approvals and settings need it unlocked. This works
+While it is locked, the voice connection reaches only Persi. Unlock the phone for your threads and
+approvals. A paired watch can still show what it loaded before, such as thread names. This works
 through a Persi account, not with a phone paired by link or QR code. The permission lasts 7 days.
 Opening Persi on the iPhone renews it during the last day. If Persi says it needs renewing, unlock
 the iPhone and open Persi once.

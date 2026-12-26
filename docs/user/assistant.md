@@ -120,7 +120,9 @@ topic](../studio/aide-chat-separation.md#continue-on-another-machine).
 
 In **Settings > Persi > Google account**:
 
-- **Disconnect** ends the sign-in at Google and keeps your project switches for next time.
+- **Disconnect** forgets the sign-in, asks Google to end it and keeps your project switches for next
+  time. If you were offline, check your Google Account's list of connected apps and remove Persi
+  there too.
 - **Remove**, at the bottom of the page, forgets every account, your own client and every switch.
 
 ## Limits

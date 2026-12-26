@@ -67,7 +67,8 @@ API account. The watch shares the phone's
 
 The watch can still talk to Persi if you turned on
 [Talk while locked](./phone.md#talk-while-the-iphone-is-locked). Without it, unlock the iPhone
-first. Opening threads, approvals and answers always need the iPhone unlocked.
+first. To open a thread live or answer an approval, unlock the iPhone. The watch can still show what
+it loaded before, such as your thread list, and lets you pick another voice.
 
 ## Change how it talks
 

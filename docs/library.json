@@ -505,7 +505,8 @@
       "benefit": "From a phone chat, choose if the project's agents write short answers or explain the steps: Concise or Detailed.",
       "area": "agents-and-accounts",
       "where": "Phone: a chat's menu > Agent replies; on Android it is the list button at the top of the chat",
-      "platforms": ["ios", "android"]
+      "platforms": ["ios", "android"],
+      "guide": "phone#more-in-the-app"
     },
     {
       "id": "claude-workflow-mode",
@@ -4429,7 +4430,8 @@
       "benefit": "Choose whether every connected project may alert this device, or only projects with a copy on this computer.",
       "area": "look-shortcuts-and-alerts",
       "where": "Settings > App > General > Behavior > Projects that alert this device",
-      "platforms": ["mac", "windows", "linux", "web"]
+      "platforms": ["mac", "windows", "linux", "web"],
+      "guide": "mobile-notifications#on-your-computer"
     },
     {
       "id": "updates",

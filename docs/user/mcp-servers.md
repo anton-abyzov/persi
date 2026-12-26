@@ -67,10 +67,12 @@ have to add them again. **Compare by AI tool** shows which tool has which server
 ### Only for one project
 
 1. Open **Project settings** and choose **Environment**.
-2. Under **Persi-managed connections**, press **New connection**. Enter a name and the command that
-   starts the server. This works with a program on the computer, not with a web address.
+2. Under **Persi-managed connections**, press **New connection** and enter a name. Put the program
+   alone in **Executable command**, for example `npx`, and each argument on its own line in
+   **Arguments (one per line)**. This works with a program on the computer, not with a web address.
 3. If the program needs a key, enter only the name of the environment variable that holds it.
-4. Press **Save connection**, then **Check and discover tools**.
+4. Press **Save connection**. This only stores it. **Check and discover tools** then starts the
+   program with those variables, before you pick any tool, so press it only for a program you trust.
 5. Tick the tools that agents may use and press **Save connection** again.
 
 Agents in this project can then use them, and other projects cannot. Each call follows the thread's

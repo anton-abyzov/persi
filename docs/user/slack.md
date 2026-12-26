@@ -86,9 +86,10 @@ approval, within the project's switches. Another person's machine reads nothing 
 
 ## Disconnect or change workspace
 
-- **Disconnect** ends the sign-in at Slack and forgets it. Cards still waiting for your **Send**
-  stop working, and a writing style learned from the workspace is deleted. The Client ID and each
-  project's switches are kept.
+- **Disconnect** forgets the sign-in and asks Slack to end it. If you were offline, Slack may still
+  list the app, so remove it there too. Cards still waiting for your **Send** stop working, and a
+  writing style learned from the workspace is deleted. The Client ID and each project's switches are
+  kept.
 - **Remove** also forgets the Client ID and every switch.
 
 Neither deletes your Slack app. Do that in Slack.
@@ -99,7 +100,8 @@ To use another workspace, press **Disconnect**, create an app in that workspace,
 ## Limits
 
 - **One workspace per machine.**
-- **No direct messages.** Agents never read or post direct or group direct messages.
+- **No direct messages.** Agents never read or post direct or group direct messages. Slack's search
+  can return them to Persi on your computer. Persi drops them before an agent sees the results.
 - **Your workspace may need an admin.** If admins approve apps there, you cannot sign in until one
   approves yours.
 - **A search returns up to 20 messages**, and one read up to 100. Messages are cut at 4,000

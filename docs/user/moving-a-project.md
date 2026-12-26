@@ -86,9 +86,11 @@ forward is never overwritten. It arrives beside yours as `swc/from-<machine>/<br
 Agents can keep working. The copy uses the files as they were when they were captured, and lists the
 ones that changed after that. Choose **Sync again…** to bring those over.
 
-If the comparison on screen is old, **Check for changes** looks at the current files and **Compare
-again** makes a new comparison. Your machine, folder and file types stay selected. Review conflicts
-and secret files again.
+If the comparison on screen is old, **Check for changes** looks at the current files and keeps your
+comparison and your choices. New secret files it finds are not ticked. It may list a worktree whose
+folder is gone. That means Git still remembers it. The check removes nothing. **Compare again**
+makes a new comparison. Your machine, folder and file types stay selected. Review conflicts and
+secret files again.
 
 ### Undo a copy
 
@@ -137,6 +139,11 @@ keys.
 4. Choose **Check again**. Rows that are done fold under **Ready on** that machine.
 5. Choose **Skip** for a row this project does not need. **Bring back** returns it.
 
+A row can say **Uses this project's own** tool, for example Wrangler. **Check again** then runs that
+copy from the project on the other machine, with the Cloudflare sign-in set there. It is the
+project's code, so do this only for a project you trust. If you are not sure, check the other rows
+one by one. Opening the list never runs it.
+
 **Save list to project** keeps the list in `.specweave/project/credentials.json`, so the next copy
 starts from it. It holds names and short notes, never a value, and is safe to commit.
 
@@ -164,11 +171,14 @@ merge is needed. It pushes nothing, merges nothing and switches no branch. What 
 straight to the other machine, not to GitHub. It arrives as a branch named `swc/from-<machine>/…`,
 so check it out or merge it there.
 
-Sync does not send secrets, stashes or ignored files. It checks uncommitted files by name, and new
+Sync leaves stashes and ignored files where they are. It checks uncommitted files by name, and new
 ones also by their first 64 KB, and holds back what looks like a secret. **Send anyway** sends one
-that was held back for its content. A file with a secret name, such as `.env`, always stays. For
-everything Sync leaves, choose **Compare all files…**, which opens the folder copy for the same two
-machines.
+that was held back for its content. An uncommitted file with a secret name, such as `.env`, always
+stays. For everything Sync leaves, choose **Compare all files…**, which opens the folder copy for
+the same two machines.
+
+**A secret that is already in a commit travels with that commit**, even if a later commit deleted
+it. Persi does not look inside commits. Check your unpushed branches before you tick them.
 
 A machine listed as **Separate project** has the repository as its own project. Link the two first.
 **Needs update** means the other machine runs an older Persi.
@@ -215,8 +225,11 @@ with the Git sign-in on that machine.
   already checked are not sent again.
 - **Not enough disk space.** The other machine compares the sizes first and refuses with both
   numbers. Nothing is written.
-- **You change your mind.** **Stop copy** removes the partial copy. The folder there does not
-  change.
+- **You change your mind before Apply.** **Stop copy** removes the partial copy. The folder there
+  does not change.
+- **You change your mind after Apply started.** It cannot be stopped. Wait for it to finish, then
+  [undo the copy](#undo-a-copy). If it failed on the way, files there may have changed already, so
+  undo it too.
 - **Another copy is not finished.** A project has one copy at a time. Choose **Open the unfinished
   copy**, then finish or stop it.
 - **The first machine runs an older Persi.** Update it, then start again.

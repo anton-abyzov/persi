@@ -62,7 +62,12 @@ The choice applies to every project on that computer.
 ## Talk from your phone
 
 In the iPhone or Android app, open any chat and tap **Talk live with Persi**, the wave button in the
-message box. You talk to your assistant, not to the thread on screen. Tap the button again to stop.
+message box. You talk to your assistant, not to the thread on screen.
+
+**To stop on iPhone**, tap the button while Persi listens. A tap while Persi speaks only cuts that
+answer short, and the phone listens again, so tap once more. **To stop live talk on Android**, tap
+**End**. **Stop reply** keeps listening.
+
 [Persi on your phone](./phone.md#talk-to-persi) has more ways to talk.
 
 There are two engines, under **Voice > Engine** in the phone's **Settings**:
@@ -76,8 +81,9 @@ key**. A phone where you never picked an engine then switches to GPT-Live by its
 the free one, choose **Built-in** on the phone.
 
 Persi stops GPT-Live at $10 a month and 20 minutes a conversation. It counts $0.05 for each minute
-of talk. That is Persi's own estimate: your OpenAI bill has the real amount. A ChatGPT plan does not
-pay for it. The phone shows this month's **GPT-Live spend**.
+of talk. That is Persi's own estimate: your OpenAI bill has the real amount. Each computer counts for
+itself, so two computers can each reach $10. A ChatGPT plan does not pay for it. The phone shows
+this month's **GPT-Live spend**.
 
 ## Where your voice goes
 

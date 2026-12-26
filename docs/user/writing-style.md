@@ -50,7 +50,8 @@ asks before it sends](./assistant.md#what-it-asks-before-it-sends).
 
 - **Gmail:** up to 50 messages you sent in the last two years, at most 25 of them from the last 90
   days. Only mail sent from the connected address counts, not mail from an alias.
-- **Slack:** up to 60 messages you wrote in channels. Direct messages are never read.
+- **Slack:** up to 60 messages you wrote in channels. Slack's search can also return direct messages.
+  Persi drops them on your computer and does not learn from them.
 
 Quoted replies, forwarded mail, signatures, invitations, automatic replies and very short messages
 are left out. Each style needs at least three messages it can use. With fewer, Persi keeps the

@@ -4,9 +4,10 @@ How the **Credentials this project uses** list finds what a project needs, check
 and offers commands. What the reader of the app sees and does is in [Sign in on the
 destination](../user/moving-a-project.md#sign-in-on-the-destination).
 
-A copy carries the project folder and the secret files inside it that the user ticks (`.env`, keys
-in the folder, .NET user secrets). It never carries what lives in the home folder: sign-ins,
-Kubernetes access and SSH keys. Nothing in this list is sent either.
+A copy carries the project folder and the secret files that the user ticks: `.env` and keys in the
+folder, and one kind from the home folder, .NET user secrets, which land in the home folder of the
+receiving user. Everything else in the home folder stays: sign-ins, Kubernetes access and SSH keys
+are only listed as reminders. Nothing in this list is sent either.
 
 ## Detection on the source
 
@@ -109,7 +110,8 @@ was printed; for npm and SSH, whether the error output held the service's own re
 name, token or output is returned, logged or shown.
 
 A project's own copy of a tool is the project's code, so it never runs when the list opens. The row
-says so, and it runs when the user clicks **Check again**.
+says so, and it runs when the user clicks **Check again**. The button at the top does this for every
+row at once. The program then runs with the environment below, so the user must trust the project.
 
 ### Environment
 
@@ -117,7 +119,8 @@ The environment is a short fixed list. From the user's Terminal it gets the prox
 key agent, and the sign-in variables that one tool reads: `GH_TOKEN` or `GITHUB_TOKEN` for `gh`, the
 `CLOUDFLARE_*` token variables for Wrangler, `NPM_TOKEN` or `NODE_AUTH_TOKEN` for npm. So a machine
 signed in through such a variable in the shell profile reads as ready, as it does in Terminal. Each
-tool gets only its own, and the values go to that tool and nowhere else.
+tool gets only its own. Persi passes the values to that tool and to nothing else. It cannot limit
+what a project's own copy of the tool then does with them.
 
 ### SSH
 
