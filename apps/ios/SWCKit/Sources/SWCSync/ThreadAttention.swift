@@ -97,8 +97,13 @@ enum ThreadAttention {
   /// Whether an already-extracted `reportedBlocker` string states that no human
   /// action is needed (including multi-sentence peer-carried text whose opening
   /// explicitly negates human action and trailing prose asks nothing of the person).
+  private static let scopedNegative = try! NSRegularExpression(pattern: #"(?i)^(?:none|no(?: (?:current|remaining|open|known))? blockers?|nothing blocking|n/?a) (?:for|on|in|with) [^.;:,!?()—–]+[.!]*$"#)
+  private static let scopeException = try! NSRegularExpression(pattern: #"(?i)\b(?:but|except|however|though|although|unless|until|besides|other than|apart from|aside from|yet|save for|barring|only|needs?|requires?|pending|waiting|must|please|approve|confirm|choose|unlock|your approval|your decision|your call|my side|my end)\b|\s-\s"#)
+  private static let negativeNote = try! NSRegularExpression(pattern: #"(?i)^\((?:everything passed|all (?:checks )?passed|for now|CI is running)\)[.!]*$"#)
+
   static func isNoBlockerText(_ text: String) -> Bool {
-    let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    let trimmed = text.replacingOccurrences(of: #"[*_`]"#, with: "", options: .regularExpression)
+      .split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
     if trimmed.isEmpty { return true }
     let opening: String
     if matches(noBlockerPatterns.loneDash, in: trimmed) {
@@ -111,13 +116,15 @@ enum ThreadAttention {
     } else {
       opening = trimmed
     }
-    guard matches(noBlockerPatterns.noBlocker, in: opening) else { return false }
+    guard matches(noBlockerPatterns.noBlocker, in: opening) else {
+      return matches(scopedNegative, in: trimmed) && !matches(scopeException, in: trimmed)
+    }
     let remainder = String(trimmed.dropFirst(opening.count))
     if matches(noBlockerPatterns.takenBack, in: remainder) { return false }
     let trailing = remainder
       .replacingOccurrences(of: "^\\s*[.!]+", with: "", options: .regularExpression)
       .trimmingCharacters(in: .whitespacesAndNewlines)
-    if trailing.isEmpty { return true }
+    if trailing.isEmpty || matches(negativeNote, in: trailing) { return true }
     guard matches(noBlockerPatterns.sentenceBreak, in: remainder) else { return false }
     guard matches(noBlockerPatterns.explicitNoHumanAction, in: opening) else { return false }
     return !matches(noBlockerPatterns.trailingMachineStep, in: trailing) &&

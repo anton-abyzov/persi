@@ -166,6 +166,16 @@ it.effect.each(layers)(
       yield* message("user", "Thanks", "10:13:00");
       yield* message("assistant", "You're welcome.", "10:13:05");
       assert.isNull(yield* blocker);
+      yield* message("assistant", decisions, "10:14:00");
+      yield* message(
+        "assistant",
+        "Blockers: none for the requested raw walkthrough capture.",
+        "10:15:00",
+      );
+      assert.isNull(yield* blocker);
+      yield* message("assistant", decisions, "10:16:00");
+      yield* message("assistant", "Done.\n\nAll decisions resolved.", "10:17:00");
+      assert.isNull(yield* blocker);
     }).pipe(Effect.provide(testLayer)),
 );
 

@@ -38,17 +38,22 @@ internal object NoBlocker {
         RegexOption.IGNORE_CASE,
     )
     private val dashes = Regex("^[-—]+$")
+    private val scopedNegative = Regex("""^(?:none|no(?: (?:current|remaining|open|known))? blockers?|nothing blocking|n/?a) (?:for|on|in|with) [^.;:,!?()—–]+[.!]*$""", RegexOption.IGNORE_CASE)
+    private val scopeException = Regex("""\b(?:but|except|however|though|although|unless|until|besides|other than|apart from|aside from|yet|save for|barring|only|needs?|requires?|pending|waiting|must|please|approve|confirm|choose|unlock|your approval|your decision|your call|my side|my end)\b|\s-\s""", RegexOption.IGNORE_CASE)
+    private val negativeNote = Regex("""^\((?:everything passed|all (?:checks )?passed|for now|CI is running)\)[.!]*$""", RegexOption.IGNORE_CASE)
+    private val markup = Regex("""[*_`]""")
+    private val spaces = Regex("""\s+""")
     private val leadingStops = Regex("""^\s*[.!]+""")
 
     /** True when a blocker line states that nothing blocks the work and no person needs to act. */
     fun isNoBlockerText(text: String): Boolean {
-        val trimmed = text.trim()
+        val trimmed = text.replace(markup, "").trim().replace(spaces, " ")
         if (trimmed.isEmpty()) return true
-        if (!saysNoBlocker(trimmed)) return false
+        if (!saysNoBlocker(trimmed)) return scopedNegative.matches(trimmed) && !scopeException.containsMatchIn(trimmed)
         val opening = openingClause(trimmed)
         val remainder = trimmed.substring(opening.length)
         val trailing = remainder.replaceFirst(leadingStops, "").trim()
-        if (trailing.isEmpty()) return true
+        if (trailing.isEmpty() || negativeNote.matches(trailing)) return true
         if (!trailingSentenceBreak.containsMatchIn(remainder)) return false
         if (!explicitNoHumanActionOpening.containsMatchIn(opening)) return false
         return !trailingMachineStep.containsMatchIn(trailing) && !trailingHumanActionCue.containsMatchIn(trailing)

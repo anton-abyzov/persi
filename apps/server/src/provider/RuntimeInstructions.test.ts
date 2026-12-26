@@ -218,6 +218,7 @@ describe("buildRuntimeInstructions", () => {
     expect(concise).not.toContain("1-3 line");
     expect(concise).toContain("only when needed");
     // reportDocument.ts reads this label to mark the thread Blocked.
+    expect(concise).toContain("Omit Blockers when unblocked.");
     expect(concise).toContain("end with a paragraph opening **Blockers:**");
     // Only the user's own decisions count, so agent-settleable work never reads as Blocked.
     for (const style of ["concise", "detailed"] as const) {

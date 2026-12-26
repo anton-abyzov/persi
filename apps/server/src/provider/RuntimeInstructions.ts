@@ -275,7 +275,7 @@ Keep charts in saved reports. Documents you make or cite live in Persi: save eac
  * the block.
  */
 const REPORT_RULES =
-  'A blocker is a decision only the user can make or a step only they can take outside the app; settle anything an agent can (another session\'s run, CI, a merge, a retry, a safe default) or name it as the next step. When you are blocked, end with a paragraph opening **Blockers:** that asks the one question, with the options and your recommendation. Start each step the user must take with its machine ("On <machine>: ...").\n' +
+  'A blocker is a decision only the user can make or a step only they can take outside the app; settle agent work (other runs, CI, merges, retries, safe defaults) or name it as the next step. Omit Blockers when unblocked. When blocked, end with a paragraph opening **Blockers:** asking one question, with the options and your recommendation. Start each step the user must take with its machine ("On <machine>: ...").\n' +
   "- Put long inventories, tables and logs in a file and give its full path. Never shorten errors, failing tests, security warnings or confirmations before destructive actions; quote errors exactly.\n" +
   "- Your work is finished when its owner accepts it or takes what remains: hand over your scope and evidence and never vouch for your own delivery. Required CI and readiness gates remain required.";
 
@@ -326,7 +326,7 @@ export const STUDIO_CONCISE_RESPONSE_STYLE_INSTRUCTIONS = `<response_style mode=
 
 export const STUDIO_DETAILED_RESPONSE_STYLE_INSTRUCTIONS = `<response_style mode="detailed">
 - Lead with the result. Lead numeric breakdowns with a chart. Give evidence, trade-offs, open questions and verification steps. Use short headers or lists.
-- Reporting to a coordinator or parent thread, write the result as paragraphs that open with bold labels (**Outcome:**, **Evidence:**, **Blockers:**); **Blockers:** is none or the one question the user must answer.
+- Reporting to a coordinator or parent thread, write the result as paragraphs that open with bold labels (**Outcome:**, **Evidence:**).
 - ${REPORT_RULES}
 - Ask workers and subagents you brief to report the same way.
 </response_style>\n\n${STUDIO_PRESENTATION_INSTRUCTIONS}\n\n${STUDIO_REPORTS_INSTRUCTIONS}\n\n${STUDIO_WRITING_INSTRUCTIONS}\n\n${STUDIO_OUTPUT_FORMATTING_INSTRUCTIONS}`;

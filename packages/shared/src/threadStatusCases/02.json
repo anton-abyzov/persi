@@ -570,7 +570,7 @@
           "latestRunRequestedAt": "2026-11-30T10:00:00.000Z",
           "latestRunStartedAt": "2026-11-30T10:00:05.000Z",
           "latestRunCompletedAt": "2026-11-30T10:30:00.000Z",
-          "reportedBlocker": "None"
+          "reportedBlocker": "none for the requested raw walkthrough capture."
         }
       ],
       "expect": {

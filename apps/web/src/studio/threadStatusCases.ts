@@ -406,7 +406,12 @@ export const threadStatusScenarios: readonly ThreadStatusScenario[] = [
       reportedBlocker: "Which file should I keep?",
     }),
   ),
-  one("report says no blockers", ran("thr_no_blocker", "completed", { reportedBlocker: "None" })),
+  one(
+    "report says no blockers",
+    ran("thr_no_blocker", "completed", {
+      reportedBlocker: "none for the requested raw walkthrough capture.",
+    }),
+  ),
   one(
     "decision on a resolved thread",
     ran("thr_blocker_settled", "completed", {

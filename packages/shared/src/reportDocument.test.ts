@@ -700,3 +700,42 @@ describe("saved report frontmatter", () => {
     }
   });
 });
+
+describe("report and stored shell verdicts", () => {
+  it("settles a prior decision only with an explicit closing paragraph", () => {
+    expect(reportBlockerVerdict("Done.")).toBeNull();
+    expect(reportBlockerVerdict("Done.\n\nAll decisions resolved.")).toEqual({ kind: "none" });
+    expect(reportBlockerVerdict("Blockers:\nNone for this check.")).toEqual({ kind: "none" });
+    expect(reportBlockerVerdict("Blockers:\n\nApprove Y?")?.kind).toBe("open");
+    expect(isNoBlockerText("- None for X\n- Sign in")).toBe(false);
+  });
+  it.each([
+    "none for the requested raw walkthrough capture.",
+    "**None** for the requested\nraw walkthrough capture.",
+    "`None` remaining.",
+    "none (everything passed)",
+    "none right now!",
+    "no current blockers",
+    "no user action needed",
+    "n/a",
+    "nothing blocking",
+  ])("clears %s", (value) => {
+    const report = "**Blockers:** " + value;
+    expect(reportBlockerVerdict(report)).toEqual({ kind: "none" });
+    expect(reportBlockerMarkdown(report)).toBeNull();
+    expect(isNoBlockerText(value)).toBe(true);
+  });
+  it.each([
+    "none for X, except Y needs your approval",
+    "none for X but need your approval for Y",
+    "none for X. Approve Y.",
+    "none.\nPlease unlock M5.",
+    "none (except the token)",
+    "Choose one or none.",
+  ])("retains %s", (value) => {
+    const report = "Blockers: " + value;
+    expect(reportBlockerVerdict(report)?.kind).toBe("open");
+    expect(reportBlockerMarkdown(report)).not.toBeNull();
+    expect(isNoBlockerText(value)).toBe(false);
+  });
+});
