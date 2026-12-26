@@ -1227,10 +1227,11 @@ export const make = Effect.gen(function* () {
     continueHereAs(input, "continue-here", options);
 
   const resumeFenced = Effect.gen(function* () {
-    yield* transfers.resumeUnsent;
+    // First: a turn given back below starts at once, and a paused machine refuses it.
     yield* handoff.updateDocument(
       (document) => [undefined, { ...document, pausedSince: null }] as const,
     );
+    yield* transfers.resumeUnsent;
     return yield* handoff.snapshot;
   });
 

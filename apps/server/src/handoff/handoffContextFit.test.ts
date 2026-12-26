@@ -41,6 +41,7 @@ import {
   planHandoffSeed,
 } from "./handoffSeedPlan.ts";
 import { EMPTY_HANDOFF_DOCUMENT } from "./handoffState.ts";
+import { turnRefusal } from "./HandoffTurnGate.ts";
 import { makeRig, type Rig, type RigMachine } from "./handoffTransfer.test.fixture.ts";
 import { HANDOFF_CAPABILITIES, HANDOFF_CONTEXT_FIT_CAPABILITY } from "./handoffWire.ts";
 
@@ -394,6 +395,7 @@ describe("a move cut by a restart after it stopped the turn", () => {
     ["the other machine does not answer", 1],
     ["the other machine refuses", 1],
     ["resume here", 1],
+    ["resume here after a pause offline", 1],
     ["too old", 1],
     ["a person had stopped it", 0],
   ] as const)("%s", ([how, expected]) =>
@@ -413,11 +415,24 @@ describe("a move cut by a restart after it stopped the turn", () => {
       yield* rig.restart(a);
       yield* Fiber.interrupt(moving);
       expect(restarts(a)).toEqual([]);
+      // As the app does: a turn the gate refuses never starts.
+      a.onDispatch = (command) =>
+        Effect.suspend(() => {
+          const refusal =
+            command.type === "message.dispatch"
+              ? turnRefusal(a.document, t1, a.environmentId)
+              : null;
+          return refusal === null ? Effect.void : Effect.die(refusal);
+        });
 
       if (how === "the other machine refuses") refuseTakeover(rig, b);
       else rig.network.rule = () => "lose-request";
       if (how === "a person had stopped it") thread.stoppedBy = { message: "Interrupt requested" };
-      if (how === "resume here") yield* a.moves.resumeFenced;
+      if (how === "resume here after a pause offline") {
+        a.document = { ...a.document, pausedSince: "2026-11-19T14:00:00.000Z" };
+        expect(a.document.threads[t1]?.replicas.length).toBeGreaterThan(0);
+      }
+      if (how.startsWith("resume here")) yield* a.moves.resumeFenced;
       if (how === "too old") yield* TestClock.adjust("16 minutes");
       yield* a.moves.tick;
       expect(lease(a)?.state).toBe("active");
