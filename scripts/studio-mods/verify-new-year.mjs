@@ -155,6 +155,8 @@ const followed = async (selector, move) => {
         worst: 0,
         flakesOver: 0,
         away: 0,
+        missingLayer: 0,
+        missingBox: 0,
         moved: 0,
         last: "",
         on: true,
@@ -166,42 +168,48 @@ const followed = async (selector, move) => {
           ...e.querySelectorAll("[data-winter-trim]"),
         ]);
         const boxes = parts.map((e) => e.getBoundingClientRect()).filter((at) => at.width > 0);
-        if (layer && boxes.length > 0) {
-          // Five numbers draw the whole page, then five draw each hole.
-          const numbers = (layer.style.clipPath.match(/-?\d+(\.\d+)?/g) ?? []).map(Number);
-          const holes = [];
-          for (let i = 5; i + 4 < numbers.length; i += 5) holes.push(numbers.slice(i, i + 4));
-          const open = boxes.filter(
-            (at) =>
-              !holes.some(
-                ([left, top, right, bottom]) =>
-                  left <= at.left + 0.5 &&
-                  top <= at.top + 0.5 &&
-                  right >= at.right - 0.5 &&
-                  bottom >= at.bottom - 0.5,
-              ),
-          );
-          let over = 0;
-          if (open.length > 0) {
-            // Only what the cut leaves visible counts, not a flake it already hides.
-            over = [...layer.children].filter((flake) => {
-              const f = flake.getBoundingClientRect();
-              const x = (f.left + f.right) / 2;
-              const y = (f.top + f.bottom) / 2;
-              return (
-                open.some((at) => x > at.left && x < at.right && y > at.top && y < at.bottom) &&
-                !holes.some(([l, t, right, bottom]) => x > l && x < right && y > t && y < bottom)
-              );
-            }).length;
-          }
-          const place = boxes
-            .map((at) => [at.left, at.top, at.right, at.bottom].map(Math.round))
-            .join();
-          const { top, bottom } = boxes[0];
-          const away = top < 0 || bottom > document.documentElement.clientHeight + 1;
-          return { covered: open.length === 0, over, place, away };
+        if (!layer || boxes.length === 0) {
+          return { missing: true, missingLayer: !layer, missingBox: boxes.length === 0 };
         }
-        return null;
+        // Five numbers draw the whole page, then five draw each hole.
+        const numbers = (layer.style.clipPath.match(/-?\d+(\.\d+)?/g) ?? []).map(Number);
+        const holes = [];
+        for (let i = 5; i + 4 < numbers.length; i += 5) holes.push(numbers.slice(i, i + 4));
+        const open = boxes.filter(
+          (at) =>
+            !holes.some(
+              ([left, top, right, bottom]) =>
+                left <= at.left + 0.5 &&
+                top <= at.top + 0.5 &&
+                right >= at.right - 0.5 &&
+                bottom >= at.bottom - 0.5,
+            ),
+        );
+        let over = 0;
+        if (open.length > 0) {
+          // Only what the cut leaves visible counts, not a flake it already hides.
+          over = [...layer.children].filter((flake) => {
+            const f = flake.getBoundingClientRect();
+            const x = (f.left + f.right) / 2;
+            const y = (f.top + f.bottom) / 2;
+            return (
+              open.some((at) => x > at.left && x < at.right && y > at.top && y < at.bottom) &&
+              !holes.some(([l, t, right, bottom]) => x > l && x < right && y > t && y < bottom)
+            );
+          }).length;
+        }
+        const place = boxes
+          .map((at) => [at.left, at.top, at.right, at.bottom].map(Math.round))
+          .join();
+        const { clientWidth, clientHeight } = document.documentElement;
+        const away = boxes.some(
+          (at) =>
+            at.left < -1 ||
+            at.right > clientWidth + 1 ||
+            at.top < -1 ||
+            at.bottom > clientHeight + 1,
+        );
+        return { missing: false, covered: open.length === 0, over, place, away };
       };
       // Each probe is resized by the one around it, so the browser comes back after the app's own
       // observers have run. The last read of a frame is the one that is painted.
@@ -223,6 +231,12 @@ const followed = async (selector, move) => {
       });
       const count = () => {
         if (seen === null) return;
+        if (seen.missing) {
+          if (seen.missingLayer) watch.missingLayer++;
+          if (seen.missingBox) watch.missingBox++;
+          seen = null;
+          return;
+        }
         watch.covered = seen.covered;
         watch.frames++;
         if (seen.place !== watch.last) watch.moved++;
@@ -255,7 +269,8 @@ const followed = async (selector, move) => {
   await move();
   await page.waitForTimeout(700);
   return page.evaluate(() => {
-    const { frames, uncovered, worst, flakesOver, moved, covered, away } = window.verifyWatch;
+    const { frames, uncovered, worst, flakesOver, moved, covered, away, missingLayer, missingBox } =
+      window.verifyWatch;
     window.verifyWatch.stop();
     return {
       frames,
@@ -265,6 +280,8 @@ const followed = async (selector, move) => {
       flakesOver,
       covered,
       offScreenFrames: away,
+      missingLayerFrames: missingLayer,
+      missingBoxFrames: missingBox,
     };
   });
 };
@@ -284,13 +301,20 @@ const checkSurface = async (name, url, selector, editor) => {
   await page.locator(selector).filter({ visible: true }).first().waitFor();
   await page.locator(SNOW).waitFor({ state: "attached" });
   await page.waitForTimeout(1_000);
-  const follows = (what, seen, { mustMove = true, frames = 0 } = {}) =>
+  const follows = (
+    what,
+    seen,
+    { mustMove = true, frames = 0, allowMissingLayer = false, maxMissingBox = 0 } = {},
+  ) =>
     check(
       `${name}, ${what}: the cut follows the message box`,
       seen.covered === true &&
+        seen.frames > 0 &&
         seen.worstUncoveredFrames <= frames &&
-        // A box out of sight would prove nothing.
+        // A box out of sight or missing would prove nothing.
         seen.offScreenFrames === 0 &&
+        (allowMissingLayer ? seen.missingLayerFrames > 0 : seen.missingLayerFrames === 0) &&
+        seen.missingBoxFrames <= maxMissingBox &&
         (!mustMove || seen.moves > 0),
       seen,
     );
@@ -410,7 +434,7 @@ const checkSurface = async (name, url, selector, editor) => {
         await page.waitForTimeout(250);
       }
     }),
-    { mustMove: false },
+    { mustMove: false, allowMissingLayer: true },
   );
   await checkSheltered(`${name}, turned off and on`, selector);
   const input = page.locator(editor).filter({ visible: true }).first();
@@ -487,6 +511,37 @@ const checkSurface = async (name, url, selector, editor) => {
     }),
   );
   await checkSheltered(`${name}, moved without an event`, selector);
+  // Same sibling move triggered inside a requestAnimationFrame callback after idle.
+  await page.waitForTimeout(600);
+  follows(
+    "pushed by a sibling inside an animation frame",
+    await followed(selector, async () => {
+      for (let time = 0; time < 6; time++) {
+        await page.evaluate(
+          (box) =>
+            new Promise((done) => {
+              requestAnimationFrame(() => {
+                const old = document.querySelector("[data-verify-sibling]");
+                if (old) {
+                  old.remove();
+                  return done();
+                }
+                const part = [...document.querySelectorAll(box)].find(
+                  (e) => e.getClientRects().length > 0,
+                );
+                const sibling = document.createElement("div");
+                sibling.dataset.verifySibling = "";
+                sibling.style.cssText = "height:70px;flex:none";
+                part.after(sibling);
+                done();
+              });
+            }),
+          selector,
+        );
+        await page.waitForTimeout(330);
+      }
+    }),
+  );
   // The same pane scrolls with the box in it, and the box stays in sight.
   await page.evaluate((box) => {
     document.querySelector("[data-verify-sibling]")?.remove();
@@ -494,7 +549,7 @@ const checkSurface = async (name, url, selector, editor) => {
     const pane = document.querySelector("[data-verify-holder]");
     const { left, width } = pane.getBoundingClientRect();
     // An agent chat's pane is only as tall as its box, so it gets room to scroll in.
-    pane.style.cssText += `;position:fixed;inset:60px auto auto ${left}px;width:${width}px;height:600px;box-sizing:border-box;justify-content:flex-start;padding-top:200px;overflow-y:auto`;
+    pane.style.cssText += `;position:fixed;inset:20px auto auto ${left}px;width:${width}px;height:660px;box-sizing:border-box;justify-content:flex-start;padding-top:300px;overflow-y:auto`;
     const long = document.createElement("div");
     long.style.cssText = `height:${pane.clientHeight}px;flex:none`;
     part.after(long);
@@ -514,6 +569,57 @@ const checkSurface = async (name, url, selector, editor) => {
     }),
     { frames: 1 },
   );
+  // Unrelated mutation + scroll in one task, settled, then a stylesheet move past the old pin.
+  await page.evaluate(() => {
+    const pane = document.querySelector("[data-verify-holder]");
+    pane.scrollTop = 0;
+    const note = document.createElement("div");
+    note.dataset.verifyNote = "";
+    note.style.cssText =
+      "position:fixed;left:0;top:0;width:80px;height:20px;overflow:hidden;pointer-events:none;opacity:0";
+    note.textContent = "idle";
+    document.body.append(note);
+  });
+  await page.waitForTimeout(600);
+  follows(
+    "scrolled with a page change, then moved by a style sheet alone",
+    await followed(selector, async () => {
+      for (const step of [1, 2]) {
+        await page.evaluate(
+          ([box, n]) => {
+            const pane = document.querySelector("[data-verify-holder]");
+            const note = document.querySelector("[data-verify-note]");
+            const part = [...document.querySelectorAll(box)].find(
+              (e) => e.getClientRects().length > 0,
+            );
+            note.textContent = `tick ${n}`;
+            pane.scrollTop = Math.min(200, Math.ceil(part.getBoundingClientRect().height) + 30);
+          },
+          [selector, step],
+        );
+        await page.waitForTimeout(600);
+        await page.evaluate((box) => {
+          window.verifySheet ??= new CSSStyleSheet();
+          document.adoptedStyleSheets = [window.verifySheet];
+          window.verifySheet.replaceSync(`${box} { translate: 0 -70px !important; }`);
+        }, selector);
+        await page.waitForTimeout(500);
+        await page.evaluate((n) => {
+          document.adoptedStyleSheets = [];
+          const pane = document.querySelector("[data-verify-holder]");
+          const note = document.querySelector("[data-verify-note]");
+          note.textContent = `reset ${n}`;
+          pane.scrollTop = 0;
+        }, step);
+        await page.waitForTimeout(600);
+      }
+    }),
+    { frames: 1 },
+  );
+  await page.evaluate(() => {
+    document.adoptedStyleSheets = [];
+    document.querySelector("[data-verify-note]")?.remove();
+  });
   // A composer that shows only a question or an approval has no settled snow at all.
   await page.goto(url);
   await page.locator(selector).filter({ visible: true }).first().waitFor();
@@ -915,8 +1021,11 @@ try {
   check(
     "between chats: the cut follows the message box",
     routes.covered === true &&
+      routes.frames > 0 &&
       routes.worstUncoveredFrames <= 1 &&
       routes.offScreenFrames === 0 &&
+      routes.missingLayerFrames === 0 &&
+      routes.missingBoxFrames <= 6 &&
       routes.moves > 1,
     routes,
   );

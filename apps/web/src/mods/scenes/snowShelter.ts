@@ -5,9 +5,9 @@
  * The snow layer is cut out around each composer instead. The cut is measured when something
  * moves, never on every frame and never on a timer.
  *
- * A change to the page's content, a change of size, a scroll or a transition is cut in the frame
- * that shows it. A composer moved without any of those, as by a change to a style sheet, is
- * noticed after that one frame and cut in the next.
+ * A change to the page's content is cut before that frame paints. While a composer is resized or
+ * scrolled, on a switch between chats, or when a style sheet change alone moves it, the cut can
+ * follow on the next frame.
  */
 import { type RefObject, useLayoutEffect } from "react";
 
@@ -125,19 +125,17 @@ export function useShelteredSnow(layer: RefObject<HTMLElement | null>): void {
     const moved = () => {
       cut();
       unchanged = 0;
+      unpin();
       if (frame === 0) frame = window.requestAnimationFrame(follow);
     };
     const look = () => {
       if (measureShelters() !== last) moved();
     };
-    // Something beside a composer can push it without resizing anything around it. Such a change to
-    // the page is looked at once, right before the frame that shows it.
-    const changes = new MutationObserver(() => {
-      if (frame !== 0) return;
-      frame = window.requestAnimationFrame(() => {
-        frame = 0;
-        look();
-      });
+    // Something beside a composer can push it without resizing anything around it. Checking in
+    // the mutation microtask keeps the cut ahead of paint, even inside a frame callback.
+    const changes = new MutationObserver((records) => {
+      if (records.every((record) => layer.current?.contains(record.target))) return;
+      look();
     });
     // For any move left, each settled composer is watched through a window of exactly its own box.
     const pin = () => {
