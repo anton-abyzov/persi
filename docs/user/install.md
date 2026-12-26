@@ -1,7 +1,5 @@
 # Install Persi
 
-Replace `<main-machine-environment-id>` with the environment ID from Settings > Machines on your main machine. This explicitly approves that machine to manage access here.
-
 Persi runs coding agents on your computer and lets you control them from its
 desktop or web app. Set up the machine where the agents will work first.
 
@@ -71,11 +69,9 @@ for that, turned off, and you turn it on in Settings > Machines > Screen sharing
 [Share a Linux computer](../studio/screen-sharing.md#share-a-linux-computer). Removing the package also
 deletes the devices you allowed there and their keys.
 
-The glibc 2.35 floor applies to releases built after 1.0.132. Releases up to and including 1.0.132
-were built on Ubuntu 24.04 and need glibc 2.39 (Ubuntu 24.04, Debian 13 or later). Even on newer
-releases, two parts that come prebuilt from third-party packages need glibc 2.39 and do not load on
-Ubuntu 22.04 or Debian 12: the accessibility tree behind snap-shots, and, on arm64, the Cursor
-provider's sandbox. Ubuntu 24.04 and Debian 13 have neither limit.
+Two parts that come prebuilt from third-party packages need glibc 2.39 and do not load on Ubuntu
+22.04 or Debian 12: the accessibility tree behind snap-shots, and, on arm64, the Cursor provider's
+sandbox. Ubuntu 24.04 and Debian 13 have neither limit.
 
 ### Verify a download
 
@@ -130,8 +126,10 @@ terminal and source control work as on macOS. These do not:
 - Updates: the Windows app, the AppImage and the `.deb` install update themselves from the
   release, as on macOS. The `.deb` updates without a password in your desktop session: it checks
   the release's signature and installs only a newer `studio` package. The first update onto a
-  release that has this asks for your password one last time. A background service installed
-  from the command line on Linux is updated with `specwithcode update`, not from the app.
+  release that has this asks for your password one last time.
+  To update a background service installed from the command line on Linux, run the
+  [install line](#command-line) again, or press **Update** on its row in the app on another
+  computer. `persi update` does nothing unless `STUDIO_ENABLE_SELF_UPDATE=true` is set.
 - The background service is a scheduled task for your user on Windows and a systemd user service
   on Linux ([Running in the background](./background-service.md)). The tray keeps it running when
   you close the window.
@@ -140,8 +138,8 @@ terminal and source control work as on macOS. These do not:
   It installs the CLI only, not the service; see [Command line](#command-line).
 
 To use this computer as a worker for a main machine you already have, see
-[Add a machine](./add-a-machine.md). From 1.0.44 the first screen offers **Join my existing
-machines**; on 1.0.43, [one Terminal command](./add-a-machine.md#desktop-app-1043) makes the line.
+[Add a machine](./add-a-machine.md). The **Sign in to Persi** step of first-run setup has a row
+for this, **Join one of your machines**, and **Settings > Machines** offers the same.
 
 ## Command line
 
@@ -160,8 +158,7 @@ The installer puts `specwithcode` in `~/.local/bin` and adds `persi` when that n
 It warns if the folder is missing from your `PATH`. Your projects, threads and
 settings are not touched, and it leaves a Mac alone that already runs the desktop app or a managed
 service. Run the same line again to move to a newer release. Add `-s -- --dry-run` after `bash`
-to see what it would do, or `-s -- --no-service` to skip the service. Releases up to 1.0.43 do not
-carry `install.sh`. For those releases use the desktop app.
+to see what it would do, or `-s -- --no-service` to skip the service.
 
 An interrupted download is resumed once from where it stopped, and the archive is checked against
 `SHA256SUMS` afterwards. If the installer fails, it prints a "Report this failure" link that opens a
@@ -174,18 +171,22 @@ irm https://persi.dev/download/install.ps1 | iex
 ```
 
 It reads the newest stable release, checks the archive against `SHA256SUMS-windows-linux` and puts
-`specweave-studio` in `~\.local\bin`. Set `STUDIO_VERSION` for an exact version. It does not install the
-background service.
+`persi` and `specweave-studio` in `~\.local\bin`. It does not add a `specwithcode` command, so use
+`persi` where a page says `specwithcode`. Set `STUDIO_VERSION` for an exact version. It does not
+install the background service.
 
 ### Join your existing machines from the terminal
 
-To let your main machine start work on this one, run the installer with `--join` (1.0.44 and
-later). To only reach this machine from your other devices, run `specwithcode connect` instead;
-see [Remote access](./remote-access.md#remote-access-through-persi).
+To let your main machine start work on this one, run the installer with `--join`. To only reach
+this machine from your other devices, run `persi connect` instead; see
+[Remote access](./remote-access.md#remote-access-through-persi).
 
 ```bash
 curl -fsSL https://persi.dev/download/install.sh | bash -s -- --join --coordinator '<main-machine-environment-id>'
 ```
+
+Replace `<main-machine-environment-id>` with the environment ID from **Settings > Machines** on
+your main machine. This approves that machine to manage access here.
 
 1. It sets up [Tailscale](https://tailscale.com/download) first, the route this installer uses.
    (Persi alone is also enough; see [Add a machine](./add-a-machine.md) for
@@ -194,13 +195,13 @@ curl -fsSL https://persi.dev/download/install.sh | bash -s -- --join --coordinat
    ask for your password). If Tailscale is signed out, it opens the sign-in page in your
    browser and waits. Sign in with the account your main machine uses. Add `--yes` to install
    Tailscale without the question.
-2. It installs and starts Persi as above, then runs `specwithcode fleet invite --coordinator '<main-machine-environment-id>'`, which
+2. It installs and starts Persi as above, then runs `persi fleet invite --coordinator '<main-machine-environment-id>'`, which
    publishes this machine on its Tailscale name and prints one line starting with `swc-machine-`.
    On a machine that already runs Persi, it only prints that line. Treat it like a password.
 3. On your main machine, run the `specwithcode fleet add <line>` it shows, or paste the line into
    **Settings > Machines > Add a machine**.
 
-Later you can print a new line with `specwithcode fleet invite --coordinator '<main-machine-environment-id>'` on its own. Every other way to
+Later you can print a new line with `persi fleet invite --coordinator '<main-machine-environment-id>'` on its own. Every other way to
 join, including over Persi, the optional Tailscale settings and troubleshooting are in
 [Add a machine](./add-a-machine.md).
 
@@ -290,7 +291,7 @@ command cannot reach the app, start or update the desktop app and try again.
 
 ## Phone app
 
-Get Persi for [iPhone and iPad](https://apps.apple.com/app/id6824245458) or
+Get Persi for [iPhone](https://apps.apple.com/app/id6824245458) or
 [Android](https://play.google.com/store/apps/details?id=com.specwithcode.android).
 
 To reach a computer from the phone:
@@ -305,11 +306,6 @@ To reach a computer from the phone:
 
 If you cannot use Persi, pair over your own network instead: see
 [remote access](./remote-access.md). The phone's browser also works, through the same page.
-
-If the app crashes during launch, open Settings → Machines → Updates → Diagnostics on the next launch that
-succeeds. It lists startup crashes from the last 7 days with the error and component stack.
-Copy the report and paste it into a GitHub issue. Error messages can quote values from the
-app, so read it over before sharing.
 
 ## Providers
 

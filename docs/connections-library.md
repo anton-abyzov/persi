@@ -24,10 +24,15 @@ Turn on a disabled entry before checking it. Programs that run on the machine ha
 
 ## Finding a server
 
-- **Search** matches server names, plugin names and folder names.
-- **Show tools**: picking a tool narrows the table to that tool; picking more compares them; **All** shows every tool. Rows with no declaration in the shown tools drop out.
-- **Show tools** chips show how many servers each tool has enabled (the green dot). **Show servers**: Enabled, Disabled, Partly set up (declared in one shown tool and absent from another) and, when present, Invalid. Every chip explains itself on hover. **Clear filters** resets all three.
-- Rows are sorted enabled-first within each group (your connections, from plugins, only in one folder). Group headers collapse.
+- The server list shows **Search servers** once it has more than eight servers. It matches server names and AI tool names.
+- **All**, **Added** and **Off** sit beside that field when a server is turned off.
+
+**Compare by AI tool** has its own filters:
+
+- **Search servers, plugins, folders** matches server names, plugin names and folder names.
+- **Show tools** picks the columns: one tool narrows the table to that tool, more tools compare them, and **All** shows every tool. Rows with no declaration in the shown tools drop out. Each chip shows how many servers that tool has enabled (the green dot).
+- **Show servers** filters by Enabled, Disabled, Partly set up (declared in one shown tool and absent from another) and, when present, Invalid. Every chip explains itself on hover. **Clear filters** resets the search and both filters.
+- Rows are sorted enabled-first within each group. Group headers collapse.
 - **Compact** (default) shows one status mark per cell; hovering or focusing it says what the state means, where it is declared and any note. A legend above the table names each mark. **Detailed** prints the status, scope, transport, notes and quick actions in each cell.
 
 Select a status for that tool's source, transport, other declarations, access owner and actions; select a server name for the row's details, including the computer-use permission note. **Copy location** copies the file and key (for example `~/.codex/config.toml [mcp_servers.posthog]`), never the command, URL or secrets, which the machine does not send to the browser.
@@ -47,7 +52,7 @@ Offline, denied, loading and failed scans are shown separately from an empty inv
 
 The execution host reads Codex's `$CODEX_HOME/config.toml` (default `~/.codex/config.toml`) and Claude's user `.claude.json` (respecting `CLAUDE_CONFIG_DIR`). It also reads the MCP servers of enabled plugins: Codex plugins listed under `[plugins]` (the newest cached version under `$CODEX_HOME/plugins/cache`, its `.mcp.json` and `.app.json` connectors), and Claude Code plugins enabled in `settings.json` and installed under `~/.claude/plugins`. Outside project context every Claude Code local-scope entry (`projects.<folder>.mcpServers` in `.claude.json`) is listed with the folder's base name only; Claude Code loads such an entry only when it runs in that folder. In project context it reads the registered root's `.codex/config.toml`, `.mcp.json`, the exact folder entry in Claude's user file, and Claude user/project/local settings for explicit disables.
 
-Rows are grouped as your connections, servers that come with plugins, and servers Claude Code loads only in one folder ("Only in one folder (Claude Code)", each row reading "Claude Code, only in <folder>"). Folder entries carry the folder's base name, the server name and the transport, never headers, environment values, arguments or full paths. Reading another machine's inventory needs `filesystem:read` on that machine; agents' connection tools list only Persi project connections and never these entries. Other AI tools get a column once their user file exists: Claude Desktop, Gemini CLI, Copilot CLI (`~/.copilot/mcp-config.json`), Cursor, OpenCode and Windsurf.
+When servers come from more than one source, the server list groups them as "Added by you", "This project", "From plugins" and "Only in other folders". **Compare by AI tool** groups them as "Your connections", "From plugins" and "Only in one folder (Claude Code)", each row in the last group reading "Claude Code, only in <folder>". Folder entries carry the folder's base name, the server name and the transport, never headers, environment values, arguments or full paths. Reading another machine's inventory needs `filesystem:read` on that machine; agents' connection tools list only Persi project connections and never these entries. Other AI tools get a column once their user file exists: Claude Desktop, Gemini CLI, Copilot CLI (`~/.copilot/mcp-config.json`), Cursor, OpenCode and Windsurf.
 
 ## When a thread can use a server
 

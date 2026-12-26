@@ -10,7 +10,7 @@ To read the database, use one of these instead:
 
 | Need                                         | Command                                                                                                                                              |
 | -------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Run a query                                  | `specweave-studio db query "SELECT count(*) FROM projection_threads"` (one JSON line per row)                                                        |
+| Run a query                                  | `specweave-studio db query "SELECT count(*) FROM orchestration_v2_projection_threads"` (one JSON line per row)                                       |
 | Get a copy to inspect, share or back up      | `specweave-studio db snapshot /tmp/statev2-copy.sqlite`, then open the copy                                                                          |
 | From a Python script                         | `import live_database; live_database.connect(path)` or `python3 scripts/studio-fleet/live_database.py snapshot --identity m4 --out /tmp/copy.sqlite` |
 | From a Node script                           | `openLiveDatabaseReadOnly(path)` from `scripts/lib/live-database.mjs`                                                                                |

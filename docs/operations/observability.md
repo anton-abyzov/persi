@@ -10,7 +10,7 @@ Persi has one server-side observability model:
 
 The local trace file is the persisted source of truth for normal local launches. Those launches do not
 write a separate server log file, but SSH-managed launches also persist the remote process's
-stdout/stderr at `~/.specweave-studio/ssh-launch/<state>/server.log`.
+stdout/stderr at `~/.specwithcode/ssh-launch/<state>/server.log`.
 
 ## Where To Find Things
 
@@ -21,7 +21,7 @@ Logs are human-facing:
 - destination: stdout
 - format: `Logger.consolePretty()`
 - normal local persistence: none
-- SSH-managed launch persistence: `~/.specweave-studio/ssh-launch/<state>/server.log`
+- SSH-managed launch persistence: `~/.specwithcode/ssh-launch/<state>/server.log`
 - remote export: OTLP only, when configured
 
 If you want a log message to show up in the trace file, emit it inside an active span with `Effect.log...`. `Logger.tracerLogger` will attach it as a span event.
@@ -36,10 +36,10 @@ SSH-managed launch persistence stay unchanged either way.
 
 Completed spans are written as NDJSON records to `serverTracePath`. The default depends on how the
 server starts: production and explicitly configured homes use
-`<home>/userdata/logs/server.trace.ndjson` (so `~/.specweave-studio/userdata/...` by default, or
+`<home>/userdata/logs/server.trace.ndjson` (so `~/.specwithcode/userdata/...` by default, or
 `/custom/path/userdata/...` with `--home-dir /custom/path`), a linked worktree dev run uses
-`<worktree>/.specweave-studio/userdata/logs/server.trace.ndjson`, and an implicit dev run outside a linked
-worktree uses `~/.specweave-studio/dev/logs/server.trace.ndjson`.
+`<worktree>/.specwithcode/userdata/logs/server.trace.ndjson`, and an implicit dev run outside a linked
+worktree uses `~/.specwithcode/dev/logs/server.trace.ndjson`.
 
 Important fields common to both record types:
 
@@ -306,7 +306,7 @@ macOS app bundle example:
 STUDIO_OTLP_TRACES_URL=http://localhost:4318/v1/traces \
 STUDIO_OTLP_METRICS_URL=http://localhost:4318/v1/metrics \
 STUDIO_OTLP_LOGS_URL=http://localhost:4318/v1/logs \
-"/Applications/SpecWeave Studio.app/Contents/MacOS/SpecWeave Studio"
+"/Applications/Persi.app/Contents/MacOS/Persi"
 ```
 
 Direct binary example:
@@ -334,19 +334,19 @@ Resolve the path for the launch mode once. Production and explicitly configured 
 state under the base directory's `userdata` folder:
 
 ```bash
-TRACE_FILE="${STUDIO_HOME:-$HOME/.specweave-studio}/userdata/logs/server.trace.ndjson"
+TRACE_FILE="${STUDIO_HOME:-$HOME/.specwithcode}/userdata/logs/server.trace.ndjson"
 ```
 
 A dev server started from a linked worktree defaults to that worktree's local home:
 
 ```bash
-TRACE_FILE="$WORKTREE/.specweave-studio/userdata/logs/server.trace.ndjson"
+TRACE_FILE="$WORKTREE/.specwithcode/userdata/logs/server.trace.ndjson"
 ```
 
 Only an implicit dev run outside a linked worktree uses the shared dev directory:
 
 ```bash
-TRACE_FILE="$HOME/.specweave-studio/dev/logs/server.trace.ndjson"
+TRACE_FILE="$HOME/.specwithcode/dev/logs/server.trace.ndjson"
 ```
 
 Tail the selected file:
@@ -761,7 +761,7 @@ handler exits on `SIGUSR2`. After a crash the file can keep a stale pid that now
 different process, so check the pid first.
 
 ```bash
-pid="$(jq .pid "${STUDIO_HOME:-$HOME/.specweave-studio}/userdata/server-runtime.json")"
+pid="$(jq .pid "${STUDIO_HOME:-$HOME/.specwithcode}/userdata/server-runtime.json")"
 ps -p "$pid" -o command=
 ```
 

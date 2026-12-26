@@ -1,6 +1,6 @@
 # Share files by link or ZIP
 
-A Persi bundle is a snapshot. Later edits stay in your project. A web link lets people browse the snapshot while your machine is online. Send a ZIP if they need to read it offline without an account or a connection to your machine.
+Send files, folders or a page an agent made to someone who does not use Persi. You share a bundle, by web link or as a ZIP. A bundle is a snapshot. Later edits stay in your project. A web link lets people browse the snapshot while your machine is online. Send a ZIP if they need to read it offline without an account or a connection to your machine.
 
 **Anyone with the ZIP can unpack, copy and forward it.** The signature lets Persi detect changes. It does not encrypt the files, prove who sent them or let you recall a copy. Send it through a channel you trust.
 
@@ -30,7 +30,7 @@ Persi leaves out files with possible tokens by default. If you type the exact fi
 
 The scan looks for patterns in text. It can miss private information and does not unpack compressed files to check what’s inside. Check archives, documents and media yourself.
 
-A bundle can contain up to 20,000 entries and 4 GiB, including generated files. ZIP entries are stored without compression. Allow space for the snapshot and the ZIP.
+A bundle can contain up to 20,000 entries and 4 GiB, including generated files. ZIP entries are stored without compression. Allow space for the snapshot and the ZIP. A machine keeps up to 500 bundles and 20 GiB of their files. After that, delete some bundles to make room.
 
 ## Create a link
 

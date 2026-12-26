@@ -9,11 +9,11 @@ work off your own computers; it does not start sessions on a provider's VMs.
 Persi does not use provider cloud sessions; a Linux VPS you rent is the
 replacement.
 
-[Persi](./remote-access.md#specwithcode-connect) is enough, with
+[Persi](./remote-access.md#remote-access-through-persi) is enough, with
 no Tailscale, both to open the host from your desktop app, a browser or your
 iPhone and to let your main computer start work there. This page also sets up Tailscale,
 an optional direct route your main computer falls back to when Connect does not answer. To skip it, link Connect on the
-host (`specwithcode connect`) and make the line with `--via connect`.
+host (`persi connect`) and make the line with `--via connect`.
 
 A Linux worker signs its agents in exactly as a Mac or Windows worker does:
 with each agent's own sign-in, such as `claude auth login` for Claude Code or
@@ -76,7 +76,7 @@ steps below.
   your subscriptions on a machine you own, or with API keys on a rented server
   (see [Give the agents API keys](#give-the-agents-api-keys) and
   [Add a machine](./add-a-machine.md#keep-your-provider-accounts-safe)).
-- A `specwithcode` release that ships Linux archives:
+- A Persi release that ships Linux archives:
   `studio-<version>-linux-<arch>-<commit>.tar.gz` next to `SHA256SUMS`.
 
 ## Connect via SSH
@@ -100,8 +100,8 @@ background and the card shows its output.
   standard input and never shown or logged), and joins the fleet with
   `specwithcode fleet invite --coordinator <main machine>`. It needs Connect on
   the main machine and a free Connect slot.
-- **Allow workers stays off.** The host joins your fleet but no work runs there
-  until you turn on **Allow workers** on its card in **Settings > Machines**.
+- **No work starts there yet.** The host joins your fleet but no work runs there
+  until you choose **Set up…** and then **Allow** on its card in **Settings > Machines**.
 - Running it again repairs a setup that stopped before it linked: the install
   is skipped. A host that is already linked to Persi keeps that
   link, since it may belong to another account; the run stops and says to run
@@ -120,14 +120,22 @@ to approve it, travels encrypted and lands readable only by the worker user at
 
 ## Install the server
 
+The quickest way is the one-line installer, for x64 and arm64. It gets its own
+Node.js and checks the download:
+
+```bash
+curl -fsSL https://persi.dev/install.sh | bash
+```
+
+The manual steps below are for other cases.
+
 > On a fresh Ubuntu 22.04-26.04 or Debian 12 machine,
 > [Provision a machine](./provision-a-machine.md) does the steps below and
 > installs the agent CLIs at pinned versions in one command. The manual steps
 > stay here for other distributions.
 
 On the Linux host, download the archive and its checksums from the release and
-verify them. Use 1.0.45 or later: in 1.0.43 and 1.0.44,
-`service install` cannot fetch its own Linux archive.
+verify them:
 
 ```bash
 VERSION=$(curl -fsSL https://api.github.com/repos/anton-abyzov/persi/releases/latest \
@@ -157,19 +165,22 @@ temporary copy:
 
 ```bash
 mkdir -p ~/.local/bin
-ln -sf ~/.specwithcode/runtime/versions/$VERSION/specweave-studio ~/.local/bin/specwithcode
+ln -sf ~/.specwithcode/runtime/versions/$VERSION/specweave-studio ~/.local/bin/persi
 rm -rf /tmp/swc
-specwithcode service status
-specwithcode --version
+persi service status
+persi --version
 ```
+
+If the host was set up with an older guide and has no `persi` command, run the
+same commands as `specwithcode`.
 
 The service takes the `PATH` of your login shell when it starts. Install
 `claude` and `codex` so they run in a new SSH session, then run
-`specwithcode service restart`.
+`persi service restart`.
 
-To update, run `STUDIO_ENABLE_SELF_UPDATE=true specwithcode update --yes` on the
+To update, run `STUDIO_ENABLE_SELF_UPDATE=true persi update --yes` on the
 host, or update it from the main computer. It installs the next release the same way,
-under `~/.specwithcode/runtime/versions/<version>`, switches the `specwithcode`
+under `~/.specwithcode/runtime/versions/<version>`, switches the `persi`
 command to it and restarts the service; `--yes` allows the restart from a
 script; with `--if-idle` as well, the service restarts only when nothing runs in
 it, and otherwise keeps running its version while the command fails. A release
@@ -233,22 +244,23 @@ Replace `<main-machine-environment-id>` below with the environment ID shown unde
 On the Linux host, run:
 
 ```bash
-specwithcode fleet invite --coordinator '<main-machine-environment-id>'
+persi fleet invite --coordinator '<main-machine-environment-id>'
 ```
 
 It publishes the server on `https://<host>.<tailnet>.ts.net` through Tailscale
 Serve: the address persists across restarts and is reachable only on your
 tailnet. When Connect is linked, the line also carries the host's Connect
 address and a one-time code the Mac redeems within an hour. It prints one line starting with `swc-machine-`. Treat it like a password. On
-the Mac, run `specwithcode fleet add <that line>`, or paste it into
-**Settings > Machines > Add a machine**. The Mac
+the Mac, run `persi fleet add <that line>`, or paste it into
+**Settings > Machines > Another account, or no Connect > Add a machine**. The Mac
 checks that the worker answers at its address before saving it; no
 restart is needed. [Add a machine](./add-a-machine.md) covers the details.
 
-The worker then appears under **Your private machines**: choose **Connect
+The worker then appears under **Other machines**: choose **Connect
 machine** to pair this browser with it (with **Connect automatically** on, this
-happens by itself; it needs the host's Tailscale address), and under **Workers**
-choose the most a worker there may do and **Allow workers**. From then on a coordinator can start work there with
+happens by itself; it needs the host's Tailscale address). Then choose
+**Set up…** on its card, pick the most that agents from this machine may do
+there, and choose **Allow**. From then on a coordinator can start work there with
 `studio_thread_launch {machine: "Hetzner VPS"}`, and `studio_machine_list` shows
 it as ready.
 
@@ -259,7 +271,7 @@ register it in Persi on the worker, with the same remote as on the Mac:
 
 ```bash
 git clone <same remote as on the Mac> ~/code/<repo>
-specwithcode project add ~/code/<repo>
+persi project add ~/code/<repo>
 ```
 
 A project that is not shared is matched by that remote. A shared project is
@@ -289,9 +301,12 @@ On a worker installed as a background service, Persi keeps the server
 and its tunnel apart from the work agents start. Agent commands (typechecks,
 builds, tests, terminals) share one memory limit with no swap of their own; it
 follows what the machine has spare and never drops below the larger of 4 GB
-and a quarter of the machine's memory. When agent work passes it, the system
-ends the largest agent process within seconds, and the thread that started it
-gets a message saying what was ended and why. The server, the tunnel and apps
+and a quarter of the machine's memory. It also has an upper limit: it leaves the
+larger of 6 GB and a quarter of the memory for the rest of the machine, but may
+always use up to half. On a machine with less than 8 GB, that half is the limit,
+even though it is under 4 GB. When agent work passes the limit, the system ends the largest
+agent process within seconds, and the thread that started it gets a message
+saying what was ended and why. The server, the tunnel and apps
 you opened from the app are not limited, so the worker keeps answering.
 
 A service installed by an earlier version picks this up on its next update:

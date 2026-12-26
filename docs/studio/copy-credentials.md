@@ -2,7 +2,7 @@
 
 Copy to another machine carries the project folder and the secret files inside it that you tick (`.env`, keys in the folder, .NET user secrets). It never carries what lives in your home folder: sign-ins to GitHub, Azure, Google Cloud, AWS, Cloudflare, npm or a container registry, Kubernetes access and SSH keys. Each machine keeps its own, so a copied project can find the new machine not signed in to something it needs.
 
-The review and Done screens of a copy show **Credentials this project uses**. It answers three questions.
+The review and Done screens show **Credentials this project uses** when you [copy a project to another machine](../user/moving-a-project.md#sign-in-on-the-destination). It answers three questions.
 
 - **What does this project use?** The source machine reads names in the project: Terraform providers, commands in scripts, workflows, a Makefile and `package.json`, files such as `wrangler.jsonc` or `Chart.yaml`, and the hosts of its Git remotes. It never opens a secret file and reports no file content.
 - **Does the new machine have it?** The destination first looks for each tool, then asks it, for example `gh auth status`, `wrangler whoami`, `npm whoami` or `gcloud auth list`, and answers with one word: ready, not signed in, tool not found, or check it yourself. A row is ready only when the tool itself says so. A sign-in file alone never makes a row ready; when a check cannot answer, the row says a sign-in file is there but was not verified. A check that could not reach its service (offline, a proxy in the way) is no answer, not "not signed in". Container registries and SSH servers other than GitHub, GitLab and Bitbucket have no check, and Windows machines answer "check it yourself".

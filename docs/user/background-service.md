@@ -34,6 +34,9 @@ run these commands on the machine that will host Persi. On older installs, use
 | Restart                         | `persi service restart`             |
 | Stop and remove from startup    | `persi service uninstall`           |
 
+`persi service install --name "Second desk" --port 4123` sets a name and a port
+that are kept across restarts. See [Share a computer](./share-a-computer.md).
+
 Uninstalling the service leaves your projects, threads, and settings intact.
 Running `persi service install` again repairs a service that `persi service status`
 reports as broken.
@@ -59,8 +62,9 @@ remote client's version, follow [Updating Persi](./updating.md).
 
 `persi uninstall` removes the background service, the command launcher, and the
 downloaded versions after showing you the list and asking once. Your projects,
-threads, and settings under `~/.specweave-studio/userdata` are kept. Pass `--yes` from a
-script.
+threads, and settings under `~/.specwithcode/userdata` are kept (older installs
+may use `~/.specweave-studio/userdata`; the command prints the path). Pass
+`--yes` from a script.
 
 ## Platform support
 
@@ -120,4 +124,4 @@ Downloads, it may need Full Disk Access for the `specweave-studio` executable li
 `~/Library/LaunchAgents/com.specweave.studio.service.plist`.
 
 For failures after signing in to Persi, see
-[connection troubleshooting](./remote-access.md#specwithcode-connect-troubleshooting).
+[connection troubleshooting](./remote-access.md#troubleshoot-remote-access).

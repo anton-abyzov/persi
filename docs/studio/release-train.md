@@ -264,7 +264,11 @@ higher version. Request one.
   from the 1.1 line, and a dispatch below the newest version is refused.
 - **Numbers.** One series: 1.1.0, 1.1.1, 1.1.2 and so on, one per build. Latest can skip a number
   when a build was held or a newer one was complete first. The minor goes up for a release worth
-  announcing, by dispatching Release macOS with that version once (1.2.0).
+  announcing. Either merge a reviewed `scripts/release/minor-request.json`, and the next automatic
+  release becomes X.(Y+1).0, or dispatch Release macOS with that version once.
+- **Minor request.** The file holds the latest version (`from`) and the full approved commit
+  (`board_sha`). It is used once: a newer release makes it lapse. A request that is malformed or
+  does not match the latest version is refused, and nothing is cut.
 - **Website.** The download page shows GitHub's Latest release; each button goes through
   `persi.dev/download/<file>` to the newest release that has that file.
 - **npm.** `persi` follows Latest. The first run starts at the current stable release. For 45 days

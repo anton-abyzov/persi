@@ -1,8 +1,9 @@
 # Claude
 
-Persi uses Claude Code's login and configuration. Start with the default provider
-for one account; [provider setup](./install.md#providers) covers installation and
-shared provider settings.
+Run Claude Code as an agent in Persi, with the login and configuration it already has
+on your machine. Start with the default provider for one account;
+[provider setup](./install.md#providers) covers installation and shared provider
+settings.
 
 ## Separate accounts or configurations
 
@@ -46,9 +47,11 @@ location intact. Use the same variable for the login command. Setting `HOME`
 instead can put credentials where this provider will not find them.
 
 Check the account reported in provider settings after signing in. Existing
-threads can switch only between Claude instances with the same config directory.
-Separate account directories stay isolated, including their local conversation
-state. Claude does not have Codex's shared-home and shadow-home arrangement.
+threads can switch between Claude instances, also ones with different config
+directories. Persi copies the conversation to the other directory and resumes it
+there. If it cannot find the saved session, or the switch is to or from an
+[open-model preset](../studio/open-models.md), it starts a new session with
+[selected history](./portable-handoffs.md) from the thread. Sign-ins stay separate.
 
 For presets that differ only in API keys or endpoints, use the instance's
 **Environment variables**. Variable assignments do not belong in **Launch arguments**.
@@ -65,11 +68,10 @@ the whole conversation; most of it is read from the prompt cache, which is cheap
 but it still counts toward your usage. At 400,000 a turn on a 1M-context model
 stays well under half the window.
 
-Claude Code 2.1.334 made near 400,000 its own default on most current 1M-context
-models, and that change is still rolling out. Before it, Claude Code waited until
-about 967,000 tokens. Persi keeps passing the number, so your sessions
-compact at the same point on every Claude Code version and account, and the
-context meter can show it.
+Claude Code's own default depends on its version: near 400,000 on most current
+1M-context models from 2.1.334, about 967,000 on older versions. Persi passes its
+number, so your sessions compact at the same point on every Claude Code version
+and account, and the context meter can show it.
 
 Claude compacts at the smaller of this setting and the model's context window, so
 400,000 changes nothing on 200K-context models. That makes it a per-model default
@@ -86,8 +88,7 @@ To change it, set **Auto-compact after** in the Claude provider settings:
   Claude Code then uses a window from its settings files (a project's
   `.claude/settings.json` outranks a value you saved with `/autocompact`), and
   with none set its own default: near 400,000 on most current 1M-context models
-  from Claude Code 2.1.334, about 967,000 on older versions. If you chose `auto`
-  earlier to get the full window, enter `1000000` now.
+  from Claude Code 2.1.334, about 967,000 on older versions.
 
 Persi passes a number as a session setting, so inside Persi it takes precedence
 over `/autocompact` and over a project's `.claude/settings.json`. A window saved
@@ -97,6 +98,10 @@ the instance's **Environment variables** or under `env` in a Claude settings fil
 The setting applies to sessions started after you change it. Each Claude provider
 instance keeps its own value, so you can keep a second instance for long research
 sessions with a larger window.
+
+**Compact idle threads before the cache expires** is off by default. When on, a
+Claude thread holding 200,000 tokens or more is compacted about 55 minutes after its
+last turn, while its prompt cache is still warm.
 
 Persi leaves Codex's compaction to Codex. Codex decides when to compact from the
 model's own window; to cap it, set `model_auto_compact_token_limit` in
@@ -119,7 +124,9 @@ timestamp shows when the displayed wait started.
 
 Claude skills come from the config directory's `skills` folder and the project's
 `.claude/skills` folder. If both define the same name, the config-directory copy
-wins. Skills disabled in Claude's settings do not appear in the composer.
+wins. The `$` picker also lists skills from enabled Claude Code plugins and skills
+synced from claude.ai. Skills disabled in Claude's settings do not appear in the
+composer.
 
 Use `$` in the composer to select a skill. Skills marked `disable-model-invocation`
 can still be started by you. Invoke those one per message: Claude directly runs

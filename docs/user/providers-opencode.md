@@ -1,5 +1,6 @@
 # OpenCode
 
+Run OpenCode as an agent in Persi, with the models and logins you set up in OpenCode.
 Install and authenticate OpenCode on the machine running your environment, then
 enable it in **Settings > Providers**. See [provider setup](./install.md#providers).
 Persi requires OpenCode 1.14.19 or newer, including when you connect an existing
@@ -44,10 +45,11 @@ the same rules as **Supervised** because OpenCode has no AI approval reviewer.
 Environment files such as `.env` and `.env.local` need approval in restricted
 modes even though normal file reads do not; `.env.example` is allowed.
 
-**Allow for workspace** applies to matching requests in other OpenCode sessions
-using the same workspace. It is broader than the current thread, especially on a
-shared external server. Use **Allow once** for a single request. Denying an action
-does not stop the whole turn.
+Use **Approve** for a single request. **Always allow this session** applies to
+matching requests in the current session and its subagents only; other threads still
+ask. With OpenCode 2 the button names what it allows, such as **Allow echo \* this
+session**, and allowing it for a subagent covers that subagent only. Declining an
+action does not stop the whole turn.
 
 ## Refresh models, commands, and skills
 

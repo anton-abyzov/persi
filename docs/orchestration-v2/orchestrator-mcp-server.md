@@ -44,8 +44,9 @@ The orchestration tools share the existing authenticated HTTP MCP endpoint:
 http://127.0.0.1:<server-port>/mcp
 ```
 
-The provider-visible server key is `studio-code`. The endpoint registers both the
-preview toolkit and the orchestration toolkit.
+The provider-visible server key is `studio-code`. The endpoint registers the
+orchestration toolkit and every other Persi toolkit, such as preview, Chrome,
+computer use, device, design, project, Google, Slack and worktree.
 
 Before `ProviderSessionManager` opens a new V2 provider session, it asks
 `McpSessionRegistry` for a credential scoped to:
@@ -55,7 +56,8 @@ Before `ProviderSessionManager` opens a new V2 provider session, it asks
 - the concrete provider instance; and
 - the provider session.
 
-The credential grants `preview` and `orchestration` capabilities. Credentials
+The credential grants `orchestration`, `worktree` and `pull-requests`, plus
+`preview`, `device` and `computer` when the thread may use those tools. Credentials
 expire when idle (no MCP call or provider turn for the liveness window) and
 are revoked when the provider session is released. The registry persists
 only token hashes; the raw token reaches disk only in the thread's owner-only
@@ -157,17 +159,20 @@ calls are refused the same way.
 
 ### Codex V2
 
-Codex app-server receives the remote MCP server through command-line config
-overrides:
+Codex app-server receives the remote MCP server in each thread's `config`:
 
-```text
--c mcp_servers.specweave-studio-code.url=http://127.0.0.1:<port>/mcp
--c mcp_servers.specweave-studio-code.bearer_token_env_var="STUDIO_MCP_BEARER_TOKEN"
+```ts
+{
+  mcp_servers: {
+    "studio-code": {
+      url: "http://127.0.0.1:<port>/mcp",
+      http_headers: {
+        Authorization: "Bearer <provider-session-token>",
+      },
+    },
+  },
+}
 ```
-
-The provider-session token is placed in `STUDIO_MCP_BEARER_TOKEN`. Both the
-production Codex launcher and the injectable test launcher use the same
-projection helper.
 
 ### Claude Agent SDK V2
 
@@ -282,7 +287,8 @@ provider selection model-visible without allowing a request that cannot run.
 
 ## Tool Surface
 
-The server exposes eleven orchestration tools.
+The orchestrator toolkit exposes 25 tools, and other toolkits add more. The main
+ones are below.
 
 ### `orchestrator_capabilities`
 

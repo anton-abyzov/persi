@@ -1,5 +1,7 @@
 # Choose a model for a routine
 
+A routine can follow one of your model tracks, so each run uses a model that has room, or stay on one model you pick. This page explains each choice and what happens when a limit is reached.
+
 | Routine track   | How Persi chooses                                                                                                                                                                                                       |
 | --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Project default | Daily in a project on Tracks. One model keeps the project’s usual behavior. A one-time reminder in an existing conversation follows its next turn.                                                                      |

@@ -12,7 +12,7 @@ Screen sharing is off on every machine until a person turns it on at that machin
 ## Turn it on
 
 1. At the Mac you want to view, open Settings > Machines and find this Mac's card.
-2. Turn on "Screen sharing". macOS asks for Touch ID or your account password. That is the app
+2. Turn on "Let your approved devices view this machine's screen". macOS asks for Touch ID or your account password. That is the app
    checking that a person is at the machine; a click alone never turns it on.
 3. The first time, macOS also asks for Screen Recording for Persi
    (System Settings > Privacy & Security > Screen & System Audio Recording). Without it there is
@@ -60,6 +60,11 @@ what is missing and ask that person, nothing more.
   the pane. Screen Recording also has **Quit and reopen**, because macOS applies a new grant
   only after the app restarts. The rows read again every 5 seconds and at once when you come back to
   the window.
+- **On macOS 27.3**, adding Persi to the control list takes more steps than a switch: press **+** and
+  choose Persi under "Recently Requested" (or drag it in from the helper Persi shows), choose
+  **Override System Protections**, confirm each of the five warnings, then **Allow System & App
+  Protection Override** and enter the password. The first live view can also bring up "Persi is
+  requesting to bypass the system private window picker". Press **Allow** at the Mac.
 - **A switch that reads as on but does not work.** First turn Persi off and on again in the
   list. For control, if it is still refused, use **Reset and ask again** or remove Persi with
   the minus button and add it again. Do not remove Persi from Screen & System Audio Recording:
@@ -377,7 +382,8 @@ While a device controls the Mac:
 
 Control needs Persi turned on in the Mac's list of apps that may control it
 (System Settings > Privacy & Security > Device Control and Data Access on macOS 27; Accessibility on
-older macOS) and the input helper in the app. The Mac says which name its macOS uses, so the viewer
+older macOS) and the input helper in the app. macOS 27.3 titles the same list "System & App
+Protection Override", which the app does not name yet. The Mac says which name its macOS uses, so the viewer
 names the list as that Mac shows it; a Mac older than this gets both names. While a view is live
 the Mac checks every 3 seconds whether control could work, and tells the viewer why not:
 **Request control** shows disabled with "On Mac Studio: turn on Persi in System Settings >
@@ -472,10 +478,10 @@ macOS shows (`TISCopyCurrentKeyboardInputSource`, in the Mac's own language) and
 layout types on 16 sampled keys with no modifier (`UCKeyTranslate`). Each controlling state carries
 both. The viewer reads its own layout for the same keys with `navigator.keyboard.getLayoutMap()`
 where the browser has it. While typing as keys, when the same keys type other characters on the two
-sides, a line under the Keys bar says so, for example "Mac Studio types with ABC: these keys type
-qwerty there and йцукен here.", with **Switch to characters**. Names are never compared: ABC and
-U.S. type the same and say nothing. When the viewing device's layout cannot be read, the line names
-only the Mac's input source.
+sides, a line under the Keys bar says so, for example "Mac Studio types with ABC, this device uses
+Russian: these keys type qwerty there and йцукен here.", with **Switch to characters**. Names are
+never compared: ABC and U.S. type the same and say nothing. When the viewing device's layout cannot
+be read, the line names only the Mac's input source.
 
 A Mac on the app from November 30, 2026 also takes the keys older ones lacked (Help, the numeric
 pad's Clear, F20, the Japanese and Korean input keys, the context menu key), keeps Caps Lock as it is

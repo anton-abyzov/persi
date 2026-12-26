@@ -92,9 +92,9 @@ take the machine from the old one's phones. To move the link:
 
 1. Sign in to Persi on this computer with the **earlier** account.
 2. Remove the link there. Either turn off **both** Persi remote access and the
-   activity for phone notifications in **Settings → Machines → This machine →
-   Advanced**, or open the account menu, choose **Manage account**, then
-   **Machines**, and choose **Deregister** for this machine.
+   activity for phone notifications in **Settings → Machines → Advanced**, or
+   open the account menu, choose **Manage account**, then **Machines**, and
+   choose **Deregister** for this machine.
 3. Sign out, and sign in with the new account. Turn on Persi remote access.
 
 Turning off Persi remote access alone is not enough: while phone notifications
@@ -401,7 +401,7 @@ sudo find /tmp /var/tmp /dev/shm -xdev -user "$GUEST" -delete
 sudo mv /home/"$GUEST"/.specwithcode /home/"$GUEST"/.specwithcode.disabled
 ```
 
-Then revoke anything she holds on the owner's Persi: **Revoke** under
+Then revoke anything she holds on the owner's Persi: **Stop** under
 **Settings → Machines → Who can run work here**, and **Remove** for any device
 of hers he approved. Her Connect link belongs to her account: `pkill` stopped
 her cloudflared and moving her Persi folder aside keeps it from starting again,

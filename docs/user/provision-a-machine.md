@@ -22,7 +22,7 @@ It installs or checks:
 
 It never:
 
-- turns on **Allow workers** for the machine;
+- lets another machine start work there;
 - signs in to anything, or copies sign-ins from another machine;
 - turns on billing or attaches Ubuntu Pro or any other subscription;
 - asks for, stores or logs a root password;
@@ -34,7 +34,7 @@ command.
 ## Tailscale is optional
 
 Your other devices reach a machine linked to
-[Persi](./remote-access.md#specwithcode-connect) without
+[Persi](./remote-access.md#remote-access-through-persi) without
 Tailscale. On such a machine, provisioning skips a missing Tailscale and shows it
 as **Not needed**. On a machine without Connect, it installs Tailscale so the
 machine has a way to be reached. An installed Tailscale is always checked and
@@ -67,20 +67,22 @@ x64 PC joins as a worker through the desktop app instead ([Add a machine](./add-
    [Add a machine](./add-a-machine.md#with-the-one-line-installer). It
    verifies the release archive, starts the service and prints the
    `swc-machine-` line. Add that line on your main machine under **Settings >
-   Machines > Add a machine**.
+   Machines > Another account, or no Connect > Add a machine**.
 4. **Provision.** Either:
    - on your main machine, open **Settings > Machines**, find the machine
-     under **Your private machines** and press **Provision**; or
-   - on the machine itself, run `specwithcode provision`.
+     under **Other machines**, choose **Connection details** in its **…** menu
+     and press **Provision**; or
+   - on the machine itself, run `persi provision`.
 5. **Do your steps** from the readback: run the root line if there is one, sign
-   in to the provider CLIs, then turn on **Allow workers**.
+   in to the provider CLIs, then choose **Set up…** and **Allow** on the
+   machine's card on your main machine.
 
 ## The Provision button
 
-The button appears on a machine row when that machine's server is new enough to
-provision itself, and only for a browser allowed to maintain that machine. It
-opens a sheet that first checks the machine and shows, for every item, what is
-installed and what would change (`18.19.1 → 22.20.0`). **Provision \<machine\>**
+The button appears in a machine's **Connection details** when that machine's
+server is new enough to provision itself, and only for a browser allowed to
+maintain that machine. It opens a sheet that first checks the machine and shows,
+for every item, what is installed and what would change (`18.19.1 → 22.20.0`). **Provision \<machine\>**
 then runs on that machine through its own server, streaming each step and its
 log. From the button, provisioning never restarts that machine's server, so the
 connection stays up; it finishes with the readback:
@@ -93,13 +95,14 @@ connection stays up; it finishes with the readback:
 ## The command
 
 ```bash
-specwithcode provision --dry-run   # the plan; changes nothing
-specwithcode provision             # install and verify
-specwithcode provision --resume    # continue a run that did not finish
-specwithcode provision --json      # the readback as one JSON object
+persi provision --dry-run   # the plan; changes nothing
+persi provision             # install and verify
+persi provision --resume    # continue a run that did not finish
+persi provision --json      # the readback as one JSON object
 ```
 
-`specweave-studio provision` is the same command under the old name.
+`specwithcode provision` and `specweave-studio provision` are the same command
+under older names.
 
 | Option              | What it does                                                                      |
 | ------------------- | --------------------------------------------------------------------------------- |
@@ -126,7 +129,7 @@ again (or press **Retry**):
 ```bash
 less ~/.specwithcode/provision/root-steps.sh
 sudo sh ~/.specwithcode/provision/root-steps.sh
-specwithcode provision --resume
+persi provision --resume
 ```
 
 If your user has passwordless `sudo`, provisioning runs these steps itself.

@@ -61,20 +61,22 @@ store, configure file storage for this setup. See
 [OpenAI's credential storage guide](https://learn.chatgpt.com/docs/auth#credential-storage).
 
 Use a completely separate **CODEX_HOME path**, with no shadow home, when you want
-separate Codex sessions and configuration. That instance cannot continue threads
-from the other home.
+separate Codex sessions and configuration. That instance cannot resume Codex
+sessions from the other home. If you switch a thread to it, Persi starts a new
+session there with [selected history](./portable-handoffs.md) from the thread.
 
 ## Switch accounts in an existing thread
 
-Choose the other account from the thread's model picker. Persi offers compatible
-Codex instances that share the thread's **CODEX_HOME path**. Changing accounts does
-not move the conversation into a separate Codex home.
+Choose the other account from the thread's model picker. Codex instances that share
+the thread's **CODEX_HOME path** resume the same conversation. Any other instance
+starts a new session with selected history from the thread.
 
-If the account is missing from the picker, compare the home paths in provider
-settings. If two instances show the same unexpected account or models, check their
-reported accounts, refresh provider status, and confirm the second instance has
-its own shadow path and login. A shadow-home conflict usually means the directory
-contains a copied Codex setup. Use a fresh shadow directory and sign in again.
+If a switch starts a new session when you expected the same one, compare the home
+paths in provider settings. If two instances show the same unexpected account or
+models, check their reported accounts, refresh provider status, and confirm the
+second instance has its own shadow path and login. A shadow-home conflict usually
+means the directory contains a copied Codex setup. Use a fresh shadow directory
+and sign in again.
 
 ## Answer questions while Codex works
 
@@ -104,4 +106,5 @@ spend limit to continue sooner.
 In an existing Codex thread, send `/feedback` with an optional description, for
 example `/feedback The agent stopped before finishing the tests`. This uploads
 the conversation and Codex logs to OpenAI. The returned thread ID can be shared
-with OpenAI support.
+with OpenAI support. For a ChatGPT connection made in Persi, `/feedback` is not
+listed in the `/` menu.

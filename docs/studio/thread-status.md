@@ -93,7 +93,7 @@ Board columns describe **increment lifecycle** (`Planned`, `Active`, `Ready to c
 
 `buildThreadDependencyGraph` walks multi-hop edges cycle-safely (up to depth 8): peer thread waits (`activeWork.waitThreadId`), peer thread refs extracted from current recorded obligation `owner`/`nextEvent` text, nested subagents and sub-subagents, pending workflows and background tasks, active watched open PRs, and reported external waits. Intermediate completed nodes with active descendants are promoted to `waiting` so rows preserve full multi-hop chains (`Build pipeline -> Lint subagent`). Peer waits whose target thread is not yet loaded fall back cleanly to `"Waiting on another thread"`. Settled subagent questions and archived/settled children do not pin a lead in `Waiting`.
 
-The Threads pane defaults to the grouped list view and offers an opt-in `Timeline` toggle (`ThreadDependencyTimeline.tsx`) that renders an indented Gantt timeline of active and recent dependency chains across threads, subagents, workflows, and PR watches (showing up to 40 roots prioritized by active/waiting state, with an overflow count when more roots exist; old `Needs you` roots are excluded from stretching `liveMinMs`).
+The Threads pane defaults to the grouped list view and offers a **Dependency timeline** button (`ThreadDependencyTimeline.tsx`) that renders an indented Gantt timeline of active and recent dependency chains across threads, subagents, workflows, and PR watches (showing up to 40 roots prioritized by active/waiting state, with an overflow count when more roots exist; old `Needs you` roots are excluded from stretching `liveMinMs`).
 
 ## Finished cues, scoped completion, and settlement safety
 

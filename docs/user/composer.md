@@ -1,10 +1,14 @@
 # Messages and context
 
-Give the agent a task in the composer. Add files, quote a previous response, or
-include a skill when the task needs more context.
+The composer is the message box where you give an agent its task. Add files, quote a
+previous response, or include a skill when the task needs more context. You can queue
+messages while the agent works, and edit an earlier prompt to go back.
 
 Messages can contain up to 120,000 characters. Longer drafts stay in the composer
 so you can shorten them or split them into several messages.
+
+Enter sends a message. You can change which keys send in **Settings → App → General →
+Send shortcut**. See [keybindings](./keybindings.md#composer-controls).
 
 Pasting 32 KiB or more of text adds that fragment as a text-file attachment so
 the agent can inspect it without filling the model context. A smaller paste also
@@ -14,21 +18,22 @@ to keep a large paste editable in the composer instead.
 
 ## Attach files
 
-Attach up to 100 files per message. Each image can be up to 10 MiB, with at most
-80 MiB of images in one message. Other files, including videos, can be up to
-50 MiB each, subject to the environment's upload support and limit. The agent
-receives them on the environment's machine. Provider and model limits still
-apply, including images already in the conversation. A video attachment gives
-the agent a file path; it does not enable native video input.
+Attach up to 100 files per message. At most 20 of them can be images. Each image
+can be up to 10 MiB, with at most 22 MiB of images in one message. Other files,
+including videos, can be up to 50 MiB each, subject to the environment's upload
+support and limit. The agent receives them on the environment's machine. Provider
+and model limits still apply, including images already in the conversation. A video
+attachment gives the agent a file path; it does not enable native video input.
 
 Uploads begin when you add an attachment. All uploads must finish before the
 message can send. Retry or remove a failed upload. On web and desktop, reloading
 before an upload finishes requires you to attach that file again.
 
 You can drag or paste images into the web or desktop composer. HEIC and HEIF
-photos are converted to JPEG there and when selected from the mobile photo
-library; photos over the image limit are also resized to fit. On mobile, you can
-also send files to Persi through another app's system share sheet.
+photos are converted to JPEG there. Photos over the image limit are also resized
+to fit. In the phone apps, use the attach button in the composer to add photos
+from your library or the camera. You can also record a voice or video memo there.
+Persi turns a memo into text, which you can check before you send it.
 
 See [images and videos](#images-and-videos-in-messages) for previewing and saving media.
 
@@ -56,25 +61,27 @@ Press `Option+Up` on macOS or `Alt+Up` on Windows and Linux with the cursor at t
 start of the composer to edit the most recently queued message. Change
 `thread.editQueuedMessage` to use another shortcut.
 
-Mobile has the same choice under the mobile app's **Settings → Follow-ups**. While a turn is
-running the send button shows which action it will take. Long-press it to use the
-other action for a single message, or hold `Cmd` while sending from a hardware
-keyboard. The button only offers Steer when the running agent supports it.
+In the phone apps, a message you send while a turn runs is always queued. The
+message field then reads "Queue a message…". To steer, reorder or resume the queue,
+use web or desktop.
 
 ## Start in background
 
-**Start in background** submits the task and opens a fresh composer so you can start
-another thread. A success notice appears after the server accepts the launch. If
+In a new thread, press `Cmd+Enter` on macOS or `Ctrl+Enter` on Windows and Linux to
+submit the task and open a fresh composer, so you can start another thread.
+`Cmd+Option+Enter` or `Ctrl+Alt+Enter` does the same. In an existing thread,
+`Cmd+Option+Enter` or `Ctrl+Alt+Enter` sends the message and opens a new thread.
+
+A success notice appears after the server accepts the launch. If
 launching fails, the failed draft remains recoverable. Background work still runs on
 the selected environment; closing this browser does not keep a sleeping or stopped
 host running.
 
-## Queue messages offline on mobile
+## Drafts on the phone while a computer is offline
 
-Mobile keeps local copies of draft attachments, so you can preview them and queue
-messages while disconnected. Uploads resume when you reconnect. Drafts and queued
-messages survive app restarts. Signing out of Persi keeps that work on your
-device until you sign back into the same account.
+If the computer is offline, the phone apps keep your draft but do not send it. The
+composer says "Machine unavailable. Your draft is kept." Send the message once the
+computer is back.
 
 ## Custom models
 
@@ -93,8 +100,7 @@ Leaving reasoning level or service tier unset uses the provider's own configurat
 ## Quote an assistant response
 
 On web and desktop, select text within one assistant response and choose
-**Cite in composer**. You can add a comment about the quote and write instructions
-around it.
+**Cite**. You can add a comment about the quote and write instructions around it.
 
 Select the quote in a draft or sent message to return to its source. If the source
 is unavailable or has changed, the saved quote remains readable.
@@ -106,8 +112,7 @@ delete it like other inline context. Copying, reloading, and restoring a
 with its quote, and sending tells the agent which words were quoted and which comment you wrote.
 The quoted text and comment count toward the message limit.
 
-Mobile displays saved quotes and comments, but does not create citations or
-navigate to their sources.
+The phone apps cannot create citations.
 
 ## Recall a sent prompt
 
@@ -127,11 +132,11 @@ into a normal draft.
 On web and desktop, choose **Edit from here** beneath a sent message to rewind
 the conversation to before that message. Choose **Revert and keep changes** to
 leave workspace files as they are, or **Revert files too** to restore them as well.
-File restore is only offered for threads running in a worktree, and it is
-refused when another thread or agent session also uses that directory, a folder
-inside it, or a folder that contains it, since
-restoring would erase their changes. A thread that works in the project directory
-rewinds the conversation only. The selected prompt and its attachments return to the composer for editing and
+**Revert files too** works only for threads running in their own worktree. It is also
+refused when another thread or agent session uses that directory, a folder
+inside it, or a folder that contains it, since restoring would erase their
+changes. When the restore is refused, choose **Revert and keep changes**.
+The selected prompt and its attachments return to the composer for editing and
 resending. Any unsent draft stays above the restored prompt.
 
 This removes the selected message and later conversation from the active thread
@@ -149,20 +154,18 @@ Stashes containing uploaded files must be restored in their original environment
 Those files are retained for 24 hours. After an upload expires, restore the prompt
 and use **Attach again** or remove the missing file before sending.
 
-## Voice input on iPhone
+## Dictate a message
 
-On supported iPhones with iOS 26 or later, use the composer's microphone to record,
-then confirm to transcribe. Text is inserted where your selection was when
-recording started, ready for you to review and edit before sending.
+In the desktop app, press `Cmd+Shift+D` on macOS or `Ctrl+Shift+D` on Linux to start
+or stop dictation. The words go into your draft. Dictation is not available on Windows.
 
-The first use may download Apple's speech model and needs a network connection.
-Later transcription works offline for that language. Recordings can be up to five
-minutes long. Canceling, leaving the screen, or an audio interruption discards the
-recording and preserves your existing draft. While recording, the screen stays
-awake; it can sleep normally once recording stops.
+In the phone apps, tap the microphone in the composer and speak. Words appear in your
+draft at the cursor as they are heard, ready to edit. Tap again to stop. The microphone
+also turns itself off after 60 seconds without new words. Nothing is sent until you
+send the message.
 
-Transcription runs on your device. Persi deletes the temporary audio after
-transcription or cancellation; only the message text is sent when you submit.
+On iPhone, speech is recognized on the phone when Apple supports that for your
+language. Otherwise Apple's speech service does it.
 
 ## Queued messages
 
@@ -176,8 +179,8 @@ the text. Drag a row by its handle to reorder it, use the handle's arrow keys, p
 to a steer, or remove it.
 
 If the server restarts, saved queued messages keep their order and are held. Press
-**Resume** in an empty composer on web or desktop, or **Resume queue** in the queue
-sheet on mobile, to continue. You can edit, reorder, or remove held messages without starting them.
+**Resume** in an empty composer on web or desktop to continue. You can edit, reorder, or
+remove held messages without starting them.
 When the restart or an update continues a turn it cut off, the messages it held run after that
 turn, and the ones an update removed from the queue are queued again behind them. A queue you held
 with Stop stays held until you resume it.
@@ -193,8 +196,7 @@ composer when it is empty, and is discarded otherwise.
 ## Commands and skills
 
 Type `/` for commands or `$` to add a skill from the selected environment and
-provider. On mobile, both are also available before starting a thread on
-**New task**.
+provider. These menus are on web and desktop.
 
 The slash menu also includes skills unless you turn off **Settings → App → General →
 Show skills in slash menu**. Only skills enabled for the provider are listed.
@@ -262,8 +264,7 @@ Markdown with a link in place of each chip. Older messages that were sent before
 show their context. Stashing a prompt keeps its chips and what they point to; restoring brings
 them back.
 
-On mobile, tap a chip to inspect its content. File references open the current file; attached
-files show the copy that was attached to the message.
+In the phone apps, tap a photo or file attached to a message to open it.
 
 ## Attached files
 
@@ -272,20 +273,18 @@ highlighting; Markdown, HTML, CSV, and TSV offer rendered and raw views. Audio f
 playback controls. Large text files show a limited preview; save the file to read it in full.
 
 On web and desktop, files open beside the conversation with the same controls as a workspace
-file: a header row with the view toggle, **Copy contents** and **Save file**. On mobile, documents
-open in the same file screen as workspace files; its menu holds **Copy contents**, **Save or
-share** and **Open in file viewer**. Pictures, videos and PDFs keep their native viewers, and
-other document formats such as Word or Pages open in the device's own viewer when it has one.
-If nothing on the device can show a format, save or share it to open it elsewhere.
+file: a header row with the view toggle, **Copy contents** and **Save file**.
+
+In the phone apps, tap a file the agent links to open it in the viewer. iPhone offers
+**Copy path**. Android offers **Share path** and, under **More**, **Copy path**.
 
 ## Images and videos in messages
 
 Select an image or video attachment or link to preview it. Playback support depends
 on your browser or device; save an unsupported video to open it in another app.
 
-On web and desktop, right-click media to save it or copy its path or URL. On mobile,
-touch and hold an image or video thumbnail and choose **Save or share**. On iOS,
-return to the thumbnail to open this menu after watching a full-screen video.
+On web and desktop, right-click media to save it or copy its path or URL. The phone
+apps have no save action.
 
 File links refer to the environment's machine, including when you connect remotely.
 Previews use the original file, even outside the workspace. Moving or deleting it
@@ -294,8 +293,8 @@ can break the preview, so save a copy if you need to keep it.
 ## Files outside the workspace
 
 Follow an agent's file link to read a report or other file outside the workspace.
-These files open read-only. An HTML file outside the workspace cannot load scripts,
-styles, or images from neighboring files.
+These files open read-only. An HTML file outside the workspace cannot load scripts or
+styles from neighboring files. Images, video and audio in its own folder do load.
 
 ## HTML and PDF files in the file viewer
 
@@ -306,5 +305,4 @@ automatically. HTML previews cannot access your Persi session.
 The file viewer recognizes images, HTML, and PDF files by their filename extension,
 including filenames or folders containing `#` or `?`.
 
-On mobile, select a PDF attachment or link to open it. iOS uses the native viewer;
-Android opens a compatible installed file viewer.
+In the phone apps, tap a link to a PDF to read it in the viewer.

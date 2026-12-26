@@ -69,33 +69,7 @@ If a provider recycles ids, the provider adapter must widen the scope until the 
 
 ## Mapping Store
 
-V2 needs a durable correlation table or equivalent event-sourced binding stream.
-
-```ts
-type IdentityBinding = {
-  id: IdentityBindingId;
-  appEntityKind: "provider_thread" | "provider_turn" | "node" | "item" | "request" | "message";
-  appEntityId: string;
-  provider: ProviderKind;
-  providerSessionId: ProviderSessionId;
-  nativeKind: string | null;
-  nativeRef: string | null;
-  scope: {
-    threadId: ThreadId | null;
-    runId: RunId | null;
-    parentNodeId: NodeId | null;
-    providerThreadId: ProviderThreadId | null;
-    providerTurnId: ProviderTurnId | null;
-  };
-  correlation: "native_exact" | "native_scoped" | "ordinal" | "fingerprint" | "synthetic";
-  firstRawEventId?: RawEventId;
-  lastRawEventId?: RawEventId;
-  createdAt: string;
-  updatedAt: string;
-};
-```
-
-This is not meant to be a large identity subsystem. It is the minimal durable place that says, "this native thing corresponds to this app thing." Raw event references are optional diagnostic pointers; the binding itself must not require production SQLite to retain raw provider frames forever.
+V2 has no separate binding table. Each provider thread, provider turn, node, turn item and runtime request keeps its native id as an optional ref on its own row: `nativeThreadRef`, `nativeTurnRef`, `nativeItemRef` or `nativeRequestRef`. A ref is an `OrchestrationV2ProviderRef` (`packages/contracts/src/orchestrationV2.ts`): the driver, the native id, how strong the id is, and an optional fingerprint and ordinal.
 
 ## ID Allocation Rules
 

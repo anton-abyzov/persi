@@ -8,11 +8,13 @@ A Copilot balance in Switch, or an account reported by a CLIProxyAPI usage hub, 
 
 Use **Add or manage providers** in the coordinator model picker, or **Settings → Providers**, on the machine where the chat will run. Set up the agent, complete its sign-in if required, then choose one of its available models. The provider page reports installation, sign-in and model discovery separately. An unknown sign-in state remains unverified even when the CLI is installed. A configured provider can be opened from its featured card without installing it again.
 
-Projects with additional approved folders currently require Codex, Claude or Muse Code. Copilot, Grok, Gemini and other ACP agents can be used in projects that do not require those extra folders; Persi retains the server-side capability check and does not silently drop folder access. Registry chat support also does not imply support for automatic commit messages, pull-request text or title generation.
+Projects with additional approved folders work with Codex, Claude or Muse Code in any permission mode. Registry agents such as Copilot and Gemini CLI, and Antigravity, can work in them only in **Full access**, outside Plan mode. The Grok Build CLI, Cursor, OpenCode and Pi cannot work in them. Persi checks this on the server and does not silently drop folder access. Registry chat support also does not imply support for automatic commit messages, pull-request text or title generation.
 
 ## Add GitHub Copilot
 
 Open **Settings → Providers → Add provider** on the environment where you want the agent to run. Choose **ACP Registry > GitHub Copilot**, confirm its identity and finish the install/sign-in wizard. The entry resolves the official `github-copilot-cli` registry record on that environment. Installation occurs only after you choose it; Persi never substitutes a different registry match. For an existing instance, **Install / update agent** prepares the registry version and refreshes that instance. Startup and catalog refresh do not install or upgrade these agents implicitly.
+
+To use a second GitHub account, choose **Add another GitHub account** on the GitHub Copilot card. Each account has its own sign-in.
 
 An existing Copilot install can also use **Local ACP command**: executable `copilot`, with separate arguments `--acp`, `--stdio`, and `--no-auto-update`. Authenticate on the same machine with `copilot login --device-code` if the native sign-in requires a terminal. Persi does not extract tokens from your GitHub or editor credentials.
 
@@ -45,7 +47,7 @@ Gemini CLI 0.63.0 does not list Gemini 4 Argon (`gemini-4-argon`) in its catalog
 To bill Argon to Google Cloud credits, such as Google for Startups Cloud Program credits, run it through Vertex AI (Gemini Enterprise Agent Platform) on a project whose billing account holds the credits:
 
 1. On the machine that runs the agent: `gcloud auth application-default login`, and enable `aiplatform.googleapis.com` on the project.
-2. In the Gemini CLI provider, set **Authentication method** to `vertex-ai` and add these environment variables: `GOOGLE_GENAI_USE_VERTEXAI=true`, `GOOGLE_CLOUD_PROJECT=<project id>`, `GOOGLE_CLOUD_LOCATION=global`. Argon is served from the `global` location.
+2. In the Gemini CLI provider, set **Authentication method** to `vertex-ai`, fill in **Vertex AI project** and set **Vertex AI location** to `global`. Add the environment variable `GOOGLE_GENAI_USE_VERTEXAI=true`. Argon is served from the `global` location.
 3. Pick **Gemini 4 Argon** in the composer.
 
 Google AI Studio API keys bill through the same Cloud billing account but follow Gemini API rules: new accounts default to Prepay, and Cloud credits only apply after a Prepay purchase, and only when Google counts them as eligible for the Gemini API (Welcome and Free Trial credits are not). Vertex AI usage is billed as an ordinary Cloud service. Check **Billing → Credits** in the Cloud console to see which billing account holds the credits and that the project is linked to it.

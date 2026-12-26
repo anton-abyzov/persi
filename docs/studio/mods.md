@@ -7,10 +7,12 @@ A mod belongs to a Persi host. Every client of that host (browser, desktop app) 
 ## Install a mod
 
 1. Check it: `specweave-studio mods validate path/to/my-mod`. It prints the mod's permissions and a content hash, or what is wrong.
-2. Copy the folder into the host's mods folder, `<studio home>/userdata/mods/<name>/`. `specweave-studio mods list` prints that folder and each mod's status.
+2. Copy the folder into the host's mods folder, `<studio home>/userdata/mods/<name>/`. `specweave-studio mods list` prints each mod's status. **Settings > Mods** shows the folder's path under **Build a mod yourself or ask an agent**.
 3. Open **Settings > Mods**, read what the mod asks for, and approve it. The dialog shows the same content hash as the validate command.
 
 A mod runs only after you approve its exact contents. Editing `mod.json` or the module afterwards pauses the mod ("Changed, paused") until you approve again. **Turn off** stops a mod without deleting it. Approvals are stored in `<studio home>/userdata/mod-approvals.json`, outside the mods folder, so a mod cannot approve itself.
+
+Seven starters are already in the app: `quota-gauge`, `needs-me`, `pr-radar`, `headroom`, `morning-brief`, `focus-timer` and `new-year`. Open **Settings > Mods**, find **Persi starters**, review one and approve it. There is nothing to copy. A local folder with a starter's name hides that starter. Persi reads at most 32 mods, starters included.
 
 Twenty-one starter mods ship in [`examples/mods`](../../examples/mods). Each is one `mod.json` and one `register.js`, asks for the fewest permissions it can, and says something useful before any data arrives.
 
@@ -46,7 +48,7 @@ my-mod/
 }
 ```
 
-The name must match the folder: lowercase letters, digits and dashes. The module is one plain JavaScript file (no imports) of at most 256 KB. It runs in a worker, so it has timers but no `document` or `window`, and top-level `await` is not available.
+The name must match the folder: lowercase letters, digits and dashes. The module is one plain JavaScript file (no imports) of at most 256 KB, and `mod.json` may be at most 16 KB. The module runs in a worker, so it has timers but no `document` or `window`, and top-level `await` is not available.
 
 `register.js`:
 
@@ -136,7 +138,7 @@ A mod names a glyph and never ships artwork; the host picks its color and order.
 
 Snowflakes also fall when a person turns on **Falling snowflakes** on the New Year mode card in **Settings > Mods**. It is off by default. The app keeps the choice in the browser or desktop app where it was made, and a mod can neither read nor set it. Snowflakes stay off every message box, in a coordinator or an agent chat, at rest. While a box is resized or scrolled, on a switch between chats, or when a style sheet change alone moves it, one can show over it for a single frame. A new kind of message box takes `ref={shelterFromSnow}` (`apps/web/src/mods/scenes/snowShelter.ts`).
 
-Snowflakes stop under reduced motion and on a machine with two cores or 2 GB of memory, and the card then says why, also when slow frames stopped them. They are fewer on a phone or a modest machine, pause while the window is not in front, and thin out when frames run slow.
+Snowflakes stop under reduced motion, when the browser asks to save data, and on a machine with two cores or 2 GB of memory, and the card then says why, also when slow frames stopped them. They are fewer on a phone or a modest machine, pause while the window is not in front, and thin out when frames run slow.
 
 The app shows `winter` only in season. The dates are in `apps/web/src/mods/scenes/season.ts`; change `until` there to extend it. They are not in the `new-year` mod because an edited mod is paused until a person approves it again. During the season the sidebar offers `new-year` until it is turned on, turned off or dismissed.
 
@@ -184,7 +186,7 @@ A table counts toward the tree's limits like any other part of it: one node for 
 
 ### SpecWeave progress
 
-With `specweave:read` a mod sees the increments under `<project>/.specweave/increments/` of every project on the host that is not archived: open ones, plus those closed in the last seven days (up to 25 per project and 60 in all). The server reads `metadata.json`, `spec.md` (or an older increment's `tasks.md`), `ledger.jsonl` and `reports/verify.json`; it never runs the SpecWeave CLI and never writes. Task state follows the ledger's rules: a claim older than two hours is `stale`, and done or skipped is final. The summary is re-read every 30 seconds while such a mod runs.
+With `specweave:read` a mod sees the increments under `<project>/.specweave/increments/` of the first 20 projects on the host that are not archived: open ones, plus those closed in the last seven days (up to 25 per project and 60 in all). The server reads `metadata.json`, `spec.md` (or an older increment's `tasks.md`), `ledger.jsonl` and `reports/verify.json`; it never runs the SpecWeave CLI and never writes. Task state follows the ledger's rules: a claim older than two hours is `stale`, and done or skipped is final. The summary is re-read every 30 seconds while such a mod runs.
 
 ```ts
 {
@@ -282,7 +284,7 @@ The mod's code does not run in that frame. A frame can navigate itself (`locatio
 
 Only a person's own session can approve a mod: the app on this machine, a window or phone paired with it, or an approved Persi device. An agent, a routine, the command line and another machine's key are refused, even when they know the mod's name and fingerprint. A window opened with the service's startup link cannot approve either: Settings > Mods tells it to use the desktop app or to pair a window or phone first. Turning a mod off stays open to all of them.
 
-The server reads a mod only from a real folder inside the mods folder. A link in the mods folder (to a folder, to a file or to nothing), or a linked `mod.json` or module, is listed as invalid and never runs, so the fingerprint you approve is always the fingerprint of the files in that folder.
+Apart from the starters built into Persi, the server reads a mod only from a real folder inside the mods folder. A link in the mods folder (to a folder, to a file or to nothing), or a linked `mod.json` or module, is listed as invalid and never runs, so the fingerprint you approve is always the fingerprint of the files in that folder.
 
 A mod can never answer approvals, grant folder access, choose accounts, change settings or start a provider turn; none of those calls exist. The server only reads and hashes mod files; it never runs them.
 

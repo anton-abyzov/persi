@@ -39,7 +39,7 @@ Sizes are in rem, so Settings > App > Appearance > interface size scales all of 
 - Weights are 400, 500 and 600 (`font-normal`, `font-medium`, `font-semibold`). Titles and names are 600, controls and emphasis 500.
 - A `clamp()` is allowed for a masthead that grows with the window, listed in the guard's exceptions.
 
-Exceptions the guard knows about: the report document's own scale in `index.css`, and artifact thumbnails in `panes.css`, which draw a page at a fraction of its size.
+Exceptions the guard knows about: the report document's own scale in `index.css`; artifact thumbnails in `panes.css`, which draw a page at a fraction of its size; the growing mastheads in `projectWorkspace.css` and `overview.css`; the design system cover (`SystemWorkspace.tsx`, `OverviewCover.tsx`); and the project icon colors in `projectIconColors.ts`.
 
 ## Corners
 
@@ -94,7 +94,7 @@ Menus, popovers, selects, comboboxes, dialogs, sheets and toasts follow one stan
 | Popover (`PopoverPopup width`) | `auto` sizes to content up to 32rem; fixed `sm` 16rem, `md` 20rem, `lg` 24rem, `xl` 32rem         | 16px, `compact` 12px                           |
 | Select, combobox, autocomplete | the trigger's width; long rows widen it only up to 24rem, never past a trigger that is wider      | 4px frame                                      |
 | Dialog                         | `max-w-lg` (32rem) by default; larger only for viewers and workspaces; below 640px a bottom sheet | 24px                                           |
-| Toast                          | 24rem stack                                                                                       | 12px                                           |
+| Toast                          | 22.5rem stack                                                                                     | 12px                                           |
 
 - Every popup is also capped at the window width minus 2rem and keeps 8px from the window's edges (`collisionPadding`), flipping or shifting to stay inside and scrolling inside itself when taller than the window.
 - Section headers are `MenuGroupLabel`: one style, `text-xs` medium, muted. Separators only between groups.

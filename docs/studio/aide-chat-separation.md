@@ -11,6 +11,11 @@ user message. An agent-triggered notification cannot replay an old user request.
 Quote matching checks provenance, not semantic intent; Persi's instructions decide
 whether the user requested action.
 
+Persi sends a request to a project at once only when it is the message you just typed,
+that message names the project, Persi adds no note, and it has called no tool that
+could bring in other content. Otherwise a card shows the project and the exact text,
+and nothing is sent until you answer.
+
 Generic agent text, forwarded-message and attachment sends cannot cross into or
 out of a personal project. The same boundary covers thread creation, queued-message
 edits, scheduled work and bulk controls. Schedule reads omit webhook URLs that
@@ -46,6 +51,9 @@ stay in the conversation where you send them.
   Persi stops the copy if it finds one, including in an image or code span.
   Start a new topic with the text you need and attach the files directly.
   Ordinary web links and the names of files you attached stay in the conversation.
+- Persi stops the copy if the title or a message appears to contain a secret.
+- A topic that includes history from its parent cannot be copied. Continue the
+  original topic, or start a new topic on the other machine.
 - Your draft stays editable. Desktop and web include it in the same approved
   transfer. The draft can include up to 40 attachments totaling 25 MiB, with
   a separate 40 MiB limit for the encoded draft. On iPhone, drafts can include photos.
