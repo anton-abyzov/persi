@@ -100,6 +100,8 @@ import SWCWire
     #expect(session.rows.first?.kind == .tool(title: "Ran ls", detail: "a\nb", symbol: "terminal", status: .completed))
     #expect(session.isRunning)
     #expect(session.plan == PlanProgress(completed: 0, total: 1))
+    // There is only a tool result in the timeline. The plan is in the snapshot.
+    #expect(session.checklist == [TodoStep(id: "s1", text: "Do it", status: .running)])
     #expect(session.sendBlockedReason == nil)
     #expect(!session.isStale)
     let subscribe = try #require(h.machine.payloads("orchestration.subscribeThread").first)

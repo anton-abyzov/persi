@@ -79,21 +79,33 @@ final class DuoFoldUITests: SWCUITestCase {
     }
   }
 
-  /// Jumping to a checklist is a reading choice, even without a swipe.
+  /// The checklist can be far outside the visible transcript. Reading it
+  /// should leave the pending decision in place when the sheet closes.
   func testFoldKeepsTheChecklistAfterTappingProgress() throws {
-    launch(route: "thread")
+    launch(route: "thread", extra: ["-SWCLongChecklist"])
     try pose("closed")
+    visibleControl(button("Approve"))
     let progress = visibleControl(button("Provider checklist, 3 of 5 done"))
     progress.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
     let step = element(containing: "Publish to npm with the next tag")
+    let done = button("Done")
     for target in ["initial", "open", "closed"] {
       if target != "initial" { try pose(target) }
+      waitForHittable(done)
       XCTAssertTrue(waitUntil {
-        self.onScreen(step) && step.frame.minY >= self.app.buttons["chat.kind"].frame.maxY &&
-          step.frame.maxY <= self.composer.frame.minY
+        self.onScreen(step) && step.frame.minY >= done.frame.maxY &&
+          self.sceneBounds.contains(step.frame) && step.label.contains("Running")
       }, "The chosen checklist must stay readable after \(target)")
       attachScreenshot("Checklist after \(target)")
     }
+    tap(done)
+    waitForGone(done)
+    settle()
+    let approve = visibleControl(button("Approve"))
+    visibleControl(button("Deny"))
+    attachScreenshot("Back at the pending decision")
+    approve.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+    waitFor(app.staticTexts["Answered"])
   }
 
   func testFoldAndUnfoldKeepTheSelectedThread() throws {
