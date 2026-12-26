@@ -77,6 +77,7 @@ import {
   parseOpenCodeModelSlug,
   type OpenCodeRuntimeError,
 } from "../../provider/opencodeRuntime.ts";
+import { fullAccessAskRefusal } from "../../mcp/fullAccessAskGuard.ts";
 import * as McpProviderSession from "../../mcp/McpProviderSession.ts";
 import {
   buildRuntimeInstructions,
@@ -2091,6 +2092,28 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       const { state } = target;
       const mapped = formQuestions(form);
       if ("questions" in mapped) {
+        if (mapped.questions.every((question) => question.allowCustomAnswer)) {
+          const refusal = fullAccessAskRefusal({
+            runtimeMode: state.policy.runtimeMode,
+            interactionMode: state.policy.interactionMode,
+            questions: mapped.questions,
+          });
+          if (refusal !== null) {
+            const answers = Object.fromEntries(
+              form.fields.map((field) => [field.key, refusal.message]),
+            );
+            const delivered = yield* deliver(
+              client.session.form
+                .reply({
+                  sessionID: form.sessionID,
+                  formID: Form.ID.make(form.id),
+                  answer: formAnswer(form, answers),
+                })
+                .pipe(Effect.catchTags(formGone)),
+            );
+            if (delivered) return;
+          }
+        }
         return yield* showRequest(
           form.sessionID,
           { type: "form", id: form.id, form },

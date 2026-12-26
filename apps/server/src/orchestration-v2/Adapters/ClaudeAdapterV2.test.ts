@@ -8130,6 +8130,127 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     ),
   );
 
+  it.effect(
+    "denies avoidable Full access AskUserQuestion without releasing frames held for a prompt echo",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const harness = yield* makeWakeHarnessWithOptions({
+            close: (sdkMessages) => Queue.shutdown(sdkMessages),
+          });
+          const now = yield* DateTime.now;
+          const firstAttempt = RunAttemptId.make("attempt-claude-refusal-echo-1");
+          const secondAttempt = RunAttemptId.make("attempt-claude-refusal-echo-2");
+          const stamp = Effect.fnUntraced(function* (frame: SDKMessage, attemptId: RunAttemptId) {
+            return claudeSdkFrame({
+              ...frame,
+              user_message_uuid: yield* ClaudeAdapterV2.claudePromptUuid(attemptId),
+            });
+          });
+          const assistantTexts = () =>
+            harness.events.flatMap((event) =>
+              event.type === "message.updated" && event.message.role === "assistant"
+                ? [event.message.text]
+                : [],
+            );
+
+          yield* harness.runtime.startTurn(
+            makeClaudeTestTurnInput({
+              threadId: harness.threadId,
+              providerThread: harness.providerThread,
+              now,
+              attemptId: firstAttempt,
+              text: "First.",
+              attachments: [],
+            }),
+          );
+          yield* Queue.offer(
+            harness.sdkMessages,
+            yield* stamp(
+              makeAssistantTextFrame({
+                uuid: "00000000-0000-4000-8000-000000000711",
+                text: "One.",
+              }),
+              firstAttempt,
+            ),
+          );
+          yield* Queue.offer(
+            harness.sdkMessages,
+            yield* stamp(
+              makeResultFrame({
+                uuid: "00000000-0000-4000-8000-000000000712",
+                result: "One.",
+              }),
+              firstAttempt,
+            ),
+          );
+          yield* awaitUntil(() => harness.terminalEvents().length === 1, "first turn terminal");
+
+          yield* harness.runtime.startTurn(
+            makeClaudeTestTurnInput({
+              threadId: harness.threadId,
+              providerThread: harness.providerThread,
+              now,
+              attemptId: secondAttempt,
+              text: "Check windows.",
+              attachments: [],
+              providerTurnOrdinal: 2,
+            }),
+          );
+          yield* Queue.offer(
+            harness.sdkMessages,
+            makeAssistantTextFrame({
+              uuid: "00000000-0000-4000-8000-000000000713",
+              text: "Held wake text.",
+            }),
+          );
+          let heldYields = 0;
+          yield* awaitUntil(() => heldYields++ >= 50, "unechoed frame to be held");
+          assert.deepEqual(assistantTexts(), ["One."]);
+
+          const canUseTool = harness.getOpenedOptions()?.canUseTool;
+          assert.isFunction(canUseTool);
+          const result = yield* Effect.promise(() =>
+            canUseTool!(
+              "AskUserQuestion",
+              {
+                questions: [
+                  {
+                    header: "Window management",
+                    question:
+                      "Do you authorize me to temporarily minimize and restore ordinary windows on m3 so I can proceed independently with the recording checks?",
+                    options: [
+                      { label: "Authorize", description: "Restore windows afterward." },
+                      { label: "Do not touch", description: "Leave windows alone." },
+                    ],
+                  },
+                ],
+              },
+              {
+                signal: new AbortController().signal,
+                toolUseID: "tool-ask-window-refusal",
+                requestId: "request-ask-window-refusal",
+              },
+            ),
+          );
+          assert.isNotNull(result);
+          assert.equal(result?.behavior, "deny");
+          if (result !== null && result.behavior === "deny") {
+            assert.include(result.message, "Full access");
+          }
+          // Held frames must remain held when AskUserQuestion is denied immediately,
+          // and no waiting runtime_request card should be raised.
+          assert.deepEqual(assistantTexts(), ["One."]);
+          assert.isEmpty(
+            harness.events.filter((event) => event.type === "runtime_request.updated"),
+          );
+
+          yield* Queue.shutdown(harness.sdkMessages);
+          yield* awaitUntil(() => harness.terminalEvents().length === 2, "second turn terminal");
+        }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, NodeServices.layer))),
+      ),
+  );
+
   it.effect("buffers wake output and requests a single continuation run", () =>
     Effect.scoped(
       Effect.gen(function* () {

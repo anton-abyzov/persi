@@ -66,6 +66,7 @@ import { ChildProcessSpawner } from "effect/process";
 import { resolveAttachmentPath } from "../../attachmentStore.ts";
 import * as ServerConfig from "../../config.ts";
 import { mcpToolPresentation } from "../../provider/McpToolPresentation.ts";
+import { fullAccessAskRefusal } from "../../mcp/fullAccessAskGuard.ts";
 import * as McpProviderSession from "../../mcp/McpProviderSession.ts";
 import {
   expandPiSkillReference,
@@ -1264,6 +1265,24 @@ export function makePiAdapterV2(
         }
         const state = threadState;
         const turn = state?.activeTurn ?? null;
+        const title = recordString(event, "title") ?? method;
+        const question =
+          method === "confirm" ? null : piQuestion(nativeRequestId, method, title, event);
+        if (question !== null && turn !== null) {
+          const refusal = fullAccessAskRefusal({
+            runtimeMode: turn.turnInput.runtimePolicy.runtimeMode,
+            interactionMode: turn.turnInput.runtimePolicy.interactionMode,
+            questions: [question],
+          });
+          if (refusal !== null) {
+            yield* connection.send({
+              type: "extension_ui_response",
+              id: nativeRequestId,
+              value: refusal.message,
+            });
+            return;
+          }
+        }
         const createdAt = yield* DateTime.now;
         const requestId = yield* idAllocator.allocate.runtimeRequest({
           driver: PI_PROVIDER,
@@ -1271,7 +1290,6 @@ export function makePiAdapterV2(
           nativeRequestId,
         });
         const nodeId = idAllocator.derive.approvalNode({ requestId });
-        const title = recordString(event, "title") ?? method;
         const threadId =
           turn?.turnInput.threadId ?? state?.providerThread.appThreadId ?? input.threadId;
         const providerThreadId = state?.providerThread.id ?? null;
@@ -1335,7 +1353,7 @@ export function makePiAdapterV2(
                 ...itemBase,
                 type: "user_input_request",
                 requestId,
-                questions: [piQuestion(nativeRequestId, method, title, event)],
+                questions: [question ?? piQuestion(nativeRequestId, method, title, event)],
               };
         pendingPrompts.set(String(requestId), {
           nativeRequestId,

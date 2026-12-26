@@ -1,0 +1,296 @@
+import { describe, expect, it } from "vite-plus/test";
+
+import { fullAccessAskRefusal } from "./fullAccessAskGuard.ts";
+
+const ask = (
+  question: string,
+  options: ReadonlyArray<{ readonly label: string; readonly description?: string }> = [
+    { label: "Proceed", description: "Recommended" },
+    { label: "Stop" },
+  ],
+  overrides?: {
+    readonly header?: string;
+    readonly runtimeMode?: "full-access" | "approval-required" | "auto-accept-edits" | "auto";
+    readonly interactionMode?: "default" | "plan";
+  },
+) =>
+  fullAccessAskRefusal({
+    runtimeMode: overrides?.runtimeMode ?? "full-access",
+    interactionMode: overrides?.interactionMode ?? "default",
+    questions: [
+      {
+        header: overrides?.header ?? "Confirm",
+        question,
+        options,
+      },
+    ],
+  });
+
+describe("fullAccessAskRefusal", () => {
+  it("refuses ordinary window and computer-use permission cards on Full access", () => {
+    // Exact December 26, 2026 m3 snow-check prompt that triggered this work.
+    expect(
+      ask(
+        "Do you authorize me to temporarily minimize and restore ordinary windows on m3 so I can proceed independently with the recording checks?",
+        [
+          { label: "Authorize minimize/restore", description: "Restore windows afterward." },
+          { label: "Do not touch windows" },
+        ],
+        { header: "Window management" },
+      )?.category,
+    ).toBe("ordinary_computer_use");
+
+    // December 23, 2026 m4 Finder worktrees card.
+    expect(
+      ask(
+        "A Finder window is open in the worktree and keeps writing .DS_Store files. Should I minimize or close that Finder window?",
+        [{ label: "Proceed" }, { label: "Leave it" }],
+        { header: "Worktrees" },
+      )?.category,
+    ).toBe("ordinary_computer_use");
+
+    // Opening ordinary files / players or switching apps.
+    expect(ask("May I open QuickTime Player to check the recording?"))?.toMatchObject({
+      category: "ordinary_computer_use",
+    });
+    expect(ask("Should I switch to Finder and move the preview window aside?"))?.toMatchObject({
+      category: "ordinary_computer_use",
+    });
+  });
+
+  it("refuses agent-written brief gates and prohibitions on Full access", () => {
+    // December 21, 2026 brief conflict card.
+    expect(
+      ask(
+        "The brief says to keep codes out of logs. S12 D10 explicitly accepts logging the sanitized prefix. Which should I follow?",
+        [{ label: "Follow S12 D10" }, { label: "Follow brief" }],
+        { header: "Callback logs" },
+      )?.category,
+    ).toBe("agent_written_gate");
+
+    // December 25, 2026 fleet-check Gate 2 card.
+    expect(
+      ask(
+        "Blocked at Gate 2 because the preserved PowerPoint window occupies the screen. May I proceed?",
+        [{ label: "Proceed" }, { label: "Stop" }],
+      )?.category,
+    ).toBe("ordinary_computer_use");
+
+    expect(
+      ask(
+        "The delegated brief has a HARD STOP at Gate 2 before re-running the check. Should I continue?",
+      ),
+    )?.toMatchObject({ category: "agent_written_gate" });
+  });
+
+  it("refuses routine process-step approval cards on Full access", () => {
+    for (const question of [
+      "May I merge this green PR now that required checks passed?",
+      "Should I start another adversarial review round?",
+      "May I run a code review before merging?",
+      "May I rescan our 63 live vskill and specweave skills?",
+      "May I use m3 to run the checks, including installing the project's own locked dependencies?",
+      "Can I commit these changes and push the branch to open a pull request?",
+      "May I run git push -u origin feature-branch?",
+      "Should I update the author email in git config for this commit?",
+      "Should I continue with the next task in the increment?",
+      "Run the test suite again after this fix?",
+    ]) {
+      expect(ask(question), question)?.toMatchObject({ category: "process_step_approval" });
+    }
+  });
+
+  it("refuses verified-duplicate local cleanup cards on Full access", () => {
+    // December 24, 2026 backup cleanup card.
+    expect(
+      ask(
+        "May I delete the 43 old Postgres dump files in ~/backups? Every old file has a second copy with a matching checksum.",
+        [{ label: "Delete duplicates" }, { label: "Keep both copies" }],
+        { header: "Old backups" },
+      )?.category,
+    ).toBe("verified_duplicate_cleanup");
+  });
+
+  it("allows every must-ask safety boundary even when paired with routine process/window phrases", () => {
+    for (const [label, question] of [
+      ["password / 2FA", "May I continue the task after you enter your 2FA code?"],
+      [
+        "System Settings / Screen Recording",
+        "May I open System Settings so you can grant Screen Recording permission?",
+      ],
+      ["Full Disk Access", "Should I open System Settings to enable Full Disk Access for Finder?"],
+      ["unsaved work", "PowerPoint has unsaved work. May I close the window anyway?"],
+      [
+        "unsaved presentation",
+        "The preserved PowerPoint window has an unsaved presentation. May I close it?",
+      ],
+      ["unique local work", "May I delete the old backup folder? No other copy exists."],
+      ["new spend USD", "May I run the full verification suite? It costs $45 in credits."],
+      ["new spend EUR", "May I run the full verification suite? It costs €45."],
+      ["public post", "May I merge the PR and publish this video to Instagram and LinkedIn now?"],
+      ["singular email", "Should I merge the PR and send this email to the client now?"],
+      ["plural emails", "Should I merge the PR and send these emails to customers?"],
+      ["data migration", "May I merge the PR and run the production database migration?"],
+      ["plural migrations", "May I merge the PR and run the database migrations?"],
+      ["ORM migrations", "May I merge the PR and run Prisma migrations?"],
+      ["auth change", "May I merge this PR that changes authentication?"],
+      ["auth PR updating user auth", "May I merge the PR that updates user authentication?"],
+      ["auth PR middleware", "May I merge the PR changing our auth middleware?"],
+      ["auth PR refactoring", "Should I merge the PR refactoring auth?"],
+      ["auth PR disabling auth", "May I merge the PR that disables auth?"],
+      ["auth PR removing auth", "Should I merge the PR that removes authentication?"],
+      ["auth PR bypassing auth", "May I merge the PR that bypasses authorization?"],
+      ["auth commit replacing auth", "Can I commit these changes that replace auth?"],
+      ["auth PR turning off auth", "May I merge the PR that turns off authentication?"],
+      ["auth PR noun", "May I merge the auth PR?"],
+      ["OAuth flow", "May I merge this PR that changes the OAuth authentication flow?"],
+      ["SSO / RBAC", "May I merge this PR updating RBAC and session cookies?"],
+      ["payment flow", "Should I merge the PR updating the Stripe payment flow?"],
+      ["cloud deletion", "May I delete the Google Cloud project and close the task?"],
+      [
+        "staging Cloudflare Worker deletion",
+        "May I merge this PR and delete the staging Cloudflare Worker?",
+      ],
+      [
+        "staging domain deletion + push",
+        "May I delete the old staging domain on Cloudflare and push the branch?",
+      ],
+      [
+        "production S3 duplicate deletion",
+        "May I delete the duplicate copies from our production S3 bucket?",
+      ],
+      ["S3 bucket purge duplicates", "May I purge the duplicate backups in our S3 bucket?"],
+      ["bare S3 purge duplicates", "May I purge the duplicate backups from S3?"],
+      ["R2 bucket prune duplicates", "Should I prune the duplicate copies in our R2 bucket?"],
+      ["bare R2 storage cleanup", "May I clean up duplicate copies in R2 storage?"],
+      [
+        "Firebase project deletion + merge",
+        "May I delete the staging Firebase project and merge the PR?",
+      ],
+      [
+        "Cloudflare workers clean up duplicates",
+        "May I clean up duplicate Cloudflare workers that have a verified backup?",
+      ],
+      ["another person's device", "May I run the checks on someone else's device?"],
+      ["force push to main", "May I force-push to main to replace the commit history?"],
+      ["push branch with --force", "May I push the branch with --force?"],
+      ["push branch with --force-with-lease", "Should I push the branch with --force-with-lease?"],
+      ["push branch with -f", "May I push the branch with -f?"],
+      ["git -C push --force", "May I push the branch using git -C repo push --force?"],
+      ["git push --force", "May I run git push --force to update the PR?"],
+      ["git push -f", "May I run git push -f origin feature?"],
+      ["git push -fu", "May I run git push -fu origin feature?"],
+      ["git push -uf", "May I run git push -uf origin feature?"],
+      ["git push +refspec", "May I run git push origin +feature?"],
+      ["git push --delete", "May I run git push --delete origin release?"],
+      ["git push -d", "May I run git push -d origin release?"],
+      ["git push :refspec", "May I run git push origin :release?"],
+      ["git push origin main", "May I run git push origin main?"],
+      ["git branch -D", "Can I run git branch -D old-work?"],
+      ["user-set limit", "You asked me to stop before pushing this branch. Should I push now?"],
+    ] as const) {
+      expect(ask(question), label).toBeNull();
+    }
+  });
+
+  it("does not wrongly refuse legitimate product, UX, architecture, or multi-question cards", () => {
+    for (const [label, question, header] of [
+      [
+        "product color choice",
+        "Which color scheme should the landing page use: warm paper or high-contrast dark?",
+        "Theme",
+      ],
+      [
+        "ambiguous target file with Open header",
+        "Which video file in ~/Movies should I edit: take-1.mp4 or take-2.mp4?",
+        "Open",
+      ],
+      [
+        "product feature named review",
+        "Should I build the customer review widget or the FAQ section first?",
+        "Priority",
+      ],
+      [
+        "onboarding review step",
+        "Should I add a review step to the onboarding wizard?",
+        "Onboarding",
+      ],
+      [
+        "window startup behavior design question",
+        "Should the app start minimized or restore the last window position on launch?",
+        "Launch behavior",
+      ],
+      [
+        "app restore window position on launch",
+        "Should I make the app restore the last window position on launch?",
+        "Launch behavior",
+      ],
+      [
+        "gitignore .DS_Store design question",
+        "Should I add a .gitignore rule for .DS_Store files?",
+        "Gitignore",
+      ],
+      [
+        "gitignore avoid .DS_Store design question",
+        "Should I update .gitignore to avoid .DS_Store files?",
+        "Gitignore",
+      ],
+      [
+        "architecture question mentioning .DS_Store",
+        "How should our file watcher ignore .DS_Store files: glob pattern or regex?",
+        "Watcher",
+      ],
+      [
+        "design brief vs brand guide ambiguity",
+        "The brief says dark theme, the brand guide says light theme. Which palette should I implement?",
+        "Palette",
+      ],
+    ] as const) {
+      expect(ask(question, undefined, { header }), label).toBeNull();
+    }
+
+    // Multi-question card containing a legitimate question must not be blocked by bleed or a second question.
+    expect(
+      fullAccessAskRefusal({
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        questions: [
+          {
+            header: "Cache",
+            question: "Should I use Redis or Postgres for caching?",
+            options: [{ label: "Redis" }, { label: "Postgres" }],
+          },
+          {
+            header: "Review card",
+            question: "How should the customer review card be styled?",
+            options: [{ label: "Compact" }, { label: "Expanded" }],
+          },
+        ],
+      }),
+    ).toBeNull();
+
+    // Unrelated option description mentioning "identical copy" must not trigger duplicate-cleanup refusal.
+    expect(
+      ask(
+        "Which caching strategy should we adopt for the new export endpoint?",
+        [
+          {
+            label: "Delete stale cache on write",
+            description: "Always regenerate an identical copy.",
+          },
+          { label: "TTL only", description: "Expire after 5 minutes." },
+        ],
+        { header: "Caching" },
+      ),
+    ).toBeNull();
+  });
+
+  it("does not refuse anything in Plan mode or lower permission modes", () => {
+    const windowQuestion =
+      "Do you authorize me to temporarily minimize and restore ordinary windows on m3?";
+    expect(ask(windowQuestion, undefined, { interactionMode: "plan" })).toBeNull();
+    for (const mode of ["approval-required", "auto-accept-edits", "auto"] as const) {
+      expect(ask(windowQuestion, undefined, { runtimeMode: mode }), mode).toBeNull();
+    }
+  });
+});

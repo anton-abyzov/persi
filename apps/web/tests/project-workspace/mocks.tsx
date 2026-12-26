@@ -544,10 +544,11 @@ const withRequests = new WeakMap();
 export const useThreadProjection = (ref) => {
   const result = fixtureThreadProjection(ref);
   const projection = result?.projection;
-  if (!projection || (projection.runtimeRequests && projection.thread)) return result;
+  if (!projection || (projection.runtimeRequests && projection.thread && projection.turnItems))
+    return result;
   // The header reads the thread's routing from its projection; older fixtures carry none.
   if (!withRequests.has(projection))
-    withRequests.set(projection, { runtimeRequests: [], thread: {}, ...projection });
+    withRequests.set(projection, { runtimeRequests: [], turnItems: [], thread: {}, ...projection });
   return { ...result, projection: withRequests.get(projection) };
 };
 export const useThreadPart = (ref, select) => select(useThreadProjection(ref));
@@ -1122,6 +1123,8 @@ export const Link = ({ children, to, params, search, className, ...rest }) => {
     <a
       href={search ? `${path}?${new URLSearchParams(search)}` : path}
       className={className}
+      aria-current={rest["aria-current"]}
+      onClick={rest.onClick}
       {...data}
     >
       {children}
@@ -1560,7 +1563,9 @@ export const useEnvironments = () => ({
     ? REACH_ENVIRONMENTS
     : overridesFixture
       ? OVERRIDES_ENVIRONMENTS
-      : new URLSearchParams(location.search).has("attention")
+      : resolutionFixture ||
+          new URLSearchParams(location.search).has("projectRows") ||
+          new URLSearchParams(location.search).has("attention")
         ? [{ environmentId: "host", label: "Fixture host", connection: { phase: "connected" } }]
         : [],
   presentationById: new Map(),
@@ -1581,7 +1586,10 @@ const CONNECTED_FIXTURE_MACHINES =
   reachFixture && reachConnection().phase !== "connected" ? ["host"] : Object.keys(machineLabels);
 export const useConnectedEnvironmentIds = () => CONNECTED_FIXTURE_MACHINES;
 export const usePrimaryEnvironment = () => ({ environmentId: "host" });
-export const useServerConfigs = () => new Map();
+export const useServerConfigs = () =>
+  resolutionFixture
+    ? new Map([["host", { environment: { capabilities: { threadSettlement: true } } }]])
+    : new Map();
 export const useServerConfigFacts = () => null;
 const EMPTY_FACTS_ATOM = Atom.make(null);
 export const environmentFacts = {

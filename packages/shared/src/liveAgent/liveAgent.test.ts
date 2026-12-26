@@ -2754,6 +2754,68 @@ describe("the owner's first real test", () => {
     ).toBe("confirm");
   });
 
+  it("allows closing non-destructive UI overlays when asked without waiving Cmd+W, Cmd+Q or AXCloseButton (2060)", () => {
+    const press = { verb: "pressElement", n: 1 } as const;
+    for (const [task, name] of [
+      ["close the popup", "Close"],
+      ["dismiss the banner", "Close"],
+      ["close the sidebar", "Close sidebar"],
+      ["hide the panel", "Close panel"],
+      ["close the dialog", "Close dialog"],
+    ] as const) {
+      expect(
+        assessCommand(press, { ...chrome, task, target: { role: "AXButton", name } }).verdict,
+        `${task} -> ${name}`,
+      ).toBe("allow");
+    }
+    // Window-closing shortcuts and traffic-light AXCloseButton still confirm on overlay requests.
+    expect(
+      assessCommand(
+        { verb: "press", keys: ["cmd", "w"] },
+        { ...chrome, task: "close the popup", focused: field("Search") },
+      ).verdict,
+    ).toBe("confirm");
+    expect(
+      assessCommand(
+        { verb: "press", keys: ["cmd", "q"] },
+        { ...chrome, task: "close the popup", focused: field("Search") },
+      ).verdict,
+    ).toBe("confirm");
+    expect(
+      assessCommand(press, {
+        ...chrome,
+        task: "close the popup",
+        target: { role: "AXCloseButton", name: "Close" },
+      }).verdict,
+    ).toBe("confirm");
+    // Menu items, tab close controls, and window/document/all close buttons stay gated even on overlay tasks.
+    for (const [role, name] of [
+      ["AXMenuItem", "Close Window"],
+      ["AXMenuItem", "Close Tab"],
+      ["AXMenuItem", "Close All"],
+      ["AXMenuItem", "Close Document"],
+      ["AXButton", "Close Window"],
+      ["AXButton", "Close Document"],
+      ["AXTabButton", "Close"],
+    ] as const) {
+      expect(
+        assessCommand(press, {
+          ...chrome,
+          task: "dismiss the banner",
+          target: { role, name },
+        }).verdict,
+        `${role}:${name}`,
+      ).toBe("confirm");
+    }
+    expect(
+      assessCommand(press, {
+        ...chrome,
+        task: "close all and hide the sidebar",
+        target: { role: "AXButton", name: "OK" },
+      }).verdict,
+    ).toBe("confirm");
+  });
+
   it("counts a high score on any control that is not plainly harmless", () => {
     const press = { verb: "pressElement", n: 1 } as const;
     for (const name of ["Archive", "Ta bort", "\u062d\u0630\u0641", "Save changes"]) {

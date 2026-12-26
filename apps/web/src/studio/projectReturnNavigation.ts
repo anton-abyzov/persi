@@ -1,4 +1,5 @@
 import { useLayoutEffect, useSyncExternalStore } from "react";
+import { useMediaQuery } from "../hooks/useMediaQuery";
 import { parseProjectWorkspaceSearch, type ProjectWorkspaceSearch } from "./projectPaneThreads";
 
 const STORAGE_KEY = "studio:project-return:v1";
@@ -53,9 +54,44 @@ export function projectReturnSearch(
       : {}),
   };
 }
-export function useProjectReturnSearch(projectKey: string, checkout?: string) {
+// Keep in step with the one-pane layout in shell.css.
+export function useSingleProjectPane() {
+  return useMediaQuery("(max-width: 760px)");
+}
+export function useProjectReturnSearch(
+  projectKey: string,
+  checkout?: string,
+): ProjectWorkspaceSearch {
   const raw = useSyncExternalStore(subscribe, snapshot, () => "{}");
-  return projectReturnSearch(projectKey, checkout, raw);
+  const singlePane = useSingleProjectPane();
+  const search = projectReturnSearch(projectKey, checkout, raw);
+  // Only a split layout has room for a remembered worker beside the coordinator.
+  if (singlePane && search.thread) return search.checkout ? { checkout: search.checkout } : {};
+  return search;
+}
+
+// A link to the current project may leave the URL unchanged. A different project's
+// retained page has no listeners until its Activity becomes visible again. Keep only
+// the latest click in this window until that project can handle it.
+const SHOW_CHAT = "studio:show-project-chat";
+let pendingChat: string | null = null;
+
+export function requestProjectChat(projectKey: string) {
+  pendingChat = projectKey;
+  window.dispatchEvent(new Event(SHOW_CHAT));
+}
+
+export function useProjectChatRequest(projectKey: string, reveal: () => void) {
+  useLayoutEffect(() => {
+    const consume = () => {
+      if (pendingChat !== projectKey) return;
+      pendingChat = null;
+      reveal();
+    };
+    window.addEventListener(SHOW_CHAT, consume);
+    consume();
+    return () => window.removeEventListener(SHOW_CHAT, consume);
+  }, [projectKey, reveal]);
 }
 /** Called by the active route, never by shell/activity subscriptions or hidden pages. */
 export function rememberProjectDestination(

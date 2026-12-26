@@ -71,6 +71,19 @@
 .sws-columns[data-expanded="true"] > .sws-coordinator {
   display: none;
 }
+.sws-pane-head .sws-icon-button.sws-show-chat {
+  width: auto;
+  padding: 0 8px;
+  gap: 4px;
+  color: var(--primary);
+  font-size: var(--text-compact);
+  font-weight: 500;
+}
+@container (max-width: 470px) {
+  .sws-pane-head .sws-show-chat svg {
+    display: none;
+  }
+}
 
 .sws-pane-group-heading {
   height: 32px;
