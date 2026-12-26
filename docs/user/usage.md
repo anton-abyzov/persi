@@ -271,8 +271,8 @@ routing chip says when Jev decided ("the decision model judged it (88%)"). The c
 ask Jev any multiple-choice question with `studio_decide`, for example which thread should own a
 follow-up.
 
-A provider that reports no usage (Copilot and the other agents set up under
-[ACP providers](providers-acp.md)) counts as having room while it is signed in and ready, until a
+A provider that reports no usage, such as most agents set up under
+[ACP providers](providers-acp.md), counts as having room while it is signed in and ready, until a
 turn on it stops on a limit; Persi then leaves it alone until that limit resets, or for five
 hours when the stop named no reset time.
 

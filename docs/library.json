@@ -107,7 +107,8 @@
       "benefit": "Checks for the tools agents rely on, then installs missing ones or shows you the command to run.",
       "area": "get-started",
       "where": "Set up Persi (welcome wizard) > Connect your agents; Settings > Machines > a machine's details > Check readiness > Machine basics",
-      "platforms": ["mac", "windows", "linux", "web"]
+      "platforms": ["mac", "windows", "linux", "web"],
+      "guide": "add-a-machine#give-it-a-project-and-check-it"
     },
     {
       "id": "wizard-access-step",
@@ -271,7 +272,7 @@
       "where": "Settings > Providers > Add provider > ACP Registry > GitHub Copilot > Add",
       "platforms": ["mac", "windows", "linux", "web"],
       "lead": true,
-      "guide": "providers-acp"
+      "guide": "providers-copilot-grok-gemini#github-copilot"
     },
     {
       "id": "connect-gemini-cli",
@@ -280,7 +281,7 @@
       "area": "agents-and-accounts",
       "where": "Settings > Providers > Add provider > ACP Registry > Gemini CLI > Add",
       "platforms": ["mac", "windows", "linux", "web"],
-      "guide": "providers-acp"
+      "guide": "providers-copilot-grok-gemini#gemini-cli"
     },
     {
       "id": "connect-antigravity",
@@ -297,7 +298,8 @@
       "benefit": "Runs xAI's Grok agent through its own command line tool, or as a registry agent when the tool is missing.",
       "area": "agents-and-accounts",
       "where": "Settings > Providers > Add provider > Grok Build",
-      "platforms": ["mac", "windows", "linux", "web"]
+      "platforms": ["mac", "windows", "linux", "web"],
+      "guide": "providers-copilot-grok-gemini#grok-build"
     },
     {
       "id": "connect-cursor",
@@ -333,7 +335,8 @@
       "area": "agents-and-accounts",
       "where": "Settings > Providers > Add provider > Muse Code",
       "platforms": ["mac", "windows", "linux", "web"],
-      "status": "beta"
+      "status": "beta",
+      "guide": "providers-muse"
     },
     {
       "id": "acp-agents",
@@ -351,7 +354,8 @@
       "area": "agents-and-accounts",
       "where": "Settings > Models > Tracks > Add open model; model picker > Add open model; Settings > Providers > Add provider > API keys and local models",
       "platforms": ["mac", "windows", "linux", "web"],
-      "lead": true
+      "lead": true,
+      "guide": "open-models"
     },
     {
       "id": "local-models",
@@ -361,7 +365,7 @@
       "where": "Settings > Models > Tracks > Add open model > Ollama or LM Studio",
       "platforms": ["mac", "windows", "linux", "web"],
       "lead": true,
-      "guide": "providers-opencode"
+      "guide": "open-models#add-a-model-on-your-computer"
     },
     {
       "id": "opencode-local-model-server",
@@ -887,7 +891,8 @@
       "benefit": "If a thread's worktree was deleted, make its folder again from the branch, or go on in the project folder.",
       "area": "projects-and-threads",
       "where": "Message in the thread > Recreate folder from (branch), or Use the project folder",
-      "platforms": ["mac", "windows", "linux", "web"]
+      "platforms": ["mac", "windows", "linux", "web"],
+      "guide": "troubleshooting#thread-folder-is-missing"
     },
     {
       "id": "continue-after-restart",
@@ -2079,7 +2084,7 @@
       "area": "code-and-pull-requests",
       "where": "Settings > Projects > Source Control > Keep checkouts up to date",
       "platforms": ["mac", "windows", "linux", "web"],
-      "guide": "moving-a-project"
+      "guide": "moving-a-project#keep-checkouts-up-to-date"
     },
     {
       "id": "refresh-upstreams",
@@ -2154,7 +2159,7 @@
       "where": "Sidebar > Persi; on or off in Settings > Persi > Persi > Assistant > Personal assistant",
       "platforms": ["mac", "windows", "linux", "web", "ios", "android"],
       "lead": true,
-      "guide": "using-the-app"
+      "guide": "assistant"
     },
     {
       "id": "persi-on-every-machine",
@@ -2164,7 +2169,8 @@
       "where": "Settings > Persi > Persi > Assistant > Use my Persi on (this machine's name); Terminal: persi persi on",
       "platforms": ["mac", "windows", "linux", "web"],
       "lead": true,
-      "status": "off"
+      "status": "off",
+      "guide": "add-a-machine#use-one-persi-on-every-machine"
     },
     {
       "id": "proactive-briefing",
@@ -2173,7 +2179,8 @@
       "area": "personal-assistant-and-voice",
       "where": "Settings > Persi > Google account > Proactive briefing, once Persi may read Gmail or Calendar; it then runs from Settings > Projects > Routines",
       "platforms": ["mac", "windows", "linux", "web"],
-      "lead": true
+      "lead": true,
+      "guide": "assistant#a-briefing-every-morning"
     },
     {
       "id": "assistant-services",
@@ -2181,7 +2188,8 @@
       "benefit": "Switch on what Persi may read or use: email, email drafts, calendar, Drive, Notion and Todoist.",
       "area": "personal-assistant-and-voice",
       "where": "Persi > Project settings (gear) > Services; Google sign-in is in Settings > Persi > Google account",
-      "platforms": ["mac", "windows", "linux", "web"]
+      "platforms": ["mac", "windows", "linux", "web"],
+      "guide": "assistant#choose-what-it-can-reach"
     },
     {
       "id": "assistant-reach",
@@ -2189,7 +2197,8 @@
       "benefit": "Let Persi send work to the coordinators of all projects that allow it, or only to projects in folders you approved.",
       "area": "personal-assistant-and-voice",
       "where": "Persi > Project settings (gear) > Environment > Use all my projects… or Use only approved folders",
-      "platforms": ["mac", "windows", "linux", "web"]
+      "platforms": ["mac", "windows", "linux", "web"],
+      "guide": "assistant#choose-what-it-can-reach"
     },
     {
       "id": "narrow-conversations",
@@ -2197,7 +2206,8 @@
       "benefit": "On Claude, Persi's own chats get no shell and write only in Persi's folder; the workers it starts get no mail, calendar, Drive or connection tools.",
       "area": "personal-assistant-and-voice",
       "where": "Persi > Project settings (gear) > Environment > Narrow conversations",
-      "platforms": ["mac", "windows", "linux", "web"]
+      "platforms": ["mac", "windows", "linux", "web"],
+      "guide": "assistant#choose-what-it-can-reach"
     },
     {
       "id": "quick-ask",
@@ -2216,7 +2226,8 @@
       "area": "personal-assistant-and-voice",
       "where": "Settings > Persi > Messaging > Telegram",
       "platforms": ["mac", "windows", "linux", "web"],
-      "lead": true
+      "lead": true,
+      "guide": "telegram"
     },
     {
       "id": "writing-style",
@@ -2225,7 +2236,8 @@
       "area": "personal-assistant-and-voice",
       "where": "Settings > Persi > Writing style > Reference my writing style, then Learn now",
       "platforms": ["mac", "windows", "linux", "web"],
-      "status": "off"
+      "status": "off",
+      "guide": "writing-style"
     },
     {
       "id": "email-drafts-approval",
@@ -2233,7 +2245,8 @@
       "benefit": "Agents write replies and new emails, and nothing goes out until you choose Send on a card.",
       "area": "personal-assistant-and-voice",
       "where": "Send or Don't send on a card in the thread; allow Gmail drafts per project in Settings > Persi > Google account",
-      "platforms": ["mac", "windows", "linux", "web"]
+      "platforms": ["mac", "windows", "linux", "web"],
+      "guide": "assistant#what-it-asks-before-it-sends"
     },
     {
       "id": "dictation",
@@ -2260,7 +2273,8 @@
       "area": "personal-assistant-and-voice",
       "where": "Project message box > Voice menu > Call the coordinator; switch in Settings > Persi > Persi > Voice > Voice calls with the coordinator",
       "platforms": ["mac", "linux"],
-      "lead": true
+      "lead": true,
+      "guide": "calls"
     },
     {
       "id": "reply-voice",
@@ -2268,7 +2282,8 @@
       "benefit": "Use a free voice on your computer or your own ElevenLabs voice for spoken replies.",
       "area": "personal-assistant-and-voice",
       "where": "Project message box > Voice menu > Voice settings > Voice service. On the phone, open Settings and find Voice > ElevenLabs voice for replies > Reply voice.",
-      "platforms": ["mac", "linux", "ios", "android"]
+      "platforms": ["mac", "linux", "ios", "android"],
+      "guide": "calls#choose-the-voice-that-answers"
     },
     {
       "id": "voice-vocabulary",
@@ -2276,7 +2291,8 @@
       "benefit": "Teach speech recognition your names and terms, with fixes such as 'pasta => Postiz'.",
       "area": "personal-assistant-and-voice",
       "where": "Project message box > Voice menu > Voice settings > Advanced > Your vocabulary",
-      "platforms": ["mac", "linux"]
+      "platforms": ["mac", "linux"],
+      "guide": "calls#help-it-hear-you"
     },
     {
       "id": "persi-jarvis",
@@ -3047,7 +3063,8 @@
       "area": "integrations-skills-and-mods",
       "where": "Settings > Integrations > MCP servers > Add a server",
       "platforms": ["mac", "windows", "linux", "web"],
-      "lead": true
+      "lead": true,
+      "guide": "mcp-servers#add-a-server"
     },
     {
       "id": "mcp-popular-servers",
@@ -3055,7 +3072,8 @@
       "benefit": "Pick a well-known tool such as GitHub, Linear, Notion or Sentry from a list with its settings filled in, then review and add it.",
       "area": "integrations-skills-and-mods",
       "where": "Settings > Integrations > MCP servers > Add a server > Popular servers (Show all for the rest)",
-      "platforms": ["mac", "windows", "linux", "web"]
+      "platforms": ["mac", "windows", "linux", "web"],
+      "guide": "mcp-servers#add-a-server"
     },
     {
       "id": "mcp-overview",
@@ -3063,7 +3081,8 @@
       "benefit": "Lists the tool servers your AI tools use on one machine, and lets you turn off or remove the ones in your own settings files.",
       "area": "integrations-skills-and-mods",
       "where": "Settings > Integrations > MCP servers > Your servers on (machine) > Turn off, Turn on or Remove; or Compare by AI tool",
-      "platforms": ["mac", "windows", "linux", "web"]
+      "platforms": ["mac", "windows", "linux", "web"],
+      "guide": "mcp-servers#turn-off-or-remove-a-server"
     },
     {
       "id": "own-mcp-servers-in-threads",
@@ -3072,7 +3091,7 @@
       "area": "integrations-skills-and-mods",
       "where": "Works by itself in new threads; for Antigravity: Settings > Providers > Antigravity > Load my Antigravity MCP servers",
       "platforms": ["mac", "windows", "linux", "web"],
-      "guide": "providers-antigravity"
+      "guide": "mcp-servers#which-threads-get-it"
     },
     {
       "id": "claude-ai-connectors",
@@ -3080,7 +3099,8 @@
       "benefit": "Shows the connectors Claude Code gets from your claude.ai account on a machine, and which ones still need a sign-in. You add or remove them on claude.ai.",
       "area": "integrations-skills-and-mods",
       "where": "Settings > Integrations > MCP servers > From your claude.ai account (machine) > Check connectors",
-      "platforms": ["mac", "windows", "linux", "web"]
+      "platforms": ["mac", "windows", "linux", "web"],
+      "guide": "mcp-servers#connectors-from-claudeai"
     },
     {
       "id": "mcp-sign-in",
@@ -3088,7 +3108,8 @@
       "benefit": "Signs Claude Code or Codex in to a web-address tool server from Persi, even on another of your machines.",
       "area": "integrations-skills-and-mods",
       "where": "Settings > Integrations > MCP servers > Check sign-in > Sign in",
-      "platforms": ["mac", "windows", "linux", "web"]
+      "platforms": ["mac", "windows", "linux", "web"],
+      "guide": "mcp-servers#sign-in"
     },
     {
       "id": "project-connections",
@@ -3096,7 +3117,8 @@
       "benefit": "Runs a tool server for one project only, and lets you choose which of its tools agents there may use.",
       "area": "integrations-skills-and-mods",
       "where": "Project settings > Environment > Persi-managed connections > New connection > Save connection > Check and discover tools",
-      "platforms": ["mac", "windows", "linux", "web"]
+      "platforms": ["mac", "windows", "linux", "web"],
+      "guide": "mcp-servers#only-for-one-project"
     },
     {
       "id": "built-in-agent-tools",
@@ -3104,16 +3126,18 @@
       "benefit": "Shows whether Chrome, computer use, the in-app browser and simulators are ready for agents on a machine, with a link to set up each.",
       "area": "integrations-skills-and-mods",
       "where": "Settings > Integrations > MCP servers > Built into Persi",
-      "platforms": ["mac", "windows", "linux", "web"]
+      "platforms": ["mac", "windows", "linux", "web"],
+      "guide": "mcp-servers#add-a-server"
     },
     {
       "id": "slack",
       "name": "Slack",
       "benefit": "Lets agents search and read the Slack channels you can see, and post a message as you only after you press Send.",
       "area": "integrations-skills-and-mods",
-      "where": "Settings > Integrations > Slack > Set up Slack > Connect Slack; then Projects on this machine > Search and read, Send with approval",
+      "where": "Settings > Integrations > Slack > Connect Slack; then Projects on this machine > Search and read, Send with approval",
       "platforms": ["mac", "windows", "linux", "web"],
-      "lead": true
+      "lead": true,
+      "guide": "slack"
     },
     {
       "id": "google-account",
@@ -3122,7 +3146,8 @@
       "area": "integrations-skills-and-mods",
       "where": "Settings > Persi > Google account > Connect Google",
       "platforms": ["mac", "windows", "linux", "web"],
-      "lead": true
+      "lead": true,
+      "guide": "assistant#connect-google"
     },
     {
       "id": "google-multiple-accounts",
@@ -3130,7 +3155,8 @@
       "benefit": "Connect work and personal Google accounts, choose which projects may use each one, and set a default account per project.",
       "area": "integrations-skills-and-mods",
       "where": "Settings > Persi > Google account > Add another Google account; then an account's Projects on this machine > Make default",
-      "platforms": ["mac", "windows", "linux", "web"]
+      "platforms": ["mac", "windows", "linux", "web"],
+      "guide": "assistant#connect-google"
     },
     {
       "id": "personal-data-other-machines",
@@ -3157,7 +3183,8 @@
       "area": "integrations-skills-and-mods",
       "where": "Settings > Skills > a skill > Discovered by",
       "platforms": ["mac", "windows", "linux", "web"],
-      "lead": true
+      "lead": true,
+      "guide": "skills#see-which-agent-has-which-skill"
     },
     {
       "id": "compare-skill-copies",
@@ -3165,7 +3192,8 @@
       "benefit": "See line by line how two copies of a skill differ on a machine, then replace the ones you pick with the version you keep.",
       "area": "integrations-skills-and-mods",
       "where": "Settings > Skills > a skill > Compare",
-      "platforms": ["mac", "windows", "linux", "web"]
+      "platforms": ["mac", "windows", "linux", "web"],
+      "guide": "skills#fix-copies-that-differ"
     },
     {
       "id": "create-skill",
@@ -3174,7 +3202,8 @@
       "area": "integrations-skills-and-mods",
       "where": "Settings > Skills > New skill; or message box > Skills button > New skill",
       "platforms": ["mac", "windows", "linux", "web"],
-      "lead": true
+      "lead": true,
+      "guide": "skills#write-a-skill"
     },
     {
       "id": "install-skills",
@@ -3182,7 +3211,8 @@
       "benefit": "Finds a skill in the GitHub skill repos you connect and installs it for you or for one project.",
       "area": "integrations-skills-and-mods",
       "where": "Settings > Skills > Skill repos > Connect; then Search skills and notes > Install",
-      "platforms": ["mac", "windows", "linux", "web"]
+      "platforms": ["mac", "windows", "linux", "web"],
+      "guide": "skills#install-a-skill"
     },
     {
       "id": "search-obsidian-notes",
@@ -3190,7 +3220,8 @@
       "benefit": "Finds notes in the Obsidian vault on a machine and opens one in Obsidian there.",
       "area": "integrations-skills-and-mods",
       "where": "Settings > Skills > Search skills and notes > Notes > Open in Obsidian",
-      "platforms": ["mac", "windows", "linux", "web"]
+      "platforms": ["mac", "windows", "linux", "web"],
+      "guide": "skills#install-a-skill"
     },
     {
       "id": "skill-updates",
@@ -3198,7 +3229,8 @@
       "benefit": "Shows the installed and latest version of each skill that has a recorded source, and updates one or all of them.",
       "area": "integrations-skills-and-mods",
       "where": "Settings > Skills > Versions and updates > Update or Update all",
-      "platforms": ["mac", "windows", "linux", "web"]
+      "platforms": ["mac", "windows", "linux", "web"],
+      "guide": "skills#install-a-skill"
     },
     {
       "id": "adopt-skill",
@@ -3206,7 +3238,8 @@
       "benefit": "Links a hand-installed skill to the repo it matches so it can be updated, or opens a pull request to add it to your repo.",
       "area": "integrations-skills-and-mods",
       "where": "Settings > Skills > Not tracked by vskill > Adopt, or Add to <repo> (shown when such a skill is found)",
-      "platforms": ["mac", "windows", "linux", "web"]
+      "platforms": ["mac", "windows", "linux", "web"],
+      "guide": "skills#install-a-skill"
     },
     {
       "id": "skills-across-machines",
@@ -3215,7 +3248,8 @@
       "area": "integrations-skills-and-mods",
       "where": "Settings > Skills > Across machines; Versions and updates > Also add on…; or a skill > Push to machines…",
       "platforms": ["mac", "windows", "linux", "web"],
-      "lead": true
+      "lead": true,
+      "guide": "skills#use-the-same-skills-on-every-computer"
     },
     {
       "id": "skill-evals",
@@ -3224,7 +3258,8 @@
       "area": "integrations-skills-and-mods",
       "where": "Settings > Skills > a skill > Evals",
       "platforms": ["mac", "windows", "linux", "web"],
-      "lead": true
+      "lead": true,
+      "guide": "skills#test-if-a-skill-helps"
     },
     {
       "id": "skills-in-composer",
@@ -3242,7 +3277,8 @@
       "area": "integrations-skills-and-mods",
       "where": "Settings > Mods",
       "platforms": ["mac", "windows", "linux", "web"],
-      "lead": true
+      "lead": true,
+      "guide": "mods"
     },
     {
       "id": "starter-mods",
@@ -3250,7 +3286,8 @@
       "benefit": "Seven ready-made mods, off until you approve them: Quota gauge, Needs me, PR radar, Headroom, Morning brief, Focus timer and New Year mode.",
       "area": "integrations-skills-and-mods",
       "where": "Settings > Mods > Persi starters > Review; then Open, or search its name in the command palette",
-      "platforms": ["mac", "windows", "linux", "web"]
+      "platforms": ["mac", "windows", "linux", "web"],
+      "guide": "mods#turn-on-a-mod-that-comes-with-persi"
     },
     {
       "id": "build-a-mod",
@@ -3258,7 +3295,8 @@
       "benefit": "Lets you or your agent write a mod and check it before turning it on.",
       "area": "integrations-skills-and-mods",
       "where": "Settings > Mods > Local mods > Build a mod yourself or ask an agent; Terminal: persi mods validate <folder>",
-      "platforms": ["mac", "windows", "linux", "web"]
+      "platforms": ["mac", "windows", "linux", "web"],
+      "guide": "mods#ask-an-agent-to-make-one"
     },
     {
       "id": "new-year-mode",
@@ -3267,7 +3305,8 @@
       "area": "integrations-skills-and-mods",
       "where": "Sidebar > New Year mode > Turn on; or Settings > Mods > Persi starters > New Year mode",
       "platforms": ["mac", "windows", "linux", "web"],
-      "status": "off"
+      "status": "off",
+      "guide": "mods#turn-on-a-mod-that-comes-with-persi"
     },
     {
       "id": "iphone-app",
@@ -3333,7 +3372,8 @@
       "area": "phone-and-watch",
       "where": "Phone: open Persi, a project or a thread",
       "platforms": ["ios", "android"],
-      "lead": true
+      "lead": true,
+      "guide": "phone#read-and-send-messages"
     },
     {
       "id": "phone-approvals",
@@ -3359,8 +3399,9 @@
       "name": "New thread on Android",
       "benefit": "Start a thread in a project with the model and access you pick.",
       "area": "phone-and-watch",
-      "where": "Android app drawer > open a project's arrow > New thread",
-      "platforms": ["android"]
+      "where": "Android app home screen > New thread; or the drawer > open a project's arrow > New thread",
+      "platforms": ["android"],
+      "guide": "phone#read-and-send-messages"
     },
     {
       "id": "phone-coordinator-machine",
@@ -3408,16 +3449,18 @@
       "area": "phone-and-watch",
       "where": "Phone app drawer > the mic on Persi's row (Talk to Persi); or Talk live with Persi beside the message box",
       "platforms": ["ios", "android"],
-      "lead": true
+      "lead": true,
+      "guide": "phone#talk-to-persi"
     },
     {
       "id": "phone-live-talk",
       "name": "Talk live with Persi",
       "benefit": "Hold a spoken conversation and interrupt Persi mid-answer, using your own OpenAI key saved on your computer.",
       "area": "phone-and-watch",
-      "where": "On the computer: Settings > Persi > Persi > Voice > Live voice with OpenAI, to save the key; then on the phone: Talk live with Persi in the Persi chat. To switch engine: phone Settings > Voice > Engine",
+      "where": "On the computer: Settings > Persi > Persi > Voice > Live voice with OpenAI, to save the key. Then on the phone: the wave button (Talk live with Persi) in any chat. To switch engine: phone Settings > Voice > Engine",
       "platforms": ["ios", "android"],
-      "lead": true
+      "lead": true,
+      "guide": "phone#talk-live-with-gpt-live"
     },
     {
       "id": "live-voice-key",
@@ -3425,7 +3468,8 @@
       "benefit": "Save your own OpenAI key on the computer that runs Persi to talk live with Persi from your phone or Apple Watch. OpenAI bills it separately.",
       "area": "phone-and-watch",
       "where": "Settings > Persi > Persi > Voice > Live voice with OpenAI > Add key",
-      "platforms": ["mac", "windows", "linux"]
+      "platforms": ["mac", "windows", "linux"],
+      "guide": "phone#talk-live-with-gpt-live"
     },
     {
       "id": "phone-voice-choice",
@@ -3433,7 +3477,8 @@
       "benefit": "Choose Persi's live voice, use your ElevenLabs key for replies or transcription, and see this month's GPT-Live spend.",
       "area": "phone-and-watch",
       "where": "Open Settings on the phone and find Voice.",
-      "platforms": ["ios", "android"]
+      "platforms": ["ios", "android"],
+      "guide": "phone#choose-the-voice-engine"
     },
     {
       "id": "phone-recorded-memo",
@@ -3441,7 +3486,8 @@
       "benefit": "Record a voice or video memo of up to 6 minutes and turn it into a request for your agents.",
       "area": "phone-and-watch",
       "where": "Phone chat > + (Attach) > Voice or Video Memo; Apple Watch (voice only): gear > Record a memo > Send to iPhone",
-      "platforms": ["ios", "android", "watch"]
+      "platforms": ["ios", "android", "watch"],
+      "guide": "phone#read-and-send-messages"
     },
     {
       "id": "talk-while-locked",
@@ -3451,7 +3497,8 @@
       "where": "On the desktop, open Settings > Persi > Persi > Voice > Talk while your iPhone is locked. Then open Settings in the iPhone app and turn on Talk while locked under Voice.",
       "platforms": ["mac", "ios", "watch"],
       "lead": true,
-      "status": "off"
+      "status": "off",
+      "guide": "phone#talk-while-the-iphone-is-locked"
     },
     {
       "id": "siri-shortcuts",
@@ -3460,7 +3507,8 @@
       "area": "phone-and-watch",
       "where": "Siri, Spotlight or the Shortcuts app on iPhone",
       "platforms": ["ios"],
-      "lead": true
+      "lead": true,
+      "guide": "phone#use-siri-or-the-app-icon"
     },
     {
       "id": "android-app-shortcuts",
@@ -3468,7 +3516,8 @@
       "benefit": "Jump straight to Talk to Persi, Ask a question or What needs me.",
       "area": "phone-and-watch",
       "where": "Android home screen: press and hold the Persi icon",
-      "platforms": ["android"]
+      "platforms": ["android"],
+      "guide": "phone#use-siri-or-the-app-icon"
     },
     {
       "id": "voice-live-activity",
@@ -3476,7 +3525,8 @@
       "benefit": "See that Persi is listening or answering while the phone is locked or in another app.",
       "area": "phone-and-watch",
       "where": "iPhone Lock Screen and Dynamic Island during a Talk turn",
-      "platforms": ["ios"]
+      "platforms": ["ios"],
+      "guide": "phone#talk-to-persi"
     },
     {
       "id": "android-talk-screen-off",
@@ -3484,7 +3534,8 @@
       "benefit": "A Talk turn carries on with the screen off, with its state and a Stop button in the notification.",
       "area": "phone-and-watch",
       "where": "Android notification during a Talk turn",
-      "platforms": ["android"]
+      "platforms": ["android"],
+      "guide": "phone#talk-to-persi"
     },
     {
       "id": "phone-increment",
@@ -3509,7 +3560,8 @@
       "benefit": "On an unfolded or turned phone, or an Android tablet, keep the project list or coordinator next to the thread.",
       "area": "phone-and-watch",
       "where": "Automatic from 760 points wide. In the phone app, open Settings and find Coordinator beside threads under Appearance.",
-      "platforms": ["ios", "android"]
+      "platforms": ["ios", "android"],
+      "guide": "phone#more-in-the-app"
     },
     {
       "id": "phone-sample-data",
@@ -3517,7 +3569,8 @@
       "benefit": "Try the phone app with made-up computers and projects before connecting anything.",
       "area": "phone-and-watch",
       "where": "Phone welcome screen > Explore with sample data",
-      "platforms": ["ios", "android"]
+      "platforms": ["ios", "android"],
+      "guide": "phone#get-the-app-and-link-it"
     },
     {
       "id": "phone-browser",
@@ -3534,7 +3587,8 @@
       "benefit": "Remove your Persi account and unlink your computers.",
       "area": "phone-and-watch",
       "where": "Phone Settings > Account > Delete account",
-      "platforms": ["ios", "android"]
+      "platforms": ["ios", "android"],
+      "guide": "phone#more-in-the-app"
     },
     {
       "id": "watch-app",
@@ -3543,7 +3597,8 @@
       "area": "phone-and-watch",
       "where": "Persi app on Apple Watch",
       "platforms": ["watch"],
-      "lead": true
+      "lead": true,
+      "guide": "apple-watch"
     },
     {
       "id": "watch-talk",
@@ -3551,7 +3606,8 @@
       "benefit": "Speak, check the words it heard, and hear the reply.",
       "area": "phone-and-watch",
       "where": "Watch home > Talk to Persi",
-      "platforms": ["watch"]
+      "platforms": ["watch"],
+      "guide": "apple-watch#ask-persi-something"
     },
     {
       "id": "watch-live",
@@ -3560,7 +3616,8 @@
       "area": "phone-and-watch",
       "where": "Apple Watch: Persi home > Live with Persi",
       "platforms": ["watch"],
-      "lead": true
+      "lead": true,
+      "guide": "apple-watch#hold-a-live-conversation"
     },
     {
       "id": "watch-approvals",
@@ -3569,7 +3626,8 @@
       "area": "phone-and-watch",
       "where": "Watch: open a thread under Needs you",
       "platforms": ["watch"],
-      "lead": true
+      "lead": true,
+      "guide": "apple-watch#approve-and-answer"
     },
     {
       "id": "watch-quick-questions",
@@ -3577,7 +3635,8 @@
       "benefit": "Ask \"What needs me?\", \"What's running?\" or \"What finished today?\" with one tap.",
       "area": "phone-and-watch",
       "where": "Watch home, under the two talk buttons",
-      "platforms": ["watch"]
+      "platforms": ["watch"],
+      "guide": "apple-watch#ask-persi-something"
     },
     {
       "id": "watch-complication",
@@ -3585,7 +3644,8 @@
       "benefit": "Start talking to Persi straight from the watch face.",
       "area": "phone-and-watch",
       "where": "Apple Watch face > Edit > Complications > Persi > Talk",
-      "platforms": ["watch"]
+      "platforms": ["watch"],
+      "guide": "apple-watch#ask-persi-something"
     },
     {
       "id": "watch-sound-check",
@@ -3593,7 +3653,8 @@
       "benefit": "Pick Persi's voice and speaking speed, and play a 30-second test of the sound link from your iPhone.",
       "area": "phone-and-watch",
       "where": "Persi on Apple Watch > gear > Persi's voice, Speed or Sound check",
-      "platforms": ["watch"]
+      "platforms": ["watch"],
+      "guide": "apple-watch#change-how-it-talks"
     },
     {
       "id": "machines-page",
@@ -3623,7 +3684,7 @@
       "where": "Settings > Machines > Let another of your machines run work here > Allow <machine>",
       "platforms": ["mac", "windows", "linux", "web"],
       "lead": true,
-      "guide": "add-a-machine"
+      "guide": "add-a-machine#allow-one-of-your-machines"
     },
     {
       "id": "join-line",
@@ -3632,7 +3693,7 @@
       "area": "your-machines-and-remote-access",
       "where": "Settings > Machines > Other machines > Another account, or no Connect > Show > Add a machine, or Join one of your machines > Make a join line; Terminal: persi fleet invite --coordinator <main machine ID>, then persi fleet add",
       "platforms": ["mac", "windows", "linux", "web"],
-      "guide": "add-a-machine"
+      "guide": "add-a-machine#another-account-or-no-connect"
     },
     {
       "id": "add-device-with-code",
@@ -3662,7 +3723,7 @@
       "where": "Settings > Machines > Who can run work here",
       "platforms": ["mac", "windows", "linux", "web"],
       "lead": true,
-      "guide": "add-a-machine"
+      "guide": "add-a-machine#who-can-run-work-here"
     },
     {
       "id": "auto-connect-machines",
@@ -3671,7 +3732,7 @@
       "area": "your-machines-and-remote-access",
       "where": "Settings > Machines > Other machines > Connect automatically",
       "platforms": ["mac", "windows", "linux", "web"],
-      "guide": "add-a-machine"
+      "guide": "add-a-machine#see-it-in-this-app-and-give-it-a-name"
     },
     {
       "id": "machine-name-color-icon",
@@ -3680,7 +3741,7 @@
       "area": "your-machines-and-remote-access",
       "where": "Settings > Machines > Rename (this machine), or Other machines > a machine's card > ⋯ > Rename… > Customize chip letters, color and icon; or click a machine's colored tile",
       "platforms": ["mac", "windows", "linux", "web"],
-      "guide": "add-a-machine"
+      "guide": "add-a-machine#see-it-in-this-app-and-give-it-a-name"
     },
     {
       "id": "machine-remote-control",
@@ -3697,7 +3758,8 @@
       "benefit": "Open a shell on a linked computer inside Persi, without setting up SSH.",
       "area": "your-machines-and-remote-access",
       "where": "Settings > Machines > Other machines > a machine's card > ⋯ > Connection details > Terminal on <machine>",
-      "platforms": ["mac", "windows", "linux", "web"]
+      "platforms": ["mac", "windows", "linux", "web"],
+      "guide": "add-a-machine#open-its-terminal"
     },
     {
       "id": "machine-readiness",
@@ -3706,7 +3768,7 @@
       "area": "your-machines-and-remote-access",
       "where": "Settings > Machines > Other machines > a machine's card > ⋯ > Connection details > Check readiness",
       "platforms": ["mac", "windows", "linux", "web"],
-      "guide": "add-a-machine"
+      "guide": "add-a-machine#give-it-a-project-and-check-it"
     },
     {
       "id": "machine-removal",
@@ -3715,7 +3777,7 @@
       "area": "your-machines-and-remote-access",
       "where": "Settings > Machines > Other machines > a machine's card > ⋯ > Connection details > ⋯ > Remove machine; phone: a machine's page > Remove machine; Terminal: persi fleet remove <machine>",
       "platforms": ["mac", "windows", "linux", "web", "ios", "android"],
-      "guide": "add-a-machine"
+      "guide": "add-a-machine#remove-a-machine"
     },
     {
       "id": "deregister-machine",
@@ -3732,7 +3794,8 @@
       "benefit": "The Overview lists the AI accounts on each connected computer and the usage each one last reported.",
       "area": "your-machines-and-remote-access",
       "where": "Overview > Hosts & capacity",
-      "platforms": ["mac", "windows", "linux", "web"]
+      "platforms": ["mac", "windows", "linux", "web"],
+      "guide": "machine-resources#see-the-ai-accounts-on-each-machine"
     },
     {
       "id": "persi-remote-access",
@@ -3909,7 +3972,7 @@
       "where": "Settings > Machines > Other machines > a machine's card > View screen > Low bandwidth",
       "platforms": ["mac", "windows", "linux", "web"],
       "status": "off",
-      "guide": "shared-desktop"
+      "guide": "shared-desktop#use-it"
     },
     {
       "id": "screen-picture-details",
@@ -3919,7 +3982,7 @@
       "where": "Settings > Machines > Other machines > a machine's card > View screen > Picture details",
       "platforms": ["mac", "windows", "linux", "web"],
       "status": "off",
-      "guide": "shared-desktop"
+      "guide": "shared-desktop#use-it"
     },
     {
       "id": "screen-control",
@@ -3930,7 +3993,7 @@
       "platforms": ["mac", "windows", "linux", "web"],
       "lead": true,
       "status": "off",
-      "guide": "shared-desktop"
+      "guide": "shared-desktop#use-it"
     },
     {
       "id": "switch-spaces-remote-mac",
@@ -3939,7 +4002,8 @@
       "area": "your-machines-and-remote-access",
       "where": "Settings > Machines > Other machines > a machine's card > View screen > Request control > the arrows beside Spaces, or swipe two fingers over the shortcut buttons",
       "platforms": ["mac", "windows", "linux", "web"],
-      "status": "off"
+      "status": "off",
+      "guide": "shared-desktop#use-a-macs-shortcuts-and-spaces"
     },
     {
       "id": "screen-type-text",
@@ -3949,7 +4013,7 @@
       "where": "Settings > Machines > Other machines > a machine's card > View screen > Request control > Keys > Type text…",
       "platforms": ["mac", "windows", "linux", "web"],
       "status": "off",
-      "guide": "shared-desktop"
+      "guide": "shared-desktop#use-a-macs-shortcuts-and-spaces"
     },
     {
       "id": "screen-unlock",
@@ -3960,7 +4024,7 @@
       "platforms": ["mac", "windows", "linux"],
       "lead": true,
       "status": "off",
-      "guide": "shared-desktop"
+      "guide": "shared-desktop#use-it"
     },
     {
       "id": "screen-leave-unlocked",
@@ -3970,7 +4034,7 @@
       "where": "Settings > Machines > Other machines > a machine's card > View screen > End > End and leave unlocked",
       "platforms": ["mac", "windows", "linux"],
       "status": "off",
-      "guide": "shared-desktop"
+      "guide": "shared-desktop#use-it"
     },
     {
       "id": "screen-login-linux",
@@ -3980,7 +4044,7 @@
       "where": "Settings > Machines > This machine > Screen sharing > Always allowed devices > Can sign in at the login screen",
       "platforms": ["linux"],
       "status": "off",
-      "guide": "shared-desktop"
+      "guide": "shared-desktop#if-it-is-a-linux-computer"
     },
     {
       "id": "screen-share-setup",
@@ -3989,7 +4053,7 @@
       "area": "your-machines-and-remote-access",
       "where": "Settings > Machines > This machine > Screen sharing",
       "platforms": ["mac", "linux"],
-      "guide": "shared-desktop"
+      "guide": "shared-desktop#before-you-leave"
     },
     {
       "id": "screen-share-away-check",
@@ -3999,7 +4063,7 @@
       "where": "Settings > Machines > This machine > Screen sharing > Ready while away · <device> (shown for a device that may always control)",
       "platforms": ["mac"],
       "status": "off",
-      "guide": "shared-desktop"
+      "guide": "shared-desktop#test-it-once"
     },
     {
       "id": "screen-share-ask-setup",
@@ -4008,7 +4072,7 @@
       "area": "your-machines-and-remote-access",
       "where": "Settings > Machines > Other machines > a machine's card > Ask <machine> to set up (shown when something is missing)",
       "platforms": ["mac", "windows", "linux", "web"],
-      "guide": "shared-desktop"
+      "guide": "shared-desktop#use-it"
     },
     {
       "id": "run-on",
@@ -4140,7 +4204,7 @@
       "where": "A project's page > machine name in the message box row > Add to another machine…; New chat > Run on > Add to another machine…",
       "platforms": ["mac", "windows", "linux", "web"],
       "lead": true,
-      "guide": "moving-a-project"
+      "guide": "moving-a-project#copy-a-project"
     },
     {
       "id": "folder-copy",
@@ -4149,7 +4213,7 @@
       "area": "moving-work-between-machines",
       "where": "A project's page > machine name in the message box row > Add to another machine… > Details > How files travel > Copy the whole folder from <machine>",
       "platforms": ["mac", "windows", "linux", "web"],
-      "guide": "moving-a-project"
+      "guide": "moving-a-project#choose-how-files-travel"
     },
     {
       "id": "secret-files",
@@ -4158,7 +4222,7 @@
       "area": "moving-work-between-machines",
       "where": "Settings > Projects > Project > Secret files",
       "platforms": ["mac", "windows", "linux", "web"],
-      "guide": "moving-a-project"
+      "guide": "moving-a-project#secret-files"
     },
     {
       "id": "copy-credentials",
@@ -4167,7 +4231,7 @@
       "area": "moving-work-between-machines",
       "where": "A project's page > machine name in the message box row > Add to another machine… > Credentials this project uses",
       "platforms": ["mac", "windows", "linux", "web"],
-      "guide": "moving-a-project"
+      "guide": "moving-a-project#sign-in-on-the-destination"
     },
     {
       "id": "send-files-between-machines",
@@ -4186,7 +4250,7 @@
       "where": "A project's page > machine name in the message box row > Sync…",
       "platforms": ["mac", "windows", "linux", "web"],
       "lead": true,
-      "guide": "moving-a-project"
+      "guide": "moving-a-project#sync-a-project-that-is-on-two-machines"
     },
     {
       "id": "link-project-copies",
@@ -4456,7 +4520,8 @@
       "area": "updates-storage-and-command-line",
       "where": "CPU and memory meter at the top of Overview or a project; Overview > Machine resources",
       "platforms": ["mac", "windows", "linux", "web"],
-      "lead": true
+      "lead": true,
+      "guide": "machine-resources"
     },
     {
       "id": "live-processes",
@@ -4464,7 +4529,8 @@
       "benefit": "See what uses CPU, memory and disk on a connected computer, by project and thread, and stop a process that Persi started.",
       "area": "updates-storage-and-command-line",
       "where": "Sidebar > Live Processes",
-      "platforms": ["mac", "windows", "linux", "web"]
+      "platforms": ["mac", "windows", "linux", "web"],
+      "guide": "machine-resources#watch-it-live"
     },
     {
       "id": "diagnostics-page",

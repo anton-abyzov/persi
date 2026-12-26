@@ -302,7 +302,7 @@ To reach a computer from the phone:
 2. Get the app on the phone. **Your phone** on the Machines page shows a code to scan that
    leads to the right store.
 3. Sign in on the phone with the same account. The computer shows up there by itself, and the
-   phone shows up on the Machines page. There is nothing to scan or type.
+   phone shows up on the Machines page. If the phone shows a code, approve it on the computer.
 
 If you cannot use Persi, pair over your own network instead: see
 [remote access](./remote-access.md). The phone's browser also works, through the same page.
