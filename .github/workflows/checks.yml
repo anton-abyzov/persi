@@ -323,7 +323,7 @@ jobs:
       - name: Setup Vite+
         env:
           npm_config_global_pnpmfile: ${{ github.workspace }}/scripts/studio-toolchain/bootstrap-pnpmfile.cjs
-        uses: voidzero-dev/setup-vp@cab1ab9eaff52d4857875f4f2c016e36af8f2c76 # v1.22.0
+        uses: voidzero-dev/setup-vp@18364cd6654b7cbd8e66ce9e864c858e19681f28 # v1.23.1
         with:
           # release-version.test.mjs pins the exact release Node.
           node-version: 22.20.0
@@ -416,7 +416,7 @@ jobs:
       - name: Setup Vite+
         env:
           npm_config_global_pnpmfile: ${{ github.workspace }}/scripts/studio-toolchain/bootstrap-pnpmfile.cjs
-        uses: voidzero-dev/setup-vp@cab1ab9eaff52d4857875f4f2c016e36af8f2c76 # v1.22.0
+        uses: voidzero-dev/setup-vp@18364cd6654b7cbd8e66ce9e864c858e19681f28 # v1.23.1
         with:
           node-version: 22.20.0
           cache: true
@@ -501,7 +501,7 @@ jobs:
       - name: Setup Vite+
         env:
           npm_config_global_pnpmfile: ${{ github.workspace }}/scripts/studio-toolchain/bootstrap-pnpmfile.cjs
-        uses: voidzero-dev/setup-vp@cab1ab9eaff52d4857875f4f2c016e36af8f2c76 # v1.22.0
+        uses: voidzero-dev/setup-vp@18364cd6654b7cbd8e66ce9e864c858e19681f28 # v1.23.1
         with:
           node-version: 22.20.0
           cache: true
@@ -741,7 +741,7 @@ jobs:
       - name: Setup Vite+
         env:
           npm_config_global_pnpmfile: ${{ github.workspace }}/scripts/studio-toolchain/bootstrap-pnpmfile.cjs
-        uses: voidzero-dev/setup-vp@cab1ab9eaff52d4857875f4f2c016e36af8f2c76 # v1.22.0
+        uses: voidzero-dev/setup-vp@18364cd6654b7cbd8e66ce9e864c858e19681f28 # v1.23.1
         with:
           node-version: 22.20.0
           cache: true
@@ -817,7 +817,7 @@ jobs:
       - name: Setup Vite+
         env:
           npm_config_global_pnpmfile: ${{ github.workspace }}/scripts/studio-toolchain/bootstrap-pnpmfile.cjs
-        uses: voidzero-dev/setup-vp@cab1ab9eaff52d4857875f4f2c016e36af8f2c76 # v1.22.0
+        uses: voidzero-dev/setup-vp@18364cd6654b7cbd8e66ce9e864c858e19681f28 # v1.23.1
         with:
           node-version: 22.20.0
           cache: true
@@ -886,7 +886,7 @@ jobs:
         if: needs.changes.outputs.library_names == 'true'
         env:
           npm_config_global_pnpmfile: ${{ github.workspace }}/scripts/studio-toolchain/bootstrap-pnpmfile.cjs
-        uses: voidzero-dev/setup-vp@cab1ab9eaff52d4857875f4f2c016e36af8f2c76 # v1.22.0
+        uses: voidzero-dev/setup-vp@18364cd6654b7cbd8e66ce9e864c858e19681f28 # v1.23.1
         with:
           node-version: 22.20.0
           cache: true
@@ -953,7 +953,7 @@ jobs:
         if: steps.changes.outputs.relevant == 'true'
         env:
           npm_config_global_pnpmfile: ${{ github.workspace }}/scripts/studio-toolchain/bootstrap-pnpmfile.cjs
-        uses: voidzero-dev/setup-vp@cab1ab9eaff52d4857875f4f2c016e36af8f2c76 # v1.22.0
+        uses: voidzero-dev/setup-vp@18364cd6654b7cbd8e66ce9e864c858e19681f28 # v1.23.1
         with:
           node-version-file: package.json
           cache: true
@@ -1147,7 +1147,7 @@ jobs:
           sparse-checkout-cone-mode: false
 
       - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.NODE_VERSION }}
 
@@ -1174,7 +1174,7 @@ jobs:
         if: steps.transform_today.outputs.cache-hit != 'true'
         env:
           npm_config_global_pnpmfile: ${{ github.workspace }}/scripts/studio-toolchain/bootstrap-pnpmfile.cjs
-        uses: voidzero-dev/setup-vp@cab1ab9eaff52d4857875f4f2c016e36af8f2c76 # v1.22.0
+        uses: voidzero-dev/setup-vp@18364cd6654b7cbd8e66ce9e864c858e19681f28 # v1.23.1
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: true
@@ -1220,7 +1220,7 @@ jobs:
       - name: Setup Vite+
         env:
           npm_config_global_pnpmfile: ${{ github.workspace }}/scripts/studio-toolchain/bootstrap-pnpmfile.cjs
-        uses: voidzero-dev/setup-vp@cab1ab9eaff52d4857875f4f2c016e36af8f2c76 # v1.22.0
+        uses: voidzero-dev/setup-vp@18364cd6654b7cbd8e66ce9e864c858e19681f28 # v1.23.1
         with:
           node-version: 22.20.0
           cache: true
@@ -1308,7 +1308,7 @@ jobs:
       - name: Setup Vite+
         env:
           npm_config_global_pnpmfile: ${{ github.workspace }}/scripts/studio-toolchain/bootstrap-pnpmfile.cjs
-        uses: voidzero-dev/setup-vp@cab1ab9eaff52d4857875f4f2c016e36af8f2c76 # v1.22.0
+        uses: voidzero-dev/setup-vp@18364cd6654b7cbd8e66ce9e864c858e19681f28 # v1.23.1
         with:
           node-version: 22.20.0
           cache: true
@@ -1397,7 +1397,7 @@ jobs:
           sparse-checkout-cone-mode: false
 
       - name: Setup Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22.20.0
 
@@ -1426,7 +1426,7 @@ jobs:
           sparse-checkout-cone-mode: false
 
       - name: Setup Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22.20.0
 
@@ -1487,7 +1487,7 @@ jobs:
         run: python3 -B scripts/studio-fleet/test-linux-rollout.py
 
       - name: Setup Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22.20.0
 
@@ -1518,7 +1518,7 @@ jobs:
       - name: Setup Vite+
         env:
           npm_config_global_pnpmfile: ${{ github.workspace }}/scripts/studio-toolchain/bootstrap-pnpmfile.cjs
-        uses: voidzero-dev/setup-vp@cab1ab9eaff52d4857875f4f2c016e36af8f2c76 # v1.22.0
+        uses: voidzero-dev/setup-vp@18364cd6654b7cbd8e66ce9e864c858e19681f28 # v1.23.1
         with:
           node-version: 22.20.0
           cache: true
