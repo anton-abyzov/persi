@@ -32,6 +32,7 @@ import { launchCheckpoint } from "./HandoffModeReactor.ts";
 import * as HandoffModeStore from "./HandoffModeStore.ts";
 import { fenceRecord, emptyThreadRecord } from "./handoffState.ts";
 
+const encodeSnapshot = Schema.encodeSync(HandoffModeSnapshot);
 const temporary: Array<string> = [];
 const projectId = ProjectId.make("project-handoff");
 const threadId = ThreadId.make("thread-handoff");
@@ -353,7 +354,7 @@ describe("HandoffMode", () => {
         },
       ]);
       // One long error never keeps a window from reading every thread's state.
-      Schema.encodeSync(HandoffModeSnapshot)(yield* handoff.snapshot);
+      encodeSnapshot(yield* handoff.snapshot);
     }).pipe(Effect.provide(layerFor(repository(), fixture)));
   });
 
