@@ -1277,7 +1277,7 @@ function kept(
 const RULED_OUT =
   "select|choose|book|reserve|buy|purchase|order|pay|save|record|share|send|post|submit|publish|delete|erase|discard|subscribe|donate|sign in|log in|check ?out";
 const RULES_OUT = new RegExp(
-  `\\b(?:(?:do not|don['\u2019]?t|never)(?: (?:actually|ever|yet))? (?:(?:${RULED_OUT}), )*(?:(?:${RULED_OUT}),? (?:or|and) )?(?:${RULED_OUT})|without (?:(?:book|pay|buy|sav|send|post|order|shar|record|purchas|submitt)ing(?:,? or |, )?)+)\\b`,
+  `\\b(?:(?:do not|don['\u2019]?t|never)(?: (?:actually|ever|yet))? (?:(?:(?:${RULED_OUT}), )*(?:${RULED_OUT}),? (?:or|and) )?(?:${RULED_OUT})|without (?:(?:book|pay|buy|sav|send|post|order|shar|record|purchas|submitt)ing(?:,? or |, )?)+)\\b`,
   "g",
 );
 
@@ -1398,14 +1398,26 @@ function namedCategories(element: SafetyTarget | null, ask: Asked): Category[] {
 
 /** The steppers of a passenger or room picker: "Add adult", "Remove child aged 2 to 11". */
 const COUNTS_PEOPLE =
-  /^(?:add|remove|increase|decrease|plus|minus)\b.*\b(?:adults?|child(?:ren)?|infants?|seniors?|guests?|rooms?|passengers?|travell?ers?)\b/;
+  /^(?:add|remove|increase|decrease|plus|minus) (?:(?:an?|one|another|the|number of) )*(?:adults?|child(?:ren)?|infants?|seniors?|guests?|rooms?|passengers?|travell?ers?)(?:,? (?:aged?|ages|years?|to|and|in|on|under|over|seat|lap|\d+(?:[-+]\d*)?))*\.?$/;
 /** A page past the search: its "Done" may be the last step of a booking. */
 const PAST_THE_SEARCH =
-  /\b(?:confirm\w*|reserv\w*|book(?:ing|ed)?|review|summary|complete|details|checkout|order)\b/;
+  /\b(?:confirm\w*|reserv\w*|book(?:ing|ed)?|review|summary|complete|details|checkout|order|chang\w*|manag\w*|modif\w*|cancel\w*|my (?:trips?|flights?|hotels?|travel|account)|your (?:trip|stay|flight))\b/;
 
-/** A search page's own words: "Find Cheap Flights Worldwide & Book Your Ticket - Google Flights". */
+/**
+ * A search page's own words, in one phrase: "Find Cheap Flights Worldwide & Book Your Ticket -
+ * Google Flights". What stands between them may not itself be past the search.
+ */
 const BOOKS_IN_TITLE =
-  /\b(?:find|search|compare|cheap)\b.*?\bbook (?:(?:your|a|cheap|the) )*(?:tickets?|flights?|trips?|hotels?|trains?|stays?)\b/g;
+  /\b(?:find|search|compare|cheap)((?: [a-z]+){1,6}),? (?:& |and )?book (?:(?:your|a|cheap|the) )*(?:tickets?|flights?|trips?|hotels?|trains?|stays?)\b/g;
+
+/** A page that searches trips: never one past the search, about a trip that exists, or paying. */
+const searchesTrips = (windowTitle: string | null | undefined) => {
+  const title = foldLabel(windowTitle ?? "");
+  const rest = title.replace(BOOKS_IN_TITLE, (phrase, between: string) =>
+    PAST_THE_SEARCH.test(between) ? phrase : " ",
+  );
+  return PICKS_A_TRIP.test(title) && !SENSITIVE_PAGE.test(title) && !PAST_THE_SEARCH.test(rest);
+};
 
 /**
  * "Done" in the box where a trip's passengers or rooms are counted or its days are picked, in a
@@ -1413,20 +1425,20 @@ const BOOKS_IN_TITLE =
  * asks to book or buy.
  */
 const closesTripBox = (element: SafetyTarget | null, ask: Asked) => {
-  const title = foldLabel(ask.windowTitle ?? "");
   return (
     element?.role === "AXButton" &&
     /^done\.?$/.test(lower(nameOf(element))) &&
     isBrowserApp(ask.app.bundleId) &&
-    PICKS_A_TRIP.test(title) &&
-    !SENSITIVE_PAGE.test(title) &&
-    !PAST_THE_SEARCH.test(title.replace(BOOKS_IN_TITLE, " ")) &&
+    searchesTrips(ask.windowTitle) &&
     ((ask.nearby ?? []).filter(
       (near) => near.role === "AXButton" && COUNTS_PEOPLE.test(lower(nameOf(near))),
     ).length >= 2 ||
       (ask.nearby ?? []).filter((near) => CALENDAR_DAY.test(foldLabel(nameOf(near)))).length >=
         5) &&
-    !/\b(?:pay\w*|buy\w*|purchas\w*|book\w*|reserv\w*|order\w*)\b/.test(wishes(ask.task)) &&
+    !/\b(?:pay\w*|buy\w*|purchas\w*|book\w*|reserv\w*|order\w*|confirm\w*)\b/.test(
+      wishes(ask.task),
+    ) &&
+    !BOOKS_ABROAD.test(wishes(ask.task)) &&
     keptTaskCategory({ ...ask, task: wishes(ask.task) }) === null
   );
 };
@@ -1716,6 +1728,8 @@ const onSlide = (ctx: SafetyContext) =>
   ctx.focused?.role === "AXScrollArea" &&
   ctx.focused.isTextField &&
   !nameOf(ctx.focused);
+/** A request that may open a popover over the slide, whose buttons the look does not name. */
+const SHARES = /\b(?:shar\w*|publish\w*|send\w*|invit\w*|collaborat\w*|export\w*|delet\w*)\b/;
 /** All that Numbers reports under a cell: the grid itself, without a name. */
 const bareGrid = (element: SafetyTarget) =>
   /^AX(?:ScrollArea|SplitGroup|Window)$/.test(element.role) &&
@@ -1757,10 +1771,12 @@ function keyText(chord: string, ctx: SafetyContext): string {
   return name ? `Press ${chord} in ${quoteName(name)}` : `Press ${chord}`;
 }
 
-/** Music and video players. They show no controls to Accessibility, and sell or send nothing on Return. */
+/**
+ * Music players that show no controls to Accessibility, and sell or send nothing on Return. Not
+ * Apple Music: it names its controls, and its store sells.
+ */
 const PLAYER_BUNDLE_IDS = new Set([
   "com.spotify.client",
-  "com.apple.music",
   "com.tidal.desktop",
   "com.deezer.deezer-desktop",
 ]);
@@ -1785,14 +1801,14 @@ function searchesPlayer(text: string, ctx: SafetyContext): boolean {
   const request = ctx.words ?? ctx.task;
   // Typed twice, the last word of one and the first of the next run together.
   const typed = words(text).join("");
-  const asked = [...new Set(words(request))].toSorted((a, b) => b.length - a.length);
-  return (
-    typed.length > 0 &&
-    typed.length <= 200 &&
-    asked.length > 0 &&
-    asked.length <= 60 &&
-    new RegExp(`^(?:${asked.join("|")})+$`, "u").test(typed)
-  );
+  const asked = [...new Set(words(request))];
+  if (typed === "" || typed.length > 200 || asked.length > 60) return false;
+  // Where a word of the request may end in the typed text, from left to right.
+  const ends = new Set([0]);
+  for (let at = 0; at < typed.length; at++)
+    if (ends.has(at))
+      for (const word of asked) if (typed.startsWith(word, at)) ends.add(at + word.length);
+  return ends.has(typed.length);
 }
 
 function pressConfirm(keys: readonly string[], ctx: SafetyContext): Confirm | null {
@@ -2734,6 +2750,10 @@ const UNREADABLE =
  * Words that commit to, share or switch something, read in the request, the window's title and the
  * name of a tab, an opener or anything near. Only ever a reason to ask, so it is broad on purpose.
  */
+/** To book, reserve or buy ahead in other languages, and to hold a fare. */
+const BOOKS_WORDS =
+  "pre-?order\\w*|hold|buch(?:e|en|t|ung\\w*)|kauf\\p{L}*|res[eé]rv\\p{L}*|réserv\\p{L}*|prenot\\p{L}*|achet\\p{L}*|achèt\\p{L}*|compr\\p{L}*|(?:za)?rezerw\\p{L}*|kup\\p{L}*|boek\\p{L}*|(?:за)?брон\\p{L}*|куп[иу]\\p{L}*|придба\\p{L}*|зарезерв\\p{L}*|rezerv\\p{L}*";
+const BOOKS_ABROAD = new RegExp(`(?<![\\p{L}\\p{N}])(?:${BOOKS_WORDS})(?![\\p{L}\\p{N}])`, "u");
 const COMMITS_WORD = new RegExp(
   `(?<![\\p{L}\\p{N}])(?:${[
     "ok|okay|yes|no|confirm\\w*|accept\\w*|agree\\w*|approv\\w*|continue|proceed|apply|save|done|finish|complete|submit\\w*|send\\w*|share\\w*|sharing|shared|public|publicly|private|visib\\w*|everyone|anyone|consent\\w*|terms|conditions|privacy|policy|cookies?|tracking|marketing|newsletter|personali[sz]ed?|location|remember|keep me|stay signed|save card",
@@ -2745,6 +2765,7 @@ const COMMITS_WORD = new RegExp(
     "invoice|abonn\\w*|rechnung|tarif\\w*|factur[ae]|fattura|fatura|faktur\\p{L}*|pago|pagos|pagament\\w*|paiement|betaling|zahlung\\w*|warenkorb|kasse|panier|carrito|carrello|carrinho|winkelwagen|koszyk|корзин\\p{L}*|кошик|sepet\\w*|płatnoś\\p{L}*|ödeme\\p{L}*",
     "bestätig\\w*|akzeptier\\w*|teilen|öffentlich|privat|kündig\\w*|storn\\w*|verlassen|trennen|abmelden|anmelden|accepter|confirmer|partager|résili\\p{L}*|annuler|quitter|se (?:dé)?connecter|aceptar|confirmar|compartir|público|privado|salir|anula\\w*|cancela\\w*|cerrar sesión|accett\\w*|conferm\\w*|condivid\\w*|pubblico|esci|disdi\\w*|annulla|aceitar|compartilhar|partilhar|sair|bevestig\\w*|delen|openbaar|opzeggen|annuleren|verlaten",
     "akceptuj\\w*|potwierdź|udostępnij|publiczn\\w*|opuść|anuluj|zrezygnuj|wyloguj\\w*|onayla\\w*|kabul\\p{L}*|ayril|iptal|çikiş\\w*|подтвер\\p{L}*|принять|соглас\\p{L}*|подел\\p{L}*|выйти|покинуть|отключ\\p{L}*|отмен\\p{L}*|подписк\\p{L}*|оплат\\p{L}*|підтвер\\p{L}*|прийняти|поділ\\p{L}*|вийти|скасу\\p{L}*|підписк\\p{L}*",
+    BOOKS_WORDS,
     "ring|phone|dial|get (?:me|us|him|her|them)|promote|demote|ruf|gib|appelle|donne|llama|dame|ordena\\w*|chiama|dai|ordina\\w*|liga|bel|geef|zadzwoń|daj|позвони|дай|зателефонуй|ara",
     "ta bort|radera|köp|betala|skicka|slett?|køb|kjøp|betal|poista|osta|maksa|lähetä|smazat|koupit|zaplatit|odeslat|sterge|șterge|cumpără|plătește|trimite|törlés|vásárlás|fizetés|küldés|hapus|beli|bayar|kirim|xóa|mua|gửi|thanh toán",
   ].join(
@@ -2826,11 +2847,12 @@ export const asksToHear = (task: string): boolean =>
 export const asksToCommit = (task: string): boolean =>
   isLoaded(wishes(task).replace(ASKS_TO_HEAR, " "));
 
-/** "2 passengers", "1 adult, change number of passengers": the opener of the picker. */
-const PEOPLE_COUNT = /^\d+ (?:adults?|guests?|passengers?|travell?ers?)\b/;
+/** "2 passengers", "1 adult, change number of passengers": the opener of the picker, and no more. */
+const PEOPLE_COUNT =
+  /^\d+ (?:adults?|guests?|passengers?|travell?ers?)(?:,? (?:and )?\d+ (?:adults?|child(?:ren)?|infants?|seniors?|guests?|rooms?))*(?:, change number of passengers)?\.?$/;
 /** A day in a calendar: "Sunday, April 18, 2027", "April 18", "Sun, Apr 18, 1,486 US dollars". */
 const CALENDAR_DAY =
-  /^(?:(?:mon|tues?|wed(?:nes)?|thur?s?|fri|sat(?:ur)?|sun)(?:day)?,? )?(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?) \d{1,2}(?:, \d{4})?\b(?![^\d]*\b(?:meeting|event)\b)/;
+  /^(?:(?:mon|tues?|wed(?:nes)?|thur?s?|fri|sat(?:ur)?|sun)(?:day)?,? )?(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?) \d{1,2}(?:, \d{4})?(?:(?:[ ,.]|\p{Sc}|\d)+(?:(?:us|canadian|australian) dollars|dollars|euros?|pounds|usd|eur|gbp)?)?(?:,? (?:departure|return|start|end) date)?\.?$/u;
 
 /** The calendar's own "Done" that names what it does, longer than a plain label. */
 const DONE_WITH_DAYS =
@@ -2839,18 +2861,21 @@ const DONE_WITH_DAYS =
 const ORDERS_TRIPS = /^(?:best|cheapest|fastest|earliest|shortest)\b/;
 /** The fields for places on a page that searches trips. */
 const PLACE_FIELD =
-  /^(?:where|from|to|origin|destination|departure|arrival|leaving|going|flying|enter your (?:origin|destination))\b/;
+  /^(?:where|from|to|origin|destination|departure|arrival|leaving|going|flying|enter your (?:origin|destination))\b(?!.*\b(?:time|dates?|days?)\b)/;
+/** A suggestion that says itself that it is a place. */
+const NAMES_A_PLACE =
+  /\b(?:airports?|(?:city|capital|town|region|island) (?:in|of)|railway station)\b/;
+/** The places a request names, by the word after "from", "to" and the like. */
+const NAMED_PLACE =
+  /(?<!\p{L})(?:from|to|in|near|at|via|nach|von|bei|vers|depuis|à|a|de|desde|hacia|da|para|z|do|из|в|во|до|з|у)\s+(\p{L}{3,})/gu;
+/** A suggestion for the place field in use: a place by its own words, or one the request names. */
+const suggestsPlace = (name: string, task: string) =>
+  NAMES_A_PLACE.test(name) ||
+  [...foldLabel(task).matchAll(NAMED_PLACE)].some(([, place]) => name.startsWith(place!));
 
 /** What a search for a trip is set up with, on the page that searches: nothing is chosen or paid. */
 const setsUpTrip = (element: SafetyTarget, ctx: SafetyContext) => {
-  const title = foldLabel(ctx.windowTitle ?? "");
-  if (
-    !isBrowserApp(ctx.app.bundleId) ||
-    !PICKS_A_TRIP.test(title) ||
-    SENSITIVE_PAGE.test(title) ||
-    PAST_THE_SEARCH.test(title.replace(BOOKS_IN_TITLE, " "))
-  )
-    return false;
+  if (!isBrowserApp(ctx.app.bundleId) || !searchesTrips(ctx.windowTitle)) return false;
   if (element.role === "AXButton" && DONE_WITH_DAYS.test(foldLabel(nameOf(element)))) return true;
   const name = plainName(element);
   if (name === null) return false;
@@ -2864,6 +2889,7 @@ const setsUpTrip = (element: SafetyTarget, ctx: SafetyContext) => {
         // A place in the list under the field that is being filled in.
         (ctx.focused?.role === "AXComboBox" &&
           PLACE_FIELD.test(foldLabel(nameOf(ctx.focused))) &&
+          suggestsPlace(name, ctx.words ?? ctx.task) &&
           saysNothingSensitive(element, name))
       );
     default:
@@ -3052,6 +3078,7 @@ export function stepClass(
         command.button === "left" &&
         command.count <= 2 &&
         onSlide(ctx) &&
+        !SHARES.test(lower(ctx.task)) &&
         [ctx.target, ...reachable].every((under) => !under || bareGrid(under))
       )
         return "clear";

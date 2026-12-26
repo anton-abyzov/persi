@@ -666,6 +666,25 @@ describe("a plan at 100% that OpenAI still serves", () => {
     expect(reads()).toBe(before + 1);
   });
 
+  it("counts as unknown when a sparse update fills a window that had room when it was read", async () => {
+    const limits = { value: fullButAllowed({ primary: { usedPercent: 97 } }) as unknown };
+    const stub = appServer({ limits });
+    const client = new CodexPlanClient(stub.open, "/Users/example/plan", () => 1_000_000);
+    expect((await collect(client.run(call()))).at(-1)).toMatchObject({ reason: "stop" });
+    limits.value = fullButAllowed({}, { ordinaryUsageAllowed: false });
+    stub.send([
+      {
+        method: "account/rateLimits/updated",
+        params: { rateLimits: { limitId: "codex", primary: { usedPercent: 100 } } },
+      },
+    ]);
+    expect(client.lastLimit()).toBeNull();
+    expect(await collect(client.run(call()))).toEqual([
+      { type: "end", reason: "error", code: "provider_rate_limited" },
+    ]);
+    expect(stub.turns).toHaveLength(1);
+  });
+
   it("is read again before a later step, so credits bought since pay for nothing", async () => {
     const limits = { value: fullButAllowed() as unknown };
     const stub = appServer({ limits });

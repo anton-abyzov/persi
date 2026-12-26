@@ -2454,6 +2454,53 @@ describe("the turn loop", () => {
     expect(vi.mocked(r.server.turn).mock.calls[1]![0].feedback).toContain("Only the first click");
   });
 
+  it("never sends the rest of a double click by itself, nor says that nothing happened (2066)", async () => {
+    const tab = { n: 3, role: "AXRadioButton", name: "Result", x: 600, y: 80, w: 120, h: 30 };
+    const r = loopRig("act", {
+      answers: {
+        observe: () => frameBody({ elements: [tab] }),
+        act: () => ({ outcome: "stale_target", reason: "one_click", t: 20 }),
+        waitChange: () => ({ changed: false, t: 30 }),
+      },
+      turns: [stream(`double ${tab.x + 5} ${tab.y + 5}\n`), stream("done\n")],
+    });
+    r.typed("open the first result");
+    await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+    expect(r.count("act")).toBe(1);
+    expect(r.rows[0]).toMatchObject({ outcome: "unverified" });
+    expect(r.sent.flatMap((q) => (q.op === "say" ? [q.text] : [])).join(" ")).not.toMatch(
+      /didn.t do that/,
+    );
+  });
+
+  it("calls no unconfirmed press done because another step worked, when it was to change something (2066)", async () => {
+    const tab = { n: 3, role: "AXRadioButton", name: "Result", x: 600, y: 80, w: 120, h: 30 };
+    for (const [asked, outcome] of [
+      ["put the milk on my shopping list", "unverified"],
+      ["upload the photo", "unverified"],
+      ["tell me what is on the list", "done"],
+    ] as const) {
+      let waits = 0;
+      let looks = 0;
+      const r = loopRig("act", {
+        answers: {
+          observe: () => frameBody({ elements: [{ ...tab, name: `Item ${"x".repeat(++looks)}` }] }),
+          act: () => ({ outcome: "done", t: 500, postT: 440, ackT: 460 }),
+          waitChange: () => ({ changed: ++waits > 1, t: 600 }),
+        },
+        turns: [
+          stream("press #3\n"),
+          stream("press f6\n"),
+          stream('done "It is there."\n'),
+          stream('done "It is there."\n'),
+        ],
+      });
+      r.typed(asked);
+      await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+      expect(r.rows[0], asked).toMatchObject({ outcome });
+    }
+  });
+
   it("gives the answer after a step that never ran, but not when the request is to send (2066)", async () => {
     for (const [asked, outcome] of [
       ["find the cheapest flight and tell me the price", "done"],

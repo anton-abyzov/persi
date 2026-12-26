@@ -1244,7 +1244,10 @@ fn is_visit_url(s: &str) -> bool {
     if s.is_empty()
         || units(s) > MAX_VISIT_URL
         || !s.bytes().all(|b| (0x21..=0x7e).contains(&b))
-        || s.contains('\\')
+        || s.contains(['\\', '"', '<', '>', '[', ']', '^', '`', '{', '|', '}'])
+        || s.split('%')
+            .skip(1)
+            .any(|after| after.len() < 2 || !after.bytes().take(2).all(|b| b.is_ascii_hexdigit()))
     {
         return false;
     }

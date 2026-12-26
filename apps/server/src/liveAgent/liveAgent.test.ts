@@ -4318,6 +4318,16 @@ it.effect("a gate check that ran out of time keeps a verified, signed-in Codex i
       "The native Codex route check failed for this workspace. Refresh Providers on this machine and try again.",
     ])
       expect(yield* step(session), refusal).toContain(`"code":"provider_unavailable"`);
+    // The gate gave no answer about the model's own limit either: a spent one is refused.
+    refusal = STATUS_TIMED_OUT;
+    replies["account/rateLimits/read"] = {
+      rateLimits: { primary: { usedPercent: 30 } },
+      rateLimitsByLimitId: {
+        codex: { primary: { usedPercent: 30 } },
+        own: { limitName: LIVE_AGENT_PLAN_DEFAULT_MODEL, primary: { usedPercent: 100 } },
+      },
+    };
+    expect(yield* step(session)).toContain(`"code":"provider_rate_limited"`);
     // The limit is read again: a spent plan is a spent plan, not a missing provider.
     refusal = STATUS_TIMED_OUT;
     replies["account/rateLimits/read"] = {

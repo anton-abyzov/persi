@@ -3809,14 +3809,15 @@ export const LIVE_AGENT_MAX_VISIT_URL = 200;
 
 /**
  * A page `visit` may open: `https` to a public dotted host name, at most 200 characters, with no
- * user name, password, port or fragment. A query may follow a path, as a site's own search has it. Never an IP address, `localhost`, a `.local` or
- * `.internal` name, or a host written with percent escapes. The Swift helper checks the same rule.
+ * user name, password, port, quote or fragment. A query may follow a path, as a site's own search
+ * has it. Never an IP address, `localhost`, a `.local` or `.internal` name, or a host written with percent escapes. The Swift helper checks the same rule.
  */
 export function isVisitUrl(value: string): boolean {
   if (typeof value !== "string" || value.length === 0 || value.length > LIVE_AGENT_MAX_VISIT_URL)
     return false;
   // Plain ASCII only, so both sides read the same host; a trailing dot is not a name either.
-  if (!/^[\x21-\x7e]+$/.test(value) || value.includes("\\")) return false;
+  // Nothing the helpers would have to escape: that would change the escapes beside it.
+  if (!/^[\x21-\x7e]+$/.test(value) || /["<>[\]^`{|}\\]|%(?![\da-f]{2})/i.test(value)) return false;
   if (!/^https:\/\/[^/?#@:]+(?:\/[^#]*)?$/i.test(value)) return false;
   let url: URL;
   try {

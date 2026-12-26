@@ -4789,6 +4789,13 @@ struct AgentTests {
       let words = AgentHitFacts(roleControl: false, pressable: false, secure: false, isTarget: true, staticLabel: true)
       let inRow = { AgentRules.pointerHit([words, row, window], click: true, scroll: false, listed: true, targetName: "Boston Logan") }
       expect(inRow() == "unjudged_control", "a row nobody listed is not judged")
+      let app = AXUIElementCreateApplication(getpid())
+      let near = { (n: Int, role: String, x: CGFloat) in
+        AgentElement(n: n, role: role, name: "Row", frame: CGRect(x: x, y: 0, width: 50, height: 50), pixels: .zero, element: app, pid: 1)
+      }
+      let judgedHere = LiveElements.judged([near(1, "AXGroup", 0), near(2, "AXGroup", 60), near(3, "AXScrollArea", 0)],
+                                           at: CGPoint(x: 10, y: 10))
+      expect(judgedHere.map(\.n) == [1], "only a listed element under the point counts, and no layout one")
       row.listed = true
       expect(inRow() == nil, "a row in the look was judged with its words")
       var body = AgentHitFacts(roleControl: false, pressable: true, secure: false, isTarget: false, name: "Skip to main")

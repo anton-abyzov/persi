@@ -809,6 +809,14 @@ enum LiveElements {
                           field: role.map(textRoles.contains) ?? false), readable)
   }
 
+  /// The desktop judges the listed elements around the point of a click or a press, by their boxes
+  /// in the picture, less the layout ones (`reachableElements`). No other one counts as judged. Pure.
+  static func judged(_ elements: [AgentElement], at point: CGPoint) -> [AgentElement] {
+    elements.filter { $0.frame.contains(point) && !layoutRoles.contains($0.role) }
+  }
+  static let layoutRoles: Set<String> = ["AXWindow", "AXApplication", "AXScrollArea", "AXWebArea", "AXSplitGroup",
+                                         "AXSplitter", "AXLayoutArea"]
+
   /// The hit's chain as facts, or nil when it cannot be read to the window. Names are read only
   /// when no element of the chain is secure or unreadable (H12).
   /// `listed`: the look's own elements, to mark those of the chain the desktop judged.

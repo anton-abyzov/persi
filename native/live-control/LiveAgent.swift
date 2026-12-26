@@ -939,7 +939,7 @@ enum AgentCommand: Equatable {
 }
 
 /// Mirror of `isVisitUrl` in protocol.ts: `https` to a public dotted host name, at most 200
-/// characters, with no user name, password, port, query or fragment. Never an IP address,
+/// characters, with no user name, password, port, quote or fragment. Never an IP address,
 /// `localhost`, a `.local` or `.internal` name or a cloud metadata host. Pure.
 enum AgentVisit {
   static let maxURL = 200
@@ -956,7 +956,7 @@ enum AgentVisit {
   static func isURL(_ value: String) -> Bool {
     let units = Array(value.utf8)
     guard (1...maxURL).contains(units.count), units.allSatisfy({ (0x21...0x7e).contains($0) }),
-          !value.contains("\\") else { return false }
+          value.range(of: #"["<>\[\]^`{|}\\]|%(?![0-9A-Fa-f]{2})"#, options: .regularExpression) == nil else { return false }
     guard value.range(of: #"^https://[^/?#@:]+(?:/[^#]*)?$"#, options: [.regularExpression, .caseInsensitive])
       != nil else { return false }
     let rest = value.dropFirst("https://".count)
@@ -3583,6 +3583,9 @@ final class AgentController {
   private var confirmPid: pid_t?
   /// The last act's element and a hash of its value and title just before it (fix 1).
   private var actBaseline: AgentElementValue.Baseline?
+  /// The act before this wait was one the person approved: a clock that ticks somewhere in the
+  /// window is no sign that a Send went out.
+  private var actApproved = false
   /// When the last typed request was sent.
   private var typedAt: Double?
   /// Why each ended utterance ended, until its final goes out.
@@ -4154,7 +4157,7 @@ final class AgentController {
       let targeted = obs != nil
       let area = look.flatMap { look in region.map { (rect: $0, width: look.map.frameWidth, height: look.map.frameHeight) } }
       let wait = capture.waitChange(after: after, timeout: Double(timeout) / 1000, actionTime: actionTime, region: area,
-                                    window: mode == .guide ? nil : look.flatMap(AgentRules.waitWindow)) {
+                                    window: mode == .guide || actApproved ? nil : look.flatMap(AgentRules.waitWindow)) {
         [weak self] change, t in
         guard let self else { return }
         var body = AgentRules.waitChangeReply(change, t: t, targeted: targeted)
@@ -5812,6 +5815,7 @@ final class AgentController {
     takeover.setWorking(true)
     // Fix 1: the acted element's value just before the act, for the change wait that follows.
     actBaseline = nil
+    actApproved = held != nil
     let acted = command.element ?? command.point.flatMap { point in
       AgentRules.elementAt(observation.elements.map(\.pixels), x: point.x, y: point.y).map { observation.elements[$0].n }
     }

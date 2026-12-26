@@ -1058,7 +1058,7 @@ final class LiveInput {
 
   /// How a run of events ended.
   /// `late`: the typing budget ran out before the next run, so it was not posted.
-  private enum Posted { case ok, stopped, changed, partial, failed, late }
+  private enum Posted { case ok, stopped, untouched, changed, partial, failed, late }
 
   private func locked<T>(_ work: () -> T) -> T {
     lock.lock()
@@ -1462,6 +1462,10 @@ final class LiveInput {
     case .stopped: return stopped(baseline.token)
     // Refused before the first button went down: nothing happened, so the desktop looks again.
     case .changed: return attempted ? ("unknown_effect", changed) : ("stale_target", changed)
+    // Only the pointer moved, and no button went down: nothing happened.
+    case .untouched:
+      let hover = confirmed(baseline)
+      return hover.0 == "done" ? ("stale_target", changed) : hover
     // A double click whose first click went in and was seen by the tap. What it did shows in the next look.
     case .partial:
       let first = confirmed(baseline)
@@ -1535,7 +1539,7 @@ final class LiveInput {
       }
     }
     // The whole path to the window: the control that handles the click, and no secure field.
-    let chain = LiveElements.hitChain(hit, target: under?.element, listed: observation.elements,
+    let chain = LiveElements.hitChain(hit, target: under?.element, listed: LiveElements.judged(observation.elements, at: point),
                                       AgentAX(budget: 0.5 * patience))
     if let reason = AgentRules.pointerHit(chain, click: isClick, scroll: isScroll, listed: under != nil,
                                           targetName: under?.name ?? "", bare: bare) {
@@ -1660,7 +1664,8 @@ final class LiveInput {
         let check = AgentAX(budget: 0.4 * self.patience)
         if AgentRules.systemMessage(AgentAX.pid(now)) { return ("stale_target", "system_message") }
         guard self.permitsHit(AgentAX.pid(now)) else { return ("refused", "other_app") }
-        let chain = LiveElements.hitChain(now, target: element.element, listed: observation.elements, check)
+        let chain = LiveElements.hitChain(now, target: element.element,
+                                          listed: pressing ? LiveElements.judged(observation.elements, at: centre) : [], check)
         if let reason = AgentRules.elementClickPath(chain, targetName: element.name, directPress: delivery == .axPress) {
           if reason == "stale_target" {
             return (reason, chain?.contains(where: \.isTarget) == true ? "target_renamed" : "target_not_hit")
@@ -2938,7 +2943,7 @@ final class LiveInput {
     guard move(point, token, positioning: true) else { return .stopped }
     for index in 1...count {
       guard live(token) else { return .stopped }
-      guard recheck() else { return index > 1 ? .partial : .changed }
+      guard recheck() else { return index > 1 ? .partial : .untouched }
       guard let pair = Self.clickEvents(point, button, index: index, source: source) else { return .failed }
       let (down, up) = pair
       guard send(down, token, down: .button(button), releasing: up) else { return .stopped }

@@ -766,6 +766,58 @@ describe("canvas apps", () => {
     expect(cls("AXButton", "Done.", { ...trip, nearby: days.slice(1) })).toBe("ambiguous");
   });
 
+  it("asks about a trip control that says more than a count, a day or a place (2066)", () => {
+    const trip = {
+      windowTitle: "Find Cheap Flights Worldwide & Book Your Ticket - Google Flights",
+      task: "find a flight from Boston to Porto and tell me the price",
+      focused: field("Where from?", "AXComboBox"),
+    };
+    for (const name of [
+      "2 guests, reserve",
+      "2 guests, Accept terms and continue",
+      "2 guests buchen",
+      "April 18, confirm change",
+      "April 18 festhalten",
+      "Remove passenger Anna Smith",
+      "Remove infant from flight",
+      "Add 2 passengers for $80",
+    ])
+      expect(cls("AXButton", name, trip), name).toBe("ambiguous");
+    for (const name of [
+      "2 adults, 1 child",
+      "Remove child aged 2 to 11",
+      "Add infant in seat",
+      "Sun, Apr 18, 1,486 US dollars",
+    ])
+      expect(cls("AXButton", name, trip), name).toBe("clear");
+    for (const name of ["Jetzt buchen", "Забронировать", "Hold this fare", "Next"])
+      expect(cls("AXStaticText", name, trip), name).toBe("ambiguous");
+    expect(cls("AXStaticText", "Logan International Airport", trip)).toBe("clear");
+    expect(
+      cls("AXStaticText", "Boston", { ...trip, focused: field("Arrival time", "AXComboBox") }),
+    ).toBe("ambiguous");
+    const days = [18, 19, 20, 21, 22].map((day) => ({ role: "AXButton", name: `April ${day}` }));
+    for (const windowTitle of [
+      "Cheap Flights - Confirm & Book Your Ticket",
+      "Search Hotels - Review Reservation & Book Your Stay",
+      "Compare Flights | Order Summary | Book Your Trip",
+      "Find flights, confirm order and book your trip",
+      "Change Flight | Southwest Airlines",
+      "My trips - flights | Delta",
+    ]) {
+      expect(cls("AXButton", "Add adult", { ...trip, windowTitle }), windowTitle).toBe("ambiguous");
+      expect(cls("AXButton", "Done", { ...trip, windowTitle, nearby: days }), windowTitle).toBe(
+        "ambiguous",
+      );
+    }
+    for (const task of [
+      "забронируй рейс на 18 апреля",
+      "buche den Flug am 18. April",
+      "don't pay, book the flight on April 18",
+    ])
+      expect(cls("AXButton", "Done", { ...trip, task, nearby: days }), task).toBe("ambiguous");
+  });
+
   it("does not take a wish to hear the price for a wish to pay (2066)", () => {
     for (const task of [
       "find a train to Rome and tell me the price",
@@ -780,6 +832,13 @@ describe("canvas apps", () => {
       "change the price",
       "book the cheapest one",
       "don't forget to pay",
+      "don't save, send it",
+      "найди рейс и забронируй его",
+      "busca el vuelo y resérvalo",
+      "buche den Flug",
+      "réserve une table",
+      "zarezerwuj stolik",
+      "find Midnights and preorder it",
     ])
       expect(asksToCommit(task), task).toBe(true);
   });

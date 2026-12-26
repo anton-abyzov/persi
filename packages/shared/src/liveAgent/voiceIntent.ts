@@ -166,7 +166,8 @@ const REGRET = [
   String.raw`^(?:oh |oops |ah )?wrong\b`,
   String.raw`^(?:oh |oops |ah )?(?:undo (?:that|it|this)|take (?:that|it) back|hang on)\b`,
   String.raw`\b(?:i|you|we) (?:didn't|didnt|did not|shouldn't|should not|wouldn't) (?:\S+ )?(?:mean|want|ask|say|press|click|touch|do|have)\b`,
-  String.raw`\b(?:that|this|it)(?: one)? (?:isn't|isnt|wasn't|wasnt)\b`,
+  // Only as the remark itself: "pick one that isn't expensive" is a detail.
+  String.raw`^(?:(?:and|but|or|oh|well) )?(?:that|this|it)(?: one)? (?:isn't|isnt|wasn't|wasnt)\b`,
   String.raw`\bchanged my mind\b`,
 ].join("|");
 const REGRETS = new RegExp(REGRET);
@@ -277,12 +278,20 @@ export function planKey(text: string): string {
   return words.charAt(0).toLowerCase() + words.slice(1);
 }
 
+/** Courtesy, the assistant's name and fillers in front of a stop. */
+const BEFORE_STOP =
+  /^(?:(?:please|ok|okay|just|can you|could you|hey|persi|jarvis|um+|uh+|oh)(?: |$))+/;
+
 /**
  * Whether the words stop the running task: `whole` when they are only stop words ("no", "stop
  * stop"), `first` when a stop word opens them ("wait, not that one"), otherwise null.
  */
 export function stopPhrase(text: string): "whole" | "first" | null {
-  const words = normalizeUtterance(text).split(" ").filter(Boolean);
+  const said = normalizeUtterance(text);
+  const bare = said.replace(BEFORE_STOP, "");
+  // "Please stop" and "Jarvis, stop" are only a stop. "Please stop the music" is a request.
+  if (bare !== said) return stopPhrase(bare) === "whole" ? "whole" : null;
+  const words = said.split(" ").filter(Boolean);
   if (words.length === 0) return null;
   const at = (i: number): number => {
     for (const phrase of VOICE_STOP_PHRASES) {

@@ -1583,9 +1583,19 @@ const shownIn = (obs: Turn["obs"]): string | null =>
     : `${obs.window?.title}|${obs.elements.map(({ role, name }) => `${role}:${name}`).join("|")}`;
 /** Whether a later look names another page, or other controls, than the one a step was planned on. */
 const otherView = (before: Turn["obs"], after: Turn["obs"]): boolean => {
-  const [was, is] = [shownIn(before), shownIn(after)];
-  return was !== null && is !== null && was !== is;
+  // A clock or an unread count changes by itself and shows nothing.
+  const [was, is] = [before, after].map((obs) => shownIn(obs)?.replace(/\d+/g, "0") ?? null);
+  return was != null && is != null && was !== is;
 };
+
+/** Whether the same app is in front with another window than the one a step was planned on. */
+const otherWindow = (before: Turn["obs"], after: Turn["obs"]): boolean =>
+  before.op === "observe" &&
+  after.op === "observe" &&
+  before.app.pid === after.app.pid &&
+  before.window != null &&
+  after.window != null &&
+  before.window.id !== after.window.id;
 
 /** A different window proves only a transition the specific action can
  * produce. The rest of a multi-command transcript supplies no evidence. */
@@ -1831,7 +1841,9 @@ function provenNotPosted(
   if (!reply) return false;
   return "error" in reply
     ? NOT_POSTED_ERRORS.has(reply.error)
-    : NOT_POSTED_OUTCOMES.has(reply.outcome);
+    : NOT_POSTED_OUTCOMES.has(reply.outcome) &&
+        // The first click of a double click went in before the target changed.
+        !("reason" in reply && reply.reason === "one_click");
 }
 
 /** Keys or text that land wherever keyboard focus is. */
@@ -6163,16 +6175,23 @@ export class LiveAgentLoop {
       // does one that never ran when the request is to send, buy or change something.
       const settles = (i: number) => {
         const later = task.steps.includes("proven", i + 1);
-        const moved = otherView(task.open.get(i)!.turn.obs, turn.obs);
-        if (task.steps[i] === "quiet") return later || moved;
-        // A press the risk check let pass, whose effect no rule could name: Create in a chooser.
-        if (task.steps[i] === "unseen") return later && moved && !asksToCommit(task.original);
-        return (
-          task.steps[i] === "missed" &&
-          later &&
-          // Typed text shows, so the picture says whether it is there.
-          (task.open.get(i)!.deed?.kind === "type" || !asksToCommit(task.original))
-        );
+        const open = task.open.get(i)!;
+        const moved = otherView(open.turn.obs, turn.obs);
+        const typed = open.deed?.kind === "type";
+        // Any part of the page can change by itself, so alone that says nothing about typed text.
+        if (task.steps[i] === "quiet") return later || (moved && !typed);
+        // To answer, the picture is enough. A request to change something needs more: the words
+        // for that are too many to list.
+        const answers = asksToHear(task.original) && !asksToCommit(task.original);
+        // A press the risk check let pass, whose effect no rule could name. Its own window went
+        // and another came: Create in a chooser.
+        if (task.steps[i] === "unseen")
+          return (
+            later &&
+            (answers ? moved : !asksToCommit(task.original) && otherWindow(open.turn.obs, turn.obs))
+          );
+        // Typed text shows, so the picture says whether it is there.
+        return task.steps[i] === "missed" && later && (typed || answers);
       };
       if (doubts.every(settles))
         for (const i of doubts) {
@@ -6371,20 +6390,22 @@ export class LiveAgentLoop {
                 ? task.steps.includes("refused")
                   ? "I can’t arrange those windows: one of them is protected or can’t be resized."
                   : "The window changed before I could arrange it, so I stopped."
-                : kind === "open"
-                  ? "I couldn’t open that. Check the screen and ask again."
-                  : notRun(task)
-                    ? notDoneText(task.refusals.at(-1) ?? "stale_target")
-                    : task.steps.includes("unknown")
-                      ? // t106: the key went out and its effect is unknown, so never "couldn't".
-                        UNSURE_TEXT
-                      : "I couldn’t complete that step in the window in front.";
+                : kind === "open" && task.steps.at(-1) === "unseen"
+                  ? "It is still opening."
+                  : kind === "open"
+                    ? "I couldn’t open that. Check the screen and ask again."
+                    : notRun(task)
+                      ? notDoneText(task.refusals.at(-1) ?? "stale_target")
+                      : task.steps.includes("unknown")
+                        ? // t106: the key went out and its effect is unknown, so never "couldn't".
+                          UNSURE_TEXT
+                        : "I couldn’t complete that step in the window in front.";
         await this.#say("exact", text, gen).catch(() => null);
         if (this.#stale(gen) || task.finished) return;
       }
       return this.#finish(
         task,
-        task.steps.includes("unknown")
+        task.steps.includes("unknown") || task.steps.at(-1) === "unseen"
           ? "unverified"
           : (kind === "instant" || fileRefusal !== null) && notRun(task)
             ? notRunEnd(task)
@@ -6773,6 +6794,8 @@ export class LiveAgentLoop {
       this.#finish(task, "asked");
       return "end";
     }
+    // An answer from before this step may be old now.
+    if (turn.acted && !turn.done) task.answer = [];
     if (turn.halted) return "next";
     if (turn.rejected) {
       // The planner gets the reason and one more turn to correct itself; `done` beside a
@@ -7734,7 +7757,9 @@ export class LiveAgentLoop {
         if (
           line.command.verb === "type" &&
           /[\t\r\n]/.test(line.command.text) &&
-          onSheet(turn.obs.app.bundleId, turn.obs.focused)
+          onSheet(turn.obs.app.bundleId, turn.focus ?? turn.obs.focused) &&
+          // A click in this answer may have put the keyboard in a field of a dialog.
+          !(turn.focusHint && TEXT_ROLE.test(turn.focusHint.role))
         )
           return this.#cells(task, turn, line, line.command.text, admission.simulated, gen);
         return this.#command(task, turn, line, item.decision, admission.simulated, gen);
@@ -9788,6 +9813,16 @@ export class LiveAgentLoop {
           if (!turn.open) turn.abort.abort();
           return;
         }
+        if (real && reply.reason === "one_click") {
+          // The first click is in and its effect is on the next look, which may prove the step. It
+          // is never sent again by itself: that click may have pressed something.
+          if (reply.postT !== undefined && reply.postT <= reply.t) turn.lastT = reply.postT;
+          this.#open(task, turn, command, task.steps.push("unseen") - 1, "unseen");
+          this.#feedback(task, ONE_CLICK_FEEDBACK);
+          turn.halted = true;
+          if (!turn.open) turn.abort.abort();
+          return;
+        }
         // t106: nothing was posted. The same step is tried once more on a new look before the
         // turn ends; every rule and pill runs again for it.
         if (
@@ -9822,11 +9857,9 @@ export class LiveAgentLoop {
             ? "Nothing scrolled. Use a point inside the front window, over the page."
             : reply.reason === "system_message"
               ? SYSTEM_MESSAGE_FEEDBACK
-              : reply.reason === "one_click"
-                ? ONE_CLICK_FEEDBACK
-                : command.verb === "typeElement" && reply.reason === "target_not_hit"
-                  ? "Something lies over that field now, often its own list. Look again. If the right field already has the keyboard, type without a number."
-                  : "The target changed before the step. Look again.",
+              : command.verb === "typeElement" && reply.reason === "target_not_hit"
+                ? "Something lies over that field now, often its own list. Look again. If the right field already has the keyboard, type without a number."
+                : "The target changed before the step. Look again.",
         );
         break;
       case "unknown_effect": {

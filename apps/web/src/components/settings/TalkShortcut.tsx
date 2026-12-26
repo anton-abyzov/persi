@@ -205,7 +205,10 @@ const MODIFIER_NAMES: Readonly<Record<string, string>> = {
 
 /** Turns the next chord pressed into an accelerator. Only physical key positions are read. */
 function acceleratorFromKeys(codes: readonly string[], code: string): string | null {
-  const key = /^Key([A-Z])$/.exec(code)?.[1] ?? /^Digit(\d)$/.exec(code)?.[1];
+  const key =
+    /^Key([A-Z])$/.exec(code)?.[1] ??
+    /^Digit(\d)$/.exec(code)?.[1] ??
+    /^(?:Space|F(?:[1-9]|1\d|2[0-4]))$/.exec(code)?.[0];
   if (!key) return null;
   const order = ["Command", "Control", "Alt", "Shift"];
   const modifiers = order.filter((name) => codes.some((held) => MODIFIER_NAMES[held] === name));

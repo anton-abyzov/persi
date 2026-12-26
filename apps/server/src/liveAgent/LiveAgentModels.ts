@@ -1721,7 +1721,8 @@ const make = Effect.gen(function* () {
             Effect.timeout(STILL_SERVES_MS),
             Effect.orElseSucceed(() => false),
           );
-          if (serves) return null;
+          // The gate gave no answer about the chosen model's own limit, so the reading does.
+          if (serves) return client.spent(model) ? ("provider_rate_limited" as const) : null;
         }
       }
       return limited ? ("provider_rate_limited" as const) : ("provider_unavailable" as const);

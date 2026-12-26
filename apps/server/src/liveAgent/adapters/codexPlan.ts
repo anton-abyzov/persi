@@ -688,8 +688,11 @@ export class CodexPlanClient {
    * one is known) and when the refusal came. It outlives a process, since the plan is the same.
    */
   private refusal: LimitRefusal | null = null;
-  /** The last complete limit reading, with the updates since merged in, and when it was read. */
-  private reading: { value: Rec; readonly atMs: number } | null = null;
+  /**
+   * The last complete limit reading, with the updates since merged in, when it was read, and
+   * whether a window was full then: only such a reading says what a full window still allows.
+   */
+  private reading: { value: Rec; readonly atMs: number; readonly full: boolean } | null = null;
   /** The fullest window's used percent from the last reading. Null: not known. */
   private usage: number | null = null;
   private readonly now: () => number;
@@ -1106,7 +1109,7 @@ export class CodexPlanClient {
    * Whether the model's own limit is used up in the latest reading, by the rule the capacity gate
    * applies to a chosen model. Going on would draw on bought credits. An unknown limit is no denial.
    */
-  private spent(model: string): boolean {
+  spent(model: string): boolean {
     if (this.reading === null) return false;
     return spentModelWindow(modelLimits(this.reading.value), this.now(), model) !== undefined;
   }
@@ -1400,15 +1403,17 @@ export class CodexPlanClient {
     const read = await this.request("account/rateLimits/read", null, signal).catch(() => null);
     if (read === null) return false;
     const limit = limitOf(read);
-    this.reading = limit === null ? null : { value: read, atMs: this.now() };
-    this.limit = this.held(limit, fullestWindow(read)?.usedPercent ?? null);
+    const used = fullestWindow(read)?.usedPercent ?? null;
+    this.reading =
+      limit === null ? null : { value: read, atMs: this.now(), full: (used ?? 0) >= 100 };
+    this.limit = this.held(limit, used);
     return true;
   }
 
   /**
    * A limit update is sparse: what it leaves out keeps the last complete reading's value and is
-   * never permission by itself. When it fills a window and only an older reading would still allow
-   * use, the limit becomes unknown, so the next step reads it again before it sends anything.
+   * never permission by itself. When it fills a window and only an older reading, or one from
+   * before the window was full, would still allow use, the limit becomes unknown, so the next step reads it again before it sends anything.
    */
   private limitUpdated(params: Rec): void {
     const { reading } = this;
@@ -1421,7 +1426,7 @@ export class CodexPlanClient {
       reading !== null &&
       update.reached &&
       !limit.reached &&
-      this.now() - reading.atMs > LIMIT_READING_FRESH_MS
+      (!reading.full || this.now() - reading.atMs > LIMIT_READING_FRESH_MS)
     )
       this.limit = this.held(null);
     else this.limit = this.held(limit, fullestWindow(value)?.usedPercent ?? null);
@@ -1518,6 +1523,9 @@ export class CodexPlanClient {
         ? this.reading
         : null;
     if (this.limit === null) throw new CodexRefused("provider_unavailable", "check_failed");
+    // The old reading says nothing about a stand-in's limit now.
+    if (standIn !== null && old && read === null)
+      throw new CodexRefused("provider_unavailable", "check_failed");
     if (standIn !== null && this.spent(standIn))
       throw new CodexRefused("provider_rate_limited", "limit_reached");
     if (!this.limit.reached) return null;

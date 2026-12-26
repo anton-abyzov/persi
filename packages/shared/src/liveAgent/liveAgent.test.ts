@@ -1050,6 +1050,13 @@ describe("voice intent", () => {
     ]);
   });
 
+  it("stops on a stop with courtesy or a name before it, and not on a request to stop something", () => {
+    for (const text of ["please stop", "Jarvis, stop.", "ok, stop", "hey Persi, can you stop"])
+      expect(stopPhrase(text), text).toBe("whole");
+    for (const text of ["please stop the music", "ok", "Jarvis", "please open Notes"])
+      expect(stopPhrase(text), text).toBeNull();
+  });
+
   it("stops on the Cyrillic spelling the local model sometimes writes for Stop", () => {
     expect(stopPhrase("Стоп.")).toBe("whole");
     expect(stopPhrase("Стопка бумаги")).toBeNull();
@@ -1497,6 +1504,7 @@ describe("voice intent", () => {
     "and tell her I didn't have time",
     "and say that it's the wrong file",
     "and ask why that is wrong",
+    "and pick one that isn't expensive",
   ])("joins %j to the request it finishes", (text) => {
     expect(takesBack(text)).toBe(false);
     expect(relatesTo("email Maria about the report", text)).toBe("detail");
@@ -1506,6 +1514,7 @@ describe("voice intent", () => {
     "and don't press that",
     "no wait, that's wrong",
     "and that's the wrong one",
+    "but that isn't it",
     "but I didn't mean that",
     "and leave it alone",
     "and type it that's the wrong one",
@@ -2865,6 +2874,9 @@ describe("the owner's first real test", () => {
       "https://user@example.com/?q=1",
       "https://example.com/#top",
       "https://example.com./",
+      'https://example.com/?q="a"',
+      "https://example.com/?q=a%20b|c",
+      "https://example.com/?q=100%",
       `https://example.com/${"a".repeat(200)}`,
       "javascript:alert(1)",
     ])

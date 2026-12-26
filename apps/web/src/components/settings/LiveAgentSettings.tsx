@@ -884,6 +884,47 @@ function LiveAgentControls({
       ?.focus({ preventScroll: true });
   }
 
+  const shortcutRow = (
+    <SettingsRow
+      id="live-agent-shortcut"
+      title={tx("Shortcut")}
+      literal
+      description={
+        config.shortcutTaken ? (
+          <>
+            <span className="block font-medium text-foreground">
+              {platformShortcut(config.shortcut, platform)}
+            </span>
+            <span role="alert" className="text-error-foreground">
+              {errorText("shortcut_taken")}
+            </span>
+          </>
+        ) : shortcutClashesWithAltGr(config, platform) ? (
+          <span role="alert" data-altgr-clash="" className="text-warning-foreground">
+            {tx(
+              "{shortcut} types a character with AltGr on this keyboard layout. Choose Change to pick another.",
+              { shortcut: platformShortcut(config.shortcut, platform) },
+            )}
+          </span>
+        ) : (
+          tx("{shortcut} starts {name} from any app.", {
+            shortcut: platformShortcut(config.shortcut, platform),
+            name: LIVE_AGENT_NAME,
+          })
+        )
+      }
+      control={
+        <ShortcutRecorder
+          size="sm"
+          disabled={busy}
+          label={tx("Change {topic}", { topic: tx("Shortcut") })}
+          onRecord={(shortcut) => {
+            if (shortcut !== config.shortcut) void save({ shortcut });
+          }}
+        />
+      }
+    />
+  );
   const consentRow = (
     <ConsentRow
       share={config.share}
@@ -1164,45 +1205,7 @@ function LiveAgentControls({
               />
             }
           />
-          <SettingsRow
-            id="live-agent-shortcut"
-            title={tx("Shortcut")}
-            literal
-            description={
-              config.shortcutTaken ? (
-                <>
-                  <span className="block font-medium text-foreground">
-                    {platformShortcut(config.shortcut, platform)}
-                  </span>
-                  <span role="alert" className="text-error-foreground">
-                    {errorText("shortcut_taken")}
-                  </span>
-                </>
-              ) : shortcutClashesWithAltGr(config, platform) ? (
-                <span role="alert" data-altgr-clash="" className="text-warning-foreground">
-                  {tx(
-                    "{shortcut} types a character with AltGr on this keyboard layout. Choose Change to pick another.",
-                    { shortcut: platformShortcut(config.shortcut, platform) },
-                  )}
-                </span>
-              ) : (
-                tx("{shortcut} starts {name} from any app.", {
-                  shortcut: platformShortcut(config.shortcut, platform),
-                  name: LIVE_AGENT_NAME,
-                })
-              )
-            }
-            control={
-              <ShortcutRecorder
-                size="sm"
-                disabled={busy}
-                label={tx("Change {topic}", { topic: tx("Shortcut") })}
-                onRecord={(shortcut) => {
-                  if (shortcut !== config.shortcut) void save({ shortcut });
-                }}
-              />
-            }
-          />
+          {shortcutRow}
         </>
       ) : (
         <SettingsRow
@@ -1221,6 +1224,10 @@ function LiveAgentControls({
           }
         />
       )}
+      {/* The shortcut can keep Jarvis from turning on, so it can be changed while it is off. */}
+      {!config.enabled && (config.shortcutTaken || error === errorText("shortcut_taken"))
+        ? shortcutRow
+        : null}
       {/* Never opened by the page itself: a search or a Change button opens it for one row. */}
       <details id="live-agent-advanced">
         <summary className="cursor-pointer px-3 py-3 text-sm font-medium focus-visible:outline-2 focus-visible:outline-ring sm:px-4">
