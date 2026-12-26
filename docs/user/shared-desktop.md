@@ -29,11 +29,13 @@ distance.
 
 You need a few minutes, both computers and the Mac's password.
 
-**1. Turn sharing on.** On that Mac, open **Settings > Machines** and find **Screen sharing**. Turn on
-**Let your approved devices view this machine's screen**. macOS asks for Touch ID or your password.
+**1. Turn sharing on.** On that Mac, open **Settings > Machines** and find **Screen sharing**. Turn
+on **Let your approved devices view this machine's screen**. macOS asks for Touch ID or your
+password.
 
-**2. Let macOS show the screen.** Next to **Show this screen**, press **Open System Settings** and turn
-on Persi. Then press **Quit and reopen**, because macOS applies this only after a restart of the app.
+**2. Let macOS show the screen.** Next to **Show this screen**, press **Open System Settings** and
+turn on Persi. Then press **Quit and reopen**, because macOS applies this only after a restart of
+the app.
 
 **3. Let macOS accept clicks and keys.** Next to **Control from your devices**, press **Open System
 Settings**. The list is called **System & App Protection Override** on macOS 27.3. Other versions
@@ -43,8 +45,8 @@ call it **Device Control and Data Access** or **Accessibility**. If Persi is not
 ![The macOS list that allows control, with Persi offered under the plus button](../images/shared-desktop/macos-control-list.webp)
 
 macOS then warns you that an app in this list can control the Mac and reach your data. That is true,
-and it is what lets you click and type from far away. If you only want to look, skip this step. To go
-on, choose **Override System Protections**, confirm each item and enter your password.
+and it is what lets you click and type from far away. If you only want to look, skip this step. To
+go on, choose **Override System Protections**, confirm each item and enter your password.
 
 When both rows say **Allowed**, the Mac is ready.
 
@@ -55,8 +57,9 @@ the Mac asks whether the new device may use it. Type the 6-character code from t
 press **Allow**. [Add a machine](./add-a-machine.md) has the details.
 
 **5. Open the screen once.** On the other computer, press **View screen** next to the Mac. The Mac
-shows a question for 60 seconds. Choose **Always allow this device**, then type the 6-digit code from
-the Mac on the other computer. If macOS asks whether Persi may bypass its window picker, allow it.
+shows a question for 60 seconds. Choose **Always allow this device**, then type the 6-digit code
+from the Mac on the other computer. If macOS asks whether Persi may bypass its window picker, allow
+it.
 
 ![The Mac asks whether Work Laptop may view its screen](../images/shared-desktop/allow-view.webp)
 
@@ -78,22 +81,29 @@ still to come, so test your own computer before you rely on it from far away.
 2. On that computer, open **Settings > Machines > Screen sharing** and turn on the switch.
    The system asks for an administrator password.
 3. From your other computer, press **View screen**. At the Linux computer, choose **Always allow**.
-   The system's dialog shows an ID in four groups. If it matches the ID on your other computer, enter
-   the administrator password.
+   The system's dialog shows an ID in four groups. If it matches the ID on your other computer,
+   enter the administrator password.
 4. Type the 6-digit code from the Linux screen on your other computer, within 60 seconds.
-5. Press **Request control** and allow it at the Linux computer. **Can unlock this computer** is a
-   permission of its own. Each new permission asks for the administrator password again.
+5. Press **Request control** and allow it at the Linux computer. **Can unlock this computer** is
+   ticked for you. Clear it if you want control only. Each new permission asks for the administrator
+   password again.
+6. The login screen is separate. To let the device use it when nobody is signed in, for example
+   after a restart, turn on **Can sign in at the login screen** under **Always allowed devices**. It
+   needs control and unlock first, and the administrator password. Nothing on the Linux computer's
+   screen shows that someone is connected then. This is the part that still waits for a full test.
 
 If you are already away and none of this was done, ask a person at the Linux computer to do it. The
 first approval of a device, and every new permission, needs an administrator password there.
 
 ### Test it once
 
-Lock the computer. Open its screen from your other computer, unlock it, move the pointer, then choose
-**End (locks … again)**. Wait a minute and check that the computer really locked. Five minutes at home tells you more than any status line.
+Lock the computer. Open its screen from your other computer, unlock it, move the pointer, then
+choose **End (locks … again)**. Wait a minute and check that the computer really locked. Five
+minutes at home tells you more than any status line.
 
 Then make sure the computer stays reachable: plug it in, stop it from sleeping, and keep Persi
-running. On a Mac, **Ready while away** under your device in **Screen sharing** checks these for you.
+running. On a Mac, **Ready while away** under your device in **Screen sharing** checks these for
+you.
 
 ## Use it
 
@@ -102,14 +112,39 @@ running. On a Mac, **Ready while away** under your device in **Screen sharing** 
 1. Open **Settings > Machines** and press **View screen** on the computer's card. In the desktop app
    the screen opens in its own window. In a browser it opens over the page.
 2. Press **Request control** when you want to click or type.
-3. If the computer is locked, type its login password in the **Locked** panel. Persi passes it to the
-   system and does not save it.
-4. Press **End** when you are done. If you unlocked the computer, choose **End (locks … again)**. Persi
-   waits 45 seconds for the same device to come back, then tries to lock the computer. Check that it
-   locked: the system can refuse, and Persi then lists the failed lock under **Screen sharing** on that
-   computer. **End and leave unlocked** skips this step, and so does **Stop** at a Mac.
+3. If the computer is locked, type its login password in the **Locked** panel. Persi passes it to
+   the system and does not save it.
+4. Press **End** when you are done. If you unlocked the computer, choose **End (locks … again)**.
+   Persi waits 45 seconds for the same device to come back, then tries to lock the computer. Check
+   that it locked: the system can refuse, and Persi then lists the failed lock under **Screen
+   sharing** on that computer. **End and leave unlocked** skips this step, and so does **Stop** at a
+   Mac.
 
-On a slow connection, turn on **Low bandwidth** in the viewer.
+On a slow connection, turn on **Low bandwidth** in the viewer. **Picture details** shows how the
+picture arrives. If the computer has several displays, the viewer has a button for each one.
+
+If a computer's screen is not set up yet, its card can show **Ask … to set up**. It sends a notice
+to that computer, at most once in 10 minutes, and turns nothing on. A person there still has to do
+it.
+
+### Use a Mac's shortcuts and Spaces
+
+While you control a Mac, the bar in the viewer has buttons for what your own computer would catch
+first. Both computers need a recent version of Persi.
+
+- **Dock**, **Mission Control**, **Apps**, **Spotlight**, **Desktop** and **Next window**.
+- The arrows beside **Spaces**, which move to the next desktop. You can also swipe sideways with two
+  fingers over the shortcut buttons.
+- The icons of the open apps. Click one to bring it to the front.
+- **Keys**, a menu that switches apps, forces an app to quit, takes a screenshot, locks the screen
+  and more. **Type text…** is there too.
+
+**Type text…** types up to 10,000 characters for you. Press **Type** to send them. Persi does not
+read your clipboard. If the two keyboards have different layouts, choose under **Keys go** whether
+your keys arrive as keys or as characters.
+
+Press Control+Option+Escape to get your keyboard back. **Stop control** ends control and keeps the
+picture. While a device controls a Mac, agents on that Mac pause their own use of the screen.
 
 ## Who can see your screen
 
@@ -118,16 +153,19 @@ On a slow connection, turn on **Low bandwidth** in the viewer.
 - **You see when it is on.** While someone views an unlocked desktop, a banner names the device and
   has a **Stop** button.
 - **Viewing is not control.** They are two permissions, and each one is allowed at the computer.
-- **Every visit is listed.** The Mac keeps its recent sessions under **Screen sharing**: which device,
-  when, and whether it also had control.
+- **The picture is sealed.** Between two desktop apps it is encrypted from end to end. The services
+  in between cannot see it, and Persi does not keep it.
+- **Every visit is listed.** The Mac keeps its recent sessions under **Screen sharing**: which
+  device, when, and whether it also had control.
 - **Permissions run out.** They end 30 days after the last use. Opening the screen renews viewing,
   from a browser too. Only the installed desktop app also renews control and unlock.
 - **Sessions end.** One device views at a time, for at most 2 hours.
 
 ![The banner on the Mac names the device and has a Stop button](../images/shared-desktop/banner.webp)
 
-**Remove** takes back everything the device was allowed: viewing, control and unlock. To leave it with
-viewing only, remove it, allow viewing again and decline control. **Can unlock** has its own switch.
+**Remove** takes back everything the device was allowed: viewing, control and unlock. To leave it
+with viewing only, remove it, allow viewing again and decline control. **Can unlock** has its own
+switch.
 
 ![Always allowed devices, with Remove and the Can unlock switch](../images/shared-desktop/allowed-devices.webp)
 

@@ -4,7 +4,7 @@ A cloud environment is a Linux machine that Persi creates in your own Hetzner Cl
 
 Open **Settings → Machines → Cloud environments** on the machine that should own the VMs, usually your laptop or desktop.
 
-Already have a server you reach over SSH? Use **Connect via SSH** in the same section. See [Linux worker](./linux-worker.md#connect-via-ssh).
+Already have a server you reach over SSH? Follow [Connect via SSH](./linux-worker.md#connect-via-ssh) instead. Read its note about a saved OpenAI key before you choose **Run**.
 
 ## 1. Give Persi a Hetzner token
 

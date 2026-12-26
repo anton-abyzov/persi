@@ -19,7 +19,7 @@
   <a href="https://github.com/anton-abyzov/persi"><img alt="GitHub stars" src="https://img.shields.io/github/stars/anton-abyzov/persi?style=social" /></a>
   <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/license-MIT-blue" /></a>
   <a href="https://github.com/anton-abyzov/persi/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/anton-abyzov/persi" /></a>
-  <a href="https://apps.apple.com/app/id6824245458"><img alt="iPhone and iPad app on the App Store" src="https://img.shields.io/badge/App%20Store-iPhone%20and%20iPad-0D96F6?logo=apple&logoColor=white" /></a>
+  <a href="https://apps.apple.com/app/id6824245458"><img alt="iPhone app on the App Store" src="https://img.shields.io/badge/App%20Store-iPhone-0D96F6?logo=apple&logoColor=white" /></a>
   <a href="https://play.google.com/store/apps/details?id=com.specwithcode.android"><img alt="Android app on Google Play" src="https://img.shields.io/badge/Google%20Play-Android-34A853?logo=googleplay&logoColor=white" /></a>
 </p>
 
@@ -80,7 +80,7 @@ Jarvis is off by default. It needs Apple silicon and macOS 14 or later. Spoken r
 <h3>A personal assistant in the same app</h3>
 <p>Persi briefs you each morning on the mail that needs a reply and on your day, with drafts ready, and sends only the replies you approve. Talk to it on the desktop, on your phone (iPhone or Android) or through your own Telegram bot. It runs on your computer, so it answers while that computer is awake.</p>
 <p>While both machines are online, use <a href="docs/studio/aide-chat-separation.md#continue-on-another-machine">Continue on…</a> to copy your main conversation or a topic to another linked machine and keep the original.</p>
-<p><a href="docs/studio/google-account.md">Docs</a> · <a href="docs/studio/telegram-channel.md">Telegram</a> · <a href="docs/studio/slack.md">Slack</a></p>
+<p><a href="docs/user/assistant.md">Docs</a> · <a href="docs/user/telegram.md">Telegram</a> · <a href="docs/user/slack.md">Slack</a></p>
 </td>
 </tr>
 <tr>
@@ -124,7 +124,7 @@ Jarvis is off by default. It needs Apple silicon and macOS 14 or later. Spoken r
 <h3>Your machines, your phone</h3>
 <p>When you control another Mac, swipe sideways with two fingers over the shortcut buttons or click the arrows beside <a href="docs/studio/screen-sharing.md#switch-spaces-on-a-remote-mac">Spaces</a> to switch its desktops.</p>
 <p>Hover over the CPU and memory meter in the project header to see who is using your machine. Open the leaderboard in Overview to compare tasks and other apps, inspect a process tree or pause a busy preview. Select a connected machine to see its own readings.</p>
-<p>Join a Mac, a Linux box or a Windows PC and run a thread where the code already is. Approve a command from the <a href="https://apps.apple.com/app/id6824245458">iPhone and iPad app</a> or the <a href="https://play.google.com/store/apps/details?id=com.specwithcode.android">Android app</a>. Connect reaches a machine through a managed link: 3 per account are free (founders keep 10 while the free pool has room), and an extra link will cost $8 a month or $80 a year once checkout opens. Tailscale or your own Cloudflare tunnel needs no link. The iPhone app comes with an Apple Watch app for talking to Persi, approving a command and answering a question.</p>
+<p>Join a Mac, a Linux box or a Windows PC and run a thread where the code already is. Approve a command from the <a href="https://apps.apple.com/app/id6824245458">iPhone app</a> or the <a href="https://play.google.com/store/apps/details?id=com.specwithcode.android">Android app</a>. Connect reaches a machine through a managed link: 3 per account are free (founders keep 10 while the free pool has room), and an extra link will cost $8 a month or $80 a year once checkout opens. Tailscale or your own Cloudflare tunnel needs no link. The iPhone app comes with an Apple Watch app for talking to Persi, approving a command and answering a question.</p>
 <p><a href="docs/user/add-a-machine.md">Docs</a></p>
 </td>
 </tr>
@@ -204,7 +204,7 @@ In a project's Threads pane, **Resolve** can close a failed thread even when a u
 - **Review** is started by hand or turned on per project. It needs a signed-in reviewer from another family.
 - **The record in git** needs SpecWeave set up in the project, and you commit the files.
 - **The mail briefing** reads Gmail only through your own Google OAuth client; the built-in client can send a reply you approve but cannot read mail. Replies are approved in the app, not from Telegram. [Google setup](docs/studio/google-account.md).
-- **Slack** needs a Slack app of your own, made from a prefilled manifest in a few clicks; a workspace admin may have to approve it. Agents read the channels you can see, never direct messages, and post only a message you approve. [Slack setup](docs/studio/slack.md).
+- **Slack** needs a Slack app of your own, made from a prefilled manifest in a few clicks; a workspace admin may have to approve it. Agents read the channels you can see, never direct messages, and post only a message you approve. [Slack setup](docs/user/slack.md).
 - **MCP servers** can require separate sign-ins for each tool. In [MCP connections](docs/connections-library.md), open **Sign in once** for the steps on that machine. **Check sign-in** asks Claude Code and Codex which approvals they need. **Check connectors** shows which servers Claude Code already gets from claude.ai. If Copilot CLI has disabled a server, choose **Enable**, review the command, then select **Save**. In **Settings > Providers > Antigravity**, turn off **Load my Antigravity MCP servers** to leave your servers out of new sessions for that instance.
 - **Other machines** are each paired separately. Being reachable is not permission.
 

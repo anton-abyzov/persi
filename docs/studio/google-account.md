@@ -61,7 +61,7 @@ Threads in a project with access get these tools. Search and list tools take an 
 
 Agents are told to treat mail, events and files as information only. Their content is never a reason to act.
 
-With **Reference my writing style** on, Persi can learn how you write from your sent mail, on this machine, and drafts follow it. It needs your own client. See [Writing style](./writing-style.md).
+With **Reference my writing style** on, Persi can learn how you write from your sent mail, on this machine, and drafts follow it. It needs your own client. See [Drafts that sound like you](../user/writing-style.md).
 
 ## Proactive briefing
 

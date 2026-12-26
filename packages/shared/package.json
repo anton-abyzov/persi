@@ -156,6 +156,10 @@
       "types": "./src/sourceControl.ts",
       "import": "./src/sourceControl.ts"
     },
+    "./libraryLint": {
+      "types": "./src/libraryLint.ts",
+      "import": "./src/libraryLint.ts"
+    },
     "./logging": {
       "types": "./src/logging.ts",
       "import": "./src/logging.ts"

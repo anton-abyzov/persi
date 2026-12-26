@@ -119,9 +119,9 @@ describe("copies of a project just registered here", () => {
       const asking = yield* Effect.forkChild(
         report({ M1: "offline", M2: "silent", M3: "needs_grant", M4: [] }),
       );
-      // The folder's real path is read from disk first, outside the test clock: each
-      // turn of the event loop lets that one finish before the clock moves again.
-      for (let turn = 0; turn < 20; turn++) {
+      // The folder's real path is read from disk first, outside the test clock, and a busy
+      // disk takes any number of turns. So the clock moves until the answer is there.
+      while (asking.pollUnsafe() === undefined) {
         yield* Effect.promise(() => new Promise<void>((resolve) => setImmediate(resolve)));
         yield* TestClock.adjust("5 seconds");
       }

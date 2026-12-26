@@ -2,6 +2,8 @@
 
 A thread that works in its own worktree records two things: the folder path and the branch. If the folder disappears, the thread can't run until the folder is back or the thread moves.
 
+The buttons a person sees, and when to choose each, are in the user guide: [Thread folder is missing](../user/troubleshooting.md#thread-folder-is-missing) and [Project folder is missing](../user/troubleshooting.md#project-folder-is-missing). This page has the rules behind them, the failure codes and the repair from a shell.
+
 ## Symptom
 
 Sending a message fails at once and the queue is held. The banner reads **Thread folder is missing**, with a message like:
@@ -32,13 +34,11 @@ A git failure for another reason (a lock, a branch checked out elsewhere) keeps 
 
 ## The banner actions
 
-The banner and the failed timeline row offer these instead of Continue and Switch model:
+The banner and the failed timeline row offer [these buttons](../user/troubleshooting.md#thread-folder-is-missing) instead of Continue and Switch model. What they do underneath:
 
-| Action                                  | What it does                                                                                                                                             | Use it when                                                                                                                                        |
-| --------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Recreate folder from &lt;branch&gt;** | Runs the same restore as above, on demand, then releases the held queue. Shown only when the branch may still exist and you can write to source control. | The folder was deleted but the branch is still there, for example after a cleanup.                                                                 |
-| **Use the project folder**              | Points the thread at the project's main folder (its name is in the button's tooltip) and releases the held queue. The branch setting stays as it was.    | The branch is gone, or you want to continue in the main checkout. The thread then edits the main folder, so check which branch it has checked out. |
-| **Resolve thread**                      | Resolves the thread, as Resolve does elsewhere.                                                                                                          | The work is finished or no longer needed.                                                                                                          |
+- **Recreate folder from &lt;branch&gt;** runs the same restore as above, on demand, then releases the held queue. It shows only when the branch may still exist and the connection can write to source control.
+- **Use the project folder** points the thread at the project's main folder (its name is in the button's tooltip) and releases the held queue. The branch setting stays as it was.
+- **Resolve thread** resolves the thread, as Resolve does elsewhere.
 
 If a file sits at the folder's path, **Recreate folder** says so instead: move the file, then try again. If the owner record's repository can't be reached, it says so and recreates nothing. For a coordinator thread, releasing the queue keeps queued requests on their own model, as **Resume** does.
 
@@ -59,15 +59,13 @@ What the app does:
 
 A folder the app is not allowed to read, or that answers with a disk error, is not missing: the turn fails and names that cause.
 
-The project page names the folder, the reason and the app folder in use, and looks again every 30 seconds. To get back:
+The project page names the folder, the reason and the app folder in use, and looks again every 30 seconds. The user guide has [the ways back](../user/troubleshooting.md#project-folder-is-missing). Behind them:
 
-| Action          | Use it when                                                                                                                                                              |
-| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Reconnect       | The drive is away. Connect it; the next turn runs in the project folder with the same conversation. **Try again** on the page checks at once.                              |
-| **Relink**      | The folder moved. It opens Project settings at the folder row; choose the new place.                                                                                      |
-| **Clone again** | The folder was deleted. Shown only when the project saved the repository it kept at that path and the parent folder is there, never for a link or a drive that is not connected. |
+- When a drive returns, the next turn runs in the project folder with the same conversation. **Try again** on the page checks at once.
+- **Relink…** opens Project settings at the folder row.
+- **Clone again** shows only when the project saved the repository it kept at that path and the parent folder is there, never for a link or a drive that is not connected.
 
-A failed coordinator or thread offers **Try again**, which sends the message again, and **Relink**. Another model is not offered: it would run in the same folder.
+A failed coordinator or thread offers **Try again**, which sends the message again, and **Relink…**. Another model is not offered: it would run in the same folder.
 
 Files made while the folder was away stay in the app folder. Move the ones you want to keep; the app never merges them.
 

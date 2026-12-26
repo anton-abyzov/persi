@@ -79,6 +79,29 @@ It ends by itself at the window's reset: a boost past that time is not read at a
 
 An offline machine's reading is stale, so it raises no warning, and neither does an account you signed out of. The hosted app has no main machine to save a dismissal on, so it shows no banner. Turn the warnings off under Settings > Models, "Warn before quota resets unused"; the choice is saved on your main machine.
 
+## When Persi counts a plan as having room
+
+When a thread stops on a usage limit, Persi looks for another model that can continue it. A plan
+with a usage reading counts as having room only when all of this is true:
+
+- The provider is turned on, installed, signed in and ready.
+- Your account lists the model. A model ID you typed yourself does not prove that you can use it.
+- The usage reading is at most five minutes old. For Antigravity it is one hour.
+- No window that applies to the model is full, and the provider has not refused a turn since the
+  reading.
+
+A reset time that has just passed is not enough. Persi waits for a new reading that shows the room.
+To get one now, refresh **Usage > Limits**.
+
+Persi does not move a thread to a provider billed per use unless you allowed it. [When a provider
+runs out](./usage.md#when-a-provider-runs-out) lists those choices, and says what happens with a
+provider that reports no usage.
+
+Grok Build and Cursor are separate providers in Persi, but they can share one allowance. On The X
+Subscription, Cursor's Grok models use the same weekly pool as the Grok apps and X. Look at
+**Included usage** before you count on Cursor as a second plan. See [Plans and
+billing](./cursor.md#plans-and-billing).
+
 ## Accounts across your machines
 
 Open **Usage**, then **Accounts** (press **A** on the Usage page). It answers three questions without visiting each machine: how many accounts you have with each provider, which machines share each one, and what each has left and has used.

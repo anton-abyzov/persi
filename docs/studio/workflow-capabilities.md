@@ -35,3 +35,14 @@ No external service calls are performed to prove workflow readiness. Even when e
 Agents can read the same evidence with `studio_workflow_capabilities {"skill":"match-report"}`. It is restricted to the calling project and returns each provider's own observations; an empty result does not prove the tool or workflow is unavailable elsewhere.
 
 The existing app-managed project connections remain the explicit way to make a tool available across providers. Native provider plugins and ChatGPT account connectors keep their own loading and authorization rules. These checks do not emulate those connectors for other providers.
+
+## How Settings > Skills handles files
+
+The [skills guide](../user/skills.md) has the steps. These rules sit behind them.
+
+- **Thread folders.** Persi links a project skill folder that a thread's own folder lacks into the same skill root. It writes only to a folder it made for a thread, never to a repository's main checkout, and never replaces a folder or a link that Git tracks. The links stay out of `git status` through a `.gitignore` inside the thread folder's skill root. The repository's shared exclude file is not changed.
+- **Replacing a copy.** A replacement is bound to its preview. If the source or a destination changes in between, the preview is refused and must be made again. Replacing copies does not publish a version.
+- **Editing.** Frontmatter that the editor does not support is reported, not dropped. Copies managed by a plugin or by the agent cannot be edited.
+- **Installing on other machines.** An installation through the registry needs a verified content hash and permission to maintain machines. If the connection drops after a machine accepted it, the outcome stays unknown until that machine is read again. Finding the skill there is not an installation receipt.
+- **Codex or Cursor without Claude Code.** The installer transforms Claude-specific frontmatter for these agents. The files can be written while the exact-content check fails, and Persi then does not report the skill as installed. Selecting Claude Code as well provides the original content.
+- **Rendering.** **Instructions** renders Markdown links and inline code. It does not run embedded HTML or fetch remote images.

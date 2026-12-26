@@ -14,7 +14,7 @@ You can [choose how much of the agent's work you see](#choose-how-much-of-the-ag
 
 ## Threads, projects and machines
 
-- **Start a thread**: pick a folder, a provider and a model, and talk to the agent. Plans, approvals, steering, queued turns and git checkpoints work as in the agent's own app.
+- **Start a chat** for a quick question: choose **New chat**, pick a model and ask. It needs no project. Plans, approvals, steering and queued turns work as in the agent's own app. A chat works in a plain folder without Git, so Persi cannot bring back a file the agent changed there. For files you may want to restore, use a project in Git, with [its own worktree](./thread-sidebar.md).
 - **Start a project** when the work is bigger than one thread: give it a goal and let the coordinator hand tasks to workers. See [project orchestration](../studio/project-orchestration.md).
 - **Add a machine**: run Persi on it, then pair it. Being reachable is not permission; every machine and browser is paired separately. To pair a browser:
 
@@ -64,7 +64,7 @@ The composer's access selector also controls a provider's **Allow All** setting.
 
 ## Providers and models
 
-To connect Copilot, Grok or Gemini, use **Add or manage providers** in the model picker. [Provider setup](../studio/copilot-and-grok.md) explains installation, sign-in and model discovery; a connected usage source only reports quota.
+To connect Copilot, Grok or Gemini, use **Add or manage providers** in the model picker. [Provider setup](./providers-copilot-grok-gemini.md) explains installation, sign-in and model discovery; a connected usage source only reports quota.
 
 The model picker distinguishes the coding harness from the model and its billing source. See the [harness integration guide](../providers/harnesses.md) for OpenCode, Pi, native adapters and verification limits.
 

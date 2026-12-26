@@ -124,7 +124,7 @@ az login
 To start from nothing, choose **New project** in the command palette (`Cmd/Ctrl+K`), or
 **New project** under **Add Project**, and type a name. Under **Project location**, choose the
 folder to create the project in, such as `~/Projects`. Persi makes a Git repository there with a
-README, an icon, and a first commit, then opens a new thread in it. The folder is named after the
+README, an icon, and a first commit, then opens the project. The folder is named after the
 project, like `pinball-stats` for "Pinball Stats". Projects made without a location go in
 `~/.specwithcode/projects` (the `projects` folder of your Persi data directory). Turn on **Create
 private repository on GitHub** to also publish it. If Git has no name or email on that machine, the
@@ -150,8 +150,8 @@ uses the project's instructions and recent commit subjects.
 
 ## Review and merge
 
-Open **Code Review** from the account menu to review changes and comments, request reviewers, check out a branch,
-or merge. You can edit review titles and descriptions and your own comments where the host allows it.
+Open **Code Review** from the account menu to review changes and comments, request reviewers,
+ask the coordinator to check out a branch, or merge. You can edit review titles and descriptions and your own comments where the host allows it.
 GitLab calls these merge requests.
 
 Enable **Remove agent credits when merging** in Settings → Projects → Source Control to remove recognized

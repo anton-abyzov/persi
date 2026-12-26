@@ -181,6 +181,11 @@ To let your main machine start work on this one, run the installer with `--join`
 this machine from your other devices, run `persi connect` instead; see
 [Remote access](./remote-access.md#remote-access-through-persi).
 
+If this machine already runs Persi and holds an OpenAI key for live voice, your main machine can copy
+it without asking once the line is added. A newer key or removal here also replaces or deletes the
+main machine's own key. If either machine has ever held such a key, read
+[what pairing does to it](./add-a-machine.md#the-openai-key-for-live-voice) before you make the line.
+
 ```bash
 curl -fsSL https://persi.dev/download/install.sh | bash -s -- --join --coordinator '<main-machine-environment-id>'
 ```
@@ -215,7 +220,10 @@ npm i -g persi
 persi --version
 ```
 
-If the desktop app is already running on this Mac, use its server. Run
+If the desktop app is already running on this Mac, use its server. A main machine you join can copy an
+OpenAI key saved for live voice here without asking. A newer key or removal here also replaces or
+deletes its own key. If either machine has ever held such a key, first read
+[what pairing does to it](./add-a-machine.md#the-openai-key-for-live-voice). Then run
 `persi fleet invite --coordinator '<main-machine-environment-id>'` to
 [add the machine](./add-a-machine.md#with-npm). Otherwise, choose how to run the server.
 
@@ -284,7 +292,7 @@ persi app
 ```
 
 If your install has no `persi` command, run `specwithcode app` instead. This opens
-a new thread for the current directory, adding the project if needed.
+the project for the current directory, adding it if needed.
 Pass a path, such as `persi app ../my-project`, to open another directory. It requires
 the desktop app, so a standalone server or an SSH session is not enough. If the
 command cannot reach the app, start or update the desktop app and try again.
@@ -302,7 +310,7 @@ To reach a computer from the phone:
 2. Get the app on the phone. **Your phone** on the Machines page shows a code to scan that
    leads to the right store.
 3. Sign in on the phone with the same account. The computer shows up there by itself, and the
-   phone shows up on the Machines page. There is nothing to scan or type.
+   phone shows up on the Machines page. If the phone shows a code, approve it on the computer.
 
 If you cannot use Persi, pair over your own network instead: see
 [remote access](./remote-access.md). The phone's browser also works, through the same page.
