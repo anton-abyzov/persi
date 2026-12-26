@@ -394,6 +394,342 @@
           "group": "Waiting"
         }
       }
+    },
+    {
+      "name": "negative list",
+      "offline": false,
+      "shells": [
+        {
+          "createdBy": "agent",
+          "creationSource": "mcp",
+          "id": "thr_negative_list",
+          "projectId": "proj_status",
+          "title": "thr_negative_list",
+          "providerInstanceId": "claudeAgent",
+          "modelSelection": {
+            "instanceId": "claudeAgent",
+            "model": "claude-opus-5-5"
+          },
+          "runtimeMode": "full-access",
+          "interactionMode": "default",
+          "branch": null,
+          "worktreePath": null,
+          "lineage": {
+            "parentThreadId": null,
+            "relationshipToParent": null,
+            "rootThreadId": "thr_negative_list"
+          },
+          "forkedFrom": null,
+          "activeProviderThreadId": null,
+          "latestRunId": "run_thr_negative_list",
+          "activeRunId": null,
+          "status": "completed",
+          "pendingRuntimeRequest": null,
+          "latestVisibleMessage": null,
+          "latestUserMessageAt": null,
+          "hasActionableProposedPlan": false,
+          "pendingBackgroundTasks": [],
+          "providerInstanceHistory": [],
+          "itemCount": 0,
+          "visibleItemCount": 0,
+          "createdAt": "2026-11-30T09:00:00.000Z",
+          "updatedAt": "2026-11-30T10:30:00.000Z",
+          "archivedAt": null,
+          "settledOverride": null,
+          "settledAt": null,
+          "deletedAt": null,
+          "latestRunRequestedAt": "2026-11-30T10:00:00.000Z",
+          "latestRunStartedAt": "2026-11-30T10:00:05.000Z",
+          "latestRunCompletedAt": "2026-11-30T10:30:00.000Z",
+          "reportedBlocker": "- None for now.\n- None yet."
+        }
+      ],
+      "expect": {
+        "thr_negative_list": {
+          "state": "finished",
+          "group": "Finished"
+        }
+      }
+    },
+    {
+      "name": "mixed list",
+      "offline": false,
+      "shells": [
+        {
+          "createdBy": "agent",
+          "creationSource": "mcp",
+          "id": "thr_mixed_list",
+          "projectId": "proj_status",
+          "title": "thr_mixed_list",
+          "providerInstanceId": "claudeAgent",
+          "modelSelection": {
+            "instanceId": "claudeAgent",
+            "model": "claude-opus-5-5"
+          },
+          "runtimeMode": "full-access",
+          "interactionMode": "default",
+          "branch": null,
+          "worktreePath": null,
+          "lineage": {
+            "parentThreadId": null,
+            "relationshipToParent": null,
+            "rootThreadId": "thr_mixed_list"
+          },
+          "forkedFrom": null,
+          "activeProviderThreadId": null,
+          "latestRunId": "run_thr_mixed_list",
+          "activeRunId": null,
+          "status": "completed",
+          "pendingRuntimeRequest": null,
+          "latestVisibleMessage": null,
+          "latestUserMessageAt": null,
+          "hasActionableProposedPlan": false,
+          "pendingBackgroundTasks": [],
+          "providerInstanceHistory": [],
+          "itemCount": 0,
+          "visibleItemCount": 0,
+          "createdAt": "2026-11-30T09:00:00.000Z",
+          "updatedAt": "2026-11-30T10:30:00.000Z",
+          "archivedAt": null,
+          "settledOverride": null,
+          "settledAt": null,
+          "deletedAt": null,
+          "latestRunRequestedAt": "2026-11-30T10:00:00.000Z",
+          "latestRunStartedAt": "2026-11-30T10:00:05.000Z",
+          "latestRunCompletedAt": "2026-11-30T10:30:00.000Z",
+          "reportedBlocker": "- None for now. Apple notarization key expired.\n- None yet."
+        }
+      ],
+      "expect": {
+        "thr_mixed_list": {
+          "state": "needs_you",
+          "group": "Needs you"
+        }
+      }
+    },
+    {
+      "name": "unlock request",
+      "offline": false,
+      "shells": [
+        {
+          "createdBy": "agent",
+          "creationSource": "mcp",
+          "id": "thr_unlock_request",
+          "projectId": "proj_status",
+          "title": "thr_unlock_request",
+          "providerInstanceId": "claudeAgent",
+          "modelSelection": {
+            "instanceId": "claudeAgent",
+            "model": "claude-opus-5-5"
+          },
+          "runtimeMode": "full-access",
+          "interactionMode": "default",
+          "branch": null,
+          "worktreePath": null,
+          "lineage": {
+            "parentThreadId": null,
+            "relationshipToParent": null,
+            "rootThreadId": "thr_unlock_request"
+          },
+          "forkedFrom": null,
+          "activeProviderThreadId": null,
+          "latestRunId": "run_thr_unlock_request",
+          "activeRunId": null,
+          "status": "completed",
+          "pendingRuntimeRequest": null,
+          "latestVisibleMessage": null,
+          "latestUserMessageAt": null,
+          "hasActionableProposedPlan": false,
+          "pendingBackgroundTasks": [],
+          "providerInstanceHistory": [],
+          "itemCount": 0,
+          "visibleItemCount": 0,
+          "createdAt": "2026-11-30T09:00:00.000Z",
+          "updatedAt": "2026-11-30T10:30:00.000Z",
+          "archivedAt": null,
+          "settledOverride": null,
+          "settledAt": null,
+          "deletedAt": null,
+          "latestRunRequestedAt": "2026-11-30T10:00:00.000Z",
+          "latestRunStartedAt": "2026-11-30T10:00:05.000Z",
+          "latestRunCompletedAt": "2026-11-30T10:30:00.000Z",
+          "reportedBlocker": "No user action needed. Unlock M5."
+        }
+      ],
+      "expect": {
+        "thr_unlock_request": {
+          "state": "needs_you",
+          "group": "Needs you"
+        }
+      }
+    },
+    {
+      "name": "mixed scoped request",
+      "offline": false,
+      "shells": [
+        {
+          "createdBy": "agent",
+          "creationSource": "mcp",
+          "id": "thr_mixed_scope",
+          "projectId": "proj_status",
+          "title": "thr_mixed_scope",
+          "providerInstanceId": "claudeAgent",
+          "modelSelection": {
+            "instanceId": "claudeAgent",
+            "model": "claude-opus-5-5"
+          },
+          "runtimeMode": "full-access",
+          "interactionMode": "default",
+          "branch": null,
+          "worktreePath": null,
+          "lineage": {
+            "parentThreadId": null,
+            "relationshipToParent": null,
+            "rootThreadId": "thr_mixed_scope"
+          },
+          "forkedFrom": null,
+          "activeProviderThreadId": null,
+          "latestRunId": "run_thr_mixed_scope",
+          "activeRunId": null,
+          "status": "completed",
+          "pendingRuntimeRequest": null,
+          "latestVisibleMessage": null,
+          "latestUserMessageAt": null,
+          "hasActionableProposedPlan": false,
+          "pendingBackgroundTasks": [],
+          "providerInstanceHistory": [],
+          "itemCount": 0,
+          "visibleItemCount": 0,
+          "createdAt": "2026-11-30T09:00:00.000Z",
+          "updatedAt": "2026-11-30T10:30:00.000Z",
+          "archivedAt": null,
+          "settledOverride": null,
+          "settledAt": null,
+          "deletedAt": null,
+          "latestRunRequestedAt": "2026-11-30T10:00:00.000Z",
+          "latestRunStartedAt": "2026-11-30T10:00:05.000Z",
+          "latestRunCompletedAt": "2026-11-30T10:30:00.000Z",
+          "reportedBlocker": "none for the walkthrough and sign in on M5."
+        }
+      ],
+      "expect": {
+        "thr_mixed_scope": {
+          "state": "needs_you",
+          "group": "Needs you"
+        }
+      }
+    },
+    {
+      "name": "nested status note",
+      "offline": false,
+      "shells": [
+        {
+          "createdBy": "agent",
+          "creationSource": "mcp",
+          "id": "thr_nested_note",
+          "projectId": "proj_status",
+          "title": "thr_nested_note",
+          "providerInstanceId": "claudeAgent",
+          "modelSelection": {
+            "instanceId": "claudeAgent",
+            "model": "claude-opus-5-5"
+          },
+          "runtimeMode": "full-access",
+          "interactionMode": "default",
+          "branch": null,
+          "worktreePath": null,
+          "lineage": {
+            "parentThreadId": null,
+            "relationshipToParent": null,
+            "rootThreadId": "thr_nested_note"
+          },
+          "forkedFrom": null,
+          "activeProviderThreadId": null,
+          "latestRunId": "run_thr_nested_note",
+          "activeRunId": null,
+          "status": "completed",
+          "pendingRuntimeRequest": null,
+          "latestVisibleMessage": null,
+          "latestUserMessageAt": null,
+          "hasActionableProposedPlan": false,
+          "pendingBackgroundTasks": [],
+          "providerInstanceHistory": [],
+          "itemCount": 0,
+          "visibleItemCount": 0,
+          "createdAt": "2026-11-30T09:00:00.000Z",
+          "updatedAt": "2026-11-30T10:30:00.000Z",
+          "archivedAt": null,
+          "settledOverride": null,
+          "settledAt": null,
+          "deletedAt": null,
+          "latestRunRequestedAt": "2026-11-30T10:00:00.000Z",
+          "latestRunStartedAt": "2026-11-30T10:00:05.000Z",
+          "latestRunCompletedAt": "2026-11-30T10:30:00.000Z",
+          "reportedBlocker": "- No user action needed.\n  - Merge and live verification remain pending."
+        }
+      ],
+      "expect": {
+        "thr_nested_note": {
+          "state": "finished",
+          "group": "Finished"
+        }
+      }
+    },
+    {
+      "name": "status note after prose",
+      "offline": false,
+      "shells": [
+        {
+          "createdBy": "agent",
+          "creationSource": "mcp",
+          "id": "thr_prose_note",
+          "projectId": "proj_status",
+          "title": "thr_prose_note",
+          "providerInstanceId": "claudeAgent",
+          "modelSelection": {
+            "instanceId": "claudeAgent",
+            "model": "claude-opus-5-5"
+          },
+          "runtimeMode": "full-access",
+          "interactionMode": "default",
+          "branch": null,
+          "worktreePath": null,
+          "lineage": {
+            "parentThreadId": null,
+            "relationshipToParent": null,
+            "rootThreadId": "thr_prose_note"
+          },
+          "forkedFrom": null,
+          "activeProviderThreadId": null,
+          "latestRunId": "run_thr_prose_note",
+          "activeRunId": null,
+          "status": "completed",
+          "pendingRuntimeRequest": null,
+          "latestVisibleMessage": null,
+          "latestUserMessageAt": null,
+          "hasActionableProposedPlan": false,
+          "pendingBackgroundTasks": [],
+          "providerInstanceHistory": [],
+          "itemCount": 0,
+          "visibleItemCount": 0,
+          "createdAt": "2026-11-30T09:00:00.000Z",
+          "updatedAt": "2026-11-30T10:30:00.000Z",
+          "archivedAt": null,
+          "settledOverride": null,
+          "settledAt": null,
+          "deletedAt": null,
+          "latestRunRequestedAt": "2026-11-30T10:00:00.000Z",
+          "latestRunStartedAt": "2026-11-30T10:00:05.000Z",
+          "latestRunCompletedAt": "2026-11-30T10:30:00.000Z",
+          "reportedBlocker": "No user action needed.\n- Merge and live verification remain pending."
+        }
+      ],
+      "expect": {
+        "thr_prose_note": {
+          "state": "finished",
+          "group": "Finished"
+        }
+      }
     }
   ]
 }

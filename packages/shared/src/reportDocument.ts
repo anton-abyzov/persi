@@ -71,7 +71,9 @@ function blocks(text: string): string[] {
   return out;
 }
 
-function labelOf(block: string): { label: string; body: string; heading?: true } | null {
+function labelOf(
+  block: string,
+): { label: string; body: string; heading?: true; headingLevel?: number } | null {
   if (FENCE.test(block)) return null;
   const heading = HEADING.exec(block.split("\n")[0]!);
   if (heading) {
@@ -79,10 +81,13 @@ function labelOf(block: string): { label: string; body: string; heading?: true }
       label: heading[2]!.replace(/[*_`]/g, "").replace(/:$/, "").trim(),
       body: block.split("\n").slice(1).join("\n").trim(),
       heading: true,
+      headingLevel: heading[1]!.length,
     };
   }
   const bold = BOLD_LABEL.exec(block);
   if (bold) return { label: bold[1]!.replace(/:$/, "").trim(), body: bold[2]!.trim() };
+  const blocker = /^(blockers?):(?:\s+|$)([\s\S]*)$/i.exec(block);
+  if (blocker) return { label: blocker[1]!, body: blocker[2]!.trim() };
   const plain = PLAIN_LABEL.exec(block);
   if (plain && !/^https?$/i.test(plain[1]!)) return { label: plain[1]!, body: plain[2]!.trim() };
   return null;
@@ -392,6 +397,19 @@ export function markdownDocument(text: string): MarkdownDocument {
 /** Parts that say what stops the work, whatever a model calls them. */
 const BLOCKER_LABELS =
   /^(blockers?|blocked(?: on| by)?|decision needed|needs? from you|question for you)$/i;
+/**
+ * Labels that belong inside a Blockers section rather than starting a new one:
+ * options (including annotated labels like `Option A (recommended)`),
+ * recommendations, and machine-prefixed user steps (`On M5:`, `On M4 Max:`).
+ * Unrelated trailing sections such as `Recommended follow-ups:` end the section.
+ */
+const BLOCKER_SUBLABELS =
+  /^(?:options?|option\s+[a-z0-9]+(?:\b.*)?|choices?|recommendations?|recommended|on\s+[a-z0-9][a-z0-9'’ -]{0,30})$/i;
+/** Trailing report headings that end a Blockers section even when nested deeper. */
+const TRAILING_SECTION_LABELS =
+  /^(?:recommended\s+follow-?ups?|follow-?ups?|next\s+steps?|evidence|verification|summary|changes?|tests?|notes?|references?|links?)$/i;
+/** A Markdown thematic break (`---`, `***`, `___`) ends a Blockers section. */
+const THEMATIC_BREAK = /^\s*(?:[-*_]\s*){3,}$/;
 /** Human-action nouns that qualify a no-blocker verdict without naming a task scope. */
 const NO_BLOCKER_ACTION_NOUN =
   "(?:action|actions|decision|decisions|input|attention|approval|approvals|intervention|reply|response|review|sign[- ]?off|confirmation|help|step|steps)";
@@ -404,10 +422,8 @@ const NO_BLOCKER_FROM_PERSON = `(?:${NO_BLOCKER_PERSON}|a human|human|${NO_BLOCK
 /**
  * Words that say when, or for whom, nothing blocks the work: `none for now`,
  * `none for you right now`, `none requiring Anton’s action`, `nothing yet`.
- * They qualify the verdict without naming a blocker. Neither a scope nor the
- * writer is in the list: `none for the fix`, `none for #913`, `none for this
- * check`, `none on my side`, and `none requiring my action` often go on to ask
- * the reader for something else, so those stay open.
+ * They qualify the verdict without naming a blocker. Scoped negatives are checked separately
+ * against the entire value so a second request cannot hide behind them.
  */
 /** Addressee and human-action qualifiers newly recognized as no-blocker openings. */
 const NO_HUMAN_ACTION_QUALIFIER = `(?:in this thread|(?:for|on) (?:you|the (?:user|owner)|a human)(?: to (?:decide|act|approve|review|do))?|(?:from|on) (?:you|your side|(?:the )?(?:user|owner)(?:['’]s side)?)|(?:that )?(?:needs?|needing|requires?|requiring|awaits?|awaiting|waiting (?:on|for)|pending) (?:${NO_BLOCKER_PERSON}|a decision|${NO_BLOCKER_PERSON_POSS} ${NO_BLOCKER_ACTION_NOUN}|(?:any )?${NO_BLOCKER_ACTION_NOUN} (?:from|by) ${NO_BLOCKER_FROM_PERSON}))`;
@@ -455,27 +471,43 @@ export type ReportBlockerVerdict =
  * the report has no Blockers part at all. A report without the part says
  * nothing about a decision an earlier report asked for.
  */
-export function reportBlockerVerdict(text: string): ReportBlockerVerdict | null {
-  const { field, value } = blockerPart(text);
-  if (value === null) return null;
+function blockerVerdictDetail(text: string) {
+  const extracted = blockerPart(text);
+  const { field, value } = extracted;
+  if (value === null) {
+    // Only a standalone closing paragraph can settle a carried decision.
+    const last = /resolved\b/i.test(text) ? blocks(text.trim()).at(-1) : undefined;
+    const resolved =
+      last !== undefined &&
+      !FENCE.test(last) &&
+      /^all decisions resolved\.?$/i.test(last.replace(/[*_`]/g, "").trim());
+    return { ...extracted, verdict: resolved ? ({ kind: "none" } as const) : null };
+  }
   const plain = plainBlockerText(value);
   // A list says nothing blocks only when every item does: `none for now` in
   // the first item does not answer for a request in the second.
   const items =
     field !== undefined && typeof field.value !== "string" ? field.value : listItems(value);
   const parts = items.length > 1 ? items.map(plainBlockerText) : [plain];
-  if (parts.every(saysNoBlocker)) return { kind: "none" };
+  if (parts.every(saysNoBlocker)) {
+    return { ...extracted, verdict: { kind: "none" } as const };
+  }
   const openText =
     items.length > 1
       ? parts.filter((part) => !saysNoBlocker(part)).join(field !== undefined ? "; " : " ")
       : plain;
-  return {
+  const verdict: ReportBlockerVerdict = {
     kind: "open",
     text:
       openText.length > MAX_REPORT_BLOCKER_LENGTH
         ? `${openText.slice(0, MAX_REPORT_BLOCKER_LENGTH - 1).trimEnd()}…`
         : openText,
   };
+  return { ...extracted, verdict };
+}
+
+export function reportBlockerVerdict(text: string): ReportBlockerVerdict | null {
+  return blockerVerdictDetail(text).verdict;
 }
 
 /**
@@ -487,6 +519,37 @@ export function reportBlockerSource(text: string): string | null {
   return blockerPart(text).value;
 }
 
+/**
+ * A report's open Blockers section as Markdown, to show in full directly below
+ * a collapsed report card. Null when the report has no Blockers section, says
+ * nothing blocks the work, or names only an explicit dependency wait (such as
+ * waiting for CI) rather than something needing the person.
+ */
+export function reportBlockerMarkdown(text: string): string | null {
+  const { field, rawBlocks, primaryBlockCount, verdict } = blockerVerdictDetail(text);
+  // Match `openDecisionOf` and `reportedBlockerState`: check wait reasons on `verdict.text`.
+  if (verdict?.kind !== "open" || reportWaitReason(verdict.text) !== null) {
+    return null;
+  }
+  if (rawBlocks !== null && rawBlocks.length > 0) {
+    const cleaned = stripNegatedPrimaryListItems(rawBlocks, primaryBlockCount);
+    return cleaned.join("\n\n").trim() || null;
+  }
+  if (field !== undefined) {
+    if (typeof field.value === "string") {
+      const trimmed = field.value.trim();
+      return trimmed.length > 0 ? `**${field.label}:** ${trimmed}` : null;
+    }
+    const openItems = field.value
+      .map((item) => item.trim())
+      .filter((item) => item.length > 0 && !saysNoBlocker(plainBlockerText(item)));
+    if (openItems.length === 0) return null;
+    if (openItems.length === 1) return `**${field.label}:** ${openItems[0]!}`;
+    return `**${field.label}:**\n\n${openItems.map((item) => `- ${item}`).join("\n")}`;
+  }
+  return null;
+}
+
 function blockerPart(text: string) {
   const frontmatter = reportFrontmatter(text);
   const field = frontmatter.fields.find((entry) => BLOCKER_LABELS.test(entry.label));
@@ -496,23 +559,126 @@ function blockerPart(text: string) {
       : typeof field.value === "string"
         ? field.value
         : field.value.join("; ");
+  let rawBlocks: string[] | null = null;
+  let primaryBlockCount = 0;
   if (value === null) {
-    // The part runs from its label to the next labeled part, as in the reader.
+    // `part` holds the primary blocker body for verdict/wait classification so
+    // continuation blocks (`Options:`, `Recommendation:`, deeper subheadings)
+    // cannot flip a `none` verdict to `open` or trigger false wait reasons.
+    // `rawBlocks` keeps the full display Markdown through those continuations.
     let part: string[] | null = null;
+    let inContinuation = false;
+    let blockerHeadingLevel: number | null = null;
     for (const block of blocks(frontmatter.body)) {
+      if (part !== null && THEMATIC_BREAK.test(block)) break;
       const labeled = labelOf(block);
       if (labeled) {
-        if (part !== null) break;
+        if (part !== null) {
+          const deeperHeading =
+            blockerHeadingLevel !== null &&
+            labeled.headingLevel !== undefined &&
+            labeled.headingLevel > blockerHeadingLevel &&
+            !TRAILING_SECTION_LABELS.test(labeled.label);
+          const continuationLabel = BLOCKER_SUBLABELS.test(labeled.label);
+          if (deeperHeading || continuationLabel) {
+            if (part.length === 0) {
+              part.push(block);
+              primaryBlockCount = rawBlocks!.length + 1;
+            } else {
+              inContinuation = true;
+            }
+            rawBlocks!.push(block);
+            continue;
+          }
+          break;
+        }
         if (BLOCKER_LABELS.test(labeled.label)) {
           part = labeled.body ? [withFirstLineIndent(block, labeled.body)] : [];
+          rawBlocks = [block];
+          primaryBlockCount = 1;
+          blockerHeadingLevel = labeled.headingLevel ?? null;
         }
       } else if (part !== null) {
-        part.push(block);
+        if (!inContinuation) {
+          part.push(block);
+          primaryBlockCount = rawBlocks!.length + 1;
+        }
+        rawBlocks!.push(block);
       }
     }
     if (part !== null) value = part.join("\n");
   }
-  return { field, value };
+  return { field, value, rawBlocks, primaryBlockCount };
+}
+
+/**
+ * Drops top-level list items that say nothing blocks the work when a primary
+ * body list mixes negated and open items (matching frontmatter list behavior).
+ * Non-list blocks and continuation blocks (such as `Options:`) stay unchanged.
+ */
+function filterNegatedListBody(body: string): string {
+  const lines = body.split("\n");
+  const firstNonEmpty = lines.find((line) => line.trim().length > 0) ?? "";
+  const first = LIST_MARKER.exec(firstNonEmpty);
+  if (first === null) return body;
+  const groups: Array<{ readonly text: string; readonly lines: string[] }> = [];
+  for (const line of lines) {
+    if (line.trim().length === 0) {
+      if (groups.length > 0) groups.at(-1)!.lines.push(line);
+      continue;
+    }
+    const marker = LIST_MARKER.exec(line);
+    if (marker !== null && marker[1]!.length <= first[1]!.length) {
+      groups.push({ text: line.slice(marker[0].length), lines: [line] });
+    } else if (groups.length > 0) {
+      const current = groups.at(-1)!;
+      groups[groups.length - 1] = {
+        text: `${current.text}\n${line}`,
+        lines: [...current.lines, line],
+      };
+    } else {
+      return body;
+    }
+  }
+  if (groups.length <= 1) return body;
+  const kept = groups.filter((group) => !saysNoBlocker(plainBlockerText(group.text)));
+  if (kept.length === groups.length) return body;
+  return kept
+    .flatMap((group) => group.lines)
+    .join("\n")
+    .trimEnd();
+}
+
+function stripNegatedPrimaryListItems(
+  rawBlocks: readonly string[],
+  primaryBlockCount: number,
+): string[] {
+  const out: string[] = [];
+  rawBlocks.forEach((block, index) => {
+    if (index >= primaryBlockCount) {
+      out.push(block);
+      return;
+    }
+    if (index === 0) {
+      const labeled = labelOf(block);
+      if (labeled && labeled.body.length > 0) {
+        const bodyStart = block.trimEnd().length - labeled.body.length;
+        const lineStart = block.lastIndexOf("\n", bodyStart - 1) + 1;
+        const bodyWithIndent = withFirstLineIndent(block, labeled.body);
+        const filtered = filterNegatedListBody(bodyWithIndent);
+        if (filtered !== bodyWithIndent) {
+          const prefix = block.slice(0, lineStart > 0 ? lineStart : bodyStart).trimEnd();
+          out.push(filtered.length > 0 ? `${prefix}\n${filtered}` : prefix);
+          return;
+        }
+      }
+      out.push(block);
+      return;
+    }
+    const filtered = filterNegatedListBody(block);
+    if (filtered.trim().length > 0) out.push(filtered);
+  });
+  return out;
 }
 
 /**
@@ -576,7 +742,28 @@ function plainBlockerText(value: string): string {
 function saysNoBlocker(plain: string): boolean {
   if (plain.length === 0) return true;
   const opening = openingClause(plain);
-  return NO_BLOCKER.test(opening) && !NO_BLOCKER_TAKEN_BACK.test(plain.slice(opening.length));
+  const tail = plain.slice(opening.length);
+  if (NO_BLOCKER_TAKEN_BACK.test(tail)) return false;
+  if (!NO_BLOCKER.test(opening)) {
+    // Accept a scope only as a complete statement. Never consume a second
+    // clause, exception, or an action embedded in the same sentence.
+    return (
+      /^(?:none|no(?: (?:current|remaining|open|known|outstanding|new))? blockers?|nothing blocking|n\/?a) (?:for|on|in|with) [^.;:,!?()—–]+[.!]*$/i.test(
+        plain,
+      ) &&
+      !/\b(?:but|except|however|though|although|unless|until|besides|other than|apart from|aside from|yet|save for|barring|only|needs?|requires?|pending|waiting|must|please|approve|confirm|choose|unlock|connect|pick|decide|reply|select|sign[ -]?in|log[ -]?in|you|your|anton|me|my|our|us|agent|worker|owner|user|human|approval|secret|token|password|credential|permission|action required|for ci)\b|\s-\s/i.test(
+        plain,
+      )
+    );
+  }
+  // A new request after a negative sentence is still actionable. Future
+  // notices ("You'll be asked ...") are informational.
+  return (
+    !TRAILING_MACHINE_STEP.test(tail.replace(/\b(?:once|when) [^.!?;:]+:\s*On\s+/gi, "")) &&
+    !/\?|\b(?:needs? your|you (?:must|need to)|please|requires? your|waiting (?:on|for) you|your (?:approval|decision) is (?:needed|required))\b|[.;:,(!—–]\s*(?:approve|confirm|choose|pick|unlock|connect|sign[ -]?in|log[ -]?in|reply|decide|select)\b(?! (?:banner|timeout|button)\b)/i.test(
+      tail,
+    )
+  );
 }
 
 /** Opening clauses that explicitly negate human action (safe to suppress with trailing notes). */
@@ -590,7 +777,7 @@ const TRAILING_SENTENCE_BREAK = /^\s*[.!]+(?:\s+|$)/;
 const TRAILING_MACHINE_STEP = /\bOn\s+[A-Z0-9][\w-]*\s*[:,]/;
 /** Human-action or question cues in trailing prose of a flattened blocker. */
 const TRAILING_HUMAN_ACTION_CUE =
-  /\?|\b(?:you|your|you['’]re|yours|anton|user|owner|human|approve|approval|approved|decide|decision|confirm|confirmation|choose|pick|select|reply|sign[ -]?in|log[ -]?in|password|secret|token|credential|permission|billing|payment|checkout|please|action needed|action required|needs? your|waiting on (?:you|the user|the owner|a human))\b/i;
+  /\?|\b(?:you|your|you['’]re|yours|anton|user|owner|human|approve|approval|approved|decide|decision|confirm|confirmation|choose|pick|select|reply|sign[ -]?in|log[ -]?in|unlock|connect|password|secret|token|credential|permission|billing|payment|checkout|please|action needed|action required|needs? your|waiting on (?:you|the user|the owner|a human))\b/i;
 
 /**
  * Whether an already-extracted `reportedBlocker` string states that no human
@@ -603,13 +790,22 @@ const TRAILING_HUMAN_ACTION_CUE =
  * stay open.
  */
 export function isNoBlockerText(text: string): boolean {
-  const trimmed = text.trim();
+  const items = listItems(text);
+  return items.length ? items.every(isNoBlockerItem) : isNoBlockerItem(text);
+}
+
+function isNoBlockerItem(text: string): boolean {
+  const trimmed = plainBlockerText(text);
   if (trimmed.length === 0) return true;
   if (!saysNoBlocker(trimmed)) return false;
   const opening = openingClause(trimmed);
   const remainder = trimmed.slice(opening.length);
   const trailing = remainder.replace(/^\s*[.!]+/, "").trim();
-  if (trailing.length === 0) return true;
+  if (
+    trailing.length === 0 ||
+    /^\((?:everything passed|all (?:checks )?passed|for now|CI is running)\)[.!]*$/i.test(trailing)
+  )
+    return true;
   if (!TRAILING_SENTENCE_BREAK.test(remainder)) return false;
   if (!EXPLICIT_NO_HUMAN_ACTION_OPENING.test(opening)) return false;
   return !TRAILING_MACHINE_STEP.test(trailing) && !TRAILING_HUMAN_ACTION_CUE.test(trailing);

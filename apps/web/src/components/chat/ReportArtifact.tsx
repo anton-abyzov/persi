@@ -8,7 +8,7 @@ import {
   type ThreadId,
 } from "@specweave-studio/contracts";
 import { squashAtomCommandFailure } from "@specweave-studio/client-runtime/state/runtime";
-import { reportDocument } from "@specweave-studio/shared/reportDocument";
+import { reportBlockerMarkdown, reportDocument } from "@specweave-studio/shared/reportDocument";
 import {
   reportKey,
   reportSummary,
@@ -133,6 +133,7 @@ export function ReportArtifactCard(props: {
     () => (props.renderMarkdown ? reportDocument(props.text) : null),
     [props.renderMarkdown, props.text],
   );
+  const blockerMarkdown = useMemo(() => reportBlockerMarkdown(props.text), [props.text]);
 
   return (
     <>
@@ -181,6 +182,17 @@ export function ReportArtifactCard(props: {
           ) : null}
         </div>
       </div>
+      {blockerMarkdown ? (
+        <div className="mt-2.5 min-w-0" data-report-blockers="true">
+          {props.renderMarkdown ? (
+            props.renderMarkdown(blockerMarkdown)
+          ) : (
+            <p className="break-words whitespace-pre-wrap text-foreground text-sm leading-relaxed">
+              {blockerMarkdown}
+            </p>
+          )}
+        </div>
+      ) : null}
       <ReportReader
         open={open}
         onOpenChange={setOpen}

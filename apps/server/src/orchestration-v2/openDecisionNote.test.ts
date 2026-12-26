@@ -147,6 +147,7 @@ describe("withOpenDecisionNote settled topics", () => {
   it("says nothing of topics when none is settled", () => {
     const note = withOpenDecisionNote({ text: "Hi", openDecision: relay, sentByPerson: true });
     expect(note).not.toContain("nothing open in");
-    expect(note).toContain("End your reply with a **Blockers:** paragraph");
+    expect(note).toContain("All decisions resolved.");
+    expect(note).not.toContain("**Blockers:** none");
   });
 });
