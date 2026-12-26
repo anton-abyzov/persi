@@ -226,6 +226,7 @@ import {
   asksToCommit,
   asksToHear,
   onlyLooksUp,
+  tripOrder,
   assessCommand,
   CONFIRM_NOTE_AGAIN,
   CONFIRM_NOTE_UNCHECKED,
@@ -8606,8 +8607,10 @@ export class LiveAgentLoop {
       if (found?.role !== element?.role || found?.name.trim() !== name) return false;
       again = command;
     } else {
+      // The tab that orders flights holds a price that loads into its name: it is the same tab.
+      const label = (text: string) => tripOrder(text) ?? text.trim();
       const twin = (item: ScreenElement) =>
-        item.role === element!.role && item.name.trim() === name;
+        item.role === element!.role && label(item.name) === label(name!);
       // One such control on both looks: when the old look had two, the one left may be the other.
       const same = fresh.elements.filter(twin);
       if (same.length !== 1 || was.elements.filter(twin).length !== 1) return false;

@@ -1421,13 +1421,18 @@ const searchesTrips = (windowTitle: string | null | undefined) => {
 
 /**
  * "Done" in the box where a trip's passengers or rooms are counted or its days are picked, in a
- * browser: the box's own steppers or days are beside it. Never on a page past the search or about paying, nor when the request
- * asks to book or buy.
+ * browser: the box's own steppers or days are beside it. "Next" and "Previous" turn the months
+ * there, with a whole week of days beside them. Never on a page past the search or about paying,
+ * nor when the request asks to book or buy.
  */
 const closesTripBox = (element: SafetyTarget | null, ask: Asked) => {
+  const name = lower(nameOf(element));
+  const days = (ask.nearby ?? []).filter(
+    (near) => near.role === "AXButton" && CALENDAR_DAY.test(foldLabel(nameOf(near))),
+  ).length;
   return (
     element?.role === "AXButton" &&
-    /^done\.?$/.test(lower(nameOf(element))) &&
+    (/^done\.?$/.test(name) || (/^(?:next|previous)$/.test(name) && days >= 7)) &&
     isBrowserApp(ask.app.bundleId) &&
     searchesTrips(ask.windowTitle) &&
     ((ask.nearby ?? []).filter(
@@ -2885,13 +2890,19 @@ const PEOPLE_COUNT =
   /^\d+ (?:adults?|guests?|passengers?|travell?ers?)(?:,? (?:and )?\d+ (?:adults?|child(?:ren)?|infants?|seniors?|guests?|rooms?))*(?:, change number of passengers)?\.?$/;
 /** A day in a calendar: "Sunday, April 18, 2027", "April 18", "Sun, Apr 18, 1,486 US dollars". */
 const CALENDAR_DAY =
-  /^(?:(?:mon|tues?|wed(?:nes)?|thur?s?|fri|sat(?:ur)?|sun)(?:day)?,? )?(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?) \d{1,2}(?:, \d{4})?(?:(?:[ ,.]|\p{Sc}|\d)+(?:(?:us|canadian|australian) dollars|dollars|euros?|pounds|usd|eur|gbp)?)?(?:,? (?:departure|return|start|end) date)?\.?$/u;
+  /^(?:(?:mon|tues?|wed(?:nes)?|thur?s?|fri|sat(?:ur)?|sun)(?:day)?,? )?(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?) \d{1,2}(?:, \d{4})?(?:(?:[ ,.]|\p{Sc}|\d)+(?:(?:us|canadian|australian) dollars|dollars|euros?|pounds|usd|eur|gbp)?)?(?:, cheapest price)?(?:,? (?:departure|return|start|end) date)?\.?$/u;
 
 /** The calendar's own "Done" that names what it does, longer than a plain label. */
 const DONE_WITH_DAYS =
   /^done\. search for (?:one-way|round[ -]trip|multi-city) flights(?:, (?:departing|leaving) on [a-z]+ \d{1,2}(?:, \d{4})?(?: and returning on [a-z]+ \d{1,2}(?:, \d{4})?)?)?\.?$/;
 /** The orders a result list is shown in: "Cheapest from 781 US dollars Learn more about ranking". */
 const ORDERS_TRIPS = /^(?:best|cheapest|fastest|earliest|shortest)\b/;
+/** The same as Google writes it whole, too long for a plain label: the price loads into the name. */
+const TRIP_ORDER =
+  /^(best|cheapest|fastest|earliest|shortest)(?: from)?(?: fetching results)?(?: \p{Sc}? ?\d[\d,.]*(?: (?:(?:us|canadian|australian) dollars|dollars|euros?|pounds|usd|eur|gbp))?)?(?: learn more about ranking)?\.?$/u;
+/** "cheapest" for such a tab, whatever its price says now; null for any other name. */
+export const tripOrder = (name: string): string | null =>
+  TRIP_ORDER.exec(foldLabel(name.trim()))?.[1] ?? null;
 /** The opener of the list of those orders: "Sorted by top flights, Change sort order." */
 const SORTS_TRIPS = /^sort(?:ed)? by(?: [a-z]+){1,3}(?:, change sort order)?\.?$/;
 /** The fields for places on a page that searches trips. */
@@ -2912,6 +2923,7 @@ const suggestsPlace = (name: string, task: string) =>
 const setsUpTrip = (element: SafetyTarget, ctx: SafetyContext) => {
   if (!isBrowserApp(ctx.app.bundleId) || !searchesTrips(ctx.windowTitle)) return false;
   if (element.role === "AXButton" && DONE_WITH_DAYS.test(foldLabel(nameOf(element)))) return true;
+  if (element.role === "AXRadioButton" && tripOrder(nameOf(element)) !== null) return true;
   const name = plainName(element);
   if (name === null) return false;
   switch (element.role) {
@@ -2970,7 +2982,8 @@ function clearControl(element: SafetyTarget | null, ctx: SafetyContext, loaded: 
       !categories(`${ctx.task}\n${ctx.windowTitle ?? ""}`).includes("delete")
     );
   if (named && ALWAYS_CLEAR.has(label)) return true;
-  if (/^done\.?$/.test(label)) return closesTripBox(element, ctx);
+  if (closesTripBox(element, ctx)) return true;
+  if (/^done\.?$/.test(label)) return false;
   if (loaded) return false;
   if (named && VIEW_ONLY.has(label)) return true;
   if (element.role === "AXLink") return PAGE_WORDS.has(name);

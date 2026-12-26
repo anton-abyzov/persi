@@ -7894,6 +7894,31 @@ describe("t106: stale steps, unanswered pills and unknown effects", () => {
     expect(pressed(gone)).toEqual([3]);
   });
 
+  it("presses the tab that orders flights again though its price loaded into its name (2066)", async () => {
+    for (const [first, second, presses] of [
+      ["Cheapest from Fetching results 726 US dollars", "Cheapest from 674 US dollars", [3, 7]],
+      ["Pay 726 US dollars", "Pay 674 US dollars", [3]],
+    ] as const) {
+      let looks = 0;
+      const r = loopRig("act", {
+        turns: [stream("press #3\n"), stream("done\n")],
+        answers: {
+          observe: () =>
+            frameBody({
+              elements: [++looks === 1 ? { ...tab, name: first } : { ...tab, n: 7, name: second }],
+            }),
+          act: () =>
+            looks === 1
+              ? { outcome: "stale_target", reason: "target_renamed", t: 15 }
+              : { outcome: "done", t: 500, postT: 440, ackT: 460 },
+        },
+      });
+      r.typed("show me the cheapest flights");
+      await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+      expect(pressed(r), first).toEqual(presses);
+    }
+  });
+
   it("asks again on the new look when the retried step needs approval", async () => {
     const send = { ...tab, role: "AXButton", name: "Send" };
     let acts = 0;

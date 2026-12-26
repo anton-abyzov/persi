@@ -796,6 +796,34 @@ describe("canvas apps", () => {
     for (const name of ["Jetzt buchen", "Забронировать", "Hold this fare", "Next"])
       expect(cls("AXStaticText", name, trip), name).toBe("ambiguous");
     expect(cls("AXStaticText", "Logan International Airport", trip)).toBe("clear");
+    // Turning the month of the date picker, and nothing that only shares its name.
+    const month = [1, 2, 3, 4, 5, 6, 7].map((day) => ({
+      role: "AXButton",
+      name: `Friday, January ${day}, 2027 , 1157 US dollars, Cheapest price`,
+    }));
+    expect(cls("AXButton", month[0]!.name, trip)).toBe("clear");
+    // The tab that orders the results, while its price is loading too.
+    for (const name of [
+      "Cheapest from Fetching results 726 US dollars Learn more about ranking",
+      "Cheapest from 1,311 US dollars Learn more about ranking",
+      "Best",
+    ])
+      expect(cls("AXRadioButton", name, trip), name).toBe("clear");
+    for (const name of [
+      "Cheapest from 726 US dollars Learn more about ranking and book it",
+      "Cheapest plan, billed yearly at 726 US dollars with automatic renewal",
+    ])
+      expect(cls("AXRadioButton", name, trip), name).toBe("ambiguous");
+    for (const name of ["Next", "Previous"]) {
+      expect(cls("AXButton", name, { ...trip, nearby: month }), name).toBe("clear");
+      for (const over of [
+        { nearby: month.slice(2) },
+        { nearby: month, task: "book a flight from Boston to Porto" },
+        { nearby: month, windowTitle: "Find flights, confirm order and book your trip" },
+        { nearby: month, windowTitle: "Passenger details - Example Air" },
+      ])
+        expect(cls("AXButton", name, { ...trip, ...over }), JSON.stringify(over)).toBe("ambiguous");
+    }
     expect(
       cls("AXStaticText", "Boston", { ...trip, focused: field("Arrival time", "AXComboBox") }),
     ).toBe("ambiguous");
