@@ -371,9 +371,16 @@ export const scenario = (
         Layer.succeed(ProjectionStore.ProjectionStoreV2, {
           getThreadShell: (id: ThreadId) => Effect.succeed(id === threadId ? sourceShell() : null),
           getThread: () => Effect.succeed({ execution: null }),
-          getThreadRecords: () =>
+          getThreadRecords: (
+            _id: ThreadId,
+            _fields: ReadonlyArray<string>,
+            only?: { readonly runIds?: ReadonlyArray<string> },
+          ) =>
             Effect.succeed({
               messages: [{ role: "user", text: "Fix the build", streaming: false }],
+              // The handoff's own stop ends the run it names, with no cause on record.
+              runs: (only?.runIds ?? []).map((id) => ({ id, status: "interrupted" })),
+              turnItems: [],
             }),
         } as never),
       );

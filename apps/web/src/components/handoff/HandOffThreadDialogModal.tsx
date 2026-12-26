@@ -109,8 +109,8 @@ export function HandOffThreadDialog({
     destination,
     model,
     check,
-    running?.activeRunId ?? null,
-    running?.latestRunId ?? null,
+    running?.latestRun?.runId ?? null,
+    running?.latestRun?.status ?? null,
   ]);
   useEffect(() => {
     // The move itself stops the turn: it is not asked about again until the move has answered.

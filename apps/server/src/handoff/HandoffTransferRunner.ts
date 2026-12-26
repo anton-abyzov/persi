@@ -606,8 +606,9 @@ export function makeTransferRunner(deps: TransferRunnerDeps) {
       const waits = outdated === null ? LEGACY_HOLD_WAITS : needsUpdateWaits(outdated);
       if (next.every((candidate) => candidate.verdict === "not-accepted")) {
         if (yield* finish(record.operationId, "failed", NO_MACHINE_ACCEPTED)) {
-          yield* releaseRefused(threadId, epoch, null);
+          const released = yield* releaseRefused(threadId, epoch, null);
           yield* deps.follow.retire({ threadId, epoch });
+          if (released) yield* restartInterrupted(threadId);
           return null;
         }
       }

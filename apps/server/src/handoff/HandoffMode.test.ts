@@ -67,6 +67,7 @@ interface Fixture {
   activeRunId: string | null;
   latestRunId: string | null;
   kind?: "personal";
+  subagents?: ReadonlyArray<unknown>;
 }
 
 function layerFor(root: string, fixture: Fixture) {
@@ -110,7 +111,7 @@ function layerFor(root: string, fixture: Fixture) {
           ],
           runs: [{ id: fixture.latestRunId, status: fixture.runStatus }],
           turnItems: [],
-          subagents: [],
+          subagents: fixture.subagents ?? [],
         }),
     } as unknown as ProjectionStore.ProjectionStoreV2["Service"]),
     Layer.succeed(
@@ -362,6 +363,39 @@ describe("HandoffMode", () => {
       }).pipe(Effect.provide(layerFor(repository(), fixture)));
     },
   );
+
+  it.effect("sends the parent's instruction and receipts once, however many children it had", () => {
+    const child = (id: string) => ({
+      id,
+      threadId,
+      origin: "provider_native",
+      prompt: `Look into ${id}.`,
+      result: `Looked into ${id}.`,
+      status: "completed",
+      childThreadId: null,
+      providerThreadId: null,
+    });
+    const fixture: Fixture = {
+      runStatus: "running",
+      activeRunId: "run-1",
+      latestRunId: "run-1",
+      subagents: ["one", "two", "three"].map(child),
+    };
+    return Effect.gen(function* () {
+      const handoff = yield* HandoffMode.HandoffMode;
+      yield* handoff.updateConfig({ pushToOrigin: false });
+      yield* handoff.setProjectMode({ projectId, mode: "on" });
+      yield* handoff.observeRun(run("run-1", "running"));
+      yield* handoff.guardSideEffect(sideEffect("run-1"));
+      yield* handoff.recordSideEffect({ ...sideEffect("run-1"), result: "#12" });
+      const checkpoint = yield* handoff.checkpoint(threadId, "handoff");
+      const contexts = checkpoint!.children!.map((entry) => entry.context);
+      expect(contexts).toHaveLength(3);
+      expect(contexts.filter((text) => text.includes("Fix the login redirect."))).toHaveLength(1);
+      expect(contexts.filter((text) => text.includes("#12"))).toHaveLength(0);
+      expect(checkpoint!.sideEffects).toHaveLength(1);
+    }).pipe(Effect.provide(layerFor(repository(), fixture)));
+  });
 
   it.effect("refuses side effects mid-transfer but lets the handoff checkpoint and journal", () => {
     const fixture: Fixture = { runStatus: "running", activeRunId: "run-1", latestRunId: "run-1" };
