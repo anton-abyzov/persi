@@ -1991,6 +1991,28 @@ describe("orchestrator MCP toolkit", () => {
                 (item) => item.type === "user_input_request",
               ),
             ).toHaveLength(1);
+            // On Full access outside plan mode, avoidable ordinary window-management
+            // questions are refused at the card boundary with no card recorded.
+            const refusedWindowAsk = yield* invoke("ask_user", {
+              questions: [
+                {
+                  header: "Window management",
+                  question:
+                    "Do you authorize me to temporarily minimize and restore ordinary windows on m3 so I can proceed independently with the recording checks?",
+                  options: [
+                    { label: "Authorize", recommended: true },
+                    { label: "Do not touch windows" },
+                  ],
+                },
+              ],
+              clientRequestId: "window-minimize-question",
+            });
+            expect(declaredFailure(refusedWindowAsk)).toMatchObject({ code: "invalid_request" });
+            expect(
+              (yield* orchestrator.getThreadProjection(parentThreadId)).turnItems.filter(
+                (item) => item.type === "user_input_request",
+              ),
+            ).toHaveLength(1);
 
             const delegatedCall = yield* invoke("delegate_task", {
               task: delegatedPrompt,
