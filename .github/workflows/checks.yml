@@ -338,6 +338,12 @@ jobs:
             printf '%s\n' "$changed" | xargs -r node oxlint-plugin-studio/test-signal-baseline.mjs --check
           fi
 
+      # Checks drawn from past bugs (docs/internals/guardrails.md). Only a finding the merge base
+      # does not have fails, so nothing already on main blocks a pull request.
+      - name: Guardrails
+        if: matrix.group == 1
+        run: node scripts/studio-guardrails/check.mjs
+
       - name: Ensure Electron runtime is installed
         run: vp run --filter @specweave-studio/desktop ensure:electron
 

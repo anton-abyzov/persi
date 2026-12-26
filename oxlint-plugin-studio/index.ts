@@ -18,6 +18,12 @@ import noWallClockInTests from "./rules/no-wall-clock-in-tests.ts";
 import noUnscopedHas from "./rules/no-unscoped-has.ts";
 import preferCatchTags from "./rules/prefer-catch-tags.ts";
 import requireSuppressionReason from "./rules/require-suppression-reason.ts";
+import guardRefusesUnknown from "./rules/guard-refuses-unknown.ts";
+import noBareWindowsSystemTool from "./rules/no-bare-windows-system-tool.ts";
+import noPosixOnlyPathTest from "./rules/no-posix-only-path-test.ts";
+import openUntrustedFileSafely from "./rules/open-untrusted-file-safely.ts";
+import redactUrlLogin from "./rules/redact-url-login.ts";
+import requireSettledMachineLists from "./rules/require-settled-machine-lists.ts";
 
 export default definePlugin({
   meta: {
@@ -42,5 +48,11 @@ export default definePlugin({
     "no-unscoped-has": noUnscopedHas,
     "prefer-catch-tags": preferCatchTags,
     "require-suppression-reason": requireSuppressionReason,
+    "guard-refuses-unknown": guardRefusesUnknown,
+    "no-bare-windows-system-tool": noBareWindowsSystemTool,
+    "no-posix-only-path-test": noPosixOnlyPathTest,
+    "open-untrusted-file-safely": openUntrustedFileSafely,
+    "redact-url-login": redactUrlLogin,
+    "require-settled-machine-lists": requireSettledMachineLists,
   },
 });
