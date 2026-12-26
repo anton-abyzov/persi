@@ -77,19 +77,23 @@ describe("The feature library", () => {
 });
 
 describe("The checks behind it", () => {
-  const app = normalizeLibraryText('title="Keep awake" <b>Storage</b> "Add key…"');
+  const app = normalizeLibraryText('title="Keep awake" <b>Storage</b> "Machines" "Add key…"');
 
   it("finds a setting that was renamed", () => {
-    expect(missingSettingsNames("Settings > Storage > Keep awake", app)).toEqual([]);
-    expect(missingSettingsNames("Settings > Storage > Stay awake", app)).toEqual(["Stay awake"]);
+    expect(missingSettingsNames("Settings > Machines > Storage > Keep awake", app)).toEqual([]);
+    expect(missingSettingsNames("Settings > Machines > Storage > Stay awake", app)).toEqual([
+      "Stay awake",
+    ]);
   });
 
   it("reads names inside prose and skips slots, shortcuts and the phone", () => {
-    expect(missingSettingsNames("Settings > Storage, then Add key… (off by default)", app)).toEqual(
+    expect(
+      missingSettingsNames("Settings > Machines > Storage, then Add key… (off by default)", app),
+    ).toEqual([]);
+    expect(missingSettingsNames("Settings > Machines > Storage, or Cmd/Ctrl+Alt+A", app)).toEqual(
       [],
     );
-    expect(missingSettingsNames("Settings > Storage, or Cmd/Ctrl+Alt+A", app)).toEqual([]);
-    expect(missingSettingsNames("On the phone: Settings > Voice", app)).toEqual([]);
+    expect(missingSettingsNames("On the phone Settings > Voice", app)).toEqual([]);
   });
 
   it("finds a command that was removed", () => {
