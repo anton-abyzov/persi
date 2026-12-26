@@ -71,7 +71,9 @@ function blocks(text: string): string[] {
   return out;
 }
 
-function labelOf(block: string): { label: string; body: string; heading?: true } | null {
+function labelOf(
+  block: string,
+): { label: string; body: string; heading?: true; headingLevel?: number } | null {
   if (FENCE.test(block)) return null;
   const heading = HEADING.exec(block.split("\n")[0]!);
   if (heading) {
@@ -79,6 +81,7 @@ function labelOf(block: string): { label: string; body: string; heading?: true }
       label: heading[2]!.replace(/[*_`]/g, "").replace(/:$/, "").trim(),
       body: block.split("\n").slice(1).join("\n").trim(),
       heading: true,
+      headingLevel: heading[1]!.length,
     };
   }
   const bold = BOLD_LABEL.exec(block);
@@ -392,6 +395,19 @@ export function markdownDocument(text: string): MarkdownDocument {
 /** Parts that say what stops the work, whatever a model calls them. */
 const BLOCKER_LABELS =
   /^(blockers?|blocked(?: on| by)?|decision needed|needs? from you|question for you)$/i;
+/**
+ * Labels that belong inside a Blockers section rather than starting a new one:
+ * options (including annotated labels like `Option A (recommended)`),
+ * recommendations, and machine-prefixed user steps (`On M5:`, `On M4 Max:`).
+ * Unrelated trailing sections such as `Recommended follow-ups:` end the section.
+ */
+const BLOCKER_SUBLABELS =
+  /^(?:options?|option\s+[a-z0-9]+(?:\b.*)?|choices?|recommendations?|recommended|on\s+[a-z0-9][a-z0-9'’ -]{0,30})$/i;
+/** Trailing report headings that end a Blockers section even when nested deeper. */
+const TRAILING_SECTION_LABELS =
+  /^(?:recommended\s+follow-?ups?|follow-?ups?|next\s+steps?|evidence|verification|summary|changes?|tests?|notes?|references?|links?)$/i;
+/** A Markdown thematic break (`---`, `***`, `___`) ends a Blockers section. */
+const THEMATIC_BREAK = /^\s*(?:[-*_]\s*){3,}$/;
 /** Human-action nouns that qualify a no-blocker verdict without naming a task scope. */
 const NO_BLOCKER_ACTION_NOUN =
   "(?:action|actions|decision|decisions|input|attention|approval|approvals|intervention|reply|response|review|sign[- ]?off|confirmation|help|step|steps)";
@@ -455,27 +471,35 @@ export type ReportBlockerVerdict =
  * the report has no Blockers part at all. A report without the part says
  * nothing about a decision an earlier report asked for.
  */
-export function reportBlockerVerdict(text: string): ReportBlockerVerdict | null {
-  const { field, value } = blockerPart(text);
-  if (value === null) return null;
+function blockerVerdictDetail(text: string) {
+  const extracted = blockerPart(text);
+  const { field, value } = extracted;
+  if (value === null) return { ...extracted, verdict: null };
   const plain = plainBlockerText(value);
   // A list says nothing blocks only when every item does: `none for now` in
   // the first item does not answer for a request in the second.
   const items =
     field !== undefined && typeof field.value !== "string" ? field.value : listItems(value);
   const parts = items.length > 1 ? items.map(plainBlockerText) : [plain];
-  if (parts.every(saysNoBlocker)) return { kind: "none" };
+  if (parts.every(saysNoBlocker)) {
+    return { ...extracted, verdict: { kind: "none" } as const };
+  }
   const openText =
     items.length > 1
       ? parts.filter((part) => !saysNoBlocker(part)).join(field !== undefined ? "; " : " ")
       : plain;
-  return {
+  const verdict: ReportBlockerVerdict = {
     kind: "open",
     text:
       openText.length > MAX_REPORT_BLOCKER_LENGTH
         ? `${openText.slice(0, MAX_REPORT_BLOCKER_LENGTH - 1).trimEnd()}…`
         : openText,
   };
+  return { ...extracted, verdict };
+}
+
+export function reportBlockerVerdict(text: string): ReportBlockerVerdict | null {
+  return blockerVerdictDetail(text).verdict;
 }
 
 /**
@@ -487,6 +511,37 @@ export function reportBlockerSource(text: string): string | null {
   return blockerPart(text).value;
 }
 
+/**
+ * A report's open Blockers section as Markdown, to show in full directly below
+ * a collapsed report card. Null when the report has no Blockers section, says
+ * nothing blocks the work, or names only an explicit dependency wait (such as
+ * waiting for CI) rather than something needing the person.
+ */
+export function reportBlockerMarkdown(text: string): string | null {
+  const { field, rawBlocks, primaryBlockCount, verdict } = blockerVerdictDetail(text);
+  // Match `openDecisionOf` and `reportedBlockerState`: check wait reasons on `verdict.text`.
+  if (verdict?.kind !== "open" || reportWaitReason(verdict.text) !== null) {
+    return null;
+  }
+  if (rawBlocks !== null && rawBlocks.length > 0) {
+    const cleaned = stripNegatedPrimaryListItems(rawBlocks, primaryBlockCount);
+    return cleaned.join("\n\n").trim() || null;
+  }
+  if (field !== undefined) {
+    if (typeof field.value === "string") {
+      const trimmed = field.value.trim();
+      return trimmed.length > 0 ? `**${field.label}:** ${trimmed}` : null;
+    }
+    const openItems = field.value
+      .map((item) => item.trim())
+      .filter((item) => item.length > 0 && !saysNoBlocker(plainBlockerText(item)));
+    if (openItems.length === 0) return null;
+    if (openItems.length === 1) return `**${field.label}:** ${openItems[0]!}`;
+    return `**${field.label}:**\n\n${openItems.map((item) => `- ${item}`).join("\n")}`;
+  }
+  return null;
+}
+
 function blockerPart(text: string) {
   const frontmatter = reportFrontmatter(text);
   const field = frontmatter.fields.find((entry) => BLOCKER_LABELS.test(entry.label));
@@ -496,23 +551,126 @@ function blockerPart(text: string) {
       : typeof field.value === "string"
         ? field.value
         : field.value.join("; ");
+  let rawBlocks: string[] | null = null;
+  let primaryBlockCount = 0;
   if (value === null) {
-    // The part runs from its label to the next labeled part, as in the reader.
+    // `part` holds the primary blocker body for verdict/wait classification so
+    // continuation blocks (`Options:`, `Recommendation:`, deeper subheadings)
+    // cannot flip a `none` verdict to `open` or trigger false wait reasons.
+    // `rawBlocks` keeps the full display Markdown through those continuations.
     let part: string[] | null = null;
+    let inContinuation = false;
+    let blockerHeadingLevel: number | null = null;
     for (const block of blocks(frontmatter.body)) {
+      if (part !== null && THEMATIC_BREAK.test(block)) break;
       const labeled = labelOf(block);
       if (labeled) {
-        if (part !== null) break;
+        if (part !== null) {
+          const deeperHeading =
+            blockerHeadingLevel !== null &&
+            labeled.headingLevel !== undefined &&
+            labeled.headingLevel > blockerHeadingLevel &&
+            !TRAILING_SECTION_LABELS.test(labeled.label);
+          const continuationLabel = BLOCKER_SUBLABELS.test(labeled.label);
+          if (deeperHeading || continuationLabel) {
+            if (part.length === 0) {
+              part.push(block);
+              primaryBlockCount = rawBlocks!.length + 1;
+            } else {
+              inContinuation = true;
+            }
+            rawBlocks!.push(block);
+            continue;
+          }
+          break;
+        }
         if (BLOCKER_LABELS.test(labeled.label)) {
           part = labeled.body ? [withFirstLineIndent(block, labeled.body)] : [];
+          rawBlocks = [block];
+          primaryBlockCount = 1;
+          blockerHeadingLevel = labeled.headingLevel ?? null;
         }
       } else if (part !== null) {
-        part.push(block);
+        if (!inContinuation) {
+          part.push(block);
+          primaryBlockCount = rawBlocks!.length + 1;
+        }
+        rawBlocks!.push(block);
       }
     }
     if (part !== null) value = part.join("\n");
   }
-  return { field, value };
+  return { field, value, rawBlocks, primaryBlockCount };
+}
+
+/**
+ * Drops top-level list items that say nothing blocks the work when a primary
+ * body list mixes negated and open items (matching frontmatter list behavior).
+ * Non-list blocks and continuation blocks (such as `Options:`) stay unchanged.
+ */
+function filterNegatedListBody(body: string): string {
+  const lines = body.split("\n");
+  const firstNonEmpty = lines.find((line) => line.trim().length > 0) ?? "";
+  const first = LIST_MARKER.exec(firstNonEmpty);
+  if (first === null) return body;
+  const groups: Array<{ readonly text: string; readonly lines: string[] }> = [];
+  for (const line of lines) {
+    if (line.trim().length === 0) {
+      if (groups.length > 0) groups.at(-1)!.lines.push(line);
+      continue;
+    }
+    const marker = LIST_MARKER.exec(line);
+    if (marker !== null && marker[1]!.length <= first[1]!.length) {
+      groups.push({ text: line.slice(marker[0].length), lines: [line] });
+    } else if (groups.length > 0) {
+      const current = groups.at(-1)!;
+      groups[groups.length - 1] = {
+        text: `${current.text}\n${line}`,
+        lines: [...current.lines, line],
+      };
+    } else {
+      return body;
+    }
+  }
+  if (groups.length <= 1) return body;
+  const kept = groups.filter((group) => !saysNoBlocker(plainBlockerText(group.text)));
+  if (kept.length === groups.length) return body;
+  return kept
+    .flatMap((group) => group.lines)
+    .join("\n")
+    .trimEnd();
+}
+
+function stripNegatedPrimaryListItems(
+  rawBlocks: readonly string[],
+  primaryBlockCount: number,
+): string[] {
+  const out: string[] = [];
+  rawBlocks.forEach((block, index) => {
+    if (index >= primaryBlockCount) {
+      out.push(block);
+      return;
+    }
+    if (index === 0) {
+      const labeled = labelOf(block);
+      if (labeled && labeled.body.length > 0) {
+        const bodyStart = block.trimEnd().length - labeled.body.length;
+        const lineStart = block.lastIndexOf("\n", bodyStart - 1) + 1;
+        const bodyWithIndent = withFirstLineIndent(block, labeled.body);
+        const filtered = filterNegatedListBody(bodyWithIndent);
+        if (filtered !== bodyWithIndent) {
+          const prefix = block.slice(0, lineStart > 0 ? lineStart : bodyStart).trimEnd();
+          out.push(filtered.length > 0 ? `${prefix}\n${filtered}` : prefix);
+          return;
+        }
+      }
+      out.push(block);
+      return;
+    }
+    const filtered = filterNegatedListBody(block);
+    if (filtered.trim().length > 0) out.push(filtered);
+  });
+  return out;
 }
 
 /**

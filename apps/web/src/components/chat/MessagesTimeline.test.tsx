@@ -720,6 +720,36 @@ describe("MessagesTimeline", () => {
     expect(markup).toContain("Open report");
   });
 
+  it("shows a collapsed report's Blockers section in full below the card with links", () => {
+    const blockedReport = [
+      "# Post 1: 4 v 2 (cut 1)",
+      "",
+      ...Array.from({ length: 100 }, (_, i) => `- Finding ${i + 1}`),
+      "",
+      '**Blockers:** Do you approve these seven captions word for word? Reply "approve all", or send your edits.',
+      "",
+      "- **Approve all** (recommended)",
+      "- **Send edits**",
+      "",
+      "See [Spec](https://persi.dev/captions).",
+    ].join("\n");
+    const markup = renderToStaticMarkup(
+      <MessagesTimeline
+        {...buildProps()}
+        collapseLongReports
+        reportFallbackTitle="Post 1"
+        timelineEntries={[buildAssistantTimelineEntry(blockedReport)]}
+      />,
+    );
+
+    expect(markup).toContain('data-report-artifact="true"');
+    expect(markup).toContain('data-report-blockers="true"');
+    expect(markup).toContain("Do you approve these seven captions word for word?");
+    expect(markup).toContain("Approve all");
+    expect(markup).toContain("https://persi.dev/captions");
+    expect(markup).not.toContain("- Finding 20");
+  });
+
   it("keeps an answer inline when the question only mentions a report", () => {
     const answer = `**No. A link alone doesn't control a coordinator.** ${Array.from(
       { length: 40 },

@@ -143,4 +143,64 @@ describe("ReportArtifactCard", () => {
       renderer.root.findAll((node) => node.props["data-report-outline"] === "true"),
     ).toHaveLength(0);
   });
+
+  it("renders an open Blockers section directly below the card and omits it when there are none", () => {
+    const blockedReport = [
+      REPORT,
+      "",
+      '**Blockers:** Do you approve these seven captions word for word? Reply "approve all", or send your edits.',
+      "",
+      "- **Approve all** (recommended)",
+      "- **Send edits**",
+      "",
+      "I recommend approving all seven. See [captions](file:///tmp/captions.md).",
+    ].join("\n");
+
+    const renderedParts: string[] = [];
+    const withBlockers = renderToStaticMarkup(
+      <ReportArtifactCard
+        text={blockedReport}
+        fallbackTitle="Post 1"
+        save={save()}
+        renderMarkdown={(markdown) => {
+          renderedParts.push(markdown);
+          return <div data-rendered-blocker>{markdown}</div>;
+        }}
+      >
+        <p />
+      </ReportArtifactCard>,
+    );
+    expect(withBlockers).toContain('data-report-blockers="true"');
+    expect(withBlockers.indexOf('data-report-artifact="true"')).toBeLessThan(
+      withBlockers.indexOf('data-report-blockers="true"'),
+    );
+    expect(renderedParts).toHaveLength(1);
+    expect(renderedParts[0]).toContain("Do you approve these seven captions word for word?");
+    expect(renderedParts[0]).toContain("- **Approve all** (recommended)");
+    expect(renderedParts[0]).toContain("[captions](file:///tmp/captions.md)");
+
+    const noBlockers = renderToStaticMarkup(
+      <ReportArtifactCard
+        text={`${REPORT}\n\n**Blockers:** none.`}
+        fallbackTitle="Thread"
+        save={save()}
+        renderMarkdown={(markdown) => <div>{markdown}</div>}
+      >
+        <p />
+      </ReportArtifactCard>,
+    );
+    expect(noBlockers).not.toContain('data-report-blockers="true"');
+
+    const ciWaitOnly = renderToStaticMarkup(
+      <ReportArtifactCard
+        text={`${REPORT}\n\n**Blockers:** Waiting for CI on PR #886.`}
+        fallbackTitle="Thread"
+        save={save()}
+        renderMarkdown={(markdown) => <div>{markdown}</div>}
+      >
+        <p />
+      </ReportArtifactCard>,
+    );
+    expect(ciWaitOnly).not.toContain('data-report-blockers="true"');
+  });
 });
