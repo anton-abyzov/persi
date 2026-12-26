@@ -155,6 +155,7 @@ const layerTest = ThreadMove.layer.pipe(
         ensureScratchProject: Effect.succeed({ projectId: scratchProjectId }),
       }),
       layerDatabase,
+      CommandReceiptStore.layer.pipe(Layer.provide(layerDatabase)),
     ),
   ),
 );
@@ -452,11 +453,39 @@ it.effect("gives a No-project chat to the project as it is, still working", () =
 
     // From now on it is an ordinary thread of that project.
     const repeat = yield* Effect.exit(
-      moves.move(moveCommand(chat, ThreadId.make("thread:move-scratch-unused")), byYou),
+      moves.move(
+        moveCommand(chat, ThreadId.make("thread:move-scratch-unused"), {
+          commandId: CommandId.make("move-scratch-again"),
+        }),
+        byYou,
+      ),
     );
     assert.include(String(repeat), "already in that project");
     const later = yield* Effect.exit(send(chat, "more", "queue_after_active"));
     assert.isTrue(Exit.isSuccess(later));
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("a repeated move of a chat finishes the access mode the first try left", () =>
+  Effect.gen(function* () {
+    const moves = yield* ThreadMove.ThreadMoveService;
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const threadId = ThreadId.make("thread:adopt-interrupted");
+    yield* createThread(threadId, scratchProjectId);
+    const command = moveCommand(threadId, ThreadId.make("thread:adopt-interrupted-unused"));
+    // The first try stopped after the thread changed project.
+    yield* orchestrator.dispatch({
+      type: "thread.project.adopt",
+      commandId: CommandId.make(`${command.commandId}:adopt`),
+      threadId,
+      fromProjectId: scratchProjectId,
+      projectId: targetProjectId,
+      listing: "project",
+    });
+    yield* moves.move(command, byYou);
+    const moved = (yield* orchestrator.getThreadProjection(threadId)).thread;
+    assert.equal(moved.projectId, targetProjectId);
+    assert.equal(moved.runtimeMode, "approval-required");
   }).pipe(Effect.provide(layerTest)),
 );
 
@@ -666,7 +695,7 @@ it.effect("takes a thread and its helpers to Chats as they are, and back to the 
     yield* stop(child);
     const before = yield* orchestrator.getThreadProjection(threadId);
 
-    yield* moves.moveToChats(toChats(threadId));
+    yield* moves.moveToChats(toChats(threadId), byYou);
     const chat = yield* orchestrator.getThreadProjection(threadId);
     assert.equal(chat.thread.projectId, scratchProjectId);
     assert.equal(chat.thread.listing, "chats");
@@ -687,6 +716,28 @@ it.effect("takes a thread and its helpers to Chats as they are, and back to the 
     );
     assert.equal(chat.messages.length, before.messages.length);
     assert.equal((yield* orchestrator.getThreadShell(threadId))?.listing, "chats");
+    // The same command again, after a lost answer, repeats nothing and refuses nothing.
+    yield* moves.moveToChats(toChats(threadId), byYou);
+    // Its folder cannot be cleared: all chats would share the next one.
+    const cleared = yield* orchestrator
+      .dispatch({
+        type: "thread.metadata.update",
+        commandId: CommandId.make("clear-folder"),
+        threadId,
+        worktreePath: null,
+      })
+      .pipe(Effect.flip);
+    assert.include(String((cleared as { cause?: unknown }).cause), "works in the folder it had");
+    // A helper goes back only with its thread.
+    const alone = yield* moves
+      .move(
+        moveCommand(child, ThreadId.make("thread:to-chats-alone"), {
+          targetProjectId: sourceProjectId,
+        }),
+        byYou,
+      )
+      .pipe(Effect.flip);
+    assert.include(alone.message, "Move that thread instead");
     const helper = (yield* orchestrator.getThreadProjection(child)).thread;
     assert.equal(helper.projectId, scratchProjectId);
     assert.equal(helper.worktreePath, "/repos/specweave");
@@ -719,7 +770,7 @@ it.effect("a chat that came out of one project starts fresh in another", () =>
     yield* createThread(threadId);
     yield* send(threadId, "private to specweave", "start_immediately");
     yield* stop(threadId);
-    yield* moves.moveToChats(toChats(threadId));
+    yield* moves.moveToChats(toChats(threadId), byYou);
 
     const result = yield* moves.move(moveCommand(threadId, fresh, { listing: "chats" }), byYou);
     assert.equal(result.targetThreadId, fresh);
@@ -742,7 +793,7 @@ it.effect(
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const sql = yield* SqlClient.SqlClient;
       const refused = (threadId: ThreadId, suffix?: string) =>
-        moves.moveToChats(toChats(threadId, suffix)).pipe(
+        moves.moveToChats(toChats(threadId, suffix), byYou).pipe(
           Effect.flip,
           Effect.map((error) => error.message),
         );
@@ -765,6 +816,13 @@ it.effect(
       assert.include(yield* refused(child), "Move that thread instead");
       assert.include(yield* refused(coordinator), "coordinator stays");
       assert.include(yield* refused(topic), "topics stay private");
+      const agent = yield* moves
+        .moveToChats(
+          toChats(threadId, "agent"),
+          Effect.succeed({ presence: "code", route: "mcp-client" }),
+        )
+        .pipe(Effect.flip);
+      assert.include(agent.message, "Only you can move a thread");
 
       yield* sql`INSERT INTO scheduled_tasks ${sql.insert({
         task_id: "routine-1",
@@ -798,7 +856,7 @@ it.effect(
       assert.include(yield* refused(threadId, "helper-routine"), "Morning audit");
 
       yield* sql`UPDATE scheduled_tasks SET enabled = 0`;
-      yield* moves.moveToChats(toChats(threadId, "idle"));
+      yield* moves.moveToChats(toChats(threadId, "idle"), byYou);
       assert.include(yield* refused(threadId, "again"), "already in Chats");
     }).pipe(Effect.provide(layerTest)),
 );

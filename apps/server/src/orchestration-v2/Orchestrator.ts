@@ -952,6 +952,9 @@ const PROJECT_LEAVE_BLOCKING_RUNS: ReadonlySet<string> = new Set([
   "running",
   "waiting",
 ]);
+/** A chat that left a project has no other folder of its own to run in. */
+export const CHAT_KEEPS_FOLDER =
+  "This chat works in the folder it had in its project. Bring that folder back, or move the chat back to its project.";
 /** Why a thread cannot leave its project yet; both are shown to the person as they are. */
 export const THREAD_STILL_WORKING =
   "This thread is still working. Stop it or wait until it finishes, then move it.";
@@ -3684,6 +3687,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         commandId: command.commandId,
         commandType: command.type,
         cause: `Thread ${command.threadId} worktree changed before the metadata update could be applied.`,
+      });
+    }
+    // Without a path a chat runs in its project's folder, and all chats share theirs.
+    if (
+      command.type === "thread.metadata.update" &&
+      command.worktreePath === null &&
+      thread.leftProject != null
+    ) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: CHAT_KEEPS_FOLDER,
       });
     }
     if (command.type === "thread.metadata.update" && command.expectedEmpty === true) {

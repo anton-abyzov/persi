@@ -19,9 +19,13 @@ import {
 import { threadEnvironment } from "../state/threads";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { buildThreadRouteParams } from "../threadRoutes";
+import { useEnvironment } from "../state/environments";
+import { useMachineNicknames } from "../studio/machineNickname";
 import { isScratchMember } from "../studio/projectListVisibility";
+import { useHostOffline } from "../studio/unreachableHosts";
 import {
   type MoveTargetLabel,
+  offlineMoveMessage,
   threadMoveKeepsThread,
   threadMoveStartsByDefault,
   threadMoveTargetLabels,
@@ -83,6 +87,9 @@ function ThreadMoveDialog({ threadRef }: { readonly threadRef: ScopedThreadRef }
   const router = useRouter();
   const projects = useProjects();
   const configs = useServerConfigs();
+  const offline = useHostOffline(threadRef.environmentId);
+  const environment = useEnvironment(threadRef.environmentId);
+  const machine = useMachineNicknames()(threadRef.environmentId, environment?.label ?? null);
   const readOpeningRequest = useOrchestrationCommand(threadEnvironment.readOpeningRequest, {
     reportFailure: false,
   });
@@ -348,14 +355,18 @@ function ThreadMoveDialog({ threadRef }: { readonly threadRef: ScopedThreadRef }
                   </span>
                 </label>
               ) : null}
-              {error ? <p className="text-sm text-destructive-foreground">{error}</p> : null}
+              {offline || error ? (
+                <p role="alert" className="text-sm text-destructive-foreground">
+                  {offline ? offlineMoveMessage(machine) : error}
+                </p>
+              ) : null}
             </div>
           </DialogPanel>
           <DialogFooter>
             <Button type="button" variant="outline" disabled={submitting} onClick={() => finish()}>
               Cancel
             </Button>
-            <Button type="submit" disabled={submitting || target === null}>
+            <Button type="submit" disabled={submitting || offline || target === null}>
               {submitting ? "Moving…" : target ? `Move to ${target.title}` : "Move"}
             </Button>
           </DialogFooter>

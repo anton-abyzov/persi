@@ -13,6 +13,7 @@ import { threadEnvironment } from "../state/threads";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useMachineNicknames } from "../studio/machineNickname";
 import { useHostOffline } from "../studio/unreachableHosts";
+import { offlineMoveMessage } from "./threadMove.logic";
 import { Button } from "./ui/button";
 import {
   Dialog,
@@ -71,7 +72,7 @@ export function MoveToChatsDialog({ threadRef }: { readonly threadRef: ScopedThr
   const projectTitle = project?.title ?? "its project";
   const working = !threadRuntimeCanArchive(thread.runtime);
   const blocked = offline
-    ? `${machine} is offline and nothing has changed. Move this thread when ${machine} is back.`
+    ? offlineMoveMessage(machine)
     : working
       ? "This thread is still working. Wait for it to finish or stop it, then move it."
       : null;

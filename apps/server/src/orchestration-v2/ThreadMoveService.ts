@@ -5,6 +5,7 @@ import {
   CommandId,
   isProjectCoordinatorThreadId,
   isProviderNativeSubagentThread,
+  type OrchestrationV2AppThread,
   type OrchestrationV2Command,
   type OrchestrationV2ThreadProjectMoveLink,
   type ThreadId,
@@ -28,6 +29,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import { isThreadNotFound } from "../serviceUpdate/ServiceUpdateReopenQuestions.ts";
 import { refuseFullAccessUnlessPerson } from "./CardAnswerIntake.ts";
 import { THREAD_HELPER_STILL_WORKING, THREAD_STILL_WORKING } from "./Orchestrator.ts";
+import { CommandReceiptStoreV2 } from "./CommandReceiptStore.ts";
 import * as ThreadLaunch from "./ThreadLaunchService.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 
@@ -89,9 +91,35 @@ export class ThreadMoveService extends Context.Service<
      */
     readonly moveToChats: (
       command: ThreadMoveToChatsCommand,
+      movedBy: Effect.Effect<CardAnswerProvenance>,
     ) => Effect.Effect<{ readonly sequence: number }, ThreadMoveError>;
   }
 >()("specweave-studio/orchestration-v2/ThreadMoveService") {}
+
+const HELPER_STAYS = "This is a helper of another thread. Move that thread instead.";
+
+/** Credentials only an agent holds. */
+const AGENT_ROUTES: ReadonlySet<string> = new Set(["mcp-client", "worker-grant"]);
+
+/**
+ * A helper is part of the thread that started it. A coordinator's worker is a conversation of
+ * its own, and so is one the person placed, which it stays when the coordinator is replaced.
+ */
+const isHelper = (
+  thread: OrchestrationV2AppThread,
+  project: Parameters<typeof isProjectCoordinatorThreadId>[1] | null,
+) => {
+  const parentThreadId = thread.lineage.parentThreadId;
+  return (
+    isProviderNativeSubagentThread(thread) ||
+    thread.purpose === "advisor" ||
+    (thread.lineage.relationshipToParent === "subagent" &&
+      thread.listing == null &&
+      (parentThreadId === null ||
+        project === null ||
+        !isProjectCoordinatorThreadId(parentThreadId, project)))
+  );
+};
 
 /** The adopt command's own words for a thread that works, which the person can act on. */
 const refusalOf = (error: { readonly cause?: unknown }) =>
@@ -105,6 +133,40 @@ const make = Effect.gen(function* () {
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const sql = yield* SqlClient.SqlClient;
   const handoffGate = yield* HandoffTurnGate.HandoffTurnGate;
+  const receipts = yield* CommandReceiptStoreV2;
+
+  /**
+   * An agent's own credential moves nothing. A window on another of the person's machines
+   * carries that machine's credential, so it is let through: it is how they move a thread there.
+   */
+  const refuseAgent = (commandId: CommandId, movedBy: Effect.Effect<CardAnswerProvenance>) =>
+    movedBy.pipe(
+      Effect.flatMap(({ presence, route }) =>
+        presence === "code" && route !== undefined && AGENT_ROUTES.has(route)
+          ? Effect.fail(new ThreadMoveError({ commandId, message: "Only you can move a thread." }))
+          : Effect.void,
+      ),
+    );
+
+  /** What an earlier try of the same move already committed; null when it did not. */
+  const adoptedBefore = (commandId: CommandId, threadId: ThreadId) =>
+    receipts.getByCommandId(CommandId.make(`${commandId}:adopt`)).pipe(
+      Effect.mapError(
+        (cause) =>
+          new ThreadMoveError({
+            commandId,
+            message: "This move's record could not be read.",
+            cause,
+          }),
+      ),
+      Effect.map((found) =>
+        Option.isSome(found) &&
+        found.value.status === "accepted" &&
+        found.value.threadId === threadId
+          ? found.value.resultSequence
+          : null,
+      ),
+    );
 
   /** A copy another machine runs, or is taking over, changes project only there. */
   const refuseHandedOff = (commandId: CommandId, threadId: ThreadId) =>
@@ -206,6 +268,7 @@ const make = Effect.gen(function* () {
     if (command.createdBy !== "user") {
       return yield* refuse("Only you can move a thread to another project.");
     }
+    yield* refuseAgent(command.commandId, movedBy);
     if (command.targetThreadId === command.threadId) {
       return yield* refuse("The new thread needs its own id.");
     }
@@ -219,7 +282,12 @@ const make = Effect.gen(function* () {
     if (source.movedTo != null && source.movedTo.threadId !== command.targetThreadId) {
       return yield* refuse(`This thread already moved to "${source.movedTo.title}".`);
     }
-    if (source.projectId === command.targetProjectId) {
+    // A retry of a move that landed finishes what was left: the access mode.
+    const landed =
+      source.projectId === command.targetProjectId
+        ? yield* adoptedBefore(command.commandId, command.threadId)
+        : null;
+    if (source.projectId === command.targetProjectId && landed === null) {
       return yield* refuse("This thread is already in that project.");
     }
     const sourceProject = yield* projects
@@ -277,22 +345,31 @@ const make = Effect.gen(function* () {
 
     const leftProject = source.leftProject ?? null;
     if (
-      (yield* folders.isScratch(source.projectId)) &&
-      (leftProject === null || leftProject.projectId === target.id)
+      landed !== null ||
+      ((yield* folders.isScratch(source.projectId)) &&
+        (leftProject === null || leftProject.projectId === target.id))
     ) {
-      yield* refuseBoundFamily(command.commandId, command.threadId);
-      const adopted = yield* threads
-        .dispatch({
-          type: "thread.project.adopt",
-          commandId: step("adopt"),
-          threadId: command.threadId,
-          fromProjectId: source.projectId,
-          projectId: target.id,
-          listing: command.listing ?? "project",
-          leftProject: null,
-          ...(leftProject?.pinnedFolder == null ? {} : { unpinFolder: leftProject.pinnedFolder }),
-        })
-        .pipe(Effect.mapError(failed(`This chat could not be moved to ${target.title}.`)));
+      if (landed === null) {
+        if (isHelper(source, null)) return yield* refuse(HELPER_STAYS);
+        yield* refuseBoundFamily(command.commandId, command.threadId);
+      }
+      const adopted =
+        landed !== null
+          ? { sequence: landed }
+          : yield* threads
+              .dispatch({
+                type: "thread.project.adopt",
+                commandId: step("adopt"),
+                threadId: command.threadId,
+                fromProjectId: source.projectId,
+                projectId: target.id,
+                listing: command.listing ?? "project",
+                leftProject: null,
+                ...(leftProject?.pinnedFolder == null
+                  ? {}
+                  : { unpinFolder: leftProject.pinnedFolder }),
+              })
+              .pipe(Effect.mapError(failed(`This chat could not be moved to ${target.title}.`)));
       // From its next turn it works with the project's access, like the project's other chats.
       if (source.runtimeMode !== targetRuntimeMode) {
         yield* threads
@@ -432,6 +509,7 @@ const make = Effect.gen(function* () {
 
   const moveToChats = Effect.fn("ThreadMoveService.moveToChats")(function* (
     command: ThreadMoveToChatsCommand,
+    movedBy: Effect.Effect<CardAnswerProvenance>,
   ) {
     const refuse = (message: string) =>
       Effect.fail(new ThreadMoveError({ commandId: command.commandId, message }));
@@ -448,7 +526,10 @@ const make = Effect.gen(function* () {
           : `This thread already moved to "${thread.movedTo.title}".`,
       );
     }
+    yield* refuseAgent(command.commandId, movedBy);
     if (yield* folders.isScratch(thread.projectId)) {
+      const landed = yield* adoptedBefore(command.commandId, command.threadId);
+      if (landed !== null) return { sequence: landed };
       return yield* refuse("This thread is already in Chats.");
     }
     const found = yield* projects
@@ -462,16 +543,7 @@ const make = Effect.gen(function* () {
     if (isProjectCoordinatorThreadId(command.threadId, project)) {
       return yield* refuse("A project's coordinator stays with its project.");
     }
-    // A coordinator's worker is a conversation of its own; any other helper is part of its parent.
-    const parentThreadId = thread.lineage.parentThreadId;
-    if (
-      isProviderNativeSubagentThread(thread) ||
-      thread.purpose === "advisor" ||
-      (thread.lineage.relationshipToParent === "subagent" &&
-        (parentThreadId === null || !isProjectCoordinatorThreadId(parentThreadId, project)))
-    ) {
-      return yield* refuse("This is a helper of another thread. Move that thread instead.");
-    }
+    if (isHelper(thread, project)) return yield* refuse(HELPER_STAYS);
     yield* refuseBoundFamily(command.commandId, command.threadId);
 
     // It goes on in the folder it works in now, never in the folder all chats share.

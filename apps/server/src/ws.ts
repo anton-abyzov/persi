@@ -2537,7 +2537,7 @@ const layerWsRpc = (
                           ),
                         )
                       : command.type === "thread.move-to-chats"
-                        ? threadMove.moveToChats(command).pipe(
+                        ? threadMove.moveToChats(command, answeredBy).pipe(
                             Effect.map(
                               ({ sequence }): Orchestrator.OrchestratorV2DispatchResult => ({
                                 sequence,

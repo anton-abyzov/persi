@@ -160,6 +160,10 @@ function titleOf(project: MoveTargetProject): string {
   return project.workspaceSettings?.logicalProject?.title?.trim() || project.title;
 }
 
+/** Shown in place of a move while the thread's machine is away. The move is not queued. */
+export const offlineMoveMessage = (machine: string) =>
+  `${machine} is offline and nothing has changed. Move this thread when ${machine} is back.`;
+
 /**
  * Whether the thread moves as it is instead of starting over: a chat that never belonged to a
  * project, or one that goes back to the project it came out of.
