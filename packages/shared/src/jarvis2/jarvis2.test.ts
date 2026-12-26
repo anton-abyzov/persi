@@ -1,0 +1,219 @@
+import { describe, expect, it } from "vite-plus/test";
+import {
+  JARVIS2_DEFAULT_CONFIG,
+  JARVIS2_MODEL_CATALOG,
+  JARVIS2_PLATFORM_ORDER,
+  JARVIS2_SPEECH_INPUT_CATALOG,
+  JARVIS2_VOICE_OUTPUT_CATALOG,
+  applyJarvis2ConfigPatch,
+  isJarvis2Enabled,
+  jarvis2ConsentValid,
+  jarvis2RecipientsOf,
+  platformRolloutFor,
+} from "./protocol.ts";
+import {
+  Jarvis2LayoutCache,
+  classifyJarvis2Action,
+  parseInstantMacCommand,
+} from "./safetyAndCommands.ts";
+
+describe("Jarvis 2 shared protocol and provider contracts", () => {
+  it("stays disabled by default until JARVIS_2_ENABLED is explicitly set", () => {
+    expect(isJarvis2Enabled({})).toBe(false);
+    expect(isJarvis2Enabled({ JARVIS_2_ENABLED: "0" })).toBe(false);
+    expect(isJarvis2Enabled({ JARVIS_2_ENABLED: "1" })).toBe(true);
+    expect(isJarvis2Enabled({ JARVIS_2_ENABLED: "true" })).toBe(true);
+  });
+
+  it("encodes Mac first, Windows next, Linux after rollout order", () => {
+    expect(JARVIS2_PLATFORM_ORDER).toEqual(["macos", "windows", "linux"]);
+    expect(platformRolloutFor("darwin")).toMatchObject({
+      platform: "macos",
+      priorityRank: 1,
+      status: "implemented_local",
+    });
+    expect(platformRolloutFor("win32")).toMatchObject({
+      platform: "windows",
+      priorityRank: 2,
+      status: "planned_next",
+    });
+    expect(platformRolloutFor("linux")).toMatchObject({
+      platform: "linux",
+      priorityRank: 3,
+      status: "planned_after_windows",
+    });
+  });
+
+  it("blocks consumer Claude Code subscription tunneling while allowing direct Anthropic API", () => {
+    expect(JARVIS2_MODEL_CATALOG["claude-code-subscription"].status).toBe("blocked_tos");
+    const blocked = applyJarvis2ConfigPatch(
+      JARVIS2_DEFAULT_CONFIG,
+      { modelProvider: "claude-code-subscription" },
+      1_000,
+    );
+    expect(blocked).toMatchObject({ ok: false, code: "blocked_tos" });
+
+    const direct = applyJarvis2ConfigPatch(
+      JARVIS2_DEFAULT_CONFIG,
+      { modelProvider: "anthropic-api" },
+      1_000,
+    );
+    expect(direct.ok).toBe(true);
+    if (direct.ok) {
+      expect(direct.config.modelProvider).toBe("anthropic-api");
+      expect(direct.config.allowPaidFallback).toBe(false);
+      expect(direct.config.consent).toBeNull();
+    }
+  });
+
+  it("keeps ultra-fast capability honest as unverified_unknown and warns on unverified providers", () => {
+    expect(JARVIS2_MODEL_CATALOG["machine-chatgpt-codex"].ultraFastMode).toBe("unverified_unknown");
+    const res = applyJarvis2ConfigPatch(
+      JARVIS2_DEFAULT_CONFIG,
+      { speedMode: "ultra-fast" },
+      2_000,
+    );
+    expect(res.ok).toBe(true);
+    if (res.ok) {
+      expect(res.warnings.some((w) => w.includes("unverified_unknown"))).toBe(true);
+    }
+  });
+
+  it("clears consent whenever model, speech input, or output voice recipients change", () => {
+    const agreed = applyJarvis2ConfigPatch(
+      JARVIS2_DEFAULT_CONFIG,
+      { agreeRecipients: true },
+      1_000,
+    );
+    expect(agreed.ok).toBe(true);
+    if (!agreed.ok) return;
+    expect(jarvis2ConsentValid(agreed.config)).toBe(true);
+
+    // Changing output voice to ElevenLabs adds a new recipient -> clears consent.
+    const switchedTts = applyJarvis2ConfigPatch(
+      agreed.config,
+      { voiceOutput: "elevenlabs-tts" },
+      2_000,
+    );
+    expect(switchedTts.ok).toBe(true);
+    if (!switchedTts.ok) return;
+    expect(switchedTts.config.consent).toBeNull();
+    expect(jarvis2ConsentValid(switchedTts.config)).toBe(false);
+    expect(jarvis2RecipientsOf(switchedTts.config)).toContain("ElevenLabs API");
+
+    // Choosing Parakeet without downloaded weights warns instead of downloading.
+    const parakeet = applyJarvis2ConfigPatch(
+      agreed.config,
+      { speechInput: "parakeet-local" },
+      3_000,
+    );
+    expect(parakeet.ok).toBe(true);
+    if (parakeet.ok) {
+      expect(JARVIS2_SPEECH_INPUT_CATALOG["parakeet-local"].requiresLocalWeights).toBe(true);
+      expect(parakeet.warnings.some((w) => w.includes("Parakeet"))).toBe(true);
+    }
+    expect(JARVIS2_VOICE_OUTPUT_CATALOG["macos-avspeech"].billing).toBe("local_free");
+  });
+
+  it("enforces localhost-only baseUrl for local models and requires openai-api for gpt-live-1.2 bypass", () => {
+    const okLocal = applyJarvis2ConfigPatch(
+      JARVIS2_DEFAULT_CONFIG,
+      { modelProvider: "local-openai-compatible", baseUrl: "http://127.0.0.1:11434/v1" },
+      1_000,
+    );
+    expect(okLocal.ok).toBe(true);
+    const credLocal = applyJarvis2ConfigPatch(
+      JARVIS2_DEFAULT_CONFIG,
+      { modelProvider: "local-openai-compatible", baseUrl: "http://user:pass@localhost:11434/v1" },
+      1_000,
+    );
+    expect(credLocal).toMatchObject({ ok: false, code: "invalid_base_url" });
+
+    const badLocal = applyJarvis2ConfigPatch(
+      JARVIS2_DEFAULT_CONFIG,
+      { modelProvider: "local-openai-compatible", baseUrl: "https://remote.example.com/v1" },
+      1_000,
+    );
+    expect(badLocal).toMatchObject({ ok: false, code: "invalid_base_url" });
+
+    const badBypass = applyJarvis2ConfigPatch(
+      JARVIS2_DEFAULT_CONFIG,
+      { bypassMode: "openai-live-1.2" },
+      1_000,
+    );
+    expect(badBypass).toMatchObject({ ok: false, code: "invalid_bypass" });
+  });
+});
+
+describe("Jarvis 2 safety gate, 0 ms instant Mac commands, and layout cache", () => {
+  it("classifies harmless Mac steps immediate and irreversible/protected steps physical-click only", () => {
+    expect(
+      classifyJarvis2Action({ id: "a1", kind: "open_app", targetApp: "Blender" }).decision,
+    ).toBe("harmless_immediate");
+
+    expect(
+      classifyJarvis2Action({ id: "a2", kind: "click", targetApp: "Blender", label: "Add Cube" })
+        .decision,
+    ).toBe("harmless_immediate");
+
+    expect(
+      classifyJarvis2Action({ id: "a3", kind: "send_message", targetApp: "Messages" }),
+    ).toMatchObject({ decision: "confirm_physical_click", voiceApprovalAllowed: false });
+
+    expect(
+      classifyJarvis2Action({ id: "a4", kind: "click", targetApp: "Safari", label: "Buy Now" }),
+    ).toMatchObject({ decision: "confirm_physical_click", voiceApprovalAllowed: false });
+
+    expect(
+      classifyJarvis2Action({ id: "a5", kind: "click", targetApp: "System Settings", label: "Privacy" }),
+    ).toMatchObject({ decision: "confirm_physical_click", voiceApprovalAllowed: false });
+
+    expect(
+      classifyJarvis2Action({ id: "a6", kind: "type_text", text: "rm statev2.sqlite" }).decision,
+    ).toBe("blocked");
+  });
+
+  it("routes instant stop and app open in 0 ms while passing multi-step visual tasks to planner", () => {
+    expect(parseInstantMacCommand("stop", { isPartial: true, turnActive: true })).toMatchObject({
+      kind: "stop",
+    });
+    expect(
+      parseInstantMacCommand("open notes", { isPartial: true, turnActive: false }),
+    ).toEqual({ kind: "ignore_filler" });
+    expect(
+      parseInstantMacCommand("open notes", { isPartial: false, turnActive: false }),
+    ).toEqual({ kind: "open_app", appName: "notes", canonicalApp: "Notes" });
+    expect(parseInstantMacCommand("launch garage band", { isPartial: false, turnActive: false })).toEqual({ kind: "open_app", appName: "garage band", canonicalApp: "GarageBand" });
+
+    expect(
+      parseInstantMacCommand("Open Blender and add a cube", { isPartial: false, turnActive: false }),
+    ).toEqual({ kind: "needs_planner", transcript: "Open Blender and add a cube" });
+    expect(
+      parseInstantMacCommand("stop the music", { isPartial: false, turnActive: false }),
+    ).toEqual({ kind: "needs_planner", transcript: "stop the music" });
+  });
+
+  it("caches unfamiliar app visual layout orientations ephemerally with TTL expiry", () => {
+    const cache = new Jarvis2LayoutCache({ ttlMs: 10_000, maxEntries: 2 });
+    cache.put(
+      {
+        bundleId: "org.blenderfoundation.blender",
+        appName: "Blender",
+        windowTitle: "Untitled.blend",
+        viewportWidth: 1512,
+        viewportHeight: 982,
+        regions: [{ zone: "canvas", label: "3D Viewport", x: 60, y: 80, width: 1100, height: 780 }],
+        summary: "Blender 3D Viewport center, Outliner top-right, Properties bottom-right.",
+        capturedAtMs: 1_000,
+      },
+      1_000,
+    );
+
+    expect(
+      cache.get("org.blenderfoundation.blender", "Untitled.blend", 1512, 982, 5_000)?.summary,
+    ).toContain("3D Viewport");
+    expect(
+      cache.get("org.blenderfoundation.blender", "Untitled.blend", 1512, 982, 12_000),
+    ).toBeNull();
+  });
+});
