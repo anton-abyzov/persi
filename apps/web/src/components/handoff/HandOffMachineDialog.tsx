@@ -68,6 +68,8 @@ import {
   destinationNeedsUpdate,
   destinationsNeedingUpdate,
   destinationUpdateRows,
+  type HandoffCheckError,
+  handoffCheckErrorText,
   pickDestination,
   preflightSummary,
   type HandoffDestination,
@@ -178,7 +180,7 @@ export interface HandOffMachineDialogViewProps {
   onToggle: (threadId: ThreadId, selected: boolean) => void;
   checking: boolean;
   preflight: ReadonlyMap<ThreadId, HandoffPreflightResult>;
-  preflightError: string | null;
+  preflightError: HandoffCheckError | null;
   /** Runs the checks again, for example after the destination updated. */
   onRecheck?: () => void;
   /** Update for the destination when its version check says to update it first. */
@@ -392,7 +394,7 @@ export function HandOffMachineDialogView(props: HandOffMachineDialogViewProps) {
                 {props.destinationUpdate}
                 {props.preflightError ? (
                   <p role="alert" className="text-xs text-destructive-foreground">
-                    {`Couldn't reach ${destinationName}: ${props.preflightError}`}
+                    {handoffCheckErrorText(destinationName, props.preflightError)}
                   </p>
                 ) : null}
                 {props.error ? (
@@ -609,7 +611,7 @@ function HandOffMachineDialog({
     new Map(),
   );
   const [checking, setChecking] = useState(false);
-  const [preflightError, setPreflightError] = useState<string | null>(null);
+  const [preflightError, setPreflightError] = useState<HandoffCheckError | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [run, setRun] = useState<HandoffMachineRun | null>(null);
@@ -663,7 +665,7 @@ function HandOffMachineDialog({
       setChecking(false);
       if (!next.ok) {
         setPreflight(new Map());
-        setPreflightError(next.error);
+        setPreflightError({ message: next.error, unreachable: next.unreachable === true });
         return;
       }
       if (destinationNeedsUpdate(next.value)) {

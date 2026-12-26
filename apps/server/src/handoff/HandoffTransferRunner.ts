@@ -39,6 +39,7 @@ import {
   isHandoffTransferFinished,
   type ModelSelection,
   type OrchestrationV2ThreadShell,
+  type RunId,
   type ThreadId,
 } from "@specweave-studio/contracts";
 import type * as KeyedLock from "@specweave-studio/shared/KeyedLock";
@@ -49,6 +50,7 @@ import * as Fiber from "effect/Fiber";
 import type { HandoffPeerError } from "./handoffPeers.ts";
 import { shouldResume } from "./handoffPreflight.ts";
 import { olderDestinationFailure } from "./handoffSeedPlan.ts";
+import { triggerRunId } from "./handoffIds.ts";
 import * as Resume from "./handoffResume.ts";
 import { HandoffRefusal, type ReceiverCaller } from "./HandoffReceiver.ts";
 import { SLEEP_HOLD_WAITS } from "./HandoffAutoContinue.ts";
@@ -171,8 +173,8 @@ export interface TransferRunnerDeps {
     shell: OrchestrationV2ThreadShell,
     reason: string,
   ) => Effect.Effect<boolean>;
-  /** Starts the turn on `shell.activeRunId` again, unless a person stopped it or it ended by itself. */
-  readonly resumeTurn: (shell: OrchestrationV2ThreadShell) => Effect.Effect<void>;
+  /** Starts that run again, unless a person stopped it or it ended by itself. */
+  readonly resumeTurn: (threadId: ThreadId, runId: RunId) => Effect.Effect<Resume.ResumeOutcome>;
   readonly sendTakeover: (
     destination: EnvironmentId,
     request: TakeoverRequest,
@@ -239,7 +241,11 @@ export function automaticStartRefusal(input: {
   const { trigger } = input;
   if (trigger.kind !== "automatic") return null;
   if (input.mode === "off") return AUTOMATIC_OFF;
-  if (trigger.runId !== undefined && trigger.runId !== input.runId) return AUTOMATIC_RUN_CHANGED;
+  if (
+    trigger.runId !== undefined &&
+    trigger.runId !== (input.runId == null ? input.runId : triggerRunId(input.runId))
+  )
+    return AUTOMATIC_RUN_CHANGED;
   if (trigger.disposition !== undefined && trigger.disposition !== input.disposition)
     return AUTOMATIC_DISPOSITION_CHANGED;
   return null;
@@ -281,7 +287,11 @@ export function makeTransferRunner(deps: TransferRunnerDeps) {
     }).pipe(Effect.match({ onFailure: () => false, onSuccess: (written) => written !== null }));
 
   /** Gives back a hold nothing was sent under: the epoch was never used. */
-  const releaseUnsent = (threadId: ThreadId, lastError: string | null) =>
+  const releaseUnsent = (
+    threadId: ThreadId,
+    lastError: string | null,
+    owed: Resume.OwedRun = null,
+  ) =>
     deps
       .updateRecord(threadId, (record) => ({
         ...record,
@@ -291,6 +301,7 @@ export function makeTransferRunner(deps: TransferRunnerDeps) {
             : { ...record.lease, state: "active" },
         pendingTakeover: null,
         lastError,
+        resumeOwed: Resume.owedBy(record, owed),
       }))
       .pipe(Effect.match({ onFailure: () => false, onSuccess: () => true }));
 
@@ -299,7 +310,12 @@ export function makeTransferRunner(deps: TransferRunnerDeps) {
    * was sent at is used up: the next move takes a newer one, so a late copy of
    * this takeover is stale wherever it lands.
    */
-  const releaseRefused = (threadId: ThreadId, epoch: number, lastError: string | null) =>
+  const releaseRefused = (
+    threadId: ThreadId,
+    epoch: number,
+    lastError: string | null,
+    owed: Resume.OwedRun,
+  ) =>
     deps
       .updateRecord(threadId, (record) => ({
         ...record,
@@ -313,31 +329,20 @@ export function makeTransferRunner(deps: TransferRunnerDeps) {
               },
         pendingTakeover: null,
         lastError,
+        resumeOwed: Resume.owedBy(record, owed),
       }))
       .pipe(Effect.match({ onFailure: () => false, onSuccess: () => true }));
 
-  /**
-   * The turn a failed move interrupted starts again, once per run, when the hold is
-   * given back later than the move: after a restart, or once a lost answer was "no".
-   */
-  const restartInterrupted = (threadId: ThreadId) =>
-    Effect.gen(function* () {
-      const record = yield* recordOf(threadId);
-      const shell = yield* deps.shellOf(threadId);
-      const runId = shell.latestRunId;
-      // The newest checkpoint was written after that turn stopped, so it names the same run.
-      if (record?.fencedBy !== "handoff" || record.checkpoint?.latestRunId !== runId) return;
-      if (shell.activeRunId !== null || runId === null) return;
-      yield* deps.resumeTurn({ ...shell, activeRunId: runId });
-    }).pipe(Effect.ignore);
+  /** The turn a given-back hold owes starts again; what cannot start yet stays owed. */
+  const payThread = Resume.makePayOwed({ ...deps, recordOf });
 
   /**
    * Gives back an unsent hold this process did not take itself: a stop cut the move,
    * maybe after it interrupted the turn, so that turn starts again with the release.
    */
   const releaseCut = (threadId: ThreadId, lastError: string | null) =>
-    releaseUnsent(threadId, lastError).pipe(
-      Effect.tap((released) => (released ? restartInterrupted(threadId) : Effect.void)),
+    releaseUnsent(threadId, lastError, "cut").pipe(
+      Effect.tap((released) => (released ? payThread(threadId) : Effect.void)),
     );
 
   const result = (destination: EnvironmentId, response: TakeoverResponse): HandOffResult => ({
@@ -384,7 +389,7 @@ export function makeTransferRunner(deps: TransferRunnerDeps) {
     destination: EnvironmentId,
     shell: OrchestrationV2ThreadShell,
     first: boolean,
-    onRefused: Effect.Effect<void>,
+    owed: Resume.OwedRun,
     launcher: HandoffLauncher | undefined,
   ): Effect.Effect<TakeoverResponse, HandoffModeError> =>
     Effect.gen(function* () {
@@ -476,12 +481,12 @@ export function makeTransferRunner(deps: TransferRunnerDeps) {
           .pipe(Effect.ignore);
         return yield* failed(refusal.code, refusal.message);
       }
-      const released = yield* releaseRefused(threadId, epoch, grant);
+      const released = yield* releaseRefused(threadId, epoch, grant, owed);
       // Nothing will exist there for the launcher to follow.
       yield* deps.follow.retire({ threadId, epoch });
       // Still held, so nothing may start: the next tick gives it back and starts the turn.
       if (!released) return yield* failed(refusal.code, `${refusal.message} ${NOT_RELEASED}`);
-      yield* onRefused;
+      yield* payThread(threadId);
       return yield* failed(refusal.code, refusal.message);
     });
 
@@ -615,9 +620,9 @@ export function makeTransferRunner(deps: TransferRunnerDeps) {
       const waits = outdated === null ? LEGACY_HOLD_WAITS : needsUpdateWaits(outdated);
       if (next.every((candidate) => candidate.verdict === "not-accepted")) {
         if (yield* finish(record.operationId, "failed", NO_MACHINE_ACCEPTED)) {
-          const released = yield* releaseRefused(threadId, epoch, null);
+          const released = yield* releaseRefused(threadId, epoch, null, "cut");
           yield* deps.follow.retire({ threadId, epoch });
-          if (released) yield* restartInterrupted(threadId);
+          if (released) yield* payThread(threadId);
           return null;
         }
       }
@@ -743,7 +748,7 @@ export function makeTransferRunner(deps: TransferRunnerDeps) {
           return null;
         }
       }
-      return yield* dispatch(record, destination, shell, false, restartInterrupted(threadId), kept);
+      return yield* dispatch(record, destination, shell, false, "cut", kept);
     });
 
   /** One thread's move, start to finish, under the thread's lock. */
@@ -994,7 +999,7 @@ export function makeTransferRunner(deps: TransferRunnerDeps) {
         return yield* failed("busy", RESUMED_HERE);
       }
       // The turn this move stopped, or that it had stopped before a restart cut it.
-      let resume = resuming ? restartInterrupted(threadId) : Effect.void;
+      let owed: Resume.OwedRun = resuming ? "cut" : null;
       /**
        * Nothing was sent: the thread is given back, and the record says why it stayed.
        * The stopped turn runs again only once the hold was really given back.
@@ -1002,9 +1007,9 @@ export function makeTransferRunner(deps: TransferRunnerDeps) {
       const staysHeld = (message: string | null, detail: string) =>
         finish(operationId, "stayed", detail).pipe(
           Effect.flatMap((ended) =>
-            ended ? releaseUnsent(threadId, message) : Effect.succeed(false),
+            ended ? releaseUnsent(threadId, message, owed) : Effect.succeed(false),
           ),
-          Effect.tap((released) => (released ? resume : Effect.void)),
+          Effect.tap((released) => (released ? payThread(threadId) : Effect.void)),
         );
       // Read the run after the hold: a turn that started before it is the one to stop.
       const heldShell = yield* deps
@@ -1038,6 +1043,8 @@ export function makeTransferRunner(deps: TransferRunnerDeps) {
           .updateRecord(threadId, (record) => ({
             ...record,
             fencedBy: reason === "sleep" ? "sleep" : "handoff",
+            // Before the stop: a restart in between still knows which turn to start again.
+            ...(reason === "sleep" ? {} : { resumeOwed: heldShell.activeRunId }),
           }))
           .pipe(Effect.ignore);
         const stopped = yield* deps.interruptRun(
@@ -1049,7 +1056,7 @@ export function makeTransferRunner(deps: TransferRunnerDeps) {
           yield* staysHeld(TURN_DID_NOT_STOP, TURN_DID_NOT_STOP);
           return yield* failed("busy", TURN_DID_NOT_STOP);
         }
-        resume = deps.resumeTurn(heldShell);
+        owed = heldShell.activeRunId;
         const again = yield* sameReview(first.shell, deps.prepare(threadId, destination)).pipe(
           Effect.tapError((error) => {
             const message =
@@ -1112,7 +1119,7 @@ export function makeTransferRunner(deps: TransferRunnerDeps) {
         .pipe(Effect.ignore);
 
       // 5. The destination takes over at the next epoch.
-      const response = yield* dispatch(sent, destination, first.shell, true, resume, waits);
+      const response = yield* dispatch(sent, destination, first.shell, true, owed, waits);
       return { result: result(destination, response), receipt: response };
     });
 
@@ -1331,7 +1338,7 @@ export function makeTransferRunner(deps: TransferRunnerDeps) {
             .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
           if (ended?.state === "stayed") return yield* releaseCut(threadId, ended.detail);
           if (ended?.state === "failed") {
-            if (yield* releaseRefused(threadId, epoch, null)) yield* restartInterrupted(threadId);
+            if (yield* releaseRefused(threadId, epoch, null, "cut")) yield* payThread(threadId);
             return;
           }
           yield* adoptLegacy(threadId, record);
@@ -1377,6 +1384,19 @@ export function makeTransferRunner(deps: TransferRunnerDeps) {
   }).pipe(
     Effect.catchCause((cause) =>
       Effect.logWarning("Handoff could not reconcile its transfers", { cause }),
+    ),
+  );
+
+  /** Every turn still owed, after a tick or once the machine is resumed. */
+  const payOwed = Effect.gen(function* () {
+    for (const [id, record] of Object.entries((yield* deps.document).threads)) {
+      if (record.resumeOwed == null || record.lease?.state === "handing-off") continue;
+      if (running.has(id)) continue;
+      yield* owned(id as ThreadId, payThread(id as ThreadId)).pipe(Effect.ignore);
+    }
+  }).pipe(
+    Effect.catchCause((cause) =>
+      Effect.logWarning("Handoff could not start the turns it owes", { cause }),
     ),
   );
 
@@ -1459,6 +1479,7 @@ export function makeTransferRunner(deps: TransferRunnerDeps) {
     resumeHere,
     resumeUnsent,
     reconcile,
+    payOwed,
     pull,
     servePull,
   };

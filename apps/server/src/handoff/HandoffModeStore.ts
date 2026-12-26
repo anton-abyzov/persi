@@ -16,7 +16,7 @@ import { EMPTY_HANDOFF_DOCUMENT, HandoffDocument } from "./handoffState.ts";
 
 const FILE_NAME = "handoff-mode.json";
 const decodeDocument = Schema.decodeUnknownOption(HandoffDocument);
-const encodeDocument = Schema.encodeSync(HandoffDocument);
+const encodeDocument = Schema.encodeEffect(HandoffDocument);
 
 const storageFailed = (message: string) => new HandoffModeError({ code: "failed", message });
 
@@ -66,17 +66,29 @@ const make = Effect.gen(function* () {
 
   const writeFile = (document: HandoffDocument) =>
     Effect.gen(function* () {
+      // A value the file cannot hold is this write's failure, never the server's.
+      const encoded = yield* encodeDocument(document).pipe(
+        Effect.mapError((error) =>
+          storageFailed(`This machine could not save its handoff state: ${error.message}`),
+        ),
+      );
       yield* fs.makeDirectory(config.stateDir, { recursive: true, mode: 0o700 });
       const temporary = `${target}.${yield* crypto.randomUUIDv4}.tmp`;
       yield* Effect.scoped(
         Effect.gen(function* () {
           const file = yield* fs.open(temporary, { flag: "wx", mode: 0o600 });
-          yield* file.writeAll(new TextEncoder().encode(stringifyJson(encodeDocument(document))));
+          yield* file.writeAll(new TextEncoder().encode(stringifyJson(encoded)));
           yield* file.sync;
         }),
       );
       yield* fs.rename(temporary, target);
-    }).pipe(Effect.mapError(() => storageFailed("Could not save the handoff mode file.")));
+    }).pipe(
+      Effect.mapError((error) =>
+        error._tag === "HandoffModeError"
+          ? error
+          : storageFailed("Could not save the handoff mode file."),
+      ),
+    );
 
   let cache: HandoffDocument | null = null;
   const current = Effect.suspend(() =>

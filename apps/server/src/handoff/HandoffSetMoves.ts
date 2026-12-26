@@ -48,8 +48,7 @@ import {
   knownCommits,
   measureCommitRange,
   missingFiles,
-  negotiationCandidates,
-  originOf,
+  negotiationFacts,
   pinCommit,
   refCommit,
   repositoryPathFor,
@@ -447,10 +446,10 @@ const shipSet = (input: {
         targets.push(null);
         continue;
       }
-      const candidates = yield* Effect.promise(() =>
-        negotiationCandidates(member.root, member.baseCommit),
-      );
-      const origin = yield* Effect.promise(() => originOf(member.root));
+      const { candidates, origin } = yield* Effect.tryPromise({
+        try: () => negotiationFacts(member.root, member.baseCommit),
+        catch: (cause) => named(member)(local(cause)),
+      });
       const answer = yield* input
         .negotiate(member.repositoryPath, candidates, origin)
         .pipe(Effect.mapError(named(member)));

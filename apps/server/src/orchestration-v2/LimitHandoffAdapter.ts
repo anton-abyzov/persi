@@ -29,6 +29,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
+import { triggerRunId } from "../handoff/handoffIds.ts";
 import { handoffLine } from "../handoff/handoffLine.ts";
 import { HandoffMode } from "../handoff/HandoffMode.ts";
 import { type HandoffPeerError, HandoffPeers } from "../handoff/handoffPeers.ts";
@@ -247,7 +248,7 @@ export function makeLimitHandoffPort(deps: LimitHandoffAdapterDeps): LimitHandof
                 : { usageWindowKey: request.usageWindowKey.slice(0, 120) }),
               // The run and the disposition the move was admitted for; the runner
               // refuses it before the hold when the thread is no longer there.
-              ...(request.runId === undefined ? {} : { runId: request.runId.slice(0, 256) }),
+              ...(request.runId === undefined ? {} : { runId: triggerRunId(request.runId) }),
               disposition: request.resume ? "resume" : "ready",
             },
           })

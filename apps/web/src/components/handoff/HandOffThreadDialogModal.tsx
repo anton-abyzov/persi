@@ -134,7 +134,7 @@ export function HandOffThreadDialog({
         key: checkKey,
         view: next.ok
           ? { state: "done", results: next.value }
-          : { state: "error", message: next.error },
+          : { state: "error", message: next.error, unreachable: next.unreachable === true },
       });
     });
     return () => {

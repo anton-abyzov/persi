@@ -26,7 +26,6 @@ import {
   type HandoffRunEnding,
   ProjectId,
   type ThreadId,
-  threadTurnKey,
 } from "@specweave-studio/contracts";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
@@ -45,6 +44,7 @@ import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { writeCheckpoint } from "./checkpointGit.ts";
 import { HandoffConnectivity } from "./handoffConnectivity.ts";
+import { threadTurnKey } from "./handoffIds.ts";
 import { HandoffMode } from "./HandoffMode.ts";
 import {
   type FolderWorkReceiver,

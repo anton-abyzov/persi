@@ -43,7 +43,6 @@ import {
   WS_METHODS,
   WsHandoffModeRpcGroup,
   handoffRunEnding,
-  threadTurnKey,
 } from "@specweave-studio/contracts";
 import * as KeyedLock from "@specweave-studio/shared/KeyedLock";
 import {
@@ -72,6 +71,7 @@ import {
   type NoteMessage,
 } from "./handoffNote.ts";
 import { SLEEP_MOVES_NOTHING } from "./HandoffAutoContinue.ts";
+import { sideEffectTarget, threadTurnKey } from "./handoffIds.ts";
 import * as HandoffModeStore from "./HandoffModeStore.ts";
 import { NO_FOLDER_HERE } from "./handoffPreflight.ts";
 import {
@@ -278,7 +278,8 @@ export const make = Effect.gen(function* () {
   const locks = yield* KeyedLock.make<string>();
 
   const environmentId = yield* environment.getEnvironmentId;
-  const machineLabel = (yield* environment.getDescriptor).label;
+  // Every handoff contract takes a label of 120 characters.
+  const machineLabel = (yield* environment.getDescriptor).label.slice(0, 120);
   const nowIso = Effect.map(DateTime.now, DateTime.formatIso);
   let moves: HandoffMovesPort | null = null;
 
@@ -315,7 +316,7 @@ export const make = Effect.gen(function* () {
       lease: record.lease,
       continuedOn: record.continuedOn,
       fencedBranch: record.fencedBranch,
-      lastError: record.lastError,
+      lastError: record.lastError?.slice(0, 500) ?? null,
     };
   };
 
@@ -773,7 +774,7 @@ export const make = Effect.gen(function* () {
           environmentId,
           turnKey: threadTurnKey(input.threadId, input.runId),
           kind: input.kind,
-          target: input.target,
+          target: sideEffectTarget(input.target),
           ...(record?.runEpochs[input.runId] === undefined
             ? {}
             : { epoch: record.runEpochs[input.runId] }),
@@ -800,11 +801,11 @@ export const make = Effect.gen(function* () {
         recordSideEffect(current, {
           turnKey: threadTurnKey(input.threadId, input.runId),
           kind: input.kind,
-          target: input.target,
+          target: sideEffectTarget(input.target),
           epoch: current.runEpochs[input.runId] ?? current.lease?.epoch ?? 0,
           environmentId,
           at,
-          result: input.result,
+          result: input.result?.slice(0, 2000) ?? null,
         }),
       );
     }).pipe(

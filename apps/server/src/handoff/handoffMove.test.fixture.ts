@@ -18,7 +18,6 @@ import {
   type ServerSettings as ServerSettingsValue,
   ProjectId,
   ThreadId,
-  threadTurnKey,
 } from "@specweave-studio/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -37,6 +36,7 @@ import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import { writeCheckpoint } from "./checkpointGit.ts";
 import { HandoffConnectivity, type HandoffConnectivityState } from "./handoffConnectivity.ts";
+import { threadTurnKey } from "./handoffIds.ts";
 import { HandoffMode } from "./HandoffMode.ts";
 import * as HandoffMoves from "./HandoffMoves.ts";
 import * as Peers from "./handoffPeers.ts";

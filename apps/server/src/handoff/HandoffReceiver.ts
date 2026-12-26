@@ -1144,6 +1144,8 @@ export const make = Effect.gen(function* () {
             },
             sideEffects: [...checkpoint.sideEffects],
             resumeTurnKey: checkpoint.turnKey,
+            // A turn an earlier stay here still owed ran on elsewhere since.
+            resumeOwed: null,
             // An idle continuation starts no run; its first turn carries the note and transcript.
             pendingSeed: resume ? null : opening.seed,
             ...opening.saved,

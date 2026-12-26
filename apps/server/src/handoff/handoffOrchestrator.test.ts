@@ -2,6 +2,7 @@ import { assert, it } from "@effect/vitest";
 import {
   CommandId,
   EnvironmentId,
+  EventId,
   MessageId,
   ProjectId,
   ProviderDriverKind,
@@ -9,15 +10,20 @@ import {
   ThreadId,
   threadExecutionSummary,
 } from "@specweave-studio/contracts";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Layer from "effect/Layer";
 
 import { fixtureProjectDatabase } from "../project/ProjectWorkspace.testkit.ts";
 import { CodexProviderCapabilitiesV2 } from "../orchestration-v2/Adapters/CodexAdapterV2.ts";
+import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import type { ProviderAdapterV2Shape } from "../orchestration-v2/ProviderAdapter.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ProviderReplayHarness from "../orchestration-v2/testkit/ProviderReplayHarness.ts";
+import { resumeInterruptedTurn } from "./handoffResume.ts";
+import { HandoffTurnGate } from "./HandoffTurnGate.ts";
 
 const projectId = ProjectId.make("project:handoff-orchestrator");
 const modelSelection = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.1-codex" };
@@ -143,3 +149,48 @@ it.effect("a handoff fences the source without archiving it and refuses new turn
     assert.include(String(refused), "continues on Minis");
   }).pipe(Effect.provide(layerTest)),
 );
+
+it.effect("a stopped turn the gate holds back starts under the same id once it may", () => {
+  let refusal: string | null = null;
+  const layerGate = Layer.succeed(HandoffTurnGate, { check: () => Effect.sync(() => refusal) });
+  return Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const sink = yield* EventSink.EventSinkV2;
+    const threadId = ThreadId.make("thread:handoff-owed");
+    yield* createThread(threadId);
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make("message:owed"),
+      threadId,
+      messageId: MessageId.make("message:owed"),
+      text: "Ship it",
+      attachments: [],
+      dispatchMode: { type: "start_immediately" },
+      createdBy: "user",
+      creationSource: "web",
+    });
+    const run = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
+    const now = yield* DateTime.now;
+    yield* sink.write({
+      events: [
+        {
+          type: "run.updated",
+          id: EventId.make("event:owed-interrupted"),
+          threadId,
+          runId: run.id,
+          occurredAt: now,
+          payload: { ...run, status: "interrupted", completedAt: now },
+        },
+      ],
+    });
+    refusal = "This machine lost its network.";
+    const resume = resumeInterruptedTurn(orchestrator, threadId, run.id);
+    assert.deepEqual(yield* resume, { kind: "waits", reason: refusal });
+    assert.deepEqual(yield* resume, { kind: "waits", reason: refusal });
+    refusal = null;
+    assert.deepEqual(yield* resume, { kind: "done" });
+    assert.deepEqual(yield* resume, { kind: "done" });
+    const { runs } = yield* orchestrator.getThreadProjection(threadId);
+    assert.equal(runs.length, 2);
+  }).pipe(Effect.provide(layerTest.pipe(Layer.provide(layerGate))));
+});

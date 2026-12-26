@@ -8,14 +8,15 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { afterEach, describe, expect, it } from "@effect/vitest";
 import {
   EnvironmentId,
+  HandoffModeSnapshot,
   type OrchestrationV2Run,
   ProjectId,
   ThreadId,
-  threadTurnKey,
 } from "@specweave-studio/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -25,6 +26,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import { makeSubagentLaunchHooks } from "../orchestration-v2/Adapters/ClaudeSubagentLaunchHook.ts";
 import * as SubagentLaunchCheckpoints from "../orchestration-v2/SubagentLaunchCheckpoints.ts";
+import { threadTurnKey } from "./handoffIds.ts";
 import * as HandoffMode from "./HandoffMode.ts";
 import { launchCheckpoint } from "./HandoffModeReactor.ts";
 import * as HandoffModeStore from "./HandoffModeStore.ts";
@@ -68,6 +70,7 @@ interface Fixture {
   latestRunId: string | null;
   kind?: "personal";
   subagents?: ReadonlyArray<unknown>;
+  reply?: string;
 }
 
 function layerFor(root: string, fixture: Fixture) {
@@ -107,7 +110,11 @@ function layerFor(root: string, fixture: Fixture) {
         Effect.succeed({
           messages: [
             { role: "user", text: "Fix the login redirect.", streaming: false },
-            { role: "assistant", text: "Patched the redirect. A test is next.", streaming: false },
+            {
+              role: "assistant",
+              text: fixture.reply ?? "Patched the redirect. A test is next.",
+              streaming: false,
+            },
           ],
           runs: [{ id: fixture.latestRunId, status: fixture.runStatus }],
           turnItems: [],
@@ -313,6 +320,41 @@ describe("HandoffMode", () => {
 
       expect(yield* handoff.checkpoint(threadId, "turn-end")).toBeNull();
     }).pipe(Effect.provide(layerFor(root, fixture)));
+  });
+
+  it.effect("saves a checkpoint and a side effect whatever the length of their texts", () => {
+    const runId = `run:${"thread%3Adelegated-task%3A".repeat(20)}1`;
+    const fixture: Fixture = {
+      runStatus: "running",
+      activeRunId: runId,
+      latestRunId: runId,
+      reply: `https://example.invalid/${"x".repeat(5_000)}`,
+    };
+    return Effect.gen(function* () {
+      const handoff = yield* HandoffMode.HandoffMode;
+      yield* handoff.setProjectMode({ projectId, mode: "on" });
+      yield* handoff.observeRun(run(runId, "running"));
+      const effect = { ...sideEffect(runId), target: "t".repeat(3_000) };
+      yield* handoff.recordSideEffect({ ...effect, result: "r".repeat(5_000) });
+      expect(yield* handoff.guardSideEffect(effect)).toMatchObject({ kind: "reuse" });
+      expect(
+        yield* handoff.guardSideEffect({ ...effect, target: `${"t".repeat(3_000)}2` }),
+      ).toMatchObject({ kind: "proceed" });
+      const saved = yield* handoff.checkpoint(threadId, "manual");
+      expect(saved?.turnKey).toBe(threadTurnKey(threadId, runId));
+      yield* handoff.updateDocument((document) => [
+        undefined,
+        {
+          ...document,
+          threads: {
+            ...document.threads,
+            [threadId]: { ...document.threads[threadId]!, lastError: "e".repeat(1_000) },
+          },
+        },
+      ]);
+      // One long error never keeps a window from reading every thread's state.
+      Schema.encodeSync(HandoffModeSnapshot)(yield* handoff.snapshot);
+    }).pipe(Effect.provide(layerFor(repository(), fixture)));
   });
 
   it.effect(

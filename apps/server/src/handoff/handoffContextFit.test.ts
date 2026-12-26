@@ -446,6 +446,87 @@ describe("a move cut by a restart after it stopped the turn", () => {
   );
 });
 
+describe("a stopped turn this machine owes while it is paused offline", () => {
+  const other = ThreadId.make("thread:other");
+  /** Cut after it stopped the turn; the pause holds because another thread's machine is silent. */
+  const paused = Effect.gen(function* () {
+    const { rig, a, b, thread } = yield* start([], { running: true });
+    rig.addThread(a, other);
+    yield* a.moves.preflight({ destinationEnvironmentId: b.environmentId, threadIds: [other] });
+    const cut = yield* Deferred.make<void>();
+    rig.network.rule = (call) => {
+      if (call.path !== "replicate" || interrupts(a).length === 0) return undefined;
+      Deferred.doneUnsafe(cut, Effect.void);
+      return "hang";
+    };
+    const moving = yield* move(a, b).pipe(Effect.forkChild);
+    yield* Deferred.await(cut);
+    yield* rig.restart(a);
+    yield* Fiber.interrupt(moving);
+    a.document = {
+      ...a.document,
+      pausedSince: "2026-11-19T14:00:00.000Z",
+      threads: {
+        ...a.document.threads,
+        [other]: { ...a.document.threads[other]!, fencedBy: "sleep" },
+      },
+    };
+    a.onDispatch = (command) =>
+      Effect.suspend(() => {
+        const refusal =
+          command.type === "message.dispatch" ? turnRefusal(a.document, t1, a.environmentId) : null;
+        return refusal === null ? Effect.void : Effect.die(refusal);
+      });
+    rig.network.rule = () => "lose-request";
+    return { rig, a, b, thread };
+  });
+  const owed = (machine: RigMachine) => machine.document.threads[t1]?.resumeOwed ?? null;
+
+  it.effect("starts it on the tick that lifts the pause, across a restart", () =>
+    Effect.gen(function* () {
+      const { rig, a } = yield* paused;
+      yield* a.moves.tick;
+      // The hold is back and the gate still refuses: the turn stays owed, and says so.
+      expect(lease(a)?.state).toBe("active");
+      expect(a.document.pausedSince).not.toBeNull();
+      expect(restarts(a)).toEqual([]);
+      expect(owed(a)).toBe(runId);
+      const says = a.document.threads[t1]?.lastError;
+      expect(says).toContain("starts again here once it can");
+
+      yield* rig.restart(a);
+      yield* a.moves.tick;
+      expect(owed(a)).toBe(runId);
+      expect(a.document.threads[t1]?.lastError).toBe(says);
+
+      rig.network.rule = null;
+      yield* a.moves.tick;
+      expect(a.document.pausedSince).toBeNull();
+      expect(restarts(a).map((command) => command.manualContinuationOfRunId)).toEqual([runId]);
+      expect(owed(a)).toBeNull();
+      expect(a.document.threads[t1]?.lastError).toBeNull();
+      yield* a.moves.tick;
+      expect(restarts(a)).toHaveLength(1);
+    }),
+  );
+
+  it.effect.each(["a person stops it", "another turn runs"] as const)(
+    "owes nothing once %s",
+    (how) =>
+      Effect.gen(function* () {
+        const { rig, a, thread } = yield* paused;
+        yield* a.moves.tick;
+        expect(owed(a)).toBe(runId);
+        if (how === "a person stops it") thread.stoppedBy = { message: "Interrupt requested" };
+        else thread.activeRunId = "run:newer";
+        rig.network.rule = null;
+        yield* a.moves.tick;
+        expect(restarts(a)).toEqual([]);
+        expect(owed(a)).toBeNull();
+      }),
+  );
+});
+
 describe("planHandoffSeed", () => {
   const plan = (note: string, resume: boolean, patch: Partial<HandoffCheckpoint> = {}) => {
     const input: HandoffContextSource = {

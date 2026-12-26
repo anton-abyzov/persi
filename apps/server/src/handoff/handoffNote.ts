@@ -12,6 +12,8 @@ export interface NoteMessage {
 
 const TRANSCRIPT_TURNS = 12;
 const TRANSCRIPT_MESSAGE_CHARS = 2_000;
+/** What each field of `HandoffNote` takes. */
+const NOTE_FIELD_CHARS = 2_000;
 
 /** The latest turns as plain text, oldest first, each message trimmed. */
 export function handoffTranscript(messages: ReadonlyArray<NoteMessage>): string {
@@ -51,10 +53,12 @@ export function capHandoffNote(
     if (over <= 0) break;
     fields[key] = fields[key].slice(0, Math.max(0, fields[key].length - over));
   }
+  // A pasted link or key is one word of any length.
+  const field = (text: Array<string>) => text.join(" ").slice(0, NOTE_FIELD_CHARS);
   return {
-    done: fields.done.join(" "),
-    next: fields.next.join(" "),
-    openQuestions: fields.openQuestions.join(" "),
+    done: field(fields.done),
+    next: field(fields.next),
+    openQuestions: field(fields.openQuestions),
   };
 }
 

@@ -55,6 +55,7 @@ import {
   isPersonalAssistantProject,
   PERSONAL_ASSISTANT_PRIVATE_MESSAGE,
 } from "@specweave-studio/shared/personalAssistant";
+import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -66,15 +67,14 @@ import * as Option from "effect/Option";
 import { RemoteStudioMcpClient } from "../fleet/RemoteStudioMcpClient.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
-import { queuedRunsInDeliveryOrder } from "../orchestration-v2/QueuedRunOrder.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as Drain from "./HandoffAutoContinue.ts";
 import { bundlePartsHint, replicateBundle } from "./bundleParts.ts";
 import {
   adoptNegotiation,
   createBundle,
-  negotiationCandidates,
-  originOf,
+  checkpointRoot,
+  negotiationFacts,
   repositoryPathFor,
 } from "./bundleGit.ts";
 import { keepFencedChanges } from "./checkpointGit.ts";
@@ -88,6 +88,12 @@ import { withSourceFailures } from "./handoffSeedPlan.ts";
 import { outgoingReviewLock } from "./handoffReviewLock.ts";
 import * as Resume from "./handoffResume.ts";
 import { exceededDispatchModeLimit } from "../orchestration-v2/DispatchModeLimit.ts";
+import {
+  carryQueuedMessages,
+  queuedCarryText,
+  type QueuedMessage,
+  queuedMessagesFrom,
+} from "./handoffQueueCarry.ts";
 import { HandoffReceiver, type HandoffRefusal, type ReceiverCaller } from "./HandoffReceiver.ts";
 import { readSourceSet, SET_COPY_ON_HANDOFF, shipSetTo } from "./HandoffSetMoves.ts";
 import {
@@ -152,56 +158,6 @@ export const REPLICATE_RETRY_MAX_MS = 10 * 60_000;
 export function replicateRetryDelay(failures: number): number {
   const doublings = Math.max(0, Math.min(failures - 1, 20));
   return Math.min(REPLICATE_RETRY_BASE_MS * 2 ** doublings, REPLICATE_RETRY_MAX_MS);
-}
-
-/** A queued message Away mode carries to the continuation. */
-export interface QueuedMessage {
-  readonly runId: RunId;
-  readonly text: string;
-  readonly attachments: number;
-}
-
-/** A thread's queued messages in delivery order. A delegated child's completion stays here. */
-export function queuedMessagesFrom(
-  records: Parameters<typeof queuedRunsInDeliveryOrder>[0],
-): ReadonlyArray<QueuedMessage> {
-  return queuedRunsInDeliveryOrder(records).flatMap((run) => {
-    const message = records.messages.find((entry) => entry.id === run.userMessageId);
-    if (message === undefined || message.delegatedCompletion !== undefined) return [];
-    return [{ runId: run.id, text: message.text, attachments: message.attachments.length }];
-  });
-}
-
-/**
- * Sends queued messages to a continuation in order, each under an id a retry
- * reuses, and cancels each here once it is there. Stops at the first that
- * does not go (or carries attachments); the rest stay queued here.
- */
-export const carryQueuedMessages = (input: {
-  readonly queued: ReadonlyArray<QueuedMessage>;
-  readonly send: (message: QueuedMessage) => Effect.Effect<boolean>;
-  readonly cancel: (message: QueuedMessage) => Effect.Effect<void>;
-}) =>
-  Effect.gen(function* () {
-    let sent = 0;
-    for (const message of input.queued) {
-      if (message.attachments > 0 || message.text.trim().length === 0) break;
-      if (!(yield* input.send(message))) break;
-      yield* input.cancel(message);
-      sent += 1;
-    }
-    return queuedCarryText(sent, input.queued.length);
-  });
-
-/** What a move says about the queued messages that went with it. */
-export function queuedCarryText(sent: number, total: number): string {
-  if (total === 0) return "";
-  if (sent === total)
-    return total === 1 ? "Its queued message went too." : `Its ${total} queued messages went too.`;
-  const left = total - sent;
-  return sent === 0
-    ? `Its ${total === 1 ? "queued message stays" : `${total} queued messages stay`} here; send ${total === 1 ? "it" : "them"} again on the other machine.`
-    : `${sent} of ${total} queued messages went; ${left} stay${left === 1 ? "s" : ""} here.`;
 }
 
 const failed = (code: HandoffModeErrorCode, message: string) =>
@@ -316,6 +272,14 @@ export const make = Effect.gen(function* () {
       ],
     })).pipe(Effect.ignore);
 
+  const noteFailure = (key: string) =>
+    Clock.currentTimeMillis.pipe(
+      Effect.map((at) => {
+        const failures = (replicateBackoff.get(key)?.failures ?? 0) + 1;
+        replicateBackoff.set(key, { failures, retryAt: at + replicateRetryDelay(failures) });
+      }),
+    );
+
   /** Ships the thread's newest checkpoint to `destination` (this machine pins it locally). */
   const replicateTo = (
     shell: OrchestrationV2ThreadShell,
@@ -391,11 +355,19 @@ export const make = Effect.gen(function* () {
         destination === self
           ? receiver.replicate(selfCaller, meta, null)
           : Effect.gen(function* () {
-              const root = checkpoint.sourceRoot.workspaceRoot;
-              const candidates = yield* Effect.promise(() =>
-                negotiationCandidates(root, checkpoint.baseCommit),
+              const root = yield* Effect.promise(() =>
+                checkpointRoot(checkpoint.sourceRoot.workspaceRoot, cwd),
               );
-              const origin = yield* Effect.promise(() => originOf(root));
+              const { candidates, origin } = yield* Effect.tryPromise({
+                try: () => negotiationFacts(root, checkpoint.baseCommit),
+                catch: (cause) =>
+                  new HandoffPeerError({
+                    code: "failed",
+                    message: `This thread's repository could not be read here: ${cause instanceof Error ? cause.message : String(cause)}`,
+                    uncertain: false,
+                    local: true,
+                  }),
+              });
               const answer = yield* peers.negotiate(destination, {
                 sourceEnvironmentId: self,
                 sourceProjectId: shell.projectId,
@@ -471,14 +443,7 @@ export const make = Effect.gen(function* () {
       const key = backoffKey(shell.id, destination);
       return yield* whole.pipe(
         Effect.tap(() => Effect.sync(() => replicateBackoff.delete(key))),
-        Effect.tapError(() =>
-          Clock.currentTimeMillis.pipe(
-            Effect.map((at) => {
-              const failures = (replicateBackoff.get(key)?.failures ?? 0) + 1;
-              replicateBackoff.set(key, { failures, retryAt: at + replicateRetryDelay(failures) });
-            }),
-          ),
-        ),
+        Effect.tapError(() => noteFailure(key)),
         Effect.tap((answer) =>
           noteReplica(shell.id, {
             environmentId: destination,
@@ -732,14 +697,7 @@ export const make = Effect.gen(function* () {
     peerPreflight,
     preflightError,
     interruptRun,
-    resumeTurn: (shell) =>
-      shell.activeRunId === null
-        ? Effect.void
-        : Resume.interruptedByHandoff(projections, shell.id, shell.activeRunId).pipe(
-            Effect.flatMap((ours) =>
-              ours ? Resume.resumeInterruptedTurn(orchestrator, shell) : Effect.void,
-            ),
-          ),
+    resumeTurn: Resume.makeResumeTurn(orchestrator, projections),
     sendTakeover,
     fenceSource,
     transferStatus: (destination: EnvironmentId, request: TransferStatusRequest) =>
@@ -1232,6 +1190,7 @@ export const make = Effect.gen(function* () {
       (document) => [undefined, { ...document, pausedSince: null }] as const,
     );
     yield* transfers.resumeUnsent;
+    yield* transfers.payOwed;
     return yield* handoff.snapshot;
   });
 
@@ -1407,7 +1366,9 @@ export const make = Effect.gen(function* () {
       wokeAt = now;
     }
     ticksRunning += 1;
+    // After the tick: it may have lifted the pause a stopped turn waits for.
     yield* heartbeatOnce.pipe(
+      Effect.andThen(transfers.payOwed),
       Effect.ensuring(
         Effect.gen(function* () {
           ticksRunning -= 1;
@@ -1459,7 +1420,20 @@ export const make = Effect.gen(function* () {
         .pipe(Effect.orElseSucceed(() => null));
       if (shell === null || shell.deletedAt !== null) continue;
       for (const destination of destinations) {
-        yield* replicateTo(shell, checkpoint, destination).pipe(Effect.ignore);
+        // A crash in one copy waits like a failure and never stops the other threads'.
+        yield* replicateTo(shell, checkpoint, destination).pipe(
+          Effect.ignore,
+          Effect.catchCause((cause) =>
+            noteFailure(backoffKey(shell.id, destination)).pipe(
+              Effect.andThen(
+                Effect.logWarning("Handoff could not copy a thread", {
+                  threadId: shell.id,
+                  cause: Cause.pretty(cause),
+                }),
+              ),
+            ),
+          ),
+        );
       }
     }
   }).pipe(

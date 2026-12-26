@@ -196,6 +196,33 @@ describe("the handoff file", () => {
     }).pipe(Effect.provide(storeOn(folder)));
   });
 
+  it.effect("a value the file cannot hold fails that write and leaves the file as it was", () => {
+    const folder = stateFolder(null);
+    return Effect.gen(function* () {
+      const store = yield* HandoffModeStore.HandoffModeStore;
+      yield* store.update((current) => [undefined, { ...current, pausedSince: now }] as const);
+      const before = folder.bytes();
+      const error = yield* store
+        .update((current) => [
+          undefined,
+          {
+            ...current,
+            threads: {
+              [localThread]: {
+                ...emptyThreadRecord(project),
+                checkpoint: { ...checkpoint, turnKey: "k".repeat(301) },
+              },
+            },
+          },
+        ])
+        .pipe(Effect.flip);
+      expect(error.message).toContain("This machine could not save its handoff state");
+      expect(folder.bytes()).toBe(before);
+      expect((yield* store.read).pausedSince).toBe(now);
+      expect((yield* store.read).threads).toEqual({});
+    }).pipe(Effect.provide(storeOn(folder)));
+  });
+
   it("keeps every launch receipt over unlaunched ones, and the newest of each", () => {
     // Read through the module, so a build without receipts fails here, not on import.
     expect(typeof HandoffState.noteContinuation).toBe("function");

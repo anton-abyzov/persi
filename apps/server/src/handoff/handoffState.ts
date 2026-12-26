@@ -135,6 +135,12 @@ export const HandoffThreadRecord = Schema.Struct({
     ),
   ),
   /**
+   * A handoff stopped this run, the thread stayed here, and the run has not started
+   * again yet: tried on every lease tick until it does or can never. Written with the
+   * release of the hold. Absent when nothing is owed.
+   */
+  resumeOwed: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  /**
    * For a continuation that arrived here: the machine where a thread waits for
    * its result and the machines that one can ask. This machine hands the work
    * on only within them. Absent when nobody waits.
