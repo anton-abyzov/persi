@@ -35,7 +35,7 @@ class DesktopJarvis2 extends Context.Service<
   {
     readonly status: Effect.Effect<Jarvis2DesktopStatus>;
   }
->()("@specweave-studio/desktop/jarvis2/DesktopJarvis2") {}
+>()("@specweave-studio/desktop/jarvis2/Jarvis2DesktopService/DesktopJarvis2") {}
 
 const make = Effect.gen(function* () {
   const enabled = isJarvis2Enabled(process.env);
@@ -57,7 +57,8 @@ const make = Effect.gen(function* () {
       voiceName: JARVIS2_DEFAULT_CONFIG.voiceName,
       halfDuplexEchoSafe: JARVIS2_DEFAULT_CONFIG.halfDuplexEchoSafe,
     });
-    const nowMs = () => Effect.runSync(Clock.currentTimeMillis);
+    const clock = yield* Clock.Clock;
+    const nowMs = () => clock.currentTimeMillisUnsafe();
     // Keep engine ready for future flag-gated IPC invocation without registering any global shortcut yet.
     const _engine = new Jarvis2TurnEngine({
       adapter,

@@ -45,7 +45,7 @@ export interface Jarvis2PhysicalApprovalResult {
 export interface Jarvis2TurnPlan {
   readonly replyText: string;
   readonly actions: readonly Jarvis2ProposedAction[];
-  readonly discoveredLayout?: Jarvis2LayoutOrientation;
+  readonly discoveredLayout?: Jarvis2LayoutOrientation | undefined;
 }
 
 export interface Jarvis2TurnOutcome {
