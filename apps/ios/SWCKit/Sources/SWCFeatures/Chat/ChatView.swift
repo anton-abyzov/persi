@@ -64,6 +64,7 @@ private struct ChatScreen: View {
   @State private var showingHandoff = false
   @State private var showingPersonalContinuation = false
   @State private var showingIncrement = false
+  @State private var showingChecklist = false
   @State private var savingModel = false
   @State private var showingModelPicker = false
   @State private var destination: CoordinatorDestination?
@@ -142,6 +143,7 @@ private struct ChatScreen: View {
           HandoffSheet(thread: thread) { next in nav.push(.chat(.thread(next))) }
         }
       }
+      .sheet(isPresented: $showingChecklist) { ProviderChecklistSheet(session: session) }
       .sheet(isPresented: $showingIncrement) { IncrementSheet(target: target) }
       .sheet(isPresented: $showingModelPicker, onDismiss: {
         if let destination, let project = target.projectRef {
@@ -1135,7 +1137,7 @@ private struct ChatScreen: View {
           Spacer(minLength: 0)
           if let plan = session.plan {
             let count = "\(plan.completed)/\(plan.total)"
-            Button { scrollToPlan() } label: {
+            Button { showingChecklist = true } label: {
               Group {
                 if typeSize.isAccessibilitySize || layoutClass == .compact || increment != nil {
                   Label(count, systemImage: "checklist")
@@ -1654,11 +1656,5 @@ private struct ChatScreen: View {
   /// Lays out enough rows for `id` before scrolling to it.
   private func reveal(_ id: TranscriptRow.ID) {
     rowLimit = TranscriptWindow.limit(revealing: id, in: visibleRows, current: rowLimit)
-  }
-
-  private func scrollToPlan() {
-    guard let row = session.rows.last(where: { if case .plan = $0.kind { true } else { false } }) else { return }
-    reveal(row.id)
-    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.3)) { position.scrollTo(id: row.id, anchor: .top) }
   }
 }

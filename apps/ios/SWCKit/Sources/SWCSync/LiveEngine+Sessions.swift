@@ -469,7 +469,7 @@ extension LiveEngine {
       var suggestion = session.suggestion
       suggestion.update(runId: latest?.id, text: TranscriptMapper.promptSuggestion(for: latest, mode: mode))
       assign(session, \.suggestion, suggestion)
-      assign(session, \.plan, TranscriptMapper.planProgress(projection))
+      assign(session, \.checklist, TranscriptMapper.checklist(projection))
       assign(session, \.isLoaded, true)
       assign(session, \.loadError, nil)
     }

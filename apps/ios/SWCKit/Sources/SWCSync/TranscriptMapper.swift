@@ -221,12 +221,16 @@ public enum TranscriptMapper {
 
   /// Progress of the current todo list: the newest one not superseded.
   public static func planProgress(_ projection: ThreadProjection) -> PlanProgress? {
+    PlanProgress(steps: checklist(projection))
+  }
+
+  static func checklist(_ projection: ThreadProjection) -> [TodoStep] {
     for plan in projection.plans.reversed() where plan.status != .superseded {
       if case let .todoList(steps, _) = plan.content, !steps.isEmpty {
-        return PlanProgress(completed: steps.filter { $0.status == .completed }.count, total: steps.count)
+        return steps.map(todoStep)
       }
     }
-    return nil
+    return []
   }
 
   /// User message item ids, for matching optimistic rows to their echo.

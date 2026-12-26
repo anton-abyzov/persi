@@ -34,6 +34,33 @@ final class ThreadUITests: SWCUITestCase {
     attachScreenshot("Large text approval")
   }
 
+  func testChecklistAtLargeTextKeepsThePendingDecision() {
+    launch(route: "thread", appearance: "dark", extra: [
+      "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXL",
+      "-UIAccessibilityReduceMotionEnabled", "YES"
+    ])
+    visibleControl(button("Approve"))
+    let progress = visibleControl(button("Provider checklist, 3 of 5 done"))
+    progress.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+    let done = button("Done")
+    waitForHittable(done)
+    // The same text can also exist in the transcript behind the sheet.
+    let last = app.descendants(matching: .any).matching(identifier: "checklist.step.r5").firstMatch
+    for _ in 0..<4 where !last.exists || !sceneBounds.contains(last.frame) {
+      app.swipeUp()
+      settle(0.4)
+    }
+    waitFor(last)
+    attachScreenshot("Checklist at large text")
+    XCTAssertTrue(sceneBounds.contains(last.frame), "Step \(last.frame) outside \(sceneBounds)")
+    XCTAssertGreaterThanOrEqual(last.frame.minY, done.frame.maxY)
+    XCTAssertTrue(last.label.contains("Open the release pull request") && last.label.contains("Not started"))
+    tap(done)
+    waitForGone(done)
+    visibleControl(button("Approve"))
+    visibleControl(button("Deny"))
+  }
+
   /// A settled thought says how long it took, beside the thread's provider mark (0965 D-04, D-05).
   func testSettledThoughtShowsItsDuration() throws {
     for appearance in ["light", "dark"] {

@@ -383,6 +383,11 @@ public struct PlanProgress: Hashable, Sendable {
     self.completed = completed
     self.total = total
   }
+
+  init?(steps: [TodoStep]) {
+    guard !steps.isEmpty else { return nil }
+    self.init(completed: steps.count(where: { $0.status == .completed }), total: steps.count)
+  }
 }
 
 public enum ThreadAction: Sendable, Hashable {
@@ -587,7 +592,9 @@ public final class ChatSession: Identifiable {
   var suggestion = ComposerSuggestion()
   /// The completed run’s suggestion until a new message is sent.
   public var promptSuggestion: String? { suggestion.visible }
-  public var plan: PlanProgress?
+  /// A bounded snapshot can carry the current checklist without its transcript row.
+  public internal(set) var checklist: [TodoStep] = []
+  public var plan: PlanProgress? { PlanProgress(steps: checklist) }
   public var machineLabel: String
   public var machineOnline: Bool
   /// The machine is still on its first attempt; see `MachineSummary.isSettling`.

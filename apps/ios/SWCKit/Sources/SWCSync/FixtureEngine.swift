@@ -800,7 +800,7 @@ public final class FixtureEngine: AppEngine {
     if blank { session.rows = [] }
     session.isRunning = running.contains(target)
     session.queuedCount = queued[target] ?? 0
-    session.plan = Self.plan(in: rows, running: running.contains(target))
+    session.checklist = Self.checklist(in: rows, running: running.contains(target))
     session.machineLabel = machine?.label ?? ""
     session.machineOnline = online
     session.machineLastSeenAt = lastSeen[target.environmentId]
@@ -1050,7 +1050,17 @@ public final class FixtureEngine: AppEngine {
       }
       return [row("u", .user(text: "What's the status?")), row("a", .assistant(markdown: summary, streaming: false))]
     case let .thread(ref):
-      if ref.threadId == "t-release" { return FixtureSample.releaseTranscript.map { row("r", $0) } }
+      if ref.threadId == "t-release" {
+        var transcript = FixtureSample.releaseTranscript
+        if ProcessInfo.processInfo.arguments.contains("-SWCLongChecklist"),
+           let plan = transcript.firstIndex(where: { if case .plan = $0 { true } else { false } }) {
+          // Keep the plan well outside the initial viewport and away from both ends.
+          let history = FixtureSample.longAideTranscript
+          transcript.insert(contentsOf: history.dropFirst(60).prefix(60), at: plan + 1)
+          transcript.insert(contentsOf: history.prefix(60), at: 0)
+        }
+        return transcript.map { row("r", $0) }
+      }
       if ref.threadId == "t-aide-research" { return FixtureSample.aideResearchTranscript.map { row("ar", $0) } }
       guard let thread = model?.thread(ref) else {
         return [row("n", .notice(text: "No messages yet."))]
@@ -1101,14 +1111,13 @@ public final class FixtureEngine: AppEngine {
     return stride(from: 0, to: words.count, by: 2).map { words[$0..<min($0 + 2, words.count)].joined() }
   }
 
-  private static func plan(in rows: [TranscriptRow], running: Bool) -> PlanProgress? {
+  private static func checklist(in rows: [TranscriptRow], running: Bool) -> [TodoStep] {
     for row in rows.reversed() {
       if case let .plan(steps) = row.kind, !steps.isEmpty {
-        let done = steps.filter { $0.status == .completed }.count
-        return done < steps.count || running ? PlanProgress(completed: done, total: steps.count) : nil
+        return running || steps.contains { $0.status != .completed } ? steps : []
       }
     }
-    return nil
+    return []
   }
 
   private static func finished(_ row: TranscriptRow) -> TranscriptRow {
