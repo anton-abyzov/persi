@@ -1112,7 +1112,7 @@
       "name": "Send one task to several models",
       "benefit": "In a Git project, run the same prompt on several models, each in its own thread and worktree, and compare.",
       "area": "messages-questions-and-approvals",
-      "where": "Turn on Project settings > Environment > Use worktrees, then ask the coordinator for one thread per model; or with Settings > App > General > Legacy features > Sidebar (legacy) on: New thread > model button > Shift-click more models",
+      "where": "Turn on Project settings > Environment > Use worktrees, then ask the coordinator for one thread per model, each in a new worktree; or with Settings > App > General > Legacy features > Sidebar (legacy) on: New thread > model button > Shift-click more models",
       "platforms": ["mac", "windows", "linux", "web"],
       "lead": true,
       "guide": "thread-sidebar"
@@ -4193,7 +4193,7 @@
       "name": "Repositories in a project",
       "benefit": "Shows which Git repositories a project holds on each of its machines and clones the ones that are missing, with that machine's own Git sign-in.",
       "area": "moving-work-between-machines",
-      "where": "Project settings > Environment > Repositories > Clone or Clone again beside a repository; Settings > Projects > Project > Machines > Clone from origin on (machine)",
+      "where": "Project settings > Environment > Repositories > Clone or Clone again beside a repository; Settings > Projects > Project > Machines > Clone from origin on <machine>",
       "platforms": ["mac", "windows", "linux", "web"],
       "guide": "shared-projects"
     },

@@ -15,6 +15,12 @@ The examples use two names: Studio Mac takes the work, Work Laptop sends it.
 You need the installed desktop app on the computer that will do the work, and the same Persi account
 on both.
 
+**Before you start: a saved OpenAI key is copied without asking.** If this computer holds an OpenAI
+key for [live voice](./phone.md#talk-live-with-gpt-live), a computer you allow can copy it by itself.
+Access in one direction is enough. Other secrets ask first, so this is the exception. If you do not
+want that, remove the key in **Settings > Persi > Persi** before you choose **Allow**. Removing it
+later may leave a copy behind, so check each computer.
+
 1. On the computer that will do the work (Studio Mac), open **Settings > Machines**.
 2. Find **Let another of your machines run work here**. If it is folded, choose **Show**.
 3. If the card asks for it, choose **Sign in to Persi**, or turn on **Persi remote access** for this
@@ -45,10 +51,7 @@ other one. Choose **Set up…** on that machine's card, then **Add** and **Allow
   machine, plus access, updates and skills. So allow only a computer that is yours.
 - **Secret files ask first.** Each transfer of a secret file asks you, on the machine that asks for
   it.
-- **One key is shared without asking.** If you saved an OpenAI key for
-  [live voice](./phone.md#talk-live-with-gpt-live), a paired computer that may change settings here
-  copies it by itself. Access in one direction is enough. If you remove the key here, that computer
-  removes its copy the next time it connects. To be sure the key is gone, check each computer.
+- **The live voice key does not ask.** See the note above the steps.
 
 If the machine was added but allowing work failed, open **Settings > Machines** on the sending
 machine, choose **Set up…** on the other one's card, then **Allow**.

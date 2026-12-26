@@ -20,7 +20,8 @@ name: Checks
 #   - PR Gate (release): release.sh --self-test, every release stage with stubbed commands, for
 #     changes to the release scripts and what they call.
 #   - PR Gate (feature library): every guide link in docs/library.json leads to a real heading, for
-#     changes to the library or the user guides, docs-only ones included.
+#     changes to the library or the user guides, docs-only ones included. When the library itself
+#     changed, also that the settings and commands it names exist.
 #   - Security: security.yml's gitleaks on every PR, osv-scanner when the lockfile changed and
 #     zizmor when .github changed (security.yml keeps its own daily and manual runs).
 # Draft PRs and release PRs skip the gates. workflow_dispatch runs every gate on the chosen ref.
@@ -50,6 +51,7 @@ jobs:
       pr: ${{ steps.paths.outputs.pr }}
       code: ${{ steps.paths.outputs.code }}
       library: ${{ steps.paths.outputs.library }}
+      library_names: ${{ steps.paths.outputs.library_names }}
       web: ${{ steps.paths.outputs.web }}
       web_changed_only: ${{ steps.paths.outputs.web_changed_only }}
       web_matrix: ${{ steps.paths.outputs.web_matrix }}
@@ -91,7 +93,7 @@ jobs:
           single_web='[{"shard":1,"total":1}]'
           full_server='[{"job":1,"run":"1,2"},{"job":2,"run":"3,4"},{"job":3,"run":"5,6"},{"job":4,"run":"7,8"},{"job":5,"run":"9,10"},{"job":6,"run":"11,12"},{"job":7,"run":"13,14"},{"job":8,"run":"15,16"},{"job":9,"run":"17,18"}]'
           if [ "$EVENT" = workflow_dispatch ]; then
-            for k in pr code library web server first_run google slack fleet native release deps workflows; do out "$k" true; done
+            for k in pr code library library_names web server first_run google slack fleet native release deps workflows; do out "$k" true; done
             out web_changed_only false
             out web_matrix "$full_web"
             out server_full true
@@ -100,7 +102,7 @@ jobs:
             exit 0
           fi
           if [ "$EVENT" != pull_request ] || [ "$SKIP_PR" = true ]; then
-            for k in pr code library web web_changed_only server first_run google slack fleet native release release_request deps workflows; do out "$k" false; done
+            for k in pr code library library_names web web_changed_only server first_run google slack fleet native release release_request deps workflows; do out "$k" false; done
             out web_matrix '[]'
             out server_full false
             out server_matrix '[]'
@@ -148,7 +150,10 @@ jobs:
           fi
           out pr true
           out code "$is_code"
-          out library "$(any "^(docs/(library\.json$|user/)|scripts/library-links\.|$wf$)")"
+          out library "$(any "^(docs/(library\.json$|user/)|scripts/library-links\.|apps/server/src/bin\.ts$|$wf$)")"
+          # No import edge leads from the library or bin.ts to the guards that read them, so
+          # neither the package gate nor vitest --changed covers an edit to these alone.
+          out library_names "$(any "^(docs/library\.json$|apps/server/src/bin\.ts$|$wf$)")"
           out web "$is_web"
           out web_changed_only "$web_changed_only"
           if [ "$is_web" = true ]; then
@@ -853,29 +858,45 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-  # The public feature library (persi.dev/docs) links to headings in docs/user. The package gate
-  # checks its settings and commands; this also runs when a pull request changes only docs.
+  # The public feature library (persi.dev/docs) links to headings in docs/user and names settings
+  # and commands of the app. This runs when a pull request changes only docs too: the links need
+  # no install, and the names are checked when the library itself changed.
   library:
     name: PR Gate (feature library)
     needs: changes
     if: needs.changes.outputs.library == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 15
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           sparse-checkout: |
-            /docs/library.json
-            /docs/user/
-            /scripts/library-links.*
+            /*
+            !/.repos/
           sparse-checkout-cone-mode: false
 
       - name: Check the guide links
         run: |
           node --test scripts/library-links.test.mjs
           node scripts/library-links.mjs
+
+      - name: Setup Vite+
+        if: needs.changes.outputs.library_names == 'true'
+        env:
+          npm_config_global_pnpmfile: ${{ github.workspace }}/scripts/studio-toolchain/bootstrap-pnpmfile.cjs
+        uses: voidzero-dev/setup-vp@cab1ab9eaff52d4857875f4f2c016e36af8f2c76 # v1.22.0
+        with:
+          node-version: 22.20.0
+          cache: true
+          run-install: true
+
+      - name: Check the settings and commands it names
+        if: needs.changes.outputs.library_names == 'true'
+        run: |
+          (cd packages/shared && node --run test -- src/library.guard.test.ts)
+          (cd apps/server && node --run test -- src/cli/library.guard.test.ts)
 
   security:
     name: Security

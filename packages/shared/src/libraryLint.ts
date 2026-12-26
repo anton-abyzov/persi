@@ -48,10 +48,11 @@ export function labelsIn(source: string): string[] {
 /**
  * Where one name in a step may end and the next begin, tried in this order:
  * commas, brackets, then the words that join a name to the prose around it.
+ * One lowercase word in brackets belongs to the name: "Sidebar (legacy)".
  */
 const CUTS = [
   /\s*[,:]\s*/,
-  /\s*[()]\s*/,
+  /\s*\((?![a-z]+\))\s*|(?<!\([a-z]+)\)\s*/,
   /\s+(?:and|or|then|when|where|on|in|to|for|of|under|beside|with|from|after|before|if|stops|shown|·)\s+/,
 ];
 
@@ -61,8 +62,8 @@ const NOT_A_NAME = /^(?:Cmd|Ctrl|Shift|Alt|Option)\b.*\+|^Shift-click\b|^<>$/;
 /** Prose before the first name of a step: "turn on Device hub" names "Device hub". */
 const LEADING_PROSE = /^(?:[a-z][\w'-]*\s+)+(?=[A-Z])/;
 
-/** What a name is, said after it: "the Build button", "More menu". */
-const KIND = /\s+(?:button|menu|switch|banner|row|tab)$/;
+/** What a name is or how it is set, said after it: "the Build button", "Keep awake on". */
+const KIND = /\s+(?:button|menu|switch|banner|row|tab|on|off)$/;
 
 /** The names in `text` that are not labels: compared whole first, then cut by cut. */
 function unknownNames(text: string, labels: ReadonlySet<string>, cut = 0): string[] {
@@ -74,23 +75,54 @@ function unknownNames(text: string, labels: ReadonlySet<string>, cut = 0): strin
 }
 
 /**
- * The names in the "Settings > ..." and "Project settings > ..." paths of one
- * entry that are not in `labels` (from `labelsIn`). Paths on the phone are left
- * out: its Settings differ.
+ * The "Settings > ..." and "Project settings > ..." paths of one entry, step by
+ * step. Paths on the phone are left out: its Settings differ.
  */
-export function missingSettingsNames(where: string, labels: ReadonlySet<string>): string[] {
+function settingsPaths(where: string): string[][] {
   return normalizeLibraryText(where)
     .split(/;|\. (?=[A-Z])/)
     .flatMap((sentence) => {
       const start = sentence.search(/\b(?:Project s|project s|S)ettings > /);
       if (start < 0 || /\bphone\b/i.test(sentence.slice(0, start))) return [];
-      const steps = sentence
-        .slice(start)
-        .replace(/["“”`]/g, "")
-        .split(" > ")
-        .slice(1);
-      return steps.flatMap((step) => unknownNames(step, labels));
+      return [
+        sentence
+          .slice(start)
+          .replace(/["“”`]/g, "")
+          .split(" > "),
+      ];
     });
+}
+
+/** The names in the Settings paths of one entry that are not in `labels` (from `labelsIn`). */
+export function missingSettingsNames(where: string, labels: ReadonlySet<string>): string[] {
+  return settingsPaths(where).flatMap((steps) =>
+    steps.slice(1).flatMap((step) => unknownNames(step, labels)),
+  );
+}
+
+/**
+ * What may follow each place in the Settings menu: "Settings" its areas, an
+ * area with tabs its tabs. A place that is not a key takes any name.
+ */
+export type SettingsPlaces = ReadonlyMap<string, ReadonlySet<string>>;
+
+/**
+ * The areas and tabs one entry names that are not at that place in the menu. A
+ * tab's name often labels something else in the app too, so being a label
+ * (`missingSettingsNames`) does not show that the tab still exists.
+ */
+export function missingSettingsPlaces(where: string, places: SettingsPlaces): string[] {
+  return settingsPaths(where).flatMap(([root, ...steps]) => {
+    let here = root!.replace(/^p/, "P");
+    for (const step of steps) {
+      const names = places.get(here);
+      if (!names) return [];
+      const unknown = unknownNames(step, names);
+      if (unknown.length > 0) return unknown.map((name) => `${here} > ${name}`);
+      here = here === "Settings" ? asLabel(step) : "";
+    }
+    return [];
+  });
 }
 
 /** A command and its subcommands, as the CLI registers them. */

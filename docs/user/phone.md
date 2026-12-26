@@ -90,11 +90,14 @@ The phone's **Settings > Voice > Engine** has two choices:
 
 ## Talk live with GPT-Live
 
+**Before you save a key: your other computers may copy it.** A paired computer that may change
+settings on this one copies the OpenAI key by itself, without asking again. Access in one direction
+is enough. Removing the key here may leave a copy there, so check each computer after you remove it.
+Which computers may do this is in **Settings > Machines**.
+
 1. In the desktop app on the computer that runs Persi, open **Settings > Persi > Persi**.
 2. Under **Voice > Live voice with OpenAI**, choose **Add key**.
-3. Paste your OpenAI API key and choose **Save key**. A paired computer that may change settings on
-   this one copies the key by itself, without asking again. If you remove the key later, check that
-   it is gone on each computer: a copy goes only when that computer connects and sees the change.
+3. Paste your OpenAI API key and choose **Save key**.
 4. On the phone, open **Settings**, then **Voice**, and check that **Engine** says **GPT-Live**. If
    you never chose an engine, the phone switches by itself. You can also pick **Persi's voice** here.
 5. Tap the wave button in any chat and speak.

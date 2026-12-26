@@ -1,8 +1,10 @@
 # Working with threads
 
 Threads let you run several tasks side by side, each with its own conversation and
-agent. Use a new thread for a separate task. To give each new thread in a project its
-own branch and folder, turn on **Use worktrees** in **Project settings > Environment**.
+agent. Use a new thread for a separate task. To let threads that build something work on
+their own branch, in their own folder, turn on **Use worktrees** in
+**Project settings > Environment**. Small tasks, questions and reviews still use the project folder,
+unless you ask for a worktree.
 
 ## Find your threads
 
@@ -106,9 +108,11 @@ another new chat. In a project, ask the coordinator for several tasks. It can ru
 
 ### Try one task on several models
 
-Turn on **Use worktrees** in **Project settings > Environment**, then ask the coordinator to start
-one thread per model and name the models. Each works in its own folder, so you can compare the
-results.
+1. Turn on **Use worktrees** in **Project settings > Environment**.
+2. Ask the coordinator to start one thread per model, each in a new worktree, and name the models.
+   Say "in a new worktree": without it, a small task may run in your project folder.
+3. Before you compare, check that each thread has its own branch. Turn on
+   [Composer context](./appearance.md#composer-context) to see it below the message box.
 
 With **Sidebar (legacy)** on, you can also **Shift-click** several models in a new thread of a Git
 project. It is under **Legacy features** in **Settings > App > General**.

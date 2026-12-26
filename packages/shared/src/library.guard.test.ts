@@ -7,10 +7,13 @@ import {
   labelsIn,
   missingCommands,
   missingSettingsNames,
+  missingSettingsPlaces,
   normalizeLibraryText,
   type LibraryFeature,
+  type SettingsPlaces,
 } from "./libraryLint.ts";
 import { LIVE_AGENT_NAME } from "./liveAgent/names.ts";
+import { SETTINGS_MENU } from "./settingsMenu.ts";
 
 const REPO_ROOT = NodeURL.fileURLToPath(new URL("../../../", import.meta.url));
 const read = (file: string) => NodeFS.readFileSync(`${REPO_ROOT}${file}`, "utf8");
@@ -19,6 +22,59 @@ const read = (file: string) => NodeFS.readFileSync(`${REPO_ROOT}${file}`, "utf8"
 const APP_SOURCE = /^(?:apps\/(?:web|desktop)|packages\/[^/]+)\/src\/.*\.tsx?$/;
 const NOT_APP_TEXT =
   /\.test\.tsx?$|\/_generated\/|\/i18n\/(?:phrases|messages\/(?!en\.ts))|packages\/shared\/src\/(?:settingsMenuLint|libraryLint)/;
+
+/**
+ * Sections people reach without naming the tab they are on: "Settings >
+ * Machines > Your phone" is on the Machines tab. Add a section here when an
+ * entry needs one; a tab never belongs here.
+ */
+const SECTIONS_WITHOUT_TAB: Readonly<Record<string, readonly string[]>> = {
+  Machines: [
+    "Add a device or machine",
+    "Advanced",
+    "Cloud environments",
+    "Devices that can use this machine",
+    "Let another of your machines run work here",
+    "Load balancing",
+    "Moving work between machines",
+    "Other machines",
+    "Rename",
+    "This machine",
+    "Update",
+    "Who can run work here",
+    "Your phone",
+  ],
+  "Project settings": ["Archive project"],
+};
+
+/** The project settings tabs, from the record in the web app that names them. */
+function projectSettingsTabs(): string[] {
+  const source = read("apps/web/src/components/studio/projectSettingsSearch.logic.ts");
+  const record = /PROJECT_SETTINGS_TAB_LABELS[^{]*\{([^}]*)\}/.exec(source)?.[1] ?? "";
+  return [...record.matchAll(/: "([^"]+)"/g)].map((match) => match[1]!);
+}
+
+function settingsPlaces(
+  menu: readonly { readonly label: string; readonly tabs: readonly { readonly label: string }[] }[],
+): SettingsPlaces {
+  const after = (place: string, tabs: readonly string[]) =>
+    [place, new Set([...tabs, ...(SECTIONS_WITHOUT_TAB[place] ?? [])])] as const;
+  return new Map([
+    ["Settings", new Set(menu.map((area) => area.label))],
+    after("Project settings", projectSettingsTabs()),
+    ...menu
+      .filter((area) => area.tabs.length > 1)
+      .map((area) =>
+        after(
+          area.label,
+          area.tabs.map((tab) => tab.label),
+        ),
+      ),
+  ]);
+}
+
+const libraryFeatures = () =>
+  (JSON.parse(read("docs/library.json")) as { features: LibraryFeature[] }).features;
 
 /**
  * When one of these fails, the app and the public feature library
@@ -50,11 +106,27 @@ describe("The feature library", () => {
     for (const file of files)
       for (const label of labelsIn(read(file).replaceAll("{name}", LIVE_AGENT_NAME)))
         labels.add(label);
-    const { features } = JSON.parse(read("docs/library.json")) as { features: LibraryFeature[] };
-    const problems = features.flatMap(({ id, where }) =>
+    const problems = libraryFeatures().flatMap(({ id, where }) =>
       missingSettingsNames(where, labels).map((name) => `${id}: the app has no "${name}"`),
     );
     expect(problems).toEqual([]);
+  });
+
+  it("names areas and tabs that are in the Settings menu", () => {
+    const places = settingsPlaces(SETTINGS_MENU);
+    const problems = libraryFeatures().flatMap(({ id, where }) =>
+      missingSettingsPlaces(where, places).map((place) => `${id}: the menu has no "${place}"`),
+    );
+    expect(problems).toEqual([]);
+  });
+
+  it("notices a tab that was renamed while its old name lives on elsewhere", () => {
+    const renamed = SETTINGS_MENU.map((area) => ({
+      label: area.label,
+      tabs: area.tabs.map(({ label }) => ({ label: label === "Storage" ? "Disk usage" : label })),
+    }));
+    const where = libraryFeatures().find(({ id }) => id === "reclaim-space")!.where;
+    expect(missingSettingsPlaces(where, settingsPlaces(renamed))).toEqual(["Machines > Storage"]);
   });
 });
 
@@ -68,6 +140,14 @@ describe("The checks behind it", () => {
     expect(missingSettingsNames("Settings > Machines > Storage > Stay awake", labels)).toEqual([
       "Stay awake",
     ]);
+  });
+
+  it("keeps a word in brackets as part of the name", () => {
+    const where = "Settings > Machines > Sidebar (legacy) on: Keep awake (off by default)";
+    const labelled = (label: string) =>
+      missingSettingsNames(where, new Set([...labels, "Sidebar", label]));
+    expect(labelled("Sidebar (legacy)")).toEqual([]);
+    expect(labelled("Sidebar (classic)")).toEqual(["Sidebar (legacy)"]);
   });
 
   it("does not take a name inside a longer sentence for a label", () => {

@@ -15,11 +15,17 @@ const childrenOf = (command: Command.Command.Any): CommandNode[] =>
     .flatMap((group) => group.commands)
     .map((child) => ({ name: child.name, children: childrenOf(child) }));
 
-/** Handled in `bin.ts` before the command tree is built. */
-const BEFORE_THE_TREE: CommandNode[] = [{ name: "managed-agents", children: [] }];
+/** The commands `bin.ts` handles itself, before the command tree is built. */
+const commandsBeforeTheTree = (source: string): CommandNode[] =>
+  [...source.matchAll(/\bcommand === "([a-z-]+)"/g)].map((match) => ({
+    name: match[1]!,
+    children: [],
+  }));
 
 describe("The feature library (docs/library.json)", () => {
-  const tree = [...childrenOf(makeCli()), ...BEFORE_THE_TREE];
+  const bin = NodeFS.readFileSync(new URL("../bin.ts", import.meta.url), "utf8");
+  // Published builds have the cloud configuration, and with it `connect` and its subcommands.
+  const tree = [...childrenOf(makeCli({ cloudEnabled: true })), ...commandsBeforeTheTree(bin)];
 
   it("names only persi commands that the CLI has", () => {
     const { features } = JSON.parse(
@@ -45,5 +51,16 @@ describe("The feature library (docs/library.json)", () => {
         tree.filter((command) => command.name !== "db"),
       ),
     ).toEqual(["persi db"]);
+  });
+
+  it("knows the subcommands of connect and the commands bin.ts handles", () => {
+    expect(missingCommands("persi connect link, persi connect gone", tree)).toEqual([
+      "persi connect gone",
+    ]);
+    const withoutDispatch = commandsBeforeTheTree(bin.replaceAll('"managed-agents"', '"gone"'));
+    expect(missingCommands("persi managed-agents", commandsBeforeTheTree(bin))).toEqual([]);
+    expect(missingCommands("persi managed-agents", withoutDispatch)).toEqual([
+      "persi managed-agents",
+    ]);
   });
 });

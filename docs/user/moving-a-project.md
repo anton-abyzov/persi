@@ -159,6 +159,11 @@ the agent's sign-in there. Later, use **Check readiness** on its card in **Setti
 
 ## Sync a project that is on two machines
 
+**A secret that is already in a commit travels with that commit**, even if a later commit deleted
+it. Persi does not look inside commits. This also holds when you tick only uncommitted files: Persi
+sends the earlier commits they build on if the other machine lacks them. Look through your unpushed
+commits before you choose **Sync**.
+
 1. Open the machine menu and choose **Sync…**. With several machines, pick the other one.
 2. Read the plan. It has one row per repository and one cell per machine, for example **Up to date**
    or **Moves forward 3 commits**. A repository that only one machine has is cloned on the other
@@ -177,11 +182,6 @@ ones also by their first 64 KB, and holds back what looks like a secret. **Send 
 that was held back for its content. An uncommitted file with a secret name, such as `.env`, always
 stays. For everything Sync leaves, choose **Compare all files…**, which opens the folder copy for
 the same two machines.
-
-**A secret that is already in a commit travels with that commit**, even if a later commit deleted
-it. Persi does not look inside commits. This also holds when you tick only uncommitted files: Persi
-sends the earlier commits they build on if the other machine lacks them. Look through your unpushed
-commits before you choose **Sync**.
 
 A machine listed as **Separate project** has the repository as its own project. Link the two first.
 **Needs update** means the other machine runs an older Persi.
