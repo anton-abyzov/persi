@@ -1073,31 +1073,20 @@ jobs:
               `PR #${issueNumber}: native fingerprint ${nativeChanged ? `changed (${process.env.CHANGED_PLATFORMS})` : "unchanged"}`,
             );
 
-  # Saves the React Compiler's per-file results for the Google and Slack checks, once a day.
-  # Those two jobs never run on a push to main and a pull request cannot save a cache its
-  # siblings read, so this job builds the web app the way they do on the day's first push to
-  # main. Later pushes that day find the day's cache and stop after the lookup.
+  # Saves the React Compiler's per-file results for the Google and Slack checks, once a day per
+  # compiler/config input hash. Those two jobs never run on a push to main and a pull request
+  # cannot save a cache its siblings read, so this job builds the web app the way they do on the
+  # first push to main for a given (salt, UTC day). Later pushes with the same salt stop after
+  # the lookup; any real dependency, config or Node change alters the salt and rebuilds right away.
   transform-cache:
     name: Web transform cache
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    env:
+      NODE_VERSION: 22.20.0
     steps:
-      - name: Day for the web transform cache
-        id: transform_day
-        shell: bash
-        run: echo "day=$(date -u +%F)" >> "$GITHUB_OUTPUT"
-
-      - name: Look for today's compiled web modules
-        id: transform_today
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/web-transform-cache
-          key: web-transform-checks-${{ runner.os }}-${{ runner.arch }}-${{ steps.transform_day.outputs.day }}
-          lookup-only: true
-
       - name: Checkout
-        if: steps.transform_today.outputs.cache-hit != 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           sparse-checkout: |
@@ -1105,13 +1094,37 @@ jobs:
             !/.repos/
           sparse-checkout-cone-mode: false
 
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Key for the web transform cache
+        id: transform_key
+        shell: bash
+        run: |
+          set -euo pipefail
+          hash="$(node apps/web/vite/transformCache.ts --print-key | tr -d '\r\n')"
+          test -n "$hash"
+          day="$(date -u +%F)"
+          echo "hash=$hash" >> "$GITHUB_OUTPUT"
+          echo "day=$day" >> "$GITHUB_OUTPUT"
+
+      - name: Look for today's compiled web modules
+        id: transform_today
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/web-transform-cache
+          key: web-transform-checks-${{ runner.os }}-${{ runner.arch }}-${{ steps.transform_key.outputs.hash }}-${{ steps.transform_key.outputs.day }}
+          lookup-only: true
+
       - name: Setup Vite+
         if: steps.transform_today.outputs.cache-hit != 'true'
         env:
           npm_config_global_pnpmfile: ${{ github.workspace }}/scripts/studio-toolchain/bootstrap-pnpmfile.cjs
         uses: voidzero-dev/setup-vp@cab1ab9eaff52d4857875f4f2c016e36af8f2c76 # v1.22.0
         with:
-          node-version: 22.20.0
+          node-version: ${{ env.NODE_VERSION }}
           cache: true
           run-install: true
 
@@ -1120,8 +1133,8 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/web-transform-cache
-          key: web-transform-checks-${{ runner.os }}-${{ runner.arch }}-${{ steps.transform_day.outputs.day }}
-          restore-keys: web-transform-checks-${{ runner.os }}-${{ runner.arch }}-
+          key: web-transform-checks-${{ runner.os }}-${{ runner.arch }}-${{ steps.transform_key.outputs.hash }}-${{ steps.transform_key.outputs.day }}
+          restore-keys: web-transform-checks-${{ runner.os }}-${{ runner.arch }}-${{ steps.transform_key.outputs.hash }}-
 
       - name: Build the web app
         if: steps.transform_today.outputs.cache-hit != 'true'
@@ -1135,7 +1148,7 @@ jobs:
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/web-transform-cache
-          key: web-transform-checks-${{ runner.os }}-${{ runner.arch }}-${{ steps.transform_day.outputs.day }}
+          key: web-transform-checks-${{ runner.os }}-${{ runner.arch }}-${{ steps.transform_key.outputs.hash }}-${{ steps.transform_key.outputs.day }}
 
   google:
     name: PR Gate (Google)
@@ -1161,20 +1174,26 @@ jobs:
           cache: true
           run-install: true
 
-      # The React Compiler's per-file results, saved once a day by the "Web transform cache"
-      # job on main (apps/web/vite/transformCache.ts). This job only reads them.
-      - name: Day for the web transform cache
-        id: transform_day
+      # The React Compiler's per-file results, saved on main by "Web transform cache"
+      # (apps/web/vite/transformCache.ts) under the same salt hash. This job only reads them.
+      - name: Key for the web transform cache
+        id: transform_key
         shell: bash
-        run: echo "day=$(date -u +%F)" >> "$GITHUB_OUTPUT"
+        run: |
+          set -euo pipefail
+          hash="$(node apps/web/vite/transformCache.ts --print-key | tr -d '\r\n')"
+          test -n "$hash"
+          day="$(date -u +%F)"
+          echo "hash=$hash" >> "$GITHUB_OUTPUT"
+          echo "day=$day" >> "$GITHUB_OUTPUT"
 
       - name: Restore compiled web modules
         id: transform_cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/web-transform-cache
-          key: web-transform-checks-${{ runner.os }}-${{ runner.arch }}-${{ steps.transform_day.outputs.day }}
-          restore-keys: web-transform-checks-${{ runner.os }}-${{ runner.arch }}-
+          key: web-transform-checks-${{ runner.os }}-${{ runner.arch }}-${{ steps.transform_key.outputs.hash }}-${{ steps.transform_key.outputs.day }}
+          restore-keys: web-transform-checks-${{ runner.os }}-${{ runner.arch }}-${{ steps.transform_key.outputs.hash }}-
 
       - name: Build the web app
         working-directory: apps/web
@@ -1243,20 +1262,26 @@ jobs:
           cache: true
           run-install: true
 
-      # The React Compiler's per-file results, saved once a day by the "Web transform cache"
-      # job on main (apps/web/vite/transformCache.ts). This job only reads them.
-      - name: Day for the web transform cache
-        id: transform_day
+      # The React Compiler's per-file results, saved on main by "Web transform cache"
+      # (apps/web/vite/transformCache.ts) under the same salt hash. This job only reads them.
+      - name: Key for the web transform cache
+        id: transform_key
         shell: bash
-        run: echo "day=$(date -u +%F)" >> "$GITHUB_OUTPUT"
+        run: |
+          set -euo pipefail
+          hash="$(node apps/web/vite/transformCache.ts --print-key | tr -d '\r\n')"
+          test -n "$hash"
+          day="$(date -u +%F)"
+          echo "hash=$hash" >> "$GITHUB_OUTPUT"
+          echo "day=$day" >> "$GITHUB_OUTPUT"
 
       - name: Restore compiled web modules
         id: transform_cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/web-transform-cache
-          key: web-transform-checks-${{ runner.os }}-${{ runner.arch }}-${{ steps.transform_day.outputs.day }}
-          restore-keys: web-transform-checks-${{ runner.os }}-${{ runner.arch }}-
+          key: web-transform-checks-${{ runner.os }}-${{ runner.arch }}-${{ steps.transform_key.outputs.hash }}-${{ steps.transform_key.outputs.day }}
+          restore-keys: web-transform-checks-${{ runner.os }}-${{ runner.arch }}-${{ steps.transform_key.outputs.hash }}-
 
       - name: Build the web app
         working-directory: apps/web
