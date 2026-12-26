@@ -69,6 +69,7 @@ export * from "./projectFolderWire.ts";
 export * from "./orchestrationV2.ts";
 export * from "./threadOriginLabel.ts";
 export * from "./applicationEvent.ts";
+export * from "./machineNeeds.ts";
 export * from "./orchestratorMcp.ts";
 export * from "./threadMetadataMcp.ts";
 export * from "./threadPullRequest.ts";

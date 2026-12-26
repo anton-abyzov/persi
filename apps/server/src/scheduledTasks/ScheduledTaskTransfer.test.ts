@@ -195,6 +195,22 @@ describe("routine transfer, this machine's side", () => {
     }),
   );
 
+  it.effect("keeps program-dependent routines off old runners before disarming the source", () =>
+    Effect.gen(function* () {
+      const { transfer, log } = out({});
+      const moved = yield* transfer.moveOut({
+        ...moveInput,
+        task: { ...TASK, prompt: "Run FFmpeg" },
+      });
+      expect(moved).toMatchObject({
+        kind: "failed",
+        offHere: false,
+        detail: expect.stringContaining("machine requirements"),
+      });
+      expect(log).toEqual(["post:status"]);
+    }),
+  );
+
   it.effect("sends nothing more to a machine that does not keep runner records", () =>
     Effect.gen(function* () {
       const { transfer, log, memory } = out({
@@ -468,6 +484,28 @@ describe("routine transfer, the target's side", () => {
     ownThread: false,
     boundThreadId: null,
   };
+
+  it.effect("refuses to stage a routine before writing a copy on an incompatible machine", () =>
+    Effect.gen(function* () {
+      const h = into(null);
+      const refusal = yield* h.transfer
+        .receive(caller(), {
+          ...stage,
+          routine: {
+            ...COPY,
+            brief: {
+              inputs: [],
+              output: null,
+              prepareOnly: true,
+              needs: ["linux", "macos"],
+            },
+          },
+        })
+        .pipe(Effect.flip);
+      expect(refusal.message).toContain("cannot run this work");
+      expect(h.saved()).toBeNull();
+    }),
+  );
 
   it.effect("refuses without the routines grant", () =>
     Effect.gen(function* () {

@@ -1353,32 +1353,30 @@ it.effect("refuses simulator work no connected machine can run, saying what is m
   });
 });
 
-it.effect(
-  "refuses a named machine known not to run simulators, and allows one that has not said",
-  () => {
-    const named = setup({ platforms: { local: linux, m3: mac } });
-    return Effect.gen(function* () {
-      const refused = yield* named.launch({
+it.effect("refuses a named machine known not to run simulators, or that has not said", () => {
+  const named = setup({ platforms: { local: linux, m3: mac } });
+  return Effect.gen(function* () {
+    const refused = yield* named.launch({
+      title: "Test",
+      message: "go",
+      machine: "local",
+      needs: ["ios_simulator"],
+    });
+    expect(refused).toMatchObject({ code: "invalid_request" });
+    expect(String(refused.message)).toContain("Machines that can: M3");
+    // An explicit name does not substitute for proof.
+    expect(
+      yield* named.launch({
         title: "Test",
         message: "go",
-        machine: "local",
+        machine: "M1",
         needs: ["ios_simulator"],
-      });
-      expect(refused).toMatchObject({ code: "invalid_request" });
-      expect(String(refused.message)).toContain("Machines that can: M3");
-      // M1 reports nothing (an older version): it runs there as asked.
-      expect(
-        yield* named.launch({
-          title: "Test",
-          message: "go",
-          machine: "M1",
-          needs: ["ios_simulator"],
-        }),
-      ).toMatchObject({ machine: M1, placement: { reason: "explicit" } });
-      expect(named.localLaunches).toEqual([]);
-    });
-  },
-);
+      }),
+    ).toMatchObject({ code: "invalid_request", message: expect.stringContaining("unknown") });
+    expect(named.remoteLaunches).toEqual([]);
+    expect(named.localLaunches).toEqual([]);
+  });
+});
 
 it.effect(
   "keeps simulator work on the project's worker machines when one of them can run it",
@@ -1560,3 +1558,51 @@ it.effect("picks an unnamed remote thread's model as a thread started here would
     expect(two.providerReads.count).toBe(one.providerReads.count);
   });
 });
+
+it.effect("checks named and received work locally and never relays a refused launch", () =>
+  Effect.gen(function* () {
+    const target = setup({
+      platforms: {
+        local: linux,
+        m1: { ...mac, programs: [{ name: "skydive", status: "enabled", observedAt: 0 }] },
+      },
+    });
+    for (const input of [{ machine: "local" }, { delegation: { path: ["env-m3"], hops: 1 } }]) {
+      const result = yield* target.launch({
+        title: "Investigate",
+        message: "Open Skydive",
+        ...input,
+      });
+      expect(result.message).toContain("Skydive unavailable on Linux");
+    }
+    const unknown = yield* target.launch({
+      title: "Investigate",
+      message: "Required program: WidgetMaker",
+    });
+    expect(unknown.message).toContain("Cannot verify required program");
+    expect(target.localLaunches).toEqual([]);
+    expect(target.remoteLaunches).toEqual([]);
+  }),
+);
+
+it.effect("refuses unknown, ambiguous and versioned dependencies before a load-only launch", () =>
+  Effect.gen(function* () {
+    const fleet = setup({ workerMachines: ["m1"], platforms: { local: linux, m1: linux } });
+    for (const [message, reason] of [
+      ["Use WidgetMaker", "widgetmaker"],
+      ["Use the required application", "program"],
+      ["Run FFmpeg 7.1", "version"],
+      ["Use Blender and WidgetMaker", "widgetmaker"],
+      ["Must run on Windows 11", "version"],
+    ] as const) {
+      const result = yield* fleet.launch({ title: "Check", message });
+      expect(result.code).toBe("invalid_request");
+      expect(String(result.message).toLowerCase()).toContain(reason);
+    }
+    expect(fleet.localLaunches).toEqual([]);
+    expect(fleet.remoteLaunches).toEqual([]);
+    const ok = yield* fleet.launch({ title: "Check", message: "Use Markdown for the report" });
+    expect(ok.placement).toMatchObject({ machine: "M1" });
+    expect(fleet.remoteLaunches).toHaveLength(1);
+  }),
+);

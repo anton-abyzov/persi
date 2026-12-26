@@ -12,6 +12,7 @@ import {
   type RuntimeMode,
   type TaskClass,
 } from "@specweave-studio/contracts";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -22,7 +23,7 @@ import {
   type NeedsCandidate,
   type NeedsChoice,
 } from "../../../fleet/launchNeeds.ts";
-import { thisMachinePlatform } from "../../../fleet/thisMachinePlatform.ts";
+import { platformForNeeds } from "../../../fleet/thisMachinePlatform.ts";
 import * as WorkGrants from "../../../fleet/WorkGrants.ts";
 import { teamRulesOutgoingCarried } from "@specweave-studio/shared/teamRules";
 import {
@@ -366,32 +367,33 @@ const usualLaunchTarget = Effect.fn("mcp.usualLaunchTarget")(function* (
   } satisfies LaunchPlacement;
 });
 
-/**
- * Keeps the usual order but only machines that can do the work: a named
- * machine known not to qualify is refused. Without one, the usual candidates
- * (the project's worker machines, or this machine) keep the work when one of
- * them reports the need; only when none does, the other connected machines
- * this one may start work on are used, and the note says so. Machines that
- * report the need come before ones that have not said. Nothing falls back to a
- * machine known not to qualify, so the result is strict. The machine chosen
- * still authorizes the launch itself.
- */
+/** Ask for current evidence before ordering eligible candidates by load. */
 const placeByNeeds = Effect.fn("mcp.placeByNeeds")(function* (
   needs: ReadonlyArray<OrchestratorMcpLaunchNeed>,
   usual: LaunchPlacement,
   project: Project | undefined,
 ) {
   const remote = yield* RemoteWorkers.RemoteWorkers;
-  const local = yield* thisMachinePlatform;
-  const listed = yield* remote.listMachines({ projectId: project?.id, probe: true });
+  const local = yield* platformForNeeds(needs);
+  const listed = yield* remote.listMachines({ projectId: project?.id, probe: true, needs });
   const candidate = (launch: LaunchCandidate): NeedsCandidate<LaunchCandidate> => {
     if (launch.target.kind === "local")
       return { key: "local", label: "this machine", platform: local, value: launch };
-    const id = launch.target.machine.id;
+    const { id, environmentId } = launch.target.machine;
+    const row = listed.machines.find(
+      (item) => item.id === id && item.environmentId === environmentId,
+    );
     return {
       key: id,
       label: launch.target.machine.label,
-      platform: listed.machines.find((row) => row.id === id)?.platform,
+      platform: row?.platform,
+      unavailable:
+        !row || row.reachable === false
+          ? "is unreachable"
+          : (row.teamRulesRefused ??
+            (row.status !== "ready" && row.status !== "grant_expiring"
+              ? "is " + row.status
+              : undefined)),
       value: launch,
     };
   };
@@ -414,12 +416,18 @@ const placeByNeeds = Effect.fn("mcp.placeByNeeds")(function* (
   const here = candidate({ target: { kind: "local" }, reason: "needs" });
   const explicit = usual.candidates.find((launch) => launch.reason === "explicit");
   const choice = chooseForNeeds({
+    now: yield* Clock.currentTimeMillis,
     needs,
     explicit: explicit === undefined ? undefined : candidate(explicit),
     preferred: explicit === undefined ? usual.candidates.map(candidate) : [here],
     fallback: [...connected, here],
   });
-  if (!choice.ok) return yield* invalid(choice.message);
+  if (!choice.ok)
+    return yield* invalid(
+      [choice.message, ...usual.skipped.map((entry) => entry.machine + ": " + entry.reason)].join(
+        " ",
+      ),
+    );
   return {
     candidates: choice.chosen.map((chosen) => ({
       ...chosen.candidate.value,
@@ -612,6 +620,7 @@ export const launchRemote = Effect.fn("mcp.launchRemote")(function* (input: {
         : {}),
       machineProjectId: params.scratch === true ? undefined : params.machineProjectId,
       title: params.title,
+      needs: params.needs,
       explicitModelSelection: params.modelSelection,
       // What the caller itself runs on: the model a thread there started on
       // before the project's models picked one, and still the one after them.

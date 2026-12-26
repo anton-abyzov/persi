@@ -134,6 +134,7 @@ export type NetworkVerdict =
   | { readonly refuse: HandoffReceiver.HandoffRefusal };
 
 export interface RigThread {
+  machineNeeds?: import("@specweave-studio/contracts").MachineNeeds;
   readonly title: string;
   activeRunId: string | null;
   worktreePath: string | null;
@@ -416,6 +417,7 @@ export const makeRig = (
             id,
             projectId: target.projectId,
             title: thread.title,
+            machineNeeds: thread.machineNeeds,
             worktreePath: thread.worktreePath,
             activeRunId: thread.activeRunId,
             latestRunId: thread.latestRunId ?? null,

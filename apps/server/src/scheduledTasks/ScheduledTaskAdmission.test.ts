@@ -79,3 +79,34 @@ it.effect("suspends a personal assistant's routines while Persi is off, and only
     yield* admit("code", false);
   }),
 );
+
+it.effect("applies both the routine and the bound thread requirements on every runner", () =>
+  Effect.gen(function* () {
+    const projectId = ProjectId.make("project");
+    const admit = (threadId: ThreadId | null, prompt: string) =>
+      assertTaskAdmission(
+        {
+          id: ScheduledTaskId.make("task"),
+          projectId,
+          threadId,
+          prompt,
+        },
+        { byRunner: true },
+      ).pipe(
+        Effect.provideService(ProjectStore.ProjectStoreV2, {
+          get: () => Effect.succeed(Option.some({ projectId })),
+        } as unknown as ProjectStore.ProjectStoreV2["Service"]),
+        Effect.provideService(SqlClient.SqlClient, (() =>
+          Effect.succeed([
+            { project_id: projectId, deleted_at: null, machine_needs: '["macos","linux"]' },
+          ])) as unknown as SqlClient.SqlClient),
+      );
+    expect((yield* admit(ThreadId.make("worker"), "Plain").pipe(Effect.flip)).message).toContain(
+      "cannot run this work",
+    );
+    expect((yield* admit(null, "Required program: Unlisted").pipe(Effect.flip)).message).toContain(
+      "Cannot verify required program",
+    );
+    yield* admit(null, "Plain");
+  }),
+);

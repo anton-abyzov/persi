@@ -2111,6 +2111,9 @@ export function threadShellFromProjection(
     ...(projection.thread.advisorMode == null
       ? {}
       : { advisorMode: projection.thread.advisorMode }),
+    ...(projection.thread.machineNeeds === undefined
+      ? {}
+      : { machineNeeds: projection.thread.machineNeeds }),
     ...(projection.thread.reviewOf === undefined ? {} : { reviewOf: projection.thread.reviewOf }),
     ...(projection.thread.reviewMode == null ? {} : { reviewMode: projection.thread.reviewMode }),
     ...(projection.thread.purpose === undefined ? {} : { purpose: projection.thread.purpose }),
@@ -2578,6 +2581,9 @@ function shellFromState(input: {
     ...(input.state.thread.advisorMode == null
       ? {}
       : { advisorMode: input.state.thread.advisorMode }),
+    ...(input.state.thread.machineNeeds === undefined
+      ? {}
+      : { machineNeeds: input.state.thread.machineNeeds }),
     ...(input.state.thread.reviewOf === undefined ? {} : { reviewOf: input.state.thread.reviewOf }),
     ...(input.state.thread.reviewMode == null ? {} : { reviewMode: input.state.thread.reviewMode }),
     ...(input.state.thread.purpose === undefined ? {} : { purpose: input.state.thread.purpose }),

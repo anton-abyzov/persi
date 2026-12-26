@@ -60,6 +60,8 @@ import {
 } from "./ScheduledTaskRunner.ts";
 import {
   affirmsRunner,
+  checksRunnerNeeds,
+  requiresRunnerCheck,
   RoutineRunnerRequest,
   RoutineRunnerResponse,
   RoutineTransferRefusal,
@@ -512,6 +514,12 @@ export const makeTransferOut = (deps: TransferOutDeps) => {
           false,
         );
       if (!affirmsRunner(probe.success)) return failed(needsUpdateDetail(targetLabel), false);
+      if (requiresRunnerCheck(task) && !checksRunnerNeeds(probe.success))
+        return failed(
+          targetLabel +
+            " cannot verify this routine's machine requirements. Update Persi there first.",
+          false,
+        );
       const operationId = yield* deps.newOperationId;
       const self = yield* deps.selfEnvironmentId;
       const claimedOperation: MoveOperation = {
@@ -548,6 +556,10 @@ export const makeTransferOut = (deps: TransferOutDeps) => {
       const claimed = claim.task;
       const sent = deps.copyOf(claimed);
       const copy = sent === null || input.adapt === undefined ? sent : input.adapt(sent);
+      if (copy && requiresRunnerCheck(copy) && !checksRunnerNeeds(probe.success)) {
+        yield* restoreRecord(task.id, existing);
+        return failed(targetLabel + " cannot verify this routine's machine requirements.", false);
+      }
       if (copy === null) {
         yield* restoreRecord(task.id, existing);
         return failed("Stays here: this routine cannot be sent.", false);

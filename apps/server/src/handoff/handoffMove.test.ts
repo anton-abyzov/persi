@@ -12,6 +12,7 @@ import { ThreadId } from "@specweave-studio/contracts";
 import * as Effect from "effect/Effect";
 import * as TestClock from "effect/testing/TestClock";
 
+import { ProgramSupport } from "../fleet/programSupport.ts";
 import { incomingRef } from "./bundleGit.ts";
 import { HandoffPeerError } from "./handoffPeers.ts";
 import { HANDOFF_CAPABILITIES, HANDOFF_PROTOCOL_VERSION } from "./handoffWire.ts";
@@ -148,6 +149,30 @@ describe("handoff between two machines", () => {
       expect(again.threadId).toBe(result.threadId);
       expect(destination.launches).toHaveLength(1);
     }),
+  );
+
+  it.effect("keeps the source running when the destination cannot run an installed program", () =>
+    Effect.gen(function* () {
+      const { source, destination, moves, fixture, destinationRoot } = yield* scenario({
+        machineNeeds: ["ffmpeg"],
+      });
+      NodeFS.writeFileSync(NodePath.join(destinationRoot, ".env.local"), "TOKEN=fixture");
+      fixture.activeRunId = "run-1";
+      const failure = yield* handOff(moves).pipe(Effect.flip);
+      expect(failure.message).toContain("FFmpeg disabled");
+      expect(fixture.activeRunId).toBe("run-1");
+      expect(source.dispatched).toHaveLength(0);
+      expect(destination.launches).toHaveLength(0);
+    }).pipe(Effect.provideService(ProgramSupport, { check: async () => "disabled" })),
+  );
+
+  it.effect("carries verified program requirements into a continuation thread", () =>
+    Effect.gen(function* () {
+      const { destination, moves, destinationRoot } = yield* scenario({ machineNeeds: ["ffmpeg"] });
+      NodeFS.writeFileSync(NodePath.join(destinationRoot, ".env.local"), "TOKEN=fixture");
+      yield* handOff(moves);
+      expect(destination.launches[0]).toMatchObject({ machineNeeds: ["ffmpeg"] });
+    }).pipe(Effect.provideService(ProgramSupport, { check: async () => "enabled" })),
   );
 
   it.effect("leaves the source untouched when a preflight check fails", () =>
