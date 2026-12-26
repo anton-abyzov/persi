@@ -12,17 +12,18 @@ read the Desktop. One click on **Allow**, from the laptop, and the report finish
 It is built into Persi, so there is nothing else to install. In the app it is called **Screen
 sharing**, and the button is **View screen**.
 
-| You want to                       | What you need                                                                |
-| --------------------------------- | ---------------------------------------------------------------------------- |
-| Watch the screen                  | Screen sharing on, and one approval at the computer                          |
-| Use its pointer and keyboard      | A second approval, for control                                               |
-| Unlock it while nobody is there   | **Can unlock** on for your device, and the installed Persi desktop app       |
-| Start all of this from a distance | Not possible the first time. [Set it up before you leave](#before-you-leave) |
+| You want to                       | What you need                                                                 |
+| --------------------------------- | ----------------------------------------------------------------------------- |
+| Watch the screen                  | Screen sharing on, and one approval at the computer                           |
+| Use its pointer and keyboard      | A second approval, for control                                                |
+| Unlock it while nobody is there   | **Can unlock** on for your device, and the installed Persi desktop app        |
+| Start all of this from a distance | Not supported the first time. [Set it up before you leave](#before-you-leave) |
 
 ## Before you leave
 
 Do this while you are at the computer you want to reach. Every permission is granted there, by a
-person, with a password or Touch ID. Persi has no way to give the first approval from a distance.
+person, with a password or Touch ID. Persi has no supported way to give the first approval from a
+distance.
 
 ### If it is a Mac
 
@@ -83,7 +84,8 @@ still to come, so test your own computer before you rely on it from far away.
 5. Press **Request control** and allow it at the Linux computer. **Can unlock this computer** is a
    permission of its own. Each new permission asks for the administrator password again.
 
-If you are already away and none of this was done, a person at the Linux computer has to do it.
+If you are already away and none of this was done, ask a person at the Linux computer to do it. The
+first approval of a device, and every new permission, needs an administrator password there.
 
 ### Test it once
 
