@@ -21,26 +21,25 @@ final class AdaptiveLayoutUITests: SWCUITestCase {
     // Wide outer-display landscape can still have compact traits. The native
     // component tests enforce the trait/width policy; verify each visible mode here.
     if !button("Menu").exists {
-      XCTAssertGreaterThanOrEqual(max(app.frame.width, app.frame.height), 760)
+      XCTAssertGreaterThanOrEqual(sceneBounds.width, 760)
       waitForHittable(search)
       waitForHittable(field("Message"))
       XCTAssertFalse(button("Close menu").exists)
       let input = field("Message").frame
       XCTAssertGreaterThan(input.minX, search.frame.minX, "Expanded navigation must sit beside the composer")
-      // A machine chip leaves every project reachable.
+      // Recipe app lives on Build box. The filter must hide it on Office Mac.
       chooseMachine("Office Mac")
-      waitForHittable(button(startingWith: "Recipe app"))
+      waitForHittable(button("SpecWeave"))
+      XCTAssertFalse(button("Recipe app").exists)
       chooseMachine(nil)
+      waitForHittable(button("Recipe app"))
       // A project row goes down a level in the column; its first row opens the coordinator.
       tap(button(startingWith: "Recipe app"))
       waitForHittable(app.buttons["sidebar.all-projects"])
-      let recipe = app.cells.containing(titled("Recipe app")).firstMatch.exists
-        ? app.cells.containing(titled("Recipe app")).firstMatch
-        : app.descendants(matching: .any).matching(titled("Recipe app")).firstMatch
+      let recipe = button("Recipe app")
       tap(recipe)
-      waitForHittable(button(startingWith: "Recipe app, Coordinator"))
-      XCTAssertTrue(recipe.isSelected || app.descendants(matching: .any).matching(titled("Recipe app")).allElementsBoundByIndex.contains { $0.isSelected },
-                    "The selected chat's sidebar row is not highlighted")
+      waitFor(button(startingWith: "Recipe app, Coordinator"))
+      XCTAssertTrue(waitUntil { recipe.isSelected }, "The selected chat's sidebar row is not highlighted")
       XCTAssertFalse(button("Close menu").exists, "Expanded navigation must not present a modal drawer")
       waitForHittable(search)
       waitForHittable(field("Message"))
@@ -67,9 +66,9 @@ final class AdaptiveLayoutUITests: SWCUITestCase {
     XCTAssertGreaterThanOrEqual(hide.frame.minY, 18)
     for height in [0.02, 0.5, 0.98] {
       hide.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: height)).tap()
-      waitForHittable(reopen, "A tap \(height) of the way down the control did nothing")
+      visibleControl(reopen)
       attachScreenshot("Hidden column with a way back")
-      tap(reopen)
+      tapLow(reopen)
       // The column cross-fades; the control has no hit point until it settles.
       settle()
       waitForHittable(hide)
@@ -84,23 +83,23 @@ final class AdaptiveLayoutUITests: SWCUITestCase {
 
   func testCoordinatorSitsBesideTheThreadWhenWide() throws {
     launch(route: "thread", coordinatorBeside: true)
-    XCUIDevice.shared.orientation = .landscapeLeft
-    settle()
-    try XCTSkipIf(app.frame.width < 760, "The scene is \(Int(app.frame.width)) points wide; this layout starts at 760")
+    try useWideScene()
     let threads = app.buttons["column.threads"]
-    waitForHittable(threads)
-    XCTAssertLessThan(threads.frame.minX, app.frame.width / 2, "The switch belongs in the left column")
+    visibleControl(threads)
+    XCTAssertLessThan(threads.frame.minX, sceneBounds.width / 2, "The switch belongs in the left column")
     attachScreenshot("Coordinator beside thread")
 
-    tap(threads)
-    let coordinator = app.buttons["column.coordinator"]
-    waitForHittable(coordinator)
+    // On a landscape phone these chips can report no hit point. Tap
+    // each visible target and verify the actual selection in both directions.
+    tapLow(threads)
+    XCTAssertTrue(waitUntil { threads.isSelected })
+    let coordinator = visibleControl(app.buttons["column.coordinator"])
     attachScreenshot("Threads in the column")
-    tap(coordinator)
-    waitForHittable(threads)
+    tapLow(coordinator)
+    XCTAssertTrue(waitUntil { coordinator.isSelected && !threads.isSelected })
   }
 
-  /// A thread's header says it is a thread in its project, and that line opens
+  /// A thread's header names its project. The adjacent shortcut opens
   /// the project's coordinator: in place beside it when wide, by going back on a phone.
   func testThreadHeaderNamesItsKindAndOpensTheCoordinator() throws {
     launch(fixture: "long", route: "thread", coordinatorBeside: true)
@@ -109,19 +108,39 @@ final class AdaptiveLayoutUITests: SWCUITestCase {
     waitFor(kind)
     XCTAssertTrue(kind.label.hasPrefix("Thread in "), kind.label)
     saveShot("header-thread-compact")
+    // Wide, start with the thread alone so the shortcut has something to change.
+    let both = app.buttons["column.panes.both"]
+    let alone = app.buttons["column.panes.detail"]
+    let startsWide = app.buttons["column.threads"].exists && alone.exists
+    if startsWide {
+      alone.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+      // Alone, the thread may hide the column and its switch with it.
+      XCTAssertTrue(waitUntil { !alone.exists || alone.isSelected }, "The thread did not take the whole detail")
+      waitFor(kind)
+    }
     kind.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-    waitFor(app.buttons.matching(NSPredicate(format: "label CONTAINS[c] %@", "coordinator ·")).firstMatch)
+    if startsWide {
+      XCTAssertTrue(waitUntil { both.exists && both.isSelected }, "The shortcut did not bring the coordinator back beside the thread")
+      XCTAssertTrue(kind.exists, "Opening the coordinator must leave the wide thread in place")
+    } else {
+      waitFor(button(startingWith: "SpecWeave, Coordinator"))
+    }
     saveShot("header-coordinator-compact")
 
     launch(fixture: "long", route: "thread", coordinatorBeside: true)
-    XCUIDevice.shared.orientation = .landscapeLeft
-    settle()
-    try XCTSkipIf(app.frame.width < 760, "The scene is \(Int(app.frame.width)) points wide; this layout starts at 760")
+    try useWideScene()
     let wideKind = app.buttons["chat.kind"]
     waitFor(wideKind)
     saveShot("header-thread-wide")
+    let wideAlone = app.buttons["column.panes.detail"]
+    let wideBoth = app.buttons["column.panes.both"]
+    waitFor(wideAlone)
+    wideAlone.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+    XCTAssertTrue(waitUntil { !wideAlone.exists || wideAlone.isSelected }, "The thread did not take the whole detail")
+    waitFor(wideKind)
     wideKind.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
     settle()
+    XCTAssertTrue(waitUntil { wideBoth.exists && wideBoth.isSelected }, "The shortcut did not bring the coordinator back beside the thread")
     XCTAssertTrue(wideKind.exists, "The thread stays open beside its coordinator")
     saveShot("header-thread-wide-after-tap")
   }
@@ -130,10 +149,8 @@ final class AdaptiveLayoutUITests: SWCUITestCase {
   /// then the thread picked from them. The pane switch shows either alone.
   func testCoordinatorStaysLeftWithItsThreadsBeside() throws {
     launch(route: "coordinator", coordinatorBeside: true)
-    XCUIDevice.shared.orientation = .landscapeLeft
-    settle()
-    try XCTSkipIf(app.frame.width < 760, "The scene is \(Int(app.frame.width)) points wide; this layout starts at 760")
-    let middle = app.frame.width / 2
+    try useWideScene()
+    let middle = sceneBounds.width / 2
     let threadsPane = app.descendants(matching: .any).matching(identifier: "threads-pane.header").firstMatch
     waitForHittable(threadsPane)
     XCTAssertGreaterThan(threadsPane.frame.minX, middle * 0.8, "The threads belong beside the coordinator")
@@ -158,10 +175,10 @@ final class AdaptiveLayoutUITests: SWCUITestCase {
 
     tap(app.buttons["column.panes.detail"])
     let reopen = app.buttons["chrome.show-sidebar"]
-    waitForHittable(reopen)
+    visibleControl(reopen)
     XCTAssertLessThan(reopen.frame.minX, middle * 0.5, "Thread only fills the screen")
     saveShot("4 Thread only")
-    tap(reopen)
+    tapLow(reopen)
     settle()
     waitForHittable(panes)
 
@@ -171,11 +188,11 @@ final class AdaptiveLayoutUITests: SWCUITestCase {
 
     // With no thread open, the other side alone is the threads list.
     tap(app.buttons["column.panes.detail"])
-    waitForHittable(reopen)
+    visibleControl(reopen)
     waitForHittable(threadsPane)
     XCTAssertLessThan(threadsPane.frame.minX, middle * 0.5, "Threads only fills the screen")
     saveShot("5 Threads only")
-    tap(reopen)
+    tapLow(reopen)
     waitForHittable(panes)
   }
 
@@ -183,10 +200,8 @@ final class AdaptiveLayoutUITests: SWCUITestCase {
   /// reaches its threads: its header's Threads button brings them back.
   func testCoordinatorReachesItsThreadsFromAllProjects() throws {
     launch(route: "coordinator")
-    XCUIDevice.shared.orientation = .landscapeLeft
-    settle()
-    try XCTSkipIf(app.frame.width < 760, "The scene is \(Int(app.frame.width)) points wide; this layout starts at 760")
-    let middle = app.frame.width / 2
+    try useWideScene()
+    let middle = sceneBounds.width / 2
     let allProjects = app.buttons["sidebar.all-projects"]
     if allProjects.exists { tap(allProjects); settle() }
     let threadsButton = app.buttons["chat.threads"]
@@ -211,10 +226,8 @@ final class AdaptiveLayoutUITests: SWCUITestCase {
   /// coordinator back to the column with its threads beside it.
   func testCoordinatorBesideReachesItsThreadsFromAllProjects() throws {
     launch(route: "coordinator", coordinatorBeside: true)
-    XCUIDevice.shared.orientation = .landscapeLeft
-    settle()
-    try XCTSkipIf(app.frame.width < 760, "The scene is \(Int(app.frame.width)) points wide; this layout starts at 760")
-    let middle = app.frame.width / 2
+    try useWideScene()
+    let middle = sceneBounds.width / 2
     let threadsPane = app.descendants(matching: .any).matching(identifier: "threads-pane.header").firstMatch
     waitForHittable(threadsPane)
     let threadsButton = app.buttons["chat.threads"]
@@ -234,9 +247,7 @@ final class AdaptiveLayoutUITests: SWCUITestCase {
   /// names the machines it is on.
   func testMachineChipNarrowsProjectsAndRowsNameTheirMachines() throws {
     launch()
-    XCUIDevice.shared.orientation = .landscapeLeft
-    settle()
-    try XCTSkipIf(app.frame.width < 760, "The scene is \(Int(app.frame.width)) points wide; this layout starts at 760")
+    try useWideScene()
     let allProjects = app.buttons["sidebar.all-projects"]
     if allProjects.exists { tap(allProjects); settle() }
     let specweave = app.buttons["SpecWeave"]
@@ -270,10 +281,8 @@ final class AdaptiveLayoutUITests: SWCUITestCase {
   /// project; All projects stays one tap back, and Threads returns.
   func testAidesCoordinatorShowsItsOwnThreadsBeside() throws {
     launch(coordinatorBeside: true)
-    XCUIDevice.shared.orientation = .landscapeLeft
-    settle()
-    try XCTSkipIf(app.frame.width < 760, "The scene is \(Int(app.frame.width)) points wide; this layout starts at 760")
-    let middle = app.frame.width / 2
+    try useWideScene()
+    let middle = sceneBounds.width / 2
     let threadsPane = app.staticTexts["threads-pane.header"]
     waitForHittable(threadsPane)
     XCTAssertEqual(threadsPane.label, "Threads", "Beside Persi the list is Persi's threads")
@@ -295,7 +304,7 @@ final class AdaptiveLayoutUITests: SWCUITestCase {
   /// swipe offers Resolve as an icon.
   func testProjectThreadsFilterByMachine() throws {
     launch(route: "overview")
-    let filter = app.descendants(matching: .any)["threads.machine-chips"]
+    let filter = app.scrollViews.matching(identifier: "threads.machine-chips").firstMatch
     waitFor(filter)
     chooseThreadMachine("Build box")
     saveShot("14 Threads on one machine")
@@ -310,14 +319,12 @@ final class AdaptiveLayoutUITests: SWCUITestCase {
     saveShot("15 Swipe to resolve")
 
     launch(route: "coordinator")
-    XCUIDevice.shared.orientation = .landscapeLeft
-    settle()
-    try XCTSkipIf(app.frame.width < 760, "The scene is \(Int(app.frame.width)) points wide; this layout starts at 760")
+    try useWideScene()
     let allProjects = app.buttons["sidebar.all-projects"]
     if allProjects.exists { tapLow(allProjects); settle() }
     tapLow(app.buttons["chat.threads"])
     waitFor(filter)
-    XCTAssertLessThan(filter.frame.minX, app.frame.width / 2, "The filter sits over the coordinator's threads")
+    XCTAssertLessThan(filter.frame.minX, sceneBounds.width / 2, "The filter sits over the coordinator's threads")
     chooseThreadMachine("Build box")
     saveShot("16 Threads beside the coordinator on one machine")
   }
@@ -362,11 +369,18 @@ final class AdaptiveLayoutUITests: SWCUITestCase {
   }
 
   private func chooseThreadMachine(_ name: String?) {
-    let chips = app.descendants(matching: .any)["threads.machine-chips"]
-    waitFor(chips)
+    // An unfolded overview has two filters, one in each column.
+    // Use the overview on the right when present, otherwise the only list.
+    let filters = app.scrollViews.matching(identifier: "threads.machine-chips")
+    waitFor(filters.firstMatch)
+    guard let chips = filters.allElementsBoundByIndex.max(by: { $0.frame.minX < $1.frame.minX }) else {
+      return XCTFail("No thread machine filter")
+    }
     let chip = name.map { chips.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", $0)).firstMatch } ?? chips.buttons["All"]
     waitFor(chip)
-    if !chip.isHittable { chips.swipeLeft() }
+    if !chips.frame.contains(chip.frame) {
+      if chip.frame.minX < chips.frame.minX { chips.swipeRight() } else { chips.swipeLeft() }
+    }
     tap(chip)
     settle()
   }
@@ -385,36 +399,40 @@ final class AdaptiveLayoutUITests: SWCUITestCase {
     waitForHittable(input)
     tap(input)
     input.typeText("Unsent resizing draft")
-    let originalPortrait = app.frame.size
+    let originalPortrait = sceneBounds.size
     attachScreenshot("Portrait keyboard and draft")
 
     for orientation in [UIDeviceOrientation.landscapeLeft, .landscapeRight, .portrait] {
       XCUIDevice.shared.orientation = orientation
-      if orientation != .portrait {
-        XCTAssertTrue(waitUntil { self.app.frame.width > self.app.frame.height }, "App did not rotate into landscape")
-      }
+      // The unfolded panel starts in a wide window and rotates tall.
+      let expected = orientation == .portrait ? originalPortrait.width : originalPortrait.height
+      XCTAssertTrue(waitUntil { abs(self.sceneBounds.width - expected) < 2 }, "The window did not rotate with the device")
       waitForHittable(input)
       XCTAssertEqual(input.value as? String, "Unsent resizing draft")
-      let bounds = app.frame
+      let bounds = sceneBounds
       XCTAssertGreaterThanOrEqual(input.frame.minX, bounds.minX)
       XCTAssertLessThanOrEqual(input.frame.maxX, bounds.maxX + 1)
       XCTAssertLessThanOrEqual(input.frame.maxY, bounds.maxY + 1)
       XCTAssertFalse(button("Close menu").exists)
       attachScreenshot("Draft orientation \(orientation.rawValue)")
     }
-    XCTAssertTrue(waitUntil { abs(self.app.frame.width - originalPortrait.width) < 2 })
   }
 
   func testLargeTextAndReduceMotionKeepNavigationReachable() throws {
-    // Standard launch arguments reach SwiftUI through the system preferences.
-    app = XCUIApplication()
-    app.launchArguments = ["-SWCFixture", "default", "-SWCAppearance", "dark",
-                           "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL",
-                           "-UIAccessibilityReduceMotionEnabled", "YES"]
-    app.launch()
+    launch(appearance: "dark", extra: [
+      "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL",
+      "-UIAccessibilityReduceMotionEnabled", "YES"
+    ])
     waitForHittable(field("Message"))
     if button("Menu").exists { openDrawer() }
-    waitForHittable(button("Search projects and threads"))
+    let search = button("Search projects and threads")
+    waitFor(search)
+    XCTAssertTrue(search.isEnabled)
+    XCTAssertGreaterThanOrEqual(min(search.frame.width, search.frame.height), 43.66)
     attachScreenshot("Dark accessibility navigation")
+    search.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+    waitFor(field("Search projects and threads"))
+    app.typeText("recipe")
+    waitFor(button(startingWith: "Recipe app"))
   }
 }

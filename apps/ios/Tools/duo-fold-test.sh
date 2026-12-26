@@ -16,7 +16,10 @@ trap 'kill "$watcher" 2>/dev/null || true; rm -rf "$signal"' EXIT
   while true; do
     if [ -f "$signal/request" ]; then
       pose=$(cat "$signal/request")
-      xcrun simctl spawn "$udid" "$helper" "$pose" >/dev/null
+      # Newer agent-device helpers take a subcommand. Older builds
+      # take the pose alone. A failed dispatch must not acknowledge a fold.
+      xcrun simctl spawn "$udid" "$helper" set "$pose" >/dev/null 2>&1 ||
+        xcrun simctl spawn "$udid" "$helper" "$pose" >/dev/null
       rm -f "$signal/request"
     fi
     sleep 0.5

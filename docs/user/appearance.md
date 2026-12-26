@@ -17,8 +17,8 @@ width, what threads show, and the fonts.
 On the phone, open **Settings** and find **Appearance** to follow the system or stay light or dark.
 The phone apps have no themes and do not follow the themes of your computers.
 
-On Android 12 or newer, turn on **Use wallpaper colors** under **Settings → Appearance** to take
-colors from your wallpaper. It is off by default.
+On Android 12 or newer, open Settings and find **Appearance**. Turn on **Use wallpaper colors**
+to take colors from your wallpaper. It is off by default.
 
 ## Composer context
 

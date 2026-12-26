@@ -80,7 +80,8 @@ final class DrawerUITests: SWCUITestCase {
 
     tap(buildBox)
     let capsule = button(startingWith: "Persi, Coordinator")
-    waitForHittable(capsule, "The build box's Persi should open")
+    // SDK 27 can report no hit point for a visible title: check where it is.
+    visibleControl(capsule)
     XCTAssertTrue(capsule.label.contains("Build box"), "The capsule should name the build box: \(capsule.label)")
     attachScreenshot("Build box Persi")
   }

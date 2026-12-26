@@ -1,7 +1,6 @@
 import SwiftUI
 
-/// A subtitle that does something of its own, such as a thread's "Thread in
-/// specweave" opening the project's coordinator.
+/// The coordinator shortcut beside a thread title and its project subtitle.
 public struct TitleCapsuleLink {
   let hint: String
   let identifier: String
@@ -16,7 +15,7 @@ public struct TitleCapsuleLink {
 
 /// The header title: a 44 pt glass capsule with an optional icon tile, a title
 /// and an optional subtitle. With an action it is a button. A subtitle with a
-/// glyph says what kind of chat this is; with a link it is its own button.
+/// glyph says what kind of chat this is. A link gets its own adjacent button.
 public struct TitleCapsule<Icon: View>: View {
   let title: String
   let subtitle: String?
@@ -74,49 +73,55 @@ public struct TitleCapsule<Icon: View>: View {
     .accessibilityLabel(subtitle.map { "\(title), \($0)" } ?? title)
     .accessibilityHint(hint ?? "")
     .accessibilityAddTraits(action == nil ? .isHeader : [.isHeader, .isButton])
-    .accessibilityShowsLargeContentViewer { Text(title) }
+    .accessibilityShowsLargeContentViewer {
+      Text(subtitle.map { "\(title), \($0)" } ?? title)
+    }
   }
 
-  /// The title and the subtitle are two buttons, each with its own target.
+  /// Two targets side by side. Stacking two buttons in one 44 pt
+  /// capsule left only half a line of touch space for each action.
   private func split(subtitle: String, link: TitleCapsuleLink) -> some View {
-    frame(
-      HStack(spacing: WeaveSpacing.s2) {
-        icon.accessibilityHidden(true)
-        VStack(alignment: .leading, spacing: 0) {
-          Button(action: action ?? {}) {
-            titleText.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+    HStack(spacing: 0) {
+      Button(action: action ?? {}) {
+        HStack(spacing: WeaveSpacing.s2) {
+          icon.accessibilityHidden(true)
+          VStack(alignment: .leading, spacing: 0) {
+            titleText
+            subtitleText(subtitle, linked: true)
           }
-          .buttonStyle(WeavePressStyle())
-          .disabled(action == nil)
-          .accessibilityLabel(title)
-          .accessibilityHint(hint ?? "")
-          .accessibilityAddTraits(.isHeader)
-          .accessibilityShowsLargeContentViewer { Text(title) }
-          Button(action: link.action) {
-            subtitleRow(subtitle, linked: true)
-              .frame(maxWidth: .infinity, alignment: .leading)
-              // Reaches down to the capsule's edge, so the short line is easier to hit.
-              .padding(.bottom, 4)
-              .contentShape(Rectangle())
-          }
-          .buttonStyle(WeavePressStyle())
-          .padding(.bottom, -4)
-          .accessibilityLabel(subtitle)
-          .accessibilityHint(link.hint)
-          .accessibilityIdentifier(link.identifier)
-          .accessibilityShowsLargeContentViewer { Text(subtitle) }
+          .lineLimit(1)
         }
-        .lineLimit(1)
-        .truncationMode(.tail)
+        .padding(.leading, isPlain ? 0 : WeaveSpacing.s3)
+        .frame(minWidth: WeaveSize.minTap, maxWidth: .infinity, minHeight: WeaveSize.minTap, alignment: .leading)
+        .contentShape(Rectangle())
       }
-    )
+      .buttonStyle(WeavePressStyle())
+      .disabled(action == nil)
+      .accessibilityLabel(title)
+      .accessibilityHint(hint ?? "")
+      .accessibilityAddTraits(.isHeader)
+      .accessibilityShowsLargeContentViewer { Text("\(title), \(subtitle)") }
+      Button(action: link.action) {
+        Image(systemName: "point.3.filled.connected.trianglepath.dotted")
+          .font(.system(size: 16, weight: .medium))
+          .foregroundStyle(Color.weave.iris)
+          .frame(width: WeaveSize.minTap, height: WeaveSize.minTap)
+          .contentShape(Rectangle())
+      }
+      .buttonStyle(WeavePressStyle())
+      .accessibilityLabel(subtitle)
+      .accessibilityHint(link.hint)
+      .accessibilityIdentifier(link.identifier)
+      .accessibilityShowsLargeContentViewer { Text(subtitle) }
+    }
+    .plainOrGlass(isPlain, interactive: false)
     .accessibilityElement(children: .contain)
   }
 
   private var lines: some View {
     VStack(alignment: .leading, spacing: 0) {
       titleText
-      if let subtitle { subtitleRow(subtitle, linked: false) }
+      if let subtitle { subtitleRow(subtitle) }
     }
     .lineLimit(1)
     .truncationMode(.tail)
@@ -128,21 +133,15 @@ public struct TitleCapsule<Icon: View>: View {
       .foregroundStyle(Color.weave.ink)
   }
 
-  private func subtitleRow(_ subtitle: String, linked: Bool) -> some View {
+  private func subtitleRow(_ subtitle: String) -> some View {
     HStack(spacing: 4) {
       if let subtitleSymbol {
         Image(systemName: subtitleSymbol)
           .font(.system(size: 11, weight: .semibold))
-          .foregroundStyle(linked ? Color.weave.iris : Color.weave.muted)
+          .foregroundStyle(Color.weave.muted)
           .accessibilityHidden(true)
       }
-      subtitleText(subtitle, linked: linked)
-      if linked {
-        Image(systemName: "chevron.forward")
-          .font(.system(size: 9, weight: .bold))
-          .foregroundStyle(Color.weave.muted.opacity(0.7))
-          .accessibilityHidden(true)
-      }
+      subtitleText(subtitle, linked: false)
     }
   }
 

@@ -23,10 +23,17 @@ final class DuoFoldUITests: SWCUITestCase {
     waitForHittable(input)
     tap(input)
     input.typeText("Unsent fold draft")
-    // Scroll well up from the bottom, then pick a message fully on screen.
-    for _ in 0..<6 { app.swipeDown(velocity: .fast) }
+    // Avoid both ends. The top and bottom can survive a fold even if
+    // the app forgets the message the reader was looking at.
+    for _ in 0..<4 { app.swipeDown(velocity: .fast) }
     settle()
+    let first = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Check-in 1:")).firstMatch
+    if onScreen(first) {
+      app.swipeUp(velocity: .slow)
+      settle()
+    }
     let anchor = try visibleCheckIn()
+    XCTAssertFalse(onScreen(first), "Exercise a reading position inside history")
     attachScreenshot("Folded before unfolding")
 
     for (target, expanded) in [("open", true), ("closed", false)] {
@@ -41,7 +48,51 @@ final class DuoFoldUITests: SWCUITestCase {
       } else {
         waitForHittable(button("Menu"), "Menu not reachable after folding")
       }
-      if !expanded { attachScreenshot("After \(target)") }
+      attachScreenshot("After \(target)")
+    }
+  }
+
+  /// A reader who looked back and then returned to the newest line is at the
+  /// bottom again. A fold must keep that line above the composer.
+  func testFoldKeepsTheNewestLineAfterReturningToTheBottom() throws {
+    launch(fixture: "long")
+    try pose("closed")
+    waitForHittable(field("Message"))
+    let toLatest = button("Scroll to latest")
+    for _ in 0..<2 { app.swipeDown(velocity: .fast) }
+    XCTAssertTrue(waitUntil { toLatest.exists }, "Scrolling back did not leave the bottom")
+    for _ in 0..<8 where toLatest.exists { app.swipeUp(velocity: .fast); settle() }
+    XCTAssertFalse(toLatest.exists, "Could not return to the newest line by hand")
+    // The line resting just above the composer is the one the reader is on.
+    let composerTop = field("Message").frame.minY
+    let lines = app.staticTexts.allElementsBoundByIndex.filter {
+      onScreen($0) && !$0.label.isEmpty && $0.frame.maxY < composerTop && $0.frame.minY > sceneBounds.minY + 120
+    }
+    let lowest = try XCTUnwrap(lines.max { $0.frame.maxY < $1.frame.maxY }?.label, "No line above the composer")
+    let kept = app.staticTexts.matching(NSPredicate(format: "label == %@", lowest))
+    for target in ["open", "closed"] {
+      try pose(target)
+      XCTAssertTrue(waitUntil { kept.allElementsBoundByIndex.contains { self.onScreen($0) } },
+                    "The newest line left the screen after \(target): \(lowest)")
+      XCTAssertFalse(toLatest.exists, "The reader was moved off the bottom after \(target)")
+      attachScreenshot("Bottom kept after \(target)")
+    }
+  }
+
+  /// Jumping to a checklist is a reading choice, even without a swipe.
+  func testFoldKeepsTheChecklistAfterTappingProgress() throws {
+    launch(route: "thread")
+    try pose("closed")
+    let progress = visibleControl(button("Provider checklist, 3 of 5 done"))
+    progress.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+    let step = element(containing: "Publish to npm with the next tag")
+    for target in ["initial", "open", "closed"] {
+      if target != "initial" { try pose(target) }
+      XCTAssertTrue(waitUntil {
+        self.onScreen(step) && step.frame.minY >= self.app.buttons["chat.kind"].frame.maxY &&
+          step.frame.maxY <= self.composer.frame.minY
+      }, "The chosen checklist must stay readable after \(target)")
+      attachScreenshot("Checklist after \(target)")
     }
   }
 
@@ -55,7 +106,7 @@ final class DuoFoldUITests: SWCUITestCase {
       waitForHittable(field("Message"))
       // Folded the title is a capsule button; beside the list it is plain text.
       let shown = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@ OR label BEGINSWITH %@", title, "\(title),"))
-      XCTAssertTrue(waitUntil { shown.allElementsBoundByIndex.contains { self.onScreen($0) && $0.frame.minY < self.app.frame.minY + 120 } },
+      XCTAssertTrue(waitUntil { shown.allElementsBoundByIndex.contains { self.onScreen($0) && $0.frame.minY < self.sceneBounds.minY + 120 } },
                     "Selected thread \(title) is not the open chat after \(target)")
     }
   }
@@ -84,38 +135,39 @@ final class DuoFoldUITests: SWCUITestCase {
   /// Asks the host script for a pose and waits until the scene has it.
   private func pose(_ name: String) throws {
     let signal = try XCTUnwrap(signal)
-    let before = app.frame.size
+    let before = sceneBounds.size
     let request = signal.appendingPathComponent("request")
     try name.write(to: request, atomically: true, encoding: .utf8)
     XCTAssertTrue(waitUntil(timeout: 60) { !FileManager.default.fileExists(atPath: request.path) },
                   "Host did not apply pose \(name)")
     let wantsWide = name == "open"
     let applied = waitUntil(timeout: 30) {
-      let size = self.app.frame.size
-      return wantsWide ? size.width > 600 : size.width < 600
+      let size = self.sceneBounds.size
+      return wantsWide ? size.width >= 760 : size.width < 600
     }
-    XCTAssertTrue(applied, "Scene did not change for \(name): was \(before), now \(app.frame.size)")
+    XCTAssertTrue(applied, "Scene did not change for \(name): was \(before), now \(sceneBounds.size)")
     settle(1.5)
   }
 
   private func onScreen(_ element: XCUIElement) -> Bool {
     guard element.exists else { return false }
     let frame = element.frame
-    return !frame.isEmpty && app.frame.contains(CGPoint(x: frame.midX, y: frame.midY))
+    return !frame.isEmpty && sceneBounds.contains(CGPoint(x: frame.midX, y: frame.midY))
   }
 
   private func visibleCheckIn() throws -> String {
     let texts = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Check-in")).allElementsBoundByIndex
-    let visible = texts.filter { onScreen($0) && $0.frame.minY > app.frame.minY + 120 }
+    let visible = texts.filter { onScreen($0) && $0.frame.minY > sceneBounds.minY + 120 }
     let anchor = try XCTUnwrap(visible.first?.label, "No check-in message on screen after scrolling")
     XCTAssertFalse(visible.contains { $0.label.hasPrefix("Check-in 60") }, "Still at the bottom; scrolling did not move")
     return anchor
   }
 
-  /// The title capsule's label, which starts with the chat's title.
+  /// The fixture opens a known thread. Read its own button, not a
+  /// machine label or a project row that also contains a comma.
   private func headerTitle() -> String? {
-    let capsule = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", ",")).allElementsBoundByIndex
-      .first { onScreen($0) && $0.frame.minY < app.frame.minY + 80 && $0.frame.width > 120 }
-    return capsule?.label.components(separatedBy: ",").first
+    let title = button("Release 3.1 checklist")
+    guard onScreen(title), title.frame.minY < sceneBounds.minY + 120 else { return nil }
+    return title.label
   }
 }

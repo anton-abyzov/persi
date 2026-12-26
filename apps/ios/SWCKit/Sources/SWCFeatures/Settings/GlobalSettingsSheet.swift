@@ -151,8 +151,8 @@ private struct GlobalSettingsRoot: View {
           .frame(minHeight: WeaveSize.minTap)
           .contentShape(Rectangle())
         }
-        .accessibilityLabel("Show, \(model.timelineDetail.label)")
       }
+      .accessibilityLabel("Show, \(model.timelineDetail.label)")
     }
   }
 
@@ -235,8 +235,8 @@ private struct MachineDefaultsCard: View {
           } label: {
             menuLabel(machine?.displayName ?? "Choose")
           }
-          .accessibilityLabel("Machine, \(machine?.displayName ?? "none")")
         }
+        .accessibilityLabel("Machine, \(machine?.displayName ?? "none")")
       }
       WeaveRow("New threads", subtitle: modeLock, stacksTrailing: true) {
         WeaveRowSymbol("hand.raised")
@@ -395,9 +395,9 @@ struct VoiceSettingsCard: View {
           .contentShape(Rectangle())
         }
         .disabled(settings.voices.isEmpty || !settings.gptLiveReady)
-        .accessibilityLabel("Persi's voice, \(settings.liveVoiceLabel)")
         .accessibilityIdentifier("settings.voice.liveVoice")
       }
+      .accessibilityLabel("Persi's voice, \(settings.liveVoiceLabel)")
       if let id = model.aide?.ref.environmentId, let machine = model.machine(id), let rpc = replyRpc {
         ReplyVoiceRow(machine: machine, rpc: rpc).id(id)
       }

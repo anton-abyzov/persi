@@ -7,6 +7,7 @@ struct DrawerSearchView: View {
   @Binding var isPresented: Bool
   @Environment(AppModel.self) private var model
   @Environment(AppRouter.self) private var router
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var query = ""
   @State private var finder = FinderSearch()
   @FocusState private var focused: Bool
@@ -27,8 +28,11 @@ struct DrawerSearchView: View {
             .focused($focused)
             .submitLabel(.search)
             .autocorrectionDisabled()
+            .frame(minHeight: WeaveSize.minTap)
             .accessibilityLabel("Search projects and threads")
+            .accessibilitySortPriority(2)
           FinderMicButton(finder: finder, query: $query)
+            .accessibilitySortPriority(1)
           if !query.isEmpty {
             Button {
               finder.close()
@@ -49,15 +53,20 @@ struct DrawerSearchView: View {
         // The whole capsule focuses the field; the Clear button keeps its tap.
         .contentShape(Capsule())
         .onTapGesture { focused = true }
-        Button("Cancel") {
+        Button {
           finder.close()
-          withAnimation(.snappy) { isPresented = false }
+          withAnimation(reduceMotion ? nil : .snappy) { isPresented = false }
+        } label: {
+          Text("Cancel")
+            .font(.weave(.body))
+            .foregroundStyle(Color.weave.ink)
+            .frame(minWidth: WeaveSize.minTap, minHeight: WeaveSize.minTap)
+            .contentShape(Rectangle())
         }
-        .font(.weave(.body))
-        .foregroundStyle(Color.weave.ink)
         .buttonStyle(.plain)
-        .frame(minHeight: WeaveSize.minTap)
       }
+      // Keep the field first, even when its baseline is below the icons.
+      .accessibilityElement(children: .contain)
       .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
       .padding(.horizontal, WeaveSpacing.gutter)
       .padding(.bottom, WeaveSpacing.s2)

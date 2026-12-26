@@ -4,11 +4,11 @@ import XCTest
 final class ThreadUITests: SWCUITestCase {
   func testApproveResolvesTheApprovalCard() throws {
     launch(route: "thread")
-    let approve = hittableButton("Approve")
+    let approve = visibleControl(button("Approve"))
     XCTAssertTrue(button(startingWith: "Release 3.1 checklist").exists, "The thread route should open the waiting thread")
     attachScreenshot("Approval pending")
 
-    approve.tap()
+    approve.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
     waitForGone(button("Approve"), "Approve should resolve the card")
     XCTAssertFalse(button("Deny").exists)
     waitFor(app.staticTexts["Answered"], "The resolved card should say it was answered")
@@ -16,11 +16,29 @@ final class ThreadUITests: SWCUITestCase {
     attachScreenshot("Approval resolved")
   }
 
+  /// Initial loading must follow the bottom through late text measurements.
+  /// Holding the first visible row too early can hide the decision headline.
+  func testLargeTextApprovalStartsClearOfTheHeader() throws {
+    launch(route: "thread", appearance: "dark", extra: [
+      "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXL"
+    ])
+    let approve = visibleControl(button("Approve"))
+    let deny = visibleControl(button("Deny"))
+    let title = app.staticTexts["Command approval on Office Mac"].firstMatch
+    waitFor(title)
+    let header = app.buttons["chat.kind"]
+    waitFor(header)
+    settle()
+    XCTAssertGreaterThanOrEqual(title.frame.minY, header.frame.maxY)
+    XCTAssertLessThanOrEqual(max(approve.frame.maxY, deny.frame.maxY), app.buttons["chat.model-picker"].frame.minY)
+    attachScreenshot("Large text approval")
+  }
+
   /// A settled thought says how long it took, beside the thread's provider mark (0965 D-04, D-05).
   func testSettledThoughtShowsItsDuration() throws {
     for appearance in ["light", "dark"] {
       launch(route: "thread", appearance: appearance)
-      _ = hittableButton("Approve")  // the transcript has loaded
+      visibleControl(button("Approve"))  // the transcript has loaded
       let thought = button("Thought for 14s")
       for _ in 0..<6 where !thought.isHittable { app.swipeDown() }
       XCTAssertTrue(thought.isHittable, "The settled thought should name its duration")
@@ -30,7 +48,7 @@ final class ThreadUITests: SWCUITestCase {
 
   func testSendingAddsTheMessageAndAReply() throws {
     launch(route: "thread")
-    _ = hittableButton("Approve")
+    visibleControl(button("Approve"))
     let message = "Run the smoke tests again"
 
     tap(composer)

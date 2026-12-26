@@ -8,6 +8,7 @@ import Weave
 struct DrawerView: View {
   @Environment(AppModel.self) private var model
   @Environment(AppRouter.self) private var router
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var scrollPosition = ScrollPosition(edge: .top)
   @State private var awaitingScrollLayout = true
   @State private var settingUpAide = false
@@ -66,7 +67,7 @@ struct DrawerView: View {
       Spacer(minLength: 0)
       if !router.isDrawerSearching {
         WeaveIconButton("magnifyingglass", label: "Search projects and threads") {
-          withAnimation(.snappy) { router.isDrawerSearching = true }
+          withAnimation(reduceMotion ? nil : .snappy) { router.isDrawerSearching = true }
         }
       }
     }
@@ -170,7 +171,7 @@ struct DrawerView: View {
         Image(systemName: talk.voiceSubstitute == nil ? "person.wave.2" : "exclamationmark.bubble")
           .font(.system(size: 14, weight: .medium))
           .foregroundStyle(talk.voiceSubstitute == nil ? Color.weave.muted : Color.weave.warn)
-          .frame(width: 32, height: 32)
+          .frame(width: WeaveSize.minTap, height: WeaveSize.minTap)
           .contentShape(Rectangle())
       }
       .accessibilityLabel(talk.voiceSubstitute.map { "Persi's voice, \(settings.liveVoiceLabel). Last talk used \($0)." } ?? "Persi's voice, \(settings.liveVoiceLabel)")
@@ -188,8 +189,8 @@ struct DrawerView: View {
       Image(systemName: active ? "waveform" : "mic")
         .font(.system(size: 15, weight: .medium))
         .foregroundStyle(active ? Color.weave.iris : Color.weave.muted)
-        .symbolEffect(.variableColor.iterative, isActive: active && talk.phase == .listening)
-        .frame(width: 32, height: 32)
+        .symbolEffect(.variableColor.iterative, isActive: !reduceMotion && active && talk.phase == .listening)
+        .frame(width: WeaveSize.minTap, height: WeaveSize.minTap)
         .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
@@ -275,7 +276,7 @@ struct DrawerView: View {
 
   private func foldButton(_ title: String, open: Bool, toggle: @escaping () -> Void) -> some View {
     Button {
-      withAnimation(.snappy) { toggle() }
+      withAnimation(reduceMotion ? nil : .snappy) { toggle() }
     } label: {
       HStack(spacing: WeaveSpacing.s1) {
         Text(title)

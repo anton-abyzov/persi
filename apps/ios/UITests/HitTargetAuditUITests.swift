@@ -32,16 +32,49 @@ final class HitTargetAuditUITests: SWCUITestCase {
     let line: String
   }
 
+  private func waitForRoot(showNavigation: Bool = false) {
+    if sceneBounds.width >= 760 {
+      // The unfolded phone already shows navigation alongside the chat.
+      visibleControl(button("Search projects and threads"))
+      waitFor(composer)
+    } else {
+      waitForHome()
+      if showNavigation { openDrawer() }
+    }
+  }
+
+  func testSettingsSpeaksEachMenuTitleOnce() throws {
+    launch(route: "settings")
+    waitFor(button("Light appearance"))
+    let rows = [("Machine", "Office Mac"), ("Show", "Folded steps"), ("Persi's voice", "Default")]
+    for (title, value) in rows {
+      let row = button("\(title), \(value)")
+      for _ in 0..<8 where !row.exists { app.swipeUp() }
+      waitFor(row)
+      XCTAssertFalse(button(startingWith: "\(title), \(title),").exists)
+      attachScreenshot("Settings menu \(title)")
+    }
+  }
+
+  func testInstructionsAcceptsATapAtTheTopEdge() throws {
+    launch(route: "projectSettings")
+    let instructions = visibleControl(field("Instructions (optional)"))
+    attachScreenshot("Project instructions")
+    instructions.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.05)).tap()
+    XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: timeout))
+    app.typeText("Keep answers short")
+    XCTAssertTrue(waitUntil { (instructions.value as? String)?.contains("Keep answers short") == true })
+  }
+
   func testHitTargetsAndLabelsOnEveryRoute() throws {
     let screens: [Screen] = [
       Screen(name: "home") {
         self.launch()
-        self.waitForHome()
+        self.waitForRoot()
       },
       Screen(name: "drawer") {
         self.launch()
-        self.waitForHome()
-        self.openDrawer()
+        self.waitForRoot(showNavigation: true)
       },
       Screen(name: "overview") {
         self.launch(route: "overview")
@@ -49,8 +82,8 @@ final class HitTargetAuditUITests: SWCUITestCase {
       },
       Screen(name: "thread") {
         self.launch(route: "thread")
-        self.waitForHittable(self.button("Thread actions"))
-        self.waitForHittable(self.button("Approve"))
+        self.visibleControl(self.button("Thread actions"))
+        self.visibleControl(self.button("Approve"))
       },
       Screen(name: "settings") {
         self.launch(route: "settings")
@@ -75,7 +108,7 @@ final class HitTargetAuditUITests: SWCUITestCase {
       Screen(name: "sample data") {
         self.launch(fixture: "empty")
         self.tap(self.button("Explore with sample data"))
-        self.waitForHome()
+        self.waitForRoot()
         self.waitForHittable(self.button("Exit sample data"))
       },
     ]
@@ -97,7 +130,7 @@ final class HitTargetAuditUITests: SWCUITestCase {
       labelViolations += result.labels
       notes += result.notes
       repeats += result.repeats
-      summary.append("\(screen.name): \(result.checked) hittable controls checked, \(result.size.count) too small, \(result.labels.count) unlabeled")
+      summary.append("\(screen.name): \(result.checked) visible controls checked, \(result.size.count) too small, \(result.labels.count) unlabeled")
     }
 
     var lines: [String] = ["Summary"]
@@ -158,7 +191,11 @@ final class HitTargetAuditUITests: SWCUITestCase {
     let hosts = app.otherElements.matching(identifier: "composer").allElementsBoundByIndex
       .map(\.frame).filter { $0.height + Self.tolerance >= Self.minSide }
     for candidate in candidates {
-      guard let element = resolve(candidate), element.isHittable else { continue }
+      // SDK 27 reports no hit point for some visible controls, so a control
+      // whose middle is on screen is audited too.
+      guard let element = resolve(candidate),
+            element.isHittable || (element.isEnabled && sceneBounds.contains(CGPoint(x: candidate.frame.midX, y: candidate.frame.midY)))
+      else { continue }
       checked += 1
       let frame = candidate.frame
       let line = "\(screen): \(Self.name(of: candidate.type)) \"\(candidate.label)\" \(Self.format(frame.width)) x \(Self.format(frame.height)) at (\(Self.format(frame.minX)), \(Self.format(frame.minY)))"

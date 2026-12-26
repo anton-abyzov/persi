@@ -60,6 +60,7 @@ struct CoordinatorButton: View {
     .accessibilityLabel("Coordinator on \(machine), \(model)")
     .accessibilityHint("Choose a machine, model or model options")
     .accessibilityIdentifier("chat.coordinator")
+    .accessibilityShowsLargeContentViewer { Text("\(machine), \(model)") }
   }
 }
 

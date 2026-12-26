@@ -7,6 +7,7 @@ import Weave
 /// project you are in with a way back to all of them; and, with one of its
 /// threads open, what the column holds beside it.
 struct ColumnHeader<Actions: View, ModeTrailing: View>: View {
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @ViewBuilder let actions: Actions
   @ViewBuilder let modeTrailing: ModeTrailing
   @Environment(AppModel.self) private var model
@@ -57,7 +58,7 @@ struct ColumnHeader<Actions: View, ModeTrailing: View>: View {
   @ViewBuilder private var title: some View {
     if let currentTitle {
       Button {
-        withAnimation(.snappy) { router.sidebarShowsAllProjects = true }
+        withAnimation(reduceMotion ? nil : .snappy) { router.sidebarShowsAllProjects = true }
       } label: {
         HStack(spacing: WeaveSpacing.s1) {
           Image(systemName: "chevron.left")
@@ -69,7 +70,7 @@ struct ColumnHeader<Actions: View, ModeTrailing: View>: View {
             .foregroundStyle(Color.weave.ink)
             .lineLimit(1)
         }
-        .frame(minHeight: WeaveSize.minTap)
+        .frame(minWidth: WeaveSize.minTap, minHeight: WeaveSize.minTap)
         .contentShape(Rectangle())
       }
       .buttonStyle(PressableStyle())
@@ -92,13 +93,13 @@ struct ColumnHeader<Actions: View, ModeTrailing: View>: View {
   private var modes: some View {
     HStack(spacing: WeaveSpacing.s1) {
       ColumnChip(selected: router.showsCoordinatorBeside) {
-        withAnimation(.snappy) { router.showsCoordinatorBeside = true }
+        withAnimation(reduceMotion ? nil : .snappy) { router.showsCoordinatorBeside = true }
       } label: {
         Text("Coordinator").font(.weave(.callout, weight: .medium))
       }
       .accessibilityIdentifier("column.coordinator")
       ColumnChip(selected: !router.showsCoordinatorBeside) {
-        withAnimation(.snappy) { router.showsCoordinatorBeside = false }
+        withAnimation(reduceMotion ? nil : .snappy) { router.showsCoordinatorBeside = false }
       } label: {
         HStack(spacing: WeaveSpacing.s1) {
           Text("Threads").font(.weave(.callout, weight: .medium))
@@ -118,6 +119,7 @@ struct ColumnHeader<Actions: View, ModeTrailing: View>: View {
 /// Coordinator only, both, or the screen beside it only, in one glass
 /// capsule. The last choice is remembered; opening a thread brings both back.
 struct PaneSwitch: View {
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(AppModel.self) private var model
   @Environment(AppRouter.self) private var router
 
@@ -141,12 +143,12 @@ struct PaneSwitch: View {
     let current: WidePanes = router.showsColumnOnly(in: model) ? .column : router.widePanes == .detail ? .detail : .both
     let selected = current == panes
     return Button {
-      withAnimation(.snappy) { router.choosePanes(panes, in: model) }
+      withAnimation(reduceMotion ? nil : .snappy) { router.choosePanes(panes, in: model) }
     } label: {
       Image(systemName: symbol)
         .font(.system(size: 15, weight: .semibold))
         .foregroundStyle(selected ? Color.weave.gold : Color.weave.muted)
-        .frame(width: 36, height: WeaveSize.minTap)
+        .frame(width: WeaveSize.minTap, height: WeaveSize.minTap)
         .contentShape(Rectangle())
     }
     .buttonStyle(PressableStyle())
@@ -168,7 +170,7 @@ struct ColumnChip<Label: View>: View {
         .foregroundStyle(selected ? Color.weave.ink : Color.weave.muted)
         .lineLimit(1)
         .padding(.horizontal, WeaveSpacing.s3)
-        .frame(minHeight: WeaveSize.minTap)
+        .frame(minWidth: WeaveSize.minTap, minHeight: WeaveSize.minTap)
         .background(selected ? Color.weave.line : Color.clear, in: Capsule())
         .contentShape(Capsule())
     }
@@ -179,13 +181,14 @@ struct ColumnChip<Label: View>: View {
 
 /// Search and New chat, in one glass capsule.
 struct ColumnActions: View {
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(AppModel.self) private var model
   @Environment(AppRouter.self) private var router
 
   var body: some View {
     HStack(spacing: 0) {
       action("magnifyingglass", label: "Search projects and threads") {
-        withAnimation(.snappy) { router.isDrawerSearching = true }
+        withAnimation(reduceMotion ? nil : .snappy) { router.isDrawerSearching = true }
       }
       action("plus", label: "New chat") { router.startNewChat(in: model) }
         .disabled(model.machines.isEmpty)

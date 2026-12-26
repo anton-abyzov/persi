@@ -48,7 +48,8 @@ final class AideHistoryUITests: SWCUITestCase {
     launch(fixture: "long")
     waitForHome()
     app.open(try XCTUnwrap(URL(string: "specwithcode://thread/env-studio-mac/t-release")))
-    waitForHittable(button(startingWith: "Release 3.1 checklist"), "The link should open the release thread")
+    // SDK 27 can report no hit point for a visible title: check where it is.
+    visibleControl(button(startingWith: "Release 3.1 checklist"))
     waitFor(button("Approve"))
     attachScreenshot("Opened from a link")
   }

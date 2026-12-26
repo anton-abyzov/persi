@@ -79,11 +79,13 @@ struct ThreadMachineControl: View {
     let machine = model.machine(ref.environmentId)
     let status = machine?.status.weaveStatus ?? (session.machineOnline ? .online : .offline)
     let name = machine?.displayName ?? session.machineLabel
-    let badge = MachineBadge(status: status, label: name.isEmpty ? nil : name, size: 17,
+    // In the status rail the name is already in the thread subtitle.
+    // A laptop and its status are legible where even one word cannot fit.
+    let compact = usesRail || layoutClass < .large
+    let badge = MachineBadge(status: status, label: compact || name.isEmpty ? nil : name, size: 17,
       showsIcon: !usesRail && layoutClass >= .large, lineLimit: 1)
-      .minimumScaleFactor(usesRail ? 0.6 : 1)
-      .frame(maxWidth: usesRail ? WeaveSize.minTap - 4 : WeaveSize.machineNameMaxWidth)
-      .padding(.horizontal, usesRail || name.isEmpty ? 0 : WeaveSpacing.s2)
+      .frame(maxWidth: compact ? WeaveSize.minTap : WeaveSize.machineNameMaxWidth)
+      .padding(.horizontal, compact || name.isEmpty ? 0 : WeaveSpacing.s2)
       .frame(minWidth: WeaveSize.minTap, minHeight: WeaveSize.minTap)
       .contentShape(Rectangle())
     Group {
@@ -102,5 +104,6 @@ struct ThreadMachineControl: View {
     .buttonStyle(PressableStyle())
     .accessibilityLabel(session.machineOnline ? "\(session.machineLabel), \(status.label)" : "Connection options")
     .accessibilityIdentifier(session.machineOnline ? "chat.machine" : "chat.connection-options")
+    .accessibilityShowsLargeContentViewer { Text("\(name), \(status.label)") }
   }
 }

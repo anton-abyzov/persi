@@ -134,6 +134,31 @@ class SWCUITestCase: XCTestCase {
     element.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
   }
 
+  // On the open Duo, app.frame is always 669 × 951, even when the
+  // window and the controls inside it use 951 × 669 coordinates.
+  var sceneBounds: CGRect { app.windows.firstMatch.frame }
+
+  func useWideScene() throws {
+    if sceneBounds.width < 760 {
+      XCUIDevice.shared.orientation = .landscapeLeft
+      settle()
+    }
+    try XCTSkipIf(sceneBounds.width < 760, "The scene is \(Int(sceneBounds.width)) points wide; this layout starts at 760")
+  }
+
+  /// On SDK 27 a fully visible button can report no hit point. Check
+  /// its actual bounds before a coordinate tap, then verify the result.
+  @discardableResult
+  func visibleControl(_ element: XCUIElement, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
+    waitFor(element, file: file, line: line)
+    XCTAssertTrue(element.isEnabled, file: file, line: line)
+    XCTAssertTrue(waitUntil {
+      let frame = element.frame
+      return frame.width >= 43.66 && frame.height >= 43.66 && self.sceneBounds.contains(frame)
+    }, "Expected a visible 44 pt control: \(element)", file: file, line: line)
+    return element
+  }
+
   // MARK: Navigation
 
   /// Waits for the root chat after launch.
@@ -155,7 +180,7 @@ class SWCUITestCase: XCTestCase {
     XCTAssertTrue(menu.isEnabled, file: file, line: line)
     XCTAssertGreaterThanOrEqual(menu.frame.width, 44, file: file, line: line)
     XCTAssertGreaterThanOrEqual(menu.frame.height, 44, file: file, line: line)
-    XCTAssertTrue(app.frame.contains(menu.frame), "Menu target is outside the scene", file: file, line: line)
+    XCTAssertTrue(sceneBounds.contains(menu.frame), "Menu target is outside the scene", file: file, line: line)
     menu.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
     waitFor(button("Close menu"), "The drawer did not open", file: file, line: line)
     _ = hittableButton(titled(firstRow), file: file, line: line)
