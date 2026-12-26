@@ -29,16 +29,20 @@ const NOT_APP_TEXT =
 describe("The feature library", () => {
   it("links to guides and headings that exist", () => {
     const script = `${REPO_ROOT}scripts/library-links.mjs`;
-    expect(NodeChildProcess.execFileSync(process.execPath, [script], { encoding: "utf8" })).toContain(
-      "lead somewhere",
-    );
+    expect(
+      NodeChildProcess.execFileSync(process.execPath, [script], { encoding: "utf8" }),
+    ).toContain("lead somewhere");
   });
 
   it("names only settings that the app shows", () => {
-    const files = NodeChildProcess.execFileSync("git", ["-C", REPO_ROOT, "ls-files", "apps", "packages"], {
-      encoding: "utf8",
-      maxBuffer: 1 << 28,
-    })
+    const files = NodeChildProcess.execFileSync(
+      "git",
+      ["-C", REPO_ROOT, "ls-files", "apps", "packages"],
+      {
+        encoding: "utf8",
+        maxBuffer: 1 << 28,
+      },
+    )
       .split("\n")
       .filter((file) => APP_SOURCE.test(file) && !NOT_APP_TEXT.test(file))
       .filter((file) => NodeFS.existsSync(`${REPO_ROOT}${file}`));
