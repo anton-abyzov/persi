@@ -233,6 +233,31 @@ export const REPORT_TEXT = [
 ].join("\n");
 /** `?report&answer`: the worker answers a plain question directly instead, which stays in the chat. */
 export const answerFixture = new URLSearchParams(window.location.search).has("answer");
+/** `?report&blocker`: the worker's long report ends with a Blockers section asking the user to decide. */
+export const blockerFixture = new URLSearchParams(window.location.search).has("blocker");
+export const REPORT_WITH_BLOCKERS_TEXT = [
+  "# Post 1: 4 v 2 (cut 1)",
+  "",
+  "Seven captions were drafted from the cut 1 transcript and verified against the clip timestamps and brand checklist.",
+  "",
+  "## Captions",
+  "",
+  ...Array.from(
+    { length: 12 },
+    (_, i) => `- Segment ${i + 1}: verified timing, framing and wording against the transcript.`,
+  ),
+  "",
+  "## Checks",
+  "",
+  "All seven captions stay under the platform character limits and match the final audio.",
+  "",
+  '**Blockers:** Do you approve these seven captions word for word? Reply "approve all", or send your edits.',
+  "",
+  "- **Approve all** (recommended): publish all seven captions as written.",
+  "- **Send edits**: reply with line changes for any caption.",
+  "",
+  "I recommend approving all seven. See [Consolidate the skills](studio://thread/skills) for the full source notes.",
+].join("\n");
 export const ANSWER_TEXT = [
   "Both machines are back and the UI no longer freezes. The cause was one expired relay token, not two separate faults.",
   "",
@@ -302,7 +327,7 @@ export const reportProjection = {
       role: "user",
       createdBy: "agent",
       senderThreadId: "skills",
-      text: answerFixture ? ANSWER_TEXT : REPORT_TEXT,
+      text: answerFixture ? ANSWER_TEXT : blockerFixture ? REPORT_WITH_BLOCKERS_TEXT : REPORT_TEXT,
       createdAt: reportAgo(2),
       attachments: [],
     },

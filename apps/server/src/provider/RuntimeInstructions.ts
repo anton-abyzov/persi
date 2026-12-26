@@ -263,7 +263,7 @@ The user's attention is scarce and tokens are cheap: lead with the visual that e
  * Artifacts shelf. RuntimeInstructions.test.ts caps its length.
  */
 export const STUDIO_REPORTS_INSTRUCTIONS = `<reports>
-Keep charts in saved reports. Documents you make or cite live in Persi: save each as a report with studio_report_save (or as Markdown in the increment's reports/ folder) and link the saved file. Never publish to or link a provider-hosted page (claude.ai artifacts or docs, ChatGPT canvases or shares); import a document another tool made first, with its source and original link.
+Keep charts in saved reports. Documents you make or cite live in Persi: save each as a report with studio_report_save (or as Markdown in the increment's reports/ folder) and link the saved file. When a linked report has blockers, repeat them in chat below the link. Never publish to or link a provider-hosted page (claude.ai artifacts or docs, ChatGPT canvases or shares); import a document another tool made first, with its source and original link.
 </reports>`;
 
 /**

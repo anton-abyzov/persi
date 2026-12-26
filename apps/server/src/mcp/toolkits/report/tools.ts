@@ -51,7 +51,8 @@ const ReportSaveTool = Tool.make(REPORT_SAVE_TOOL_NAME, {
     title: Schema.String,
     increment: Schema.NullOr(Schema.String),
     link: Schema.String.annotate({
-      description: "Ready-made Markdown link to the saved file. Put it in your reply as is.",
+      description:
+        "Ready-made Markdown link to the saved file. Put it in your reply as is; if the report has blockers, repeat them in chat below the link.",
     }),
     alreadySaved: Schema.Boolean,
   }),

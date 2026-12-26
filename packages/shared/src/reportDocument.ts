@@ -71,7 +71,9 @@ function blocks(text: string): string[] {
   return out;
 }
 
-function labelOf(block: string): { label: string; body: string; heading?: true } | null {
+function labelOf(
+  block: string,
+): { label: string; body: string; heading?: true; headingLevel?: number } | null {
   if (FENCE.test(block)) return null;
   const heading = HEADING.exec(block.split("\n")[0]!);
   if (heading) {
@@ -79,6 +81,7 @@ function labelOf(block: string): { label: string; body: string; heading?: true }
       label: heading[2]!.replace(/[*_`]/g, "").replace(/:$/, "").trim(),
       body: block.split("\n").slice(1).join("\n").trim(),
       heading: true,
+      headingLevel: heading[1]!.length,
     };
   }
   const bold = BOLD_LABEL.exec(block);
@@ -392,6 +395,15 @@ export function markdownDocument(text: string): MarkdownDocument {
 /** Parts that say what stops the work, whatever a model calls them. */
 const BLOCKER_LABELS =
   /^(blockers?|blocked(?: on| by)?|decision needed|needs? from you|question for you)$/i;
+/**
+ * Labels that belong inside a Blockers section rather than starting a new one:
+ * options, recommendations, and machine-prefixed user steps (`On M5:`, `On Mac:`).
+ * Unrelated trailing sections such as `Recommended follow-ups:` end the section.
+ */
+const BLOCKER_SUBLABELS =
+  /^(?:options?|option\s+[a-z0-9]+|choices?|recommendations?|recommended|on\s+[a-z0-9-]+)$/i;
+/** A Markdown thematic break (`---`, `***`, `___`) ends a Blockers section. */
+const THEMATIC_BREAK = /^\s*(?:[-*_]\s*){3,}$/;
 /** Human-action nouns that qualify a no-blocker verdict without naming a task scope. */
 const NO_BLOCKER_ACTION_NOUN =
   "(?:action|actions|decision|decisions|input|attention|approval|approvals|intervention|reply|response|review|sign[- ]?off|confirmation|help|step|steps)";
@@ -455,27 +467,35 @@ export type ReportBlockerVerdict =
  * the report has no Blockers part at all. A report without the part says
  * nothing about a decision an earlier report asked for.
  */
-export function reportBlockerVerdict(text: string): ReportBlockerVerdict | null {
-  const { field, value } = blockerPart(text);
-  if (value === null) return null;
+function blockerVerdictDetail(text: string) {
+  const extracted = blockerPart(text);
+  const { field, value } = extracted;
+  if (value === null) return { ...extracted, verdict: null, openText: null as string | null };
   const plain = plainBlockerText(value);
   // A list says nothing blocks only when every item does: `none for now` in
   // the first item does not answer for a request in the second.
   const items =
     field !== undefined && typeof field.value !== "string" ? field.value : listItems(value);
   const parts = items.length > 1 ? items.map(plainBlockerText) : [plain];
-  if (parts.every(saysNoBlocker)) return { kind: "none" };
+  if (parts.every(saysNoBlocker)) {
+    return { ...extracted, verdict: { kind: "none" } as const, openText: null as string | null };
+  }
   const openText =
     items.length > 1
       ? parts.filter((part) => !saysNoBlocker(part)).join(field !== undefined ? "; " : " ")
       : plain;
-  return {
+  const verdict: ReportBlockerVerdict = {
     kind: "open",
     text:
       openText.length > MAX_REPORT_BLOCKER_LENGTH
         ? `${openText.slice(0, MAX_REPORT_BLOCKER_LENGTH - 1).trimEnd()}…`
         : openText,
   };
+  return { ...extracted, verdict, openText };
+}
+
+export function reportBlockerVerdict(text: string): ReportBlockerVerdict | null {
+  return blockerVerdictDetail(text).verdict;
 }
 
 /**
@@ -487,6 +507,35 @@ export function reportBlockerSource(text: string): string | null {
   return blockerPart(text).value;
 }
 
+/**
+ * A report's open Blockers section as Markdown, to show in full directly below
+ * a collapsed report card. Null when the report has no Blockers section, says
+ * nothing blocks the work, or names only an explicit dependency wait (such as
+ * waiting for CI) rather than something needing the person.
+ */
+export function reportBlockerMarkdown(text: string): string | null {
+  const { field, rawBlocks, verdict, openText } = blockerVerdictDetail(text);
+  if (verdict?.kind !== "open" || (openText !== null && reportWaitReason(openText) !== null)) {
+    return null;
+  }
+  if (rawBlocks !== null && rawBlocks.length > 0) {
+    return rawBlocks.join("\n\n").trim() || null;
+  }
+  if (field !== undefined) {
+    if (typeof field.value === "string") {
+      const trimmed = field.value.trim();
+      return trimmed.length > 0 ? `**${field.label}:** ${trimmed}` : null;
+    }
+    const openItems = field.value
+      .map((item) => item.trim())
+      .filter((item) => item.length > 0 && !saysNoBlocker(plainBlockerText(item)));
+    if (openItems.length === 0) return null;
+    if (openItems.length === 1) return `**${field.label}:** ${openItems[0]!}`;
+    return `**${field.label}:**\n\n${openItems.map((item) => `- ${item}`).join("\n")}`;
+  }
+  return null;
+}
+
 function blockerPart(text: string) {
   const frontmatter = reportFrontmatter(text);
   const field = frontmatter.fields.find((entry) => BLOCKER_LABELS.test(entry.label));
@@ -496,23 +545,41 @@ function blockerPart(text: string) {
       : typeof field.value === "string"
         ? field.value
         : field.value.join("; ");
+  let rawBlocks: string[] | null = null;
   if (value === null) {
-    // The part runs from its label to the next labeled part, as in the reader.
+    // The part runs from its label to the next unrelated labeled part, as in the reader.
     let part: string[] | null = null;
+    let blockerHeadingLevel: number | null = null;
     for (const block of blocks(frontmatter.body)) {
+      if (part !== null && THEMATIC_BREAK.test(block)) break;
       const labeled = labelOf(block);
       if (labeled) {
-        if (part !== null) break;
+        if (part !== null) {
+          const deeperHeading =
+            blockerHeadingLevel !== null &&
+            labeled.headingLevel !== undefined &&
+            labeled.headingLevel > blockerHeadingLevel;
+          const continuationLabel = !labeled.heading && BLOCKER_SUBLABELS.test(labeled.label);
+          if (deeperHeading || continuationLabel) {
+            part.push(block);
+            rawBlocks!.push(block);
+            continue;
+          }
+          break;
+        }
         if (BLOCKER_LABELS.test(labeled.label)) {
           part = labeled.body ? [withFirstLineIndent(block, labeled.body)] : [];
+          rawBlocks = [block];
+          blockerHeadingLevel = labeled.headingLevel ?? null;
         }
       } else if (part !== null) {
         part.push(block);
+        rawBlocks!.push(block);
       }
     }
     if (part !== null) value = part.join("\n");
   }
-  return { field, value };
+  return { field, value, rawBlocks };
 }
 
 /**

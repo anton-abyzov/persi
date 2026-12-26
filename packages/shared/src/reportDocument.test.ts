@@ -6,6 +6,7 @@ import {
   readableFrontmatterDate,
   isNoBlockerText,
   reportBlocker,
+  reportBlockerMarkdown,
   reportWaitReason,
   reportDocument,
   reportSentences,
@@ -312,6 +313,111 @@ describe("reportBlocker", () => {
     expect(reportBlocker("**Blockers:** Nonexistent signing key. Upload it or skip signing?")).toBe(
       "Nonexistent signing key. Upload it or skip signing?",
     );
+  });
+});
+
+describe("reportBlockerMarkdown", () => {
+  it("returns the full Blockers section as Markdown with options, recommendation and links", () => {
+    const report = [
+      "# Post 1: 4 v 2 (cut 1)",
+      "",
+      "## Summary",
+      "",
+      "Drafted seven captions.",
+      "",
+      '**Blockers:** Do you approve these seven captions word for word? Reply "approve all", or send your edits.',
+      "",
+      "**Options:**",
+      "- **Approve all** (recommended): publish all seven as written.",
+      "- **Send edits**: reply with changes.",
+      "",
+      "**Recommendation:** Approve all seven. See [captions](file:///tmp/captions.md) or [thread](studio://thread/abc).",
+      "",
+      "**Recommended follow-ups:**",
+      "- Archive the raw footage next week.",
+    ].join("\n");
+
+    expect(reportBlockerMarkdown(report)).toBe(
+      [
+        '**Blockers:** Do you approve these seven captions word for word? Reply "approve all", or send your edits.',
+        "",
+        "**Options:**",
+        "- **Approve all** (recommended): publish all seven as written.",
+        "- **Send edits**: reply with changes.",
+        "",
+        "**Recommendation:** Approve all seven. See [captions](file:///tmp/captions.md) or [thread](studio://thread/abc).",
+      ].join("\n"),
+    );
+  });
+
+  it("keeps deeper subheadings and machine steps inside Blockers and stops at next section or rule", () => {
+    const headed = [
+      "# Audit",
+      "",
+      "## Blockers",
+      "",
+      "Choose how to proceed:",
+      "",
+      "### Options",
+      "- Option A",
+      "- Option B",
+      "",
+      "On Mac: approve the signing certificate.",
+      "",
+      "## Appendix",
+      "",
+      "Raw logs.",
+    ].join("\n");
+
+    expect(reportBlockerMarkdown(headed)).toBe(
+      [
+        "## Blockers",
+        "",
+        "Choose how to proceed:",
+        "",
+        "### Options",
+        "- Option A",
+        "- Option B",
+        "",
+        "On Mac: approve the signing certificate.",
+      ].join("\n"),
+    );
+
+    const withRule = ["**Blockers:** Approve the deploy?", "", "---", "", "Generated footer."].join(
+      "\n",
+    );
+    expect(reportBlockerMarkdown(withRule)).toBe("**Blockers:** Approve the deploy?");
+  });
+
+  it("formats frontmatter blockers and omits negated items", () => {
+    expect(
+      reportBlockerMarkdown("---\nblockers: Apple notarization key expired\n---\n\nBody"),
+    ).toBe("**Blockers:** Apple notarization key expired");
+    expect(
+      reportBlockerMarkdown(
+        "---\nblockers:\n  - none for now\n  - Approve the payment flow on M5\n---\n\nBody",
+      ),
+    ).toBe("**Blockers:** Approve the payment flow on M5");
+    expect(
+      reportBlockerMarkdown(
+        "---\nblockers:\n  - Approve the payment flow on M5\n  - Confirm pricing\n---\n\nBody",
+      ),
+    ).toBe("**Blockers:**\n\n- Approve the payment flow on M5\n- Confirm pricing");
+  });
+
+  it("returns null for missing blockers, no-blocker verdicts, and pure dependency waits", () => {
+    for (const text of [
+      "# Report\n\nAll done.",
+      "# Report\n\n**Blockers:** none.",
+      "# Report\n\n**Blockers:** No user action needed. Merge remains pending.",
+      "# Report\n\n**Blockers:** Waiting for CI on PR #886.",
+      "# Report\n\n**Blockers:** Waiting for a fresh review of #899.",
+    ]) {
+      expect(reportBlockerMarkdown(text), text).toBeNull();
+    }
+    expect(
+      reportBlockerMarkdown("**Blockers:** Waiting for CI. Can you approve the deployment?"),
+    ).toBe("**Blockers:** Waiting for CI. Can you approve the deployment?");
   });
 });
 

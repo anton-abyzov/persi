@@ -312,13 +312,16 @@ describe("buildRuntimeInstructions", () => {
     expect(reports).toContain("studio_report_save");
     expect(reports).toContain("the increment's reports/ folder");
     expect(reports).toContain("link the saved file");
+    expect(reports).toContain(
+      "When a linked report has blockers, repeat them in chat below the link.",
+    );
     // November 13, 2026: a claude.ai artifact link from a Claude desktop session reached a reply.
     expect(reports).toContain("Never publish to or link a provider-hosted page");
     expect(reports).toContain("claude.ai artifacts or docs");
     expect(reports).toContain("import a document another tool made first");
     expect(reports).toContain("its source and original link");
-    // About 90 tokens on every turn.
-    expect(reports.length).toBeLessThanOrEqual(420);
+    // About 105 tokens on every turn (blockers-below-link sentence added December 26, 2026).
+    expect(reports.length).toBeLessThanOrEqual(490);
   });
 
   it("keeps everything every turn carries within its budget", () => {
@@ -335,13 +338,14 @@ describe("buildRuntimeInstructions", () => {
     // The explainer viewer rule added about 35 (December 24, 2026): 6,184.
     // The media generation rule added about 100 (December 25, 2026): 6,588.
     // The render lane of the heavy-check gate added about 18 (2043, December 25, 2026): 6,668.
+    // The blockers-below-linked-report sentence added about 15 (December 26, 2026): 6,738.
     for (const responseStyle of ["concise", "detailed"] as const) {
       const instructions = buildRuntimeInstructions({
         harness: "Claude Code",
         model: "claude-opus-5-5",
         responseStyle,
       });
-      expect(instructions.length).toBeLessThanOrEqual(6_690);
+      expect(instructions.length).toBeLessThanOrEqual(6_765);
     }
   });
 

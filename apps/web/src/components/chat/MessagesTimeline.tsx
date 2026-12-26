@@ -3534,6 +3534,7 @@ function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "mess
                   skills={ctx.skills}
                   headingLevelOffset={MESSAGE_HEADING_LEVEL}
                   onImageExpand={ctx.onImageExpand}
+                  contextFolders={ctx.fileFolders}
                 />
               )}
               renderAttachments={() => (

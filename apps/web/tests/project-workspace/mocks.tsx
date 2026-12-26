@@ -405,6 +405,7 @@ const beaconProject = {
   workspaceRoot: "/scratch/beacon",
 };
 const switchFixture = new URLSearchParams(window.location.search).has("switch");
+export const readSettingsProjectGroups = () => useSettingsProjectGroups();
 export const useSettingsProjectGroups = () => [
   {
     projectKey: "atlas",
@@ -1032,6 +1033,7 @@ const withFallback = <T extends object>(known: T): T =>
         ? (target as Record<PropertyKey, unknown>)[key]
         : Object.assign(() => ({ kind: key }), { toString: () => key }),
   }) as T;
+const THREAD_INCREMENT_PROGRESS_ATOM = Atom.make(AsyncResult.success({ threads: [] }));
 export const projectWorkspace = withFallback({
   environmentRead: () => ({ kind: "environment" }),
   environmentPrepare: "environmentPrepare",
@@ -1043,7 +1045,7 @@ export const projectWorkspace = withFallback({
   read: (args) => ({ kind: "read", projectId: args?.input?.projectId }),
   starterSuggestions: () => ({ kind: "starters" }),
   threadReports: () => ({ kind: "threadReports" }),
-  threadIncrementProgress: () => ({ kind: "threadIncrementProgress" }),
+  threadIncrementProgress: () => THREAD_INCREMENT_PROGRESS_ATOM,
   threadReportSave: "threadReportSave",
   memoryRead: (args) => ({ kind: "memory", name: args?.input?.name }),
   usage: () => ({ kind: "usage" }),
@@ -1233,42 +1235,56 @@ export function NativeThreadFixture({ environmentId, threadId, transcriptOnly = 
 const FIXTURE_INLINE =
   /(\[[^\]]+\]\((?:studio-context:\/\/v1\/thread\/|studio:\/\/thread\/)[^)\s]+\)|\*\*[^*]+\*\*)/;
 export function MarkdownFixture({ text, renderContextReference, renderThreadLink, environmentId }) {
-  // Paragraphs, thread links and **bold**: enough Markdown to judge the turn layout.
+  // Paragraphs, bullet lists, thread links and **bold**: enough Markdown to judge the turn layout.
+  const renderInline = (content) =>
+    content.split(FIXTURE_INLINE).map((part, index) => {
+      const context = /^\[([^\]]+)\]\(studio-context:\/\/v1\/thread\/([^)]+)\)$/.exec(part);
+      if (context)
+        return (
+          <span key={index}>
+            {renderContextReference({
+              kind: "thread",
+              contextId: decodeURIComponent(context[2]),
+              label: context[1],
+            })}
+          </span>
+        );
+      const link = /^\[([^\]]+)\]\((studio:\/\/thread\/[^)]+)\)$/.exec(part);
+      const candidates = link ? parseStudioThreadHref(link[2]) : null;
+      if (candidates)
+        return (
+          <span key={index}>
+            {renderThreadLink?.({ candidates, label: link[1] }) ?? (
+              <StudioThreadLink
+                environmentId={environmentId ?? "host"}
+                candidates={candidates}
+                label={link[1]}
+              />
+            )}
+          </span>
+        );
+      const bold = /^\*\*([^*]+)\*\*$/.exec(part);
+      return bold ? <strong key={index}>{bold[1]}</strong> : part;
+    });
   return (
     <div className="chat-markdown">
-      {text.split(/\n\n+/).map((paragraph, p) => (
-        <p key={p} className="leading-7">
-          {paragraph.split(FIXTURE_INLINE).map((part, index) => {
-            const context = /^\[([^\]]+)\]\(studio-context:\/\/v1\/thread\/([^)]+)\)$/.exec(part);
-            if (context)
-              return (
-                <span key={index}>
-                  {renderContextReference({
-                    kind: "thread",
-                    contextId: decodeURIComponent(context[2]),
-                    label: context[1],
-                  })}
-                </span>
-              );
-            const link = /^\[([^\]]+)\]\((studio:\/\/thread\/[^)]+)\)$/.exec(part);
-            const candidates = link ? parseStudioThreadHref(link[2]) : null;
-            if (candidates)
-              return (
-                <span key={index}>
-                  {renderThreadLink?.({ candidates, label: link[1] }) ?? (
-                    <StudioThreadLink
-                      environmentId={environmentId ?? "host"}
-                      candidates={candidates}
-                      label={link[1]}
-                    />
-                  )}
-                </span>
-              );
-            const bold = /^\*\*([^*]+)\*\*$/.exec(part);
-            return bold ? <strong key={index}>{bold[1]}</strong> : part;
-          })}
-        </p>
-      ))}
+      {text.split(/\n\n+/).map((paragraph, p) => {
+        const lines = paragraph.split("\n");
+        if (lines.every((line) => /^\s*-\s+/.test(line))) {
+          return (
+            <ul key={p} className="leading-7">
+              {lines.map((line, i) => (
+                <li key={i}>{renderInline(line.replace(/^\s*-\s+/, ""))}</li>
+              ))}
+            </ul>
+          );
+        }
+        return (
+          <p key={p} className="leading-7">
+            {renderInline(paragraph)}
+          </p>
+        );
+      })}
     </div>
   );
 }
@@ -1566,9 +1582,16 @@ const CONNECTED_FIXTURE_MACHINES =
 export const useConnectedEnvironmentIds = () => CONNECTED_FIXTURE_MACHINES;
 export const usePrimaryEnvironment = () => ({ environmentId: "host" });
 export const useServerConfigs = () => new Map();
+export const useServerConfigFacts = () => null;
+const EMPTY_FACTS_ATOM = Atom.make(null);
+export const environmentFacts = {
+  factsAtom: () => EMPTY_FACTS_ATOM,
+  configFactsAtom: () => EMPTY_FACTS_ATOM,
+};
 export const environmentProjects = fixtureAnything("environmentProjects");
 export const environmentThreadDetails = fixtureAnything("environmentThreadDetails");
 export const environmentThreadShells = fixtureAnything("environmentThreadShells");
+export const environmentThreadState = () => attentionShellAtom;
 export const projectContentSearch = fixtureAnything("projectContentSearch");
 export const readProjects = fixtureAnything("readProjects");
 export const readThreadShell = pinnedFixture
