@@ -59,7 +59,7 @@
 - [Copy a project to another machine](./user/moving-a-project.md)
 - [Move work between machines](./user/portable-handoffs.md)
 - [See what slows your computer down](./user/machine-resources.md)
-- [Mobile notifications](./user/mobile-notifications.md)
+- [Notifications](./user/mobile-notifications.md)
 - [Linux worker on your own VPS](./user/linux-worker.md)
 - [Provision a machine](./user/provision-a-machine.md)
 - [Cloud environments (Hetzner)](./user/cloud-environments.md)
