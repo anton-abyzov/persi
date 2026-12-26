@@ -31,14 +31,13 @@ import {
   CheckCircle2Icon,
   ChevronRightIcon,
   EllipsisIcon,
-  Maximize2Icon,
-  Minimize2Icon,
   RotateCcwIcon,
   XIcon,
 } from "lucide-react";
 import { useCallback, useMemo, useRef, useState } from "react";
 
 import { isElectron } from "../../../env";
+import { ProjectPanelToggle } from "./ProjectPanelToggle";
 
 import {
   useThreadActionMenu,
@@ -428,18 +427,13 @@ export function ProjectThreadHeader(props: {
           <EllipsisIcon aria-hidden />
         </button>
       </Tip>
-      <Tip label={props.expanded ? "Restore panel" : "Expand panel"}>
-        <button
-          ref={expandSlot}
-          type="button"
-          className="sws-icon-button sws-thread-expand"
-          aria-label={props.expanded ? "Restore panel" : "Expand panel"}
-          aria-pressed={props.expanded}
-          onClick={props.onToggleExpanded}
-        >
-          {props.expanded ? <Minimize2Icon aria-hidden /> : <Maximize2Icon aria-hidden />}
-        </button>
-      </Tip>
+      <ProjectPanelToggle
+        ref={expandSlot}
+        expandClassName="sws-thread-expand"
+        expanded={props.expanded}
+        personal={props.personal}
+        onToggleExpanded={props.onToggleExpanded}
+      />
       <Tip label="Close">
         <button
           type="button"

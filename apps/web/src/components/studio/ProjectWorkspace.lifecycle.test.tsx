@@ -13,6 +13,8 @@ import {
   alertText,
 } from "./ProjectWorkspace.test-fixtures";
 import { ProjectWorkspace } from "./ProjectWorkspace";
+import { ProjectRow } from "./shell/SidebarProjectList";
+import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
 import { resetRestoredStartForTest, restoreLastLocation } from "../../lib/lastSessionLocation";
 
 // jsdom cannot measure a virtual viewport. Render the real picker rows at once.
@@ -35,6 +37,42 @@ async function enter() {
     );
   });
 }
+
+it("reveals the coordinator on a plain click of the current project even without a route change", async () => {
+  const group = {
+    ...state.project,
+    projectKey: "atlas",
+    displayName: "Atlas",
+    memberProjects: [state.project],
+  } as unknown as SidebarProjectSnapshot;
+  await act(async () =>
+    root.render(
+      <>
+        <ul>
+          <ProjectRow
+            group={group}
+            displayedProject={group.memberProjects[0]}
+            archived={false}
+            waiting={0}
+            current
+            onOpen={() => {}}
+            onArchive={() => {}}
+          />
+        </ul>
+        <ProjectWorkspace projectKey="atlas" />
+      </>,
+    ),
+  );
+  const row = container.querySelector<HTMLAnchorElement>('a[aria-current="page"]')!;
+  const expand = container.querySelector<HTMLButtonElement>('[aria-label="Expand panel"]')!;
+  await act(async () => expand.click());
+  await act(async () => {
+    row.dispatchEvent(new MouseEvent("click", { bubbles: true, metaKey: true }));
+  });
+  expect(container.querySelector('[aria-label="Resize project panel"]')).toBeNull();
+  await act(async () => row.click());
+  expect(container.querySelector('[aria-label="Resize project panel"]')).not.toBeNull();
+});
 
 describe("a coordinator turn that failed", () => {
   const failedCoordinator = (lastError: string | null) =>

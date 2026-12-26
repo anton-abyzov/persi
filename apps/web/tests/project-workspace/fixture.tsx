@@ -9,10 +9,8 @@ import { ProjectOverrides } from "../../src/components/settings/ProjectOverrides
 import { ProjectUsage } from "../../src/components/studio/ProjectUsage";
 import { ToastProvider } from "../../src/components/ui/toast";
 import { ProjectWorkspace } from "../../src/components/studio/ProjectWorkspace";
-import {
-  projectReturnSearch,
-  useRememberProjectDestination,
-} from "../../src/studio/projectReturnNavigation";
+import { projectReturnSearch } from "../../src/studio/projectReturnNavigation";
+import { useSettingsProjectGroups } from "./mocks";
 import {
   parseProjectWorkspaceSearch,
   projectWorkspaceSearch,
@@ -58,6 +56,51 @@ function RoutedProjectWorkspace() {
   }, []);
   return <ProjectWorkspace projectKey="atlas" selectedThreadId={thread} onSelectThread={select} />;
 }
+const ProjectRow = React.lazy(() =>
+  import("../../src/components/studio/shell/SidebarProjectList").then(({ ProjectRow }) => ({
+    default: ProjectRow,
+  })),
+);
+/* Project rows use the production link. Only the router's commit is simulated here. */
+function ProjectLinks({ current, go }) {
+  const groups = useSettingsProjectGroups();
+  return (
+    <nav
+      aria-label="Projects"
+      className="shrink-0 border-r bg-sidebar p-2"
+      style={{ width: "min(236px, 25vw)" }}
+      onClick={(event) => {
+        const link = event.target.closest("a");
+        if (!link || event.defaultPrevented) return;
+        event.preventDefault();
+        const key = link.closest("[data-project-key]").dataset.projectKey;
+        const query = Object.fromEntries(new URL(link.href).searchParams);
+        go(
+          key,
+          parseProjectWorkspaceSearch({ ...query, restoreThread: query.restoreThread === "true" }),
+        );
+      }}
+    >
+      <div className="sws-side-heading">
+        <h2>Projects</h2>
+      </div>
+      <ul className="sws-side-list">
+        {groups.map((group) => (
+          <ProjectRow
+            key={group.projectKey}
+            group={group}
+            displayedProject={group.memberProjects[0]}
+            archived={false}
+            waiting={0}
+            current={group.projectKey === current}
+            onOpen={() => {}}
+            onArchive={() => {}}
+          />
+        ))}
+      </ul>
+    </nav>
+  );
+}
 /* Exercises the same route recording and sidebar destination functions with real workspace pages. */
 function ReturnSelectionFixture() {
   const read = () => ({
@@ -84,29 +127,35 @@ function ReturnSelectionFixture() {
   }, []);
   return (
     <div style={{ display: "flex", height: "100vh" }}>
-      <nav aria-label="Projects" className="flex flex-col gap-2 border-r p-3 text-sm">
-        {["atlas", "beacon"].map((key) => (
-          <button
-            key={key}
-            onClick={() =>
-              go(
-                key,
-                new URLSearchParams(location.search).has("baseline")
-                  ? {}
-                  : projectReturnSearch(
-                      key,
-                      key === "atlas" ? "host:project" : "host:project-beacon",
-                    ),
-              )
-            }
-          >
-            {key}
-          </button>
-        ))}
-        <button onClick={() => go(route.projectKey, {})}>Explicit overview</button>
-        <button onClick={() => go("atlas", { thread: "review" })}>Direct worker link</button>
-      </nav>
-      <div style={{ minWidth: 0, flex: 1, display: "flex" }}>
+      {new URLSearchParams(location.search).has("projectRows") ? (
+        <React.Suspense>
+          <ProjectLinks current={route.projectKey} go={go} />
+        </React.Suspense>
+      ) : (
+        <nav aria-label="Projects" className="flex flex-col gap-2 border-r p-3 text-sm">
+          {["atlas", "beacon"].map((key) => (
+            <button
+              key={key}
+              onClick={() =>
+                go(
+                  key,
+                  new URLSearchParams(location.search).has("baseline")
+                    ? {}
+                    : projectReturnSearch(
+                        key,
+                        key === "atlas" ? "host:project" : "host:project-beacon",
+                      ),
+                )
+              }
+            >
+              {key}
+            </button>
+          ))}
+          <button onClick={() => go(route.projectKey, {})}>Explicit overview</button>
+          <button onClick={() => go("atlas", { thread: "review" })}>Direct worker link</button>
+        </nav>
+      )}
+      <div style={{ minWidth: 0, flex: 1, display: "flex", flexDirection: "column" }}>
         <ProjectWorkspace
           projectKey={route.projectKey}
           selectedThreadId={route.search.thread ?? null}

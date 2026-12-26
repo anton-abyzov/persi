@@ -1,6 +1,9 @@
 import { useTx } from "../../../i18n";
 import { needsYouLabel } from "@specweave-studio/client-runtime/state/projectAttention";
-import { useProjectReturnSearch } from "../../../studio/projectReturnNavigation";
+import {
+  requestProjectChat,
+  useProjectReturnSearch,
+} from "../../../studio/projectReturnNavigation";
 import { assistantReturnSearch } from "../assistantEntries";
 /**
  * The sidebar's Projects list: pinned projects, a divider, then the rest. A
@@ -734,7 +737,18 @@ export function ProjectRow(props: {
               className="sws-side-row"
               aria-current={props.current ? "page" : undefined}
               draggable={false}
-              onClick={props.onOpen}
+              onClick={(event) => {
+                if (
+                  event.button === 0 &&
+                  !event.defaultPrevented &&
+                  !event.metaKey &&
+                  !event.ctrlKey &&
+                  !event.shiftKey &&
+                  !event.altKey
+                )
+                  requestProjectChat(group.projectKey);
+                props.onOpen();
+              }}
               // A double click renames the project in place, or opens its settings where it cannot be renamed.
               onMouseDown={(event) => {
                 if (event.detail > 1) event.preventDefault();

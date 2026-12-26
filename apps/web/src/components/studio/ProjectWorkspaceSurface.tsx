@@ -38,6 +38,7 @@ import { ProjectWorkspaceColumns } from "./ProjectWorkspaceColumns";
 import { createCoordinatorSelectionTracker } from "../../studio/coordinatorContinuation";
 import { useCoordinatorModelSave } from "../../studio/coordinatorModelSave";
 import { useProjectCoordinatorDraft } from "../../studio/projectCoordinatorDraft";
+import { useProjectChatRequest, useSingleProjectPane } from "../../studio/projectReturnNavigation";
 import { getProjectCoordinatorComposer } from "../../studio/projectCoordinatorComposer";
 import { noteReaderScrollAround } from "../../lib/readerScroll";
 import { settleAfter, settleCaught } from "../../lib/settle";
@@ -131,7 +132,6 @@ import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { isCommandPaletteOpen } from "../../commandPaletteBus";
 import { resolveShortcutCommand, shortcutLabelForCommand } from "../../keybindings";
 import { isContextMenuOpen } from "../../contextMenuFallback";
-import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { usePhoneKeyboard } from "../../hooks/usePhoneKeyboard";
 import { useFilesystemReadAccess } from "../../state/filesystem";
 import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
@@ -556,9 +556,8 @@ export function ProjectWorkspaceSurface({
     Schema.Boolean,
   );
   // A phone shows one pane at a time, so it starts on the coordinator and neither
-  // inherits nor overwrites the wide layout's remembered choice. Keep 760px in step
-  // with shell.css.
-  const phone = useMediaQuery("(max-width: 760px)");
+  // inherits nor overwrites the wide layout's remembered choice.
+  const phone = useSingleProjectPane();
   const [phoneOverviewOpen, setPhoneOverviewOpen] = useState(false);
   const overviewOpen = phone ? phoneOverviewOpen : storedOverviewOpen;
   const setOverviewOpen = phone ? setPhoneOverviewOpen : setStoredOverviewOpen;
@@ -578,6 +577,13 @@ export function ProjectWorkspaceSurface({
   const paneTab = storedPaneTab === "board" && !hasBoard ? "threads" : storedPaneTab;
   // The panel takes the whole width, as the desktop app's expand does; never remembered.
   const [paneExpanded, setPaneExpanded] = useState(false);
+  // Keep the split panel, draft and reading position. The sidebar link itself
+  // omits a saved worker on a screen that can show only one conversation.
+  const revealChat = useCallback(() => {
+    setPaneExpanded(false);
+    setPhoneOverviewOpen(false);
+  }, []);
+  useProjectChatRequest(projectKey, revealChat);
   // The open thread's header slot that the embedded chat portals its panel toggles into.
   const [threadToolsSlot, setThreadToolsSlot] = useState<HTMLSpanElement | null>(null);
   const [findQuery, setFindQuery] = useState("");
@@ -586,7 +592,7 @@ export function ProjectWorkspaceSurface({
   const threadsLoaded = useAllEnvironmentShellsBootstrapped() && !archived.isLoading;
   // The coordinator is this page's main conversation: a link to it brings that into view.
   const showCoordinator = useCallback(() => {
-    if (phone) setOverviewOpen(false);
+    revealChat();
     requestAnimationFrame(() => {
       revealLatestCoordinatorMessage();
       if (!phone)
@@ -594,7 +600,7 @@ export function ProjectWorkspaceSurface({
           .querySelector<HTMLTextAreaElement>("#project-prompt")
           ?.focus({ preventScroll: true });
     });
-  }, [phone, setOverviewOpen]);
+  }, [phone, revealChat]);
   useProjectCoordinatorDraft(
     project.environmentId,
     project.id,
@@ -604,10 +610,9 @@ export function ProjectWorkspaceSurface({
         closeSettings();
         setPlanOpen(false);
         setCoordinatorDetailsOpen(false);
-        setPaneExpanded(false);
         showCoordinator();
       },
-      [closeSettings, showCoordinator, setPrompt, setPaneExpanded],
+      [closeSettings, showCoordinator, setPrompt],
     ),
   );
   // The subagent whose transcript peeks over the open thread; it is not a thread itself.
@@ -1176,11 +1181,8 @@ export function ProjectWorkspaceSurface({
   // Threads in a project are the coordinator's to start, so the new-thread shortcut
   // lands on the place to ask for one instead of opening an empty thread.
   const askCoordinator = useCallback(() => {
-    // A phone shows one pane at a time; the coordinator is behind the thread pane.
-    if (phone) {
-      setSelected(null);
-      setOverviewOpen(false);
-    }
+    revealChat();
+    if (phone) setSelected(null);
     setError(null);
     setNotice(
       project.workspaceSettings?.kind === "personal"
@@ -1190,7 +1192,7 @@ export function ProjectWorkspaceSurface({
     requestAnimationFrame(() => {
       focusCoordinatorPrompt();
     });
-  }, [phone, setOverviewOpen, setSelected, setError, project.workspaceSettings?.kind]);
+  }, [phone, revealChat, setSelected, setError, project.workspaceSettings?.kind]);
   // The header's Artifacts button and `?pane=artifacts` (or the old `?pane=designs`) land on the Artifacts tab.
   // Follows whether a thread is open, not the thread: each of its updates would otherwise make
   // this again, and keep the lists of the render before in memory.
@@ -2006,6 +2008,7 @@ export function ProjectWorkspaceSurface({
       }),
     [coordinatorIds, listedThreadDelegation, shells, unreachableHosts, workers],
   );
+  const togglePanel = phone ? hideOverview : () => setPaneExpanded((value) => !value);
   const paneBar: ProjectPaneBarProps = {
     personal: snapshot?.settings.kind === "personal",
     tab: paneTab,
@@ -2025,8 +2028,8 @@ export function ProjectWorkspaceSurface({
       prs: { value: openPullRequests, label: "open" },
     },
     onNewThread: askCoordinator,
-    expanded: paneExpanded,
-    onToggleExpanded: () => setPaneExpanded((value) => !value),
+    expanded: phone || paneExpanded,
+    onToggleExpanded: togglePanel,
     onClose: hideOverview,
     ...(hasBoard ? {} : { hiddenTabs: ["board"] as const }),
   };
@@ -2856,10 +2859,10 @@ export function ProjectWorkspaceSurface({
                           : (machineLabels.get(selectedThread.environmentId) ??
                             selectedThreadEnvironment?.label),
                     }),
-                    expanded: paneExpanded,
+                    expanded: phone || paneExpanded,
                     onBack: leaveThread,
                     onToggleResolved: () => void resolveOpenThread(selectedThread),
-                    onToggleExpanded: () => setPaneExpanded((value) => !value),
+                    onToggleExpanded: togglePanel,
                     onClose: hideOverview,
                     onOpenPullRequest: (url) => void openLink(url).catch(() => undefined),
                     onShowProjectArtifacts: showArtifactsTab,
