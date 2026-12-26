@@ -1,6 +1,5 @@
 import { LIVE_AGENT_NAME } from "@specweave-studio/shared/liveAgent/names";
 import {
-  LIVE_AGENT_VISION_MODELS,
   STEP_TIME_PHRASE,
   stepSeconds,
   type LiveAgentPlatform,
@@ -39,6 +38,7 @@ import { renderRich } from "../../i18n/rich";
 import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
 import { InfoTip } from "./AskPersiInfoTip";
+import { friendlyModel } from "./liveAgentDeciderText";
 import { liveAgentErrorText, platformTx, type HandsBridge } from "./liveAgentBridge";
 
 type Tx = ReturnType<typeof useTx>;
@@ -569,8 +569,7 @@ export function planText(
         tone: "problem",
         label: tx("Model not offered"),
         sentence: tx("Your plan does not offer {model} with pictures.", {
-          model:
-            LIVE_AGENT_VISION_MODELS.find((m) => m.value === status.model)?.label ?? status.model,
+          model: friendlyModel(status.model),
         }),
         next:
           status.models.length > 0

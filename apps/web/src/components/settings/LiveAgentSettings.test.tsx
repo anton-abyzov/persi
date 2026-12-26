@@ -1864,6 +1864,11 @@ describe("LiveAgentSettings", () => {
       [{ state: "limit_reached", resetsAtMs: 1 }, "is reached for now", "until it resets at"],
       [{ state: "no_model" }, "does not offer GPT-6.1 Terra", "Choose a model with an OpenAI key"],
       [
+        { state: "no_model", model: "gpt-6.2-sol" },
+        "does not offer GPT-6.2 Sol",
+        "Choose a model with an OpenAI key",
+      ],
+      [
         { state: "untested_version", version: "0.200.0" },
         "Codex 0.200.0 has not",
         "Choose another",

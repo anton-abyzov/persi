@@ -4058,6 +4058,15 @@ describe("review round 2 fixes in the turn loop", () => {
     again.typed("in Chrome, fill in the flight form");
     await vi.waitFor(() => expect(again.rows).toHaveLength(1));
     expect(again.count("handoff")).toBe(1);
+    // Guide never acts, so it cannot do the work here instead: the card comes at once.
+    const guide = loopRig("guide", {
+      answers: { handoff: () => ({ answer: "cancel", text: "" }) },
+      turns: [stream('ask persi "Fill in the flight form"\n')],
+    });
+    guide.typed("in Chrome, fill in the flight form");
+    await vi.waitFor(() => expect(guide.rows).toHaveLength(1));
+    expect(guide.count("handoff")).toBe(1);
+    expect(guide.turnRequests).toHaveLength(1);
   });
 
   it("opens no hand-off pill on a lost grant and stops when the grant ended under it (H-08)", async () => {

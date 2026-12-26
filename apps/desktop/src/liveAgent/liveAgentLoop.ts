@@ -7763,6 +7763,7 @@ export class LiveAgentLoop {
         // A hand-off ends the turn: no later line of the same answer runs, before or after the
         // pill (H-08).
         if (
+          this.#mode === "act" &&
           !admission.simulated &&
           turn.planned &&
           !task.keptHere &&

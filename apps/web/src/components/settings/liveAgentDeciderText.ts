@@ -21,7 +21,11 @@ export function friendlyModel(id: string): string {
     );
   }
   if (id === OPENAI_DECISIONS_MODEL) return DECISIONS_MODEL_LABEL;
-  return LIVE_AGENT_VISION_MODELS.find((preset) => preset.value === id)?.label ?? id;
+  const preset = LIVE_AGENT_VISION_MODELS.find((entry) => entry.value === id);
+  if (preset) return preset.label;
+  // The ChatGPT plan offers models the key list does not have: "gpt-6.2-sol".
+  const gpt = /^gpt-(\d+(?:\.\d+)?)-([a-z])([a-z]+)$/.exec(id);
+  return gpt ? `GPT-${gpt[1]} ${gpt[2]!.toUpperCase()}${gpt[3]}` : id;
 }
 
 /** A saved Claude name alone does not mean this Mac can still authenticate it. */
