@@ -97,6 +97,16 @@ class Decide(unittest.TestCase):
         self.assertIn('Linux is pending', notes)
         self.assertTrue(notes.endswith(body + '\n'))
 
+    def test_shortened_promotion_closes_nested_maintenance(self):
+        older = dict(release('1.3.35', 50), body='<details><summary>Maintenance</summary>\n\n'
+                     + '- Check server\n' * 10000 + '</details>')
+        build = dict(release('1.3.36', 30), body='### Highlights\n\n- Share a project')
+        notes = release_train.stable_notes('1.3.36', build, [build, older, stable('1.3.34')],
+                                           ['1.3.36', '1.3.35'], NOW)
+        self.assertEqual(notes.count('<details>'), 2)
+        self.assertEqual(notes.count('</details>'), 2)
+        self.assertLess(notes.rindex('</details>'), notes.index('Notes shortened'))
+
     def test_a_named_version_must_be_complete_and_unheld(self):
         releases = [release('1.1.3', 2, assets=['latest.yml', 'latest-linux.yml', 'latest-linux-arm64.yml']), release('1.1.2', 1), stable('1.1.0', 80, 60)]
         self.assertEqual(release_train.decide(releases, requested='1.1.3')['action'], 'refuse')

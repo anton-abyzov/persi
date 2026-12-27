@@ -341,7 +341,7 @@ def release_sections(records, refs=False, metadata=None):
                 title = headline
             if not priority and category == 'highlight':
                 override = True
-        if rich and kind == 'docs' and detail and not category:
+        if rich and kind == 'docs' and detail and not category and not detail.startswith('Affected areas:'):
             category = 'guide'
         if copy:
             title, _ = unpack_title(re.sub(r'\s*\(#\d+\)$', '', copy))
@@ -411,6 +411,10 @@ def release_sections(records, refs=False, metadata=None):
             if link not in references:
                 references.append(link)
         if links.get(increment):
+            try:
+                public_notes(links[increment])
+            except ToolError:
+                continue
             link = f'[Increment {increment}]({links[increment]})'
             if link not in references:
                 references.append(link)
@@ -451,11 +455,14 @@ def notes(repo, to, release, base=None, refs=False, public_context=False):
             fields = [re.sub(r'[\r\n]\s*', ' ', value) for value in log.stdout.split('\0')]
             records = list(zip(*[iter(fields)] * 4))
             metadata = None
-            if public_context and PRIVATE_REPO == PUBLIC_REPO and PUBLIC_REPO in PRODUCT_REPOS:
+            if public_context and PRIVATE_REPO.lower() == PUBLIC_REPO.lower() and PUBLIC_REPO.lower() in PRODUCT_REPOS:
                 try:
                     metadata = release_context.public_data([(sha, subject) for subject, _, _, sha in records])
                     sections = release_sections(records, True, metadata)
-                except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, AttributeError):
+                    # Validate generated enrichment before saving. The publication gate
+                    # still checks the final draft, including any manual edits.
+                    public_notes('\n'.join(lines + sections + VERIFY_NOTES), os.getenv('STUDIO_PUBLIC_RULES'))
+                except (ToolError, OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, AttributeError):
                     print('Release metadata unavailable. Using local commit notes.', file=sys.stderr)
                     metadata = None
             if metadata is None:

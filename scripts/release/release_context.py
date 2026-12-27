@@ -115,8 +115,8 @@ def context(sha, pr):
         detail = ''
     files = pr.get('files') or {}
     # A partial alphabetical sample cannot establish the scope of a change.
-    paths = [] if files.get('pageInfo', {}).get('hasNextPage') else [
-        item['path'] for item in files.get('nodes', []) if not re.search(r'\.(test|spec)\.', item['path'])]
+    paths = [] if (files.get('pageInfo') or {}).get('hasNextPage') else [
+        item['path'] for item in (files.get('nodes') or []) if item and not re.search(r'\.(test|spec)\.', item['path'])]
     guides = [p[10:-3].replace('-', ' ') for p in paths if re.fullmatch(r'docs/user/[a-z-]+\.md', p)]
     guide_only = any(p.startswith('docs/user/') for p in paths) and all(p.startswith('docs/') for p in paths)
     if not detail and guides:

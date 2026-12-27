@@ -220,6 +220,10 @@ class Notes(Temporary):
         self.assertIn('/persi/pull/91', result)
         self.assertNotIn('/pull/92', result)
         self.assertIn('/tree/' + snapshot + '/.specweave/increments/2074-viewer', result)
+        entries[0]['name'] = '2074-t' + '3code'
+        self.assertNotIn('/tree/', render())
+        self.assertIn('/pull/91', render())
+        entries[0]['name'] = '2074-viewer'
         entries.append({'type': 'tree', 'name': '2074-another'})
         self.assertNotIn('/tree/', render())
         entries.pop()
@@ -254,6 +258,15 @@ class Notes(Temporary):
             self.assertNotIn('Maintenance', result)
             self.assertNotIn('Highlights', result)
         self.assertIsNone(release_context.context(sha, pr)[0])
+
+    def test_internal_docs_stay_in_maintenance(self):
+        pr = {'files': {'nodes': [{'path': 'apps/server/AGENTS.md'}]}}
+        records = [('docs: update server instructions (#42)', '', '', 'a')]
+        result = release_tools.release_sections(records, True, ({'a': ('42', pr)}, {}))
+        self.assertIn('<details><summary>Maintenance</summary>', result)
+        self.assertNotIn('### Guides and docs', result)
+        pr['files'] = {'nodes': None, 'pageInfo': None}
+        self.assertEqual(release_context.context('a', pr)[3], '')
 
     def test_incomplete_files_never_guess_ui_location(self):
         files = {'nodes': [{'path': 'apps/server/src/auth/RpcAuthorization.ts'},
@@ -398,7 +411,7 @@ Full access: Git work for the task needs no approval (#2068)
                                   text=True, env=GIT_ENV).stdout.strip()
 
         base = commit('Previous release')
-        commit('Show usage per project (#250)')
+        usage = commit('Show usage per project (#250)')
         # A subject the public notes check refuses never reaches the draft, so a release cut by a
         # workflow does not stop for a hand edit. Assembled so this file passes the same check.
         commit('README: when %s resumes (#251)' % ('T' + '3 Code'))
@@ -409,6 +422,13 @@ Full access: Git work for the task needs no approval (#2068)
         commit('fix: folded (#253)\r\n\r\nRelease-note: First part\r\n  second part\r\nRelease-priority: highlight\r\n')
         head = commit('Prepare Persi 1.2.0 release')
         text = release_tools.notes(repo, head, '1.2.0', base)
+        rules = self.root / 'public.json'
+        rules.write_text(json.dumps({'deny': ['blocked-slug']}))
+        metadata = ({usage: ('250', {'headRefName': 'fix/2074-viewer'})},
+                    {'2074': 'https://github.com/example/2074-blocked-slug'})
+        with mock.patch.object(release_context, 'public_data', return_value=metadata), mock.patch.dict(
+                os.environ, STUDIO_PUBLIC_RULES=str(rules)):
+            self.assertEqual(release_tools.notes(repo, head, '1.2.0', base, public_context=True), text)
         with mock.patch.object(release_context, 'public_data', side_effect=subprocess.TimeoutExpired('gh', 10)):
             self.assertEqual(release_tools.notes(repo, head, '1.2.0', base, public_context=True), text)
         with mock.patch.object(release_tools, 'PRIVATE_REPO', 'acme/dev'), mock.patch.object(
