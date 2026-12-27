@@ -6244,4 +6244,44 @@ export const fr: PhraseCatalog = {
     "Sans effet sur {machine} tant que « Reprendre les fils après un redémarrage » y est désactivé : les tours mis en pause ne reprendraient pas, donc les mises à jour attendent le calme. Activez-le dans Réglages > Machines > Mises à jour.",
   "Use claude, codex and specweave in Terminal too. Adds one marked block to your shell startup file; turn it off any time in Settings > Machines > Updates.":
     "Utilisez aussi claude, codex et specweave dans Terminal. Ajoute un bloc balisé à votre fichier de démarrage du shell ; désactivez-le quand vous voulez dans Réglages > Machines > Mises à jour.",
+  "Add as a separate project": "Ajouter en tant que projet distinct",
+  "Add or link": "Ajouter ou lier",
+  "Added on {machine}; linking needs retry":
+    "Ajouté sur {machine} ; la liaison doit être réessayée",
+  "Already on {machine}": "Déjà sur {machine}",
+  "Browse on {machine}": "Parcourir sur {machine}",
+  "Checked folders": "Dossiers vérifiés",
+  "Checking {project} on {machine}": "Vérification de {project} sur {machine}",
+  "Choose a folder on {machine}": "Choisir un dossier sur {machine}",
+  "Choose another folder": "Choisir un autre dossier",
+  "Could not check {machine}": "Impossible de vérifier {machine}",
+  "Existing folders on {machine} could not be checked right now. Nothing was copied or changed.":
+    "Les dossiers existants sur {machine} n'ont pas pu être vérifiés pour le moment. Rien n'a été copié ni modifié.",
+  "Folder found on {machine}": "Dossier trouvé sur {machine}",
+  "Folder found · use existing": "Dossier trouvé · utiliser l'existant",
+  "Link it": "Lier",
+  "Linked worktree": "Worktree lié",
+  "Local files and secrets not checked": "Fichiers locaux et secrets non vérifiés",
+  "Looking for an existing checkout of this repository on {machine}. Nothing is copied or changed.":
+    "Recherche d'une copie locale existante de ce dépôt sur {machine}. Rien n'est copié ni modifié.",
+  "No copy found in checked folders": "Aucune copie trouvée dans les dossiers vérifiés",
+  "On this project": "Sur ce projet",
+  "Persi will register this folder and share {title}'s goal, instructions and memory with {machine}, without copying repository files.":
+    "Persi enregistrera ce dossier et partagera l'objectif, les instructions et la mémoire de {title} avec {machine}, sans copier les fichiers du dépôt.",
+  "Project found · not linked": "Projet trouvé · non lié",
+  "Retry link": "Réessayer la liaison",
+  "Review differences": "Examiner les différences",
+  "Select the existing folder to register and share {title}'s goal, instructions and memory without copying repository files.":
+    "Sélectionnez le dossier existant à enregistrer pour partager l'objectif, les instructions et la mémoire de {title} sans copier les fichiers du dépôt.",
+  "Stopped after checking the folder entry limit.":
+    "Arrêté après avoir atteint la limite d'entrées de dossiers.",
+  "Stopped after checking the time limit.": "Arrêté après avoir atteint la limite de temps.",
+  "Stopped after finding the maximum number of matching folders.":
+    "Arrêté après avoir trouvé le nombre maximal de dossiers correspondants.",
+  "Stopped at the maximum folder depth.": "Arrêté à la profondeur maximale des dossiers.",
+  "Sync…": "Synchroniser…",
+  "This folder holds another project": "Ce dossier contient un autre projet",
+  "Use existing folder on {machine}": "Utiliser le dossier existant sur {machine}",
+  "{destName} gets its own checkout as a separate project. It is not linked to {sourceName}.":
+    "{destName} obtient sa propre copie en tant que projet distinct. Il n'est pas lié à {sourceName}.",
 };

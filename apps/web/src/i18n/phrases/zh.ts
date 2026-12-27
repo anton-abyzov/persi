@@ -5937,4 +5937,42 @@ export const zh: PhraseCatalog = {
     "{machine} 上关闭了“重启后继续会话”时此设置无效：暂停的轮次不会继续，所以更新会等到没有工作时再进行。请在 设置 > 电脑 > 更新 中开启。",
   "Use claude, codex and specweave in Terminal too. Adds one marked block to your shell startup file; turn it off any time in Settings > Machines > Updates.":
     "在终端中也可以使用 claude、codex 和 specweave。会在你的 shell 启动文件中添加一个带标记的块；随时可在 设置 > 电脑 > 更新 中关闭。",
+  "Add as a separate project": "作为单独项目添加",
+  "Add or link": "添加或关联",
+  "Added on {machine}; linking needs retry": "已添加到 {machine}；需要重试关联",
+  "Already on {machine}": "已在 {machine} 上",
+  "Browse on {machine}": "在 {machine} 上浏览",
+  "Checked folders": "已检查的文件夹",
+  "Checking {project} on {machine}": "正在 {machine} 上检查 {project}",
+  "Choose a folder on {machine}": "在 {machine} 上选择文件夹",
+  "Choose another folder": "选择其他文件夹",
+  "Could not check {machine}": "无法检查 {machine}",
+  "Existing folders on {machine} could not be checked right now. Nothing was copied or changed.":
+    "目前无法检查 {machine} 上的现有文件夹。未复制或更改任何内容。",
+  "Folder found on {machine}": "在 {machine} 上找到文件夹",
+  "Folder found · use existing": "已找到文件夹 · 使用现有",
+  "Link it": "关联",
+  "Linked worktree": "已关联的工作树",
+  "Local files and secrets not checked": "未检查本地文件和机密",
+  "Looking for an existing checkout of this repository on {machine}. Nothing is copied or changed.":
+    "正在 {machine} 上查找此仓库的现有检出。不会复制或更改任何内容。",
+  "No copy found in checked folders": "在已检查的文件夹中未找到副本",
+  "On this project": "在此项目中",
+  "Persi will register this folder and share {title}'s goal, instructions and memory with {machine}, without copying repository files.":
+    "Persi 将注册此文件夹并与 {machine} 共享 {title} 的目标、指令和记忆，而不复制仓库文件。",
+  "Project found · not linked": "已找到项目 · 未关联",
+  "Retry link": "重试关联",
+  "Review differences": "查看差异",
+  "Select the existing folder to register and share {title}'s goal, instructions and memory without copying repository files.":
+    "选择要注册的现有文件夹，共享 {title} 的目标、指令和记忆，而不复制仓库文件。",
+  "Stopped after checking the folder entry limit.": "达到文件夹条目上限后已停止。",
+  "Stopped after checking the time limit.": "达到时间限制后已停止。",
+  "Stopped after finding the maximum number of matching folders.":
+    "找到最大数量的匹配文件夹后已停止。",
+  "Stopped at the maximum folder depth.": "达到最大文件夹深度时已停止。",
+  "Sync…": "同步…",
+  "This folder holds another project": "此文件夹包含另一个项目",
+  "Use existing folder on {machine}": "使用 {machine} 上的现有文件夹",
+  "{destName} gets its own checkout as a separate project. It is not linked to {sourceName}.":
+    "{destName} 将作为单独项目拥有自己的检出，不会与 {sourceName} 关联。",
 };

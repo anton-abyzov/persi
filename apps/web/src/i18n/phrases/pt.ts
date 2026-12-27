@@ -6189,4 +6189,44 @@ export const pt: PhraseCatalog = {
     "Não tem efeito em {machine} enquanto “Continuar threads após reiniciar” estiver desligado lá: turnos pausados não continuariam, então as atualizações esperam o trabalho acabar. Ligue isso em Configurações > Máquinas > Atualizações.",
   "Use claude, codex and specweave in Terminal too. Adds one marked block to your shell startup file; turn it off any time in Settings > Machines > Updates.":
     "Use claude, codex e specweave no Terminal também. Adiciona um bloco marcado ao arquivo de inicialização do seu shell; desative quando quiser em Configurações > Máquinas > Atualizações.",
+  "Add as a separate project": "Adicionar como projeto separado",
+  "Add or link": "Adicionar ou vincular",
+  "Added on {machine}; linking needs retry":
+    "Adicionado em {machine}; é preciso tentar vincular novamente",
+  "Already on {machine}": "Já está em {machine}",
+  "Browse on {machine}": "Procurar em {machine}",
+  "Checked folders": "Pastas verificadas",
+  "Checking {project} on {machine}": "Verificando {project} em {machine}",
+  "Choose a folder on {machine}": "Escolha uma pasta em {machine}",
+  "Choose another folder": "Escolher outra pasta",
+  "Could not check {machine}": "Não foi possível verificar {machine}",
+  "Existing folders on {machine} could not be checked right now. Nothing was copied or changed.":
+    "Não foi possível verificar agora as pastas existentes em {machine}. Nada foi copiado ou alterado.",
+  "Folder found on {machine}": "Pasta encontrada em {machine}",
+  "Folder found · use existing": "Pasta encontrada · usar existente",
+  "Link it": "Vincular",
+  "Linked worktree": "Worktree vinculado",
+  "Local files and secrets not checked": "Arquivos locais e segredos não verificados",
+  "Looking for an existing checkout of this repository on {machine}. Nothing is copied or changed.":
+    "Procurando um checkout existente deste repositório em {machine}. Nada é copiado ou alterado.",
+  "No copy found in checked folders": "Nenhuma cópia encontrada nas pastas verificadas",
+  "On this project": "Neste projeto",
+  "Persi will register this folder and share {title}'s goal, instructions and memory with {machine}, without copying repository files.":
+    "O Persi registrará esta pasta e compartilhará o objetivo, as instruções e a memória de {title} com {machine}, sem copiar arquivos do repositório.",
+  "Project found · not linked": "Projeto encontrado · não vinculado",
+  "Retry link": "Tentar vincular novamente",
+  "Review differences": "Revisar diferenças",
+  "Select the existing folder to register and share {title}'s goal, instructions and memory without copying repository files.":
+    "Selecione a pasta existente para registrar e compartilhar o objetivo, as instruções e a memória de {title} sem copiar arquivos do repositório.",
+  "Stopped after checking the folder entry limit.":
+    "Interrompido após atingir o limite de entradas de pastas.",
+  "Stopped after checking the time limit.": "Interrompido após atingir o limite de tempo.",
+  "Stopped after finding the maximum number of matching folders.":
+    "Interrompido após encontrar o número máximo de pastas correspondentes.",
+  "Stopped at the maximum folder depth.": "Interrompido na profundidade máxima de pastas.",
+  "Sync…": "Sincronizar…",
+  "This folder holds another project": "Esta pasta contém outro projeto",
+  "Use existing folder on {machine}": "Usar pasta existente em {machine}",
+  "{destName} gets its own checkout as a separate project. It is not linked to {sourceName}.":
+    "{destName} recebe seu próprio checkout como um projeto separado. Não está vinculado a {sourceName}.",
 };

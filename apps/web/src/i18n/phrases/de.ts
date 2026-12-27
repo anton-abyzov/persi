@@ -6233,4 +6233,44 @@ export const de: PhraseCatalog = {
     "Wirkt auf {machine} nicht, solange „Threads nach Neustarts fortsetzen“ dort aus ist: pausierte Turns würden nicht weiterlaufen, also warten Updates auf Ruhe. Schalte das unter Einstellungen > Rechner > Updates ein.",
   "Use claude, codex and specweave in Terminal too. Adds one marked block to your shell startup file; turn it off any time in Settings > Machines > Updates.":
     "Nutze claude, codex und specweave auch im Terminal. Fügt deiner Shell-Startdatei einen markierten Block hinzu; du kannst das jederzeit unter Einstellungen > Rechner > Updates ausschalten.",
+  "Add as a separate project": "Als separates Projekt hinzufügen",
+  "Add or link": "Hinzufügen oder verknüpfen",
+  "Added on {machine}; linking needs retry":
+    "Auf {machine} hinzugefügt; Verknüpfung muss wiederholt werden",
+  "Already on {machine}": "Bereits auf {machine}",
+  "Browse on {machine}": "Auf {machine} durchsuchen",
+  "Checked folders": "Geprüfte Ordner",
+  "Checking {project} on {machine}": "{project} auf {machine} wird geprüft",
+  "Choose a folder on {machine}": "Ordner auf {machine} wählen",
+  "Choose another folder": "Anderen Ordner wählen",
+  "Could not check {machine}": "{machine} konnte nicht geprüft werden",
+  "Existing folders on {machine} could not be checked right now. Nothing was copied or changed.":
+    "Vorhandene Ordner auf {machine} konnten gerade nicht geprüft werden. Nichts wurde kopiert oder geändert.",
+  "Folder found on {machine}": "Ordner auf {machine} gefunden",
+  "Folder found · use existing": "Ordner gefunden · vorhandenen nutzen",
+  "Link it": "Verknüpfen",
+  "Linked worktree": "Verknüpfter Worktree",
+  "Local files and secrets not checked": "Lokale Dateien und Secrets nicht geprüft",
+  "Looking for an existing checkout of this repository on {machine}. Nothing is copied or changed.":
+    "Suche nach einem vorhandenen Checkout dieses Repositorys auf {machine}. Nichts wird kopiert oder geändert.",
+  "No copy found in checked folders": "Keine Kopie in geprüften Ordnern gefunden",
+  "On this project": "In diesem Projekt",
+  "Persi will register this folder and share {title}'s goal, instructions and memory with {machine}, without copying repository files.":
+    "Persi registriert diesen Ordner und teilt Ziel, Anweisungen und Speicher von {title} mit {machine}, ohne Repository-Dateien zu kopieren.",
+  "Project found · not linked": "Projekt gefunden · nicht verknüpft",
+  "Retry link": "Verknüpfung wiederholen",
+  "Review differences": "Unterschiede prüfen",
+  "Select the existing folder to register and share {title}'s goal, instructions and memory without copying repository files.":
+    "Wähle den vorhandenen Ordner aus, um ihn zu registrieren und Ziel, Anweisungen und Speicher von {title} zu teilen, ohne Repository-Dateien zu kopieren.",
+  "Stopped after checking the folder entry limit.":
+    "Nach Erreichen des Ordner-Eintragslimits angehalten.",
+  "Stopped after checking the time limit.": "Nach Erreichen des Zeitlimits angehalten.",
+  "Stopped after finding the maximum number of matching folders.":
+    "Nach Erreichen der maximalen Anzahl passender Ordner angehalten.",
+  "Stopped at the maximum folder depth.": "Bei der maximalen Ordnertiefe angehalten.",
+  "Sync…": "Synchronisieren…",
+  "This folder holds another project": "Dieser Ordner enthält ein anderes Projekt",
+  "Use existing folder on {machine}": "Vorhandenen Ordner auf {machine} nutzen",
+  "{destName} gets its own checkout as a separate project. It is not linked to {sourceName}.":
+    "{destName} erhält einen eigenen Checkout als separates Projekt. Es ist nicht mit {sourceName} verknüpft.",
 };

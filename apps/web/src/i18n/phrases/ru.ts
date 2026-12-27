@@ -6188,4 +6188,43 @@ export const ru: PhraseCatalog = {
     "Не действует на {machine}, пока там выключено «Продолжать треды после перезапуска»: приостановленные ходы не продолжились бы, поэтому обновления ждут затишья. Включите его в Настройки > Машины > Обновления.",
   "Use claude, codex and specweave in Terminal too. Adds one marked block to your shell startup file; turn it off any time in Settings > Machines > Updates.":
     "Используйте claude, codex и specweave и в Терминале. Добавляет один помеченный блок в файл запуска оболочки; выключить можно в любой момент в Настройки > Машины > Обновления.",
+  "Add as a separate project": "Добавить как отдельный проект",
+  "Add or link": "Добавить или связать",
+  "Added on {machine}; linking needs retry": "Добавлено на {machine}; нужно повторить связывание",
+  "Already on {machine}": "Уже на {machine}",
+  "Browse on {machine}": "Выбрать на {machine}",
+  "Checked folders": "Проверенные папки",
+  "Checking {project} on {machine}": "Проверка {project} на {machine}",
+  "Choose a folder on {machine}": "Выберите папку на {machine}",
+  "Choose another folder": "Выбрать другую папку",
+  "Could not check {machine}": "Не удалось проверить {machine}",
+  "Existing folders on {machine} could not be checked right now. Nothing was copied or changed.":
+    "Сейчас не удалось проверить существующие папки на {machine}. Ничего не скопировано и не изменено.",
+  "Folder found on {machine}": "Папка найдена на {machine}",
+  "Folder found · use existing": "Папка найдена · использовать существующую",
+  "Link it": "Связать",
+  "Linked worktree": "Связанный worktree",
+  "Local files and secrets not checked": "Локальные файлы и секреты не проверены",
+  "Looking for an existing checkout of this repository on {machine}. Nothing is copied or changed.":
+    "Поиск существующей копии этого репозитория на {machine}. Ничего не копируется и не изменяется.",
+  "No copy found in checked folders": "В проверенных папках копия не найдена",
+  "On this project": "В этом проекте",
+  "Persi will register this folder and share {title}'s goal, instructions and memory with {machine}, without copying repository files.":
+    "Persi зарегистрирует эту папку и поделится целью, инструкциями и памятью {title} с {machine}, не копируя файлы репозитория.",
+  "Project found · not linked": "Проект найден · не связан",
+  "Retry link": "Повторить связывание",
+  "Review differences": "Просмотреть различия",
+  "Select the existing folder to register and share {title}'s goal, instructions and memory without copying repository files.":
+    "Выберите существующую папку, чтобы зарегистрировать её и поделиться целью, инструкциями и памятью {title} без копирования файлов репозитория.",
+  "Stopped after checking the folder entry limit.":
+    "Остановлено после достижения лимита записей в папках.",
+  "Stopped after checking the time limit.": "Остановлено после достижения лимита времени.",
+  "Stopped after finding the maximum number of matching folders.":
+    "Остановлено после обнаружения максимального числа подходящих папок.",
+  "Stopped at the maximum folder depth.": "Остановлено на максимальной глубине папок.",
+  "Sync…": "Синхронизация…",
+  "This folder holds another project": "В этой папке находится другой проект",
+  "Use existing folder on {machine}": "Использовать существующую папку на {machine}",
+  "{destName} gets its own checkout as a separate project. It is not linked to {sourceName}.":
+    "{destName} получит собственную копию как отдельный проект. Она не будет связана с {sourceName}.",
 };

@@ -487,14 +487,13 @@ function AddToMachineBody({
     pendingAdoptLink === null &&
     copyState.kind === "checking";
   const unavailableShown =
-    connected &&
-    discoverySupported &&
     !separate &&
     !chooseAnother &&
     !copiesShown &&
     stage.kind === "setup" &&
     pendingAdoptLink === null &&
-    copyState.kind === "unavailable";
+    copyState.kind === "unavailable" &&
+    (copyState.reason === "offline" || (connected && discoverySupported));
   const unregisteredShown =
     connected &&
     discoverySupported &&
@@ -986,7 +985,7 @@ function AddToMachineBody({
         destName={destName}
         error={{ kind: copyState.reason, message: copyState.message }}
         busy={busy}
-        onRetry={() => setDiscoveryRound((round) => round + 1)}
+        onRetry={connected ? () => setDiscoveryRound((round) => round + 1) : undefined}
         onCancel={close}
       />
     );

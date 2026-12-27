@@ -6216,4 +6216,44 @@ export const es: PhraseCatalog = {
     "No tiene efecto en {machine} mientras «Continuar hilos tras reiniciar» esté desactivado allí: los turnos pausados no continuarían, así que las actualizaciones esperan a que no haya actividad. Actívalo en Ajustes > Equipos > Actualizaciones.",
   "Use claude, codex and specweave in Terminal too. Adds one marked block to your shell startup file; turn it off any time in Settings > Machines > Updates.":
     "Usa claude, codex y specweave también en Terminal. Añade un bloque marcado a tu archivo de inicio del shell; desactívalo cuando quieras en Ajustes > Equipos > Actualizaciones.",
+  "Add as a separate project": "Añadir como proyecto independiente",
+  "Add or link": "Añadir o vincular",
+  "Added on {machine}; linking needs retry":
+    "Añadido en {machine}; hay que reintentar la vinculación",
+  "Already on {machine}": "Ya está en {machine}",
+  "Browse on {machine}": "Explorar en {machine}",
+  "Checked folders": "Carpetas comprobadas",
+  "Checking {project} on {machine}": "Comprobando {project} en {machine}",
+  "Choose a folder on {machine}": "Elige una carpeta en {machine}",
+  "Choose another folder": "Elegir otra carpeta",
+  "Could not check {machine}": "No se pudo comprobar {machine}",
+  "Existing folders on {machine} could not be checked right now. Nothing was copied or changed.":
+    "No se pudieron comprobar ahora las carpetas existentes en {machine}. No se copió ni cambió nada.",
+  "Folder found on {machine}": "Carpeta encontrada en {machine}",
+  "Folder found · use existing": "Carpeta encontrada · usar existente",
+  "Link it": "Vincular",
+  "Linked worktree": "Worktree vinculado",
+  "Local files and secrets not checked": "Archivos locales y secretos sin comprobar",
+  "Looking for an existing checkout of this repository on {machine}. Nothing is copied or changed.":
+    "Buscando una copia local existente de este repositorio en {machine}. No se copia ni cambia nada.",
+  "No copy found in checked folders": "No se encontró ninguna copia en las carpetas comprobadas",
+  "On this project": "En este proyecto",
+  "Persi will register this folder and share {title}'s goal, instructions and memory with {machine}, without copying repository files.":
+    "Persi registrará esta carpeta y compartirá el objetivo, las instrucciones y la memoria de {title} con {machine}, sin copiar archivos del repositorio.",
+  "Project found · not linked": "Proyecto encontrado · sin vincular",
+  "Retry link": "Reintentar vinculación",
+  "Review differences": "Revisar diferencias",
+  "Select the existing folder to register and share {title}'s goal, instructions and memory without copying repository files.":
+    "Selecciona la carpeta existente para registrarla y compartir el objetivo, las instrucciones y la memoria de {title} sin copiar archivos del repositorio.",
+  "Stopped after checking the folder entry limit.":
+    "Se detuvo tras alcanzar el límite de entradas de carpetas.",
+  "Stopped after checking the time limit.": "Se detuvo tras alcanzar el límite de tiempo.",
+  "Stopped after finding the maximum number of matching folders.":
+    "Se detuvo tras encontrar el número máximo de carpetas coincidentes.",
+  "Stopped at the maximum folder depth.": "Se detuvo en la profundidad máxima de carpetas.",
+  "Sync…": "Sincronizar…",
+  "This folder holds another project": "Esta carpeta contiene otro proyecto",
+  "Use existing folder on {machine}": "Usar carpeta existente en {machine}",
+  "{destName} gets its own checkout as a separate project. It is not linked to {sourceName}.":
+    "{destName} obtiene su propia copia como proyecto independiente. No está vinculado con {sourceName}.",
 };

@@ -6198,4 +6198,43 @@ export const ja: PhraseCatalog = {
     "{machine} で「再起動後にスレッドを続行」がオフの間は効果がありません。一時停止したターンが再開しないため、更新は作業がなくなるまで待ちます。設定 > マシン > アップデート でオンにしてください。",
   "Use claude, codex and specweave in Terminal too. Adds one marked block to your shell startup file; turn it off any time in Settings > Machines > Updates.":
     "ターミナルでも claude、codex、specweave を使えます。シェルの起動ファイルに目印付きのブロックを 1 つ追加します。設定 > マシン > アップデート でいつでもオフにできます。",
+  "Add as a separate project": "別のプロジェクトとして追加",
+  "Add or link": "追加またはリンク",
+  "Added on {machine}; linking needs retry": "{machine} に追加しました。リンクの再試行が必要です",
+  "Already on {machine}": "{machine} にすでにあります",
+  "Browse on {machine}": "{machine} 上で参照",
+  "Checked folders": "確認したフォルダ",
+  "Checking {project} on {machine}": "{machine} 上の {project} を確認中",
+  "Choose a folder on {machine}": "{machine} 上のフォルダを選択",
+  "Choose another folder": "別のフォルダを選択",
+  "Could not check {machine}": "{machine} を確認できませんでした",
+  "Existing folders on {machine} could not be checked right now. Nothing was copied or changed.":
+    "{machine} 上の既存フォルダを今確認できませんでした。コピーや変更は行われていません。",
+  "Folder found on {machine}": "{machine} でフォルダが見つかりました",
+  "Folder found · use existing": "フォルダを検出 · 既存を使用",
+  "Link it": "リンクする",
+  "Linked worktree": "リンクされたワークツリー",
+  "Local files and secrets not checked": "ローカルファイルとシークレットは未確認",
+  "Looking for an existing checkout of this repository on {machine}. Nothing is copied or changed.":
+    "{machine} 上でこのリポジトリの既存のチェックアウトを探しています。コピーや変更は行いません。",
+  "No copy found in checked folders": "確認したフォルダにコピーは見つかりませんでした",
+  "On this project": "このプロジェクトに参加中",
+  "Persi will register this folder and share {title}'s goal, instructions and memory with {machine}, without copying repository files.":
+    "Persi はこのフォルダを登録し、リポジトリのファイルをコピーせずに {title} の目標・指示・メモリを {machine} と共有します。",
+  "Project found · not linked": "プロジェクトを検出 · 未リンク",
+  "Retry link": "リンクを再試行",
+  "Review differences": "差分を確認",
+  "Select the existing folder to register and share {title}'s goal, instructions and memory without copying repository files.":
+    "登録する既存フォルダを選択し、リポジトリのファイルをコピーせずに {title} の目標・指示・メモリを共有します。",
+  "Stopped after checking the folder entry limit.":
+    "フォルダ項目数の上限に達したため停止しました。",
+  "Stopped after checking the time limit.": "制限時間に達したため停止しました。",
+  "Stopped after finding the maximum number of matching folders.":
+    "一致するフォルダの上限数に達したため停止しました。",
+  "Stopped at the maximum folder depth.": "フォルダの最大階層に達したため停止しました。",
+  "Sync…": "同期…",
+  "This folder holds another project": "このフォルダには別のプロジェクトが入っています",
+  "Use existing folder on {machine}": "{machine} の既存フォルダを使用",
+  "{destName} gets its own checkout as a separate project. It is not linked to {sourceName}.":
+    "{destName} は別プロジェクトとして独自のチェックアウトを持ちます。{sourceName} とはリンクされません。",
 };
