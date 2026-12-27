@@ -124,9 +124,10 @@ A chat that is working when you move it into a project goes on working, unless i
 new thread. **Move to Chats** needs the thread and its helpers to be idle. It also needs the
 project's folder if the thread or a helper works in that folder.
 
-Nothing moves while an active routine posts to the thread or while its machine is offline. Persi
-leaves the thread where it is and says why. A project's coordinator and your personal assistant's
-topics cannot move.
+Nothing moves while an active routine posts to the thread or while its machine is offline. When the
+move keeps the same thread, a routine that posts to one of its helpers stops it too. Pause that
+routine or choose another thread for it, then move this one. Persi leaves the thread where it is
+and says why. A project's coordinator and your personal assistant's topics cannot move.
 
 To change only where a project's thread is listed, choose **Show in Chats** or **Show only in
 the project** in its menu. The phone apps show where a thread belongs but cannot move it.

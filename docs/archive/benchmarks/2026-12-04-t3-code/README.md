@@ -81,9 +81,9 @@ git -C "$BENCH_SCRATCH/fixtures/repo-small" add . && git -C "$BENCH_SCRATCH/fixt
 # Large repository: a local clone of this one.
 git clone --local . "$BENCH_SCRATCH/fixtures/repo-large"
 
-node docs/benchmarks/2026-12-04-t3-code/harness/bench-server-rpc.mjs
-node docs/benchmarks/2026-12-04-t3-code/harness/bench-ui-chromium.mjs
-node docs/benchmarks/2026-12-04-t3-code/harness/bench-provider-overhead.mjs
+node docs/archive/benchmarks/2026-12-04-t3-code/harness/bench-server-rpc.mjs
+node docs/archive/benchmarks/2026-12-04-t3-code/harness/bench-ui-chromium.mjs
+node docs/archive/benchmarks/2026-12-04-t3-code/harness/bench-provider-overhead.mjs
 ```
 
 Each script writes its results into `$BENCH_SCRATCH`. The scripts use local ports from 49200; set `BENCH_PORT_BASE` if those are taken. The samples behind the table are in `raw/` and, merged, in `raw-results.json`.
