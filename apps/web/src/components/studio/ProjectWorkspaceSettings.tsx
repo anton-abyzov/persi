@@ -49,6 +49,7 @@ import { useMachineNicknames } from "../../studio/machineNickname";
 import { useNavigate } from "@tanstack/react-router";
 import { ProjectModels } from "./ProjectModels";
 import { ProjectModelsTab } from "./ProjectModelsTab";
+import { ProjectInstructionFile } from "./ProjectInstructionFile";
 import { ProjectMemory } from "./ProjectMemory";
 import { ProjectKnowledge } from "./ProjectKnowledge";
 import { ProjectUsage } from "./ProjectUsage";
@@ -259,6 +260,7 @@ export function ProjectWorkspaceSettings({
   const [connectionDirty, setConnectionDirty] = useState(false);
   const [environmentBusy, setEnvironmentBusy] = useState(false);
   const [memoryDirty, setMemoryDirty] = useState(false);
+  const [instructionFileDirty, setInstructionFileDirty] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // A rejected save that named one folder or repository: shown beside that entry.
@@ -502,7 +504,7 @@ export function ProjectWorkspaceSettings({
       revision={baseRevision}
       dirty={dirty}
       navigationBlocked={
-        disabled || dirty || memoryDirty || environmentDraftDirty || connectionDirty
+        disabled || dirty || memoryDirty || instructionFileDirty || environmentDraftDirty || connectionDirty
       }
       disabled={disabled}
       admissionBlocked={snapshot.settings.paused || snapshot.settings.archived}
@@ -533,7 +535,7 @@ export function ProjectWorkspaceSettings({
       open
       onOpenChange={(open) => {
         if (!open && !environmentBusy) {
-          if (dirty || memoryDirty || environmentDraftDirty || connectionDirty)
+          if (dirty || memoryDirty || instructionFileDirty || environmentDraftDirty || connectionDirty)
             setCloseWarning(true);
           else onClose();
         }
@@ -623,7 +625,7 @@ export function ProjectWorkspaceSettings({
                           e.preventDefault();
                           if (!dirty || title.trim() === "") return;
                           void save().then((saved) => {
-                            if (saved && !memoryDirty && !environmentDraftDirty && !connectionDirty)
+                            if (saved && !memoryDirty && !instructionFileDirty && !environmentDraftDirty && !connectionDirty)
                               onClose();
                           });
                         }}
@@ -792,7 +794,7 @@ export function ProjectWorkspaceSettings({
                       disabled={
                         disabled ||
                         dirty ||
-                        memoryDirty ||
+                        memoryDirty || instructionFileDirty ||
                         environmentDraftDirty ||
                         connectionDirty ||
                         confirmation !== confirmationTitle
@@ -815,7 +817,7 @@ export function ProjectWorkspaceSettings({
                       disabled={disabled}
                       onOpenGlobal={(shared) => {
                         // Unsaved edits get the dialog's own warning first.
-                        if (dirty || memoryDirty || environmentDraftDirty || connectionDirty) {
+                        if (dirty || memoryDirty || instructionFileDirty || environmentDraftDirty || connectionDirty) {
                           setCloseWarning(true);
                           return;
                         }
@@ -871,12 +873,20 @@ export function ProjectWorkspaceSettings({
                 </section>
               )}
               <div hidden={tab !== "memory"}>
+                {!personal && project.workspaceRoot !== null && (
+                  <ProjectInstructionFile
+                    environmentId={project.environmentId}
+                    projectId={project.id}
+                    disabled={disabled}
+                    onDirtyChange={setInstructionFileDirty}
+                  />
+                )}
                 <section className="project-settings-section">
                   <h2>Project instructions</h2>
                   <p className="project-muted">
                     {personal
                       ? "Standing context supplied to Persi. Native topic histories and compaction stay with each provider."
-                      : "Standing context supplied to coordinator turns. Native thread histories and compaction stay with each provider."}
+                      : "Standing context Persi adds to coordinator turns; it is stored by the app, not in the repository, and other tools do not see it. Native thread histories and compaction stay with each provider."}
                   </p>
                   <textarea
                     aria-label="Project instructions"
@@ -976,7 +986,7 @@ export function ProjectWorkspaceSettings({
                   environmentId={project.environmentId}
                   projectId={project.id}
                   onOpenThread={(id) => {
-                    if (dirty || memoryDirty || environmentDraftDirty || connectionDirty) {
+                    if (dirty || memoryDirty || instructionFileDirty || environmentDraftDirty || connectionDirty) {
                       setCloseWarning(true);
                       return;
                     }
@@ -995,7 +1005,7 @@ export function ProjectWorkspaceSettings({
                   // The model a template's routine runs on: the coordinator's, as the picker shows it.
                   modelSelection={coordinator ?? inheritedCoordinator ?? null}
                   onOpenThread={(id, environmentId) => {
-                    if (dirty || memoryDirty || environmentDraftDirty || connectionDirty) {
+                    if (dirty || memoryDirty || instructionFileDirty || environmentDraftDirty || connectionDirty) {
                       setCloseWarning(true);
                       return;
                     }
