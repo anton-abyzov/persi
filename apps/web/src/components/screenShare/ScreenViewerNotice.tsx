@@ -99,7 +99,7 @@ export function ScreenViewerNotice({
       tabIndex={-1}
       role="status"
       aria-live="polite"
-      className="relative flex w-full max-w-md shrink-0 gap-3.5 rounded-xl border border-border bg-popover p-4 text-popover-foreground shadow-popup outline-none sm:p-5 dark:shadow-popup-dark"
+      className="relative flex w-full max-w-md shrink-0 flex-col gap-2.5 rounded-xl border border-border bg-popover p-4 text-popover-foreground shadow-popup outline-none sm:flex-row sm:gap-3.5 sm:p-5 dark:shadow-popup-dark"
       data-screen-tone={tone}
       {...props}
     >
@@ -114,14 +114,14 @@ export function ScreenViewerNotice({
       </span>
       <div className="min-w-0 flex-1">
         {title === undefined ? null : (
-          <h3 className="pt-1.5 text-base leading-6 font-semibold text-balance">{title}</h3>
+          <h3 className="text-base leading-6 font-semibold text-balance sm:pt-1.5">{title}</h3>
         )}
         {detail === undefined ? null : (
           <p
             className={cn(
               "text-sm text-pretty",
               title === undefined
-                ? "flex min-h-9 items-center text-foreground"
+                ? "flex items-center text-foreground sm:min-h-9"
                 : "mt-1 text-muted-foreground",
             )}
           >
