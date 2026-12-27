@@ -564,6 +564,51 @@ describe("restoreMissingWorktree", () => {
         }).pipe(Effect.scoped),
     );
 
+    it.effect(
+      "an owner record skips sibling scanning and stops as OwnerUnreachable if it vanishes",
+      () =>
+        Effect.gen(function* () {
+          const { fs, run, root, studio, worktrees, path } = yield* fixture;
+          // studio has fix/design, owns the checkouts next to it and is the project.
+          const vanishing = path.join(root, "volumes", "drive", "vanishing");
+          const worktreePath = path.join(worktrees, "fix-design");
+          yield* writeWorktreeOrigin(worktreePath, { repository: vanishing, branch: "fix/design" });
+          let ownerExistsCalls = 0;
+          let readDirectoryCalls = 0;
+          const restored = yield* ThreadWorkspaceRestore.restoreMissingWorktree({
+            threadId,
+            worktreePath,
+            branch: "fix/design",
+            workspaceRoot: studio,
+            formerRoots: [],
+          }).pipe(
+            Effect.provideService(FileSystem.FileSystem, {
+              ...fs,
+              exists: (target) =>
+                target === vanishing
+                  ? Effect.sync(() => {
+                      ownerExistsCalls += 1;
+                      return ownerExistsCalls === 1;
+                    })
+                  : fs.exists(target),
+              readDirectory: (...args) =>
+                Effect.suspend(() => {
+                  readDirectoryCalls += 1;
+                  return fs.readDirectory(...args);
+                }),
+            }),
+          );
+          expect(restored).toEqual({ _tag: "OwnerUnreachable", repository: vanishing });
+          expect(ownerExistsCalls).toBe(1);
+          expect(readDirectoryCalls).toBe(0);
+          expect(yield* fs.exists(worktreePath)).toBe(false);
+          expect((yield* run(studio, ["worktree", "list", "--porcelain"])).stdout).not.toContain(
+            worktreePath,
+          );
+          expect(yield* readWorktreeOrigin(worktreePath)).toMatchObject({ repository: vanishing });
+        }).pipe(Effect.scoped),
+    );
+
     it.effect("a folder several repositories share is never owned by their answer", () =>
       Effect.gen(function* () {
         const { run, root, specweave, studio, path } = yield* fixture;

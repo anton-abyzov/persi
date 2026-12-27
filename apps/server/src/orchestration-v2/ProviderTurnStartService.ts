@@ -777,7 +777,9 @@ export const layer: Layer.Layer<
               repository: fresh.repository,
               error: fresh.error instanceof Error ? fresh.error.message : String(fresh.error),
             });
-            return outcome;
+            // A failed fresh start may be transient (a git lock, a concurrent
+            // branch creation), so keep turn-start retries until the final attempt.
+            return input.willRetry === true ? fresh : outcome;
           }
           yield* Effect.logInfo("started a fresh folder", {
             threadId: projection.thread.id,

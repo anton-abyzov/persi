@@ -229,6 +229,8 @@ function deletedBranchHarness(
     readonly formerRoots?: ReadonlyArray<string>;
     /** Git's refusal when a folder is made on a new branch. */
     readonly freshFailure?: GitCommandError;
+    /** Whether the caller will retry a failed start; true by default. */
+    readonly willRetry?: boolean;
   } = {},
 ) {
   const threadId = ThreadId.make("thread_provider_turn_start_branch_missing");
@@ -377,7 +379,9 @@ function deletedBranchHarness(
 
   const start = ProviderTurnStart.ProviderTurnStartServiceV2.pipe(
     // willRetry: a settled start does not fail, because a retry cannot succeed.
-    Effect.flatMap((service) => service.start({ threadId, runId, willRetry: true })),
+    Effect.flatMap((service) =>
+      service.start({ threadId, runId, willRetry: options.willRetry ?? true }),
+    ),
     Effect.provide(layer),
   );
   return {
@@ -659,8 +663,10 @@ it("keeps the refusal for a thread whose provider holds a session", async () => 
 });
 
 it("keeps the refusal when the fresh folder can't be made", async () => {
+  // On the final attempt, settle instead of retrying again.
   const { start, createWorktree, writeIfRunCurrent } = deletedBranchHarness(freshWorktreePath, {
     branch: freshBranch,
+    willRetry: false,
     freshFailure: new GitCommandError({
       operation: "GitVcsDriver.createWorktree",
       command: "git",
@@ -676,6 +682,32 @@ it("keeps the refusal when the fresh folder can't be made", async () => {
   const { failure } = settledFailure(writeIfRunCurrent);
   expect(failure.code).toBe("workspace_branch_missing");
   expect(failure.message).toContain("/tmp/provider-turn-start-project");
+});
+
+it("keeps the retries when making the fresh folder fails while retries remain", async () => {
+  const { start, createWorktree, open, writeIfRunCurrent, recoveryRead } = deletedBranchHarness(
+    freshWorktreePath,
+    {
+      branch: freshBranch,
+      willRetry: true,
+      freshFailure: new GitCommandError({
+        operation: "GitVcsDriver.createWorktree",
+        command: "git",
+        cwd: "/tmp/provider-turn-start-project",
+        detail: "git worktree add failed: fatal: Unable to create index.lock: File exists.",
+      }),
+    },
+  );
+  const error = await Effect.runPromise(Effect.flip(start));
+
+  // A lock may clear: no settle while retries remain, so the caller retries the start.
+  expect(error._tag).toBe("ProviderTurnStartError");
+  expect(createWorktree).toHaveBeenLastCalledWith(
+    expect.objectContaining({ newRefName: freshBranch }),
+  );
+  expect(writeIfRunCurrent).not.toHaveBeenCalled();
+  expect(recoveryRead).toHaveBeenCalled();
+  expect(open).not.toHaveBeenCalled();
 });
 
 it("restores the folder from the project's former folder before starting fresh", async () => {
