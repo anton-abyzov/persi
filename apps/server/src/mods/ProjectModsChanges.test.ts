@@ -1,7 +1,9 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
@@ -45,6 +47,8 @@ const machine = Effect.fn(function* (
   const state = {
     projects: titles.map(project),
     followed: [] as ReadonlyArray<ModsWatcher.FollowedFolder>,
+    /** Runs after a caller read the projects and before it gets them. */
+    afterRead: undefined as Effect.Effect<void> | undefined,
   };
   const notified = yield* Queue.unbounded<number>();
   let notifications = 0;
@@ -70,7 +74,10 @@ const machine = Effect.fn(function* (
         Layer.succeed(
           ProjectMods.ModProjects,
           ProjectMods.ModProjects.of({
-            list: Effect.sync(() => state.projects),
+            list: Effect.suspend(() => {
+              const read = state.projects;
+              return (state.afterRead ?? Effect.void).pipe(Effect.as(read));
+            }),
             connect: () => Effect.void,
           }),
         ),
@@ -398,6 +405,41 @@ it.layer(NodeServices.layer)("project mods as projects and their folders change"
       yield* mods.list;
       yield* mods.projectsChanged;
       assert.equal(notifications(), 2);
+    }),
+  );
+
+  it.effect("ends on the newest projects when a caller that read older ones finishes last", () =>
+    Effect.gen(function* () {
+      const { mods, shared, state, project, notifications } = yield* machine(["atlas", "borealis"]);
+      yield* mods.list;
+      assert.equal(notifications(), 0);
+
+      // One caller reads the projects and is held before it acts on them.
+      const hasRead = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      state.afterRead = Deferred.succeed(hasRead, undefined).pipe(
+        Effect.andThen(Deferred.await(release)),
+      );
+      const older = yield* mods.projectsChanged.pipe(Effect.forkChild);
+      yield* Deferred.await(hasRead);
+      // The project is archived, and a second caller sees that.
+      state.afterRead = undefined;
+      state.projects = [project("borealis")];
+      const newer = yield* mods.projectsChanged.pipe(Effect.forkChild);
+      // Time for the second caller to do all it can before the first goes on.
+      for (let turn = 0; turn < 200; turn += 1) yield* Effect.yieldNow;
+      yield* Deferred.succeed(release, undefined);
+      yield* Fiber.join(older);
+      yield* Fiber.join(newer);
+
+      assert.deepEqual(
+        state.followed.map((folder) => folder.path),
+        [shared("borealis")],
+        "the watcher follows the projects there are now",
+      );
+      assert.equal(notifications(), 1, "windows are told of the one change once");
+      yield* mods.list;
+      assert.equal(notifications(), 1, "and a listing after it finds nothing new");
     }),
   );
 

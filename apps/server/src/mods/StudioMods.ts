@@ -351,6 +351,8 @@ const make = Effect.gen(function* () {
   /** The projects whose folders are followed now, as one comparable value. */
   const followedProjects = yield* Ref.make<string | null>(null);
   const followingChanges = yield* Ref.make(false);
+  /** Held while the projects are read and the watcher is moved to them. */
+  const following = yield* Semaphore.make(1);
 
   yield* fs
     .makeDirectory(modsDir, { recursive: true, mode: 0o700 })
@@ -401,15 +403,27 @@ const make = Effect.gen(function* () {
       // project change nothing a mod's listing shows.
       if (before !== null && before !== key) yield* watcher.notify;
     });
+  /**
+   * The projects as they are now, followed. Reading them, noting them and
+   * moving the watcher are one step, one caller at a time: a caller that read
+   * an older list can then never finish after one that read a newer list and
+   * put the watcher back on projects that are gone. Nothing in the step takes
+   * `writes`, so a proposal that lists while it holds `writes` cannot be
+   * waited on from here.
+   */
+  const currentProjects = following.withPermits(1)(
+    Effect.gen(function* () {
+      const shared = yield* projects.list;
+      yield* followProjects(shared);
+      return shared;
+    }),
+  );
   const inventory = Effect.gen(function* () {
-    const shared = yield* projects.list;
     // The folder is never made here: a pull or a checkout that brings one is noticed.
-    yield* followProjects(shared);
+    const shared = yield* currentProjects;
     return yield* readModsDirectory(modsDir, shared);
   }).pipe(Effect.provideService(FileSystem.FileSystem, fs), Effect.provideService(Path.Path, path));
-  const projectsChanged = Effect.gen(function* () {
-    yield* followProjects(yield* projects.list);
-  });
+  const projectsChanged = Effect.asVoid(currentProjects);
   const followProjectChanges = <E>(changes: Stream.Stream<unknown, E>) =>
     Effect.gen(function* () {
       if (yield* Ref.getAndSet(followingChanges, true)) return;
