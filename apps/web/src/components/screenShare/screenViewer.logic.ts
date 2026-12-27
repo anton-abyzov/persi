@@ -1162,7 +1162,7 @@ export const screenViewerEndWords = (
         title:
           end.reason === "viewer_ended"
             ? "You ended the view"
-            : end.reason === "stopped_at_machine"
+            : end.reason === "stopped_at_machine" || end.reason === "time_limit"
               ? "The view has ended"
               : "The screen is not being shown",
         detail:
@@ -1199,7 +1199,7 @@ export const screenViewerEndWords = (
     case "signed_out":
       return {
         title: "You are signed out",
-        detail: "Your sign-in on this device ended. Sign in again, then view the screen.",
+        detail: "Sign in again on this device, then view the screen.",
       };
     case "not_let_in":
       return {
@@ -1210,7 +1210,7 @@ export const screenViewerEndWords = (
     case "connection_lost":
       return {
         title: "The connection dropped",
-        detail: "The connection to {machine} was lost. View again to continue.",
+        detail: "View again to reconnect to {machine}.",
       };
     case "no_device_key":
       return {

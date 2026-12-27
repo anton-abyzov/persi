@@ -3,31 +3,44 @@ import type { ScreenShareEndReason } from "@specweave-studio/contracts";
 
 import type { ScreenViewerEnd, ScreenViewerPhase } from "./screenViewer.logic";
 
-/** How a state without a picture reads at a glance; each has its own mark and colour (2074). */
+/** How a state without a picture reads at a glance; each has its own mark and colour. */
 export type ScreenViewerTone = "neutral" | "progress" | "caution" | "error" | "security";
 
-const NEUTRAL_REASONS: ReadonlySet<ScreenShareEndReason> = new Set([
-  "viewer_ended",
-  "stopped_at_machine",
-  "time_limit",
-]);
-const BROKEN_REASONS: ReadonlySet<ScreenShareEndReason> = new Set([
-  "viewer_silent",
-  "handshake_failed",
-  "protocol_error",
-]);
+/**
+ * An end someone chose or a limit reached is neutral, one that needs a step somewhere is a
+ * caution, and a link that broke is an error. A record, so a new reason must be given a tone.
+ */
+const REASON_TONES: Readonly<Record<ScreenShareEndReason, ScreenViewerTone>> = {
+  viewer_ended: "neutral",
+  stopped_at_machine: "neutral",
+  time_limit: "neutral",
+  off: "caution",
+  busy: "caution",
+  cooldown: "caution",
+  unsupported: "caution",
+  no_host: "caution",
+  no_permission: "caution",
+  denied: "caution",
+  prompt_timeout: "caution",
+  device_removed: "caution",
+  turned_off: "caution",
+  wrong_code: "caution",
+  grant_removed: "caution",
+  host_refused: "caution",
+  host_replaced: "caution",
+  viewer_silent: "error",
+  handshake_failed: "error",
+  protocol_error: "error",
+  banner_lost: "error",
+  app_quit: "error",
+};
 
-/** An end someone chose is neutral, one that needs a step is a caution, a broken link is an error. */
 export const screenViewerEndTone = (end: ScreenViewerEnd): ScreenViewerTone => {
   switch (end.kind) {
     case "ended_here":
       return "neutral";
     case "reason":
-      return NEUTRAL_REASONS.has(end.reason)
-        ? "neutral"
-        : BROKEN_REASONS.has(end.reason)
-          ? "error"
-          : "caution";
+      return REASON_TONES[end.reason];
     case "machine_key_changed":
     case "wrong_machine":
     case "code_mismatch":
@@ -48,6 +61,12 @@ export interface ScreenViewerHeaderState {
   readonly variant: "info" | "warning" | "error" | "outline";
 }
 
+/** A link that was up and went away, as against a view that never started or was refused. */
+const lostLink = (end: ScreenViewerEnd): boolean =>
+  end.kind === "connection_lost" ||
+  (end.kind === "reason" &&
+    (end.reason === "viewer_silent" || end.reason === "app_quit" || end.reason === "banner_lost"));
+
 export const screenViewerHeaderState = (
   phase: ScreenViewerPhase,
 ): ScreenViewerHeaderState | null => {
@@ -55,18 +74,16 @@ export const screenViewerHeaderState = (
     case "connecting":
       return { label: "Connecting", variant: "info" };
     case "waiting_for_approval":
-      return { label: "Waiting for approval", variant: "warning" };
+      return { label: "Waiting", variant: "info" };
     case "needs_code":
-      return phase.sent
-        ? { label: "Checking the code", variant: "info" }
-        : { label: "Code needed", variant: "warning" };
+      return { label: phase.sent ? "Checking" : "Code needed", variant: "info" };
     case "live":
       return null;
     case "ended": {
       const tone = screenViewerEndTone(phase.end);
-      return tone === "neutral"
-        ? { label: "Ended", variant: "outline" }
-        : { label: "Not shown", variant: tone === "error" ? "error" : "warning" };
+      if (tone === "neutral") return { label: "Ended", variant: "outline" };
+      if (lostLink(phase.end)) return { label: "Disconnected", variant: "error" };
+      return { label: "Not shown", variant: tone === "error" ? "error" : "warning" };
     }
   }
 };

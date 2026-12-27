@@ -76,6 +76,11 @@ const measure = (page) =>
       stageHeight: b.height,
       insideX: a.left >= 0 && a.right <= window.innerWidth + 0.5,
       pageScrollsX: document.documentElement.scrollWidth > window.innerWidth,
+      // The header's own button stays at the right edge, also on a row that wrapped.
+      headerButtonRight: (() => {
+        const button = [...document.querySelectorAll("header button")].at(-1);
+        return button ? window.innerWidth - button.getBoundingClientRect().right : null;
+      })(),
       header: (() => {
         const header = document.querySelector("header");
         if (header === null) return true;
@@ -101,6 +106,10 @@ for (const theme of ["dark", "light"]) {
         const where = `${theme} ${size} ${scene}`;
         check(at.insideX && !at.pageScrollsX, `${where}: the notice or page overflows sideways`);
         check(at.header, `${where}: the header clips`);
+        check(
+          at.headerButtonRight === null || at.headerButtonRight <= 24,
+          `${where}: the header button is ${at.headerButtonRight}px from the right edge`,
+        );
         if (at.stageHeight >= 480)
           check(
             at.centre >= 0.4 && at.centre <= 0.5,
@@ -123,8 +132,11 @@ for (const theme of ["dark", "light"]) {
   await page.screenshot({ path: NodePath.join(output, "keychanged-short-dark.png") });
   if (!shotsOnly) {
     const close = page.getByRole("button", { name: "Close", exact: true });
-    await close.scrollIntoViewIfNeeded();
-    check(await close.isVisible(), "short: Close cannot be reached in a 360x420 window");
+    const box = await close.boundingBox();
+    check(
+      box !== null && box.y >= 0 && box.y + box.height <= 420,
+      "short: Close is out of view in a 360x420 window before any scrolling",
+    );
     check(
       await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
       "short: the page scrolls sideways",
@@ -160,12 +172,17 @@ for (const how of ["mouse", "keyboard"]) {
     await page.keyboard.press("Tab");
     const first = await page.evaluate(() => document.activeElement?.textContent ?? "");
     check(first === "View again", `${how}: Tab from the notice reaches "${first}"`);
-    check(
-      await page.evaluate(() => document.activeElement?.matches(":focus-visible") ?? false),
-      `${how}: View again shows no keyboard focus ring`,
-    );
+    // The ring fades in: wait for it, then read what is drawn.
+    const ring = () =>
+      page.evaluate(async () => {
+        const active = document.activeElement;
+        await Promise.all(active.getAnimations().map((animation) => animation.finished));
+        return active.matches(":focus-visible") && getComputedStyle(active).boxShadow !== "none";
+      });
+    check(await ring(), `${how}: View again shows no keyboard focus ring`);
     await page.screenshot({ path: NodePath.join(output, `ended-tab-view-again-${how}.png`) });
     await page.keyboard.press("Tab");
+    check(await ring(), `${how}: Close shows no keyboard focus ring`);
     await page.keyboard.press("Enter");
     check(
       (await page.evaluate(() => window.calls.closed)) === 1,

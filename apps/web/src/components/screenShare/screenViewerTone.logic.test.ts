@@ -9,6 +9,8 @@ const ENDS: ReadonlyArray<ScreenViewerEnd> = [
   { kind: "reason", reason: "stopped_at_machine" },
   { kind: "reason", reason: "denied" },
   { kind: "reason", reason: "protocol_error" },
+  { kind: "reason", reason: "time_limit" },
+  { kind: "reason", reason: "app_quit" },
   { kind: "machine_key_changed" },
   { kind: "wrong_machine" },
   { kind: "code_mismatch" },
@@ -20,13 +22,26 @@ const ENDS: ReadonlyArray<ScreenViewerEnd> = [
 ];
 
 describe("screen viewer tone", () => {
-  it("never says the same thing in an end's title and its detail", () => {
+  it("never quotes an end's title in its detail", () => {
     for (const end of ENDS) {
       const words = screenViewerEndWords(end);
       const said = (text: string) => text.toLowerCase().replace(/[^a-z ]/g, "");
       expect(said(words.detail)).not.toContain(said(words.title));
       expect(said(words.detail)).not.toBe("you ended the view");
     }
+  });
+
+  it("says what to do next, not the title again, after a drop or a sign-out", () => {
+    expect(screenViewerEndWords({ kind: "connection_lost" }).detail).toBe(
+      "View again to reconnect to {machine}.",
+    );
+    expect(screenViewerEndWords({ kind: "signed_out" }).detail).toBe(
+      "Sign in again on this device, then view the screen.",
+    );
+    // A limit reached is an end, and its title, mark and badge agree.
+    const limit: ScreenViewerEnd = { kind: "reason", reason: "time_limit" };
+    expect(screenViewerEndWords(limit).title).toBe("The view has ended");
+    expect(screenViewerHeaderState({ kind: "ended", end: limit })?.label).toBe("Ended");
   });
 
   it("words an end the person chose once, whichever side reports it", () => {
@@ -41,6 +56,8 @@ describe("screen viewer tone", () => {
       "neutral",
       "neutral",
       "caution",
+      "error",
+      "neutral",
       "error",
       "security",
       "security",
@@ -59,9 +76,14 @@ describe("screen viewer tone", () => {
       label: "Ended",
       variant: "outline",
     });
+    expect(screenViewerHeaderState({ kind: "ended", end: { kind: "connection_lost" } })).toEqual({
+      label: "Disconnected",
+      variant: "error",
+    });
     expect(
-      screenViewerHeaderState({ kind: "ended", end: { kind: "connection_lost" } })?.variant,
-    ).toBe("error");
+      screenViewerHeaderState({ kind: "ended", end: { kind: "reason", reason: "denied" } }),
+    ).toEqual({ label: "Not shown", variant: "warning" });
+    expect(screenViewerHeaderState({ kind: "waiting_for_approval" })?.variant).toBe("info");
     expect(
       screenViewerHeaderState({
         kind: "needs_code",
@@ -70,6 +92,6 @@ describe("screen viewer tone", () => {
         wrong: false,
         sent: true,
       })?.label,
-    ).toBe("Checking the code");
+    ).toBe("Checking");
   });
 });

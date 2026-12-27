@@ -317,7 +317,9 @@ export function ScreenViewerView({
   useEffect(() => {
     if (!over) return;
     const active = document.activeElement;
-    if (active === null || active === document.body || rootRef.current?.contains(active))
+    const root = rootRef.current;
+    // Inside the viewer, or on something around it (the page, or the dialog it is shown in).
+    if (active === null || root === null || root.contains(active) || active.contains(root))
       noticeRef.current?.focus({ preventScroll: true });
   }, [over]);
   const control = model.control;
@@ -379,97 +381,99 @@ export function ScreenViewerView({
             {tx("Ends in {time}", { time: screenViewerTimeLeft(phase.endsAt, now) })}
           </span>
         ) : null}
-        <span className="flex-1" />
-        {live &&
-        onRequestControl !== undefined &&
-        screenViewerShowsControl(model) &&
-        !(atLock && control.mode === "viewing") ? (
-          controlling || control.mode === "asking" || control.mode === "requesting" ? (
-            <Button
-              size="compact"
-              variant="secondary"
-              onClick={onStopControl}
-              data-screen-stop-control=""
-            >
-              {controlling ? tx("Stop control") : tx("Cancel request")}
-            </Button>
-          ) : (
-            <Button
-              size="compact"
-              variant="outline"
-              disabled={!screenViewerCanRequestControl(model)}
-              onClick={onRequestControl}
-              title={blockWords === null ? undefined : tx(blockWords, { machine, permission })}
-              data-screen-request-control=""
-              data-screen-control-blocked={live ? (phase.controlBlocked ?? undefined) : undefined}
-            >
-              <MousePointerClickIcon />
-              {tx("Request control")}
-            </Button>
-          )
-        ) : null}
-        {live && onPicture !== undefined && phase.features.includes("viewport") ? (
-          <Button
-            size="compact"
-            variant={picture === "low" ? "secondary" : "outline"}
-            aria-pressed={picture === "low"}
-            onClick={() => onPicture(picture === "low" ? "auto" : "low")}
-            data-screen-low-bandwidth=""
-          >
-            {tx("Low bandwidth")}
-          </Button>
-        ) : null}
-        {live && onToggleStats !== undefined ? (
-          <Button
-            size="compact"
-            variant={statsLine == null ? "ghost" : "secondary"}
-            aria-pressed={statsLine != null}
-            aria-label={tx("Picture details")}
-            onClick={onToggleStats}
-            data-screen-stats-toggle=""
-          >
-            <ActivityIcon />
-          </Button>
-        ) : null}
-        {live && phase.displays.length > 1 ? (
-          <div
-            role="radiogroup"
-            aria-label={tx("Display")}
-            className="flex flex-wrap items-center gap-1"
-            data-screen-displays=""
-          >
-            {phase.displays.map((display) => (
+        {/* One group, so a row that wraps in a narrow window stays at the right edge. */}
+        <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-x-3 gap-y-1">
+          {live &&
+          onRequestControl !== undefined &&
+          screenViewerShowsControl(model) &&
+          !(atLock && control.mode === "viewing") ? (
+            controlling || control.mode === "asking" || control.mode === "requesting" ? (
               <Button
-                key={display.id}
-                role="radio"
-                aria-checked={display.id === phase.displayId}
                 size="compact"
-                variant={display.id === phase.displayId ? "secondary" : "outline"}
-                onClick={() => onChooseDisplay(display.id)}
+                variant="secondary"
+                onClick={onStopControl}
+                data-screen-stop-control=""
               >
-                {display.label}
+                {controlling ? tx("Stop control") : tx("Cancel request")}
               </Button>
-            ))}
-          </div>
-        ) : null}
-        {screenViewerOffersLeaveUnlocked(model) ? (
-          <Menu>
-            <MenuTrigger render={<Button size="compact" variant="destructive-outline" />}>
-              {tx("End")} <ChevronDownIcon className="size-3" />
-            </MenuTrigger>
-            <MenuPopup align="end">
-              <MenuItem onClick={() => onEnd()}>
-                {tx("End (locks {machine} again)", { machine })}
-              </MenuItem>
-              <MenuItem onClick={() => onEnd(true)}>{tx("End and leave unlocked")}</MenuItem>
-            </MenuPopup>
-          </Menu>
-        ) : end === null ? (
-          <Button size="compact" variant="destructive-outline" onClick={() => onEnd()}>
-            {live ? tx("End") : tx("Cancel")}
-          </Button>
-        ) : null}
-        {/* Once a view is over the notice holds its actions, Close among them: one of each (2074). */}
+            ) : (
+              <Button
+                size="compact"
+                variant="outline"
+                disabled={!screenViewerCanRequestControl(model)}
+                onClick={onRequestControl}
+                title={blockWords === null ? undefined : tx(blockWords, { machine, permission })}
+                data-screen-request-control=""
+                data-screen-control-blocked={live ? (phase.controlBlocked ?? undefined) : undefined}
+              >
+                <MousePointerClickIcon />
+                {tx("Request control")}
+              </Button>
+            )
+          ) : null}
+          {live && onPicture !== undefined && phase.features.includes("viewport") ? (
+            <Button
+              size="compact"
+              variant={picture === "low" ? "secondary" : "outline"}
+              aria-pressed={picture === "low"}
+              onClick={() => onPicture(picture === "low" ? "auto" : "low")}
+              data-screen-low-bandwidth=""
+            >
+              {tx("Low bandwidth")}
+            </Button>
+          ) : null}
+          {live && onToggleStats !== undefined ? (
+            <Button
+              size="compact"
+              variant={statsLine == null ? "ghost" : "secondary"}
+              aria-pressed={statsLine != null}
+              aria-label={tx("Picture details")}
+              onClick={onToggleStats}
+              data-screen-stats-toggle=""
+            >
+              <ActivityIcon />
+            </Button>
+          ) : null}
+          {live && phase.displays.length > 1 ? (
+            <div
+              role="radiogroup"
+              aria-label={tx("Display")}
+              className="flex flex-wrap items-center gap-1"
+              data-screen-displays=""
+            >
+              {phase.displays.map((display) => (
+                <Button
+                  key={display.id}
+                  role="radio"
+                  aria-checked={display.id === phase.displayId}
+                  size="compact"
+                  variant={display.id === phase.displayId ? "secondary" : "outline"}
+                  onClick={() => onChooseDisplay(display.id)}
+                >
+                  {display.label}
+                </Button>
+              ))}
+            </div>
+          ) : null}
+          {screenViewerOffersLeaveUnlocked(model) ? (
+            <Menu>
+              <MenuTrigger render={<Button size="compact" variant="destructive-outline" />}>
+                {tx("End")} <ChevronDownIcon className="size-3" />
+              </MenuTrigger>
+              <MenuPopup align="end">
+                <MenuItem onClick={() => onEnd()}>
+                  {tx("End (locks {machine} again)", { machine })}
+                </MenuItem>
+                <MenuItem onClick={() => onEnd(true)}>{tx("End and leave unlocked")}</MenuItem>
+              </MenuPopup>
+            </Menu>
+          ) : end === null ? (
+            <Button size="compact" variant="destructive-outline" onClick={() => onEnd()}>
+              {live ? tx("End") : tx("Cancel")}
+            </Button>
+          ) : null}
+          {/* Once a view is over the notice holds its actions, Close among them: one of each (2074). */}
+        </div>
       </header>
 
       {expiry ? (

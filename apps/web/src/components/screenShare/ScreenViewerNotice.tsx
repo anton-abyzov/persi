@@ -14,7 +14,7 @@ import {
   UnplugIcon,
   type LucideIcon,
 } from "lucide-react";
-import type { ReactNode, Ref } from "react";
+import { type ReactNode, type Ref, useId } from "react";
 
 import { useTx } from "../../i18n";
 import { cn } from "../../lib/utils";
@@ -59,10 +59,10 @@ export function ScreenViewerTitle({
 /** The area a picture would fill, drawn as a display that is off. Static: nothing repaints. */
 export function ScreenViewerStage({ children }: { children: ReactNode }) {
   return (
-    <div className="screen-stage relative w-full self-stretch" data-screen-stage="">
+    <div className="relative w-full self-stretch" data-screen-stage="">
       <div className="screen-stage-display" aria-hidden />
       {/* Unequal room above and below puts the notice at the optical centre; a short window scrolls. */}
-      <div className="absolute inset-0 flex flex-col items-center overflow-y-auto p-5 sm:p-8">
+      <div className="absolute inset-0 flex flex-col items-center overflow-y-auto p-5 sm:p-8 [@media(max-height:30rem)]:p-3">
         <div className="min-h-0 flex-[2]" aria-hidden />
         {children}
         <div className="min-h-0 flex-[3]" aria-hidden />
@@ -92,6 +92,8 @@ export function ScreenViewerNotice({
   [data: `data-${string}`]: string | undefined;
 }) {
   const Mark = icon ?? TONES[tone].icon;
+  const id = useId();
+  const lead = title === undefined ? detail : title;
   return (
     <div
       ref={ref}
@@ -100,32 +102,37 @@ export function ScreenViewerNotice({
       tabIndex={ref === undefined ? undefined : -1}
       role="status"
       aria-live="polite"
-      className="relative flex w-full max-w-md shrink-0 flex-col gap-2.5 rounded-xl border border-border bg-popover p-4 text-popover-foreground shadow-popup outline-none sm:flex-row sm:gap-3.5 sm:p-5 dark:shadow-popup-dark"
+      aria-labelledby={`${id}-lead`}
+      aria-describedby={title === undefined || detail === undefined ? undefined : `${id}-detail`}
+      // A narrow window keeps the mark beside the first line and gives the rest its full width.
+      className="relative grid w-full max-w-md shrink-0 grid-cols-[auto_minmax(0,1fr)] items-start gap-x-3 rounded-xl border border-border bg-popover p-4 text-popover-foreground shadow-popup outline-none sm:gap-x-3.5 sm:p-5 dark:shadow-popup-dark"
       data-screen-tone={tone}
       {...props}
     >
       <span
         className={cn(
-          "flex size-9 shrink-0 items-center justify-center rounded-lg",
+          "flex size-8 shrink-0 items-center justify-center rounded-lg sm:size-9",
           TONES[tone].wash,
         )}
         aria-hidden
       >
         {Mark === null ? <Spinner size="md" /> : <Mark className="size-4.5" />}
       </span>
-      <div className="min-w-0 flex-1">
-        {title === undefined ? null : (
-          <h3 className="text-base leading-6 font-semibold text-balance sm:pt-1.5">{title}</h3>
-        )}
-        {detail === undefined ? null : (
-          <p
-            className={cn(
-              "text-sm text-pretty",
-              title === undefined
-                ? "flex items-center text-foreground sm:min-h-9"
-                : "mt-1 text-muted-foreground",
-            )}
-          >
+      {title === undefined ? (
+        <p id={`${id}-lead`} className="flex min-h-8 items-center text-sm text-pretty sm:min-h-9">
+          {lead}
+        </p>
+      ) : (
+        <h3
+          id={`${id}-lead`}
+          className="flex min-h-8 items-center text-base leading-6 font-semibold text-balance sm:min-h-9"
+        >
+          {lead}
+        </h3>
+      )}
+      <div className="col-span-2 min-w-0 sm:col-span-1 sm:col-start-2">
+        {title === undefined || detail === undefined ? null : (
+          <p id={`${id}-detail`} className="mt-1.5 text-sm text-pretty text-muted-foreground sm:mt-0.5">
             {detail}
           </p>
         )}
@@ -159,11 +166,11 @@ export function ScreenViewerClaimView({
               ? { label: "Connecting", variant: "info" }
               : claim === "failed"
                 ? { label: "Not shown", variant: "error" }
-                : null
+                : { label: "Open elsewhere", variant: "outline" }
           }
         />
       </header>
-      <div className="relative flex min-h-0 flex-1">
+      <div className="relative flex min-h-0 flex-1 bg-muted">
         <ScreenViewerStage>
           <ScreenViewerNotice
             tone={claim === "asking" ? "progress" : claim === "failed" ? "error" : "neutral"}
