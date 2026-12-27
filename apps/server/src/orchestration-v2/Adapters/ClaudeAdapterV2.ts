@@ -3871,8 +3871,6 @@ interface ActiveClaudeTurnContext {
   latestAssistantRateLimited: boolean;
   /** The latest top-level assistant frame ended with stop_reason "refusal". */
   latestAssistantRefused: boolean;
-  /** The CLI said a refusal ran no fallback model (`model_refusal_no_fallback`). */
-  refusalWithoutFallbackSeen: boolean;
   /** The reset the CLI's own limit message names, for a stop no event dated. */
   assistantLimitResetAt: string | null;
   readonly subagentsByTaskId: Map<string, ActiveClaudeSubagent>;
@@ -7310,7 +7308,9 @@ export function makeClaudeAdapterV2(
             if (message.parent_tool_use_id === null) {
               context.latestAssistantRateLimited = message.error === "rate_limit";
               // A later frame that is no refusal means the turn went on (a
-              // fallback model answered), so only the latest frame counts.
+              // fallback model answered), so only the latest frame counts. The
+              // `model_refusal_no_fallback` notice is not read: it does not say
+              // whether the main turn or a subagent was declined.
               context.latestAssistantRefused = message.message.stop_reason === "refusal";
               if (message.error === "rate_limit") {
                 const text = message.message.content
@@ -7412,14 +7412,7 @@ export function makeClaudeAdapterV2(
             return;
           }
 
-          if (message.type === "system" && message.subtype === "model_refusal_no_fallback") {
-            context.refusalWithoutFallbackSeen = true;
-            return;
-          }
-
           if (message.type === "system" && message.subtype === "model_refusal_fallback") {
-            // The fallback model takes the turn over: the refusal did not end it.
-            context.latestAssistantRefused = false;
             const now = yield* DateTime.now;
             const nativeItemId = message.uuid;
             yield* emitProviderEvent({
@@ -8116,11 +8109,7 @@ export function makeClaudeAdapterV2(
             // as an API error after its retries; it is neither transient nor
             // the provider failing, and the declined turn stays in the
             // session, so it gets its own code and nothing resends it.
-            const refused =
-              !interrupted &&
-              (context.latestAssistantRefused ||
-                (context.refusalWithoutFallbackSeen &&
-                  terminalStatusFromResult(message, failureHint) === "failed"));
+            const refused = !interrupted && context.latestAssistantRefused;
             const resultFailure = interrupted
               ? null
               : refused
@@ -9613,7 +9602,6 @@ export function makeClaudeAdapterV2(
               rateLimitResetTimes: new Map(),
               latestAssistantRateLimited: false,
               latestAssistantRefused: false,
-              refusalWithoutFallbackSeen: false,
               assistantLimitResetAt: null,
               subagentsByTaskId: new Map(),
               subagentsByToolUseId: new Map(),

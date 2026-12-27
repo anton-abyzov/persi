@@ -1398,12 +1398,12 @@ export const layer: Layer.Layer<
                     : safeguardRefused
                       ? "Native session holds a turn the model's safeguards declined"
                       : uncertainDelivery
-                      ? "Uncertain native history injection"
-                      : sessionFull
-                        ? "Native session too full for the context handoff"
-                        : coldReturn
-                          ? "Cold Claude return after a model fallback"
-                          : "Coordinator idle past the prompt cache",
+                        ? "Uncertain native history injection"
+                        : sessionFull
+                          ? "Native session too full for the context handoff"
+                          : coldReturn
+                            ? "Cold Claude return after a model fallback"
+                            : "Coordinator idle past the prompt cache",
                 }),
               )
             : importFork
@@ -1466,16 +1466,16 @@ export const layer: Layer.Layer<
             : safeguardRefused
               ? "safeguard_refusal"
               : uncertainDelivery
-              ? "uncertain_history_delivery"
-              : sessionFull
-                ? "native_session_full"
-                : coordinatorIdle
-                  ? "coordinator_idle_restart"
-                  : coldReturn
-                    ? "cold_fallback_return"
-                    : importFork
-                      ? "imported_fork_failed"
-                      : "resume_failed",
+                ? "uncertain_history_delivery"
+                : sessionFull
+                  ? "native_session_full"
+                  : coordinatorIdle
+                    ? "coordinator_idle_restart"
+                    : coldReturn
+                      ? "cold_fallback_return"
+                      : importFork
+                        ? "imported_fork_failed"
+                        : "resume_failed",
           errorTag: resumed.failure._tag,
         });
         const replacement = yield* loadFromProvider(

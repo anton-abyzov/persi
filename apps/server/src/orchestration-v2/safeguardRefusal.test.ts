@@ -28,10 +28,16 @@ const error = (ordinal: number, code: string, message: string, node = `node:${or
   }) as unknown as OrchestrationV2TurnItem;
 const refusal = (ordinal: number, node?: string) =>
   error(ordinal, SAFEGUARD_REFUSAL_FAILURE_CODE, SAFEGUARD_REFUSAL_MESSAGE, node);
+const reply = (ordinal: number, text: string) =>
+  ({
+    type: "assistant_message",
+    runId: RunId.make(`run:${ordinal}`),
+    nodeId: NodeId.make(`node:${ordinal}:reply`),
+    text,
+  }) as unknown as OrchestrationV2TurnItem;
 const providerThread = (nativeId: string | null) => ({
   id: claudeThread,
-  nativeThreadRef:
-    nativeId === null ? null : { driver: "claudeAgent", nativeId, strength: "strong" as const },
+  nativeThreadRef: nativeId === null ? null : { nativeId },
 });
 
 describe("safeguardRefusalState", () => {
@@ -50,6 +56,36 @@ describe("safeguardRefusalState", () => {
     });
     expect(state.sessionHoldsRefusal).toBe(true);
     expect([...state.refusedRunIds]).toEqual(["run:2"]);
+  });
+
+  it("reads a refusal stored before it had its own code", () => {
+    const stored = "Claude gave up after repeated API errors.";
+    const state = safeguardRefusalState({
+      history: [run(1, "failed"), run(2, "failed"), run(3, "completed")],
+      attempts: [attempt(1, "native-a"), attempt(2, "native-a"), attempt(3, "native-a")],
+      items: [
+        reply(1, "API Error: Opus 5.5's safeguards flagged this session (https://example.test)."),
+        error(1, "api_error", stored),
+        // The same generic failure without the CLI's refusal sentence is not one.
+        reply(2, "API Error: 500 Internal server error."),
+        error(2, "api_error", stored),
+        // Nor is a completed run that only quotes the sentence.
+        reply(3, "API Error: the model's safeguards flagged this message, the log says."),
+      ],
+      providerThread: providerThread("native-a"),
+    });
+    expect([...state.refusedRunIds]).toEqual(["run:1"]);
+    expect(state.sessionHoldsRefusal).toBe(true);
+  });
+
+  it("leaves another provider thread's refusals out of this one's state", () => {
+    const state = safeguardRefusalState({
+      history: [run(1, "failed")],
+      attempts: [attempt(1, "native-x", ProviderThreadId.make("provider-thread:other"))],
+      items: [refusal(1)],
+      providerThread: providerThread("native-x"),
+    });
+    expect(state).toEqual({ refusedRunIds: new Set(), sessionHoldsRefusal: false });
   });
 
   it("stops once the thread runs in a fresh native session", () => {

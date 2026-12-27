@@ -5559,9 +5559,8 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     });
 
   it.effect.each([
-    { signal: "assistant stop reason", notice: false, stopReason: true },
-    { signal: "no-fallback notice", notice: true, stopReason: false },
-    { signal: "both", notice: true, stopReason: true },
+    { signal: "assistant stop reason", notice: false },
+    { signal: "stop reason after the no-fallback notice", notice: true },
   ])("fails a turn the safeguards declined as a safeguard refusal ($signal)", (variant) =>
     Effect.gen(function* () {
       const harness = yield* makeWakeHarness;
@@ -5587,7 +5586,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           uuid: "00000000-0000-4000-8000-000000000701",
           error: undefined,
           text: "API Error: the model's safeguards flagged this session.",
-          ...(variant.stopReason ? { stopReason: "refusal" as const } : {}),
+          stopReason: "refusal",
         }),
       );
       yield* Queue.offer(
@@ -5607,6 +5606,49 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       assert.equal(terminal.failure.code, SAFEGUARD_REFUSAL_FAILURE_CODE);
       assert.equal(terminal.failure.message, SAFEGUARD_REFUSAL_MESSAGE);
       assert.equal(terminal.failure.retryable, false);
+    }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, NodeServices.layer))),
+  );
+
+  it.effect("keeps another failure after a subagent's refusal notice as that failure", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeWakeHarness;
+      yield* harness.runtime.startTurn(
+        makeClaudeTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make("attempt-safeguard-refusal-subagent-then-error"),
+          text: "Continue.",
+          attachments: [],
+        }),
+      );
+      yield* Queue.offer(
+        harness.sdkMessages,
+        makeRefusalWithoutFallbackFrame("00000000-0000-4000-8000-000000000720"),
+      );
+      yield* Queue.offer(
+        harness.sdkMessages,
+        makeAssistantErrorFrame({
+          uuid: "00000000-0000-4000-8000-000000000721",
+          error: undefined,
+          parentToolUseId: "nested-tool",
+          stopReason: "refusal",
+        }),
+      );
+      yield* Queue.offer(
+        harness.sdkMessages,
+        makeResultFrame({
+          uuid: "00000000-0000-4000-8000-000000000722",
+          result: "API Error",
+          isError: true,
+          terminalReason: "api_error",
+        }),
+      );
+      const terminal = yield* Queue.take(harness.terminalReceipts);
+      assert.equal(terminal.status, "failed");
+      if (terminal.status !== "failed") return;
+      assert.equal(terminal.failure.code, "api_error");
+      assert.equal(terminal.failure.message, "Claude gave up after repeated API errors.");
     }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, NodeServices.layer))),
   );
 

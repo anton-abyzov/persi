@@ -14,11 +14,21 @@ import { isSafeguardRefusalFailure } from "@specweave-studio/shared/orchestratio
  * Nothing here resends a declined message or touches the stored history.
  */
 export interface SafeguardRefusalState {
-  /** Runs that ended in a refusal, on any provider thread of the app thread. */
+  /**
+   * Runs on this provider thread that ended in a refusal. Its fresh sessions
+   * never get them back as history; other providers' history is unchanged.
+   */
   readonly refusedRunIds: ReadonlySet<RunId>;
   /** The provider thread's current native session holds a declined turn. */
   readonly sessionHoldsRefusal: boolean;
 }
+
+/**
+ * Before the refusal had its own code, the run was stored as a generic API
+ * error beside the CLI's own sentence. Read only for those stored runs.
+ */
+const LEGACY_REFUSAL_FAILURE_CODE = "api_error";
+const LEGACY_REFUSAL_REPLY = /^API Error: .{0,120}safeguards flagged this (?:session|message)\b/u;
 
 export function safeguardRefusalState(input: {
   readonly history: ReadonlyArray<Pick<OrchestrationV2Run, "id" | "status" | "rootNodeId">>;
@@ -26,26 +36,38 @@ export function safeguardRefusalState(input: {
     Pick<OrchestrationV2RunAttempt, "runId" | "providerThreadId" | "nativeThreadId">
   >;
   readonly items: ReadonlyArray<OrchestrationV2TurnItem>;
-  readonly providerThread: Pick<OrchestrationV2ProviderThread, "id" | "nativeThreadRef">;
+  readonly providerThread: Pick<OrchestrationV2ProviderThread, "id"> & {
+    readonly nativeThreadRef: { readonly nativeId: string | null } | null;
+  };
 }): SafeguardRefusalState {
   const rootNodeByFailedRun = new Map(
     input.history.filter((run) => run.status === "failed").map((run) => [run.id, run.rootNodeId]),
   );
+  const ownAttempts = input.attempts.filter(
+    (attempt) => attempt.providerThreadId === input.providerThread.id,
+  );
+  const ownRunIds = new Set(ownAttempts.map((attempt) => attempt.runId));
   const refusedRunIds = new Set<RunId>();
+  const legacyFailed = new Set<RunId>();
+  const legacyReplied = new Set<RunId>();
   for (const item of input.items) {
-    if (item.type !== "error" || item.runId === null) continue;
+    if (item.runId === null || !ownRunIds.has(item.runId)) continue;
+    if (item.type === "assistant_message") {
+      if (LEGACY_REFUSAL_REPLY.test(item.text)) legacyReplied.add(item.runId);
+      continue;
+    }
+    if (item.type !== "error") continue;
     // Only the run's own terminal failure; a subagent's is not the session's.
     if (rootNodeByFailedRun.get(item.runId) !== item.nodeId) continue;
     if (isSafeguardRefusalFailure(item.failure)) refusedRunIds.add(item.runId);
+    else if (item.failure.code === LEGACY_REFUSAL_FAILURE_CODE) legacyFailed.add(item.runId);
   }
+  for (const runId of legacyFailed) if (legacyReplied.has(runId)) refusedRunIds.add(runId);
   const nativeId = input.providerThread.nativeThreadRef?.nativeId ?? null;
   const sessionHoldsRefusal =
     nativeId !== null &&
-    input.attempts.some(
-      (attempt) =>
-        attempt.providerThreadId === input.providerThread.id &&
-        attempt.nativeThreadId === nativeId &&
-        refusedRunIds.has(attempt.runId),
+    ownAttempts.some(
+      (attempt) => attempt.nativeThreadId === nativeId && refusedRunIds.has(attempt.runId),
     );
   return { refusedRunIds, sessionHoldsRefusal };
 }
